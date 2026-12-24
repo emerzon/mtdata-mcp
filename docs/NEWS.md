@@ -145,6 +145,13 @@ context, not a live tape.
   When `--source ycnbc` is pinned but that extra is unavailable, the command
   returns `source_unavailable` with install/restart guidance instead of
   presenting the missing adapter as an empty result.
+- MetaTrader 5 headlines come from the file in which the terminal stores them.
+  `news` connects to the terminal first, like the other tools, to find that file
+  and the clock that its times are written in. This can start a closed terminal.
+  Pin `--source finviz` to leave MetaTrader 5 out.
+- A source that cannot be asked at the moment is listed in `sources_skipped`
+  with the reason, for example because MetaTrader 5 has no news file. It is
+  looked for again with every request.
 - A provider endpoint failure does not erase successful buckets from another
   endpoint. The result is marked `partial=true` and `status=partial`; compact
   `provider_failures` keeps one concise code, retryability flag, and endpoint

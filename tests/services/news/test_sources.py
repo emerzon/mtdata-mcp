@@ -96,15 +96,11 @@ def test_only_the_page_of_the_ticker_is_read_and_the_answer_names_it(feed):
 
 def test_the_brokers_spelling_is_looked_up_after_connecting(feed, monkeypatch):
     feed.general = [headline("Fed holds rates steady")]
-    listed = feed.broker["EURUSD"]
-    listed.name = "EURUSDm"
+    feed.broker["EURUSDm"] = feed.broker.pop("EURUSD")
     connected = []
-    monkeypatch.setattr(service, "get_symbol_info_cached", lambda name: None)
     monkeypatch.setattr(service, "ensure_mt5_connection_or_raise", lambda: connected.append(True))
-    monkeypatch.setattr(service, "resolve_broker_symbol_name", lambda name: "EURUSDm" if name == "EURUSDM" else name)
-    monkeypatch.setattr(service.mt5, "symbol_info", lambda name: listed if name == "EURUSDm" else None)
+    monkeypatch.setattr(service, "resolve_broker_symbol_name", lambda name: "EURUSDm" if connected else name)
     answer = feed.news("EURUSDM", detail="full")
-    assert connected == [True]
     assert (answer["symbol"], answer["instrument"]["base_asset"]) == ("EURUSDm", "EUR")
     assert titles(answer, "related_news") == ["Fed holds rates steady"]
 
@@ -170,9 +166,8 @@ def test_a_failed_price_table_does_not_cost_the_events(feed, monkeypatch):
     [(TimeoutError("timed out"), "provider_request_failed", True), (RuntimeError("boom"), "provider_request_failed", False)],
 )
 def test_if_nothing_comes_the_answer_is_an_error(feed, monkeypatch, error, code, retryable):
-    for name in ("get_general_news", "get_economic_calendar", "get_mt5_news"):
+    for name in ("get_general_news", "get_economic_calendar", "read_news_file"):
         monkeypatch.setattr(service, name, raises(error))
-    monkeypatch.setattr(service.MT5NewsSource, "unavailable_reason", lambda self: None)
     answer = feed.news()
     assert (answer["success"], answer["error_code"], answer["retryable"]) == (False, "all_news_sources_failed", retryable)
     assert answer["error"] == "All news sources failed"

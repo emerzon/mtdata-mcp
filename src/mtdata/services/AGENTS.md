@@ -10,7 +10,7 @@ Thin service layer for external data sources. No business logic — data retriev
 | `finviz/` | package | Finviz web scraping: fundamentals, screening, news, economic calendar |
 | `research/` | package | Shared research errors/payloads; registry used by multi-source news |
 | `options_service.py` | — | Options chain data retrieval |
-| `news_service.py` | — | MT5/news data retrieval |
+| `news_service.py` | — | Finds and reads the terminal's `news.dat` |
 | `unified_news.py` | — | Unified news provider orchestration |
 | `news_markets.py` | — | What a symbol stands for: one table of currencies, indices, commodities and coins with their words and names elsewhere |
 | `news_words.py` | — | Word lists: whether a headline is about an instrument, and how much it matters |

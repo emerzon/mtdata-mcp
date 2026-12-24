@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
 from mtdata.core import news as tool
 from mtdata.services import unified_news as service
 from mtdata.services.finviz import get_economic_calendar
+from tests.services.news._file import record, write
 
 NOW = datetime(2026, 12, 2, 15, 0, tzinfo=timezone.utc)  # Wednesday, 10:00 in New York
 _BROKER = {
@@ -42,19 +44,20 @@ def release(event: str, date: str, ticker: str = "UNITEDSTANONFAR", importance: 
 
 
 def mt5_headline(title: str, minutes: float = 5, *, source: str = "Dow Jones") -> Dict[str, Any]:
-    """A headline of the terminal."""
-    return {"subject": title, "source": source, "published_at": ago(minutes), "flags": 0}
+    """A headline that the terminal has stored."""
+    return {"subject": title, "source": source, "published_at": ago(minutes)}
 
 
 class Feed:
     """What the providers hold. Tests fill it and ask with ``news``."""
 
-    def __init__(self, monkeypatch: Any) -> None:
+    def __init__(self, monkeypatch: Any, folder: Path) -> None:
         self.monkeypatch = monkeypatch
+        self.folder = folder
         self.general: List[Dict[str, Any]] = []
         self.companies: Dict[str, Any] = {}
         self.calendar: List[Dict[str, Any]] = []
-        self.mt5: List[Dict[str, Any]] = []
+        self.mt5: Optional[List[Dict[str, Any]]] = []  # None: there is no news.dat
         self.tables: Dict[str, List[Dict[str, Any]]] = {}
         self.asked: List[tuple] = []
         self.broker = {
@@ -68,9 +71,12 @@ class Feed:
             "get_forex_performance": lambda: self._answer("forex", pairs=self.tables.get("forex", [])),
             "get_crypto_performance": lambda: self._answer("crypto", coins=self.tables.get("crypto", [])),
             "get_futures_performance": lambda: self._answer("futures", futures=self.tables.get("futures", [])),
-            "get_mt5_news": self._terminal,
+            "find_news_file": self._news_file,
             "get_symbol_info_cached": lambda name: self.broker.get(name),
-            "ensure_mt5_connection_or_raise": self._no_terminal,
+            "ensure_mt5_connection_or_raise": lambda: None,
+            "broker_now": lambda: None,
+            "resolve_broker_symbol_name": lambda name: name,
+            "mt5": SimpleNamespace(symbol_info=lambda name: self.broker.get(name)),
             "_import_ycnbc": self._no_cnbc,
             "_news_aggregator": None,
         }
@@ -108,17 +114,11 @@ class Feed:
         self.asked.append(("calendar", monday, sunday))
         return [dict(row) for row in self.calendar]
 
-    def _terminal(self, _path: Any = None, *, since: Optional[datetime] = None) -> Dict[str, Any]:
-        if isinstance(self.mt5, dict):
-            return self.mt5
-        self.asked.append(("mt5", since))
-        times = [row["published_at"] for row in self.mt5]
-        news = [dict(row) for row, time in zip(self.mt5, times) if since is None or time >= since]
-        return {"success": True, "oldest": min(times, default=None), "news": news}
-
-    @staticmethod
-    def _no_terminal() -> None:
-        raise RuntimeError("no terminal")
+    def _news_file(self) -> Optional[str]:
+        if self.mt5 is None:
+            return None
+        rows = [record(row["published_at"].timestamp(), row["subject"], row["source"]) for row in self.mt5]
+        return write(self.folder / "news.dat", rows)
 
     @staticmethod
     def _no_cnbc() -> None:

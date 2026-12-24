@@ -29,6 +29,7 @@ from holidays import country_holidays
 
 from ..shared.symbols import normalize_equity_provider_symbol
 from ..utils.mt5 import (
+    broker_now,
     ensure_mt5_connection_or_raise,
     get_symbol_info_cached,
     mt5,
@@ -57,7 +58,7 @@ from .finviz.utils import (
 )
 from .news_embeddings import get_news_embedding_service
 from .news_markets import InstrumentContext, describe_instrument
-from .news_service import get_mt5_news
+from .news_service import find_news_file, read_news_file
 from .news_text import headline_evidence, normalize_news_text
 from .news_words import SHOCK, headline_importance, related_words
 
@@ -206,7 +207,8 @@ class NewsSymbolUnavailableError(ValueError):
 class NewsRequest:
     """One question: about which instrument, at what time, and for which window if one is wanted.
 
-    Providers note in ``headlines_since`` from when on they know the headlines. From before, they may be missing.
+    Providers note in ``headlines_since`` from when on they know the headlines, because from before some are missing.
+    ``notes`` has what else full detail shows about a provider.
     """
 
     now: datetime
@@ -214,6 +216,7 @@ class NewsRequest:
     start: Optional[datetime] = None
     end: Optional[datetime] = None
     headlines_since: Dict[str, datetime] = field(default_factory=dict)
+    notes: Dict[str, Dict[str, Any]] = field(default_factory=dict)
 
     @property
     def last_moment(self) -> datetime:
@@ -301,14 +304,22 @@ def _economic_reference_date(
     ).isoformat()
 
 
+def _connect() -> bool:
+    """Connect to the terminal and look at its clock. That decides which news file is read, and what its times mean."""
+    with suppress(Exception):
+        ensure_mt5_connection_or_raise()
+        broker_now()
+        return True
+    return False
+
+
 def _classify_instrument(symbol: str) -> InstrumentContext:
     """Tell what a symbol stands for, with the broker's spelling and details if a terminal is there."""
     info = None
     with suppress(Exception):
         info = get_symbol_info_cached(symbol)
         if info is None:
-            # A command starts without a connection. MT5 names are case-sensitive: EURUSDm.
-            ensure_mt5_connection_or_raise()
+            # MT5 names are case-sensitive: EURUSDm.
             symbol = resolve_broker_symbol_name(symbol)
             info = mt5.symbol_info(symbol)
     return describe_instrument(symbol, info)
@@ -789,38 +800,25 @@ class FinvizNewsSource:
 
 
 class MT5NewsSource:
-    """MT5 local news provider."""
+    """Headlines that the terminal has stored."""
 
     name = "mt5"
 
-    def __init__(self, db_path: Optional[str] = None):
-        self.db_path = db_path
-        self._available: Optional[bool] = None
-
     def unavailable_reason(self) -> Optional[str]:
-        if self._available is None:
-            with suppress(Exception):
-                self._available = bool(get_mt5_news(self.db_path).get("success"))
-        return None if self._available else "its news could not be read"
+        return None if find_news_file() else "no news.dat was found in the data folders of MetaTrader 5"
 
     def steps(self, request: NewsRequest) -> Iterator[Step]:
         yield "general_news", lambda: self._headlines(request)
 
     def _headlines(self, request: NewsRequest) -> List[NewsItem]:
+        records, request.notes[self.name] = read_news_file(find_news_file())
+        if records:
+            request.headlines_since[self.name] = records[-1].timestamp
         since = request.start or request.last_moment - _MT5_DAYS
-        answer = get_mt5_news(self.db_path, since=since)
-        rows = _rows_of(answer, "news")
-        if answer.get("oldest"):
-            request.headlines_since["mt5"] = answer["oldest"]
         return [
-            NewsItem(
-                title=_safe_text(row["subject"]),
-                provider=self.name,
-                source=_safe_text(row["source"]) or "MT5",
-                published_at=row["published_at"],
-                metadata={"flags": row["flags"]} if row.get("flags") else {},
-            )
-            for row in rows
+            NewsItem(title=record.subject, provider=self.name, source=record.source, published_at=record.timestamp)
+            for record in records
+            if record.timestamp >= since
         ]
 
 
@@ -835,15 +833,14 @@ class NewsAggregator:
             source.name: source for source in (FinvizNewsSource(), MT5NewsSource(), YCNBCNewsSource())
         }
 
-    def _pin_error(self, pin: str, available: List[str]) -> Dict[str, Any]:
+    def _pin_error(self, pin: str, reason: Optional[str]) -> Dict[str, Any]:
         from .research.errors import source_unavailable_error
 
+        available = [name for name, source in self._sources.items() if source.unavailable_reason() is None]
         payload = source_unavailable_error(capability="news", source=pin, available=available, operation="news")
-        registered = self._sources.get(pin)
-        reason = registered.unavailable_reason() if registered is not None else None
         if reason:
             payload["error"] = f"News source '{pin}' is unavailable because {reason}."
-        if hint := getattr(registered, "install_hint", None):
+        if hint := getattr(self._sources.get(pin), "install_hint", None):
             payload["remediation"] = f"Install it with {hint()}, or pass source=auto to use every available adapter."
         if pin == "ycnbc":
             payload["missing_extra"] = "news-ycnbc"
@@ -865,6 +862,7 @@ class NewsAggregator:
                 logger.warning("News source %s failed at %s", source.name, endpoint, exc_info=not isinstance(exc, ProviderError))
                 errors[endpoint] = _failure(source.name, endpoint, exc)
         report: Dict[str, Any] = {"success": bool(succeeded), "candidates": len(items), "endpoints_succeeded": succeeded}
+        report |= request.notes.get(source.name, {})
         return items, report | ({"endpoint_errors": errors} if errors else {})
 
     def fetch_news(
@@ -878,15 +876,17 @@ class NewsAggregator:
         candidate_filter: Optional[Callable[[NewsItem], bool]] = None,
     ) -> Dict[str, Any]:
         symbol_norm = _normalize_symbol(symbol)
+        pin = str(source or "auto").strip().lower()
+        pinned = pin not in {"auto", "all", ""}
+        connected = (symbol_norm or not pinned or pin == "mt5") and _connect()
+        reasons = {name: src.unavailable_reason() for name, src in self._sources.items() if not pinned or name == pin}
+        selected = {name: self._sources[name] for name, reason in reasons.items() if reason is None}
+        if not selected:
+            return self._pin_error(pin, reasons.get(pin))
+        skipped = {name: reason for name, reason in reasons.items() if reason is not None}
         context = _classify_instrument(symbol_norm) if symbol_norm else None
         now = now or datetime.now(timezone.utc).replace(microsecond=0)
         request = NewsRequest(now=now, context=context, start=start, end=end)
-        selected = {name: src for name, src in self._sources.items() if src.unavailable_reason() is None}
-        pin = str(source or "auto").strip().lower()
-        if pin not in {"auto", "all", ""}:
-            if pin not in selected:
-                return self._pin_error(pin, list(selected))
-            selected = {pin: selected[pin]}
 
         items: List[NewsItem] = []
         source_details: Dict[str, Dict[str, Any]] = {}
@@ -934,6 +934,8 @@ class NewsAggregator:
         if candidate_filter is not None:
             items = list(filter(candidate_filter, items))
         buckets, related_candidates = _sort_into_buckets(items, context, request.now)
+        if "mt5" in source_details:
+            source_details["mt5"]["connected"] = connected
         for name, details in source_details.items():
             details["selected"] = sum(item.provider == name for rows in buckets.values() for item in rows)
         embeddings = get_news_embedding_service()
@@ -949,6 +951,7 @@ class NewsAggregator:
                 else "no_symbol_specific_news"
             ),
             "sources_used": list(selected),
+            "sources_skipped": skipped,
             "source_details": source_details,
             "matching": {
                 "model": "keyword_plus_cosine_similarity",

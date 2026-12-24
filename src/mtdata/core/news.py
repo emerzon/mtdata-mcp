@@ -516,6 +516,12 @@ def normalize_news_output(
             continue
         if key_text == "symbol" and subvalue is None:
             continue
+        if key_text == "sources_skipped":
+            # Most installations go without the ycnbc package.
+            skipped = {name: reason for name, reason in subvalue.items() if name != "ycnbc"}
+            if skipped:
+                out[key] = skipped
+            continue
         if key_text in _NEWS_BUCKET_KEYS and isinstance(subvalue, list):
             if not subvalue:
                 continue

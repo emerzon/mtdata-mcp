@@ -916,6 +916,13 @@ def _history_get_normalized(
     return _normalize_object_time_rows(rows, mode=response_mode)
 
 
+def broker_now() -> datetime:
+    """Return the present time in UTC. The look at the quotes shows which clock the terminal keeps."""
+    with suppress(Exception), _mt5_lock:
+        _probe_terminal_timestamp_mode(_raw_mt5_module())
+    return datetime.now(timezone.utc)
+
+
 def get_mt5_timestamp_mode(symbol: Optional[str] = None) -> str:
     """Return the currently detected terminal timestamp mode."""
     return (

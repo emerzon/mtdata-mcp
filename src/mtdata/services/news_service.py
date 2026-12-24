@@ -1,18 +1,17 @@
-"""MT5 local news database parser."""
+"""Headlines that the MetaTrader 5 terminal stores in its file news.dat."""
 
-import logging
 import mmap
+import os
 import re
 import struct
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from ..utils.mt5 import _mt5_epoch_to_utc, mt5
+from ..utils.mt5 import _mt5_epoch_to_utc, get_mt5_timestamp_mode, mt5
 from .news_text import normalize_news_text
-
-logger = logging.getLogger(__name__)
 
 # How a headline begins: 12 zero bytes, the length of its subject (below 2048) and the type of that field, 3. More zero
 # bytes can stand in front.
@@ -32,7 +31,7 @@ class MT5NewsRecord:
 class MT5NewsParser:
     """
     Parser for MT5 news.dat binary format.
-    
+
     Reverse-engineered layout used by current MT5 news.dat files.
 
     Each headline lives in an inline record with a 12-byte null prefix, followed
@@ -40,79 +39,32 @@ class MT5NewsParser:
     (type 5). The paired compact index record sits 0x118 bytes earlier and
     stores the Unix timestamp at bytes 20:24.
     """
-    
+
     HEADER_SIZE = 504
     INDEX_RECORD_DELTA = 0x118
     MIN_TIMESTAMP = 1577836800  # 2020-01-01
     MAX_TIMESTAMP = 2051222400  # 2035-01-01
-    LAYOUT_ID = "news_dat_header_504_index_0x118"
-    
-    def __init__(self, filepath: str):
-        self.filepath = Path(filepath)
-        self.records: List[MT5NewsRecord] = []
-        self.header_info: Dict[str, Any] = {}
-        self.parse_stats: Dict[str, int] = {
-            "candidates_scanned": 0,
-            "records_parsed": 0,
-            "duplicates_skipped": 0,
-            "validation_failures": 0,
-        }
-        
+
+    def __init__(self, filepath: str, timestamp_mode: Optional[str] = None):
+        self.filepath = filepath
+        self.timestamp_mode = timestamp_mode
+        self.parse_stats = dict.fromkeys(
+            ("candidates_scanned", "records_parsed", "duplicates_skipped", "validation_failures"), 0
+        )
+
     def parse(self) -> List[MT5NewsRecord]:
-        """Parse the entire news.dat file."""
-        if not self.filepath.exists():
-            raise FileNotFoundError(f"News database not found: {self.filepath}")
-            
-        with open(self.filepath, 'rb') as file_handle:
-            file_size = self.filepath.stat().st_size
-            if file_size < self.HEADER_SIZE:
-                self._parse_header(file_handle.read(self.HEADER_SIZE))
+        """Read all headlines of the file, without copying the whole of it into memory."""
+        with open(self.filepath, "rb") as file_handle:
+            header = file_handle.read(self.HEADER_SIZE)
+            if len(header) < self.HEADER_SIZE:
+                return []  # a new file, in which the terminal has not stored a headline yet
+            header_size = struct.unpack_from("<I", header)[0]
+            if header_size != self.HEADER_SIZE:
+                raise ValueError(
+                    f"Unsupported layout of news.dat: its header has {header_size} bytes instead of {self.HEADER_SIZE}."
+                )
             with mmap.mmap(file_handle.fileno(), 0, access=mmap.ACCESS_READ) as data:
-                # Parse header, index entries, and records without copying the
-                # entire growing database into the Python heap.
-                self._parse_header(data[:self.HEADER_SIZE])
-                self.records = self._parse_records(data)
-        
-        return self.records
-    
-    def _parse_header(self, header: bytes) -> None:
-        """Parse the 504-byte header section."""
-        if len(header) < self.HEADER_SIZE:
-            raise ValueError(
-                f"Unsupported or truncated MT5 news.dat layout: expected a "
-                f"{self.HEADER_SIZE}-byte header, found {len(header)} bytes."
-            )
-        # First 4 bytes: header size (should be 504)
-        header_size = struct.unpack('<I', header[:4])[0]
-        if header_size != self.HEADER_SIZE:
-            raise ValueError(
-                "Unsupported MT5 news.dat layout: "
-                f"header declares {header_size} bytes, expected {self.HEADER_SIZE} "
-                f"for parser layout {self.LAYOUT_ID}."
-            )
-        
-        # Copyright string at offset 4 (UTF-16-LE, variable length, null-terminated)
-        copyright_raw = header[4:132]
-        try:
-            copyright_str = copyright_raw.decode('utf-16-le').split('\x00')[0]
-        except UnicodeDecodeError:
-            copyright_str = "Unknown"
-        
-        # "News" identifier at offset 132
-        news_id_raw = header[132:140]
-        try:
-            news_id = news_id_raw.decode('utf-16-le').split('\x00')[0]
-        except UnicodeDecodeError:
-            news_id = "Unknown"
-        
-        self.header_info = {
-            "header_size": header_size,
-            "copyright": copyright_str,
-            "identifier": news_id,
-            "parser_layout": self.LAYOUT_ID,
-        }
-        
-        logger.debug(f"Parsed header: {self.header_info}")
+                return self._parse_records(data)
 
     @property
     def parse_health(self) -> Dict[str, Any]:
@@ -239,7 +191,10 @@ class MT5NewsParser:
         if not (self.MIN_TIMESTAMP <= timestamp_raw <= self.MAX_TIMESTAMP):
             return None
 
-        timestamp_utc = _mt5_epoch_to_utc(float(timestamp_raw))
+        try:
+            timestamp_utc = _mt5_epoch_to_utc(float(timestamp_raw), mode=self.timestamp_mode)
+        except ValueError:
+            return None  # broker time in the hour that comes twice in autumn
         return datetime.fromtimestamp(timestamp_utc, tz=timezone.utc)
 
 
@@ -322,36 +277,30 @@ def _terminal_roots_from_origin(roaming_path: Path) -> List[Path]:
     return roots
 
 
-def get_mt5_news(news_db_path: Optional[str] = None, *, since: Optional[datetime] = None) -> Dict[str, Any]:
-    """Read the headlines that the terminal has stored, newest first, back to ``since`` if given.
+@lru_cache(maxsize=2)
+def _parse_news_file(path: str, timestamp_mode: str, _size: int, _changed: int) -> tuple[List[MT5NewsRecord], Dict[str, Any]]:
+    """Read a file once for each state of it."""
+    parser = MT5NewsParser(path, timestamp_mode)
+    records = sorted(parser.parse(), key=lambda record: record.timestamp, reverse=True)
+    return records, parser.parse_health
 
-    ``oldest`` in the answer is the time of the first headline in the whole file.
+
+def read_news_file(path: str) -> tuple[List[MT5NewsRecord], Dict[str, Any]]:
+    """Return the headlines of a news.dat, newest first, and how they were read.
+
+    Their times are taken for those of the clock that the terminal was last seen to keep, so look at that first.
     """
-    path = news_db_path or _auto_detect_news_path()
-    if not path:
-        return {"success": False, "error": "No news.dat was found in the data folders of MetaTrader 5."}
-    try:
-        parser = MT5NewsParser(path)
-        records = sorted(parser.parse(), key=lambda record: record.timestamp, reverse=True)
-    except Exception as exc:
-        logger.warning("Reading %s failed", path, exc_info=not isinstance(exc, (OSError, ValueError)))
-        return {"success": False, "error": f"The news of MT5 could not be read: {exc}"}
-    return {
-        "success": True,
-        "database_path": str(path),
-        "parse_health": parser.parse_health,
-        "oldest": records[-1].timestamp if records else None,
-        "news": [
-            {"published_at": record.timestamp, "subject": record.subject, "source": record.source, "flags": record.flags}
-            for record in records
-            if since is None or record.timestamp >= since
-        ],
-    }
+    timestamp_mode = get_mt5_timestamp_mode()
+    state = os.stat(path)
+    records, health = _parse_news_file(path, timestamp_mode, state.st_size, state.st_mtime_ns)
+    if health["status"] == "failed":
+        found = health["candidates_scanned"]
+        raise ValueError(f"None of the {found} headlines in the news file of MetaTrader 5 could be read.")
+    return records, {"database_path": path, "timestamp_mode": timestamp_mode, "parse_health": health}
 
 
-def _auto_detect_news_path() -> Optional[str]:
-    """Attempt to auto-detect the MT5 news.dat file path."""
-    # Common MT5 data directories
+def find_news_file() -> Optional[str]:
+    """Find the news.dat of the connected terminal. Without a connection, take the one that changed last."""
     roaming_path = Path.home() / "AppData" / "Roaming" / "MetaQuotes" / "Terminal"
     
     if not roaming_path.exists():

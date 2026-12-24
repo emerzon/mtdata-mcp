@@ -1,11 +1,17 @@
 """Reading headlines from the terminal's news.dat, on files built like the real ones."""
 
+import sys
+import time
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
-from mtdata.services.news_service import MT5NewsParser, get_mt5_news
-from tests.services.news._file import record, write
+from mtdata.services import news_service as reader
+from mtdata.services import unified_news as service
+from mtdata.utils import mt5 as terminal
+from tests.services.news._feed import ago, mt5_headline, titles
+from tests.services.news._file import HEADER_SIZE, record, write
 
 NOON = datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc)
 
@@ -19,54 +25,190 @@ def path(tmp_path):
     return tmp_path / "news.dat"
 
 
+def subjects(path):
+    return [item.subject for item in reader.read_news_file(str(path))[0]]
+
+
 def test_headlines_come_with_their_source_and_time_newest_first(path):
     write(path, [record(stamp(90), "Gold steady"), record(stamp(5), "Fed holds rates", "FXStreet")])
-    result = get_mt5_news(str(path))
-    assert [(row["subject"], row["source"], row["published_at"]) for row in result["news"]] == [
+    headlines, about = reader.read_news_file(str(path))
+    assert [(item.subject, item.source, item.timestamp) for item in headlines] == [
         ("Fed holds rates", "FXStreet", NOON - timedelta(minutes=5)),
         ("Gold steady", "Wire", NOON - timedelta(minutes=90)),
     ]
-    assert result["parse_health"]["status"] == "ok"
-
-
-def test_only_headlines_since_a_time_are_given_with_the_time_of_the_oldest(path):
-    write(path, [record(stamp(minutes), f"Story of {minutes}") for minutes in (5, 60, 90)])
-    result = get_mt5_news(str(path), since=NOON - timedelta(minutes=60))
-    assert [row["subject"] for row in result["news"]] == ["Story of 5", "Story of 60"]
-    assert result["oldest"] == NOON - timedelta(minutes=90)
+    assert about["database_path"] == str(path)
+    assert about["parse_health"]["status"] == "ok"
 
 
 @pytest.mark.parametrize("subject", ["Euro steady", "E" * 128])
 def test_zero_bytes_before_a_headline_do_not_hide_it(path, subject):
     # A subject of 128 letters has 256 bytes, so the first byte of its length is a zero, too.
     write(path, [record(stamp(n), f"{n:02d}{subject[2:]}", zeros_before=n) for n in range(30)])
-    parser = MT5NewsParser(str(path))
-    assert [item.subject[:2] for item in parser.parse()] == [f"{n:02d}" for n in range(30)]
-    assert parser.parse_health["status"] == "ok"
+    assert [text[:2] for text in subjects(path)] == [f"{n:02d}" for n in range(30)]
 
 
 def test_a_headline_that_is_stored_twice_is_listed_once(path):
     write(path, [record(stamp(), "Fed holds rates")] * 3 + [record(stamp(), "Fed holds rates", "Other wire")])
-    parser = MT5NewsParser(str(path))
-    assert [item.source for item in parser.parse()] == ["Wire", "Other wire"]
-    assert parser.parse_health["duplicates_skipped"] == 2
+    headlines, about = reader.read_news_file(str(path))
+    assert sorted(item.source for item in headlines) == ["Other wire", "Wire"]
+    assert about["parse_health"]["duplicates_skipped"] == 2
 
 
 def test_unreadable_headlines_are_counted_and_do_not_hide_the_others(path):
     without_time = [record(100, f"Broken {n}") for n in range(2)]
     write(path, [record(stamp(1), "First"), *without_time, record(stamp(2), "Second")])
-    result = get_mt5_news(str(path))
-    assert [row["subject"] for row in result["news"]] == ["First", "Second"]
-    assert result["parse_health"] == {
-        "status": "degraded",
-        "candidates_scanned": 4,
-        "records_parsed": 2,
-        "duplicates_skipped": 0,
-        "validation_failures": 2,
-    }
+    headlines, about = reader.read_news_file(str(path))
+    assert [item.subject for item in headlines] == ["First", "Second"]
+    assert about["parse_health"] == {
+        "status": "degraded", "candidates_scanned": 4, "records_parsed": 2, "duplicates_skipped": 0, "validation_failures": 2,
+    }  # fmt: skip
 
 
 def test_a_file_that_is_cut_off_keeps_the_complete_headlines(path):
     last = record(stamp(1), "Cut off here")
     write(path, [record(stamp(2), "Complete"), last[:-40]])
-    assert [item.subject for item in MT5NewsParser(str(path)).parse()] == ["Complete"]
+    assert subjects(path) == ["Complete"]
+
+
+@pytest.mark.parametrize("content", [b"", b"\0" * 428, None])
+def test_a_file_without_headlines_is_no_error(path, content):
+    if content is None:
+        write(path)
+    else:
+        path.write_bytes(content)
+    headlines, about = reader.read_news_file(str(path))
+    assert (headlines, about["parse_health"]["status"]) == ([], "empty")
+
+
+def test_a_large_file_is_not_copied_into_memory(path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(reader.MT5NewsParser, "_parse_records", lambda self, data: seen.append(type(data)) or [])
+    reader.MT5NewsParser(write(path, [record(stamp(), "First")])).parse()
+    assert seen == [reader.mmap.mmap]
+
+
+def test_another_layout_is_refused(path):
+    path.write_bytes((HEADER_SIZE + 4).to_bytes(4, "little") + b"\0" * 1000)
+    with pytest.raises(ValueError, match="its header has 508 bytes instead of 504"):
+        reader.read_news_file(str(path))
+    write(path, [record(100, "No time")] * 3)
+    with pytest.raises(ValueError, match="None of the 3 headlines"):
+        reader.read_news_file(str(path))
+
+
+def test_a_file_is_read_again_only_after_a_change(path, monkeypatch):
+    write(path, [record(stamp(5), "First")])
+    parsed = []
+    parse = reader.MT5NewsParser.parse
+    monkeypatch.setattr(reader.MT5NewsParser, "parse", lambda self: parsed.append(self) or parse(self))
+    assert subjects(path) == subjects(path) == ["First"]
+    assert len(parsed) == 1
+    write(path, [record(stamp(5), "First"), record(stamp(1), "Second")])
+    assert subjects(path) == ["Second", "First"]
+
+
+def test_broker_time_is_read_as_such_except_in_the_hour_that_comes_twice(path, monkeypatch):
+    def summer_time_ends(epoch, *, mode):
+        assert mode == "server_clock"
+        if epoch == stamp(60):
+            raise ValueError("ambiguous")
+        return epoch - 2 * 3600
+
+    monkeypatch.setattr(reader, "get_mt5_timestamp_mode", lambda: "server_clock")
+    monkeypatch.setattr(reader, "_mt5_epoch_to_utc", summer_time_ends)
+    write(path, [record(stamp(), "Clear"), record(stamp(60), "Ambiguous")])
+    headlines, about = reader.read_news_file(str(path))
+    assert [(item.subject, item.timestamp) for item in headlines] == [("Clear", NOON - timedelta(hours=2))]
+    assert about["timestamp_mode"] == "server_clock"
+
+
+@pytest.mark.parametrize("symbol", [None, "EURUSD"])
+def test_the_clock_of_the_terminal_is_looked_up_before_its_news_are_read(feed, monkeypatch, symbol):
+    seen = []
+    monkeypatch.setattr(service, "ensure_mt5_connection_or_raise", lambda: seen.append("connected"))
+    monkeypatch.setattr(service, "broker_now", lambda: seen.append("clock"))
+    monkeypatch.setattr(reader, "get_mt5_timestamp_mode", lambda: "server_clock" if seen == ["connected", "clock"] else "native_utc")
+    monkeypatch.setattr(reader, "_mt5_epoch_to_utc", lambda epoch, *, mode: epoch - (7200 if mode == "server_clock" else 0))
+    feed.mt5 = [mt5_headline("Euro jumps", -110)]  # broker time, two hours ahead of UTC
+    answer = feed.news(symbol, detail="full")
+    (row,) = answer["related_news" if symbol else "general_news"]
+    assert row["published_at"] == "2026-12-02T14:50:00Z"
+    about = answer["source_details"]["mt5"]
+    assert (about["connected"], about["timestamp_mode"]) == (True, "server_clock")
+
+
+def test_a_look_at_the_quotes_shows_the_clock_of_the_terminal(monkeypatch):
+    ahead = int(time.time()) + 7200
+    quote = SimpleNamespace(name="EURUSD", visible=True, time=ahead, time_msc=ahead * 1000, bid=1.1, ask=1.1, last=0.0)
+    module = SimpleNamespace(positions_get=lambda: (), symbols_get=lambda *_, **__: (quote,), symbol_info_tick=lambda _name: quote)
+    monkeypatch.setitem(sys.modules, "MetaTrader5", module)
+    monkeypatch.setattr(terminal.mt5_config, "time_offset_minutes", 120)
+    terminal.clear_mt5_timestamp_mode_cache()
+    try:
+        assert terminal.get_mt5_timestamp_mode() == "native_utc"
+        assert abs(terminal.broker_now().timestamp() - time.time()) < 5
+        assert terminal.get_mt5_timestamp_mode() == "server_clock"
+    finally:
+        terminal.clear_mt5_timestamp_mode_cache()
+
+
+@pytest.mark.parametrize("symbol", [None, "EURUSD"])
+def test_the_connected_terminal_is_read_not_the_one_that_changed_last(feed, monkeypatch, symbol):
+    connected, can_connect = [], [True]
+    for name in ("A", "B"):
+        folder = feed.folder / "AppData/Roaming/MetaQuotes/Terminal" / name / "bases/Broker/news"
+        folder.mkdir(parents=True)
+        write(folder / "news.dat", [record(ago(5).timestamp(), f"Euro story of terminal {name}")])
+    root = feed.folder / "AppData/Roaming/MetaQuotes/Terminal/A"
+    monkeypatch.setattr(service, "find_news_file", reader.find_news_file)
+    monkeypatch.setattr(reader.Path, "home", lambda: feed.folder)
+    monkeypatch.setattr(service, "ensure_mt5_connection_or_raise", lambda: connected.extend(can_connect))
+    info = SimpleNamespace(data_path=str(root))
+    monkeypatch.setattr(reader, "mt5", SimpleNamespace(terminal_info=lambda: info if connected else None))
+    answer = feed.news(symbol, detail="full")
+    assert titles(answer, "related_news" if symbol else "general_news") == ["Euro story of terminal A"]
+    assert answer["source_details"]["mt5"]["database_path"].startswith(str(root))
+    connected.clear(), can_connect.clear()
+    assert titles(feed.news(source="mt5"), "general_news") == ["Euro story of terminal B"]
+
+
+def test_without_a_terminal_the_other_sources_go_on(feed, monkeypatch):
+    def no_terminal():
+        raise RuntimeError("no terminal")
+
+    monkeypatch.setattr(service, "ensure_mt5_connection_or_raise", no_terminal)
+    feed.mt5 = [mt5_headline("Euro jumps")]
+    answer = feed.news("EURUSD", detail="full")
+    assert titles(answer, "related_news") == ["Euro jumps"]
+    assert answer["source_details"]["mt5"]["connected"] is False
+
+
+def test_another_pinned_source_does_not_need_the_terminal(feed, monkeypatch):
+    monkeypatch.setattr(service, "ensure_mt5_connection_or_raise", lambda: pytest.fail("connected"))
+    assert feed.news(source="finviz")["success"] is True
+
+
+def test_the_answer_names_a_missing_file_and_finds_it_later(feed):
+    feed.mt5 = None
+    reason = "no news.dat was found in the data folders of MetaTrader 5"
+    assert feed.news()["sources_skipped"] == {"mt5": reason}
+    assert set(feed.news(detail="full")["sources_skipped"]) == {"mt5", "ycnbc"}
+    pinned = feed.news(source="mt5")
+    assert pinned["error"] == f"News source 'mt5' is unavailable because {reason}."
+    assert pinned["valid_values"]["source"] == ["auto", "finviz"]
+    feed.mt5 = [mt5_headline("Euro jumps")]
+    answer = feed.news()
+    assert titles(answer, "general_news") == ["Euro jumps"] and "sources_skipped" not in answer
+
+
+def test_an_unreadable_file_is_a_failure_and_a_new_one_is_not(feed, monkeypatch):
+    path = feed.folder / "news.dat"
+    monkeypatch.setattr(service, "find_news_file", lambda: str(path))
+    write(path, [record(100, "No time")] * 3)
+    answer = feed.news()
+    assert answer["partial"] is True
+    assert answer["provider_failures"]["mt5"]["error"].startswith("None of the 3 headlines in the news file")
+    path.write_bytes(b"\0" * 428)
+    answer = feed.news(detail="full")
+    assert answer["partial"] is False
+    assert answer["source_details"]["mt5"]["parse_health"]["status"] == "empty"
