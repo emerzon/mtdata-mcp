@@ -77,7 +77,8 @@ def _bar(point: Tuple[str, Swing]) -> int:
 
 def detect_head_shoulders(chart: Chart) -> List[ClassicPatternResult]:
     """Five swings in a row whose middle one, the head, stands out from two similar shoulders. A close beyond the
-    line through the two points in between, the neckline, completes them."""
+    line through the two points in between, the neckline, completes them. A price beyond the right shoulder ends them:
+    half of all forming ones had since left it behind, and no one would still see that shape."""
     found = []
     for run in swing_runs(chart.swings, 5):
         left, neck_left, head, neck_right, right = run
@@ -103,7 +104,7 @@ def detect_head_shoulders(chart: Chart) -> List[ClassicPatternResult]:
             side=-side,
             trigger=neckline,
             height=float(height),
-            invalidation=chart.shifted(head.price, side * chart.cfg.tolerance_atr),
+            invalidation=chart.shifted(right.price, side * chart.cfg.tolerance_atr),
         )
         if pattern is not None:
             found.append(pattern)

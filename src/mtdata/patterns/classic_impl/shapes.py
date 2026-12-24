@@ -33,7 +33,8 @@ class LinePair:
         support, resistance = float(self.lower.at(self.at)), float(self.upper.at(self.at))
         trigger = target = invalidation = None
         if side:
-            trigger, invalidation = (resistance, support) if side > 0 else (support, resistance)
+            trigger, opposite = (resistance, support) if side > 0 else (support, resistance)
+            invalidation = chart.shifted(opposite, -side * chart.cfg.tolerance_atr)
             target = trigger + side * height
             target = target if target > 0 else None
             support = resistance = None

@@ -79,17 +79,17 @@ def test_two_lines_that_have_met_are_no_triangle():
 
 
 @pytest.mark.parametrize(
-    "price, direction, trigger, target, stop", [(108.0, "bullish", 105.0, 120.0, 99.4), (95.0, "bearish", 99.3, 84.3, 105.0)]
+    "price, side, trigger, target, opposite", [(108.0, 1, 105.0, 120.0, 99.4), (95.0, -1, 99.3, 84.3, 105.0)]
 )
-def test_the_direction_follows_the_break(price, direction, trigger, target, stop):
+def test_the_direction_follows_the_break(price, side, trigger, target, opposite):
     """More than half of the broken shapes once kept the direction that textbooks expect. The target is as far away as
-    the shape is wide, and the stop is the line on the other side."""
+    the shape is wide, and the stop is half an average bar beyond the line on the other side."""
     pattern = only([*TRIANGLE, (106, price)])
 
-    assert (pattern.name, pattern.direction, pattern.status) == ("Ascending Triangle", direction, "completed")
-    assert (pattern.trigger_price, pattern.target_price, pattern.invalidation_price) == (
-        pytest.approx(trigger), pytest.approx(target), pytest.approx(stop),
-    )
+    assert (pattern.name, pattern.status) == ("Ascending Triangle", "completed")
+    assert pattern.direction == ("bullish" if side > 0 else "bearish")
+    assert (pattern.trigger_price, pattern.target_price) == (pytest.approx(trigger), pytest.approx(target))
+    assert 0.4 < side * (opposite - pattern.invalidation_price) < 0.7
 
 
 def test_a_close_back_between_the_lines_ends_a_break():
@@ -141,7 +141,7 @@ HEAD = [(0, 90.0), (40, 104.0), (52, 100.0), (66, 107.0), (80, 100.0), (92, 104.
     [
         (DOUBLE_TOP, "Double Top", "Double Bottom", 100.0, 95.0, 105.0),
         ([*DOUBLE_TOP[:-1], (100, 102.0), (120, 105.0), (130, 102.0)], "Triple Top", "Triple Bottom", 100.0, 95.0, 105.0),
-        (HEAD, "Head and Shoulders", "Inverse Head and Shoulders", 100.0, 93.0, 107.0),
+        (HEAD, "Head and Shoulders", "Inverse Head and Shoulders", 100.0, 93.0, 104.0),
     ],
 )
 def test_the_target_of_a_reversal_starts_at_the_neckline(points, name, opposite, trigger, target, stop):
@@ -150,7 +150,7 @@ def test_the_target_of_a_reversal_starts_at_the_neckline(points, name, opposite,
 
     assert (pattern.name, pattern.direction, pattern.status) == (name, "bearish", "forming")
     assert (pattern.trigger_price, pattern.target_price) == (pytest.approx(trigger), pytest.approx(target))
-    assert stop < pattern.invalidation_price < stop + 0.3  # half an average bar beyond the tops or the head
+    assert stop < pattern.invalidation_price < stop + 0.3  # half an average bar beyond the tops or the right shoulder
     assert (upside_down.name, upside_down.direction) == (opposite, "bullish")
     assert upside_down.target_price == pytest.approx(200.0 - target)
 
@@ -172,6 +172,13 @@ def test_a_price_above_the_tops_ends_a_reversal_before_and_after_the_break(point
 
     assert name not in [pattern.name for pattern in passed]
     assert (failed.direction, failed.status) == ("bearish", "invalidated")
+
+
+def test_a_price_above_the_right_shoulder_ends_a_head_and_shoulders():
+    """Half of the forming ones had a later high above the right shoulder, some nearly as high as the head."""
+    above_the_shoulder = patterns_in([*HEAD[:-1], (102, 101.5), (118, 105.5), (125, 102.0)])
+
+    assert "Head and Shoulders" not in [pattern.name for pattern in above_the_shoulder]
 
 
 def test_tops_that_the_price_exceeded_in_between_do_not_belong_together():
