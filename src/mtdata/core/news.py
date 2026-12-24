@@ -5,8 +5,8 @@ from __future__ import annotations
 import logging
 import re
 from collections import Counter, deque
+from contextlib import suppress
 from datetime import date, datetime, time, timedelta, timezone
-from decimal import Decimal
 from typing import Annotated, Any, Dict, Literal, Optional, Union
 from zoneinfo import ZoneInfo
 
@@ -63,34 +63,6 @@ _NEWS_COMPACT_ITEM_DROP_KEYS = frozenset(
     }
 )
 _NEWS_COMPACT_BROAD_LIMIT = 10
-_NEWS_MAX_AGE_RE = re.compile(
-    r"^\s*(\d+(?:\.\d+)?)\s*"
-    r"(s|sec|secs|second|seconds|m|min|mins|minute|minutes|"
-    r"h|hr|hrs|hour|hours|d|day|days)?\s*$",
-    re.IGNORECASE,
-)
-_NEWS_MAX_AGE_SECONDS = {
-    None: 1.0,
-    "": 1.0,
-    "s": 1.0,
-    "sec": 1.0,
-    "secs": 1.0,
-    "second": 1.0,
-    "seconds": 1.0,
-    "m": 60.0,
-    "min": 60.0,
-    "mins": 60.0,
-    "minute": 60.0,
-    "minutes": 60.0,
-    "h": 3600.0,
-    "hr": 3600.0,
-    "hrs": 3600.0,
-    "hour": 3600.0,
-    "hours": 3600.0,
-    "d": 86400.0,
-    "day": 86400.0,
-    "days": 86400.0,
-}
 _NEWS_PROVIDER_DELIVERY = {
     "finviz": {
         "delivery": "aggregated_web_feed",
@@ -724,19 +696,21 @@ def _normalize_news_pagination_controls(
 
 
 def _parse_news_max_age_seconds(value: Any) -> tuple[Optional[int], Optional[Dict[str, Any]]]:
+    """Read "90m", "1d12h" or a plain number of seconds."""
     if value in (None, ""):
         return None, None
-    match = _NEWS_MAX_AGE_RE.fullmatch(str(value))
-    if match:
-        unit = (match[2] or "").lower()
-        seconds = Decimal(match[1]) * int(_NEWS_MAX_AGE_SECONDS[unit])
-        if 1 <= seconds <= timedelta.max.days * 86400 and seconds == seconds.to_integral_value():
+    from pandas import Timedelta
+
+    text = re.sub(r"(sec|min|hr)s\b", r"\1", str(value).strip().lower())
+    with suppress(ValueError, OverflowError):
+        seconds = Timedelta(f"{text}s" if re.fullmatch(r"\d+(?:\.\d+)?", text) else text).total_seconds()
+        if seconds >= 1 and seconds == int(seconds):
             return int(seconds), None
     return None, build_error_payload(
-        "max_age must resolve to a positive whole number of seconds.",
+        "max_age must be a positive duration in whole seconds.",
         code="invalid_parameter",
         operation="news",
-        remediation="Pass seconds or a duration like 3600, 60m, or 1.5h.",
+        remediation="Pass seconds or a duration such as 3600, 60m, 1.5h or 2d.",
     )
 
 

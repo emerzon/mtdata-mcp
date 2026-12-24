@@ -187,16 +187,25 @@ def test_max_age_preserves_explicit_end(monkeypatch):
     assert result["recency"]["end"] == "2026-09-06T03:00:00Z"
 
 
-@pytest.mark.parametrize("age", [0.1, "0.1s", "1.5s", False, float("inf"), float("nan"), "1" * 400, "999999d"])
+@pytest.mark.parametrize(
+    "age", [0, 0.1, "0.1s", "1.5s", "-1h", False, float("inf"), float("nan"), "NaT", "1" * 400, "999999d", "soon", "1 parsec"]
+)
 def test_invalid_age_cannot_open_a_zero_or_unbounded_window(monkeypatch, age):
     monkeypatch.setattr("mtdata.core.news.fetch_unified_news", lambda **kw: pytest.fail("invalid window"))
     result = _raw_news(max_age=age)
     assert result["error_code"] == "invalid_parameter"
 
 
-def test_fractional_duration_converts_to_exact_seconds(monkeypatch):
+@pytest.mark.parametrize(
+    ("age", "seconds"),
+    [
+        (3600, 3600), ("3600", 3600), (90.0, 90), ("60m", 3600), ("1.5h", 5400), ("1.15m", 69), ("5 secs", 5), ("10mins", 600),
+        ("2 hrs", 7200), ("1 Day", 86400), ("2w", 1209600), ("1d12h", 129600),
+    ],
+)  # fmt: skip
+def test_max_age_takes_seconds_and_durations(monkeypatch, age, seconds):
     monkeypatch.setattr("mtdata.core.news.fetch_unified_news", lambda **kw: {"success": True})
-    assert _raw_news(max_age="1.15m")["recency"]["max_age_seconds"] == 69
+    assert _raw_news(max_age=age)["recency"]["max_age_seconds"] == seconds
 
 
 @pytest.mark.parametrize("detail", ["compact", "full"])
