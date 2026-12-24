@@ -821,9 +821,7 @@ def _normalize_candle_query_error(  # noqa: C901
     ):
         error_code = "data_fetch_candles_unsupported_date_range"
         remediation = (
-            "Use start and end timestamps on or after 1970-01-01T00:00:00Z. "
-            "For an all-history query, use that boundary as start; MT5 will return "
-            "the first broker bars available on or after it."
+            "Use start and end timestamps on or after 1970-01-01T00:00:00Z."
         )
     elif "data appears stale" in normalized:
         error_code = "data_fetch_candles_stale_data"

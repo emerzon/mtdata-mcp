@@ -47,6 +47,8 @@ SANITY_BARS_TOLERANCE = 3
 # Most bars that one request may load. For bars that it has not stored yet, the
 # terminal downloads years of minute data and answers no program until it is done.
 MAX_HISTORY_BARS = 100_000
+# What one read may cover: those bars and room for a warm-up, or for closed hours within a period.
+MAX_BARS_PER_READ = MAX_HISTORY_BARS * 3 // 2
 TI_NAN_WARMUP_FACTOR = 2
 TI_NAN_WARMUP_MIN_ADD = 50
 

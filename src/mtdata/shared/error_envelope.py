@@ -378,6 +378,9 @@ def _canonical_error_code(
         normalized_operation
         and normalized_code == f"{normalized_operation}_error"
     )
+    if "mtdata loads at most" in str(payload.get("error")):
+        # HistoryRequestTooLargeError passes many handlers that know no code for it.
+        return "history_request_too_large"
     if normalized_code == "invalid_date":
         return "invalid_datetime"
     if normalized_code.endswith(_WRONG_INPUT_CODES):

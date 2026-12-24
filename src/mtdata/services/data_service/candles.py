@@ -20,6 +20,7 @@ from ...shared.constants import (
     DEFAULT_ROW_LIMIT,
     HISTORY_SYNC_POLL,
     HISTORY_SYNC_TIMEOUT,
+    MAX_BARS_PER_READ,
     MAX_HISTORY_BARS,
     SANITY_BARS_TOLERANCE,
     TI_NAN_WARMUP_FACTOR,
@@ -654,7 +655,7 @@ def _fetch_rates_with_warmup(  # noqa: C901
 
     def _fetch_trailing(upper: datetime, lower: Optional[datetime] = None):
         budget = max(1, candles + warmup_bars + extra_bars)
-        max_budget = max(100_000, budget * 2)
+        max_budget = max(budget, min(MAX_BARS_PER_READ, max(MAX_HISTORY_BARS, budget * 2)))
         lower_epoch = _utc_epoch_seconds(lower) if lower is not None else 0.0
         upper_epoch = _utc_epoch_seconds(upper)
         while True:
@@ -705,6 +706,9 @@ def _fetch_rates_with_warmup(  # noqa: C901
         # A public page needs one actual lookahead bar. Analytical history
         # callers without pagination only need the requested sample.
         required = candles + int(diagnostics is not None)
+        longest = from_date_internal + timedelta(seconds=seconds_per_bar * MAX_BARS_PER_READ)
+        if upper > longest:
+            candidate_end = min(candidate_end, longest)
         while True:
             result = _copy_rates_range(from_date_internal, candidate_end)
             if result is None:
@@ -731,7 +735,9 @@ def _fetch_rates_with_warmup(  # noqa: C901
             # Expand to the frozen cutoff even for long, sparse ranges.
             elapsed = max(seconds_per_bar, (candidate_end - anchor).total_seconds())
             remaining = (upper - anchor).total_seconds()
-            candidate_end = upper if 2 * elapsed >= remaining else anchor + timedelta(seconds=2 * elapsed)
+            further = upper if 2 * elapsed >= remaining else anchor + timedelta(seconds=2 * elapsed)
+            # Beyond the longest read, the adapter refuses.
+            candidate_end = longest if candidate_end < longest < further else further
 
     if diagnostics is not None:
         diagnostics.pop("freshness", None)

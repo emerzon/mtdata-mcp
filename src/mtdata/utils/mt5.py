@@ -22,7 +22,13 @@ from typing import Any, Dict, Iterable, Iterator, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 from ..bootstrap.settings import NEW_YORK_PLUS_7, load_timezone, mt5_config
-from ..shared.constants import DATA_POLL_INTERVAL, DATA_READY_TIMEOUT
+from ..shared.constants import (
+    DATA_POLL_INTERVAL,
+    DATA_READY_TIMEOUT,
+    MAX_BARS_PER_READ,
+    TIMEFRAME_MAP,
+    TIMEFRAME_SECONDS,
+)
 from ..shared.symbols import (
     _alnum_upper,
     is_probably_crypto_symbol,
@@ -60,6 +66,10 @@ _VISIBILITY_LOCK_TIMEOUT = 15.0
 
 class MT5ConnectionError(RuntimeError):
     """Raised when the MT5 adapter cannot establish a usable connection."""
+
+
+class HistoryRequestTooLargeError(ValueError):
+    """Raised before the terminal is asked for more bars than it should load at once."""
 
 
 class MT5TimestampConfigurationError(RuntimeError):
@@ -235,8 +245,14 @@ class MT5Adapter:
             rows = getattr(module, method_name)(symbol, *arguments(partial(_to_server_query_dt, mode=mode)))
         return _normalize_times_in_struct(rows, mode=mode)
 
-    def _copy_rates(self, method_name, symbol, arguments):
+    def _copy_rates(self, method_name, symbol, bars, arguments):
         """Read bars, and again if that failed but may work now. Callers need not repeat it."""
+        if bars > MAX_BARS_PER_READ:
+            raise HistoryRequestTooLargeError(
+                f"This request covers {int(bars):,} bars of {symbol}. mtdata loads at most {MAX_BARS_PER_READ:,} at once, "
+                "because the terminal answers no program while it downloads old ones. Use a shorter period, fewer bars, "
+                "a shorter indicator or a longer timeframe."
+            )
         attempt = 0
         while True:
             attempt += 1
@@ -254,13 +270,20 @@ class MT5Adapter:
             time.sleep(_READ_RETRY_DELAY * attempt)
 
     def copy_rates_from(self, symbol, timeframe, dt_from, count):
-        return self._copy_rates("copy_rates_from", symbol, lambda raw: (timeframe, raw(dt_from), count))
+        return self._copy_rates("copy_rates_from", symbol, count, lambda raw: (timeframe, raw(dt_from), count))
 
     def copy_rates_range(self, symbol, timeframe, dt_from, dt_to):
-        return self._copy_rates("copy_rates_range", symbol, lambda raw: (timeframe, raw(dt_from), raw(dt_to)))
+        span = _to_utc_history_query_dt(dt_to) - _to_utc_history_query_dt(dt_from)
+        seconds = next((TIMEFRAME_SECONDS[name] for name, value in TIMEFRAME_MAP.items() if value == timeframe), math.inf)
+        return self._copy_rates(
+            "copy_rates_range", symbol, span.total_seconds() / seconds,
+            lambda raw: (timeframe, raw(dt_from), raw(dt_to)),
+        )
 
     def copy_rates_from_pos(self, symbol, timeframe, start_pos, count):
-        return self._copy_rates("copy_rates_from_pos", symbol, lambda _raw: (timeframe, start_pos, count))
+        return self._copy_rates(
+            "copy_rates_from_pos", symbol, start_pos + count, lambda _raw: (timeframe, start_pos, count),
+        )
 
     def copy_ticks_from(self, symbol, dt_from, count, flags):
         return self._copy("copy_ticks_from", symbol, lambda raw: (raw(dt_from), count, flags))
