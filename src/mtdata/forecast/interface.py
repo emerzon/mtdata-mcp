@@ -3,6 +3,7 @@ import struct
 import sys
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from functools import lru_cache
 from importlib import metadata as importlib_metadata
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Tuple
@@ -38,6 +39,7 @@ def _python_runtime_version() -> str:
     return f"{sys.version_info.major}.{sys.version_info.minor}"
 
 
+@lru_cache(maxsize=None)
 def _distribution_version(name: str) -> Optional[str]:
     try:
         return importlib_metadata.version(name)

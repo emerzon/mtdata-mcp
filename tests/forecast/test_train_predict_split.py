@@ -8,6 +8,7 @@ from unittest.mock import patch
 import numpy as np
 import pandas as pd
 
+from mtdata.forecast import interface
 from mtdata.forecast.interface import (
     ArtifactCompatibilityError,
     ForecastMethod,
@@ -207,6 +208,16 @@ class TestTrainPredictLifecycle(unittest.TestCase):
             method.deserialize_artifact(serialized)
 
         pickle_loads.assert_not_called()
+
+    def test_versions_are_read_from_disk_only_once(self):
+        # Reading one takes 0.8 ms, and each forecast needs up to a dozen.
+        method = _TrainableDummy()
+        interface._distribution_version.cache_clear()
+        with patch.object(interface.importlib_metadata, "version", return_value="1.0") as read:
+            for _ in range(3):
+                method.deserialize_artifact(method.serialize_artifact({"weights": np.zeros(2)}))
+        interface._distribution_version.cache_clear()
+        assert sorted(call.args[0] for call in read.call_args_list) == ["mtdata-mcp", "numpy"]
 
     def test_predict_with_model_uses_model(self):
         m = _TrainableDummy()
