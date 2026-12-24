@@ -580,9 +580,9 @@ def completed_bar_freshness_fields(
         )
     if label:
         out["freshness"] = label
-    if data_stale:
+    if data_stale and not (closure is not None and out.get("freshness_policy_relaxed")):
         out["stale_warning"] = (
-            "Latest completed bar is outside the freshness policy window; "
-            "market may be closed or broker data may be stale."
+            "The last complete bar is older than it should be in an open market. "
+            "The market may be paused, or newer bars are missing."
         )
     return out

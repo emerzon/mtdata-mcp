@@ -143,6 +143,20 @@ def test_a_bar_that_has_just_closed_beats_the_calendar(symbol, moment):
     assert old["market_status"] == "closed"
 
 
+@pytest.mark.parametrize(("last_open", "now", "explained"), [
+    ("2026-12-11 21:00", "2026-12-12 12:00", True),
+    ("2026-12-24 21:00", "2026-12-25 12:00", True),
+    ("2026-12-11 12:00", "2026-12-12 12:00", False),  # nine hours before the weekend
+    ("2026-12-08 07:00", "2026-12-08 13:00", False),
+])
+def test_old_bars_are_called_stale_only_if_no_closure_explains_their_age(last_open, now, explained):
+    fields = completed_bar_freshness_fields("EURUSD", "H1", utc(last_open), now_epoch=utc(now))
+
+    assert fields["data_stale"] is True and fields["history_policy_ok"] is False
+    assert ("stale_warning" in fields) is not explained
+    assert fields["freshness"].startswith("closed ") is explained
+
+
 def test_the_last_bar_before_the_close_does_not_open_the_market():
     """The H4 bar that ends with the week is the newest one for hours, but the weekend has begun."""
     now = utc("2026-12-11 23:00")

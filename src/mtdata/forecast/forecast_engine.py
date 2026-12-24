@@ -1270,14 +1270,10 @@ def _last_price_freshness_fields(
         "assumed_closure_end",
         "assumed_closure_seconds",
         "history_policy_ok",
+        "stale_warning",
     ):
         if key in freshness:
             out[key] = freshness[key]
-    if out["last_price_stale"]:
-        out["stale_warning"] = (
-            "Last forecast anchor is older than the bar freshness policy; "
-            "market may be closed or broker data may be stale."
-        )
     return out
 
 
