@@ -331,8 +331,7 @@ def test_load_environment_force_reload_overrides_dotenv(monkeypatch):
         sys.modules,
         "dotenv",
         SimpleNamespace(
-            find_dotenv=lambda: ".env",
-            load_dotenv=lambda path=None, override=False: calls.append((path, override)) or True,
+            load_dotenv=lambda path=None, override=False: calls.append((path.name, override)) or True,
         ),
     )
     monkeypatch.setattr(
@@ -354,58 +353,20 @@ def test_load_environment_force_reload_overrides_dotenv(monkeypatch):
     loaded = cfg.load_environment(force=True)
 
     assert loaded is True
-    assert calls == [(".env", True)]
+    assert calls == [("settings.env", True)]
 
 
-def test_load_environment_allows_retry_after_dotenv_failure(monkeypatch):
-    calls = []
-
+def test_an_unreadable_settings_file_is_named_and_can_be_corrected(monkeypatch, tmp_path):
+    """Older PowerShell writes UTF-16. All settings of the file, trade limits included, were ignored without a word."""
+    file = tmp_path / "my.env"
+    file.write_text("MTDATA_TRADE_MAX_VOLUME=0.5", encoding="utf-16")
+    monkeypatch.setenv("MTDATA_ENV_FILE", str(file))
     monkeypatch.setattr(cfg, "_ENV_LOADED", False)
-    monkeypatch.setitem(
-        sys.modules,
-        "dotenv",
-        SimpleNamespace(
-            find_dotenv=lambda: (_ for _ in ()).throw(RuntimeError("dotenv failed")),
-            load_dotenv=lambda *args, **kwargs: True,
-        ),
-    )
-    monkeypatch.setattr(
-        cfg,
-        "mt5_config",
-        SimpleNamespace(reload_from_env=lambda **kwargs: None),
-    )
-    monkeypatch.setattr(
-        cfg,
-        "trade_guardrails_config",
-        SimpleNamespace(reload_from_env=lambda: None),
-    )
-    monkeypatch.setattr(
-        cfg,
-        "news_embeddings_config",
-        SimpleNamespace(reload_from_env=lambda: None),
-    )
-    monkeypatch.setattr(
-        cfg,
-        "options_data_config",
-        SimpleNamespace(reload_from_env=lambda: None),
-    )
 
-    loaded = cfg.load_environment()
+    with pytest.raises(ValueError, match="my.env could not be read; save the file as UTF-8"):
+        cfg.load_environment()
 
-    assert loaded is False
-    assert cfg._ENV_LOADED is False
-
-    monkeypatch.setitem(
-        sys.modules,
-        "dotenv",
-        SimpleNamespace(
-            find_dotenv=lambda: ".env",
-            load_dotenv=lambda path=None, override=False: calls.append((path, override)) or True,
-        ),
-    )
-
-    loaded = cfg.load_environment()
-
-    assert loaded is True
-    assert cfg._ENV_LOADED is True
-    assert calls == [(".env", False)]
+    file.write_text("MTDATA_TRADE_MAX_VOLUME=0.5", encoding="utf-8")
+    assert cfg.load_environment() is True
+    assert cfg.trade_guardrails_config.max_volume == 0.5
+    assert cfg.load_environment() is False

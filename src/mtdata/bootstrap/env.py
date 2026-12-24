@@ -4,11 +4,26 @@ from __future__ import annotations
 
 import logging
 import os
+from pathlib import Path
+from typing import Optional
 
 from ..utils.coercion import UNPARSED_BOOL, parse_bool_like
 
 _LOGGER = logging.getLogger(__name__)
 _BOOL_VALUES = "0, 1, false, n, no, off, on, true, y, yes"
+
+
+def find_env_file() -> Optional[Path]:
+    """Return the file with the settings: the one that MTDATA_ENV_FILE names, or the nearest .env.
+
+    The folders above the program come before the working folder, which can belong to another project if an editor
+    starts the server.
+    """
+    named = os.getenv("MTDATA_ENV_FILE", "").strip()
+    if named:
+        return Path(named).expanduser()
+    folders = (*Path(__file__).resolve().parents, Path.cwd(), *Path.cwd().parents)
+    return next((folder / ".env" for folder in folders if (folder / ".env").is_file()), None)
 
 
 def get_bool_env(name: str, default: bool = False) -> bool:

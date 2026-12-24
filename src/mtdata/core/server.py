@@ -9,6 +9,7 @@ from typing import Any, Literal, Optional, TextIO, cast
 import anyio
 from mcp.server.stdio import stdio_server
 
+from ..bootstrap.env import find_env_file
 from ..bootstrap.runtime import (
     McpRuntimeSettings,
     apply_mcp_runtime_settings,
@@ -162,6 +163,7 @@ def main(
     transport_name = runtime.transport
     mount_path = runtime.mount_path if runtime.transport == "sse" and runtime.mount_path not in ("", "/") else None
     logger.info(f"Starting {SERVICE_NAME} server... transport={transport_name}")
+    logger.info("Settings file: %s", find_env_file() or "none found, only process variables count")
 
     if transport_name == "sse" and settings is not None:
         base_path = str(getattr(settings, 'mount_path', '') or '').rstrip("/") or "/"

@@ -176,11 +176,13 @@ def test_catalog_fingerprint_invalidates_for_runtime_timezone(
     assert after != before
 
 
-def test_catalog_fingerprint_invalidates_when_env_file_appears(
+def test_catalog_fingerprint_invalidates_when_the_settings_file_changes(
     monkeypatch,
     tmp_path,
 ) -> None:
-    monkeypatch.chdir(tmp_path)
+    settings_file = tmp_path / "settings.env"
+    settings_file.touch()
+    monkeypatch.setenv("MTDATA_ENV_FILE", str(settings_file))
     monkeypatch.setattr(
         catalog_cache,
         "_installed_distributions_fingerprint",
@@ -189,7 +191,7 @@ def test_catalog_fingerprint_invalidates_when_env_file_appears(
     monkeypatch.setattr(catalog_cache, "_runtime_context", lambda: {})
 
     before = catalog_cache.catalog_cache_fingerprint()
-    (tmp_path / ".env").write_text("CLIENT_TZ=UTC\n", encoding="utf-8")
+    settings_file.write_text("CLIENT_TZ=UTC\n", encoding="utf-8")
     after = catalog_cache.catalog_cache_fingerprint()
 
     assert after != before

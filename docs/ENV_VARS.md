@@ -12,6 +12,21 @@ Never commit real credentials. Keep `.env` local.
 
 ---
 
+## Where the settings come from
+
+Variables of the process, such as the `env` block of an MCP client, come first. A
+file adds those that are missing there. mtdata reads the first of these files:
+
+1. the one that `MTDATA_ENV_FILE` names, with its full path;
+2. the nearest `.env` in the folders above the program, which is the one in a
+   source checkout, wherever you start mtdata from;
+3. the nearest `.env` in the working folder or above it, which an installed
+   package finds.
+
+The servers log which file they read, or that there is none.
+
+---
+
 ## MT5 connection
 
 | Variable | Default | Description |

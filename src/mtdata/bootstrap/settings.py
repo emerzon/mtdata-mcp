@@ -13,7 +13,13 @@ from typing import Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ..utils.coercion import UNPARSED_BOOL, parse_bool_like
-from .env import get_bool_env, get_csv_env, get_float_env, get_int_env
+from .env import (
+    find_env_file,
+    get_bool_env,
+    get_csv_env,
+    get_float_env,
+    get_int_env,
+)
 
 try:
     from dateutil import tz as dateutil_tz  # type: ignore
@@ -471,21 +477,18 @@ def load_environment(*, force: bool = False) -> bool:
             return False
 
         loaded = False
-        attempted = False
-        try:
-            from dotenv import find_dotenv, load_dotenv  # type: ignore
+        env_path = find_env_file()
+        if env_path is not None:
+            from dotenv import load_dotenv
 
-            env_path = find_dotenv()
-            if env_path:
-                loaded = bool(load_dotenv(env_path, override=force))
-            else:
-                loaded = bool(load_dotenv(override=force))
-            attempted = True
-        except Exception:
-            loaded = False
+            if not env_path.is_file():
+                raise ValueError(f"MTDATA_ENV_FILE names no file: {env_path}")
+            try:
+                loaded = load_dotenv(env_path, override=force)
+            except (OSError, UnicodeDecodeError) as exc:
+                raise ValueError(f"The settings in {env_path} could not be read; save the file as UTF-8. {exc}") from None
 
-        if attempted:
-            _ENV_LOADED = True
+        _ENV_LOADED = True
         config_obj = globals().get("mt5_config")
         if config_obj is not None:
             try:

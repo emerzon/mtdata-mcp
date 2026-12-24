@@ -63,6 +63,16 @@ add this to `claude_desktop_config.json`:
 Restart Claude Desktop. You should see mtdata tools in the tool list. Keep
 MetaTrader 5 running in the same Windows session.
 
+Settings such as trade limits can stay in your `.env` file, if you say where it is:
+
+```json
+"command": "mtdata-stdio",
+"env": { "MTDATA_ENV_FILE": "C:\\Users\\you\\mtdata\\.env" }
+```
+
+You can also write single settings into the `env` block; they win over the file.
+See [where the settings come from](ENV_VARS.md#where-the-settings-come-from).
+
 ---
 
 ## Other MCP clients

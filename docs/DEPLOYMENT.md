@@ -39,7 +39,7 @@ Keep MT5 set to start on logon and log in automatically (or store credentials vi
 
 ## Step 1 — Configure the environment
 
-Put configuration in the project `.env` (loaded on startup) or set real environment variables. Minimum for an unattended host:
+Put configuration in the project `.env` (loaded on startup) or set real environment variables. [Where the settings come from](ENV_VARS.md#where-the-settings-come-from) says which file counts. Minimum for an unattended host:
 
 ```ini
 # MT5 auto-login so the terminal + service can start together
@@ -132,7 +132,7 @@ Register-ScheduledTask -TaskName 'mtdata-sse' -Action $action -Trigger $trigger 
 
 Notes:
 - Use **"Run only when user is logged on"** (the default for an interactive trigger) so the task shares the desktop session with MT5.
-- Set `WorkingDirectory` to the repo root so the project `.env` is picked up.
+- A source checkout finds its `.env` from any working directory. For an installed package, set `WorkingDirectory` to the folder with your `.env`, or name the file in `MTDATA_ENV_FILE`. The server logs which file it read.
 - To start it immediately without logging off: `Start-ScheduledTask -TaskName 'mtdata-sse'`.
 - Repeat with `mtdata-webapi` (and a different port) if you also need the REST API.
 
@@ -211,7 +211,7 @@ protocol endpoint.
 - **Port already in use** — the MCP server and Web API both default to `8000`. Give each its own port.
 - **Service can't reach MT5** — almost always Session 0 isolation (Option B run as `LocalSystem`) or MT5 not logged in. Prefer [Option A](#option-a-task-scheduler-recommended), or run NSSM as the interactive user.
 - **Entry point not found** — the scheduler/service runs without your shell's `PATH`; use the absolute `Scripts\*.exe` path or `conda run -n <env> ...`.
-- **`.env` ignored** — set the working directory to the repo root, or use real environment variables in the task/service definition.
+- **`.env` ignored** — look for "Settings file" at the start of the log. Name the file in `MTDATA_ENV_FILE`, or use real environment variables in the task/service definition.
 
 ---
 

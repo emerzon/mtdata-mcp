@@ -12,6 +12,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from mtdata.shared.error_envelope import build_error_payload
 
+from ..bootstrap.env import find_env_file
 from ..bootstrap.runtime import (
     is_loopback_host,
     load_web_api_runtime_settings,
@@ -776,5 +777,6 @@ mount_webui(app)
 def main_webapi() -> None:
     """Entry point to run the FastAPI web server."""
     load_environment()
+    logger.info("Settings file: %s", find_env_file() or "none found, only process variables count")
     _clear_api_access_runtime_settings_cache()
     run_webapi(app)

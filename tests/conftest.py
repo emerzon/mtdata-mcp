@@ -25,11 +25,13 @@ if str(_SRC) not in sys.path:
 # Tests that start a new Python must find this checkout there, too, and not an installed one.
 os.environ["PYTHONPATH"] = os.pathsep.join(filter(None, (str(_SRC), os.environ.get("PYTHONPATH"))))
 
-# Tests must not touch the files of a real installation: the keys that prevent double orders, stored models
-# and jobs, cached help texts, and the lock that other running programs wait for.
+# Tests must not touch the files of a real installation: its settings with the login of an account, the keys that
+# prevent double orders, stored models and jobs, cached help texts, and the lock that other running programs wait for.
 _PRIVATE = Path(tempfile.mkdtemp(prefix="mtdata-tests-"))
 atexit.register(shutil.rmtree, _PRIVATE, ignore_errors=True)
+(_PRIVATE / "settings.env").touch()
 for _name, _file in {
+    "MTDATA_ENV_FILE": "settings.env",
     "MTDATA_TRADE_IDEMPOTENCY_DB": "trade_idempotency.sqlite3",
     "MTDATA_FORECAST_JOBS_DB": "jobs.sqlite",
     "MTDATA_MODEL_STORE": "models",

@@ -340,7 +340,7 @@ Because these depend on **live** broker state, they are only fully enforced on a
 
 1. Confirm the account: `mtdata-cli trade_account_info --json` (verify it's the intended demo/live account).
 2. Snapshot context: `mtdata-cli trade_session_context EURUSD --json`.
-3. Configure guardrails in `.env` (allowlist, volume caps, risk %). Restart mtdata.
+3. Configure guardrails in `.env` (allowlist, volume caps, risk %). Restart mtdata, and check in a preview that they are active: `guardrails_enabled` is true then. An installed package needs to [find that file](ENV_VARS.md#where-the-settings-come-from).
 4. Preview: run the order with `--dry-run true`; inspect `guardrails_preview`, `preview_checks_performed`, `checks_not_performed`, and `broker_validation_not_performed`. A margin estimate appears under performed checks only when MT5 returned a finite estimate.
 5. Go live with a **small** size and `--dry-run false`.
 6. Verify: `mtdata-cli trade_get_open --json`, then manage with `trade_modify` / `trade_close`.

@@ -17,6 +17,7 @@ from importlib import metadata
 from pathlib import Path
 from typing import Sequence
 
+from mtdata.bootstrap.env import find_env_file
 from mtdata.utils.atomic_io import atomic_write_text
 
 if os.name == "nt":
@@ -93,24 +94,6 @@ def _update_file_state(digest: "hashlib._Hash", path: Path, label: str) -> None:
         digest.update(f"{label}:missing\n".encode())
         return
     digest.update(f"{label}:{stat.st_size}:{stat.st_mtime_ns}\n".encode())
-
-
-def _nearest_env_file(start: Path) -> Path | None:
-    """Return the first ``.env`` found while walking from *start* to the root."""
-    try:
-        current = start.resolve()
-    except OSError:
-        current = start.absolute()
-    if current.is_file():
-        current = current.parent
-    for directory in (current, *current.parents):
-        candidate = directory / ".env"
-        try:
-            if candidate.is_file():
-                return candidate
-        except OSError:
-            continue
-    return None
 
 
 def _distribution_metadata_path(distribution: metadata.Distribution) -> Path | None:
@@ -356,18 +339,11 @@ def catalog_cache_fingerprint() -> str:
         ).encode()
     )
 
-    env_files = {
-        path
-        for path in (
-            _nearest_env_file(working_directory),
-            _nearest_env_file(package_root),
-        )
-        if path is not None
-    }
-    if not env_files:
+    env_file = find_env_file()
+    if env_file is None:
         digest.update(b"env-file:missing\n")
-    for path in sorted(env_files, key=str):
-        _update_file_state(digest, path, f"env-file:{path}")
+    else:
+        _update_file_state(digest, env_file, f"env-file:{env_file}")
 
     explicit_environment = {
         name: os.getenv(name)
