@@ -60,7 +60,9 @@ _BROKER_ZONES = (NEW_YORK_PLUS_7, "Europe/Athens", "UTC", "Europe/London")
 _CLOCK_RECHECK_SECONDS = 60.0
 _QUOTE_WATCH_SECONDS = 3.0
 _QUOTE_WATCH_POLL_SECONDS = 0.1
-_BROKER_RETRY_SECONDS = 10.0  # Each attempt can take up to MT5_TIMEOUT if a login is configured.
+# The terminal reconnects to its broker by itself, which every call notices. A new login may help if it was logged out,
+# but can block for MT5_TIMEOUT.
+_BROKER_RETRY_SECONDS = 60.0
 _SYMBOL_VISIBILITY_LOCK_ENV = "MTDATA_SYMBOL_VISIBILITY_LOCK"
 _VISIBILITY_LOCK_TIMEOUT = 15.0
 
@@ -1137,6 +1139,15 @@ class MT5Connection:
             _forget_terminal()
             self._connection_identity = current_identity
 
+    def _login_failed(self) -> bool:
+        """Go on with what the terminal has stored if it answers and only its broker cannot be reached."""
+        self.is_connected()
+        if self.broker_lost_at is None:
+            self.last_error = _MT5_CONNECTION_FAILURE_MESSAGE
+            return False
+        self._next_attempt = time.monotonic() + _BROKER_RETRY_SECONDS
+        return self._ensure_connection()
+
     def _ensure_connection(self) -> bool:
         failures = self._failures
         with self._lock:
@@ -1216,8 +1227,7 @@ class MT5Connection:
                             "(error_code=%s)",
                             _mt5_error_code(mt5.last_error()),
                         )
-                        self.last_error = _MT5_CONNECTION_FAILURE_MESSAGE
-                        return False
+                        return self._login_failed()
                     connected_login, connected_server = self._read_connection_identity()
                     if (
                         connected_login is None
@@ -1238,8 +1248,7 @@ class MT5Connection:
                             "Failed to initialize MT5 (error_code=%s)",
                             _mt5_error_code(mt5.last_error()),
                         )
-                        self.last_error = _MT5_CONNECTION_FAILURE_MESSAGE
-                        return False
+                        return self._login_failed()
                     else:
                         logger.debug("Connected to MT5 using terminal's current login")
                 self.connected = True

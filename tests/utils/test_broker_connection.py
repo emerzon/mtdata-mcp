@@ -89,9 +89,30 @@ def test_health_checks_fail_without_a_broker(terminal):
         terminal.connected = False
 
 
-def test_the_terminal_is_not_started_again_with_every_call(terminal):
-    """An attempt with a configured login can take half a minute."""
-    for seconds, attempts in [(0, 1), (3, 1), (3, 1), (5, 2), (1, 2)]:
+@pytest.mark.parametrize("login_works", [True, False])
+def test_a_lost_broker_does_not_block_every_call(terminal, monkeypatch, login_works):
+    """A new login can take half a minute, and it fails as long as the broker cannot be reached."""
+    for name, value in {"get_login": 1, "get_password": "secret", "get_server": "Made-Up", "credential_state": "complete"}.items():
+        monkeypatch.setattr(mt5.mt5_config, name, lambda value=value: value)
+    terminal.connected = True
+    mt5.ensure_mt5_connection_or_raise()
+    terminal.connected = False
+    terminal.initialize = lambda **_login: (terminal.wait(30), terminal.calls.append("initialize"), login_works)[-1]
+
+    for seconds, attempts in [(0, 2), (3, 2), (50, 2), (8, 3), (1, 3)]:
         terminal.wait(seconds)
-        assert mt5.mt5_connection._ensure_connection() is True
+        mt5.ensure_mt5_connection_or_raise()
+        assert WARNING.partition(" (")[0] in mt5.broker_connection_warning()
         assert terminal.calls.count("initialize") == attempts
+
+    terminal.connected = True
+    mt5.ensure_mt5_connection_or_raise()
+    assert mt5.broker_connection_warning() is None
+
+
+def test_a_terminal_that_is_gone_is_named_as_before(terminal):
+    terminal.connected = True
+    mt5.ensure_mt5_connection_or_raise()
+    terminal.initialize, terminal.terminal_info = (lambda **_login: False), (lambda: None)
+    with pytest.raises(mt5.MT5ConnectionError, match="Ensure MT5 terminal is running"):
+        mt5.ensure_mt5_connection_or_raise()
