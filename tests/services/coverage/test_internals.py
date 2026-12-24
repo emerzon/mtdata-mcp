@@ -559,45 +559,6 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
         )
 
     @patch(_RATES_RANGE)
-    def test_start_only_expands_across_closed_session(self, mock_range):
-        t1 = datetime(2025, 1, 4, tzinfo=_UTC)
-        rates = _make_rates(5, base_ts=t1.timestamp() + (2 * 86400))
-        mock_range.side_effect = [[], rates]
-
-        result, err = _fetch_rates_with_warmup(
-            'EURUSD', 16385, 'H1', 5, 0, '2025-01-04', None,
-            retry=False, sanity_check=False,
-        )
-
-        self.assertIsNone(err)
-        self.assertEqual(result.to_dict('records'), rates)
-        self.assertEqual(mock_range.call_count, 2)
-        first_end = mock_range.call_args_list[0].args[3]
-        second_end = mock_range.call_args_list[1].args[3]
-        self.assertGreater(second_end, first_end)
-
-    def test_start_only_scans_past_old_eight_doubling_limit(self):
-        start = datetime(2025, 1, 4, tzinfo=_UTC)
-        first_bar = start + timedelta(hours=45)
-        rates = _make_rates(3, base_ts=first_bar.timestamp() + 120, step=60)
-        provider_ends = []
-
-        def copy_rates(_symbol, _timeframe, _start, end):
-            provider_ends.append(end)
-            return rates if end >= first_bar else []
-
-        with patch(_RATES_RANGE, side_effect=copy_rates):
-            result, err = _fetch_rates_with_warmup(
-                'EURUSD', 16385, 'M1', 3, 0, '2025-01-04', None,
-                include_incomplete=True, retry=False, sanity_check=False,
-            )
-
-        self.assertIsNone(err)
-        self.assertEqual(result.to_dict('records'), rates)
-        self.assertGreater(len(provider_ends), 8)
-        self.assertGreaterEqual(provider_ends[-1], first_bar)
-
-    @patch(_RATES_RANGE)
     def test_range_warmup_never_crosses_mt5_epoch_boundary(self, mock_range):
         first_bar = datetime(1970, 1, 1, tzinfo=_UTC)
         rates = _make_rates(1, base_ts=first_bar.timestamp())

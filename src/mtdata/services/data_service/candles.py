@@ -614,23 +614,57 @@ def _fetch_rates_with_warmup(  # noqa: C901
             return rows.iloc[:0]
         return rows
 
+    def _opened_by(moment: datetime) -> Optional[datetime]:
+        """Return when the last bar up to a moment opened."""
+        rows = _read_until(moment, 1)
+        opened = [] if rows is None or not len(rows) else [at for at in rows["time"] if at <= moment.timestamp()]
+        return datetime.fromtimestamp(opened[-1], dt_timezone.utc) if opened else None
+
+    def _skip_to_bars(begin: datetime, within: timedelta) -> Optional[datetime]:
+        """Move a moment without bars close before the next one, or return None if there is none until the end.
+
+        The history can begin years after the start. Halving the time finds that place without loading what follows.
+        """
+        bar = _opened_by(last)
+        if bar is None or bar < begin:
+            return None
+        while bar - begin > within:
+            middle = begin + (bar - begin) / 2
+            opened = _opened_by(middle)
+            if opened is None or opened < begin:
+                begin = middle
+            else:
+                bar = opened
+        return begin
+
     def _read_forwards() -> Optional[pd.DataFrame]:
         """Read the page after the start, one more bar if there is another page, and the warm-up before it."""
         nonlocal page_filled
-        longest = timedelta(seconds=seconds_per_bar * MAX_BARS_PER_READ)
+        longest = timedelta(seconds=seconds_per_bar * MAX_HISTORY_BARS)
         span = min(longest, timedelta(seconds=seconds_per_bar * max(3 * candles, candles + 7)))
+        begin, rows = first, None
         while True:
-            until = last if last - first <= span else first + span
-            rows = _read_between(first, until) if first <= last else pd.DataFrame()
-            if rows is None:
+            until = last if last - begin <= span else begin + span
+            part = _read_between(begin, until) if begin <= last else pd.DataFrame()
+            if until < last and (part is None or not len(part)):
+                # The market was closed, or the history begins later. For a time before it, MT5 reports an error.
+                span = max(span, timedelta(days=10))
+                near = _skip_to_bars(begin, span)
+                until = last if near is None or last - near <= span else near + span
+                if near is not None:
+                    part = _read_between(near, until)
+            if part is None:
                 return None
+            if rows is None or not len(rows):
+                rows = part
+            elif len(part):
+                rows = pd.concat([rows, part[part["time"] > begin.timestamp()]], ignore_index=True)
             found = _count(rows)
             # A page needs one bar more than it shows. Loaders for analyses have no pages.
             page_filled = found >= candles + int(diagnostics is not None)
             if page_filled or until >= last:
                 break
-            # Closed hours take time, too. Beyond the longest read, the adapter refuses.
-            span = longest if span < longest < 2 * span else 2 * span
+            begin, span = until, min(longest, 2 * span)
         if diagnostics is not None:
             diagnostics["range_fetch"] = {
                 "more_bars": found > candles, "bars_in_range": found if until >= last else None,

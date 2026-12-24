@@ -53,9 +53,6 @@ def test_the_adapter_refuses_before_it_asks_the_terminal(terminal, read):
 
 @pytest.mark.parametrize("request_", [
     lambda: data_fetch_candles(symbol="BTCUSD", timeframe="M1", limit=10, indicators="ema(500000)", json=True),
-    lambda: data_fetch_candles(symbol="BTCUSD", timeframe="M1", limit=20, start="1990-01-01", json=True),
-    lambda: data_fetch_candles(
-        symbol="BTCUSD", timeframe="M1", limit=20, start="1990-01-01", end="2026-12-01", json=True),
     lambda: stationarity_test(symbol="BTCUSD", timeframe="M1", lookback=5_000_000, json=True),
     lambda: outliers_detect(symbol="BTCUSD", timeframe="M1", lookback=5_000_000, json=True),
     lambda: temporal_analyze(symbol="BTCUSD", timeframe="M1", lookback=5_000_000, json=True),

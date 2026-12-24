@@ -86,18 +86,23 @@ class Market(Terminal):
     def ask(self, symbol: str = "EURUSD", timeframe: str = "H1", **request) -> dict:
         return data_fetch_candles(symbol=symbol, timeframe=timeframe, json=True, **request)
 
-    def _answer(self, rows: np.ndarray, kind: str) -> np.ndarray:
+    def last_error(self):
+        return (-1, "Terminal: Call failed")  # Asked after an error only.
+
+    def _answer(self, rows: np.ndarray, kind: str, name: str, timeframe: int, until) -> np.ndarray | None:
         if self.lagging:
             self.lagging -= 1
             rows = rows[rows["time"] < self.local_history_ends]
         self.reads.append((kind, len(rows)))
-        return rows
+        known = self.bars.get((name, timeframe), ())
+        # "If the whole interval of requested data is out of the available data on the server, the function returns -1."
+        return None if len(known) and until.timestamp() < known["time"][0] else rows
 
-    def copy_rates_from(self, *arguments):
-        return self._answer(super().copy_rates_from(*arguments), "from")
+    def copy_rates_from(self, name, timeframe, until, count):
+        return self._answer(super().copy_rates_from(name, timeframe, until, count), "from", name, timeframe, until)
 
-    def copy_rates_range(self, *arguments):
-        return self._answer(super().copy_rates_range(*arguments), "range")
+    def copy_rates_range(self, name, timeframe, start, end):
+        return self._answer(super().copy_rates_range(name, timeframe, start, end), "range", name, timeframe, end)
 
 
 def times(answer: dict) -> list[str]:
