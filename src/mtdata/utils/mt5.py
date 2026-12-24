@@ -170,46 +170,45 @@ class MT5Adapter:
             return self._module().last_error()
 
     def symbol_info(self, symbol):
-        module = self._module()
-        mode = _terminal_mode(module, symbol)
-        with _mt5_lock:
-            info = module.symbol_info(symbol)
-        return _normalize_object_times(info, mode=mode)
+        return self._read_now("symbol_info", symbol)
 
     def symbol_select(self, symbol, visible=True):
         with _mt5_lock:
             return self._module().symbol_select(symbol, visible)
 
     def symbol_info_tick(self, symbol):
+        return self._read_now("symbol_info_tick", symbol)
+
+    def _read_now(self, method_name, symbol):
         module = self._module()
-        mode = _terminal_mode(module, symbol)
+        clock = _known_clock(module, symbol).for_now()
         with _mt5_lock:
-            tick = module.symbol_info_tick(symbol)
-        return _normalize_object_times(tick, mode=mode)
+            found = getattr(module, method_name)(symbol)
+        return _normalize_object_times(found, mode=clock.mode, ahead=clock.ahead)
 
     def order_send(self, request):
         module = self._module()
         expiration = request.get("expiration")
         if expiration:
-            mode = _terminal_mode(module, request.get("symbol"))
-            request = {**request, "expiration": int(_to_server_query_dt(expiration, mode=mode))}
+            clock = _known_clock(module, request.get("symbol")).for_now()
+            on_terminal = _to_server_query_dt(expiration, mode=clock.mode) if clock.ahead is None else expiration + clock.ahead
+            request = {**request, "expiration": int(on_terminal)}
         with _mt5_lock:
             return module.order_send(request)
 
-    def positions_get(self, **kwargs):
+    def _read_open(self, method_name, filters):
+        """Read positions or orders. A wrong time must never keep anybody from seeing and closing them."""
         module = self._module()
-        # A wrong time must never keep anybody from seeing and closing a position.
-        mode = _terminal_mode(module, strict=False)
+        clock = _known_clock(module)
         with _mt5_lock:
-            rows = module.positions_get(**kwargs)
-        return _normalize_object_time_rows(rows, mode=mode)
+            rows = getattr(module, method_name)(**filters)
+        return _normalize_object_time_rows(rows, mode=clock.mode, ahead=clock.ahead)
+
+    def positions_get(self, **kwargs):
+        return self._read_open("positions_get", kwargs)
 
     def orders_get(self, **kwargs):
-        module = self._module()
-        mode = _terminal_mode(module, strict=False)
-        with _mt5_lock:
-            rows = module.orders_get(**kwargs)
-        return _normalize_object_time_rows(rows, mode=mode)
+        return self._read_open("orders_get", kwargs)
 
     def _history_get(self, method_name, dt_from, dt_to, kwargs):
         """Query past deals or orders. No rows means that nothing happened in the window."""
@@ -498,10 +497,17 @@ class _TerminalClock:
     mode: str
     basis: str  # quotes, last_forex_quote, bars or assumed
     contradiction: Optional[str] = None
+    ahead: Optional[float] = None  # If the setting is wrong: how far a quote that has just arrived is ahead of the PC clock
     settled: bool = False
     without_quotes: bool = False
     checked_at: float = 0.0
     pc_minus_monotonic: float = 0.0
+
+    def for_now(self) -> "_TerminalClock":
+        """Return the clock for quotes and orders. They need no right setting while quotes arrive."""
+        if self.contradiction and self.ahead is None:
+            raise MT5TimestampConfigurationError(self.contradiction)
+        return self
 
 
 _terminal_clock: Optional[_TerminalClock] = None
@@ -688,7 +694,7 @@ def _look_at_quotes(module: Any, symbol: str, known: Optional[_TerminalClock]) -
             evidence = f"The newest MT5 quote is {round(abs(lead) / 60)} minutes {'ahead of' if lead > 0 else 'behind'}"
             return _TerminalClock(
                 next(iter(clocks)), "assumed",
-                _clock_contradiction(f"{evidence} the PC clock", _zone_in_bars(module, quotes)),
+                _clock_contradiction(f"{evidence} the PC clock", _zone_in_bars(module, quotes)), ahead=arrived,
             )
     elif early > 0:
         # A quote from the future proves at least its own lead.
@@ -696,11 +702,8 @@ def _look_at_quotes(module: Any, symbol: str, known: Optional[_TerminalClock]) -
     return clock
 
 
-def _terminal_mode(module: Any, symbol: str = "", *, strict: bool = True) -> str:
-    """Return the clock that the terminal keeps. The quotes are checked once a minute.
-
-    Raises MT5TimestampConfigurationError if they contradict the setting, unless ``strict`` is off.
-    """
+def _known_clock(module: Any, symbol: str = "") -> _TerminalClock:
+    """Return the clock that the terminal keeps. The quotes are checked once a minute."""
     global _terminal_clock
     clock = _terminal_clock
     pc_minus_monotonic = time.time() - time.monotonic()
@@ -719,7 +722,16 @@ def _terminal_mode(module: Any, symbol: str = "", *, strict: bool = True) -> str
             pc_minus_monotonic=time.time() - time.monotonic(),
         )
         _terminal_clock = clock
-    if clock.contradiction and strict:
+    return clock
+
+
+def _terminal_mode(module: Any, symbol: str = "") -> str:
+    """Return the clock to read the past with: bars, ticks and deals.
+
+    Raises MT5TimestampConfigurationError if quotes contradict the setting.
+    """
+    clock = _known_clock(module, symbol)
+    if clock.contradiction:
         raise MT5TimestampConfigurationError(clock.contradiction)
     return clock.mode
 
@@ -727,7 +739,7 @@ def _terminal_mode(module: Any, symbol: str = "", *, strict: bool = True) -> str
 def broker_now_epoch() -> float:
     """Return the present time in UTC. The quotes correct the PC clock if it is wrong."""
     with suppress(ImportError):
-        _terminal_mode(_raw_mt5_module(), strict=False)
+        _known_clock(_raw_mt5_module())
     return time.time() + pc_clock_error()
 
 
@@ -939,9 +951,12 @@ def _normalize_times_in_struct(arr: Any, *, mode: str) -> Any:
     return out
 
 
-def _normalize_object_times(obj: Any, *, mode: str) -> Any:
-    """Convert the times of a quote, deal, order or position to UTC. A doubtful hour adds time_ambiguous."""
-    if obj is None or str(mode) != _MT5_TIMESTAMP_MODE_SERVER:
+def _normalize_object_times(obj: Any, *, mode: str, ahead: Optional[float] = None) -> Any:
+    """Convert the times of a quote, deal, order or position to UTC. A doubtful hour adds time_ambiguous.
+
+    ``ahead`` replaces a setting that is wrong: the terminal is ahead of the PC clock by so many seconds.
+    """
+    if obj is None or ahead is None and str(mode) != _MT5_TIMESTAMP_MODE_SERVER:
         return obj
     if hasattr(obj, "_asdict"):
         data = dict(obj._asdict())
@@ -957,7 +972,7 @@ def _normalize_object_times(obj: Any, *, mode: str) -> Any:
             continue
         scale = 1000.0 if field.endswith("_msc") else 1.0
         seconds, remainder = divmod(value, scale)
-        utc, uncertain = _server_epoch_to_utc(seconds)
+        utc, uncertain = _server_epoch_to_utc(seconds) if ahead is None else (seconds - ahead, False)
         times[field] = utc * scale + remainder
         ambiguous |= uncertain
     if not times:
@@ -967,11 +982,13 @@ def _normalize_object_times(obj: Any, *, mode: str) -> Any:
     return obj._replace(**times) if hasattr(obj, "_replace") else SimpleNamespace(**{**data, **times})
 
 
-def _normalize_object_time_rows(rows: Any, *, mode: str) -> Any:
+def _normalize_object_time_rows(rows: Any, *, mode: str, ahead: Optional[float] = None) -> Any:
     """Convert the times of a list of deals, orders or positions to UTC."""
-    if rows is None or str(mode) != _MT5_TIMESTAMP_MODE_SERVER:
+    if rows is None or ahead is None and str(mode) != _MT5_TIMESTAMP_MODE_SERVER:
         return rows
-    return (list if isinstance(rows, list) else tuple)(_normalize_object_times(row, mode=mode) for row in rows)
+    return (list if isinstance(rows, list) else tuple)(
+        _normalize_object_times(row, mode=mode, ahead=ahead) for row in rows
+    )
 
 
 _READ_RETRY_DELAY = 0.5

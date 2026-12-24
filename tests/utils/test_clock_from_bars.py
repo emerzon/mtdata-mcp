@@ -76,10 +76,10 @@ def test_brokers_with_other_clocks(monkeypatch, offset, zone, mode):
     _terminal("2026-12-22 13:20", "EURUSD"),  # two pairs have to agree
     _terminal("2026-12-22 13:20", "EURUSD", "GBPUSD", offset=lambda _epoch: 3 * HOUR),
 ], ids=["one pair", "unknown clock"])
-def test_without_a_clear_answer_a_live_quote_is_refused_as_before(monkeypatch, terminal):
+def test_without_a_clear_answer_bars_are_refused_while_quotes_arrive(monkeypatch, terminal):
     terminal.install(monkeypatch)
     with pytest.raises(mt5.MT5TimestampConfigurationError, match=r"minutes ahead of the PC clock.*MT5_SERVER_TZ=America"):
-        mt5.MT5Adapter().symbol_info_tick("EURUSD")
+        mt5.MT5Adapter().copy_rates_from_pos("EURUSD", H1, 0, 1)
     assert mt5_config.server_tz_name is None
 
 
@@ -93,7 +93,7 @@ def test_a_last_quote_from_after_the_close_cannot_be_in_utc(monkeypatch):
 def test_a_setting_always_wins_but_the_error_names_the_clock_that_fits(monkeypatch):
     terminal = _terminal("2026-12-22 13:20", "EURUSD", "GBPUSD").install(monkeypatch, server_tz="Europe/London")
     with pytest.raises(mt5.MT5TimestampConfigurationError, match=r"MT5_SERVER_TZ=America/New_York\+7, which fits the stored"):
-        mt5.MT5Adapter().symbol_info_tick("EURUSD")
+        mt5.MT5Adapter().copy_rates_from_pos("EURUSD", H1, 0, 1)
     assert mt5_config.server_tz_name == "Europe/London"
     assert terminal.sent == []
 

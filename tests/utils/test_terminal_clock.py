@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import numpy as np
 import pytest
 
+from mtdata.core.trading.execution import _close_positions
 from mtdata.utils import mt5
 from tests._terminal import DAY, HOUR, Terminal, utc
 
@@ -141,29 +142,61 @@ def test_without_any_evidence_the_setting_is_used_and_called_assumed(monkeypatch
     assert "assume" in described["timezone_note"]
 
 
-@pytest.mark.parametrize("minutes", [0, 60, 120, 240])
-def test_a_wrong_setting_is_still_refused_while_the_market_is_open(monkeypatch, minutes):
+WRONG_MINUTES = pytest.mark.parametrize("minutes", [0, 60, 120, 240])
+
+
+@WRONG_MINUTES
+def test_a_wrong_setting_is_refused_for_the_past(monkeypatch, minutes):
     terminal = Terminal("2026-07-08 12:00").add("EURUSD").add("TSLA.NAS", last_quote="2026-07-08 11:00")
     terminal.install(monkeypatch, offset_minutes=minutes)
 
     for name in ("EURUSD", "TSLA.NAS"):
         with pytest.raises(mt5.MT5TimestampConfigurationError, match="MT5_SERVER_TZ.*PC clock"):
-            mt5.MT5Adapter().symbol_info_tick(name)
+            mt5.MT5Adapter().copy_rates_from_pos(name, H1, 0, 1)
     looks = terminal.calls.count("symbols_get")
     with pytest.raises(mt5.MT5TimestampConfigurationError):
-        mt5.MT5Adapter().symbol_info_tick("EURUSD")
+        mt5.MT5Adapter().history_deals_get(terminal.now - HOUR, terminal.now)
     assert terminal.calls.count("symbols_get") == looks
 
 
-def test_open_positions_can_be_read_even_with_a_wrong_setting(monkeypatch):
-    """Nobody can close a position that cannot be listed."""
-    terminal = Terminal("2026-07-08 12:00").add("EURUSD").install(monkeypatch, offset_minutes=60)
-    terminal.positions = [terminal.row("Position", ticket=1, symbol="EURUSD", time=utc("2026-07-08 10:00"))]
-    terminal.orders = [terminal.row("Order", ticket=2, symbol="EURUSD", time=0, time_setup=utc("2026-07-08 10:00"))]
+@WRONG_MINUTES
+def test_quotes_and_orders_are_right_even_with_a_wrong_setting(monkeypatch, minutes):
+    """A quote that has just arrived shows the present. Only the past needs the right setting."""
+    terminal = Terminal("2026-07-08 12:00").add("EURUSD").add("TSLA.NAS", last_quote="2026-07-08 11:00")
+    terminal.install(monkeypatch, offset_minutes=minutes)
+    adapter = mt5.MT5Adapter()
 
-    assert mt5.MT5Adapter().positions_get()[0].ticket == 1
-    assert mt5.MT5Adapter().orders_get()[0].ticket == 2
+    assert adapter.symbol_info_tick("EURUSD").time == pytest.approx(terminal.now, abs=1)
+    assert adapter.symbol_info("TSLA.NAS").time == pytest.approx(utc("2026-07-08 11:00"), abs=1)
+    adapter.order_send({"symbol": "EURUSD", "expiration": int(terminal.now + HOUR)})
+    assert terminal.sent[0]["expiration"] == pytest.approx(terminal.raw(terminal.now + HOUR), abs=2)
+
+
+def test_a_position_can_be_closed_even_with_a_wrong_setting(monkeypatch):
+    """A fixed offset is wrong from one day to the next when summer time begins."""
+    terminal = Terminal("2026-07-08 12:00").add("EURUSD").install(monkeypatch, offset_minutes=120)
+    opened = utc("2026-07-08 10:00")
+    terminal.positions = [terminal.row(
+        "Position", ticket=1, identifier=1, symbol="EURUSD", time=opened, type=0, volume=0.1, magic=0,
+        price_open=1.1, price_current=1.1, sl=0.0, tp=0.0, profit=0.0, comment="",
+    )]
+    terminal.orders = [terminal.row("Order", ticket=2, symbol="EURUSD", time=0, time_setup=opened)]
+
+    _close_positions(ticket=1)
+
+    assert [(request["position"], request["price"]) for request in terminal.sent] == [(1, 1.1)]
+    assert mt5.MT5Adapter().positions_get()[0].time == pytest.approx(opened, abs=1)
+    assert mt5.MT5Adapter().orders_get()[0].time_setup == pytest.approx(opened, abs=1)
     assert "MT5_SERVER_TZ" in mt5.terminal_clock_warning()
+
+
+def test_without_a_new_quote_a_wrong_setting_blocks_quotes_as_well(monkeypatch):
+    """The last quote looks like one from the future. Nothing shows how old it is."""
+    terminal = Terminal("2026-07-08 12:00").add("EURUSD", last_quote="2026-07-08 11:59").install(monkeypatch)
+
+    with pytest.raises(mt5.MT5TimestampConfigurationError, match="179 minutes ahead"):
+        mt5.MT5Adapter().symbol_info_tick("EURUSD")
+    assert terminal.sent == []
 
 
 def test_another_server_starts_with_a_new_look_at_the_clock(monkeypatch):

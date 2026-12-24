@@ -50,8 +50,9 @@ says which line to put into `.env`.
 The quotes are the cross-check, once a minute. No quote can come from the
 future. So a quote that is hours ahead of UTC proves a broker clock, and one that
 is ahead even of that shows that a setting or the PC clock is wrong. Then
-mtdata refuses to read prices and says what to correct. Open positions and
-pending orders stay readable, so you can always close them.
+mtdata refuses to read bars, ticks, and deals, and says what to correct. Current
+quotes and open positions stay readable, because a quote that has just arrived
+shows the present, whatever the setting says. So you can always close a position.
 
 `clock_basis` names what counted:
 

@@ -121,12 +121,12 @@ def test_no_warning_remains_after_windows_has_corrected_the_clock(monkeypatch, q
 def test_a_fixed_offset_that_summer_time_makes_wrong_is_noticed_while_running(monkeypatch):
     terminal = _terminal(monkeypatch, "2026-03-06 14:00", offset_minutes=120)
     adapter = mt5.MT5Adapter()
-    assert adapter.symbol_info_tick("EURUSD").time == terminal.now
+    adapter.copy_rates_from_pos("EURUSD", 16385, 0, 1)
 
     terminal.wait(4 * 24 * HOUR)
 
     with pytest.raises(mt5.MT5TimestampConfigurationError, match="180 minutes"):
-        adapter.symbol_info_tick("EURUSD")
+        adapter.copy_rates_from_pos("EURUSD", 16385, 0, 1)
 
 
 def test_ratings_of_quotes_name_the_wrong_pc_clock(monkeypatch):
