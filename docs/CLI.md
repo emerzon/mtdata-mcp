@@ -754,9 +754,9 @@ The US exchange view distinguishes `pre_market` (04:00–09:30 ET), regular
 market row carries its exchange-local weekday; mixed-region summaries report
 `day_of_week: mixed` when venue calendars are on different dates.
 
-In symbol mode, `is_tradable` reflects the broker trade mode (including
-close-only symbols), while `can_open_new_positions` additionally requires a
-live-ready quote and an open market. [MARKET.md](MARKET.md) lists the trading
+For a symbol, `can_open_new_positions` needs an open market and a quote that is at
+most a minute old, and `allowed_direction` is what the broker allows: `both`,
+`long`, `short`, `close_only`, or `none`. [MARKET.md](MARKET.md) lists the trading
 hours that mtdata knows. A quote that has just arrived counts more than they do.
 
 `--symbol` always means an exact broker instrument, even when its name matches a

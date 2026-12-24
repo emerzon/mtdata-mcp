@@ -32,7 +32,7 @@ from ..utils.coercion import (
     coerce_optional_bool,
     parse_bool_like,
 )
-from ..utils.freshness import closed_session_context
+from ..utils.freshness import closed_session_context, next_open_or_close
 from ..utils.market_metadata import build_tick_freshness_context
 from ..utils.mt5 import (
     MT5ConnectionError,
@@ -289,15 +289,15 @@ def _get_upcoming_holidays(
 
 def _symbol_trade_mode_status(gateway: Any, trade_mode: Any) -> Dict[str, Any]:
     modes = {
-        "DISABLED": ("disabled", False, False),
-        "CLOSEONLY": ("close_only", False, True),
-        "LONGONLY": ("long_only", True, True),
-        "SHORTONLY": ("short_only", True, True),
-        "FULL": ("tradable", True, True),
+        "DISABLED": ("disabled", False, False, "none"),
+        "CLOSEONLY": ("close_only", False, True, "close_only"),
+        "LONGONLY": ("long_only", True, True, "long"),
+        "SHORTONLY": ("short_only", True, True, "short"),
+        "FULL": ("tradable", True, True, "both"),
     }
     name = symbol_trade_mode_name(gateway, trade_mode)
     label = decode_mt5_enum_label(gateway, trade_mode, prefix="SYMBOL_TRADE_MODE_")
-    status, can_open, is_tradable = modes.get(name, ("unknown", None, None))
+    status, can_open, is_tradable, allowed_direction = modes.get(name, ("unknown", None, None, None))
 
     return {
         "trade_mode": trade_mode,
@@ -305,6 +305,7 @@ def _symbol_trade_mode_status(gateway: Any, trade_mode: Any) -> Dict[str, Any]:
         "status": status,
         "can_open_new_positions": can_open,
         "is_tradable": is_tradable,
+        "allowed_direction": allowed_direction,
     }
 
 
@@ -592,7 +593,6 @@ def _status_symbol_info(gateway: Any, requested: str) -> Tuple[str, Any]:
 def _check_symbol_market_status(
     symbol: str,
     *,
-    detail: str,
     timezone_display: str = "server",
     gateway: Any = None,
 ) -> Dict[str, Any]:
@@ -694,7 +694,7 @@ def _check_symbol_market_status(
                 "submission_tick_not_fresh"
                 if tick_status.get("send_path_tick_fresh") is False and tick_freshness == "live"
                 else "quote_source_conflict"
-                if isinstance(tick_status.get("quote_source_conflict"), dict)
+                if (tick_status.get("quote_source_conflict") or {}).get("material")
                 else f"quote_{tick_status['spread_quality']}"
                 if str(tick_status.get("spread_quality") or "") not in {"", "two_sided"}
                 else str(tick_status.get("freshness_reason") or "quote_not_live_ready")
@@ -730,6 +730,7 @@ def _check_symbol_market_status(
         "status_confidence": "heuristic",
         "heuristic_note": _symbol_status_heuristic_note(symbol_name),
         "can_open_new_positions": can_open,
+        "allowed_direction": mode_status["allowed_direction"],
         "is_tradable": _coerce_optional_bool(mode_status["is_tradable"]),
         "is_tradable_confidence": "broker_trade_mode",
         "is_tradable_means": "broker_trade_mode",
@@ -779,66 +780,55 @@ def _check_symbol_market_status(
         ):
             if scheduled_closure.get(key) is not None:
                 result[key] = scheduled_closure[key]
-    if detail == "full":
-        result["trade_mode"] = trade_mode
-        result["symbol_info"] = {
-            key: getattr(info, key, None)
-            for key in (
-                "name",
-                "description",
-                "visible",
-                "select",
-                "session_deals",
-                "session_buy_orders",
-                "session_sell_orders",
-                "start_time",
-                "expiration_time",
-            )
-            if getattr(info, key, None) is not None
-        }
-        result["tick"] = tick_status
-        result["inferred_schedule"] = schedule_status
-    else:
-        result.pop("message", None)
-        timezone_context = result.pop("timezone_context", {})
-        if isinstance(timezone_context, dict):
-            market_now = timezone_context.get("market_now")
-            if market_now is not None:
-                result["market_clock"] = market_now
-            status_timezone = timezone_context.get("status_timezone")
-            if status_timezone is not None:
-                result["market_clock_timezone"] = status_timezone
-            authoritative_clock = timezone_context.get("authoritative_clock")
-            if authoritative_clock is not None:
-                result["authoritative_clock"] = authoritative_clock
+    turn = next_open_or_close(symbol_name, now_epoch=now_utc.timestamp(), symbol_info=info)
+    key = "next_close" if live_ready is True else "next_open"
+    if key in turn:
+        result[key] = turn[key]
+    result["trade_mode"] = trade_mode
+    result["symbol_info"] = {
+        key: getattr(info, key, None)
         for key in (
-            "tick_available",
-            "quote_as_of",
-            "last_tick_time",
-            "data_age_seconds",
-            "last_tick_age_seconds",
-            "data_stale",
-            "usable_for_live_trading",
-            "usable_for_live_trading_basis",
-            "spread_valid",
-            "spread_quality",
-            "warning",
-            "freshness_reason",
-            "timestamp_ahead_of_wall_clock",
-            "timestamp_in_future",
-            "timestamp_skew_seconds",
-            "timestamp_skew_tolerance_seconds",
-            "timestamp_warning",
-            "quote_source",
-            "quote_source_state",
-            "quote_source_conflict",
-            "send_path_tick_fresh",
-            "send_path_freshness_error",
-            "symbol_info_tick_time_epoch",
-        ):
-            if key in tick_status:
-                result[key] = tick_status[key]
+            "name",
+            "description",
+            "visible",
+            "select",
+            "session_deals",
+            "session_buy_orders",
+            "session_sell_orders",
+            "start_time",
+            "expiration_time",
+        )
+        if getattr(info, key, None) is not None
+    }
+    result["tick"] = tick_status
+    result["inferred_schedule"] = schedule_status
     return result
+
+
+def _short_symbol_status(status: Dict[str, Any]) -> Dict[str, Any]:
+    """Keep what a trader asks first. The full answer also tells how it was found."""
+    tick = status.get("tick") or {}
+    fields = {
+        **status,
+        "quote_as_of": tick.get("quote_as_of"),
+        "quote_age_seconds": tick.get("data_age_seconds"),
+        "timestamp_warning": tick.get("timestamp_warning"),
+    }
+    keys = (
+        "symbol",
+        "symbol_input",
+        "status",
+        "can_open_new_positions",
+        "allowed_direction",
+        "reason",
+        "holiday",
+        "quote_as_of",
+        "quote_age_seconds",
+        "next_open",
+        "next_close",
+        "timestamp_warning",
+    )
+    return {key: fields[key] for key in keys if fields.get(key) is not None}
 
 
 def _symbol_status_heuristic_note(symbol_name: str) -> str:
@@ -893,93 +883,6 @@ def _split_market_status_symbols(symbols: str) -> List[str]:
     return out
 
 
-_SYMBOL_STATUS_SHARED_COMPACT_KEYS = (
-    "heuristic_note",
-    "market_clock",
-    "market_clock_timezone",
-    "authoritative_clock",
-)
-
-
-def _compact_symbol_market_status(row: Dict[str, Any], *, detail: str) -> Dict[str, Any]:
-    if detail == "full":
-        return row
-    keys = (
-        "success",
-        "mode",
-        "symbol",
-        "symbol_input",
-        "source",
-        "timezone",
-        "quote_as_of",
-        "data_age_seconds",
-        "data_stale",
-        "status",
-        "status_source",
-        "status_confidence",
-        "heuristic_note",
-        "usable_for_live_trading",
-        "usable_for_live_trading_basis",
-        "spread_valid",
-        "spread_quality",
-        "quote_source",
-        "quote_source_state",
-        "quote_source_conflict",
-        "send_path_tick_fresh",
-        "send_path_freshness_error",
-        "symbol_info_tick_time_epoch",
-        "warning",
-        "tick_freshness",
-        "freshness_reason",
-        "tick_available",
-        "data_fetched_at",
-        "data_fetched_at_basis",
-        "wall_clock_observed_at",
-        "last_tick_time",
-        "timestamp_in_future",
-        "timestamp_ahead_of_wall_clock",
-        "timestamp_skew_seconds",
-        "timestamp_skew_tolerance_seconds",
-        "timestamp_warning",
-        "market_status",
-        "market_status_reason",
-        "market_status_source",
-        "market_venue",
-        "session_calendar",
-        "holiday",
-        "assumed_closure_start",
-        "assumed_closure_end",
-        "market_clock",
-        "market_clock_timezone",
-        "authoritative_clock",
-        "reason",
-        "message",
-    )
-    return {key: row.get(key) for key in keys if row.get(key) is not None}
-
-
-def _hoist_shared_symbol_status_fields(
-    rows: List[Dict[str, Any]],
-    *,
-    detail: str,
-) -> Dict[str, Any]:
-    """Move identical methodology/clock fields to the basket payload once."""
-    shared: Dict[str, Any] = {}
-    if detail == "full" or len(rows) < 2:
-        return shared
-    for key in _SYMBOL_STATUS_SHARED_COMPACT_KEYS:
-        values = [row.get(key) for row in rows if isinstance(row, dict)]
-        if len(values) != len(rows):
-            continue
-        first = values[0]
-        if first is None or any(value != first for value in values[1:]):
-            continue
-        shared[key] = first
-        for row in rows:
-            row.pop(key, None)
-    return shared
-
-
 def _check_symbol_market_status_batch(
     symbols: List[str],
     *,
@@ -998,7 +901,6 @@ def _check_symbol_market_status_batch(
         try:
             result = _check_symbol_market_status(
                 symbol,
-                detail=detail,
                 timezone_display=timezone_display,
                 gateway=mt5_gateway,
             )
@@ -1012,14 +914,11 @@ def _check_symbol_market_status_batch(
                 failure["error_code"] = result["error_code"]
             errors.append(failure)
             continue
-        # Compact rows deliberately omit the broker permission fields.
         if result.get("can_open_new_positions") is True:
             can_open_count += 1
         elif result.get("can_open_new_positions") is False:
             cannot_open_count += 1
-        rows.append(_compact_symbol_market_status(result, detail=detail))
-
-    shared_fields = _hoist_shared_symbol_status_fields(rows, detail=detail)
+        rows.append(result if detail == "full" else _short_symbol_status(result))
 
     status_counts: Dict[str, int] = {}
     for row in rows:
@@ -1051,8 +950,7 @@ def _check_symbol_market_status_batch(
         "symbols": symbols,
         "data": rows,
         "count": succeeded_count,
-        "errors": errors if errors else None,
-        "failed_items": errors,
+        **({"failed_items": errors} if errors else {}),
         "requested_count": total,
         "succeeded_count": succeeded_count,
         "failed_count": failed_count,
@@ -1063,9 +961,9 @@ def _check_symbol_market_status_batch(
         "allow_partial": bool(allow_partial),
         "summary": summary,
         "status_counts": status_counts,
-        "timezone_context": _symbol_market_status_timezone_context(timezone_display),
-        **shared_fields,
     }
+    if detail == "full":
+        payload["timezone_context"] = _symbol_market_status_timezone_context(timezone_display)
     if failed_count == total:
         payload.update(
             {
@@ -1140,13 +1038,14 @@ def market_status(  # noqa: C901
     region : str, optional
         Filter by region: "us", "europe", "asia", or "all" (default: "all")
     timezone_display : str, optional
-        Time display format: "local" (market's local time), "utc", "server"
-        for MT5 symbol mode, or "auto" (default). Auto uses local exchange
-        time in global mode and broker/server time in symbol mode.
+        Clock for exchange times: "local" (time of the exchange), "utc" or
+        "server", or "auto" (default, the time of the exchange). For symbols
+        it only sets the clock in `timezone_context` of the full answer; all
+        other times are UTC.
     detail : {"compact", "standard", "summary", "full"}, optional
-        Response detail level. `compact`, `standard`, and `summary` use the
-        concise view without per-market messages or upcoming holiday details;
-        `full` preserves them.
+        Only `full` differs. For exchanges it adds messages and upcoming
+        holidays. For symbols it adds how the status was found, the quote,
+        and the trading hours seen in recent bars.
     allow_partial : bool, optional
         For symbol or venue batches, keep usable rows when some lookups fail.
         Set false to return `success=false` unless every lookup succeeds.
@@ -1154,7 +1053,10 @@ def market_status(  # noqa: C901
     Returns
     -------
     dict
-        Response containing:
+        For a symbol, first `status`, `can_open_new_positions`, `allowed_direction`
+        (both, long, short, close_only or none, as the broker allows), `reason`,
+        the time and age of the quote, and `next_open` or `next_close`.
+        For exchanges:
         - `data_fetched_at`: Current UTC time (ISO 8601, `Z` suffix)
         - `day_of_week`: Current day name (e.g., "Tuesday")
         - `summary`: Human-readable summary of market statuses (e.g., "1 market open: NYSE; 3 pre-market: LSE, XETRA, EURONEXT; 5 closed")
@@ -1275,12 +1177,11 @@ def market_status(  # noqa: C901
                 return attach_mt5_source(batch_result, gateway=mt5_gateway)
             result = _check_symbol_market_status(
                 symbol_list[0],
-                detail=detail_mode,
                 timezone_display=timezone_display_mode,
                 gateway=mt5_gateway,
             )
-            if not result.get("error"):
-                result = _compact_symbol_market_status(result, detail=detail_mode)
+            if detail_mode != "full" and not result.get("error"):
+                result = {"success": True, "mode": "symbol", "timezone": "UTC", **_short_symbol_status(result)}
             if symbol_warnings and not result.get("error"):
                 result["warnings"] = symbol_warnings
             return attach_mt5_source(result, gateway=mt5_gateway)

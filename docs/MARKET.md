@@ -129,10 +129,37 @@ mtdata-cli trade_session_context EURUSD --json
 This is the “what is my account and this symbol doing right now?” bundle:
 session, quote, and open or pending exposure. It does not send orders.
 
-For “is this equity venue open?” vs “can I open a *new* position on this
-broker symbol?", `market_status` reports both. `can_open_new_positions` needs
-a live-ready quote and a matching market session. mtdata knows these trading
-hours, all in New York time unless the exchange has its own:
+Can you open a new position on a symbol right now? Ask `market_status`:
+
+```bash
+mtdata-cli market_status --symbol EURUSD
+```
+
+```text
+symbol: EURUSD
+status: probably_open
+can_open_new_positions: true
+allowed_direction: both
+quote_as_of: "2026-12-08T13:20:18Z"
+quote_age_seconds: 12
+next_close: "2026-12-11T22:00:00Z"
+```
+
+- `can_open_new_positions` needs an open market and a quote that is at most a
+  minute old.
+- `allowed_direction` is what your broker allows for this symbol: `both`,
+  `long`, `short`, `close_only`, or `none`.
+- If you cannot open a position, `reason` says why: `weekend`, `holiday`, or
+  `stale_age` for an old quote. `next_open` says when a closed market opens.
+- `status` says *probably* open because MetaTrader does not tell whether a market
+  is open. mtdata concludes it from the quotes and the hours below;
+  `--detail full` shows how.
+
+Give several symbols, separated by commas, to get one row for each. Without a
+symbol, `market_status` lists the stock exchanges.
+
+mtdata knows these trading hours, all in New York time unless the exchange has
+its own:
 
 | Symbol | Closed |
 |--------|--------|
@@ -150,28 +177,24 @@ A symbol counts as a stock only if the broker says so: in its path
 (`Stocks\US`), its exchange field, or a suffix such as `.NAS` or `.DE`. If the
 exchange of a stock is unknown, only the weekend counts as closed. And a live
 quote always wins: while quotes arrive, the market is open, whatever a
-calendar says.
+calendar says. `next_open` and `next_close` are only given for forex pairs, index
+CFDs, and stocks of a known exchange, because the exact hours of other symbols
+differ from broker to broker.
 
-The symbol forms of `market_ticker`, `market_status`, and `market_snapshot`
-share `quote_as_of` as the UTC tick join key. Compact responses keep
-`data_age_seconds` and `usable_for_live_trading` whenever a tick is available;
-healthy compact output omits `data_stale=false`. Use `--detail full` for the
-complete freshness block, including an explicit `data_stale` field.
-Tool-specific aliases such as ticker `time`, status `last_tick_time`, and
-compact snapshot `snapshot.time` remain descriptive views of the same quote
-instant.
+`market_ticker`, `market_status`, and `market_snapshot` give the time of the quote
+as `quote_as_of`, always in UTC. The ticker and the snapshot add
+`usable_for_live_trading`. Use `--detail full` for everything that is known about
+the age of a quote.
 
-A displayed quote can be live while MT5's cached submission tick is unsafe.
-Compact `market_status` keeps `send_path_freshness_error` and the submission
-tick's `symbol_info_tick_time_epoch` when a stream quote replaces it. The
-`quote_source` field identifies the displayed quote; `send_path_tick_fresh`
-checks the cached `mt5.symbol_info_tick` used by order submission.
+MetaTrader keeps a last quote for each symbol, and orders use that one. If it is
+older than the newest quote that mtdata found, `market_status` says
+`reason: submission_tick_not_fresh`. The full answer has the times of both, under
+`tick`.
 
-`market_status` also accepts a comma-separated symbol batch. Mixed results set
-`partial_failure: true` and include requested, succeeded, and failed counts plus
-`failed_items`. Explicit symbol lists on `market_status`, `market_scan`, and
-`market_radar` permit partial results by default (`allow_partial=true`); radar also
-warns and lists `missing_symbols`. Pass `--allow-partial false` when a
+If some symbols of a list cannot be read, the answer has `partial_failure: true`
+and names them in `failed_items`. Explicit symbol lists on `market_status`,
+`market_scan`, and `market_radar` permit partial results by default
+(`allow_partial=true`); radar also warns and lists `missing_symbols`. Pass `--allow-partial false` when a
 pre-trade gate must fail if any requested name is omitted. `market_scan` also
 tracks history and analysis failures in `failed_symbols`, sets
 `ranking_complete=false`, and reports `partial_failure=true`. With

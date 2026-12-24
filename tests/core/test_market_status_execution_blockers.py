@@ -1,4 +1,4 @@
-"""Compact status distinguishes displayed quotes from blocked submission ticks."""
+"""The status distinguishes displayed quotes from blocked submission ticks."""
 
 from datetime import datetime, timezone
 from inspect import unwrap
@@ -7,7 +7,6 @@ from types import SimpleNamespace
 import pytest
 
 from mtdata.core import market_status
-from mtdata.core._mcp_tools import shape_public_tool_output
 
 
 @pytest.mark.parametrize("mode", [True, 1.5, 4.1, "not full", "no longer active", "shortage", []])
@@ -104,9 +103,8 @@ def test_venue_outages_cannot_prove_global_closure(monkeypatch, partial, allow):
     assert "global_status" not in result
 
 
-@pytest.mark.parametrize("detail", ["compact", "full"])
 @pytest.mark.parametrize("old_cached_quote", [False, True])
-def test_symbol_status_preserves_submission_quote_blocker(monkeypatch, detail, old_cached_quote):
+def test_symbol_status_preserves_submission_quote_blocker(monkeypatch, old_cached_quote):
     now = datetime(2026, 7, 30, 12, tzinfo=timezone.utc)
     epoch = now.timestamp()
 
@@ -135,13 +133,14 @@ def test_symbol_status_preserves_submission_quote_blocker(monkeypatch, detail, o
     monkeypatch.setattr(market_status, "datetime", FixedDateTime)
     monkeypatch.setattr(market_status, "broker_now", lambda: now)
     monkeypatch.setattr(market_status, "create_mt5_gateway", lambda **kwargs: gateway)
-    result = unwrap(market_status.market_status)(symbol="BTCUSD", detail=detail)
-    quote = result["tick"] if detail == "full" else result
+    short = unwrap(market_status.market_status)(symbol="BTCUSD")
+    assert short["can_open_new_positions"] is (not old_cached_quote)
+    assert short.get("reason") == ("submission_tick_not_fresh" if old_cached_quote else None)
+    quote = unwrap(market_status.market_status)(symbol="BTCUSD", detail="full")["tick"]
     assert quote["tick_freshness"] == "live"
     assert quote["send_path_tick_fresh"] is (not old_cached_quote)
     assert quote["usable_for_live_trading"] is (not old_cached_quote)
     if old_cached_quote:
-        assert result["reason"] == "submission_tick_not_fresh"
         assert "stale (75.0s old" in quote["send_path_freshness_error"]
         assert quote["send_path_freshness_error"] in quote["warning"]
         assert quote["quote_source"] == "mt5.copy_ticks_range"
@@ -149,10 +148,3 @@ def test_symbol_status_preserves_submission_quote_blocker(monkeypatch, detail, o
         assert quote["usable_for_live_trading_basis"] == "submission_tick_freshness_required"
     else:
         assert "send_path_freshness_error" not in quote
-    if detail == "compact" and old_cached_quote:
-        public = shape_public_tool_output(result, tool_name="market_status", detail=detail)
-        assert public["send_path_tick_fresh"] is False
-        assert public["send_path_freshness_error"] == quote["send_path_freshness_error"]
-        assert public["quote_source"] == "mt5.copy_ticks_range"
-        assert public["symbol_info_tick_time_epoch"] == epoch - 75
-        assert any("stale (75.0s old" in warning["message"] for warning in public["warnings"])

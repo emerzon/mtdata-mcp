@@ -3291,11 +3291,11 @@ def test_optional_sections_keep_measurements_and_clocks():
 
     group = {"group": "ny", "bars": 15, "avg_return_pct": 0., "win_rate_pct": 40., "volatility_pct": .5}
     event = {"title": "Release", "scheduled_at": "2026-01-01T12:00Z", "relative_time": "tomorrow"}
-    session = {"data_stale": False, "data_age_seconds": 0, "usable_for_live_trading": False,
-               "assumed_closure_end": "2026-01-01T12:00Z"}
+    session = {"status": "weekend_closed", "can_open_new_positions": False, "allowed_direction": "long",
+               "quote_as_of": "2026-01-02T22:00Z", "quote_age_seconds": 0, "next_open": "2026-01-04T22:00Z"}
     assert extras.summarize_temporal_payload({"data": [group]})["groups"] == [group]
     assert extras.summarize_news_payload({"upcoming_events": [event]})["upcoming_events"] == [event]
-    assert extras.summarize_session_payload({"symbol_status": session}) == session
+    assert extras.summarize_session_payload({"success": True, "mode": "symbol", **session}) == session
 
 
 def test_scalping_barrier_summary_preserves_ticks():

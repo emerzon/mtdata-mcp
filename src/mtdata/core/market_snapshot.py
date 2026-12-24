@@ -544,6 +544,7 @@ def _snapshot_summary_payload(sections: Dict[str, Any]) -> Dict[str, Any]:  # no
             "heuristic_note",
             "is_tradable",
             "can_open_new_positions",
+            "allowed_direction",
             "trade_mode_allows_opening",
             "reason",
         ):

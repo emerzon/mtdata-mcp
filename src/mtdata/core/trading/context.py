@@ -349,7 +349,6 @@ def _trade_session_tradability(symbol: str) -> Dict[str, Any]:
     try:
         result = _check_symbol_market_status(
             symbol,
-            detail="compact",
             timezone_display="utc",
         )
     except Exception as exc:

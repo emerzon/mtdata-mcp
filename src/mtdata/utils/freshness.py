@@ -12,9 +12,16 @@ from ..shared.market_sessions import MARKET_SESSIONS, holiday_name, session_on
 from ..shared.symbols import (
     EQUITY_BROKER_SUFFIXES,
     is_probably_crypto_symbol,
+    is_probably_forex_symbol,
     is_probably_fx_session_symbol,
 )
-from .time import as_utc, bar_close_epoch, format_epoch_utc, pc_clock_warning
+from .time import (
+    as_utc,
+    bar_close_epoch,
+    format_datetime_utc,
+    format_epoch_utc,
+    pc_clock_warning,
+)
 
 QUOTE_LIVE_SECONDS = 10
 # The oldest quote that an order may use. A price that did not change for half a minute is still the
@@ -160,10 +167,10 @@ def _symbol_detail(symbol_info: Any, field: str) -> Any:
 
 
 def _trading_schedule(symbol: Any, symbol_info: Any = None) -> tuple[str, Optional[str]]:
-    """Tell which hours a symbol trades: crypto, stock (with its exchange), index or forex.
+    """Tell which hours a symbol trades: crypto, stock (with its exchange), index, forex or weekdays.
 
-    A symbol is a stock only if the broker says so. Forex hours also stand for everything unknown: they
-    claim no more than that nothing trades on weekends.
+    A symbol is a stock only if the broker says so. Metals and everything unknown trade on weekdays: they get
+    forex hours, which claim no more than that nothing trades on weekends.
     """
     name = str(symbol or "").strip().upper()
     if symbol_info is None:
@@ -183,12 +190,12 @@ def _trading_schedule(symbol: Any, symbol_info: Any = None) -> tuple[str, Option
     if is_probably_crypto_symbol(name) or "CRYPTO" in details or _ALL_WEEK.search(f"{name} {details}"):
         return "crypto", None
     if re.search(r"[._-]24$", name):
-        return "forex", None  # A stock with extended hours on weekdays. Its exact pauses are unknown.
+        return "weekdays", None  # A stock with extended hours. Its exact pauses are unknown.
     if _INDEX_WORDS.search(path) or not _STOCK_WORDS.search(path):  # A stock can be described as a metal or index fund.
         if _INDEX_WORDS.search(details) or not path and _INDEX_NAME.fullmatch(name):
             return "index", None
         if is_probably_fx_session_symbol(name, path=path):
-            return "forex", None
+            return "forex" if is_probably_forex_symbol(name) else "weekdays", None
 
     venue = next((venue for hint, venue in _VENUE_BY_TEXT.items() if _says(hint)), None)
     if venue is None and (ticker := re.fullmatch(r"(.+)[._-]([A-Z0-9]+)", name)):
@@ -199,7 +206,7 @@ def _trading_schedule(symbol: Any, symbol_info: Any = None) -> tuple[str, Option
         _STOCK_WORDS.search(details) or _symbol_detail(symbol_info, "trade_calc_mode") in _STOCK_CALC_MODES
     ):
         venue = "NYSE"
-    return ("stock", venue) if venue else ("forex", None)
+    return ("stock", venue) if venue else ("weekdays", None)
 
 
 def _trading_hours(schedule: str, venue: Optional[str], first: date, last: date) -> TradingHours:
@@ -209,8 +216,8 @@ def _trading_hours(schedule: str, venue: Optional[str], first: date, last: date)
     for offset in range((last - first).days + 1):
         session = session_on(MARKET_SESSIONS[venue]["exchange_calendar"], first + timedelta(days=offset))
         if session is not None:
-            breaks = session.lunch or (session.closes, session.closes)
-            hours += [(session.opens, breaks[0]), (breaks[1], session.closes)]
+            edges = [session.opens, *(session.lunch or ()), session.closes]
+            hours += zip(edges[::2], edges[1::2])
     return [(opened.astimezone(timezone.utc), closed.astimezone(timezone.utc)) for opened, closed in hours]
 
 
@@ -255,6 +262,19 @@ def _closure_now(symbol: Any, moment: datetime, symbol_info: Any) -> Optional[_C
     if name:
         return _Closure(*window, "holiday", "standard_forex_holidays", holiday=name)
     return _Closure(*window, "weekend", "standard_weekend_hours")
+
+
+def next_open_or_close(symbol: Any, *, now_epoch: float, symbol_info: Any = None) -> dict[str, str]:
+    """Return next_open of a closed market or next_close of an open one, if its exact hours are known."""
+    schedule, venue = _trading_schedule(symbol, symbol_info)
+    if schedule in {"crypto", "weekdays"}:
+        return {}
+    now = datetime.fromtimestamp(float(now_epoch), tz=timezone.utc)
+    hours = _trading_hours(schedule, venue, now.date() - timedelta(days=14), now.date() + timedelta(days=14))
+    if pause := _closure_at(now, hours):
+        return {"next_open": format_datetime_utc(pause[1])}
+    opens = {opened for opened, _closed in hours}  # A forex day ends when the next one begins. That is no close.
+    return {"next_close": format_datetime_utc(min(c for _opened, c in hours if c > now and c not in opens))}
 
 
 def freshness_hole_explained_by_session(

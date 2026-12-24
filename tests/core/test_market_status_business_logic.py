@@ -50,41 +50,6 @@ def test_market_status_tool_supports_detail_contract() -> None:
     )
 
 
-def test_symbol_batch_hoists_shared_heuristic_and_clock(monkeypatch) -> None:
-    note = (
-        "Symbol status is inferred from MT5 trade_mode, tick freshness, "
-        "and recent broker M1 candles; it is not an exchange-calendar guarantee."
-    )
-
-    def fake_status(symbol, **kwargs):
-        return {
-            "symbol": symbol,
-            "status": "open",
-            "heuristic_note": note,
-            "market_clock": "2026-01-02T12:00:00Z",
-            "market_clock_timezone": "UTC",
-            "authoritative_clock": "utc",
-            "tick_freshness": "live",
-            "can_open_new_positions": True,
-        }
-
-    monkeypatch.setattr(market_status_mod, "_check_symbol_market_status", fake_status)
-
-    result = market_status_mod._check_symbol_market_status_batch(
-        ["EURUSD", "GBPUSD"],
-        detail="compact",
-        timezone_display="utc",
-        gateway=object(),
-    )
-
-    assert result["heuristic_note"] == note
-    assert result["market_clock"] == "2026-01-02T12:00:00Z"
-    assert result["authoritative_clock"] == "utc"
-    assert all("heuristic_note" not in row for row in result["data"])
-    assert all("market_clock" not in row for row in result["data"])
-    assert [row["symbol"] for row in result["data"]] == ["EURUSD", "GBPUSD"]
-
-
 def test_symbol_batch_reports_partial_failure_counts(monkeypatch) -> None:
     def fake_status(symbol, **kwargs):
         if symbol == "BAD":
@@ -396,7 +361,7 @@ def test_market_status_symbol_mode_reports_heuristic_status(monkeypatch) -> None
         lambda **kwargs: GatewayWithEmptySchedule(),
     )
 
-    result = raw(symbol="EUR/USD", timezone_display="utc")
+    result = raw(symbol="EUR/USD", timezone_display="utc", detail="full")
 
     assert result["mode"] == "symbol"
     assert result["symbol"] == "EURUSD"
@@ -412,21 +377,15 @@ def test_market_status_symbol_mode_reports_heuristic_status(monkeypatch) -> None
     assert "FX weekly sessions typically run Sun 17:00-Fri 17:00" in result[
         "heuristic_note"
     ]
-    assert result["usable_for_live_trading"] is True
-    assert "is_tradable" not in result
-    assert "tradable_now" not in result
-    assert "can_open_new_positions" not in result
-    assert "trade_mode_allows_opening" not in result
+    assert result["tick"]["usable_for_live_trading"] is True
+    assert result["is_tradable"] is result["tradable_now"] is result["can_open_new_positions"] is True
     assert result["tick_freshness"] == "live"
-    assert result["tick_available"] is True
+    assert result["tick"]["tick_available"] is True
     assert result["data_fetched_at"] == "2024-01-02T12:00:00Z"
-    assert result["quote_as_of"] == "2024-01-02T12:00:00Z"
-    assert result["last_tick_time"] == "2024-01-02T12:00:00Z"
-    assert result["data_age_seconds"] == 0.0
-    assert result["market_clock"] == "2024-01-02T12:00:00Z"
-    assert result["market_clock_timezone"] == "UTC"
-    assert result["authoritative_clock"] in {"server", "utc"}
-    assert "timezone_context" not in result
+    assert result["tick"]["quote_as_of"] == "2024-01-02T12:00:00Z"
+    assert result["tick"]["data_age_seconds"] == 0.0
+    assert result["timezone_context"]["market_now"] == "2024-01-02T12:00:00Z"
+    assert result["timezone_context"]["status_timezone"] == "UTC"
 
 
 def test_market_status_symbol_timezone_context_labels_server_clock(monkeypatch) -> None:
@@ -527,15 +486,11 @@ def test_market_status_blocks_new_entries_when_tick_timestamp_is_unsafe(monkeypa
     result = raw(symbol="EURUSD", detail="full")
 
     assert compact["status"] == "quote_not_live_ready"
-    assert compact["usable_for_live_trading"] is False
-    assert "is_tradable" not in compact
-    assert "tradable_now" not in compact
-    assert compact["tick_freshness"] == "clock_skew"
-    assert compact["freshness_reason"] == "future_timestamp"
-    assert compact["timestamp_in_future"] is True
-    assert compact["data_fetched_at"] == compact["wall_clock_observed_at"]
-    assert compact["last_tick_time"] > compact["data_fetched_at"]
-    assert compact["data_fetched_at_basis"] == "wall_clock"
+    assert compact["can_open_new_positions"] is False
+    assert compact["reason"] == "future_timestamp"
+    assert "15 s ahead of the PC clock" in compact["timestamp_warning"]
+    assert result["tick_freshness"] == "clock_skew"
+    assert result["tick"]["timestamp_in_future"] is True
     assert result["status"] == "quote_not_live_ready"
     assert result["trade_mode_allows_opening"] is True
     assert result["can_open_new_positions"] is False
@@ -626,10 +581,10 @@ def test_market_status_symbol_mode_honors_timezone_display(monkeypatch) -> None:
         "utc": ("2024-01-02T12:00:00Z", "UTC", "utc"),
     }
     for display, (clock, tz_name, authority) in expected.items():
-        result = raw(symbol="EURUSD", timezone_display=display)
-        assert result["market_clock"] == clock
-        assert result["market_clock_timezone"] == tz_name
-        assert result["authoritative_clock"] == authority
+        context = raw(symbol="EURUSD", timezone_display=display, detail="full")["timezone_context"]
+        assert context["market_now"] == clock
+        assert context["status_timezone"] == tz_name
+        assert context["authoritative_clock"] == authority
 
 
 def test_market_status_symbol_mode_handles_bool_like_trade_and_schedule(monkeypatch) -> None:
@@ -665,6 +620,7 @@ def test_market_status_symbol_mode_handles_bool_like_trade_and_schedule(monkeypa
                 "can_open_new_positions": BoolLike(),
                 "is_tradable": BoolLike(),
                 "status": "open",
+                "allowed_direction": "both",
             "trade_mode_label": "Full",
         },
     )
@@ -682,7 +638,6 @@ def test_market_status_symbol_mode_handles_bool_like_trade_and_schedule(monkeypa
 
     result = market_status_mod._check_symbol_market_status(
         "EURUSD",
-        detail="summary",
         gateway=Gateway(),
     )
 
@@ -781,10 +736,7 @@ def test_market_status_symbol_mode_blocks_weekend_opening(monkeypatch) -> None:
 
     assert result["status"] == "weekend_closed"
     assert result["reason"] == "weekend"
-    assert result["usable_for_live_trading"] is False
-    assert "is_tradable" not in result
-    assert "can_open_new_positions" not in result
-    assert "trade_mode_allows_opening" not in result
+    assert result["can_open_new_positions"] is False
     assert "message" not in result
 
 
@@ -824,9 +776,7 @@ def test_market_status_uses_standard_weekend_boundary_for_index_cfd(monkeypatch)
     result = raw(symbol="US30")
 
     assert result["status"] == "weekend_closed"
-    assert result["usable_for_live_trading"] is False
-    assert "is_tradable" not in result
-    assert "can_open_new_positions" not in result
+    assert result["can_open_new_positions"] is False
 
 
 def test_close_only_symbol_remains_tradable_but_cannot_open() -> None:
@@ -879,12 +829,10 @@ def test_market_status_symbol_mode_allows_crypto_on_weekend(monkeypatch) -> None
     monkeypatch.setattr(market_status_mod, "broker_now", lambda: FixedDateTime.now(timezone.utc))
     monkeypatch.setattr(market_status_mod, "create_mt5_gateway", lambda **kwargs: Gateway())
 
-    result = raw(symbol="BTCUSD")
+    result = raw(symbol="BTCUSD", detail="full")
 
     assert result["status"] == "quote_not_live_ready"
-    assert result["usable_for_live_trading"] is False
-    assert "trade_mode_allows_opening" not in result
-    assert "can_open_new_positions" not in result
+    assert result["can_open_new_positions"] is False
     assert result["tick_freshness"] == "delayed"
     assert "FX weekly sessions" not in result["heuristic_note"]
 
@@ -921,9 +869,7 @@ def test_market_status_symbol_mode_allows_fx_after_sunday_open(monkeypatch) -> N
     result = raw(symbol="EURUSD")
 
     assert result["status"] == "quote_not_live_ready"
-    assert result["usable_for_live_trading"] is False
-    assert "can_open_new_positions" not in result
-    assert "trade_mode_allows_opening" not in result
+    assert result["can_open_new_positions"] is False
 
 
 def test_market_status_symbol_mode_uses_recent_candles_for_weekend_session(
@@ -1033,7 +979,7 @@ def test_market_status_symbol_mode_prefers_closed_session_over_stale_age(
         },
     )
 
-    result = raw(symbol="TSLA.NAS")
+    result = raw(symbol="TSLA.NAS", detail="full")
 
     assert result["status"] == "session_closed"
     assert result["reason"] == "outside_regular_session"

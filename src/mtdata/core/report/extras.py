@@ -104,29 +104,16 @@ def summarize_session_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         return {"error": payload.get("error")}
     keep = (
         "status",
-        "state",
-        "mode",
-        "tradable",
-        "usable_for_live_trading",
-        "data_stale",
-        "data_age_seconds",
-        "assumed_closure_end",
-        "is_open",
-        "session",
+        "can_open_new_positions",
+        "allowed_direction",
+        "reason",
+        "holiday",
+        "quote_as_of",
+        "quote_age_seconds",
         "next_open",
         "next_close",
-        "timezone",
-        "symbol",
-        "reason",
-        "message",
     )
-    out = {key: payload[key] for key in keep if not _empty(payload.get(key))}
-    symbol_status = payload.get("symbol_status")
-    if isinstance(symbol_status, dict):
-        nested = summarize_session_payload(symbol_status)
-        if nested and "error" not in nested:
-            out.update({key: value for key, value in nested.items() if key not in out})
-    return out or {"status": payload.get("status") or "unknown"}
+    return {key: payload[key] for key in keep if payload.get(key) is not None}
 
 
 def summarize_temporal_payload(payload: Dict[str, Any], *, limit: int = 6) -> Dict[str, Any]:

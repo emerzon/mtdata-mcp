@@ -1,0 +1,119 @@
+"""The short answer of market_status says first whether a position can be opened, and in which direction."""
+
+from inspect import unwrap
+
+import pytest
+
+from mtdata.core._mcp_tools import shape_public_tool_output
+from mtdata.core.market_status import market_status
+from tests._terminal import Terminal
+
+PATHS = {
+    "EURUSD": "Forex\\Majors", "US500": "Indices", "TSLA.NAS": "Stocks\\US", "ETHUSD": "Crypto", "XAUUSD": "Metals",
+}
+SHORT_FIELDS = {
+    "success", "symbol", "status", "can_open_new_positions", "allowed_direction", "reason", "holiday",
+    "quote_as_of", "quote_age_seconds", "next_open", "next_close", "source",
+}
+
+
+def _status(monkeypatch, now: str, detail: str = "compact", **symbols):
+    terminal = Terminal(now).add("BTCUSD", path="Crypto")
+    for name, info in symbols.items():
+        terminal.add(name, **info)
+    terminal.install(monkeypatch, server_tz="America/New_York+7")
+    answer = unwrap(market_status)(symbol=",".join(symbols), detail=detail)
+    return shape_public_tool_output(answer, tool_name="market_status", detail=detail)
+
+
+def test_the_answer_holds_what_a_trader_asks_and_nothing_twice(monkeypatch):
+    quoted = {"path": PATHS["EURUSD"], "last_quote": "2026-12-08 13:20:18"}
+    assert _status(monkeypatch, "2026-12-08 13:20:30", EURUSD=quoted) == {
+        "success": True,
+        "symbol": "EURUSD",
+        "status": "probably_open",
+        "can_open_new_positions": True,
+        "allowed_direction": "both",
+        "quote_as_of": "2026-12-08T13:20:18Z",
+        "quote_age_seconds": 12.0,
+        "next_close": "2026-12-11T22:00:00Z",
+        "source": {"provider": "mt5"},
+    }
+
+
+@pytest.mark.parametrize(("trade_mode", "status", "can_open", "direction"), [
+    (0, "disabled", False, "none"),
+    (1, "probably_open", True, "long"),
+    (2, "probably_open", True, "short"),
+    (3, "close_only", False, "close_only"),
+    (4, "probably_open", True, "both"),
+])
+def test_limits_of_the_broker_show(monkeypatch, trade_mode, status, can_open, direction):
+    answer = _status(monkeypatch, "2026-12-08 13:20", EURUSD={"path": PATHS["EURUSD"], "trade_mode": trade_mode})
+    assert (answer["status"], answer["can_open_new_positions"], answer["allowed_direction"]) == (
+        status, can_open, direction)
+
+
+@pytest.mark.parametrize(("now", "last_quote", "symbol", "reason", "next_open"), [
+    ("2026-12-12 12:00", "2026-12-11 21:59:59", "EURUSD", "weekend", "2026-12-13T22:00:00Z"),
+    ("2026-12-25 12:00", "2026-12-24 21:59:59", "EURUSD", "holiday", "2026-12-27T22:00:00Z"),
+    ("2026-12-08 22:20", "2026-12-08 21:59:59", "US500", "daily_break", "2026-12-08T23:00:00Z"),
+    ("2026-12-08 13:20", "2026-12-07 20:59:59", "TSLA.NAS", "outside_regular_session", "2026-12-08T14:30:00Z"),
+])
+def test_a_closed_market_says_why_and_until_when(monkeypatch, now, last_quote, symbol, reason, next_open):
+    answer = _status(monkeypatch, now, **{symbol: {"path": PATHS[symbol], "last_quote": last_quote}})
+    assert answer["can_open_new_positions"] is False
+    assert (answer["reason"], answer["next_open"]) == (reason, next_open)
+    assert "next_close" not in answer and "warnings" not in answer
+
+
+@pytest.mark.parametrize(("now", "symbol", "next_close"), [
+    ("2026-12-06 23:00", "EURUSD", "2026-12-11T22:00:00Z"),
+    ("2026-12-24 12:00", "EURUSD", "2026-12-24T22:00:00Z"),
+    ("2026-12-07 23:30", "US500", "2026-12-08T22:00:00Z"),
+    ("2026-11-27 15:00", "TSLA.NAS", "2026-11-27T18:00:00Z"),
+    ("2026-12-12 12:00", "ETHUSD", None),
+    ("2026-12-08 13:20", "XAUUSD", None),
+])
+def test_an_open_market_says_when_it_closes(monkeypatch, now, symbol, next_close):
+    answer = _status(monkeypatch, now, **{symbol: {"path": PATHS[symbol]}})
+    assert answer["can_open_new_positions"] is True
+    assert answer.get("next_close") == next_close
+
+
+def test_no_opening_is_named_if_the_hours_are_not_known_exactly(monkeypatch):
+    gold = {"path": PATHS["XAUUSD"], "last_quote": "2026-12-11 21:54"}
+    answer = _status(monkeypatch, "2026-12-12 12:00", XAUUSD=gold)
+    assert (answer["status"], answer["reason"]) == ("weekend_closed", "weekend")
+    assert "next_open" not in answer
+
+
+def test_an_old_quote_stands_with_its_age(monkeypatch):
+    answer = _status(monkeypatch, "2026-12-08 13:20", EURUSD={"path": PATHS["EURUSD"], "last_quote": "2026-12-08 13:10"})
+    assert (answer["status"], answer["reason"]) == ("quote_not_live_ready", "stale_age")
+    assert answer["quote_age_seconds"] == 600
+    assert "next_open" not in answer and "next_close" not in answer
+
+
+def test_every_row_of_a_list_says_whether_a_position_can_be_opened(monkeypatch):
+    answer = _status(
+        monkeypatch, "2026-12-08 13:20",
+        **{
+            "EURUSD": {"path": PATHS["EURUSD"], "trade_mode": 1},
+            "US500": {"path": PATHS["US500"]},
+            "TSLA.NAS": {"path": PATHS["TSLA.NAS"], "last_quote": "2026-12-07 20:59:59"},
+        },
+    )
+    assert [(row["symbol"], row["can_open_new_positions"], row["allowed_direction"]) for row in answer["data"]] == [
+        ("EURUSD", True, "long"), ("US500", True, "both"), ("TSLA.NAS", False, "both"),
+    ]
+    assert set().union(*answer["data"]) <= SHORT_FIELDS
+    assert set(answer) == {"success", "data", "source"}
+
+
+def test_the_full_answer_tells_how_the_status_was_found(monkeypatch):
+    answer = _status(monkeypatch, "2026-12-08 13:20", "full", EURUSD={"path": PATHS["EURUSD"], "trade_mode": 1})
+    assert answer["status_source"] == "trade_mode_and_tick_freshness"
+    assert answer["heuristic_note"] and answer["inferred_schedule"] and answer["trade_mode_label"]
+    assert answer["tick"]["usable_for_live_trading"] is True
+    assert (answer["allowed_direction"], answer["next_close"]) == ("long", "2026-12-11T22:00:00Z")
