@@ -507,11 +507,17 @@ def load_environment(*, force: bool = False) -> bool:
         loaded = False
         env_path = find_env_file()
         if env_path is not None:
-            from dotenv import load_dotenv
+            from dotenv import dotenv_values, load_dotenv
 
             if not env_path.is_file():
                 raise ValueError(f"MTDATA_ENV_FILE names no file: {env_path}")
             try:
+                # Clients pass a blank text for what the user has left out of a form. It must not hide a limit or the
+                # account in the file. Only the switch for trading counts if it is blank: it blocks orders then.
+                for name, value in dotenv_values(env_path).items():
+                    is_blank = name in os.environ and not os.environ[name].strip()
+                    if value and is_blank and name != "MTDATA_TRADING_ENABLED":
+                        del os.environ[name]
                 loaded = load_dotenv(env_path, override=force)
             except (OSError, UnicodeDecodeError) as exc:
                 raise ValueError(f"The settings in {env_path} could not be read; save the file as UTF-8. {exc}") from None

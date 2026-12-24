@@ -15,7 +15,8 @@ Never commit real credentials. Keep `.env` local.
 ## Where the settings come from
 
 Variables of the process, such as the `env` block of an MCP client, come first. A
-file adds those that are missing there. mtdata reads the first of these files:
+file adds those that are missing or blank there. mtdata reads the first of these
+files:
 
 1. the one that `MTDATA_ENV_FILE` names, with its full path;
 2. the nearest `.env` in the folders above the program, which is the one in a

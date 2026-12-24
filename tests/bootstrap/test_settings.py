@@ -85,6 +85,28 @@ def test_a_blank_setting_counts_as_not_set(env_file, name):
     assert mt5_config.credential_state() == "none"
 
 
+def test_a_blank_process_variable_does_not_hide_the_settings_file(env_file, monkeypatch):
+    """Clients pass a blank text for what a user leaves out of a form. The limits and the account in the file got lost."""
+    values = {
+        "MTDATA_TRADE_GUARDRAILS_ENABLED": "1", "MTDATA_TRADE_MAX_VOLUME": "0.5",
+        "MT5_LOGIN": "123", "MT5_PASSWORD": "secret", "MT5_SERVER": "Demo",
+    }
+    for name in values:
+        monkeypatch.setenv(name, "")
+    env_file("\n".join(f"{name}={value}" for name, value in values.items()))
+
+    assert (trade_guardrails_config.enabled, trade_guardrails_config.max_volume) == (True, 0.5)
+    assert mt5_config.credential_state() == "complete"
+
+
+def test_a_blank_switch_for_trading_blocks_orders_whatever_the_file_says(env_file, monkeypatch):
+    monkeypatch.setenv("MTDATA_TRADING_ENABLED", "")
+    env_file("MTDATA_TRADING_ENABLED=1")
+
+    assert trade_guardrails_config.trading_enabled is False
+    assert "MTDATA_TRADING_ENABLED is blank" in trade_guardrails_config.problem
+
+
 @pytest.mark.parametrize("variables", [
     {"MTDATA_TRADE_GUARDRAILS_ENABLED": ""}, {"MTDATA_TRADE_MAX_VOLUME": "0,5"}, {"MT5_LOGIN": "x"},
 ])

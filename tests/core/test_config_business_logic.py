@@ -309,37 +309,17 @@ def test_load_environment_activates_guardrail_kill_switch_on_reload_failure(monk
     assert fail_closed_calls == ["invalid guardrail policy"]
 
 
-def test_load_environment_force_reload_overrides_dotenv(monkeypatch):
-    calls = []
-
+def test_only_a_forced_reload_prefers_the_file_to_process_variables(monkeypatch, tmp_path):
+    file = tmp_path / "my.env"
+    file.write_text("MTDATA_TRADE_MAX_VOLUME=0.5", encoding="utf-8")
+    monkeypatch.setenv("MTDATA_ENV_FILE", str(file))
+    monkeypatch.setenv("MTDATA_TRADE_MAX_VOLUME", "2")
     monkeypatch.setattr(cfg, "_ENV_LOADED", False)
-    monkeypatch.setitem(
-        sys.modules,
-        "dotenv",
-        SimpleNamespace(
-            load_dotenv=lambda path=None, override=False: calls.append((path.name, override)) or True,
-        ),
-    )
-    monkeypatch.setattr(
-        cfg,
-        "mt5_config",
-        SimpleNamespace(reload_from_env=lambda **kwargs: None),
-    )
-    monkeypatch.setattr(
-        cfg,
-        "trade_guardrails_config",
-        SimpleNamespace(reload_from_env=lambda: None),
-    )
-    monkeypatch.setattr(
-        cfg,
-        "news_embeddings_config",
-        SimpleNamespace(reload_from_env=lambda: None),
-    )
 
-    loaded = cfg.load_environment(force=True)
-
-    assert loaded is True
-    assert calls == [("settings.env", True)]
+    assert cfg.load_environment() is True
+    assert cfg.trade_guardrails_config.max_volume == 2.0
+    assert cfg.load_environment(force=True) is True
+    assert cfg.trade_guardrails_config.max_volume == 0.5
 
 
 def test_an_unreadable_settings_file_is_named_and_can_be_corrected(monkeypatch, tmp_path):
