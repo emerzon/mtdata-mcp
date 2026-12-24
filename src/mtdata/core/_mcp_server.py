@@ -58,14 +58,14 @@ class ToolServer(FastMCP):
                 raise ValueError(_unknown_names(unknown, known, model))
             # A request model checks its fields itself, and accepts more spellings than their types, such as side=long.
             if model is None:
-                given = _checked_values(tool.fn_metadata.arg_model, given)
+                given = checked_values(tool.fn_metadata.arg_model, given)
         except ValueError as exc:
             as_json = parse_bool_like(arguments.get("json")) is True
             return mcp_result({**refusal(exc, operation=name), **details}, as_json=as_json)
         return await tool.fn(**given)
 
 
-def _checked_values(declared: type[BaseModel], given: Mapping[str, Any]) -> dict[str, Any]:
+def checked_values(declared: type[BaseModel], given: Mapping[str, Any]) -> dict[str, Any]:
     """Check values against the parameters of a tool that has no request model, and convert them."""
     checked = declared.model_validate(given)
     names = {key: field.alias or key for key, field in declared.model_fields.items()}
