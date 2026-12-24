@@ -1243,7 +1243,6 @@ class TestGetTick:
             "mid": 1.15,
             "spread_pips": 1000.0,
             "time": "1970-01-01T00:01:40Z",
-            "time_epoch": 100.0,
             "timezone": "UTC",
             "freshness_state": "stale",
             "data_age_seconds": 10.0,
@@ -1258,7 +1257,6 @@ class TestGetTick:
         assert res["mid"] == 1.15
         assert res["symbol"] == "EURUSD"
         assert res["time"] == "1970-01-01T00:01:40Z"
-        assert res["time_epoch"] == 100.0
         assert "freshness_state" not in res
         assert res["usable_for_live_trading"] is False
         assert res["warnings"][0]["code"] == "data_stale"

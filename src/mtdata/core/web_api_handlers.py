@@ -15,15 +15,10 @@ from ..utils.utils import parse_kv_or_json
 from ._mcp_tools import shape_public_tool_output
 from .data.requests import DataFetchCandlesRequest
 from .data.use_cases import run_data_fetch_candles
-from .mt5_gateway import create_mt5_gateway
 from .tool_calling import resolve_sync_tool_result
 from .web_api_errors import http_error, require_success
 
 _MAX_DENOISE_PARAMS_CHARS = 4096
-
-
-def _require_mt5_connection() -> None:
-    create_mt5_gateway().ensure_connection()
 
 
 def _history_denoise_bool(value: Any, *, field_name: str) -> bool:
@@ -423,7 +418,6 @@ def get_history_response(  # noqa: C901
     if limit is not None:
         request_values["limit"] = limit
     request = DataFetchCandlesRequest(**request_values)
-    _require_mt5_connection()
     result = require_success(
         run_data_fetch_candles(
             request,
@@ -544,7 +538,6 @@ def get_tick_response(
     if detail != "full" and isinstance(shaped, dict):
         # The tick endpoint feeds chart cursors, so retain its single display
         # timestamp without restoring generic quote telemetry.
-        for key in ("time", "time_epoch"):
-            if result.get(key) not in (None, ""):
-                shaped[key] = result[key]
+        if result.get("time"):
+            shaped["time"] = result["time"]
     return shaped

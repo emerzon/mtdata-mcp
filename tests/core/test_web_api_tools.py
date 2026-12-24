@@ -16,8 +16,6 @@ from mtdata.core.web_api_tools import (
     DEDICATED_UI_TOOLS,
     INTENTIONAL_OMIT_TOOLS,
     MUTATING_TOOLS,
-    TOOL_CATALOG_CATEGORIES,
-    TOOL_CATALOG_DETAILS,
     TOOLS_CATALOG_DEFAULT_LIMIT,
     classify_tool_surface,
     coverage_inventory_rows,
@@ -141,26 +139,6 @@ class TestListAndInvoke:
         assert payload["detail_level"] == "compact"
         assert payload["pagination"]["limit"] == TOOLS_CATALOG_DEFAULT_LIMIT
 
-    def test_list_tools_rejects_unknown_category(self):
-        with pytest.raises(HTTPException) as exc:
-            list_tools_for_webapi(category="tradng")
-        assert exc.value.status_code == 422
-        _assert_error_envelope(
-            exc.value.detail, error_code="tool_param_error", operation="tools_list"
-        )
-        details = exc.value.detail["details"]
-        assert details["parameter"] == "category"
-        assert "trading" in details["valid_values"]
-        assert details["suggestion"] == "trading"
-
-    def test_list_tools_rejects_unknown_detail(self):
-        with pytest.raises(HTTPException) as exc:
-            list_tools_for_webapi(detail="verbose")
-        assert exc.value.status_code == 422
-        details = exc.value.detail["details"]
-        assert details["parameter"] == "detail"
-        assert set(details["valid_values"]) == set(TOOL_CATALOG_DETAILS)
-
     def test_list_tools_valid_filter_with_no_matches_is_empty(self):
         payload = list_tools_for_webapi(category="trading", search="zzz_no_such_tool")
         assert payload["success"] is True
@@ -176,14 +154,6 @@ class TestListAndInvoke:
         assert "data_fetch_candles" in names
         assert "forecast_generate" in names
         assert all("input_schema" not in row for row in payload["tools"])
-
-    def test_get_tool_rejects_unknown_detail(self):
-        with pytest.raises(HTTPException) as exc:
-            get_tool_for_webapi("trade_place", detail="verbose")
-        assert exc.value.status_code == 422
-        details = exc.value.detail["details"]
-        assert details["parameter"] == "detail"
-        assert set(details["valid_values"]) == set(TOOL_CATALOG_DETAILS)
 
     def test_list_tools_pages_compact_catalog(self):
         first = list_tools_for_webapi(limit=2, offset=0)
@@ -435,7 +405,6 @@ class TestWebApiRoutes:
         body = res.json()
         assert body["count"] == 0
         assert body["tools"] == []
-        assert "trading" in TOOL_CATALOG_CATEGORIES
 
     def test_get_tool_detail_route(self):
         res = self.client.get("/api/v1/tools/tools_list")

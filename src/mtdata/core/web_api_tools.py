@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import copy
-import difflib
 import inspect
 import logging
 from typing import (
@@ -13,13 +12,11 @@ from typing import (
     List,
     Literal,
     Optional,
-    Sequence,
     get_args,
     get_origin,
     get_type_hints,
 )
 
-from fastapi import HTTPException
 from mcp.server.fastmcp.utilities.func_metadata import func_metadata
 from pydantic import BaseModel, ValidationError
 from typing_extensions import is_typeddict
@@ -33,7 +30,6 @@ from ..shared.tool_categories import TOOL_CATEGORY_IDS
 from ..shared.tool_policy import LIVE_TRADE_MUTATION_TOOLS, LIVE_TRADE_MUTATION_WARNING
 from ..utils.coercion import UNPARSED_BOOL, parse_strict_bool
 from ._mcp_tools import (
-    TOOL_CATALOG_DETAIL_MODES,
     _callable_exposes_kwarg,
     _coerce_kwargs_for_callable,
     _prepare_public_tool_call,
@@ -59,8 +55,6 @@ logger = logging.getLogger(__name__)
 
 ToolCatalogCategory = Literal[*TOOL_CATEGORY_IDS]
 ToolCatalogDetail = Literal["compact", "standard", "full"]
-TOOL_CATALOG_CATEGORIES = TOOL_CATEGORY_IDS
-TOOL_CATALOG_DETAILS = get_args(ToolCatalogDetail)
 TOOLS_CATALOG_DEFAULT_LIMIT = 20
 TOOLS_CATALOG_MAX_LIMIT = 1000
 
@@ -219,111 +213,6 @@ def tool_safety_meta(name: str) -> Dict[str, Any]:
     return meta
 
 
-def _invalid_catalog_query_error(
-    *,
-    parameter: str,
-    value: str,
-    valid: Sequence[str],
-    operation: str,
-) -> HTTPException:
-    valid_values = [str(item) for item in valid]
-    requested = str(value or "").strip()
-    matches = difflib.get_close_matches(requested, valid_values, n=1, cutoff=0.5)
-    suggestion = matches[0] if matches else None
-    message = (
-        f"Invalid {parameter} '{requested}'. "
-        f"Valid values: {', '.join(valid_values)}."
-    )
-    if suggestion:
-        message += f" Did you mean '{suggestion}'?"
-    details: Dict[str, Any] = {
-        "parameter": parameter,
-        "value": requested,
-        "valid_values": valid_values,
-    }
-    if suggestion:
-        details["suggestion"] = suggestion
-    return http_error(
-        message,
-        code="tool_param_error",
-        operation=operation,
-        details=details,
-    )
-
-
-def _catalog_detail_mode(detail: str, *, default: str, operation: str) -> str:
-    requested = str(detail or default).strip().lower()
-    if requested in TOOL_CATALOG_DETAIL_MODES:
-        return requested
-    raise _invalid_catalog_query_error(
-        parameter="detail",
-        value=str(detail or ""),
-        valid=TOOL_CATALOG_DETAILS,
-        operation=operation,
-    )
-
-
-def _catalog_category_filter(category: Optional[str], *, operation: str) -> Optional[str]:
-    requested = str(category or "").strip().lower()
-    if not requested:
-        return None
-    if requested in TOOL_CATALOG_CATEGORIES:
-        return requested
-    raise _invalid_catalog_query_error(
-        parameter="category",
-        value=str(category or ""),
-        valid=TOOL_CATALOG_CATEGORIES,
-        operation=operation,
-    )
-
-
-def _catalog_limit_value(limit: Any) -> int:
-    try:
-        value = int(limit)
-    except (TypeError, ValueError) as exc:
-        raise http_error(
-            "limit must be a positive integer.",
-            code="tool_param_error",
-            operation="tools_list",
-            details={"parameter": "limit", "value": limit},
-        ) from exc
-    if value < 1 or value > TOOLS_CATALOG_MAX_LIMIT:
-        raise http_error(
-            (
-                "limit must be between 1 and "
-                f"{TOOLS_CATALOG_MAX_LIMIT}."
-            ),
-            code="tool_param_error",
-            operation="tools_list",
-            details={
-                "parameter": "limit",
-                "value": value,
-                "valid_values": {"min": 1, "max": TOOLS_CATALOG_MAX_LIMIT},
-            },
-        )
-    return value
-
-
-def _catalog_offset_value(offset: Any) -> int:
-    try:
-        value = int(offset or 0)
-    except (TypeError, ValueError) as exc:
-        raise http_error(
-            "offset must be a non-negative integer.",
-            code="tool_param_error",
-            operation="tools_list",
-            details={"parameter": "offset", "value": offset},
-        ) from exc
-    if value < 0:
-        raise http_error(
-            "offset must be a non-negative integer.",
-            code="tool_param_error",
-            operation="tools_list",
-            details={"parameter": "offset", "value": value},
-        )
-    return value
-
-
 def _enrich_catalog_row(row: Dict[str, Any], *, include_fields: bool = False) -> Dict[str, Any]:
     name = str(row.get("name") or "")
     out = dict(row)
@@ -343,24 +232,20 @@ def _enrich_catalog_row(row: Dict[str, Any], *, include_fields: bool = False) ->
 
 def list_tools_for_webapi(
     *,
-    category: Optional[str] = None,
+    category: Optional[ToolCatalogCategory] = None,
     search: Optional[str] = None,
-    detail: str = "compact",
+    detail: ToolCatalogDetail = "compact",
     include_fields: bool = False,
     limit: int = TOOLS_CATALOG_DEFAULT_LIMIT,
     offset: int = 0,
 ) -> Dict[str, Any]:
     ensure_tools_bootstrapped()
-    detail_mode = _catalog_detail_mode(detail, default="compact", operation="tools_list")
-    category_filter = _catalog_category_filter(category, operation="tools_list")
-    limit_value = _catalog_limit_value(limit)
-    offset_value = _catalog_offset_value(offset)
     queried = query_tool_catalog(
-        category=category_filter,
+        category=category,
         search=search,
-        detail=detail_mode,
-        limit=limit_value,
-        offset=offset_value,
+        detail=detail,
+        limit=limit,
+        offset=offset,
     )
     catalog = queried["catalog"] if isinstance(queried["catalog"], dict) else {}
     filtered = queried["filtered"]
@@ -376,7 +261,7 @@ def list_tools_for_webapi(
 
     return {
         "success": True,
-        "detail_level": catalog.get("detail") if catalog else detail_mode,
+        "detail_level": catalog.get("detail") if catalog else detail,
         "count": len(enriched),
         "categories": queried["categories"],
         "surfaces": surfaces,
@@ -384,8 +269,8 @@ def list_tools_for_webapi(
         or build_pagination_meta(
             total=0,
             returned=0,
-            offset=offset_value,
-            limit=limit_value,
+            offset=offset,
+            limit=limit,
         ),
         "tools": enriched,
     }
@@ -394,7 +279,7 @@ def list_tools_for_webapi(
 def get_tool_for_webapi(
     tool_name: str,
     *,
-    detail: str = "compact",
+    detail: ToolCatalogDetail = "compact",
     include_fields: bool = True,
 ) -> Dict[str, Any]:
     ensure_tools_bootstrapped()
@@ -402,8 +287,7 @@ def get_tool_for_webapi(
     if not name:
         raise http_error("tool_name is required", code="tool_param_error", operation="tools_get")
 
-    detail_mode = _catalog_detail_mode(detail, default="compact", operation="tools_get")
-    match = registered_tool_catalog_entry(name, detail=detail_mode)
+    match = registered_tool_catalog_entry(name, detail=detail)
     if match is None:
         raise http_error(
             f"Unknown tool: {name}",
@@ -412,7 +296,7 @@ def get_tool_for_webapi(
         )
 
     enriched = _enrich_catalog_row(match, include_fields=include_fields)
-    return {"success": True, "detail_level": detail_mode, "tool": enriched}
+    return {"success": True, "detail_level": detail, "tool": enriched}
 
 
 def invoke_tool_for_webapi(
