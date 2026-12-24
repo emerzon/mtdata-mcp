@@ -104,6 +104,7 @@ def test_all_forms_of_a_companys_name_are_known_but_no_part_that_means_something
     assert not names("NYT", "New York Times Co", "New York rents rise")
     assert not names("X", "United States Steel Corp", "United States and China extend truce")
     assert not names("BAC", "BANK OF AMERICA CORP", "Bank of Japan raises rates")
+    assert not names("META", "Meta Platforms Inc", "Precious metals rally as gold hits record")
 
 
 def test_a_brand_that_everybody_uses_for_the_company_counts():

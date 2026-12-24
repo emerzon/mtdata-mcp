@@ -79,6 +79,32 @@ class TestDatesModuleIsoParsing:
         assert finviz_dates.normalize_finviz_date_string("2024-06-09T12:34:56Z") == "2024-06-09"
 
 
+class TestTimesOfFinviz:
+    @pytest.mark.parametrize(
+        ("text", "utc"),
+        [
+            ("2026-08-11 20:07:00", "2026-08-12T00:07"),
+            ("2026-01-11 20:07:00", "2026-01-12T01:07"),
+            # Midnight in UTC is an ordinary evening in New York.
+            ("2026-01-15 19:00", "2026-01-16T00:00"),
+            ("2026-07-15 20:00", "2026-07-16T00:00"),
+            ("2026-01-15T19:00:00-05:00", "2026-01-16T00:00"),
+        ],
+    )
+    def test_times_without_a_zone_are_those_of_new_york(self, text, utc):
+        assert finviz_dates.parse_finviz_datetime(text).isoformat(timespec="minutes") == f"{utc}+00:00"
+        assert finviz_dates.parse_finviz_date_only_token(text) is None
+
+    @pytest.mark.parametrize("text", ["2026-01-15", "2026-01-15T00:00:00", "2026-01-15T00:00:00Z", "2026-01-15T00:00:00+00:00"])
+    def test_midnight_means_a_day_without_a_time(self, text):
+        assert finviz_dates.parse_finviz_date_only_token(text) == datetime.date(2026, 1, 15)
+
+    @pytest.mark.parametrize("year", [2026, 2028])
+    def test_a_leap_day_without_a_year_is_the_last_one(self, year):
+        now = datetime.datetime(year, 1, 31, tzinfo=datetime.timezone.utc)
+        assert finviz_dates.parse_finviz_publication_date("Feb-29", now=now) == datetime.date(2024, 2, 29)
+
+
 class TestFilterCalendarEventsByDate:
     def test_filters_by_date_range(self):
         events = [

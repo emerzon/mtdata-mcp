@@ -5,25 +5,26 @@ from __future__ import annotations
 import logging
 import math
 import re
-from collections import Counter
+import threading
 from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from enum import IntEnum
-from time import monotonic
 from typing import (
     Any,
     Callable,
     Dict,
     Iterable,
+    Iterator,
     List,
     Optional,
     Protocol,
-    runtime_checkable,
 )
 from urllib.parse import urljoin, urlparse
 from zoneinfo import ZoneInfo
+
+from cachetools import TTLCache, cached
 
 from ..shared.symbols import normalize_equity_provider_symbol
 from ..utils.mt5 import (
@@ -32,7 +33,7 @@ from ..utils.mt5 import (
     mt5,
     resolve_broker_symbol_name,
 )
-from ..utils.time import parse_relative_time
+from ..utils.time import parse_iso_utc
 from .finviz import (
     get_crypto_performance,
     get_economic_calendar,
@@ -61,11 +62,11 @@ from .news_words import SHOCK, headline_importance, related_words
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_BUCKET_SIZE = 20
-_DEFAULT_IMPACT_BUCKET_SIZE = 3
-_DEFAULT_UPCOMING_BUCKET_SIZE = 20
-_DEFAULT_RECENT_EVENTS_SIZE = 5
-_CANDIDATE_MULTIPLIER = 5
+_BUCKET_ROWS = 20
+_GENERAL_ROWS_OF_SYMBOL = 5
+_IMPACT_ROWS = 3
+_RECENT_EVENT_ROWS = 5
+_FINVIZ_ROWS = 100
 _PUBLISHERS_ADD = re.compile(
     r"^(?:UPDATE|WRAPUP) \d+-|^(?:EXCLUSIVE|BREAKING)\b[:-]?"
     r"|\s[-|]\s(?:Reuters|Bloomberg|CNBC|WSJ|MarketWatch|AP|AFP|Yahoo Finance|Barron's|Dow Jones|FT|Investing\.com)$"
@@ -74,15 +75,8 @@ _SMALL_WORDS = frozenset("a an and as at by for from in is of on or the to with"
 _NEGATIONS = frozenset("no not never without deny denie fail unlikely cannot t".split())  # t is from won't and didn't
 # How old a headline without a date counts as.
 _UNDATED_HOURS = 24.0
-_YCNBC_GENERAL_CACHE_TTL_SECONDS = 180.0
-_NEWS_SOURCE_ORIGINS = {
-    "cnbc": "https://www.cnbc.com",
-    "finviz": "https://finviz.com",
-    "marketwatch": "https://www.marketwatch.com",
-    "yahoo": "https://finance.yahoo.com",
-    "zacks": "https://www.zacks.com",
-}
-_YCNBC_GENERAL_CATEGORIES = ("latest", "world_economy", "central_banks", "energy")
+_ORIGINS = {"finviz": "https://finviz.com/", "ycnbc": "https://www.cnbc.com/"}
+_CNBC_PAGES = ("latest", "world_economy", "central_banks", "energy")
 
 
 class NewsPriority(IntEnum):
@@ -94,34 +88,12 @@ class NewsPriority(IntEnum):
     CRITICAL = 4
 
 
-def _normalize_article_url(
-    value: Optional[str],
-    *,
-    source: str,
-) -> tuple[Optional[str], Optional[str]]:
-    url = str(value or "").strip()
-    if not url:
-        return None, None
-    if url.startswith("//"):
-        url = "https:" + url
-    parsed = urlparse(url)
-    if parsed.scheme.lower() in {"http", "https"} and parsed.netloc:
-        return url, None
-    if parsed.scheme or parsed.netloc:
-        return None, "invalid_url"
-
-    source_key = str(source or "").strip().lower()
-    origin = next(
-        (
-            candidate_origin
-            for candidate_source, candidate_origin in _NEWS_SOURCE_ORIGINS.items()
-            if candidate_source in source_key
-        ),
-        None,
-    )
-    if origin is None:
-        return None, "relative_unresolved"
-    return urljoin(origin + "/", url), "relative_resolved"
+def _article_url(link: Optional[str], provider: str) -> Optional[str]:
+    """Complete a link. A relative one belongs to the provider's page that it stands on, not to the publisher."""
+    link = str(link or "").strip()
+    url = urljoin(_ORIGINS.get(provider, ""), link)
+    parts = urlparse(url)
+    return url if link and parts.scheme in {"http", "https"} and parts.netloc else None
 
 
 @dataclass
@@ -153,13 +125,7 @@ class NewsItem:
         ):
             self.scheduled_at = self.published_at
             self.published_at = None
-        normalized_url, url_status = _normalize_article_url(
-            self.url,
-            source=self.source,
-        )
-        self.url = normalized_url
-        if url_status:
-            self.metadata.setdefault("url_status", url_status)
+        self.url = _article_url(self.url, self.provider)
 
     def search_text(self) -> str:
         parts = [self.title, self.summary or "", self.category or "", self.source, self.provider]
@@ -232,22 +198,29 @@ class NewsSymbolUnavailableError(ValueError):
     """Raised when an authoritative provider rejects an unknown symbol."""
 
 
-@runtime_checkable
+@dataclass(frozen=True)
+class NewsRequest:
+    """One question: about which instrument, and at what time."""
+
+    now: datetime
+    context: Optional[InstrumentContext] = None
+
+
+# A part of a provider, and how to load it.
+Step = tuple[str, Callable[[], List[NewsItem]]]
+
+
 class NewsSource(Protocol):
-    """Protocol for pluggable news providers."""
+    """A provider of news. It must not keep anything about a request, because several run at once."""
 
     name: str
 
-    def is_available(self) -> bool:
-        """Return whether the source can currently be queried."""
+    def unavailable_reason(self) -> Optional[str]:
+        """Say why the source cannot be asked at present, or return None."""
         ...
 
-    def fetch_general_candidates(self, limit: int) -> List[NewsItem]:
-        """Fetch general market headlines or events."""
-        ...
-
-    def fetch_related_candidates(self, context: InstrumentContext, limit: int) -> List[NewsItem]:
-        """Fetch source-specific candidates related to the given instrument."""
+    def steps(self, request: NewsRequest) -> Iterable[Step]:
+        """Name the parts that a request needs. Each is loaded on its own, so that one failure costs only that part."""
         ...
 
 
@@ -258,35 +231,6 @@ def _safe_text(value: Any) -> str:
 def _normalize_symbol(symbol: Optional[str]) -> Optional[str]:
     text = _safe_text(symbol).upper()
     return text or None
-
-
-def _maybe_parse_datetime(value: Any) -> Optional[datetime]:
-    if isinstance(value, datetime):
-        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return None
-    text = _safe_text(value)
-    if not text:
-        return None
-    if re.fullmatch(r"[+-]?\d+(?:\.\d+)?", text):
-        return None
-    for fmt in (
-        "%Y-%m-%dT%H:%M:%S%z",
-        "%Y-%m-%dT%H:%M:%S",
-        "%Y-%m-%d",
-    ):
-        try:
-            parsed = datetime.strptime(text.replace("Z", "+0000"), fmt)
-            return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
-        except ValueError:
-            continue
-    try:
-        from dateutil import parser as date_parser
-
-        parsed = date_parser.parse(text)
-        return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
-    except Exception:
-        return None
 
 
 def _economic_reference_date(
@@ -317,13 +261,6 @@ def _economic_reference_date(
         candidates,
         key=lambda candidate: abs((candidate - event_date).days),
     ).isoformat()
-
-
-def _parse_published_text(value: str) -> Optional[datetime]:
-    parsed = parse_relative_time(value)
-    if parsed is not None:
-        return parsed
-    return _maybe_parse_datetime(value)
 
 
 def _classify_instrument(symbol: str) -> InstrumentContext:
@@ -372,19 +309,15 @@ def _matches_event_exposure(item: NewsItem, context: InstrumentContext) -> bool:
 
 
 def _split_calendar_events(
-    items: Iterable[NewsItem], context: Optional[InstrumentContext] = None,
+    items: Iterable[NewsItem], context: Optional[InstrumentContext], now: datetime
 ) -> tuple[List[NewsItem], List[NewsItem]]:
     upcoming, recent = [], []
-    now = datetime.now(timezone.utc)
     for item in items:
         future = _event_is_upcoming(item, now)
         if future is None or (context is not None and not _matches_event_exposure(item, context)):
             continue
         (upcoming if future else recent).append(item)
-    return (
-        _rank_upcoming_events(upcoming)[:_DEFAULT_UPCOMING_BUCKET_SIZE],
-        _rank_recent_events(recent)[:_DEFAULT_RECENT_EVENTS_SIZE],
-    )
+    return _rank_upcoming_events(upcoming), _rank_recent_events(recent)
 
 
 def _points(item: NewsItem, now: datetime) -> float:
@@ -530,7 +463,7 @@ def _merge_stories(items: List[NewsItem]) -> List[NewsItem]:
 
 def _first_report(reports: List[NewsItem]) -> NewsItem:
     latest = datetime.max.replace(tzinfo=timezone.utc)
-    first = min(reports, key=lambda item: (-item.relevance_score, item.published_at or latest))
+    first = min(reports, key=lambda item: (-item.relevance_score, item.kind == "headline", item.published_at or latest))
     others = {
         "merged_titles": {item.title for item in reports} - {first.title},
         "alternate_urls": {item.url for item in reports if item.url} - {first.url},
@@ -552,247 +485,103 @@ def _rate_and_merge(items: List[NewsItem], context: Optional[InstrumentContext] 
     return _merge_stories(items)
 
 
-def _provider_failure_is_retryable(error_code: Any, error: Any) -> bool:
-    evidence = f"{_safe_text(error_code)} {_safe_text(error)}".lower()
-    return any(
-        marker in evidence
-        for marker in (
-            "429",
-            "connection",
-            "rate limit",
-            "rate_limit",
-            "temporar",
-            "timeout",
-            "timed out",
-            "unavailable",
-        )
-    )
+class ProviderError(Exception):
+    """A provider did not deliver. ``answer`` is what the function that asked it returned."""
+
+    def __init__(self, answer: Dict[str, Any]) -> None:
+        super().__init__(_safe_text(answer.get("error")) or "The provider gave no reason.")
+        self.answer = answer
 
 
-def _provider_failure_detail(
-    *,
-    provider: str,
-    endpoint: str,
-    payload: Optional[Dict[str, Any]] = None,
-    exc: Optional[BaseException] = None,
-) -> Dict[str, Any]:
-    if payload is not None:
-        error = _safe_text(payload.get("error")) or (
-            f"{provider} provider request failed at {endpoint}."
-        )
-        error_code = _safe_text(payload.get("error_code")) or "provider_request_failed"
-        retryable_value = payload.get("retryable")
-        retryable = (
-            retryable_value
-            if isinstance(retryable_value, bool)
-            else _provider_failure_is_retryable(error_code, error)
-        )
-    else:
-        error = str(exc) or exc.__class__.__name__ if exc is not None else (
-            f"{provider} provider request failed at {endpoint}."
-        )
-        error_code = "provider_request_failed"
-        retryable = (
-            isinstance(exc, (TimeoutError, ConnectionError))
-            or _provider_failure_is_retryable(exc.__class__.__name__, error)
-            if exc is not None
-            else False
-        )
+def _rows_of(answer: Dict[str, Any], key: str) -> List[Dict[str, Any]]:
+    """Return the rows of a provider's answer, or raise ProviderError."""
+    if answer.get("success") is False or answer.get("error"):
+        raise ProviderError(answer)
+    return answer.get(key) or []
 
-    detail: Dict[str, Any] = {
+
+def _failure(provider: str, endpoint: str, exc: Exception) -> Dict[str, Any]:
+    answer = exc.answer if isinstance(exc, ProviderError) else {}
+    retryable = answer.get("retryable")
+    detail = {
         "provider": provider,
         "endpoint": endpoint,
-        "error": error,
-        "error_code": error_code,
-        "retryable": bool(retryable),
+        "error": str(exc) or type(exc).__name__,
+        "error_code": answer.get("error_code") or "provider_request_failed",
+        # Errors of the network and of files are OSErrors. They may pass.
+        "retryable": retryable if isinstance(retryable, bool) else isinstance(exc, OSError),
     }
-    if payload is not None:
-        for key in ("retry_after_seconds", "remediation"):
-            if payload.get(key) not in (None, ""):
-                detail[key] = payload[key]
-    return detail
+    return detail | {key: answer[key] for key in ("retry_after_seconds", "remediation") if answer.get(key)}
 
 
-class _EndpointErrorTrackingSource:
-    name: str
-
-    def __init__(self) -> None:
-        self.endpoint_errors: Dict[str, Dict[str, Any]] = {}
-        self.endpoint_attempts: set[str] = set()
-        self.endpoint_successes: set[str] = set()
-
-    def reset_endpoint_diagnostics(self) -> None:
-        self.endpoint_errors.clear()
-        self.endpoint_attempts.clear()
-        self.endpoint_successes.clear()
-
-    def _record_endpoint_success(self, endpoint: str) -> None:
-        self.endpoint_attempts.add(endpoint)
-        self.endpoint_successes.add(endpoint)
-        self.endpoint_errors.pop(endpoint, None)
-
-    def _record_endpoint_error(self, endpoint: str, payload: Any) -> None:
-        self.endpoint_attempts.add(endpoint)
-        if isinstance(payload, dict) and (
-            payload.get("success") is False or payload.get("error") not in (None, "")
-        ):
-            self.endpoint_successes.discard(endpoint)
-            self.endpoint_errors[endpoint] = _provider_failure_detail(
-                provider=self.name,
-                endpoint=endpoint,
-                payload=payload,
-            )
-            return
-        self._record_endpoint_success(endpoint)
-
-    def _record_endpoint_exception(self, endpoint: str, exc: BaseException) -> None:
-        self.endpoint_attempts.add(endpoint)
-        self.endpoint_successes.discard(endpoint)
-        self.endpoint_errors[endpoint] = _provider_failure_detail(
-            provider=self.name,
-            endpoint=endpoint,
-            exc=exc,
-        )
-
-
-class YCNBCNewsSource(_EndpointErrorTrackingSource):
+class YCNBCNewsSource:
     """Optional CNBC scraping source for general and quote-page news."""
 
     name = "ycnbc"
 
-    def __init__(self) -> None:
-        super().__init__()
-        self._available: Optional[bool] = None
-        self._general_cache: Optional[tuple[float, List[NewsItem]]] = None
-
-    def is_available(self) -> bool:
-        if self._available is not None:
-            return self._available
+    def unavailable_reason(self) -> Optional[str]:
         try:
             _import_ycnbc()
         except Exception:
-            self._available = False
-        else:
-            self._available = True
-        return self._available
-
-    def unavailable_reason(self) -> Optional[str]:
-        if self.is_available():
-            return None
-        return "the optional ycnbc package is not installed"
+            return "the optional ycnbc package is not installed"
+        return None
 
     def install_hint(self) -> str:
         return 'pip install "mtdata-mcp[news-ycnbc]"'
 
-    def fetch_general_candidates(self, limit: int) -> List[NewsItem]:
-        if not self.is_available():
-            return []
-        cached = self._general_cache
-        if cached is not None and monotonic() - cached[0] <= _YCNBC_GENERAL_CACHE_TTL_SECONDS:
-            self._record_endpoint_success("general_news")
-            return deepcopy(cached[1][:limit])
-        try:
-            news_cls, _stocks_cls = _import_ycnbc()
-            news_client = news_cls()
-            out: List[NewsItem] = []
-            rank = 0
-            for category in _YCNBC_GENERAL_CATEGORIES:
-                fetcher = getattr(news_client, category, None)
-                if fetcher is None:
-                    continue
-                raw_items = fetcher() or []
-                if not isinstance(raw_items, list):
-                    continue
-                for item in raw_items:
-                    if not isinstance(item, dict):
-                        continue
-                    title = _safe_text(item.get("headline") or item.get("title"))
-                    url = _safe_text(item.get("link")) or None
-                    if not title:
-                        continue
-                    published_at = _parse_published_text(_safe_text(item.get("time") or item.get("posttime")))
-                    tag = _safe_text(item.get("tag"))
-                    metadata: Dict[str, Any] = {"source_rank": rank}
-                    if tag:
-                        metadata["tag"] = tag
-                        metadata["search_text"] = tag
-                    out.append(
-                        NewsItem(
-                            title=title,
-                            provider=self.name,
-                            source="CNBC",
-                            kind="headline",
-                            published_at=published_at,
-                            url=url,
-                            category=f"cnbc_{category}",
-                            priority=NewsPriority.MEDIUM,
-                            metadata=metadata,
-                        )
-                    )
-                    rank += 1
-                    if len(out) >= limit:
-                        self._general_cache = (monotonic(), out)
-                        self._record_endpoint_success("general_news")
-                        return deepcopy(out)
-            self._general_cache = (monotonic(), out)
-            self._record_endpoint_success("general_news")
-            return deepcopy(out[:limit])
-        except Exception as exc:
-            logger.exception("Error fetching YCNBC general candidates")
-            self._record_endpoint_exception("general_news", exc)
-            return []
+    def steps(self, request: NewsRequest) -> Iterator[Step]:
+        for page in _CNBC_PAGES:
+            yield page, lambda page=page: self._items(_cnbc_page(page), request.now, category=f"cnbc_{page}")
+        for symbol in request.context.cnbc_symbols if request.context else ():
+            yield f"quote_news_{symbol}", lambda symbol=symbol: self._quote_news(symbol, request.now)
 
-    def fetch_related_candidates(self, context: InstrumentContext, limit: int) -> List[NewsItem]:
-        if not self.is_available():
-            return []
-        symbol_candidates = context.cnbc_symbols
-        if not symbol_candidates:
-            return []
-        try:
-            _news_cls, stocks_cls = _import_ycnbc()
-            if stocks_cls is None:
-                return []
-            stocks_client = stocks_cls()
-            out: List[NewsItem] = []
-            rank = 0
-            for mapped_symbol in symbol_candidates:
-                raw_items = stocks_client.news(mapped_symbol) or []
-                if not isinstance(raw_items, list):
-                    continue
-                for item in raw_items:
-                    if not isinstance(item, dict):
-                        continue
-                    title = _safe_text(item.get("headline") or item.get("title"))
-                    url = _safe_text(item.get("link")) or None
-                    if not title:
-                        continue
-                    published_at = _parse_published_text(_safe_text(item.get("posttime") or item.get("time")))
-                    out.append(
-                        NewsItem(
-                            title=title,
-                            provider=self.name,
-                            source="CNBC Quote News",
-                            kind="provider_associated",
-                            published_at=published_at,
-                            url=url,
-                            category="quote_news",
-                            priority=NewsPriority.MEDIUM,
-                            metadata={
-                                "source_rank": rank,
-                                "cnbc_symbol": mapped_symbol,
-                            },
-                        )
-                    )
-                    rank += 1
-                    if len(out) >= limit:
-                        self._record_endpoint_success("related_news")
-                        return out
-            self._record_endpoint_success("related_news")
-            return out
-        except Exception as exc:
-            logger.exception("Error fetching YCNBC related candidates for %s", context.symbol)
-            self._record_endpoint_exception("related_news", exc)
-            return []
+    def _quote_news(self, symbol: str, now: datetime) -> List[NewsItem]:
+        _news_cls, stocks_cls = _import_ycnbc()
+        rows = stocks_cls().news(symbol) if stocks_cls else []
+        return self._items(rows, now, category="quote_news", kind="provider_associated", metadata={"cnbc_symbol": symbol})
+
+    def _items(self, rows: Any, now: datetime, **fields: Any) -> List[NewsItem]:
+        if isinstance(rows, dict):  # what the package returns after an HTTP error
+            raise ProviderError({"error": _safe_text(rows.get("error")), "retryable": True})
+        items = []
+        for row in rows or []:
+            title = _safe_text(row.get("headline") or row.get("title"))
+            if title:
+                when = _cnbc_publication_fields(_safe_text(row.get("time") or row.get("posttime")), now)
+                link = _safe_text(row.get("link")) or None
+                items.append(NewsItem(title=title, provider=self.name, source="CNBC", url=link, **when, **deepcopy(fields)))
+        return items
+
+
+@cached(TTLCache(maxsize=len(_CNBC_PAGES), ttl=180), lock=threading.Lock())
+def _cnbc_page(page: str) -> Any:
+    """Load one of the general pages of CNBC. They are kept for three minutes."""
+    news_cls, _stocks_cls = _import_ycnbc()
+    return getattr(news_cls(), page)()
+
+
+def _cnbc_publication_fields(text: str, now: datetime) -> Dict[str, Any]:
+    """Read texts such as "28 Min Ago", "Dec 21, 2026 4:05 PM" and "December 21, 2026". Clock times are New York's."""
+    from dateparser.date import DateDataParser
+
+    new_york = ZoneInfo(FINVIZ_CALENDAR_TIMEZONE)
+    settings = {
+        "RELATIVE_BASE": now.astimezone(new_york).replace(tzinfo=None),
+        "TIMEZONE": FINVIZ_CALENDAR_TIMEZONE,
+        "RETURN_AS_TIMEZONE_AWARE": True,
+        "RETURN_TIME_AS_PERIOD": True,
+        "PREFER_DATES_FROM": "past",
+    }
+    found = DateDataParser(languages=["en"], settings=settings).get_date_data(text)
+    if found.date_obj is None or text.isdigit():
+        return {}
+    if found.period == "time" or re.search(r"\d ?h|hour|min|sec|now", text, re.IGNORECASE):
+        return {"published_at": found.date_obj.astimezone(timezone.utc)}
+    return {
+        "publication_date": found.date_obj.date().isoformat(),
+        "timestamp_precision": "date",
+        "source_timezone": FINVIZ_CALENDAR_TIMEZONE,
+    }
 
 
 def _finviz_publication_fields(value: Any) -> Dict[str, Any]:
@@ -806,139 +595,65 @@ def _finviz_publication_fields(value: Any) -> Dict[str, Any]:
     }
 
 
-class FinvizNewsSource(_EndpointErrorTrackingSource):
-    """Finviz-backed news provider and market context provider."""
+class FinvizNewsSource:
+    """Headlines, company pages, US releases and prices of Finviz."""
 
     name = "finviz"
 
-    def __init__(self) -> None:
-        super().__init__()
+    def unavailable_reason(self) -> Optional[str]:
+        return None
 
-    def is_available(self) -> bool:
-        return True
+    def steps(self, request: NewsRequest) -> Iterator[Step]:
+        context = request.context
+        yield "general_news", self._market_news
+        if context is not None and context.tickers:
+            yield "related_news", lambda: self._company_news(context)
+        if context is not None and context.finviz_row:
+            yield "market_context", lambda: self._market_row(context, request.now)
+        yield "upcoming_events", self._releases
 
-    def fetch_general_candidates(self, limit: int) -> List[NewsItem]:
-        try:
-            result = get_general_news(news_type="news", limit=limit, page=1)
-            self._record_endpoint_error("general_news", result)
-            if not result.get("success"):
-                return []
-            items = result.get("items", [])
-            out: List[NewsItem] = []
-            for rank, item in enumerate(items):
-                out.append(
-                    NewsItem(
-                        title=_safe_text(item.get("Title")),
-                        provider=self.name,
-                        source=_safe_text(item.get("Source")) or "Finviz",
-                        kind="headline",
-                        **_finviz_publication_fields(item.get("Date")),
-                        url=_safe_text(item.get("Link")) or None,
-                        category="market_news",
-                        priority=NewsPriority.MEDIUM,
-                        metadata={"source_rank": rank},
-                    )
-                )
-            return out
-        except Exception as exc:
-            logger.exception("Error fetching Finviz general candidates")
-            self._record_endpoint_exception("general_news", exc)
-            return []
+    def _item(self, row: Dict[str, Any], **fields: Any) -> NewsItem:
+        return NewsItem(
+            title=_safe_text(row.get("Title")),
+            provider=self.name,
+            source=_safe_text(row.get("Source")) or "Finviz",
+            url=_safe_text(row.get("Link")) or None,
+            **_finviz_publication_fields(row.get("Date")),
+            **fields,
+        )
 
-    def fetch_calendar_candidates(self, limit: int) -> List[NewsItem]:
-        """Return market-wide economic events without instrument filtering."""
-        # The calendar is already fetched in full. Apply caps after exposure,
-        # time and impact selection rather than slicing the earliest releases.
-        return self._fetch_economic_candidates()
+    def _market_news(self) -> List[NewsItem]:
+        rows = _rows_of(get_general_news(news_type="news", limit=_FINVIZ_ROWS, page=1), "items")
+        return [self._item(row, category="market_news") for row in rows]
 
-    def fetch_related_candidates(self, context: InstrumentContext, limit: int) -> List[NewsItem]:
-        items: List[NewsItem] = []
-        if context.asset_class == "equity":
-            items.extend(self._fetch_direct_equity_news(context, limit))
-        markets = {
-            "crypto": (get_crypto_performance, "coins", "crypto"),
-            "forex": (get_forex_performance, "pairs", "forex"),
-            "commodity": (get_futures_performance, "futures", "futures"),
-            "index": (get_futures_performance, "futures", "futures"),
-        }
-        if context.asset_class in markets and context.finviz_row:
-            fetch, rows_key, market = markets[context.asset_class]
-            try:
-                payload = fetch()
-                self._record_endpoint_error("market_context", payload)
-                items.extend(self._market_row(payload, context, rows_key=rows_key, market=market))
-            except Exception as exc:
-                self._record_endpoint_exception("market_context", exc)
-        items.extend(self.fetch_calendar_candidates(limit))
+    def _company_news(self, context: InstrumentContext) -> List[NewsItem]:
+        """Read the company's page. Its headlines count as related, those that name the company more than others."""
+        for ticker in context.tickers:
+            answer = get_stock_news(ticker, limit=_FINVIZ_ROWS, page=1)
+            if answer.get("error_code") != "finviz_symbol_not_found":
+                break
+        else:
+            if context.metadata_hints:
+                return []  # the broker lists it, but Finviz does not
+            raise NewsSymbolUnavailableError(f"Symbol '{context.symbol}' was not found by the equity news provider.")
+        rows, company = _rows_of(answer, "news"), answer.get("company") or context.description or ""
+        items = []
+        for row in rows:
+            item = self._item(row, category="symbol_news", metadata={"direct_symbol": ticker})
+            evidence = headline_evidence(item.title, ticker=ticker, company=company)
+            item.kind = "direct_symbol" if evidence else "provider_associated"
+            if evidence:
+                item.metadata["evidence"] = evidence
+            items.append(item)
         return items
 
-    def _fetch_direct_equity_news(self, context: InstrumentContext, limit: int) -> List[NewsItem]:
-        candidates = context.tickers
-        if not candidates:
-            return []
-
-        unavailable_candidates = 0
-        succeeded = False
-        for candidate in candidates:
-            try:
-                result = get_stock_news(candidate, limit=limit, page=1)
-            except Exception as exc:
-                logger.exception("Error fetching direct Finviz equity news for %s via %s", context.symbol, candidate)
-                self._record_endpoint_exception("related_news", exc)
-                continue
-            if not result.get("success"):
-                if result.get("error_code") == "finviz_symbol_not_found":
-                    unavailable_candidates += 1
-                    if "related_news" in self.endpoint_errors:
-                        continue
-                self._record_endpoint_error("related_news", result)
-                continue
-
-            succeeded = True
-            self._record_endpoint_success("related_news")
-            out: List[NewsItem] = []
-            for rank, item in enumerate(result.get("news", [])):
-                metadata: Dict[str, Any] = {
-                    "direct_symbol": candidate,
-                    "source_rank": rank,
-                }
-                if candidate != context.symbol:
-                    metadata["source_symbol"] = candidate
-                title = _safe_text(item.get("Title"))
-                company = result.get("company") or context.description or ""
-                evidence = headline_evidence(title, ticker=candidate, company=company)
-                if evidence:
-                    metadata["evidence"] = evidence
-                out.append(
-                    NewsItem(
-                        title=title,
-                        provider=self.name,
-                        source=_safe_text(item.get("Source")) or "Finviz",
-                        kind="direct_symbol" if evidence else "provider_associated",
-                        **_finviz_publication_fields(item.get("Date")),
-                        url=_safe_text(item.get("Link")) or None,
-                        category="symbol_news",
-                        priority=NewsPriority.HIGH,
-                        metadata=metadata,
-                    )
-                )
-            if out:
-                return out
-
-        if succeeded:
-            self._record_endpoint_success("related_news")
-        if unavailable_candidates == len(candidates) and not context.metadata_hints:
-            raise NewsSymbolUnavailableError(
-                f"Symbol '{context.symbol}' was not found by the equity news provider."
-            )
-        return []
-
-    def _market_row(
-        self, payload: Dict[str, Any], context: InstrumentContext, *, rows_key: str, market: str
-    ) -> List[NewsItem]:
-        """Return the instrument's own row of a performance table."""
-        rows = payload.get(rows_key) or []
-        row = next((row for row in rows if row.get("Ticker") == context.finviz_row), None)
+    def _market_row(self, context: InstrumentContext, now: datetime) -> List[NewsItem]:
+        """Read the instrument's own row of a performance table."""
+        load, key, market = {
+            "forex": (get_forex_performance, "pairs", "forex"),
+            "crypto": (get_crypto_performance, "coins", "crypto"),
+        }.get(context.asset_class, (get_futures_performance, "futures", "futures"))
+        row = next((row for row in _rows_of(load(), key) if row.get("Ticker") == context.finviz_row), None)
         if row is None:
             return []
         changes = {"Perf Day": "perf_day_pct", "Perf Week": "perf_week_pct"}
@@ -954,7 +669,7 @@ class FinvizNewsSource(_EndpointErrorTrackingSource):
                 provider=self.name,
                 source=f"Finviz {market.title()}",
                 kind="market_snapshot",
-                published_at=datetime.now(timezone.utc),
+                published_at=now,
                 summary=", ".join(summary) or None,
                 category=market,
                 priority=NewsPriority.HIGH,
@@ -969,525 +684,240 @@ class FinvizNewsSource(_EndpointErrorTrackingSource):
             )
         ]
 
-    def _fetch_economic_candidates(self) -> List[NewsItem]:
-        try:
-            result = get_economic_calendar()
-            self._record_endpoint_error("upcoming_events", result)
-            if not result.get("success"):
-                return []
-            out: List[NewsItem] = []
-            for rank, item in enumerate(result.get("items", [])):
-                release = _safe_text(item.get("event")) or "Economic event"
-                raw_event_for = _safe_text(item.get("ticker"))
-                _country, event_for = RELEASE_REGIONS[economic_release_country(raw_event_for)]
-                impact = finviz_calendar_impact(item.get("importance")) or ""
-                day = parse_finviz_date_only_token(item.get("date"))
-                if day is not None:
-                    # Preserve the calendar token for date ordering and serialization.
-                    scheduled_at = datetime.combine(day, datetime.min.time(), timezone.utc)
-                    timestamp_precision = "date_only"
-                else:
-                    scheduled_at = parse_finviz_datetime(item.get("date"), allow_fuzzy=True)
-                    timestamp_precision = "exact" if scheduled_at is not None else None
-                reference_date = _economic_reference_date(item, scheduled_at)
-                summary_parts = []
-                for display_key, item_key in (
-                    ("Actual", "actual"),
-                    ("Forecast", "forecast"),
-                    ("Previous", "previous"),
-                    ("Category", "category"),
-                    ("Reference", "reference"),
-                ):
-                    if display_key == "Reference" and reference_date:
-                        continue
-                    value = _safe_text(item.get(item_key))
-                    if value:
-                        summary_parts.append(f"{display_key}: {value}")
-                priority = {
-                    "high": NewsPriority.HIGH,
-                    "medium": NewsPriority.MEDIUM,
-                    "low": NewsPriority.LOW,
-                }.get(impact, NewsPriority.MEDIUM)
-                metadata: Dict[str, Any] = {
-                    "event_for": event_for,
-                    "raw_event_for": raw_event_for or None,
-                    "impact": impact,
-                    "provider_timezone": "America/New_York",
-                    "source_rank": rank,
-                    "search_text": " ".join(
-                        _safe_text(item.get(key))
-                        for key in ("event", "ticker", "category", "reference")
-                    ),
-                }
-                if reference_date:
-                    metadata["reference_date"] = reference_date
-                elif item.get("reference"):
-                    metadata["reference"] = item["reference"]
-                if item.get("calendarId") is not None:
-                    metadata["calendar_id"] = item["calendarId"]
-                if day is not None:
-                    metadata["has_actual"] = _safe_text(item.get("actual")).lower() not in {
-                        "", "-", "n/a", "none", "null",
-                    }
-                out.append(
-                    NewsItem(
-                        title=f"{release}{f' ({event_for})' if event_for else ''}",
-                        provider=self.name,
-                        source="Finviz Economic Calendar",
-                        kind="economic_event",
-                        scheduled_at=scheduled_at,
-                        timestamp_precision=timestamp_precision,
-                        summary=" | ".join(summary_parts) or None,
-                        category="economic_calendar",
-                        priority=priority,
-                        metadata=metadata,
-                    )
-                )
-            return out
-        except Exception as exc:
-            logger.exception("Error fetching Finviz economic candidates")
-            self._record_endpoint_exception("upcoming_events", exc)
-            return []
+    def _releases(self) -> List[NewsItem]:
+        return [self._release(row) for row in _rows_of(get_economic_calendar(), "items")]
+
+    def _release(self, row: Dict[str, Any]) -> NewsItem:
+        ticker = _safe_text(row.get("ticker"))
+        _country, currency = RELEASE_REGIONS[economic_release_country(ticker)]
+        impact = finviz_calendar_impact(row.get("importance")) or ""
+        day = parse_finviz_date_only_token(row.get("date"))
+        if day is not None:
+            # Preserve the calendar token for date ordering and serialization.
+            scheduled_at = datetime.combine(day, datetime.min.time(), timezone.utc)
+        else:
+            scheduled_at = parse_finviz_datetime(row.get("date"), allow_fuzzy=True)
+        reference_date = _economic_reference_date(row, scheduled_at)
+        shown = ["actual", "forecast", "previous", "category"] + ([] if reference_date else ["reference"])
+        summary = [f"{key.title()}: {value}" for key in shown if (value := _safe_text(row.get(key)))]
+        metadata: Dict[str, Any] = {
+            "event_for": currency,
+            "raw_event_for": ticker or None,
+            "impact": impact,
+            "provider_timezone": FINVIZ_CALENDAR_TIMEZONE,
+        }
+        if reference_date:
+            metadata["reference_date"] = reference_date
+        elif row.get("reference"):
+            metadata["reference"] = row["reference"]
+        if row.get("calendarId") is not None:
+            metadata["calendar_id"] = row["calendarId"]
+        if day is not None:
+            metadata["has_actual"] = _safe_text(row.get("actual")).lower() not in {"", "-", "n/a", "none", "null"}
+        return NewsItem(
+            title=f"{_safe_text(row.get('event')) or 'Economic event'} ({currency})",
+            provider=self.name,
+            source="Finviz Economic Calendar",
+            kind="economic_event",
+            scheduled_at=scheduled_at,
+            timestamp_precision="date_only" if day else "exact" if scheduled_at else None,
+            summary=" | ".join(summary) or None,
+            category="economic_calendar",
+            metadata=metadata,
+        )
 
 
-class MT5NewsSource(_EndpointErrorTrackingSource):
+class MT5NewsSource:
     """MT5 local news provider."""
 
     name = "mt5"
 
     def __init__(self, db_path: Optional[str] = None):
-        super().__init__()
         self.db_path = db_path
         self._available: Optional[bool] = None
 
-    def is_available(self) -> bool:
-        if self._available is not None:
-            return self._available
-        try:
-            result = get_mt5_news(news_db_path=self.db_path, limit=1)
-            self._available = bool(result.get("success"))
-        except Exception:
-            self._available = False
-        return self._available
+    def unavailable_reason(self) -> Optional[str]:
+        if self._available is None:
+            with suppress(Exception):
+                self._available = bool(get_mt5_news(news_db_path=self.db_path, limit=1).get("success"))
+        return None if self._available else "its news could not be read"
 
-    def fetch_general_candidates(self, limit: int) -> List[NewsItem]:
-        return self._fetch_news(limit=limit, endpoint="general_news")
+    def steps(self, request: NewsRequest) -> Iterator[Step]:
+        yield "general_news", lambda: self._headlines(request.now)
 
-    def fetch_related_candidates(self, context: InstrumentContext, limit: int) -> List[NewsItem]:
-        return self._fetch_news(limit=max(limit, 20), endpoint="related_news")
-
-    def _fetch_news(self, limit: int, *, endpoint: str) -> List[NewsItem]:
-        if not self.is_available():
-            return []
-        try:
-            result = get_mt5_news(news_db_path=self.db_path, limit=limit)
-            self._record_endpoint_error(endpoint, result)
-            if not result.get("success"):
-                return []
-            out: List[NewsItem] = []
-            observed_at = datetime.now(timezone.utc)
-            for rank, item in enumerate(result.get("news", [])):
-                raw_priority = item.get("priority")
-                priority = NewsPriority.HIGH if isinstance(raw_priority, int) and raw_priority > 0 else NewsPriority.MEDIUM
-                published_at = _maybe_parse_datetime(item.get("published_at"))
-                metadata: Dict[str, Any] = {
-                    "relative_time": _safe_text(item.get("relative_time")) or None,
-                    "mt5_priority": raw_priority,
-                    "flags": item.get("flags"),
-                    "source_rank": rank,
-                    "search_text": " ".join(
-                        _safe_text(item.get(key))
-                        for key in ("subject", "category", "source")
-                    ),
+    def _headlines(self, now: datetime) -> List[NewsItem]:
+        items = []
+        for row in _rows_of(get_mt5_news(news_db_path=self.db_path, limit=_FINVIZ_ROWS), "news"):
+            published_at = parse_iso_utc(row.get("published_at"))
+            metadata: Dict[str, Any] = {"flags": row.get("flags")}
+            if published_at > now:
+                metadata |= {
+                    "timestamp_anomaly": "future_headline_timestamp",
+                    "original_published_at": published_at.isoformat(),
+                    "timestamp_adjustment": "clamped_to_observation_time",
+                    "relative_time": "just now (source timestamp was ahead)",
                 }
-                if published_at is not None and published_at > observed_at:
-                    metadata.update(
-                        {
-                            "timestamp_anomaly": "future_headline_timestamp",
-                            "original_published_at": published_at.isoformat(),
-                            "timestamp_adjustment": "clamped_to_observation_time",
-                            "relative_time": "just now (source timestamp was ahead)",
-                        }
-                    )
-                    published_at = observed_at
-                out.append(
-                    NewsItem(
-                        title=_safe_text(item.get("subject")),
-                        provider=self.name,
-                        source=_safe_text(item.get("source") or item.get("category")) or "MT5",
-                        kind="headline",
-                        published_at=published_at,
-                        category=_safe_text(item.get("category")) or None,
-                        priority=priority,
-                        metadata=metadata,
-                    )
+                published_at = now
+            items.append(
+                NewsItem(
+                    title=_safe_text(row.get("subject")),
+                    provider=self.name,
+                    source=_safe_text(row.get("source") or row.get("category")) or "MT5",
+                    published_at=published_at,
+                    category=_safe_text(row.get("category")) or None,
+                    metadata=metadata,
                 )
-            return out
-        except Exception as exc:
-            logger.exception("Error fetching MT5 news candidates")
-            self._record_endpoint_exception(endpoint, exc)
-            return []
-
-
-def _source_endpoint_failures(
-    source_details: Dict[str, Dict[str, Any]],
-) -> Dict[str, Dict[str, Dict[str, Any]]]:
-    failures: Dict[str, Dict[str, Dict[str, Any]]] = {}
-    for provider, details in source_details.items():
-        endpoint_errors = details.get("endpoint_errors")
-        if isinstance(endpoint_errors, dict) and endpoint_errors:
-            failures[provider] = dict(endpoint_errors)
-    return failures
-
-
-def _provider_failures_are_retryable(
-    provider_failures: Dict[str, Dict[str, Dict[str, Any]]],
-) -> bool:
-    return any(
-        detail.get("retryable") is True
-        for endpoint_errors in provider_failures.values()
-        for detail in endpoint_errors.values()
-        if isinstance(detail, dict)
-    )
+            )
+        return items
 
 
 class NewsAggregator:
-    """Aggregates general and instrument-related news across providers."""
+    """Aggregates general and instrument-related news across providers.
+
+    One object serves all requests at once, so it and its sources keep nothing about a single request.
+    """
 
     def __init__(self) -> None:
-        self._sources: Dict[str, NewsSource] = {}
-        self.register_source(FinvizNewsSource())
-        self.register_source(MT5NewsSource())
-        self.register_source(YCNBCNewsSource())
+        self._sources: Dict[str, NewsSource] = {
+            source.name: source for source in (FinvizNewsSource(), MT5NewsSource(), YCNBCNewsSource())
+        }
 
-    def register_source(self, source: NewsSource) -> None:
-        self._sources[source.name] = source
+    def _pin_error(self, pin: str, available: List[str]) -> Dict[str, Any]:
+        from .research.errors import source_unavailable_error
 
-    def fetch_news(  # noqa: C901
+        payload = source_unavailable_error(capability="news", source=pin, available=available, operation="news")
+        registered = self._sources.get(pin)
+        reason = registered.unavailable_reason() if registered is not None else None
+        if reason:
+            payload["error"] = f"News source '{pin}' is unavailable because {reason}."
+        if hint := getattr(registered, "install_hint", None):
+            payload["remediation"] = f"Install it with {hint()}, or pass source=auto to use every available adapter."
+        if pin == "ycnbc":
+            payload["missing_extra"] = "news-ycnbc"
+        return payload
+
+    @staticmethod
+    def _collect(source: NewsSource, request: NewsRequest) -> tuple[List[NewsItem], Dict[str, Any]]:
+        """Load all parts of a source, and report which of them came."""
+        items: List[NewsItem] = []
+        succeeded: List[str] = []
+        errors: Dict[str, Dict[str, Any]] = {}
+        for endpoint, load in source.steps(request):
+            try:
+                items += load()
+                succeeded.append(endpoint)
+            except NewsSymbolUnavailableError:
+                raise
+            except Exception as exc:
+                logger.warning("News source %s failed at %s", source.name, endpoint, exc_info=not isinstance(exc, ProviderError))
+                errors[endpoint] = _failure(source.name, endpoint, exc)
+        report: Dict[str, Any] = {"success": bool(succeeded), "candidates": len(items), "endpoints_succeeded": succeeded}
+        return items, report | ({"endpoint_errors": errors} if errors else {})
+
+    def fetch_news(
         self,
         symbol: Optional[str] = None,
         source: Optional[str] = None,
         *,
         candidate_filter: Optional[Callable[[NewsItem], bool]] = None,
     ) -> Dict[str, Any]:
-        bucket_size = _DEFAULT_BUCKET_SIZE
-        candidate_limit = bucket_size * _CANDIDATE_MULTIPLIER
         symbol_norm = _normalize_symbol(symbol)
         context = _classify_instrument(symbol_norm) if symbol_norm else None
-        embedding_service = get_news_embedding_service()
-        selected_sources = {
-            name: src for name, src in self._sources.items() if src.is_available()
-        }
-        pin = str(source or "auto").strip().lower() or "auto"
+        request = NewsRequest(now=datetime.now(timezone.utc), context=context)
+        selected = {name: src for name, src in self._sources.items() if src.unavailable_reason() is None}
+        pin = str(source or "auto").strip().lower()
         if pin not in {"auto", "all", ""}:
-            pinned = selected_sources.get(pin)
-            if pinned is None:
-                from .research.errors import (
-                    capability_unsupported_error,
-                    source_unavailable_error,
-                )
+            if pin not in selected:
+                return self._pin_error(pin, list(selected))
+            selected = {pin: selected[pin]}
 
-                available = list(selected_sources)
-                if pin in self._sources:
-                    registered = self._sources[pin]
-                    if not registered.is_available():
-                        payload = source_unavailable_error(
-                            capability="news",
-                            source=pin,
-                            available=available,
-                            operation="news",
-                        )
-                        reason = getattr(registered, "unavailable_reason", None)
-                        detail = reason() if callable(reason) else None
-                        hint = getattr(registered, "install_hint", None)
-                        install = hint() if callable(hint) else None
-                        if detail:
-                            payload["error"] = (
-                                f"News source '{pin}' is unavailable because {detail}."
-                            )
-                        if install:
-                            payload["remediation"] = (
-                                f"Install it with {install}, or pass source=auto "
-                                "to use every available adapter."
-                            )
-                        if pin == "ycnbc":
-                            payload["missing_extra"] = "news-ycnbc"
-                        return payload
-                    return capability_unsupported_error(
-                        capability="news",
-                        source=pin,
-                        available=available,
-                        operation="news",
-                    )
-                return source_unavailable_error(
-                    capability="news",
-                    source=pin,
-                    available=available,
-                    operation="news",
-                )
-            selected_sources = {pin: pinned}
-        
-        # When a symbol is specified, reduce general news to avoid drowning symbol-relevant news in noise
-        general_bucket_size = bucket_size
-        if context is not None:
-            general_bucket_size = 5
-        if not selected_sources:
+        items: List[NewsItem] = []
+        source_details: Dict[str, Dict[str, Any]] = {}
+        try:
+            for name, provider in selected.items():
+                found, source_details[name] = self._collect(provider, request)
+                items += found
+        except NewsSymbolUnavailableError as exc:
             return {
                 "success": False,
-                "error": "No news sources available",
-                "general_news": [],
-                "related_news": [],
-                "market_context": [],
-                "impact_news": [],
-                "upcoming_events": [],
-                "recent_events": [],
+                "error": str(exc),
+                "error_code": "news_symbol_unavailable",
+                "symbol": context.symbol if context is not None else symbol_norm,
+                "remediation": (
+                    "Use symbols_list to verify a broker FX or crypto symbol, or verify the standard US equity ticker used "
+                    "by the news provider. Use screener to discover supported equities."
+                ),
+                "related_tools": ["symbols_list", "screener", "news"],
             }
-
-        for selected_source in selected_sources.values():
-            reset_diagnostics = getattr(
-                selected_source,
-                "reset_endpoint_diagnostics",
-                None,
-            )
-            if callable(reset_diagnostics):
-                reset_diagnostics()
-
-        general_candidates: List[NewsItem] = []
-        related_candidates: List[NewsItem] = []
-        market_context_candidates: List[NewsItem] = []
-        calendar_candidates: List[NewsItem] = []
-        source_details: Dict[str, Dict[str, Any]] = {}
-
-        for name, source in selected_sources.items():
-            try:
-                general_items = source.fetch_general_candidates(candidate_limit)
-                general_candidates.extend(general_items)
-                related_items: List[NewsItem] = []
-                calendar_items: List[NewsItem] = []
-                if context is not None:
-                    related_items = source.fetch_related_candidates(context, candidate_limit)
-                    context_items = [
-                        item for item in related_items if item.kind == "market_snapshot"
-                    ]
-                    news_items = [
-                        item for item in related_items if item.kind != "market_snapshot"
-                    ]
-                    related_candidates.extend(news_items)
-                    market_context_candidates.extend(context_items)
-                else:
-                    news_items = []
-                    context_items = []
-                    calendar_fetcher = getattr(
-                        source,
-                        "fetch_calendar_candidates",
-                        None,
-                    )
-                    if callable(calendar_fetcher):
-                        calendar_items = calendar_fetcher(candidate_limit)
-                        calendar_candidates.extend(calendar_items)
-                endpoint_errors = dict(getattr(source, "endpoint_errors", {}) or {})
-                endpoint_attempts = set(
-                    getattr(source, "endpoint_attempts", set()) or set()
-                )
-                endpoint_successes = set(
-                    getattr(source, "endpoint_successes", set()) or set()
-                )
-                source_succeeded = (
-                    bool(endpoint_successes)
-                    if endpoint_attempts
-                    else not bool(endpoint_errors)
-                    or bool(
-                        general_items
-                        or news_items
-                        or context_items
-                        or calendar_items
-                    )
-                )
-                source_details[name] = {
-                    "success": source_succeeded,
-                    "general_candidates": len(general_items),
-                    "related_candidates": len(news_items),
-                    "market_context_candidates": len(context_items),
-                    "calendar_candidates": len(calendar_items),
-                }
-                if endpoint_attempts:
-                    source_details[name]["endpoints_attempted"] = sorted(
-                        endpoint_attempts
-                    )
-                    source_details[name]["endpoints_succeeded"] = sorted(
-                        endpoint_successes
-                    )
-                if endpoint_errors:
-                    source_details[name]["endpoint_errors"] = endpoint_errors
-            except NewsSymbolUnavailableError as exc:
-                return {
-                    "success": False,
-                    "error": str(exc),
-                    "error_code": "news_symbol_unavailable",
-                    "symbol": context.symbol if context is not None else symbol_norm,
-                    "remediation": (
-                        "Use symbols_list to verify a broker FX or crypto symbol, "
-                        "or verify the standard US equity ticker used by the news "
-                        "provider. Use screener to discover supported equities."
-                    ),
-                    "related_tools": [
-                        "symbols_list",
-                        "screener",
-                        "news",
-                    ],
-                }
-            except Exception as exc:
-                logger.exception("Error collecting news from %s", name)
-                failure = _provider_failure_detail(
-                    provider=name,
-                    endpoint="collection",
-                    exc=exc,
-                )
-                source_details[name] = {
-                    "success": False,
-                    "error": failure["error"],
-                    "error_code": failure["error_code"],
-                    "retryable": failure["retryable"],
-                    "endpoint_errors": {"collection": failure},
-                }
-
-        endpoint_failures = _source_endpoint_failures(source_details)
-        if source_details and not any(details.get("success") for details in source_details.values()):
+        failures = {name: details["endpoint_errors"] for name, details in source_details.items() if "endpoint_errors" in details}
+        about = {
+            "symbol": context.symbol if context is not None else None,
+            "instrument": context.to_dict() if context is not None else None,
+        }
+        if not any(details["success"] for details in source_details.values()):
             return {
                 "success": False,
                 "error": "All news sources failed",
                 "error_code": "all_news_sources_failed",
                 "operation": "news",
-                "retryable": _provider_failures_are_retryable(endpoint_failures),
+                "retryable": any(failure["retryable"] for errors in failures.values() for failure in errors.values()),
                 "remediation": (
                     "Retry when retryable is true, pin another source, or use "
                     "detail='full' to inspect each failed provider endpoint."
                 ),
                 "related_tools": ["news", "calendar"],
-                "symbol": context.symbol if context is not None else None,
-                "instrument": context.to_dict() if context is not None else None,
-                "sources_used": [],
-                "sources_attempted": list(selected_sources),
+                **about,
+                "sources_attempted": list(selected),
                 "source_details": source_details,
-                "provider_failures": endpoint_failures,
-                "general_news": [],
-                "related_news": [],
-                "market_context": [],
-                "impact_news": [],
-                "upcoming_events": [],
-                "recent_events": [],
+                "provider_failures": failures,
             }
 
         if candidate_filter is not None:
-            general_candidates = list(filter(candidate_filter, general_candidates))
-            related_candidates = list(filter(candidate_filter, related_candidates))
-            calendar_candidates = list(filter(candidate_filter, calendar_candidates))
-            market_context_candidates = list(filter(candidate_filter, market_context_candidates))
-        now = datetime.now(timezone.utc)
-        # Each story goes into one bucket: news about the instrument, else shocks, else the rest.
-        headlines = _rate_and_merge(
-            [item for item in related_candidates if item.kind != "economic_event"] + general_candidates, context
-        )
-        headlines.sort(key=lambda item: _points(item, now), reverse=True)
-        related = [item for item in headlines if item.relevance_score > 0]
-        # Headlines of a company's page that do not name it come behind those that do.
-        related.sort(key=lambda item: item.kind == "provider_associated")
-        if context is not None and _apply_embedding_rerank(related, context):
-            related.sort(key=lambda item: (item.kind == "provider_associated", -_points(item, now)))
-        others = [item for item in headlines if item.relevance_score <= 0]
-        shocks = [item for item in others if context is not None and item.importance_score == SHOCK]
-        impact_news = shocks[:_DEFAULT_IMPACT_BUCKET_SIZE]
-        general_news = [item for item in others if item not in impact_news][:general_bucket_size]
-        events = [item for item in related_candidates if item.kind == "economic_event"] + calendar_candidates
-        events = list({item.dedupe_key(): item for item in events}.values())
-        upcoming_events, recent_events = _split_calendar_events(events, context)
-
-        related_news = related[:bucket_size]
-        market_context = market_context_candidates
-        selected_general_counts = Counter(item.provider for item in general_news)
-        selected_related_counts = Counter(item.provider for item in related_news)
-        selected_context_counts = Counter(item.provider for item in market_context)
-        selected_impact_counts = Counter(item.provider for item in impact_news)
-        selected_upcoming_counts = Counter(item.provider for item in upcoming_events)
-        selected_recent_counts = Counter(item.provider for item in recent_events)
+            items = list(filter(candidate_filter, items))
+        buckets, related_candidates = _sort_into_buckets(items, context, request.now)
         for name, details in source_details.items():
-            details["selected_general"] = selected_general_counts.get(name, 0)
-            details["selected_related"] = selected_related_counts.get(name, 0)
-            details["selected_market_context"] = selected_context_counts.get(name, 0)
-            details["selected_impact"] = selected_impact_counts.get(name, 0)
-            details["selected_upcoming"] = selected_upcoming_counts.get(name, 0)
-            details["selected_recent"] = selected_recent_counts.get(name, 0)
-            details["selected_total"] = (
-                details["selected_general"]
-                + details["selected_related"]
-                + details["selected_market_context"]
-                + details["selected_impact"]
-                + details["selected_upcoming"]
-                + details["selected_recent"]
-            )
+            details["selected"] = sum(item.provider == name for rows in buckets.values() for item in rows)
+        embeddings = get_news_embedding_service()
         payload = {
             "success": True,
-            "partial": bool(endpoint_failures),
-            "symbol": context.symbol if context is not None else None,
+            "partial": bool(failures),
+            **about,
             "relevance_status": (
                 "market_wide"
                 if context is None
                 else "symbol_matched"
-                if related_news
+                if buckets["related_news"]
                 else "no_symbol_specific_news"
             ),
-            "instrument": context.to_dict() if context is not None else None,
-            "sources_used": list(selected_sources.keys()),
+            "sources_used": list(selected),
             "source_details": source_details,
             "matching": {
                 "model": "keyword_plus_cosine_similarity",
                 "notes": [
                     "Ranks direct symbol mentions, asset-class terms, macro exposures, and text cosine similarity.",
-                    "Reserves up to five newest direct-symbol headlines before relevance-ranked related items.",
                     "Related news excludes quote snapshots; delayed Finviz performance rows are separated into market_context.",
                     "Impact news highlights high-importance systemic headlines such as war, sanctions, tariffs, and energy shocks.",
                     "Upcoming events surface future economic-calendar items in a dedicated section so they do not get buried by headlines.",
                     "Recent events surface the latest economic releases separately, with actual values when the source provides them.",
                 ],
-                "embeddings": embedding_service.status() if context is not None else {"enabled": embedding_service.enabled},
+                "embeddings": embeddings.status() if context is not None else {"enabled": embeddings.enabled},
             },
-            "related_news": [item.to_dict() for item in related_news],
-            "market_context": [item.to_dict() for item in market_context],
-            "general_news": [item.to_dict() for item in general_news],
-            "impact_news": [item.to_dict() for item in impact_news],
-            "upcoming_events": [item.to_dict() for item in upcoming_events],
-            "recent_events": [item.to_dict() for item in recent_events],
+            **{key: [item.to_dict() for item in rows] for key, rows in buckets.items()},
         }
         if context is not None:
-            payload["related_candidates"] = len(related)
-        if endpoint_failures:
-            payload["provider_failures"] = endpoint_failures
-            warnings_out: List[str] = []
-            for provider, errors in endpoint_failures.items():
-                if not isinstance(errors, dict):
-                    continue
-                retry_after_seconds = next(
-                    (
-                        info.get("retry_after_seconds")
-                        for info in errors.values()
-                        if isinstance(info, dict)
-                        and info.get("retry_after_seconds") not in (None, "")
-                    ),
-                    None,
-                )
-                message = f"{provider} failed {', '.join(sorted(errors))}."
-                if retry_after_seconds not in (None, ""):
-                    message += f" Retry after {retry_after_seconds} seconds."
-                warnings_out.append(message)
-            if warnings_out:
-                payload["warnings"] = warnings_out
-            payload["status"] = "partial"
+            payload["related_candidates"] = related_candidates
+        if failures:
+            payload |= {
+                "status": "partial",
+                "provider_failures": failures,
+                "warnings": [_failure_text(name, errors) for name, errors in failures.items()],
+            }
         if context is not None and context.asset_class == "equity":
             provider_symbol = normalize_equity_provider_symbol(context.symbol)
             if provider_symbol and provider_symbol != context.symbol:
                 payload["requested_symbol"] = context.symbol
                 payload["finviz_ticker"] = provider_symbol
-        if context is not None and not related_news and general_news:
+        if context is not None and not buckets["related_news"] and buckets["general_news"]:
             if context.asset_class == "equity":
                 payload["symbol_news_note"] = (
                     f"No {context.symbol}-specific related news passed relevance gates; "
@@ -1501,12 +931,46 @@ class NewsAggregator:
                     "general, impact, and economic-calendar buckets retain relevant "
                     "market context. Use limit_per_bucket to bound each family."
                 )
-        if context is None:
-            general_news_rows = payload.pop("general_news")
-            related_news_rows = payload.pop("related_news")
-            payload["general_news"] = general_news_rows
-            payload["related_news"] = related_news_rows
         return payload
+
+
+def _failure_text(provider: str, errors: Dict[str, Dict[str, Any]]) -> str:
+    text = f"{provider} failed {', '.join(sorted(errors))}."
+    waits = [error["retry_after_seconds"] for error in errors.values() if error.get("retry_after_seconds")]
+    return f"{text} Retry after {max(waits)} seconds." if waits else text
+
+
+def _sort_into_buckets(
+    items: List[NewsItem], context: Optional[InstrumentContext], now: datetime
+) -> tuple[Dict[str, List[NewsItem]], int]:
+    """Put each story into one bucket, best first: news about the instrument, else shocks, else the rest.
+
+    Also return how many headlines were related, because only the best of them are kept.
+    """
+    events = {item.dedupe_key(): item for item in items if item.kind == "economic_event"}
+    upcoming, recent = _split_calendar_events(events.values(), context, now)
+    prices = [item for item in items if item.kind == "market_snapshot"]
+    headlines = _rate_and_merge(
+        [item for item in items if item.kind not in {"economic_event", "market_snapshot"}], context
+    )
+    headlines.sort(key=lambda item: _points(item, now), reverse=True)
+    related = [item for item in headlines if item.relevance_score > 0]
+    # Headlines of a company's page that do not name it come behind those that do.
+    related.sort(key=lambda item: item.kind == "provider_associated")
+    if context is not None and _apply_embedding_rerank(related, context):
+        related.sort(key=lambda item: (item.kind == "provider_associated", -_points(item, now)))
+    others = [item for item in headlines if item.relevance_score <= 0]
+    shocks = [item for item in others if context is not None and item.importance_score == SHOCK][:_IMPACT_ROWS]
+    general = [item for item in others if item not in shocks]
+    buckets = {
+        "related_news": related[:_BUCKET_ROWS],
+        "impact_news": shocks,
+        "upcoming_events": upcoming[:_BUCKET_ROWS],
+        "recent_events": recent[:_RECENT_EVENT_ROWS],
+        "general_news": general[: _BUCKET_ROWS if context is None else _GENERAL_ROWS_OF_SYMBOL],
+        "market_context": prices,
+    }
+    return buckets, len(related)
 
 
 _news_aggregator: Optional[NewsAggregator] = None

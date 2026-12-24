@@ -66,6 +66,9 @@ def test_few_related_headlines_are_lost(labelled):
         ("US500", "Hot PCE report makes January rate hike likely"),
         ("EURUSD", "U.S. inflation cools to 2.4%"),
         ("XAUUSD", "FED CUTS RATES"),
+        ("ETHUSDT", "ETH jumps after ETF rumor"),
+        ("SOLUSDT", "SOL rallies on network activity"),
+        ("BTCUSD", "Crypto market cap climbs as digital asset momentum returns"),
     ],
 )
 def test_other_forms_of_a_name_count(symbol, title):
@@ -79,6 +82,9 @@ def test_other_forms_of_a_name_count(symbol, title):
         ("US500", "Mortgage charges and estimates: what yields for savers"),
         ("AUDUSD", "Fraud case against ex-banker dismissed"),
         ("ETHUSD", "Whether to buy or rent"),
+        ("ETHUSDT", "Pete Hegseth's broker attempted to make defense investments"),
+        ("SOLUSDT", "EUR/USD Price Forecast: Consolidates above one-week low"),
+        ("US500", "Savers debate 500 basis points of fees"),
         # Another meaning.
         ("EURUSD", "Fed Up With Fees? Try These Accounts"),
         ("EURUSD", "Dollar General lifts forecast"),

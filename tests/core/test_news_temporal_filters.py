@@ -245,11 +245,11 @@ def test_older_window_is_applied_before_ranking_and_bucket_caps(monkeypatch):
     class Source:
         name = "finviz"
 
-        def is_available(self):
-            return True
+        def unavailable_reason(self):
+            return None
 
-        def fetch_general_candidates(self, limit):
-            return [
+        def steps(self, request):
+            yield "general_news", lambda: [
                 svc.NewsItem(f"Daily update {day}", self.name, "Wire",
                              published_at=datetime(2026, 8, day, 16, tzinfo=timezone.utc))
                 for day in range(31, 0, -1)
