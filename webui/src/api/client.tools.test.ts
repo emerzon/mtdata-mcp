@@ -82,4 +82,12 @@ describe('tools client adapters', () => {
     })
     expect(result.success).toBe(true)
   })
+
+  it('finds the error of a live order that is answered with HTTP 200', async () => {
+    const { toolRunError } = await import('./client')
+    const error = 'Order was executed, but TP/SL protection could not be verified.'
+    const result = { success: false, error, execution_status: 'complete' }
+    expect(toolRunError({ success: false, tool: 'trade_place', result })).toBe(error)
+    expect(toolRunError({ success: true, tool: 'trade_place', result: { success: true } })).toBeNull()
+  })
 })

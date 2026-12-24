@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { getErrorMessage, getTool, invokeTool, listTools } from '../api/client'
+import { getErrorMessage, getTool, invokeTool, listTools, toolRunError } from '../api/client'
 import {
   defaultParamValues,
   filterToolCatalog,
@@ -144,6 +144,7 @@ export function ToolsRunnerPanel({
         ])
       }
       if (!runGateRef.current.isCurrent(runIdentity, selectedNameRef.current)) return
+      setRunError(toolRunError(response))
       setResultText(formatToolResult(response.result ?? response))
     } catch (error) {
       if (!runGateRef.current.isCurrent(runIdentity, selectedNameRef.current)) return
@@ -375,7 +376,7 @@ export function ToolsRunnerPanel({
 
                 {resultText !== null && (
                   <div className="space-y-1">
-                    <div className="text-xs font-medium text-emerald-300">Result</div>
+                    <div className={`text-xs font-medium ${runError ? 'text-amber-300' : 'text-emerald-300'}`}>Result</div>
                     <pre className="text-[11px] text-slate-200 bg-slate-950 border border-slate-800 rounded-lg p-3 overflow-auto max-h-72 whitespace-pre-wrap break-words">
                       {resultText}
                     </pre>

@@ -365,6 +365,14 @@ export type ToolInvokeResponse = {
   result?: unknown
 }
 
+/**
+ * The error of a run that came without an error status. Once the broker has a live order, the server always answers
+ * 200, also if something went wrong afterwards, so that no program sends the order again.
+ */
+export function toolRunError(response: ToolInvokeResponse): string | null {
+  return response.success === false ? getErrorMessage(response.result) : null
+}
+
 export async function listTools(
   params?: {
     category?: string
