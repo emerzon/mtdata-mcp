@@ -337,15 +337,6 @@ def test_run_trade_close_preview_uses_transport_neutral_comment():
     assert result["applied_comment"] == "mtdata close"
 
 
-def test_normalize_trade_comment_applies_default_and_suffix_length_caps():
-    comment = _normalize_trade_comment(None, default="DefaultComment", suffix="-MKT")
-    assert comment == "DefaultComment-MKT"
-
-    long_comment = _normalize_trade_comment("x" * 50, default="ignored", suffix="-TP")
-    assert len(long_comment) == 31
-    assert long_comment.endswith("-TP")
-
-
 def test_normalize_trade_comment_sanitizes_special_characters():
     comment = _normalize_trade_comment(
         "Short: EV+, R:R 9.65",
@@ -399,7 +390,7 @@ def test_comment_preview_leaves_short_safe_comment_without_warning():
 
     assert result["requested_comment"] == "strategy 42"
     assert result["applied_comment"] == "strategy 42"
-    assert result["comment_max_length"] == 31
+    assert result["comment_max_length"] == 29
     assert "comment_changed" not in result
     assert "warnings" not in result
 
@@ -576,11 +567,11 @@ def test_run_trade_place_dry_run_returns_preview_without_execution():
     assert result["take_profit"] == 1.12
     assert result["blockers"] == []
     assert result["requested_comment"].startswith("Preview 🚀")
-    assert result["applied_comment"] == "Preview comment that exceeds th"
+    assert result["applied_comment"] == "Preview comment that exceeds"
     assert result["comment"] == result["applied_comment"]
-    assert result["comment_max_length"] == 31
+    assert result["comment_max_length"] == 29
     assert result["comment_sanitization"]["requested"] == request.comment
-    assert result["comment_truncation"]["max_length"] == 31
+    assert result["comment_truncation"]["max_length"] == 29
     assert "requested_sl" not in result
     assert "requested_tp" not in result
     selected = _select_output_fields(result, "stop_loss,take_profit,blockers")

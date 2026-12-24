@@ -86,18 +86,10 @@ class TestNormalizeTradeComment:
     def test_custom_comment(self):
         assert _normalize_trade_comment("hello", default="x") == "hello"
 
-    def test_suffix_appended(self):
-        assert _normalize_trade_comment("base", default="x", suffix="!") == "base!"
-
-    def test_truncation_at_31(self):
+    def test_a_long_comment_is_cut_to_what_the_package_accepts(self):
         long = "a" * 50
         result = _normalize_trade_comment(long, default="x")
-        assert len(result) == 31
-
-    def test_suffix_truncation(self):
-        base = "a" * 30
-        result = _normalize_trade_comment(base, default="x", suffix="XX")
-        assert len(result) <= 31
+        assert len(result) == 29
 
     def test_empty_default_falls_back_to_mtdata(self):
         result = _normalize_trade_comment(None, default="")
@@ -109,10 +101,6 @@ class TestNormalizeCloseTradeComment:
     def test_truncation_at_close_limit(self):
         result = _normalize_close_trade_comment("a" * 50)
         assert len(result) == 24
-
-    def test_very_long_suffix(self):
-        result = _normalize_trade_comment("b", default="x", suffix="S" * 40)
-        assert result == "b" + ("S" * 30)
 
     def test_comment_row_metadata_marks_only_limit_length_as_truncated(self):
         short_meta = _comment_row_metadata("audit short")

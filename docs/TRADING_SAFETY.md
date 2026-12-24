@@ -101,7 +101,7 @@ Trade previews and live submissions report `requested_comment` and
 `applied_comment` for the outbound order tag. Live broker status text from
 `MqlTradeResult.comment` is `broker_message`; `comment` keeps the applied tag
 in both dry-run and live responses. MT5-bound comments use a conservative
-ASCII subset and are capped at 31 characters for place and cancel requests, or
+ASCII subset and are capped at 29 characters for place and cancel requests, or
 24 characters for position-close requests. `trade_modify` cannot retag an
 existing ticket. When a supplied comment changes, the preview includes
 structured sanitization or truncation metadata and a warning. For

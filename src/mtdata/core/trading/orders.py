@@ -238,8 +238,6 @@ def _attach_post_fill_protection(  # noqa: C901
     stop_loss: Optional[float],
     take_profit: Optional[float],
     symbol_info: Any,
-    comment: Optional[str],
-    request_comment: str,
     magic: Optional[int] = None,
     deal_ticket: Optional[int] = None,
 ) -> _ProtectionOutcome:
@@ -352,11 +350,6 @@ def _attach_post_fill_protection(  # noqa: C901
                         else float(
                             tp_applied if take_profit is None else take_profit
                         )
-                    ),
-                    "comment": comments._normalize_trade_comment(
-                        comment,
-                        default=request_comment,
-                        suffix=" - set TP/SL",
                     ),
                 }
                 modify_magic = validation._safe_int_magic(getattr(position_obj, "magic", None))
@@ -1678,8 +1671,6 @@ def _place_market_order(  # noqa: C901
                     stop_loss=norm_sl,
                     take_profit=norm_tp,
                     symbol_info=symbol_info,
-                    comment=comment,
-                    request_comment="trade_place_market",
                     magic=validation._safe_int_magic(request.get("magic")),
                 )
                 position_ticket = protection_outcome.get("position_ticket")

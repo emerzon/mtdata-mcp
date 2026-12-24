@@ -909,8 +909,8 @@ class TestPlaceMarketOrder:
         trunc = result.get("comment_truncation")
         assert isinstance(trunc, dict)
         assert trunc.get("requested") == long_comment
-        assert trunc.get("max_length") == 31
-        assert len(str(trunc.get("applied") or "")) <= 31
+        assert trunc.get("max_length") == 29
+        assert len(str(trunc.get("applied") or "")) <= 29
         assert any("Comment truncated" in str(w) for w in result.get("warnings", []))
 
     @patch.dict("sys.modules", {"MetaTrader5": MagicMock()})
@@ -933,7 +933,7 @@ class TestPlaceMarketOrder:
         assert "comment_fallback" not in result
         assert mt5.order_send.call_count == 1
         first_request = mt5.order_send.call_args_list[0].args[0]
-        assert first_request["comment"] == "Short ETS bearish barrier EV R"
+        assert first_request["comment"] == "Short ETS bearish barrier EV"
 
     @patch.dict("sys.modules", {"MetaTrader5": MagicMock()})
     def test_atomic_sl_tp_result_does_not_report_readback_adjustment(self):

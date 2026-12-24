@@ -9,7 +9,10 @@ from typing import Any, Dict, Optional
 from . import validation
 from .gateway import send_order_once
 
-_MT5_COMMENT_MAX_LENGTH = 31
+# The server stores 31 characters, but the MetaTrader5 package refuses requests with more than 29:
+# order_send returns None then, and nothing is sent.
+_MT5_COMMENT_MAX_LENGTH = 29
+_STORED_COMMENT_MAX_LENGTH = 31
 _MT5_CLOSE_COMMENT_MAX_LENGTH = 24
 _MT5_COMMENT_SANITIZE_RE = re.compile(r"[^A-Za-z0-9 _.!-]+")
 
@@ -26,31 +29,10 @@ def _sanitize_trade_comment_text(value: Any) -> str:
     return text
 
 
-def _normalize_trade_comment(comment: Optional[str], *, default: str, suffix: str = "") -> str:
+def _normalize_trade_comment(comment: Optional[str], *, default: str) -> str:
     """Return an MT5-safe comment string."""
-    base = _sanitize_trade_comment_text(comment)
-    if not base:
-        base = _sanitize_trade_comment_text(default) or "mtdata"
-
-    suffix_text = _sanitize_trade_comment_text(suffix)
-    full = f"{base}{suffix_text}" if suffix_text else base
-    try:
-        if len(full) > _MT5_COMMENT_MAX_LENGTH:
-            if suffix_text:
-                suffix_kept = suffix_text[:_MT5_COMMENT_MAX_LENGTH]
-                allowed_base = _MT5_COMMENT_MAX_LENGTH - len(suffix_kept)
-                if allowed_base <= 0 and base:
-                    allowed_base = 1
-                    suffix_kept = suffix_kept[: _MT5_COMMENT_MAX_LENGTH - allowed_base]
-                if allowed_base > 0:
-                    full = f"{base[:allowed_base]}{suffix_kept}"
-                else:
-                    full = suffix_kept
-            else:
-                full = base[:_MT5_COMMENT_MAX_LENGTH]
-    except Exception:
-        full = (_sanitize_trade_comment_text(default) or "mtdata")[:_MT5_COMMENT_MAX_LENGTH]
-    return full.strip()
+    text = _sanitize_trade_comment_text(comment) or _sanitize_trade_comment_text(default) or "mtdata"
+    return text[:_MT5_COMMENT_MAX_LENGTH].strip()
 
 
 def _normalize_close_trade_comment(comment: Optional[str], *, default: str = "mtdata close") -> str:
@@ -188,7 +170,7 @@ def _comment_row_metadata(comment: Any) -> Dict[str, Any]:
         return {}
     return {
         "comment_visible_length": len(text),
-        "comment_max_length": _MT5_COMMENT_MAX_LENGTH,
+        "comment_max_length": _STORED_COMMENT_MAX_LENGTH,
         "comment_may_be_truncated": len(text) >= _MT5_COMMENT_MAX_LENGTH,
     }
 
