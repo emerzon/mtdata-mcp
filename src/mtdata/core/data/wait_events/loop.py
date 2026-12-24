@@ -61,8 +61,8 @@ from mtdata.core.data.wait_events.ticks import (
     _tick_instant,
     _wait_event_symbol_error,
 )
-from mtdata.core.trading.time import _sleep_until_next_candle
-from mtdata.utils.freshness import QUOTE_STALE_SECONDS, closed_session_context
+from mtdata.core.trading.time import _sleep_until_next_candle, market_closure
+from mtdata.utils.freshness import QUOTE_STALE_SECONDS
 from mtdata.utils.market_metadata import build_tick_freshness_context
 from mtdata.utils.mt5 import resolve_broker_symbol_name
 from mtdata.utils.time import format_epoch_utc
@@ -1063,19 +1063,8 @@ def _wait_timeout_closed_session(
     )
     if not symbol:
         return {}
-    closed = closed_session_context(
-        symbol,
-        now_epoch=observed_at_utc.timestamp(),
-        item="tick",
-        data_age_seconds=0.0,
-    )
-    if not closed:
-        return {}
-    return {
-        key: closed[key]
-        for key in _CLOSED_SESSION_TIMEOUT_FIELDS
-        if key in closed
-    }
+    closure = market_closure(symbol, observed_at_utc)
+    return {key: closure[key] for key in _CLOSED_SESSION_TIMEOUT_FIELDS if key in closure}
 
 
 def _annotate_wait_timeout_session(

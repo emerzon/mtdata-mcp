@@ -5,14 +5,16 @@ from __future__ import annotations
 import math
 import re
 import time
+from contextlib import suppress
 from datetime import datetime, timedelta, timezone
-from typing import Optional, Tuple, Union
+from typing import Any, Dict, Optional, Tuple, Union
 
 from ...bootstrap.settings import mt5_config
 from ...shared.constants import TIMEFRAME_SECONDS
 from ...shared.validators import unsupported_timeframe_seconds_error
-from ...utils.freshness import closed_session_context
-from ...utils.mt5 import broker_now, broker_now_epoch
+from ...utils.freshness import QUOTE_ORDER_MAX_AGE_SECONDS, closed_session_context
+from ...utils.mt5 import broker_now, broker_now_epoch, mt5
+from ...utils.quote import tick_epoch
 from ...utils.time import (
     format_datetime_utc,
     format_epoch_utc,
@@ -225,11 +227,23 @@ def _server_time_naive_to_utc(dt: datetime) -> datetime:
     return (dt - timedelta(seconds=offset_sec)).replace(tzinfo=timezone.utc)
 
 
+def market_closure(symbol: Optional[str], now_utc: datetime) -> Dict[str, Any]:
+    """Return the scheduled closure that a symbol is in, unless a quote of the last minute shows that it trades."""
+    now_epoch = now_utc.timestamp()
+    closure = closed_session_context(symbol, now_epoch=now_epoch, item="bar")
+    if closure is None:
+        return {}
+    quoted = None
+    with suppress(Exception):  # Waiting for the end of a candle works without a terminal, too.
+        quoted = tick_epoch(mt5.symbol_info_tick(symbol))
+    closed_at = datetime.fromisoformat(closure["assumed_closure_start"]).timestamp()
+    return {} if (quoted or 0.0) > max(closed_at, now_epoch - QUOTE_ORDER_MAX_AGE_SECONDS) else closure
+
+
 def _next_candle_close_utc(
     timeframe: str,
     *,
     now_utc: Optional[datetime] = None,
-    symbol: Optional[str] = None,
 ) -> datetime:
     """Return the next real candle-close instant on the UTC timeline."""
     tf = str(timeframe or "").upper().strip()
@@ -247,31 +261,7 @@ def _next_candle_close_utc(
     if interval_seconds <= 0:
         raise ValueError(unsupported_timeframe_seconds_error(tf))
     next_epoch = next_timeframe_bar_close_epoch(current_utc.timestamp(), tf)
-    next_utc = datetime.fromtimestamp(next_epoch, tz=timezone.utc)
-    if symbol:
-        closed = closed_session_context(
-            symbol,
-            now_epoch=current_utc.timestamp(),
-            item="bar",
-            data_age_seconds=max(0.0, (next_utc - current_utc).total_seconds()),
-        )
-        if closed and closed.get("assumed_closure_end"):
-            try:
-                closure_end = datetime.fromisoformat(str(closed["assumed_closure_end"]))
-            except ValueError:
-                closure_end = None
-            if closure_end is not None:
-                if closure_end.tzinfo is None:
-                    closure_end = closure_end.replace(tzinfo=timezone.utc)
-                else:
-                    closure_end = closure_end.astimezone(timezone.utc)
-            if closure_end is not None and next_utc <= closure_end:
-                return _next_candle_close_utc(
-                    timeframe,
-                    now_utc=closure_end,
-                    symbol=None,
-                )
-    return next_utc
+    return datetime.fromtimestamp(next_epoch, tz=timezone.utc)
 
 
 def _format_utc_offset(offset_seconds: int) -> str:
@@ -296,11 +286,12 @@ def _next_candle_wait_payload(
     else:
         current_utc = current_utc.astimezone(timezone.utc)
 
-    next_close_utc = _next_candle_close_utc(
-        timeframe,
-        now_utc=current_utc,
-        symbol=symbol,
-    )
+    next_close_utc = _next_candle_close_utc(timeframe, now_utc=current_utc)
+    closure = market_closure(symbol, current_utc)
+    if closure:
+        reopens = datetime.fromisoformat(closure["assumed_closure_end"])
+        if next_close_utc <= reopens:
+            next_close_utc = _next_candle_close_utc(timeframe, now_utc=reopens)
     try:
         server_tz = mt5_config.get_server_tz()
     except Exception:
@@ -342,27 +333,9 @@ def _next_candle_wait_payload(
         "server_timezone": str(server_tz_name),
         "server_utc_offset": server_utc_offset,
     }
-    closed = None
-    if symbol:
-        closed = closed_session_context(
-            symbol,
-            now_epoch=current_utc.timestamp(),
-            item="bar",
-            data_age_seconds=max(0.0, (next_close_utc - current_utc).total_seconds()),
-        )
-    if closed:
-        payload.update(
-            {
-                key: closed[key]
-                for key in (
-                    "market_status",
-                    "market_status_reason",
-                    "assumed_closure_start",
-                    "assumed_closure_end",
-                )
-                if key in closed
-            }
-        )
+    if closure:
+        for key in ("market_status", "market_status_reason", "assumed_closure_start", "assumed_closure_end"):
+            payload[key] = closure[key]
     return payload
 
 

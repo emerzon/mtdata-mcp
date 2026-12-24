@@ -55,8 +55,10 @@ A timeframe wait with no symbol and no extra watch list is a pure clock wait
 (no candle payload), including on weekends. It returns `clock_boundary` and
 does not infer a market session. Passing the symbol includes a best-effort closed-candle
 snapshot when the boundary hits. Omitting `--watch-for` waits only for that
-candle boundary. The internal one-timeframe-plus-buffer budget prevents a
-symbol-bound weekend H1 wait from blocking until Sunday reopen.
+candle boundary. If the market of the symbol is closed, for example on a weekend,
+the wait ends at once with `market_closed` and the time when it opens again. A
+symbol that was quoted within the last minute counts as open, whatever the usual
+trading hours say.
 
 ---
 

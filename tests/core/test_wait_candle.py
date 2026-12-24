@@ -2,12 +2,16 @@ from datetime import datetime, timezone
 
 import pytest
 
+from mtdata.core.data.requests import WaitEventRequest
+from mtdata.core.data.use_cases import run_wait_event
+from mtdata.core.mt5_gateway import create_mt5_gateway
 from mtdata.core.trading import time
 from mtdata.core.trading.time import (
     _next_candle_close_utc,
     _next_candle_wait_payload,
     _sleep_until_next_candle,
 )
+from tests._terminal import Terminal
 
 
 @pytest.fixture()
@@ -21,13 +25,44 @@ def utc_server_clock(monkeypatch):
 def test_next_candle_close_skips_weekend_closure(utc_server_clock) -> None:
     friday_night = datetime(2026, 8, 21, 21, 38, tzinfo=timezone.utc)
 
-    result = _next_candle_close_utc(
+    result = _next_candle_wait_payload(
         "H1",
         now_utc=friday_night,
         symbol="EURUSD",
     )
 
-    assert result >= datetime(2026, 8, 23, 21, tzinfo=timezone.utc)
+    assert result["next_candle_close_utc"] == "2026-08-23T22:00:00Z"
+
+
+@pytest.mark.parametrize(("now", "last_quote", "closes", "reason"), [
+    ("2026-12-19 12:05", None, "2026-12-19T13:00:00Z", None),  # Saturday, and quotes arrive
+    ("2026-12-19 12:05", "2026-12-19 12:04:30", "2026-12-19T13:00:00Z", None),
+    ("2026-12-19 12:05", "2026-12-18 21:59:59", "2026-12-20T23:00:00Z", "weekend"),
+    ("2026-12-18 22:00:05", "2026-12-18 21:59:59", "2026-12-20T23:00:00Z", "weekend"),  # the last quote before the close
+])
+def test_a_quote_from_inside_a_closure_shows_that_the_market_is_open(monkeypatch, now, last_quote, closes, reason):
+    Terminal(now).add("TONUSD", path="Other", last_quote=last_quote).install(monkeypatch, server_tz="America/New_York+7")
+
+    payload = _next_candle_wait_payload("H1", symbol="TONUSD")
+
+    assert payload["next_candle_close_utc"] == closes
+    assert payload.get("market_status_reason") == reason
+
+
+@pytest.mark.parametrize("quoted", [True, False])
+def test_a_wait_that_ends_without_an_event_blames_a_closed_market_only_if_nothing_is_quoted(monkeypatch, quoted):
+    terminal = Terminal("2026-12-19 12:05").add("TONUSD", path="Other", last_quote=None if quoted else "2026-12-18 21:59")
+    terminal.install(monkeypatch, server_tz="America/New_York+7")
+
+    result = run_wait_event(
+        WaitEventRequest(symbol="TONUSD", watch_for=[{"type": "order_filled"}], max_wait_seconds=30),
+        gateway=create_mt5_gateway(),
+        sleep_impl=terminal.wait,
+        monotonic_impl=lambda: terminal.now,
+    )
+
+    assert result["status"] == "timeout"
+    assert result.get("market_status") == (None if quoted else "closed")
 
 
 def test_next_candle_close_utc_rounds_intraday_frame(utc_server_clock) -> None:
