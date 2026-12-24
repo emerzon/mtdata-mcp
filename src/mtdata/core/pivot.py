@@ -20,8 +20,8 @@ from ..shared.schema import (
 )
 from ..utils.coercion import round_finite
 from ..utils.level_confluence import (
+    choose_zones,
     collect_levels,
-    coverage_note,
     find_zones,
     zone_tolerance,
 )
@@ -491,12 +491,8 @@ def confluence_levels(  # noqa: C901
                 price=price,
             )
             tolerance = zone_tolerance(price, width_pct, width_points, point)
-            zones = find_zones(
-                levels, price=price, tolerance=tolerance["price"], side=side, min_source_families=kinds,
-                max_distance_pct=reach,
-            )
-            shown = zones[:count]
-            note = coverage_note(zones, shown, side)
+            zones = find_zones(levels, price=price, tolerance=tolerance["price"], min_source_families=kinds)
+            shown, note = choose_zones(zones, max_levels=count, side=side, max_distance_pct=reach)
             detail_value = detail if detail in {"standard", "full"} else "compact"
             opened = float(bar["time"])
             local_time = _use_client_tz()

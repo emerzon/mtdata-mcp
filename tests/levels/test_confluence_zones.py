@@ -4,8 +4,8 @@ import numpy as np
 import pytest
 
 from mtdata.utils.level_confluence import (
+    choose_zones,
     collect_levels,
-    coverage_note,
     find_zones,
     zone_tolerance,
 )
@@ -22,8 +22,9 @@ def _levels(pivots=(), turns=(), fibonacci=(), profile=None, price=100.0):
     )
 
 
-def _zones(levels, tolerance=0.5, price=100.0, **settings):
-    return find_zones(levels, price=price, tolerance=tolerance, **settings)
+def _zones(levels, tolerance=0.5, price=100.0, min_source_families=2, **filters):
+    zones = find_zones(levels, price=price, tolerance=tolerance, min_source_families=min_source_families)
+    return choose_zones(zones, max_levels=1_000, **filters)[0]
 
 
 def test_zone_needs_levels_of_two_kinds():
@@ -115,10 +116,23 @@ def test_ten_points_join_prices_that_are_ten_points_apart():
     assert _zones(levels, tolerance=width * 0.99, price=1.09) == []
 
 
-def test_note_explains_an_empty_side():
-    above, below = {"role": "above"}, {"role": "below"}
-    assert "min_source_families=1" in coverage_note([], [], "both")
-    assert coverage_note([above], [above], "both") == "No zone below the price."
-    assert "max_levels" in coverage_note([above, below], [above], "both")
-    assert coverage_note([above, below], [above, below], "both") is None
-    assert coverage_note([above], [above], "resistance") is None
+INSIDE, ABOVE = {"role": "inside", "distance_pct": 0.1}, {"role": "above", "distance_pct": 1}
+BELOW = {"role": "below", "distance_pct": -3}
+
+
+@pytest.mark.parametrize(("zones", "filters", "count", "note"), [
+    ([], {}, 0, "No levels of enough kinds lie together. A wider tolerance or min_source_families=1 shows more."),
+    ([ABOVE, BELOW], {}, 2, None),
+    ([ABOVE], {}, 1, "No zone below the price."),
+    ([ABOVE], {"side": "resistance"}, 1, None),
+    ([ABOVE], {"side": "below"}, 0, "No zone below the price."),
+    ([INSIDE], {}, 1, "No zone above or below the price."),
+    ([ABOVE, BELOW], {"max_levels": 1}, 1, "A larger max_levels also shows zones below the price."),
+    (
+        [ABOVE, BELOW], {"max_distance_pct": 2}, 1,
+        "The nearest zone below the price is 3% away, beyond max_distance_pct=2.",
+    ),
+])
+def test_note_explains_an_empty_side(zones, filters, count, note):
+    """Zones that a filter had hidden used to be denied: "No zone below the price"."""
+    assert choose_zones(zones, **{"max_levels": 9, **filters}) == (zones[:count], note)

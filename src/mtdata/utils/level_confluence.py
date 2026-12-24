@@ -10,7 +10,7 @@ both intervals include zero). So zones have no score.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Mapping, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -62,34 +62,22 @@ def collect_levels(
 
 
 def find_zones(
-    levels: Sequence[Mapping[str, Any]],
-    *,
-    price: float,
-    tolerance: float,
-    min_source_families: int = 2,
-    max_distance_pct: Optional[float] = None,
-    side: str = "both",
+    levels: Sequence[Mapping[str, Any]], *, price: float, tolerance: float, min_source_families: int = 2,
 ) -> List[Dict[str, Any]]:
     """Group levels so that no zone is wider than the tolerance. Zones with enough families, nearest first."""
     zones = []
     for group in group_prices([level["price"] for level in levels], tolerance):
         members = [levels[at] for at in group]
         families = sorted({member["family"] for member in members})
+        if len(families) < min_source_families:
+            continue
         prices = [member["price"] for member in members]
         low, high, middle = min(prices), max(prices), float(np.median(prices))
-        away = distance_pct(middle, price)
-        role = "inside" if low <= price <= high else "above" if low > price else "below"
-        if (
-            len(families) < min_source_families
-            or (max_distance_pct is not None and abs(away) > max_distance_pct + 1e-9)
-            or role != _ROLE_BY_SIDE.get(side, role)
-        ):
-            continue
         zones.append({
             "price": middle,
             "range": {"low": low, "high": high, "width": high - low},
-            "role": role,
-            "distance_pct": round(away, 3),
+            "role": "inside" if low <= price <= high else "above" if low > price else "below",
+            "distance_pct": round(distance_pct(middle, price), 3),
             "source_families": families,
             "record_count": len(members),
             "sources": members,
@@ -97,16 +85,33 @@ def find_zones(
     return sorted(zones, key=lambda zone: abs(zone["price"] - price))
 
 
-def coverage_note(zones: Sequence[Mapping[str, Any]], shown: Sequence[Mapping[str, Any]], side: str) -> Optional[str]:
-    """Explain an answer without zones, or without zones on one side of the price."""
+def choose_zones(
+    zones: Sequence[Dict[str, Any]], *, max_levels: int, side: str = "both", max_distance_pct: Optional[float] = None,
+) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+    """The nearest zones that pass the filters, and a note if a side of the price has none.
+
+    ``zones`` are sorted by distance.
+    """
     if not zones:
-        return "No levels of enough kinds lie together. A wider tolerance or min_source_families=1 shows more."
-    if side in _ROLE_BY_SIDE:
-        return None
+        return [], "No levels of enough kinds lie together. A wider tolerance or min_source_families=1 shows more."
+    wanted, reach = _ROLE_BY_SIDE.get(side), np.inf if max_distance_pct is None else max_distance_pct
+    near = [zone for zone in zones if abs(zone["distance_pct"]) <= reach and wanted in (None, zone["role"])]
+    shown, missing, cut, notes = near[:max_levels], [], [], []
     for role in ("above", "below"):
-        if any(zone["role"] == role for zone in shown):
+        if wanted not in (None, role) or any(zone["role"] == role for zone in shown):
             continue
-        if any(zone["role"] == role for zone in zones):
-            return f"No zone {role} the price is among the nearest; a larger max_levels shows more."
-        return f"No zone {role} the price."
-    return None
+        nearest = next((zone for zone in zones if zone["role"] == role), None)
+        if nearest is None:
+            missing.append(role)
+        elif nearest in near:
+            cut.append(role)
+        else:
+            away = abs(nearest["distance_pct"])
+            notes.append(
+                f"The nearest zone {role} the price is {away:g}% away, beyond max_distance_pct={max_distance_pct:g}."
+            )
+    if missing:
+        notes.append(f"No zone {' or '.join(missing)} the price.")
+    if cut:
+        notes.append(f"A larger max_levels also shows zones {' and '.join(cut)} the price.")
+    return shown, " ".join(notes) or None
