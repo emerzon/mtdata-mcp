@@ -5,14 +5,9 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 from ._mcp_tools import shape_public_tool_output
-from .radar import (
-    RADAR_MAX_SYMBOLS,
-    MarketRadarRequest,
-    parse_radar_symbols,
-    run_market_radar,
-)
+from .radar import MarketRadarRequest, run_market_radar
 from .tool_calling import call_tool_sync_structured
-from .web_api_errors import http_error, raise_tool_error
+from .web_api_errors import require_success
 
 
 def get_radar_response(
@@ -21,40 +16,13 @@ def get_radar_response(
     timeframe: str,
     rank_by: str,
     limit: int,
-    compose_impl: Any = None,
 ) -> Dict[str, Any]:
-    requested = parse_radar_symbols(symbols, preserve_case=True)
-    if symbols is not None and str(symbols).strip() and not requested:
-        raise http_error(
-            400,
-            "symbols must contain at least one broker name.",
-            code="radar_invalid_symbols",
-            operation="get_radar",
-        )
-    runner = compose_impl or run_market_radar
-    try:
-        request = MarketRadarRequest(
-            symbols=",".join(requested) if requested else None,
-            timeframe=timeframe,
-            rank_by=rank_by,  # type: ignore[arg-type]
-            limit=min(int(limit), RADAR_MAX_SYMBOLS),
-            detail="compact",
-        )
-    except Exception as exc:
-        raise http_error(
-            400,
-            str(exc),
-            code="radar_invalid_request",
-            operation="get_radar",
-        ) from exc
-    result = runner(request)
-    if isinstance(result, dict) and result.get("error") and not result.get("rows"):
-        raise_tool_error(
-            result,
-            operation="get_radar",
-            default_code="radar_empty",
-            default_status=404,
-        )
+    request = MarketRadarRequest(
+        symbols=(symbols or "").strip() or None, timeframe=timeframe, rank_by=rank_by, limit=limit
+    )
+    result = run_market_radar(request)
+    if not result.get("rows"):
+        require_success(result, operation="get_radar")
     return shape_public_tool_output(
         result,
         detail="compact",

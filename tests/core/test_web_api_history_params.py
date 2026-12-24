@@ -43,7 +43,7 @@ def test_history_returns_filter_configuration_errors_before_connecting(method, p
         response = local_client().get("/api/history", params={
             "symbol": "TEST", "denoise_method": method, "denoise_params": params,
         })
-    assert response.status_code == 400
+    assert response.status_code == 422
     assert response.json()["error_code"] == "denoise_params_invalid"
     connect.assert_not_called()
     fetch.assert_not_called()

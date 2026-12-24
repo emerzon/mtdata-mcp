@@ -27,9 +27,6 @@ from mtdata.core.web_api_tools import (
     tool_requires_confirmation,
     tool_safety_meta,
 )
-from mtdata.forecast.exceptions import ForecastError
-from mtdata.utils.denoise import DenoiseCausalityError
-from mtdata.utils.mt5 import MT5ConnectionError
 
 from .web_api._broker import local_client
 
@@ -387,45 +384,6 @@ class TestListAndInvoke:
             operation="wait_event",
         )
         assert "wait_event" in exc.value.detail["details"]["rationale"]
-
-    @pytest.mark.parametrize(
-        ("error", "status_code", "error_code"),
-        [
-            (TypeError("unexpected keyword"), 422, "tool_param_error"),
-            (ValueError("bad interval"), 422, "tool_param_error"),
-            (ForecastError("forecast rejected"), 400, "tool_domain_error"),
-            (DenoiseCausalityError("future leak"), 400, "tool_domain_error"),
-            (
-                MT5ConnectionError("terminal unavailable"),
-                503,
-                "mt5_connection_error",
-            ),
-            (RuntimeError("secret internal detail"), 500, "tool_invoke_internal_error"),
-        ],
-    )
-    def test_invoke_classifies_tool_exceptions(
-        self, error, status_code, error_code
-    ):
-        with (
-            patch("mtdata.core.web_api_tools.ensure_tools_bootstrapped"),
-            patch(
-                "mtdata.core.web_api_tools.get_tool_functions",
-                return_value={"demo": lambda: None},
-            ),
-            patch(
-                "mtdata.core.web_api_tools.resolve_sync_tool_result",
-                side_effect=error,
-            ),
-            pytest.raises(HTTPException) as exc,
-        ):
-            invoke_tool_for_webapi("demo")
-
-        assert exc.value.status_code == status_code
-        _assert_error_envelope(
-            exc.value.detail, error_code=error_code, operation="demo"
-        )
-        if status_code == 500:
-            assert "secret internal detail" not in exc.value.detail["error"]
 
 
 class TestWebApiRoutes:

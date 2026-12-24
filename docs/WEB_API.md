@@ -108,10 +108,22 @@ Every response includes `X-Request-ID`. Clients may supply a log-safe identifier
 in the same request header (1–128 letters, digits, `.`, `_`, `:`, or `-`); the
 server otherwise generates one. Error envelopes and request-scoped operation
 logs use that same identifier so a failed HTTP call can be traced end to end.
-Validation failures, raised HTTP errors, and unexpected route failures return
-the canonical envelope directly at the top level:
-`{success: false, error, error_code, request_id, operation}`. They are always
-JSON; FastAPI's nested `{detail: ...}` and plain-text 500 shapes are not used.
+Failures always return JSON with the same fields at the top level:
+`{success: false, error, error_code, request_id, operation}`, and `details` or
+`remediation` where they help. `error` says in a sentence what is wrong. The
+status follows from `error_code`, in the same way on every route:
+
+| Status | Meaning |
+|--------|---------|
+| 400 | The tool could not do it, for example because there is too little history. |
+| 401, 403 | The token or the address of the caller is missing or wrong, see [Authentication](#authentication). |
+| 404 | No such symbol, ticket, model, or tool, or no levels found. |
+| 422 | Wrong input, such as an unknown choice or too many symbols. `details.issues` lists the fields. |
+| 500 | A bug. The server log has the cause under the `request_id`. |
+| 501 | A Python package that the method needs is not installed. |
+| 502 | A provider of news, calendars, or options failed. |
+| 503 | MetaTrader is closed or has no quote. Try again later. |
+| 504 | Something took too long. |
 
 ## Endpoints
 
@@ -437,10 +449,12 @@ Every failed invoke returns HTTP 4xx/5xx with the canonical error envelope at
 the top level: `{success: false, error, error_code, operation, request_id}`.
 The envelope may include `details`. Confirmation blocks use `error_code=confirmation_required`
 and keep `requires_confirmation`, `safety`, and `hint` under `details`. Unknown
-tools use `error_code=tool_not_found`. Invalid parameters are 422, not-found codes
-404, omitted long-running tools 403, MT5 connection failures 503, internal faults
-500, and other domain failures 400. The wrapper never reports `success=true`
-around a failed domain result.
+tools use `error_code=tool_not_found`, and long-running tools that the route omits
+get 403. All other statuses are those of the [table above](#response-style). The
+wrapper never reports `success=true` around a failed domain result.
+
+`forecast_task_wait` answers 200 with `status=running` if the task goes on after
+the wait. Call it again until the status is `completed`, `failed`, or `cancelled`.
 
 #### `POST /api/backtest`
 [Test forecast methods on past prices](forecast/BACKTESTING.md). Only `symbol` is required.

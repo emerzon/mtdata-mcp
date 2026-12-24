@@ -411,3 +411,12 @@ def test_normalize_error_payload_preserves_guidance_for_canonical_invalid_date()
     assert out["error_code"] == "invalid_datetime"
     assert out["remediation"] == "Use an ISO 8601 date such as 2026-08-03."
     assert out["documentation"] == "docs/CLI.md"
+
+
+@pytest.mark.parametrize(("error", "code", "expected"), [
+    ("Symbol 'NOPE' was not found in MT5. Use symbols_list.", "history_unavailable", "symbol_not_found"),
+    ("Failed to connect to MetaTrader5. Ensure MT5 terminal is running.", None, "mt5_connection_error"),
+    ("The terminal still loads bars.", "history_unavailable", "history_unavailable"),
+])
+def test_the_text_names_the_cause_that_the_code_leaves_open(error, code, expected):
+    assert normalize_error_payload({"error": error, "error_code": code})["error_code"] == expected

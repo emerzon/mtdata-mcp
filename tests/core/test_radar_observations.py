@@ -14,7 +14,7 @@ def test_radar_honors_explicit_blockers_on_otherwise_ready_rows(blocker):
     assert result["rows"][0]["quote_usable_for_live_trading"] is False
 
 
-def test_web_watchlist_preserves_distinct_broker_cases_and_excluded_names():
+def test_web_watchlist_preserves_distinct_broker_cases_and_excluded_names(monkeypatch):
     from mtdata.core.web_api_radar import get_radar_response
 
     def caller(name, kwargs):
@@ -28,9 +28,9 @@ def test_web_watchlist_preserves_distinct_broker_cases_and_excluded_names():
             "meta": {"request": {"missing_symbols": []}},
         }
 
+    monkeypatch.setattr("mtdata.core.radar._default_call_section", caller)
     result = get_radar_response(
         symbols="Abc,abc,ABC,Ab-C,X.y,X-Y,abc", timeframe="H1", rank_by="watchlist", limit=6,
-        compose_impl=lambda request: run_market_radar(request, call_section=caller),
     )
     assert [row["symbol"] for row in result["rows"]] == ["abc", "ABC", "X.y"]
     assert result["unavailable_symbols"] == ["Abc", "Ab-C"]

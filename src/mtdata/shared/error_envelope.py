@@ -389,7 +389,8 @@ def _canonical_error_code(
         if suffix in {"invalid_date_range", "symbol_not_found"}:
             return suffix
     if normalized_code not in _GENERIC_ERROR_CODES and not is_operation_catch_all:
-        return current_code
+        # Some tools only know that no history came back. The text says that there is no such symbol.
+        return "symbol_not_found" if "was not found in MT5" in str(payload.get("error")) else current_code
     evidence = " ".join(
         _error_payload_text(
             {
@@ -399,6 +400,8 @@ def _canonical_error_code(
             }
         )
     ).lower()
+    if "failed to connect to metatrader5" in evidence:
+        return "mt5_connection_error"
     symbol_failure = (
         "unknown symbol" in evidence
         or "failed to select symbol" in evidence

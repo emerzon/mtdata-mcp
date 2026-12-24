@@ -17,13 +17,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from fastapi.routing import APIRoute
+from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import JSONResponse, Response
 from starlette.staticfiles import StaticFiles
 
 from mtdata.shared.error_envelope import (
     build_error_payload,
-    log_transport_exception,
     new_request_id,
     normalize_error_payload,
 )
@@ -39,6 +39,7 @@ from ..bootstrap.runtime import (
     load_web_api_runtime_settings,
 )
 from .output_serialization import dumps_json
+from .web_api_errors import error_for_exception, invalid_request
 
 logger = logging.getLogger(__name__)
 
@@ -159,45 +160,13 @@ def _error_response(
 
 
 def create_web_api_app(settings: WebApiRuntimeSettings | None = None) -> FastAPI:
-    """Create the shared FastAPI app with configured CORS middleware."""
+    """Create the FastAPI app with request IDs, error answers and CORS."""
     runtime = settings or load_web_api_runtime_settings()
     app = FastAPI(
         title="mtdata-webui",
         version=_package_version(),
         default_response_class=SafeJSONResponse,
     )
-    origins = list(runtime.cors_origins)
-    if not origins:
-        origins = ["http://127.0.0.1:5173", "http://localhost:5173"]
-    _validate_cors_origins(tuple(str(origin) for origin in origins))
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=origins,
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
-    )
-
-    @app.exception_handler(RequestValidationError)
-    async def request_validation_error(
-        request: Request, exc: RequestValidationError
-    ) -> SafeJSONResponse:
-        issues = [
-            {
-                "location": [str(part) for part in error.get("loc", ())],
-                "type": str(error.get("type") or "validation_error"),
-                "message": str(error.get("msg") or "Invalid request value."),
-            }
-            for error in exc.errors()
-        ]
-        payload = build_error_payload(
-            "Request validation failed.",
-            code="web_api_validation_error",
-            request_id=_request_id_for(request),
-            operation=_request_operation(request),
-            details={"issues": issues},
-        )
-        return _error_response(request=request, payload=payload, status_code=422)
 
     @app.exception_handler(StarletteHTTPException)
     async def http_exception_error(
@@ -227,31 +196,10 @@ def create_web_api_app(settings: WebApiRuntimeSettings | None = None) -> FastAPI
             headers=exc.headers,
         )
 
-    @app.exception_handler(Exception)
-    async def unhandled_exception_error(
-        request: Request, exc: Exception
-    ) -> SafeJSONResponse:
-        request_id = _request_id_for(request)
-        operation = _request_operation(request)
-        log_transport_exception(
-            logger,
-            transport="web_api",
-            operation=operation,
-            request_id=request_id,
-            exc=exc,
-        )
-        payload = build_error_payload(
-            "The Web API request failed due to an internal error.",
-            code="internal_error",
-            request_id=request_id,
-            operation=operation,
-            remediation=(
-                "Retry the request. If it continues to fail, use request_id to "
-                "correlate the failure with server logs."
-            ),
-            documentation="docs/TROUBLESHOOTING.md",
-        )
-        return _error_response(request=request, payload=payload, status_code=500)
+    @app.exception_handler(RequestValidationError)
+    async def request_validation_error(request: Request, exc: RequestValidationError) -> SafeJSONResponse:
+        error = invalid_request(exc.errors(), operation=_request_operation(request))
+        return await http_exception_error(request, error)
 
     @app.middleware("http")
     async def attach_request_id(request: Request, call_next: Any) -> Response:
@@ -260,10 +208,27 @@ def create_web_api_app(settings: WebApiRuntimeSettings | None = None) -> FastAPI
             request_id = new_request_id()
         request.state.request_id = request_id
         with request_id_scope(request_id):
-            response = await call_next(request)
+            try:
+                response = await call_next(request)
+            except Exception as exc:
+                # Writing a traceback to the log can take a second, which other requests need not wait for.
+                error = await run_in_threadpool(error_for_exception, exc, operation=_request_operation(request))
+                response = await http_exception_error(request, error)
         response.headers["X-Request-ID"] = request_id
         return response
 
+    origins = list(runtime.cors_origins)
+    if not origins:
+        origins = ["http://127.0.0.1:5173", "http://localhost:5173"]
+    _validate_cors_origins(tuple(str(origin) for origin in origins))
+    # Added last, so that it is the outermost layer and a page on another origin can read the errors, too.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
     return app
 
 

@@ -8,7 +8,7 @@ from mtdata.core import web_api
 
 NUMPY = {
     "flag": np.bool_(True), "count": np.int64(3), "small": np.float32(0.5), "values": np.array([1.0, np.nan]),
-    "missing": float("nan"), np.int64(5): pd.Timestamp("2026-01-05T08:00Z"),
+    "missing": float("nan"), "nested": [{"worst": float("-inf")}], np.int64(5): pd.Timestamp("2026-01-05T08:00Z"),
 }
 
 
@@ -22,7 +22,7 @@ def test_numpy_values_and_nan_are_ordinary_json(client, monkeypatch, path, tool)
     assert response.status_code == 200, response.text
     answer = response.json()["data"]
     assert (answer["flag"], answer["count"], answer["small"]) == (True, 3, 0.5)
-    assert answer["values"] == [1.0, None] and answer["missing"] is None
+    assert (answer["values"], answer["missing"], answer["nested"]) == ([1.0, None], None, [{"worst": None}])
     assert answer["5"].startswith("2026-01-05T08:00:00")
 
 

@@ -56,10 +56,18 @@ class Broker(Terminal):
     def _if_up(self, answer: Any) -> Any:
         return lambda *_args, **_kwargs: answer() if self.up else None
 
+    def _if_known(self, answer: Any) -> Any:
+        return lambda name, *args: answer(name, *args) if self.up and name == self.info.name else None
+
     def plug_in(self, module: Any, monkeypatch: Any) -> "Broker":
         super().plug_in(module, monkeypatch)
         for tool in ("pivot", "volume_profile"):
             monkeypatch.setattr(f"mtdata.core.{tool}.ensure_mt5_connection_or_raise", mt5.ensure_mt5_connection_or_raise)
+        for name in ("copy_rates_from", "copy_rates_range", "copy_ticks_range", "symbol_info_tick"):
+            getattr(module, name).side_effect = self._if_known(getattr(self, name))
+        module.symbol_info.side_effect = self._if_known(lambda _name: self.info)
+        module.symbol_select.side_effect = lambda name, *_: self.up and name == self.info.name
+        module.symbols_get.side_effect = self._if_up(lambda: (self.info,))
         module.initialize.side_effect = lambda *_args, **_kwargs: self.up
         module.terminal_info.side_effect = self._if_up(lambda: SimpleNamespace(connected=True, company="Broker"))
         module.account_info.side_effect = self._if_up(lambda: SimpleNamespace(

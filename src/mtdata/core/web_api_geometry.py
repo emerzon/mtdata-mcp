@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional
 from ..utils.coercion import coerce_finite_float as _as_float
 from ._mcp_tools import shape_public_tool_output
 from .tool_calling import call_tool_sync_structured
-from .web_api_errors import http_error, raise_tool_error
+from .web_api_errors import http_error, require_success
 
 _CONFLUENCE_ROLE_TO_TYPE = {
     "below": "support",
@@ -128,16 +128,9 @@ def get_confluence_response(
         sr_timeframe=sr_timeframe,
         detail="compact",
     )
-    raise_tool_error(
-        result,
-        operation="get_confluence",
-        default_code="confluence_failed",
-        invalid_message="Unexpected geometry payload",
-    )
-    payload = compact_confluence_payload(result)
+    payload = compact_confluence_payload(require_success(result, operation="get_confluence"))
     if not payload["levels"]:
         raise http_error(
-            404,
             "No confluence levels returned",
             code="confluence_levels_missing",
             operation="get_confluence",
@@ -190,16 +183,9 @@ def get_volume_profile_response(
         max_m1_bars=max_m1_bars,
         detail=detail,
     )
-    raise_tool_error(
-        result,
-        operation="get_volume_profile",
-        default_code="volume_profile_failed",
-        invalid_message="Unexpected geometry payload",
-    )
-    payload = compact_volume_profile_payload(result)
+    payload = compact_volume_profile_payload(require_success(result, operation="get_volume_profile"))
     if payload.get("poc") is None and payload.get("vah") is None and payload.get("val") is None:
         raise http_error(
-            404,
             "No volume-profile levels returned",
             code="volume_profile_levels_missing",
             operation="get_volume_profile",
@@ -227,10 +213,8 @@ def get_exposure_response(
         pending_tool,
         request=TradeGetPendingRequest(symbol=symbol, detail="compact"),
     )
-    if isinstance(positions, dict) and positions.get("error"):
-        raise_tool_error(positions, operation="get_exposure", default_code="exposure_failed")
-    if isinstance(pending, dict) and pending.get("error"):
-        raise_tool_error(pending, operation="get_exposure", default_code="exposure_failed")
+    for answer in (positions, pending):
+        require_success(answer, operation="get_exposure")
     payload = compact_exposure_payload(symbol=symbol, positions=positions, pending=pending)
     return shape_public_tool_output(
         payload,

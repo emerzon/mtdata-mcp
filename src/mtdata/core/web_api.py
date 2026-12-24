@@ -59,6 +59,7 @@ from .volume_profile import (
     VolumeProfileSourceLiteral,
     volume_profile_levels,
 )
+from .web_api_errors import require_success
 from .web_api_geometry import (
     get_confluence_response as _get_confluence_response,
 )
@@ -100,18 +101,6 @@ from .web_api_handlers import (
 )
 from .web_api_handlers import (
     get_wavelets_response as _get_wavelets_response,
-)
-from .web_api_handlers import (
-    post_backtest_response as _post_backtest_response,
-)
-from .web_api_handlers import (
-    post_forecast_price_response as _post_forecast_price_response,
-)
-from .web_api_handlers import (
-    post_forecast_volatility_response as _post_forecast_volatility_response,
-)
-from .web_api_handlers import (
-    post_trade_idea_response as _post_trade_idea_response,
 )
 from .web_api_models import (
     ToolInvokeBody,
@@ -643,35 +632,27 @@ def get_tick(
 
 @api_router.post("/forecast/price")
 def post_forecast_price(body: ForecastGenerateRequest) -> Dict[str, Any] | SafeJSONResponse:
-    result = _post_forecast_price_response(
-        body=body,
-        forecast_generate_use_case=_run_forecast_generate_impl,
-    )
-    if (
-        body.async_mode
-        and isinstance(result, dict)
-        and result.get("task_id")
-        and result.get("status") in {"pending", "running"}
-    ):
+    result = require_success(_run_forecast_generate_impl(body), operation="post_forecast_price")
+    if body.async_mode and result.get("task_id") and result.get("status") in {"pending", "running"}:
         return SafeJSONResponse(status_code=202, content=result)
     return result
 
 
 @api_router.post("/forecast/volatility")
 def post_forecast_volatility(body: ForecastVolatilityEstimateRequest) -> Dict[str, Any]:
-    return _post_forecast_volatility_response(body=body, forecast_vol_impl=_forecast_vol_impl)
+    return require_success(_forecast_vol_impl(body), operation="post_forecast_volatility")
 
 
 @api_router.post("/backtest")
 def post_backtest(body: ForecastBacktestRequest) -> Dict[str, Any]:
-    return _post_backtest_response(body=body, backtest_use_case=_run_forecast_backtest_impl)
+    return require_success(_run_forecast_backtest_impl(body), operation="post_backtest")
 
 
 @api_router.post("/trade-ideas")
 def post_trade_idea(body: TradeIdeaComposeRequest) -> Dict[str, Any]:
     from .trading.ideas import run_trade_idea_compose
 
-    return _post_trade_idea_response(body=body, compose_impl=run_trade_idea_compose)
+    return require_success(run_trade_idea_compose(body), operation="post_trade_idea")
 
 
 @api_router.get("/health")

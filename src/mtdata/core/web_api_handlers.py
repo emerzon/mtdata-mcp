@@ -2,104 +2,43 @@
 
 from __future__ import annotations
 
-import json
-import logging
-from typing import Any, Callable, Dict, List, NoReturn, Optional
-
-from fastapi import HTTPException
+from typing import Any, Callable, Dict, List, Optional
 
 from mtdata.shared.output_contract import ensure_common_meta
 
-from ..forecast.exceptions import ForecastError
 from ..forecast.forecast_methods import get_forecast_methods_payload
 from ..shared.constants import DEFAULT_ROW_LIMIT
 from ..utils.coercion import UNPARSED_BOOL, parse_bool_like
 from ..utils.denoise import DenoiseCausalityError, split_denoise_companion_params
 from ..utils.denoise.parameters import require_filter_inputs
-from ..utils.mt5 import MT5ConnectionError
 from ..utils.utils import parse_kv_or_json
 from ._mcp_tools import shape_public_tool_output
 from .data.requests import DATA_FETCH_CANDLES_DEFAULT_LIMIT, DataFetchCandlesRequest
 from .data.use_cases import run_data_fetch_candles
 from .mt5_gateway import create_mt5_gateway
 from .tool_calling import resolve_sync_tool_result
-from .web_api_errors import http_error, raise_tool_error
+from .web_api_errors import http_error, require_success
 
-logger = logging.getLogger(__name__)
 _MAX_DENOISE_PARAMS_CHARS = 4096
 
 
-def _raise_history_fetch_error(exc: Exception) -> NoReturn:
-    if isinstance(exc, MT5ConnectionError):
-        raise http_error(
-            503,
-            str(exc),
-            code="history_mt5_unavailable",
-            operation="get_history",
-        )
-    if isinstance(exc, (ValueError, TypeError, KeyError)):
-        raise http_error(
-            400,
-            f"history fetch failed: {exc}",
-            code="history_fetch_failed",
-            operation="get_history",
-        )
-    logger.exception("transport=web_api operation=get_history unhandled_exception")
-    raise http_error(
-        500,
-        "History fetch failed.",
-        code="history_fetch_internal_error",
-        operation="get_history",
-    )
-
-
-def _raise_internal_handler_error(*, operation: str, code: str, message: str) -> NoReturn:
-    logger.exception("transport=web_api operation=%s unhandled_exception", operation)
-    raise http_error(500, message, code=code, operation=operation)
-
-
 def _require_mt5_connection() -> None:
-    mt5 = create_mt5_gateway()
-    try:
-        mt5.ensure_connection()
-    except MT5ConnectionError as exc:
-        raise http_error(
-            503,
-            str(exc),
-            code="mt5_connection_error",
-            operation="require_mt5_connection",
-        )
+    create_mt5_gateway().ensure_connection()
 
 
 def _history_denoise_bool(value: Any, *, field_name: str) -> bool:
     parsed = parse_bool_like(value)
     if parsed is UNPARSED_BOOL:
-        raise http_error(
-            400,
-            f"denoise_params.{field_name} must be a boolean value.",
-            code="denoise_params_invalid",
-            operation="get_history",
-        )
+        raise ValueError(f"denoise_params.{field_name} must be a boolean value.")
     return bool(parsed)
 
 
 def _history_denoise_choice(value: Any, *, field_name: str, allowed: set[str]) -> str:
     if not isinstance(value, str):
-        raise http_error(
-            400,
-            f"denoise_params.{field_name} must be a string.",
-            code="denoise_params_invalid",
-            operation="get_history",
-        )
+        raise ValueError(f"denoise_params.{field_name} must be a string.")
     normalized = value.strip().lower()
     if normalized not in allowed:
-        allowed_text = ", ".join(sorted(allowed))
-        raise http_error(
-            400,
-            f"denoise_params.{field_name} must be one of: {allowed_text}.",
-            code="denoise_params_invalid",
-            operation="get_history",
-        )
+        raise ValueError(f"denoise_params.{field_name} must be one of: {', '.join(sorted(allowed))}.")
     return normalized
 
 
@@ -107,12 +46,7 @@ def _history_denoise_params_dict(value: Any) -> Dict[str, Any]:
     if value is None:
         return {}
     if not isinstance(value, dict):
-        raise http_error(
-            400,
-            "denoise_params.params must be a JSON object.",
-            code="denoise_params_invalid",
-            operation="get_history",
-        )
+        raise ValueError("denoise_params.params must be a JSON object.")
     return dict(value)
 
 
@@ -123,29 +57,14 @@ def _history_denoise_columns(value: Any) -> List[str]:
         columns = []
         for index, item in enumerate(value):
             if not isinstance(item, str):
-                raise http_error(
-                    400,
-                    f"denoise_params.columns[{index}] must be a string.",
-                    code="denoise_params_invalid",
-                    operation="get_history",
-                )
+                raise ValueError(f"denoise_params.columns[{index}] must be a string.")
             name = item.strip()
             if name:
                 columns.append(name)
     else:
-        raise http_error(
-            400,
-            "denoise_params.columns must be a string or list of strings.",
-            code="denoise_params_invalid",
-            operation="get_history",
-        )
+        raise ValueError("denoise_params.columns must be a string or list of strings.")
     if not columns:
-        raise http_error(
-            400,
-            "denoise_params.columns must contain at least one column name.",
-            code="denoise_params_invalid",
-            operation="get_history",
-        )
+        raise ValueError("denoise_params.columns must contain at least one column name.")
     return columns
 
 
@@ -176,6 +95,37 @@ def _apply_history_denoise_controls(
         )
 
 
+def _history_denoise_spec(
+    method: str, params: Optional[str], normalize_denoise_spec: Callable[..., Any]
+) -> Optional[Dict[str, Any]]:
+    """Read the filter of a history request. Raises ValueError with a text for the caller."""
+    spec_input: Dict[str, Any] = {
+        "method": method,
+        "when": "post_ti",
+        "columns": ["close"],
+        "keep_original": True,
+        "suffix": "_dn",
+        "params": {},
+    }
+    if params:
+        if len(params) > _MAX_DENOISE_PARAMS_CHARS:
+            raise ValueError(f"denoise_params exceeds {_MAX_DENOISE_PARAMS_CHARS} characters.")
+        stripped_params = params.strip()
+        if stripped_params.startswith("["):
+            raise ValueError("denoise_params must be a JSON object or key=value pairs.")
+        payload = parse_kv_or_json(stripped_params)
+        if not payload and not stripped_params.startswith("{"):
+            raise ValueError("denoise_params must be a JSON object or key=value pairs.")
+        nested = _history_denoise_params_dict(payload.pop("params", None))
+        controls, flat = split_denoise_companion_params(payload)
+        spec_input["params"] = {**flat, **nested}
+        _apply_history_denoise_controls(spec_input, controls)
+    denoise_spec = normalize_denoise_spec(spec_input, default_when="pre_ti")
+    if denoise_spec:
+        require_filter_inputs(method, denoise_spec.get("params") or {})
+    return denoise_spec
+
+
 def get_instruments_response(
     *,
     search: Optional[str],
@@ -184,18 +134,15 @@ def get_instruments_response(
     call_tool_raw: Callable[[Any], Any],
 ) -> Dict[str, Any]:
     tool = call_tool_raw(symbols_list_tool)
-    result = resolve_sync_tool_result(
-        tool(
-            search_term=search,
-            limit=int(limit) if limit is not None else DEFAULT_ROW_LIMIT,
-            detail="compact",
-        )
-    )
-    raise_tool_error(
-        result,
+    result = require_success(
+        resolve_sync_tool_result(
+            tool(
+                search_term=search,
+                limit=int(limit) if limit is not None else DEFAULT_ROW_LIMIT,
+                detail="compact",
+            )
+        ),
         operation="get_instruments",
-        default_code="symbols_list_failed",
-        invalid_message="Unexpected symbol catalog payload.",
     )
     items = [
         {
@@ -239,11 +186,7 @@ def _require_internal_collection(
     label: str,
 ) -> List[Dict[str, Any]]:
     if isinstance(data, dict) and data.get("error"):
-        raise_tool_error(
-            data,
-            operation=operation,
-            default_code=error_code,
-        )
+        raise http_error(data, operation=operation)
     rows = data.get(key) if isinstance(data, dict) else None
     if (
         not isinstance(data, dict)
@@ -252,8 +195,8 @@ def _require_internal_collection(
         or data.get("success") is False
     ):
         raise http_error(
-            500,
             f"Unexpected {label} payload.",
+            status=500,
             code=error_code,
             operation=operation,
             details={"required_collection": key},
@@ -274,14 +217,7 @@ def get_methods_response(
         error_code="forecast_methods_payload_invalid",
         label="forecast methods",
     )
-    try:
-        payload = get_forecast_methods_payload(method_data=data)
-    except Exception:
-        _raise_internal_handler_error(
-            operation="get_methods",
-            code="forecast_methods_payload_invalid",
-            message="Forecast methods payload preparation failed.",
-        )
+    payload = get_forecast_methods_payload(method_data=data)
     methods_payload = _require_internal_collection(
         payload,
         key="methods",
@@ -428,83 +364,22 @@ def get_history_response(  # noqa: C901
 
     denoise_spec: Optional[Dict[str, Any]] = None
     if denoise_method_val:
-        try:
-            meta = get_denoise_methods()
-            if isinstance(meta, dict):
-                methods = {method.get("method"): method for method in (meta.get("methods") or [])}
-                method_meta = methods.get(denoise_method_val)
-                if not method_meta or not bool(method_meta.get("available", True)):
-                    req = method_meta.get("requires") if method_meta else ""
-                    suffix = f"Requires {req}" if req else ""
-                    raise http_error(
-                        400,
-                        f"Denoise method '{denoise_method_val}' is not available. {suffix}".strip(),
-                        code="denoise_method_unavailable",
-                        operation="get_history",
-                    )
-        except HTTPException:
-            raise
-        except Exception as exc:
-            logger.warning(
-                "transport=web_api operation=get_history denoise_validation_failed error=%s",
-                exc,
-            )
-            raise http_error(
-                500,
-                "Denoise method validation failed.",
-                code="denoise_validation_failed",
-                operation="get_history",
-            )
-
-        spec_input: Dict[str, Any] = {
-            "method": denoise_method_val,
-            "when": "post_ti",
-            "columns": ["close"],
-            "keep_original": True,
-            "suffix": "_dn",
-            "params": {},
-        }
-        if denoise_params_val:
-            if len(denoise_params_val) > _MAX_DENOISE_PARAMS_CHARS:
+        meta = get_denoise_methods()
+        if isinstance(meta, dict):
+            methods = {method.get("method"): method for method in (meta.get("methods") or [])}
+            method_meta = methods.get(denoise_method_val)
+            if not method_meta or not bool(method_meta.get("available", True)):
+                req = method_meta.get("requires") if method_meta else ""
+                suffix = f"Requires {req}" if req else ""
                 raise http_error(
-                    400,
-                    f"denoise_params exceeds {_MAX_DENOISE_PARAMS_CHARS} characters.",
-                    code="denoise_params_too_large",
-                    operation="get_history",
-                    details={"max_chars": _MAX_DENOISE_PARAMS_CHARS},
-                )
-            stripped_params = denoise_params_val.strip()
-            try:
-                if stripped_params.startswith("["):
-                    raise ValueError("denoise_params must be a JSON object or key=value pairs.")
-                payload = parse_kv_or_json(stripped_params)
-            except ValueError as exc:
-                raise http_error(
-                    400,
-                    str(exc),
-                    code="denoise_params_invalid",
-                    operation="get_history",
-                ) from exc
-            if not payload and not stripped_params.startswith("{"):
-                raise http_error(
-                    400,
-                    "denoise_params must be a JSON object or key=value pairs.",
-                    code="denoise_params_invalid",
+                    f"Denoise method '{denoise_method_val}' is not available. {suffix}".strip(),
+                    code="denoise_method_unavailable",
                     operation="get_history",
                 )
-            nested = _history_denoise_params_dict(payload.pop("params", None))
-            controls, flat = split_denoise_companion_params(payload)
-            spec_input["params"] = {**flat, **nested}
-            _apply_history_denoise_controls(spec_input, controls)
         try:
-            denoise_spec = normalize_denoise_spec(spec_input, default_when="pre_ti")
-            if denoise_spec:
-                require_filter_inputs(denoise_method_val, denoise_spec.get("params") or {})
+            denoise_spec = _history_denoise_spec(denoise_method_val, denoise_params_val, normalize_denoise_spec)
         except DenoiseCausalityError as exc:
-            # Non-causal filters (e.g. l1_trend) require explicit zero_phase opt-in.
-            # Surface as a client error, not an unhandled 500.
             raise http_error(
-                400,
                 (
                     f"Denoise method '{exc.method}' requires explicit zero-phase "
                     "opt-in because it uses future bars."
@@ -522,9 +397,7 @@ def get_history_response(  # noqa: C901
                 },
             ) from exc
         except ValueError as exc:
-            raise http_error(
-                400, str(exc), code="denoise_params_invalid", operation="get_history",
-            ) from exc
+            raise http_error(exc, code="denoise_params_invalid", operation="get_history") from exc
 
     request_values: Dict[str, Any] = {
         "symbol": symbol,
@@ -546,25 +419,15 @@ def get_history_response(  # noqa: C901
     request_values["limit"] = (
         DATA_FETCH_CANDLES_DEFAULT_LIMIT if limit is None else limit
     )
-    try:
-        request = DataFetchCandlesRequest(**request_values)
-    except ValueError as exc:
-        _raise_history_fetch_error(exc)
+    request = DataFetchCandlesRequest(**request_values)
     _require_mt5_connection()
-    try:
-        result = run_data_fetch_candles(
+    result = require_success(
+        run_data_fetch_candles(
             request,
             gateway=gateway,
             fetch_candles_impl=fetch_candles_impl,
-        )
-    except Exception as exc:
-        _raise_history_fetch_error(exc)
-
-    raise_tool_error(
-        result,
+        ),
         operation="get_history",
-        default_code="history_tool_error",
-        invalid_message="Unexpected history payload",
     )
 
     payload = ensure_common_meta(
@@ -622,51 +485,17 @@ def get_pivots_response(
 ) -> Dict[str, Any]:
     tool = call_tool_raw(pivot_tool)
     method_key = str(method).lower().strip()
-    try:
-        result = resolve_sync_tool_result(
+    result = require_success(
+        resolve_sync_tool_result(
             tool(
                 symbol=symbol,
                 timeframe=timeframe,
                 method=method_key,
                 detail=detail,
             )
-        )
-    except TypeError:
-        result = resolve_sync_tool_result(
-            pivot_tool(
-                symbol=symbol,
-                timeframe=timeframe,
-                method=method_key,
-                detail=detail,
-            )
-        )
-    except Exception as exc:
-        raise http_error(
-            500,
-            f"pivot compute failed: {exc}",
-            code="pivot_compute_failed",
-            operation="get_pivots",
-        )
-
-    if isinstance(result, str):
-        try:
-            result = json.loads(result)
-        except Exception:
-            raise http_error(
-                500,
-                "Unexpected pivot output format",
-                code="pivot_output_invalid",
-                operation="get_pivots",
-            )
-
-    raise_tool_error(result, operation="get_pivots", default_code="pivot_tool_error")
-    if not isinstance(result, dict):
-        raise http_error(
-            500,
-            "Pivot tool returned non-JSON payload",
-            code="pivot_payload_invalid",
-            operation="get_pivots",
-        )
+        ),
+        operation="get_pivots",
+    )
 
     levels = []
     for row in result.get("levels") or []:
@@ -676,7 +505,6 @@ def get_pivots_response(
             levels.append({"level": str(row.get("level")), "value": float(value)})
     if not levels:
         raise http_error(
-            404,
             f"No pivot levels for method {method}",
             code="pivot_levels_missing",
             operation="get_pivots",
@@ -710,8 +538,8 @@ def get_support_resistance_response(
     call_tool_raw: Callable[[Any], Any],
 ) -> Dict[str, Any]:
     tool = call_tool_raw(support_resistance_tool)
-    try:
-        result = resolve_sync_tool_result(tool(
+    result = require_success(
+        resolve_sync_tool_result(tool(
             symbol=symbol,
             timeframe=timeframe,
             lookback=lookback,
@@ -720,35 +548,16 @@ def get_support_resistance_response(
             max_levels=max_levels,
             max_distance_pct=max_distance_pct,
             detail=detail,
-        ))
-    except Exception as exc:
-        message = str(exc)
-        status_code = 404 if "No history available" in message else 400
-        detail = message if status_code == 404 else f"history fetch failed: {message}"
-        raise http_error(
-            status_code,
-            detail,
-            code="support_resistance_history_failed" if status_code != 404 else "support_resistance_history_missing",
-            operation="get_support_resistance",
-        )
-
-    raise_tool_error(
-        result,
+        )),
         operation="get_support_resistance",
-        default_code="support_resistance_failed",
     )
-    if not _support_resistance_has_levels(result):
+    if not any(result.get(key) for key in ("supports", "resistances", "ranges")):
         raise http_error(
-            404,
             "No support/resistance levels detected",
             code="support_resistance_levels_missing",
             operation="get_support_resistance",
         )
     return result
-
-
-def _support_resistance_has_levels(result: Any) -> bool:
-    return isinstance(result, dict) and any(result.get(key) for key in ("supports", "resistances", "ranges"))
 
 
 def get_tick_response(
@@ -759,23 +568,7 @@ def get_tick_response(
     call_tool_raw: Callable[[Any], Any],
 ) -> Dict[str, Any]:
     tool = call_tool_raw(market_ticker_tool)
-    try:
-        result = resolve_sync_tool_result(tool(symbol=symbol, detail=detail))
-    except Exception as exc:
-        raise http_error(
-            500,
-            f"Tick lookup failed: {exc}",
-            code="tick_lookup_failed",
-            operation="get_tick",
-        ) from exc
-    if not isinstance(result, dict):
-        raise http_error(
-            500,
-            "Unexpected tick payload",
-            code="tick_payload_invalid",
-            operation="get_tick",
-        )
-    raise_tool_error(result, operation="get_tick", default_code="tick_data_missing")
+    result = require_success(resolve_sync_tool_result(tool(symbol=symbol, detail=detail)), operation="get_tick")
     shaped = shape_public_tool_output(
         result,
         detail=detail,
@@ -788,98 +581,3 @@ def get_tick_response(
             if result.get(key) not in (None, ""):
                 shaped[key] = result[key]
     return shaped
-
-
-def _post_use_case_response(
-    *,
-    body: Any,
-    use_case: Callable[..., Any],
-    operation: str,
-    domain_error_code: str,
-    mt5_error_code: str,
-    internal_error_code: str,
-    internal_message: str,
-    result_error_code: str,
-) -> Dict[str, Any]:
-    try:
-        result = use_case(body)
-    except HTTPException:
-        raise
-    except ForecastError as exc:
-        raise http_error(
-            400,
-            str(exc),
-            code=domain_error_code,
-            operation=operation,
-        )
-    except MT5ConnectionError as exc:
-        raise http_error(
-            503,
-            str(exc),
-            code=mt5_error_code,
-            operation=operation,
-        )
-    except Exception:
-        _raise_internal_handler_error(
-            operation=operation,
-            code=internal_error_code,
-            message=internal_message,
-        )
-    raise_tool_error(
-        result,
-        operation=operation,
-        default_code=result_error_code,
-    )
-    return result
-
-
-def post_forecast_price_response(*, body: Any, forecast_generate_use_case: Callable[..., Any]) -> Dict[str, Any]:
-    return _post_use_case_response(
-        body=body,
-        use_case=forecast_generate_use_case,
-        operation="post_forecast_price",
-        domain_error_code="forecast_error",
-        mt5_error_code="forecast_mt5_unavailable",
-        internal_error_code="forecast_internal_error",
-        internal_message="Forecast computation failed.",
-        result_error_code="forecast_tool_error",
-    )
-
-
-def post_trade_idea_response(*, body: Any, compose_impl: Callable[..., Any]) -> Dict[str, Any]:
-    return _post_use_case_response(
-        body=body,
-        use_case=compose_impl,
-        operation="post_trade_idea",
-        domain_error_code="trade_idea_error",
-        mt5_error_code="trade_idea_mt5_unavailable",
-        internal_error_code="trade_idea_internal_error",
-        internal_message="Trade idea composition failed.",
-        result_error_code="trade_idea_tool_error",
-    )
-
-
-def post_forecast_volatility_response(*, body: Any, forecast_vol_impl: Callable[..., Any]) -> Dict[str, Any]:
-    return _post_use_case_response(
-        body=body,
-        use_case=forecast_vol_impl,
-        operation="post_forecast_volatility",
-        domain_error_code="forecast_volatility_error",
-        mt5_error_code="forecast_volatility_mt5_unavailable",
-        internal_error_code="forecast_volatility_internal_error",
-        internal_message="Forecast volatility computation failed.",
-        result_error_code="forecast_volatility_error",
-    )
-
-
-def post_backtest_response(*, body: Any, backtest_use_case: Callable[..., Any]) -> Dict[str, Any]:
-    return _post_use_case_response(
-        body=body,
-        use_case=backtest_use_case,
-        operation="post_backtest",
-        domain_error_code="backtest_error",
-        mt5_error_code="backtest_mt5_unavailable",
-        internal_error_code="backtest_internal_error",
-        internal_message="Backtest computation failed.",
-        result_error_code="backtest_error",
-    )

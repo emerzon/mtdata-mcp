@@ -1,99 +1,118 @@
-"""Canonical HTTP error mapping shared by Web API endpoint adapters."""
+"""One mapping from failures to HTTP answers, for all routes of the Web API."""
 
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Optional
+import re
+from typing import Any, Dict, Mapping, Optional, Sequence
 
 from fastapi import HTTPException
+from pydantic import ValidationError
 
-from ..shared.error_envelope import build_error_payload, normalize_error_payload
+from ..forecast.exceptions import ForecastError
+from ..shared.error_envelope import normalize_error_payload
+from ..shared.execution_logging import infer_result_success
+from ..utils.denoise import DenoiseCausalityError, DenoiseColumnError
+from ..utils.mt5 import MT5ConnectionError
 
 logger = logging.getLogger(__name__)
 
+# The first pattern that occurs in the error code decides. All other failures are a 400.
+_STATUS_OF_CODE = (
+    (404, "not_found|levels_missing|radar_empty"),
+    (422, "invalid|param|validation|too_many_symbols|too_large"),
+    (500, "internal"),
+    (501, "dependency"),
+    (504, "timeout"),
+    (503, "mt5.*(connection|unavailable|quote)|market_ticker_(tick|quote)_unavailable"),
+    (502, "provider|upstream|rate_limit|sources_failed|finviz_(connection|endpoint|parse|unauthorized|unavailable)"),
+)
+_CODE_OF_EXCEPTION = (
+    (MT5ConnectionError, "mt5_connection_error"),
+    ((DenoiseCausalityError, DenoiseColumnError), "denoise_invalid_configuration"),
+    (ForecastError, "forecast_error"),
+    (TimeoutError, "timeout"),
+    (ValueError, "invalid_input"),
+)
 
-def http_status_for_error(payload: Any, *, default: int = 400) -> int:
-    """Map a canonical domain error to HTTP without changing its identity."""
-    if not isinstance(payload, dict):
-        return default
-    code = str(payload.get("error_code") or "").strip().lower()
-    if (
-        "param" in code
-        or "validation" in code
-        or code.endswith(("invalid_argument", "invalid_input", "invalid_limit", "invalid_offset"))
-    ):
-        return 422
-    if "not_found" in code:
-        return 404
-    if "internal" in code:
-        return 500
-    if code in {
-        "market_ticker_mt5_connection",
-        "market_ticker_tick_unavailable",
-        "market_ticker_quote_unavailable",
-        "mt5_connection_error",
-    } or (
-        "mt5" in code
-        and any(token in code for token in ("connection", "unavailable", "quote"))
-    ):
-        return 503
-    return default
+
+def http_status_for_error(payload: Any) -> int:
+    code = str(payload.get("error_code") or "").lower() if isinstance(payload, dict) else ""
+    return next((status for status, pattern in _STATUS_OF_CODE if re.search(pattern, code)), 400)
 
 
 def http_error(
-    status_code: int,
-    message: Any,
+    failure: Any,
     *,
-    code: str,
     operation: str,
+    code: str = "tool_error",
+    status: Optional[int] = None,
     details: Optional[Dict[str, Any]] = None,
+    cause: Optional[BaseException] = None,
 ) -> HTTPException:
-    if isinstance(message, dict) and isinstance(message.get("error"), str):
-        payload = normalize_error_payload(
-            message,
-            default_code=code,
-            operation=operation,
-        )
-        if details and "details" not in payload:
-            payload["details"] = dict(details)
-    else:
-        payload = build_error_payload(
-            message,
-            code=code,
-            operation=operation,
-            details=details,
-        )
-    log_fn = logger.error if status_code >= 500 else logger.warning
-    log_fn(
+    """Build the answer for a failure: the failed answer of a tool, or a text with its code.
+
+    The code of a tool counts more than ``code``. ``status`` is for the few answers that their code does not explain.
+    """
+    answer = failure if isinstance(failure, dict) else {"error": str(failure)}
+    if details:
+        answer = {**answer, "details": details}
+    payload = normalize_error_payload(answer, default_code=code, operation=operation)
+    status = status or http_status_for_error(payload)
+    logger.log(
+        logging.ERROR if status >= 500 else logging.WARNING,
         "transport=web_api operation=%s request_id=%s status=%s error=%s",
         operation,
         payload["request_id"],
-        status_code,
+        status,
         payload["error"],
+        exc_info=cause,
     )
-    return HTTPException(status_code=status_code, detail=payload)
+    return HTTPException(status_code=status, detail=payload)
 
 
-def raise_tool_error(
-    result: Any,
-    *,
-    operation: str,
-    default_code: str,
-    default_status: int = 400,
-    invalid_message: Optional[str] = None,
-) -> None:
-    """Raise the shared HTTP error for a structured tool failure."""
-    if isinstance(result, dict) and result.get("error"):
-        raise http_error(
-            http_status_for_error(result, default=default_status),
-            result,
-            code=str(result.get("error_code") or default_code),
-            operation=operation,
-        )
-    if invalid_message is not None and not isinstance(result, dict):
-        raise http_error(
-            500,
-            invalid_message,
-            code=default_code,
-            operation=operation,
-        )
+def invalid_request(
+    errors: Sequence[Mapping[str, Any]], *, operation: str, code: str = "web_api_validation_error"
+) -> HTTPException:
+    """The answer for input that does not fit its declaration. ``errors`` comes from pydantic."""
+    issues = [
+        {"location": [str(part) for part in error["loc"]], "type": error["type"], "message": error["msg"]}
+        for error in errors
+    ]
+    problems = "; ".join(
+        f"{'.'.join(part for part in issue['location'] if part not in ('query', 'body'))}: {issue['message']}"
+        for issue in issues
+    )
+    return http_error(f"Invalid request. {problems}", code=code, operation=operation, details={"issues": issues})
+
+
+def error_for_exception(exc: Exception, *, operation: str) -> HTTPException:
+    """The answer for an exception that neither the tool nor the route has handled."""
+    if isinstance(exc, HTTPException):
+        return exc
+    if isinstance(exc, ValidationError):
+        return invalid_request(exc.errors(), operation=operation)
+    for kinds, code in _CODE_OF_EXCEPTION:
+        if isinstance(exc, kinds):
+            return http_error(exc, code=code, operation=operation)
+    return http_error(
+        {
+            "error": "The Web API request failed due to an internal error.",
+            "error_code": "internal_error",
+            "remediation": (
+                "Retry the request. If it continues to fail, use request_id to find the cause in the server log."
+            ),
+        },
+        operation=operation,
+        cause=exc,
+    )
+
+
+def require_success(result: Any, *, operation: str) -> Dict[str, Any]:
+    """Return the answer of a tool, or raise the HTTP error for a failed one."""
+    if not isinstance(result, dict):
+        raise http_error("The tool gave no structured answer.", code="internal_error", operation=operation)
+    if not infer_result_success(result):
+        reason = result.get("error") or result.get("message") or "The tool failed without naming a reason."
+        raise http_error({**result, "error": str(reason)}, operation=operation)
+    return result

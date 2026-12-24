@@ -252,23 +252,6 @@ class TestWebApiRuntimeHelpers:
         assert len(response.headers["X-Request-ID"]) == 12
 
 
-class TestWebApiHandlers:
-    def test_require_mt5_connection_uses_503_for_mt5_outage(self):
-        from fastapi import HTTPException
-
-        from mtdata.core import web_api_handlers
-
-        gateway = MagicMock()
-        gateway.ensure_connection.side_effect = MT5ConnectionError("MT5 unavailable")
-
-        with patch("mtdata.core.web_api_handlers.create_mt5_gateway", return_value=gateway):
-            with pytest.raises(HTTPException) as exc_info:
-                web_api_handlers._require_mt5_connection()
-
-        assert exc_info.value.status_code == 503
-        assert exc_info.value.detail["error_code"] == "mt5_connection_error"
-
-
 # ===========================================================================
 # GET /api/timeframes
 # ===========================================================================
@@ -446,16 +429,6 @@ class TestGetMethods:
                 "method_id": "native:theta",
             },
         ]
-
-    def test_snapshot_exception_fails_closed(self):
-        data = {"methods": [{"method": "custom", "available": True, "requires": []}]}
-        with patch("mtdata.core.web_api._get_methods_impl", return_value=data), patch(
-            "mtdata.core.web_api_handlers.get_forecast_methods_payload",
-            side_effect=RuntimeError("boom"),
-        ):
-            response = _client.get("/api/methods", params={"detail": "full"})
-        assert response.status_code == 500
-        assert response.json()["error_code"] == "forecast_methods_payload_invalid"
 
     def test_default_compact_filters_snapshot_metadata(self):
         data = {"methods": [{"method": "theta", "available": True, "requires": []}]}
@@ -879,22 +852,6 @@ class TestGetHistory:
         assert "forming_candle_included" not in res
         assert "last_candle_open" not in res
 
-    def test_fetch_exception(self):
-        with patch.object(mt5_connection, "_ensure_connection", return_value=True), \
-             patch("mtdata.core.web_api._fetch_candles_impl", side_effect=RuntimeError("fail")):
-            resp = _client.get("/api/history", params={"symbol": "EURUSD"})
-        assert resp.status_code == 500
-        detail = resp.json()
-        assert detail["error_code"] == "history_fetch_internal_error"
-        assert detail["error"] == "History fetch failed."
-
-    def test_fetch_mt5_exception(self):
-        with patch.object(mt5_connection, "_ensure_connection", return_value=True), \
-             patch("mtdata.core.web_api._fetch_candles_impl", side_effect=MT5ConnectionError("mt5 unavailable")):
-            resp = _client.get("/api/history", params={"symbol": "EURUSD"})
-        assert resp.status_code == 503
-        assert resp.json()["error_code"] == "history_mt5_unavailable"
-
     def test_non_dict_result(self):
         with patch.object(mt5_connection, "_ensure_connection", return_value=True), \
              patch("mtdata.core.web_api._fetch_candles_impl", return_value="bad"):
@@ -982,7 +939,7 @@ class TestGetHistory:
                 "denoise_method": "wavelet",
                 "denoise_params": "level=3,level=4",
             })
-        assert resp.status_code == 400
+        assert resp.status_code == 422
         detail = resp.json()
         assert detail["error_code"] == "denoise_params_invalid"
         assert detail["error"] == "Duplicate mapping key: 'level'."
@@ -1018,10 +975,10 @@ class TestGetHistory:
                 "denoise_method": "wavelet",
                 "denoise_params": "x" * 4097,
             })
-        assert resp.status_code == 400
+        assert resp.status_code == 422
         detail = resp.json()
-        assert detail["error_code"] == "denoise_params_too_large"
-        assert detail["details"] == {"max_chars": 4096}
+        assert detail["error_code"] == "denoise_params_invalid"
+        assert "4096 characters" in detail["error"]
 
     def test_denoise_unavailable_method(self):
         dn_methods = {"methods": [{"method": "wavelet", "available": False, "requires": "pywt"}]}
@@ -1029,13 +986,6 @@ class TestGetHistory:
              patch("mtdata.core.web_api._get_denoise_methods", return_value=dn_methods):
             resp = _client.get("/api/history", params={"symbol": "EURUSD", "denoise_method": "wavelet"})
         assert resp.status_code == 400
-
-    def test_denoise_metadata_failure_is_not_swallowed(self):
-        with patch.object(mt5_connection, "_ensure_connection", return_value=True), \
-             patch("mtdata.core.web_api._get_denoise_methods", side_effect=RuntimeError("bad metadata")):
-            resp = _client.get("/api/history", params={"symbol": "EURUSD", "denoise_method": "wavelet"})
-        assert resp.status_code == 500
-        assert resp.json()["error_code"] == "denoise_validation_failed"
 
     def test_denoise_json_extra_params_no_params_key(self):
         """When JSON dict has no 'params' key, non-reserved keys become params."""
@@ -1093,7 +1043,7 @@ class TestGetHistory:
                 "denoise_method": "wavelet",
                 "denoise_params": denoise_params_json,
             })
-        assert resp.status_code == 400
+        assert resp.status_code == 422
         detail = resp.json()
         assert detail["error_code"] == "denoise_params_invalid"
         assert "columns" in detail["error"]
@@ -1110,7 +1060,7 @@ class TestGetHistory:
                 "denoise_method": "wavelet",
                 "denoise_params": denoise_params_json,
             })
-        assert resp.status_code == 400
+        assert resp.status_code == 422
         detail = resp.json()
         assert detail["error_code"] == "denoise_params_invalid"
         assert "columns[1]" in detail["error"]
@@ -1145,7 +1095,7 @@ class TestGetHistory:
                 "denoise_method": "wavelet",
                 "denoise_params": denoise_params_json,
             })
-        assert resp.status_code == 400
+        assert resp.status_code == 422
         detail = resp.json()
         assert detail["error_code"] == "denoise_params_invalid"
         assert "causality" in detail["error"]
@@ -1162,7 +1112,7 @@ class TestGetHistory:
                 "denoise_method": "wavelet",
                 "denoise_params": denoise_params_json,
             })
-        assert resp.status_code == 400
+        assert resp.status_code == 422
         detail = resp.json()
         assert detail["error_code"] == "denoise_params_invalid"
         assert "params" in detail["error"]
@@ -1255,24 +1205,12 @@ class TestGetPivots:
             symbol="EURUSD", timeframe="D1", method="classic", detail="full"
         )
 
-    def test_string_result_parsed(self):
-        raw_str = json.dumps(self._pivot_result())
-        # Inject json module into web_api namespace for the json.loads call
-        import json as _json_mod
-        with patch("mtdata.core.web_api._call_tool_raw") as mock_ctr:
-            mock_ctr.return_value = MagicMock(return_value=raw_str)
-            with patch.object(web_api, "json", _json_mod, create=True):
-                resp = _client.get("/api/pivots", params={"symbol": "EURUSD", "method": "classic"})
-        assert resp.status_code == 200
-        res = resp.json()
-        assert len(res["levels"]) == 3
-
     def test_error_in_result(self):
         with patch("mtdata.core.web_api._call_tool_raw") as mock_ctr:
             mock_ctr.return_value = MagicMock(return_value={"error": "bad", "levels": []})
             resp = _client.get("/api/pivots", params={"symbol": "EURUSD", "method": "classic"})
         assert resp.status_code == 400
-        assert resp.json()["error_code"] == "pivot_tool_error"
+        assert resp.json()["error_code"] == "tool_error"
 
     def test_no_levels_found(self):
         with patch("mtdata.core.web_api._call_tool_raw") as mock_ctr:
@@ -1280,51 +1218,6 @@ class TestGetPivots:
             resp = _client.get("/api/pivots", params={"symbol": "EURUSD", "method": "classic"})
         assert resp.status_code == 404
         assert resp.json()["error_code"] == "pivot_levels_missing"
-
-    def test_non_dict_result(self):
-        with patch("mtdata.core.web_api._call_tool_raw") as mock_ctr:
-            mock_ctr.return_value = MagicMock(return_value=42)
-            resp = _client.get("/api/pivots", params={"symbol": "EURUSD", "method": "classic"})
-        assert resp.status_code == 500
-        assert resp.json()["error_code"] == "pivot_payload_invalid"
-
-    def test_typeerror_fallback(self):
-        """When the raw function raises TypeError, falls back to calling original."""
-        raw_fn = MagicMock(side_effect=TypeError("wrong args"))
-        with patch("mtdata.core.web_api._call_tool_raw", return_value=raw_fn), \
-             patch("mtdata.core.web_api.pivot_compute_points", return_value=self._pivot_result()):
-            resp = _client.get("/api/pivots", params={"symbol": "EURUSD", "method": "classic"})
-        assert resp.status_code == 200
-        assert len(resp.json()["levels"]) == 3
-
-    def test_typeerror_fallback_resolves_async_original(self):
-        raw_fn = MagicMock(side_effect=TypeError("wrong args"))
-
-        async def async_pivot(**_kwargs):
-            return self._pivot_result()
-
-        with patch("mtdata.core.web_api._call_tool_raw", return_value=raw_fn), \
-             patch("mtdata.core.web_api.pivot_compute_points", new=async_pivot):
-            resp = _client.get("/api/pivots", params={"symbol": "EURUSD", "method": "classic"})
-        assert resp.status_code == 200
-        assert len(resp.json()["levels"]) == 3
-
-    def test_generic_exception(self):
-        raw_fn = MagicMock(side_effect=ValueError("boom"))
-        with patch("mtdata.core.web_api._call_tool_raw", return_value=raw_fn):
-            resp = _client.get("/api/pivots", params={"symbol": "EURUSD", "method": "classic"})
-        assert resp.status_code == 500
-        assert resp.json()["error_code"] == "pivot_compute_failed"
-
-    def test_string_not_json(self):
-        import json as _json_mod
-        with patch("mtdata.core.web_api._call_tool_raw") as mock_ctr:
-            mock_ctr.return_value = MagicMock(return_value="not json")
-            with patch.object(web_api, "json", _json_mod, create=True):
-                resp = _client.get("/api/pivots", params={"symbol": "EURUSD", "method": "classic"})
-        assert resp.status_code == 500
-        assert resp.json()["error_code"] == "pivot_output_invalid"
-
 
 # ===========================================================================
 # GET /api/tick
@@ -1504,40 +1397,6 @@ class TestPostForecastPrice:
         assert resp.status_code == 422
         mock_fc.assert_not_called()
 
-    def test_non_dict_result_returned(self):
-        """Non-dict return passes through without error check."""
-        body = ForecastPriceBody(symbol="EURUSD")
-        with patch("mtdata.core.web_api._run_forecast_generate_impl", return_value="raw_string"):
-            res = web_api.post_forecast_price(body)
-        assert res == "raw_string"
-
-    def test_typed_forecast_error_becomes_http_400(self):
-        with patch("mtdata.core.web_api._run_forecast_generate_impl", side_effect=ForecastError("engine exploded")):
-            resp = _client.post("/api/forecast/price", json={"symbol": "EURUSD"})
-        assert resp.status_code == 400
-        assert "engine exploded" in resp.text
-
-    def test_internal_exception_is_sanitized(self):
-        with patch(
-            "mtdata.core.web_api._run_forecast_generate_impl",
-            side_effect=RuntimeError("secret trace"),
-        ):
-            resp = _client.post("/api/forecast/price", json={"symbol": "EURUSD"})
-        assert resp.status_code == 500
-        detail = resp.json()
-        assert detail["error_code"] == "forecast_internal_error"
-        assert "secret trace" not in detail["error"]
-
-    def test_mt5_connection_error_becomes_http_503(self):
-        with patch(
-            "mtdata.core.web_api._run_forecast_generate_impl",
-            side_effect=MT5ConnectionError("terminal unavailable"),
-        ):
-            resp = _client.post("/api/forecast/price", json={"symbol": "EURUSD"})
-        assert resp.status_code == 503
-        assert resp.json()["error_code"] == "forecast_mt5_unavailable"
-
-
 # ===========================================================================
 # POST /api/forecast/volatility
 # ===========================================================================
@@ -1554,14 +1413,6 @@ class TestPostForecastVolatility:
         with patch("mtdata.core.web_api._forecast_vol_impl", return_value={"error": "fail"}):
             resp = _client.post("/api/forecast/volatility", json={"symbol": "EURUSD"})
         assert resp.status_code == 400
-
-    def test_internal_exception_is_sanitized(self):
-        with patch("mtdata.core.web_api._forecast_vol_impl", side_effect=RuntimeError("engine exploded")):
-            resp = _client.post("/api/forecast/volatility", json={"symbol": "EURUSD"})
-        assert resp.status_code == 500
-        detail = resp.json()
-        assert detail["error_code"] == "forecast_volatility_internal_error"
-        assert "engine exploded" not in detail["error"]
 
     def test_passes_all_params(self):
         with patch("mtdata.core.web_api._forecast_vol_impl", return_value={}) as mock_fv:
@@ -1592,14 +1443,6 @@ class TestPostBacktest:
         with patch("mtdata.core.web_api._run_forecast_backtest_impl", return_value={"error": "fail"}):
             resp = _client.post("/api/backtest", json={"symbol": "EURUSD"})
         assert resp.status_code == 400
-
-    def test_internal_exception_is_sanitized(self):
-        with patch("mtdata.core.web_api._run_forecast_backtest_impl", side_effect=RuntimeError("secret trace")):
-            resp = _client.post("/api/backtest", json={"symbol": "EURUSD"})
-        assert resp.status_code == 500
-        detail = resp.json()
-        assert detail["error_code"] == "backtest_internal_error"
-        assert "secret trace" not in detail["error"]
 
     def test_passes_all_params(self):
         with patch("mtdata.core.web_api._run_forecast_backtest_impl", return_value={}) as mock_bt:
@@ -1783,7 +1626,7 @@ class TestHistoryDenoiseEdgeCases:
                 "symbol": "EURUSD", "denoise_method": "wavelet",
                 "denoise_params": denoise_params_json,
             })
-        assert resp.status_code == 400
+        assert resp.status_code == 422
         assert resp.json()["error_code"] == "denoise_params_invalid"
 
 
@@ -1808,12 +1651,3 @@ class TestMethodsAvailabilityEdgeCases:
         assert res["methods"][0]["requires"] == ["chronos"]
         assert res["methods"][0]["namespace"] == "pretrained"
 
-    def test_snapshot_exception_fails_closed(self):
-        data = {"methods": [{"method": "timesfm", "available": False}]}
-        with patch("mtdata.core.web_api._get_methods_impl", return_value=data), patch(
-            "mtdata.core.web_api_handlers.get_forecast_methods_payload",
-            side_effect=RuntimeError("boom"),
-        ):
-            response = _client.get("/api/methods")
-        assert response.status_code == 500
-        assert response.json()["error_code"] == "forecast_methods_payload_invalid"

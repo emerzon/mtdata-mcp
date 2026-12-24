@@ -1,0 +1,159 @@
+"""The same failure gets the same answer on every route."""
+
+from types import SimpleNamespace
+
+import pytest
+
+from mtdata.core import web_api, web_api_tools
+from mtdata.core.web_api_errors import http_status_for_error
+from mtdata.forecast.exceptions import ForecastError
+from mtdata.utils.denoise import DenoiseCausalityError
+from mtdata.utils.mt5 import MT5ConnectionError
+
+BARRIER = {"unit": "pct", "take_profit": 0.3, "stop_loss": 0.3}
+# Routes with the name of the tool behind them.
+GET = {
+    "/history": None, "/tick": "_market_ticker_tool", "/pivots": "pivot_compute_points",
+    "/support-resistance": "support_resistance_levels", "/confluence": "confluence_levels",
+    "/volume-profile": "volume_profile_levels", "/exposure": "trade_get_open", "/radar": None,
+}
+POST = {
+    "/forecast/price": "_forecast_generate_tool", "/forecast/volatility": "_forecast_volatility_tool",
+    "/backtest": "_forecast_backtest_tool",
+}
+TOOLS = {
+    "data_fetch_candles": {}, "data_fetch_ticks": {}, "forecast_barrier_prob": {"barrier": BARRIER},
+    "forecast_backtest_run": {}, "forecast_generate": {"method": "theta"}, "labels_triple_barrier": {"barrier": BARRIER},
+    "market_status": {}, "market_ticker": {}, "outliers_detect": {}, "patterns_detect": {}, "regime_detect": {},
+    "seasonality_detect": {}, "stationarity_test": {}, "symbols_describe": {}, "temporal_analyze": {},
+    "trade_get_open": {}, "trade_get_pending": {}, "trade_risk_analyze": {}, "volatility_term_structure": {},
+}
+
+
+def _ask(client, path, symbol="BTCUSD", **more):
+    if path in TOOLS:
+        arguments = {"symbol": symbol, **TOOLS[path], **more}
+        return client.post(f"/api/v1/tools/{path}/invoke", json={"arguments": arguments})
+    if path in POST:
+        return client.post(f"/api/v1{path}", json={"symbol": symbol, **more})
+    return client.get(f"/api/v1{path}", params={"symbols" if path == "/radar" else "symbol": symbol, **more})
+
+
+@pytest.mark.parametrize("path", [*GET, *POST, *TOOLS])
+def test_an_unknown_symbol_is_not_found(broker, client, path):
+    """Half of the routes and tools called it a bad request, with the same error code."""
+    response = _ask(client, path, "NOPE")
+    assert (response.status_code, response.json()["error_code"]) == (404, "symbol_not_found")
+
+
+@pytest.mark.parametrize("path", [*GET, "/instruments", *POST, *TOOLS])
+def test_a_closed_terminal_is_no_mistake_in_the_request(broker, client, path):
+    """With 400 a client looks for its own mistake instead of trying again."""
+    broker.up = False
+    response = client.get("/api/v1/instruments") if path == "/instruments" else _ask(client, path)
+    assert response.status_code == 503, response.text
+    assert "Failed to connect to MetaTrader5" in response.json()["error"]
+
+
+@pytest.mark.parametrize(("failure", "status", "code"), [
+    (MT5ConnectionError("terminal went away"), 503, "mt5_connection_error"),
+    (TimeoutError("another process holds the lock"), 504, "timeout"),
+    (ForecastError("too few bars"), 400, "forecast_error"),
+    (ValueError("window must be positive"), 422, "invalid_input"),
+    (DenoiseCausalityError("l1_trend"), 422, "denoise_invalid_configuration"),
+])
+@pytest.mark.parametrize("path", [path for path, tool in {**GET, **POST}.items() if tool])
+def test_an_exception_is_answered_by_its_kind_and_not_by_the_route(client, monkeypatch, path, failure, status, code):
+    def fails(**_):
+        raise failure
+
+    monkeypatch.setattr(web_api, {**GET, **POST}[path], fails)
+    response = _ask(client, path)
+    assert (response.status_code, response.json()["error_code"]) == (status, code)
+    assert str(failure) in response.json()["error"]
+
+
+@pytest.mark.parametrize(("failure", "status", "code"), [
+    (MT5ConnectionError("terminal went away"), 503, "mt5_connection_error"),
+    (ForecastError("too few bars"), 400, "forecast_error"), (KeyError("bug"), 500, "internal_error"),
+])
+def test_the_tools_route_uses_the_same_mapping(client, monkeypatch, failure, status, code):
+    def fails():
+        raise failure
+
+    monkeypatch.setattr(web_api_tools, "get_tool_functions", lambda: {"demo": fails})
+    response = client.post("/api/v1/tools/demo/invoke", json={"arguments": {}})
+    answer = response.json()
+    assert (response.status_code, answer["error_code"], answer["operation"]) == (status, code, "demo")
+
+
+@pytest.mark.parametrize("path", ["/support-resistance", "/backtest"])
+def test_a_bug_is_an_internal_error_without_its_text(client, monkeypatch, caplog, path):
+    """One route called every bug a bad request. The text may hold secrets, so only the log has it."""
+    def fails(**_):
+        raise KeyError("secret")
+
+    monkeypatch.setattr(web_api, {**GET, **POST}[path], fails)
+    response = _ask(client, path)
+    assert (response.status_code, response.json()["error_code"]) == (500, "internal_error")
+    assert "secret" not in response.text
+    (record,) = [record for record in caplog.records if record.exc_info]
+    assert response.json()["request_id"] in record.getMessage() and record.exc_info[0] is KeyError
+
+
+@pytest.mark.parametrize(("code", "status"), [
+    ("symbol_not_found", 404), ("pivot_levels_missing", 404), ("invalid_date_range", 422), ("too_many_symbols", 422),
+    ("history_request_too_large", 422), ("parameter_dependency_missing", 422), ("dependency_missing", 501),
+    ("provider_unavailable", 502), ("options_provider_rate_limit", 502), ("all_news_sources_failed", 502),
+    ("finviz_upstream_error", 502), ("finviz_timeout", 504), ("MT5_CONNECTION", 503),
+    ("market_ticker_tick_unavailable", 503), ("insufficient_history", 400), ("preview_blocked", 400), (None, 400),
+])
+def test_the_code_decides_about_the_status(code, status):
+    assert http_status_for_error({"error": "failed", "error_code": code}) == status
+
+
+@pytest.mark.parametrize(("path", "wrong"), [
+    ("/radar", {"symbol": ",".join(f"S{number}" for number in range(21))}),
+    ("/volume-profile", {"bucket_size": "nan"}),
+    ("/history", {"start": "2026-02-01", "end": "2026-01-01"}),
+    ("/history", {"denoise_method": "sma", "denoise_params": "window=-1"}),
+])
+def test_wrong_input_is_422(broker, client, path, wrong):
+    """21 symbols were called not found, a window of nan an internal error."""
+    assert _ask(client, path, **wrong).status_code == 422
+
+
+@pytest.mark.parametrize(("path", "wrong"), [("/radar", "rank_by"), ("/history", "timeframe")])
+def test_the_text_names_the_field_and_the_choices(client, path, wrong):
+    response = _ask(client, path, **{wrong: "nonsense"})
+    assert response.status_code == 422
+    answer = response.json()
+    assert answer["error"].startswith(f"Invalid request. {wrong}: Input should be '")
+    assert answer["details"]["issues"][0]["location"] == [wrong]
+
+
+def test_a_page_on_another_origin_can_read_internal_errors(client, monkeypatch):
+    """The answer lacked the CORS header, so the page only saw a network error without the request ID."""
+    def fails(**_):
+        raise KeyError("bug")
+
+    monkeypatch.setattr(web_api, "confluence_levels", fails)
+    origin = "http://localhost:5173"
+    response = client.get("/api/v1/confluence", params={"symbol": "BTCUSD"}, headers={"Origin": origin})
+    assert response.status_code == 500
+    assert response.headers["access-control-allow-origin"] == origin
+
+
+def test_a_task_that_goes_on_after_the_wait_is_no_failure(client, monkeypatch):
+    """The wait was over after its time, and the answer was a bad request."""
+    task = SimpleNamespace(
+        task_id="t1", method="nhits", data_scope="BTCUSD_H1", status="running", progress=None, result=None, error=None
+    )
+    manager = SimpleNamespace(wait_for_status=lambda *_args, **_kwargs: task, runtime_snapshot=lambda: {})
+    monkeypatch.setattr("mtdata.core.forecast_tasks._get_task_manager", lambda: manager)
+    arguments = {"task_id": "t1", "timeout_seconds": 1}
+    response = client.post("/api/v1/tools/forecast_task_wait/invoke", json={"arguments": arguments})
+    assert response.status_code == 200, response.text
+    answer = response.json()
+    assert answer["success"] is True and answer["result"]["status"] == "running"
+    assert "error" not in answer["result"] and "error_code" not in answer["result"]

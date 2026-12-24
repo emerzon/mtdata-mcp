@@ -9,18 +9,14 @@ import logging
 from typing import Any, Dict, List, Literal, Optional, Sequence, get_args
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
-from mtdata.shared.execution_logging import infer_result_success
 from mtdata.shared.output_contract import build_pagination_meta
 
-from ..forecast.exceptions import ForecastError
 from ..shared.feature_flags import MARKET_DEPTH_FETCH_ENV
 from ..shared.tool_categories import TOOL_CATEGORY_IDS
 from ..shared.tool_policy import LIVE_TRADE_MUTATION_TOOLS, LIVE_TRADE_MUTATION_WARNING
 from ..utils.coercion import UNPARSED_BOOL, parse_strict_bool
-from ..utils.denoise import DenoiseCausalityError
-from ..utils.mt5 import MT5ConnectionError
 from ._mcp_tools import (
     TOOL_CATALOG_DETAIL_MODES,
     _prepare_public_tool_call,
@@ -32,7 +28,7 @@ from ._mcp_tools import (
 )
 from .schema_attach import get_public_tool_schema
 from .tool_calling import resolve_sync_tool_result, unwrap_tool_callable
-from .web_api_errors import http_error, http_status_for_error
+from .web_api_errors import http_error, require_success
 
 logger = logging.getLogger(__name__)
 
@@ -178,32 +174,6 @@ def _invocation_requires_confirmation(
     return _effective_dry_run(prepared_args, target=target) is not True
 
 
-def _raise_failed_tool_result(result: Any, *, operation: str) -> None:
-    """Raise an HTTP error whose success flag matches the domain outcome."""
-    status = http_status_for_error(result, default=400)
-    if isinstance(result, dict):
-        error_text = result.get("error")
-        code = str(result.get("error_code") or "tool_error")
-        if isinstance(error_text, str) and error_text.strip():
-            raise http_error(
-                status, result, code=code, operation=operation
-            )
-        raise http_error(
-            status,
-            "Tool invocation failed.",
-            code=code,
-            operation=operation,
-            details={"result": result},
-        )
-    raise http_error(
-        status,
-        "Tool invocation failed.",
-        code="tool_error",
-        operation=operation,
-        details={"result": result} if result is not None else None,
-    )
-
-
 def tool_safety_meta(name: str) -> Dict[str, Any]:
     key = str(name or "").strip()
     meta: Dict[str, Any] = {
@@ -251,7 +221,6 @@ def _invalid_catalog_query_error(
     if suggestion:
         details["suggestion"] = suggestion
     return http_error(
-        422,
         message,
         code="tool_param_error",
         operation=operation,
@@ -290,7 +259,6 @@ def _catalog_limit_value(limit: Any) -> int:
         value = int(limit)
     except (TypeError, ValueError) as exc:
         raise http_error(
-            422,
             "limit must be a positive integer.",
             code="tool_param_error",
             operation="tools_list",
@@ -298,7 +266,6 @@ def _catalog_limit_value(limit: Any) -> int:
         ) from exc
     if value < 1 or value > TOOLS_CATALOG_MAX_LIMIT:
         raise http_error(
-            422,
             (
                 "limit must be between 1 and "
                 f"{TOOLS_CATALOG_MAX_LIMIT}."
@@ -319,7 +286,6 @@ def _catalog_offset_value(offset: Any) -> int:
         value = int(offset or 0)
     except (TypeError, ValueError) as exc:
         raise http_error(
-            422,
             "offset must be a non-negative integer.",
             code="tool_param_error",
             operation="tools_list",
@@ -327,7 +293,6 @@ def _catalog_offset_value(offset: Any) -> int:
         ) from exc
     if value < 0:
         raise http_error(
-            422,
             "offset must be a non-negative integer.",
             code="tool_param_error",
             operation="tools_list",
@@ -412,18 +377,12 @@ def get_tool_for_webapi(
     ensure_tools_bootstrapped()
     name = str(tool_name or "").strip()
     if not name:
-        raise http_error(
-            400,
-            "tool_name is required",
-            code="tool_param_error",
-            operation="tools_get",
-        )
+        raise http_error("tool_name is required", code="tool_param_error", operation="tools_get")
 
     detail_mode = _catalog_detail_mode(detail, default="compact", operation="tools_get")
     match = registered_tool_catalog_entry(name, detail=detail_mode)
     if match is None:
         raise http_error(
-            404,
             f"Unknown tool: {name}",
             code="tool_not_found",
             operation=name,
@@ -442,17 +401,12 @@ def invoke_tool_for_webapi(
     ensure_tools_bootstrapped()
     name = str(tool_name or "").strip()
     if not name:
-        raise http_error(
-            400,
-            "tool_name is required",
-            code="tool_param_error",
-            operation="tools_invoke",
-        )
+        raise http_error("tool_name is required", code="tool_param_error", operation="tools_invoke")
 
     if name in INTENTIONAL_OMIT_TOOLS:
         raise http_error(
-            403,
             f"Tool {name} is not available from the Web UI.",
+            status=403,
             code="tool_not_available",
             operation=name,
             details={
@@ -466,7 +420,6 @@ def invoke_tool_for_webapi(
     if fn is None:
         # market_depth_fetch may be registered only when env-enabled
         raise http_error(
-            404,
             f"Tool {name} is not registered or is disabled.",
             code="tool_not_found",
             operation=name,
@@ -490,7 +443,6 @@ def invoke_tool_for_webapi(
         )
         if _invocation_requires_confirmation(name, args, target=target) and not confirm:
             raise http_error(
-                400,
                 f"Tool {name} requires explicit confirmation.",
                 code="confirmation_required",
                 operation=name,
@@ -510,38 +462,14 @@ def invoke_tool_for_webapi(
             contract_state=contract_state,
             output_fields=output_fields,
         )
-    except HTTPException:
-        raise
-    except DenoiseCausalityError as exc:
+    except (TypeError, ValueError) as exc:
         raise http_error(
-            400, str(exc), code="tool_domain_error", operation=name
-        ) from exc
-    except (TypeError, ValueError, ValidationError) as exc:
-        raise http_error(
-            422,
             f"Invalid parameters for {name}: {exc}",
             code="tool_param_error",
             operation=name,
         ) from exc
-    except MT5ConnectionError as exc:
-        raise http_error(
-            503, str(exc), code="mt5_connection_error", operation=name
-        ) from exc
-    except ForecastError as exc:
-        raise http_error(
-            400, str(exc), code="tool_domain_error", operation=name
-        ) from exc
-    except Exception as exc:
-        logger.exception("Web API tool invoke failed for %s", name)
-        raise http_error(
-            500,
-            "Tool invocation failed.",
-            code="tool_invoke_internal_error",
-            operation=name,
-        ) from exc
-
-    if not infer_result_success(result):
-        _raise_failed_tool_result(result, operation=name)
+    result = _task_goes_on(result)
+    require_success(result, operation=name)
 
     return {
         "success": True,
@@ -549,6 +477,14 @@ def invoke_tool_for_webapi(
         "surface": classify_tool_surface(name),
         "result": result,
     }
+
+
+def _task_goes_on(result: Any) -> Any:
+    """Answer a wait that ended before its task with the state of that task. Nothing has failed."""
+    if not isinstance(result, dict) or result.get("error_code") != "forecast_task_wait_timeout":
+        return result
+    kept = {key: value for key, value in result.items() if key not in {"error", "error_code", "timeout", "task_status"}}
+    return {**kept, "success": True, "status": result["task_status"]}
 
 
 def coverage_inventory_rows() -> List[Dict[str, Any]]:

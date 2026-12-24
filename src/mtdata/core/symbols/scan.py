@@ -3211,6 +3211,8 @@ def market_scan(  # noqa: C901
                 error_code = "invalid_input"
                 if group and selection_meta.get("symbols_input") is None:
                     error_code = "symbol_group_error"
+                elif selection_meta.get("missing_symbols"):
+                    error_code = "symbol_not_found"
                 return _attach_market_scan_source(
                     _market_scan_error(
                         selection_error,
