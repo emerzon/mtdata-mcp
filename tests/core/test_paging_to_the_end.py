@@ -67,6 +67,13 @@ def test_the_documented_paging_reaches_the_last_row(name, detail):
     assert len({str(row) for row in rows}) == len(rows)
 
 
+def test_a_page_of_the_history_does_not_repeat_its_period():
+    answer = json_answer("trade_history", limit=9)
+
+    assert answer["pagination"].keys() == CORE | {"next_cursor", "cursor_expires_at"}
+    assert answer["period_start"] < answer["period_end"]
+
+
 @pytest.mark.parametrize("name", ["trade_get_open", "trade_get_pending", "trade_history"])
 def test_a_flat_account_has_an_empty_page(terminal, name):
     terminal.positions, terminal.orders, terminal.deals = [], [], []

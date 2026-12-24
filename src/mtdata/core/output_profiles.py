@@ -2219,7 +2219,8 @@ def _compact_pagination(payload: MutableMapping[str, Any]) -> None:
     if not isinstance(pagination, Mapping):
         return
     payload.pop("count", None)
-    omit = {"more_available", "total_before_bucket_limit"}
+    # The root of trade_history names the period of its snapshot.
+    omit = {"mode", "more_available", "snapshot_end", "snapshot_start", "total_before_bucket_limit"}
     if pagination.get("has_more") is not True:
         omit |= {"continuation_direction", "cursor_expires_at"}
     core = {
