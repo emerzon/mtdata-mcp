@@ -217,6 +217,7 @@ look at `error_code`, and at `remediation`, which names the next step:
 | `protection_not_applied`, `protection_not_verified` | The position did not get its stop or target. `error` says whether mtdata has closed it again. |
 | `position_levels_lost` | The order added to a position on a netting account, and the position has lost its stop or target. Set them at once. |
 | `price_moved_beyond_deviation` | The price moved further than you allow before the broker filled the order. Nothing was bought or sold. |
+| `position_changed` | On a netting account, the position changed while the broker asked for a new price, so the order would have done something else, such as opening a new position instead of closing the old one. Nothing was bought or sold. |
 | `order_not_sent` | The order did not leave your computer. |
 
 Other codes with `order_accepted=false` are refusals of the broker, for example

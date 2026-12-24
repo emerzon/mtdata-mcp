@@ -177,6 +177,27 @@ def test_a_position_that_others_have_changed_gets_its_stop_but_is_never_closed(m
     assert "not certain which volume belongs to this order" in answer["error"]
 
 
+def requoted_while(broker, change):
+    def reply(_request):
+        change()
+        return broker.TRADE_RETCODE_REQUOTE
+    return reply
+
+
+def test_after_a_requote_the_order_takes_over_the_stop_as_it_is_now(broker):
+    """Another program had moved the stop in the meantime, and the second request set it back."""
+    broker.replies = [requoted_while(broker, lambda: broker._change(1001, sl=1.098))]
+    assert place()["protection_status"] == "protected"
+    assert [request["sl"] for request in broker.sent] == [1.095, 1.098] and broker.book == [("BUY", 0.6, 1.098, 1.11)]
+
+
+def test_an_order_that_closes_a_position_opens_none_if_it_is_gone_after_a_requote(broker):
+    broker.replies = [requoted_while(broker, lambda: broker.hit_stop(1001))]
+    answer = place(order_type="SELL", volume=0.5, require_stop_loss=False)
+    assert (answer["success"], answer["error_code"], answer["order_accepted"]) == (False, "position_changed", False)
+    assert not broker.book and len(broker.sent) == 1
+
+
 def test_a_partial_fill_names_the_position_as_it_is_now(broker):
     broker.replies = [lambda request: broker.execute(request, volume=0.04, retcode=broker.TRADE_RETCODE_DONE_PARTIAL)]
     answer = place()

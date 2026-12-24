@@ -84,7 +84,13 @@ def _send_market_order(mt5: Any, plan: OrderPlan, wanted: Dict[str, Any]) -> Dic
 
     def refresh_price(request: Dict[str, Any]) -> bool:
         """After a requote, check the order again. The allowed slippage counts from the first quote."""
+        nonlocal plan
         again = prepare_order(mt5, **wanted)
+        if not again.problems and again.effect != plan.effect:
+            again.refuse(
+                "position_changed", f"The {plan.symbol} position has changed in the meantime, so the order would do something else.",
+                "Look at trade_get_open, and send the order again if you still want it.",
+            )
         if again.problems:
             stopped.update(refusal(again.problems))
             return False
@@ -99,7 +105,10 @@ def _send_market_order(mt5: Any, plan: OrderPlan, wanted: Dict[str, Any]) -> Dic
                 remediation="Look whether the trade still makes sense at the new price, and send it again or allow more.",
             )
             return False
-        request.update(price=price, deviation=int(allowed - max(0.0, worse)))
+        plan = again
+        for name in ("sl", "tp"):  # Others may have moved the levels of a netting position.
+            request.pop(name, None)
+        request.update(again.sent_levels, price=price, deviation=int(allowed - max(0.0, worse)))
         return True
 
     sent, failed = _submit(mt5, plan, refresh_price)
