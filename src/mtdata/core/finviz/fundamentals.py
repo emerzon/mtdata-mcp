@@ -294,7 +294,9 @@ def finviz_fundamentals(
 def finviz_company_error(symbol: str) -> Optional[Dict[str, Any]]:
     """Load the page that all sections of a company profile are read from. Returns the error if that fails."""
     ticker, error = _require_equity_symbol(symbol, tool_name="equity_profile")
-    result = get_company_name(ticker) if error is None else error
+    if error is not None:
+        return error
+    result = get_company_name(ticker)
     if result.get("success"):
         return None
     return _attach_finviz_symbol_identity(result, requested_symbol=symbol, finviz_ticker=ticker)

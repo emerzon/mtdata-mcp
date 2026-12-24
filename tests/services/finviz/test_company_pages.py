@@ -87,6 +87,7 @@ def test_a_symbol_that_is_no_share_is_refused_before_a_request(site, tool, argum
     assert result["error"] == f"{symbol} is not a US share, and Finviz has company pages for US shares only."
     assert (result["error_code"], result["details"]) == ("finviz_unsupported_symbol", {"symbol": symbol})
     assert result["operation"] == tool.__name__
+    assert "finviz_ticker" not in result
     assert "news" in result["related_tools"]
     assert site.requests == []
 
