@@ -2450,7 +2450,7 @@ def _normalize_timezone_display_meta(value: Any) -> Dict[str, Any]:
 
 
 # Their text shows all digits of a price, so it need not name how many there are.
-_LEVEL_TOOLS = frozenset({"confluence_levels", "pivot_compute_points"})
+_LEVEL_TOOLS = frozenset({"confluence_levels", "pivot_compute_points", "volume_profile_levels"})
 
 
 def format_result_minimal(  # noqa: C901

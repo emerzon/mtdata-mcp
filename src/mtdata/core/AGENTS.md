@@ -31,8 +31,9 @@ All 82 MCP tools (+1 conditional), CLI commands, web API endpoints, and server t
 | `options.py` | — | Options and QuantLib tools |
 | `symbols/` | — | Symbol listing/search/scan tools |
 | `labels.py` | 1437 | Labeling tools |
-| `pivot.py` | 1519 | Pivot point tools |
+| `pivot.py` | 1519 | Pivot, support/resistance and confluence tools |
 | `volume_profile.py` | — | Volume profile tools |
+| `level_inputs.py` | — | What the level tools share: live price, bars, checks and errors |
 | `news.py` | — | Unified news tools |
 | `report/` | — | Report tool entry points |
 | `tools.py` | — | Tool catalog/listing tools |

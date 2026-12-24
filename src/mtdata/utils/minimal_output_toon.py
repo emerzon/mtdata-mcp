@@ -68,7 +68,11 @@ _SYMBOL_PRICE_PRECISION_FIELDS = {
     key.lower()
     for key, value in _QUOTE_DECIMALS_BY_FIELD.items()
     if int(value) == 8
-} | {"classic", "fibonacci", "camarilla", "woodie", "demark"}  # columns of the pivot table
+} | {
+    # Columns of the pivot table, and prices of the volume profile.
+    "classic", "fibonacci", "camarilla", "woodie", "demark",
+    "poc", "vah", "val", "price_low", "price_high",
+}
 _PROBABILITY_FIELDS = frozenset(
     {"p_value", "p_value_raw", "q_value", "adjusted_p_value"}
 )

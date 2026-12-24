@@ -606,6 +606,10 @@ _CLI_NEAR_MISS_REMEDIATIONS: Dict[tuple[str, str], str] = {
         for tool in ("support_resistance_levels", "confluence_levels")
         for flag in ("--volume-weighting", "--reaction-bars", "--adx-period", "--decay-half-life-bars")
     },
+    ("volume_profile_levels", "--reference-price"): (
+        "--reference-price had next to no effect and is gone. The answer shows where the "
+        "current price stands, so leave this option out."
+    ),
 }
 
 def _option_tokens_from_text(text: str) -> List[str]:

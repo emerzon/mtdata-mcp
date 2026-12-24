@@ -477,7 +477,7 @@ task state can survive process restarts. See
 | `indicators_list` | List available indicators |
 | `indicators_describe` | Get indicator details |
 | `patterns_detect` | Detect candlestick, chart, harmonic, fractal, and Elliott patterns |
-| `volume_profile_levels` | Compute POC, VAH, and VAL from bounded ticks or M1-bar approximation |
+| `volume_profile_levels` | Show at which prices most of the volume traded (POC, VAH, and VAL) |
 | `confluence_levels` | Show where pivots, turning points, and Fibonacci levels lie close together |
 | `pivot_compute_points` | Calculate pivot levels |
 | `support_resistance_levels` | Show the nearest prices at which price turned before |
@@ -493,20 +493,18 @@ precedence. `--sr-timeframe` remains independent and defaults to `auto`.
 Volume profile example:
 
 ```bash
-mtdata-cli volume_profile_levels EURUSD --start "1 day ago" --end "now" --source auto --price-source mid --bucket-points 10 --json
+mtdata-cli volume_profile_levels EURUSD --json
 ```
 
-You can also derive the window from a lookback:
+Without a window it covers the last 240 one-minute bars. Pass a start, or a
+timeframe with a number of bars, for another period:
 
 ```bash
-mtdata-cli volume_profile_levels EURUSD --timeframe H1 --lookback 168 --source auto --bucket-points 10 --json
+mtdata-cli volume_profile_levels EURUSD --timeframe H1 --lookback 168 --bucket-points 10 --json
 ```
 
-The default tick window is one day and 50,000 ticks. Natural one-day relative
-windows are treated as inside that budget despite sub-second parser skew. Longer
-`auto` windows use the labeled M1-bar approximation unless those caps are raised
-explicitly. `profile_source` and `source_decision` disclose the construction
-method; `source` retains structured MT5 broker provenance.
+Windows of up to one day and 50,000 ticks are built from ticks, longer ones are
+estimated from one-minute bars. `profile_source` names which one it was.
 
 For fractal + volume-structure confluence, opt in through pattern config:
 

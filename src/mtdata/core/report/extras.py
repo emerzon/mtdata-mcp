@@ -91,15 +91,7 @@ def summarize_volume_profile_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     if payload.get("error"):
         return {"error": payload.get("error")}
     out: Dict[str, Any] = {}
-    for key in (
-        "poc",
-        "vah",
-        "val",
-        "value_area",
-        "profile_source",
-        "volume_kind",
-        "is_synthetic",
-    ):
+    for key in ("position", "poc", "vah", "val", "window", "profile_source", "volume_kind"):
         if not _empty(payload.get(key)):
             out[key] = payload.get(key)
     return out or {"error": "Volume profile returned no usable levels."}

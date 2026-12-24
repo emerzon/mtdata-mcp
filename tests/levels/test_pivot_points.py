@@ -88,7 +88,7 @@ def test_without_a_usable_quote_the_last_close_is_the_price(terminal, problem):
     assert result["current_price_source"] == "last_completed_bar_close"
     assert pd.Timestamp(result["current_price_as_of"]).timestamp() == day["time"] + DAY
     (warning,) = result["warnings"]
-    assert warning["code"] == "reference_price_fallback_last_close" and "last bar's close" in warning["message"]
+    assert warning["code"] == "reference_price_fallback_last_close" and "last close" in warning["message"]
 
 
 @pytest.mark.parametrize("tool", [pivot_compute_points, confluence_levels])
@@ -199,7 +199,9 @@ def test_failed_history_says_what_to_do(terminal, monkeypatch, failure, code):
     if failure is None:
         result = _pivots(end="1990-01-02T00:00Z")
     else:
-        monkeypatch.setattr("mtdata.core.pivot._fetch_history", lambda *_args, **_kwargs: (_ for _ in ()).throw(failure))
+        monkeypatch.setattr(
+            "mtdata.core.level_inputs._fetch_history", lambda *_args, **_kwargs: (_ for _ in ()).throw(failure),
+        )
         result = _pivots()
     assert result["success"] is False and result["error_code"] == code
     assert result["remediation"] and "Retry the request" not in result["remediation"]

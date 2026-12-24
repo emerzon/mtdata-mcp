@@ -64,12 +64,12 @@ def test_level_distance_cap_accepts_explicit_none(tool) -> None:
         adapter.validate_python(-0.1)
 
 
-def test_support_resistance_small_lookback_is_actionable_insufficient_data() -> None:
+def test_support_resistance_small_lookback_names_the_allowed_range() -> None:
     result = _unwrap(support_resistance_levels)(
         symbol="EURUSD",
         lookback=1,
     )
 
-    assert result["error_code"] == "insufficient_data"
-    assert result["details"]["required_minimum"] == 3
-    assert result["remediation"] == "Increase lookback to at least 3 bars."
+    assert result["error_code"] == "invalid_parameter"
+    assert result["details"]["parameter"] == "lookback"
+    assert result["error"] == "lookback must be an integer >= 3 and <= 20000."

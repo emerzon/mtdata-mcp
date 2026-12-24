@@ -80,9 +80,8 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Market Watch symbols while searches use the full broker catalog."
     ),
     ("volume_profile_levels", "source"): (
-        "Profile input. auto uses bounded raw ticks when coverage is adequate, "
-        "then falls back to the labeled M1-bar approximation for oversized "
-        "windows, failed tick fetches, or poor tick-price coverage."
+        "What the profile is built from. auto uses ticks if the window has at most "
+        "max_ticks in max_tick_window_days, else an estimate from one-minute bars."
     ),
     ("forecast_list_library_models", "limit"): (
         "Maximum models to return on this page. Omitted compact output uses "
@@ -294,7 +293,7 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Valuation date in YYYY-MM-DD format; omit for the selected calendar's local date."
     ),
     ("volume_profile_levels", "lookback"): (
-        "Historical bar count for a timeframe-based profile; requires --timeframe."
+        "Bars of the timeframe to cover; needs --timeframe and defaults to 200."
     ),
     ("patterns_detect", "lookback"): (
         "Historical bars to scan for patterns after applying any start/end window."
@@ -452,10 +451,8 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "with capability_unavailable before querying."
     ),
     ("volume_profile_levels", "volume_source"): (
-        "Volume weight: auto, real_volume, tick_volume, volume_real, volume, or "
-        "tick_count. tick_count is broker/provider tick rows and is rejected "
-        "with source=m1_bars; use tick_volume for M1 bars or source=ticks for "
-        "true tick counts."
+        "What to count: auto, real_volume or tick_volume of one-minute bars, or "
+        "volume_real, volume or tick_count of ticks. tick_count needs source=ticks."
     ),
     ("strategy_validate", "candidates"): (
         "JSON strategy candidate list. Built-in example: "

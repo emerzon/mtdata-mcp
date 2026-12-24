@@ -208,16 +208,16 @@ Bill Williams fractal price-structure levels:
 mtdata-cli patterns_detect EURUSD --timeframe H1 --mode fractal --lookback 300 --json
 ```
 
-Volume-profile structure levels from bounded tick data:
+The prices at which most of the volume traded on one day:
 
 ```bash
-mtdata-cli volume_profile_levels EURUSD --start "2026-01-07" --end "2026-01-08" --source auto --price-source mid --bucket-points 10 --json
+mtdata-cli volume_profile_levels EURUSD --start "2026-01-07" --end "2026-01-08" --bucket-points 10 --json
 ```
 
-Equivalent H1 lookback form:
+Or in the last 168 hourly bars:
 
 ```bash
-mtdata-cli volume_profile_levels EURUSD --timeframe H1 --lookback 168 --source auto --price-source mid --bucket-points 10 --json
+mtdata-cli volume_profile_levels EURUSD --timeframe H1 --lookback 168 --bucket-points 10 --json
 ```
 
 Combine the two by opting fractal detection into volume-profile confluence:
@@ -226,10 +226,10 @@ Combine the two by opting fractal detection into volume-profile confluence:
 mtdata-cli patterns_detect EURUSD --timeframe H1 --mode fractal --lookback 300 --config '{"volume_profile":true,"volume_profile_tolerance_points":25}' --json
 ```
 
-`volume_profile_levels` returns POC, VAH, and VAL. The defaults admit up to one
-day and 50,000 raw ticks; `source=auto` falls back to an explicitly labeled M1
-bar approximation for larger windows. Broker FX volume is usually tick
-activity, not exchange-traded volume.
+`volume_profile_levels` returns the price with the most volume (`poc`) and the
+range around it that holds 70% of the volume (`val` to `vah`). Currency brokers
+usually count ticks, not traded volume. [LEVELS.md](LEVELS.md#volume_profile_levels)
+explains the rest.
 
 ---
 

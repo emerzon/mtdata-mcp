@@ -1,6 +1,6 @@
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Annotated, Any, Dict, List, Literal, Optional
 
 from pydantic import Field
@@ -10,9 +10,7 @@ from mtdata.shared.output_contract import attach_completed_bar_input_policy
 from mtdata.shared.runtime_metadata import run_mt5_logged_operation
 
 from ..bootstrap.settings import mt5_config
-from ..forecast.common import fetch_history as _fetch_history
-from ..services.data_service import NoHistory
-from ..shared.constants import CALENDAR_TIMEFRAMES, TIMEFRAME_MAP, TIMEFRAME_SECONDS
+from ..shared.constants import CALENDAR_TIMEFRAMES
 from ..shared.schema import (
     _PIVOT_METHODS,
     AutoTimeframeLiteral,
@@ -20,20 +18,14 @@ from ..shared.schema import (
     PivotMethodLiteral,
     TimeframeLiteral,
 )
-from ..shared.validators import (
-    invalid_timeframe_error,
-    unsupported_timeframe_seconds_error,
-)
-from ..utils.coercion import exact_integer, finite_real, round_finite
+from ..utils.coercion import round_finite
 from ..utils.level_confluence import (
     collect_levels,
     coverage_note,
     find_zones,
     zone_tolerance,
 )
-from ..utils.market_metadata import build_tick_freshness_context
 from ..utils.mt5 import (
-    MT5ConnectionError,
     ensure_mt5_connection_or_raise,
     resolve_public_symbol,
     symbol_candle_price_basis,
@@ -42,16 +34,6 @@ from ..utils.mt5 import (
 )
 from ..utils.mt5 import symbol_history_guard as _symbol_ready_guard
 from ..utils.pivot_points import compute_pivot_methods
-from ..utils.quote import (
-    compute_spread_metrics,
-    enforce_quote_execution_readiness,
-    positive_quote_value,
-    resolve_quote_tick,
-    tick_value,
-)
-from ..utils.quote import (
-    tick_epoch as quote_tick_epoch,
-)
 from ..utils.support_resistance import (
     AUTO_TIMEFRAMES,
     find_levels,
@@ -65,14 +47,22 @@ from ..utils.time import (
     _use_client_tz,
     bar_close_epoch,
     display_timezone_label,
-    format_epoch_utc,
-    format_observation_utc,
 )
 from ..utils.time import (
     timezone_label as _timezone_object_label,
 )
 from ..utils.utils import _positive_float_attr, validate_historical_range
 from ._mcp_instance import mcp
+from .level_inputs import (
+    WrongSetting,
+    known_timeframe,
+    level_error,
+    live_price,
+    load_bars,
+    non_negative,
+    reference_price,
+    whole_number,
+)
 from .mt5_gateway import create_mt5_gateway
 from .volume_profile import (
     _MAX_M1_BARS,
@@ -157,104 +147,13 @@ _PIVOT_METHOD_INFO: Dict[str, Dict[str, str]] = {
 }
 
 
-_UNUSABLE_QUOTE = {
-    "future_timestamp": "its time lies in the future",
-    "market_closed": "the market is closed",
-    "stale_age": "it is too old",
-    "quote_age_exceeds_live_threshold": "it is a few seconds too old",
-}
-
-
-def _live_price(gateway: Any, symbol: str, info: Any) -> Dict[str, Any]:
-    """Read the live price on the side that the bars show, or say why it cannot be used.
-
-    MetaTrader draws bars from bid prices, or from trades for some symbols, so levels
-    found in these bars are prices of the same kind.
-    """
-    now_epoch = datetime.now(timezone.utc).timestamp()
-    tick, source = resolve_quote_tick(gateway, symbol, now_epoch=now_epoch)
-    epoch = quote_tick_epoch(tick)
-    bid, ask = tick_value(tick, "bid"), tick_value(tick, "ask")
-    context = {
-        **build_tick_freshness_context(symbol, tick_epoch=epoch, now_epoch=now_epoch, item="reference quote"),
-        **source,
-    }
-    enforce_quote_execution_readiness(
-        context, bid=bid, ask=ask, quote_source_conflict=source.get("quote_source_conflict"),
-        point=symbol_price_point(info),
-    )
-    side = "last" if symbol_candle_price_basis(info) == "last_trade" else "bid"
-    price = positive_quote_value(tick_value(tick, side))
-    if price is None or context.get("usable_for_live_trading") is not True:
-        reason = _UNUSABLE_QUOTE.get(str(context.get("freshness_reason"))) or context.get("warning")
-        return {"rejected": str(reason).rstrip(".") if epoch is not None and reason else "there is none"}
-    spread, digits = compute_spread_metrics(bid, ask)["spread"], symbol_price_digits_optional(info)
-    return {
-        "price": price,
-        "source": f"live_tick_{side}",
-        "as_of": format_observation_utc(epoch),
-        "spread": spread if digits is None else _round_level_price(spread, digits=digits),
-    }
-
-
-def _reference_price(
-    live: Dict[str, Any], close: float, closed_epoch: float,
-) -> tuple[float, Dict[str, Any], List[Dict[str, Any]]]:
-    """Choose the price that distances start from: the live one, or else the last close."""
-    if live.get("price") is not None:
-        return live["price"], {
-            "current_price": live["price"],
-            "current_price_source": live["source"],
-            "current_price_as_of": live["as_of"],
-            "spread": live["spread"],
-        }, []
-    warnings = [{
-        "code": "reference_price_fallback_last_close",
-        "message": (
-            f"Distances start from the last bar's close, because the live quote was not used: {live['rejected']}."
-        ),
-    }] if "rejected" in live else []
-    return close, {
-        "current_price": close,
-        "current_price_source": "last_completed_bar_close",
-        "current_price_as_of": format_epoch_utc(closed_epoch),
-    }, warnings
-
-
-def _load_bars(symbol: str, timeframe: str, count: int, **window: Any) -> tuple[Any, List[Dict[str, Any]]]:
-    """Return the newest complete bars of the window and what the loader warns about."""
-    bars = _fetch_history(symbol, timeframe, count, **window)
-    if bars.empty:
-        raise NoHistory(f"{symbol} has no complete {timeframe} bar in this period.")
-    return bars, [
-        {"code": "history_quality", "timeframe": timeframe, "message": text}
-        for text in bars.attrs.get("warnings", [])
-    ]
-
-
 def _load_pivot_bar(symbol: str, timeframe: str, end: Optional[str]) -> tuple[Any, List[Dict[str, Any]]]:
     """Return the last complete bar (before ``end``, if given), and warnings about it."""
-    bars, warnings = _load_bars(symbol, timeframe, 3, end=end)
+    bars, warnings = load_bars(symbol, timeframe, 3, end=end)
     return bars.iloc[-1], warnings
 
 
-def _level_error(operation: str, exc: Exception) -> Dict[str, Any]:
-    """Say what failed and what to do about it."""
-    if isinstance(exc, NoHistory):
-        code = "no_data"
-        remediation = "Choose a longer period in which the symbol was traded, or leave out start and end."
-    elif isinstance(exc, MT5ConnectionError):
-        code, remediation = "mt5_connection_error", None
-    elif isinstance(exc, RuntimeError):
-        code = "history_unavailable"
-        remediation = (
-            "Fix the cause named in the error. If MetaTrader is still loading bars, try again in a few seconds."
-        )
-    else:
-        code, remediation = "tool_error", None
-    return build_error_payload(str(exc), code=code, operation=operation, remediation=remediation)
-
-
+_MAX_LOOKBACK = 20_000
 _LEVELS_NOTE = (
     "Past turning points for orientation. In tests on 14 markets price turned back here "
     "as often as at any other price at the same distance."
@@ -267,75 +166,29 @@ _CONFLUENCE_NOTE = (
 )
 
 
-def _auto_or_timeframe(timeframe: Optional[str]) -> str:
-    name = str(timeframe or "auto").strip().upper()
-    if name == "AUTO":
-        return "auto"
-    if name not in TIMEFRAME_MAP:
-        raise ValueError(invalid_timeframe_error(name, TIMEFRAME_MAP))
-    return name
+def _auto_or_timeframe(name: str, timeframe: Optional[str]) -> str:
+    return "auto" if str(timeframe or "auto").strip().lower() == "auto" else known_timeframe(name, timeframe)
 
 
-def _level_controls(operation: str, **values: Any) -> tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
-    """Normalize shared level-tool controls before any broker or history access."""
-    ceilings = {
-        "lookback": 20_000,
-        "volume_profile_max_tick_window_days": _MAX_TICK_WINDOW_DAYS,
-        "volume_profile_max_ticks": _MAX_TICKS,
-        "volume_profile_max_m1_bars": _MAX_M1_BARS,
-    }
-    for name, raw in values.items():
-        if raw is None and name in {"tolerance_pct", "tolerance_points", "max_distance_pct"}:
-            continue
-        if name in {"tolerance_pct", "tolerance_points", "max_distance_pct"}:
-            number = finite_real(raw)
-            if number is not None and number >= 0:
-                values[name] = number
-                continue
-            requirement = "finite and non-negative"
-        else:
-            minimum = 3 if name == "lookback" else 1
-            maximum = ceilings.get(name)
-            try:
-                count = exact_integer(raw)
-            except ValueError:
-                count = None
-            if count is not None and name == "lookback" and count < 3:
-                return {}, build_error_payload(
-                    "Need at least 3 bars to compute support/resistance levels.",
-                    code="insufficient_data", operation=operation,
-                    details={"parameter": name, "received": count, "required_minimum": 3},
-                    remediation="Increase lookback to at least 3 bars.", example="--lookback 500",
-                )
-            if count is not None and count >= minimum and (maximum is None or count <= maximum):
-                values[name] = count
-                continue
-            requirement = f"an integer >= {minimum}"
-            if maximum is not None:
-                requirement += f" and <= {maximum}"
-        return {}, build_error_payload(
-            f"{name} must be {requirement}.", code="invalid_parameter", operation=operation,
-            details={"parameter": name},
-        )
-    return values, None
+def _pivot_method(name: str, method: Optional[str]) -> Optional[str]:
+    chosen = None if method is None else str(method).strip().lower()
+    if chosen and chosen not in _PIVOT_METHODS:
+        raise WrongSetting(name, f"Invalid pivot method: {chosen}. Valid methods: {', '.join(_PIVOT_METHODS)}")
+    return chosen or None
 
 
-def _zone_filter_error(side: str, min_source_families: int, families: List[str]) -> Optional[Dict[str, Any]]:
+def _check_zone_filters(side: str, min_source_families: int, families: List[str]) -> None:
     """Refuse filters that no zone can pass."""
     if side not in ("both", "above", "below", "support", "resistance"):
-        return build_error_payload(
-            f"Invalid side {side!r}.", code="invalid_parameter", operation="confluence_levels",
-            details={"parameter": "side"}, remediation="Pass both, above, below, support, or resistance.",
-        )
+        raise WrongSetting("side", f"Invalid side {side!r}.", "Pass both, above, below, support, or resistance.")
     if min_source_families > len(families):
         more = "" if "volume_profile" in families else ", or add a volume profile with volume_profile_source=auto"
-        return build_error_payload(
-            f"min_source_families={min_source_families}, but this request has only {len(families)} kinds of levels.",
-            code="invalid_parameter", operation="confluence_levels",
-            details={"parameter": "min_source_families", "enabled_source_families": families},
-            remediation=f"Set min_source_families to {len(families)} or less{more}.",
+        raise WrongSetting(
+            "min_source_families",
+            f"min_source_families={min_source_families}, but this request has only {len(families)} kinds of levels: "
+            f"{', '.join(families)}.",
+            f"Set min_source_families to {len(families)} or less{more}.",
         )
-    return None
 
 
 def _find_symbol_levels(
@@ -354,7 +207,7 @@ def _find_symbol_levels(
     warnings: List[Dict[str, Any]] = []
     for name in names:
         try:
-            history[name], notes = _load_bars(
+            history[name], notes = load_bars(
                 symbol, name, lookback, start=start, end=end, range_selection="last_n",
             )
         except Exception as exc:
@@ -364,7 +217,7 @@ def _find_symbol_levels(
         warnings += notes
     finest, bars = next(iter(history.items()))
     closed = bar_close_epoch(float(bars["time"].iloc[-1]), finest)
-    price, price_fields, price_warnings = _reference_price(live, float(bars["close"].iloc[-1]), closed)
+    price, price_fields, price_warnings = reference_price(live, float(bars["close"].iloc[-1]), closed)
     levels = find_levels(history, price=price, **settings)
     levels["warnings"] = price_warnings + warnings + levels["warnings"]
     return {**price_fields, **levels}
@@ -430,18 +283,8 @@ def pivot_compute_points(
     """
     def _run() -> Dict[str, Any]:
         try:
-            method_filter = str(method).strip().lower() if method is not None else None
-            if method_filter and method_filter not in _PIVOT_METHODS:
-                return {
-                    "error": (
-                        f"Invalid pivot method: {method_filter}. "
-                        f"Valid methods: {', '.join(_PIVOT_METHODS)}"
-                    )
-                }
-            if timeframe not in TIMEFRAME_MAP:
-                return {"error": invalid_timeframe_error(timeframe, TIMEFRAME_MAP)}
-            if not TIMEFRAME_SECONDS.get(timeframe):
-                return {"error": unsupported_timeframe_seconds_error(timeframe)}
+            method_filter = _pivot_method("method", method)
+            known_timeframe("timeframe", timeframe)
             if end not in (None, "") and as_of not in (None, ""):
                 return build_error_payload(
                     "end and as_of are aliases and cannot be combined.",
@@ -461,7 +304,7 @@ def pivot_compute_points(
             with _symbol_ready_guard(resolved_symbol) as (symbol_error, info):
                 if symbol_error:
                     return {"error": symbol_error}
-                live = {} if cutoff else _live_price(gateway, resolved_symbol, info)
+                live = {} if cutoff else live_price(gateway, resolved_symbol, info)
             # The loader takes the same lock, so it can only run after the guard.
             bar, warnings = _load_pivot_bar(resolved_symbol, timeframe, cutoff)
             detail_value = str(detail).strip().lower()
@@ -484,7 +327,7 @@ def pivot_compute_points(
             if broker_tz is not None:
                 period["broker_trading_day"] = datetime.fromtimestamp(opened, tz=broker_tz).date().isoformat()
                 period["broker_timezone"] = _timezone_object_label(broker_tz)
-            price, price_fields, price_warnings = _reference_price(live, float(bar["close"]), closed)
+            price, price_fields, price_warnings = reference_price(live, float(bar["close"]), closed)
             warnings = price_warnings + warnings
             payload: Dict[str, Any] = {
                 "success": True,
@@ -540,7 +383,7 @@ def pivot_compute_points(
                 payload["warnings"] = warnings
             return payload
         except Exception as exc:
-            return _level_error("pivot_compute_points", exc)
+            return level_error("pivot_compute_points", exc)
 
     return run_mt5_logged_operation(
         logger,
@@ -598,33 +441,26 @@ def confluence_levels(  # noqa: C901
             range_error = validate_historical_range(start, end)
             if range_error is not None:
                 return range_error
-            pivot_tf = str(pivot_timeframe or "D1").strip().upper()
-            method_filter = str(pivot_method).strip().lower() if pivot_method is not None else None
-            if method_filter and method_filter not in _PIVOT_METHODS:
-                return {
-                    "error": (
-                        f"Invalid pivot method: {method_filter}. "
-                        f"Valid methods: {', '.join(_PIVOT_METHODS)}"
-                    )
-                }
-            if pivot_tf not in TIMEFRAME_MAP:
-                return {"error": invalid_timeframe_error(pivot_tf, TIMEFRAME_MAP)}
-            if not TIMEFRAME_SECONDS.get(pivot_tf):
-                return {"error": unsupported_timeframe_seconds_error(pivot_tf)}
-            sr_tf = _auto_or_timeframe(sr_timeframe)
-            controls, error = _level_controls(
-                "confluence_levels", lookback=lookback, min_touches=min_touches, max_levels=max_levels,
-                tolerance_pct=tolerance_pct, max_distance_pct=max_distance_pct, tolerance_points=tolerance_points,
-                min_source_families=min_source_families, volume_profile_max_ticks=volume_profile_max_ticks,
-                volume_profile_max_tick_window_days=volume_profile_max_tick_window_days,
-                volume_profile_max_m1_bars=volume_profile_max_m1_bars,
-            )
+            method_filter = _pivot_method("pivot_method", pivot_method)
+            pivot_tf = known_timeframe("pivot_timeframe", pivot_timeframe or "D1")
+            sr_tf = _auto_or_timeframe("sr_timeframe", sr_timeframe)
+            lookback_bars = whole_number("lookback", lookback, 3, _MAX_LOOKBACK)
+            touches, count = whole_number("min_touches", min_touches), whole_number("max_levels", max_levels)
+            width_pct = non_negative("tolerance_pct", tolerance_pct)
+            width_points = non_negative("tolerance_points", tolerance_points)
+            reach = non_negative("max_distance_pct", max_distance_pct)
+            kinds = whole_number("min_source_families", min_source_families)
+            profile_limits = {
+                "max_tick_window_days": whole_number(
+                    "volume_profile_max_tick_window_days", volume_profile_max_tick_window_days, 1, _MAX_TICK_WINDOW_DAYS,
+                ),
+                "max_ticks": whole_number("volume_profile_max_ticks", volume_profile_max_ticks, 1, _MAX_TICKS),
+                "max_m1_bars": whole_number("volume_profile_max_m1_bars", volume_profile_max_m1_bars, 1, _MAX_M1_BARS),
+            }
             families = ["pivot_formula", "touch_derived", "swing_fibonacci"]
             if volume_profile_source != "off":
                 families.append("volume_profile")
-            error = error or _zone_filter_error(side, controls["min_source_families"], families)
-            if error:
-                return error
+            _check_zone_filters(side, kinds, families)
 
             gateway = create_mt5_gateway(ensure_connection_impl=ensure_mt5_connection_or_raise)
             gateway.ensure_connection()
@@ -633,19 +469,17 @@ def confluence_levels(  # noqa: C901
                 if symbol_error:
                     return {"error": symbol_error}
                 point = symbol_price_point(info)
-                if controls["tolerance_points"] and point is None:
-                    return build_error_payload(
-                        "tolerance_points requires a positive broker point size.", code="invalid_parameter",
-                        operation="confluence_levels", details={"parameter": "tolerance_points"},
-                        remediation="Use tolerance_pct when the broker point size is unavailable.",
+                if width_points and point is None:
+                    raise WrongSetting(
+                        "tolerance_points", f"{resolved_symbol} has no known point size.", "Use tolerance_pct instead.",
                     )
-                live = {} if end else _live_price(gateway, resolved_symbol, info)
+                live = {} if end else live_price(gateway, resolved_symbol, info)
             # The loader takes the same lock, so it can only run after the guard.
             bar, warnings = _load_pivot_bar(resolved_symbol, pivot_tf, end)
             # Every level takes part, whatever max_levels says about the zones to return.
             found = _find_symbol_levels(
-                resolved_symbol, sr_tf, lookback=controls["lookback"], start=start, end=end, live=live,
-                min_touches=controls["min_touches"], max_levels=None,
+                resolved_symbol, sr_tf, lookback=lookback_bars, start=start, end=end, live=live,
+                min_touches=touches, max_levels=None,
             )
             # What is said about one side of the turning points does not hold for the zones.
             level_warnings = [item for item in found["warnings"] if "side" not in item]
@@ -655,10 +489,7 @@ def confluence_levels(  # noqa: C901
                 try:
                     profile = compute_volume_profile_payload(
                         symbol=resolved_symbol, start=start or found["scan_window"]["start"], end=end,
-                        source=volume_profile_source, bucket_count=80, round_prices=False,
-                        max_tick_window_days=controls["volume_profile_max_tick_window_days"],
-                        max_ticks=controls["volume_profile_max_ticks"],
-                        max_m1_bars=controls["volume_profile_max_m1_bars"],
+                        source=volume_profile_source, bucket_count=80, round_prices=False, **profile_limits,
                     )
                 except Exception as exc:
                     profile = {"error": str(exc)}
@@ -674,18 +505,18 @@ def confluence_levels(  # noqa: C901
                 ),
                 turning_points=[
                     row for name in ("supports", "resistances", "ranges") for row in found[name]
-                    if row["touches"] >= controls["min_touches"]
+                    if row["touches"] >= touches
                 ],
                 fibonacci=found["fibonacci"],
                 volume_profile=profile,
                 price=price,
             )
-            tolerance = zone_tolerance(price, controls["tolerance_pct"], controls["tolerance_points"], point)
+            tolerance = zone_tolerance(price, width_pct, width_points, point)
             zones = find_zones(
-                levels, price=price, tolerance=tolerance["price"], side=side,
-                min_source_families=controls["min_source_families"], max_distance_pct=controls["max_distance_pct"],
+                levels, price=price, tolerance=tolerance["price"], side=side, min_source_families=kinds,
+                max_distance_pct=reach,
             )
-            shown = zones[: controls["max_levels"]]
+            shown = zones[:count]
             note = coverage_note(zones, shown, side)
             detail_value = detail if detail in {"standard", "full"} else "compact"
             opened = float(bar["time"])
@@ -717,7 +548,7 @@ def confluence_levels(  # noqa: C901
             else:
                 payload.update(
                     detail=detail_value, note=_CONFLUENCE_NOTE, pivot_timeframe=pivot_tf, sr_timeframe=sr_tf,
-                    tolerance=show_tolerance(tolerance), min_source_families=controls["min_source_families"],
+                    tolerance=show_tolerance(tolerance), min_source_families=kinds,
                     enabled_source_families=families, level_counts={"levels": len(levels), "zones": len(zones)},
                 )
             if detail_value == "full":
@@ -726,7 +557,7 @@ def confluence_levels(  # noqa: C901
                 payload["warnings"] = warnings
             return attach_completed_bar_input_policy(_round_level_payload_prices(payload, digits=digits))
         except Exception as exc:
-            return _level_error("confluence_levels", exc)
+            return level_error("confluence_levels", exc)
 
     return run_mt5_logged_operation(
         logger,
@@ -788,26 +619,27 @@ def support_resistance_levels(
 
     def _run() -> Dict[str, Any]:
         try:
-            controls, error = _level_controls(
-                "support_resistance_levels", lookback=lookback, min_touches=min_touches, max_levels=max_levels,
-                tolerance_pct=tolerance_pct, max_distance_pct=max_distance_pct,
-            )
-            if error:
-                return error
+            settings = {
+                "lookback": whole_number("lookback", lookback, 3, _MAX_LOOKBACK),
+                "min_touches": whole_number("min_touches", min_touches),
+                "max_levels": whole_number("max_levels", max_levels),
+                "tolerance_pct": non_negative("tolerance_pct", tolerance_pct),
+                "max_distance_pct": non_negative("max_distance_pct", max_distance_pct),
+            }
             range_error = validate_historical_range(start, end)
             if range_error is not None:
                 return range_error
-            timeframe_value = _auto_or_timeframe(timeframe)
+            timeframe_value = _auto_or_timeframe("timeframe", timeframe)
             gateway = create_mt5_gateway(ensure_connection_impl=ensure_mt5_connection_or_raise)
             gateway.ensure_connection()
             resolved_symbol, symbol_input = resolve_public_symbol(symbol, gateway=gateway)
             with _symbol_ready_guard(resolved_symbol) as (symbol_error, info):
                 if symbol_error:
                     return {"error": symbol_error}
-                live = {} if end else _live_price(gateway, resolved_symbol, info)
+                live = {} if end else live_price(gateway, resolved_symbol, info)
             detail_value = detail if detail in {"standard", "full"} else "compact"
             levels = shape_levels(
-                _find_symbol_levels(resolved_symbol, timeframe_value, start=start, end=end, live=live, **controls),
+                _find_symbol_levels(resolved_symbol, timeframe_value, start=start, end=end, live=live, **settings),
                 detail_value,
             )
             warnings = levels.pop("warnings")
@@ -827,7 +659,7 @@ def support_resistance_levels(
             }
             return attach_completed_bar_input_policy(payload)
         except Exception as exc:
-            return _level_error("support_resistance_levels", exc)
+            return level_error("support_resistance_levels", exc)
 
     return run_mt5_logged_operation(
         logger,

@@ -14,6 +14,10 @@ from mtdata.shared.constants import TIMEFRAME_MAP, TIMEFRAME_SECONDS
 from mtdata.utils import mt5
 
 HOUR = 3600
+_TICK = np.dtype([
+    ("time", "i8"), ("bid", "f8"), ("ask", "f8"), ("last", "f8"), ("volume", "u8"), ("time_msc", "i8"),
+    ("flags", "u4"), ("volume_real", "f8"),
+])
 _TIMEFRAMES = {code: name for name, code in TIMEFRAME_MAP.items()}
 
 
@@ -40,14 +44,17 @@ def legs(turns: Sequence[float], *, bars: int = 10) -> np.ndarray:
 
 
 class Terminal:
-    """Serves one symbol that trades day and night. The price path ends in the bar that is forming now.
+    """Serves one symbol that trades day and night. The price path ends in the bar that is forming now,
+    or ``ended`` seconds earlier.
 
     ``delayed[timeframe] = (bars, answers)`` leaves the newest bars out of the first answers,
     like a terminal that still has to download them. ``requests`` keeps what was asked for.
     """
 
-    def __init__(self, closes: Sequence[float], *, step: int = HOUR, spread: float = 0.02, **contract: Any):
-        now = time.time()
+    def __init__(
+        self, closes: Sequence[float], *, step: int = HOUR, spread: float = 0.02, ended: int = 0, **contract: Any,
+    ):
+        now = time.time() - ended
         # A few bars after the current one keep a test alive that runs across the end of a bar.
         path = np.concatenate((np.asarray(closes, dtype=float), np.repeat(closes[-1], 3)))
         first = (now // step - len(closes) + 1) * step
@@ -55,7 +62,7 @@ class Terminal:
         self.bid = float(closes[-1])
         self.ask = self.bid + spread
         self.last = 0.0
-        self.quoted = True
+        self.quoted = not ended
         self.delayed: Dict[str, Tuple[int, int]] = {}
         self.requests: List[Tuple[str, str, int]] = []
         self.bars: Dict[str, pd.DataFrame] = {}
@@ -93,6 +100,26 @@ class Terminal:
     def copy_rates_range(self, _symbol: str, code: Any, start: Any, end: Any) -> Any:
         return self._answer(code, lambda bars: bars[bars["time"].between(start.timestamp(), end.timestamp())])
 
+    def copy_ticks_range(self, _symbol: str, start: Any, end: Any, _flags: Any) -> Any:
+        """As many ticks per minute as the bar counts, spread evenly over the minute and its prices."""
+        bars = self.timeframe("M1")
+        first, last = start.timestamp(), min(end.timestamp(), time.time())
+        bars = bars[(bars["time"] > first - 60) & (bars["time"] <= last)]
+        count = bars["tick_volume"].to_numpy(dtype=int)
+        at = np.repeat(np.arange(len(bars)), count)
+        step = np.arange(len(at)) - np.repeat(np.cumsum(count) - count, count)
+        low, high = bars["low"].to_numpy()[at], bars["high"].to_numpy()[at]
+        ticks = np.zeros(len(at), _TICK)
+        ticks["time_msc"] = (bars["time"].to_numpy()[at] + step * 60 / count[at]) * 1000
+        ticks["time"] = ticks["time_msc"] // 1000
+        # Like at a broker, prices are whole points.
+        ticks["bid"] = np.round((low + (high - low) * (step * 7 % 11) / 10) / self.info.point) * self.info.point
+        ticks["ask"] = ticks["bid"] + self.ask - self.bid
+        ticks["flags"] = 6
+        ticks = ticks[(ticks["time_msc"] >= first * 1000) & (ticks["time_msc"] <= last * 1000)]
+        self.requests.append(("ticks", f"{(last - first) / 60:.0f} minutes", len(ticks)))
+        return ticks
+
     def symbol_info_tick(self, _symbol: str) -> Any:
         if not self.quoted:
             return None
@@ -110,7 +137,7 @@ class Terminal:
         module.symbol_select.return_value = True
         module.copy_rates_from.side_effect = self.copy_rates_from
         module.copy_rates_range.side_effect = self.copy_rates_range
-        module.copy_ticks_range.return_value = []
+        module.copy_ticks_range.side_effect = self.copy_ticks_range
         module.last_error.return_value = (1, "ok")
         for tool in ("pivot", "volume_profile"):
             monkeypatch.setattr(f"mtdata.core.{tool}.ensure_mt5_connection_or_raise", lambda: None)

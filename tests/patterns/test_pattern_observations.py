@@ -420,7 +420,7 @@ def test_hidden_breaks_and_bucket_width_cannot_supply_fractal_confluence(all_mod
         {"name": "Support", "status": "active", "level_price": 11., "confidence": .6},
     ]
     deps = replace(all_modes, compute_volume_profile_payload=lambda **_: {
-        "success": True, "price_point": point, "bucket_size": 1., "levels": [{"price": 10., "level": "POC"}],
+        "success": True, "price_point": point, "bucket_size": 1., "poc": 10.,
     })
     result = run_patterns_detect(PatternsDetectRequest(
         mode="fractal", symbol="TEST", config={"volume_profile": True}, detail="full",

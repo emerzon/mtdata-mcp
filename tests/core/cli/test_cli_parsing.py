@@ -1781,7 +1781,7 @@ class TestResolveParamKwargs:
             ),
             ("patterns_detect", "top_k", "Full detail returns every surviving row"),
             ("options_chain", "limit", "option contracts"),
-            ("volume_profile_levels", "lookback", "Historical bar count"),
+            ("volume_profile_levels", "lookback", "Bars of the timeframe to cover"),
             ("patterns_detect", "lookback", "Historical bars to scan for patterns"),
             ("forecast_generate", "lookback", "1,000 bars"),
             ("cointegration_test", "limit", "compact/summary output uses 10"),
@@ -2282,7 +2282,7 @@ class TestResolveParamKwargs:
             ("market_ticker", "price_field", "default bid/ask/spread quote snapshot"),
             ("patterns_detect", "timeframe", "elliott scans H1/H4/D1"),
             ("symbols_list", "universe", "searches use the full broker catalog"),
-            ("volume_profile_levels", "source", "labeled M1-bar approximation"),
+            ("volume_profile_levels", "source", "an estimate from one-minute bars"),
         ],
     )
     def test_command_specific_help_explains_conditional_semantics(

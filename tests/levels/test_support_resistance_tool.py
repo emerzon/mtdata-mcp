@@ -124,16 +124,16 @@ def test_empty_side_is_explained_even_without_a_quote(waves, timeframe):
 
 
 def _failing(monkeypatch, failures):
-    from mtdata.core import pivot
+    from mtdata.core import level_inputs
 
-    load = pivot._fetch_history
+    load = level_inputs._fetch_history
 
     def fetch(symbol, timeframe, *args, **kwargs):
         if timeframe in failures:
             raise failures[timeframe]
         return load(symbol, timeframe, *args, **kwargs)
 
-    monkeypatch.setattr(pivot, "_fetch_history", fetch)
+    monkeypatch.setattr(level_inputs, "_fetch_history", fetch)
 
 
 def test_auto_goes_on_without_a_timeframe_that_failed(waves, monkeypatch):
@@ -182,7 +182,8 @@ def test_default_lookback_and_tolerance_follow_the_measurements():
 def test_command_line_explains_removed_options(monkeypatch, capsys):
     from mtdata.core.cli import api
 
-    monkeypatch.setattr("sys.argv", ["mtdata-cli", "support_resistance_levels", "BTCUSD", "--adx-period", "14", "--json"])
+    arguments = ["support_resistance_levels", "BTCUSD", "--adx-period", "14", "--json"]
+    monkeypatch.setattr("sys.argv", ["mtdata-cli", *arguments])
     with pytest.raises(SystemExit):
         api.main()
     assert "leave this option out" in capsys.readouterr().out

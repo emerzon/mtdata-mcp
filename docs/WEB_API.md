@@ -208,7 +208,8 @@ Zones in which levels of different kinds lie close together, nearest first. Each
 
 Compact POC / VAH / VAL prices for the chart.
 
-- **Query:** `symbol` (required), `timeframe` (default `H1`).
+- **Query:** `symbol` (required), and the parameters of `volume_profile_levels`. Without a `start` it covers
+  200 bars of `timeframe` (default `H1`).
 
 #### `GET /api/exposure`
 

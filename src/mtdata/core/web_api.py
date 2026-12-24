@@ -543,7 +543,7 @@ def get_confluence(
 @api_router.get("/volume-profile")
 def get_volume_profile(
     symbol: str = Query(...),
-    timeframe: Optional[str] = Query("H1"),
+    timeframe: Optional[str] = Query(None, description="Defaults to H1 if there is no start."),
     start: Optional[str] = Query(None),
     end: Optional[str] = Query(None),
     lookback: Optional[int] = Query(None, ge=1, le=20_000),
@@ -555,7 +555,6 @@ def get_volume_profile(
     bucket_count: Optional[int] = Query(None),
     max_buckets: int = Query(120, ge=1, le=2_000),
     value_area_pct: float = Query(70.0, gt=0.0, le=100.0),
-    reference_price: Optional[float] = Query(None),
     max_tick_window_days: int = Query(1, ge=1, le=90),
     max_ticks: int = Query(50_000, ge=1, le=200_000),
     max_m1_bars: int = Query(20_000, ge=1, le=100_000),
@@ -563,7 +562,7 @@ def get_volume_profile(
 ) -> Dict[str, Any]:
     return _get_volume_profile_response(
         symbol=symbol,
-        timeframe=timeframe,
+        timeframe=timeframe or ("H1" if start is None else None),
         start=start,
         end=end,
         lookback=lookback,
@@ -575,7 +574,6 @@ def get_volume_profile(
         bucket_count=bucket_count,
         max_buckets=max_buckets,
         value_area_pct=value_area_pct,
-        reference_price=reference_price,
         max_tick_window_days=max_tick_window_days,
         max_ticks=max_ticks,
         max_m1_bars=max_m1_bars,

@@ -106,17 +106,6 @@ _ERROR_GUIDANCE: Dict[str, Dict[str, Any]] = {
             "the requested capability."
         ),
     },
-    "volume_profile_tick_count_unavailable_for_m1_bars": {
-        "remediation": (
-            "Use volume_source=tick_volume with source=m1_bars, or source=ticks "
-            "with volume_source=tick_count."
-        ),
-        "related_tools": ["volume_profile_levels"],
-    },
-    "volume_profile_lookback_requires_timeframe": {
-        "remediation": "Pass --timeframe with --lookback, or use --start/--end.",
-        "related_tools": ["volume_profile_levels", "data_fetch_candles"],
-    },
     "dependency_missing": {
         "remediation": (
             "Install the optional dependency group required by this method, then retry."

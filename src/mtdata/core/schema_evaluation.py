@@ -81,6 +81,7 @@ _LEVEL_SCORE_PARAMETERS = frozenset({"volume_weighting", "reaction_bars", "adx_p
 _SIMPLIFIED_PARAMETERS: Mapping[str, tuple[frozenset[str], frozenset[str]]] = {
     "confluence_levels": (_LEVEL_SCORE_PARAMETERS, frozenset()),
     "support_resistance_levels": (_LEVEL_SCORE_PARAMETERS, frozenset()),
+    "volume_profile_levels": (frozenset({"reference_price"}), frozenset()),
     "denoise_list_methods": (frozenset({"no_extras"}), frozenset({"core_only"})),
     "forecast_backtest_run": (
         frozenset({"dimred_method", "dimred_params", "method"}),

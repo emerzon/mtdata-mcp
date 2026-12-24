@@ -1,32 +1,28 @@
-from contextlib import nullcontext
 from dataclasses import replace
-from types import SimpleNamespace
-from unittest.mock import patch
 
-from mtdata.core import volume_profile as vp
 from mtdata.core.patterns_requests import PatternsDetectRequest
 from mtdata.core.patterns_use_cases import PatternsDetectDeps, run_patterns_detect
 from mtdata.utils.volume_profile import annotate_level_confluence
 
 
-def test_fractals_compare_unrounded_levels_from_the_real_compact_profile():
+def test_fractals_compare_unrounded_levels():
+    """At four digits, 1.08505 is 1.0850 or 1.0851, a whole point away from the level."""
+    asked = []
+
+    def profile(**settings):
+        asked.append(settings)
+        return {"success": True, "price_point": 0.0001, "poc": 1.08505, "vah": 1.09, "val": 1.08}
+
     deps = replace(
-        _fractal_deps(vp.compute_volume_profile_payload),
+        _fractal_deps(profile),
         format_fractal_patterns=lambda *_: [{"name": "Support", "status": "active", "level_price": 1.08505}],
         annotate_level_confluence=annotate_level_confluence,
     )
-    with (
-        patch.object(vp, "create_mt5_gateway"),
-        patch.object(vp, "_symbol_ready_guard", return_value=nullcontext((None, SimpleNamespace(point=0.0001, digits=4)))),
-        patch.object(vp, "_select_profile_rows", return_value={
-            "source": "ticks", "rows": [{"mid": 1.085, "time": "2026-01-05T12:00:00Z"}],
-        }),
-    ):
-        result = run_patterns_detect(PatternsDetectRequest(
-            symbol="EURUSD", timeframe="H1", mode="fractal",
-            config={"volume_profile": True, "volume_profile_tolerance_points": 0.1},
-        ), deps)
-    assert "levels" not in result["volume_profile"]
+    result = run_patterns_detect(PatternsDetectRequest(
+        symbol="EURUSD", timeframe="H1", mode="fractal",
+        config={"volume_profile": True, "volume_profile_tolerance_points": 0.1},
+    ), deps)
+    assert asked[0]["round_prices"] is False
     assert result["patterns"][0]["volume_profile_confluence"]["level"] == "POC"
     assert result["n_volume_profile_compared"] == result["n_volume_profile_confluences"] == 1
 
@@ -39,14 +35,7 @@ def test_fractal_mode_opt_in_volume_profile_enriches_rows():
         return {
             "success": True,
             "price_point": 0.0001,
-            "levels": [
-                {
-                    "level": "POC",
-                    "type": "volume_poc",
-                    "price": 1.0855,
-                    "volume": 10,
-                }
-            ],
+            "poc": 1.0855,
         }
 
     deps = PatternsDetectDeps(

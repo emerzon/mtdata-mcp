@@ -1,24 +1,16 @@
+"""Volume by price: the most traded price and the range that holds most of the volume."""
+
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, replace
-from decimal import ROUND_CEILING, Decimal, localcontext
-from typing import (
-    Any,
-    Dict,
-    Iterable,
-    List,
-    Literal,
-    Optional,
-    Sequence,
-    Tuple,
-    get_args,
-)
+from decimal import Decimal
+from typing import Any, Dict, List, Literal, Mapping, Optional, Sequence, Tuple
 
-from .coercion import exact_integer, finite_real, round_finite
-from .quote import canonical_quote_midpoint
-from .statistics import decimal_weighted_mean
-from .tick_flags import is_mt5_trade_event
+import numpy as np
+import pandas as pd
+
+from .coercion import finite_real
+from .tick_flags import mt5_trade_event_mask
 
 VolumeProfilePriceSourceLiteral = Literal["mid", "last", "bid", "ask"]
 VolumeProfileVolumeSourceLiteral = Literal[
@@ -29,266 +21,158 @@ VolumeProfileVolumeSourceLiteral = Literal[
     "volume",
     "tick_count",
 ]
-
-_PRICE_SOURCES = frozenset(get_args(VolumeProfilePriceSourceLiteral))
-_VOLUME_SOURCES = frozenset(get_args(VolumeProfileVolumeSourceLiteral))
-# Space for the full exponent range of finite float weights, their sum and
-# multiplication by a decimal value-area fraction without dropping tiny bins.
-_VOLUME_PRECISION = 680
 MAX_PROFILE_BUCKETS = 2_000
+_DEFAULT_BUCKETS = 100
+_LEVEL_TYPES = {"POC": "volume_poc", "VAH": "volume_value_area_high", "VAL": "volume_value_area_low"}
+
+Observations = Tuple[np.ndarray, np.ndarray, str]
 
 
-@dataclass
-class VolumeProfileConfig:
-    price_source: VolumeProfilePriceSourceLiteral = "mid"
-    volume_source: VolumeProfileVolumeSourceLiteral = "auto"
-    bucket_size: Optional[float] = None
-    bucket_points: Optional[float] = None
-    bucket_count: Optional[int] = None
-    max_buckets: int = 120
-    value_area_fraction: float = 0.70
-    price_point: Optional[float] = None
-    price_digits: Optional[int] = None
-    reference_price: Optional[float] = None
-    allow_tick_count_fallback: bool = True
+def usable_ticks(ticks: pd.DataFrame, price_source: str) -> pd.DataFrame:
+    """Ticks that have the price. ``mid`` needs a bid and an ask."""
+    prices = ticks[price_source]
+    return ticks[np.isfinite(prices) & (prices > 0)]
 
 
-def validate_volume_profile_config(cfg: VolumeProfileConfig) -> list[str]:
-    errors: list[str] = []
-    bucket_controls = [
-        name
-        for name, value in (
-            ("bucket_size", cfg.bucket_size),
-            ("bucket_points", cfg.bucket_points),
-            ("bucket_count", cfg.bucket_count),
-        )
-        if value is not None
-    ]
-    if len(bucket_controls) > 1:
-        errors.append(
-            "bucket_size, bucket_points, and bucket_count are mutually exclusive; "
-            f"received {', '.join(bucket_controls)}"
-        )
-    price_source = str(cfg.price_source or "").strip().lower()
-    if price_source not in _PRICE_SOURCES:
-        errors.append(
-            "price_source must be one of: ask, bid, last, mid; "
-            f"got {cfg.price_source!r}"
-        )
-    volume_source = str(cfg.volume_source or "").strip().lower()
-    if volume_source not in _VOLUME_SOURCES:
-        errors.append(
-            "volume_source must be one of: auto, real_volume, tick_volume, "
-            "volume_real, volume, tick_count; "
-            f"got {cfg.volume_source!r}"
-        )
-    if cfg.bucket_size is not None and _finite_positive(cfg.bucket_size) is None:
-        errors.append(f"bucket_size must be > 0 when provided, got {cfg.bucket_size!r}")
-    if cfg.bucket_points is not None and _finite_positive(cfg.bucket_points) is None:
-        errors.append(
-            f"bucket_points must be > 0 when provided, got {cfg.bucket_points!r}"
-        )
-    for name, value in (("bucket_count", cfg.bucket_count), ("max_buckets", cfg.max_buckets)):
-        if value is None and name == "bucket_count":
-            continue
-        try:
-            count = exact_integer(value)
-        except ValueError:
-            count = 0
-        if count <= 0:
-            errors.append(f"{name} must be a positive integer, got {value!r}")
-        elif name == "max_buckets" and count > MAX_PROFILE_BUCKETS:
-            errors.append(f"max_buckets must be at most {MAX_PROFILE_BUCKETS}")
-    if cfg.reference_price is not None and _finite_positive(cfg.reference_price) is None:
-        errors.append("reference_price must be finite and > 0 when provided")
-    value_area_fraction = _finite_positive(cfg.value_area_fraction)
-    if value_area_fraction is None or value_area_fraction > 1.0:
-        errors.append(
-            "value_area_fraction must be in (0, 1], "
-            f"got {cfg.value_area_fraction!r}"
-        )
-    return errors
+def tick_observations(ticks: pd.DataFrame, price_source: str, volume_source: str) -> Observations:
+    """Price and weight of each tick, and what the weights count.
+
+    A tick has a traded volume only if it reports a trade. If none does, every tick counts once.
+    """
+    prices = ticks[price_source].to_numpy(dtype=float)
+    traded = (ticks["flags"].to_numpy(dtype=np.int64) & mt5_trade_event_mask()) != 0
+    for name in ("volume_real", "volume"):
+        volumes = ticks[name].to_numpy(dtype=float)
+        counted = traded & (volumes > 0)
+        if volume_source in ("auto", name) and counted.any():
+            return prices[counted], volumes[counted], name
+    if volume_source in ("auto", "tick_count"):
+        return prices, np.ones(len(prices)), "tick_count"
+    return prices[:0], prices[:0], volume_source
+
+
+def bar_observations(bars: pd.DataFrame, volume_source: str) -> Observations:
+    """Low, close and high of each bar with a third of its volume each, and what the volume counts."""
+    prices = bars[["low", "close", "high"]].to_numpy(dtype=float)
+    for name in ("real_volume", "tick_volume"):
+        volumes = bars[name].to_numpy(dtype=float)
+        counted = volumes > 0
+        if volume_source in ("auto", name) and counted.any():
+            return prices[counted].ravel(), np.repeat(volumes[counted] / 3, 3), name
+    return prices[:0].ravel(), prices[:0].ravel(), volume_source
+
+
+def _bucket_width(
+    low: Decimal, high: Decimal, *, point: Optional[float], bucket_size: Optional[float],
+    bucket_points: Optional[float], bucket_count: int,
+) -> Decimal:
+    if bucket_size is not None:
+        return Decimal(str(bucket_size))
+    if point is None:
+        # Without a point size, any width does. Equal prices need one, too.
+        return (high - low) / bucket_count or max(high * Decimal("1e-6"), Decimal(math.ulp(float(high))))
+    if bucket_points is not None:
+        return Decimal(str(point)) * Decimal(str(bucket_points))
+    return Decimal(str(point)) * max(1, math.ceil((high - low) / (Decimal(str(point)) * bucket_count)))
+
+
+def _bucket_numbers(prices: np.ndarray, width: Decimal, point: Optional[float]) -> np.ndarray:
+    """Number of the bucket that holds each price, counted from zero in steps of ``width``.
+
+    Quotes lie on whole points, and the middle of bid and ask on half points. Counting these is
+    exact, while dividing binary fractions is not: 0.3 // 0.1 is 2.
+    """
+    if point:
+        half_points = prices * 2 / point
+        per_bucket = float(width) * 2 / point
+        whole = np.rint(half_points)
+        if round(per_bucket) >= 1 and abs(per_bucket - round(per_bucket)) < 1e-6 and np.allclose(
+            half_points, whole, rtol=0, atol=1e-3,
+        ):
+            return whole.astype(np.int64) // round(per_bucket)
+    distinct, at = np.unique(prices, return_inverse=True)
+    return np.array([int(Decimal(str(price)) // width) for price in distinct.tolist()], dtype=np.int64)[at]
 
 
 def compute_volume_profile(
-    rows: Iterable[Any],
-    cfg: Optional[VolumeProfileConfig] = None,
+    prices: np.ndarray,
+    volumes: np.ndarray,
+    *,
+    point: Optional[float] = None,
+    bucket_size: Optional[float] = None,
+    bucket_points: Optional[float] = None,
+    bucket_count: Optional[int] = None,
+    max_buckets: int = 120,
+    value_area_fraction: float = 0.70,
 ) -> Dict[str, Any]:
-    if cfg is None:
-        cfg = VolumeProfileConfig()
-    config_errors = validate_volume_profile_config(cfg)
-    if config_errors:
-        return {"error": config_errors[0], "code": "volume_profile_invalid_config"}
-    if cfg.bucket_points is not None and _finite_positive(cfg.price_point) is None:
-        return {
-            "error": "bucket_points requires a positive broker point size.",
-            "code": "volume_profile_invalid_config",
-        }
-    cfg = replace(
-        cfg, max_buckets=exact_integer(cfg.max_buckets),
-        bucket_count=None if cfg.bucket_count is None else exact_integer(cfg.bucket_count),
-    )
+    """Point of control, value area and volume per price bucket. Prices are not rounded.
 
-    source_rows = _materialize_rows(rows)
-    price_source = str(cfg.price_source or "mid").strip().lower()
-    prices, dropped_price = _extract_prices(source_rows, price_source)
-    if not prices:
-        return {
-            "error": f"No valid {price_source} prices available for volume profile.",
-            "code": "volume_profile_no_valid_prices",
-            "diagnostics": {
-                "input_rows": len(source_rows),
-                "dropped_price_rows": dropped_price,
-            },
-        }
-
-    weights, volume_kind, dropped_volume = _extract_weights(
-        source_rows,
-        valid_indexes=[idx for idx, price in prices],
-        requested_source=str(cfg.volume_source or "auto").strip().lower(),
-        allow_tick_count_fallback=cfg.allow_tick_count_fallback,
+    The value area grows from the fullest bucket to the fuller neighbour until it holds the fraction.
+    """
+    low, high = (Decimal(str(float(price))) for price in (prices.min(), prices.max()))
+    wanted = width = _bucket_width(
+        low, high, point=point, bucket_size=bucket_size, bucket_points=bucket_points,
+        bucket_count=min(bucket_count or _DEFAULT_BUCKETS, max_buckets),
     )
-    price_values = [price for _, price in prices]
-    if len(weights) != len(price_values):
-        return {
-            "error": "Could not align prices and volume weights.",
-            "code": "volume_profile_alignment_error",
-        }
-    if not any(weights):
-        return {
-            "error": "No positive volume or tick-count weights available.",
-            "code": "volume_profile_no_positive_volume",
-            "diagnostics": {
-                "input_rows": len(source_rows),
-                "valid_price_rows": len(price_values),
-                "dropped_price_rows": dropped_price,
-                "dropped_volume_rows": dropped_volume,
-            },
-        }
+    if float(width) < math.ulp(float(high)):
+        raise ValueError(f"A bucket of {float(width):g} is too narrow for prices around {float(high):g}.")
+    while (count := int(high // width) - int(low // width) + 1) > max_buckets:
+        width *= math.ceil(Decimal(count) / max_buckets)
 
-    if dropped_volume:
-        # Quote-only updates and unusable weights must not move the grid
-        # origin, widen automatic bins, or force coarsening of sparse grids.
-        price_values = [price for price, weight in zip(price_values, weights) if weight > 0]
-        weights = [weight for weight in weights if weight > 0]
-    requested_bucket_size = _resolve_bucket_size(price_values, cfg)
-    bucket_size = _cap_bucket_count(price_values, requested_bucket_size, cfg.max_buckets)
-    if not math.isfinite(bucket_size) or bucket_size <= 0.0:
-        return {
-            "error": "Could not resolve a positive bucket size.",
-            "code": "volume_profile_invalid_bucket_size",
-        }
+    numbers = _bucket_numbers(prices, width, point)
+    first = int(numbers.min())
+    # Sums of thirds differ in the last digits, but equal buckets shall count as equal.
+    held = np.array([float(f"{volume:.12g}") for volume in np.bincount(numbers - first, weights=volumes)])
+    total = float(held.sum())
 
-    buckets_capped = bucket_size != requested_bucket_size
-    explicit_width = (
-        cfg.bucket_size is not None
-        or (
-            _finite_positive(cfg.price_point) is not None
-            and _finite_positive(cfg.bucket_points) is not None
-        )
-    )
-    buckets_by_index = _bucket_prices(price_values, weights, bucket_size)
-    if any(
-        not math.isfinite(bucket["high"]) or bucket["low"] >= bucket["high"]
-        for bucket in buckets_by_index.values()
-    ):
-        return {
-            "error": "Bucket edges cannot be represented at this price scale.",
-            "code": "volume_profile_invalid_bucket_size",
-        }
-    if not buckets_by_index:
-        return {
-            "error": "No volume-profile buckets could be built.",
-            "code": "volume_profile_no_buckets",
-        }
-    with localcontext() as ctx:
-        ctx.prec = _VOLUME_PRECISION
-        total_volume = sum(bucket["volume"] for bucket in buckets_by_index.values())
-        if not math.isfinite(float(total_volume)):
-            return {"error": "Total volume exceeds the supported numeric range.", "code": "volume_profile_overflow"}
-        buckets = _bucket_rows(buckets_by_index, total_volume)
-        poc_bucket = _select_poc_bucket(buckets, price_values, weights, cfg.reference_price)
-        value_area = _compute_value_area(
-            buckets, poc_bucket["index"], cfg.value_area_fraction, total_volume, bucket_size,
-        )
-    for bucket in buckets:
-        bucket["volume"] = float(bucket["volume"])
-    levels = _build_level_rows(poc_bucket, value_area, cfg.price_digits)
-    # Rounding a half-tick center can collapse adjacent bins. Only apply
-    # symbol display precision after selecting the POC and value area.
-    if cfg.price_digits is not None:
-        for bucket in buckets:
-            for key in ("price_low", "price_high", "price"):
-                bucket[key] = _round_price(bucket[key], cfg.price_digits)
-    populated_bucket_count = len(buckets)
-    bucket_count = (
-        max(int(bucket["index"]) for bucket in buckets)
-        - min(int(bucket["index"]) for bucket in buckets)
-        + 1
-    )
-    diagnostics: Dict[str, Any] = {
-        "input_rows": len(source_rows),
-        "valid_price_rows": len(prices),
-        "dropped_price_rows": dropped_price,
-        "dropped_volume_rows": dropped_volume,
-        "bucket_count": bucket_count,
-        "populated_bucket_count": populated_bucket_count,
+    def edge(bucket: int) -> float:
+        return float((first + bucket) * width)
+
+    def middle(bucket: int) -> float:
+        return float((first + bucket) * width + width / 2)
+
+    average = float(np.average(prices, weights=volumes))
+    fullest = np.flatnonzero(held == held.max()).tolist()
+    poc = min(fullest, key=lambda bucket: abs(middle(bucket) - average))
+    left = right = poc
+    inside = held[poc]
+    while inside < value_area_fraction * total * (1 - 1e-12) and (left > 0 or right < len(held) - 1):
+        below = held[left - 1] if left > 0 else -1
+        above = held[right + 1] if right < len(held) - 1 else -1
+        if below >= above:
+            left -= 1
+            inside += below
+        if above >= below:
+            right += 1
+            inside += above
+    return {
+        "poc": middle(poc),
+        "vah": edge(right + 1),
+        "val": edge(left),
+        "bucket_size": float(width),
+        "wanted_bucket_size": float(wanted),
+        "total_volume": total,
+        "poc_volume_share": held[poc] / total,
+        "value_area_volume_share": inside / total,
+        "buckets": [
+            {
+                "price_low": edge(bucket),
+                "price_high": edge(bucket + 1),
+                "volume": held[bucket],
+                "volume_share": held[bucket] / total,
+            }
+            for bucket in np.flatnonzero(held).tolist()
+        ],
     }
-    explicit_bucket_cap = (
-        cfg.bucket_count is not None
-        and int(cfg.bucket_count) > int(cfg.max_buckets)
-    )
-    if cfg.bucket_count is not None:
-        diagnostics["bucket_count_requested"] = int(cfg.bucket_count)
-    if buckets_capped or explicit_bucket_cap:
-        diagnostics["max_buckets_reached"] = True
-
-    result = {
-        "success": True,
-        "price_source": price_source,
-        "volume_kind": volume_kind,
-        "bucket_size": bucket_size,
-        "value_area_pct": float(cfg.value_area_fraction) * 100.0,
-        "total_volume": float(total_volume),
-        "poc": levels["poc"],
-        "vah": levels["vah"],
-        "val": levels["val"],
-        "levels": [levels["poc"], levels["vah"], levels["val"]],
-        "value_area": {
-            "low": levels["val"]["price"],
-            "high": levels["vah"]["price"],
-            "volume": value_area["volume"],
-            "volume_share": value_area["volume_share"],
-            "bucket_indexes": value_area["bucket_indexes"],
-            "populated_bucket_indexes": value_area["populated_bucket_indexes"],
-        },
-        "buckets": buckets,
-        "diagnostics": diagnostics,
-    }
-    if explicit_bucket_cap:
-        result["warning"] = (
-            f"bucket_count={int(cfg.bucket_count)} exceeded max_buckets="
-            f"{int(cfg.max_buckets)} and was capped."
-        )
-    if buckets_capped and explicit_width:
-        result["requested_bucket_size"] = requested_bucket_size
-        result["effective_bucket_size"] = bucket_size
-        result["warnings"] = [
-            (
-                "Explicit bucket width was coarsened to fit max_buckets="
-                f"{int(cfg.max_buckets)}; requested_bucket_size="
-                f"{requested_bucket_size}, effective_bucket_size={bucket_size}."
-            )
-        ]
-    return result
 
 
-def profile_level_rows(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Read the level list or its named compact representation."""
-    rows = payload.get("levels")
-    if not isinstance(rows, list):
-        rows = [payload.get(key) for key in ("poc", "vah", "val")]
-    return [row for row in rows if isinstance(row, dict)]
+def profile_level_rows(profile: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    """The point of control and the edges of the value area as rows."""
+    return [
+        {"level": name, "type": kind, "price": profile[name.lower()]}
+        for name, kind in _LEVEL_TYPES.items()
+        if profile.get(name.lower()) is not None
+    ]
 
 
 def annotate_level_confluence(
@@ -303,14 +187,14 @@ def annotate_level_confluence(
     level_candidates = [
         level
         for level in levels
-        if isinstance(level, dict) and _finite_number(level.get("price")) is not None
+        if isinstance(level, dict) and finite_real(level.get("price")) is not None
     ]
     out: List[Dict[str, Any]] = []
     for row in rows:
         enriched = dict(row)
-        row_price = _finite_number(enriched.get(price_key))
+        row_price = finite_real(enriched.get(price_key))
         if row_price is None:
-            row_price = _finite_number(enriched.get("price"))
+            row_price = finite_real(enriched.get("price"))
         nearest = _nearest_profile_level(row_price, level_candidates, price_point)
         if nearest is not None:
             if tolerance_price is not None:
@@ -322,335 +206,17 @@ def annotate_level_confluence(
     return out
 
 
-def _materialize_rows(rows: Iterable[Any]) -> List[Any]:
-    if hasattr(rows, "to_dict"):
-        try:
-            records = rows.to_dict("records")  # type: ignore[call-arg]
-            if isinstance(records, list):
-                return records
-        except Exception:
-            pass
-    return list(rows or [])
-
-
-def _finite_number(value: Any) -> Optional[float]:
-    return finite_real(value)
-
-
-def _finite_positive(value: Any) -> Optional[float]:
-    numeric = _finite_number(value)
-    if numeric is None or numeric <= 0.0:
-        return None
-    return numeric
-
-
-def _row_value(row: Any, *keys: str) -> Any:
-    for key in keys:
-        if isinstance(row, dict) and key in row:
-            return row.get(key)
-        try:
-            return getattr(row, key)
-        except Exception:
-            pass
-        try:
-            return row[key]  # type: ignore[index]
-        except Exception:
-            pass
-    return None
-
-
-def profile_row_price(row: Any, price_source: str) -> Optional[float]:
-    """Use the same eligible prices for source selection and profile weights."""
-    price = _finite_positive(_row_value(row, price_source))
-    if price_source != "mid":
-        return price
-    if _row_value(row, "spread_valid") is False:
-        return None
-    raw_bid, raw_ask = _row_value(row, "bid"), _row_value(row, "ask")
-    if raw_bid is None and raw_ask is None:
-        return price  # M1 proxy rows carry a price without a quote.
-    bid, ask = _finite_positive(raw_bid), _finite_positive(raw_ask)
-    if bid is None or ask is None or ask <= bid:
-        return None
-    return price if price is not None else canonical_quote_midpoint(bid, ask)
-
-
-def _extract_prices(rows: Sequence[Any], price_source: str) -> Tuple[List[Tuple[int, float]], int]:
-    prices: List[Tuple[int, float]] = []
-    dropped = 0
-    for idx, row in enumerate(rows):
-        price = profile_row_price(row, price_source)
-        if price is None:
-            dropped += 1
-            continue
-        prices.append((idx, price))
-    return prices, dropped
-
-
-def _extract_weights(
-    rows: Sequence[Any],
-    *,
-    valid_indexes: Sequence[int],
-    requested_source: str,
-    allow_tick_count_fallback: bool,
-) -> Tuple[List[float], str, int]:
-    if requested_source == "tick_count":
-        return [1.0 for _ in valid_indexes], "tick_count", 0
-
-    def values_for(field: str) -> List[Optional[float]]:
-        return [_finite_number(_row_value(rows[idx], field)) for idx in valid_indexes]
-
-    fields: List[Tuple[str, str, bool]]
-    if requested_source == "real_volume":
-        fields = [("real_volume", "real_volume", False)]
-    elif requested_source == "tick_volume":
-        fields = [("tick_volume", "tick_volume", False)]
-    elif requested_source == "volume_real":
-        fields = [("volume_real", "volume_real", True)]
-    elif requested_source == "volume":
-        fields = [("volume", "volume", True)]
-    else:
-        fields = [
-            ("volume_real", "volume_real", True),
-            ("volume", "volume", True),
-            ("real_volume", "real_volume", False),
-            ("tick_volume", "tick_volume", False),
-        ]
-
-    for field, kind, requires_trade_flag in fields:
-        values = values_for(field)
-        if requires_trade_flag:
-            values = [
-                value if is_mt5_trade_event(_row_value(rows[idx], "flags")) else None
-                for idx, value in zip(valid_indexes, values, strict=True)
-            ]
-        positive_values = [float(value) for value in values if value is not None and value > 0.0]
-        if positive_values:
-            dropped = sum(1 for value in values if value is None or value <= 0.0)
-            return [
-                float(value) if value is not None and value > 0.0 else 0.0
-                for value in values
-            ], kind, dropped
-
-    if requested_source != "auto" or not allow_tick_count_fallback:
-        return [0.0 for _ in valid_indexes], requested_source, len(valid_indexes)
-    return [1.0 for _ in valid_indexes], "tick_count", 0
-
-
-def _resolve_bucket_size(prices: Sequence[float], cfg: VolumeProfileConfig) -> float:
-    bucket_size = _finite_positive(cfg.bucket_size)
-    if bucket_size is not None:
-        return bucket_size
-
-    price_point = _finite_positive(cfg.price_point)
-    bucket_points = _finite_positive(cfg.bucket_points)
-    if price_point is not None and bucket_points is not None:
-        return float(Decimal(str(price_point)) * Decimal(str(bucket_points)))
-
-    min_price = min(prices)
-    max_price = max(prices)
-    if max_price == min_price:
-        if price_point is not None:
-            return price_point
-        return max(math.ulp(min_price), min_price * 1e-6)
-
-    requested_count = int(cfg.bucket_count or min(max(int(cfg.max_buckets), 1), 100))
-    target_count = max(1, min(requested_count, int(cfg.max_buckets)))
-    with localcontext() as ctx:
-        ctx.prec = _VOLUME_PRECISION
-        span = Decimal(str(max_price)) - Decimal(str(min_price))
-        if price_point is not None:
-            point = Decimal(str(price_point))
-            multiple = (span / (point * target_count)).to_integral_value(rounding=ROUND_CEILING)
-            return float(multiple * point)
-        return max(float(span / target_count), math.ulp(max_price))
-
-
-def _cap_bucket_count(prices: Sequence[float], width: float, limit: int) -> float:
-    """Bound the entire sparse grid using only its endpoints before allocating bins."""
-    low, high = Decimal(str(min(prices))), Decimal(str(max(prices)))
-    with localcontext() as ctx:
-        ctx.prec = _VOLUME_PRECISION
-        while math.isfinite(width) and width > 0:
-            size = Decimal(str(width))
-            count = int(high // size - low // size) + 1
-            if count <= limit:
-                break
-            width = float(size * ((count + limit - 1) // limit))
-    return width
-
-
-def _bucket_prices(
-    prices: Sequence[float],
-    weights: Sequence[float],
-    bucket_size: float,
-) -> Dict[int, Dict[str, Any]]:
-    buckets: Dict[int, Dict[str, Any]] = {}
-    with localcontext() as ctx:
-        ctx.prec = _VOLUME_PRECISION
-        size = Decimal(str(bucket_size))
-        origin = Decimal(str(min(prices))) // size
-        for price, weight in zip(prices, weights, strict=True):
-            if weight <= 0.0:
-                continue
-            absolute_index = Decimal(str(price)) // size
-            index = int(absolute_index - origin)
-            if index not in buckets:
-                low = absolute_index * size
-                buckets[index] = {
-                    "index": index, "low": float(low), "high": float(low + size),
-                    "center": float(low + size / 2), "ticks": 0, "volume": Decimal(0),
-                }
-            buckets[index]["volume"] += Decimal(str(weight))
-            buckets[index]["ticks"] += 1
-    return buckets
-
-
-def _bucket_rows(
-    buckets_by_index: Dict[int, Dict[str, Any]],
-    total_volume: Decimal,
-) -> List[Dict[str, Any]]:
-    rows: List[Dict[str, Any]] = []
-    for index in sorted(buckets_by_index):
-        bucket = buckets_by_index[index]
-        low = float(bucket["low"])
-        high = float(bucket["high"])
-        center = bucket["center"]
-        volume = bucket["volume"]
-        rows.append(
-            {
-                "index": int(index),
-                "price_low": low,
-                "price_high": high,
-                "price": center,
-                "volume": volume,
-                "volume_share": float(volume / total_volume),
-                "tick_count": int(bucket["ticks"]),
-            }
-        )
-    return rows
-
-
-def _select_poc_bucket(
-    buckets: Sequence[Dict[str, Any]],
-    prices: Sequence[float],
-    weights: Sequence[float],
-    reference_price: Optional[float],
-) -> Dict[str, Any]:
-    max_volume = max(bucket["volume"] for bucket in buckets)
-    candidates = [bucket for bucket in buckets if bucket["volume"] == max_volume]
-    if len(candidates) == 1:
-        return candidates[0]
-    reference = (
-        Decimal(str(reference_price)) if reference_price is not None else decimal_weighted_mean(prices, weights)
-    )
-    return min(
-        candidates,
-        key=lambda bucket: (abs(Decimal(str(bucket["price"])) - reference), bucket["price"]),
-    )
-
-
-def _compute_value_area(
-    buckets: Sequence[Dict[str, Any]],
-    poc_index: int,
-    value_area_fraction: float,
-    total_volume: Decimal,
-    bucket_width: float,
-) -> Dict[str, Any]:
-    by_index = {int(bucket["index"]): bucket for bucket in buckets}
-    populated = dict(by_index)
-    min_index = min(by_index)
-    max_index = max(by_index)
-    reference_index, reference_bucket = next(iter(by_index.items()))
-    for index in range(min_index, max_index + 1):
-        if index in by_index:
-            continue
-        width = Decimal(str(bucket_width))
-        low = Decimal(str(reference_bucket["price_low"])) + (index - reference_index) * width
-        by_index[index] = {
-            "index": index,
-            "price_low": float(low),
-            "price_high": float(low + width),
-            "price": float(low + width / 2),
-            "volume": Decimal(0),
-            "volume_share": 0.0,
-            "tick_count": 0,
-        }
-    target = total_volume * Decimal(str(value_area_fraction))
-    left = right = poc_index
-    included_volume = by_index[poc_index]["volume"]
-    while included_volume < target and (left > min_index or right < max_index):
-        lower = by_index[left - 1]["volume"] if left > min_index else -1
-        upper = by_index[right + 1]["volume"] if right < max_index else -1
-        # Equal-volume neighbors expand both edges in the same step.
-        if lower >= upper:
-            left -= 1
-            included_volume += lower
-        if upper >= lower:
-            right += 1
-            included_volume += upper
-
-    bucket_indexes = list(range(left, right + 1))
-    populated_bucket_indexes = [index for index in bucket_indexes if index in populated]
-    return {
-        "bucket_indexes": bucket_indexes,
-        "populated_bucket_indexes": populated_bucket_indexes,
-        "low_bucket": by_index[bucket_indexes[0]],
-        "high_bucket": by_index[bucket_indexes[-1]],
-        "volume": float(included_volume),
-        "volume_share": float(included_volume / total_volume),
-    }
-
-
-def _build_level_rows(
-    poc_bucket: Dict[str, Any],
-    value_area: Dict[str, Any],
-    digits: Optional[int],
-) -> Dict[str, Dict[str, Any]]:
-    val_price = _round_price(value_area["low_bucket"]["price_low"], digits)
-    vah_price = _round_price(value_area["high_bucket"]["price_high"], digits)
-    poc_price = _round_price(poc_bucket["price"], digits)
-    return {
-        "poc": {
-            "level": "POC",
-            "type": "volume_poc",
-            "price": poc_price,
-            "volume": float(poc_bucket["volume"]),
-            "volume_share": float(poc_bucket["volume_share"]),
-            "bucket_index": int(poc_bucket["index"]),
-        },
-        "vah": {
-            "level": "VAH",
-            "type": "volume_value_area_high",
-            "price": vah_price,
-            "volume": float(value_area["high_bucket"]["volume"]),
-            "volume_share": float(value_area["high_bucket"]["volume_share"]),
-            "bucket_index": int(value_area["high_bucket"]["index"]),
-        },
-        "val": {
-            "level": "VAL",
-            "type": "volume_value_area_low",
-            "price": val_price,
-            "volume": float(value_area["low_bucket"]["volume"]),
-            "volume_share": float(value_area["low_bucket"]["volume_share"]),
-            "bucket_index": int(value_area["low_bucket"]["index"]),
-        },
-    }
-
-
-def _round_price(value: Any, digits: Optional[int]) -> Any:
-    if digits is None:
-        numeric = _finite_number(value)
-        return float(numeric) if numeric is not None else value
-    return round_finite(value, digits, on_invalid="passthrough")
+def _positive(value: Any) -> Optional[float]:
+    number = finite_real(value)
+    return number if number is not None and number > 0 else None
 
 
 def _resolve_tolerance_price(
     tolerance_points: Optional[float],
     price_point: Optional[float],
 ) -> Optional[float]:
-    points = _finite_number(tolerance_points)
-    point = _finite_positive(price_point)
+    points = finite_real(tolerance_points)
+    point = _positive(price_point)
     if points is None or points < 0 or point is None:
         return None
     width = float(Decimal(str(points)) * Decimal(str(point)))
@@ -671,7 +237,7 @@ def _nearest_profile_level(
 
     nearest = min(levels, key=distance)
     distance_price = float(distance(nearest))
-    point = _finite_positive(price_point)
+    point = _positive(price_point)
     out = {
         "level": nearest.get("level"),
         "type": nearest.get("type"),

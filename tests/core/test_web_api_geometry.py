@@ -54,17 +54,10 @@ def test_compact_confluence_payload_rejects_non_finite_geometry() -> None:
     assert payload["levels"] == [{"price": 1.1}]
 
 
-def test_compact_volume_profile_payload_reads_nested_and_area() -> None:
-    payload = compact_volume_profile_payload(
-        {
-            "symbol": "EURUSD",
-            "poc": {"price": 1.1000},
-            "value_area": {"high": 1.1020, "low": 1.0980},
-        }
-    )
-    assert payload["poc"] == pytest.approx(1.1)
-    assert payload["vah"] == pytest.approx(1.1020)
-    assert payload["val"] == pytest.approx(1.0980)
+def test_compact_volume_profile_payload_keeps_the_three_prices() -> None:
+    prices = {"symbol": "EURUSD", "poc": 1.1000, "vah": 1.1020, "val": 1.0980}
+    payload = compact_volume_profile_payload({**prices, "position": "inside the value area"})
+    assert payload == {"success": True, **prices}
 
 
 def test_compact_exposure_payload_maps_open_and_pending() -> None:
@@ -150,7 +143,7 @@ def test_get_volume_profile_route_forwards_window_params() -> None:
         return_value={
             "success": True,
             "symbol": "EURUSD",
-            "poc": {"price": 1.1},
+            "poc": 1.1,
         },
     ) as mocked:
         response = _client.get(
@@ -172,6 +165,17 @@ def test_get_volume_profile_route_forwards_window_params() -> None:
     assert mocked.call_args.kwargs["start"] == "2026-01-01"
     assert mocked.call_args.kwargs["end"] == "2026-01-02"
     assert mocked.call_args.kwargs["bucket_count"] == 40
+
+
+@pytest.mark.parametrize(("window", "timeframe"), [({}, "H1"), ({"start": "2026-01-01"}, None)])
+def test_volume_profile_route_has_one_kind_of_window(window, timeframe) -> None:
+    """The tool refuses a start together with a timeframe, so the default must not add one."""
+    with patch(
+        "mtdata.core.web_api_geometry.call_tool_sync_structured", return_value={"success": True, "poc": 1.1},
+    ) as mocked:
+        response = _client.get("/api/v1/volume-profile", params={"symbol": "EURUSD", **window})
+    assert response.status_code == 200
+    assert mocked.call_args.kwargs["timeframe"] == timeframe
 
 
 def test_get_exposure_route_returns_both_legs() -> None:

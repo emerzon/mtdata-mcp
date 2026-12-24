@@ -93,7 +93,7 @@ def test_last_close_is_no_pivot_of_itself():
 
 
 def test_volume_profile_is_a_kind_of_its_own():
-    profile = {"levels": [{"level": "POC", "price": 100.4}, {"level": "VAH", "price": 102.0}]}
+    profile = {"poc": 100.4, "vah": 102.0, "val": 97.0}
     (zone,) = _zones(_levels({"classic": {"PP": 100.5}}, profile=profile))
     assert zone["source_families"] == ["pivot_formula", "volume_profile"]
     assert zone["sources"][0] == {"family": "volume_profile", "label": "Volume profile POC", "price": 100.4}

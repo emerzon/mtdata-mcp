@@ -27,7 +27,7 @@ Jump straight to dense concepts that show up in tools and docs:
 | **GBM / Monte Carlo** | Random simulated price paths | [Monte Carlo](#monte-carlo-simulation) · [GBM](#gbm-geometric-brownian-motion) |
 | **ADF / KPSS** | Is the series stationary enough to model? | [Stationarity tests](#stationarity-tests-adf-kpss-phillipsperron) |
 | **Granger / cointegration** | Predictive lead-lag vs shared long-run levels | [Granger](#granger-causality) · [Cointegration](#cointegration) |
-| **POC / VAH / VAL** | Volume-by-price fair value | [Volume profile](#volume-profile-poc-vah-val) |
+| **POC / VAH / VAL** | Prices at which most of the volume traded | [Volume profile](#volume-profile-poc-vah-val) |
 | **LTTB** | Downsample a series while keeping shape | [LTTB](#lttb-largest-triangle-three-buckets) |
 | **Dry-run / guardrails** | Preview orders; cap symbols, size, and risk | [Dry-run](#dry-run) · [Guardrails](#trade-guardrails) |
 | **Margin / leverage** | Collateral vs borrowed size | [Margin](#margin-and-leverage) |
@@ -1067,7 +1067,7 @@ Formula-derived price levels (a central pivot plus resistances R1–R3 and suppo
 ### Volume Profile (POC, VAH, VAL)
 A distribution of traded volume across price rather than time. The **Point of Control (POC)** is the most-traded price; the **Value Area** (bounded by **VAH** and **VAL**) is the price range that contains a chosen share of volume (70% by default).
 
-**In mtdata:** Computed by `volume_profile_levels` from bounded ticks or an M1-bar approximation. See [LEVELS.md](LEVELS.md).
+**In mtdata:** Computed by `volume_profile_levels` from ticks, or estimated from one-minute bars. See [LEVELS.md](LEVELS.md#volume_profile_levels).
 
 ### Confluence
 A price zone in which levels of different kinds lie close together: pivots, support/resistance, Fibonacci, volume profile.

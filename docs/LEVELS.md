@@ -2,55 +2,34 @@
 
 **Audience:** User
 
-Find **prices the market may care about** — formula pivots, retested support/resistance, multi-method confluence, and volume-profile value areas. All of these tools are **read-only** and exploratory: they map structure, they do not issue trade signals.
+See **where price turned before**, the usual **pivot** prices of the day, and the
+prices at which **most of the volume** traded. The four tools on this page only
+read data.
 
 **Dense terms:** [Pivot points](GLOSSARY.md#pivot-points) · [Support and resistance](GLOSSARY.md#support-and-resistance) · [Confluence](GLOSSARY.md#confluence) · [Volume profile (POC/VAH/VAL)](GLOSSARY.md#volume-profile-poc-vah-val)
 
 **Related:** [Sample trade](SAMPLE-TRADE.md) · [CLI](CLI.md) · [Glossary](GLOSSARY.md)
 
+## What levels can tell you
+
+Levels are a map: they give prices a name, so that you can say "just below
+yesterday's low" instead of "1.0684". They are not a signal. We tested all four
+tools on 14 markets (currencies, indices, shares, and crypto). When price reached
+a level, it turned back as often as at any other price at the same distance. So
+no tool here ranks its levels, and none should be the only reason for a trade.
+
 ## Choosing a tool
 
-| Tool | Source of levels | Use when you want… |
-|------|------------------|--------------------|
-| `pivot_compute_points` | Formula pivots from the last completed OHLC bar | Classic floor-trader PP/R/S targets for the session |
-| `support_resistance_levels` | Historical retests and reactions | Data-driven levels the market actually respected |
-| `confluence_levels` | Pivots + S/R + Fibonacci + volume profile combined | High-probability zones where several methods agree |
-| `volume_profile_levels` | Traded volume distribution by price | POC / value area to frame fair-value and acceptance |
+| Tool | What it shows |
+|------|---------------|
+| [`support_resistance_levels`](#support_resistance_levels) | The nearest prices at which price turned before |
+| [`pivot_compute_points`](#pivot_compute_points) | Formula prices from yesterday's high, low, and close, which many traders watch |
+| [`volume_profile_levels`](#volume_profile_levels) | The prices at which most of the volume traded |
+| [`confluence_levels`](#confluence_levels) | Where levels of different kinds lie close together |
 
-All four accept `--detail compact|standard|full`. Compact returns the nearest,
-most actionable levels; `--detail full` returns the raw diagnostic
-payload.
-
----
-
-## `pivot_compute_points`
-
-Computes pivot levels from the **last completed bar** on `timeframe`.
-
-```bash
-mtdata-cli pivot_compute_points EURUSD --timeframe D1 --json
-mtdata-cli pivot_compute_points EURUSD --timeframe D1 --method camarilla --json
-mtdata-cli pivot_compute_points EURUSD --timeframe D1 --end 2026-07-03T20:00:00Z --json
-```
-
-The answer starts with the live price and its `position`, such as
-`between S1 and PP`. The levels follow from the highest to the lowest, each with
-its distance from the price. `period` is the bar that they come from.
-
-- `timeframe` defaults to `D1` because daily pivots are the common floor-trader convention.
-- `end` / `as_of` asks for the pivots of an earlier moment. They come from the last
-  bar that had closed by then, and distances start from its close. A plain date
-  means the broker's day, so it needs `MT5_SERVER_TZ`.
-- `method` selects one of `classic`, `fibonacci`, `camarilla`, `woodie`, `demark`.
-  Omit it to compare all methods in a table with `--detail standard`/`full`;
-  `--detail compact` returns the classic pivots only.
-- If MetaTrader is still loading recent bars, the tool waits for them for a second
-  and warns if a day is still missing.
-- DeMark pivots depend on whether the bar closed above, below, or at its open.
-  Its R1/S1 formulas are canonical; the returned `PP=X/4` is a common retail
-  platform extension and is labeled `pivot_convention=retail_x_over_4_extension`.
-
-Use `support_resistance_levels` for past turning points of the price.
+All four accept `--detail compact|standard|full`. Compact answers with the
+prices and where the current price stands; standard and full add details, which
+each section names.
 
 ---
 
@@ -106,6 +85,85 @@ the latest swing that contains the price.
 
 ---
 
+## `pivot_compute_points`
+
+Computes pivot levels from the **last completed bar** on `timeframe`.
+
+```bash
+mtdata-cli pivot_compute_points EURUSD --timeframe D1 --json
+mtdata-cli pivot_compute_points EURUSD --timeframe D1 --method camarilla --json
+mtdata-cli pivot_compute_points EURUSD --timeframe D1 --end 2026-07-03T20:00:00Z --json
+```
+
+The answer starts with the live price and its `position`, such as
+`between S1 and PP`. The levels follow from the highest to the lowest, each with
+its distance from the price. `period` is the bar that they come from.
+
+- `timeframe` defaults to `D1` because daily pivots are the common floor-trader convention.
+- `end` / `as_of` asks for the pivots of an earlier moment. They come from the last
+  bar that had closed by then, and distances start from its close. A plain date
+  means the broker's day, so it needs `MT5_SERVER_TZ`.
+- `method` selects one of `classic`, `fibonacci`, `camarilla`, `woodie`, `demark`.
+  Omit it to compare all methods in a table with `--detail standard`/`full`;
+  `--detail compact` returns the classic pivots only.
+- If MetaTrader is still loading recent bars, the tool waits for them for a second
+  and warns if a day is still missing.
+- DeMark pivots depend on whether the bar closed above, below, or at its open.
+  Its R1/S1 formulas are canonical; the returned `PP=X/4` is a common retail
+  platform extension and is labeled `pivot_convention=retail_x_over_4_extension`.
+
+Use `support_resistance_levels` for past turning points of the price.
+
+---
+
+## `volume_profile_levels`
+
+Shows at which prices most of the volume traded.
+
+```bash
+mtdata-cli volume_profile_levels EURUSD --json
+mtdata-cli volume_profile_levels EURUSD --timeframe H1 --lookback 168 --json
+mtdata-cli volume_profile_levels EURUSD --start "1 day ago" --json
+```
+
+- `poc`, the point of control, is the price with the most volume.
+- `val` and `vah` are the edges of the value area: the range around the point of
+  control that holds 70% of the volume.
+- `position` says whether the current price is inside, above, or below it.
+- `window` is the period of the data. Without a window of your own it covers the
+  last 240 one-minute bars, whenever they were, so the tool also answers at night
+  and on weekends.
+
+**Ticks or bars.** A tick is a single change of the quote. A profile from ticks is
+exact, but busy symbols have hundreds of thousands of them per day. So the tool
+looks at the one-minute bars first, which count their ticks. If there are at most
+`max_ticks`, it loads them. If there are more, it estimates the profile from the
+bars and splits the volume of each bar equally between its low, close, and high.
+`profile_source` names what was used, and `note` says why.
+
+**What is counted.** Most currency brokers do not know the traded volume, only
+the number of ticks. `volume_kind` tells which one you see.
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `start` / `end` | — | Period of the profile. `start` cannot be combined with `timeframe`; `end` works with both and asks for a past moment. |
+| `timeframe`, `lookback` | —, `200` | Cover this many complete bars of a timeframe. |
+| `source` | `auto` | `ticks` or `m1_bars` makes the choice described above for you. |
+| `price_source` | `mid` | Price of a tick: `mid` (between bid and ask), `bid`, `ask`, or `last`. One-minute bars hold bid prices. |
+| `volume_source` | `auto` | What to count: `real_volume` or `tick_volume` of bars, or `volume_real`, `volume`, or `tick_count` of ticks. `auto` prefers traded volume. |
+| `bucket_points`, `bucket_size`, `bucket_count` | about 100 buckets | Width of a price bucket in broker points or as a price, or the number of buckets. Pass one of them at most. |
+| `max_buckets` | `120` | Buckets are made wider if there would be more. |
+| `value_area_pct` | `70` | Share of the volume that the value area holds. |
+| `max_tick_window_days` | `1` | For longer windows, `auto` uses bars. |
+| `max_ticks` | `50000` | Most ticks to load. |
+| `max_m1_bars` | `20000` | Most one-minute bars to load. |
+
+`--detail standard` adds how much volume lies at the point of control and in the
+value area, and the 50 buckets around the point of control. `--detail full` lists
+all buckets.
+
+---
+
 ## `confluence_levels`
 
 Shows where levels of different kinds lie close together: pivots, past turning
@@ -150,74 +208,30 @@ Use `support_resistance_levels` for the turning points alone.
 
 ---
 
-## `volume_profile_levels`
+## Using them together
 
-Computes the volume-profile Point of Control (POC), Value Area High (VAH), and Value
-Area Low (VAL) from bounded raw ticks or an M1-bar approximation.
+1. `support_resistance_levels` with `--timeframe auto` for the prices around the
+   current one at which price turned before.
+2. `pivot_compute_points` for the pivots of the day.
+3. `volume_profile_levels` to see whether price is inside or outside the range in
+   which most of today's volume traded.
 
-```bash
-# Window by calendar range
-mtdata-cli volume_profile_levels EURUSD --start "1 day ago" --end "now" --source auto --price-source mid --bucket-points 10 --json
+Then look at the [volatility](forecast/VOLATILITY.md): how far price usually moves
+tells more about whether a target can be reached than the levels on the way.
 
-# Window by lookback on a timeframe
-mtdata-cli volume_profile_levels EURUSD --timeframe H1 --lookback 168 --source auto --bucket-points 10 --json
-```
+## Good to know
 
-Choose one window mode. A calendar `start` cannot be combined with
-`timeframe` or `lookback`; `end` may anchor either mode.
-
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `start` / `end` | — | Calendar window for the profile. |
-| `timeframe` | — | When set without `lookback`, the window defaults to the latest 200 completed bars. |
-| `lookback` | — | Completed `timeframe` bars to include. The window follows actual market bars, so closures and weekend gaps do not consume the lookback. |
-| `source` | `auto` | `auto` uses bounded ticks for short windows and M1 bars for larger ones; force with `ticks` or `m1_bars`. |
-| `price_source` | `mid` | Price used per tick: `mid`, `last`, `bid`, or `ask`. M1 input cannot preserve quote sides and reports `lch_equal_weight_proxy` (volume split equally across each bar's low, close, and high; open omitted). |
-| `volume_source` | `auto` | `auto`, candle `real_volume`/`tick_volume`, tick-snapshot `volume_real`/`volume`, or `tick_count`. `tick_count` is broker/provider tick rows and is rejected with `--source m1_bars` (use `tick_volume` or `--source ticks`). Snapshot volume is counted only on MT5 trade-change flags. |
-| `bucket_size` / `bucket_points` / `bucket_count` | — | Choose exactly one price-bucket control (absolute size, points, or a target bucket count). |
-| `max_buckets` | `120` | Upper bound on buckets. |
-| `value_area_pct` | `70.0` | Percentage of volume that defines the value area (`70` = 70%, the standard setting). |
-| `reference_price` | — | Anchor for distance calculations (defaults to current price). |
-| `max_tick_window_days` | `1` | Cap the tick window pulled. Natural relative windows within one second of the boundary count as in-budget; larger `auto` windows use M1 bars. |
-| `max_ticks` | `50000` | Cap the number of ticks pulled. |
-| `max_m1_bars` | `20000` | Cap the M1 bars pulled in approximation mode. |
-
-**Output:** `poc`, `vah`, `val`, and a `value_area` summary. Timeframe-derived
-queries also include `bar_window` with the resolved first open and last close.
-`profile_source`, `source_decision`, and `volume_profile_accuracy` identify
-whether `auto` used ticks or the M1 approximation and why. The top-level
-`source` remains the standard structured MT5 broker-provenance object.
-For latest timeframe-derived profiles, `data_stale` compares the completed
-window endpoint with one requested bar period (and exposes that threshold as
-`stale_after_seconds`); non-timeframe latest windows retain the five-minute
-observation-age threshold. Explicit historical `start`/`end` queries set
-`data_stale` to `null` (`freshness_applicability=historical_query`); judge
-those windows by coverage, gaps, and truncation instead of wall-clock age.
-`--detail full` adds the full `levels`
-histogram. To request a week of ticks, explicitly set
-`--max-tick-window-days 7` and an appropriate `--max-ticks` cap.
-
----
-
-## Typical Workflow
-
-1. `pivot_compute_points` — mark today's formula pivots and R/S targets.
-2. `support_resistance_levels` — find the levels price has actually respected.
-3. `volume_profile_levels` — frame fair value (POC) and acceptance (value area).
-4. `confluence_levels` — surface zones where the methods above overlap, then trade
-   plans around the highest-scoring, multi-family zones.
-
-## Caveats
-
-- Levels are descriptive analytics, not predictions or signals. Always confirm with
-  price action and risk controls.
-- Volume profile on FX usually falls back to tick count; treat `real_volume` as available
-  only when your broker provides it.
-- `auto` timeframe and `auto` source trade some precision for robustness; pin them
-  explicitly for reproducible research.
+- Bars, and so levels, are bid prices. A sell order fills at the bid, but the stop
+  of a short trade is triggered by the ask, one spread higher.
+- If the live quote cannot be used, for example on weekends, the last close stands
+  in for the current price, and a warning says so.
+- An `end` in the past answers as if it were that moment: no later bar and no live
+  quote is used.
+- If MetaTrader is still loading recent bars, the tools wait for a second. If bars
+  are still missing then, a warning says so. Try again a few seconds later.
 
 ## See Also
 
 - [TECHNICAL_INDICATORS.md](TECHNICAL_INDICATORS.md) — Indicator reference
-- [forecast/PATTERN_SEARCH.md](forecast/PATTERN_SEARCH.md) — Pattern detection (can opt in to volume-structure confluence)
+- [forecast/PATTERN_SEARCH.md](forecast/PATTERN_SEARCH.md) — Pattern detection (can compare fractals with the volume profile)
 - [GLOSSARY.md](GLOSSARY.md) — Term definitions

@@ -49,7 +49,7 @@ def test_long_window_loads_no_more_bars_than_the_lookback(falling, tool, end_day
     end = None if end_days_ago is None else _days_ago(falling, end_days_ago)
     result = tool.__wrapped__("BTCUSD", lookback=50, start=_days_ago(falling, 99), end=end, **timeframe)
     assert result["success"] is True
-    assert max(count for _kind, _timeframe, count in falling.requests) <= 52
+    assert max(count for kind, _timeframe, count in falling.requests if kind == "bars") <= 52
 
 
 def test_start_leaves_out_older_bars(falling):

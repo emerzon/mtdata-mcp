@@ -441,7 +441,10 @@ boundary with `input_bar_policy: closed_bars_only`,
 `latest_bar_complete: true`, and `forming_candle_status: excluded`. Level tools
 may still use a live quote as their distance reference; check
 `current_price_source` or `reference_price_source` separately from the
-closed-bar structure policy.
+closed-bar structure policy. A closed bar no longer changes, but new ones add
+to the result: a level gets another touch, or price closes through it. A high
+or low counts as a touch only after price has moved away from it, so later bars
+do not move the touches that are listed.
 
 For an unbounded latest-data request, historical and analytical tools evaluate
 the completed-bar freshness policy. Healthy compact results omit that

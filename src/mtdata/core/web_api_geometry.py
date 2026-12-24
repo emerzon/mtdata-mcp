@@ -75,31 +75,12 @@ def compact_confluence_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def compact_volume_profile_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
-    def _level_price(value: Any) -> Optional[float]:
-        if isinstance(value, dict):
-            return _as_float(value.get("price") or value.get("value"))
-        return _as_float(value)
-
-    poc = _level_price(payload.get("poc"))
-    vah = _level_price(payload.get("vah"))
-    val = _level_price(payload.get("val"))
-    if vah is None or val is None:
-        value_area = payload.get("value_area")
-        if isinstance(value_area, dict):
-            vah = vah if vah is not None else _as_float(value_area.get("high"))
-            val = val if val is not None else _as_float(value_area.get("low"))
-    out: Dict[str, Any] = {
+    prices = {name: _as_float(payload.get(name)) for name in ("poc", "vah", "val")}
+    return {
         "success": True,
         "symbol": payload.get("symbol"),
-        "timeframe": payload.get("timeframe"),
+        **{name: price for name, price in prices.items() if price is not None},
     }
-    if poc is not None:
-        out["poc"] = poc
-    if vah is not None:
-        out["vah"] = vah
-    if val is not None:
-        out["val"] = val
-    return out
 
 
 def _compact_exposure_rows(payload: Any) -> List[Dict[str, Any]]:
@@ -199,7 +180,7 @@ def get_confluence_response(
 def get_volume_profile_response(
     *,
     symbol: str,
-    timeframe: str,
+    timeframe: Optional[str],
     volume_profile_tool: Any,
     start: Any = None,
     end: Any = None,
@@ -212,7 +193,6 @@ def get_volume_profile_response(
     bucket_count: Any = None,
     max_buckets: int = 120,
     value_area_pct: float = 70.0,
-    reference_price: Any = None,
     max_tick_window_days: int = 1,
     max_ticks: int = 50_000,
     max_m1_bars: int = 20_000,
@@ -233,7 +213,6 @@ def get_volume_profile_response(
         bucket_count=bucket_count,
         max_buckets=max_buckets,
         value_area_pct=value_area_pct,
-        reference_price=reference_price,
         max_tick_window_days=max_tick_window_days,
         max_ticks=max_ticks,
         max_m1_bars=max_m1_bars,
