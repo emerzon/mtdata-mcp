@@ -15,7 +15,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `diagnostics.py` | — | Time-series diagnostics tools |
 | `denoise.py` | — | Denoising catalog tools |
 | `trading/` | — | Trading tool entry points |
-| `patterns.py` | 1161 | Pattern detection tools |
+| `patterns.py` | 1159 | Pattern detection tools |
 | `regime/` | — | Regime detection: `api.py` (MCP entry), `detect.py` (method bodies), `ensemble.py`, `summarize.py`, `payload.py`, `smoothing.py` |
 | `temporal.py` | 1915 | Temporal/seasonal analysis tools |
 | `causal/` | — | Causal analysis tools (discover, correlation, cross, cointegration) |
@@ -48,8 +48,8 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `trading/positions.py` | 1728 | Position queries |
 | `trading/risk.py` | 110 | Risk calculations |
 | `trading/validation.py` | 1430 | Input validation |
-| `trading/gateway.py` | 150 | MT5 trade API wrapper |
-| `trading/account.py` | 1405 | Account info queries |
+| `trading/gateway.py` | 154 | MT5 trade API wrapper |
+| `trading/account.py` | 1410 | Account info queries |
 | `trading/common.py` | 354 | Shared trading types |
 | `trading/comments.py` | 298 | Order comment encoding |
 | `trading/time.py` | 532 | Trading time helpers |
@@ -65,7 +65,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `report/use_cases.py` | 3012 | Report orchestration |
 | `report/utils.py` | 1497 | Report helper functions |
 | `report/shared.py` | 39 | Shared report types |
-| `report/requests.py` | 299 | Report request models |
+| `report/requests.py` | 296 | Report request models |
 | `report_templates/` | 9 files | Template implementations (basic.py = 1092 lines) |
 
 ### Server, CLI, Web API
