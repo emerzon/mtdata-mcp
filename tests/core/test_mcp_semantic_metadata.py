@@ -1,6 +1,7 @@
 """Exercise semantic metadata through the actual async MCP output wrapper."""
 
 import asyncio
+import json
 from copy import deepcopy
 
 import pytest
@@ -21,7 +22,13 @@ def wrap_payload(monkeypatch):
             return deepcopy(payload)
 
         tool.__name__ = name
-        return _mcp_tools._recording_tool_decorator()(tool)._mcp_async_wrapper
+        registered = _mcp_tools._recording_tool_decorator()(tool)._mcp_async_wrapper
+
+        async def call(**arguments):
+            text = (await registered(**arguments)).content[0].text
+            return json.loads(text) if arguments.get("json") else text
+
+        return call
 
     return wrap
 

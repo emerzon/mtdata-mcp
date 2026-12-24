@@ -146,17 +146,16 @@ def test_generic_method_errors_use_the_failing_operation_help():
     assert "related_tools" not in out
 
 
-def test_invalid_input_errors_point_to_operation_help():
+def test_advice_for_wrong_input_fits_every_transport():
+    """An assistant cannot use the advice to read the --help of a command."""
     out = build_error_payload(
         "Provide at least one symbol or MT5 group for correlation analysis.",
         code="invalid_input",
         operation="correlation_matrix",
     )
 
-    assert out["remediation"] == (
-        "Use correlation_matrix --help and retry with accepted arguments."
-    )
-    assert out["documentation"].endswith("/docs/CLI.md")
+    assert out["remediation"] == "Correct the arguments that the error names, and call again."
+    assert "documentation" not in out
 
 
 def test_generic_tool_error_includes_retry_guidance():
@@ -209,7 +208,7 @@ def test_normalize_error_payload_fills_invalid_input_guidance():
 
     assert out["error_code"] == "invalid_input"
     assert out["request_id"] == "req-invalid"
-    assert "correlation_matrix --help" in out["remediation"]
+    assert out["remediation"].startswith("Correct the arguments")
 
 
 @pytest.mark.parametrize("code", [

@@ -1,6 +1,7 @@
 """Regression test: verify every MCP tool is registered after bootstrap."""
 
 import asyncio
+import json
 import re
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
@@ -137,7 +138,7 @@ def test_mcp_tool_invocation_binds_request_id_to_operation_logs(caplog):
     with caplog.at_level("DEBUG", logger="mtdata.core.tools"):
         result = asyncio.run(async_wrapper(json=True, limit=1))
 
-    assert result["success"] is True
+    assert json.loads(result.content[0].text)["success"] is True
     assert _finish_request_id(caplog)
     assert current_request_id() is None
 
@@ -195,7 +196,7 @@ def test_cli_normalizes_bare_invalid_input_envelope():
     assert result["error_code"] == "invalid_input"
     assert result["operation"] == "correlation_matrix"
     assert result["request_id"]
-    assert "correlation_matrix --help" in result["remediation"]
+    assert result["remediation"].startswith("Correct the arguments")
 
 
 def test_cli_report_progress_replays_only_structured_stderr():

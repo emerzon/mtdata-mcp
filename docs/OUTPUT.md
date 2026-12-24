@@ -33,7 +33,7 @@ Successful tool responses are JSON objects that carry a `success` flag plus the 
 - The remaining keys are tool-specific (`data`, `rows`, `levels`, `forecast`, etc.).
 - List-style tools include a pagination block (see [Pagination](#pagination)).
 
-> **Scripting tip:** branch on `success` first, then read the tool-specific fields. On the CLI, also check the [exit code](CLI.md#exit-codes).
+> **Scripting tip:** branch on `success` first, then read the tool-specific fields. On the CLI, also check the [exit code](CLI.md#exit-codes). Over MCP, `isError` of the result is true whenever `success` is false, also for a blocked trade preview and for a `wait_event` that timed out.
 
 JSON serialization is type-preserving: string values are never reparsed or
 rewritten, and every finite float remains a JSON number with its value intact,
@@ -409,7 +409,7 @@ Failures return a **structured** payload (not just a string) so callers can reac
   "related_tools": ["symbols_list"],
   "valid_values": { ... },
   "example": "mtdata-cli symbols_describe EURUSD",
-  "documentation": "https://github.com/emerzon/mt-data-mcp/blob/main/docs/CLI.md",
+  "documentation": "https://github.com/emerzon/mt-data-mcp/blob/main/docs/forecast/PATTERN_SEARCH.md",
   "details": { ... }
 }
 ```

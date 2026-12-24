@@ -17,6 +17,7 @@ import numpy as np
 
 from mtdata.bootstrap.tools import bootstrap_tools
 from mtdata.core._mcp_instance import mcp
+from mtdata.core._mcp_tools import get_tool_functions
 from mtdata.shared.constants import TIMEFRAME_MAP, TIMEFRAME_SECONDS
 from mtdata.utils import mt5
 
@@ -337,7 +338,7 @@ def connect(monkeypatch, terminal: Terminal) -> Terminal:
 
 def text_answer(name: str, server: Any = mcp, /, **arguments: Any) -> str:
     """What the MCP server sends for one call."""
-    return "".join(block.text for block in asyncio.run(server.call_tool(name, arguments)))
+    return "".join(block.text for block in asyncio.run(server.call_tool(name, arguments)).content)
 
 
 def json_answer(name: str, server: Any = mcp, /, **arguments: Any) -> dict[str, Any]:
@@ -346,4 +347,4 @@ def json_answer(name: str, server: Any = mcp, /, **arguments: Any) -> dict[str, 
 
 def raw_answer(name: str, /, **arguments: Any) -> dict[str, Any]:
     """What a tool returns before anything is left out or turned into text."""
-    return asyncio.run(mcp._tool_manager.get_tool(name).fn(**arguments, __cli_raw=True))
+    return get_tool_functions()[name](**arguments, __cli_raw=True)

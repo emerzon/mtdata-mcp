@@ -94,7 +94,8 @@ Stay off `trade_*` until you have read [TRADING_SAFETY.md](TRADING_SAFETY.md).
 - A call with a name that the tool does not have, such as `sl`, is refused before
   anything runs. The answer says which name to use.
 - Tools answer with the short text that the CLI prints. A client that wants
-  JSON passes `json=true` in the call; the fields are the same.
+  JSON passes `json=true` in the call; the fields are the same. Failures are
+  marked with `isError`, as the protocol provides.
 - Compact results omit healthy telemetry and surface non-nominal conditions
   once in `warnings`. Use `detail=full` for the consolidated `meta` envelope,
   or `output_fields` for one normally-full path without restoring everything.

@@ -289,13 +289,7 @@ def _default_error_guidance(
     if "insufficient" in code_text:
         return dict(_ERROR_GUIDANCE["insufficient_data"])
     if code_text == "invalid_input":
-        help_target = operation_text or "this operation"
-        return {
-            "remediation": (
-                f"Use {help_target} --help and retry with accepted arguments."
-            ),
-            "documentation": canonical_documentation_url("docs/CLI.md"),
-        }
+        return {"remediation": "Correct the arguments that the error names, and call again."}
     if code_text == "tool_error":
         if operation_text == "options_barrier_price":
             return {

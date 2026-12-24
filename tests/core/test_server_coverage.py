@@ -2,6 +2,7 @@
 
 import asyncio
 import inspect
+import json
 import logging
 import math
 import os
@@ -1137,7 +1138,7 @@ class TestRecordingToolDecorator:
             wrapped = dec(slow_tool)
             async_wrapped = wrapped._mcp_async_wrapper
 
-            result = asyncio.run(async_wrapped(__cli_raw=True))
+            result = json.loads(asyncio.run(async_wrapped(json=True)).content[0].text)
 
             assert result["success"] is True
             assert result["thread"] != caller_thread
@@ -1168,9 +1169,9 @@ class TestRecordingToolDecorator:
             wrapped = dec(forecast_optimize_hints)
             async_wrapped = wrapped._mcp_async_wrapper
 
-            result = asyncio.run(async_wrapped(__cli_raw=True))
+            result = asyncio.run(async_wrapped(json=True))
 
-            assert result == {"success": True}
+            assert json.loads(result.content[0].text) == {"success": True}
         finally:
             tools._ORIG_TOOL_DECORATOR = original
             if previous is None:

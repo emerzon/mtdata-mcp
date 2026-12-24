@@ -8,6 +8,7 @@ from typing import Any, Collection, Mapping, Optional
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
+from mcp.types import CallToolResult
 from pydantic import BaseModel, ValidationError
 
 from ..utils.coercion import parse_bool_like
@@ -35,7 +36,7 @@ _KNOWN_AS = {
 
 
 class ToolServer(FastMCP):
-    async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
+    async def call_tool(self, name: str, arguments: dict[str, Any]) -> CallToolResult:
         """Hand a tool what the client sent, and nothing else.
 
         The library would drop names that the tool does not have, and with ``sl`` the stop of an order. It would also
@@ -58,7 +59,7 @@ class ToolServer(FastMCP):
         except ValueError as exc:
             as_json = parse_bool_like(arguments.get("json")) is True
             raise ToolError(answer_text({**refusal(exc, operation=name), **details}, as_json=as_json)) from None
-        return tool.fn_metadata.convert_result(await tool.fn(**given))
+        return await tool.fn(**given)
 
 
 def _checked_values(declared: type[BaseModel], given: Mapping[str, Any]) -> dict[str, Any]:

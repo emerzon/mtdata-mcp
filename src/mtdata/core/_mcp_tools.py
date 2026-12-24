@@ -22,6 +22,7 @@ from typing import (
 )
 
 import anyio
+from mcp.types import CallToolResult, TextContent
 from pydantic import BaseModel, Field, ValidationError
 
 from mtdata.shared.error_envelope import (
@@ -29,6 +30,7 @@ from mtdata.shared.error_envelope import (
     log_transport_exception,
     normalize_error_payload,
 )
+from mtdata.shared.execution_logging import infer_result_success
 from mtdata.shared.output_contract import (
     OutputContractState,
     apply_output_verbosity,
@@ -1951,7 +1953,8 @@ def _recording_tool_decorator(*dargs, **dkwargs):  # type: ignore[override]  # n
         return cleaned
 
     def _wrap(func):  # noqa: C901
-        def _invoke_wrapped(*a, **kw):
+        def _invoke_wrapped(*a, **kw) -> tuple[Any, bool]:
+            """Run the tool. Return its answer, and whether the caller wants it as JSON."""
             operation = getattr(func, "__name__", "tool")
             raw_output = kw.pop("__cli_raw", False)
             json_output = kw.pop("json", False)
@@ -1996,7 +1999,7 @@ def _recording_tool_decorator(*dargs, **dkwargs):  # type: ignore[override]  # n
             if raw_output and isinstance(out, dict) and contract_state.detail == "full":
                 out = attach_success_guidance(out, tool_name=operation)
             if raw_output:
-                return out
+                return out, True
 
             public_out = shape_public_tool_output(
                 out,
@@ -2005,12 +2008,20 @@ def _recording_tool_decorator(*dargs, **dkwargs):  # type: ignore[override]  # n
                 output_fields=output_fields,
             )
 
-            return public_out if contract_state.json else answer_text(public_out, as_json=False)
+            return public_out, contract_state.json
 
         @_wraps(func)
         def _wrapped(*a, **kw):
             with ensure_request_id_scope():
-                return _invoke_wrapped(*a, **kw)
+                answer, as_json = _invoke_wrapped(*a, **kw)
+            return answer if as_json else answer_text(answer, as_json=False)
+
+        def _mcp_result(*a, **kw) -> CallToolResult:
+            answer, as_json = _invoke_wrapped(*a, **kw)
+            return CallToolResult(
+                content=[TextContent(type="text", text=answer_text(answer, as_json=as_json))],
+                isError=not infer_result_success(answer),
+            )
 
         try:
             cleaned = _sanitize_annotations(func)
@@ -2041,7 +2052,7 @@ def _recording_tool_decorator(*dargs, **dkwargs):  # type: ignore[override]  # n
             """Run the tool in a thread, so that the server can answer other requests meanwhile."""
             call = begin_client_call()
             with ensure_request_id_scope() as request_id:
-                worker = asyncio.create_task(asyncio.to_thread(_wrapped, *a, **kw))
+                worker = asyncio.create_task(asyncio.to_thread(_mcp_result, *a, **kw))
                 try:
                     return await asyncio.shield(worker)
                 except asyncio.CancelledError:
@@ -2051,7 +2062,7 @@ def _recording_tool_decorator(*dargs, **dkwargs):  # type: ignore[override]  # n
                     with anyio.CancelScope(shield=True):
                         await asyncio.wait({worker})
                     if call.reached_broker:
-                        outcome = " ".join(str(worker.exception() or worker.result()).split())
+                        outcome = " ".join(str(worker.exception() or worker.result().content[0].text).split())
                         logger.warning(
                             "operation=%s request_id=%s The client gave up on this call after its request had gone to "
                             "the broker, and does not know the outcome: %.500s",
