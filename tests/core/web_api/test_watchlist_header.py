@@ -29,7 +29,9 @@ def providers(monkeypatch):
     ).to_dict()
     answer = {
         "success": True, "symbol": "EURUSD", "impact_news": [], "upcoming_events": [release],
-        "related_news": [headline("ECB keeps rates", 1, relevance_score=0.9), headline("Euro PMI up", 2, relevance_score=0.8)],
+        "related_news": [
+            headline("ECB keeps rates", 1, relevance_score=0.9), headline("Euro PMI up", 2, relevance_score=0.8),
+        ],
         "general_news": [headline(f"Shares today {number}", number + 1) for number in range(5)],
     }
     monkeypatch.setattr("mtdata.core.news.fetch_unified_news", lambda **_: answer)

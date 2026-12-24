@@ -21,7 +21,7 @@ React + Vite + Tailwind single-page app for chart visualization and forecast int
 | `src/components/WorkspacePanelShell.tsx` | Shared workspace drawer/sheet chrome + Escape/backdrop dismissal |
 | `src/components/ForecastPanel.tsx` | Price / volatility / backtest drawer/sheet (Esc to close) |
 | `src/components/IdeaPanel.tsx` | Preview-only trade-idea compose + send-to-chart |
-| `src/components/RadarPanel.tsx` | Persistent watchlist + session strip |
+| `src/components/RadarPanel.tsx` | Persistent watchlist, with the account and the news above it |
 | `src/components/ToolsRunnerPanel.tsx` | Schema-driven discovery + invoke for all MCP tools |
 | `src/components/ModelsBrowser.tsx` | Discoverable `GET /models` list |
 | `src/components/OHLCChart.tsx` | lightweight-charts candlestick surface |

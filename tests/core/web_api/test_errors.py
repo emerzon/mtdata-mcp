@@ -145,10 +145,15 @@ def test_the_code_decides_about_the_status(code, status):
     ("/volume-profile", {"bucket_size": "nan"}),
     ("/history", {"start": "2026-02-01", "end": "2026-01-01"}),
     ("/history", {"denoise_method": "sma", "denoise_params": "window=-1"}),
+    ("/history", {"denoise_method": "l1_trend"}), ("/forecast/price", {"denoise": {"method": "l1_trend"}}),
+    ("data_fetch_candles", {"denoise": "l1_trend"}),
     ("/history", {"denoise_params": "window=5"}),
 ])
 def test_wrong_input_is_422(broker, client, path, wrong):
-    """21 symbols were called not found, a window of nan an internal error, and settings without a filter ignored."""
+    """21 symbols were called not found, a window of nan an internal error, and settings without a filter ignored.
+
+    A filter that needs the consent to use later bars was a 400 or a 422, depending on the route.
+    """
     assert _ask(client, path, **wrong).status_code == 422
 
 

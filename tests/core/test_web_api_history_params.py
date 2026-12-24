@@ -264,7 +264,7 @@ def test_history_labels_explicit_epoch_timestamps_as_utc_seconds() -> None:
     assert mock_fetch.call_args.kwargs["time_as_epoch"] is True
 
 
-def test_history_non_causal_denoise_without_opt_in_returns_400() -> None:
+def test_history_non_causal_denoise_without_opt_in_returns_422() -> None:
     """l1_trend (and peers) must not 500 when causality opt-in is missing."""
     from fastapi import HTTPException
 
@@ -293,7 +293,7 @@ def test_history_non_causal_denoise_without_opt_in_returns_400() -> None:
             raised = exc
 
     assert raised is not None
-    assert raised.status_code == 400
+    assert raised.status_code == 422
     detail = raised.detail
     assert isinstance(detail, dict)
     assert detail.get("code") == "denoise_non_causal_requires_opt_in" or (

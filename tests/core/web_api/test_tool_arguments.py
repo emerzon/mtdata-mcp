@@ -37,13 +37,14 @@ def test_a_wrong_choice_or_number_is_refused(broker, client, name, wrong):
 
 
 @pytest.mark.parametrize(("name", "arguments", "text"), [
-    ("support_resistance_levels", {"symbol": "BTCUSD", "timeframe": "H5"}, "Invalid request. timeframe: Input should be 'M"),
-    ("trade_stress_test", {}, "Invalid request. Provide shocks as "),
+    ("support_resistance_levels", {"symbol": "BTCUSD", "timeframe": "H5"}, "timeframe: Input should be 'M1', "),
+    ("trade_stress_test", {}, "Provide shocks as "),
 ])
 def test_the_text_leaves_out_the_jargon_of_pydantic(client, name, arguments, text):
     """It began with "timeframe.literal['M1','M2', ...]:" and with ": Value error, "."""
     response = _call(client, name, **arguments)
-    assert response.status_code == 422 and response.json()["error"].startswith(text), response.text
+    assert response.status_code == 422, response.text
+    assert response.json()["error"].startswith(f"Invalid request. {text}")
 
 
 @pytest.mark.parametrize(("name", "arguments"), [
