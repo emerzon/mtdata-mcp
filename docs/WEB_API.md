@@ -134,16 +134,18 @@ status follows from `error_code`, in the same way on every route:
 
 | Status | Meaning |
 |--------|---------|
-| 400 | The tool could not do it, for example because there is too little history. |
+| 400 | The tool could not do it, for example because there is too little history or it does not know the method. |
 | 401, 403 | The token or the address of the caller is missing or wrong, see [Authentication](#authentication). |
 | 404 | No such symbol, ticket, model, or tool, or no levels found. |
 | 409 | An order with the same `Idempotency-Key` is still running. |
-| 422 | Wrong input, such as an unknown choice or too many symbols. `details.issues` lists the fields. A misspelt name is refused, too, and the text names the valid ones. |
+| 422 | Wrong input, such as a number outside its limits or too many symbols. `details.issues` lists the fields. A misspelt name is refused, too, and the text names the valid ones. |
 | 500 | A bug. The server log has the cause under the `request_id`. |
 | 501 | A Python package that the method needs is not installed. |
 | 502 | A provider of news, calendars, or options failed. |
 | 503 | MetaTrader is closed or has no quote. Try again later. |
 | 504 | Something took too long. |
+
+After a 400 or 422, read `error` and change the request. Repeating it as it is rarely helps.
 
 ## Endpoints
 
@@ -408,9 +410,10 @@ Generate price forecasts.
   learn from, but not both. Without an `end`, the period runs to the latest
   closed bar.
 - `async_mode=true` trains the model in the background and answers at once with
-  HTTP 202 and a `task_id`. The tool `forecast_task_wait` then returns the
-  forecast as `forecast_answer`. If the same model is being trained already,
-  you get the task of the earlier request.
+  HTTP 202 and a `task_id`. It needs the [token as a Bearer header](#authentication).
+  The tool `forecast_task_wait` then returns the forecast as `forecast_answer`.
+  If the same model is being trained already, you get the task of the earlier
+  request.
 - `model_id` reuses a compatible stored artifact instead of training a new
   one. Use `detail=full` when you need model and runtime diagnostics.
 
@@ -510,14 +513,17 @@ again. Then `success` is `false`, and `result` says what is known:
   `trade_history` before you do anything else.
 
 Statuses 502, 503, and 504, which many HTTP libraries repeat by themselves, mean
-for an order that nothing was sent.
+for an order that nothing was sent. If a proxy stands between you and the server,
+it may use them for other reasons, so do not send orders through it without a key.
 
 **Give each live order a key of its own.** If the connection breaks before you
 have the answer, the order goes out all the same, and you cannot know. Send the
 header `Idempotency-Key` with any text that you use for this order only, and
 repeat the request with the same key: you then get the first result, in
 `original_outcome`, instead of a second order. HTTP 409 means that the first
-request is still running, so ask again in a moment. The same key with other
+request is still running, so ask again in a moment. If the 409 stays, the server
+stopped in the middle of the order: look at your positions and orders, and use a
+new key only if it was not carried out. The same key with other
 `arguments` is refused. The argument `idempotency_key` does the same and counts
 if you send both. Keys work for `trade_place`, `trade_modify`, and
 `trade_close`, and are kept for [24 hours](ENV_VARS.md).
@@ -531,9 +537,9 @@ tools use `error_code=tool_not_found`, and long-running tools that the route omi
 get 403. All other statuses are those of the [table above](#response-style). The
 wrapper never reports `success=true` around a failed domain result.
 
-`forecast_task_wait` answers 200 with `status=running` if the task goes on after
-the wait, which takes 60 seconds at most. Call it again until the status is
-`completed`, `failed`, or `cancelled`.
+`forecast_task_wait` answers 200 with `status=running` or `pending` if the task
+goes on after the wait, which takes 60 seconds at most. Call it again until the
+status is `completed`, `failed`, or `cancelled`.
 
 #### `POST /api/backtest`
 [Test forecast methods on past prices](forecast/BACKTESTING.md). Only `symbol` is required.
