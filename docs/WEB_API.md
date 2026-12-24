@@ -56,7 +56,7 @@ mutation-capable tool requires a configured `WEBAPI_AUTH_TOKEN` and a matching
 Loopback location, `X-API-Key`, and `"confirm": true` do not replace that
 credential. The same holds for a forecast with `async_mode=true`, because it
 trains a model in the background like `forecast_train`. Other forecasts need no
-token, although they may keep a trained model in the
+token, also if `model_cache=reuse` keeps the model that they train in the
 [model store](FORECAST.md#background-training--model-store) for later requests.
 
 While no token is configured, the API answers only requests that name this computer:
