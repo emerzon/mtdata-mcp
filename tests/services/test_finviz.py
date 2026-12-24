@@ -526,8 +526,8 @@ class TestFinvizTools:
         assert result["units"] == {
             "perf_day_pct": "percent (1.0 = 1%)"
         }
-        assert result["meta"]["tool"] == "finviz_futures"
-        assert "request" not in result["meta"]
+        # The frame around all tools adds the public name.
+        assert "meta" not in result
 
     @patch("mtdata.core.finviz.news.get_stock_news")
     def test_finviz_news_rejects_zero_limit(self, mock_get_news):

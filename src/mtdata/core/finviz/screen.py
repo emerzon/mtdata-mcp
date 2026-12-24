@@ -19,7 +19,6 @@ from mtdata.core.finviz.common import (
     _add_finviz_price_age,
     _append_finviz_warning,
     _apply_finviz_pagination_contract,
-    _build_tool_contract_meta,
     _coerce_finviz_offset,
     _compact_finviz_screen_row,
     _finviz_error_payload,
@@ -594,8 +593,6 @@ def _screen_payload(result: Dict[str, Any], *, limit: int, detail: str) -> Dict[
         out["units"] = units
     if "change_pct" in shown:
         out["change_pct_basis"] = "delayed_price_vs_previous_close"
-    if detail_mode == "full":
-        out["meta"] = _build_tool_contract_meta(tool="finviz_screen", request={})
     return out
 
 

@@ -103,16 +103,6 @@ def finviz_percent_value(
     return parsed if decimals is None else round(parsed, decimals)
 
 
-def values_equivalent(lhs: Any, rhs: Any) -> bool:
-    """Compare two values for near-equality, preferring numeric comparison."""
-    left_num = to_float_or_none(lhs)
-    right_num = to_float_or_none(rhs)
-    if left_num is not None and right_num is not None:
-        scale = max(1.0, abs(left_num), abs(right_num))
-        return abs(left_num - right_num) <= (1e-9 * scale)
-    return lhs == rhs
-
-
 def crypto_day_week_identical(
     rows: List[Dict[str, Any]],
     *,
@@ -140,6 +130,5 @@ def crypto_day_week_identical(
 __all__ = [
     "to_float_or_none",
     "finviz_percent_value",
-    "values_equivalent",
     "crypto_day_week_identical",
 ]

@@ -189,19 +189,6 @@ def parse_finviz_date_only_token(value: Any) -> Optional[datetime.date]:
         return None
 
 
-def finviz_timestamp_is_date_only(
-    value: Any,
-    parsed: Optional[datetime.datetime] = None,
-) -> bool:
-    """True when the provider token carries date-only, rather than clock, precision.
-
-    ``parsed`` remains accepted for compatibility, but its UTC wall clock cannot
-    establish source precision: a real evening New York timestamp can convert to
-    midnight UTC.
-    """
-    return parse_finviz_date_only_token(value) is not None
-
-
 def normalize_finviz_dates_in_rows(
     rows: List[Dict[str, Any]], *keys: str
 ) -> List[Dict[str, Any]]:
@@ -312,7 +299,6 @@ __all__ = [
     "parse_finviz_publication_date",
     "parse_finviz_datetime",
     "parse_finviz_date_only_token",
-    "finviz_timestamp_is_date_only",
     "finviz_earnings_period_window",
     "parse_finviz_earnings_date",
     "resolve_date_range",

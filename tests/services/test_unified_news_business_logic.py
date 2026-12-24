@@ -979,10 +979,8 @@ def test_finviz_real_timestamps_at_utc_midnight_are_not_date_only(
     raw_value,
     expected_utc,
 ) -> None:
-    parsed = svc.parse_finviz_datetime(raw_value)
-
-    assert parsed == expected_utc
-    assert svc.finviz_timestamp_is_date_only(raw_value, parsed) is False
+    assert svc.parse_finviz_datetime(raw_value) == expected_utc
+    assert svc.parse_finviz_date_only_token(raw_value) is None
 
 
 @pytest.mark.parametrize(
@@ -995,9 +993,7 @@ def test_finviz_real_timestamps_at_utc_midnight_are_not_date_only(
     ],
 )
 def test_finviz_explicit_date_tokens_remain_date_only(raw_value) -> None:
-    parsed = svc.parse_finviz_datetime(raw_value)
-
-    assert svc.finviz_timestamp_is_date_only(raw_value, parsed) is True
+    assert str(svc.parse_finviz_date_only_token(raw_value)) == "2026-01-15"
 
 
 def test_finviz_general_news_preserves_yearless_date_precision(monkeypatch) -> None:

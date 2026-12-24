@@ -45,9 +45,6 @@ from .finviz.dates import (
     parse_finviz_datetime,
     parse_finviz_publication_date,
 )
-from .finviz.dates import (
-    finviz_timestamp_is_date_only as finviz_timestamp_is_date_only,
-)
 from .finviz.utils import finviz_calendar_impact, finviz_percent_value
 from .news_embeddings import get_news_embedding_service
 from .news_service import get_mt5_news

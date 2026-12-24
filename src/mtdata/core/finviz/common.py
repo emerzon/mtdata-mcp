@@ -813,16 +813,8 @@ def _normalize_finviz_market_payload(  # noqa: C901
         limitations["contract_identity"] = "expiry_exchange_and_roll_basis_unavailable"
     if limitations:
         out["data_limitations"] = limitations
-    if detail_mode == "full":
-        out["meta"] = _build_tool_contract_meta(
-            tool=tool,
-            request=request,
-            stats={
-                "available": len(rows),
-                "returned": len(output_rows),
-                "filtered_non_forex": filtered_non_forex if rows_key == "pairs" else None,
-            },
-        )
+    if detail_mode == "full" and rows_key == "pairs":
+        out["meta"] = {"stats": {"filtered_non_forex": filtered_non_forex}}
     return out
 
 
@@ -933,28 +925,6 @@ def _apply_finviz_pagination_contract(
     for field in _FINVIZ_FLAT_PAGINATION_FIELDS:
         out.pop(field, None)
     out["pagination"] = pagination
-    return out
-
-
-def _build_tool_contract_meta(
-    *,
-    tool: str,
-    request: Dict[str, Any],
-    stats: Optional[Dict[str, Any]] = None,
-    pagination: Optional[Dict[str, Any]] = None,
-    legends: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
-    out: Dict[str, Any] = {"tool": tool}
-    if stats:
-        out["stats"] = {
-            key: value for key, value in stats.items() if value is not None
-        }
-    if pagination:
-        out["pagination"] = {
-            key: value for key, value in pagination.items() if value is not None
-        }
-    if legends:
-        out["legends"] = legends
     return out
 
 
