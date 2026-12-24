@@ -402,13 +402,22 @@ On Windows, a pre-built wheel is available. On Linux, you may need build tools (
 
 ### Finviz Errors
 
-**Symptom:** `news`, `calendar`, `equity_profile`, `screener`, or `asset_performance` return empty Finviz-backed data or connection errors.
+**Symptom:** `calendar`, `equity_profile`, `screener`, `asset_performance`, or a provider page of `news` answers with an error.
 
-**Possible causes:**
-- Network/firewall blocking finviz.com
-- Rate limiting (finviz throttles rapid requests)
+An answer without rows is not a fault: Finviz really lists nothing for your
+question. If a page does not come or cannot be read, you get an error instead,
+and its `error_code` tells you why:
 
-**Note:** `finvizfinance` is a core dependency — it is installed automatically with `pip install -e .`. If you see an import error, your install may be incomplete; reinstall with `pip install -e .` or `pip install -r requirements.txt`. Finviz data is US equities only and delayed 15–20 minutes.
+| `error_code` | What happened | What to do |
+|--------------|---------------|------------|
+| `finviz_parse_error`, `finviz_endpoint_moved`, `dependency_missing` | Finviz changes its pages now and then, and the installed packages do not know the new ones. | Compare the version in `pip show finvizfinance` with the one in `pyproject.toml`. Then update from the repository root: `git pull`, `pip install -e .` |
+| `finviz_provider_blocked` | Finviz takes your requests for those of a robot. | Wait a few minutes. A VPN or proxy makes this more likely. |
+| `finviz_rate_limited` | Too many requests in a short time. | Wait for `retry_after_seconds`. |
+| `finviz_connection_error`, `finviz_timeout` | finviz.com cannot be reached. | Check the internet connection and the firewall. |
+| `finviz_symbol_not_found`, `finviz_unsupported_symbol` | The symbol is not a share listed in the US. | Pass the US ticker, such as `AAPL`. |
+
+Right after Finviz has changed its pages, there may be no update yet. The data
+from your broker do not depend on Finviz, so all other tools keep working.
 
 ### Optuna or cmaes Not Available
 
@@ -446,7 +455,7 @@ These models require PyTorch and a NeuralForecast dependency stack compatible wi
 | Wrong timestamps | Check the payload `timezone`, set `CLIENT_TZ=UTC`, and verify that request inputs identify the intended absolute instant |
 | Command slow | Reduce `--limit`, use faster method |
 | QuantLib import error | `pip install QuantLib` |
-| Finviz empty data | Check network / firewall (finvizfinance is pre-installed) |
+| Finviz error | Look at `error_code`: [Finviz Errors](#finviz-errors) |
 | Optuna not found | `pip install -e .` from the repository root |
 | Neural models unavailable | Use `forecast_list_methods --json`; NeuralForecast needs `ray` Windows cp314 wheels (not published yet) |
 

@@ -294,8 +294,11 @@ mtdata-cli news --view market --source finviz --news-type news --json
 mtdata-cli news --view market --source finviz --news-type blogs --json
 ```
 
-`--view ticker` needs a symbol. `--page` is the provider page for ticker and
-market views. Full contract: [NEWS.md](NEWS.md).
+`--view ticker` needs a symbol. Not every headline on a company's page is about
+that company, so `relevance_basis` says why it is there: it has the company's
+name (`headline_company_name`) or ticker (`headline_symbol_token`), or Finviz
+only lists it there. `--page` is the provider page for ticker and market views.
+Full contract: [NEWS.md](NEWS.md).
 
 ---
 
