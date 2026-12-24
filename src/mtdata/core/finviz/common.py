@@ -168,6 +168,26 @@ def _run_logged_tool(operation: str, fields: Dict[str, Any], fn: Callable[[], Di
     return run_logged_operation(logger, operation=operation, func=fn, **fields)
 
 
+def _run_company_tool(
+    operation: str,
+    symbol: str,
+    fetch: Callable[[str], Dict[str, Any]],
+    show: Callable[[Dict[str, Any]], Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Read one part of a company's page and let ``show`` turn it into the answer."""
+
+    def _run() -> Dict[str, Any]:
+        ticker, error = _require_equity_symbol(symbol, tool_name=operation)
+        if error is not None:
+            return error
+        result = fetch(ticker)
+        if result.get("success"):
+            result = show(result)
+        return _attach_finviz_symbol_identity(result, requested_symbol=symbol, finviz_ticker=ticker)
+
+    return _run_logged_tool(operation, {"symbol": symbol}, _run)
+
+
 _FINVIZ_MARKET_KEY_ALIASES = {"perf_half": "perf_half_year"}
 
 

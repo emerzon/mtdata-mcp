@@ -175,11 +175,12 @@ def get_stock_news(symbol: str, limit: int = 20, page: int = 1) -> Dict[str, Any
     ticker, rows = _company(symbol, "news")
     if not rows:
         raise FinvizNoData(f"Finviz lists no news for {ticker}.")
-    news, total, _limit, page, pages = paginate_finviz_records(rows, limit=limit, page=page)
+    news, total, limit, page, pages = paginate_finviz_records(rows, limit=limit, page=page)
     return {
         "symbol": ticker,
         "count": len(news),
         "total": total,
+        "limit": limit,
         "page": page,
         "pages": pages,
         "news": _strip_string_fields_in_rows(news, "Title", "Source", "Date", "Link"),
@@ -187,20 +188,12 @@ def get_stock_news(symbol: str, limit: int = 20, page: int = 1) -> Dict[str, Any
 
 
 @_answer("insider_trades", company=True)
-def get_stock_insider_trades(symbol: str, limit: int = 20, page: int = 1) -> Dict[str, Any]:
+def get_stock_insider_trades(symbol: str) -> Dict[str, Any]:
     """Get the insider trades of a company with owner, role, date, transaction, price, shares and value."""
-    ticker, rows = _company(symbol, "insider_trades")
-    if not rows:
+    ticker, trades = _company(symbol, "insider_trades")
+    if not trades:
         raise FinvizNoData(f"Finviz lists no insider trades for {ticker}.")
-    trades, total, _limit, page, pages = paginate_finviz_records(rows, limit=limit, page=page)
-    return {
-        "symbol": ticker,
-        "count": len(trades),
-        "total": total,
-        "page": page,
-        "pages": pages,
-        "insider_trades": normalize_finviz_dates_in_rows(trades, "Date"),
-    }
+    return {"symbol": ticker, "insider_trades": normalize_finviz_dates_in_rows(trades, "Date")}
 
 
 @_answer("ratings", company=True)
@@ -209,7 +202,7 @@ def get_stock_ratings(symbol: str) -> Dict[str, Any]:
     ticker, ratings = _company(symbol, "ratings")
     if not ratings:
         raise FinvizNoData(f"Finviz lists no ratings for {ticker}.")
-    return {"symbol": ticker, "count": len(ratings), "ratings": ratings}
+    return {"symbol": ticker, "ratings": ratings}
 
 
 @_answer("peers", company=True)
@@ -265,11 +258,12 @@ def get_general_news(news_type: str = "news", limit: int = 20, page: int = 1) ->
     rows = news_page()[kind]
     if not rows:
         raise FinvizNoData(f"Finviz lists no {kind} at the moment.")
-    items, total, _limit, page, pages = paginate_finviz_records(rows, limit=limit, page=page)
+    items, total, limit, page, pages = paginate_finviz_records(rows, limit=limit, page=page)
     return {
         "type": kind,
         "count": len(items),
         "total": total,
+        "limit": limit,
         "page": page,
         "pages": pages,
         "items": _strip_string_fields_in_rows(items, "Title", "Source", "Date", "Link"),
@@ -283,11 +277,12 @@ def get_insider_activity(option: str = "latest", limit: int = 50, page: int = 1)
     if not rows:
         raise FinvizNoData(f"Finviz lists no insider trades for the table '{option}'.")
     unique = list({tuple(row.items()): row for row in rows}.values())
-    trades, total, _limit, page, pages = paginate_finviz_records(unique, limit=limit, page=page)
+    trades, total, limit, page, pages = paginate_finviz_records(unique, limit=limit, page=page)
     return {
         "option": option,
         "count": len(trades),
         "total": total,
+        "limit": limit,
         "page": page,
         "pages": pages,
         "insider_trades": normalize_finviz_dates_in_rows(trades, "Date"),

@@ -20,8 +20,7 @@ from mtdata.core.finviz.common import (
     _normalize_finviz_output_key,
     _parse_finviz_numeric_value,
     _require_equity_symbol,
-    _run_logged_tool,
-    _validate_finviz_detail,
+    _run_company_tool,
 )
 from mtdata.services.finviz import (
     get_company_name,
@@ -315,18 +314,10 @@ def finviz_fundamentals(
     an answer or by Finviz's own labels, separated by commas.
     """
 
-    def _run() -> Dict[str, Any]:
-        ticker, error = _require_equity_symbol(symbol, tool_name="finviz_fundamentals")
-        if error is not None:
-            return error
-        result = get_stock_fundamentals(ticker)
-        if result.get("success"):
-            result = _select_finviz_metrics(result, sections=sections, fields=fields, detail=detail)
-        return _attach_finviz_symbol_identity(result, requested_symbol=symbol, finviz_ticker=ticker)
+    def show(result: Dict[str, Any]) -> Dict[str, Any]:
+        return _select_finviz_metrics(result, sections=sections, fields=fields, detail=detail)
 
-    return _run_logged_tool(
-        "finviz_fundamentals", {"symbol": symbol, "sections": sections, "fields": fields, "detail": detail}, _run
-    )
+    return _run_company_tool("finviz_fundamentals", symbol, get_stock_fundamentals, show)
 
 
 def finviz_company_error(symbol: str) -> Optional[Dict[str, Any]]:
@@ -341,72 +332,24 @@ def finviz_company_error(symbol: str) -> Optional[Dict[str, Any]]:
 _FINVIZ_DESCRIPTION_COMPACT_CHARS = 600
 
 
-def _apply_finviz_description_detail(
-    result: Dict[str, Any], *, detail: str
-) -> Dict[str, Any]:
-    """Truncate a long company description for compact detail."""
-    if not isinstance(result, dict) or result.get("error"):
-        return result
-    if str(detail or "compact").strip().lower() == "full":
-        return result
-    description = result.get("description")
-    if not isinstance(description, str):
-        return result
-    full_length = len(description)
-    if full_length <= _FINVIZ_DESCRIPTION_COMPACT_CHARS:
-        return result
-    truncated = description[:_FINVIZ_DESCRIPTION_COMPACT_CHARS].rstrip()
-    sentence_cut = truncated.rfind(". ")
-    if sentence_cut >= int(_FINVIZ_DESCRIPTION_COMPACT_CHARS * 0.5):
-        truncated = truncated[: sentence_cut + 1]
-    out = dict(result)
-    out["description"] = truncated
-    out["description_truncated"] = True
-    out["description_full_length"] = full_length
-    out["detail_hint"] = "Use --detail full for the complete description."
-    return out
+def finviz_description(symbol: str, detail: DetailLiteral = "compact") -> Dict[str, Any]:
+    """Get the description of a US company, in compact detail its first 600 characters up to the end of a sentence."""
 
+    def show(result: Dict[str, Any]) -> Dict[str, Any]:
+        text = result.pop("description")
+        length = len(text)
+        if normalize_output_verbosity_detail(detail) == "full" or length <= _FINVIZ_DESCRIPTION_COMPACT_CHARS:
+            return {**result, "text": text}
+        text = text[:_FINVIZ_DESCRIPTION_COMPACT_CHARS].rstrip()
+        sentence_end = text.rfind(". ")
+        if sentence_end >= _FINVIZ_DESCRIPTION_COMPACT_CHARS // 2:
+            text = text[: sentence_end + 1]
+        return {
+            **result,
+            "text": text,
+            "description_truncated": True,
+            "description_full_length": length,
+            "detail_hint": "Use --detail full for the complete description.",
+        }
 
-def finviz_description(
-    symbol: str,
-    detail: DetailLiteral = "compact",  # type: ignore
-) -> Dict[str, Any]:
-    """
-    Get company business description for a US stock.
-
-    Parameters
-    ----------
-    symbol : str
-        Stock ticker symbol (e.g., AAPL, TSLA)
-    detail : str
-        Output detail: compact (default) truncates a long description for token
-        efficiency; full returns the complete text.
-
-    Returns
-    -------
-    dict
-        Company description text
-    """
-    def _run() -> Dict[str, Any]:
-        detail_error = _validate_finviz_detail(detail, operation="finviz_description")
-        if detail_error is not None:
-            return detail_error
-        symbol_norm, error = _require_equity_symbol(
-            symbol,
-            tool_name="finviz_description",
-        )
-        if error is not None:
-            return error
-        return _attach_finviz_symbol_identity(
-            _apply_finviz_description_detail(
-                get_stock_description(symbol_norm), detail=detail
-            ),
-            requested_symbol=symbol,
-            finviz_ticker=symbol_norm,
-        )
-
-    return _run_logged_tool(
-        "finviz_description",
-        {"symbol": symbol, "detail": detail},
-        _run,
-    )
+    return _run_company_tool("finviz_description", symbol, get_stock_description, show)

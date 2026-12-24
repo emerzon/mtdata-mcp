@@ -247,7 +247,7 @@ def _normalize_finviz_news_payload(
     _apply_finviz_pagination_contract(
         out,
         returned=len(normalized_items),
-        limit=limit,
+        limit=result.get("limit", limit),
         page=page_value,
         total=result.get("total"),
         total_lower_bound=result.get("total_lower_bound"),

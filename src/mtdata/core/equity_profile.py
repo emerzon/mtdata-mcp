@@ -9,6 +9,7 @@ from pydantic import Field
 
 from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.execution_logging import run_logged_operation
+from mtdata.shared.output_contract import normalize_output_verbosity_detail
 
 from ..services.research.capabilities import EQUITY_PROFILE, FinvizResearchSourcePin
 from ..services.research.errors import finviz_only_source_error
@@ -30,9 +31,35 @@ _FUNDAMENTAL_SECTIONS = frozenset(
         "all",
     }
 )
-_EXTRA_SECTIONS = frozenset({"description", "ratings", "peers", "insider"})
-_VALID_SECTIONS = _FUNDAMENTAL_SECTIONS | _EXTRA_SECTIONS
+_ROW_SECTIONS = frozenset({"ratings", "peers", "insider"})
+_VALID_SECTIONS = _FUNDAMENTAL_SECTIONS | _ROW_SECTIONS | {"description"}
 _DEFAULT_SECTIONS = ("summary",)
+_DEFAULT_ROWS = 5
+
+
+def _refuse_unused_parameters(
+    sections: tuple[str, ...], *, fields: Optional[str], limit: int, offset: int
+) -> Optional[Dict[str, Any]]:
+    """Return an error if a parameter would change nothing in the chosen sections."""
+    unused = []
+    if not _ROW_SECTIONS.intersection(sections):
+        unused += [name for name, given in (("limit", limit != _DEFAULT_ROWS), ("offset", offset != 0)) if given]
+    metrics = _FUNDAMENTAL_SECTIONS.intersection(sections)
+    # Single metrics take the place of a section, so it must not be one that was chosen for its own metrics.
+    if fields is not None and (not metrics or metrics - {"summary", "all"}):
+        unused.append("fields")
+    if not unused:
+        return None
+    return build_error_payload(
+        f"The sections {', '.join(sections)} do not use {', '.join(unused)}.",
+        code="incompatible_parameters",
+        operation="equity_profile",
+        details={"invalid": unused, "sections": list(sections)},
+        remediation=(
+            "limit and offset page the sections ratings, peers, and insider. fields picks single metrics in place of "
+            "the section summary. Drop the listed parameters, or choose the sections that use them."
+        ),
+    )
 
 
 def _fetch_finviz_profile(
@@ -43,7 +70,6 @@ def _fetch_finviz_profile(
     fields: Optional[str],
     limit: int,
     offset: int,
-    page: int,
 ) -> Dict[str, Any]:
     from . import finviz as finviz_impl
 
@@ -62,22 +88,17 @@ def _fetch_finviz_profile(
                 code="provider_unavailable", operation=f"finviz_{section}",
             )
 
-    fund_sections = [item for item in sections if item in _FUNDAMENTAL_SECTIONS]
-    if fund_sections:
-        fetch("fundamentals", finviz_impl.finviz_fundamentals, detail=detail, sections=fund_sections, fields=fields)
+    metrics = [item for item in sections if item in _FUNDAMENTAL_SECTIONS]
+    if metrics:
+        fetch("fundamentals", finviz_impl.finviz_fundamentals, sections=metrics, fields=fields, detail=detail)
     if "description" in sections:
         fetch("description", finviz_impl.finviz_description, detail=detail)
     if "ratings" in sections:
-        fetch(
-            "ratings", finviz_impl.finviz_ratings,
-            detail="full" if detail == "full" else "compact",
-            limit=limit,
-            offset=offset,
-        )
+        fetch("ratings", finviz_impl.finviz_ratings, limit=limit, offset=offset, detail=detail)
     if "peers" in sections:
-        fetch("peers", finviz_impl.finviz_peers, detail=detail, limit=limit, offset=offset)
+        fetch("peers", finviz_impl.finviz_peers, limit=limit, offset=offset)
     if "insider" in sections:
-        fetch("insider", finviz_impl.finviz_insider, limit=limit, page=page, detail=detail)
+        fetch("insider", finviz_impl.finviz_insider, limit=limit, offset=offset, detail=detail)
     return payloads
 
 
@@ -109,19 +130,17 @@ def _profile_section_error(key: str, payload: Any) -> Optional[Dict[str, Any]]:
     if isinstance(payload, dict) and payload:
         if payload.get("error") or payload.get("success", True) is not True or payload.get("status") in ("error", "failed"):
             return {**payload, "success": False, "error": payload.get("error") or f"{key} section failed."}
-        if key == "fundamentals":
-            if isinstance(payload.get(key), dict):
-                return None
-        elif key == "description":
-            text = payload.get("text", payload.get(key))
-            if isinstance(text, str) and text.strip():
-                return None
-        elif isinstance(payload.get("items", payload.get(key)), list):
+        content, kind = {"fundamentals": ("fundamentals", dict), "description": ("text", str)}.get(key, ("items", list))
+        if isinstance(payload.get(content), kind):
             return None
     return build_error_payload(
         f"Invalid {key} section from the equity profile provider.",
         code="equity_profile_invalid_section", operation=f"finviz_{key}",
     )
+
+
+# What is the same for all sections of a company stands once at the top.
+_COMPANY_FIELDS = ("symbol", "requested_symbol", "finviz_ticker", "data_fetched_at")
 
 
 def _compose_profile(
@@ -169,33 +188,14 @@ def _compose_profile(
             }
         )
     for key, payload in successful.items():
-        if isinstance(payload, dict):
-            if key == "fundamentals":
-                # Fundamentals and their units/projection metadata always occupy
-                # the same root paths, including when another section fails.
-                out.update({field: value for field, value in payload.items() if field not in out})
-            else:
-                section = {
-                    field: value
-                    for field, value in payload.items()
-                    if field not in {"success", "symbol", "requested_symbol", key}
-                }
-                content_key = "text" if key == "description" else "items"
-                section[content_key] = payload.get(content_key, payload.get(key))
-                if "row_key" in section:
-                    section["row_key"] = content_key
-                out[key] = section
-            if out.get("symbol") in (None, "") and payload.get("symbol"):
-                out["symbol"] = payload["symbol"]
-            if (
-                out.get("requested_symbol") in (None, "")
-                and payload.get("requested_symbol")
-            ):
-                out["requested_symbol"] = payload["requested_symbol"]
-            if out.get("data_fetched_at") in (None, "") and payload.get(
-                "data_fetched_at"
-            ):
-                out["data_fetched_at"] = payload["data_fetched_at"]
+        if key == "fundamentals":
+            # Metrics and their units stand at the same places, whatever other sections there are.
+            out.update({field: value for field, value in payload.items() if field not in out})
+            continue
+        for field in _COMPANY_FIELDS:
+            if field in payload:
+                out.setdefault(field, payload[field])
+        out[key] = {field: value for field, value in payload.items() if field not in {"success", *_COMPANY_FIELDS}}
     return out
 
 
@@ -214,20 +214,16 @@ def equity_profile(
     ] = "summary",
     fields: Annotated[
         Optional[str],
-        Field(description="Optional fundamentals field projection."),
+        Field(description="Single metrics in place of the summary, for example pe_ratio,rsi_14."),
     ] = None,
     limit: Annotated[
         int,
         Field(ge=1, description="Row cap for ratings, peers, and insider."),
-    ] = 5,
+    ] = _DEFAULT_ROWS,
     offset: Annotated[
         int,
-        Field(ge=0, description="Row offset for ratings and peers."),
+        Field(ge=0, description="Row offset for ratings, peers, and insider."),
     ] = 0,
-    page: Annotated[
-        int,
-        Field(ge=1, description="One-based page for insider rows."),
-    ] = 1,
     detail: DetailLiteral = "compact",
     source: Annotated[
         FinvizResearchSourcePin,
@@ -247,6 +243,9 @@ def equity_profile(
         parsed = _parse_sections(sections)
         if isinstance(parsed, dict):
             return parsed
+        unused = _refuse_unused_parameters(parsed, fields=fields, limit=limit, offset=offset)
+        if unused is not None:
+            return unused
         pin_error = finviz_only_source_error(
             source,
             capability=EQUITY_PROFILE,
@@ -257,17 +256,13 @@ def equity_profile(
         payloads = _fetch_finviz_profile(
             symbol=symbol,
             sections=parsed,
-            detail=str(detail or "compact"),
+            detail=detail,
             fields=fields,
-            limit=int(limit),
-            offset=int(offset),
-            page=int(page),
+            limit=limit,
+            offset=offset,
         )
-        return _compose_profile(
-            payloads,
-            sections=parsed,
-            provider="finviz",
-        )
+        out = _compose_profile(payloads, sections=parsed, provider="finviz")
+        return out if out.get("error") else {**out, "detail": normalize_output_verbosity_detail(detail)}
 
     return run_logged_operation(
         logger,

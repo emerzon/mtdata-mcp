@@ -948,8 +948,8 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Exact screener filter name to describe; omit it to list filters."
     ),
     ("equity_profile", "fields"): (
-        "Comma-separated fundamental fields to return; this selects domain "
-        "data and is distinct from output_fields projection."
+        "Comma-separated metrics to return in place of the summary, e.g. "
+        "pe_ratio,rsi_14."
     ),
     ("forecast_generate", "async_mode"): (
         "Queue supported trainable forecasts in the in-process worker and return a "

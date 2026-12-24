@@ -141,8 +141,8 @@ def company_page(
 ) -> str:
     """The page of a company. ``metrics`` are (label, text) pairs, because a label can occur twice.
 
-    ``news`` rows are (time, title, source), ``trades`` are (owner, role, date, kind, price, shares, value) and
-    ``ratings`` are (date, action, firm, rating, target).
+    ``news`` rows are (time, title, source), ``trades`` are (owner, role, date, kind, price, shares, value, filing time)
+    and ``ratings`` are (date, action, firm, rating, target).
     """
     body = f'<h2 class="quote-header_ticker-wrapper_company"><a href="http://example.com">\n {name} </a></h2>'
     body += (
@@ -167,14 +167,26 @@ def company_page(
             for i, (time, title, source) in enumerate(news)
         ) + "</table>"  # fmt: skip
     if trades := list(trades):
-        header = ("Insider Trading", "Relationship", "Date", "Transaction", "Cost", "#Shares", "Value ($)")
-        body += '<table class="body-table"><tr>' + "".join(f"<th>{name}</th>" for name in header)
-        body += "<th>#Shares Total</th><th>SEC Form 4</th></tr>"
-        for i, row in enumerate(trades):
-            body += "<tr>" + "".join(f"<td>{html.escape(str(value))}</td>" for value in row)
-            body += f'<td>1,000</td><td><a href="http://www.sec.gov/{i}">Dec 23 06:31 PM</a></td></tr>'
-        body += "</table>"
+        body += '<table class="body-table">' + _trades(("Insider Trading",), [((), row) for row in trades]) + "</table>"
     return body
+
+
+def _trades(first: Sequence[str], rows: Iterable[tuple]) -> str:
+    """Rows of insider trades: ready-made cells for the ``first`` columns, then the texts of the common ones."""
+    header = (*first, "Relationship", "Date", "Transaction", "Cost", "#Shares", "Value ($)", "#Shares Total", "SEC Form 4")
+    body = "<tr>" + "".join(f"<th>{name}</th>" for name in header) + "</tr>"
+    for i, (cells, row) in enumerate(rows):
+        body += "<tr>" + "".join(cells) + "".join(f"<td>{html.escape(str(value))}</td>" for value in row[:7])
+        filed = row[7] if len(row) > 7 else "Dec 23 06:31 PM"
+        body += f'<td>1,000</td><td><a href="http://www.sec.gov/{i}">{filed}</a></td></tr>'
+    return body
+
+
+def insider_page(rows: Iterable[tuple]) -> str:
+    """The insider trades of the whole market: a ticker, then the same columns as in ``company_page``."""
+    # The text of a ticker cell holds the letter of its logo as well: "TTAK".
+    cells = [([f'<td data-boxover-ticker="{row[0]}"><span>{row[0][0]}</span>{row[0]}</td>'], row[1:]) for row in rows]
+    return f"<table><tr><th>Unrelated</th></tr></table><table>{_trades(('Ticker', 'Owner'), cells)}</table>"
 
 
 def performance_page(market: str, rows: Iterable[Dict[str, Any]]) -> str:

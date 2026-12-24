@@ -100,17 +100,22 @@ mtdata-cli equity_profile AAPL --sections valuation,ownership --json
 | Flag | Default | What it does |
 |------|---------|----------------|
 | `--sections` | `summary` | Comma-separated slices. Fundamentals: `summary`, `valuation`, `performance`, `technical`, `dividends`, `ownership`, `profile`, `all`. Extra: `description`, `ratings`, `peers`, `insider`. |
-| `--fields` | (none) | Optional fundamentals field list. Unknown names fail with `finviz_fundamentals_fields_invalid` and list `valid_values.fields`. |
-| `--limit` | `5` | Row cap for ratings, peers, and insider. |
-| `--offset` | `0` | Skip ratings/peers rows. |
-| `--page` | `1` | Insider page (one-based). |
+| `--fields` | (none) | Single metrics in place of the summary, such as `pe_ratio,rsi_14`. If none of the names is known, the error lists the valid ones. |
+| `--limit` / `--offset` | `5` / `0` | Which rows of `ratings`, `peers`, and `insider` to show. |
 | `--source` | `auto` | Adapter pin. |
+
+A flag that would change nothing is refused (`incompatible_parameters`), for
+example `--limit` without one of the three row sections.
 
 `--sections` and `--detail` are independent: `sections=all` returns every
 metric of the page in compact, too. Several fundamental slices
-(`valuation,ownership`) return the fields of all of them. Fundamentals are at
-`fundamentals`; the other slices are at `description`, `ratings`, `peers`, and
-`insider`.
+(`valuation,ownership`) return the fields of all of them.
+
+In JSON, metrics are always at `fundamentals.<field>`, whichever slices you
+combine, with their `units` at the root. The rows are at `ratings.items`,
+`peers.items`, and `insider.items`, with a `pagination` next to them, and the
+business description is at `description.text`. If one slice fails, the others
+are still there, and `section_errors` says what went wrong.
 
 Percentage metrics are JSON numbers on the `1.0 = 1%` scale and carry
 `units`. Finviz gives next year's earnings per share (EPS) twice: what
@@ -124,8 +129,14 @@ yield, for example `dividend_ttm` and `dividend_ttm_yield_pct`. Dates are
 `P/E`. If some are unknown, the others are returned with
 `partial_failure=true` and a list of `missing_fields`.
 
-Ratings targets are USD per share; `price_target_change_pct` is percentage
-points. Insider rows include owner, role, buy/sell, shares, value, and dates.
+Price targets of analysts are in US dollars per share.
+`price_target_change_pct` compares a target with the firm's previous one.
+
+Insider rows show who traded, in which role, what and when. `insider.summary`
+counts all trades that Finviz lists for the company, not only the rows shown,
+with the first and last date and the dollar totals of purchases and of sales. A
+*proposed sale* is the announcement of one (SEC Form 144), so it is counted
+apart.
 
 ---
 
@@ -394,10 +405,3 @@ warnings that only name coins not in the returned rows are dropped.
 - [GLOSSARY.md](GLOSSARY.md)
 - [SAMPLE-TRADE.md](SAMPLE-TRADE.md)
 
-Equity-profile JSON paths are stable across section combinations and partial
-failures: observations are at `fundamentals.<field>` with root `units` and
-projection metadata. Row sections use `ratings.items`, `peers.items`, and
-`insider.items`, with pagination and provenance in that section. The business
-description is at `description.text`. Consumers of older multi-section responses
-should remove the repeated `fundamentals` wrapper; consumers of standalone row
-sections should use the section's `items` path.
