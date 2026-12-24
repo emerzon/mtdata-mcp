@@ -14,9 +14,11 @@ from mtdata.core.mt5_gateway import create_mt5_gateway, mt5_connection_error
 from mtdata.services.data_service.candles import (
     _drop_incomplete_tail_df,
     _is_last_bar_forming,
-    _parse_candle_calendar_bound,
 )
-from mtdata.services.data_service.query import bar_completion_cutoff
+from mtdata.services.data_service.query import (
+    _parse_candle_calendar_bound,
+    bar_completion_cutoff,
+)
 from mtdata.shared.constants import (
     TIMEFRAME_MAP,
 )

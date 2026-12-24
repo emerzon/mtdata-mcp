@@ -19,6 +19,7 @@ from ...services.data_service.query import (
     _is_iso_date_only,
     freeze_candle_bound,
 )
+from ...shared.constants import MAX_HISTORY_BARS
 from ...utils.continuation import (
     decode_continuation_cursor,
     encode_continuation_cursor,
@@ -53,6 +54,7 @@ from ...utils.symbol import (
 from ...utils.time import (
     bar_close_epoch,
     format_datetime_utc,
+    format_epoch_utc,
     lies_in_the_future,
     present,
 )
@@ -141,18 +143,15 @@ def run_data_fetch_candles(
     gateway: Any,
     fetch_candles_impl: Any,
 ) -> Dict[str, Any]:
-    effective_limit = _effective_candle_limit(request)
+    limit = _effective_candle_limit(request)
     return run_logged_operation(
         logger,
         operation="data_fetch_candles",
         symbol=request.symbol,
         timeframe=request.timeframe,
-        limit=effective_limit,
+        limit=limit,
         func=lambda: _run_data_fetch_candles_impl(
-            request=request,
-            gateway=gateway,
-            fetch_candles_impl=fetch_candles_impl,
-            effective_limit=effective_limit,
+            request=request, gateway=gateway, fetch_candles_impl=fetch_candles_impl, limit=limit,
         ),
     )
 
@@ -268,9 +267,9 @@ def _run_data_fetch_candles_impl(
     request: DataFetchCandlesRequest,
     gateway: Any,
     fetch_candles_impl: Any,
-    effective_limit: Optional[int] = None,
+    limit: int,
 ) -> Dict[str, Any]:
-    selection = str(request.selection or ("first_n" if request.start else "last_n"))
+    selection = "first_n" if _selects_from_start(request) else "last_n"
     if (
         request.start in (None, "")
         and request.end not in (None, "")
@@ -329,7 +328,7 @@ def _run_data_fetch_candles_impl(
     result = fetch_candles_impl(
         symbol=request.symbol,
         timeframe=request.timeframe,
-        limit=effective_limit if effective_limit is not None else request.limit,
+        limit=limit,
         start=fetch_start,
         end=fetch_end,
         **({"snapshot": bounds.snapshot} if fetch_start or fetch_end else {}),
@@ -355,10 +354,6 @@ def _run_data_fetch_candles_impl(
             result,
             include_raw=detail_mode == "full",
         )
-        limit_explicit = "limit" in getattr(request, "model_fields_set", set())
-        applied_limit = (
-            effective_limit if effective_limit is not None else request.limit
-        )
         if request.cursor or (fetch_start, fetch_end) != (request.start, request.end):
             query_applied = result.get("query_applied")
             if isinstance(query_applied, dict):
@@ -368,16 +363,7 @@ def _run_data_fetch_candles_impl(
                     query_applied["end"] = request.end
                 if request.cursor:
                     query_applied["cursor_applied"] = True
-        _apply_range_limit_cap(
-            result,
-            limit=applied_limit,
-            limit_explicit=limit_explicit,
-            start=request.start,
-            end=request.end,
-            request=request,
-            page_offset=page_offset,
-            bounds=bounds,
-        )
+        _attach_candle_page(result, request=request, limit=limit, page_offset=page_offset, bounds=bounds)
         if bool(getattr(request, "explain_indicators", False)):
             _attach_indicator_explanations(result)
         query_applied = result.get("query_applied")
@@ -386,13 +372,6 @@ def _run_data_fetch_candles_impl(
         _disclose_in_progress_end_clamp(query_applied, bounds.end, now=bounds.snapshot)
         if query_applied:
             result["query_applied"] = query_applied
-        _reconcile_returned_window_completeness(result)
-        if request.start or request.end:
-            _normalize_range_limit_contract(
-                result,
-                effective_limit=applied_limit,
-                limit_explicit=limit_explicit,
-            )
         _annotate_empty_candle_result(result, request=request)
         _normalize_candle_count_field(result)
         _prune_zero_candle_exclusions(result)
@@ -488,29 +467,24 @@ def _epoch_from_public_timestamp(value: Any) -> Optional[float]:
 
 
 def _reconcile_returned_query_end_gap(payload: Dict[str, Any]) -> None:
-    """Compute coverage gap from the retained page, not the pre-truncation fetch."""
+    """Say how long before the end of the period its last candle closed, unless later candles were cut off."""
     if not isinstance(payload, dict) or payload.get("error"):
         return
     if payload.get("data_as_of_basis") not in (None, "", "completed_bar_close"):
         return
-    query_applied = payload.get("query_applied")
-    if not isinstance(query_applied, dict):
-        return
-    resolved_end = query_applied.get("resolved_end")
-    data_as_of = payload.get("data_as_of")
-    end_epoch = _epoch_from_public_timestamp(resolved_end)
-    as_of_epoch = _epoch_from_public_timestamp(data_as_of)
+    end_epoch = _epoch_from_public_timestamp((payload.get("query_applied") or {}).get("resolved_end"))
+    as_of_epoch = _epoch_from_public_timestamp(payload.get("data_as_of"))
     if end_epoch is None or as_of_epoch is None:
+        return
+    if (payload.get("pagination") or {}).get("continuation_direction") == "forward":
+        for key in [key for key in payload if key.startswith("query_end_gap")]:
+            payload.pop(key)
         return
     seconds = round(max(0.0, end_epoch - as_of_epoch), 3)
     payload["query_end_gap_seconds"] = seconds
     gap_text = _format_age_seconds(seconds)
     if gap_text is not None:
         payload["query_end_gap"] = gap_text
-    if "query_end_gap_anchor" in payload:
-        payload["query_end_gap_anchor"] = FRESHNESS_ANCHOR_QUERY_EXPECTED_END
-    if "query_end_gap_metric" in payload:
-        payload["query_end_gap_metric"] = FRESHNESS_METRIC_REQUESTED_RANGE_END_GAP
     meta = payload.get("meta")
     diagnostics = meta.get("diagnostics") if isinstance(meta, dict) else None
     freshness = diagnostics.get("freshness") if isinstance(diagnostics, dict) else None
@@ -775,9 +749,11 @@ def _normalize_candle_query_error(  # noqa: C901
         ):
             if details.get(key) is not None:
                 payload[key] = details[key]
-        for key in ("query_applied", "warnings", "diagnostics"):
+        for key in ("query_applied", "warnings", "diagnostics", "hint"):
             if result.get(key) is not None:
                 payload[key] = result[key]
+        if result.get("hint"):
+            payload["forming_candle_status"] = "skipped"
         return payload
     if result.get("error_code"):
         return result
@@ -900,10 +876,9 @@ def _normalize_candle_query_error(  # noqa: C901
 
 
 def _effective_candle_limit(request: DataFetchCandlesRequest) -> int:
-    try:
-        return max(1, int(request.limit))
-    except Exception:
-        return DATA_FETCH_CANDLES_DEFAULT_LIMIT
+    if "limit" not in request.model_fields_set and request.start and request.simplify is not None:
+        return MAX_HISTORY_BARS  # A sketch of a period shows all of it.
+    return request.limit
 
 
 def _annotate_empty_candle_result(
@@ -1053,76 +1028,6 @@ def _attach_indicator_explanations(result: Dict[str, Any]) -> None:
         result["indicator_explanations"] = explanations
 
 
-def _reconcile_returned_window_completeness(result: Dict[str, Any]) -> None:
-    """Describe completeness from the returned rows, not the untrimmed fetch."""
-    data = result.get("data")
-    if not isinstance(data, list) or not data:
-        return
-    last = data[-1]
-    if not isinstance(last, dict):
-        return
-    last_state = last.get("bar_state")
-    if last_state in (None, ""):
-        return
-    last_is_complete = str(last_state).strip().lower() not in {
-        "forming",
-        "incomplete",
-        "open",
-    }
-    if not last_is_complete:
-        return
-    data_window = result.get("data_window")
-    if isinstance(data_window, dict):
-        data_window["latest_bar_complete"] = True
-
-
-def _forming_bar_exclusion_affects_range(
-    result: Dict[str, Any],
-    *,
-    end: Optional[str],
-) -> bool:
-    """Return whether a skipped forming bar belonged to the requested range."""
-    if end in (None, ""):
-        return True
-    query_applied = result.get("query_applied")
-    if not isinstance(query_applied, dict):
-        return True
-    if query_applied.get("end_filter") != "bar_close":
-        return True
-    resolved_end = query_applied.get("resolved_end") or end
-    data = result.get("data")
-    if not isinstance(data, list) or not data:
-        return True
-    latest = data[-1]
-    if not isinstance(latest, dict) or latest.get("time") in (None, ""):
-        return True
-    try:
-        end_dt = datetime.fromisoformat(
-            str(resolved_end).strip()
-        )
-        if end_dt.tzinfo is None:
-            end_dt = end_dt.replace(tzinfo=timezone.utc)
-        latest_value = latest["time"]
-        if isinstance(latest_value, (int, float)) and not isinstance(
-            latest_value, bool
-        ):
-            latest_open_epoch = float(latest_value)
-        else:
-            latest_dt = datetime.fromisoformat(
-                str(latest_value).strip()
-            )
-            if latest_dt.tzinfo is None:
-                latest_dt = latest_dt.replace(tzinfo=timezone.utc)
-            latest_open_epoch = latest_dt.astimezone(timezone.utc).timestamp()
-        timeframe = str(
-            result.get("timeframe") or query_applied.get("timeframe") or ""
-        )
-        latest_close_epoch = bar_close_epoch(latest_open_epoch, timeframe)
-    except (TypeError, ValueError, OverflowError, OSError):
-        return True
-    return latest_close_epoch < end_dt.astimezone(timezone.utc).timestamp() - 1e-6
-
-
 def _disclose_in_progress_end_clamp(
     query_applied: Dict[str, Any],
     end: Optional[str],
@@ -1146,201 +1051,72 @@ def _disclose_in_progress_end_clamp(
     query_applied.setdefault("end", str(end))
 
 
-def _apply_range_limit_cap(  # noqa: C901
+def _selects_from_start(request: DataFetchCandlesRequest) -> bool:
+    return request.selection == "first_n" or request.selection is None and bool(request.start)
+
+
+def _attach_candle_page(
     result: Dict[str, Any],
     *,
-    limit: int,
-    limit_explicit: bool,
-    start: Optional[str],
-    end: Optional[str],
     request: DataFetchCandlesRequest,
+    limit: int,
+    page_offset: int,
     bounds: _CandleBounds,
-    page_offset: int = 0,
 ) -> None:
-    data = result.get("data")
-    if not isinstance(data, list):
+    """Say whether the answer holds all candles of the requested period, and how to get the others."""
+    rows = result.get("data")
+    query = ((result.get("meta") or {}).get("diagnostics") or {}).get("query") or {}
+    if not isinstance(rows, list) or query.get("mode") != "range":
         return
-    meta = result.get("meta")
-    diagnostics = meta.get("diagnostics") if isinstance(meta, dict) else None
-    query = diagnostics.get("query") if isinstance(diagnostics, dict) else None
-    if not isinstance(query, dict) or query.get("mode") != "range":
-        return
-    query_applied = result.get("query_applied")
-    if not isinstance(query_applied, dict):
-        query_applied = {}
-        result["query_applied"] = query_applied
-    query_applied.setdefault("mode", "range")
-    if start not in (None, ""):
-        query_applied.setdefault("start", str(start))
-    if end not in (None, ""):
-        query_applied.setdefault("end", str(end))
-    requested_selection = str(getattr(request, "selection", None) or "").strip().lower()
-    if requested_selection in {"first_n", "last_n"}:
-        start_anchored = requested_selection == "first_n"
-    else:
-        start_anchored = start not in (None, "")
-    query_applied["limit_anchor"] = "start" if start_anchored else "end"
-    query_applied["selection"] = "first_n" if start_anchored else "last_n"
-    query_applied["order"] = "ascending"
-    query_applied["limit_source"] = "user" if limit_explicit else "default"
-    try:
-        limit_value = max(1, int(limit))
-    except Exception:
-        return
-    available = len(data)
-    provider_bounded = bool(query.get("provider_bounded"))
-    if available <= limit_value and not provider_bounded:
-        spacing_mismatch = bool(result.get("timeframe_spacing_mismatch"))
-        forming_bar_excluded = bool(
-            result.get("forming_candle_status") == "skipped"
-            and (
-                result.get("has_forming_candle") is True
-                or int(result.get("incomplete_candles_skipped") or 0) > 0
-            )
-            and _forming_bar_exclusion_affects_range(result, end=end)
-        )
-        newest_bars_missing = bool(query.get("newest_bars_missing"))
-        result["range_complete"] = not (spacing_mismatch or forming_bar_excluded or newest_bars_missing)
-        if newest_bars_missing:
-            result["range_incomplete_reason"] = "newest_bars_missing"
-        elif forming_bar_excluded:
-            result["range_incomplete_reason"] = "forming_bar_excluded"
-            data_window = result.get("data_window")
-            if isinstance(data_window, dict):
-                data_window["latest_bar_complete"] = False
-        elif spacing_mismatch:
-            result["range_incomplete_reason"] = "timeframe_spacing_mismatch"
-        if request.cursor:
-            result["pagination"] = {
-                "total": page_offset + available,
-                "returned": available,
-                "offset": page_offset,
-                "limit": limit_value,
-                "has_more": False,
-                "more_available": 0,
-            }
-        return
+    from_start = _selects_from_start(request)
+    query_applied = result.setdefault("query_applied", {})
+    query_applied["selection"] = "first_n" if from_start else "last_n"
+    query_applied["limit_source"] = "user" if "limit" in request.model_fields_set else "default"
 
-    retained = (
-        data[:limit_value]
-        if start_anchored and available > limit_value
-        else data[-limit_value:]
-        if available > limit_value
-        else data
-    )
-    result["data"] = retained
-    result["count"] = len(retained)
-    result["limit_applied"] = limit_value
-    result["truncated"] = True
-    result["truncation"] = {
-        "reason": "limit",
-        "retained": "first" if start_anchored else "last",
-    }
-    result["range_complete"] = False
-    if start_anchored:
+    more = bool(query.get("more_bars"))
+    if more and from_start:
         # The forming bar belongs to a later page.
         result.pop("hint", None)
         result.update(forming_candle_status="none", has_forming_candle=False)
-    if available >= limit_value:
-        result["range_incomplete_reason"] = "limit"
-    elif query.get("provider_end_bounded"):
-        result["range_incomplete_reason"] = (
-            "provider_window_ended_before_requested_end"
+    missing = {
+        "newest_bars_missing": query.get("newest_bars_missing"),
+        "timeframe_spacing_mismatch": result.get("timeframe_spacing_mismatch"),
+        # With an end alone, the limit says how many candles are wanted.
+        "limit": more and request.start,
+        "forming_bar_excluded": result.get("forming_candle_status") == "skipped" and request.start,
+    }
+    reason = next((name for name, found in missing.items() if found), None)
+    result["range_complete"] = reason is None
+    if reason:
+        result["range_incomplete_reason"] = reason
+    if not more and not request.cursor:
+        return
+
+    page_bars = (result.get("candle_counts") or {}).get("source_rows_returned", len(rows))
+    in_range = query.get("bars_in_range")
+    pagination: Dict[str, Any] = {
+        "total": None if in_range is None else page_offset + in_range,
+        "returned": len(rows),
+        "offset": page_offset,
+        "limit": limit,
+        "has_more": more,
+        "more_available": None if in_range is None else in_range - page_bars,
+    }
+    result["pagination"] = pagination
+    if not more:
+        return
+    first, last = query["page_opens"]
+    pagination["next_cursor"] = _next_candle_cursor(
+        request, last if from_start else first, offset=page_offset + page_bars, bounds=bounds,
+    )
+    pagination["continuation_direction"] = "forward" if from_start else "reverse"
+    if request.start:
+        opened, newest = (format_epoch_utc(at, timespec="minutes") for at in (first, last))
+        result.setdefault("warnings", []).insert(
+            0,
+            f"These {len(rows)} candles cover only {opened} to {newest}. For {'later' if from_start else 'earlier'} ones, "
+            "pass pagination.next_cursor as cursor, or raise limit.",
         )
-    else:
-        result["range_incomplete_reason"] = "limit"
-    if available > limit_value:
-        result["truncation"]["excluded_count"] = (
-            None
-            if query.get("provider_end_bounded")
-            else available - len(retained)
-        )
-        retained_label = "earliest" if start_anchored else "latest"
-        if query.get("provider_end_bounded"):
-            warning = (
-                f"Returned the {retained_label} {len(retained)} bars because "
-                f"limit={limit_value}. Follow pagination.next_cursor or increase limit; the "
-                "remaining range size is not known from this fetch window."
-            )
-        else:
-            result["available_count"] = available
-            warning = (
-                f"Fetched range contained {available} bars; returned the {retained_label} "
-                f"{len(retained)} because limit={limit_value}."
-            )
-        pagination: Dict[str, Any] = {
-            "total": None if query.get("provider_end_bounded") else page_offset + available,
-            "returned": len(retained),
-            "offset": page_offset,
-            "limit": limit_value,
-            "has_more": True,
-            "more_available": (
-                None
-                if query.get("provider_end_bounded")
-                else available - len(retained)
-            ),
-        }
-        if query.get("provider_end_bounded"):
-            pagination["total_lower_bound"] = page_offset + len(retained) + 1
-        result["pagination"] = pagination
-    else:
-        result["truncation"]["excluded_count"] = None
-        if start_anchored and not end:
-            warning = (
-                f"The start-only range reached limit={limit_value} before its "
-                "implied end at the current time; returned the earliest matching "
-                "bars. Pass --selection last_n to keep the latest bars since start, "
-                "or continue from the timestamp after the final returned bar."
-            )
-        else:
-            warning = (
-                "The requested range began before the bounded provider window; "
-                f"returned up to the latest {limit_value} bars. Follow "
-                "pagination.next_cursor to retrieve an earlier page."
-            )
-        result["pagination"] = {
-            "total": None,
-            "total_lower_bound": page_offset + len(retained) + 1,
-            "returned": len(retained),
-            "offset": page_offset,
-            "limit": limit_value,
-            "has_more": True,
-            "more_available": None,
-        }
-    if retained:
-        next_cursor = _next_candle_cursor(
-            request,
-            retained[-1] if start_anchored else retained[0],
-            offset=page_offset + len(retained),
-            bounds=bounds,
-        )
-        if next_cursor is not None:
-            result["pagination"]["next_cursor"] = next_cursor
-            result["pagination"]["continuation_direction"] = (
-                "forward" if start_anchored else "reverse"
-            )
-    result.setdefault("warnings", []).append(warning)
-    data_window = result.get("data_window")
-    if isinstance(data_window, dict) and retained:
-        first_row = retained[0]
-        last_row = retained[-1]
-        if isinstance(first_row, dict) and first_row.get("time") is not None:
-            data_window["start"] = first_row["time"]
-        if isinstance(last_row, dict) and last_row.get("time") is not None:
-            data_window["end"] = last_row["time"]
-    candle_counts = result.get("candle_counts")
-    if isinstance(candle_counts, dict):
-        candle_counts["returned"] = len(retained)
-        excluded = candle_counts.get("excluded")
-        if not isinstance(excluded, dict):
-            excluded = {}
-            candle_counts["excluded"] = excluded
-        excluded_count = max(0, available - len(retained))
-        excluded["limit_truncated"] = excluded_count
-        excluded["total"] = int(excluded.get("total") or 0) + excluded_count
-    query["limit_applied_to_range"] = True
-    query["available_rows_before_limit"] = available
-    query["returned_rows_after_limit"] = len(retained)
 
 
 def _encode_candle_cursor(
@@ -1350,7 +1126,7 @@ def _encode_candle_cursor(
     offset: int,
     bounds: _CandleBounds,
 ) -> str:
-    selection = request.selection or ("first_n" if request.start else "last_n")
+    selection = "first_n" if _selects_from_start(request) else "last_n"
     cursor_payload = {
         "v": 2,
         "symbol": request.symbol,
@@ -1434,70 +1210,23 @@ def _decode_candle_cursor(
 
 def _next_candle_cursor(
     request: DataFetchCandlesRequest,
-    last_row: Any,
+    opened: float,
     *,
     offset: int,
-    bounds: Optional[_CandleBounds] = None,
-) -> Optional[str]:
-    if not isinstance(last_row, dict):
-        return None
-    value = last_row.get("time")
-    try:
-        if isinstance(value, (int, float)) and not isinstance(value, bool):
-            observed = datetime.fromtimestamp(float(value), timezone.utc)
-        else:
-            observed = datetime.fromisoformat(str(value).strip())
-            if observed.tzinfo is None:
-                observed = observed.replace(tzinfo=timezone.utc)
-            else:
-                observed = observed.astimezone(timezone.utc)
-    except (TypeError, ValueError, OSError, OverflowError):
-        return None
-    selection = request.selection or ("first_n" if request.start else "last_n")
+    bounds: _CandleBounds,
+) -> str:
+    """Continue after the last candle of a page, or before the first one if pages go backwards."""
+    observed = datetime.fromtimestamp(opened, timezone.utc)
     # Exact end bounds include only candles closed by that instant. The first
     # retained open therefore includes the preceding close without repeating
     # the retained candle, including broker-calendar D1/W1/MN1 boundaries.
-    resume = observed + timedelta(microseconds=1) if selection == "first_n" else observed
-    resume_boundary = resume.isoformat(
-        timespec="microseconds"
-    ).replace("+00:00", "Z")
+    resume = observed + timedelta(microseconds=1) if _selects_from_start(request) else observed
     return _encode_candle_cursor(
         request,
-        resume_boundary=resume_boundary,
+        resume_boundary=format_datetime_utc(resume, timespec="microseconds"),
         offset=offset,
-        bounds=bounds or _CandleBounds.freeze(request),
+        bounds=bounds,
     )
-
-
-def _normalize_range_limit_contract(
-    result: Dict[str, Any],
-    *,
-    effective_limit: int,
-    limit_explicit: bool,
-) -> None:
-    query_applied = result.get("query_applied")
-    if not isinstance(query_applied, dict):
-        return
-    result["limit_explicit"] = bool(limit_explicit)
-    if limit_explicit:
-        return
-    result.pop("requested_limit", None)
-    result.pop("candles_requested", None)
-    result["default_limit"] = int(effective_limit)
-    query_applied.pop("limit", None)
-    query_applied["default_limit"] = int(effective_limit)
-    candle_counts = result.get("candle_counts")
-    if isinstance(candle_counts, dict):
-        candle_counts.pop("requested", None)
-        excluded = candle_counts.get("excluded")
-        if isinstance(excluded, dict):
-            excluded.pop("window_or_source_shortfall", None)
-            excluded["total"] = sum(
-                int(value)
-                for key, value in excluded.items()
-                if key != "total" and isinstance(value, int) and value > 0
-            )
-            result["candles_excluded"] = int(excluded["total"])
 
 
 def _normalize_candle_count_field(result: Dict[str, Any]) -> None:
@@ -1523,30 +1252,21 @@ def _compact_candles_payload(
     compact = dict(result)
     compact_time_normalization = result.get("time_normalization")
     public_diagnostics = _public_candle_diagnostics(result)
-    try:
-        requested_count = int(result["candles_requested"])
-        returned_count = int(compact["count"])
-    except (KeyError, TypeError, ValueError):
-        pass
-    else:
-        query_applied = result.get("query_applied")
-        is_range = (
-            isinstance(query_applied, dict)
-            and query_applied.get("mode") == "range"
-        )
-        if is_range:
-            compact["range_complete"] = bool(result.get("range_complete", False))
-            if requested_count >= 0 and returned_count >= 0:
-                compact["limit_reached"] = returned_count >= requested_count
-        elif requested_count >= 0 and returned_count >= 0:
-            # Compact responses omit the detailed exclusion breakdown, but a
-            # caller must still be able to distinguish a complete response
-            # from one shortened by the source, filters, or a forming bar.
-            compact["limit_satisfied"] = returned_count >= requested_count
+    query_applied = result.get("query_applied")
+    if isinstance(query_applied, dict):
+        # The caller knows the request, but not which moments words such as "last week" stand for.
+        compact["query_applied"] = {
+            key: query_applied[key]
+            for key in ("resolved_start", "resolved_end", "effective_end", "end_clamped_to") if key in query_applied
+        }
+    elif "candles_requested" in result:
+        # Compact responses omit the detailed exclusion breakdown, but a
+        # caller must still be able to distinguish a complete response
+        # from one shortened by the source, filters, or a forming bar.
+        compact["limit_satisfied"] = compact.get("count", 0) >= result["candles_requested"]
     for key in (
         "candles_requested",
         "candle_counts",
-        "candles_excluded",
         "hint",
         "incomplete_candles_skipped",
         "spread_note",
@@ -1590,7 +1310,6 @@ def _compact_candles_payload(
     for key in (
         "query_type",
         "freshness",
-        "freshness_applicability",
         "data_age_seconds",
         "data_stale",
         "history_policy_ok",
@@ -1892,7 +1611,6 @@ def _standard_candles_payload(result: Dict[str, Any]) -> Dict[str, Any]:
     for key in (
         "query_type",
         "freshness",
-        "freshness_applicability",
         "data_stale",
         "history_policy_ok",
         "usable_for_live_trading",
@@ -1938,7 +1656,6 @@ def _attach_candle_machine_freshness(payload: Dict[str, Any]) -> None:
     public_diagnostics = _public_candle_diagnostics(payload)
     for key in (
         "query_type",
-        "freshness_applicability",
         "data_age_seconds",
         "data_stale",
         "history_policy_ok",
@@ -1981,7 +1698,6 @@ def _summary_candles_payload(result: Dict[str, Any]) -> Dict[str, Any]:
     summary.pop("session_gaps", None)
     for key in (
         "candles_requested",
-        "candles_excluded",
         "candle_counts",
         "incomplete_candles_skipped",
     ):
@@ -2065,23 +1781,6 @@ def _candle_summary_statistics(rows: List[Any]) -> Dict[str, Any]:
     return stats
 
 
-def _is_paginated_historical_candle_page(
-    result: Dict[str, Any],
-    query_mode: Any,
-) -> bool:
-    """True for a start-anchored page that is not the live tail."""
-    if query_mode != "range":
-        return False
-    query_applied = result.get("query_applied")
-    if not isinstance(query_applied, dict):
-        return False
-    if query_applied.get("selection") != "first_n":
-        return False
-    pagination = result.get("pagination")
-    has_more = isinstance(pagination, dict) and pagination.get("has_more") is True
-    return has_more or bool(result.get("truncated"))
-
-
 def _public_candle_diagnostics(result: Dict[str, Any]) -> Dict[str, Any]:  # noqa: C901
     meta = result.get("meta")
     diagnostics = meta.get("diagnostics") if isinstance(meta, dict) else None
@@ -2138,7 +1837,9 @@ def _public_candle_diagnostics(result: Dict[str, Any]) -> Dict[str, Any]:  # noq
             public["spread_estimate"] = public_estimate
 
     freshness = diagnostics.get("freshness")
-    if isinstance(freshness, dict):
+    page = result.get("pagination") or {}
+    # A page that others follow says nothing about the present.
+    if isinstance(freshness, dict) and not (page.get("has_more") and page.get("continuation_direction") == "forward"):
         public["freshness_basis"] = "bar_policy"
         for key in (
             "timestamp_ahead_of_wall_clock",
@@ -2150,17 +1851,9 @@ def _public_candle_diagnostics(result: Dict[str, Any]) -> Dict[str, Any]:  # noq
         ):
             if freshness.get(key) is not None:
                 public[key] = freshness[key]
-        historical_page = _is_paginated_historical_candle_page(result, query_mode)
-        if historical_page:
-            public["freshness_applicability"] = "historical_page"
         within_policy = freshness.get("last_bar_within_policy_window")
-        if (
-            not historical_page
-            and freshness.get("last_bar_within_policy_window") is not None
-        ):
-            public["last_bar_within_policy_window"] = bool(
-                freshness["last_bar_within_policy_window"]
-            )
+        if within_policy is not None:
+            public["last_bar_within_policy_window"] = bool(within_policy)
         if "freshness_policy_relaxed" in freshness:
             public["freshness_policy_relaxed"] = normalize_policy_relaxed(
                 freshness.get("freshness_policy_relaxed")
@@ -2211,67 +1904,66 @@ def _public_candle_diagnostics(result: Dict[str, Any]) -> Dict[str, Any]:  # noq
             age_text = _format_age_seconds(seconds)
             if age_text is not None:
                 public["data_age"] = age_text
-            if not historical_page:
-                relaxed_policy = normalize_policy_relaxed(
-                    freshness.get("freshness_policy_relaxed")
+            relaxed_policy = normalize_policy_relaxed(
+                freshness.get("freshness_policy_relaxed")
+            )
+            if relaxed_policy:
+                public["market_status"] = (
+                    freshness.get("market_session_status") or "closed_or_idle"
                 )
-                if relaxed_policy:
-                    public["market_status"] = (
-                        freshness.get("market_session_status") or "closed_or_idle"
-                    )
-                    if freshness.get("market_session_reason"):
-                        public["market_status_reason"] = freshness[
-                            "market_session_reason"
-                        ]
-                    if freshness.get("market_session_source"):
-                        public["market_status_source"] = freshness[
-                            "market_session_source"
-                        ]
-                    for source_key, target_key in (
-                        ("market_venue", "market_venue"),
-                        ("session_calendar", "session_calendar"),
-                        ("market_session_holiday", "holiday"),
-                        ("assumed_closure_start", "assumed_closure_start"),
-                        ("assumed_closure_end", "assumed_closure_end"),
-                    ):
-                        if freshness.get(source_key) is not None:
-                            public[target_key] = freshness[source_key]
-                    note = freshness.get("freshness_note")
-                    if note:
-                        public["note"] = note
-                stale = (
-                    within_policy is not None
-                    and not bool(within_policy)
-                ) or freshness.get("timestamp_in_future") is True
-                history_policy_ok = not stale and not relaxed_policy
-                public["history_policy_ok"] = history_policy_ok
-                public["data_stale"] = stale
-                if freshness.get("timestamp_in_future") is True:
-                    freshness_label = (
-                        "clock skew, candle timestamp "
-                        f"{_format_age_seconds(freshness.get('timestamp_skew_seconds'))} "
-                        "ahead of wall clock"
-                    )
-                elif freshness.get("timestamp_ahead_of_wall_clock") is True:
-                    freshness_label = (
-                        "fresh with tolerated clock skew, candle timestamp "
-                        f"{_format_age_seconds(freshness.get('timestamp_skew_seconds'))} "
-                        "ahead of wall clock"
-                    )
-                else:
-                    freshness_label = format_freshness_label(
-                        data_stale=stale,
-                        market_status=public.get("market_status"),
-                        market_status_reason=public.get("market_status_reason"),
-                        age_seconds=seconds,
-                        item="bar",
-                    )
-                if freshness_label:
-                    public["freshness"] = freshness_label
-                if stale and not relaxed_policy:
-                    public["stale_warning"] = freshness.get("stale_reason") or (
-                        "The latest complete candle is older than it should be in an open market."
-                    )
+                if freshness.get("market_session_reason"):
+                    public["market_status_reason"] = freshness[
+                        "market_session_reason"
+                    ]
+                if freshness.get("market_session_source"):
+                    public["market_status_source"] = freshness[
+                        "market_session_source"
+                    ]
+                for source_key, target_key in (
+                    ("market_venue", "market_venue"),
+                    ("session_calendar", "session_calendar"),
+                    ("market_session_holiday", "holiday"),
+                    ("assumed_closure_start", "assumed_closure_start"),
+                    ("assumed_closure_end", "assumed_closure_end"),
+                ):
+                    if freshness.get(source_key) is not None:
+                        public[target_key] = freshness[source_key]
+                note = freshness.get("freshness_note")
+                if note:
+                    public["note"] = note
+            stale = (
+                within_policy is not None
+                and not bool(within_policy)
+            ) or freshness.get("timestamp_in_future") is True
+            history_policy_ok = not stale and not relaxed_policy
+            public["history_policy_ok"] = history_policy_ok
+            public["data_stale"] = stale
+            if freshness.get("timestamp_in_future") is True:
+                freshness_label = (
+                    "clock skew, candle timestamp "
+                    f"{_format_age_seconds(freshness.get('timestamp_skew_seconds'))} "
+                    "ahead of wall clock"
+                )
+            elif freshness.get("timestamp_ahead_of_wall_clock") is True:
+                freshness_label = (
+                    "fresh with tolerated clock skew, candle timestamp "
+                    f"{_format_age_seconds(freshness.get('timestamp_skew_seconds'))} "
+                    "ahead of wall clock"
+                )
+            else:
+                freshness_label = format_freshness_label(
+                    data_stale=stale,
+                    market_status=public.get("market_status"),
+                    market_status_reason=public.get("market_status_reason"),
+                    age_seconds=seconds,
+                    item="bar",
+                )
+            if freshness_label:
+                public["freshness"] = freshness_label
+            if stale and not relaxed_policy:
+                public["stale_warning"] = freshness.get("stale_reason") or (
+                    "The latest complete candle is older than it should be in an open market."
+                )
     mt5_time_alignment = diagnostics.get("mt5_time_alignment")
     if isinstance(mt5_time_alignment, dict):
         status = str(mt5_time_alignment.get("status") or "").strip().lower()

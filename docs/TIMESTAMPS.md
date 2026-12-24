@@ -146,12 +146,12 @@ the serialized row values. Candle and tick rows default to `timestamp_format=iso
 (UTC `Z` strings) so output does not follow ambient `CLIENT_TZ`. Pass
 `timestamp_format=iso` for client-local offset strings. UTC strings use
 `iso_utc` / `utc`; client-local strings with an explicit offset use
-`iso_offset` / `client_timezone`; numeric values use `epoch_seconds` / `utc`. Latest-N queries expose `limit_satisfied`; historical
-ranges expose `range_complete`, `limit_reached`, and a `query_applied` block
-that states whether the limit was anchored at the start or end. An omitted
-range limit returns a 20-bar page and is reported as `default_limit`, not as a
-user-requested count. Use `pagination.next_cursor` to continue the range.
-Latest-N queries also default to 20 rows. A timestamp start keeps bars whose
+`iso_offset` / `client_timezone`; numeric values use `epoch_seconds` / `utc`.
+Latest-N queries expose `limit_satisfied`. Requests with dates expose
+`range_complete`, and `query_applied` with the resolved start and end. Use
+`pagination.next_cursor` to continue a period that is not complete. A request
+with only an end asks for the candles before it, so it is complete.
+A timestamp start keeps bars whose
 open is at or after start. Timestamp ends use `end_filter=bar_close` and keep
 bars whose close is at or before end — fully contained bars only.
 Request full detail
@@ -179,9 +179,8 @@ When a broker changes its clock, one hour of broker time occurs twice in autumn
 and one does not exist in spring. See [Clock changes](#clock-changes).
 
 MT5 stamps candles at bar open. Daily, weekly, and monthly candle rows also
-include `broker_session_date`; D1 rows include `broker_trading_day`. These
-labels use the configured broker timezone and disambiguate sessions whose UTC
-open falls on the preceding calendar date.
+include `broker_session_date`. It uses the broker's timezone and tells apart
+sessions whose UTC open falls on the preceding calendar date.
 
 Requests that end now, whether or not they name an end, exclude the forming
 candle by default. `--include-incomplete true` adds it. For an end in the past

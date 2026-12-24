@@ -162,6 +162,8 @@ def _build_no_data_error_with_context(
     mt5_timeframe: int,
     start_datetime: Optional[str],
     end_datetime: Optional[str],
+    *,
+    bar_is_forming: bool = False,
 ) -> Dict[str, Any]:
     """Build a detailed error payload when no data is available for the requested range."""
     error_msg = "No data available"
@@ -179,6 +181,8 @@ def _build_no_data_error_with_context(
             end_datetime,
         )
     )
+    if bar_is_forming:
+        details["no_data_reason"] = "forming_bar_excluded"
 
     try:
         available_bars = _mt5_copy_rates_from_pos(symbol, mt5_timeframe, 0, 1)
@@ -234,6 +238,8 @@ def _build_no_data_error_with_context(
             end=end_datetime,
             limit=None,
         )
+    if bar_is_forming:
+        payload["hint"] = "Set include_incomplete=true to include the latest forming candle."
     return payload
 
 

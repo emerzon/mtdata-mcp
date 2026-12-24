@@ -23,11 +23,11 @@ def two_days(broker):
 def test_the_cursor_leads_through_a_whole_range(two_days, client):
     """The answer said "follow next_cursor", but the route ignored it and repeated the first page for ever."""
     window, hours = two_days
-    page = _history(client, **window)
+    page = _history(client, **window, limit=20)
     seen = [row["time"] for row in page["data"]]
     assert len(seen) == 20
     while cursor := page.get("pagination", {}).get("next_cursor"):
-        page = _history(client, **window, cursor=cursor)
+        page = _history(client, **window, limit=20, cursor=cursor)
         seen += [row["time"] for row in page["data"]]
         assert len(seen) <= len(hours)
     assert [at[:16] for at in seen] == hours
@@ -36,7 +36,6 @@ def test_the_cursor_leads_through_a_whole_range(two_days, client):
 @pytest.mark.parametrize(("limit", "source", "count"), [({}, "default", 20), ({"limit": 7}, "user", 7)])
 def test_the_answer_tells_whose_limit_was_used(two_days, client, limit, source, count):
     """It called the default of 20 bars a wish of the user."""
-    answer = _history(client, **two_days[0], **limit)
+    answer = _history(client, **two_days[0], **limit, detail="full")
     assert len(answer["data"]) == count
-    assert answer["query_applied"]["limit_source"] == source
-    assert answer["limit_explicit"] is (source == "user")
+    assert answer["meta"]["request"]["query_applied"]["limit_source"] == source

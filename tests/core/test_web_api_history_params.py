@@ -106,8 +106,6 @@ def test_history_uses_start_end_ohlcv_and_preserves_canonical_compact_shape() ->
     kwargs = mock_fetch.call_args.kwargs
     assert kwargs["start"] == "2025-01-01T00:00:00.000000Z"
     assert kwargs["end"] == "2025-01-01T03:00:00.000000Z"
-    assert res["query_applied"]["start"] == "2025-01-01 00:00"
-    assert res["query_applied"]["end"] == "2025-01-01 03:00"
     assert kwargs["ohlcv"] == "close"
     assert kwargs["include_incomplete"] is False
     assert kwargs["time_as_epoch"] is False

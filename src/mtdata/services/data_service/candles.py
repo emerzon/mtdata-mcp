@@ -124,7 +124,6 @@ from ...utils.time import (
 )
 from ...utils.utils import (
     _normalize_ohlcv_arg,
-    _parse_end_datetime,
     _parse_start_datetime,
     _utc_epoch_seconds,
 )
@@ -134,10 +133,8 @@ from .errors import (
     _future_start_error,
 )
 from .query import (
-    _broker_calendar_timezone,
     _candle_query_applied,
     _is_calendar_query_bound,
-    _parse_candle_calendar_bound,
     _parse_fetch_datetime_arg,
     bar_completion_cutoff,
 )
@@ -612,7 +609,7 @@ def _fetch_rates_with_warmup(  # noqa: C901
                 ))
             budget = min(largest, 2 * budget)
         if diagnostics is not None:
-            diagnostics["range_fetch"] = {"provider_bounded": found > candles, "provider_end_bounded": True}
+            diagnostics["range_fetch"] = {"more_bars": found > candles, "bars_in_range": found if reached_start else None}
         if first is not None and len(rows) and rows["time"].max() < first.timestamp():
             return rows.iloc[:0]
         return rows
@@ -636,11 +633,11 @@ def _fetch_rates_with_warmup(  # noqa: C901
             span = longest if span < longest < 2 * span else 2 * span
         if diagnostics is not None:
             diagnostics["range_fetch"] = {
-                # The caller cuts a period with two ends itself.
-                "provider_bounded": not end_datetime and found > candles, "provider_end_bounded": until < last,
+                "more_bars": found > candles, "bars_in_range": found if until >= last else None,
             }
         if warmup_bars and len(rows) and first > _MT5_HISTORY_QUERY_MIN:
-            earlier = _read_until(first - timedelta(seconds=1), warmup_bars)
+            # The start of a later page lies a moment after the last bar of the page before it.
+            earlier = _read_until(first, warmup_bars + 1)
             if earlier is not None and len(earlier):
                 rows = pd.concat([earlier[earlier["time"] < first.timestamp()], rows], ignore_index=True)
         return rows
@@ -843,54 +840,24 @@ def _trim_df_to_target(
     range_selection: Optional[str] = None,
     include_forming: bool = False,
 ) -> pd.DataFrame:
-    """Select the bars that a request names. ``include_forming`` is for one that ends now and wants the forming bar."""
-    keep_latest = str(range_selection or "").strip().lower() == "last_n"
-    if timeframe in CALENDAR_TIMEFRAMES and (
-        _is_calendar_query_bound(start_datetime)
-        or _is_calendar_query_bound(end_datetime)
-    ):
-        out = _trim_calendar_bars_to_session_dates(
-            df,
-            start_datetime=start_datetime,
-            end_datetime=end_datetime,
-            timeframe=str(timeframe),
-            include_forming=include_forming,
+    """Select the page that a request names. ``include_forming`` is for one that ends now and wants the forming bar."""
+    out = df
+    if end_datetime:
+        last, _ = _parse_fetch_datetime_arg(end_datetime, end_bound=True, timeframe=timeframe)
+        out = out.iloc[:0] if last is None else _bars_until(
+            out, _utc_epoch_seconds(last), timeframe, end_datetime, include_forming=include_forming,
         )
-        if start_datetime and not end_datetime and len(out) > candles:
-            out = out.iloc[-candles:] if keep_latest else out.iloc[:candles]
-        elif end_datetime and not start_datetime and len(out) > candles:
-            out = out.iloc[-candles:]
-        return out.copy() if copy_rows else out
-    if start_datetime and end_datetime:
-        from_dt = _parse_start_datetime(start_datetime)
-        to_dt = _parse_end_datetime(end_datetime)
-        if not from_dt or not to_dt:
-            out = df.iloc[0:0]
-            return out.copy() if copy_rows else out
-        target_from = _utc_epoch_seconds(from_dt)
-        target_to = _utc_epoch_seconds(to_dt)
-        out = _bars_until(df, target_to, timeframe, end_datetime, include_forming=include_forming)
-        out = out.loc[out["__epoch"] >= target_from]
-    elif start_datetime:
-        from_dt = _parse_start_datetime(start_datetime)
-        if not from_dt:
-            out = df.iloc[0:0]
-            return out.copy() if copy_rows else out
-        target_from = _utc_epoch_seconds(from_dt)
-        out = df.loc[df['__epoch'] >= target_from]
-        if len(out) > candles:
-            out = out.iloc[-candles:] if keep_latest else out.iloc[:candles]
-    elif end_datetime:
-        to_dt = _parse_end_datetime(end_datetime)
-        if not to_dt:
-            out = df.iloc[0:0]
-            return out.copy() if copy_rows else out
-        target_to = _utc_epoch_seconds(to_dt)
-        out = _bars_until(df, target_to, timeframe, end_datetime, include_forming=include_forming)
-        if len(out) > candles:
-            out = out.iloc[-candles:]
-    else:
-        out = df.iloc[-candles:] if len(df) > candles else df
+    if start_datetime:
+        first, _ = _parse_fetch_datetime_arg(start_datetime, timeframe=timeframe)
+        if first is None:
+            out = out.iloc[:0]
+        elif timeframe in CALENDAR_TIMEFRAMES and _is_calendar_query_bound(start_datetime):
+            # MT5 stamps these bars at broker midnight. One that is still open on the first day belongs to the period.
+            out = out.iloc[closed_bar_count(out["__epoch"], timeframe, _utc_epoch_seconds(first)):]
+        else:
+            out = out.loc[out["__epoch"] >= _utc_epoch_seconds(first)]
+    if len(out) > candles:
+        out = out.iloc[:candles] if start_datetime and range_selection != "last_n" else out.iloc[-candles:]
     return out.copy() if copy_rows else out
 
 
@@ -937,86 +904,6 @@ def _eligible_range_count(
             current_time_epoch=min(clock, snapshot.timestamp()) if snapshot is not None else clock,
         )
     return len(eligible)
-
-
-def _was_forming_at(opened: Any, timeframe: str, moment: Optional[datetime]) -> bool:
-    return moment is not None and float(opened) <= _utc_epoch_seconds(moment) < bar_close_epoch(opened, timeframe)
-
-
-def _next_calendar_period_date(value: Any, timeframe: str):
-    if timeframe == "D1":
-        return value + timedelta(days=1)
-    if timeframe == "W1":
-        return value + timedelta(days=7)
-    if value.month == 12:
-        return value.replace(year=value.year + 1, month=1, day=1)
-    return value.replace(month=value.month + 1, day=1)
-
-
-def _trim_calendar_bars_to_session_dates(
-    df: pd.DataFrame,
-    *,
-    start_datetime: Optional[str],
-    end_datetime: Optional[str],
-    timeframe: str,
-    include_forming: bool = False,
-) -> pd.DataFrame:
-    """Match date-only D1/W1/MN1 bounds to broker calendar periods.
-
-    MT5 stamps these bars at the broker session open, which commonly falls on
-    the previous UTC date. Instant-bearing bounds retain their UTC semantics;
-    ISO date-only and natural calendar-period bounds use this overlap rule.
-    """
-    broker_tz = _broker_calendar_timezone()
-    if broker_tz is None:
-        return df.iloc[0:0]
-
-    mask = pd.Series(True, index=df.index, dtype=bool)
-    epoch_column = "__epoch" if "__epoch" in df.columns else "time"
-    session_dates = df[epoch_column].map(
-        lambda epoch: datetime.fromtimestamp(
-            float(epoch), tz=dt_timezone.utc
-        ).astimezone(broker_tz).date()
-    )
-    period_end_dates = session_dates.map(
-        lambda value: _next_calendar_period_date(value, timeframe)
-    )
-
-    if start_datetime:
-        if _is_calendar_query_bound(start_datetime):
-            requested_start_bound = _parse_candle_calendar_bound(
-                start_datetime,
-                timeframe=timeframe,
-                end_bound=False,
-            )
-            if requested_start_bound is None:
-                return df.iloc[0:0]
-            requested_start = requested_start_bound.astimezone(broker_tz).date()
-            mask &= period_end_dates > requested_start
-        else:
-            parsed_start = _parse_start_datetime(start_datetime)
-            if parsed_start is None:
-                return df.iloc[0:0]
-            mask &= df[epoch_column] >= _utc_epoch_seconds(parsed_start)
-    if end_datetime:
-        if _is_calendar_query_bound(end_datetime):
-            requested_end_bound = _parse_candle_calendar_bound(
-                end_datetime,
-                timeframe=timeframe,
-                end_bound=True,
-            )
-            if requested_end_bound is None:
-                return df.iloc[0:0]
-            requested_end = requested_end_bound.astimezone(broker_tz).date()
-            mask &= session_dates <= requested_end
-        else:
-            parsed_end = _parse_end_datetime(end_datetime)
-            if parsed_end is None:
-                return df.iloc[0:0]
-            target_end = _utc_epoch_seconds(parsed_end)
-            until = _bars_until(df, target_end, timeframe, end_datetime, include_forming=include_forming)
-            mask &= df.index.isin(until.index)
-    return df.loc[mask]
 
 
 def _normalize_indicator_spec(indicators: Optional[List[IndicatorSpec]]) -> Optional[str]:
@@ -1943,7 +1830,7 @@ def fetch_history_frame(  # noqa: C901
             resolved_end,
             **fetch_kwargs,
         )
-    if not newest_only and diagnostics.get("range_fetch", {}).get("provider_bounded"):
+    if not newest_only and diagnostics.get("range_fetch", {}).get("more_bars"):
         raise too_many_bars("The period has")
     if rates_error:
         if isinstance(rates_error, dict):
@@ -2192,9 +2079,11 @@ def fetch_candles(  # noqa: C901
         raw_bars_fetched = int(len(rates))
         last_opens = rates["time"].tail(2).astype(float).tolist()
         include_forming = include_incomplete and bool(rate_fetch_diagnostics.get("live"))
+        ends = _parse_fetch_datetime_arg(end_datetime, end_bound=True, timeframe=timeframe)[0] if end_datetime else None
+        ends_at = math.inf if ends is None else _utc_epoch_seconds(ends)
         past_partial_bar = (
-            include_incomplete and not include_forming and end_datetime and not _is_calendar_query_bound(end_datetime)
-            and _was_forming_at(last_opens[-1], timeframe, _parse_end_datetime(end_datetime))
+            include_incomplete and not include_forming and not _is_calendar_query_bound(end_datetime)
+            and last_opens[-1] < ends_at < bar_close_epoch(last_opens[-1], timeframe)
         )
         live_bar_reference_epoch = _resolve_live_bar_reference_epoch(symbol, timeframe)
         if snapshot is not None:
@@ -2221,9 +2110,12 @@ def fetch_candles(  # noqa: C901
             )
         except ValueError as exc:
             return {"error": str(exc)}
+        if last_opens[-1] >= ends_at:
+            incomplete_candles_skipped = 0  # The forming bar opened when the period was over.
         if df.empty and quality_rows_removed < raw_bars_fetched:
             return _build_no_data_error_with_context(
-                symbol, timeframe, mt5_timeframe, start_datetime, end_datetime
+                symbol, timeframe, mt5_timeframe, start_datetime, end_datetime,
+                bar_is_forming=incomplete_candles_skipped > 0,
             )
         if df.empty:
             return {"error": f"No valid candle data available for {symbol}"}
@@ -2299,6 +2191,7 @@ def fetch_candles(  # noqa: C901
             include_forming=include_forming,
         )
         rows_after_target_trim = int(len(df))
+        page_opens = df["__epoch"].iloc[[0, -1]].tolist() if len(df) else None
         if missing_values := _missing_values_warning(df, ti_cols):
             ti_warnings.append(missing_values)
 
@@ -2351,8 +2244,7 @@ def fetch_candles(  # noqa: C901
         indicator_volume_source = df.attrs.get("indicator_volume_source")
         indicator_inputs_denoised = df.attrs.get("indicator_inputs_denoised") is True
         original_rows = len(df)
-        simplify_eff = _normalize_simplify_spec(simplify, limit=candles, fallback_rows=original_rows)
-        df, simplify_meta = _simplify_dataframe_rows_ext(df, headers, simplify_eff if simplify_eff is not None else simplify)
+        df, simplify_meta = _simplify_dataframe_rows_ext(df, headers, _normalize_simplify_spec(simplify))
         if simplify_meta is not None and len(df) < original_rows:
             source_spacing_quality = spacing_quality
             spacing_quality = _candle_spacing_quality(df, timeframe=timeframe)
@@ -2402,10 +2294,7 @@ def fetch_candles(  # noqa: C901
                         pass
         
         candles_returned = int(len(df))
-        source_rows_returned = int(original_rows)
         candles_requested = int(candles)
-        candles_excluded = max(0, candles_requested - candles_returned)
-        simplification_excluded = max(0, source_rows_returned - candles_returned)
         has_forming_candle = bool(incomplete_candles_skipped or tail_is_forming)
         forming_candle_included = bool(include_incomplete and tail_is_forming)
         forming_candle_skipped = bool(incomplete_candles_skipped and not include_incomplete)
@@ -2447,40 +2336,28 @@ def fetch_candles(  # noqa: C901
                         except Exception:
                             continue
                         row["broker_session_date"] = session_date
-                        if str(timeframe).upper() == "D1":
-                            row["broker_trading_day"] = session_date
                     payload["broker_timezone"] = (
                         getattr(broker_tz, "key", None)
                         or getattr(broker_tz, "zone", None)
                         or str(broker_tz)
                     )
-        source_rows_excluded = max(0, candles_requested - source_rows_returned)
-        remaining_after_forming = max(
-            0,
-            source_rows_excluded - incomplete_candles_skipped,
+        quality_excluded = min(quality_rows_removed, max(0, candles_requested - original_rows - incomplete_candles_skipped))
+        # Dates say how many candles there are. Without them, the limit does, and the history can be shorter.
+        shortfall = 0 if historical_bounds_requested else max(
+            0, candles_requested - original_rows - incomplete_candles_skipped - quality_excluded,
         )
-        quality_excluded = min(int(quality_rows_removed), remaining_after_forming)
-        remaining_excluded = max(0, remaining_after_forming - quality_excluded)
-        window_shortfall = remaining_excluded if (start_datetime or end_datetime) else 0
-        source_shortfall = max(0, remaining_excluded - window_shortfall)
-        candle_excluded_total = (
-            incomplete_candles_skipped
-            + quality_excluded
-            + window_shortfall
-            + source_shortfall
-            + simplification_excluded
-        )
+        excluded = {
+            "forming_bar": incomplete_candles_skipped,
+            "quality_filtered": quality_excluded,
+            "simplification": max(0, original_rows - candles_returned),
+            "window_or_source_shortfall": shortfall,
+        }
+        excluded["total"] = sum(excluded.values())
         candle_counts = {
             "requested": candles_requested,
             "returned": candles_returned,
-            "source_rows_returned": source_rows_returned,
-            "excluded": {
-                "forming_bar": incomplete_candles_skipped,
-                "quality_filtered": quality_excluded,
-                "simplification": simplification_excluded,
-                "window_or_source_shortfall": window_shortfall + source_shortfall,
-                "total": candle_excluded_total,
-            },
+            "source_rows_returned": original_rows,
+            "excluded": excluded,
         }
         volume_metadata = _candle_volume_metadata(headers)
         latest_bar_epoch = None
@@ -2514,7 +2391,6 @@ def fetch_candles(  # noqa: C901
             **volume_metadata,
             **_candle_time_convention_metadata(timeframe),
             "candles_requested": candles_requested,
-            "candles_excluded": candles_excluded,
             "candle_counts": candle_counts,
             "incomplete_candles_skipped": incomplete_candles_skipped,
             "has_forming_candle": has_forming_candle,
@@ -2535,6 +2411,7 @@ def fetch_candles(  # noqa: C901
                         "raw_bars_fetched": raw_bars_fetched,
                         "rows_after_target_trim": rows_after_target_trim,
                         "quality_rows_removed": int(quality_rows_removed),
+                        "page_opens": page_opens,
                         **(
                             dict(rate_fetch_diagnostics.get("range_fetch"))
                             if isinstance(
@@ -2599,7 +2476,7 @@ def fetch_candles(  # noqa: C901
             "end": latest_bar_time,
             "requested_limit": candles_requested,
             "returned_count": candles_returned,
-            "latest_bar_complete": not tail_is_forming,
+            "latest_bar_complete": not tail_is_forming if candles_returned else None,
         }
         if latest_bar_epoch is not None and query_mode != "range":
             latest_bar_age_epoch = float(latest_bar_epoch)

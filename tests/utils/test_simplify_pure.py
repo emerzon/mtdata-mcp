@@ -32,22 +32,14 @@ from mtdata.utils.simplify import (
 
 class TestNormalizeSimplifySpec:
     def test_none_passthrough(self):
-        assert _normalize_simplify_spec(None, limit=100, fallback_rows=80) is None
+        assert _normalize_simplify_spec(None) is None
 
-    def test_injects_ten_percent_of_limit(self):
-        result = _normalize_simplify_spec({"method": "lttb"}, limit=100, fallback_rows=80)
-        assert result is not None
-        assert result["points"] == 10
-        assert result["mode"] == "select"
+    def test_the_default_does_not_depend_on_the_limit(self):
+        assert _normalize_simplify_spec({"method": "lttb"}) == {"method": "lttb", "mode": "select", "points": 200}
 
-    def test_keeps_explicit_points(self):
-        result = _normalize_simplify_spec(
-            {"method": "lttb", "points": 25},
-            limit=100,
-            fallback_rows=80,
-        )
-        assert result is not None
-        assert result["points"] == 25
+    @pytest.mark.parametrize("size", [{"points": 25}, {"target_points": 25}, {"max_points": 25}, {"ratio": 0.5}])
+    def test_keeps_an_explicit_size(self, size):
+        assert _normalize_simplify_spec({"method": "lttb", **size}) == {"method": "lttb", "mode": "select", **size}
 
 
 class TestChooseSimplifyPoints:

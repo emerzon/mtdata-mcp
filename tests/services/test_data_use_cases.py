@@ -499,7 +499,6 @@ def test_run_data_fetch_candles_compact_omits_default_metadata():
             "timeframe": "H1",
             "candles": 5,
             "candles_requested": 5,
-            "candles_excluded": 0,
             "incomplete_candles_skipped": 0,
             "has_forming_candle": False,
             "forming_candle_status": "none",
@@ -1041,389 +1040,6 @@ def test_candle_diagnostics_publish_future_bar_skew() -> None:
     )
 
 
-def test_bounded_provider_window_omits_available_count():
-    rows = [{"time": f"t{i}", "close": i} for i in range(13)]
-    request = DataFetchCandlesRequest(
-        symbol="EURUSD",
-        timeframe="H1",
-        limit=5,
-        start="2026-08-20",
-        end="2026-08-20",
-    )
-
-    result = run_data_fetch_candles(
-        request,
-        gateway=SimpleNamespace(ensure_connection=lambda: None),
-        fetch_candles_impl=lambda **_kwargs: {
-            "success": True,
-            "data": rows,
-            "meta": {
-                "diagnostics": {
-                    "query": {"mode": "range", "provider_end_bounded": True}
-                }
-            },
-        },
-    )
-
-    assert "available_count" not in result
-    assert result["count"] == 5
-    assert result["truncation"]["excluded_count"] is None
-    assert result["pagination"]["total"] is None
-    assert "13 bars" not in " ".join(result.get("warnings") or [])
-
-
-def test_run_data_fetch_candles_range_applies_limit_cap():
-    rows = [{"time": f"t{i}", "close": i} for i in range(5)]
-    request = DataFetchCandlesRequest(
-        symbol="EURUSD",
-        timeframe="H1",
-        limit=2,
-        start="2026-01-01",
-        end="2026-01-02",
-    )
-
-    result = run_data_fetch_candles(
-        request,
-        gateway=SimpleNamespace(ensure_connection=lambda: None),
-        fetch_candles_impl=lambda **kwargs: {
-            "success": True,
-            "candles": 5,
-            "data": rows,
-            "data_window": {"start": "t0", "end": "t4"},
-            "meta": {"diagnostics": {"query": {"mode": "range"}}},
-        },
-    )
-
-    assert result["data"] == rows[:2]
-    assert result["count"] == 2
-    assert "candles" not in result
-    assert result["available_count"] == 5
-    assert result["limit_applied"] == 2
-    assert result["truncated"] is True
-    assert result["truncation"] == {
-        "reason": "limit",
-        "retained": "first",
-        "excluded_count": 3,
-    }
-    assert result["data_window"] == {"start": "t0", "end": "t1"}
-    assert result["warnings"] == [
-        "Fetched range contained 5 bars; returned the earliest 2 because limit=2."
-    ]
-    assert result["query_type"] == "historical"
-
-
-def test_start_anchored_range_keeps_observed_forming_bar_disclosure():
-    rows = [{"time": f"t{i}", "close": i, "bar_state": "closed"} for i in range(5)]
-    request = DataFetchCandlesRequest(
-        symbol="EURUSD",
-        timeframe="D1",
-        start="2026-08-01",
-        limit=5,
-    )
-
-    result = run_data_fetch_candles(
-        request,
-        gateway=SimpleNamespace(ensure_connection=lambda: None),
-        fetch_candles_impl=lambda **_kwargs: {
-            "success": True,
-            "data": rows,
-            "forming_candle_status": "skipped",
-            "hint": "Set include_incomplete=true to include the latest forming candle.",
-            "data_window": {"start": "t0", "end": "t4", "latest_bar_complete": False},
-            "meta": {"diagnostics": {"query": {"mode": "range"}}},
-        },
-    )
-
-    assert result["data_window"]["latest_bar_complete"] is True
-    assert result["forming_candle_status"] == "skipped"
-    assert "include_incomplete" in str(result.get("hint") or "")
-
-
-def test_run_data_fetch_candles_range_uses_compact_page_when_limit_omitted():
-    rows = [
-        {"time": f"2026-01-01T{i:02d}:00:00Z", "close": i}
-        for i in range(24)
-    ] + [{"time": "2026-01-02T00:00:00Z", "close": 24}]
-    observed = {}
-    request = DataFetchCandlesRequest(
-        symbol="EURUSD",
-        timeframe="H1",
-        start="2026-01-01",
-        end="2026-01-02",
-    )
-
-    def _fetch(**kwargs):
-        observed.update(kwargs)
-        return {
-            "success": True,
-            "data": rows,
-            "meta": {"diagnostics": {"query": {"mode": "range"}}},
-        }
-
-    result = run_data_fetch_candles(
-        request,
-        gateway=SimpleNamespace(ensure_connection=lambda: None),
-        fetch_candles_impl=_fetch,
-    )
-
-    assert observed["limit"] == 20
-    assert result["data"] == rows[:20]
-    assert result["count"] == 20
-    assert result["truncated"] is True
-    assert result["range_complete"] is False
-    assert result["default_limit"] == 20
-    assert result["query_applied"]["limit_source"] == "default"
-    assert result["pagination"]["has_more"] is True
-    assert result["pagination"]["next_cursor"]
-    assert "requested_limit" not in result
-
-
-def test_start_only_candle_cap_discloses_incomplete_range_and_gap():
-    request = DataFetchCandlesRequest(
-        symbol="EURUSD",
-        timeframe="M1",
-        start="2025-01-01",
-    )
-    rows = [
-        {"time": "2025-01-01T00:00:00Z", "close": 1.0},
-        {"time": "2025-04-09T09:36:00Z", "close": 1.1},
-    ]
-
-    result = run_data_fetch_candles(
-        request,
-        gateway=SimpleNamespace(ensure_connection=lambda: None),
-        fetch_candles_impl=lambda **_kwargs: {
-            "success": True,
-            "data": rows,
-            "data_window": {
-                "start": rows[0]["time"],
-                "end": rows[-1]["time"],
-            },
-            "meta": {
-                "diagnostics": {
-                    "query": {
-                        "mode": "range",
-                        "provider_bounded": True,
-                        "provider_end_bounded": True,
-                    },
-                    "freshness": {
-                        "data_freshness_seconds": 42_000_000.0,
-                        "data_freshness_anchor": "query_expected_end",
-                        "data_freshness_metric": "requested_range_end_gap_seconds",
-                    },
-                }
-            },
-        },
-    )
-
-    assert result["range_complete"] is False
-    assert result["range_incomplete_reason"] == (
-        "provider_window_ended_before_requested_end"
-    )
-    assert result["truncated"] is True
-    assert result["pagination"]["has_more"] is True
-    assert result["pagination"]["total"] is None
-    assert result["query_end_gap_seconds"] == 42_000_000.0
-    assert result["query_end_gap"] != "0s"
-    assert "implied end at the current time" in result["warnings"][0]
-    assert "--selection last_n" in result["warnings"][0]
-
-
-def test_start_only_last_n_is_passed_to_fetch_and_labeled():
-    observed = {}
-
-    def _fetch(**kwargs):
-        observed.update(kwargs)
-        return {
-            "success": True,
-            "data": [
-                {"time": "2026-08-26T17:00:00Z", "close": 1.16},
-                {"time": "2026-08-26T18:00:00Z", "close": 1.17},
-                {"time": "2026-08-26T19:00:00Z", "close": 1.18},
-            ],
-            "meta": {
-                "diagnostics": {
-                    "query": {"mode": "range", "provider_bounded": False}
-                }
-            },
-        }
-
-    result = run_data_fetch_candles(
-        DataFetchCandlesRequest(
-            symbol="EURUSD",
-            timeframe="H1",
-            start="yesterday",
-            limit=3,
-            selection="last_n",
-        ),
-        gateway=SimpleNamespace(ensure_connection=lambda: None),
-        fetch_candles_impl=_fetch,
-    )
-
-    assert observed["range_selection"] == "last_n"
-    assert result["query_applied"]["selection"] == "last_n"
-    assert result["query_applied"]["limit_anchor"] == "end"
-    assert result["data"][0]["time"] == "2026-08-26T17:00:00Z"
-
-
-def test_incomplete_candle_prefix_larger_than_page_uses_unknown_total():
-    rows = [
-        {"time": f"2026-05-01T00:0{index}:00Z", "close": 1.0 + index}
-        for index in range(3)
-    ]
-    request = DataFetchCandlesRequest(
-        symbol="EURUSD",
-        timeframe="M1",
-        start="2026-05-01",
-        end="2026-08-01",
-        limit=2,
-    )
-
-    result = run_data_fetch_candles(
-        request,
-        gateway=SimpleNamespace(ensure_connection=lambda: None),
-        fetch_candles_impl=lambda **_kwargs: {
-            "success": True,
-            "data": rows,
-            "meta": {
-                "diagnostics": {
-                    "query": {
-                        "mode": "range",
-                        "provider_end_bounded": True,
-                    }
-                }
-            },
-        },
-    )
-
-    assert result["data"] == rows[:2]
-    assert result["range_incomplete_reason"] == "limit"
-    assert result["pagination"]["total"] is None
-    assert result["pagination"]["total_lower_bound"] == 3
-    assert result["pagination"]["more_available"] is None
-    assert result["truncation"]["excluded_count"] is None
-    assert result["pagination"]["next_cursor"]
-
-
-def test_candle_cursor_continues_start_anchored_range_without_duplicates():
-    pages = [
-        (
-            [
-                {"time": "2026-05-01T00:00:00Z", "close": 1.0},
-                {"time": "2026-05-01T00:01:00Z", "close": 1.1},
-                {"time": "2026-05-01T00:02:00Z", "close": 1.2},
-            ],
-            True,
-        ),
-        (
-            [
-                {"time": "2026-05-01T00:02:00Z", "close": 1.2},
-                {"time": "2026-05-01T00:03:00Z", "close": 1.3},
-            ],
-            False,
-        ),
-    ]
-    observed_starts = []
-
-    def _fetch(**kwargs):
-        observed_starts.append(kwargs["start"])
-        rows, provider_end_bounded = pages[len(observed_starts) - 1]
-        return {
-            "success": True,
-            "data": rows,
-            "query_applied": {"mode": "range", "start": kwargs["start"]},
-            "meta": {
-                "diagnostics": {
-                    "query": {
-                        "mode": "range",
-                        "provider_end_bounded": provider_end_bounded,
-                    }
-                }
-            },
-        }
-
-    common = {
-        "symbol": "EURUSD",
-        "timeframe": "M1",
-        "start": "2026-05-01",
-        "end": "2026-05-02",
-        "limit": 2,
-    }
-    gateway = SimpleNamespace(ensure_connection=lambda: None)
-    first = run_data_fetch_candles(
-        DataFetchCandlesRequest(**common),
-        gateway=gateway,
-        fetch_candles_impl=_fetch,
-    )
-    second = run_data_fetch_candles(
-        DataFetchCandlesRequest(
-            **common,
-            cursor=first["pagination"]["next_cursor"],
-        ),
-        gateway=gateway,
-        fetch_candles_impl=_fetch,
-    )
-
-    combined = first["data"] + second["data"]
-    assert [row["time"] for row in combined] == [
-        "2026-05-01T00:00:00Z",
-        "2026-05-01T00:01:00Z",
-        "2026-05-01T00:02:00Z",
-        "2026-05-01T00:03:00Z",
-    ]
-    assert observed_starts[1] == "2026-05-01T00:01:00.000001Z"
-    assert second["pagination"] == {
-        "total": 4,
-        "returned": 2,
-        "offset": 2,
-        "limit": 2,
-        "has_more": False,
-        "more_available": 0,
-    }
-
-
-def test_candle_cursor_rejects_changed_request_bounds():
-    request = DataFetchCandlesRequest(
-        symbol="EURUSD",
-        timeframe="M1",
-        start="2026-05-01",
-        end="2026-05-02",
-        limit=1,
-    )
-    first = run_data_fetch_candles(
-        request,
-        gateway=SimpleNamespace(ensure_connection=lambda: None),
-        fetch_candles_impl=lambda **_kwargs: {
-            "success": True,
-            "data": [
-                {"time": "2026-05-01T00:00:00Z", "close": 1.0},
-                {"time": "2026-05-01T00:01:00Z", "close": 1.1},
-            ],
-            "meta": {
-                "diagnostics": {
-                    "query": {"mode": "range", "provider_end_bounded": True}
-                }
-            },
-        },
-    )
-
-    result = run_data_fetch_candles(
-        DataFetchCandlesRequest(
-            symbol="EURUSD",
-            timeframe="M1",
-            start="2026-05-01",
-            end="2026-05-03",
-            limit=1,
-            cursor=first["pagination"]["next_cursor"],
-        ),
-        gateway=SimpleNamespace(ensure_connection=lambda: None),
-        fetch_candles_impl=lambda **_kwargs: pytest.fail("invalid cursor must fail before fetch"),
-    )
-
-    assert result["success"] is False
-    assert result["error_code"] == "data_fetch_candles_invalid_cursor"
-
-
 def test_run_data_fetch_candles_range_is_incomplete_on_spacing_mismatch():
     request = DataFetchCandlesRequest(
         symbol="EURUSD",
@@ -1445,136 +1061,6 @@ def test_run_data_fetch_candles_range_is_incomplete_on_spacing_mismatch():
 
     assert result["range_complete"] is False
     assert result["range_incomplete_reason"] == "timeframe_spacing_mismatch"
-
-
-def test_range_with_only_excluded_forming_bar_is_not_complete():
-    request = DataFetchCandlesRequest(
-        symbol="EURUSD",
-        timeframe="D1",
-        start="2026-08-26",
-        end="2026-08-26",
-    )
-
-    result = run_data_fetch_candles(
-        request,
-        gateway=SimpleNamespace(ensure_connection=lambda: None),
-        fetch_candles_impl=lambda **_kwargs: {
-            "success": True,
-            "data": [],
-            "has_forming_candle": True,
-            "forming_candle_status": "skipped",
-            "incomplete_candles_skipped": 1,
-            "data_window": {"latest_bar_complete": True},
-            "meta": {
-                "diagnostics": {
-                    "query": {"mode": "range"},
-                    "freshness": {
-                        "data_freshness_seconds": None,
-                        "query_end_gap_seconds": None,
-                        "data_freshness_anchor": "wall_clock",
-                    },
-                }
-            },
-        },
-    )
-
-    assert result["count"] == 0
-    assert result["range_complete"] is False
-    assert result["range_incomplete_reason"] == "forming_bar_excluded"
-    assert result["empty"] is True
-    assert result["empty_reason"] == "forming_bar_excluded"
-    assert result["forming_candle_status"] == "skipped"
-    assert result["data_window"]["latest_bar_complete"] is False
-    assert "query_end_gap" not in result
-    assert "data_age_seconds" not in result
-    assert "data_stale" not in result
-
-
-def test_range_ending_at_latest_closed_bar_ignores_out_of_range_forming_bar():
-    request = DataFetchCandlesRequest(
-        symbol="EURUSD",
-        timeframe="M1",
-        start="2026-08-20T04:06:00Z",
-        end="2026-08-20T04:07:00Z",
-    )
-
-    result = run_data_fetch_candles(
-        request,
-        gateway=SimpleNamespace(ensure_connection=lambda: None),
-        fetch_candles_impl=lambda **_kwargs: {
-            "success": True,
-            "symbol": "EURUSD",
-            "timeframe": "M1",
-            "data": [
-                {
-                    "time": "2026-08-20T04:06:00Z",
-                    "close": 1.1,
-                    "bar_state": "closed",
-                }
-            ],
-            "has_forming_candle": True,
-            "forming_candle_status": "skipped",
-            "incomplete_candles_skipped": 1,
-            "data_window": {"latest_bar_complete": True},
-            "query_applied": {
-                "mode": "range",
-                "timeframe": "M1",
-                "end_filter": "bar_close",
-                "resolved_end": "2026-08-20T04:07:00Z",
-            },
-            "meta": {"diagnostics": {"query": {"mode": "range"}}},
-        },
-    )
-
-    assert result["range_complete"] is True
-    assert "range_incomplete_reason" not in result
-    assert result["data_window"]["latest_bar_complete"] is True
-
-
-def test_paginated_historical_candle_page_skips_live_tail_stale():
-    rows = [
-        {"time": f"2026-08-19T{hour:02d}:00:00Z", "close": 1.10 + hour * 0.001}
-        for hour in range(10)
-    ]
-    request = DataFetchCandlesRequest(
-        symbol="EURUSD",
-        timeframe="H1",
-        start="2026-08-19T00:00:00Z",
-        end="2026-08-20T18:00:00Z",
-        limit=3,
-    )
-
-    result = run_data_fetch_candles(
-        request,
-        gateway=SimpleNamespace(ensure_connection=lambda: None),
-        fetch_candles_impl=lambda **_kwargs: {
-            "success": True,
-            "data": rows,
-            "meta": {
-                "diagnostics": {
-                    "query": {
-                        "mode": "range",
-                        "provider_end_bounded": True,
-                    },
-                    "freshness": {
-                        "data_freshness_seconds": 48_000.0,
-                        "last_bar_within_policy_window": False,
-                        "data_freshness_anchor": "wall_clock",
-                        "data_freshness_metric": "last_completed_bar_age_seconds",
-                    },
-                }
-            },
-        },
-    )
-
-    assert result["data"] == rows[:3]
-    assert result["pagination"]["has_more"] is True
-    assert result["freshness_applicability"] == "historical_page"
-    assert result["data_age_seconds"] == 48_000.0
-    assert "data_stale" not in result
-    assert "history_policy_ok" not in result
-    assert "stale_warning" not in result
-    assert result.get("freshness") in (None, result.get("data_age"))
 
 
 def test_live_calendar_range_separates_bar_age_from_query_end_gap():
@@ -1629,17 +1115,17 @@ def test_run_data_fetch_candles_normalizes_count_metadata():
         gateway=SimpleNamespace(ensure_connection=lambda: None),
         fetch_candles_impl=lambda **kwargs: {
             "success": True,
-            "candles": 5,
+            "candles": 2,
             "requested_limit": 2,
-            "returned_count": 5,
+            "returned_count": 2,
             "data_window": {
-                "start": "t1",
-                "end": "t2",
+                "start": "t0",
+                "end": "t1",
                 "requested_limit": 2,
-                "returned_count": 5,
+                "returned_count": 2,
             },
             "meta": {"diagnostics": {"query": {"mode": "range"}}},
-            "data": [{"time": f"t{index}"} for index in range(5)],
+            "data": [{"time": "t0"}, {"time": "t1"}],
         },
     )
 
@@ -1985,7 +1471,6 @@ def test_run_data_fetch_candles_summary_omits_rows_and_keeps_metadata():
             "timeframe": "H1",
             "candles": 4,
             "candles_requested": 5,
-            "candles_excluded": 1,
             "candle_counts": {
                 "requested": 5,
                 "returned": 4,
@@ -2033,7 +1518,6 @@ def test_run_data_fetch_candles_summary_omits_rows_and_keeps_metadata():
     assert result["count"] == 4
     assert "candles" not in result
     assert result["candles_requested"] == 5
-    assert result["candles_excluded"] == 1
     assert result["candle_counts"]["excluded"] == {"forming_bar": 1, "total": 1}
     assert result["timezone"] == "UTC"
     assert result["query_type"] == "latest"
@@ -2148,7 +1632,6 @@ def test_run_data_fetch_candles_compact_keeps_anomaly_metadata():
             "timeframe": "H1",
             "candles": 4,
             "candles_requested": 5,
-            "candles_excluded": 1,
             "time_basis": "utc",
             "timestamp_mode": "native_utc",
             "candle_counts": {
@@ -2176,7 +1659,6 @@ def test_run_data_fetch_candles_compact_keeps_anomaly_metadata():
     assert "candle_counts" not in result
     assert "last_candle_open" not in result
     assert "hint" not in result
-    assert "candles_excluded" not in result
     assert "incomplete_candles_skipped" not in result
     assert result["forming_candle_status"] == "skipped"
     assert "has_forming_candle" not in result

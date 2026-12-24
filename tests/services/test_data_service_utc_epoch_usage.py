@@ -12,20 +12,6 @@ from mtdata.services import data_service
 from mtdata.services.data_service import query as data_service_query
 
 
-def test_trim_df_to_target_uses_utc_epoch_seconds() -> None:
-    df = pd.DataFrame({"__epoch": [100.0, 200.0, 250.0, 300.0], "close": [1.0, 2.0, 2.5, 3.0]})
-    with patch("mtdata.services.data_service.candles._parse_start_datetime") as mock_parse, patch(
-        "mtdata.services.data_service.candles._utc_epoch_seconds"
-    ) as mock_epoch:
-        mock_parse.side_effect = [datetime(2025, 1, 1, 0, 0), datetime(2025, 1, 1, 1, 0)]
-        mock_epoch.side_effect = [150.0, 250.0]
-        out = data_service.candles._trim_df_to_target(df, "2025-01-01 00:00", "2025-01-01 01:00", candles=100)
-
-    assert mock_epoch.call_count == 2
-    # End bound is inclusive: epochs in [150, 250] are kept.
-    assert out["__epoch"].tolist() == [200.0, 250.0]
-
-
 def test_trim_df_to_target_includes_entire_date_only_end() -> None:
     epochs = [
         datetime(2025, 1, 1, 0, 0, tzinfo=timezone.utc).timestamp(),

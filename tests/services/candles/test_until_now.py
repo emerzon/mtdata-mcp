@@ -107,3 +107,27 @@ def test_a_page_that_ends_before_the_forming_bar_does_not_advise_to_include_it(m
     assert times(answer)[-1] == "2026-12-22T11:00Z"
     assert answer["forming_candle_status"] == "none"
     assert "hint" not in answer
+
+
+def test_a_period_that_ends_when_the_forming_bar_opens_is_complete(market):
+    market = market("2026-12-22 15:00:30")
+    market.load("EURUSD", "H1", 10)
+
+    answer = market.ask(start="today", end="2026-12-22T15:00Z", limit=30)
+
+    assert times(answer)[-1] == "2026-12-22T14:00Z"
+    assert answer["range_complete"] is True
+    assert answer["forming_candle_status"] == "none"
+    assert "hint" not in answer
+
+
+def test_a_period_with_only_a_forming_bar_is_empty_for_that_reason(market):
+    market = market()
+    market.load("EURUSD", "D1", 30)
+
+    answer = market.ask(timeframe="D1", start=TODAY, end=TODAY)
+
+    assert answer["data"] == []
+    assert answer["empty_reason"] == "forming_bar_excluded"
+    assert "include_incomplete=true" in answer["hint"]
+    assert len(market.ask(timeframe="D1", start=TODAY, end=TODAY, include_incomplete=True)["data"]) == 1

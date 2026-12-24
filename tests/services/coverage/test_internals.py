@@ -4,7 +4,7 @@ Covers:
   - Standalone helper function tests (build_candle_headers, freshness diagnostics, etc.)
   - TestFetchRatesWithWarmup
   - TestBuildRatesDf
-  - TestTrimDfToTarget
+  - the bars of a page
 """
 
 import unittest
@@ -13,6 +13,7 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from mtdata.services.data_service.candles import (
     _build_candle_freshness_diagnostics,
@@ -33,7 +34,6 @@ from mtdata.utils.time import bar_close_epoch
 from ._helpers import (
     _DS,
     _NOW_TS,
-    _PARSE_START,
     _RATES_FROM,
     _RATES_RANGE,
     _UTC,
@@ -464,8 +464,7 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
         provider_start = mock_range.call_args.args[2]
         self.assertLessEqual(provider_start, requested_start)
         self.assertLess(provider_start, requested_end)
-        self.assertFalse(diagnostics["range_fetch"]["provider_bounded"])
-        self.assertTrue(diagnostics["range_fetch"]["provider_end_bounded"])
+        self.assertEqual(diagnostics["range_fetch"], {"more_bars": True, "bars_in_range": None})
 
     @patch(_RATES_RANGE)
     def test_start_and_end_invalid_from(self, mock_range):
@@ -553,8 +552,7 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
         self.assertIsNone(err)
         self.assertEqual(result.to_dict('records'), rates)
         mock_range.assert_called_once()
-        self.assertTrue(diagnostics["range_fetch"]["provider_bounded"])
-        self.assertTrue(diagnostics["range_fetch"]["provider_end_bounded"])
+        self.assertEqual(diagnostics["range_fetch"], {"more_bars": True, "bars_in_range": None})
         self.assertGreater(
             diagnostics["freshness"]["data_freshness_seconds"],
             0,
@@ -940,90 +938,35 @@ class TestBuildRatesDf(unittest.TestCase):
 
 
 # ============================================================================
-# TestTrimDfToTarget
+# The bars of a page
 # ============================================================================
 
-class TestTrimDfToTarget(unittest.TestCase):
-    """Tests for _trim_df_to_target."""
+def _minute(number):
+    return None if number is None else (datetime(2025, 1, 1, 12, tzinfo=_UTC) + timedelta(minutes=number)).isoformat()
 
-    def _make_df(self, n: int = 20) -> pd.DataFrame:
-        base = 1_000_000.0
-        return pd.DataFrame({
-            '__epoch': [base + i * 60 for i in range(n)],
-            'time': [f"t{i}" for i in range(n)],
-            'close': [1.1 + i * 0.01 for i in range(n)],
-        })
 
-    def test_no_datetime_trims_to_candles(self):
-        df = self._make_df(20)
-        out = _trim_df_to_target(df, None, None, 5)
-        self.assertEqual(len(out), 5)
-        # Should be the last 5 rows
-        self.assertEqual(list(out['time']), [f"t{i}" for i in range(15, 20)])
+@pytest.mark.parametrize(("start", "end", "limit", "selection", "kept"), [
+    (None, None, 5, None, range(15, 20)),
+    (None, None, 100, None, range(20)),
+    (5, 15, 100, None, range(5, 15)),  # The bar that opens at the end has not closed by then.
+    (5, 15, 3, None, range(5, 8)),
+    (5, 15, 3, "last_n", range(12, 15)),
+    (10, None, 5, None, range(10, 15)),
+    (10, None, 5, "last_n", range(15, 20)),
+    (10, None, 100, None, range(10, 20)),
+    (None, 15, 5, None, range(10, 15)),
+    (30, None, 5, None, range(0)),
+])
+def test_a_page_has_the_bars_that_the_request_names(start, end, limit, selection, kept):
+    opens = [datetime.fromisoformat(_minute(number)).timestamp() for number in range(20)]
+    bars = pd.DataFrame({"__epoch": opens, "number": range(20)})
+    page = _trim_df_to_target(bars, _minute(start), _minute(end), limit, timeframe="M1", range_selection=selection)
+    assert page["number"].tolist() == list(kept)
 
-    def test_no_datetime_no_trim_needed(self):
-        df = self._make_df(3)
-        out = _trim_df_to_target(df, None, None, 10)
-        self.assertEqual(len(out), 3)
 
-    @patch(f'{_DS}._parse_end_datetime')
-    @patch(_PARSE_START)
-    def test_start_and_end(self, mock_parse, mock_end):
-        df = self._make_df(20)
-        epoch_5 = df['__epoch'].iloc[5]
-        epoch_14 = df['__epoch'].iloc[14]
-        mock_parse.return_value = datetime.fromtimestamp(epoch_5, tz=_UTC)
-        mock_end.return_value = datetime.fromtimestamp(epoch_14, tz=_UTC)
-        with patch(f'{_DS}._utc_epoch_seconds', side_effect=lambda d: d.timestamp()):
-            out = _trim_df_to_target(df, '2025-01-01', '2025-01-02', 100)
-        self.assertEqual(len(out), 10)  # rows 5..14 inclusive
-
-    @patch(_PARSE_START)
-    def test_start_and_end_invalid_parse(self, mock_parse):
-        df = self._make_df(10)
-        mock_parse.side_effect = [None, None]
-        out = _trim_df_to_target(df, 'bad', 'bad', 5)
-        self.assertEqual(len(out), 0)
-
-    @patch(_PARSE_START)
-    def test_start_only_trims_from_start(self, mock_parse):
-        df = self._make_df(20)
-        epoch_10 = df['__epoch'].iloc[10]
-        mock_parse.return_value = datetime.fromtimestamp(epoch_10, tz=_UTC)
-        with patch(f'{_DS}._utc_epoch_seconds', side_effect=lambda d: d.timestamp()):
-            out = _trim_df_to_target(df, '2025-01-01', None, 5)
-        # Return the first five bars at or after the requested start.
-        self.assertEqual(len(out), 5)
-        self.assertEqual(list(out['time']), [f"t{i}" for i in range(10, 15)])
-
-    @patch(_PARSE_START)
-    def test_start_only_last_n_keeps_latest_bars(self, mock_parse):
-        df = self._make_df(20)
-        epoch_10 = df['__epoch'].iloc[10]
-        mock_parse.return_value = datetime.fromtimestamp(epoch_10, tz=_UTC)
-        with patch(f'{_DS}._utc_epoch_seconds', side_effect=lambda d: d.timestamp()):
-            out = _trim_df_to_target(
-                df, '2025-01-01', None, 5, range_selection='last_n'
-            )
-        self.assertEqual(len(out), 5)
-        self.assertEqual(list(out['time']), [f"t{i}" for i in range(15, 20)])
-
-    @patch(_PARSE_START)
-    def test_start_only_invalid(self, mock_parse):
-        df = self._make_df(10)
-        mock_parse.return_value = None
-        out = _trim_df_to_target(df, 'bad', None, 5)
-        self.assertEqual(len(out), 0)
-
-    def test_end_only_trims_tail(self):
-        df = self._make_df(20)
-        out = _trim_df_to_target(df, None, '2025-01-02', 5)
-        self.assertEqual(len(out), 5)
-
-    def test_copy_rows_false(self):
-        df = self._make_df(10)
-        out = _trim_df_to_target(df, None, None, 5, copy_rows=False)
-        self.assertEqual(len(out), 5)
+@pytest.mark.parametrize("bounds", [("bad", None), (None, "bad"), ("bad", "bad")])
+def test_a_date_that_cannot_be_read_selects_nothing(bounds):
+    assert _trim_df_to_target(pd.DataFrame({"__epoch": [1.0, 2.0]}), *bounds, 5, timeframe="M1").empty
 
 
 if __name__ == '__main__':

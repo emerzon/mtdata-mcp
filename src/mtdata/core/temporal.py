@@ -13,11 +13,11 @@ from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.output_contract import build_pagination_meta, normalize_output_detail
 from mtdata.shared.runtime_metadata import run_mt5_logged_operation
 
-from ..services.data_service.candles import (
-    _drop_incomplete_tail_df,
+from ..services.data_service.candles import _drop_incomplete_tail_df
+from ..services.data_service.query import (
     _parse_candle_calendar_bound,
+    bar_completion_cutoff,
 )
-from ..services.data_service.query import bar_completion_cutoff
 from ..shared.constants import (
     CALENDAR_TIMEFRAMES,
     MAX_HISTORY_BARS,

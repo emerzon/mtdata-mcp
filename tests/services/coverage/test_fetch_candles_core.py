@@ -506,7 +506,6 @@ class TestFetchCandlesCore(unittest.TestCase):
         self.assertTrue(result.get('success'))
         self.assertEqual(result['candles'], 5)
         self.assertEqual(result['candles_requested'], 5)
-        self.assertEqual(result['candles_excluded'], 0)
         self.assertNotIn('last_candle_open', result)
         self.assertTrue(result['has_forming_candle'])
         self.assertEqual(result['forming_candle_status'], 'skipped')
@@ -527,7 +526,6 @@ class TestFetchCandlesCore(unittest.TestCase):
         self.assertTrue(result.get('success'))
         self.assertEqual(result['candles'], 5)
         self.assertEqual(result['candles_requested'], 5)
-        self.assertEqual(result['candles_excluded'], 0)
         self.assertNotIn('last_candle_open', result)
         self.assertTrue(result['has_forming_candle'])
         self.assertEqual(result['forming_candle_status'], 'included')
@@ -592,7 +590,6 @@ class TestFetchCandlesCore(unittest.TestCase):
         self.assertEqual(returned_times[0], base_ts - (6 * 3600))
         self.assertEqual(returned_times[-1], base_ts - 7200)
         self.assertEqual(result['candles'], 5)
-        self.assertEqual(result['candles_excluded'], 0)
         self.assertEqual(result['incomplete_candles_skipped'], 2)
         self.assertTrue(result['has_forming_candle'])
         self.assertEqual(result['forming_candle_status'], 'skipped')
@@ -612,7 +609,6 @@ class TestFetchCandlesCore(unittest.TestCase):
         self.assertTrue(result.get('success'))
         self.assertEqual(result['candles_requested'], 5)
         self.assertEqual(result['candles'], 4)
-        self.assertEqual(result['candles_excluded'], 1)
         self.assertEqual(result['incomplete_candles_skipped'], 1)
         self.assertEqual(
             result['candle_counts']['excluded'],
@@ -709,7 +705,6 @@ class TestFetchCandlesCore(unittest.TestCase):
         self.assertEqual(result['candles_requested'], 5)
         self.assertEqual(result['requested_limit'], 5)
         self.assertEqual(result['returned_count'], 5)
-        self.assertEqual(result['candles_excluded'], 0)
         self.assertIn("as_of", result)
         self.assertEqual(result["data_window"]["requested_limit"], 5)
         self.assertEqual(result["data_window"]["returned_count"], 5)
@@ -1196,7 +1191,7 @@ class TestFetchCandlesCore(unittest.TestCase):
     @patch(_RESOLVE_CTZ, return_value=None)
     @patch(_ESTIMATE_WARMUP, return_value=0)
     @patch(_GUARD, _mock_symbol_guard)
-    def test_daily_rows_include_broker_trading_day(
+    def test_daily_rows_name_the_broker_date_once(
         self, mock_warmup, mock_ctz, mock_info, mock_range, mock_cfg
     ):
         mock_cfg.get_time_offset_seconds.return_value = 0
@@ -1217,7 +1212,7 @@ class TestFetchCandlesCore(unittest.TestCase):
                 end='2026-08-06',
             )
 
-        self.assertEqual(result['data'][-1]['broker_trading_day'], '2026-08-06')
+        self.assertNotIn('broker_trading_day', result['data'][-1])
         self.assertEqual(result['data'][-1]['broker_session_date'], '2026-08-06')
         self.assertEqual(result['broker_timezone'], 'Europe/Nicosia')
 

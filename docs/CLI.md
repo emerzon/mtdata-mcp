@@ -297,8 +297,8 @@ silently replaced with defaults.
 Use `--simplify` to downsample returned rows for charting or large exports.
 
 ```bash
-# Default simplification (targets ~10% of --limit)
-mtdata-cli data_fetch_candles EURUSD --timeframe M1 --limit 5000 --simplify
+# A whole period in 200 points
+mtdata-cli data_fetch_candles EURUSD --start "2026-01-01" --end "2026-06-30" --simplify
 
 # Choose an algorithm + target points
 mtdata-cli data_fetch_candles EURUSD --timeframe M1 --limit 5000 --simplify lttb --simplify-params "points=500"
@@ -364,7 +364,8 @@ and timezone when automation needs an exact instant, using either an ISO offset
 (`2026-08-03T09:30-04:00`) or an IANA name
 (`2026-08-03 09:30 America/New_York`). Ambiguous or nonexistent daylight-saving
 local times are rejected; use an ISO offset to choose a specific instant.
-Candle responses echo the resolved instants and bound modes in `query_applied`.
+Candle responses name the resolved instants in `query_applied`, full ones also
+the bound modes.
 A date-only `--end` for the current UTC day is allowed (it has not fully
 elapsed yet); `query_applied.effective_end` then records the clamp to now, and
 `end_clamped_to` is `now`.

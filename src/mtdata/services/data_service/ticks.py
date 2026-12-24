@@ -1313,7 +1313,7 @@ def fetch_ticks(  # noqa: C901
             return f"{dt.strftime('%Y-%m-%dT%H:%M:%S')}.{millis:03d}{offset}"
 
         original_count = len(ticks)
-        simplify_eff = _normalize_simplify_spec(simplify, limit=effective_limit, fallback_rows=original_count)
+        simplify_eff = _normalize_simplify_spec(simplify)
         simplify_present = (simplify_eff is not None) or (simplify is not None)
         simplify_used = simplify_eff if simplify_eff is not None else simplify
         simplify_mode = (

@@ -258,11 +258,11 @@ simplified rows, `pagination.returned` remains the number of rows actually
 present while `source_events_returned` records the pre-simplification page
 size.
 
-Start-anchored candle ranges use the same continuation pattern. When
-`pagination.has_more` is true, reuse `pagination.next_cursor` with the original
-symbol, timeframe, start, and end values. A provider-bounded candle page reports
-`total: null` and an evidence-based `total_lower_bound`; it never presents the
-fetched prefix as the full range.
+Candles use the same continuation pattern. When `pagination.has_more` is true,
+reuse `pagination.next_cursor` with the original symbol, timeframe, start, and
+end values. The first warning then says which dates the page covers, and
+`range_complete` is `false`. `total` is `null` unless mtdata has read the whole
+period.
 
 Every answer of a list that can be paged keeps one `pagination` block at its
 root, at every detail level, including complete and empty pages. The five core

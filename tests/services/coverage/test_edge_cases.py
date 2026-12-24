@@ -102,22 +102,6 @@ class TestEdgeCases(unittest.TestCase):
         self.assertEqual(result['real_volume_type'], 'traded_volume')
 
     # ------------------------------------------------------------------ #
-    # _build_rates_df / _trim_df_to_target edge cases                    #
-    # ------------------------------------------------------------------ #
-
-    def test_trim_df_start_only_fewer_than_candles(self):
-        """start_only with fewer matching rows than candles requested."""
-        base = 1_000_000.0
-        df = pd.DataFrame({
-            '__epoch': [base + i * 60 for i in range(5)],
-            'time': [f"t{i}" for i in range(5)],
-        })
-        with patch(_PARSE_START, return_value=datetime.fromtimestamp(base, tz=_UTC)), \
-             patch(f'{_DS}._utc_epoch_seconds', side_effect=lambda d: d.timestamp()):
-            out = _trim_df_to_target(df, '2025-01-01', None, 100)
-        self.assertEqual(len(out), 5)
-
-    # ------------------------------------------------------------------ #
     # fetch_ticks edge cases                                              #
     # ------------------------------------------------------------------ #
 

@@ -16,8 +16,8 @@ Return **fewer points** so a chart or export stays light. This drops rows (or sk
 ## Quick Start
 
 ```bash
-# Candles: default simplification (targets ~10% of --limit)
-mtdata-cli data_fetch_candles EURUSD --timeframe M1 --limit 5000 --simplify
+# Candles: the whole period in 200 points
+mtdata-cli data_fetch_candles EURUSD --start "2026-01-01" --end "2026-06-30" --simplify
 
 # Candles: choose an algorithm + target points
 mtdata-cli data_fetch_candles EURUSD --timeframe M1 --limit 5000 --simplify lttb --simplify-params "points=500"
@@ -62,7 +62,10 @@ Common sizing keys:
 - `ratio`: fraction of rows to keep (0..1)
 
 Notes:
-- For `data_fetch_candles`, if you enable `--simplify` without `points/ratio`, mtdata defaults to ~10% of `--limit`.
+- Without `points` or `ratio`, you get 200 points, or all rows if there are fewer. A line through 200 points follows
+  the closes well enough for a chart.
+- With `--start` and no `--limit`, the sketch covers the whole period, up to 100,000 candles. With `--limit`, it covers
+  that many candles, and `pagination.next_cursor` leads to the next ones.
 - Use `mode=select` to select existing rows (recommended for most charting use-cases).
 
 ---

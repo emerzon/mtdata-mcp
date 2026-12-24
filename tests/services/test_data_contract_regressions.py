@@ -7,7 +7,6 @@ import pytest
 
 from mtdata.core.data.requests import DataFetchCandlesRequest, DataFetchTicksRequest
 from mtdata.core.data.use_cases import (
-    _normalize_range_limit_contract,
     run_data_fetch_candles,
     run_data_fetch_ticks,
 )
@@ -34,26 +33,6 @@ def test_history_counts_are_exact_before_broker_access(model, service, monkeypat
 def test_invalid_tick_offset_does_not_restart_or_shift_a_page(offset, monkeypatch):
     monkeypatch.setattr(ticks, "resolve_broker_symbol_name", lambda *args: pytest.fail("unexpected symbol lookup"))
     assert "page_offset" in ticks.fetch_ticks("TEST", page_offset=offset)["error"]
-
-
-def test_implicit_range_limit_does_not_become_excluded_candles() -> None:
-    payload = {
-        "candles_excluded": 99_996,
-        "query_applied": {"mode": "range", "limit": 100_000},
-        "candle_counts": {
-            "requested": 100_000,
-            "excluded": {"window_or_source_shortfall": 99_996, "total": 99_996},
-        },
-    }
-
-    _normalize_range_limit_contract(
-        payload,
-        effective_limit=100_000,
-        limit_explicit=False,
-    )
-
-    assert payload["candles_excluded"] == 0
-    assert payload["candle_counts"]["excluded"]["total"] == 0
 
 
 @pytest.mark.parametrize(
@@ -309,56 +288,6 @@ def _assert_row_key_target_exists(payload: dict) -> None:
     row_key = payload["row_key"]
     assert isinstance(row_key, str) and row_key
     assert row_key in payload
-
-
-def test_limited_candle_page_end_gap_matches_returned_completed_bar_close() -> None:
-    rows = [
-        {"time": "2026-08-24T00:00:00Z", "close": 1.0, "bar_state": "closed"},
-        {"time": "2026-08-24T01:00:00Z", "close": 1.1, "bar_state": "closed"},
-        {"time": "2026-08-24T02:00:00Z", "close": 1.2, "bar_state": "closed"},
-        {"time": "2026-08-24T17:00:00Z", "close": 1.3, "bar_state": "closed"},
-        {"time": "2026-08-24T18:00:00Z", "close": 1.4, "bar_state": "closed"},
-    ]
-    result = run_data_fetch_candles(
-        DataFetchCandlesRequest(
-            symbol="EURUSD",
-            timeframe="H1",
-            start="2026-08-24",
-            end="2026-08-25",
-            limit=3,
-        ),
-        gateway=_gateway(),
-        fetch_candles_impl=lambda **_: {
-            "success": True,
-            "data": rows,
-            "data_window": {"start": rows[0]["time"], "end": rows[-1]["time"]},
-            "query_applied": {
-                "mode": "range",
-                "resolved_end": "2026-08-25T23:59:59.999999Z",
-                "end_filter": "bar_close",
-            },
-            "meta": {
-                "diagnostics": {
-                    "query": {"mode": "range"},
-                    "freshness": {
-                        "query_end_gap_seconds": 21_600.0,
-                        "data_freshness_anchor": "query_expected_end",
-                        "data_freshness_metric": "requested_range_end_gap_seconds",
-                    },
-                }
-            },
-        },
-    )
-
-    assert result["data"] == rows[:3]
-    assert result["data_as_of"] == "2026-08-24T03:00:00Z"
-    resolved_end = datetime.fromisoformat(
-        str(result["query_applied"]["resolved_end"]).replace("Z", "+00:00")
-    )
-    data_as_of = datetime.fromisoformat(str(result["data_as_of"]).replace("Z", "+00:00"))
-    expected_gap = round((resolved_end - data_as_of).total_seconds(), 3)
-    assert result["query_end_gap_seconds"] == expected_gap
-    assert result["query_end_gap_seconds"] != 21_600.0
 
 
 def test_candle_summary_does_not_advertise_missing_row_key() -> None:

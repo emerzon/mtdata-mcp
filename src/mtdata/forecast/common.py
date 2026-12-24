@@ -12,10 +12,8 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
 
-from ..services.data_service.candles import (
-    _parse_candle_calendar_bound,
-    fetch_history_frame,
-)
+from ..services.data_service.candles import fetch_history_frame
+from ..services.data_service.query import _parse_candle_calendar_bound
 
 
 def _calendar_bound_or_raise(

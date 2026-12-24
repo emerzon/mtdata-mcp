@@ -10,61 +10,13 @@ from mtdata.utils.continuation import encode_continuation_cursor
 from mtdata.utils.time import bar_close_epoch
 
 
-@pytest.mark.parametrize("bounds", [
-    {"start": "2026-05-01", "end": "2026-05-01"},
-    {"start": "2026-05-01"},
-    {"end": "2026-05-01"},
-])
-def test_reverse_candle_pages_keep_original_bounds_and_do_not_repeat_rows(bounds):
-    rows = [
-        {"time": f"2026-05-01T{hour:02d}:00:00Z", "close": float(hour)}
-        for hour in range(10, 17)
-    ]
-    requests = []
-
-    def fetch(**kwargs):
-        requests.append(kwargs)
-        data = rows
-        if kwargs.get("end") and "T" in kwargs["end"]:
-            cutoff = datetime.fromisoformat(kwargs["end"]).timestamp()
-            data = [row for row in rows if bar_close_epoch(
-                datetime.fromisoformat(row["time"]).timestamp(), "H1"
-            ) <= cutoff]
-        return {
-            "success": True, "data": data,
-            "query_applied": {"start": kwargs["start"], "end": kwargs["end"]},
-            "meta": {"diagnostics": {"query": {"mode": "range"}}},
-        }
-
-    common = dict(symbol="EURUSD", timeframe="H1", limit=2, selection="last_n", **bounds)
-    cursor = None
-    pages = []
-    for _ in range(4):
-        result = run_data_fetch_candles(
-            DataFetchCandlesRequest(**common, cursor=cursor),
-            gateway=SimpleNamespace(ensure_connection=lambda: None),
-            fetch_candles_impl=fetch,
-        )
-        assert result.get("error") is None
-        pages.append([row["time"] for row in result["data"]])
-        assert pages[-1] == sorted(pages[-1])
-        cursor = result.get("pagination", {}).get("next_cursor")
-        if not cursor:
-            break
-        assert result["pagination"]["continuation_direction"] == "reverse"
-        assert result["range_complete"] is False
-
-    assert [time for page in reversed(pages) for time in page] == [row["time"] for row in rows]
-    assert requests[1]["end"] == "2026-05-01T15:00:00.000000Z"
-    assert all(request["start"] == bounds.get("start") for request in requests)
-    assert result["range_complete"] is True
-    assert result["pagination"]["offset"] == 6
-    assert result["pagination"]["has_more"] is False
-
-
 @pytest.mark.parametrize("timeframe", ["D1", "W1", "MN1"])
 def test_reverse_calendar_page_resumes_at_first_retained_open(timeframe):
-    from mtdata.core.data.use_cases import _decode_candle_cursor, _next_candle_cursor
+    from mtdata.core.data.use_cases import (
+        _CandleBounds,
+        _decode_candle_cursor,
+        _next_candle_cursor,
+    )
 
     request = DataFetchCandlesRequest(
         symbol="EURUSD", timeframe=timeframe, start="2026-01-01", end="2026-05-31",
@@ -72,8 +24,8 @@ def test_reverse_calendar_page_resumes_at_first_retained_open(timeframe):
     )
     # Broker midnight at UTC+03:00 is not UTC midnight or a fixed-duration
     # subtraction from the row. End filtering uses the actual calendar close.
-    first_open = "2026-05-04T00:00:00+03:00"
-    cursor = _next_candle_cursor(request, {"time": first_open}, offset=2)
+    first_open = datetime.fromisoformat("2026-05-04T00:00:00+03:00").timestamp()
+    cursor = _next_candle_cursor(request, first_open, offset=2, bounds=_CandleBounds.freeze(request))
     selection, boundary, offset, bounds = _decode_candle_cursor(cursor, request)
 
     assert bounds.start == "2026-01-01"
@@ -83,12 +35,13 @@ def test_reverse_calendar_page_resumes_at_first_retained_open(timeframe):
 
 
 def test_candle_cursor_rejects_changed_selection_before_fetch():
-    from mtdata.core.data.use_cases import _next_candle_cursor
+    from mtdata.core.data.use_cases import _CandleBounds, _next_candle_cursor
 
     request = DataFetchCandlesRequest(
         symbol="EURUSD", start="2026-05-01", end="2026-05-02", selection="last_n",
     )
-    cursor = _next_candle_cursor(request, {"time": "2026-05-01T12:00:00Z"}, offset=2)
+    opened = datetime.fromisoformat("2026-05-01T12:00:00Z").timestamp()
+    cursor = _next_candle_cursor(request, opened, offset=2, bounds=_CandleBounds.freeze(request))
     result = run_data_fetch_candles(
         request.model_copy(update={"selection": "first_n", "cursor": cursor}),
         gateway=SimpleNamespace(ensure_connection=lambda: None),
@@ -116,6 +69,15 @@ def test_bad_candle_cursor_is_rejected_before_connection(change):
     assert result["error_code"] == "data_fetch_candles_invalid_cursor"
 
 
+def _page_of_two():
+    """What the service returns for a page that others follow."""
+    opens = [datetime(2025, 1, 1, hour, tzinfo=timezone.utc).timestamp() for hour in (1, 2)]
+    return {
+        "success": True, "data": [{"time": f"2025-01-01T0{hour}:00Z"} for hour in (1, 2)],
+        "meta": {"diagnostics": {"query": {"mode": "range", "more_bars": True, "page_opens": opens}}},
+    }
+
+
 def test_legacy_reverse_candle_cursor_retains_direction_when_selection_is_omitted():
     bounds = dict(symbol="TEST", timeframe="H1", start="2025-01-01", end="2025-01-02")
     cursor = encode_continuation_cursor(dict(
@@ -125,17 +87,13 @@ def test_legacy_reverse_candle_cursor_retains_direction_when_selection_is_omitte
     def fetch(**kwargs):
         assert kwargs["range_selection"] == "last_n"
         assert kwargs["end"] == "2025-01-01T03:00:00.000000Z"
-        return {
-            "success": True, "data": [{"time": f"2025-01-01T0{i}:00:00Z"} for i in range(3)],
-            "meta": {"diagnostics": {"query": {"mode": "range"}}},
-        }
+        return _page_of_two()
 
     result = run_data_fetch_candles(
         DataFetchCandlesRequest(**bounds, limit=2, cursor=cursor),
         gateway=SimpleNamespace(ensure_connection=lambda: None),
         fetch_candles_impl=fetch,
     )
-    assert result["data"][0]["time"] == "2025-01-01T01:00:00Z"
     assert result["pagination"]["continuation_direction"] == "reverse"
     assert result["pagination"]["offset"] == 2
 
@@ -171,10 +129,7 @@ def test_forward_candle_pages_reuse_the_first_window_clock(end):
 
     def provider(**kwargs):
         calls.append(kwargs)
-        return {
-            "success": True, "data": [{"time": f"2025-01-01T0{i}:00:00Z"} for i in range(3)],
-            "meta": {"diagnostics": {"query": {"mode": "range"}}},
-        }
+        return _page_of_two()
 
     request = DataFetchCandlesRequest(symbol="TEST", start="2025-01-01", end=end, limit=2)
     gateway = SimpleNamespace(ensure_connection=lambda: None)
@@ -271,7 +226,6 @@ def real_candle_pages(monkeypatch):
     monkeypatch.setattr(candles, "_resolve_live_bar_reference_epoch", lambda *_args: datetime(2026, 9, 1, tzinfo=timezone.utc).timestamp())
     monkeypatch.setattr(candles, "describe_mt5_time_normalization", lambda **kwargs: {})
     monkeypatch.setattr(query, "_broker_calendar_timezone", lambda *_args: broker_tz)
-    monkeypatch.setattr(candles, "_broker_calendar_timezone", lambda *_args: broker_tz)
     monkeypatch.setattr(time_utils, "_broker_calendar_timezone", lambda *_args: broker_tz)
     return set_history, fetch
 

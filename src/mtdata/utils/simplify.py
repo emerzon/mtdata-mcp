@@ -10,10 +10,7 @@ import numpy as np
 import pandas as pd
 import ruptures as rpt
 
-from ..shared.constants import (
-    SIMPLIFY_DEFAULT_MODE,
-    SIMPLIFY_DEFAULT_POINTS_RATIO_FROM_LIMIT,
-)
+from ..shared.constants import SIMPLIFY_DEFAULT_MODE, SIMPLIFY_DEFAULT_POINTS
 from .time import coerce_time_epoch_seconds
 
 try:
@@ -22,33 +19,15 @@ except Exception:
     MinMaxLTTBDownsampler = None
 
 
-def _normalize_simplify_spec(
-    simplify: Optional[Dict[str, Any]],
-    *,
-    limit: int,
-    fallback_rows: int,
-) -> Optional[Dict[str, Any]]:
-    """Inject the documented 10%-of-request default when no size is given."""
+def _normalize_simplify_spec(simplify: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Fill in the default mode and number of points."""
     if simplify is None:
         return None
-
-    simplify_eff = dict(simplify)
-    simplify_eff["mode"] = str(simplify_eff.get("mode", SIMPLIFY_DEFAULT_MODE)).lower().strip()
-    has_points = any(
-        key in simplify_eff and simplify_eff[key] is not None
-        for key in ("points", "target_points", "max_points", "ratio")
-    )
-    if has_points:
-        return simplify_eff
-
-    try:
-        default_pts = max(3, int(round(int(limit) * SIMPLIFY_DEFAULT_POINTS_RATIO_FROM_LIMIT)))
-    except Exception:
-        default_pts = max(
-            3, int(round(fallback_rows * SIMPLIFY_DEFAULT_POINTS_RATIO_FROM_LIMIT))
-        )
-    simplify_eff["points"] = default_pts
-    return simplify_eff
+    spec = dict(simplify)
+    spec["mode"] = str(spec.get("mode", SIMPLIFY_DEFAULT_MODE)).lower().strip()
+    if all(spec.get(key) is None for key in ("points", "target_points", "max_points", "ratio")):
+        spec["points"] = SIMPLIFY_DEFAULT_POINTS
+    return spec
 
 
 def _choose_simplify_points(total: int, spec: Dict[str, Any]) -> int:

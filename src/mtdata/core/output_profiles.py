@@ -194,7 +194,6 @@ _CANDLE_COMPACT_OMIT = frozenset(
         "broker_server_tz",
         "broker_utc_offset_seconds",
         "candle_counts",
-        "candles_excluded",
         "candles_requested",
         "count",
         "forming_candle_included",
@@ -2726,6 +2725,9 @@ def _shape_candles(payload: Mapping[str, Any], *, detail: str) -> Dict[str, Any]
             ),
         )
     _drop_empty_warnings(out)
+    if "warnings" in out:
+        # In text, a note that candles are old or cut off must not hide behind hundreds of rows.
+        out = {"warnings": out.pop("warnings"), **out}
     return out
 
 
@@ -2771,7 +2773,6 @@ def _shape_ticks(payload: Mapping[str, Any], *, detail: str) -> Dict[str, Any]:
 _DATA_FIELDS_IN_META = FIELDS_IN_META | {
     "bar_spacing",
     "candle_counts",
-    "candles_excluded",
     "candles_requested",
     "data_quality",
     "forming_candle_status",
@@ -2880,7 +2881,6 @@ def _data_quality_metadata(
                 {
                     "session_gaps": _candle_gaps(payload),
                     "candle_counts": payload.get("candle_counts"),
-                    "candles_excluded": payload.get("candles_excluded"),
                     "forming_candle_status": payload.get("forming_candle_status"),
                     "bar_spacing": payload.get("bar_spacing"),
                     "source_bar_spacing": payload.get("source_bar_spacing"),

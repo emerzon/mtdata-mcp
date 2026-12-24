@@ -20,7 +20,6 @@ LEGACY_FRESHNESS_FIELDS = frozenset(
         "data_stale",
         "freshness",
         "freshness_age_metric",
-        "freshness_applicability",
         "freshness_basis",
         "freshness_policy_relaxed",
         "freshness_reason",
@@ -70,7 +69,6 @@ _MARKET_STATUS_FIELDS = frozenset({"market_status", "market_status_reason", "mar
 
 # What TimeContext and FreshnessObservation hold in the full answer. It keeps all other fields at its root.
 FIELDS_IN_META = (LEGACY_FRESHNESS_FIELDS | LEGACY_TIME_FIELDS) - {
-    "freshness_applicability",
     "latest_quote_age_seconds",
     "latest_quote_stale",
     "stale_warning",
