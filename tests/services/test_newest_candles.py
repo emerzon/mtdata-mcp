@@ -134,6 +134,10 @@ def test_quotes_and_bars_on_a_saturday_beat_the_calendar(ask):
     assert "no bar between 2026-12-12T11:00:00Z and 2026-12-12T12:00:00Z" in answer["stale_warning"]
     assert "market_status" not in answer
 
+    # The bars end on Friday, but the last quote is half a minute old.
+    answer, _ = ask(*coin, [("2026-12-11 12:00", "2026-12-12 12:00:30")], missing=169)
+    assert "latest M5 bar opened at 2026-12-11T21:55:00Z" in answer["error"]
+
 
 def test_old_bars_are_refused_if_the_terminal_has_lost_its_broker(ask):
     """Quotes and bars then stop together, just as in a pause."""

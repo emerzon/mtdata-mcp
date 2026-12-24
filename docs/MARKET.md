@@ -175,9 +175,9 @@ the closures of the next two weeks, run
 
 A symbol counts as a stock only if the broker says so: in its path
 (`Stocks\US`), its exchange field, or a suffix such as `.NAS` or `.DE`. If the
-exchange of a stock is unknown, only the weekend counts as closed. And a live
-quote always wins: while quotes arrive, the market is open, whatever a
-calendar says. `next_open` and `next_close` are only given for forex pairs, index
+exchange of a stock is unknown, only the weekend counts as closed. And a quote
+of the last minute always wins: while quotes arrive, the market is open,
+whatever a calendar says. `next_open` and `next_close` are only given for forex pairs, index
 CFDs, and stocks of a known exchange, because the exact hours of other symbols
 differ from broker to broker.
 

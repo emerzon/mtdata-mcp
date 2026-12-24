@@ -655,12 +655,12 @@ def _check_symbol_market_status(
         local_session_open = True
     else:
         local_session_open = None
-    # A quote that has just arrived proves that the market is open, whatever a calendar says.
-    scheduled_closure = None if tick_freshness == "live" else closed_session_context(
+    scheduled_closure = closed_session_context(
         symbol_name,
         now_epoch=now_utc.timestamp(),
         item="tick",
         symbol_info=info,
+        last_quote=tick_epoch(tick),
     )
     if (
         can_open is True
@@ -668,6 +668,8 @@ def _check_symbol_market_status(
         and not is_crypto_symbol
         and (
             scheduled_closure.get("session_calendar") is not None
+            # The bars of last week can show that a symbol trades on weekends, but they know nothing of a holiday.
+            or scheduled_closure["market_status_reason"] == "holiday"
             or not recent_schedule_allows_now
         )
     ):

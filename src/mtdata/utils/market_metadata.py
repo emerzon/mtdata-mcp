@@ -121,14 +121,13 @@ def build_tick_freshness_context(
         threshold = float(QUOTE_STALE_SECONDS)
 
     data_stale = age_seconds > threshold or timestamp_in_future
-    just_quoted = age_seconds <= float(QUOTE_LIVE_SECONDS) and not data_stale
-    # A quote that has just arrived proves that the market is open, whatever a calendar says.
-    closed_session = None if just_quoted else closed_session_context(
+    closed_session = closed_session_context(
         symbol,
         now_epoch=current_epoch,
         item=item,
         data_age_seconds=None if timestamp_in_future else age_seconds,
         symbol_info=symbol_info,
+        last_quote=None if timestamp_in_future else latest_tick_epoch,
     )
 
     stale_after: int | float
@@ -179,7 +178,7 @@ def build_tick_freshness_context(
     elif not execution_fresh:
         out["freshness_reason"] = "quote_age_exceeds_live_threshold"
     else:
-        out["freshness_reason"] = "live_quote" if just_quoted else "recent_quote"
+        out["freshness_reason"] = "live_quote" if age_seconds <= float(QUOTE_LIVE_SECONDS) else "recent_quote"
 
     freshness = None
     if timestamp_in_future:

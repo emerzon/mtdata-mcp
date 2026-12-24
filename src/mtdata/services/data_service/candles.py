@@ -60,10 +60,10 @@ from ...utils.denoise.base import DenoiseExecutionError, DenoiseParameterError
 from ...utils.denoise.filters.moving_average import ema_alpha
 from ...utils.denoise.parameters import require_filter_inputs
 from ...utils.freshness import (
-    QUOTE_LIVE_SECONDS,
     QUOTE_STALE_SECONDS,
     closed_session_context,
     freshness_hole_explained_by_session,
+    quote_beats_calendar,
     round_age_seconds,
 )
 from ...utils.indicators import (
@@ -965,9 +965,9 @@ def _fetch_rates_with_warmup(  # noqa: C901
             symbol_info=symbol_info,
         )
         # A quote or bar from inside a closure shows that the calendar does not fit this symbol.
-        calendar_is_wrong = closure is not None and (
-            newer_quote is not None and expected_end_ts - newer_quote <= QUOTE_LIVE_SECONDS
-            or last_open > datetime.fromisoformat(closure["assumed_closure_start"]).timestamp() + QUOTE_STALE_SECONDS
+        closed_at = datetime.fromisoformat(closure["assumed_closure_start"]).timestamp() if closure else math.inf
+        calendar_is_wrong = (
+            quote_beats_calendar(newer_quote, closed_at, expected_end_ts) or last_open > closed_at + QUOTE_STALE_SECONDS
         )
         if not calendar_is_wrong and meta.get("timestamp_in_future") is not True:
             if closure is not None and not forming and closure.get("freshness_policy_relaxed"):

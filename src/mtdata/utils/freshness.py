@@ -315,6 +315,11 @@ def freshness_hole_explained_by_session(
     return unexplained <= slack
 
 
+def quote_beats_calendar(last_quote: Optional[float], closed_at: float, now_epoch: float) -> bool:
+    """A quote of the last minute that came during an assumed closure shows that the symbol does trade."""
+    return (last_quote or 0.0) > max(closed_at, now_epoch - QUOTE_ORDER_MAX_AGE_SECONDS)
+
+
 def closed_session_context(
     symbol: Any,
     *,
@@ -322,7 +327,12 @@ def closed_session_context(
     item: str = "tick",
     data_age_seconds: Any = None,
     symbol_info: Any = None,
+    last_quote: Optional[float] = None,
 ) -> Optional[dict[str, Any]]:
+    """Describe the scheduled closure that a symbol is in, or return None if it trades.
+
+    ``last_quote`` is the time of its last quote, see ``quote_beats_calendar``.
+    """
     if not str(symbol or "").strip():
         return None
     try:
@@ -331,7 +341,9 @@ def closed_session_context(
         return None
 
     closure = _closure_now(symbol, now_utc, symbol_info)
-    return None if closure is None else _describe_closure(closure, now_utc, item, data_age_seconds)
+    if closure is None or quote_beats_calendar(last_quote, closure.start.timestamp(), now_utc.timestamp()):
+        return None
+    return _describe_closure(closure, now_utc, item, data_age_seconds)
 
 
 def _describe_closure(closure: _Closure, now_utc: datetime, item: str, data_age_seconds: Any) -> dict[str, Any]:

@@ -2,11 +2,12 @@
 
 from inspect import unwrap
 
+import numpy as np
 import pytest
 
 from mtdata.core._mcp_tools import shape_public_tool_output
 from mtdata.core.market_status import market_status
-from tests._terminal import Terminal
+from tests._terminal import DAY, HOUR, Terminal, utc
 
 PATHS = {
     "EURUSD": "Forex\\Majors", "US500": "Indices", "TSLA.NAS": "Stocks\\US", "ETHUSD": "Crypto", "XAUUSD": "Metals",
@@ -65,6 +66,20 @@ def test_a_closed_market_says_why_and_until_when(monkeypatch, now, last_quote, s
     assert answer["can_open_new_positions"] is False
     assert (answer["reason"], answer["next_open"]) == (reason, next_open)
     assert "next_close" not in answer and "warnings" not in answer
+
+
+@pytest.mark.parametrize(("symbol", "reopens"), [("EURUSD", "2026-12-27T22:00:00Z"), ("US500", "2026-12-27T23:00:00Z")])
+def test_bars_of_last_week_do_not_open_a_market_on_a_holiday(monkeypatch, symbol, reopens):
+    """Christmas is a Friday in 2026, and the symbol was traded on the Friday before."""
+    terminal = Terminal("2026-12-25 12:00").add(symbol, path=PATHS[symbol], last_quote="2026-12-24 21:59:59")
+    terminal.add_bars(symbol, terminal.TIMEFRAME_M1, list(np.arange(terminal.now - 7 * DAY - HOUR, terminal.now - 7 * DAY + HOUR, 60)))
+    terminal.install(monkeypatch, server_tz="America/New_York+7")
+
+    answer = unwrap(market_status)(symbol=symbol)
+
+    assert (answer["status"], answer["reason"], answer["holiday"]) == ("holiday_closed", "holiday", "Christmas Day")
+    assert answer["next_open"] == reopens
+    assert utc(answer["quote_as_of"].rstrip("Z")) == utc("2026-12-24 21:59:59")
 
 
 @pytest.mark.parametrize(("now", "symbol", "next_close"), [

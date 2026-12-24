@@ -428,18 +428,6 @@ def test_an_order_may_use_a_quote_for_a_minute_but_live_means_ten_seconds() -> N
     assert results[0]["usable_for_live_trading_basis"] == "quote_age_and_market_session"
 
 
-def test_only_a_quote_that_has_just_arrived_beats_the_calendar() -> None:
-    saturday = datetime(2026, 6, 6, 12, tzinfo=timezone.utc).timestamp()
-    fresh, recent = (
-        build_tick_freshness_context("EURUSD", tick_epoch=saturday - age, now_epoch=saturday) for age in (5, 30)
-    )
-
-    assert fresh["usable_for_live_trading"] is True
-    assert "market_status" not in fresh
-    assert recent["usable_for_live_trading"] is False
-    assert recent["market_status_reason"] == "weekend"
-
-
 def test_live_tick_is_usable_for_execution() -> None:
     result = build_tick_freshness_context(
         "EURUSD",

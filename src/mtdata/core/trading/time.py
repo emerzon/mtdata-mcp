@@ -12,7 +12,7 @@ from typing import Any, Dict, Optional, Tuple, Union
 from ...bootstrap.settings import mt5_config
 from ...shared.constants import TIMEFRAME_SECONDS
 from ...shared.validators import unsupported_timeframe_seconds_error
-from ...utils.freshness import QUOTE_ORDER_MAX_AGE_SECONDS, closed_session_context
+from ...utils.freshness import closed_session_context
 from ...utils.mt5 import broker_now, broker_now_epoch, mt5
 from ...utils.quote import tick_epoch
 from ...utils.time import (
@@ -230,14 +230,12 @@ def _server_time_naive_to_utc(dt: datetime) -> datetime:
 def market_closure(symbol: Optional[str], now_utc: datetime) -> Dict[str, Any]:
     """Return the scheduled closure that a symbol is in, unless a quote of the last minute shows that it trades."""
     now_epoch = now_utc.timestamp()
-    closure = closed_session_context(symbol, now_epoch=now_epoch, item="bar")
-    if closure is None:
+    if closed_session_context(symbol, now_epoch=now_epoch) is None:
         return {}
     quoted = None
     with suppress(Exception):  # Waiting for the end of a candle works without a terminal, too.
         quoted = tick_epoch(mt5.symbol_info_tick(symbol))
-    closed_at = datetime.fromisoformat(closure["assumed_closure_start"]).timestamp()
-    return {} if (quoted or 0.0) > max(closed_at, now_epoch - QUOTE_ORDER_MAX_AGE_SECONDS) else closure
+    return closed_session_context(symbol, now_epoch=now_epoch, last_quote=quoted) or {}
 
 
 def _next_candle_close_utc(

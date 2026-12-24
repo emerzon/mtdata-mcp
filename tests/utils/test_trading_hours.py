@@ -7,11 +7,13 @@ from types import SimpleNamespace
 import pytest
 
 from mtdata.core import market_status
+from mtdata.core.trading.time import market_closure
 from mtdata.utils.freshness import (
     closed_session_context,
     completed_bar_freshness_fields,
     freshness_hole_explained_by_session,
 )
+from mtdata.utils.market_metadata import build_tick_freshness_context
 from tests._terminal import DAY, HOUR, Terminal, utc
 
 TUESDAY = "2026-12-08"
@@ -84,6 +86,26 @@ def test_a_daily_pause_explains_missing_bars_of_an_index_only():
     hole = dict(last_completed_epoch=utc("2026-12-08 22:00"), cutoff_epoch=utc("2026-12-08 23:00"), bar_seconds=900)
     assert freshness_hole_explained_by_session("US500", **hole)
     assert not freshness_hole_explained_by_session("EURUSD", **hole)
+
+
+@pytest.mark.parametrize(("symbol", "now", "last_quote", "reason"), [
+    ("SHIBUSD", f"{SATURDAY} 12:00:00", f"{SATURDAY} 11:59:15", None),  # a coin that mtdata does not know
+    ("SHIBUSD", f"{SATURDAY} 12:00:00", f"{SATURDAY} 11:58:55", "weekend"),
+    ("EURUSD", "2026-12-25 12:00:00", "2026-12-25 11:59:30", None),
+    ("EURUSD", "2026-12-11 22:00:04", "2026-12-11 21:59:59", "weekend"),  # the last quote before the close
+])
+def test_a_quote_of_the_last_minute_counts_more_than_the_calendar(monkeypatch, symbol, now, last_quote, reason):
+    """Previews, market_status and waits judge this in the same way."""
+    terminal = Terminal(now).add(symbol, path="CFD", last_quote=last_quote).add("BTCUSD", path="Crypto")
+    terminal.install(monkeypatch, server_tz="America/New_York+7")
+
+    rated = build_tick_freshness_context(symbol, tick_epoch=utc(last_quote), now_epoch=terminal.now)
+    status = unwrap(market_status.market_status)(symbol=symbol)
+    closure = market_closure(symbol, datetime.fromtimestamp(terminal.now, timezone.utc))
+
+    assert (rated.get("market_status_reason"), rated["usable_for_live_trading"]) == (reason, reason is None)
+    assert (status.get("reason"), status["can_open_new_positions"]) == (reason, reason is None)
+    assert closure.get("market_status_reason") == reason
 
 
 @pytest.mark.parametrize(("symbol", "info"), [
