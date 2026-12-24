@@ -882,12 +882,11 @@ def test_run_data_fetch_candles_forming_bar_labels_market_tick_freshness(monkeyp
 
     assert result["bar_open_age_seconds"] == 900.0
     assert result["market_tick_age_seconds"] == 5.0
-    assert result["forming_bar_update_verified"] is False
-    assert "forming-bar update time unverified" in result["freshness"]
+    assert result["freshness"] == "forming bar open 15m 0s ago; market tick 5s ago"
     assert result["data_age_seconds"] == 900.0
     assert result["data_age_metric"] == "latest_forming_bar_open_age_seconds"
     assert result["data_stale"] is False
-    assert result["warnings"][0]["code"] == "forming_bar_unverified"
+    assert not result.get("warnings") and "stale_warning" not in result
 
 
 def test_run_data_fetch_candles_forming_bar_marks_stale_when_tick_is_old(monkeypatch):
@@ -924,9 +923,8 @@ def test_run_data_fetch_candles_forming_bar_marks_stale_when_tick_is_old(monkeyp
     )
 
     assert result["market_tick_age_seconds"] == 400.0
-    assert result["forming_bar_update_verified"] is False
     assert result["data_stale"] is True
-    assert result["warnings"][0]["code"] == "forming_bar_unverified"
+    assert result["stale_warning"].startswith("The last quote is 6m 40s old, so the unfinished candle does not show")
 
 
 def test_run_data_fetch_candles_forming_bar_flags_future_tick(monkeypatch):

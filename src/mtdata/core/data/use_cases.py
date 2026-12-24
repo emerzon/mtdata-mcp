@@ -442,7 +442,7 @@ def _attach_candle_data_as_of(payload: Dict[str, Any], *, timeframe: str) -> Non
         if retrieval_time in (None, ""):
             retrieval_time = format_datetime_utc(broker_now())
         payload["data_as_of"] = retrieval_time
-        payload["data_as_of_basis"] = "retrieval_time_unverified"
+        payload["data_as_of_basis"] = "forming_bar_snapshot"
     else:
         payload["data_as_of"] = scheduled_close
         payload["data_as_of_basis"] = "completed_bar_close"
@@ -533,6 +533,7 @@ def _attach_forming_candle_update_freshness(
     request: DataFetchCandlesRequest,
     gateway: Any,
 ) -> None:
+    """Say how old the price of an unfinished bar is, and warn if it is not the present one."""
     if not request.include_incomplete or payload.get("error"):
         return
     data_window = payload.get("data_window")
@@ -576,56 +577,36 @@ def _attach_forming_candle_update_freshness(
         data_window["latest_bar_open_age_seconds"] = round_age_seconds(bar_open_age_value)
     payload["market_tick_age_seconds"] = round_age_seconds(update_age)
     data_window["market_tick_age_seconds"] = round_age_seconds(update_age)
-    for key in (
-        "timestamp_ahead_of_wall_clock",
-        "timestamp_in_future",
-        "timestamp_skew_seconds",
-        "timestamp_skew_tolerance_seconds",
-        "timestamp_warning",
-    ):
-        if tick_freshness.get(key) is not None:
-            payload[key] = tick_freshness[key]
-            data_window[key] = tick_freshness[key]
-    future_skew = tick_freshness.get("timestamp_skew_seconds")
-    tick_is_ahead = tick_freshness.get("timestamp_ahead_of_wall_clock") is True
-    update_text = (
-        f"timestamp {_format_age_seconds(future_skew)} ahead of wall clock"
-        if tick_is_ahead
-        else f"{_format_age_seconds(update_age)} ago"
-    )
+    update_text = f"{_format_age_seconds(update_age)} ago"
+    if tick_freshness.get("timestamp_in_future") is True:
+        update_text = f"timestamp {_format_age_seconds(tick_freshness['timestamp_skew_seconds'])} ahead of wall clock"
+        for key in (
+            "timestamp_ahead_of_wall_clock",
+            "timestamp_in_future",
+            "timestamp_skew_seconds",
+            "timestamp_skew_tolerance_seconds",
+            "timestamp_warning",
+        ):
+            payload[key] = data_window[key] = tick_freshness[key]
     if bar_open_age_value is not None:
         payload["data_age_seconds"] = round_age_seconds(bar_open_age_value)
         payload["data_age_metric"] = "latest_forming_bar_open_age_seconds"
         payload["freshness"] = (
             f"forming bar open {_format_age_seconds(bar_open_age_value)} ago; "
-            f"market tick {update_text}; forming-bar update time unverified"
+            f"market tick {update_text}"
         )
     else:
-        payload["freshness"] = (
-            f"forming bar; market tick {update_text}; "
-            "forming-bar update time unverified"
-        )
+        payload["freshness"] = f"forming bar; market tick {update_text}"
     payload["data_age_anchor"] = FRESHNESS_ANCHOR_WALL_CLOCK
-    payload["forming_bar_update_verified"] = False
-    if tick_freshness.get("data_stale") is True:
-        payload["data_stale"] = True
-    warning = {
-        "code": "forming_bar_unverified",
-        "scope": "candles",
-        "message": (
-            "The forming bar is included; its last update time could not be "
-            f"verified; the market tick is {update_text}."
-        ),
-        "market_tick_age_seconds": round_age_seconds(update_age),
-    }
-    existing = payload.get("warnings")
-    if isinstance(existing, list):
-        if warning not in existing:
-            payload["warnings"] = [*existing, warning]
-    elif existing:
-        payload["warnings"] = [existing, warning]
-    else:
-        payload["warnings"] = [warning]
+    if tick_freshness.get("data_stale") is not True:
+        return
+    payload["data_stale"] = True
+    for key in ("market_status", "market_status_reason", "market_status_source"):
+        if tick_freshness.get(key) is not None:
+            payload[key] = tick_freshness[key]
+    payload["stale_warning"] = tick_freshness.get("timestamp_warning") or (
+        f"The last quote is {_format_age_seconds(update_age)} old, so the unfinished candle does not show the present price."
+    )
 
 
 def _forming_candle_present(payload: Dict[str, Any]) -> bool:

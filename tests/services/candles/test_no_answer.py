@@ -34,8 +34,9 @@ def test_another_way_to_write_a_symbol_changes_nothing(market, name):
     answer = market.ask(name, limit=3, include_incomplete=True)
 
     assert answer["symbol"] == "EURUSD"
-    assert codes(answer) == ["forming_bar_unverified", "forming_candle_included"]
+    assert codes(answer) == ["forming_candle_included"]
     assert answer["market_tick_age_seconds"] < 5
+    assert answer["data_as_of_basis"] == "forming_bar_snapshot"
     assert market.ask(name, start="2026-12-19", end="2026-12-19")["symbol"] == "EURUSD"
 
 
@@ -46,4 +47,4 @@ def test_a_broker_suffix_in_small_letters_is_found(market):
     market.bars["EURUSDm", 16385] = market.bars.pop(("EURUSD", 16385))
     answer = market.ask("EURUSDm", limit=3, include_incomplete=True)
     assert answer["symbol"] == "EURUSDm"
-    assert "forming_bar_unverified" in codes(answer)
+    assert answer["market_tick_age_seconds"] < 5
