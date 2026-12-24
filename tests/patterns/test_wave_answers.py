@@ -385,6 +385,27 @@ def test_a_level_of_several_timeframes_is_listed_once_for_the_largest(ask_all):
     ]
 
 
+@pytest.mark.parametrize(
+    "newest, status", [(140.0, "unconfirmed"), (150.0, "target_reached"), (125.0, "invalidated")]
+)
+def test_a_scan_of_all_modes_measures_every_timeframe_from_the_newest_close(ask_all, newest, status):
+    """The last daily close can be a day old. Distances once ran from there, beside a newer current_price."""
+    daily = bars_through([*ABCD, (84, 134.0)], timeframe="D1")
+    recent = bars_through([(0, 134.0), (10, newest)], timeframe="M30")
+    recent["time"] += 90 * 86400
+    frames = {"M30": recent, "D1": daily, **dict.fromkeys(("H1", "H4", "W1"), "No data")}
+    answer = ask_all(frames, detail="full", config={"harmonic": {"pattern_types": "abcd"}})
+    pattern, = answer["harmonic"]["patterns"]
+    levels = [row for row in answer["fractal"]["patterns"] if row["timeframe"] == "D1"]
+    atr = median_atr(*ohlc_arrays(daily)[1:])
+
+    assert answer["current_price"] == newest
+    assert pattern["status"] == status
+    assert pattern.get("target_distance_atr") == (round((149.1 - newest) / atr, 1) if status == "unconfirmed" else None)
+    assert levels
+    assert all(row["distance_atr"] == round(abs(row["level_price"] - newest) / atr, 1) for row in levels)
+
+
 # ── No answer reads like a forecast ──────────────────────────────────────
 
 FORECAST_WORDS = {

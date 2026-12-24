@@ -179,9 +179,10 @@ def _match(run: Sequence[Swing], shapes: Sequence[_Shape], tolerance: float) -> 
 
 
 def detect_harmonic_patterns(
-    df: pd.DataFrame, cfg: Optional[HarmonicDetectorConfig] = None
+    df: pd.DataFrame, cfg: Optional[HarmonicDetectorConfig] = None, price: Optional[float] = None
 ) -> List[HarmonicPatternResult]:
-    """Harmonic patterns among the swings of the bars, newest first."""
+    """Harmonic patterns among the swings of the bars, newest first. A ``price`` from after the last bar can
+    touch a target or an invalidation price, too."""
     cfg = cfg or HarmonicDetectorConfig()
     problems = validate_harmonic_detector_config(cfg)
     if problems:
@@ -190,6 +191,8 @@ def detect_harmonic_patterns(
     atr = median_atr(high, low, close)
     swings = find_swings(open_, high, low, close, cfg.swing_atr * atr)
     wanted = {_shape_key(value) for value in cfg.pattern_types}
+    if price is not None:
+        high, low = np.r_[high, price], np.r_[low, price]
 
     found = []
     for count in (5, 4):

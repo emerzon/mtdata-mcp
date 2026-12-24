@@ -31,13 +31,14 @@ _FULL_DETAIL_KEYS = (
 
 
 class _Bars:
-    """Times, prices and distances of the analysed bars, rounded and formatted for rows."""
+    """Times, prices and distances of the analysed bars, rounded and formatted for rows. Distances run from
+    ``price``, or from the last close if there is no newer price."""
 
-    def __init__(self, df: pd.DataFrame) -> None:
+    def __init__(self, df: pd.DataFrame, price: Optional[float] = None) -> None:
         _, high, low, close = ohlc_arrays(df)
         self.count = len(df)
         self.atr = median_atr(high, low, close)
-        self.last_close = float(close[-1])
+        self._newest_price = float(close[-1]) if price is None else price
         self._digits = df.attrs.get("price_digits")
         self._times = df["time"].to_numpy(dtype=float)
         self._timeframe = df.attrs.get("timeframe")
@@ -46,8 +47,8 @@ class _Bars:
         return round(float(value), 8 if self._digits is None else self._digits)
 
     def distance(self, price: float) -> Optional[float]:
-        """From the last close, in ATR."""
-        return round(abs(price - self.last_close) / self.atr, 1) if self.atr else None
+        """From the newest price, in ATR."""
+        return round(abs(price - self._newest_price) / self.atr, 1) if self.atr else None
 
     def age(self, index: int) -> int:
         return self.count - 1 - index
@@ -97,12 +98,14 @@ def elliott_rows(df: pd.DataFrame, config: ElliottWaveConfig) -> List[Dict[str, 
     return rows
 
 
-def harmonic_rows(df: pd.DataFrame, config: HarmonicDetectorConfig) -> List[Dict[str, Any]]:
-    """One row per pattern. Distances run from the last close, because nobody could trade the completion price:
-    it is an extreme that only later bars confirm."""
-    bars = _Bars(df)
+def harmonic_rows(
+    df: pd.DataFrame, config: HarmonicDetectorConfig, price: Optional[float] = None
+) -> List[Dict[str, Any]]:
+    """One row per pattern. Distances run from the last close or a newer ``price``, because nobody could trade
+    the completion price: it is an extreme that only later bars confirm."""
+    bars = _Bars(df, price)
     rows = []
-    for pattern in detect_harmonic_patterns(df, config):
+    for pattern in detect_harmonic_patterns(df, config, price):
         first, last = pattern.swings[0], pattern.swings[-1]
         target, second_target = pattern.target_prices
         row: Dict[str, Any] = {
@@ -131,9 +134,12 @@ def harmonic_rows(df: pd.DataFrame, config: HarmonicDetectorConfig) -> List[Dict
     return rows
 
 
-def fractal_rows(df: pd.DataFrame, config: FractalDetectorConfig) -> List[Dict[str, Any]]:
-    """One row per level: a high above the price is a resistance, a low below it a support."""
-    bars = _Bars(df)
+def fractal_rows(
+    df: pd.DataFrame, config: FractalDetectorConfig, price: Optional[float] = None
+) -> List[Dict[str, Any]]:
+    """One row per level: a high above the price is a resistance, a low below it a support. Distances run from
+    the last close or a newer ``price``."""
+    bars = _Bars(df, price)
     rows = []
     for level in detect_fractal_patterns(df, config):
         row: Dict[str, Any] = {

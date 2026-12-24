@@ -959,10 +959,7 @@ def run_patterns_detect(  # noqa: C901
 
         candlestick_patterns: List[Dict[str, Any]] = []
         classic_patterns: List[Dict[str, Any]] = []
-        harmonic_patterns: List[Dict[str, Any]] = []
-        elliott_patterns: List[Dict[str, Any]] = []
-        fractal_patterns: List[Dict[str, Any]] = []
-        frames: List[Any] = []
+        frames: Dict[str, Any] = {}
         series_by_timeframe: Dict[str, Dict[str, Any]] = {}
         section_errors: Dict[str, Dict[str, str]] = {}
 
@@ -1123,7 +1120,7 @@ def run_patterns_detect(  # noqa: C901
                     section_errors.setdefault(section, {}).setdefault(tf, err_msg)
                 continue
 
-            frames.append(df)
+            frames[tf] = df
             if request.include_series:
                 series_by_timeframe[tf] = _pattern_series(
                     df, request.series_time, to_float_np=deps.to_float_np, format_time=deps.format_time_minimal,
@@ -1148,33 +1145,6 @@ def run_patterns_detect(  # noqa: C901
                 except Exception as exc:
                     section_errors.setdefault("classic", {})[tf] = str(exc)
 
-            # ── Harmonic ──
-            if tf not in section_errors.get("harmonic", {}):
-                try:
-                    harmonic_patterns += [
-                        {"timeframe": tf, **row} for row in deps.format_harmonic_patterns(df, harmonic_cfg)
-                    ]
-                except Exception as exc:
-                    section_errors.setdefault("harmonic", {})[tf] = str(exc)
-
-            # ── Elliott ──
-            if tf not in section_errors.get("elliott", {}):
-                try:
-                    elliott_patterns += [
-                        {"timeframe": tf, **row} for row in deps.format_elliott_patterns(df, elliott_cfg)
-                    ]
-                except Exception as exc:
-                    section_errors.setdefault("elliott", {})[tf] = str(exc)
-
-            # ── Fractal ──
-            if tf not in section_errors.get("fractal", {}):
-                try:
-                    fractal_patterns += [
-                        {"timeframe": tf, **row} for row in deps.format_fractal_patterns(df, fractal_cfg)
-                    ]
-                except Exception as exc:
-                    section_errors.setdefault("fractal", {})[tf] = str(exc)
-
         # Filter completed classic patterns
         if not request.include_completed:
             classic_patterns = [
@@ -1194,19 +1164,28 @@ def run_patterns_detect(  # noqa: C901
                 if isinstance(row, dict):
                     row.pop("_data_length", None)
 
-        price = price_fields(frames) if frames else {}
-        waves = {
-            section: wave_section(
-                section,
-                rows,
-                price.get("current_price", 0.0),
+        # The last daily or weekly close can be days old, so all distances run from the newest one
+        price = price_fields(frames.values()) if frames else {}
+        newest = price.get("current_price", 0.0)
+        waves: Dict[str, Dict[str, Any]] = {}
+        for section, rows_of in (
+            ("harmonic", lambda frame: deps.format_harmonic_patterns(frame, harmonic_cfg, newest)),
+            ("elliott", lambda frame: deps.format_elliott_patterns(frame, elliott_cfg)),
+            ("fractal", lambda frame: deps.format_fractal_patterns(frame, fractal_cfg, newest)),
+        ):
+            rows = []
+            for tf, df in frames.items():
+                if tf in section_errors.get(section, {}):
+                    continue
+                try:
+                    rows += [{"timeframe": tf, **row} for row in rows_of(df)]
+                except Exception as exc:
+                    section_errors.setdefault(section, {})[tf] = str(exc)
+            waves[section] = wave_section(
+                section, rows, newest,
                 limit=None if detail_value == "full" else request.top_k,
                 include_broken=request.include_completed,
             )
-            for section, rows in (
-                ("harmonic", harmonic_patterns), ("elliott", elliott_patterns), ("fractal", fractal_patterns),
-            )
-        }
         total = (
             len(candlestick_patterns)
             + len(classic_patterns)
