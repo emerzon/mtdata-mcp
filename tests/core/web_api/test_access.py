@@ -3,7 +3,8 @@
 import pytest
 
 from mtdata.bootstrap.runtime import WebApiRuntimeSettings
-from mtdata.core import web_api
+from mtdata.core import web_api, web_api_tools
+from mtdata.forecast.requests import ForecastGenerateRequest
 
 ACCOUNT = "/api/v1/tools/trade_account_info/invoke"
 
@@ -58,6 +59,35 @@ def test_a_token_replaces_the_check_of_the_address(broker, client, configure):
     configure(auth_token="secret")
     assert _account(client, host="trading-pc:8000").status_code == 401
     assert _account(client, host="trading-pc:8000", authorization="Bearer secret").status_code == 200
+
+
+@pytest.mark.parametrize("path", ["/forecast/price", "/tools/forecast_generate/invoke"])
+def test_a_training_in_the_background_needs_the_token(client, configure, monkeypatch, path):
+    """forecast_train was refused without a token, but both forecast routes started the same training."""
+    started = []
+
+    def forecast(request: ForecastGenerateRequest):
+        started.append(request.async_mode)
+        return {"success": True, "status": "pending", "task_id": "t1"}
+
+    monkeypatch.setattr(web_api, "_forecast_generate_tool", forecast)
+    monkeypatch.setattr(web_api_tools, "get_tool_functions", lambda: {"forecast_generate": forecast})
+
+    def ask(async_mode, **headers):
+        body = {"symbol": "BTCUSD", "method": "mlf_rf", "async_mode": async_mode}
+        return client.post(f"/api/v1{path}", json={"arguments": body} if "tools" in path else body, headers=headers)
+
+    refused = ask(True)
+    assert (refused.status_code, refused.json()["error_code"]) == (503, "web_api_mutation_auth_not_configured")
+    configure(auth_token="secret")
+    for wanted in (True, "yes", 1):
+        refused = ask(wanted, **{"X-API-Key": "secret"})
+        assert (refused.status_code, refused.json()["error_code"]) == (401, "web_api_mutation_auth_required")
+    assert started == []
+    assert ask(True, Authorization="Bearer secret").status_code in (200, 202)
+    # Other forecasts stay free for all who may read.
+    assert ask(False, **{"X-API-Key": "secret"}).status_code == 200
+    assert started == [True, False]
 
 
 def test_a_proxy_on_this_computer_does_not_make_its_users_local(broker, client):

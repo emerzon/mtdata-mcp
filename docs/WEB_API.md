@@ -54,7 +54,10 @@ routes and invoke read-only tools without a token. Every invocation of a
 mutation-capable tool requires a configured `WEBAPI_AUTH_TOKEN` and a matching
 `Authorization: Bearer <token>` header, including `dry_run=true` previews.
 Loopback location, `X-API-Key`, and `"confirm": true` do not replace that
-credential.
+credential. The same holds for a forecast with `async_mode=true`, because it
+trains a model in the background like `forecast_train`. Other forecasts need no
+token, although they may keep a trained model in the
+[model store](FORECAST.md#background-training--model-store) for later requests.
 
 Without a token, the API answers only requests that name this computer:
 `localhost`, `127.0.0.1`, or `[::1]`, on any port. A website that you open

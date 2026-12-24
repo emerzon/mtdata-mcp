@@ -1339,7 +1339,6 @@ class TestPostForecastPrice:
                 "denoise": {"method": "wavelet"}, "features": {"rsi": {}},
                 "dimred": {"method": "pca", "params": {"n": 3}},
                 "target_spec": {"col": "close"},
-                "async_mode": True,
                 "model_id": "arima/GBPUSD_D1/model-hash",
             })
         request = mock_fc.call_args.args[0]
@@ -1351,33 +1350,18 @@ class TestPostForecastPrice:
         assert request.dimred_method == "pca"
         assert request.target_spec == {"col": "close"}
         assert request.params == {"order": [1, 1, 1]}
-        assert request.async_mode is True
         assert request.model_id == "arima/GBPUSD_D1/model-hash"
 
-    def test_async_training_submission_returns_accepted(self):
-        result = {"success": True, "status": "pending", "task_id": "task-123"}
+    @pytest.mark.parametrize("status", ["pending", "running"])
+    def test_async_training_submission_returns_accepted(self, status):
+        """The second status is that of a training which another request has started already."""
+        result = {"success": True, "status": status, "task_id": "task-123"}
         with patch(
             "mtdata.core.web_api._run_forecast_generate_impl",
             return_value=result,
-        ) as forecast_impl:
-            resp = _client.post(
-                "/api/v1/forecast/price",
-                json={
-                    "symbol": "EURUSD",
-                    "method": "nhits",
-                    "async_mode": True,
-                },
-            )
-
-        assert resp.status_code == 202
-        assert resp.json() == result
-        assert forecast_impl.call_args.args[0].async_mode is True
-
-    def test_duplicate_async_training_submission_returns_accepted(self):
-        result = {"success": True, "status": "running", "task_id": "task-123"}
-        with patch(
-            "mtdata.core.web_api._run_forecast_generate_impl",
-            return_value=result,
+        ), patch(
+            "mtdata.core.web_api._get_api_access_runtime_settings",
+            return_value=WebApiRuntimeSettings(auth_token="secret"),
         ):
             resp = _client.post(
                 "/api/v1/forecast/price",
@@ -1386,6 +1370,7 @@ class TestPostForecastPrice:
                     "method": "nhits",
                     "async_mode": True,
                 },
+                headers={"Authorization": "Bearer secret"},
             )
 
         assert resp.status_code == 202

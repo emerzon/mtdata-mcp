@@ -27,6 +27,7 @@ from ..forecast.volatility import (
 from ..services.data_service import fetch_candles as _fetch_candles_impl
 from ..shared.constants import MAX_HISTORY_BARS, TIMEFRAME_MAP, TIMEFRAME_SECONDS
 from ..shared.schema import DetailLiteral
+from ..utils.coercion import parse_bool_like
 from ..utils.denoise import get_denoise_methods_data as _get_denoise_methods
 from ..utils.denoise import normalize_denoise_spec as _norm_dn
 from ..utils.dimred import list_dimred_methods as _list_dimred_methods
@@ -136,6 +137,7 @@ API_PREFIXES = ("/api", "/api/v1")
 
 logger = logging.getLogger(__name__)
 _bearer_auth = HTTPBearer(auto_error=False)
+BearerCredentials = Annotated[Optional[HTTPAuthorizationCredentials], Depends(_bearer_auth)]
 
 
 def _raise_auth_error(
@@ -217,7 +219,7 @@ def _supplied_bearer_token(
 # occupy all worker threads.
 async def _require_api_access(
     request: Request,
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer_auth),
+    credentials: BearerCredentials = None,
     x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
 ) -> None:
     runtime = _get_api_access_runtime_settings()
@@ -254,24 +256,18 @@ async def _require_api_access(
         )
 
 
-async def _require_mutating_tool_access(
-    tool_name: str,
-    credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer_auth),
+def _require_bearer_token(
+    action: str, credentials: Optional[HTTPAuthorizationCredentials], *, operation: str
 ) -> None:
-    name = str(tool_name or "").strip()
-    if name not in MUTATING_TOOLS:
-        return
+    """Refuse an action that changes something, unless the caller sends the token as a Bearer header."""
     runtime = _get_api_access_runtime_settings()
     configured_token = str(runtime.auth_token or "").strip()
     if not configured_token:
         _raise_auth_error(
             503,
-            (
-                f"Mutating Web API tool '{name}' is disabled until "
-                "WEBAPI_AUTH_TOKEN is configured."
-            ),
+            f"{action} changes orders or stored data. The Web API refuses it until WEBAPI_AUTH_TOKEN is configured.",
             code="web_api_mutation_auth_not_configured",
-            operation=name,
+            operation=operation,
             details={
                 "environment_variable": "WEBAPI_AUTH_TOKEN",
                 "requires_bearer_auth": True,
@@ -287,14 +283,14 @@ async def _require_mutating_tool_access(
         return
     _raise_auth_error(
         401,
-        f"Mutating Web API tool '{name}' requires bearer authentication.",
+        f"{action} changes orders or stored data. It needs the token as a Bearer header.",
         code="web_api_mutation_auth_required",
-        operation=name,
+        operation=operation,
         headers={"WWW-Authenticate": "Bearer"},
         details={"requires_bearer_auth": True},
         remediation=(
             "Send Authorization: Bearer <WEBAPI_AUTH_TOKEN>. X-API-Key and "
-            "loopback access do not authorize mutating tool invocations."
+            "loopback access are not enough for this."
         ),
     )
 
@@ -649,7 +645,11 @@ def get_tick(
 
 
 @api_router.post("/forecast/price")
-def post_forecast_price(body: ForecastGenerateRequest) -> Dict[str, Any] | SafeJSONResponse:
+def post_forecast_price(
+    body: ForecastGenerateRequest, credentials: BearerCredentials = None
+) -> Dict[str, Any] | SafeJSONResponse:
+    if body.async_mode:
+        _require_bearer_token("async_mode=true", credentials, operation="post_forecast_price")
     result = require_success(_run_forecast_generate_impl(body), operation="post_forecast_price")
     if body.async_mode and result.get("task_id") and result.get("status") in {"pending", "running"}:
         return SafeJSONResponse(status_code=202, content=result)
@@ -721,13 +721,11 @@ def get_tool(
     )
 
 
-@api_router.post(
-    "/tools/{tool_name}/invoke",
-    dependencies=[Depends(_require_mutating_tool_access)],
-)
+@api_router.post("/tools/{tool_name}/invoke")
 def invoke_tool(
     tool_name: str,
     body: ToolInvokeBody,
+    credentials: BearerCredentials = None,
     idempotency_key: Annotated[
         Optional[str], Header(description="A repeated live order with the same key gets the first result again.")
     ] = None,
@@ -740,8 +738,14 @@ def invoke_tool(
     mutating tools that have no dry-run preview). Domain failures return
     HTTP 4xx/5xx with `success=false`.
     """
+    name = tool_name.strip()
+    if name in MUTATING_TOOLS:
+        _require_bearer_token(name, credentials, operation=name)
+    # A forecast that trains its model in the background does the same as forecast_train.
+    if parse_bool_like(body.arguments.get("async_mode") or False) is not False:
+        _require_bearer_token("async_mode=true", credentials, operation=name)
     return _invoke_tool_for_webapi(
-        tool_name,
+        name,
         arguments=body.arguments,
         confirm=bool(body.confirm),
         idempotency_key=idempotency_key,
