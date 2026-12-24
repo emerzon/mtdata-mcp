@@ -508,7 +508,7 @@ Use these when they can sharpen the decision. Do not run them by default every c
 
 - `patterns_detect(mode="classic", detail="compact", config={"native_multiscale": true})`
   Use near consolidation to see where the shape would break: at `trigger_price`, or at `support` and `resistance` if it can break both ways. `distance_atr` tells how far that is.
-  `direction` is what textbooks expect, or the direction of the break. After 12,002 breaks the price went on that way in 50% of the cases, and `target_price` came before `invalidation_price` as often as by chance. So a chart pattern must not choose the direction, raise conviction or change the size, and its target is no reason for a TP.
+  `direction` is what textbooks expect, or the direction of the break. After 14,192 breaks the price went on that way in 50% of the cases, and `target_price` came before `invalidation_price` as often as by chance. So a chart pattern must not choose the direction, raise conviction or change the size, and its target is no reason for a TP.
 
 - `support_resistance_levels(symbol="{{SYMBOL}}", timeframe="auto")`
   A map of past turning points, nearest first. See `Level-map policy` for when to refresh it and what it cannot tell.

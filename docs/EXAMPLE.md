@@ -241,7 +241,7 @@ A pragmatic decision checklist:
 - Volatility: is projected volatility within your risk budget?
 - Regime: are you trading in a regime your strategy is designed for?
 - Barriers: which trend does the TP/SL pair need to pay its costs, and do you have a reason to expect it?
-- Patterns: do detections support or contradict the idea (optional)?
+- Patterns: at which price would the shape on the chart break (optional)? They say nothing about the direction.
 
 ---
 

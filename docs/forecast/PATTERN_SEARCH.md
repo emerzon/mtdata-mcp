@@ -98,6 +98,7 @@ You see the patterns that are still forming, the latest one first:
 name,direction,status,start_date,end_date,distance_atr,invalidation_price,resistance,target_price,trigger_price
 Double Top,bearish,forming,"2026-12-21T16:00Z","2026-12-22T12:00Z",0.4,1.07250,null,1.06300,1.06748
 Descending Resistance Line,bearish,forming,"2026-12-15T20:00Z","2026-12-22T12:00Z",2.6,null,1.07071,null,null
+Double Bottom,bullish,forming,"2026-12-16T20:00Z","2026-12-18T23:00Z",6.2,1.06575,null,1.08287,1.07458
 ```
 
 | Field | Meaning |
@@ -133,25 +134,28 @@ the break, the others for up to half a year (30 to 400 bars).
 | **Flag**, **Pennant** | A steep move of six ATR or more, then a pause that gives back at most half of it. The lines around the pause are parallel in a flag and approach each other in a pennant. |
 
 **What to expect.** Trigger, target and invalidation price are rules for drawing, not a trading
-plan. We followed 12,002 breaks on 15 markets from M1 to D1. Twenty bars later the price was
-further on in the direction of the break in 50.0% of the cases, as if by a coin. The target came
-before the invalidation price in 49% of the cases. If the price moved like a coin toss, it would
-have been 49% for the same distances, too, before any costs.
+plan. We followed 14,192 breaks on 15 markets from M1 to D1. Twenty bars later the price was
+further on in the direction of the break in 50.1% of the cases, as if by a coin. The target came
+before the invalidation price in 53% of the cases. If the price moved like a coin toss, it would
+have been 52% for the same distances, before any costs.
 
 | Pattern | Requests that show it | Further on 20 bars after the break | Target came first | The same by chance |
 |---------|-----------------------|------------------------------------|-------------------|--------------------|
 | Single lines | 47% | 51% | — | — |
-| Double tops and bottoms | 14% | 50% | 63% | 63% |
-| Flags and pennants | 5% | 49% | 31% | 30% |
-| Triple tops and bottoms | 2% | 47% | 67% | 61% |
-| Channels and rectangles | 2% | 51% | 59% | 58% |
-| Triangles and wedges | 2% | 51% | 37% | 37% |
-| Cups and roundings | 1% | 46% | 58% | 56% |
-| Heads and shoulders | 1% | 49% | 46% | 45% |
-| Broadening formations | 0.5% | 48% | 57% | 59% |
+| Double tops and bottoms | 14% | 49% | 63% | 63% |
+| Triple tops and bottoms | 2% | 49% | 65% | 62% |
+| Flags and pennants | 2% | 51% | 29% | 27% |
+| Channels and rectangles | 2% | 53% | 58% | 58% |
+| Triangles and wedges | 2% | 50% | 37% | 37% |
+| Cups and roundings | 1% | 46% | 60% | 57% |
+| Heads and shoulders | 1% | 49% | 47% | 45% |
+| Broadening formations | 0.6% | 49% | 62% | 58% |
+
+The rarer patterns broke only 100 to 600 times each, so a difference of 3 points there is luck. The
+row of the flags is about 2,597 breaks from a larger sample.
 
 Three of five requests with the default of 150 bars show a pattern. Chance makes such shapes, too:
-the same bars in random order showed nearly as many, 0.81 per request instead of 0.86.
+the same bars in random order showed nearly as many, 0.80 per request instead of 0.84.
 
 **Settings** go into `--config`:
 
@@ -341,7 +345,7 @@ mtdata-cli patterns_detect EURUSD --timeframe H1 --mode fractal --config '{"left
 | `--whitelist` | — | Comma-separated list of specific patterns |
 | `--top-k` | `3` | How many rows summary, compact and standard show. `--detail full` returns all of them. In fractal mode it counts the levels on each side of the price. |
 | `--last-n-bars` | — | Candlestick patterns only: search only the last bars |
-| `--start`, `--end` | — | A time window. The newest `--lookback` bars in it are searched. If that leaves out its beginning, candlestick mode warns, and `effective_start` names the first searched bar. |
+| `--start`, `--end` | — | A time window. The newest `--lookback` bars in it are searched. If that leaves out its beginning, the answer warns, and `effective_start` names the first searched bar. |
 | `--include-completed` | false | Also show chart patterns that broke out and fractal levels that are broken |
 | `--config` | — | Settings of the detector, see the section of each mode |
 
@@ -367,8 +371,7 @@ if it had been applied. Zero-phase denoising sets `denoise_lookahead_bias: true`
 and adds a warning, because such results may repaint.
 See [DENOISING.md](../DENOISING.md).
 
-`--detail` decides how many rows and fields you see. It never leaves out what tells you not to
-trust a result: `warnings` and the number of searched bars are always there.
+`--detail` decides how many rows and fields you see. `warnings` are always there.
 
 ### Filtering Patterns
 

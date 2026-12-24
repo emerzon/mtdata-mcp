@@ -15,7 +15,7 @@ MIN_BARS = 100
 @dataclass
 class ClassicDetectorConfig:
     """Settings of the chart pattern search. Sizes count in median ATR(14) of the analysed bars, so that they mean
-    the same on every symbol and timeframe: 150 bars show 0.8 to 1.0 patterns on each one from M1 to D1. They are
+    the same on every symbol and timeframe: 150 bars show 0.75 to 0.93 patterns on each one from M1 to D1. They are
     rules for drawing. With six other values, too, the target came first as often as by chance."""
 
     swing_atr: float = DEFAULT_SWING_ATR  # smallest swing
