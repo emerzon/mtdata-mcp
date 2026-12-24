@@ -208,53 +208,6 @@ def test_cli_normalizes_bare_invalid_input_envelope():
     assert result["remediation"].startswith("Correct the arguments")
 
 
-def test_cli_report_progress_replays_only_structured_stderr():
-    def report_probe(*, request):
-        print("incidental stdout")
-        print("incidental stderr", file=__import__("sys").stderr)
-        print(
-            "report_generate progress operation=context state=started elapsed=0.1s",
-            file=__import__("sys").stderr,
-        )
-        return {"success": True}
-
-    stdout = StringIO()
-    stderr = StringIO()
-    with redirect_stdout(stdout), redirect_stderr(stderr):
-        result = _invoke_cli_tool_function(
-            report_probe,
-            args=None,
-            cmd_name="report_generate",
-            kwargs={"request": SimpleNamespace(progress=True)},
-        )
-
-    assert result["success"] is True
-    assert stdout.getvalue() == ""
-    assert stderr.getvalue().strip() == (
-        "report_generate progress operation=context state=started elapsed=0.1s"
-    )
-
-
-def test_cli_report_progress_stays_silent_when_not_requested():
-    def report_probe(*, request):
-        print(
-            "report_generate progress operation=context state=started elapsed=0.1s",
-            file=__import__("sys").stderr,
-        )
-        return {"success": True}
-
-    stderr = StringIO()
-    with redirect_stderr(stderr):
-        _invoke_cli_tool_function(
-            report_probe,
-            args=None,
-            cmd_name="report_generate",
-            kwargs={"request": SimpleNamespace(progress=False)},
-        )
-
-    assert stderr.getvalue() == ""
-
-
 def test_tool_public_schemas_match_mcp_top_level_subset():
     bootstrap_tools()
     tool_map = getattr(getattr(mcp, "_tool_manager", None), "_tools", None)

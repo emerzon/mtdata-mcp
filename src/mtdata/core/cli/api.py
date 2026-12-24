@@ -10,6 +10,7 @@ import shlex
 import sys
 import textwrap
 import traceback
+import warnings
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from itertools import takewhile
@@ -68,11 +69,12 @@ from .parsing.discovery import (
 )
 from .runtime import (
     _argparse_color_enabled,
-    _capture_runtime_warnings,
+    _caught_exceptions,
     _configure_cli_logging,
     _debug,
     _debug_enabled,
-    _suppress_cli_side_output,
+    _keep_answer_apart,
+    _print_trace_of,
 )
 from .runtime import commands as cli_commands
 from .runtime.commands import missing_argument_guidance
@@ -80,59 +82,34 @@ from .runtime.commands import missing_argument_guidance
 logger = logging.getLogger(__name__)
 
 
+# Warnings for the developers of a library, not for its users.
+_FOR_DEVELOPERS = (DeprecationWarning, PendingDeprecationWarning, FutureWarning, ImportWarning, ResourceWarning)
+
+
 def _invoke_cli_tool_function(
     func: Any, *, args: Any, cmd_name: str, kwargs: Dict[str, Any]
 ) -> Any:
-    report_request = kwargs.get("request") if cmd_name == "report_generate" else None
-    replay_progress = bool(getattr(report_request, "progress", False))
-    bound_request_id = None
+    progress = cmd_name == "report_generate" and getattr(kwargs.get("request"), "progress", False)
     with ensure_request_id_scope() as request_id:
-        bound_request_id = request_id
-        try:
-            with _capture_runtime_warnings() as warning_records:
-                with _suppress_cli_side_output(
-                    enabled=True,
-                    stderr_allow_prefixes=("report_generate progress ",)
-                    if replay_progress
-                    else (),
-                ):
-                    result = func(**kwargs)
-        except Exception:
-            logger.exception(
-                "transport=cli event=error operation=%s request_id=%s",
-                cmd_name,
-                request_id,
-            )
-            raise
-        success = not _result_has_tool_error(result)
-        log = logger.debug if success else logger.warning
-        log(
-            "transport=cli event=finish operation=%s success=%s request_id=%s",
-            cmd_name,
-            success,
-            request_id,
+        with (
+            warnings.catch_warnings(record=True, action="always") as raised,
+            _caught_exceptions() as caught,
+            _keep_answer_apart(("report_generate progress ",) if progress else ()),
+        ):
+            result = func(**kwargs)
+        failed = _result_has_tool_error(result)
+        # The log has the trace of an exception that left the tool.
+        if failed and isinstance(result, dict) and result.get("error_code") != "tool_execution_error":
+            _print_trace_of(result.get("error"), caught)
+        (logger.warning if failed else logger.debug)(
+            "transport=cli event=finish operation=%s success=%s request_id=%s", cmd_name, not failed, request_id
         )
 
     library_warnings: List[Dict[str, str]] = []
-    for record in warning_records:
-        category = getattr(record, "category", Warning)
-        if isinstance(category, type) and issubclass(
-            category,
-            (DeprecationWarning, PendingDeprecationWarning, ImportWarning),
-        ):
-            continue
-        if isinstance(category, type) and issubclass(category, ResourceWarning):
-            continue
-        if isinstance(category, type) and issubclass(category, FutureWarning):
-            continue
-        # A Python warning's filename, line number, and source snippet are
-        # developer diagnostics, not part of the public CLI contract.  Apart
-        # from leaking host paths, ``warnings.formatwarning`` produces
-        # multiline values that are needlessly expensive for agents to parse.
-        # Preserve the warning message itself as a compact, path-free string.
-        text = " ".join(str(getattr(record, "message", "")).split())
-        warning = {"code": "library_warning", "message": text}
-        if text and warning not in library_warnings:
+    for record in raised:
+        # Only the message: the file, the line and the source in it are for developers, too.
+        warning = {"code": "library_warning", "message": " ".join(str(record.message).split())}
+        if warning["message"] and warning not in library_warnings and not issubclass(record.category, _FOR_DEVELOPERS):
             library_warnings.append(warning)
 
     if library_warnings:
@@ -143,10 +120,7 @@ def _invoke_cli_tool_function(
 
     if isinstance(result, dict) and _result_has_tool_error(result):
         result = normalize_error_payload(
-            result,
-            default_code="tool_error",
-            request_id=bound_request_id,
-            operation=cmd_name,
+            result, default_code="tool_error", request_id=request_id, operation=cmd_name
         )
     return result
 
@@ -528,13 +502,6 @@ class _CLIArgumentParser(argparse.ArgumentParser):
             }
         report(payload, sys.argv[1:])
         self.exit(2)
-
-
-def _resolve_cli_output_contract_or_error(parser: argparse.ArgumentParser, args: Any):
-    try:
-        return resolve_output_contract(args)
-    except (TypeError, ValueError) as exc:
-        parser.error(str(exc))
 
 
 def discover_tools(module_names: Optional[Tuple[str, ...]] = None) -> Dict[str, ToolInfo]:
@@ -1251,8 +1218,7 @@ def _main() -> int:
         return 0
     parser.parse_args(words[1:], args)
     _apply_session_timeframe(parser, args, func_info)
-    output_contract = _resolve_cli_output_contract_or_error(parser, args)
-    _configure_cli_logging(verbose=output_contract.verbose)
+    _configure_cli_logging()
 
     try:
         return _create_command_handler(func_info, cmd_name=command)(args)

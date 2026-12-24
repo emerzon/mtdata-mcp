@@ -1035,7 +1035,9 @@ mtdata-cli data_fetch_candles EURUSD --limit 1000 --json > eurusd_data.json
 ```
 
 ### Debug Mode
-Set the debug environment variable for verbose CLI logging:
+If a command fails and its answer does not say why, run it again with
+`MTDATA_CLI_DEBUG=1`. The answer on stdout stays the same. The log, everything that
+libraries write, and the place in the code where the error came from go to stderr:
 
 PowerShell:
 ```powershell

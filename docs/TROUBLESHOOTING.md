@@ -405,6 +405,8 @@ mtdata-cli regime_detect --help
 ```
 
 ### Enable Debug Mode
+It writes the log and the place in the code where an error came from to stderr.
+
 PowerShell:
 ```powershell
 $env:MTDATA_CLI_DEBUG = "1"

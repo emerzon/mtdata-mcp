@@ -144,8 +144,8 @@ Useful controls:
   be safely preempted, so a single call can finish just beyond the requested
   budget. `runtime_plan` separates deadline omissions from estimates and records
   elapsed time and whether the real budget was exhausted.
-- `--progress true` writes sub-tool start/finish events to stderr while stdout
-  remains the final structured report. Stdin shell batches preserve those lines
+- `--progress true` writes sub-tool start/finish events to stderr while the report
+  runs. stdout remains the final structured report. Stdin shell batches preserve those lines
   in the command record's `stderr` field.
 - `--allow-partial` defaults to `true`: a report with at least one usable
   section returns `success:true` and `section_run_status:partial`. Set it to

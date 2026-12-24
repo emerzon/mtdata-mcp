@@ -1,39 +1,35 @@
-"""CLI runtime utilities."""
+"""What surrounds the run of a tool: log, warnings, and everything that is written beside the answer."""
 
 import io
+import json
 import logging
 import os
 import sys
-import warnings
+import traceback
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
-from typing import Any, Dict, Iterator, List, Optional, cast
+from typing import Any, Iterator, List
 
-from .commands import (
-    coerce_cli_scalar,
-    create_command_function,
-    merge_dict,
-    normalize_cli_list_value,
-    parse_kv_string,
-    parse_set_overrides,
-)
+from ....bootstrap.env import get_bool_env
+
+# A free number of sys.monitoring. The low ones belong to debuggers, coverage and profilers.
+_MONITOR = 4
+_QUIET_LIBRARIES = {
+    "HF_HUB_DISABLE_PROGRESS_BARS": "1",
+    "TOKENIZERS_PARALLELISM": "false",
+    "TRANSFORMERS_VERBOSITY": "error",
+    "TQDM_DISABLE": "1",
+}
 
 
 def _debug_enabled() -> bool:
     """Check if CLI debug mode is enabled."""
-    try:
-        v = os.environ.get("MTDATA_CLI_DEBUG", "").strip().lower()
-        return v not in ("", "0", "false", "no")
-    except Exception:
-        return False
+    return get_bool_env("MTDATA_CLI_DEBUG")
 
 
 def _debug(msg: str) -> None:
     """Print debug message if enabled."""
     if _debug_enabled():
-        try:
-            print(f"[cli-debug] {msg}", file=sys.stderr)
-        except Exception:
-            pass
+        print(f"[cli-debug] {msg}", file=sys.stderr)
 
 
 def _argparse_color_enabled() -> bool:
@@ -46,111 +42,81 @@ def _argparse_color_enabled() -> bool:
         return False
 
 
-def _configure_cli_logging(*, verbose: bool) -> None:
-    """Configure CLI logging.
+def _configure_cli_logging() -> None:
+    """Keep the log of mtdata quiet, or write all of it to stderr in debug mode."""
+    log, debug = logging.getLogger("mtdata"), _debug_enabled()
+    handler = logging.StreamHandler(sys.stderr) if debug else logging.NullHandler()
+    handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
+    log.handlers[:] = [handler]
+    log.setLevel(logging.DEBUG if debug else logging.WARNING)
+    log.propagate = False
 
-    `--verbose` is reserved for surfacing additional *result* detail in the
-    tool payload; it must not stream internal execution logs to stderr. Raw
-    INFO/DEBUG logging is only enabled when ``MTDATA_CLI_DEBUG`` is set.
+
+class _LinesThatStartWith(io.TextIOBase):
+    """Passes on such lines at once and drops all others."""
+
+    def __init__(self, beginnings: tuple[str, ...]) -> None:
+        self._beginnings, self._target, self._line = beginnings, sys.stderr, ""
+
+    def write(self, text: str) -> int:
+        *lines, self._line = (self._line + text).split("\n")
+        for line in lines:
+            if line.startswith(self._beginnings):
+                print(line, file=self._target, flush=True)
+        return len(text)
+
+
+@contextmanager
+def _keep_answer_apart(progress: tuple[str, ...] = ()) -> Iterator[None]:
+    """Keep what a tool and its libraries write out of the answer on stdout.
+
+    It is dropped, apart from ``progress`` lines on stderr. In debug mode all of it goes to stderr.
     """
-    del verbose  # intentionally ignored; see docstring
-    try:
-        mtdata_logger = logging.getLogger("mtdata")
-        if _debug_enabled():
-            mtdata_logger.setLevel(logging.INFO)
-            mtdata_logger.propagate = True
-            return
-        mtdata_logger.setLevel(logging.WARNING)
-        mtdata_logger.propagate = False
-        if not any(
-            isinstance(handler, logging.NullHandler)
-            for handler in mtdata_logger.handlers
-        ):
-            mtdata_logger.addHandler(logging.NullHandler())
-    except Exception:
-        pass
-
-
-@contextmanager
-def _capture_runtime_warnings() -> Iterator[List[warnings.WarningMessage]]:
-    """Capture warnings raised during CLI execution."""
-    with warnings.catch_warnings(record=True) as warning_records:
-        warnings.simplefilter("always")
-        yield warning_records
-
-
-@contextmanager
-def _temporary_environment(overrides: Dict[str, Optional[str]]):
-    """Temporarily override environment variables."""
-    previous: Dict[str, Optional[str]] = {}
-    missing: set[str] = set()
-    for key, value in overrides.items():
-        if key in os.environ:
-            previous[key] = os.environ.get(key)
-        else:
-            missing.add(key)
-        if value is None:
-            os.environ.pop(key, None)
-        else:
-            os.environ[key] = str(value)
-    try:
-        yield
-    finally:
-        for key in overrides:
-            if key in missing:
-                os.environ.pop(key, None)
-                continue
-            restored = previous.get(key)
-            if restored is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = restored
-
-
-@contextmanager
-def _suppress_cli_side_output(
-    *,
-    enabled: bool,
-    stderr_allow_prefixes: tuple[str, ...] = (),
-):
-    """Suppress incidental tool output while replaying approved stderr records."""
-    if not enabled:
-        yield
+    if _debug_enabled():
+        with redirect_stdout(sys.stderr):
+            yield
         return
-    stdout_buffer = io.StringIO()
-    stderr_buffer = io.StringIO()
-    previous_disable = logging.root.manager.disable
-    env_overrides = {
-        "HF_HUB_DISABLE_PROGRESS_BARS": "1",
-        "TOKENIZERS_PARALLELISM": "false",
-        "TRANSFORMERS_VERBOSITY": "error",
-        "TQDM_DISABLE": "1",
-    }
+    disabled = logging.root.manager.disable
+    environment = {name: os.environ.get(name) for name in _QUIET_LIBRARIES}
+    logging.disable(logging.CRITICAL)
+    os.environ.update(_QUIET_LIBRARIES)
     try:
-        logging.disable(logging.CRITICAL)
-        with _temporary_environment(cast(Dict[str, Optional[str]], env_overrides)):
-            with redirect_stdout(stdout_buffer), redirect_stderr(stderr_buffer):
-                yield
+        with redirect_stdout(io.StringIO()), redirect_stderr(_LinesThatStartWith(progress)):
+            yield
     finally:
-        logging.disable(previous_disable)
-    if stderr_allow_prefixes:
-        for line in stderr_buffer.getvalue().splitlines():
-            if line.startswith(stderr_allow_prefixes):
-                print(line, file=sys.stderr, flush=True)
+        logging.disable(disabled)
+        for name, value in environment.items():
+            if value is None:
+                del os.environ[name]
+            else:
+                os.environ[name] = value
 
 
-__all__ = [
-    "_debug_enabled",
-    "_debug",
-    "_argparse_color_enabled",
-    "_configure_cli_logging",
-    "_capture_runtime_warnings",
-    "_temporary_environment",
-    "_suppress_cli_side_output",
-    "coerce_cli_scalar",
-    "create_command_function",
-    "merge_dict",
-    "normalize_cli_list_value",
-    "parse_kv_string",
-    "parse_set_overrides",
-]
+@contextmanager
+def _caught_exceptions() -> Iterator[List[BaseException]]:
+    """Collect what the code of mtdata catches in debug mode. Its tools turn exceptions into answers without a trace."""
+    caught: List[BaseException] = []
+    if not _debug_enabled() or sys.monitoring.get_tool(_MONITOR) is not None:
+        yield caught
+        return
+
+    def note(code: Any, _offset: int, problem: BaseException) -> None:
+        if "mtdata" in code.co_filename:
+            caught.append(problem)
+
+    handled = sys.monitoring.events.EXCEPTION_HANDLED
+    sys.monitoring.use_tool_id(_MONITOR, "mtdata-cli")
+    try:
+        sys.monitoring.register_callback(_MONITOR, handled, note)
+        sys.monitoring.set_events(_MONITOR, handled)
+        yield caught
+    finally:
+        sys.monitoring.free_tool_id(_MONITOR)
+
+
+def _print_trace_of(error: Any, caught: List[BaseException]) -> None:
+    """Print where the exception came from whose text stands in the error of an answer."""
+    text = json.dumps(error, default=str)
+    quoted = [problem for problem in caught if str(problem) and json.dumps(str(problem))[1:-1] in text]
+    if quoted:  # The first of those that say most. Later ones only pass it on.
+        traceback.print_exception(max(quoted, key=lambda problem: len(str(problem))))
