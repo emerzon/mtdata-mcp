@@ -13,7 +13,7 @@ BARS = bars_from(random_walk(200))
 def _identity(bars=BARS, *, series=None, **changes):
     request = {
         "method": "made_up", "symbol": "TEST", "timeframe": "H1", "horizon": 5, "seasonality": 24, "params": {},
-        "quantity": "price", "exog": None, "window": training_window(), "base_col": "close",
+        "quantity": "price", "exog": None, "window": training_window(), "lookback_bars": 200, "base_col": "close",
     }
     series = bars["close"] if series is None else series
     return training_spec(MadeUp(), series=series, df=bars, **{**request, **changes}).params_hash
@@ -30,6 +30,7 @@ def _identity(bars=BARS, *, series=None, **changes):
     {"target_spec": {"base": "volume"}},
     {"exog": np.ones((200, 2))},
     {"dimred_method": "pca", "dimred_params": {"n_components": 1}},
+    {"lookback_bars": 100},
 ])
 def test_whatever_changes_the_model_changes_its_identity(change):
     assert _identity(**change) != _identity()
@@ -42,6 +43,7 @@ def test_new_bars_leave_the_identity_of_a_live_model_alone():
 def test_model_of_the_past_belongs_to_its_bars():
     window = training_window(as_of="2024-01-08T00:00Z")
     assert _identity(BARS.iloc[:-1], window=window) != _identity(window=window)
+    assert _identity(window=window) == _identity(window=window, lookback_bars=300)
     assert _identity(window=window) != _identity()
 
 

@@ -16,7 +16,7 @@ from mtdata.core import options as opt
 from mtdata.core._mcp_tools import _select_output_fields
 from mtdata.forecast import barriers_shared
 from mtdata.forecast import use_cases as forecast_use_cases
-from mtdata.forecast.exceptions import ForecastError, ModelCompatibilityError
+from mtdata.forecast.exceptions import ForecastError, StoredModelError
 from mtdata.forecast.requests import (
     ForecastBacktestRequest,
     ForecastBarrierOptimizeRequest,
@@ -66,23 +66,15 @@ def test_forecast_future_as_of_error_has_date_specific_guidance() -> None:
     assert "ISO 8601" in result["remediation"]
 
 
-def test_forecast_model_mismatch_has_structured_identity_details() -> None:
-    error = ModelCompatibilityError(
-        "stored model is incompatible",
-        model_id="nhits/EURUSD_H1/abc",
-        stored_fingerprint={"horizon": 12},
-        requested_fingerprint={"horizon": 24},
-        mismatches={"horizon": {"stored": 12, "requested": 24}},
-    )
+def test_unusable_stored_model_says_what_to_do_instead_of_listing_methods() -> None:
+    error = StoredModelError("The stored model has expired.", remediation="Leave out model_id.")
 
     result = cf._forecast_error_payload(error, operation="forecast_generate")
 
-    assert result["error_code"] == "forecast_model_incompatible"
-    assert result["details"]["model_id"] == "nhits/EURUSD_H1/abc"
-    assert result["details"]["mismatches"]["horizon"] == {
-        "stored": 12,
-        "requested": 24,
-    }
+    assert result["error"] == "The stored model has expired."
+    assert result["error_code"] == "forecast_model_unusable"
+    assert result["remediation"] == "Leave out model_id."
+    assert "forecast_list_methods" not in result["related_tools"]
 
 
 def test_normalize_forecaster_name_and_resolve_variants(monkeypatch):

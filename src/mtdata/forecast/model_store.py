@@ -215,7 +215,7 @@ class ModelStore:
         )
 
     @classmethod
-    def _model_id(cls, method: str, data_scope: str, params_hash: str) -> str:
+    def model_id(cls, method: str, data_scope: str, params_hash: str) -> str:
         safe_method = cls._validate_path_component(method, name="method")
         safe_scope = cls._validate_path_component(
             quote(str(data_scope), safe=""),
@@ -253,7 +253,7 @@ class ModelStore:
         Writes are atomic (temp file + ``os.replace``).
         """
         model_dir = self._model_dir(method, data_scope, params_hash)
-        model_id = self._model_id(method, data_scope, params_hash)
+        model_id = self.model_id(method, data_scope, params_hash)
 
         with self._model_dir_lock(model_dir, blocking=True):
             with self._lock:
@@ -341,6 +341,15 @@ class ModelStore:
         except Exception as exc:
             logger.debug("Failed to mark model %s as used: %s", model_id, exc)
             return False
+
+    def get(self, model_id: str, *, include_expired: bool = False) -> Optional[TrainedModelHandle]:
+        """Look up a stored model by its ID. An expired one counts as missing unless asked for."""
+        try:
+            model_dir = self._model_dir_from_id(model_id)
+        except ValueError:
+            return None
+        with self._lock:
+            return self._read_handle(model_dir, skip_expiry=include_expired)
 
     def find(
         self,

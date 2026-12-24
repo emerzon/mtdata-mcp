@@ -614,6 +614,9 @@ def _short_forecast(answer: Dict[str, Any]) -> Dict[str, Any]:
     bars = (answer.get("data_window") or {}).get("history_bars_used")
     if bars:
         out["history_bars_used"] = bars
+    model = answer.get("model_info") or {}
+    if model.get("source") == "model_store":
+        out["model_info"] = {key: model[key] for key in ("model_id", "training_end", "training_bars")}
     return out
 
 

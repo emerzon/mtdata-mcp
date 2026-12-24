@@ -235,7 +235,7 @@ class TestTrainPredictLifecycle(unittest.TestCase):
             patch.object(pickle, "loads") as pickle_loads,
             self.assertRaisesRegex(
                 ArtifactCompatibilityError,
-                "runtime is incompatible",
+                "trained with other versions: .*numpy saved-version",
             ),
         ):
             method.deserialize_artifact(serialized)

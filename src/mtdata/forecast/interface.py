@@ -89,41 +89,20 @@ def _artifact_runtime_header(artifact: Any) -> Dict[str, Any]:
 
 
 def _validate_artifact_runtime_header(header: Dict[str, Any]) -> None:
-    if header.get("format_version") != _ARTIFACT_FORMAT_VERSION:
-        raise ArtifactCompatibilityError(
-            "Stored model uses an unsupported artifact format; retrain it with "
-            "the current mtdata runtime."
-        )
-    mismatches: List[str] = []
-    stored_python = str(header.get("python") or "")
-    current_python = _python_runtime_version()
-    if stored_python != current_python:
-        mismatches.append(f"python {stored_python or '<missing>'} != {current_python}")
-    stored_application = header.get("application")
-    current_application = _distribution_version(_APPLICATION_DISTRIBUTION)
-    if (
-        stored_application
-        and current_application
-        and str(stored_application) != current_application
-    ):
-        mismatches.append(
-            f"{_APPLICATION_DISTRIBUTION} {stored_application} != {current_application}"
-        )
     dependencies = header.get("dependencies")
-    if not isinstance(dependencies, dict):
-        mismatches.append("dependency fingerprint is missing")
-    else:
-        for distribution, stored_version in sorted(dependencies.items()):
-            current_version = _distribution_version(str(distribution))
-            if current_version != str(stored_version):
-                mismatches.append(
-                    f"{distribution} {stored_version} != {current_version or '<missing>'}"
-                )
-    if mismatches:
+    if header.get("format_version") != _ARTIFACT_FORMAT_VERSION or not isinstance(dependencies, dict):
+        raise ArtifactCompatibilityError("The stored model has an old file format. Train it again.")
+    trained_with = {
+        "python": header.get("python"), _APPLICATION_DISTRIBUTION: header.get("application"), **dependencies,
+    }
+    changed = []
+    for name, version in sorted(trained_with.items()):
+        installed = _python_runtime_version() if name == "python" else _distribution_version(name)
+        if version and str(version) != installed and (installed or name != _APPLICATION_DISTRIBUTION):
+            changed.append(f"{name} {version} (now {installed or 'missing'})")
+    if changed:
         raise ArtifactCompatibilityError(
-            "Stored model runtime is incompatible ("
-            + "; ".join(mismatches)
-            + "); retrain it before prediction."
+            f"The stored model was trained with other versions: {', '.join(changed)}. Train it again."
         )
 
 
@@ -625,26 +604,16 @@ class ForecastMethod(ABC):
             k: v for k, v in sorted((params or {}).items())
             if k not in _PREDICTION_ONLY_KEYS
         }
-        training_context = filtered_params.get("_training_context")
-        if isinstance(training_context, dict):
-            window_mode = str(
-                training_context.get("training_window_mode") or "latest"
-            ).strip().lower()
-            if window_mode == "latest":
-                # Latest-window models intentionally refresh in place as new
-                # bars arrive. Historical windows retain their observed bounds
-                # below so replay artifacts cannot overwrite the live cache.
-                filtered_params["_training_context"] = {
-                    key: value
-                    for key, value in sorted(training_context.items())
-                    if key
-                    not in {
-                        "target_points",
-                        "history_start_epoch",
-                        "training_end_epoch",
-                        "training_window_mode",
-                    }
-                }
+        context = filtered_params.get("_training_context")
+        if isinstance(context, dict):
+            # New bars refresh a live model, so it is known by the history that was asked for.
+            # A model of the past is known by the bars that it saw.
+            live = context.get("training_window_mode", "latest") == "latest"
+            seen = {"target_points", "history_start_epoch", "training_end_epoch", "training_window_mode"}
+            left_out = seen if live else {"lookback_bars"}
+            filtered_params["_training_context"] = {
+                key: value for key, value in sorted(context.items()) if key not in left_out
+            }
         return {
             "method": self.name,
             "horizon": int(horizon),

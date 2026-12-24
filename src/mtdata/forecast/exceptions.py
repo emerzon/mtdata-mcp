@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 
 class ForecastError(RuntimeError):
@@ -47,31 +47,19 @@ class BacktestRefused(ForecastError):
         self.payload = {"success": False, **payload}
 
 
-class ModelCompatibilityError(ForecastError):
-    """Raised when a requested model ID has a different training identity."""
+class StoredModelError(ForecastError):
+    """Raised when a request insists on a stored model that cannot serve it."""
 
     def __init__(
         self,
         message: str,
         *,
-        model_id: str,
-        stored_fingerprint: Any,
-        requested_fingerprint: Any,
-        mismatches: Any,
+        remediation: str,
+        code: str = "forecast_model_unusable",
+        details: Optional[Dict[str, Any]] = None,
     ) -> None:
         super().__init__(message)
-        self.model_id = str(model_id)
-        self.stored_fingerprint = stored_fingerprint
-        self.requested_fingerprint = requested_fingerprint
-        self.mismatches = mismatches
-
-    def details(self) -> Dict[str, Any]:
-        return {
-            "model_id": self.model_id,
-            "mismatches": self.mismatches,
-            "stored_fingerprint": self.stored_fingerprint,
-            "requested_fingerprint": self.requested_fingerprint,
-        }
+        self.fields = {"remediation": remediation, "code": code, "details": details}
 
 
 def raise_if_error_result(result: Any) -> Any:

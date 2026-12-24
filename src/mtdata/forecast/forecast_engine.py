@@ -4,7 +4,7 @@ Forecast engine core logic and orchestration.
 
 import logging
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Literal, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -46,6 +46,7 @@ from ..utils.time import (
     _use_client_tz,
     bar_close_epoch,
     display_timezone_label,
+    format_epoch_utc,
 )
 from ..utils.utils import (
     parse_kv_or_json as _parse_kv_or_json,
@@ -63,7 +64,7 @@ from .common import (
 from .common import (
     fetch_history as _fetch_history,
 )
-from .exceptions import ModelCompatibilityError, UnknownFeatureColumnError
+from .exceptions import StoredModelError, UnknownFeatureColumnError
 from .forecast_validation import (
     ANALOG_WINDOW,
     attach_denoise_causality_disclosure,
@@ -77,7 +78,11 @@ from .forecast_validation import (
     format_invalid_method_error,
     validated_feature_usage,
 )
-from .interface import ArtifactCompatibilityError, ForecastCallContext
+from .interface import (
+    ArtifactCompatibilityError,
+    ForecastCallContext,
+    ForecastResult,
+)
 from .model_compatibility import fingerprint_mismatches
 from .observations import FORECAST_PATH_FIELDS, FORECAST_ROW_KEYS
 from .price_range import FEWEST_BARS, expected_moves, half_width
@@ -85,7 +90,7 @@ from .requests import MAX_FORECAST_HORIZON, forecast_ci_alpha
 from .series_traits import default_seasonality
 
 if TYPE_CHECKING:
-    from .interface import ForecastMethod
+    from .interface import ForecastMethod, TrainedModelHandle
 
 
 class _AsyncTrainingStarted(Exception):
@@ -613,6 +618,7 @@ def build_training_spec(
     tf_secs = TIMEFRAME_SECONDS.get(timeframe)
     if not tf_secs:
         raise ValueError(unsupported_timeframe_seconds_error(timeframe))
+    symbol, _ = resolve_forecast_symbol(symbol)
     available_methods = _get_available_methods()
     if method_l not in available_methods:
         resolution_error = forecast_method_resolution_error(method)
@@ -686,6 +692,7 @@ def build_training_spec(
         series=target_series,
         exog=X,
         window=training_window(lookback, as_of, start, end),
+        lookback_bars=need,
         df=df,
         base_col=base_col,
         denoise=denoise_used,
@@ -844,197 +851,76 @@ def _forecast_history_sample_quality(
     return out
 
 
-def _params_hash_from_model_id(
-    model_id: str,
-    *,
-    method: str,
-    data_scope: str,
-) -> str:
-    parts = str(model_id).split("/")
-    if len(parts) != 3 or any(not part for part in parts):
-        raise ValueError(
-            "model_id must use the canonical method/data_scope/params_hash format "
-            "returned by forecast_train or forecast_models_list."
-        )
-    stored_method, stored_scope, params_hash = parts
-    if stored_method != method or stored_scope != data_scope:
-        raise ValueError(
-            f"model_id '{model_id}' does not match requested method '{method}' "
-            f"and data scope '{data_scope}'."
-        )
-    return params_hash
+class _ModelUnusable(Exception):
+    """Why a stored model cannot serve a forecast, in words for the user."""
 
 
-def _try_predict_with_stored_model(  # noqa: C901
+def _lookback_of_model(model_id: str) -> Optional[int]:
+    """The lookback that a stored model was trained with, if one was given."""
+    from .model_store import model_store
+
+    handle = model_store.get(model_id)
+    return (handle.metadata.get("training_window") or {}).get("lookback") if handle else None
+
+
+def _find_stored_model(spec: TrainingSpec, model_id: Optional[str]) -> "TrainedModelHandle":
+    """The stored model that a request names, or else the one that fits its settings."""
+    from .model_store import model_store
+
+    if model_id and model_id.rpartition("/")[0] != spec.model_id.rpartition("/")[0]:
+        raise _ModelUnusable(f"The model ID '{model_id}' does not belong to {spec.method} on {spec.data_scope}.")
+    handle = model_store.get(model_id or spec.model_id)
+    if handle is not None:
+        return handle
+    wanted = f"stored model '{model_id}'" if model_id else (
+        f"stored model of {spec.method} for {spec.data_scope} with these settings"
+    )
+    expired = model_store.get(model_id or spec.model_id, include_expired=True)
+    if expired is None:
+        raise _ModelUnusable(f"There is no {wanted}.")
+    raise _ModelUnusable(
+        f"The {wanted} has expired. It was last used on {format_epoch_utc(expired.store_metadata['last_used'])}, "
+        f"and models are kept for {model_store.ttl_seconds / 86400:g} days without use."
+    )
+
+
+def _forecast_with_stored_model(
     forecaster: "ForecastMethod",
-    method_l: str,
-    data_scope: str,
-    params_hash: str,
-    target_series: pd.Series,
-    horizon: int,
-    seasonality: int,
-    method_params: Dict[str, Any],
-    future_exog: Optional[np.ndarray],
-    call_kwargs: Dict[str, Any],
-    current_anchor_epoch: Optional[float] = None,
+    spec: TrainingSpec,
+    handle: "TrainedModelHandle",
+    times: pd.Series,
+    predict: Callable[[Any], ForecastResult],
     *,
-    require_exact_anchor: bool = False,
-    timeframe_seconds: Optional[int] = None,
-    max_staleness_bars: Optional[int] = None,
-    rejection: Optional[Dict[str, Any]] = None,
-) -> Optional[Tuple[np.ndarray, Optional[np.ndarray], Dict[str, Any]]]:
-    """Attempt to load a trained model and predict. Returns None if no model found."""
+    goes_on: bool,
+) -> Tuple[ForecastResult, int]:
+    """Forecast with a stored model. Also returns how many bars it has not seen.
+
+    ``goes_on`` says whether the method can continue a model with newer bars.
+    """
+    from .model_store import model_store
+
+    learned = float(handle.metadata["training_context"]["training_end_epoch"])
+    newest = float(times.iloc[-1])
+    learned_until, closed_at = (format_epoch_utc(bar_close_epoch(epoch, spec.timeframe)) for epoch in (learned, newest))
+    new_bars, limit = int((times > learned).sum()), max(1, spec.seasonality)
+    problem = f"The stored model learned from bars up to {learned_until}"
+    if learned > newest:
+        raise _ModelUnusable(f"{problem}, but the last bar for this forecast closed at {closed_at}.")
+    if new_bars and not goes_on:
+        raise _ModelUnusable(
+            f"{problem}, and {spec.method} cannot continue it with newer bars. The last one closed at {closed_at}."
+        )
+    if new_bars > limit or new_bars == len(times):
+        raise _ModelUnusable(f"{problem}. The last bar closed at {closed_at}, and more than {limit} new bars are too many.")
     try:
-        from .model_store import describe_store_metadata_compatibility
-        from .model_store import model_store as _store
-        handle = _store.find(method_l, data_scope, params_hash)
-        if handle is None:
-            if rejection is not None:
-                rejection.update({"reason": "not_found"})
-            return None
-        trained_anchor: Optional[float] = None
-        if current_anchor_epoch is not None:
-            training_context = handle.metadata.get("training_context")
-            if not isinstance(training_context, dict):
-                if require_exact_anchor:
-                    if rejection is not None:
-                        rejection.update(
-                            {
-                                "reason": "missing_training_anchor",
-                                "model_id": handle.model_id,
-                            }
-                        )
-                    return None
-            else:
-                try:
-                    trained_anchor = float(training_context.get("training_end_epoch"))
-                    requested_anchor = float(current_anchor_epoch)
-                except (TypeError, ValueError):
-                    trained_anchor = None
-                if trained_anchor is None:
-                    if require_exact_anchor:
-                        if rejection is not None:
-                            rejection.update(
-                                {
-                                    "reason": "missing_training_anchor",
-                                    "model_id": handle.model_id,
-                                }
-                            )
-                        return None
-                elif trained_anchor > requested_anchor + 1e-6:
-                    if rejection is not None:
-                        rejection.update(
-                            {
-                                "reason": "trained_after_requested_anchor",
-                                "model_id": handle.model_id,
-                                "trained_anchor_epoch": trained_anchor,
-                                "requested_anchor_epoch": requested_anchor,
-                            }
-                        )
-                    return None
-                elif require_exact_anchor and abs(trained_anchor - requested_anchor) >= 1e-6:
-                    if rejection is not None:
-                        rejection.update(
-                            {
-                                "reason": "historical_anchor_mismatch",
-                                "model_id": handle.model_id,
-                                "trained_anchor_epoch": trained_anchor,
-                                "requested_anchor_epoch": requested_anchor,
-                            }
-                        )
-                    return None
-                elif (
-                    not require_exact_anchor
-                    and timeframe_seconds is not None
-                    and int(timeframe_seconds) > 0
-                    and max_staleness_bars is not None
-                    and (requested_anchor - trained_anchor) / float(timeframe_seconds)
-                    > float(max_staleness_bars)
-                ):
-                    if rejection is not None:
-                        rejection.update(
-                            {
-                                "reason": "model_staleness_limit_exceeded",
-                                "model_id": handle.model_id,
-                                "trained_anchor_epoch": trained_anchor,
-                                "requested_anchor_epoch": requested_anchor,
-                                "max_staleness_bars": int(max_staleness_bars),
-                            }
-                        )
-                    return None
-        raw = _store.load_bytes(handle.model_id)
-        if raw is None:
-            return None
-        artifact = forecaster.deserialize_artifact(raw)
-        res = forecaster.predict_with_model(
-            artifact,
-            target_series,
-            horizon,
-            seasonality,
-            method_params,
-            exog_future=future_exog,
-            **call_kwargs,
-        )
-        _store.mark_used(handle.model_id)
-        metadata = res.metadata or {}
-        metadata['params_used'] = res.params_used
-        model_info = {
-            'model_id': handle.model_id,
-            'trained_at': handle.created_at,
-            'data_scope': handle.data_scope,
-            'source': 'model_store',
-            'reuse_policy': (
-                'exact_training_anchor' if require_exact_anchor else 'live_latest_artifact'
-            ),
-        }
-        if trained_anchor is not None and current_anchor_epoch is not None:
-            staleness_seconds = max(0.0, float(current_anchor_epoch) - trained_anchor)
-            model_info["training_end_epoch"] = trained_anchor
-            model_info["model_staleness_seconds"] = staleness_seconds
-            if timeframe_seconds is not None and int(timeframe_seconds) > 0:
-                model_info["model_staleness_bars"] = round(
-                    staleness_seconds / float(timeframe_seconds), 4
-                )
-        try:
-            compatibility = describe_store_metadata_compatibility(handle.store_metadata)
-        except Exception as compat_exc:
-            logger.debug(
-                "Model store compatibility inspection failed for %s: %s",
-                handle.model_id,
-                compat_exc,
-            )
-        else:
-            if compatibility.get("status") == "warning":
-                model_info["compatibility"] = compatibility
-                warnings = metadata.get("warnings")
-                if not isinstance(warnings, list):
-                    warnings = []
-                for warning_text in compatibility.get("warnings") or []:
-                    warning_text = str(warning_text).strip()
-                    if warning_text and warning_text not in warnings:
-                        warnings.append(warning_text)
-                if warnings:
-                    metadata["warnings"] = warnings
-        metadata['model_info'] = model_info
-        return res.forecast, res.ci_values, metadata
-    except ArtifactCompatibilityError as exc:
-        logger.warning(
-            "Stored model rejected for %s/%s: %s",
-            method_l,
-            data_scope,
-            exc,
-        )
-        if rejection is not None:
-            rejection.update(
-                {
-                    "reason": "artifact_runtime_incompatible",
-                    "message": str(exc),
-                }
-            )
-        return None
+        result = predict(forecaster.deserialize_artifact(model_store.load_bytes(handle.model_id)))
     except Exception as exc:
-        logger.warning("Model store predict failed for %s/%s: %s", method_l, data_scope, exc)
-        return None
+        logger.warning("Stored model %s cannot be used: %s", handle.model_id, exc)
+        if isinstance(exc, ArtifactCompatibilityError):
+            raise _ModelUnusable(str(exc)) from exc
+        raise _ModelUnusable(f"The forecast with the stored model failed: {type(exc).__name__}: {exc}") from exc
+    model_store.mark_used(handle.model_id)
+    return result, new_bars
 
 
 def _submit_async_training(forecaster: "ForecastMethod", spec: TrainingSpec) -> Dict[str, Any]:
@@ -1074,6 +960,7 @@ def _run_registered_forecast_method(
     params: Dict[str, Any],
     ci_alpha: Optional[float],
     as_of: Optional[str],
+    lookback_bars: int,
     window: Optional[Dict[str, Any]] = None,
     quantity_l: str,
     symbol: str,
@@ -1174,6 +1061,7 @@ def _run_registered_forecast_method(
             series=target_series,
             exog=X,
             window=window or training_window(as_of=as_of),
+            lookback_bars=lookback_bars,
             df=df,
             base_col=base_col,
             denoise=denoise_spec_used,
@@ -1182,144 +1070,80 @@ def _run_registered_forecast_method(
             dimred_method=dimred_method,
             dimred_params=dimred_params,
         )
-        data_scope = spec.data_scope
-        if requested_model_id:
-            supplied_params_hash = _params_hash_from_model_id(
-                requested_model_id,
-                method=method_l,
-                data_scope=data_scope,
+        goes_on = spec.window["mode"] == "latest" and forecaster.supports_live_model_update
+        # UMAP places even the same bars elsewhere in every run, so a later forecast gives the model other features.
+        storable = (feature_info or {}).get("dimred_method") != "umap"
+
+        def predict(model: Any) -> ForecastResult:
+            return forecaster.predict_with_model(
+                model, target_series, horizon, seasonality, method_params, exog_future=future_exog, **call_kwargs
             )
-            if supplied_params_hash != spec.params_hash:
-                from .model_store import model_store as _store
 
-                supplied_handle = _store.find(
-                    method_l,
-                    data_scope,
-                    supplied_params_hash,
-                )
-                if supplied_handle is None:
-                    raise ValueError(
-                        f"Model with ID '{requested_model_id}' was not found in the "
-                        "model store. Use forecast_models_list to see available models."
-                    )
-                stored_fingerprint = supplied_handle.metadata.get(
-                    "compatibility_fingerprint"
-                )
-                mismatches = fingerprint_mismatches(
-                    stored_fingerprint,
-                    spec.fingerprint,
-                )
-                raise ModelCompatibilityError(
-                    f"model_id '{requested_model_id}' is incompatible with the "
-                    "requested forecast identity.",
-                    model_id=requested_model_id,
-                    stored_fingerprint=stored_fingerprint,
-                    requested_fingerprint=spec.fingerprint,
-                    mismatches=mismatches,
-                )
+        def answer(res: ForecastResult, model: "TrainedModelHandle | None", source: str, new_bars: int = 0):
+            context = model.metadata["training_context"] if model else spec.context
+            info = {
+                "model_id": model.model_id if model else None,
+                "source": source,
+                "reuse_policy": (
+                    "not_persisted" if model is None else "live_latest_artifact" if goes_on else "exact_training_anchor"
+                ),
+                "trained_at": format_epoch_utc(model.created_at) if model else None,
+                "training_end": format_epoch_utc(bar_close_epoch(context["training_end_epoch"], spec.timeframe)),
+                "training_bars": context["target_points"],
+                "model_staleness_bars": new_bars,
+            }
+            return res.forecast, res.ci_values, {
+                **(res.metadata or {}), "params_used": res.params_used, "model_info": info,
+            }
 
-        model_rejection: Dict[str, Any] = {}
-        live_model_update = (
-            spec.window["mode"] == "latest"
-            and bool(getattr(forecaster, "supports_live_model_update", False))
-        )
         if cache_policy != "ephemeral":
-            stored_result = _try_predict_with_stored_model(
-                forecaster, method_l, data_scope, spec.params_hash,
-                target_series, horizon, seasonality,
-                method_params, future_exog, call_kwargs,
-                float(df["time"].iloc[-1]),
-                require_exact_anchor=not live_model_update,
-                timeframe_seconds=TIMEFRAME_SECONDS.get(str(timeframe)),
-                max_staleness_bars=max(1, int(seasonality)),
-                rejection=model_rejection,
-            )
-            if stored_result is not None:
-                return stored_result
-        if requested_model_id:
-            reason = str(model_rejection.get("reason") or "unloadable")
-            if reason != "not_found":
-                anchor_detail = ""
-                if model_rejection.get("trained_anchor_epoch") is not None:
-                    anchor_detail = (
-                        f" Trained anchor={model_rejection['trained_anchor_epoch']}; "
-                        f"requested anchor={model_rejection.get('requested_anchor_epoch')}."
+            try:
+                if not storable:
+                    raise _ModelUnusable("Features that UMAP has reduced look different to a stored model every time.")
+                stored = _find_stored_model(spec, requested_model_id)
+                if stored.params_hash != spec.params_hash:
+                    differences = fingerprint_mismatches(
+                        stored.metadata.get("compatibility_fingerprint"), spec.fingerprint
                     )
-                anchor_policy = (
-                    "Historical forecasts and methods without live history refresh "
-                    "require an exact training anchor; live forecasts reject artifacts "
-                    "trained after the request."
+                    raise StoredModelError(
+                        f"The stored model '{requested_model_id}' was trained with other settings: "
+                        f"{', '.join(differences)}.",
+                        code="forecast_model_incompatible",
+                        details={"model_id": requested_model_id, "mismatches": differences},
+                        remediation=(
+                            "Use the settings of the model, as in the reuse_request of forecast_models_list with "
+                            "detail=full, or leave out model_id to train a model for yours."
+                        ),
+                    )
+                res, new_bars = _forecast_with_stored_model(
+                    forecaster, spec, stored, df["time"], predict, goes_on=goes_on,
                 )
-                raise ValueError(
-                    f"Model with ID '{requested_model_id}' exists but was rejected: "
-                    f"{reason}.{anchor_detail} {anchor_policy}"
-                )
-            raise ValueError(
-                f"Model with ID '{requested_model_id}' was not found in the model store. "
-                "Use forecast_models_list to see available models."
-            )
-        if cache_policy == "require_existing":
-            reason = str(model_rejection.get("reason") or "not_found")
-            raise ValueError(
-                "model_cache='require_existing' found no compatible stored model "
-                f"for method '{method_l}' and data scope '{data_scope}' "
-                f"(reason: {reason})."
-            )
+                return answer(res, stored, "model_store", new_bars)
+            except _ModelUnusable as exc:
+                if requested_model_id:
+                    raise StoredModelError(
+                        str(exc), remediation="Leave out model_id to train a new model for this forecast."
+                    ) from exc
+                if cache_policy == "require_existing":
+                    raise StoredModelError(
+                        str(exc), remediation="Train a model with forecast_train, or leave out model_cache=require_existing."
+                    ) from exc
+                logger.debug("%s", exc)
 
-        # No stored model — async route for any trainable method when requested
         if async_mode:
             raise _AsyncTrainingStarted(_submit_async_training(forecaster, spec))
 
-    # --- Default synchronous path ---
-    if supports_training:
         trained = forecaster.train(
-            target_series,
-            horizon,
-            seasonality,
-            spec.params,
-            exog=X,
-            timeframe=str(timeframe),
+            target_series, horizon, seasonality, spec.params, exog=X, timeframe=str(timeframe),
         )
-        handle = None
-        if cache_policy != "ephemeral":
-            from .model_store import model_store as _store
+        stored = None
+        if cache_policy != "ephemeral" and storable:
+            from .model_store import model_store
 
-            handle = store_model(_store, spec, trained)
-        artifact = forecaster.deserialize_artifact(trained.artifact_bytes)
-        res = forecaster.predict_with_model(
-            artifact,
-            target_series,
-            horizon,
-            seasonality,
-            method_params,
-            exog_future=future_exog,
-            **call_kwargs,
-        )
-        metadata = {**(trained.metadata or {}), **(res.metadata or {})}
-        metadata["params_used"] = res.params_used
-        if cache_policy == "ephemeral":
-            metadata["model_info"] = {
-                "model_id": None,
-                "data_scope": data_scope,
-                "source": "ephemeral_training",
-                "reuse_policy": "not_persisted",
-                "training_end_epoch": float(df["time"].iloc[-1]),
-                "model_staleness_seconds": 0.0,
-                "model_staleness_bars": 0.0,
-            }
-        else:
-            assert handle is not None
-            metadata["model_info"] = {
-                "model_id": handle.model_id,
-                "trained_at": handle.created_at,
-                "data_scope": handle.data_scope,
-                "source": "synchronous_training",
-                "reuse_policy": "live_latest_artifact",
-                "training_end_epoch": float(df["time"].iloc[-1]),
-                "model_staleness_seconds": 0.0,
-                "model_staleness_bars": 0.0,
-            }
-        return res.forecast, res.ci_values, metadata
+            stored = store_model(model_store, spec, trained)
+        res = predict(forecaster.deserialize_artifact(trained.artifact_bytes))
+        res.metadata = {**(trained.metadata or {}), **(res.metadata or {})}
+        return answer(res, stored, "synchronous_training" if stored else "ephemeral_training")
 
     res = forecaster.forecast(
         target_series,
@@ -1876,6 +1700,8 @@ def forecast_engine(  # noqa: C901
                 p = {key: value for key, value in p.items() if key != "ci_alpha"}
         except ValueError as exc:
             return {"error": str(exc), "error_code": "invalid_ci_alpha"}
+        if model_id and lookback is None:
+            lookback = _lookback_of_model(model_id)
         try:
             seasonality = _forecast_seasonality(p, timeframe)
             need = _calculate_lookback_bars(method_l, horizon, lookback, seasonality, timeframe, params=p)
@@ -2051,6 +1877,7 @@ def forecast_engine(  # noqa: C901
                 params=p,
                 ci_alpha=ci_alpha if own_range else None,
                 as_of=as_of,
+                lookback_bars=need,
                 window=training_window(lookback, as_of, start, end),
                 quantity_l=quantity_l,
                 symbol=symbol,
@@ -2070,7 +1897,7 @@ def forecast_engine(  # noqa: C901
             )
         except _AsyncTrainingStarted as at:
             return at.response
-        except ModelCompatibilityError:
+        except StoredModelError:
             raise
         except ValueError as e:
             if method_l == 'ensemble':
@@ -2232,7 +2059,7 @@ def forecast_engine(  # noqa: C901
         attach_denoise_causality_disclosure(result, dn_spec_used)
         return result
 
-    except ModelCompatibilityError:
+    except StoredModelError:
         raise
     except Exception as e:
         return {"error": f"Forecast engine failed: {str(e)}"}

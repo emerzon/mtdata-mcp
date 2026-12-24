@@ -36,6 +36,12 @@ class TrainingSpec:
     fingerprint: Dict[str, Any]
     params_hash: str
 
+    @property
+    def model_id(self) -> str:
+        from .model_store import ModelStore
+
+        return ModelStore.model_id(self.method, self.data_scope, self.params_hash)
+
 
 def training_window(
     lookback: Optional[int] = None,
@@ -66,6 +72,7 @@ def training_context(
     base_col: str,
     quantity: str,
     window: Dict[str, Any],
+    lookback_bars: int,
     exog: Optional[np.ndarray] = None,
     denoise: Any = None,
     features: Any = None,
@@ -75,6 +82,8 @@ def training_context(
 ) -> Dict[str, Any]:
     """What a model depends on besides the settings of its method."""
     context = {
+        # Asked for, not received: a missing bar makes no other model.
+        "lookback_bars": int(lookback_bars),
         "target_points": int(len(series)),
         "history_start_epoch": float(df["time"].iloc[0]),
         "training_end_epoch": float(df["time"].iloc[-1]),

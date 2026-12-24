@@ -179,7 +179,7 @@ def _train(manager, status):
     manager.get_status.return_value = task if status else None
     with (
         patch("mtdata.utils.mt5.ensure_mt5_connection_or_raise"),
-        patch("mtdata.forecast.forecast_engine.build_training_spec", return_value=SimpleNamespace(window={})),
+        patch("mtdata.forecast.forecast_engine.build_training_spec", return_value=SimpleNamespace(window={}, data_scope="TEST_H1")),
     ):
         return unwrap(tasks.forecast_train)(tasks.ForecastTrainRequest(symbol="TEST", method="mlf_rf"))
 
@@ -224,7 +224,7 @@ def test_training_submits_the_canonical_catalog_method(manager):
     manager.get_status.return_value = task
     with (
         patch("mtdata.utils.mt5.ensure_mt5_connection_or_raise"),
-        patch("mtdata.forecast.forecast_engine.build_training_spec", return_value=SimpleNamespace(window={})) as build,
+        patch("mtdata.forecast.forecast_engine.build_training_spec", return_value=SimpleNamespace(window={}, data_scope="TEST_H1")) as build,
     ):
         result = unwrap(tasks.forecast_train)(tasks.ForecastTrainRequest(symbol="TEST", method="MLF-RF"))
     assert result["requested_method"] == "MLF-RF"

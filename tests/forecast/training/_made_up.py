@@ -32,6 +32,7 @@ class MadeUp(ForecastMethod):
     PARAMS = [
         {"name": "seconds", "type": "float", "description": "How long the training takes."},
         {"name": "error", "type": "str", "description": "What the training fails with."},
+        {"name": "seasonality", "type": "int", "description": "Bars after which the pattern repeats."},
     ]
     name = "made_up"
     category = "classical"
@@ -58,7 +59,14 @@ class MadeUpHeavy(MadeUp):
     training_category = "heavy"
 
 
-METHODS = (MadeUp, MadeUpHeavy)
+class MadeUpLive(MadeUp):
+    """The same, but a trained model can go on with newer bars."""
+
+    name = "made_up_live"
+    supports_live_model_update = True
+
+
+METHODS = (MadeUp, MadeUpHeavy, MadeUpLive)
 
 
 def registered():
@@ -115,5 +123,5 @@ def training(method: str = "made_up", symbol: str = "EURUSD", **params: Any) -> 
     return training_spec(
         ForecastRegistry.get(method), method=method, symbol=symbol, timeframe="H1", horizon=5, seasonality=1,
         params=params, quantity="price", series=bars["close"], exog=None, window=training_window(),
-        df=bars, base_col="close",
+        lookback_bars=100, df=bars, base_col="close",
     )

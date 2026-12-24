@@ -47,7 +47,7 @@ def market(monkeypatch):
 
 @pytest.fixture
 def tools(market, manager, monkeypatch):
-    """The public tools without a terminal. Requests go to TEST on H1 unless they say otherwise."""
+    """The public tools without a terminal. Requests are for TEST on H1 unless they say otherwise."""
     monkeypatch.setattr(mt5, "ensure_mt5_connection_or_raise", lambda *_: None)
     monkeypatch.setattr(forecast_tools, "_forecast_connection_error", lambda: None)
 

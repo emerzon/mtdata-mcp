@@ -77,21 +77,23 @@ def build_model_reuse_metadata(
     }
 
 
+def _settings(fingerprint: Mapping[str, Any]) -> Dict[str, Any]:
+    """All parts of an identity on one level."""
+    values = _json_safe(dict(fingerprint))
+    params = values.pop("params", None) or {}
+    return {**values, **(params.pop("_training_context", None) or {}), **params}
+
+
 def fingerprint_mismatches(
     stored: Optional[Mapping[str, Any]],
     requested: Mapping[str, Any],
 ) -> Dict[str, Dict[str, Any]]:
-    """Describe differing model-identity dimensions for machine-readable errors."""
-    stored_values = _json_safe(dict(stored or {}))
-    requested_values = _json_safe(dict(requested))
-    mismatches: Dict[str, Dict[str, Any]] = {}
-    for field in sorted(set(stored_values) | set(requested_values)):
-        if stored_values.get(field) != requested_values.get(field):
-            mismatches[field] = {
-                "stored": stored_values.get(field),
-                "requested": requested_values.get(field),
-            }
-    return mismatches
+    """The settings in which a stored model differs from a request."""
+    old, new = _settings(stored or {}), _settings(requested)
+    return {
+        name: {"stored": old.get(name), "requested": new.get(name)}
+        for name in sorted({*old, *new}) if old.get(name) != new.get(name)
+    }
 
 
 def describe_request_compatibility(metadata: Mapping[str, Any]) -> Dict[str, Any]:

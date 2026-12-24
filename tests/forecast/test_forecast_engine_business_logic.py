@@ -735,6 +735,7 @@ def test_run_registered_forecast_method_uses_method_prepare_hook(monkeypatch):
         params={"alpha": 1},
         ci_alpha=0.05,
         as_of="2024-01-01",
+        lookback_bars=20,
         quantity_l="price",
         symbol="EURUSD",
         timeframe="H1",

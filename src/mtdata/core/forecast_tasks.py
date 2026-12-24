@@ -1035,6 +1035,8 @@ def forecast_train(request: ForecastTrainRequest) -> Dict[str, Any]:
         payload["training_window"] = spec.window
         if resolved_method != request.method:
             payload["requested_method"] = request.method
+        if spec.data_scope != f"{request.symbol}_{request.timeframe}":
+            payload["symbol_requested"] = request.symbol
         if request.wait:
             payload["foreground_wait"] = True
         if task.status in terminal:

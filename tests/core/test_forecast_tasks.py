@@ -1165,7 +1165,7 @@ class TestForecastTrain:
         with (
             patch(_PATCH_TM, return_value=mock_tm),
             patch("mtdata.utils.mt5.ensure_mt5_connection_or_raise"),
-            patch("mtdata.forecast.forecast_engine.build_training_spec", return_value=SimpleNamespace(window={})),
+            patch("mtdata.forecast.forecast_engine.build_training_spec", return_value=SimpleNamespace(window={}, data_scope="EURUSD_H1")),
         ):
             result = _unwrap(forecast_train)(
                 ForecastTrainRequest(
@@ -1200,7 +1200,7 @@ class TestForecastTrain:
         with (
             patch(_PATCH_TM, return_value=mock_tm),
             patch("mtdata.utils.mt5.ensure_mt5_connection_or_raise"),
-            patch("mtdata.forecast.forecast_engine.build_training_spec", return_value=SimpleNamespace(window={})),
+            patch("mtdata.forecast.forecast_engine.build_training_spec", return_value=SimpleNamespace(window={}, data_scope="EURUSD_H1")),
         ):
             result = _unwrap(forecast_train)(
                 ForecastTrainRequest(

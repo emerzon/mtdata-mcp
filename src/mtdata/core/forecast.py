@@ -16,7 +16,7 @@ from mtdata.shared.execution_logging import run_logged_operation
 from mtdata.shared.output_contract import build_pagination_meta
 from mtdata.shared.runtime_metadata import attach_mt5_source
 
-from ..forecast.exceptions import ForecastError, ModelCompatibilityError
+from ..forecast.exceptions import ForecastError, StoredModelError
 from ..forecast.requests import (
     ForecastBacktestRequest,
     ForecastBarrierBacktestRequest,
@@ -300,14 +300,9 @@ def _forecast_process_entry(operation: str, payload: Dict[str, Any], result_chan
     with _suppress_forecast_child_side_output() as (stdout_buffer, stderr_buffer):
         try:
             result = _run_forecast_payload_direct(operation, payload)
-        except ModelCompatibilityError as exc:
+        except StoredModelError as exc:
             _send_forecast_process_message(
-                result_channel,
-                {
-                    "status": "model_compatibility_error",
-                    "message": str(exc),
-                    **exc.details(),
-                },
+                result_channel, {"status": "stored_model_error", "message": str(exc), "fields": exc.fields},
             )
         except ForecastError as exc:
             _send_forecast_process_message(
@@ -519,14 +514,8 @@ def _run_forecast_payload_in_process(operation: str, payload: Dict[str, Any]) ->
         return {"success": True, "result": result}
     if status == "forecast_error":
         raise ForecastError(str(message.get("message") or "Forecast child process failed"))
-    if status == "model_compatibility_error":
-        raise ModelCompatibilityError(
-            str(message.get("message") or "Stored forecast model is incompatible"),
-            model_id=str(message.get("model_id") or ""),
-            stored_fingerprint=message.get("stored_fingerprint"),
-            requested_fingerprint=message.get("requested_fingerprint"),
-            mismatches=message.get("mismatches") or {},
-        )
+    if status == "stored_model_error":
+        raise StoredModelError(message["message"], **message["fields"])
     if status == "exception":
         _raise_forecast_child_exception(operation, message)
     raise RuntimeError(f"{operation} child process returned an invalid status: {status or '<missing>'}")
@@ -669,17 +658,12 @@ def _forecast_error_payload(message: Any, *, operation: str) -> Dict[str, Any]:
             ),
             related_tools=["denoise_describe"],
         )
-    if isinstance(message, ModelCompatibilityError):
+    if isinstance(message, StoredModelError):
         return build_error_payload(
             message_text,
-            code="forecast_model_incompatible",
             operation=operation,
-            details=message.details(),
-            remediation=(
-                "Use the reuse_request returned by forecast_models_list --detail full, "
-                "or omit model_id to train or select a compatible artifact."
-            ),
-            related_tools=["forecast_models_list", "forecast_generate"],
+            related_tools=["forecast_models_list", "forecast_train"],
+            **message.fields,
         )
     if "as_of must not be in the future" in message_text.lower():
         return build_error_payload(
