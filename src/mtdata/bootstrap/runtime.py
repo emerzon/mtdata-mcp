@@ -103,7 +103,8 @@ def load_mcp_runtime_settings(
             host_env="FASTMCP_HOST",
             allow_remote_env="FASTMCP_ALLOW_REMOTE",
         )
-    auth_token = _token_from_env("MCP_AUTH_TOKEN")
+    # Over stdio nobody sends a token, so a wrong one does not stop the server.
+    auth_token = _token_from_env("MCP_AUTH_TOKEN") if transport != "stdio" else None
     if transport != "stdio" and not is_loopback_host(host) and not auth_token:
         raise ValueError(
             "MCP_AUTH_TOKEN is required for non-loopback FASTMCP_HOST values "

@@ -27,6 +27,11 @@ def test_a_token_that_headers_cannot_carry_is_refused_at_the_start(monkeypatch, 
     assert load().auth_token == "long-random_secret!"
 
 
+def test_a_server_that_reads_no_token_starts_with_any(monkeypatch):
+    monkeypatch.setenv("MCP_AUTH_TOKEN", "g\u00fcltig")
+    assert load_mcp_runtime_settings(transport_override="stdio").transport == "stdio"
+
+
 def test_the_mcp_server_refuses_a_wrong_token_with_an_umlaut():
     """The comparison raised an error for it."""
     class Server:
