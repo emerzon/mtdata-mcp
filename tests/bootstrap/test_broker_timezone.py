@@ -1,5 +1,7 @@
 """America/New_York+7, the clock of most forex brokers, works like any other timezone."""
 
+import copy
+import pickle
 import random
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -29,6 +31,14 @@ def test_pandas_puts_every_midnight_at_17_00_in_new_york():
     evenings = midnights.tz_convert(NEW_YORK)
     assert set(evenings.hour) == {17}
     assert set(evenings.minute) == {0}
+
+
+def test_times_in_it_can_be_copied_and_sent_to_another_process():
+    index = pd.date_range("2026-12-24", periods=2, tz=load_timezone("America/New_York+7"))
+    for repeat in (copy.deepcopy, lambda value: pickle.loads(pickle.dumps(value))):
+        assert list(repeat(index)) == list(index)
+        assert repeat(index).tz is index.tz
+        assert repeat({"at": index[0].to_pydatetime()})["at"].utcoffset() == timedelta(hours=2)
 
 
 @pytest.mark.parametrize("name", ["America/New_York+7", " america/new_york+7 "])

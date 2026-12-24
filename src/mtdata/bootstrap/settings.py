@@ -40,13 +40,20 @@ class InvalidTimezoneConfiguration(ValueError):
     """Raised when an explicitly configured timezone is invalid."""
 
 
+class _ZoneFromRule(ZoneInfo):
+    """A zone that is in no database, but can be copied and pickled like any other."""
+
+    def __reduce__(self) -> tuple:
+        return load_timezone, (self.key,)
+
+
 @lru_cache(maxsize=1)
 def _new_york_plus_7() -> ZoneInfo:
     """Build the zone from its POSIX rule, so that datetime and pandas use it like any other."""
     name = b"EET\0"
     header = struct.pack(">4sc15x6l", b"TZif", b"2", 0, 0, 0, 0, 1, len(name))
     block = header + struct.pack(">lBB", 7200, 0, 0) + name
-    return ZoneInfo.from_file(BytesIO(block + block + b"\nEET-2EEST,M3.2.0/9,M11.1.0/9\n"), key=NEW_YORK_PLUS_7)
+    return _ZoneFromRule.from_file(BytesIO(block + block + b"\nEET-2EEST,M3.2.0/9,M11.1.0/9\n"), key=NEW_YORK_PLUS_7)
 
 
 def load_timezone(name: str) -> ZoneInfo:
