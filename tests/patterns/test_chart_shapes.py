@@ -229,6 +229,13 @@ def test_a_pause_after_a_steep_move_expects_the_same_move_again(points, name, op
     assert (upside_down.name, upside_down.direction) == (opposite, "bearish")
 
 
+def test_the_pause_begins_after_the_tip_of_the_pole():
+    """A last jump of more than half the pole was once taken for a pause that gave it back."""
+    jump = [*FLAG[:4], (81, 104.0), *FLAG[4:]]
+
+    assert only(jump).name == "Bull Flag"
+
+
 def test_a_flag_that_breaks_against_its_pole_is_none():
     """Such a flag was once listed as bullish after the price had fallen out of it."""
     assert not [pattern.name for pattern in patterns_in([*FLAG, (122, 104.0)]) if "Flag" in pattern.name]

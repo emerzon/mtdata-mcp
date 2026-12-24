@@ -41,7 +41,7 @@ def _flag(chart: Chart, swings: Sequence[Swing], side: int) -> Optional[ClassicP
         if pair is None or not MIN_PAUSE_BARS <= pair.at - tip.index <= chart.cfg.max_consolidation_bars:
             continue
         pole = side * (tip.price - float(inner[start]))
-        given_back = side * (tip.price - inner[tip.index : pair.at])
+        given_back = side * (tip.price - inner[tip.index + 1 : pair.at])
         runs_on = side * (pair.upper_rise if side > 0 else pair.lower_rise) > FLAT_SHARE
         widens = pair.upper_rise - pair.lower_rise > FLAT_SHARE
         breaks_back = pair.broken is not None and side_of(pair.broken.touches[0]) != side
