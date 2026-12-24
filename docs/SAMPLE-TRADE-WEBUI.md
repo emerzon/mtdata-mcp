@@ -80,6 +80,9 @@ Read three probabilities:
 - hit the stop first
 - hit neither before time runs out
 
+`verdict` puts them together with the costs in one sentence. Expect `avoid` most of the
+time: without a trend, every pair of levels loses its costs.
+
 That is enough for the beginner path. Searching a full grid with
 `forecast_barrier_optimize` (refine, Kelly, constraints) belongs in
 [SAMPLE-TRADE-ADVANCED.md](SAMPLE-TRADE-ADVANCED.md).

@@ -161,7 +161,7 @@ Exponential smoothing that weighs recent observations more heavily than older on
 ### Monte Carlo Simulation
 Generates thousands of possible future price paths by randomly sampling from a model of returns (often GBM or a richer process). Essential for **ranges**, **barrier hit odds**, and risk sizing — not for a single “the” price.
 
-**When to use:** Barrier tools (`forecast_barrier_prob` / `forecast_barrier_optimize`), forecasts with `hmm_mc`.
+**When to use:** Forecasts with `hmm_mc`, and barrier methods without exact formulas, such as `heston` or `bootstrap`.
 
 **Example:**
 ```bash
@@ -171,22 +171,23 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method hmm_mc 
 **Interpretation:** Percentile bands and hit rates across paths — not a guaranteed path.
 
 ### GBM (Geometric Brownian Motion)
-A standard random-walk-with-drift model for prices: continuous paths, log-returns roughly normal, constant vol in the basic form. The barrier method `mc_gbm` draws many GBM paths, and others add fat tails, jumps, or stochastic vol. The forecast method `mc_gbm` uses the exact formulas.
+A standard random-walk-with-drift model for prices: continuous paths, log-returns roughly normal, constant vol in the basic form. The default barrier method `mc_gbm_bb` and the forecast method `mc_gbm` use its exact formulas. The barrier method `mc_gbm` draws paths instead, and others add fat tails, jumps, or stochastic vol.
 
-**Limitation:** Real markets jump, cluster volatility, and switch regimes — so treat GBM as a **baseline simulator**, not truth.
+**Limitation:** Real markets jump, cluster volatility, and switch regimes — so treat GBM as a **baseline**, not truth.
 
-**In mtdata:** `mc_gbm` (and related barrier methods). See [BARRIER_FUNCTIONS.md](BARRIER_FUNCTIONS.md).
+**In mtdata:** `mc_gbm_bb` (barrier tools) and `mc_gbm`. See [BARRIER_FUNCTIONS.md](BARRIER_FUNCTIONS.md).
 
-### Barrier simulation methods (quick map)
+### Barrier methods (quick map)
 | Method key | Plain idea |
 |------------|------------|
-| `mc_gbm` | Classic GBM Monte Carlo |
+| `mc_gbm_bb` | Constant volatility, **calculated exactly** (default) |
+| `mc_gbm` | The same, simulated at bar closes |
 | `hmm_mc` | Simulate paths that can **switch regimes** (HMM) |
 | `garch` | Paths with **clustered** volatility |
 | `heston` | **Stochastic volatility** (vol itself wanders) |
 | `jump_diffusion` | Continuous moves **plus jumps** |
 | `bootstrap` | Resample historical returns |
-| `auto` / `ensemble` | Pick or blend methods from diagnostics |
+| `auto` / `ensemble` | Take the default or the best on recent bars / average several |
 
 Defaults and when-to-use details: [BARRIER_FUNCTIONS.md](BARRIER_FUNCTIONS.md).
 
@@ -399,18 +400,13 @@ bar that touches both TP and SL. It defaults to conservative `sl_first`;
 When optimizing TP/SL levels, you must choose what to maximize. Each objective answers a different trading question.
 
 ### Edge
-**What it measures:** The raw probability advantage of winning vs losing.
+**What it measures:** How much more often a trade wins than it loses.
 
 **Formula:** `Edge = P(TP first) - P(SL first)`
 
 **Example:** Edge = 0.20 means TP-first probability exceeds SL-first probability by 20 percentage points. It is not a 20% return or a relative win-rate increase.
 
-**When to use:**
-- General-purpose objective for consistent advantage
-- When you want high win rates regardless of payoff size
-- Good starting point for most strategies
-
-**Limitation:** Ignores how much you win/lose. A setup with 60% wins but tiny TP and large SL may have positive edge but negative EV.
+**Limitation:** Ignores how much you win and lose. A target nearer than the stop has a positive edge even if the trade loses money on average. Do not rank symbols or pairs by it; use `ev`.
 
 ---
 
@@ -419,25 +415,13 @@ When optimizing TP/SL levels, you must choose what to maximize. Each objective a
 
 **Intuition:** If you bet too small, you under-compound. If you bet too large, a string of losses can crush you. Kelly is the theoretical “sweet spot” — and it is **aggressive**.
 
-**Simplified form (even-money-style barrier framing):**
-`Kelly ≈ P(win) − P(loss) / (TP/SL)` when TP/SL are percent distances (net reward/risk).
-
-**Sizing caution:** In an idealized two-outcome bet, full Kelly is a bankroll
-fraction. The barrier optimizer's `kelly` is an edge proxy; do not convert a
-value such as 0.25 directly to 25% of account equity or to broker lots. Use
-`trade_risk_analyze` with explicit entry, stop, risk limits, and suitable inputs.
-
-**When to use:**
-- Compare TP/SL grids on a growth-oriented objective (`objective=kelly`)
-- Cross-check with `trade_risk_analyze --sizing '{"method":"kelly",...}'` when you have win-rate / avg win / avg loss
-
 **Limitation:** Wrong inputs → wrong size. Full Kelly has large drawdowns. Prefer fractional Kelly and hard risk caps (see guardrails).
 
-**Interpretation of barrier output:**
-- `kelly`: unconditional two-barrier edge proxy, reduced by no-hit probability
-- `kelly_cond`: two-outcome Kelly fraction conditioned on TP/SL resolution; excludes timeouts
+**In the barrier search**, `kelly` is a **leverage**: the position value per unit of equity at which an account would grow fastest, if the model were right. It is the average result divided by the average squared result, and it always has the sign of `ev`. A value of 15 means a position worth 15 times your equity, not 15% at risk. Small errors in the assumed trend change it a lot, so do not size positions by it. `kelly_cond` leaves out trades that are closed at the horizon.
 
-**In mtdata:** barrier optimize/prob metrics; `trade_risk_analyze` Kelly sizing; journal-derived win stats via `trade_journal_analyze`. See [TRADING_RISK.md](TRADING_RISK.md) and [BARRIER_FUNCTIONS.md](BARRIER_FUNCTIONS.md).
+**When to use:** With `trade_risk_analyze --sizing '{"method":"kelly",...}'`, when you know your own win rate, average win and average loss.
+
+**In mtdata:** `kelly` in `forecast_barrier_optimize`; `trade_risk_analyze` Kelly sizing; journal-derived win stats via `trade_journal_analyze`. See [TRADING_RISK.md](TRADING_RISK.md) and [BARRIER_FUNCTIONS.md](BARRIER_FUNCTIONS.md).
 
 ### Fixed-fraction sizing
 Risk a **fixed percent of equity** per trade (e.g. 1% from entry to stop). Simpler and more common than full Kelly; often combined with a Kelly *cap*.
@@ -449,26 +433,13 @@ Risk a **fixed percent of equity** per trade (e.g. 1% from entry to stop). Simpl
 ### EV (Expected Value)
 **What it measures:** The average profit per trade, accounting for both probability and payoff size.
 
-**Optimizer formula:** `EV = mean(net payoff across all simulated paths)`
+**In the barrier tools:** `ev` (search) and `ev_pct` (one pair) average over all trades: those that reach the target or the stop, and those closed when time runs out. The spread and all known costs are included. It is a calculated payoff, not observed trading performance.
 
-TP-first and SL-first paths contribute their signed barrier payoffs. Paths
-that reach neither barrier contribute signed horizon mark-to-market payoff.
-Each path incurs configured costs; neutral same-bar ties contribute zero
-gross payoff and therefore a loss equal to those costs. EV is a simulated
-payoff, not observed trading performance.
+**What it depends on:** `EV ≈ trend × average time in the trade − costs`. Without a trend, every pair of levels loses exactly the costs, which `ev_without_trend` shows. See [what decides whether a trade pays](BARRIER_FUNCTIONS.md#what-decides-whether-a-trade-pays).
 
-**Example:** In `mode=pct`, EV = 0.15 means an average simulated payoff of
-0.15 percentage points. In `pips` or `ticks` mode, EV uses those distance units;
-always keep the response's units with the value.
+**Example:** In `mode=pct`, EV = 0.15 means an average gain of 0.15% of the price per trade. In `pips` or `ticks` mode, EV uses those distance units.
 
-**When to use:**
-- When payoff asymmetry matters (small wins, big losses or vice versa)
-- Comparing setups with different TP/SL ratios
-- Maximizing total profit over many trades
-
-**Variants:**
-- `ev`: All-path payoff, including no-hit horizon mark-to-market
-- `ev_cond`: Based only on resolved paths (ignores trades that never hit TP or SL)
+`ev_cond` counts only trades that reach a level. It looks better than `ev` if the target is nearer than the stop.
 
 The separate `trade_idea_compose` first-hit contribution gate assigns zero gross
 payoff to no-hit paths and deducts configured costs. Its
@@ -480,9 +451,7 @@ the optimizer's full-horizon EV. See [Trade ideas](TRADE_IDEAS.md).
 ### EV Per Bar
 **What it measures:** Expected value normalized by how long the trade takes.
 
-**Formula:** `EV_per_bar = EV / mean_time_in_trade_all_paths`
-
-No-hit paths count for the full requested horizon in the denominator.
+**Formula:** `ev_per_bar = ev / mean_bars_in_trade`. Trades that reach no level count for the whole horizon.
 
 **Example:** Setup A has EV=0.30 but takes 20 bars; Setup B has EV=0.15 but takes 5 bars. Setup B has higher EV per bar (0.03 vs 0.015).
 
@@ -514,7 +483,7 @@ No-hit paths count for the full requested horizon in the denominator.
 ### Profit Factor
 **What it measures:** Ratio of expected gains to expected losses.
 
-**Formula:** `Profit_factor = (P(win) × TP) / (P(loss) × SL)`
+**Formula:** `Profit_factor = (P(win) × TP) / (P(loss) × SL)`, after costs. Trades closed at the horizon are left out.
 
 **Example:** Profit factor = 2.0 means you expect $2 in wins for every $1 in losses.
 
@@ -523,10 +492,7 @@ No-hit paths count for the full requested horizon in the denominator.
 - Comparing profitability of different strategies
 - Common in backtesting reports
 
-**Interpretation:**
-- Profit factor > 1: Profitable
-- Profit factor > 2: Very good
-- Profit factor < 1: Losing money
+**Interpretation:** Above 1, the trades that reach a level gain more than they lose. In a backtest of real trades that means a profit. In the barrier search it does not, because trades closed at the horizon are missing. There, look at `ev`.
 
 ---
 
@@ -549,7 +515,7 @@ No-hit paths count for the full requested horizon in the denominator.
 ### Utility (Log Utility)
 **What it measures:** Risk-adjusted expected value using logarithmic utility (diminishing returns on gains).
 
-**Formula:** `Utility = P(win) × log(1 + TP) + P(loss) × log(1 - SL)`
+**Formula:** the average of `log(1 + result)` over all trades
 
 **Example:** Log utility penalizes large losses more than it rewards equivalent gains.
 
@@ -566,14 +532,13 @@ No-hit paths count for the full requested horizon in the denominator.
 
 | Your Priority | Use Objective | Why |
 |---------------|---------------|-----|
-| Win rate | `edge` | Maximizes probability advantage |
-| Total profit | `ev` | Accounts for both probability and payoff |
-| Fast trades | `ev_per_bar` | Optimizes profit per unit time |
-| Position sizing | `kelly` | Tells you how much to bet |
-| Avoid losses | `min_loss_prob` | Minimizes chance of stop-loss hit |
-| Trade completion | `prob_resolve` | Ensures trades actually close |
+| Profit per trade | `ev` (default) | Accounts for odds, payoffs, costs and trades that run out of time |
+| Fast trades | `ev_per_bar` | Profit per unit time |
 | Risk-adjusted | `utility` | Penalizes large losses |
-| Gross profit ratio | `profit_factor` | Gains vs losses ratio |
+| Trade completion | `prob_resolve` | Trades that reach a level in time |
+| Few stops | `min_loss_prob` | Smallest chance of a stop, whatever it costs |
+
+Whatever you choose, the verdict of the search rests on `ev`.
 
 ---
 
@@ -647,22 +612,19 @@ later test points, which the search did not see.
 ### n_sims (Number of Simulations)
 How many random price paths to generate. More simulations = more stable results but slower.
 
-**Guidelines:**
-- Quick checks: 1,000
-- Normal use: 2,000-5,000
-- Final decisions, or comparing many TP/SL pairs: 10,000+ (the barrier tools’ default)
+**Guidelines:** Keep the default. The barrier tools use 10,000 paths for methods that simulate and state the error that is left. Their default method is calculated exactly and needs no paths.
 
 ---
 
 ### seed
-Random number generator seed. Set this for reproducible results.
+Start of the random numbers that a simulation draws. The same seed repeats the same paths. Methods that are calculated exactly, such as the default of the barrier tools, do not use one.
 
-**Example:** `--params "seed=42"` ensures the same random paths each time.
+**Example:** `--method bootstrap --params "seed=42"`
 
 ---
 
 ### Drift (μ)
-The expected average return per period. In GBM simulations, drift represents the trend component. Barrier tools report it as `price_drift` (growth of the average price) and `mu` (average log return).
+The expected average change of the price per period, or trend. The barrier tools show the one they use (`trend.used_pct_per_bar`), the past one with its t-value, and the one that would just pay the costs. Pass your own as `mu`, an annual log return.
 
 ---
 
@@ -676,21 +638,21 @@ The volatility component of price movement. Represents random fluctuation around
 ### prob_tp_first
 Probability that take-profit is hit before stop-loss.
 
-**Example:** prob_tp_first = 0.62 means 62% of simulated paths hit TP first.
+**Example:** prob_tp_first = 0.62 means that 62 of 100 such trades hit TP first, if the model is right.
 
 ---
 
 ### prob_sl_first
 Probability that stop-loss is hit before take-profit.
 
-**Example:** prob_sl_first = 0.28 means 28% of simulated paths hit SL first.
+**Example:** prob_sl_first = 0.28 means that 28 of 100 hit SL first.
 
 ---
 
 ### prob_no_hit
 Probability that neither TP nor SL is hit within the horizon.
 
-**Example:** prob_no_hit = 0.10 means 10% of paths expire without hitting either barrier.
+**Example:** prob_no_hit = 0.10 means that 10 of 100 trades are still open when time runs out.
 
 **Important:** High prob_no_hit means your barriers may be too far or horizon too short.
 
@@ -721,7 +683,7 @@ How to generate the TP/SL combinations to test:
 ### refine
 Two-stage optimization: coarse search, then fine search around the best result.
 
-**Example:** `--refine true --refine-radius 0.3` searches ±30% around the best initial candidate.
+**Example:** `--params "refine=true refine_radius=0.3"` searches ±30% around the best initial candidate.
 
 ---
 

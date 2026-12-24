@@ -263,14 +263,11 @@ mtdata-cli regime_detect EURUSD --timeframe H1 --method bocpd --threshold 0.6 --
 
 ### Strategy 3: Regime-Conditional Barrier Analysis
 
-Run barrier optimization separately for each regime:
+The [barrier tools](../BARRIER_FUNCTIONS.md) follow the current volatility by themselves, so the levels they
+try are narrower in quiet times and wider in busy ones:
 
 ```bash
-# In low-volatility regime: tighter barriers
-mtdata-cli forecast_barrier_optimize EURUSD --timeframe H1 --horizon 12 --params "tp_min=0.15,tp_max=0.5,sl_min=0.1,sl_max=0.4"
-
-# In high-volatility regime: wider barriers
-mtdata-cli forecast_barrier_optimize EURUSD --timeframe H1 --horizon 12 --params "tp_min=0.5,tp_max=2.0,sl_min=0.3,sl_max=1.5"
+mtdata-cli forecast_barrier_optimize EURUSD --timeframe H1 --horizon 12
 ```
 
 ---

@@ -137,20 +137,21 @@ mtdata-cli forecast_volatility_estimate EURUSD --timeframe H1 --horizon 12 --met
 Barrier probabilities (TP/SL odds within the horizon):
 
 ```bash
-mtdata-cli forecast_barrier_prob EURUSD --timeframe H1 --horizon 12 --barrier '{"kind":"tp_sl","unit":"pct","take_profit":0.5,"stop_loss":0.3}' --params "seed=7" --json
+mtdata-cli forecast_barrier_prob EURUSD --timeframe H1 --horizon 12 --barrier '{"kind":"tp_sl","unit":"pct","take_profit":0.5,"stop_loss":0.3}' --json
 ```
 
 Barrier optimization (search a TP/SL grid):
 
 ```bash
-mtdata-cli forecast_barrier_optimize EURUSD --timeframe H1 --horizon 12 --params "seed=7" --json
+mtdata-cli forecast_barrier_optimize EURUSD --timeframe H1 --horizon 12 --json
 ```
 
 Interpretation shortcuts:
 
-- `edge` ≈ P(TP first) − P(SL first)
-- `prob_resolve` ≈ 1 − P(no hit)
-- Wider stops/targets may look “worse” on edge but can be better after accounting for time-to-hit and payoff ratio.
+- `recommendation` and the sentence next to it say what the numbers mean.
+- `ev` (or `ev_pct` for one pair) is the average result after costs. `ev_without_trend` shows that every pair loses
+  the costs if the price has no trend.
+- A high chance to reach the target first is no advantage by itself. Near targets always have one.
 
 ---
 
@@ -239,7 +240,7 @@ A pragmatic decision checklist:
 - Forecast direction: do multiple methods agree on the sign of the next `horizon` bars?
 - Volatility: is projected volatility within your risk budget?
 - Regime: are you trading in a regime your strategy is designed for?
-- Barriers: does the TP/SL pair have acceptable `edge` / `prob_resolve`?
+- Barriers: which trend does the TP/SL pair need to pay its costs, and do you have a reason to expect it?
 - Patterns: do detections support or contradict the idea (optional)?
 
 ---

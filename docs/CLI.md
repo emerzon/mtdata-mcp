@@ -338,8 +338,8 @@ Free-form `--params` and detector `--config` mappings are strict: an unknown
 key fails before data fetching or model execution and reports the valid keys
 for the selected method, with close-name suggestions when available. Put
 command options at the top level. On `forecast_barrier_optimize`, grid
-inclusion follows `--detail` (`full`/`standard` include the candidate grid;
-`compact` omits it). Do not pass `return_grid` inside `--params`.
+inclusion follows `--detail`: `full` lists every pair, `standard` the ten best,
+and `compact` none unless you set `--top-k`.
 
 ---
 

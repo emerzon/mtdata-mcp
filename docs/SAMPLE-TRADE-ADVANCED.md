@@ -105,32 +105,35 @@ mtdata-cli forecast_conformal_intervals EURUSD --timeframe H1 --method fourier_o
 
 ---
 
-## 5) Barrier Analytics (MC + Closed‑Form)
+## 5) Barrier Analytics
 
 5.1 Optimize the TP/SL grid
 
 ```bash
-mtdata-cli forecast_barrier_optimize EURUSD --timeframe H1 --horizon 12 --detail compact --params "seed=7 refine=true refine_radius=0.35" --top-k 5 --json
+mtdata-cli forecast_barrier_optimize EURUSD --timeframe H1 --horizon 12 --commission-bps-per-side 0.3 --slippage-bps 0.2 --params "refine=true" --top-k 5 --json
 ```
 
 - The search range scales to how far the price usually moves over the horizon. To set it
   yourself, add `tp_min`, `tp_max`, `sl_min` and `sl_max` to `--params`.
-- Choose a combo by objective (edge/kelly/ev/ev_cond/ev_per_bar/prob_resolve/profit_factor/min_loss_prob/utility) subject to constraints:
-  - Use `min_prob_win`, `max_prob_no_hit`, and `max_median_time` (bars) to enforce hit-rate and timing limits.
+- Read `recommendation` and `status_reason` first. `non_viable` is the usual answer: levels cannot make
+  a trade pay, only a move in your direction can. `trend.needed_pct_per_bar` says how large it has to be.
+- Keep the default objective, `ev`. Use `min_prob_win`, `max_prob_no_hit` and `max_median_time` (bars) in
+  `--params` to exclude pairs that you would not trade.
 
 5.2 TP/SL odds for the chosen combo
 
 ```bash
-mtdata-cli forecast_barrier_prob EURUSD --timeframe H1 --horizon 12 --barrier '{"kind":"tp_sl","unit":"pct","take_profit":0.4,"stop_loss":0.8}' --params "seed=7" --json
+mtdata-cli forecast_barrier_prob EURUSD --timeframe H1 --horizon 12 --barrier '{"kind":"tp_sl","unit":"pct","take_profit":0.4,"stop_loss":0.8}' --json
 ```
 
-5.3 Closed‑form GBM sanity check (fast)
+5.3 Were such odds right in the past?
 
 ```bash
-mtdata-cli forecast_barrier_prob EURUSD --timeframe H1 --horizon 12 --method closed_form --direction long --barrier '{"kind":"single_price","level":1.1795}' --json
+mtdata-cli forecast_barrier_backtest EURUSD --timeframe H1 --horizon 12 --barrier 'unit=pct,take_profit=0.4,stop_loss=0.8' --steps 60
 ```
 
-- Flag discrepancies (e.g., MC>>GBM) to reduce size or re‑check calibration.
+- A `brier_skill` above zero means that the odds were better than the usual frequencies.
+  `realized_ev_pct` is what these trades earned after your broker's costs.
 
 ---
 
@@ -155,13 +158,13 @@ standard sample, while `--detail full` returns the complete labeled series.
 
 - Position size: use `trade_risk_analyze` with fixed-fraction sizing and an
   explicit stop to translate an account-currency risk budget into broker lots.
-  The optimizer's `kelly` is a barrier-edge proxy, not a lot or equity fraction.
+  The `kelly` of the search is a leverage under its model, not a share of equity to risk.
   Portfolio VaR and forecast ranges are additional risk context;
   they do not replace the entry-to-stop loss calculation.
 - Stops & targets:
   - TP/SL from optimizer; time stop at horizon if neither is hit.
   - Optional partial TP at 0.5×TP; move stop to breakeven.
-- Costs: subtract spread/commission from TP; inflate SL by typical slippage.
+- Costs: pass commission and slippage to the search. The spread is in the odds already.
 - If you convert a plan into a live order, start with `trade_place --dry-run true` and review the CLI trade controls (`--require-sl-tp`, `--magic`, `--expiration`) before removing the preview. The unprotected-position close fail-safe is always enabled.
 
 ---

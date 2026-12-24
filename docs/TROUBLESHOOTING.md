@@ -299,7 +299,7 @@ If the broker uses a suffix, rerun the command with the exact symbol shown by `s
 **Solutions:**
 1. Reduce data size: `--limit 500` instead of `--limit 5000`
 2. Use faster methods: `theta` instead of `chronos3`
-3. Reduce simulation count: `--params "n_sims=2000"` instead of the barrier tools’ 10,000
+3. Keep the default method of the barrier tools, which needs no simulation. For the others, reduce the paths: `--params "n_sims=2000"`
 
 ### MetaTrader Stops Answering After a Request for Old Bars
 
@@ -318,7 +318,7 @@ That can take several minutes, and new connections wait or fail in the meantime.
 
 **Solution:**
 - Reduce `--limit`
-- Reduce `n_sims` for barrier analysis
+- Reduce `n_sims` for barrier methods that simulate paths
 - Use streaming instead of batch when possible
 
 ---

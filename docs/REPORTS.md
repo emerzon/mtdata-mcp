@@ -197,9 +197,9 @@ Multi-timeframe context and pivot entries expose `source_bar_time`,
 most conservative cross-timeframe timestamp.
 
 Barrier sections preserve negative optimizer decisions. When neither direction
-has a mathematically viable candidate, each direction retains its status,
-recommendation, candidate counts, and execution blockers, and section health is
-`partial` rather than an unqualified `ok`.
+has a viable pair, which is the usual case, each direction shows its least bad
+pair with the reason against it, its candidate counts and execution blockers, and
+section health is `partial` rather than an unqualified `ok`.
 
 `section_run_status` reports whether scheduled sections completed (`complete`,
 `partial`, or `failed`). `content_detail` separately reports how much content

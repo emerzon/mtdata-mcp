@@ -76,13 +76,13 @@ Use **`confluence_levels`** when you want the pivot ladder ranked against data-d
 
 A **take-profit** is the price where you would bank a win. A **stop-loss** is
 the price where you would cut a loss. This step does **not** search a huge
-grid. It asks a simpler question: *if I pick one pair of levels, how often
-would a random-looking path hit the win first, the loss first, or neither?*
+grid. It asks a simpler question: *if I pick one pair of levels, how often is
+the win reached first, the loss first, or neither, and does that pay?*
 
 | Tool | Call | Why we used it |
 |------|------|----------------|
-| **`forecast_barrier_prob`** | `symbol=EURUSD`, `timeframe=H1`, `horizon=12`, `direction=long`, `barrier={kind:tp_sl, unit:pct, take_profit:0.40, stop_loss:0.60}` | <ul><li>One modest pair: target about 0.40% up, stop about 0.60% down, over the next 12 hours.</li><li>The tool simulates many paths and reports three probabilities: hit TP first, hit SL first, hit neither.</li><li>Leave method at the default unless you already know you want a different simulator.</li></ul> |
-| **Result** | JSON with `prob_tp_first`, `prob_sl_first`, and `prob_no_hit`. | **Interpretation** <br>- High `prob_no_hit` means the levels may be too far (or the horizon too short) for this window. <br>- This is a sketch of *path odds*, not a promise. Searching a full TP/SL grid (refine, constraints, Kelly / EV objectives) is in [SAMPLE-TRADE-ADVANCED.md](SAMPLE-TRADE-ADVANCED.md). |
+| **`forecast_barrier_prob`** | `symbol=EURUSD`, `timeframe=H1`, `horizon=12`, `direction=long`, `barrier={kind:tp_sl, unit:pct, take_profit:0.40, stop_loss:0.60}` | <ul><li>One modest pair: target about 0.40% up, stop about 0.60% down, over the next 12 hours.</li><li>The tool calculates three probabilities: TP first, SL first, neither. It also gives the average result after the spread.</li><li>Leave method at the default unless you already know you want a different model.</li></ul> |
+| **Result** | JSON with `recommendation`, `verdict`, `ev_pct`, `prob_tp_first`, `prob_sl_first`, and `prob_no_hit`. | **Interpretation** <br>- `verdict` says in one sentence why the pair pays or not. Expect `avoid` most of the time: without a trend, every pair loses its costs. <br>- High `prob_no_hit` means the levels may be too far (or the horizon too short) for this window. <br>- These are *odds*, not a promise. Searching a full TP/SL grid (refine, constraints, Kelly / EV objectives) is in [SAMPLE-TRADE-ADVANCED.md](SAMPLE-TRADE-ADVANCED.md). |
 
 ```bash
 mtdata-cli forecast_barrier_prob EURUSD --timeframe H1 --horizon 12 --direction long --barrier '{"kind":"tp_sl","unit":"pct","take_profit":0.40,"stop_loss":0.60}' --json
@@ -97,7 +97,7 @@ mtdata-cli forecast_barrier_prob EURUSD --timeframe H1 --horizon 12 --direction 
 | **Current market picture** (Steps 1 & 3) | Price is above both EMAs, above PP (1.17307), and below R1 (1.18046). This locates price relative to past structure; it does not predict a pull-back or breakout. |
 | **Volatility check** (Step 4) | At price 1.1776, the 0.40% target is **47.1 pips** away and the 0.60% stop is **70.7 pips** away: about **1.9** and **2.9** times the illustrative 12-bar sigma of 24.2 pips. These ratios do not determine first-hit probabilities. |
 | **Forecast** (Step 5) | The terminal price of **1.17543** is about **0.1843% below** 1.1776, despite the slight rise within the forecast path. Recent bullish indicators and this bearish point estimate disagree. |
-| **Barrier odds** (Step 6) | One 0.40% / 0.60% pair shows how often a simulated path would hit the target first, the stop first, or neither. Use that to *sanity-check* distance, not to crown a “best” grid. |
+| **Barrier odds** (Step 6) | One 0.40% / 0.60% pair shows how often the target is reached first, the stop first, or neither. Use that to *sanity-check* distance, not to crown a “best” grid. |
 | **Resulting research plan** | Keep this as an unresolved research hypothesis. Check calibrated intervals and inspect the barrier result before considering a side. Any change to entry, TP, SL, direction, or horizon requires a new barrier calculation; the sample 0.40% / 0.60% pair is not a validated order. |
 
 ---
