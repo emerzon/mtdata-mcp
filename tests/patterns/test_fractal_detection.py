@@ -74,7 +74,7 @@ def test_levels_follow_the_rule_of_the_terminals_indicator(seed):
 
 def test_a_level_breaks_at_the_first_close_beyond_it():
     highs = [10, 11, 14, 12, 11, 13, 15, 16, 12]
-    closes = [9.5, 10.5, 13.5, 11.5, 10.5, 12.5, 13.9, 15.5, 11.5]
+    closes = [9.5, 10.5, 13.5, 11.5, 10.5, 12.5, 14.0, 15.5, 11.5]
 
     assert levels(frame_of(highs, closes=closes))[-1] == (2, 14.0, 4, 7)
     assert levels(frame_of(highs, closes=closes), breakout_basis="high_low")[-1] == (2, 14.0, 4, 6)

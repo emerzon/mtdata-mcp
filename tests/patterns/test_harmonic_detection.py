@@ -65,10 +65,10 @@ def test_ratios_are_named_after_the_legs_they_compare():
 def test_a_five_zero_needs_a_last_leg_about_as_long_as_the_second():
     """Its published points are X, A, B, C and D; CD halves BC and repeats AB."""
     usual = around(TEXTBOOK["5-0"], 210.0)
-    longer = around((100, 200, 40, 445, 242), 252.0)  # CD is 0.5 BC, but 1.27 AB
+    shorter = around((100, 200, 70, 271.5, 170.75), 180.0)  # CD is 0.5 BC as well, but only 0.78 AB
 
     assert [found.labels for found in detect(usual, pattern_types=["5-0"])] == ["XABCD"]
-    assert detect(longer, pattern_types=["5-0"]) == []
+    assert detect(shorter, pattern_types=["5-0"]) == []
 
 
 def test_ratios_beyond_the_tolerance_are_no_pattern():
@@ -80,10 +80,11 @@ def test_ratios_beyond_the_tolerance_are_no_pattern():
 
 def test_points_that_fit_several_patterns_get_the_name_that_fits_best():
     """AD is 0.84 XA, between the Gartley (0.786) and the Bat (0.886), but AB is 0.5 XA as in a Bat."""
-    prices = (100, 200, 150, 182, 113.0)
-    names = [found.name for found in detect(around(prices, 123.0), ratio_tolerance=0.3) if len(found.labels) == 5]
+    frame = around((100, 200, 150, 187.8, 116.0), 126.0)
+    names = lambda *wanted: [found.name for found in detect(frame, ratio_tolerance=0.3, pattern_types=wanted)]  # noqa: E731
 
-    assert names == ["Bat"]
+    assert names("gartley") == ["Gartley"] and names("bat") == ["Bat"]
+    assert names("gartley", "bat") == names("bat", "gartley") == ["Bat"]
 
 
 @pytest.mark.parametrize("name", TEXTBOOK)
@@ -141,6 +142,18 @@ def test_a_bar_that_touches_both_counts_as_invalidated():
     frame.loc[95, ["high", "low"]] = [150.0, 120.0]
 
     assert detect(frame, pattern_types=["abcd"])[0].status == "invalidated"
+
+
+def test_the_high_of_the_last_points_bar_came_before_its_low():
+    """Of that bar only the close is known to follow the low, so its high cannot reach the target."""
+    frame = around(TEXTBOOK["ABCD"], 134.0, leg=20).iloc[:84]
+    frame["high"] += 4.0
+    frame["low"] -= 4.0
+    frame.loc[80, "high"] = 150.0
+    pattern, = detect(frame, pattern_types=["abcd"])
+
+    assert pattern.swings[-1].index == 80 and pattern.target_prices[0] < 150.0
+    assert pattern.status == "unconfirmed"
 
 
 def test_the_close_of_the_last_points_bar_can_already_be_beyond_the_target():

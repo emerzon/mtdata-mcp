@@ -206,7 +206,8 @@ Impulse,down,confirmed,"2026-11-04T12:00Z",1.12729,"2026-12-04T12:00Z",1.07898,6
 The smallest wave is three ATR long, which the answer gives in price as `swing_size`. To count
 larger or smaller waves, change it: `--config '{"swing_atr": 5}'`. Every wave lasts at least 5
 bars and a whole count at most 250 (`max_pattern_span_bars`).
-`--detail full` adds each turning point with its price and the time at which it was confirmed.
+`--detail full` adds each turning point with its price and the time at which it was confirmed:
+0 to 5 for an impulse, S (the start), A, B and C for a correction.
 
 **What to expect.** A count describes what happened. We followed 6,118 newly confirmed counts
 on 13 markets from M5 to D1: 20 bars later the price had gone the way of the count in 50.0% of

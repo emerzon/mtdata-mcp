@@ -145,6 +145,13 @@ def test_a_scan_shows_every_timeframe_before_a_second_row_of_one(ask):
     ]
 
 
+def test_the_scanned_timeframes_can_be_chosen(ask):
+    frames = {timeframe: bars_through(WAVES, timeframe=timeframe) for timeframe in ("M15", "H4")}
+    answer = ask(frames, mode="elliott", config={"scan_timeframes": "m15,H4"})
+
+    assert [row["timeframe"] for row in answer["timeframe_findings"]] == ["M15", "H4"]
+
+
 def test_a_scan_lists_each_row_once_in_full_detail(ask):
     frames = {timeframe: bars_through(WAVES, timeframe=timeframe) for timeframe in ("H1", "H4", "D1")}
     answer = ask(frames, mode="elliott", detail="full")
@@ -298,11 +305,13 @@ def test_an_empty_harmonic_answer_names_the_bars_that_were_searched(ask):
 
 def test_the_nearest_unbroken_levels_come_first_on_both_sides(ask):
     """The rows were once ranked by how far a level stood out, so the nearest one was missing in 3 of 4 answers."""
-    answer = ask({"H1": bars_through(WAVES)}, mode="fractal", timeframe="H1", top_k=2)
+    frame = bars_through(WAVES)
+    frame.loc[102, "high"] = 126.0  # the newer high is further away than the one at 125
+    answer = ask({"H1": frame}, mode="fractal", timeframe="H1", top_k=2)
 
     assert answer["current_price"] == 108.0
     assert [(row["name"], row["level_price"]) for row in answer["top_patterns"]] == [
-        ("resistance", 119.0), ("resistance", 125.0), ("support", 100.0), ("support", 95.0),
+        ("resistance", 125.0), ("resistance", 126.0), ("support", 100.0), ("support", 95.0),
     ]
     assert {row["status"] for row in answer["top_patterns"]} == {"active"}
     assert answer["broken_levels_hidden"] > 0
