@@ -56,6 +56,7 @@ from ..utils.mt5 import (
     get_symbol_info_cached,
     price_digits_optional,
     symbol_candle_price_basis_for,
+    terminal_warnings,
 )
 from ..utils.time import (
     _format_time_minimal,
@@ -1784,6 +1785,9 @@ def forecast_engine(  # noqa: C901
         history_warnings = df.attrs.get("warnings")
         if not isinstance(history_warnings, list):
             history_warnings = []
+        if async_mode:
+            # The tool adds these to its own answer. That of a job comes later, when the problem may be over.
+            history_warnings = [*terminal_warnings(), *history_warnings]
         denoise_warnings = consume_denoise_warnings(df)
 
         try:

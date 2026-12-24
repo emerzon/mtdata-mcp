@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from mtdata.core._mcp_tools import shape_public_tool_output
 from mtdata.forecast.interface import ForecastResult
 from mtdata.forecast.requests import ForecastGenerateRequest
+from mtdata.utils import mt5
 from tests.forecast.training._made_up import MadeUp
 
 pytestmark = pytest.mark.usefixtures("quick_training")
@@ -70,6 +71,19 @@ def test_full_forecast_in_a_full_answer_has_the_metadata_of_a_direct_one(tools):
 def test_full_forecast_in_a_short_answer_still_says_that_its_bars_are_old(tools):
     _, answer = _public(tools, detail="full", detail_of_job="compact")
     assert "data_stale" in [warning["code"] for warning in answer["warnings"]]
+
+
+def test_forecast_of_a_job_names_what_was_wrong_with_the_terminal_when_its_bars_were_loaded(tools, hold, monkeypatch):
+    """By the time that somebody reads the forecast, the terminal may have found its broker again."""
+    problem = "The MT5 terminal has no connection to the broker."
+    monkeypatch.setattr(mt5, "broker_connection_warning", lambda: problem)
+    assert tools.train(method="made_up", horizon=3)["warnings"] == [problem]
+    started = tools.generate(method="made_up", async_mode=True)
+    monkeypatch.setattr(mt5, "broker_connection_warning", lambda: None)
+    hold()
+    job = tools.wait(task_id=started["task_id"])
+    assert job["forecast_answer"]["warnings"].count(problem) == 1
+    assert problem not in str({**job, "forecast_answer": None})
 
 
 def test_fitting_model_answers_at_once(tools):

@@ -651,7 +651,7 @@ def forecast_train(request: ForecastTrainRequest) -> Dict[str, Any]:
             forecast_method_resolution_error,
             forecast_parameter_error,
         )
-        from ..utils.mt5 import ensure_mt5_connection_or_raise
+        from ..utils.mt5 import ensure_mt5_connection_or_raise, terminal_warnings
 
         method_error = forecast_method_resolution_error(request.method)
         if method_error is not None:
@@ -692,6 +692,7 @@ def forecast_train(request: ForecastTrainRequest) -> Dict[str, Any]:
             params=request.params,
             quantity=request.quantity,
         )
+        problems = terminal_warnings()
         task_id, submitted = tm.submit(spec)
         task = tm.get_status(task_id)
         while request.wait and (task is None or task.status not in _FINAL):
@@ -710,6 +711,8 @@ def forecast_train(request: ForecastTrainRequest) -> Dict[str, Any]:
             runtime=tm.runtime_snapshot(),
         )
         payload["training_window"] = spec.window
+        if problems:
+            payload["warnings"] = problems
         if resolved_method != request.method:
             payload["requested_method"] = request.method
         if spec.data_scope != f"{request.symbol}_{request.timeframe}":
