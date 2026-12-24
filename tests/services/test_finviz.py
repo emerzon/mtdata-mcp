@@ -714,32 +714,6 @@ class TestFinvizTools:
         assert result["error_code"] == "finviz_symbol_invalid"
         assert result["operation"] == "finviz_fundamentals"
 
-    @patch("mtdata.core.finviz.fundamentals.get_stock_fundamentals")
-    def test_finviz_fundamentals_flags_stale_52w_high(self, mock_get_fundamentals):
-        from mtdata.core.finviz import finviz_fundamentals
-
-        mock_get_fundamentals.return_value = {
-            "success": True,
-            "symbol": "AAPL",
-            "fundamentals": {
-                "Company": "Apple Inc",
-                "Market Cap": "3979.47B",
-                "Price": "308.82",
-                "52W High": "305.50 1.07%",
-                "52W Low": "193.50 59.60%",
-            },
-        }
-
-        raw = getattr(finviz_fundamentals, "__wrapped__", finviz_fundamentals)
-        result = raw("AAPL")
-
-        fundamentals = result["fundamentals"]
-        assert result["trust"] == "degraded"
-        assert fundamentals["new_52w_high"] is False
-        assert fundamentals["new_52w_high_unconfirmed"] is True
-        assert "high_52w_distance_pct_recomputed" not in fundamentals
-        assert "upstream 52-week data may be delayed" in fundamentals["data_quality_warnings"][0]
-
     @patch("mtdata.core.finviz.insider.get_insider_activity")
     def test_finviz_insider_activity_rejects_invalid_detail(self, mock_get_activity):
         from mtdata.core.finviz import finviz_insider_activity

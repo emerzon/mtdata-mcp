@@ -113,3 +113,23 @@ def test_the_text_answer_keeps_all_digits(site):
     site.pages["/quote.ashx"] = company_page([("Price", "9512.40"), ("52W High", "9964.77 -4.54%"), ("EPS (ttm)", "457.63")])
     text = profile_tool(symbol="NVR")
     assert "9964.77" in text and "457.63" in text
+
+
+@pytest.mark.parametrize(
+    ("price", "flag", "note"),
+    [
+        ("308.82", "new_52w_high", "above the reported 52-week high: a new high"),
+        ("190.00", "new_52w_low", "below the reported 52-week low: a new low"),
+        ("305.50", None, None),
+    ],
+)
+def test_a_price_outside_the_yearly_range_is_a_new_extreme(site, new_york, price, flag, note):
+    new_york("2026-12-22 11:00")
+    site.pages["/quote.ashx"] = company_page([("Price", price), ("52W High", "305.50 1.07%"), ("52W Low", "193.50 59.60%")])
+    result = profile_tool.__wrapped__(symbol="AAPL")
+    flags = {name: value for name, value in result["fundamentals"].items() if name.startswith("new_52w")}
+    assert flags == ({flag: True} if flag else {})
+    # A split looks the same, so the answer says so, but it does not call the data bad.
+    warnings = [f"The price is {note}, unless the level is out of date or not yet adjusted for a split."] if note else []
+    assert result.get("warnings", []) == warnings
+    assert "trust" not in result

@@ -207,47 +207,18 @@ def _add_finviz_large_number_formats(fundamentals: Dict[str, Any]) -> None:
             fundamentals[formatted_key] = formatted
 
 
-def _add_finviz_52w_quality_flags(
-    fundamentals: Dict[str, Any],
-    *,
-    include_diagnostics: bool = False,
-) -> None:
-    price = _parse_finviz_numeric_value(fundamentals.get("price"))
-    if price is None or price <= 0:
-        return
-    warnings_out: List[str] = []
-    high = _parse_finviz_numeric_value(fundamentals.get("high_52w_price"))
-    if high is not None and high > 0 and price > high:
-        fundamentals["new_52w_high"] = False
-        fundamentals["new_52w_high_unconfirmed"] = True
-        if include_diagnostics:
-            fundamentals["high_52w_distance_pct_recomputed"] = round(
-                ((price - high) / high) * 100.0,
-                2,
-            )
-        warnings_out.append(
-            "Current price is above the reported 52-week high; upstream 52-week data may be delayed."
-        )
-    low = _parse_finviz_numeric_value(fundamentals.get("low_52w_price"))
-    if low is not None and low > 0 and price < low:
-        fundamentals["new_52w_low"] = False
-        fundamentals["new_52w_low_unconfirmed"] = True
-        if include_diagnostics:
-            fundamentals["low_52w_distance_pct_recomputed"] = round(
-                ((price - low) / low) * 100.0,
-                2,
-            )
-        warnings_out.append(
-            "Current price is below the reported 52-week low; upstream 52-week data may be delayed."
-        )
-    if warnings_out:
-        existing = fundamentals.get("data_quality_warnings")
-        if not isinstance(existing, list):
-            existing = []
-        for warning in warnings_out:
-            if warning not in existing:
-                existing.append(warning)
-        fundamentals["data_quality_warnings"] = existing
+def _flag_new_52w_extreme(metrics: Dict[str, Any]) -> Optional[str]:
+    """Flag a price outside the 52-week range that Finviz reports. The result says what else that can mean."""
+    price, high, low = (metrics.get(name) for name in ("price", "high_52w_price", "low_52w_price"))
+    if price and high and price > high:
+        metrics["new_52w_high"] = True
+        extreme = "above the reported 52-week high: a new high"
+    elif price and low and price < low:
+        metrics["new_52w_low"] = True
+        extreme = "below the reported 52-week low: a new low"
+    else:
+        return None
+    return f"The price is {extreme}, unless the level is out of date or not yet adjusted for a split."
 
 
 def _select_finviz_metrics(
@@ -287,9 +258,9 @@ def _select_finviz_metrics(
     _add_finviz_large_number_formats(shown)
     detail_mode = normalize_output_verbosity_detail(detail, default="compact")
     out = {**result, "fundamentals": shown, "currency": "USD", "detail": detail_mode}
-    _add_finviz_52w_quality_flags(shown, include_diagnostics=detail_mode == "full")
-    if shown.get("data_quality_warnings"):
-        out["trust"] = "degraded"
+    note = _flag_new_52w_extreme(shown)
+    if note:
+        _append_finviz_warning(out, note)
     units = _finviz_units(shown)
     if units:
         out["units"] = units

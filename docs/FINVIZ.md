@@ -129,6 +129,10 @@ yield, for example `dividend_ttm` and `dividend_ttm_yield_pct`. Dates are
 `P/E`. If some are unknown, the others are returned with
 `partial_failure=true` and a list of `missing_fields`.
 
+A price beyond the yearly range that Finviz reports sets `new_52w_high` or
+`new_52w_low`. A share split that is not yet worked into the range looks the
+same, so a warning reminds you of that.
+
 Price targets of analysts are in US dollars per share.
 `price_target_change_pct` compares a target with the firm's previous one.
 
