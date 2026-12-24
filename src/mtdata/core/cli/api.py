@@ -19,11 +19,8 @@ from typing import (
     Optional,
     Sequence,
     Tuple,
-    cast,
     get_args,
 )
-
-from pydantic import ValidationError
 
 from mtdata.shared.error_envelope import build_error_payload, normalize_error_payload
 from mtdata.shared.output_contract import resolve_output_contract
@@ -31,14 +28,13 @@ from mtdata.shared.request_context import ensure_request_id_scope
 
 from ...bootstrap.settings import load_environment
 from ...bootstrap.tools import bootstrap_tools, cli_tool_module_names
-from ...forecast.requests import ForecastGenerateRequest, ModelCacheLiteral
 from ...shared.feature_flags import (
     MARKET_DEPTH_FETCH_ENV,
     MARKET_DEPTH_FETCH_FEATURE,
     feature_enabled,
 )
 from ...shared.tool_policy import LIVE_TRADE_MUTATION_TOOLS, LIVE_TRADE_MUTATION_WARNING
-from ...utils.coercion import UNPARSED_BOOL, parse_bool_like
+from ...utils.coercion import parse_bool_like
 from ...utils.security import redact_url_credentials
 from .._mcp_instance import mcp
 from .._mcp_tools import get_tool_registry as get_registered_tools
@@ -77,7 +73,6 @@ from .runtime import (
 )
 from .runtime import commands as cli_commands
 from .runtime.commands import (
-    friendly_validation_error,
     missing_argument_guidance,
 )
 
@@ -155,7 +150,7 @@ def _invoke_cli_tool_function(
     return result
 
 
-from ...shared.constants import DEFAULT_FORECAST_METHOD, TIMEFRAME_MAP
+from ...shared.constants import TIMEFRAME_MAP
 from ...shared.schema import PARAM_HINTS as _PARAM_HINTS
 from .._mcp_tools import get_mcp_registry
 from ..unified_params import add_global_args_to_parser
@@ -801,415 +796,8 @@ def discover_tools(module_names: Optional[Tuple[str, ...]] = None):
     )
 
 
-def _apply_denoise_companion_params(
-    denoise: Optional[Dict[str, Any]],
-    denoise_params: Optional[str],
-    *,
-    parser: argparse.ArgumentParser,
-) -> Optional[Dict[str, Any]]:
-    from mtdata.utils.denoise.api import apply_denoise_companion_params
-
-    if not isinstance(denoise_params, str) or not denoise_params.strip():
-        return denoise
-    extra = cli_commands.parse_kv_string(denoise_params, debug=_debug)
-    if extra is None:
-        parser.error(
-            "Invalid --denoise-params value. "
-            "Use JSON object syntax or key=value pairs."
-        )
-    if not isinstance(denoise, dict):
-        return extra
-    try:
-        return apply_denoise_companion_params(
-            denoise,
-            extra,
-            coerce_scalar=cli_commands.coerce_cli_scalar,
-            normalize_columns=cli_commands.normalize_cli_list_value,
-            merge=cli_commands.merge_dict,
-        )
-    except ValueError as exc:
-        parser.error(str(exc))
-
-
-_FORECAST_TYPED_ARG_SPECS: Dict[str, Dict[str, Any]] = {
-    "params": {
-        "flag": "--params",
-        "section": "method",
-        "metavar": "JSON|k=v",
-        "help": "Method params as JSON or key=value pairs.",
-        "examples": [
-            '--params "window_size=64 top_k=20"',
-            '--params \'{"window_size":64,"top_k":20}\'',
-            "--params --set method.window_size=64 --set method.top_k=20",
-        ],
-    },
-    "denoise": {
-        "flag": "--denoise",
-        "section": "denoise",
-        "metavar": "PRESET|JSON",
-        "help": "Denoise preset name or JSON spec.",
-        "examples": [
-            "--denoise ema",
-            '--denoise \'{"method":"ema","params":{"span":10}}\'',
-            "--denoise --set denoise.method=ema",
-        ],
-    },
-    "features": {
-        "flag": "--features",
-        "section": "features",
-        "metavar": "JSON|k=v",
-        "help": "Feature spec as JSON or key=value pairs.",
-        "examples": [
-            '--features "include=open,high future_covariates=hour,dow"',
-            '--features \'{"include":["open","high"],"future_covariates":["hour","dow"]}\'',
-            "--features --set features.include=open,high",
-        ],
-    },
-    "dimred": {
-        "flag": "--dimred",
-        "section": "dimred",
-        "metavar": "METHOD|JSON",
-        "help": "Dimensionality-reduction method name or complete JSON specification.",
-        "examples": [
-            "--dimred pca",
-            "--dimred '{\"method\":\"pca\",\"params\":{\"n_components\":4}}'",
-            "--dimred --set dimred.method=pca --set dimred.params.n_components=4",
-        ],
-    },
-    "target_spec": {
-        "flag": "--target-spec",
-        "section": "target",
-        "metavar": "JSON|k=v",
-        "help": "Target spec as JSON or key=value pairs.",
-        "examples": [
-            '--target-spec "column=close transform=log"',
-            '--target-spec \'{"column":"close","transform":"log"}\'',
-            "--target-spec --set target.column=close --set target.transform=log",
-        ],
-    },
-}
-
-
-def _add_forecast_typed_arg(
-    group: argparse._ArgumentGroup,
-    flag: str,
-    *,
-    dest: str,
-    metavar: str,
-    help_text: str,
-) -> None:
-    group.add_argument(
-        flag,
-        dest=dest,
-        type=str,
-        nargs="?",
-        const="__PRESENT__",
-        default=None,
-        metavar=metavar,
-        help=help_text,
-    )
-
-
-def _forecast_generate_typed_value_epilog() -> str:
-    lines = ["Typed Value Formats:"]
-    for key in ("denoise", "params", "features", "dimred", "target_spec"):
-        spec = _FORECAST_TYPED_ARG_SPECS[key]
-        lines.append(f"  {spec['flag']} {spec['metavar']}")
-        for example in spec["examples"]:
-            lines.append(
-                f"    Example: {CLI_PROGRAM} forecast_generate SYMBOL {example}"
-            )
-    lines.append("  --set SECTION.KEY=VALUE")
-    lines.append(
-        f"    Example: {CLI_PROGRAM} forecast_generate SYMBOL --set method.window_size=64"
-    )
-    return "\n".join(lines)
-
-
-def _parse_cli_bool(value: Any) -> bool:
-    parsed = parse_bool_like(value)
-    if parsed is not UNPARSED_BOOL:
-        return bool(parsed)
-    raise argparse.ArgumentTypeError("expected true or false")
-
-
-def _resolve_forecast_typed_cli_value(
-    raw_value: Any,
-    *,
-    key: str,
-    overrides: Dict[str, Dict[str, Any]],
-    parser: argparse.ArgumentParser,
-) -> Any:
-    if raw_value != "__PRESENT__":
-        return raw_value
-    spec = _FORECAST_TYPED_ARG_SPECS[key]
-    if overrides.get(spec["section"]):
-        return {}
-    examples = "; ".join(spec["examples"][:2])
-    parser.error(f"{spec['flag']} expects a value. Examples: {examples}")
-
-
-def _forecast_method_help() -> str:
-    base = (
-        "Method name within the selected library. Registered built-in methods: "
-    )
-    try:
-        from mtdata.forecast.forecast_methods import get_forecast_method_names
-
-        names = sorted(set(get_forecast_method_names()))
-    except Exception:
-        names = []
-    if names:
-        return (
-            base
-            + ", ".join(names)
-            + ". Dotted class paths are also accepted for supported libraries; "
-            "use forecast_list_methods for details."
-        )
-    return (
-        "Method name within the selected library. Use forecast_list_methods to "
-        "browse registered methods; dotted class paths are also accepted for "
-        "supported libraries."
-    )
-
-
-def _add_forecast_generate_args(cmd_parser: argparse.ArgumentParser) -> None:
-    cmd_parser.description = (
-        "Generate forecasts with an optional preprocessing pipeline. "
-        "One-shot CLI runs synchronously; --async-mode requires an interactive "
-        "shell, MCP, or Web API session that can keep the training worker alive."
-    )
-    cmd_parser.epilog = _forecast_generate_typed_value_epilog()
-    cmd_parser.usage = "%(prog)s (SYMBOL | --symbol SYMBOL) [options]"
-
-    cmd_parser.add_argument(
-        "symbol_positional",
-        nargs="?",
-        default=argparse.SUPPRESS,
-        metavar="SYMBOL",
-        help=_PARAM_HINTS["symbol"],
-    )
-    cmd_parser.add_argument(
-        "--symbol",
-        dest="symbol",
-        default=argparse.SUPPRESS,
-        help="Symbol name. Equivalent to the SYMBOL positional argument.",
-    )
-
-    group_method = cmd_parser.add_argument_group("Method")
-    group_method.add_argument(
-        "--library",
-        dest="library",
-        type=_case_insensitive_choice_parser(
-            ["native", "statsforecast", "sktime", "mlforecast", "pretrained"]
-        ),
-        choices=["native", "statsforecast", "sktime", "mlforecast", "pretrained"],
-        default=argparse.SUPPRESS,
-        help=(
-            "Method library. Omit to resolve aliases such as sf_theta across "
-            "libraries; an explicit library rejects methods that do not belong "
-            "to it."
-        ),
-    )
-    group_method.add_argument(
-        "--method",
-        dest="method",
-        type=str,
-        default=DEFAULT_FORECAST_METHOD,
-        help=_forecast_method_help(),
-    )
-    group_method.add_argument(
-        "--params",
-        dest="params",
-        type=str,
-        nargs="?",
-        const="__PRESENT__",
-        default=None,
-        metavar=_FORECAST_TYPED_ARG_SPECS["params"]["metavar"],
-        help=_FORECAST_TYPED_ARG_SPECS["params"]["help"],
-    )
-
-    group_window = cmd_parser.add_argument_group("Window")
-    group_window.add_argument(
-        "--timeframe",
-        type=_case_insensitive_choice_parser(tuple(TIMEFRAME_MAP)),
-        choices=tuple(TIMEFRAME_MAP),
-        default="H1",
-        help=_PARAM_HINTS["timeframe"],
-    )
-    group_window.add_argument(
-        "--horizon",
-        type=int,
-        default=12,
-        help=(
-            "Number of target bar closes, counted from the open of the current "
-            "forming bar unless --as-of or a historical range is set. With "
-            "closed-bar inputs, step 1 is the currently forming bar when one is "
-            "open. forecast_time identifies each target bar's open; bar_state "
-            "distinguishes forming from future targets."
-        ),
-    )
-    group_window.add_argument(
-        "--lookback",
-        type=int,
-        default=None,
-        help=(
-            "Historical bars to learn from. "
-            "By default 1,000 bars, 4,000 for pretrained models, or five years of weekly or monthly bars."
-        ),
-    )
-    group_window.add_argument(
-        "--as-of", dest="as_of", type=str, default=None, help="Reference time override."
-    )
-    group_window.add_argument(
-        "--start",
-        dest="start",
-        type=str,
-        default=None,
-        help="Start of the historical training window.",
-    )
-    group_window.add_argument(
-        "--end",
-        dest="end",
-        type=str,
-        default=None,
-        help="End of the historical training window.",
-    )
-
-    group_target = cmd_parser.add_argument_group("Target")
-    group_target.add_argument(
-        "--quantity",
-        type=_case_insensitive_choice_parser(["price", "return", "volatility"]),
-        choices=["price", "return", "volatility"],
-        default="price",
-        help="Target quantity.",
-    )
-    group_target.add_argument(
-        "--proxy",
-        type=_case_insensitive_choice_parser(
-            ["squared_return", "abs_return", "log_r2"]
-        ),
-        choices=["squared_return", "abs_return", "log_r2"],
-        default=None,
-        help="Volatility proxy when quantity=volatility (default: abs_return).",
-    )
-
-    group_uncertainty = cmd_parser.add_argument_group("Uncertainty")
-    group_uncertainty.add_argument(
-        "--ci-alpha",
-        dest="ci_alpha",
-        type=float,
-        default=None,
-        help=(
-            "Chance that a price ends outside the range (default 0.1 = a 90%% range; "
-            "0 = no range). A custom target gets a range only if you set this."
-        ),
-    )
-    group_uncertainty.add_argument(
-        "--detail",
-        type=_case_insensitive_choice_parser(
-            ["compact", "standard", "summary", "full"]
-        ),
-        choices=["compact", "standard", "summary", "full"],
-        default="compact",
-        help="Output detail level.",
-    )
-
-    group_pipe = cmd_parser.add_argument_group("Pipeline")
-    _add_forecast_typed_arg(
-        group_pipe,
-        "--denoise",
-        dest="denoise",
-        metavar=_FORECAST_TYPED_ARG_SPECS["denoise"]["metavar"],
-        help_text=_FORECAST_TYPED_ARG_SPECS["denoise"]["help"],
-    )
-    group_pipe.add_argument(
-        "--denoise-params",
-        dest="denoise_params",
-        type=str,
-        default=None,
-        help="Extra params for denoise (key=value[,key=value])",
-    )
-    _add_forecast_typed_arg(
-        group_pipe,
-        "--features",
-        dest="features",
-        metavar=_FORECAST_TYPED_ARG_SPECS["features"]["metavar"],
-        help_text=_FORECAST_TYPED_ARG_SPECS["features"]["help"],
-    )
-    _add_forecast_typed_arg(
-        group_pipe,
-        "--dimred",
-        dest="dimred",
-        metavar=_FORECAST_TYPED_ARG_SPECS["dimred"]["metavar"],
-        help_text=_FORECAST_TYPED_ARG_SPECS["dimred"]["help"],
-    )
-    _add_forecast_typed_arg(
-        group_pipe,
-        "--target-spec",
-        dest="target_spec",
-        metavar=_FORECAST_TYPED_ARG_SPECS["target_spec"]["metavar"],
-        help_text=_FORECAST_TYPED_ARG_SPECS["target_spec"]["help"],
-    )
-
-    group_overrides = cmd_parser.add_argument_group("Overrides")
-    group_overrides.add_argument(
-        "--set",
-        dest="set_overrides",
-        action="append",
-        default=None,
-        metavar="SECTION.KEY=VALUE",
-        help="Override nested params (method, denoise, features, dimred, target).",
-    )
-
-    group_exec = cmd_parser.add_argument_group("Execution")
-    group_exec.add_argument(
-        "--async-mode",
-        dest="async_mode",
-        type=_parse_cli_bool,
-        nargs="?",
-        const=True,
-        default=False,
-        metavar="BOOL",
-        help=(
-            "Submit heavy model training in the background when supported. "
-            "One-shot CLI cannot keep a worker and rejects this flag; use an "
-            "interactive shell, MCP, or the Web API instead."
-        ),
-    )
-    group_exec.add_argument(
-        "--model-id",
-        dest="model_id",
-        type=str,
-        default=None,
-        help=(
-            "Use the canonical model_id returned by forecast_train or "
-            "forecast_models_list (method/data_scope/params_hash)."
-        ),
-    )
-    group_exec.add_argument(
-        "--model-cache",
-        dest="model_cache",
-        type=_case_insensitive_choice_parser(get_args(ModelCacheLiteral)),
-        choices=get_args(ModelCacheLiteral),
-        default=ForecastGenerateRequest.model_fields["model_cache"].default,
-        help=(
-            "Stored models: use_existing takes a fitting one or trains for this forecast only; "
-            "reuse also stores what it trains; ephemeral ignores the store; require_existing never trains."
-        ),
-    )
-
-    group_dbg = cmd_parser.add_argument_group("Debug")
-    group_dbg.add_argument(
-        "--print-config",
-        action="store_true",
-        default=False,
-        help="Print the resolved forecast config and exit.",
-    )
-
-
 def _create_command_handler(func_info: Dict[str, Any], *, cmd_name: str):
-    """Build a CLI command handler and apply one-shot training policy."""
+    """Build the function that runs a command. Training in the background needs a process that goes on."""
     command_func = cli_commands.create_command_function(
         func_info,
         cmd_name=cmd_name,
@@ -1218,33 +806,34 @@ def _create_command_handler(func_info: Dict[str, Any], *, cmd_name: str):
         invoke_tool_function=_invoke_cli_tool_function,
         debug=_debug,
     )
-    if cmd_name != "forecast_train":
-        return command_func
 
-    def _forecast_train_cmd(args: Any) -> int:
-        # One-shot and stdin-batch processes exit after the command. Training
-        # runs in-process, so those invocations wait unless the user asked not
-        # to; --wait false is rejected rather than silently overridden.
-        if _INTERACTIVE_SHELL_SESSION_DEPTH <= 0:
-            wait_token = getattr(args, "wait", None)
-            parsed_wait = parse_bool_like(wait_token)
-            if parsed_wait is False:
-                return _render_cli_result_status(
-                    build_error_payload(
-                        "One-shot CLI and stdin batches cannot use --wait false "
-                        "because the process exits after the command.",
-                        code="cli_background_process_required",
-                        operation="forecast_train",
-                        remediation=_BACKGROUND_COMMAND_REMEDIATION,
-                        documentation="docs/FORECAST.md#background-training--model-store",
-                    ),
-                    args=args,
-                    cmd_name="forecast_train",
+    def run_command(args: Any) -> int:
+        if _INTERACTIVE_SHELL_SESSION_DEPTH > 0:
+            return command_func(args)
+        problem = None
+        if cmd_name == "forecast_train":
+            if parse_bool_like(getattr(args, "wait", None)) is False:
+                problem = (
+                    "One-shot CLI and stdin batches cannot use --wait false because the process exits after the command."
                 )
             args.wait = "true"
-        return command_func(args)
+        elif cmd_name == "forecast_generate" and parse_bool_like(getattr(args, "async_mode", None)) is True:
+            problem = "Asynchronous forecast generation cannot run in a one-shot CLI process."
+        if problem is None:
+            return command_func(args)
+        return _render_cli_result_status(
+            build_error_payload(
+                problem,
+                code="cli_background_process_required",
+                operation=cmd_name,
+                remediation=_BACKGROUND_COMMAND_REMEDIATION,
+                documentation="docs/FORECAST.md#background-training--model-store",
+            ),
+            args=args,
+            cmd_name=cmd_name,
+        )
 
-    return _forecast_train_cmd
+    return run_command
 
 
 def _type_name(t):
@@ -1361,11 +950,6 @@ _CLI_DESCRIPTION = (
     "One-shot commands initialize the requested tool family; for repeated local calls "
     "use `mtdata-cli shell`, and for agents use a long-lived stdio or HTTP server."
 )
-
-
-def _sort_subparser_help_choices(subparsers: argparse._SubParsersAction) -> None:
-    """Keep custom command parsers in the alphabetical help listing."""
-    subparsers._choices_actions.sort(key=lambda action: action.dest)
 
 
 def _build_epilog(functions: Dict[str, ToolInfo]) -> str:
@@ -1659,15 +1243,6 @@ def _add_tool_command_arguments(
 ) -> None:
     """Add the exact command-specific and universal CLI argument contract."""
     cli_discovery.refuse_repeated_options(parser)
-    if cmd_name == "forecast_generate":
-        add_global_args_to_parser(
-            parser,
-            exclude_params=["symbol", "timeframe"],
-            suppress_defaults=True,
-        )
-        _add_forecast_generate_args(parser)
-        return
-
     existing_param_names = [str(param["name"]) for param in func_info["params"]]
     exclude_globals = list(existing_param_names)
     if "timeframe" not in existing_param_names:
@@ -2198,9 +1773,6 @@ def _main():  # noqa: C901
         )
     )
 
-    # Dynamically create subparsers for each function, except forecast_generate
-    forecast_tool = None
-    forecast_tool_info = None
     for cmd_name, tool in sorted(functions.items()):
         func = tool["func"]
         func_info = tool.setdefault(
@@ -2209,11 +1781,6 @@ def _main():  # noqa: C901
         )
         cli_discovery.apply_schema_overrides(tool, func_info)
         meta = tool.get("meta") or {}
-        if cmd_name == "forecast_generate":
-            forecast_tool = tool
-            forecast_tool_info = func_info
-            continue
-
         # Create subparser
         summary = (
             meta.get("description")
@@ -2248,244 +1815,6 @@ def _main():  # noqa: C901
         cmd_parser.set_defaults(
             func=_create_command_handler(func_info, cmd_name=cmd_name)
         )
-
-    # Custom forecast_generate parser (grouped UX)
-    if forecast_tool is not None:
-        cmd_name = "forecast_generate"
-        func = forecast_tool["func"]
-        func_info = forecast_tool_info or cli_discovery.get_function_info(func)
-        meta = forecast_tool.get("meta") or {}
-        summary = (
-            meta.get("description")
-            or (func_info["doc"].split("\n")[0] if func_info["doc"] else f"Execute {cmd_name}")
-        ).replace("%", "%%")
-        cmd_parser = subparsers.add_parser(
-            cmd_name,
-            help=summary,
-            description=textwrap.fill(summary, 100),
-            formatter_class=argparse.RawDescriptionHelpFormatter,
-            allow_abbrev=False,
-            suggest_on_error=True,
-            color=_argparse_color_enabled(),
-        )
-        _add_tool_command_arguments(
-            cmd_parser,
-            cmd_name=cmd_name,
-            func_info=func_info,
-            param_docs=meta.get("param_docs"),
-        )
-
-        def _forecast_generate_cmd(args):
-            positional_symbol = getattr(args, "symbol_positional", None)
-            named_symbol = getattr(args, "symbol", None)
-            if positional_symbol is not None and named_symbol is not None:
-                _render_cli_result(
-                    build_error_payload(
-                        "Provide symbol either positionally or with --symbol, not both.",
-                        code="cli_invalid_arguments",
-                        operation=cmd_name,
-                    ),
-                    args=args,
-                    cmd_name=cmd_name,
-                )
-                return 2
-            resolved_symbol = named_symbol or positional_symbol
-            if not str(resolved_symbol or "").strip():
-                _render_cli_result(
-                    build_error_payload(
-                        "Missing required argument(s): symbol. Use symbols_list "
-                        "to browse available broker symbols.",
-                        code="cli_missing_required",
-                        operation=cmd_name,
-                        remediation=(
-                            "Provide: symbol. Run 'mtdata-cli forecast_generate "
-                            "--help' for examples."
-                        ),
-                    ),
-                    args=args,
-                    cmd_name=cmd_name,
-                )
-                return 2
-            try:
-                overrides = cli_commands.parse_set_overrides(args.set_overrides)
-            except ValueError as exc:
-                cmd_parser.error(str(exc))
-            allowed_override_sections = {"method", "denoise", "features", "dimred", "target"}
-            unknown_sections = sorted(set(overrides) - allowed_override_sections)
-            if unknown_sections:
-                cmd_parser.error(
-                    f"Unknown --set section(s): {', '.join(unknown_sections)}. "
-                    "Use one of: method, denoise, features, dimred, target."
-                )
-
-            def _parse_mapping_value(value, *, option_name):
-                if not isinstance(value, str):
-                    return value
-                if not value.strip():
-                    return None
-                parsed = cli_commands.parse_kv_string(value, debug=_debug)
-                if parsed is None:
-                    cmd_parser.error(
-                        f"Invalid --{option_name.replace('_', '-')} value. "
-                        "Use JSON object syntax or key=value pairs."
-                    )
-                return parsed
-
-            params_raw = _resolve_forecast_typed_cli_value(
-                args.params,
-                key="params",
-                overrides=overrides,
-                parser=cmd_parser,
-            )
-            denoise_raw = _resolve_forecast_typed_cli_value(
-                args.denoise,
-                key="denoise",
-                overrides=overrides,
-                parser=cmd_parser,
-            )
-            features_raw = _resolve_forecast_typed_cli_value(
-                args.features,
-                key="features",
-                overrides=overrides,
-                parser=cmd_parser,
-            )
-            dimred_raw = _resolve_forecast_typed_cli_value(
-                args.dimred,
-                key="dimred",
-                overrides=overrides,
-                parser=cmd_parser,
-            )
-            target_spec_raw = _resolve_forecast_typed_cli_value(
-                args.target_spec,
-                key="target_spec",
-                overrides=overrides,
-                parser=cmd_parser,
-            )
-
-            params = _parse_mapping_value(params_raw, option_name="params")
-
-            denoise = None
-            if isinstance(denoise_raw, dict):
-                denoise = dict(denoise_raw)
-            elif denoise_raw:
-                denoise = {"method": str(denoise_raw).strip()}
-                if str(denoise_raw).strip().startswith("{"):
-                    denoise = _parse_mapping_value(denoise_raw, option_name="denoise")
-            denoise = _apply_denoise_companion_params(
-                denoise,
-                getattr(args, "denoise_params", None),
-                parser=cmd_parser,
-            )
-
-            features = _parse_mapping_value(features_raw, option_name="features")
-            dimred = None
-            if isinstance(dimred_raw, dict):
-                dimred = dict(dimred_raw)
-            elif dimred_raw:
-                dimred_text = str(dimred_raw).strip()
-                dimred = (
-                    _parse_mapping_value(dimred_text, option_name="dimred")
-                    if dimred_text.startswith("{")
-                    else {"method": dimred_text}
-                )
-            target_spec = _parse_mapping_value(target_spec_raw, option_name="target_spec")
-
-            # --set overrides (sections: method/denoise/features/dimred/target)
-            params = cli_commands.merge_dict(params, overrides.get("method"))
-            denoise = cli_commands.merge_dict(denoise, overrides.get("denoise"))
-            features = cli_commands.merge_dict(features, overrides.get("features"))
-            dimred = cli_commands.merge_dict(dimred, overrides.get("dimred"))
-            target_spec = cli_commands.merge_dict(
-                target_spec,
-                overrides.get("target"),
-            )
-
-            try:
-                request = ForecastGenerateRequest(
-                    symbol=resolved_symbol,
-                    timeframe=args.timeframe,
-                    library=getattr(args, "library", None),
-                    method=args.method,
-                    horizon=int(args.horizon),
-                    lookback=args.lookback,
-                    as_of=args.as_of,
-                    start=args.start,
-                    end=args.end,
-                    params=params or None,
-                    ci_alpha=args.ci_alpha,
-                    quantity=args.quantity,
-                    proxy=args.proxy,
-                    denoise=cast(Any, denoise or None),
-                    features=features or None,
-                    dimred=cast(Any, dimred or None),
-                    target_spec=target_spec or None,
-                    async_mode=bool(args.async_mode),
-                    model_id=args.model_id,
-                    model_cache=args.model_cache,
-                    detail=resolve_output_contract(args).detail,
-                )
-            except ValidationError as exc:
-                cmd_parser.error(
-                    friendly_validation_error(exc, cmd_name="forecast_generate")
-                )
-
-            if getattr(args, "print_config", False):
-                from ...forecast.use_cases import run_forecast_generate
-
-                validation = run_forecast_generate(
-                    request,
-                    forecast_impl=lambda **_kwargs: {"success": True},
-                    log_events=False,
-                )
-                if validation.get("success") is False or validation.get("error"):
-                    return _render_cli_result_status(
-                        validation,
-                        args=args,
-                        cmd_name="forecast_generate",
-                    )
-                return _render_cli_result_status(
-                    {
-                        "success": True,
-                        "forecast_generate": request.model_dump(mode="json"),
-                    },
-                    args=args,
-                    cmd_name="forecast_generate",
-                )
-
-            if request.async_mode and _INTERACTIVE_SHELL_SESSION_DEPTH <= 0:
-                return _render_cli_result_status(
-                    build_error_payload(
-                        "Asynchronous forecast generation cannot run in a one-shot CLI process.",
-                        code="cli_background_process_required",
-                        operation="forecast_generate",
-                        remediation=_BACKGROUND_COMMAND_REMEDIATION,
-                        documentation="docs/FORECAST.md#background-training--model-store",
-                    ),
-                    args=args,
-                    cmd_name="forecast_generate",
-                )
-
-            out = _invoke_cli_tool_function(
-                func,
-                args=args,
-                cmd_name="forecast_generate",
-                kwargs={
-                    "request": request,
-                    "output_fields": getattr(args, "output_fields", None),
-                    "__cli_raw": True,
-                },
-            )
-            return _render_cli_result_status(
-                out,
-                args=args,
-                cmd_name="forecast_generate",
-            )
-
-        cmd_parser.set_defaults(func=_forecast_generate_cmd)
-
-        # forecast_generate uses a custom parser, but belongs in the same
-        # alphabetical top-level command list as dynamically generated tools.
-        _sort_subparser_help_choices(subparsers)
 
     # Parse arguments
     args = parser.parse_args(argv)

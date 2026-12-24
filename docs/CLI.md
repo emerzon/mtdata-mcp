@@ -125,10 +125,10 @@ plus per-field `parameters` metadata with requiredness, defaults, descriptions,
 constraints, and positional/option CLI forms. MCP and the Web API leave the CLI
 forms out. The tool-level `cli` inventory comes from the
 same completed argparse command parser used at runtime, so it also records
-parser-only controls such as `--set` and `--print-config`, companion mapping
-options such as `--denoise-params`, aliases such as `--days`, hidden
-compatibility tokens, and value transformations. Nested request objects remain
-linked through the schema's `$defs` references.
+parser-only controls such as `--set`, companion mapping options such as
+`--denoise-params`, aliases such as `--days`, hidden compatibility tokens, and
+value transformations. Nested request objects remain linked through the schema's
+`$defs` references.
 
 Optional positional values also expose their canonical named form in command
 help—for example, both `market_status EURUSD` and
@@ -316,6 +316,11 @@ Companion mappings such as `--denoise-params` and `--config-params` use the same
 formats. A mapping that cannot be read is a usage error (exit `2`); it is never
 silently replaced with defaults. So is an option without its value, except for
 `--simplify`, and the path of a file: write the settings themselves.
+
+`--set` gives a single setting of such an option, and can be repeated:
+```bash
+mtdata-cli forecast_generate EURUSD --method analog --set params.window_size=64 --set params.top_k=20
+```
 
 ### Reduce Large Outputs (Simplify)
 Use `--simplify` to downsample returned rows for charting or large exports.

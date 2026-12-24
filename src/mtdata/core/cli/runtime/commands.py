@@ -177,10 +177,12 @@ def normalize_cli_list_value(value: Any) -> Any:  # noqa: C901
     return value
 
 
-def parse_set_overrides(
-    items: Optional[List[str]],
-) -> Dict[str, Dict[str, Any]]:
-    """Parse repeated --set entries like 'method.sp=24' into nested dicts."""
+# Other names for the sections of --set that forecast_generate has always had.
+_SET_SECTIONS = {"forecast_generate": {"method": "params", "target": "target_spec"}}
+
+
+def parse_set_overrides(items: Optional[List[str]], *, cmd_name: str = "") -> Dict[str, Dict[str, Any]]:
+    """Parse repeated --set entries like 'params.sp=24' into nested dicts."""
     out: Dict[str, Dict[str, Any]] = {}
 
     def _assign_path(root: Dict[str, Any], parts: List[str], value: Any) -> None:
@@ -204,6 +206,7 @@ def parse_set_overrides(
         if len(parts) < 2 or not parts[0] or not all(parts[1:]):
             raise ValueError(f"Invalid --set '{item}': expected section.key=value")
         section = parts[0].lower()
+        section = _SET_SECTIONS.get(cmd_name, {}).get(section, section)
         _assign_path(out.setdefault(section, {}), parts[1:], coerce_cli_scalar(right))
     return out
 
@@ -633,7 +636,7 @@ def create_command_function(  # noqa: C901
             except Exception:
                 continue
         try:
-            set_overrides = parse_set_overrides(getattr(args, "set_overrides", None))
+            set_overrides = parse_set_overrides(getattr(args, "set_overrides", None), cmd_name=cmd_name)
         except ValueError as exc:
             render_cli_result(_build_cli_error(str(exc)), args=args, cmd_name=cmd_name)
             return 2

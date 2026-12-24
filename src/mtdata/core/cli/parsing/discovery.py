@@ -97,30 +97,6 @@ _NAMED_ONLY_REQUIRED_PARAMS: set[tuple[str, str]] = {
     ("trade_modify", "ticket"),
 }
 
-_VOLATILITY_METHOD_LITERAL_MARKERS = {
-    "ewma",
-    "parkinson",
-    "gk",
-    "rs",
-    "yang_zhang",
-    "rolling_std",
-    "realized_kernel",
-    "har_rv",
-    "garch_t",
-    "egarch_t",
-    "gjr_garch_t",
-    "figarch",
-}
-
-_FORECAST_METHOD_LITERAL_MARKERS = {
-    "theta",
-    "naive",
-    "arima",
-    "chronos2",
-    "statsforecast",
-}
-
-
 _TRADING_MUTATION_COMMANDS = frozenset({"trade_place", "trade_modify", "trade_close"})
 _NULL_CLI_TOKENS = frozenset({"none", "null"})
 
@@ -372,48 +348,12 @@ def _comma_aware_choice_parser(choices: Sequence[str]) -> Callable[[Any], str]:
     return _parse
 
 
-def _is_forecast_method_literal(
-    ptype: Any,
-    *,
-    is_literal_origin: Callable[[Any], bool],
-    get_origin_func: Callable[[Any], Any],
-    get_args_func: Callable[[Any], Tuple[Any, ...]],
-) -> bool:
-    try:
-        origin = get_origin_func(ptype)
-        if not is_literal_origin(origin):
-            return False
-        args = {str(v) for v in get_args_func(ptype) if v is not None}
-        if args.intersection(_VOLATILITY_METHOD_LITERAL_MARKERS):
-            return False
-        return bool(args.intersection(_FORECAST_METHOD_LITERAL_MARKERS))
-    except Exception:
-        return False
-
-
-def _collect_literal_choices(
-    value: Any,
-    *,
-    is_literal_origin: Callable[[Any], bool],
-    get_origin_func: Callable[[Any], Any],
-    get_args_func: Callable[[Any], Tuple[Any, ...]],
-) -> list[str]:
-    origin = get_origin_func(value)
-    if is_literal_origin(origin):
-        return [str(item) for item in get_args_func(value)]
-    choices: list[str] = []
-    for member in get_args_func(value):
-        if member is type(None):
-            continue
-        choices.extend(
-            _collect_literal_choices(
-                member,
-                is_literal_origin=is_literal_origin,
-                get_origin_func=get_origin_func,
-                get_args_func=get_args_func,
-            )
-        )
-    return list(dict.fromkeys(choices))
+def _collect_literal_choices(value: Any) -> list[str]:
+    """The words that an annotation allows, also those of each member of a union."""
+    if _is_literal_origin(get_origin(value)):
+        return [str(item) for item in get_args(value)]
+    members = [member for member in get_args(value) if member is not type(None)]
+    return list(dict.fromkeys(choice for member in members for choice in _collect_literal_choices(member)))
 
 
 def _dedupe_flags(*flags: str) -> tuple[str, ...]:
@@ -627,7 +567,6 @@ def resolve_param_kwargs(  # noqa: C901
     param_docs: Optional[Dict[str, str]],
     *,
     cmd_name: Optional[str] = None,
-    param_names: Optional[set] = None,
     param_hints: Optional[Dict[str, str]] = None,
     debug: Optional[Callable[[str], None]] = None,
 ) -> Tuple[Dict[str, Any], bool]:
@@ -657,70 +596,50 @@ def resolve_param_kwargs(  # noqa: C901
     kwargs = {"help": _escape_argparse_help(hint) or fallback_help, "dest": param["name"]}
     is_mapping_type = False
 
-    if param["name"] == "method" and (
-        (cmd_name in {"forecast_generate", "forecast_conformal_intervals"})
-        or _is_forecast_method_literal(
-            param.get("type"),
-            is_literal_origin=_is_literal_origin,
-            get_origin_func=get_origin,
-            get_args_func=get_args,
-        )
-    ):
-        if not (param_names and "library" in param_names):
-            help_suffix = " Use forecast_list_methods to browse available methods."
-            if "forecast_list_methods" not in kwargs["help"]:
-                kwargs["help"] = f"{kwargs['help']}{help_suffix}"
-            kwargs["metavar"] = "METHOD"
-    else:
-        try:
-            ptype = param.get("type")
-            base_type, origin = _unwrap_optional_type(ptype)
+    try:
+        ptype = param.get("type")
+        base_type, origin = _unwrap_optional_type(ptype)
 
-            is_mapping_type = _annotation_is_mapping_type(ptype)
+        is_mapping_type = _annotation_is_mapping_type(ptype)
 
-            kwargs["type"] = str
-            if is_mapping_type:
-                kwargs["metavar"] = "JSON|k=v"
+        kwargs["type"] = str
+        if is_mapping_type:
+            kwargs["metavar"] = "JSON|k=v"
 
-            if base_type in (int, float, str):
-                kwargs["type"] = base_type
-            elif base_type is bool:
-                kwargs["type"] = (
-                    _parse_cli_strict_bool_value
-                    if str(cmd_name or "") in _TRADING_MUTATION_COMMANDS
-                    else _parse_cli_bool_value
-                )
-                kwargs["choices"] = ["true", "false"]
+        if base_type in (int, float, str):
+            kwargs["type"] = base_type
+        elif base_type is bool:
+            kwargs["type"] = (
+                _parse_cli_strict_bool_value
+                if str(cmd_name or "") in _TRADING_MUTATION_COMMANDS
+                else _parse_cli_bool_value
+            )
+            kwargs["choices"] = ["true", "false"]
 
-            if origin in (list, tuple):
-                inner = get_args(ptype)[0] if get_args(ptype) else None
-                inner_origin = get_origin(inner)
-                if _is_literal_origin(inner_origin):
-                    choices = [str(v) for v in get_args(inner)]
-                    if choices:
-                        kwargs["type"] = _comma_aware_choice_parser(choices)
-                        kwargs["metavar"] = "{" + ",".join(choices) + "}"
-                    else:
-                        kwargs["type"] = str
-                    kwargs["nargs"] = "+"
+        if origin in (list, tuple):
+            inner = get_args(ptype)[0] if get_args(ptype) else None
+            inner_origin = get_origin(inner)
+            if _is_literal_origin(inner_origin):
+                choices = [str(v) for v in get_args(inner)]
+                if choices:
+                    kwargs["type"] = _comma_aware_choice_parser(choices)
+                    kwargs["metavar"] = "{" + ",".join(choices) + "}"
                 else:
                     kwargs["type"] = str
-                    kwargs["nargs"] = "+"
+                kwargs["nargs"] = "+"
             else:
-                choices = _collect_literal_choices(
-                    base_type,
-                    is_literal_origin=_is_literal_origin,
-                    get_origin_func=get_origin,
-                    get_args_func=get_args,
-                )
-                if choices:
-                    kwargs["choices"] = choices
-                    kwargs["type"] = _case_insensitive_choice_parser(choices)
-                elif _is_literal_origin(origin):
-                    kwargs["type"] = str
-        except Exception as exc:
-            debug_log(f"Type resolution failed for param '{param['name']}': {exc}")
-            kwargs["type"] = str
+                kwargs["type"] = str
+                kwargs["nargs"] = "+"
+        else:
+            choices = _collect_literal_choices(base_type)
+            if choices:
+                kwargs["choices"] = choices
+                kwargs["type"] = _case_insensitive_choice_parser(choices)
+            elif _is_literal_origin(origin):
+                kwargs["type"] = str
+    except Exception as exc:
+        debug_log(f"Type resolution failed for param '{param['name']}': {exc}")
+        kwargs["type"] = str
 
     if not param["required"]:
         # Only what was typed reaches the tool, which knows its own defaults and may ask what was given.
@@ -847,12 +766,10 @@ def add_dynamic_arguments(  # noqa: C901
         ):
             hidden_option_flags = ()
 
-        param_names = {p.get("name") for p in (param_info.get("params") or []) if isinstance(p, dict)}
         kwargs, is_mapping_type = resolve_param_kwargs(
             param,
             param_docs,
             cmd_name=cmd_name,
-            param_names=param_names,
             param_hints=param_hints,
             debug=debug,
         )

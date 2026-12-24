@@ -148,8 +148,6 @@ def _parser_contract(  # noqa: C901
             mapped_parameter = destination.removeprefix("_cli_option_")
         elif destination == "_trade_days":
             mapped_parameter = "minutes_back"
-        elif destination == "target_spec" and "target" in parameter_names:
-            mapped_parameter = "target"
         elif destination in parameter_names:
             mapped_parameter = destination
         elif destination.endswith("_params") and destination[:-7] in parameter_names:

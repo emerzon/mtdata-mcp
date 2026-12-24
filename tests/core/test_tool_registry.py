@@ -365,10 +365,8 @@ def test_tools_list_full_includes_parser_only_controls_and_aliases():
     rows = {row["name"]: row for row in full["tools"]}
 
     forecast = rows["forecast_generate"]
-    assert {"--set", "--print-config"} <= set(forecast["cli"]["public_tokens"])
-    assert {"set_overrides", "print_config"} <= set(
-        forecast["cli"]["parser_only_controls"]
-    )
+    assert "--set" in forecast["cli"]["public_tokens"]
+    assert "set_overrides" in forecast["cli"]["parser_only_controls"]
 
     candles = rows["data_fetch_candles"]
     candle_tokens = set(candles["cli"]["public_tokens"])
