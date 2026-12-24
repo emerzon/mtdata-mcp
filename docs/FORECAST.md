@@ -70,7 +70,7 @@ Full per-method keys, defaults, and dependencies: [forecast/METHODS.md](forecast
 | **ML-Based** | `mlf_lightgbm`, `mlf_rf` | Non-linear patterns, feature engineering |
 | **Neural** | `nhits`, `tft`, `patchtst`, `nbeatsx` | Deep learning, long horizons; manual `neuralforecast` install required |
 | **Foundation** | `chronos2`, `chronos_bolt`, `timesfm`, `timesfm3` | Pretrained models (optional deps) |
-| **Simulation** | `mc_gbm`, `hmm_mc` | Risk sizing, barrier analysis |
+| **Simulation** | `mc_gbm`, `hmm_mc` | Ranges under your own assumptions, calm and wild phases |
 | **Ensemble** | `ensemble` | Combine multiple models |
 
 **Ensemble note:** `ensemble` supports advanced modes (`average`, `rmse_weighted`, `stacking`). See [forecast/FORECAST_GENERATE.md](forecast/FORECAST_GENERATE.md) for parameters and examples.
@@ -172,18 +172,16 @@ inference so CUDA context memory is returned instead of staying reserved by a
 long MCP server session. Set `MTDATA_FORECAST_PROCESS_ISOLATION=all` to isolate
 every forecast tool call, or `off` to keep the previous in-process behavior.
 
-### Monte Carlo Simulation
+### Simulated Paths
 
-Generates thousands of possible future paths instead of a single forecast.
+`hmm_mc` simulates 10,000 paths that switch between calm and wild market phases. The
+forecast is the last price. The range and the phase that the market is in now are the news.
 
 ```bash
-mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method mc_gbm --params "n_sims=2000 seed=42" --ci-alpha 0.05
+mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method hmm_mc --ci-alpha 0.05
 ```
 
-**Output includes:**
-- Point forecast (median of simulations)
-- A 95% lower/upper simulation band requested by `--ci-alpha 0.05`
-- Useful for risk sizing and barrier analysis
+For the chance that a price level is reached, use the [barrier tools](BARRIER_FUNCTIONS.md).
 
 ### Analog Forecasting
 
@@ -464,7 +462,7 @@ distinguish those causes.
 | List methods | `mtdata-cli forecast_list_methods` |
 | Basic forecast | `mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method theta` |
 | Foundation method | `mtdata-cli forecast_generate EURUSD --library pretrained --method chronos2 --horizon 24` |
-| Monte Carlo with a 95% simulation band | `mtdata-cli forecast_generate EURUSD --method mc_gbm --params "n_sims=2000" --ci-alpha 0.05` |
+| Simulated paths with a 95% range | `mtdata-cli forecast_generate EURUSD --method hmm_mc --ci-alpha 0.05` |
 | Backtest | `mtdata-cli forecast_backtest_run EURUSD --methods "theta analog"` |
 | Conformal intervals | `mtdata-cli forecast_conformal_intervals EURUSD --method theta --horizon 12` |
 | Better settings | `mtdata-cli forecast_tune_optuna EURUSD --methods fourier_ols` |

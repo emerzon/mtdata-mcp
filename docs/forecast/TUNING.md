@@ -170,7 +170,6 @@ tuned method was reliably better than `adaptive`.
 | `arima` | `p` and `q` up to 2, `d` up to 1 |
 | `sarima` | the same, `P` and `Q` up to 1, `seasonality` of 4, 6 or 12 bars |
 | `analog` | `window_size` from 16 to 64, `top_k` from 50 to 400 |
-| `hmm_mc` | `n_states` from 2 to 4 |
 | `mlf_lightgbm` | `n_estimators` from 50 to 500, `learning_rate` from 0.01 to 0.2, `num_leaves` from 7 to 63 |
 | `mlf_rf` | `n_estimators` from 100 to 500, `max_depth` |
 | neural networks | length of the input, epochs, batch size, learning rate |

@@ -161,17 +161,17 @@ Exponential smoothing that weighs recent observations more heavily than older on
 ### Monte Carlo Simulation
 Generates thousands of possible future price paths by randomly sampling from a model of returns (often GBM or a richer process). Essential for **ranges**, **barrier hit odds**, and risk sizing — not for a single “the” price.
 
-**When to use:** Barrier tools (`forecast_barrier_prob` / `forecast_barrier_optimize`), path simulation methods (`mc_gbm`, `hmm_mc`, …).
+**When to use:** Barrier tools (`forecast_barrier_prob` / `forecast_barrier_optimize`), forecasts with `hmm_mc`.
 
 **Example:**
 ```bash
-mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method mc_gbm --params "n_sims=2000"
+mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method hmm_mc --ci-alpha 0.1
 ```
 
 **Interpretation:** Percentile bands and hit rates across paths — not a guaranteed path.
 
 ### GBM (Geometric Brownian Motion)
-A standard random-walk-with-drift model for prices: continuous paths, log-returns roughly normal, constant vol in the basic form. mtdata’s `mc_gbm` draws many GBM paths; variants add fat tails, jumps, or stochastic vol.
+A standard random-walk-with-drift model for prices: continuous paths, log-returns roughly normal, constant vol in the basic form. The barrier method `mc_gbm` draws many GBM paths, and others add fat tails, jumps, or stochastic vol. The forecast method `mc_gbm` uses the exact formulas.
 
 **Limitation:** Real markets jump, cluster volatility, and switch regimes — so treat GBM as a **baseline simulator**, not truth.
 

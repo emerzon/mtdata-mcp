@@ -129,27 +129,30 @@ mtdata-cli forecast_generate EURUSD --timeframe M15 --method sarima --params "se
 
 ---
 
-## Monte Carlo simulation (`native`)
+## Random walk & market phases (`native`)
 
-Simulation methods return distributional forecasts (paths + intervals), which pair naturally with the barrier tools.
+Both methods assume no trend, so the forecast is the last price. What they add is the range.
 
 | Method | Key params (default) | Notes |
 |--------|----------------------|-------|
-| `mc_gbm` | `n_sims=500`, `seed=42`, `mu=auto`, `sigma=auto`, `ci_alpha=0.05` | Geometric Brownian motion paths |
-| `hmm_mc` | `n_states=2`, `n_sims=500`, `seed=42`, `ci_alpha=0.05` | Hidden-Markov regime-switched simulation |
+| `mc_gbm` | `mu=0`, `sigma=measured` | Random walk (geometric Brownian motion). `mu` is the trend and `sigma` the volatility that you assume, both as log change per bar |
+| `hmm_mc` | `n_states=2`, `n_sims=10000`, `seed=42` | Simulated paths that switch between calm and wild market phases, found by a hidden Markov model |
 
 ```bash
-mtdata-cli forecast_generate EURUSD --method mc_gbm --params "n_sims=2000,seed=7"
+# What if EURUSD kept rising by 0.01% per hour, with moves of about 0.1%?
+mtdata-cli forecast_generate EURUSD --timeframe H1 --method mc_gbm --params "mu=0.0001,sigma=0.001" --ci-alpha 0.1
+
+# Is the market calm or wild now, and how far may it move?
+mtdata-cli forecast_generate EURUSD --timeframe H1 --method hmm_mc --ci-alpha 0.1
 ```
 
-Set `seed` explicitly for reproducible simulation runs.
+- `mc_gbm` uses exact formulas instead of random paths. Continuing the past trend made
+  forecasts worse on 15 markets, so there is none unless you assume one.
+- `hmm_mc` lists the `market_phases` with their volatility per bar, how likely each one is
+  now, and how many bars it lasts on average. The same `seed` gives the same range.
 
-Empirical intervals require at least `max(5, ceil(2 / ci_alpha))` simulated
-paths: 40 for a 95% interval. A smaller run still returns the point forecast,
-with `ci_status=unavailable` and sample support in the uncertainty metadata.
-This policy gives each tail at least one effective observation; it does not
-establish forecast coverage or model accuracy. Increase `n_sims` to recover
-simulation intervals.
+For the chance that a price level is reached, use the
+[barrier tools](../BARRIER_FUNCTIONS.md), which simulate paths with these and other models.
 
 ---
 

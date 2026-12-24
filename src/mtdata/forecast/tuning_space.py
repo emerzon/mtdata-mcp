@@ -89,7 +89,6 @@ _PRICE_SPACES: Dict[str, Space] = {
     "ets": {"seasonality": _SEASONS},
     "arima": _ARMA,
     "sarima": {**_ARMA, "P": _whole(0, 1), "Q": _whole(0, 1), "seasonality": Choices((4, 6, 12))},
-    "hmm_mc": {"n_states": _whole(2, 4)},
     "analog": {"window_size": _whole(16, 64, log=True), "top_k": _whole(50, 400, log=True)},
     # How closely the trees may follow the past.
     "mlf_rf": {"min_samples_leaf": Range(0.01, 0.2, log=True)},

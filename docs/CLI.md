@@ -331,7 +331,7 @@ See [SIMPLIFICATION.md](SIMPLIFICATION.md) for algorithms and parameters.
 For forecast methods, use `--params`:
 ```bash
 mtdata-cli forecast_generate EURUSD --method arima --params "p=2 d=1 q=2"
-mtdata-cli forecast_generate EURUSD --method mc_gbm --params "n_sims=2000 seed=42" --ci-alpha 0.05
+mtdata-cli forecast_generate EURUSD --method mc_gbm --params "mu=0.0001 sigma=0.001" --ci-alpha 0.05
 ```
 
 Free-form `--params` and detector `--config` mappings are strict: an unknown
@@ -708,8 +708,8 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method theta
 # Foundation method
 mtdata-cli forecast_generate EURUSD --library pretrained --method chronos2 --horizon 24
 
-# Monte Carlo simulation
-mtdata-cli forecast_generate EURUSD --method mc_gbm --params "n_sims=2000" --ci-alpha 0.05
+# Simulated paths
+mtdata-cli forecast_generate EURUSD --method hmm_mc --ci-alpha 0.05
 
 # Would other settings have forecast better?
 mtdata-cli forecast_tune_optuna EURUSD --methods fourier_ols

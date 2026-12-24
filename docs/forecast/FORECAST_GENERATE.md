@@ -289,8 +289,8 @@ mtdata-cli forecast_generate EURUSD --library mlforecast --method LGBMRegressor
 
 | Model | Description | Example Params |
 |-------|-------------|----------------|
-| `mc_gbm` | Monte Carlo GBM | `n_sims=2000 seed=42` |
-| `hmm_mc` | HMM-based Monte Carlo | `n_states=2 n_sims=1000` |
+| `mc_gbm` | Random walk with a trend and volatility that you assume | `mu=0.0001 sigma=0.001` |
+| `hmm_mc` | Paths that switch between calm and wild phases | `n_states=3` |
 
 ### Pattern-Based
 
@@ -322,9 +322,9 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method theta
 mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method arima --ci-alpha 0.1 --json
 ```
 
-### Monte Carlo Simulation
+### Calm and Wild Phases
 ```bash
-mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method mc_gbm --params "n_sims=3000 seed=7"
+mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method hmm_mc --ci-alpha 0.1
 ```
 
 ### Foundation Model

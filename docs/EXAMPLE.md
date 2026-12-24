@@ -104,10 +104,10 @@ Optional: foundation model (if available):
 mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 24 --library pretrained --method chronos2 --params "context_length=512" --json
 ```
 
-Optional: Monte Carlo simulation forecast (range of outcomes):
+Optional: a range of outcomes from simulated calm and wild market phases:
 
 ```bash
-mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --library native --method mc_gbm --params "n_sims=3000 seed=7" --json
+mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --library native --method hmm_mc --ci-alpha 0.1 --json
 ```
 
 ---

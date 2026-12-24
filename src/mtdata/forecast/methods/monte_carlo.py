@@ -1,65 +1,40 @@
-from typing import Any, Dict, List, Optional, Tuple
+"""Forecasts from a random walk, and from simulated calm and wild market phases."""
+
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
+from scipy.stats import norm
 
+from ...utils.coercion import finite_real
 from ..common import interval_from_paths
-from ..common import log_returns_from_prices as _log_returns_from_prices
 from ..forecast_registry import ForecastRegistry
+from ..forecast_validation import forecast_count
 from ..interface import ForecastMethod, ForecastResult
-from ..monte_carlo import simulate_gbm_mc, simulate_hmm_mc
-
-
-def _ci_from_sims(
-    paths: np.ndarray, alpha: Any
-) -> Tuple[Optional[Tuple[np.ndarray, np.ndarray]], Dict[str, Any]]:
-    if not isinstance(alpha, (float, int)) or not 0.0 < float(alpha) < 1.0:
-        return None, {}
-    return interval_from_paths(paths, float(alpha))
-
-
-def _prepare_monte_carlo_target(
-    series: pd.Series,
-    params: Dict[str, Any],
-    kwargs: Dict[str, Any],
-) -> Tuple[np.ndarray, bool]:
-    values = np.asarray(series.values, dtype=float)
-    values = values[np.isfinite(values)]
-    if values.size < 5:
-        raise ValueError("Not enough history for Monte Carlo simulation")
-
-    quantity = kwargs.get("quantity", params.get("quantity"))
-    treat_as_price = None
-    if isinstance(quantity, str):
-        quantity_label = quantity.strip().lower()
-        if quantity_label == "price":
-            treat_as_price = True
-        elif quantity_label == "return":
-            treat_as_price = False
-    if treat_as_price is None:
-        treat_as_price = _series_looks_like_prices(series)
-    return values, bool(treat_as_price)
-
-
-def _series_looks_like_prices(series: pd.Series) -> bool:
-    x = np.asarray(series.values, dtype=float)
-    x = x[np.isfinite(x)]
-    if x.size < 5:
-        return False
-    if np.any(x <= 0):
-        return False
-    # Heuristic: prices are typically much larger in magnitude than returns.
-    return float(np.nanmedian(np.abs(x))) > 1.0
+from ..monte_carlo import simulate_hmm_mc
+from ..requests import forecast_ci_alpha
 
 
 @ForecastRegistry.register("mc_gbm")
-class MonteCarloGBMMethod(ForecastMethod):
+class RandomWalkMethod(ForecastMethod):
+    """Geometric Brownian motion: a random walk with a constant trend and volatility.
+
+    The median and the range have exact formulas, so nothing needs to be simulated. There is
+    no trend unless you assume one: on past prices of 15 markets, continuing the trend of the
+    history made the errors larger on every timeframe.
+    """
+
     PARAMS: List[Dict[str, Any]] = [
-        {"name": "n_sims", "type": "int", "description": "Number of simulations (default: 500)."},
-        {"name": "seed", "type": "int", "description": "Random seed (default: 42)."},
-        {"name": "mu", "type": "float|null", "description": "Drift override (auto if omitted)."},
-        {"name": "sigma", "type": "float|null", "description": "Volatility override (auto if omitted)."},
-        {"name": "ci_alpha", "type": "float|null", "description": "CI alpha (default: 0.05)."},
+        {
+            "name": "mu", "type": "float",
+            "description": "Trend that you assume, as log change per bar: 0.001 is about 0.1% (default: 0).",
+        },
+        {
+            "name": "sigma", "type": "float",
+            "description": "Volatility that you assume, as standard deviation of the log change per bar (default: measured).",
+        },
     ]
 
     @property
@@ -69,10 +44,6 @@ class MonteCarloGBMMethod(ForecastMethod):
     @property
     def category(self) -> str:
         return "monte_carlo"
-
-    @property
-    def required_packages(self) -> List[str]:
-        return ["numpy"]
 
     @property
     def supports_features(self) -> Dict[str, bool]:
@@ -85,82 +56,46 @@ class MonteCarloGBMMethod(ForecastMethod):
         seasonality: int,
         params: Dict[str, Any],
         exog_future: Optional[pd.DataFrame] = None,
-        **kwargs,
+        *,
+        quantity: str = "price",
+        ci_alpha: Any = None,
+        **kwargs: Any,
     ) -> ForecastResult:
-        fh = int(horizon)
-        n_sims = int(params.get("n_sims", 500))
-        if n_sims < 1:
-            raise ValueError("n_sims must be greater than 0")
-        seed_provided = "seed" in params and params.get("seed") is not None
-        seed = int(params.get("seed", 42))
-        seed_source = "params" if seed_provided else "default"
-        ci_alpha = kwargs.get("ci_alpha", params.get("ci_alpha", None))
+        bars, alpha = np.arange(1, forecast_count("horizon", horizon) + 1), forecast_ci_alpha(ci_alpha)
+        mu = finite_real(params.get("mu", 0.0))
+        if mu is None:
+            raise ValueError("mu must be a number: the log change per bar, for example 0.001.")
+        if (sigma := params.get("sigma")) is not None:
+            sigma = finite_real(sigma)
+            if sigma is None or sigma <= 0:
+                raise ValueError("sigma must be a number above 0: the standard deviation of the log change per bar.")
+        values, returns = series.to_numpy(dtype=float), quantity == "return"
+        if not returns and (values <= 0).any():
+            raise ValueError("A random walk needs values above 0.")
+        if sigma is None:
+            sigma = float(np.sqrt(np.mean(((values if returns else np.diff(np.log(values))) - mu) ** 2)))
 
-        x, treat_as_price = _prepare_monte_carlo_target(series, params, kwargs)
-
-        if treat_as_price:
-            prices = x
-            mu_override = params.get("mu", None)
-            sigma_override = params.get("sigma", None)
-            calibrated_rets = _log_returns_from_prices(prices)
-            sim = simulate_gbm_mc(
-                prices=prices,
-                horizon=fh,
-                n_sims=n_sims,
-                seed=seed,
-                mu=float(mu_override) if mu_override is not None else None,
-                sigma=float(sigma_override) if sigma_override is not None else None,
-            )
-            paths = np.asarray(sim["price_paths"], dtype=float)
-            point = np.median(paths, axis=0)
-            ci, metadata = _ci_from_sims(paths, ci_alpha)
-            params_used = {
-                "n_sims": n_sims,
-                "seed": seed,
-                "seed_source": seed_source,
-                "mu": float(sim.get("mu", 0.0)),
-                "sigma": float(sim.get("sigma", 0.0)),
-            }
-            if mu_override is not None and calibrated_rets.size:
-                params_used["mu_calibrated"] = float(np.mean(calibrated_rets))
-            if sigma_override is not None and calibrated_rets.size:
-                params_used["sigma_calibrated"] = float(np.std(calibrated_rets, ddof=1) + 1e-12)
-            if ci_alpha is not None:
-                params_used["ci_alpha"] = float(ci_alpha)
-            return ForecastResult(
-                forecast=point, ci_values=ci, params_used=params_used, metadata=metadata
-            )
-
-        # Return-series target: simulate Gaussian log-returns directly.
-        rets = x
-        mu = float(params.get("mu", float(np.mean(rets))))
-        sigma = float(params.get("sigma", float(np.std(rets, ddof=1) + 1e-12)))
-        rng = np.random.default_rng(seed)
-        ret_paths = rng.normal(loc=mu, scale=max(sigma, 1e-12), size=(n_sims, fh))
-        point = np.median(ret_paths, axis=0)
-        ci, metadata = _ci_from_sims(ret_paths, ci_alpha)
-        params_used = {
-            "n_sims": n_sims,
-            "seed": seed,
-            "seed_source": seed_source,
-            "mu": mu,
-            "sigma": sigma,
-            "target": "return",
-        }
-        if ci_alpha is not None:
-            params_used["ci_alpha"] = float(ci_alpha)
-        return ForecastResult(
-            forecast=point, ci_values=ci, params_used=params_used, metadata=metadata
-        )
+        center = np.full(len(bars), mu) if returns else np.log(values[-1]) + mu * bars
+        shown = (lambda path: path) if returns else np.exp
+        bounds = None
+        if alpha is not None:
+            spread = norm.ppf(1 - alpha / 2) * sigma * (1 if returns else np.sqrt(bars))
+            bounds = (shown(center - spread), shown(center + spread))
+        return ForecastResult(forecast=shown(center), ci_values=bounds, params_used={"mu": mu, "sigma": sigma})
 
 
 @ForecastRegistry.register("hmm_mc")
-class MonteCarloHMMMethod(ForecastMethod):
+class RegimeSimulationMethod(ForecastMethod):
+    """Simulated paths that switch between calm and wild market phases.
+
+    A hidden Markov model finds the phases and tells how likely each one is now. The paths
+    have no trend on average, so the forecast is the last price, and the range is what counts.
+    """
+
     PARAMS: List[Dict[str, Any]] = [
-        {"name": "n_states", "type": "int", "description": "Number of regimes (default: 2)."},
-        {"name": "n_sims", "type": "int", "description": "Number of simulations (default: 500)."},
-        {"name": "seed", "type": "int", "description": "Random seed (default: 42)."},
-        {"name": "ci_alpha", "type": "float|null", "description": "CI alpha (default: 0.05)."},
+        {"name": "n_states", "type": "int", "description": "Most market phases to tell apart, up to 6 (default: 2)."},
+        {"name": "n_sims", "type": "int", "description": "Simulated paths (default: 10000)."},
+        {"name": "seed", "type": "int", "description": "Random seed: the same seed gives the same range (default: 42)."},
     ]
 
     @property
@@ -173,7 +108,7 @@ class MonteCarloHMMMethod(ForecastMethod):
 
     @property
     def required_packages(self) -> List[str]:
-        return ["numpy"]
+        return ["hmmlearn"]
 
     @property
     def supports_features(self) -> Dict[str, bool]:
@@ -186,81 +121,32 @@ class MonteCarloHMMMethod(ForecastMethod):
         seasonality: int,
         params: Dict[str, Any],
         exog_future: Optional[pd.DataFrame] = None,
-        **kwargs,
+        *,
+        quantity: str = "price",
+        ci_alpha: Any = None,
+        **kwargs: Any,
     ) -> ForecastResult:
-        fh = int(horizon)
-        n_sims = int(params.get("n_sims", 500))
-        if n_sims < 1:
-            raise ValueError("n_sims must be greater than 0")
-        seed_provided = "seed" in params and params.get("seed") is not None
-        seed = int(params.get("seed", 42))
-        seed_source = "params" if seed_provided else "default"
-        n_states = int(params.get("n_states", 2))
-        ci_alpha = kwargs.get("ci_alpha", params.get("ci_alpha", None))
-
-        x, treat_as_price = _prepare_monte_carlo_target(series, params, kwargs)
-
-        if treat_as_price:
-            sim = simulate_hmm_mc(prices=x, horizon=fh, n_states=n_states, n_sims=n_sims, seed=seed)
-            paths = np.asarray(sim["price_paths"], dtype=float)
-            point = np.median(paths, axis=0)
-            ci, metadata = _ci_from_sims(paths, ci_alpha)
-            params_used = {
-                "n_sims": n_sims,
-                "seed": seed,
-                "seed_source": seed_source,
-                "n_states": n_states,
-                "requested_n_states": int(sim["requested_n_states"]),
-                "fitted_n_states": int(sim["fitted_n_states"]),
-                "effective_model_type": str(sim["model_type"]),
-                "mu": [float(v) for v in np.asarray(sim.get("mu", []), dtype=float).tolist()],
-                "sigma": [float(v) for v in np.asarray(sim.get("sigma", []), dtype=float).tolist()],
-            }
-            if ci_alpha is not None:
-                params_used["ci_alpha"] = float(ci_alpha)
-            if sim["fitted_n_states"] != sim["requested_n_states"]:
-                metadata["warnings"] = [
-                    "HMM fit collapsed from "
-                    f"{sim['requested_n_states']} requested regimes to "
-                    f"{sim['fitted_n_states']} fitted regimes."
-                ]
-            return ForecastResult(
-                forecast=point,
-                ci_values=ci,
-                params_used=params_used,
-                metadata=metadata,
-            )
-
-        # Return-series target: treat inputs as log-returns and build a pseudo price series.
-        rets = x
-        prices = np.exp(np.cumsum(np.concatenate(([0.0], rets))))
-        sim = simulate_hmm_mc(prices=prices, horizon=fh, n_states=n_states, n_sims=n_sims, seed=seed)
-        ret_paths = np.asarray(sim["return_paths"], dtype=float)
-        point = np.median(ret_paths, axis=0)
-        ci, metadata = _ci_from_sims(ret_paths, ci_alpha)
-        params_used = {
-            "n_sims": n_sims,
-            "seed": seed,
-            "seed_source": seed_source,
-            "n_states": n_states,
-            "requested_n_states": int(sim["requested_n_states"]),
-            "fitted_n_states": int(sim["fitted_n_states"]),
-            "effective_model_type": str(sim["model_type"]),
-            "target": "return",
-            "mu": [float(v) for v in np.asarray(sim.get("mu", []), dtype=float).tolist()],
-            "sigma": [float(v) for v in np.asarray(sim.get("sigma", []), dtype=float).tolist()],
+        horizon, alpha = forecast_count("horizon", horizon), forecast_ci_alpha(ci_alpha)
+        used = {
+            "n_states": forecast_count("n_states", params.get("n_states", 2), maximum=6),
+            "n_sims": forecast_count("n_sims", params.get("n_sims", 10_000), maximum=1_000_000),
+            "seed": forecast_count("seed", params.get("seed", 42), minimum=0, maximum=2**32 - 1),
         }
-        if ci_alpha is not None:
-            params_used["ci_alpha"] = float(ci_alpha)
-        if sim["fitted_n_states"] != sim["requested_n_states"]:
-            metadata["warnings"] = [
-                "HMM fit collapsed from "
-                f"{sim['requested_n_states']} requested regimes to "
-                f"{sim['fitted_n_states']} fitted regimes."
-            ]
-        return ForecastResult(
-            forecast=point,
-            ci_values=ci,
-            params_used=params_used,
-            metadata=metadata,
-        )
+        values, returns = series.to_numpy(dtype=float), quantity == "return"
+        prices = np.exp(np.concatenate([[0.0], np.cumsum(values)])) if returns else values
+        simulated = simulate_hmm_mc(prices, horizon, price_drift=0.0, **used)
+        point = np.full(horizon, 0.0 if returns else values[-1])
+        bounds, metadata = interval_from_paths(simulated["return_paths" if returns else "price_paths"], alpha)
+        if bounds is not None:
+            # The average path is the last price. A very narrow range around the median could miss it.
+            bounds = (np.minimum(bounds[0], point), np.maximum(bounds[1], point))
+        stay = np.diag(simulated["trans"])
+        metadata["market_phases"] = [
+            {
+                "volatility_pct_per_bar": float(f"{100 * simulated['sigma'][phase]:.3g}"),
+                "probability_now": round(float(simulated["init"][phase]), 3),
+                "average_bars": round(float(1 / max(1 - stay[phase], 1e-6)), 1),
+            }
+            for phase in np.argsort(simulated["sigma"])
+        ]
+        return ForecastResult(forecast=point, ci_values=bounds, params_used=used, metadata=metadata)
