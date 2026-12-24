@@ -127,6 +127,8 @@ def chain_answer(
     quality, advice = ("no_contracts", nothing_left) if nothing_left else _quote_quality(page or rows, chain)
     flawed = sum(row.get("quote_usability_reason") in _NO_PRICE for row in page)
     warnings = [*([advice] if advice else []), *chain.pop("warnings", [])]
+    if page and price is None and sort_by == "nearest_strike":
+        warnings.append("The price of the underlying is missing, so the contracts start at the lowest strike.")
     if offset:
         warnings.append("Each page is a new request, so prices can have moved since the last one.")
     shared, page = ({}, page) if full else _compact_rows(page)
