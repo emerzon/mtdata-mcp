@@ -13,6 +13,7 @@ from mcp.shared.exceptions import McpError
 
 from mtdata.core.trading.gateway import send_order_once, watch_sent_requests
 from mtdata.shared import request_context
+from mtdata.utils.mt5 import mt5_adapter
 from tests.core._terminal import Result, Terminal, connect
 from tests.core.mcp_server._client import call, cancel_last_request, session, text_of
 
@@ -105,6 +106,18 @@ def test_a_late_request_is_not_sent_and_its_key_stays_free(terminal, monkeypatch
 
     assert "order_sent: true" in text_of(call(name, **arguments, idempotency_key=key))
     assert len(terminal.sent) == requests
+
+
+def test_giving_up_counts_until_the_moment_of_the_send(terminal, monkeypatch):
+    """Right before a request goes out, mtdata asks the terminal once more, and the terminal can take its time."""
+    def send():
+        given_up = request_context.begin_client_call()
+        monkeypatch.setattr(terminal, "terminal_info", given_up.cancelled.set)
+        mt5_adapter.order_send({"symbol": "XRPUSD"})
+
+    with pytest.raises(request_context.CallAbandoned):
+        contextvars.copy_context().run(send)
+    assert terminal.sent == []
 
 
 def test_a_request_that_was_held_back_does_not_count_as_sent():
