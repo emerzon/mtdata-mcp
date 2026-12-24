@@ -158,5 +158,5 @@ def test_the_history_is_loaded_once_and_long_enough(market):
     _search()
     _search(method="ensemble", params={"n_sims": 50})
     _search(timeframe="M1")
-    assert [count for count, _ in state.loads] == [2000, 2000, 2000]
+    assert [count for count, _ in state.loads] == [2000, 2000, 40_320]
     assert state.loads[0][1] == {"as_of": "2025-01-01", "start": None, "end": None}

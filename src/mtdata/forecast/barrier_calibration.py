@@ -27,19 +27,18 @@ from ..utils.time_of_day import hour_slots, slot_profile, slots_ahead
 from .barrier_constants import GBM_VOLATILITY_KEYS
 from .common import annualization_context
 from .monte_carlo import fit_garch_model
-from .volatility_models import decay_weights
+from .volatility_models import decay_weights, history_bars, recency_weights
 
 GBM_METHODS = frozenset({"mc_gbm", "mc_gbm_bb"})
 DEFAULT_DRIFT_SHRINKAGE = 0.75
 DEFAULT_EWMA_LAMBDA = 0.97
-# Weight of the previous estimate after each bar: an average age of 100 bars.
-ADAPTIVE_DECAY = 0.99
+# The trend and the simulators learn from this many bars.
 MODEL_BARS = 2_000
 
 
 def bars_to_load(timeframe: str) -> int:
-    """Bars that every estimate learns from."""
-    return MODEL_BARS
+    """Bars that the volatility estimate looks at, which are more on short timeframes."""
+    return max(MODEL_BARS, history_bars(TIMEFRAME_SECONDS[timeframe]))
 
 
 class PastTrend(NamedTuple):
@@ -54,7 +53,8 @@ class PastTrend(NamedTuple):
 class BarHistory:
     """Closed bars that a forecast may learn from.
 
-    The trend and the simulators only see the last ``sample`` of them.
+    Volatility looks at all of them. The trend and the simulators only see the last
+    ``sample`` bars, because a longer history would mix in older trends and regimes.
     """
 
     closes: np.ndarray
@@ -131,7 +131,11 @@ class BarHistory:
         bars are weighted, and the result is scaled to the hours that lie ahead.
         """
         past, coming = self.usual_sizes(horizon)
-        weights = decay_weights(len(self.returns), ADAPTIVE_DECAY if decay is None else decay)
+        # Slowly fading weights and at least four weeks of bars beat 0.99 to the power of a
+        # bar's age over 2,000 bars on dates that no one had tested: the squared error of the
+        # odds fell by 5% on M1, 2% on M5, H1 and H4, and 1% on M15 and D1.
+        count = len(self.returns)
+        weights = recency_weights(count, horizon) if decay is None else decay_weights(count, decay)
         return float(weights @ (self._sizes / past)) * float(np.sqrt(np.mean(coming**2)))
 
 

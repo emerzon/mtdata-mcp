@@ -41,6 +41,14 @@ def test_default_volatility_follows_recent_bars():
     assert _average_sigma(scale, volatility_mode="historical") < 0.002
 
 
+def test_old_bars_still_count_a_little():
+    """Their weight fades slowly, so a few calm days do not hide how far prices usually move."""
+    scale = np.r_[np.full(1800, 0.003), np.full(200, 0.001)]
+    assert 1.05 * 0.001 < _average_sigma(scale) < 0.0025
+    # Giving 0.97 as the weight per bar looks at the last bars only.
+    assert _average_sigma(scale, ewma_lambda=0.97) == pytest.approx(0.001, rel=0.1)
+
+
 @pytest.mark.parametrize("last_hour, expected", [(11, 0.004), (23, 0.001)])
 def test_default_volatility_anticipates_the_time_of_day(last_hour, expected):
     times = START + 3600 * np.arange(24 * 60 + last_hour + 1)
@@ -48,6 +56,16 @@ def test_default_volatility_anticipates_the_time_of_day(last_hour, expected):
     assert _average_sigma(scale, times) == pytest.approx(expected, rel=0.25)
     # Without times it can only average over the whole day.
     assert abs(_average_sigma(scale) / expected - 1) > 0.35
+
+
+def test_volatility_sees_more_bars_than_the_trend():
+    assert bars_to_load("H1") == MODEL_BARS and bars_to_load("M1") == 40_320
+    returns = np.r_[np.full(3000, 0.001), np.random.default_rng(1).normal(-0.001, 0.002, 1999)]
+    history = _history(returns)
+    assert history.trend.bars == MODEL_BARS and history.trend.per_bar < 0
+    assert len(history.model_closes) == MODEL_BARS
+    # A window that the user asks for applies to everything.
+    assert history.last(5000).trend.bars == 5000 and history.last(5000).trend.per_bar > 0
 
 
 @pytest.mark.parametrize("method", SIMULATORS)
