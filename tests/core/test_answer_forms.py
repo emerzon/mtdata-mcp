@@ -121,6 +121,32 @@ def test_the_sentences_of_a_report_show_its_prices_exactly():
     assert f"PP={pivot['PP']} (R1={pivot['R1']}, S1={pivot['S1']})" in sentence
 
 
+@pytest.mark.parametrize("name, arguments, fields", [
+    ("market_ticker", {"symbol": SYMBOL}, "bid,ask"),
+    ("market_status", {}, "markets"),
+    ("market_snapshot", {"symbol": SYMBOL}, "snapshot"),
+    ("symbols_describe", {"symbol": SYMBOL}, "details"),
+    ("trade_history", {}, "items"),
+])
+def test_a_selection_is_a_part_of_the_default_answer(name, arguments, fields):
+    raw = raw_answer(name, **arguments)
+
+    default = _mcp_tools.shape_public_tool_output(raw, tool_name=name)
+    selected = _mcp_tools.shape_public_tool_output(raw, tool_name=name, output_fields=fields)
+
+    assert set(fields.split(",")) <= selected.keys() <= default.keys()
+    assert all(default[key] == value for key, value in selected.items())
+
+
+def test_a_selection_finds_what_only_the_full_answer_has():
+    selected = json_answer("market_ticker", symbol=SYMBOL, output_fields="point,meta.source.server")
+
+    assert selected["point"] == 0.00001
+    assert selected["meta"]["source"] == {"server": "Fake-Demo"}
+    assert selected["usable_for_live_trading"] is True
+    assert "point" not in json_answer("market_ticker", symbol=SYMBOL)
+
+
 @pytest.mark.parametrize("name, arguments", [
     ("forecast_backtest_run", {"symbol": SYMBOL, "steps": 5, "methods": ["naive", "drift"], "detail": "full"}),
     ("forecast_generate", {"symbol": SYMBOL, "detail": "full"}),

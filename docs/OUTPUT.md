@@ -183,8 +183,10 @@ mtdata-cli data_fetch_candles BTCUSD --output-fields symbol,source.server --json
 ## Field selection (output_fields)
 
 `output_fields` narrows a response to specific top-level keys or dotted paths.
-It can select a normally-full field directly while the rest of the response
-stays compact. Combine it with `--json` for token-lean machine parsing:
+A selected field looks as it does in the answer without the selection; ask for
+`detail=full` if you want the long form of a section. A field that only the full
+answer has can be selected directly, too. Combine it with `--json` for
+token-lean machine parsing:
 
 ```bash
 mtdata-cli symbols_describe EURUSD --output-fields symbol,details.digits,details.point --json
@@ -192,8 +194,9 @@ mtdata-cli data_fetch_candles BTCUSD --output-fields symbol,indicator_engine.eff
 mtdata-cli data_fetch_candles BTCUSD --output-fields symbol,meta.processing.indicators.engine --json
 ```
 
-Bare names select top-level keys only. Use a dotted path such as
-`general_news.title` to select nested values. Any requested path that is not
+A bare name selects a top-level key, or else the column of that name in the rows
+of the answer: `close` returns `data.close` of candles. Use a dotted path such as
+`general_news.title` for other nested values. Any requested path that is not
 present is returned in `unresolved_output_fields`; projection never silently
 searches unrelated nested objects for a matching key. A mixed projection keeps
 the resolved values and sets `output_fields_status=partial`. If no requested

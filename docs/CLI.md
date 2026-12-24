@@ -208,7 +208,8 @@ mtdata-cli market_ticker EURUSD --output-fields bid,ask,spread --json
 mtdata-cli data_fetch_candles BTCUSD --output-fields symbol,source.server --json
 ```
 
-Bare field names address top-level keys; dotted paths address nested keys.
+Bare field names address top-level keys or columns of the rows; dotted paths
+address nested keys.
 Misspelled or unavailable paths are reported in `unresolved_output_fields`.
 When some requested paths resolve, the usable values are retained and
 `output_fields_status=partial` makes the incomplete projection explicit. When

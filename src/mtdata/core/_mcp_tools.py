@@ -12,6 +12,7 @@ from functools import wraps as _wraps
 from typing import (
     Annotated,
     Any,
+    Callable,
     Dict,
     List,
     Optional,
@@ -1321,64 +1322,6 @@ def _normalize_output_fields(value: Any) -> tuple[str, ...]:
     return tuple(fields)
 
 
-def _filter_output_fields(
-    value: Any,
-    wanted: set[str],
-    *,
-    preserve_meta: bool,
-) -> tuple[Any, bool]:
-    if isinstance(value, dict):
-        out: Dict[str, Any] = {}
-        matched = False
-        for key, subvalue in value.items():
-            field = str(key)
-            if field in wanted:
-                out[key] = subvalue
-                matched = True
-                continue
-            if field == "units":
-                continue
-            if preserve_meta and field in _FIELD_SELECTION_META_KEYS:
-                out[key] = subvalue
-                continue
-            filtered, submatched = _filter_output_fields(
-                subvalue,
-                wanted,
-                preserve_meta=False,
-            )
-            if submatched:
-                out[key] = filtered
-                matched = True
-        return out, matched
-    if isinstance(value, list):
-        out_items = []
-        matched = False
-        for item in value:
-            filtered, submatched = _filter_output_fields(
-                item,
-                wanted,
-                preserve_meta=False,
-            )
-            if submatched:
-                out_items.append(filtered)
-                matched = True
-        return out_items, matched
-    if isinstance(value, tuple):
-        filtered_items = []
-        matched = False
-        for item in value:
-            filtered, submatched = _filter_output_fields(
-                item,
-                wanted,
-                preserve_meta=False,
-            )
-            if submatched:
-                filtered_items.append(filtered)
-                matched = True
-        return tuple(filtered_items), matched
-    return value, False
-
-
 _QUOTE_PRICE_KEYS = frozenset({
     "bid", "ask", "last", "mid", "spread", "spread_pct", "spread_points", "spread_pips", "price",
 })
@@ -1442,24 +1385,6 @@ def _filter_output_path(
             else:
                 items.append({} if isinstance(item, dict) else item)
         return items, matched_any
-    if isinstance(value, tuple):
-        if not value and ".".join((*prefix, *path)) in declared_paths:
-            return (), True
-        items = []
-        matched_any = False
-        for item in value:
-            filtered, matched = _filter_output_path(
-                item,
-                path,
-                declared_paths=declared_paths,
-                prefix=prefix,
-            )
-            if matched:
-                items.append(filtered)
-                matched_any = True
-            else:
-                items.append({} if isinstance(item, dict) else item)
-        return tuple(items), matched_any
     return value, False
 
 
@@ -1478,11 +1403,6 @@ def _merge_output_field_selection(left: Any, right: Any) -> Any:
             _merge_output_field_selection(a, b)
             for a, b in zip(left, right)
         ]
-    if isinstance(left, tuple) and isinstance(right, tuple) and len(left) == len(right):
-        return tuple(
-            _merge_output_field_selection(a, b)
-            for a, b in zip(left, right)
-        )
     return right
 
 
@@ -1596,12 +1516,32 @@ def _projection_safety_fields(value: dict) -> dict:
     return out
 
 
+def _resolve_output_field(
+    value: Dict[str, Any],
+    field: str,
+    declared_paths: frozenset[str],
+) -> tuple[Any, bool]:
+    if "." in field:
+        return _filter_output_path(value, tuple(field.split(".")), declared_paths=declared_paths)
+    if field in value:
+        return _projected_member(value, field, value[field]), True
+    filtered, matched = _project_forecast_alias_field(value, field)
+    if matched:
+        return filtered, True
+    return _project_row_collection_field(value, field, declared_paths=declared_paths)
+
+
 def _select_output_fields(
     value: Any,
     fields: Any,
     *,
     tool_name: str = "",
+    fuller_forms: Optional[Callable[[], List[Dict[str, Any]]]] = None,
 ) -> Any:
+    """Keep the requested fields, and what is needed to judge them.
+
+    A field that ``value`` lacks comes from the first of the ``fuller_forms`` of the answer that has it.
+    """
     requested = _normalize_output_fields(fields)
     if fields is not None and (not requested or any(
         not part.strip() for path in requested for part in path.split(".")
@@ -1633,38 +1573,25 @@ def _select_output_fields(
         columns = value.get("indicator_columns")
         if isinstance(columns, list):
             declared_paths = declared_paths.union(f"data.{col}" for col in columns if isinstance(col, str))
+    forms = [value]
     unresolved: list[str] = []
     resolved_count = 0
     for requested_field in requested:
-        if "." in requested_field:
-            filtered, matched = _filter_output_path(
-                value,
-                tuple(part for part in requested_field.split(".") if part),
-                declared_paths=declared_paths,
-            )
-        elif requested_field in value:
-            filtered, matched = _projected_member(value, requested_field, value[requested_field]), True
-        else:
-            filtered, matched = _project_forecast_alias_field(
-                value,
-                requested_field,
-            )
-            if not matched:
-                filtered, matched = _project_row_collection_field(
-                    value,
-                    requested_field,
-                    declared_paths=declared_paths,
-                )
-            if not matched:
-                filtered, matched = {}, requested_field in {
-                    "error",
-                    "error_code",
-                    "remediation",
-                    "documentation",
-                }
-        if not matched:
-            unresolved.append(requested_field)
-            continue
+        filtered, matched = _resolve_output_field(value, requested_field, declared_paths)
+        # These are missing from an answer without an error.
+        if not matched and requested_field not in {"error", "error_code", "remediation", "documentation"}:
+            if fuller_forms and len(forms) == 1:
+                forms += fuller_forms()
+            for form in forms[1:]:
+                filtered, matched = _resolve_output_field(form, requested_field, declared_paths)
+                if matched:
+                    # The answer itself says already whether its quote can be used.
+                    if requested_field in _QUOTE_PRICE_KEYS and requested_field in form:
+                        filtered = {requested_field: form[requested_field]}
+                    break
+            else:
+                unresolved.append(requested_field)
+                continue
         resolved_count += 1
         selected = _merge_output_field_selection(selected, filtered)
     # Optional error-envelope fields may be absent on success. Other missing
@@ -1672,9 +1599,7 @@ def _select_output_fields(
     if unresolved:
         selected["unresolved_output_fields"] = unresolved
         selected["valid_output_fields"] = _available_output_fields(
-            value,
-            declared_paths=declared_paths,
-            preserved_keys=preserved_keys,
+            forms, declared_paths=declared_paths, preserved_keys=preserved_keys,
         )
         projection_remediation = (
             "Choose one or more paths from valid_output_fields and retry "
@@ -1686,9 +1611,7 @@ def _select_output_fields(
             and (value.get("error") or value.get("success") is False)
         ):
             selected["valid_output_fields"] = _available_output_fields(
-                value,
-                declared_paths=declared_paths,
-                preserved_keys=frozenset(),
+                forms, declared_paths=declared_paths, preserved_keys=frozenset(),
             )
         if resolved_count:
             selected["output_fields_status"] = "partial"
@@ -1723,11 +1646,22 @@ def _select_output_fields(
 
 
 def _available_output_fields(
-    value: Dict[str, Any],
+    forms: List[Dict[str, Any]],
     *,
     declared_paths: frozenset[str],
     preserved_keys: frozenset[str],
 ) -> list[str]:
+    return sorted(set().union(*(
+        _paths_of(form, declared_paths=declared_paths, preserved_keys=preserved_keys) for form in forms
+    )))
+
+
+def _paths_of(
+    value: Dict[str, Any],
+    *,
+    declared_paths: frozenset[str],
+    preserved_keys: frozenset[str],
+) -> set[str]:
     available = {
         str(key) for key in value if key not in preserved_keys
     }
@@ -1766,40 +1700,7 @@ def _available_output_fields(
         )
         if matched:
             available.add(path)
-    return sorted(available)
-
-
-def _selection_source_with_targeted_rich_fields(
-    *,
-    raw: Dict[str, Any],
-    compact: Dict[str, Any],
-    rich: Dict[str, Any],
-    fields: Any,
-) -> Dict[str, Any]:
-    """Expose requested rich paths without restoring the full verbose payload."""
-    requested = _normalize_output_fields(fields)
-    source = dict(rich)
-
-    # Automatic context must come from the compact contract.  This prevents
-    # full-only counters and telemetry from leaking back through projection.
-    for key in _FIELD_SELECTION_META_KEYS:
-        if key in compact:
-            source[key] = compact[key]
-        else:
-            source.pop(key, None)
-
-    for requested_field in requested:
-        parts = tuple(part for part in requested_field.split(".") if part)
-        if not parts:
-            continue
-        filtered, matched = _filter_output_path(raw, parts)
-        if matched:
-            source = _merge_output_field_selection(source, filtered)
-            continue
-        root = parts[0]
-        if len(parts) == 1 and root in raw:
-            source[root] = raw[root]
-    return source
+    return available
 
 
 def _callable_accepts_kwarg(func: Any, name: str) -> bool:
@@ -1912,18 +1813,10 @@ def shape_public_tool_output(
         contract_state = resolve_output_contract({}, detail=detail)
     normalized_tool_name = str(tool_name or "").strip()
     public_out = result
-    rich_input = result
     if normalized_tool_name.lower() == "news":
         from .news import normalize_news_output
 
-        public_out = normalize_news_output(
-            public_out,
-            detail=contract_state.detail,
-        )
-        if output_fields and contract_state.detail != "full":
-            rich_input = normalize_news_output(result, detail="full")
-        else:
-            rich_input = public_out
+        public_out = normalize_news_output(result, detail=contract_state.detail)
     public_out = apply_public_output_profile(
         public_out,
         tool_name=normalized_tool_name,
@@ -1939,28 +1832,17 @@ def shape_public_tool_output(
         tool_name=normalized_tool_name,
         detail=contract_state.shape_detail,
     )
-    public_out = sanitize_json(public_out)
-    if output_fields:
-        rich_out = apply_public_output_profile(
-            rich_input,
-            tool_name=normalized_tool_name,
-            detail="full",
-        )
-        selection_source = _selection_source_with_targeted_rich_fields(
-            raw=sanitize_json(rich_input),
-            compact=public_out,
-            rich=sanitize_json(rich_out),
-            fields=output_fields,
-        )
-        return _select_output_fields(
-            selection_source,
-            output_fields,
-            tool_name=normalized_tool_name,
-        )
+
+    def fuller_forms() -> List[Dict[str, Any]]:
+        raw = normalize_news_output(result, detail="full") if normalized_tool_name.lower() == "news" else result
+        full = apply_public_output_profile(raw, tool_name=normalized_tool_name, detail="full")
+        return [sanitize_json(raw), sanitize_json(full)]
+
     return _select_output_fields(
-        public_out,
+        sanitize_json(public_out),
         output_fields,
         tool_name=normalized_tool_name,
+        fuller_forms=fuller_forms,
     )
 
 
