@@ -137,6 +137,14 @@ _ERROR_GUIDANCE: Dict[str, Dict[str, Any]] = {
         ),
         "related_tools": ["forecast_task_list"],
     },
+    "forecast_task_wait_timeout": {
+        "remediation": "The training goes on. Call forecast_task_wait again, or set a longer timeout_seconds.",
+        "related_tools": ["forecast_task_wait", "forecast_task_cancel"],
+    },
+    "forecast_training_cancelled": {
+        "remediation": "Submit the training again if you still need the model.",
+        "related_tools": ["forecast_train"],
+    },
     "forecast_task_cancel_failed": {
         "remediation": (
             "Use forecast_task_status to verify the task state, or forecast_task_list "

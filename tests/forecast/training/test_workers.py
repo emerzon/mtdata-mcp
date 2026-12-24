@@ -15,12 +15,12 @@ def _trainable_methods():
 
 def test_every_trainable_method_can_be_sent_to_a_worker(manager, monkeypatch):
     sent = []
-    monkeypatch.setattr(manager, "_run_heavy_task", lambda task_id, spec, timeout: sent.append(spec))
+    monkeypatch.setattr(manager, "_run_job", lambda task_id, spec: sent.append(pickle.loads(pickle.dumps(spec))))
     methods = _trainable_methods()
     for method in methods:
         manager.submit(training(method))
-    manager.shutdown(wait=True)
-    assert [pickle.loads(pickle.dumps(spec)).method for spec in sorted(sent, key=lambda s: s.method)] == methods
+    manager.shutdown()
+    assert sorted(spec.method for spec in sent) == methods
 
 
 def test_worker_trains_one_method_of_every_library(manager, store):

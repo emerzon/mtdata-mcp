@@ -227,6 +227,8 @@ def _should_isolate_forecast_operation(operation: str, payload: Optional[Dict[st
         return False
     if operation not in _FORECAST_ISOLATABLE_OPERATIONS:
         return False
+    if (payload or {}).get("async_mode"):
+        return False  # The training gets a process of its own, and ends with the program that starts it.
     mode = _forecast_process_isolation_mode()
     if mode == "off":
         return False

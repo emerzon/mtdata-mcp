@@ -27,14 +27,17 @@ def store(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def manager(store, tmp_path, monkeypatch):
-    manager = TaskManager(
-        max_workers=3, heavy_limit=1, store=store, job_store=JobStore(path=str(tmp_path / "jobs.sqlite")),
-    )
+def jobs(tmp_path):
+    return JobStore(path=str(tmp_path / "jobs.sqlite"))
+
+
+@pytest.fixture
+def manager(store, jobs, monkeypatch):
+    manager = TaskManager(max_workers=3, heavy_limit=1, store=store, job_store=jobs)
     manager._mp_context = Workers()
     monkeypatch.setattr(task_manager, "_global_manager", manager)
     yield manager
-    manager.shutdown(wait=True)
+    manager.shutdown()
 
 
 @pytest.fixture
@@ -57,6 +60,10 @@ def tools(market, manager, monkeypatch):
     return SimpleNamespace(
         generate=public(forecast_tools.forecast_generate, ForecastGenerateRequest, symbol="TEST", detail="standard"),
         train=public(forecast_tasks.forecast_train, forecast_tasks.ForecastTrainRequest, symbol="TEST"),
+        status=public(forecast_tasks.forecast_task_status, forecast_tasks.ForecastTaskStatusRequest),
         wait=public(forecast_tasks.forecast_task_wait, forecast_tasks.ForecastTaskWaitRequest, timeout_seconds=60),
+        cancel=public(forecast_tasks.forecast_task_cancel, forecast_tasks.ForecastTaskCancelRequest),
+        cancel_all=public(forecast_tasks.forecast_task_cancel_all, forecast_tasks.ForecastTaskCancelAllRequest),
+        tasks=lambda **settings: forecast_tasks.forecast_task_list(**settings, __cli_raw=True)["tasks"],
         models=lambda **settings: forecast_tasks.forecast_models_list(**settings, __cli_raw=True)["models"],
     )

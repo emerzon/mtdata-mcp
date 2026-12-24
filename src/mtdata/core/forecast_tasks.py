@@ -46,23 +46,9 @@ logger = logging.getLogger(__name__)
 
 DetailLevel = DetailLiteral
 _PUBLIC_TASK_ERROR_LIMIT = 1_000
-
-
-def _attach_time_field(
-    payload: Dict[str, Any],
-    field: str,
-    value: Any,
-    *,
-    detail: DetailLevel,
-) -> None:
-    iso_value = format_epoch_utc(value)
-    if iso_value is not None:
-        payload[field] = iso_value
-        if detail == "full":
-            payload[f"{field}_epoch"] = value
-        return
-    if value is not None:
-        payload[field] = value
+_FINAL = frozenset({"completed", "failed", "cancelled"})
+# Longest wait for trainings to stop after they were cancelled.
+_CANCEL_WAIT_SECONDS = 3.0
 
 
 def _days(value: Any) -> Optional[float]:
@@ -446,25 +432,6 @@ def _task_matches_filters(
     return True
 
 
-def _serialize_progress(progress: Any, *, detail: DetailLevel) -> Dict[str, Any]:
-    payload: Dict[str, Any] = {
-        "step": progress.step,
-        "total_steps": progress.total_steps,
-        "fraction": progress.fraction,
-    }
-    if progress.loss is not None:
-        payload["loss"] = progress.loss
-    if detail == "full":
-        if progress.eta_seconds is not None:
-            payload["eta_seconds"] = progress.eta_seconds
-        if progress.message:
-            payload["message"] = progress.message
-        metrics = getattr(progress, "metrics", None)
-        if metrics is not None:
-            payload["metrics"] = metrics
-    return payload
-
-
 def _serialize_model_handle(
     handle: Any,
     *,
@@ -675,75 +642,6 @@ def _recent_completed_model_tasks(
     return rows
 
 
-def _task_runtime_payload(
-    task: Any,
-    runtime: Optional[Dict[str, Any]],
-    *,
-    detail: DetailLevel,
-) -> Dict[str, Any]:
-    if not isinstance(runtime, dict):
-        return {}
-    task_id = str(getattr(task, "task_id", "") or "")
-    out: Dict[str, Any] = {}
-    training_category = None
-    try:
-        info = _get_registry().get_method_info(str(getattr(task, "method", "") or ""))
-        if isinstance(info, dict):
-            training_category = str(info.get("training_category") or "").strip().lower() or None
-    except Exception:
-        training_category = None
-    if training_category:
-        out["training_category"] = training_category
-        if detail == "full":
-            out["worker_type"] = "heavy" if training_category == "heavy" else "light"
-    queue_positions = runtime.get("queue_positions")
-    if isinstance(queue_positions, dict) and task_id in queue_positions:
-        out["queue_position"] = queue_positions.get(task_id)
-    heavy_task_ids = runtime.get("heavy_task_ids")
-    if isinstance(heavy_task_ids, list) and task_id in heavy_task_ids:
-        out["worker_pool"] = "heavy"
-        if detail == "full":
-            out["worker_type"] = "heavy"
-    elif getattr(task, "status", None) == "running":
-        out["worker_pool"] = "light"
-        if detail == "full":
-            out.setdefault("worker_type", "light")
-    return out
-
-
-def _compact_task_runtime(runtime: Dict[str, Any]) -> Dict[str, Any]:
-    workers = runtime.get("workers")
-    queue = runtime.get("queue")
-    queue_out = dict(queue) if isinstance(queue, dict) else queue
-    if isinstance(queue_out, dict):
-        queue_out.pop("status_counts", None)
-    return {
-        key: value
-        for key, value in {
-            "workers": workers,
-            "queue": queue_out,
-        }.items()
-        if value not in (None, {}, [])
-    }
-
-
-def _is_orphaned_task_error(value: Any) -> bool:
-    text = str(value or "").strip().lower()
-    return "process restart" in text and "orphaned" in text
-
-
-def _attach_task_failure_guidance(payload: Dict[str, Any], error: Any) -> None:
-    if not _is_orphaned_task_error(error):
-        return
-    payload["error_code"] = "forecast_task_orphaned"
-    payload["failure_reason"] = "submitting_process_terminated"
-    payload["remediation"] = (
-        "Resubmit from an interactive mtdata-cli shell, an MCP server, or the Web "
-        "API and keep that process running until the task reaches a terminal status."
-    )
-    payload["related_tools"] = ["forecast_train", "forecast_task_wait"]
-
-
 def _public_task_error(value: Any) -> str:
     """Project current and legacy task diagnostics to a concise public summary."""
     from ..forecast.task_manager import scrub_local_paths
@@ -763,6 +661,22 @@ def _task_error_type(value: Any) -> Optional[str]:
     return match.group(1) if match else None
 
 
+def _failure_guidance(error: str) -> Dict[str, Any]:
+    """What to do about a training that failed."""
+    from ..forecast.job_store import ABANDONED
+
+    if error == ABANDONED:
+        return {
+            "error_code": "forecast_task_orphaned",
+            "remediation": (
+                "Submit the training again from a program that stays open until it has finished: an interactive "
+                "mtdata-cli shell, an MCP server, or the Web API."
+            ),
+            "related_tools": ["forecast_train", "forecast_task_wait"],
+        }
+    return {"remediation": "Correct the reported training parameters or dependency issue, then resubmit the task."}
+
+
 def _mark_terminal_task_failure(payload: Dict[str, Any], task: Any) -> None:
     if task.status == "failed":
         payload.update(
@@ -777,50 +691,59 @@ def _mark_terminal_task_failure(payload: Dict[str, Any], task: Any) -> None:
             {
                 "success": False,
                 "error_code": "forecast_training_cancelled",
-                "error": "Forecast training was cancelled.",
+                "error": task.error or "Forecast training was cancelled.",
             }
         )
 
 
-def _task_status_payload(
-    task: Any,
-    *,
-    detail: DetailLevel,
-    runtime: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
-    payload: Dict[str, Any] = {
-        "success": True,
-        "detail": detail,
+def _task_payload(task: Any, *, detail: DetailLevel, runtime: Dict[str, Any]) -> Dict[str, Any]:
+    """What every task tool says about a job."""
+    running_since = task.started_at or task.created_at
+    payload = {
         "task_id": task.task_id,
         "method": task.method,
         "adapter_method": _adapter_method(task.method),
         "data_scope": task.data_scope,
         "status": task.status,
+        "stage": task.stage if task.status == "running" else None,
+        "queue_position": runtime.get("queue_positions", {}).get(task.task_id),
+        "elapsed_seconds": round((task.completed_at or time.time()) - running_since, 1),
+        "cancel_requested": task.cancel_requested,
         "timezone": "UTC",
-        "cancel_requested": bool(getattr(task, "cancel_requested", False)),
+        "created_at": format_epoch_utc(task.created_at),
+        "started_at": format_epoch_utc(task.started_at),
+        "completed_at": format_epoch_utc(task.completed_at),
+        "pid": task.pid,
+        "training_category": _training_category(task.method),
+        "params_hash": task.params_hash if detail == "full" else None,
     }
-    _attach_time_field(payload, "created_at", getattr(task, "created_at", None), detail=detail)
-    _attach_time_field(payload, "started_at", getattr(task, "started_at", None), detail=detail)
-    _attach_time_field(payload, "completed_at", getattr(task, "completed_at", None), detail=detail)
-    _attach_time_field(payload, "heartbeat_at", getattr(task, "heartbeat_at", None), detail=detail)
-    pid = getattr(task, "pid", None)
-    if pid is not None:
-        payload["pid"] = pid
-
-    if detail != "full" and payload.get("started_at") == payload.get("created_at"):
-        payload.pop("started_at", None)
-
-    if task.progress is not None:
-        payload["progress_fraction"] = task.progress.fraction
-        if detail == "full":
-            payload["progress"] = _serialize_progress(task.progress, detail=detail)
-    payload.update(_task_runtime_payload(task, runtime, detail=detail))
-
-    if task.status == "completed" and task.result is not None:
+    if task.result is not None:
         payload["model_id"] = task.result.model_id
         payload.update(_model_store_state_payload(task.result, detail=detail))
         if detail == "full":
-            payload["produced_model_ids"] = [task.result.model_id]
+            payload["result"] = _serialize_model_handle(task.result, detail="full")
+    return {key: value for key, value in payload.items() if value is not None}
+
+
+def _training_category(method: Any) -> Optional[str]:
+    try:
+        return str(_get_registry().get_method_info(str(method))["training_category"])
+    except Exception:
+        return None
+
+
+def _task_not_found(task_id: str, *, operation: str) -> Dict[str, Any]:
+    return {
+        **build_error_payload(f"Task '{task_id}' not found.", code="forecast_task_not_found", operation=operation),
+        "task_id": task_id,
+    }
+
+
+def _task_status_payload(task: Any, *, detail: DetailLevel, runtime: Dict[str, Any]) -> Dict[str, Any]:
+    payload: Dict[str, Any] = {
+        "success": True, "detail": detail, **_task_payload(task, detail=detail, runtime=runtime),
+    }
+    if task.status == "completed" and task.result is not None:
         store_status = str(payload.get("model_store_status") or "unknown")
         model_reusable = store_status == "present"
         payload["model_reusable"] = model_reusable
@@ -842,9 +765,6 @@ def _task_status_payload(
                 "Training completed, but model availability could not be verified. "
                 "Check forecast_task_status again before reusing this model."
             )
-        if detail == "full":
-            payload["result"] = _serialize_model_handle(task.result, detail="full")
-
     if task.status == "failed" and task.error:
         public_error = _public_task_error(task.error)
         payload["task_error"] = public_error
@@ -852,80 +772,18 @@ def _task_status_payload(
         error_type = _task_error_type(public_error)
         if error_type:
             payload["task_error_type"] = error_type
-        payload.setdefault(
-            "remediation",
-            "Correct the reported training parameters or dependency issue, then resubmit the task.",
-        )
-        _attach_task_failure_guidance(payload, public_error)
-
+        payload.update(_failure_guidance(public_error))
     if detail == "full":
-        if runtime:
-            payload["runtime"] = {
-                "workers": runtime.get("workers"),
-                "queue": runtime.get("queue"),
-            }
-        params_hash = getattr(task, "params_hash", None)
-        if params_hash:
-            payload["params_hash"] = params_hash
-
+        payload["runtime"] = {key: runtime.get(key) for key in ("workers", "queue")}
     return payload
 
 
-def _task_list_item_payload(
-    task: Any,
-    *,
-    detail: DetailLevel,
-    runtime: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
-    started_at = getattr(task, "started_at", None)
-    payload: Dict[str, Any] = {
-        "task_id": task.task_id,
-        "method": task.method,
-        "adapter_method": _adapter_method(task.method),
-        "data_scope": task.data_scope,
-        "status": task.status,
-        "timezone": "UTC",
-        "cancel_requested": bool(getattr(task, "cancel_requested", False)),
-    }
-    _attach_time_field(payload, "created_at", getattr(task, "created_at", None), detail=detail)
-    _attach_time_field(payload, "started_at", started_at, detail=detail)
-    _attach_time_field(payload, "heartbeat_at", getattr(task, "heartbeat_at", None), detail=detail)
-    completed_at = getattr(task, "completed_at", None)
-    elapsed_start = started_at or getattr(task, "created_at", None)
-    elapsed_end = completed_at or time.time()
-    if elapsed_start is not None:
-        payload["elapsed_seconds"] = round(
-            max(0.0, float(elapsed_end) - float(elapsed_start)),
-            3,
-        )
-    pid = getattr(task, "pid", None)
-    if pid is not None:
-        payload["pid"] = pid
-    if task.progress is not None:
-        payload["progress_fraction"] = task.progress.fraction
-    if detail != "full" and payload.get("started_at") == payload.get("created_at"):
-        payload.pop("started_at", None)
-    payload.update(_task_runtime_payload(task, runtime, detail=detail))
-    if task.result is not None:
-        payload["model_id"] = task.result.model_id
-        payload.update(_model_store_state_payload(task.result, detail=detail))
-        if detail == "full":
-            payload["produced_model_ids"] = [task.result.model_id]
+def _task_list_item_payload(task: Any, *, detail: DetailLevel, runtime: Dict[str, Any]) -> Dict[str, Any]:
+    payload = _task_payload(task, detail=detail, runtime=runtime)
     if task.error:
-        public_error = _public_task_error(task.error)
-        payload["error"] = public_error
-        _attach_task_failure_guidance(payload, public_error)
-
-    if detail == "full":
-        _attach_time_field(payload, "completed_at", completed_at, detail=detail)
-        params_hash = getattr(task, "params_hash", None)
-        if params_hash:
-            payload["params_hash"] = params_hash
-        if task.progress is not None:
-            payload["progress"] = _serialize_progress(task.progress, detail="full")
-        if task.result is not None:
-            payload["result"] = _serialize_model_handle(task.result, detail="full")
-
+        payload["error"] = _public_task_error(task.error)
+        if task.status == "failed":
+            payload.update(_failure_guidance(payload["error"]))
     return payload
 
 
@@ -1016,8 +874,7 @@ def forecast_train(request: ForecastTrainRequest) -> Dict[str, Any]:
         )
         task_id, submitted = tm.submit(spec)
         task = tm.get_status(task_id)
-        terminal = {"completed", "failed", "cancelled"}
-        while request.wait and (task is None or task.status not in terminal):
+        while request.wait and (task is None or task.status not in _FINAL):
             task = tm.wait_for_status(task_id, timeout_seconds=30.0)
             if task is None:
                 break
@@ -1039,7 +896,7 @@ def forecast_train(request: ForecastTrainRequest) -> Dict[str, Any]:
             payload["symbol_requested"] = request.symbol
         if request.wait:
             payload["foreground_wait"] = True
-        if task.status in terminal:
+        if task.status in _FINAL:
             _mark_terminal_task_failure(payload, task)
             return payload
         state = "running" if task.status == "running" else "queued"
@@ -1078,14 +935,7 @@ def forecast_task_status(request: ForecastTaskStatusRequest) -> Dict[str, Any]:
         tm = _get_task_manager()
         task = tm.get_status(request.task_id)
         if task is None:
-            out = build_error_payload(
-                f"Task '{request.task_id}' not found.",
-                code="forecast_task_not_found",
-                operation="forecast_task_status",
-            )
-            out["detail"] = detail_mode
-            out["task_id"] = request.task_id
-            return out
+            return _task_not_found(request.task_id, operation="forecast_task_status")
         return _task_status_payload(
             task,
             detail=detail_mode,
@@ -1103,28 +953,31 @@ def forecast_task_status(request: ForecastTaskStatusRequest) -> Dict[str, Any]:
 
 @mcp.tool()
 def forecast_task_cancel(request: ForecastTaskCancelRequest) -> Dict[str, Any]:
-    """Cancel a running forecast training task."""
+    """Cancel a forecast training task that waits or runs, also one of another program."""
     def _execute() -> Dict[str, Any]:
         tm = _get_task_manager()
-        result = tm.cancel(request.task_id)
-        result["success"] = bool(result["cancel_requested"])
-        if result["cancel_requested"]:
-            result["message"] = (
-                "Task cancellation requested."
-                if not result["terminated"]
-                else "Task cancellation requested and worker terminated."
-            )
-        else:
-            out = build_error_payload(
-                "Task could not be cancelled.",
+        task = tm.get_status(request.task_id)
+        if task is None:
+            return _task_not_found(request.task_id, operation="forecast_task_cancel")
+        if task.status in _FINAL:
+            return build_error_payload(
+                f"The training has already ended: {task.status}.",
                 code="forecast_task_cancel_failed",
                 operation="forecast_task_cancel",
+                details={"task_id": request.task_id, "status": task.status},
             )
-            for key in ("task_id", "cancel_requested", "terminated", "status"):
-                if key in result:
-                    out[key] = result[key]
-            return out
-        return result
+        tm.cancel(request.task_id)
+        task = tm.wait_for_status(request.task_id, timeout_seconds=_CANCEL_WAIT_SECONDS, poll_interval=0.05)
+        status = task.status if task is not None else "not_found"
+        if status in ("pending", "running"):
+            status, message = "cancelling", (
+                "The program that runs this training has been asked to stop it. forecast_task_wait tells when it has."
+            )
+        elif status == "cancelled":
+            message = "The training was cancelled."
+        else:
+            message = f"The training ended before it could be cancelled: {status}."
+        return {"success": True, "task_id": request.task_id, "status": status, "message": message}
 
     return run_logged_operation(
         logger,
@@ -1136,10 +989,10 @@ def forecast_task_cancel(request: ForecastTaskCancelRequest) -> Dict[str, Any]:
 
 @mcp.tool()
 def forecast_task_cancel_all(request: ForecastTaskCancelAllRequest) -> Dict[str, Any]:
-    """Preview or cancel matching non-terminal forecast training tasks.
+    """Preview or cancel matching forecast training tasks that wait or run.
 
-    ``cancel_requested`` counts accepted requests. ``cancelled`` counts tasks
-    confirmed cancelled, excluding workers still stopping or already finished.
+    ``cancelled`` counts tasks that have ended by it, ``active_remaining`` those
+    that are still stopping.
     """
     def _execute() -> Dict[str, Any]:
         status_value = str(request.status_filter or "all").strip().lower()
@@ -1175,36 +1028,15 @@ def forecast_task_cancel_all(request: ForecastTaskCancelAllRequest) -> Dict[str,
             }
             for task in tasks
         ]
-        results = []
-        terminal = {"completed", "failed", "cancelled"}
         if not request.dry_run:
             for task in tasks:
-                results.append(tm.cancel(task.task_id))
-            wait_deadline = time.monotonic() + 2.0
-            for match, result in zip(matches, results, strict=True):
-                if result.get("cancel_requested") and result.get("status") not in terminal:
-                    latest = tm.wait_for_status(
-                        match["task_id"],
-                        timeout_seconds=max(0.0, wait_deadline - time.monotonic()),
-                        poll_interval=0.05,
-                    )
-                    result["status"] = latest.status if latest is not None else "not_found"
-                result["terminal"] = result.get("status") in terminal
-                match["cancel_requested"] = bool(result.get("cancel_requested"))
-                if result["terminal"] or result.get("status") in {"pending", "running", "not_found"}:
-                    match["status"] = result["status"]
-        cancelled_ids = {item["task_id"] for item in results if item.get("status") == "cancelled"}
-        matched_by_status = {
-            candidate: sum(task.status == candidate for task in tasks)
-            for candidate in ("pending", "running")
-        }
-        cancelled_by_status = {
-            candidate: sum(
-                task.status == candidate and task.task_id in cancelled_ids
-                for task in tasks
-            )
-            for candidate in ("pending", "running")
-        }
+                tm.cancel(task.task_id)
+            deadline = time.monotonic() + _CANCEL_WAIT_SECONDS
+            for match in matches:
+                latest = tm.wait_for_status(
+                    match["task_id"], timeout_seconds=max(0.0, deadline - time.monotonic()), poll_interval=0.05,
+                )
+                match["status"] = latest.status if latest is not None else "not_found"
         out = {
             "success": True,
             "dry_run": bool(request.dry_run),
@@ -1213,35 +1045,14 @@ def forecast_task_cancel_all(request: ForecastTaskCancelAllRequest) -> Dict[str,
             "data_scope": request.data_scope,
             "since_minutes": request.since_minutes,
             "matched": len(matches),
-            "cancel_requested": sum(bool(item.get("cancel_requested")) for item in results),
-            "cancelled": len(cancelled_ids),
-            "matched_by_status": matched_by_status,
-            "cancelled_by_status": cancelled_by_status,
+            "cancelled": sum(match["status"] == "cancelled" for match in matches),
             "tasks": matches,
-            "results": results,
         }
         if not request.dry_run:
-            refused = [
-                item["task_id"] for item in results
-                if not item["terminal"] and (not item.get("cancel_requested") or item.get("status") == "not_found")
-            ]
-            out["cancellation_complete"] = all(item["terminal"] for item in results)
-            out["active_remaining"] = sum(
-                not item["terminal"] and item.get("status") != "not_found" for item in results
-            )
-            if refused:
-                out.update(build_error_payload(
-                    "Cancellation could not be confirmed for all matching tasks.",
-                    code="forecast_task_cancel_failed",
-                    operation="forecast_task_cancel_all",
-                    details={"unconfirmed_task_ids": refused},
-                    remediation="Check forecast_task_status for each unconfirmed task.",
-                ))
-                out["partial_failure"] = len(refused) < len(results)
-            elif out["active_remaining"]:
+            out["active_remaining"] = sum(match["status"] in ("pending", "running") for match in matches)
+            if out["active_remaining"]:
                 out["remediation"] = (
-                    "Cancellation is still finishing for active_remaining tasks; "
-                    "use forecast_task_wait or forecast_task_status before restarting work."
+                    "Some trainings are still stopping. forecast_task_wait tells when they have ended."
                 )
         return out
 
@@ -1263,21 +1074,14 @@ def forecast_task_wait(request: ForecastTaskWaitRequest) -> Dict[str, Any]:
         tm = _get_task_manager()
         task = tm.wait_for_status(request.task_id, timeout_seconds=request.timeout_seconds)
         if task is None:
-            out = build_error_payload(
-                f"Task '{request.task_id}' not found.",
-                code="forecast_task_not_found",
-                operation="forecast_task_wait",
-            )
-            out["detail"] = detail_mode
-            out["task_id"] = request.task_id
-            return out
+            return _task_not_found(request.task_id, operation="forecast_task_wait")
         payload = _task_status_payload(
             task,
             detail=detail_mode,
             runtime=tm.runtime_snapshot(),
         )
         payload["wait_timeout_seconds"] = request.timeout_seconds
-        if task.status not in {"completed", "failed", "cancelled"}:
+        if task.status not in _FINAL:
             payload["task_status"] = task.status
             payload["status"] = "timeout"
             payload["success"] = False
@@ -1385,16 +1189,10 @@ def forecast_task_list(
         }
         if filters or detail_mode == "full":
             out["filters"] = filters
-        runtime_out = (
-            {
-                "workers": runtime.get("workers"),
-                "queue": runtime.get("queue"),
-            }
-            if detail_mode == "full"
-            else _compact_task_runtime(runtime)
-        )
-        if runtime_out:
-            out["runtime"] = runtime_out
+        queue = dict(runtime.get("queue") or {})
+        if detail_mode != "full":
+            queue.pop("status_counts", None)
+        out["runtime"] = {"workers": runtime.get("workers"), "queue": queue}
         if not items:
             if status_filter != "all":
                 out["message"] = f"No forecast tasks matched status_filter={status_filter!r}."

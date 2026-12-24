@@ -1,3 +1,4 @@
+from dataclasses import replace
 from inspect import unwrap
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -5,10 +6,12 @@ from unittest.mock import Mock, patch
 import pytest
 
 from mtdata.core import forecast_tasks as tasks
+from mtdata.forecast.interface import TrainedModelHandle
+from mtdata.forecast.job_store import TrainingJob
 
 
-def _task(name, status="running", created_at=1000.0):
-    return SimpleNamespace(task_id=name, method="m", data_scope="s", status=status, created_at=created_at)
+def _task(name, status="running", created_at=1000.0, **values):
+    return replace(TrainingJob(name, "m", "s", "h", status, created_at), **values)
 
 
 @pytest.fixture
@@ -22,32 +25,16 @@ def _cancel(**kwargs):
     return unwrap(tasks.forecast_task_cancel_all)(tasks.ForecastTaskCancelAllRequest(dry_run=False, **kwargs))
 
 
-def test_rejected_cancellation_stays_in_batch_results(manager):
-    manager.list_tasks.return_value = [_task("queued", "pending"), _task("busy")]
-    manager.cancel.side_effect = [
-        {"task_id": "queued", "cancel_requested": True, "status": "cancelled"},
-        {"task_id": "busy", "cancel_requested": False, "status": "not_cancelled"},
-    ]
-    result = _cancel()
-    assert result["success"] is False
-    assert result["partial_failure"] is True
-    assert result["cancellation_complete"] is False
-    assert result["cancelled"] == 1
-    assert result["active_remaining"] == 1
-    assert [item["task_id"] for item in result["results"]] == ["queued", "busy"]
-    assert result["details"]["unconfirmed_task_ids"] == ["busy"]
-
-
 @pytest.mark.parametrize("status", ["running", "completed", "failed", "cancelled"])
 def test_cancellation_request_is_not_a_confirmed_cancellation(manager, status):
     manager.list_tasks.return_value = [_task("worker", "pending")]
-    manager.cancel.return_value = {"task_id": "worker", "cancel_requested": True, "status": "cancelling"}
     manager.wait_for_status.return_value = _task("worker", status)
     result = _cancel()
-    assert result["cancel_requested"] == 1
-    assert result["cancelled"] == result["cancelled_by_status"]["pending"] == int(status == "cancelled")
+    manager.cancel.assert_called_once_with("worker")
+    assert result["cancelled"] == int(status == "cancelled")
     assert result["tasks"][0]["status"] == status
     assert result["active_remaining"] == int(status == "running")
+    assert ("forecast_task_wait" in result.get("remediation", "")) == (status == "running")
 
 
 def test_recent_cancellation_freezes_inclusive_window_and_excludes_unknown_clocks(manager, monkeypatch):
@@ -171,10 +158,11 @@ def test_task_state_requires_both_artifact_and_metadata(monkeypatch, tmp_path, m
 
 
 def _train(manager, status):
-    task = _task("fast", status)
-    task.progress = None
-    task.error = "training failed" if status == "failed" else None
-    task.result = SimpleNamespace(model_id="mlf_rf/TEST_H1/id") if status == "completed" else None
+    task = _task(
+        "fast", status or "running",
+        error="training failed" if status == "failed" else None,
+        result=TrainedModelHandle("mlf_rf/TEST_H1/id", "mlf_rf", "TEST_H1", "id", 1000.0) if status == "completed" else None,
+    )
     manager.submit.return_value = ("fast", False)
     manager.get_status.return_value = task if status else None
     with (
@@ -217,9 +205,7 @@ def test_training_checks_support_before_connecting_or_queuing(manager):
 
 
 def test_training_submits_the_canonical_catalog_method(manager):
-    task = _task("canonical")
-    task.method = "mlf_rf"
-    task.progress = None
+    task = _task("canonical", method="mlf_rf")
     manager.submit.return_value = ("canonical", True)
     manager.get_status.return_value = task
     with (

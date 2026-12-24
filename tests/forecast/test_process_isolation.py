@@ -67,6 +67,15 @@ def test_should_isolate_all_forecast_operations(monkeypatch):
     )
 
 
+def test_background_training_does_not_start_in_a_child_that_ends_with_the_answer(monkeypatch):
+    monkeypatch.setenv(core_forecast._FORECAST_PROCESS_ISOLATION_ENV, "all")
+    monkeypatch.delenv(core_forecast._FORECAST_PROCESS_CHILD_ENV, raising=False)
+
+    assert not core_forecast._should_isolate_forecast_operation(
+        "forecast_generate", {"method": "mlf_rf", "async_mode": True}
+    )
+
+
 def test_should_not_isolate_inside_child(monkeypatch):
     monkeypatch.setenv("MTDATA_FORECAST_PROCESS_ISOLATION", "all")
     monkeypatch.setenv("MTDATA_FORECAST_PROCESS_CHILD", "1")

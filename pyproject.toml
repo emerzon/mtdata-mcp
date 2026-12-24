@@ -47,6 +47,8 @@ dependencies = [
     "cachetools>=7.0.1",
     # Compares installed versions with the needed ones.
     "packaging>=24.0",
+    # Tells whether the program that owns a training still runs.
+    "psutil>=7.0",
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",

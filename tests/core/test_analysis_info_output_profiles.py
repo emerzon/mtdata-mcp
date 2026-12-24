@@ -380,7 +380,7 @@ def test_task_list_compact_keeps_actionable_task_state() -> None:
         "detail": "compact",
         "count": 1,
         "row_key": "tasks",
-        "runtime": {"workers": {"active_futures": 0}},
+        "runtime": {"workers": {"light_limit": 4}},
         "pagination": {"has_more": False, "returned": 1, "total": 1},
         "tasks": [
             {
@@ -392,10 +392,8 @@ def test_task_list_compact_keeps_actionable_task_state() -> None:
                 "timezone": "UTC",
                 "cancel_requested": False,
                 "created_at": "2026-08-29T01:00:00Z",
-                "heartbeat_at": "2026-08-29T01:00:03Z",
                 "elapsed_seconds": 3,
                 "pid": 123,
-                "progress_fraction": 1.0,
                 "model_id": "mlf_rf/EURUSD_H1/123",
                 "model_store_status": "present",
             }
@@ -423,7 +421,7 @@ def test_task_list_compact_keeps_actionable_task_state() -> None:
                 "method": "mlf_rf",
                 "data_scope": "EURUSD_H1",
                 "status": "completed",
-                "progress_fraction": 1.0,
+                "elapsed_seconds": 3,
                 "model_id": "mlf_rf/EURUSD_H1/123",
                 "model_store_status": "present",
             }

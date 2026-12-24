@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import multiprocessing
+import os
+import sys
 import time
 from typing import Any
 
@@ -32,6 +34,7 @@ class MadeUp(ForecastMethod):
     PARAMS = [
         {"name": "seconds", "type": "float", "description": "How long the training takes."},
         {"name": "error", "type": "str", "description": "What the training fails with."},
+        {"name": "exit_code", "type": "int", "description": "Ends the worker without a word."},
         {"name": "seasonality", "type": "int", "description": "Bars after which the pattern repeats."},
     ]
     name = "made_up"
@@ -42,8 +45,11 @@ class MadeUp(ForecastMethod):
 
     def train(self, series, horizon, seasonality, params, *, progress_callback=None, **kwargs: Any) -> TrainResult:
         if progress_callback:
-            progress_callback(TrainingProgress(step=0, total_steps=2))
+            progress_callback(TrainingProgress(step=0, total_steps=2, message="fitting"))
         time.sleep(float(params.get("seconds", 0)))
+        if "exit_code" in params:
+            print("a last word", file=sys.stderr)
+            os._exit(params["exit_code"])
         if params.get("error"):
             raise RuntimeError(params["error"])
         return TrainResult(self.serialize_artifact(float(series.mean())), params_used=dict(params))

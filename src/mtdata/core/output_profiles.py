@@ -739,7 +739,9 @@ def _compact_task_payload(payload: MutableMapping[str, Any]) -> None:
                 "method",
                 "model_id",
                 "model_store_status",
-                "progress_fraction",
+                "stage",
+                "elapsed_seconds",
+                "queue_position",
                 "status",
                 "task_id",
             }

@@ -185,18 +185,13 @@ Concurrency caps and on-disk cache used by `forecast_train` / `forecast_task_*` 
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `MTDATA_TRAIN_WORKERS` | `4` | Maximum number of background training threads in the shared executor. |
-| `MTDATA_HEAVY_LIMIT` | `1` | Number of heavyweight (e.g. neural / foundation) training jobs allowed to run concurrently. Other jobs queue on the executor. |
-| `MTDATA_FORECAST_JOBS_DB` | `~/.mtdata/forecast/jobs.sqlite` | SQLite registry for task status, progress, heartbeat, cancellation, and recovery across process restarts. |
-| `MTDATA_TRAIN_TIMEOUT_INSTANT_SECONDS` | `30` | Timeout for methods categorized as instant. Values below 1 second are clamped to 1. |
-| `MTDATA_TRAIN_TIMEOUT_FAST_SECONDS` | `120` | Timeout for methods categorized as fast. |
-| `MTDATA_TRAIN_TIMEOUT_MODERATE_SECONDS` | `600` | Timeout for methods categorized as moderate. |
-| `MTDATA_TRAIN_TIMEOUT_HEAVY_SECONDS` | `1800` | Timeout for methods categorized as heavy, such as neural / foundation training. |
-| `MTDATA_FORECAST_HEARTBEAT_SECONDS` | `2` | Heartbeat interval used by heavy-process training jobs. Values below 0.5 seconds are clamped. |
-| `MTDATA_FORECAST_ORPHAN_STALE_SECONDS` | `30` | Minimum heartbeat age before recovery may fail an active task whose worker PID is no longer alive. Values below 5 seconds are clamped. |
-| `MTDATA_FORECAST_CANCEL_GRACE_SECONDS` | `3` | Grace period after cancellation before a still-running heavy worker is terminated. Values below 0.1 seconds are clamped. |
-| `MTDATA_FORECAST_SWEEPER_SECONDS` | `60` | Interval for cleaning completed task records and expired model artifacts. Values below 5 seconds are clamped. |
-| `MTDATA_FORECAST_TASK_TTL_SECONDS` | `86400` | Retention for terminal task records, including bounded failure diagnostics. Values below 60 seconds are clamped. |
+| `MTDATA_TRAIN_WORKERS` | `4` | How many trainings each program runs at the same time. Each one is a process of its own. More of them wait in a queue. |
+| `MTDATA_HEAVY_LIMIT` | `1` | The same for methods of the category heavy, which have a queue of their own. |
+| `MTDATA_FORECAST_JOBS_DB` | `~/.mtdata/forecast/jobs.sqlite` | List of the training jobs of all programs. A job belongs to the program that submitted it and ends with it. |
+| `MTDATA_TRAIN_TIMEOUT_FAST_SECONDS` | `120` | Longest training for methods of the category fast, such as `mlf_rf` and `skt_theta`. Values below 1 count as 1. |
+| `MTDATA_TRAIN_TIMEOUT_MODERATE_SECONDS` | `600` | The same for the category moderate, such as `sf_autoarima`. |
+| `MTDATA_TRAIN_TIMEOUT_HEAVY_SECONDS` | `1800` | The same for the category heavy. |
+| `MTDATA_FORECAST_TASK_TTL_SECONDS` | `86400` | How long the list keeps jobs that have ended. Values below 60 count as 60. |
 | `MTDATA_MODEL_STORE` | `~/.mtdata/models` | Root directory used by the model store. Trained models are keyed by `method/data_scope/params_hash`. |
 | `MTDATA_MODEL_TTL_DAYS` | `7` | Cached model idle expiry in days since last use. Idle models are evicted on access; frequently used models do not expire by age. |
 

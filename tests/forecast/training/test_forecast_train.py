@@ -11,10 +11,10 @@ import pytest
 ])
 def test_training_uses_the_requested_part_of_the_history(tools, market, monkeypatch, manager, window):
     sent = []
-    monkeypatch.setattr(manager, "_run_heavy_task", lambda task_id, spec, timeout: sent.append(spec))
+    monkeypatch.setattr(manager, "_run_job", lambda task_id, spec: sent.append(spec))
     asked = {key: value for key, value in window.items() if key != "mode"}
     answer = tools.train(method="made_up", **asked)
-    manager.shutdown(wait=True)
+    manager.shutdown()
     assert answer["training_window"] == sent[0].window == window
     expected = market("TEST", "H1", asked.pop("lookback", 1000), **asked)
     assert sent[0].series.tolist() == expected["close"].tolist()

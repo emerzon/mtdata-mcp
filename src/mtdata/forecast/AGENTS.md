@@ -70,8 +70,9 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 |------|---------|
 | `common.py` | Time normalization utilities (**DO NOT re-normalize**) |
 | `exceptions.py` | Forecast-specific exceptions |
-| `job_store.py` | Durable SQLite-backed training task registry (`MTDATA_FORECAST_JOBS_DB`) |
-| `task_manager.py` | Durable training runtime: light thread workers, heavy subprocess workers, cancellation, sweeper |
+| `training.py` | What a training learns from, and the identity of the model. `forecast_generate`, `forecast_train` and the workers share it |
+| `job_store.py` | List of the training jobs of all programs (`MTDATA_FORECAST_JOBS_DB`). A job belongs to the program that submitted it |
+| `task_manager.py` | Trainings of this program: queue, one process per training, time limit, cancellation |
 | `target_builder.py` | Forecast target construction |
 | `series_traits.py` | Whether a history wanders like prices, and whether it repeats itself after a season |
 

@@ -1,4 +1,8 @@
-"""Durable SQLite-backed registry for forecast training tasks."""
+"""The list of training jobs, in an SQLite file that all programs share.
+
+A job belongs to the program that submitted it, and ends with it. Other programs may read a job, cancel it
+while it waits, ask for a running one to be stopped, and close it when its program is gone.
+"""
 
 from __future__ import annotations
 
@@ -9,13 +13,19 @@ import sqlite3
 import threading
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Literal, Optional
+
+import psutil
+
+from .interface import TrainedModelHandle
 
 logger = logging.getLogger(__name__)
 
 JobStatus = Literal["pending", "running", "completed", "failed", "cancelled"]
+FINAL_STATUSES = frozenset({"completed", "failed", "cancelled"})
+ABANDONED = "The program that ran this training has ended."
 
 _DEFAULT_DB_PATH = os.path.join(
     os.path.expanduser("~"),
@@ -30,26 +40,41 @@ def _env_db_path() -> str:
 
 
 @dataclass(frozen=True)
-class JobRecord:
+class TrainingJob:
+    """What the list says about a training."""
+
     task_id: str
     method: str
     data_scope: str
     params_hash: str
     status: JobStatus
     created_at: float
-    progress_payload: Optional[Dict[str, Any]] = None
-    result_payload: Optional[Dict[str, Any]] = None
+    owner_pid: Optional[int] = None
+    owner_started: Optional[float] = None
+    stage: Optional[str] = None
+    result: Optional[TrainedModelHandle] = None
     error: Optional[str] = None
     pid: Optional[int] = None
-    heartbeat_at: Optional[float] = None
     cancel_requested: bool = False
-    model_id: Optional[str] = None
     started_at: Optional[float] = None
     completed_at: Optional[float] = None
 
 
+def _program_runs(job: TrainingJob) -> bool:
+    """Whether the program that submitted a job still runs."""
+    # Jobs from older versions name only their worker. Its ID may belong to another process by now.
+    pid = job.owner_pid or job.pid
+    try:
+        started = psutil.Process(pid).create_time() if pid else None
+    except psutil.NoSuchProcess:
+        return False
+    except psutil.AccessDenied:
+        return True
+    return started is not None and (job.owner_started is None or abs(started - job.owner_started) < 1)
+
+
 class JobStore:
-    """Persist training task state across process restarts."""
+    """Keeps training jobs for all programs of this user."""
 
     def __init__(self, path: Optional[str] = None) -> None:
         self._path = Path(path) if path else Path(_env_db_path())
@@ -76,20 +101,22 @@ class JobStore:
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
-        conn = sqlite3.connect(str(self._path), timeout=30.0)
-        conn.row_factory = sqlite3.Row
-        try:
-            yield conn
-            conn.commit()
-        except Exception:
-            conn.rollback()
-            raise
-        finally:
-            conn.close()
+        with self._lock:
+            conn = sqlite3.connect(str(self._path), timeout=30.0)
+            conn.row_factory = sqlite3.Row
+            try:
+                yield conn
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
 
     def _init_db(self) -> None:
-        with self._lock, self._connect() as conn:
+        with self._connect() as conn:
             conn.execute("PRAGMA journal_mode=WAL")
+            # Only older versions, which may use the same file, need heartbeat_at and model_id.
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS jobs (
@@ -130,7 +157,14 @@ class JobStore:
                 raise sqlite3.DatabaseError(
                     f"database corruption detected by quick_check: {integrity_result}"
                 )
-            conn.commit()
+            known = {row["name"] for row in conn.execute("PRAGMA table_info(jobs)")}
+            for column in ("owner_pid INTEGER", "owner_started REAL"):
+                if column.split()[0] not in known:
+                    try:
+                        conn.execute(f"ALTER TABLE jobs ADD COLUMN {column}")
+                    except sqlite3.OperationalError as exc:
+                        if "duplicate column" not in str(exc):  # another program was faster
+                            raise
 
     @staticmethod
     def _is_corruption_error(exc: sqlite3.DatabaseError) -> bool:
@@ -165,188 +199,101 @@ class JobStore:
         return quarantined
 
     @staticmethod
-    def _encode(payload: Optional[Dict[str, Any]]) -> Optional[str]:
-        if payload is None:
-            return None
-        return json.dumps(payload, sort_keys=True, default=str)
+    def _to_columns(values: Dict[str, Any]) -> Dict[str, Any]:
+        columns = dict(values)
+        if "stage" in columns:
+            stage = columns.pop("stage")
+            columns["progress_json"] = json.dumps({"stage": stage}) if stage else None
+        if "result" in columns:
+            result = columns.pop("result")
+            columns["result_json"] = json.dumps(asdict(result), sort_keys=True, default=str) if result else None
+        return columns
 
     @staticmethod
-    def _decode(payload: Optional[str]) -> Optional[Dict[str, Any]]:
-        if not payload:
-            return None
+    def _decode(payload: Optional[str]) -> Dict[str, Any]:
         try:
-            data = json.loads(payload)
-        except (TypeError, ValueError):
-            return None
-        return data if isinstance(data, dict) else None
+            data = json.loads(payload or "{}")
+        except ValueError:
+            return {}
+        return data if isinstance(data, dict) else {}
 
-    @staticmethod
-    def _row_to_record(row: sqlite3.Row) -> JobRecord:
-        return JobRecord(
-            task_id=str(row["task_id"]),
-            method=str(row["method"]),
-            data_scope=str(row["data_scope"]),
-            params_hash=str(row["params_hash"]),
-            status=str(row["status"]),
-            progress_payload=JobStore._decode(row["progress_json"]),
-            result_payload=JobStore._decode(row["result_json"]),
+    @classmethod
+    def _to_job(cls, row: sqlite3.Row) -> TrainingJob:
+        progress, result = cls._decode(row["progress_json"]), cls._decode(row["result_json"])
+        known = {field.name for field in fields(TrainedModelHandle)}
+        return TrainingJob(
+            task_id=row["task_id"],
+            method=row["method"],
+            data_scope=row["data_scope"],
+            params_hash=row["params_hash"],
+            status=row["status"],
+            created_at=row["created_at"],
+            owner_pid=row["owner_pid"],
+            owner_started=row["owner_started"],
+            stage=progress.get("stage"),
+            result=(
+                TrainedModelHandle(**{key: value for key, value in result.items() if key in known})
+                if result.get("model_id") else None
+            ),
             error=row["error"],
             pid=row["pid"],
-            heartbeat_at=row["heartbeat_at"],
             cancel_requested=bool(row["cancel_requested"]),
-            model_id=row["model_id"],
-            created_at=float(row["created_at"]),
             started_at=row["started_at"],
             completed_at=row["completed_at"],
         )
 
-    def upsert(self, record: JobRecord) -> None:
-        with self._lock, self._connect() as conn:
+    def _select(self, condition: str = "", values: tuple[Any, ...] = ()) -> List[TrainingJob]:
+        with self._connect() as conn:
+            rows = conn.execute(f"SELECT * FROM jobs {condition} ORDER BY created_at DESC", values).fetchall()
+        return [self._close_if_abandoned(self._to_job(row)) for row in rows]
+
+    def _close_if_abandoned(self, job: TrainingJob) -> TrainingJob:
+        if job.status in FINAL_STATUSES or _program_runs(job):
+            return job
+        outcome = {"status": "failed", "error": ABANDONED, "completed_at": time.time()}
+        self.change(job.task_id, only_if=job.status, **outcome)
+        logger.warning("Training job %s was abandoned by its program (process %s).", job.task_id, job.owner_pid)
+        return replace(job, **outcome)
+
+    def add(self, job: TrainingJob) -> None:
+        """Add a job. Raises ``sqlite3.IntegrityError`` if another one trains the same model."""
+        columns = self._to_columns(vars(job))
+        with self._connect() as conn:
             conn.execute(
-                """
-                INSERT INTO jobs (
-                    task_id, method, data_scope, params_hash, status,
-                    progress_json, result_json, error, pid, heartbeat_at,
-                    cancel_requested, model_id, created_at, started_at, completed_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(task_id) DO UPDATE SET
-                    method = excluded.method,
-                    data_scope = excluded.data_scope,
-                    params_hash = excluded.params_hash,
-                    status = excluded.status,
-                    progress_json = excluded.progress_json,
-                    result_json = excluded.result_json,
-                    error = excluded.error,
-                    pid = excluded.pid,
-                    heartbeat_at = excluded.heartbeat_at,
-                    cancel_requested = excluded.cancel_requested,
-                    model_id = excluded.model_id,
-                    created_at = excluded.created_at,
-                    started_at = excluded.started_at,
-                    completed_at = excluded.completed_at
-                """,
-                (
-                    record.task_id,
-                    record.method,
-                    record.data_scope,
-                    record.params_hash,
-                    record.status,
-                    self._encode(record.progress_payload),
-                    self._encode(record.result_payload),
-                    record.error,
-                    record.pid,
-                    record.heartbeat_at,
-                    int(record.cancel_requested),
-                    record.model_id,
-                    record.created_at,
-                    record.started_at,
-                    record.completed_at,
-                ),
+                f"INSERT INTO jobs ({', '.join(columns)}) VALUES ({', '.join('?' * len(columns))})",
+                tuple(columns.values()),
             )
-            conn.commit()
 
-    def get(self, task_id: str) -> Optional[JobRecord]:
-        with self._lock, self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM jobs WHERE task_id = ?",
-                (task_id,),
-            ).fetchone()
-        return self._row_to_record(row) if row is not None else None
-
-    def list_jobs(self, *, status: Optional[str] = None) -> List[JobRecord]:
-        query = "SELECT * FROM jobs"
-        params: tuple[Any, ...] = ()
-        if status:
-            query += " WHERE status = ?"
-            params = (status,)
-        query += " ORDER BY created_at DESC"
-        with self._lock, self._connect() as conn:
-            rows = conn.execute(query, params).fetchall()
-        return [self._row_to_record(row) for row in rows]
-
-    def find_active(self, method: str, data_scope: str, params_hash: str) -> Optional[JobRecord]:
-        with self._lock, self._connect() as conn:
-            row = conn.execute(
-                """
-                SELECT * FROM jobs
-                WHERE method = ? AND data_scope = ? AND params_hash = ?
-                  AND status IN ('pending', 'running')
-                ORDER BY created_at DESC
-                LIMIT 1
-                """,
-                (method, data_scope, params_hash),
-            ).fetchone()
-        return self._row_to_record(row) if row is not None else None
-
-    def delete(self, task_id: str) -> bool:
-        with self._lock, self._connect() as conn:
-            cur = conn.execute(
-                "DELETE FROM jobs WHERE task_id = ?",
-                (task_id,),
+    def change(self, task_id: str, *, only_if: Optional[str] = None, **values: Any) -> bool:
+        """Change a job, if wanted only in one status. Returns whether it was changed."""
+        columns = self._to_columns(values)
+        condition, parameters = "task_id = ?", [*columns.values(), task_id]
+        if only_if:
+            condition, parameters = f"{condition} AND status = ?", [*parameters, only_if]
+        with self._connect() as conn:
+            cursor = conn.execute(
+                f"UPDATE jobs SET {', '.join(f'{name} = ?' for name in columns)} WHERE {condition}", parameters,
             )
-            conn.commit()
-        return cur.rowcount > 0
+        return cursor.rowcount > 0
 
-    def cleanup_completed(self, max_age_seconds: float) -> List[str]:
-        cutoff = time.time() - max_age_seconds
-        with self._lock, self._connect() as conn:
-            rows = conn.execute(
-                """
-                SELECT task_id FROM jobs
-                WHERE status IN ('completed', 'failed', 'cancelled')
-                  AND completed_at IS NOT NULL
-                  AND completed_at < ?
-                """,
-                (cutoff,),
-            ).fetchall()
-            task_ids = [str(row["task_id"]) for row in rows]
-            if task_ids:
-                conn.executemany(
-                    "DELETE FROM jobs WHERE task_id = ?",
-                    [(task_id,) for task_id in task_ids],
-                )
-                conn.commit()
-        return task_ids
+    def get(self, task_id: str) -> Optional[TrainingJob]:
+        return next(iter(self._select("WHERE task_id = ?", (task_id,))), None)
 
-    def mark_active_jobs_failed(self, error: str) -> int:
-        now = time.time()
-        with self._lock, self._connect() as conn:
-            cur = conn.execute(
-                """
-                UPDATE jobs
-                SET status = 'failed',
-                    error = ?,
-                    heartbeat_at = COALESCE(heartbeat_at, ?),
-                    completed_at = COALESCE(completed_at, ?)
-                WHERE status IN ('pending', 'running')
-                """,
-                (error, now, now),
+    def list_jobs(self, *, status: Optional[str] = None) -> List[TrainingJob]:
+        """All jobs, newest first."""
+        jobs = self._select()
+        return [job for job in jobs if job.status == status] if status else jobs
+
+    def find_active(self, method: str, data_scope: str, params_hash: str) -> Optional[TrainingJob]:
+        """The job that is waiting or running for this model."""
+        jobs = self._select("WHERE method = ? AND data_scope = ? AND params_hash = ?", (method, data_scope, params_hash))
+        return next((job for job in jobs if job.status not in FINAL_STATUSES), None)
+
+    def cleanup_completed(self, max_age_seconds: float) -> int:
+        """Forget jobs that ended longer ago. Returns how many."""
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "DELETE FROM jobs WHERE status IN ('completed', 'failed', 'cancelled') AND completed_at < ?",
+                (time.time() - max_age_seconds,),
             )
-            conn.commit()
-        return cur.rowcount
-
-    def mark_stale_active_job_failed(
-        self,
-        task_id: str,
-        error: str,
-        *,
-        stale_before: float,
-    ) -> bool:
-        """Fail one active job only if its persisted heartbeat is still stale."""
-        now = time.time()
-        with self._lock, self._connect() as conn:
-            cur = conn.execute(
-                """
-                UPDATE jobs
-                SET status = 'failed',
-                    error = ?,
-                    heartbeat_at = COALESCE(heartbeat_at, ?),
-                    completed_at = COALESCE(completed_at, ?)
-                WHERE task_id = ?
-                  AND status IN ('pending', 'running')
-                  AND COALESCE(heartbeat_at, created_at) < ?
-                """,
-                (error, now, now, task_id, float(stale_before)),
-            )
-            conn.commit()
-        return cur.rowcount > 0
+        return cursor.rowcount

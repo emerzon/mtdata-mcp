@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
-from typing import Optional
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -11,13 +11,12 @@ import pytest
 from mtdata.core.forecast_tasks import (
     ForecastModelsCleanupRequest,
     ForecastModelsDeleteRequest,
-    ForecastTaskCancelAllRequest,
-    ForecastTaskCancelRequest,
     ForecastTaskStatusRequest,
     ForecastTaskWaitRequest,
     ForecastTrainRequest,
 )
-from mtdata.forecast.interface import TrainedModelHandle, TrainingProgress
+from mtdata.forecast.interface import TrainedModelHandle
+from mtdata.forecast.job_store import ABANDONED, TrainingJob
 
 _PATCH_TM = "mtdata.core.forecast_tasks._get_task_manager"
 _PATCH_STORE = "mtdata.core.forecast_tasks._get_model_store"
@@ -27,33 +26,12 @@ def _unwrap(fn):
     return getattr(fn, "__wrapped__", fn)
 
 
-def _make_task(
-    task_id: str = "task-abc",
-    method: str = "nhits",
-    data_scope: str = "EURUSD_H1",
-    params_hash: str = "hash-123",
-    status: str = "running",
-    progress: Optional[TrainingProgress] = None,
-    result: Optional[TrainedModelHandle] = None,
-    error: Optional[str] = None,
-    cancel_requested: bool = False,
-):
-    return SimpleNamespace(
-        task_id=task_id,
-        method=method,
-        data_scope=data_scope,
-        params_hash=params_hash,
-        status=status,
-        progress=progress,
-        result=result,
-        error=error,
-        created_at=1000.0,
-        started_at=1001.0,
-        completed_at=None if status != "completed" else 1060.0,
-        heartbeat_at=1002.0,
-        pid=4321,
-        cancel_requested=cancel_requested,
+def _make_task(task_id: str = "task-abc", method: str = "nhits", status: str = "running", **values) -> TrainingJob:
+    job = TrainingJob(
+        task_id, method, "EURUSD_H1", "hash-123", status, created_at=1000.0, started_at=1001.0, pid=4321,
+        completed_at=1060.0 if status == "completed" else None,
     )
+    return replace(job, **values)
 
 
 class TestForecastTaskStatus:
@@ -61,10 +39,8 @@ class TestForecastTaskStatus:
         from mtdata.core.forecast_tasks import forecast_task_status
 
         mock_tm = MagicMock()
-        mock_tm.get_status.return_value = _make_task(
-            status="running",
-            progress=TrainingProgress(step=50, total_steps=100, loss=0.05),
-        )
+        mock_tm.get_status.return_value = _make_task(stage="Fitting sktime estimator")
+        mock_tm.runtime_snapshot.return_value = {"queue_positions": {}}
 
         with patch(_PATCH_TM, return_value=mock_tm):
             result = _unwrap(forecast_task_status)(ForecastTaskStatusRequest(task_id="task-abc"))
@@ -73,12 +49,11 @@ class TestForecastTaskStatus:
         assert result["detail"] == "compact"
         assert result["task_id"] == "task-abc"
         assert result["status"] == "running"
+        assert result["stage"] == "Fitting sktime estimator"
         assert result["timezone"] == "UTC"
         assert result["created_at"] == "1970-01-01T00:16:40Z"
         assert result["started_at"] == "1970-01-01T00:16:41Z"
-        assert result["heartbeat_at"] == "1970-01-01T00:16:42Z"
-        assert result["progress_fraction"] == 0.5
-        assert "progress" not in result
+        assert "completed_at" not in result
         assert result["pid"] == 4321
         assert result["cancel_requested"] is False
 
@@ -185,26 +160,10 @@ class TestForecastTaskStatus:
             params_hash="abc",
             created_at=1060.0,
             metadata={"epochs": 12},
-            store_metadata={
-                "metadata_version": 1,
-                "compatibility_version": 1,
-                "last_used": 1065.0,
-            },
         )
         mock_tm = MagicMock()
-        mock_tm.get_status.return_value = _make_task(
-            status="completed",
-            progress=TrainingProgress(
-                step=50,
-                total_steps=100,
-                loss=0.05,
-                metrics={"rmse": 0.1},
-                eta_seconds=30.0,
-                message="Halfway there",
-            ),
-            result=handle,
-            cancel_requested=True,
-        )
+        mock_tm.get_status.return_value = _make_task(status="completed", result=handle)
+        mock_tm.runtime_snapshot.return_value = {"workers": {"light_limit": 4}, "queue": {"pending": 0}}
 
         with patch(_PATCH_TM, return_value=mock_tm):
             result = _unwrap(forecast_task_status)(ForecastTaskStatusRequest(task_id="task-abc", detail="full"))
@@ -212,13 +171,10 @@ class TestForecastTaskStatus:
         assert result["success"] is True
         assert result["detail"] == "full"
         assert result["params_hash"] == "hash-123"
-        assert result["created_at"] == "1970-01-01T00:16:40Z"
-        assert result["created_at_epoch"] == 1000.0
-        assert result["started_at_epoch"] == 1001.0
-        assert result["completed_at_epoch"] == 1060.0
-        assert result["progress"]["metrics"] == {"rmse": 0.1}
+        assert result["completed_at"] == "1970-01-01T00:17:40Z"
+        assert result["elapsed_seconds"] == 59.0
         assert result["result"]["metadata"] == {"epochs": 12}
-        assert result["cancel_requested"] is True
+        assert result["runtime"] == {"workers": {"light_limit": 4}, "queue": {"pending": 0}}
 
     def test_failed_task_redacts_legacy_worker_traceback(self):
         from mtdata.core.forecast_tasks import forecast_task_status
@@ -265,17 +221,11 @@ class TestForecastTaskStatus:
         assert result["task_id"] == "missing"
         assert isinstance(result.get("request_id"), str)
 
-    def test_orphaned_task_reports_process_lifecycle_remediation(self):
+    def test_task_of_an_ended_program_says_where_to_submit_it_again(self):
         from mtdata.core.forecast_tasks import forecast_task_status
 
         mock_tm = MagicMock()
-        mock_tm.get_status.return_value = _make_task(
-            status="failed",
-            error=(
-                "Task registry recovered after process restart; in-flight task "
-                "was orphaned."
-            ),
-        )
+        mock_tm.get_status.return_value = _make_task(status="failed", error=ABANDONED)
 
         with patch(_PATCH_TM, return_value=mock_tm):
             result = _unwrap(forecast_task_status)(
@@ -284,115 +234,11 @@ class TestForecastTaskStatus:
 
         assert result["success"] is True
         assert result["status"] == "failed"
-        assert result["task_error"].endswith("was orphaned.")
+        assert result["task_error"] == ABANDONED
         assert "error" not in result
         assert result["error_code"] == "forecast_task_orphaned"
-        assert result["failure_reason"] == "submitting_process_terminated"
         assert "interactive mtdata-cli shell" in result["remediation"]
         assert "forecast_list_methods" not in result["related_tools"]
-
-
-class TestForecastTaskCancel:
-    def test_successful_cancel(self):
-        from mtdata.core.forecast_tasks import forecast_task_cancel
-
-        mock_tm = MagicMock()
-        mock_tm.cancel.return_value = {
-            "task_id": "task-abc",
-            "cancel_requested": True,
-            "terminated": False,
-            "status": "cancelling",
-        }
-
-        with patch(_PATCH_TM, return_value=mock_tm):
-            result = _unwrap(forecast_task_cancel)(ForecastTaskCancelRequest(task_id="task-abc"))
-
-        assert result["success"] is True
-        assert result["cancel_requested"] is True
-        assert result["status"] == "cancelling"
-
-    def test_cancel_nonexistent(self):
-        from mtdata.core.forecast_tasks import forecast_task_cancel
-
-        mock_tm = MagicMock()
-        mock_tm.cancel.return_value = {
-            "task_id": "nope",
-            "cancel_requested": False,
-            "terminated": False,
-            "status": "not_found",
-        }
-
-        with patch(_PATCH_TM, return_value=mock_tm):
-            result = _unwrap(forecast_task_cancel)(ForecastTaskCancelRequest(task_id="nope"))
-
-        assert result["success"] is False
-        assert result["status"] == "not_found"
-        assert result["error"] == "Task could not be cancelled."
-        assert result["error_code"] == "forecast_task_cancel_failed"
-        assert result["operation"] == "forecast_task_cancel"
-        assert isinstance(result.get("request_id"), str)
-        assert "message" not in result
-
-    def test_cancel_all_defaults_to_pending_and_running(self):
-        from mtdata.core.forecast_tasks import forecast_task_cancel_all
-
-        mock_tm = MagicMock()
-        mock_tm.list_tasks.return_value = [
-            _make_task("pending", status="pending"),
-            _make_task("running", status="running"),
-            _make_task("done", status="completed"),
-        ]
-        mock_tm.cancel.side_effect = lambda task_id: {
-            "task_id": task_id,
-            "cancel_requested": True,
-            "status": "cancelling",
-        }
-        mock_tm.wait_for_status.side_effect = lambda task_id, **_kwargs: _make_task(
-            task_id,
-            status="cancelled",
-            cancel_requested=True,
-        )
-
-        with patch(_PATCH_TM, return_value=mock_tm):
-            result = _unwrap(forecast_task_cancel_all)(
-                ForecastTaskCancelAllRequest(dry_run=False)
-            )
-
-        mock_tm.list_tasks.assert_called_once_with(status=None)
-        assert result["status_filter"] == "all"
-        assert result["matched"] == 2
-        assert result["cancelled"] == 2
-        assert result["matched_by_status"] == {"pending": 1, "running": 1}
-        assert result["cancelled_by_status"] == {"pending": 1, "running": 1}
-        assert result["cancellation_complete"] is True
-        assert result["active_remaining"] == 0
-        assert {task["status"] for task in result["tasks"]} == {"cancelled"}
-        assert {item["status"] for item in result["results"]} == {"cancelled"}
-
-    def test_cancel_all_reports_async_teardown_when_wait_budget_expires(self):
-        from mtdata.core.forecast_tasks import forecast_task_cancel_all
-
-        mock_tm = MagicMock()
-        mock_tm.list_tasks.return_value = [_make_task("running", status="running")]
-        mock_tm.cancel.return_value = {
-            "task_id": "running",
-            "cancel_requested": True,
-            "status": "cancelling",
-        }
-        mock_tm.wait_for_status.return_value = _make_task(
-            "running",
-            status="running",
-            cancel_requested=True,
-        )
-
-        with patch(_PATCH_TM, return_value=mock_tm):
-            result = _unwrap(forecast_task_cancel_all)(
-                ForecastTaskCancelAllRequest(dry_run=False)
-            )
-
-        assert result["cancellation_complete"] is False
-        assert result["active_remaining"] == 1
-        assert "forecast_task_wait" in result["remediation"]
 
 
 class TestForecastTaskWait:
@@ -464,7 +310,7 @@ class TestForecastTaskList:
         from mtdata.core.forecast_tasks import forecast_task_list
 
         tasks = [
-            _make_task("t1", status="running", progress=TrainingProgress(step=10, total_steps=100)),
+            _make_task("t1", stage="Fitting model"),
             _make_task(
                 "t2",
                 status="completed",
@@ -504,7 +350,7 @@ class TestForecastTaskList:
         assert result["summary"] == {"running": 1, "completed": 1}
         assert "filters" not in result
         assert "status_counts" not in result["runtime"]["queue"]
-        assert result["tasks"][0]["progress_fraction"] == 0.1
+        assert result["tasks"][0]["stage"] == "Fitting model"
         assert result["tasks"][0]["started_at"] == "1970-01-01T00:16:41Z"
         assert result["tasks"][0]["timezone"] == "UTC"
         assert result["tasks"][0]["elapsed_seconds"] == 14.0

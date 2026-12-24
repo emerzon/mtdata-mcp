@@ -424,12 +424,11 @@ explicit family-wide view.
 
 Configuration (see [ENV_VARS.md](ENV_VARS.md#async-training--model-store)):
 
-- `MTDATA_TRAIN_WORKERS` — size of the background training thread pool (default `4`).
-- `MTDATA_HEAVY_LIMIT` — concurrent heavyweight (neural / foundation) jobs (default `1`).
-- `MTDATA_FORECAST_JOBS_DB` — durable SQLite task registry (default `~/.mtdata/forecast/jobs.sqlite`).
-- `MTDATA_TRAIN_TIMEOUT_*_SECONDS` — per-category training timeouts for `instant`, `fast`, `moderate`, and `heavy` methods.
-- `MTDATA_FORECAST_HEARTBEAT_SECONDS`, `MTDATA_FORECAST_ORPHAN_STALE_SECONDS`, `MTDATA_FORECAST_CANCEL_GRACE_SECONDS`, `MTDATA_FORECAST_SWEEPER_SECONDS` — task liveness, orphan recovery, cancellation, and cleanup tuning.
-- `MTDATA_FORECAST_TASK_TTL_SECONDS` — retention for terminal task records and bounded failure diagnostics (default `86400`, or 24 hours).
+- `MTDATA_TRAIN_WORKERS` — trainings that each program runs at the same time (default `4`).
+- `MTDATA_HEAVY_LIMIT` — the same for methods of the category heavy (default `1`).
+- `MTDATA_FORECAST_JOBS_DB` — list of training jobs that all programs share (default `~/.mtdata/forecast/jobs.sqlite`).
+- `MTDATA_TRAIN_TIMEOUT_*_SECONDS` — longest training for `FAST`, `MODERATE` and `HEAVY` methods.
+- `MTDATA_FORECAST_TASK_TTL_SECONDS` — how long the list keeps jobs that have ended (default `86400`, or 24 hours).
 - `MTDATA_MODEL_STORE` — root directory for cached models (default `~/.mtdata/models`).
 - `MTDATA_MODEL_TTL_DAYS` — cache idle expiry in days since last use (default `7`); this is not a maximum model age.
 
