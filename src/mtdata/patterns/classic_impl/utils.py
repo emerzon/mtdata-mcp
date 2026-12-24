@@ -92,6 +92,10 @@ class Chart:
         """Highs for side 1, lows for side -1, followed by the price from after the last bar if there is one."""
         return self._extremes[side]
 
+    def extremes_after_close(self, side: int, index: int) -> np.ndarray:
+        """What the price reached on one side from the close of a bar on: this close, then the extremes after it."""
+        return np.r_[self.close[index], self._extremes[side][index + 1 :]]
+
     def first_break(self, line: Line, side: int, start: int, end: Optional[int] = None) -> Optional[int]:
         """First bar from ``start`` on that closes beyond a line, above it for side 1 and below it for side -1."""
         index = np.arange(start, self.count if end is None else end)
@@ -127,9 +131,9 @@ def status_after_line_break(chart: Chart, line: Line, target: Optional[float]) -
     """State of a pattern whose line broke: it lasts until the price touches the target or closes back on the old
     side of the line."""
     side, whole = side_of(line.touches[0]), chart.whole
-    after = np.arange(line.broken_at + 1, whole.count)
+    after = np.arange(line.broken_at, whole.count)
     back = side * chart.atr(whole.close[after], line.at(after)) < -chart.cfg.tolerance_atr
-    best = side * whole.extremes(side)[line.broken_at + 1 :]
+    best = side * whole.extremes_after_close(side, line.broken_at)
     reached = best >= (np.inf if target is None else side * target)
     return first_event(reached, np.pad(back, (0, best.size - back.size))) or "completed"
 
@@ -158,8 +162,8 @@ def follow_from_last_point(
     target = trigger_price + side * height
     status = "forming"
     if broken_at is not None:
-        reached = side * (chart.whole.extremes(side)[broken_at + 1 :] - target) >= 0
-        void = side * (chart.whole.extremes(-side)[broken_at + 1 :] - invalidation) <= 0
+        reached = side * (chart.whole.extremes_after_close(side, broken_at) - target) >= 0
+        void = side * (chart.whole.extremes_after_close(-side, broken_at) - invalidation) <= 0
         status = first_event(reached, void) or "completed"
     return ClassicPatternResult(
         name=name,

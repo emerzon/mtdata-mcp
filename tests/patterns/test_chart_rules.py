@@ -150,6 +150,18 @@ def test_a_break_lasts_until_the_price_meets_target_or_stop(price, status):
     assert (pattern.status, pattern.breakout_index) == (status, 99)
 
 
+@pytest.mark.parametrize(
+    "points", [[*DOUBLE_TOP, (101, 94.0)], [*TRIANGLE, (101, 121.0)]], ids=["double top", "triangle"]
+)
+def test_a_bar_that_closes_beyond_the_target_breaks_out_and_reaches_it(points):
+    """The state once changed if the caller also named the last close as the newest price, as a scan of all modes does."""
+    frame = bars_through(points)
+
+    for price in (None, points[-1][1]):
+        pattern, = detect_classic_patterns(frame, price=price)
+        assert (pattern.status, pattern.breakout_index) == ("target_reached", len(frame) - 1)
+
+
 # ── Patterns of the past ─────────────────────────────────────────────────
 
 
