@@ -3,6 +3,30 @@ from __future__ import annotations
 import difflib
 from typing import Any, Iterable, Mapping, Optional
 
+from pydantic import ValidationError
+
+# Pydantic adds the kind of value to the place if a field takes several kinds.
+_KINDS = frozenset({"str", "int", "float", "bool"})
+_IN_PLAIN_WORDS = {
+    "missing": "is required",
+    "extra_forbidden": "is not a known name",
+    "union_tag_not_found": "needs {discriminator}",
+    "union_tag_invalid": "has a wrong {discriminator}; use {expected_tags}",
+}
+
+
+def validation_problems(exc: ValidationError) -> str:
+    """Say in a sentence for each argument what is wrong with it, without the jargon and the links of pydantic."""
+    problems = []
+    for error in exc.errors():
+        place = ".".join(str(part) for part in error["loc"] if part not in _KINDS and "[" not in str(part))
+        if place and error["type"] in _IN_PLAIN_WORDS:
+            problems.append(f"{place} {_IN_PLAIN_WORDS[error['type']].format(**error.get('ctx', {}))}.")
+        else:
+            text = error["msg"].removeprefix("Value error, ").rstrip(".")
+            problems.append(f"{place}: {text}." if place else f"{text}.")
+    return " ".join(dict.fromkeys(problems))
+
 
 def invalid_timeframe_error(
     timeframe: Any,

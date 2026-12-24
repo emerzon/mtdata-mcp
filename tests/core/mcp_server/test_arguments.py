@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import functools
+import inspect
 import json
 
 import pytest
@@ -10,6 +12,7 @@ from mtdata.core._mcp_instance import mcp
 from mtdata.core._mcp_server import _KNOWN_AS
 from tests.core._terminal import Terminal, connect
 from tests.core.mcp_server._client import call, text_of
+from tests.core.test_answer_forms import CALLS
 
 _mt5_stub = Terminal()
 
@@ -47,7 +50,7 @@ def test_a_former_name_does_not_close_the_winners_too(terminal):
 @pytest.mark.parametrize("name, arguments, advice", [
     ("tools_list", {"limt": 2}, "limt (did you mean limit?)"),
     ("strategy_backtest", {"symbol": "XRPUSD", "cost_model": "fixed"}, "cost_model (was removed. Trades are charged the broker's"),
-    ("market_ticker", {"symbol": "XRPUSD", "nonsense": 1}, "Unknown argument: nonsense. The tool"),
+    ("market_ticker", {"symbol": "XRPUSD", "nonsense": 1}, 'error: "Unknown argument: nonsense."'),
     ("trade_get_open", {"__cli_raw": True}, "Unknown argument: __cli_raw."),
 ])
 def test_the_message_says_what_to_write_instead(name, arguments, advice):
@@ -59,6 +62,76 @@ def test_a_client_that_wants_json_gets_the_refusal_as_json():
 
     assert (answer["success"], answer["error_code"], answer["operation"]) == (False, "invalid_input", "tools_list")
     assert {"limit", "search", "json", "output_fields"} <= set(answer["valid_arguments"])
+
+
+def test_every_tool_gets_exactly_what_was_given(monkeypatch):
+    """The library filled in all defaults, so that omitted arguments looked as if the caller had set them."""
+    async def received(**arguments):
+        return arguments
+
+    for tool in mcp._tool_manager.list_tools():
+        examples = [arguments for name, arguments in CALLS.items() if name.split(":")[0] == tool.name]
+        with monkeypatch.context() as patch:
+            patch.setattr(tool, "fn", functools.wraps(inspect.unwrap(tool.fn))(received))
+            for arguments in examples:
+                assert json.loads(text_of(call(tool.name, **arguments))) == arguments, tool.name
+
+
+@pytest.mark.parametrize("name, arguments", [
+    ("market_microstructure_analyze", {"symbol": "XRPUSD", "start": "2 hours ago", "end": "1 hour ago"}),
+    ("trade_execution_quality", {"start": "2 days ago"}),
+    ("trade_execution_quality", {"end": "1 hour ago"}),
+    ("forecast_barrier_optimize", {"symbol": "XRPUSD", "preset": "swing", "search_profile": "fast"}),
+])
+def test_an_omitted_argument_does_not_conflict_with_a_given_one(name, arguments):
+    """minutes_back and grid_style, which the caller never sent, made every one of these calls fail."""
+    assert text_of(call(name, **arguments)).startswith("success: true")
+
+
+@pytest.mark.parametrize("arguments", [
+    {}, {"dry_run": False}, {"dry_run": False, "stop_loss": None}, {"dry_run": False, "clear_stop_loss": False},
+])
+def test_a_change_without_a_new_value_is_no_success(terminal, arguments):
+    """It answered that the requested levels already match, and the assistant reported a stop that does not exist."""
+    answer = text_of(call("trade_modify", ticket=70_001, **arguments))
+
+    assert "success: false" in answer and "error_code: no_modification_fields" in answer
+    assert terminal.sent == []
+
+
+@pytest.mark.parametrize("name, arguments", [
+    *(("trade_get_open", {"side": side}) for side in ("buy", "SELL", "long", "Short")),
+    ("trade_get_pending", {"order_type": "buy_limit"}),
+    ("trade_place", {**ORDER, "order_type": "buy", "stop_loss": 1.06, "take_profit": 1.08, "dry_run": True}),
+    ("trade_risk_analyze", {
+        "symbol": "XRPUSD", "direction": "buy", "entry": 1.07, "stop_loss": 1.06, "sizing": {"risk_pct": 1.0},
+    }),
+    ("forecast_backtest_run", {"symbol": "XRPUSD", "methods": "theta,naive", "steps": 5}),
+    ("data_fetch_candles", {"symbol": "XRPUSD", "timeframe": "1h", "limit": "3", "indicators": '["rsi(14)"]'}),
+    ("market_snapshot", {"symbol": "XRPUSD", "timeframe": "h1", "sections": "quote"}),
+])
+def test_a_spelling_that_the_tool_accepts_is_accepted_over_mcp(name, arguments):
+    """The library compared values with the bare types of the parameters, before the tool could read them."""
+    assert "error_code" not in text_of(call(name, **arguments))
+
+
+@pytest.mark.parametrize("name, arguments, problem", [
+    ("trade_get_open", {"side": "up"}, "side: "),
+    ("trade_place", {**ORDER, "volume": "much"}, "volume: Input should be a valid number"),
+    ("data_fetch_candles", {"symbol": "XRPUSD", "limit": 0}, "limit: Input should be greater than or equal to 1."),
+    ("tools_list", {"category": "nonsense"}, "category: Input should be 'data', 'symbols'"),
+    ("tools_list", {"limit": 0}, "limit: Input should be greater than or equal to 1."),
+    ("market_ticker", {}, "symbol is required."),
+    ("data_fetch_candles", {"symbol": "XRPUSD", "denoise": {"method": "ema", "lenght": 3}}, "denoise.lenght is not a known name."),
+    ("trade_risk_analyze", {"sizing": {"method": "best"}}, "sizing has a wrong 'method'; use 'fixed_fraction', 'kelly'."),
+    ("trade_risk_analyze", {"sizing": {"method": "kelly", "win_rate": 0.5, "avg_win": 1.2}}, "avg_loss is required."),
+])
+def test_a_wrong_value_is_explained_without_the_jargon_of_pydantic(terminal, name, arguments, problem):
+    answer = text_of(call(name, **arguments))
+
+    assert problem in answer and "error_code: invalid_input" in answer
+    assert "pydantic" not in answer and "type=" not in answer
+    assert terminal.sent == []
 
 
 def test_every_published_name_is_an_argument_of_the_tool():

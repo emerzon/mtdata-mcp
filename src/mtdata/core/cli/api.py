@@ -2169,7 +2169,7 @@ def _main():  # noqa: C901
     parser.add_argument(
         "--timeframe",
         dest="_global_timeframe",
-        type=str.upper,
+        type=_case_insensitive_choice_parser(tuple(TIMEFRAME_MAP)),
         default=argparse.SUPPRESS,
         metavar="TIMEFRAME",
         help=(
@@ -2206,7 +2206,7 @@ def _main():  # noqa: C901
     shell_parser.add_argument(
         "--timeframe",
         dest="_global_timeframe",
-        type=str.upper,
+        type=_case_insensitive_choice_parser(tuple(TIMEFRAME_MAP)),
         default=argparse.SUPPRESS,
         metavar="TIMEFRAME",
         help=(

@@ -4,19 +4,14 @@ from __future__ import annotations
 
 import difflib
 import inspect
-import logging
 from typing import Any, Collection, Mapping, Optional
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import BaseModel, ValidationError
 
-from mtdata.shared.error_envelope import build_error_payload
-
 from ..utils.coercion import parse_bool_like
-from ._mcp_tools import answer_text, request_model_of
-
-logger = logging.getLogger(__name__)
+from ._mcp_tools import answer_text, refusal, request_model_of
 
 # What other trading programs call an argument, and former names. A search for similar names finds none of these.
 _KNOWN_AS = {
@@ -41,30 +36,46 @@ _KNOWN_AS = {
 
 class ToolServer(FastMCP):
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> Any:
-        """Refuse names that the tool does not have. The library drops them, and with ``sl`` the stop of an order."""
+        """Hand a tool what the client sent, and nothing else.
+
+        The library would drop names that the tool does not have, and with ``sl`` the stop of an order. It would also
+        pass on the defaults of omitted arguments, so that a tool could not tell what was given.
+        """
         tool = self._tool_manager.get_tool(name)
-        if tool is not None:
-            _refuse_unknown_names(name, arguments, tool.parameters["properties"], request_model_of(inspect.unwrap(tool.fn)))
-        return await super().call_tool(name, arguments)
+        if tool is None:
+            raise ToolError(f"Unknown tool: {name}")
+        known = tool.parameters["properties"]
+        model = request_model_of(inspect.unwrap(tool.fn))
+        given = tool.fn_metadata.pre_parse_json(arguments)
+        details = {}
+        try:
+            if unknown := [key for key in given if key not in known]:
+                details["valid_arguments"] = list(known)
+                raise ValueError(_unknown_names(unknown, known, model))
+            # A request model checks its fields itself, and accepts more spellings than their types, such as side=long.
+            if model is None:
+                given = _checked_values(tool.fn_metadata.arg_model, given)
+        except ValueError as exc:
+            as_json = parse_bool_like(arguments.get("json")) is True
+            raise ToolError(answer_text({**refusal(exc, operation=name), **details}, as_json=as_json)) from None
+        return tool.fn_metadata.convert_result(await tool.fn(**given))
 
 
-def _refuse_unknown_names(
-    tool_name: str, arguments: Mapping[str, Any], known: Collection[str], model: Optional[type[BaseModel]]
-) -> None:
-    unknown = [name for name in arguments if name not in known]
-    if not unknown:
-        return
+def _checked_values(declared: type[BaseModel], given: Mapping[str, Any]) -> dict[str, Any]:
+    """Check values against the parameters of a tool that has no request model, and convert them."""
+    checked = declared.model_validate(given)
+    names = {key: field.alias or key for key, field in declared.model_fields.items()}
+    # Of an object, pydantic drops the keys that it does not know. The tool reads or refuses them.
+    return {
+        name: given[name] if isinstance(given[name], dict) else getattr(checked, key)
+        for key, name in names.items() if name in given
+    }
+
+
+def _unknown_names(unknown: Collection[str], known: Collection[str], model: Optional[type[BaseModel]]) -> str:
     advice = {name: _advice(name, known, model) for name in unknown}
     named = ", ".join(f"{name} ({text})" if text else name for name, text in advice.items())
-    payload = build_error_payload(
-        f"Unknown argument{'s' if len(unknown) > 1 else ''}: {named}. The tool did not run.",
-        code="invalid_input",
-        operation=tool_name,
-        remediation="Correct the names and call again.",
-    )
-    payload["valid_arguments"] = list(known)
-    logger.warning("operation=%s request_id=%s refused: %s", tool_name, payload["request_id"], payload["error"])
-    raise ToolError(answer_text(payload, as_json=parse_bool_like(arguments.get("json")) is True))
+    return f"Unknown argument{'s' if len(advice) > 1 else ''}: {named}."
 
 
 def _advice(name: str, known: Collection[str], model: Optional[type[BaseModel]]) -> str:

@@ -273,6 +273,7 @@ mtdata-cli forecast_generate EURUSD --timeframe H4 --horizon 24
 ```
 
 Available timeframes: `M1`, `M2`, `M3`, `M4`, `M5`, `M6`, `M10`, `M12`, `M15`, `M20`, `M30`, `H1`, `H2`, `H3`, `H4`, `H6`, `H8`, `H12`, `D1`, `W1`, `MN1`. Broker history availability may vary.
+`h1` and `1h` work as well as `H1`. Only `1M` is refused, because it can mean a minute (`M1`) or a month (`MN1`).
 
 ### Parameters
 Pass method-specific parameters with `--params`:

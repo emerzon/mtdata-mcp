@@ -22,6 +22,7 @@ from ....shared.schema import (
     PARAM_HINTS,
     _is_typed_dict_type,
     enrich_schema_with_shared_defs,
+    spell_timeframe,
 )
 from ....shared.schema import get_function_info as schema_get_function_info
 from ....utils.coercion import UNPARSED_BOOL, parse_bool_like, parse_strict_bool
@@ -311,6 +312,11 @@ def _case_insensitive_choice_parser(choices: Sequence[str]) -> Callable[[Any], s
         text = str(value or "").strip()
         if text in canonical:
             return text
+        if "MN1" in canonical:
+            try:
+                text = spell_timeframe(text)
+            except ValueError as exc:
+                raise argparse.ArgumentTypeError(str(exc)) from None
         return folded.get(text.casefold()) or text
 
     return _parse

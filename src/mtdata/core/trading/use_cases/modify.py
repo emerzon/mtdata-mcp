@@ -138,16 +138,8 @@ def run_trade_modify(
                 "ticket": request.ticket,
             }
         )
-    mutable_fields = {
-        "price",
-        "stop_limit_price",
-        "stop_loss",
-        "take_profit",
-        "clear_stop_loss",
-        "clear_take_profit",
-        "expiration",
-    }
-    if not (request.model_fields_set & mutable_fields):
+    new_values = (request.price, request.stop_limit_price, request.stop_loss, request.take_profit, request.expiration)
+    if all(value is None for value in new_values) and not (request.clear_stop_loss or request.clear_take_profit):
         return _finish(
             {
                 "success": False,

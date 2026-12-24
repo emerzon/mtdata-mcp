@@ -1,43 +1,52 @@
+"""Timeframes are spelled alike in all tools: h1, 1h and 1H mean H1."""
+
 from __future__ import annotations
 
-from typing import get_args, get_type_hints
+import argparse
+import inspect
 
-import mtdata.core.causal as causal_mod
-import mtdata.core.pivot as pivot_mod
-from mtdata.core.report.requests import ReportGenerateRequest
-from mtdata.core.trading.requests import TradeVarCvarRequest
+import pytest
+from pydantic import TypeAdapter, ValidationError
+
+from mtdata.bootstrap.tools import bootstrap_tools
+from mtdata.core._mcp_instance import mcp
+from mtdata.core._mcp_tools import request_model_of
+from mtdata.core.cli.parsing.discovery import _case_insensitive_choice_parser
 from mtdata.shared.constants import TIMEFRAME_MAP
-from mtdata.shared.schema import AutoTimeframeLiteral, TimeframeLiteral
+from mtdata.shared.schema import TimeframeLiteral
 
 
-def _unwrap(fn):
-    while hasattr(fn, "__wrapped__"):
-        fn = fn.__wrapped__
-    return fn
+def _timeframe_parameters():
+    """Every parameter for a timeframe, with the type that checks it."""
+    bootstrap_tools()
+    for tool in mcp._tool_manager.list_tools():
+        model = request_model_of(inspect.unwrap(tool.fn)) or tool.fn_metadata.arg_model
+        for name, field in model.model_fields.items():
+            if "timeframe" in name:
+                yield f"{tool.name}.{name}", name, TypeAdapter(field.rebuild_annotation())
 
 
-def test_causal_tools_use_timeframe_literal_annotations() -> None:
-    for fn in (
-        causal_mod.causal_discover_signals,
-        causal_mod.correlation_matrix,
-        causal_mod.cointegration_test,
-    ):
-        raw = _unwrap(fn)
-        assert get_type_hints(raw)["timeframe"] == TimeframeLiteral
+def test_every_tool_reads_the_spellings_of_other_programs() -> None:
+    parameters = list(_timeframe_parameters())
+    assert len(parameters) > 30
+    for place, name, adapter in parameters:
+        for spelling in ("H1", "h1", "1h", " 1H "):
+            value, meant = ([spelling], ["H1"]) if name == "timeframes" else (spelling, "H1")
+            assert adapter.validate_python(value) == meant, place
 
 
-def test_support_resistance_accepts_auto_timeframe_literal() -> None:
-    raw = _unwrap(pivot_mod.support_resistance_levels)
-    annotation = get_type_hints(raw)["timeframe"]
-
-    assert annotation == AutoTimeframeLiteral
-    assert any("auto" in get_args(arg) for arg in get_args(annotation))
+def test_the_order_of_the_published_choices_is_chronological() -> None:
+    assert TypeAdapter(TimeframeLiteral).json_schema()["enum"] == list(TIMEFRAME_MAP)
 
 
-def test_request_models_use_timeframe_literal_annotations() -> None:
-    assert TradeVarCvarRequest.model_fields["timeframe"].annotation == TimeframeLiteral
-    assert TimeframeLiteral in get_args(ReportGenerateRequest.model_fields["timeframe"].annotation)
+@pytest.mark.parametrize("given, meant", [("15m", "M15"), ("m15", "M15"), ("1d", "D1"), ("1mn", "MN1"), ("1m", "M1")])
+def test_api_and_cli_read_a_timeframe_alike(given, meant) -> None:
+    assert TypeAdapter(TimeframeLiteral).validate_python(given) == meant
+    assert _case_insensitive_choice_parser(tuple(TIMEFRAME_MAP))(given) == meant
 
 
-def test_timeframe_literal_preserves_chronological_map_order() -> None:
-    assert get_args(TimeframeLiteral) == tuple(TIMEFRAME_MAP.keys())
+def test_1M_is_refused_because_it_can_mean_a_minute_or_a_month() -> None:
+    with pytest.raises(ValidationError, match="Write M1 or MN1"):
+        TypeAdapter(TimeframeLiteral).validate_python("1M")
+    with pytest.raises(argparse.ArgumentTypeError, match="Write M1 or MN1"):
+        _case_insensitive_choice_parser(tuple(TIMEFRAME_MAP))("1M")

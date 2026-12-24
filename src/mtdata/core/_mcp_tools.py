@@ -22,7 +22,7 @@ from typing import (
 )
 
 import anyio
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from mtdata.shared.error_envelope import (
     build_error_payload,
@@ -41,6 +41,7 @@ from mtdata.shared.request_context import (
     begin_client_call,
     ensure_request_id_scope,
 )
+from mtdata.shared.validators import validation_problems
 
 from ..shared.annotations import get_runtime_annotations, get_runtime_signature
 from ..shared.feature_flags import (
@@ -1890,7 +1891,17 @@ def _error_answer(exc: BaseException, code: str, operation: str, remediation: Op
             ),
             related_tools=["denoise_describe"],
         )
-    return build_error_payload(exc, code=code, operation=operation, remediation=remediation)
+    message = validation_problems(exc) if isinstance(exc, ValidationError) else exc
+    return build_error_payload(message, code=code, operation=operation, remediation=remediation)
+
+
+def refusal(problem: ValueError, *, operation: str) -> Dict[str, Any]:
+    """The answer to arguments that do not fit."""
+    answer = _error_answer(
+        problem, "invalid_input", operation, "The tool did not run. Correct the arguments and call again.",
+    )
+    logger.warning("operation=%s request_id=%s refused: %s", operation, answer["request_id"], answer["error"])
+    return answer
 
 
 def answer_text(answer: Any, *, as_json: bool) -> str:
@@ -1958,8 +1969,7 @@ def _recording_tool_decorator(*dargs, **dkwargs):  # type: ignore[override]  # n
 
                         kw["denoise"] = normalize_denoise_spec(kw["denoise"])
                 except ValueError as exc:
-                    out = _error_answer(exc, "invalid_input", operation, "Correct the arguments and call again.")
-                    logger.warning("operation=%s request_id=%s refused: %s", operation, out["request_id"], out["error"])
+                    out = refusal(exc, operation=operation)
                     output_fields = None
                 else:
                     out = func(*a, **kw)

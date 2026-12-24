@@ -22,7 +22,7 @@ def session():
     return create_connected_server_and_client_session(mcp)
 
 
-def call(name: str, **arguments: Any) -> CallToolResult:
+def call(name: str, /, **arguments: Any) -> CallToolResult:
     """Call one tool in a session of its own."""
     async def _call() -> CallToolResult:
         async with session() as client:

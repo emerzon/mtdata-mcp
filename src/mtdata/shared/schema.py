@@ -5,6 +5,7 @@ Provides reusable $defs such as TimeframeSpec and helpers to apply them
 to per-tool parameter schemas.
 """
 import inspect
+import re
 import types
 from typing import (
     Annotated,
@@ -477,8 +478,17 @@ PARAM_HINTS = {
 }
 
 
+def spell_timeframe(value: Any) -> Any:
+    """Read h1, 1h and 1H as H1, as other programs write it."""
+    text = str(value).strip()
+    if text == "1M":
+        raise ValueError("1M can mean a minute or a month. Write M1 or MN1.")
+    name = re.sub(r"^(\d+)([A-Z]+)$", r"\2\1", text.upper())
+    return name if name in TIMEFRAME_MAP else value
+
+
 _TIMEFRAME_CHOICES = tuple(TIMEFRAME_MAP.keys())
-TimeframeLiteral = Literal[_TIMEFRAME_CHOICES]  # type: ignore
+TimeframeLiteral = Annotated[Literal[_TIMEFRAME_CHOICES], BeforeValidator(spell_timeframe)]  # type: ignore
 AutoTimeframeLiteral = Union[TimeframeLiteral, Literal["auto"]]
 CANONICAL_OUTPUT_SHAPE_DETAILS = ("compact", "standard", "summary", "full")
 DetailLiteral = Literal["compact", "standard", "summary", "full"]
