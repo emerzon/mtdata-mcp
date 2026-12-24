@@ -1,5 +1,4 @@
 import math
-import time
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 from typing import Any, Dict, List, Optional
@@ -13,7 +12,7 @@ from ...utils.mt5 import (
     get_symbol_info_cached,
     mt5,
 )
-from ...utils.time import _format_time_minimal
+from ...utils.time import PC_CLOCK_TOLERANCE_SECONDS, _format_time_minimal, present
 from ...utils.utils import _utc_epoch_seconds
 from .query import _candle_query_applied, _parse_fetch_datetime_arg
 
@@ -246,12 +245,11 @@ def _future_start_error(
     A future ``start`` yields no historical bars; MT5 silently returns recent
     bars that are then trimmed away, producing an opaque empty success. Reject
     it explicitly (like reversed dates) so callers get an actionable signal.
-    A one-bar + clock-skew tolerance avoids false positives near the live bar.
+    A tolerance of one bar, or of a wrong PC clock, avoids false positives near the live bar.
     """
     try:
         from_epoch = _utc_epoch_seconds(from_date)
-        tolerance = max(int(seconds_per_bar), 300)
-        if from_epoch > time.time() + tolerance:
+        if from_epoch > present().timestamp() + max(int(seconds_per_bar), PC_CLOCK_TOLERANCE_SECONDS):
             return (
                 f"start datetime {start_datetime} is in the future; "
                 "no historical data is available for future dates."

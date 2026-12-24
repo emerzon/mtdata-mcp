@@ -49,7 +49,11 @@ from ...utils.quote import (
 from ...utils.symbol import (
     symbol_suggestions_from_gateway,
 )
-from ...utils.time import bar_close_epoch, format_datetime_utc
+from ...utils.time import (
+    bar_close_epoch,
+    format_datetime_utc,
+    lies_in_the_future,
+)
 from ...utils.utils import (
     _iana_timezone_datetime_issue,
     _is_in_progress_calendar_day_end,
@@ -449,7 +453,7 @@ def _attach_candle_data_as_of(payload: Dict[str, Any], *, timeframe: str) -> Non
         payload["scheduled_bar_close"] = scheduled_close
         retrieval_time = payload.get("as_of")
         if retrieval_time in (None, ""):
-            retrieval_time = format_datetime_utc(datetime.now(timezone.utc))
+            retrieval_time = format_datetime_utc(broker_now())
         payload["data_as_of"] = retrieval_time
         payload["data_as_of_basis"] = "retrieval_time_unverified"
     else:
@@ -1397,7 +1401,7 @@ def _decode_candle_cursor(
     if decoded["v"] == 1:
         return selection, resume_boundary, offset, None
     snapshot = _cursor_instant(decoded.get("snapshot"), "candle snapshot")
-    if snapshot > datetime.now(timezone.utc) or resume > snapshot:
+    if lies_in_the_future(snapshot) or resume > snapshot:
         raise ValueError("cursor has an invalid candle snapshot clock")
     for key, raw in (("frozen_start", request.start), ("frozen_end", request.end)):
         value = decoded.get(key)
@@ -2317,13 +2321,13 @@ def _freeze_tick_bound(value: Any, *, end: bool) -> Optional[str]:
     text = str(value or "").strip()
     if not text:
         return None
+    now = broker_now().replace(tzinfo=None)  # also measures the PC clock, before "now" is read
     parsed = _parse_end_datetime(text) if end else _parse_start_datetime(text)
     if parsed is None:
         return None
     if end:
         # A current-day label extends beyond the observations available now.
         # New events must not shift reverse offsets between requests.
-        now = broker_now().replace(tzinfo=None)
         if parsed > now and _is_in_progress_calendar_day_end(text, parsed, now):
             parsed = now
     return format_datetime_utc(parsed, timespec="microseconds")

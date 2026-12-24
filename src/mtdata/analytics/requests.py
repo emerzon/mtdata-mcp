@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-from datetime import datetime, timezone
 from typing import Annotated, Any, Dict, List, Literal, Optional
 
 from pydantic import (
@@ -45,7 +44,7 @@ from mtdata.utils.coercion import (
     finite_real,
     parse_mt5_uint64,
 )
-from mtdata.utils.time import MAX_TRADING_MINUTES_BACK
+from mtdata.utils.time import MAX_TRADING_MINUTES_BACK, lies_in_the_future
 from mtdata.utils.utils import _parse_end_datetime, _parse_start_datetime
 
 
@@ -558,7 +557,7 @@ class MarketRelativeStrengthRequest(BaseModel):
         if parsed is None:
             raise ValueError("as_of must be a valid date or datetime")
         parsed = bar_completion_cutoff(value, parsed)
-        if parsed > datetime.now(timezone.utc):
+        if lies_in_the_future(parsed):
             raise ValueError("as_of must not be in the future")
         return parsed.isoformat().replace("+00:00", "Z")
 

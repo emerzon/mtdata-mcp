@@ -82,6 +82,10 @@ therefore checks the clock against the quotes, at most once a minute:
    seconds, every answer says so in `warnings`, for example "The PC clock is 45 s
    slow. Turn on Windows time synchronisation."
 
+You can use the times of one answer in the next request, even if the PC clock has
+not reached them yet: a `start`, `end`, or `as_of` may be up to 15 minutes ahead of
+it.
+
 If no quote arrives, nothing shows whether the clock or the feed is wrong. Then
 the PC clock counts: a quote that is 10 seconds or more ahead of it sets
 `timestamp_in_future=true` and is not usable for trading. An order or a close

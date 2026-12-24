@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 from .coercion import coerce_cli_scalar
-from .time import as_utc
+from .time import as_utc, lies_in_the_future, present
 
 
 def _positive_float_attr(obj: Any, *names: str) -> Optional[float]:
@@ -365,7 +365,7 @@ def _calendar_period_bounds(
     text = " ".join(str(value or "").strip().lower().split())
     if not text:
         return None
-    current = now or datetime.now(timezone.utc)
+    current = now or present()
     current_date = current.astimezone(calendar_timezone or timezone.utc).date()
     period_start = None
     kind = "day"
@@ -468,6 +468,7 @@ def _parse_start_datetime(value: str) -> Optional[datetime]:
             'TIMEZONE': 'UTC',
             'TO_TIMEZONE': 'UTC',
             'PREFER_DAY_OF_MONTH': 'first',
+            'RELATIVE_BASE': present().replace(tzinfo=None),
         },
     )
     if not dt:
@@ -558,9 +559,9 @@ def validate_historical_range(
             "error": "start must be before or equal to end.",
             "error_code": "invalid_date_range",
         }
-    now_utc = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    now_utc = (now or present()).astimezone(timezone.utc)
     now_naive = now_utc.replace(tzinfo=None)
-    if start_dt is not None and start_dt > now_naive:
+    if start_dt is not None and lies_in_the_future(start_dt, now=now_utc):
         return {
             "success": False,
             "error": (
@@ -575,7 +576,7 @@ def validate_historical_range(
             },
             "remediation": "Choose a start datetime at or before the current time.",
         }
-    if end_dt is not None and end_dt > now_naive:
+    if end_dt is not None and lies_in_the_future(end_dt, now=now_utc):
         if not _is_in_progress_calendar_day_end(end, end_dt, now_naive):
             return {
                 "success": False,

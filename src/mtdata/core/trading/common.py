@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import hashlib
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta, timezone
 from typing import Any, Dict, List, Literal, Optional
 
 from ...utils.coercion import coerce_optional_bool, exact_integer
 from ...utils.market_metadata import build_tick_freshness_context
-from ...utils.mt5 import broker_now_epoch
+from ...utils.mt5 import broker_now, broker_now_epoch
 from ...utils.mt5_enums import account_trade_mode_name
 from ...utils.quote import (
     enforce_quote_execution_readiness,
@@ -160,7 +160,7 @@ def resolve_trade_period_context(
 
     to_dt = _parse_end_datetime(end) if end else None
     if to_dt is None:
-        to_dt = datetime.now(timezone.utc).replace(tzinfo=None)
+        to_dt = broker_now().replace(tzinfo=None)
 
     minutes_back_value, minutes_back_error = validation._normalize_minutes_back(
         minutes_back

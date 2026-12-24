@@ -874,7 +874,7 @@ def _analysis_time_contract(
     context: Dict[str, Any] = {
         "timezone": "UTC",
         "bar_timestamp_basis": "open_time",
-        "resolved_as_of": format_datetime_utc(datetime.now(timezone.utc)),
+        "resolved_as_of": format_datetime_utc(broker_now()),
     }
     requested = as_of or end
     if requested not in (None, ""):

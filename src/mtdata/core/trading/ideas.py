@@ -29,7 +29,7 @@ from ...utils.barriers import barrier_prices_are_valid, first_hit_probabilities
 from ...utils.coercion import coerce_finite_float as _as_float
 from ...utils.quote import positive_quote_value
 from ...utils.symbol import looks_like_invalid_symbol_error
-from ...utils.time import format_datetime_utc
+from ...utils.time import format_datetime_utc, present
 from .._mcp_instance import mcp
 from ..tool_calling import call_tool_sync_structured
 from .context import _current_opening_permission, _quote_readiness_blocker
@@ -1580,7 +1580,7 @@ def run_trade_idea_compose(  # noqa: C901
             if isinstance(blockers, list) and blockers:
                 stand_down_reasons.append("preview blockers: " + ", ".join(str(item) for item in blockers))
 
-    assembled_at = format_datetime_utc(datetime.now(timezone.utc))
+    assembled_at = format_datetime_utc(present())
     barriers_compact = _compact_barriers(
         barriers_payload if first_hit_contribution_pct is not None else None,
         take_profit=take_profit,

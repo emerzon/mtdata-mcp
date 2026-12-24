@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import math
-from datetime import datetime, timezone
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from mtdata.shared.output_contract import build_pagination_meta, resolve_output_contract
@@ -14,6 +13,7 @@ from ...shared.constants import BROKER_VOLUME_UNIT
 from ...utils.journal_costs import deal_net_pnl
 from ...utils.mt5 import (
     account_currency_from_gateway,
+    broker_now,
     describe_mt5_time_normalization,
 )
 from ...utils.mt5_enums import trade_direction
@@ -501,7 +501,7 @@ def _normalize_trade_read_output(
         "row_key": "items",
     }
     if kind in ("open_positions", "pending_orders"):
-        out["as_of"] = format_datetime_utc(datetime.now(timezone.utc))
+        out["as_of"] = format_datetime_utc(broker_now())
     if kind == "trade_history":
         filters_applied = _trade_history_filters_applied(request)
         if filters_applied:

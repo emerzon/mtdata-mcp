@@ -10,7 +10,6 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 from functools import partial
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence
 
@@ -33,7 +32,7 @@ from ..utils.denoise import apply_denoise, effective_denoise_base_col
 from ..utils.denoise import normalize_denoise_spec as _normalize_denoise_spec
 from ..utils.freshness import completed_bar_freshness_fields
 from ..utils.mt5 import broker_now_epoch
-from ..utils.time import _format_time_minimal, bar_close_epoch
+from ..utils.time import _format_time_minimal, bar_close_epoch, lies_in_the_future
 from ..utils.utils import _parse_end_datetime, _parse_start_datetime, parse_kv_or_json
 from .common import (
     _normalize_weights,
@@ -376,15 +375,14 @@ def _range_error(start: Optional[str], end: Optional[str]) -> Optional[str]:
     last = _parse_end_datetime(end) if end else None
     if end and last is None:
         return "Invalid end time."
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
-    if first is not None and first > now:
+    if first is not None and lies_in_the_future(first):
         return "start must not be in the future."
     if end:
         # A date as the end covers the whole day, which may still be running.
         end_from = _parse_start_datetime(end)
-        if end_from is not None and end_from > now:
+        if end_from is not None and lies_in_the_future(end_from):
             return "end must not be in the future."
-    if first is not None and first > (last or now):
+    if first is not None and last is not None and first > last:
         return "start must be before or equal to end."
     return None
 

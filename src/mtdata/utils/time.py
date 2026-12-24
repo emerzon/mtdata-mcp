@@ -2,6 +2,7 @@
 
 import math
 import re
+import time
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
 from zoneinfo import ZoneInfo
@@ -13,6 +14,8 @@ from ..shared.constants import CALENDAR_TIMEFRAMES, TIMEFRAME_SECONDS
 MAX_TRADING_MINUTES_BACK = 20 * 365 * 24 * 60
 
 
+# A PC clock may be wrong by up to this much. Larger differences come from the timezone settings.
+PC_CLOCK_TOLERANCE_SECONDS = 15 * 60.0
 # How many seconds the PC clock is behind the quotes of the broker. utils.mt5 measures it.
 _pc_clock_error = 0.0
 
@@ -32,6 +35,19 @@ def pc_clock_warning() -> Optional[str]:
         return None
     direction = "slow" if _pc_clock_error > 0 else "fast"
     return f"The PC clock is {abs(_pc_clock_error):.0f} s {direction}. Turn on Windows time synchronisation."
+
+
+def present() -> datetime:
+    """Return the time of the PC clock in UTC, corrected by the error that is known so far."""
+    return datetime.fromtimestamp(time.time() + _pc_clock_error, tz=timezone.utc)
+
+
+def lies_in_the_future(moment: datetime, *, now: Optional[datetime] = None) -> bool:
+    """Tell whether a time is still to come, for checks before anybody has looked at the terminal.
+
+    A slow PC clock must not refuse the time of the newest bar or deal, which an answer has just named.
+    """
+    return as_utc(moment) > as_utc(now or present()) + timedelta(seconds=PC_CLOCK_TOLERANCE_SECONDS)
 
 
 def bar_close_epoch(open_epoch: Any, timeframe: str) -> float:
@@ -277,7 +293,7 @@ def parse_relative_time(value: str, *, now: Optional[datetime] = None) -> Option
     text = str(value or "").strip().lower()
     if not text:
         return None
-    current = now or datetime.now(timezone.utc)
+    current = now or present()
     current = (
         current.astimezone(timezone.utc)
         if current.tzinfo

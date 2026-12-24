@@ -527,6 +527,9 @@ def run_trade_history(  # noqa: C901
                     reason=minutes_back_error,
                 )
 
+            # This also measures the PC clock, before "now" or "10 minutes ago" is read.
+            current_utc = broker_now()
+            current_naive = current_utc.replace(tzinfo=None)
             if cursor_state is not None:
                 from_dt = cursor_state["from_dt"]
                 to_dt = cursor_state["to_dt"]
@@ -535,7 +538,7 @@ def run_trade_history(  # noqa: C901
                 if not to_dt:
                     return {"error": "Invalid end time."}
             else:
-                to_dt = broker_now().replace(tzinfo=None)
+                to_dt = current_naive
 
             if cursor_state is None:
                 if minutes_back_value is not None:
@@ -554,8 +557,6 @@ def run_trade_history(  # noqa: C901
 
             if from_dt > to_dt:
                 return {"error": "start must be before end."}
-            current_utc = broker_now()
-            current_naive = current_utc.replace(tzinfo=None)
             if from_dt > current_naive:
                 return {
                     "success": False,
@@ -1057,9 +1058,7 @@ def run_trade_history(  # noqa: C901
                         for row in records
                         if isinstance(row, dict) and row.get("timestamp_anomaly") is True
                     )
-                    pagination["observed_at"] = _format_datetime_second_explicit(
-                        datetime.fromtimestamp(time.time(), tz=timezone.utc)
-                    )
+                    pagination["observed_at"] = _format_datetime_second_explicit(broker_now())
                     pagination["data_quality"] = {
                         "timestamp_anomaly_count": timestamp_anomaly_count,
                         "timestamp_anomaly_tolerance_seconds": 300,

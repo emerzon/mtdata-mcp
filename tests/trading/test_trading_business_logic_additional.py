@@ -948,11 +948,7 @@ def test_build_trade_place_dry_run_preview_uses_live_quote_and_margin():
     )
     gateway.account_info.return_value = SimpleNamespace(margin_free=1000.0)
 
-    with patch("mtdata.core.trading.common.datetime", wraps=datetime) as mock_datetime, patch(
-        "mtdata.core.trading.orders._stdlib_time.time",
-        return_value=fixed_now.timestamp(),
-    ):
-        mock_datetime.now.return_value = fixed_now
+    with patch("time.time", return_value=fixed_now.timestamp()):
         result = build_trade_place_dry_run_preview(
             symbol="EURUSD",
             volume=0.1,
@@ -1019,11 +1015,7 @@ def test_build_trade_place_dry_run_preview_reconciles_bounded_broker_clock_lead(
     )
     gateway.account_info.return_value = SimpleNamespace(margin_free=1000.0)
 
-    with patch("mtdata.core.trading.common.datetime", wraps=datetime) as mock_datetime, patch(
-        "mtdata.core.trading.orders._stdlib_time.time",
-        return_value=fixed_now.timestamp(),
-    ):
-        mock_datetime.now.return_value = fixed_now
+    with patch("time.time", return_value=fixed_now.timestamp()):
         result = build_trade_place_dry_run_preview(
             symbol="BTCUSD",
             volume=0.01,

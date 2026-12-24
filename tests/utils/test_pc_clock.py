@@ -1,7 +1,12 @@
 """The PC clock is measured against the quotes, so that a wrong one neither ages nor revives a price."""
 
+from inspect import unwrap
+
+import numpy as np
 import pytest
 
+from mtdata.core.data import data_fetch_candles, data_fetch_ticks
+from mtdata.core.data.requests import DataFetchCandlesRequest, DataFetchTicksRequest
 from mtdata.utils import mt5
 from mtdata.utils.market_metadata import build_tick_freshness_context
 from mtdata.utils.mt5 import broker_now_epoch
@@ -127,6 +132,18 @@ def test_a_fixed_offset_that_summer_time_makes_wrong_is_noticed_while_running(mo
 
     with pytest.raises(mt5.MT5TimestampConfigurationError, match="180 minutes"):
         adapter.copy_rates_from_pos("EURUSD", 16385, 0, 1)
+
+
+def test_the_last_minutes_are_no_future_for_a_clock_that_is_ten_minutes_slow(monkeypatch):
+    terminal = _terminal(monkeypatch, pc_error=-600)
+    terminal.add_bars("EURUSD", 1, list(np.arange(terminal.now - HOUR, terminal.now + 1, 30)))
+    start = "2026-12-08T13:55:00Z"
+
+    ticks = unwrap(data_fetch_ticks)(DataFetchTicksRequest(symbol="EURUSD", start=start, limit=3))
+    candles = unwrap(data_fetch_candles)(DataFetchCandlesRequest(symbol="EURUSD", timeframe="M1", start=start, limit=3))
+
+    assert ticks["count"] == candles["count"] == 3
+    assert mt5.inspect_mt5_time_alignment("EURUSD")["status"] == "ok"
 
 
 def test_a_wrong_pc_clock_does_not_change_the_rating_of_a_quote(monkeypatch):

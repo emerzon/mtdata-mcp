@@ -39,6 +39,7 @@ from .freshness import QUOTE_LIVE_SECONDS, forex_closure_window
 from .quote import positive_quote_value, tick_epoch
 from .symbol import symbol_suggestions_from_gateway
 from .time import (
+    PC_CLOCK_TOLERANCE_SECONDS,
     _broker_calendar_timezone,
     pc_clock_error,
     pc_clock_warning,
@@ -55,8 +56,6 @@ _MT5_TIMESTAMP_MODE_SERVER = "server_clock"
 # The clocks that brokers use. The first one that fits the bars counts, because Athens differs from it only
 # in the few weeks of a year in which New York has changed its clocks and Europe has not, or the other way round.
 _BROKER_ZONES = (NEW_YORK_PLUS_7, "Europe/Athens", "UTC")
-# A PC clock may be off by up to this much. Larger differences come from the clock settings.
-_CLOCK_TOLERANCE_SECONDS = 15 * 60.0
 _CLOCK_RECHECK_SECONDS = 60.0
 _QUOTE_WATCH_SECONDS = 3.0
 _QUOTE_WATCH_POLL_SECONDS = 0.1
@@ -632,7 +631,7 @@ def _clock_shown_by(
     No quote comes from the future. So a quote that is ahead of UTC proves a broker clock, but one that
     is not proves nothing: on a broker clock it may be as old as the offset.
     """
-    possible = [mode for mode, ahead in clocks.items() if lead <= ahead + _CLOCK_TOLERANCE_SECONDS]
+    possible = [mode for mode, ahead in clocks.items() if lead <= ahead + PC_CLOCK_TOLERANCE_SECONDS]
     if len(possible) == 1 < len(clocks):
         return _TerminalClock(possible[0], "quotes", settled=True)
     if closure is not None:
@@ -649,7 +648,7 @@ def _clock_shown_by(
 
 
 def _clock_at(lead: float, clocks: Dict[str, int]) -> Optional[str]:
-    return next((mode for mode, ahead in clocks.items() if abs(lead - ahead) <= _CLOCK_TOLERANCE_SECONDS), None)
+    return next((mode for mode, ahead in clocks.items() if abs(lead - ahead) <= PC_CLOCK_TOLERANCE_SECONDS), None)
 
 
 def _look_at_quotes(module: Any, symbol: str, known: Optional[_TerminalClock]) -> _TerminalClock:
@@ -691,7 +690,7 @@ def _look_at_quotes(module: Any, symbol: str, known: Optional[_TerminalClock]) -
                 set_pc_clock_error(arrived - clocks[mode])
                 return _TerminalClock(mode, "quotes", settled=clock.settled or len(clocks) > 1)
             lead = arrived
-        if arrived is not None or early > _CLOCK_TOLERANCE_SECONDS:
+        if arrived is not None or early > PC_CLOCK_TOLERANCE_SECONDS:
             evidence = f"The newest MT5 quote is {round(abs(lead) / 60)} minutes {'ahead of' if lead > 0 else 'behind'}"
             return _TerminalClock(
                 next(iter(clocks)), "assumed",
@@ -764,7 +763,7 @@ def _server_epoch_to_utc(epoch_seconds: float) -> Tuple[float, bool]:
     zone = _broker_calendar_timezone(local.replace(tzinfo=timezone.utc))
     offsets = [local.replace(tzinfo=zone, fold=fold).utcoffset().total_seconds() for fold in (0, 1)]
     standard, summer = (epoch_seconds - pick(offsets) for pick in (min, max))
-    latest = time.time() + _CLOCK_TOLERANCE_SECONDS
+    latest = time.time() + PC_CLOCK_TOLERANCE_SECONDS
     return (summer if summer <= latest < standard else standard), standard != summer
 
 
@@ -789,7 +788,7 @@ def _server_times_to_utc(seconds: Any, *, in_order: bool) -> Tuple[Any, Any]:
     if in_order and uncertain.any() and not (np.diff(seconds) > 0).all():
         with suppress(Exception):
             return _read("infer", hour), uncertain
-    latest = time.time() + _CLOCK_TOLERANCE_SECONDS
+    latest = time.time() + PC_CLOCK_TOLERANCE_SECONDS
     return np.where((summer <= latest) & (standard > latest), summer, standard), uncertain
 
 
@@ -1545,10 +1544,6 @@ def inspect_mt5_time_alignment(
         out["error"] = str(exc)
         return out
 
-    now_utc_epoch = float(time.time())
-    out["now_utc_epoch"] = now_utc_epoch
-    out["now_utc_time"] = format_epoch_utc(now_utc_epoch)
-
     raw_tick_epoch: Optional[float] = None
     timestamp_mode = _MT5_TIMESTAMP_MODE_NATIVE
     try:
@@ -1563,6 +1558,9 @@ def inspect_mt5_time_alignment(
     except Exception:
         raw_tick_epoch = None
 
+    now_utc_epoch = broker_now_epoch()
+    out["now_utc_epoch"] = now_utc_epoch
+    out["now_utc_time"] = format_epoch_utc(now_utc_epoch)
     out.update(describe_mt5_time_normalization())
     if timestamp_mode == _MT5_TIMESTAMP_MODE_SERVER:
         out["timestamp_contract"] = "mt5_server_clock_normalized"

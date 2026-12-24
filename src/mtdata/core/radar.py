@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -14,7 +13,7 @@ from mtdata.shared.output_contract import attach_success_guidance, build_paginat
 from mtdata.shared.runtime_metadata import attach_mt5_source
 
 from ..shared.schema import DetailLiteral, TimeframeLiteral
-from ..utils.time import format_datetime_utc
+from ..utils.time import format_datetime_utc, present
 from ._mcp_instance import mcp
 from .tool_calling import call_tool_sync_structured
 
@@ -303,7 +302,7 @@ def assemble_radar_payload(
         missing = [] if incomplete else absent
     else:
         missing = [name for name in absent if name in scan_missing]
-    assembled_at = format_datetime_utc(datetime.now(timezone.utc))
+    assembled_at = format_datetime_utc(present())
     payload: Dict[str, Any] = {
         "success": True,
         "timeframe": timeframe,

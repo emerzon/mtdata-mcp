@@ -468,7 +468,7 @@ def _normalize_pending_expiration(  # noqa: C901
             elif unit in ("w", "wk", "weeks"):
                 delta = timedelta(weeks=value)
             if delta is not None:
-                server_dt = _to_server_time_naive(datetime.now(timezone.utc) + delta)
+                server_dt = _to_server_time_naive(broker_now() + delta)
                 timestamp = _server_time_naive_to_mt5_timestamp(server_dt)
                 return _validate_pending_expiration_timestamp(
                     timestamp,

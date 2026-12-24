@@ -5,8 +5,8 @@ from inspect import unwrap
 import numpy as np
 import pytest
 
-from mtdata.core import market_depth, market_status
-from mtdata.core.data import data_fetch_ticks
+from mtdata.core import market_depth, market_status, pivot
+from mtdata.core.data import data_fetch_candles, data_fetch_ticks
 from mtdata.core.data import use_cases as data_use_cases
 from mtdata.core.data.requests import (
     DataFetchCandlesRequest,
@@ -15,7 +15,9 @@ from mtdata.core.data.requests import (
 )
 from mtdata.core.mt5_gateway import create_mt5_gateway
 from mtdata.core.trading import account, execution, validation
+from mtdata.core.trading import time as trading_time
 from mtdata.core.trading.requests import TradeHistoryRequest
+from mtdata.forecast.common import future_as_of_error
 from mtdata.services.data_service import candles
 from mtdata.utils.mt5 import MT5Adapter
 from tests._terminal import DAY, HOUR, Terminal, utc
@@ -97,6 +99,43 @@ def test_a_deal_from_a_few_seconds_ago_is_in_the_history(terminal, pc_error):
     answer = account._run_trade_history_request(TradeHistoryRequest(minutes_back=60))
 
     assert [row["deal_ticket"] for row in answer["items"]] == [7]
+
+
+@pytest.mark.parametrize("window", [{"end": "now"}, {"start": "10 minutes ago"}])
+def test_words_for_times_mean_the_true_time(terminal, pc_error, window):
+    terminal.deals = [_stop_loss(terminal, ago=5)]
+
+    answer = account._run_trade_history_request(TradeHistoryRequest(**window))
+
+    assert [row["deal_ticket"] for row in answer["items"]] == [7]
+    assert answer["period_end"] >= "2026-12-08T14:00:20Z"
+
+
+def test_the_end_of_the_newest_bar_can_be_asked_for_at_once(terminal, pc_error):
+    """An agent takes the time from one answer for the next request, seconds after the bar has closed."""
+    newest = unwrap(data_fetch_candles)(DataFetchCandlesRequest(symbol="EURUSD", timeframe="H1", limit=2))["data"][-1]["time"]
+    end = "2026-12-08T14:00:00Z"
+    again = unwrap(data_fetch_candles)(DataFetchCandlesRequest(symbol="EURUSD", timeframe="H1", limit=2, end=end))
+
+    assert newest == again["data"][-1]["time"] == "2026-12-08T13:00Z"
+    assert unwrap(pivot.support_resistance_levels)("EURUSD", end=end)["success"] is True
+    assert future_as_of_error(end) is None
+    assert future_as_of_error("2026-12-08T14:20:00Z") is not None
+
+
+def test_the_next_page_can_be_asked_for_at_once(terminal, pc_error):
+    page = dict(symbol="EURUSD", timeframe="H1", limit=2, start="2026-12-08T03:00:00Z")
+    cursor = unwrap(data_fetch_candles)(DataFetchCandlesRequest(**page))["pagination"]["next_cursor"]
+
+    answer = unwrap(data_fetch_candles)(DataFetchCandlesRequest(**page, cursor=cursor))
+
+    assert [row["time"] for row in answer["data"]] == ["2026-12-08T05:00Z", "2026-12-08T06:00Z"]
+
+
+def test_an_order_for_half_an_hour_ends_half_an_hour_from_now(terminal, pc_error):
+    expiration, _ = trading_time._normalize_pending_expiration("30 minutes")
+
+    assert expiration == pytest.approx(terminal.now + 1800, abs=1.5)
 
 
 @pytest.mark.parametrize(("ago", "status"), [(20, "timeout"), (-20, "matched")])

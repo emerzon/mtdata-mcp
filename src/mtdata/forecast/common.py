@@ -42,7 +42,7 @@ from ..shared.symbols import (
 from ..utils.coercion import exact_integer, finite_real
 from ..utils.freshness import forex_closure_window
 from ..utils.ohlcv import paired_returns
-from ..utils.time import bar_close_epoch
+from ..utils.time import bar_close_epoch, lies_in_the_future
 from ..utils.utils import _parse_end_datetime, _parse_start_datetime
 
 _FORECAST_RESERVED_COLUMNS = {"unique_id", "ds", "y"}
@@ -1185,13 +1185,5 @@ def future_as_of_error(
     parsed = _parse_start_datetime(as_of)
     if parsed is None:
         return "Invalid as_of time."
-    if parsed.tzinfo is None or parsed.utcoffset() is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    current_epoch = (
-        datetime.now(timezone.utc).timestamp()
-        if now_epoch is None
-        else float(now_epoch)
-    )
-    if parsed.timestamp() > current_epoch + 1.0:
-        return "as_of must not be in the future."
-    return None
+    now = None if now_epoch is None else datetime.fromtimestamp(float(now_epoch), tz=timezone.utc)
+    return "as_of must not be in the future." if lies_in_the_future(parsed, now=now) else None
