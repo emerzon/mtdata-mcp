@@ -342,16 +342,13 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
     """Tests for the _fetch_rates_with_warmup helper."""
 
     @patch(_RATES_RANGE)
-    @patch(_PARSE_START)
     def test_future_range_uses_wall_clock_for_freshness(
         self,
-        mock_parse,
         mock_range,
     ):
         now = datetime(2026, 8, 18, 17, 25, tzinfo=_UTC)
         start = now.replace(hour=0, minute=0)
         end = now.replace(hour=23, minute=59, second=59)
-        mock_parse.side_effect = [start, end]
         mock_range.return_value = _make_rates(
             2,
             base_ts=now.replace(minute=0).timestamp(),
@@ -393,16 +390,14 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
             'EURUSD', 16385, 'H1', 5, 0, None, None, retry=False, sanity_check=False,
         )
         self.assertIsNone(err)
-        self.assertEqual(result, rates)
+        self.assertEqual(result.to_dict('records'), rates)
         mock_from.assert_called_once()
 
     @patch(_RATES_RANGE)
-    @patch(_PARSE_START)
-    def test_start_and_end_datetime(self, mock_parse, mock_range):
+    def test_start_and_end_datetime(self, mock_range):
         """Both start and end provided — uses copy_rates_range."""
         t1 = datetime(2025, 1, 1, tzinfo=_UTC)
         t2 = datetime(2025, 1, 2, tzinfo=_UTC)
-        mock_parse.side_effect = [t1, t2]
         rates = _make_rates(5, base_ts=t2.timestamp())
         mock_range.return_value = rates
         result, err = _fetch_rates_with_warmup(
@@ -413,15 +408,12 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
         self.assertIsNotNone(result)
 
     @patch(_RATES_RANGE)
-    @patch(_PARSE_START)
     def test_weekly_calendar_range_fetches_overlapping_period_open(
         self,
-        mock_parse,
         mock_range,
     ):
         requested_start = datetime(2026, 8, 9, 21, tzinfo=_UTC)
         requested_end = datetime(2026, 8, 14, 20, 59, tzinfo=_UTC)
-        mock_parse.side_effect = [requested_start, requested_end]
         mock_range.return_value = _make_rates(
             2,
             base_ts=datetime(2026, 8, 8, 21, tzinfo=_UTC).timestamp(),
@@ -454,13 +446,11 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
         )
 
     @patch(_RATES_RANGE)
-    @patch(_PARSE_START)
     def test_long_range_preserves_requested_start_while_bounding_provider_end(
-        self, mock_parse, mock_range
+        self, mock_range
     ):
         requested_start = datetime(2010, 1, 1, tzinfo=_UTC)
         requested_end = datetime(2026, 1, 1, tzinfo=_UTC)
-        mock_parse.side_effect = [requested_start, requested_end]
         mock_range.return_value = _make_rates(3, base_ts=requested_end.timestamp())
         diagnostics = {}
 
@@ -476,13 +466,10 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
         self.assertLess(provider_start, requested_end)
         self.assertFalse(diagnostics["range_fetch"]["provider_bounded"])
         self.assertTrue(diagnostics["range_fetch"]["provider_end_bounded"])
-        self.assertEqual(diagnostics["range_fetch"]["provider_row_budget"], 3)
 
     @patch(_RATES_RANGE)
-    @patch(_PARSE_START)
-    def test_start_and_end_invalid_from(self, mock_parse, mock_range):
+    def test_start_and_end_invalid_from(self, mock_range):
         """start_datetime fails to parse."""
-        mock_parse.side_effect = [None, datetime(2025, 1, 2, tzinfo=_UTC)]
         result, err = _fetch_rates_with_warmup(
             'EURUSD', 16385, 'H1', 5, 0, 'bad', '2025-01-02',
             retry=False, sanity_check=False,
@@ -491,10 +478,8 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
         self.assertIn('Could not parse date', err)
 
     @patch(_RATES_RANGE)
-    @patch(_PARSE_START)
-    def test_start_and_end_invalid_to(self, mock_parse, mock_range):
+    def test_start_and_end_invalid_to(self, mock_range):
         """end_datetime fails to parse."""
-        mock_parse.side_effect = [datetime(2025, 1, 1, tzinfo=_UTC), None]
         result, err = _fetch_rates_with_warmup(
             'EURUSD', 16385, 'H1', 5, 0, '2025-01-01', 'bad',
             retry=False, sanity_check=False,
@@ -503,13 +488,8 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
         self.assertIn('Could not parse date', err)
 
     @patch(_RATES_RANGE)
-    @patch(_PARSE_START)
-    def test_start_after_end_returns_error(self, mock_parse, mock_range):
+    def test_start_after_end_returns_error(self, mock_range):
         """start > end should error."""
-        mock_parse.side_effect = [
-            datetime(2025, 2, 1, tzinfo=_UTC),
-            datetime(2025, 1, 1, tzinfo=_UTC),
-        ]
         result, err = _fetch_rates_with_warmup(
             'EURUSD', 16385, 'H1', 5, 0, '2025-02-01', '2025-01-01',
             retry=False, sanity_check=False,
@@ -518,11 +498,9 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
         self.assertIn('before', err)
 
     @patch(_RATES_RANGE)
-    @patch(_PARSE_START)
-    def test_equal_start_and_end_is_allowed(self, mock_parse, mock_range):
+    def test_equal_start_and_end_is_allowed(self, mock_range):
         """Inclusive MT5 ranges allow a single timestamp boundary."""
         instant = datetime(2025, 1, 1, tzinfo=_UTC)
-        mock_parse.side_effect = [instant, instant]
         mock_range.return_value = _make_rates(1, base_ts=instant.timestamp())
 
         result, err = _fetch_rates_with_warmup(
@@ -539,13 +517,8 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
         )
 
     @patch(_RATES_RANGE)
-    @patch(_PARSE_START)
-    def test_future_start_with_end_returns_error(self, mock_parse, mock_range):
+    def test_future_start_with_end_returns_error(self, mock_range):
         """A start in the future yields no historical data and must error."""
-        mock_parse.side_effect = [
-            datetime(2099, 1, 1, tzinfo=_UTC),
-            datetime(2099, 2, 1, tzinfo=_UTC),
-        ]
         result, err = _fetch_rates_with_warmup(
             'EURUSD', 16385, 'H1', 5, 0, '2099-01-01', '2099-02-01',
             retry=False, sanity_check=False,
@@ -555,10 +528,8 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
         mock_range.assert_not_called()
 
     @patch(_RATES_RANGE)
-    @patch(_PARSE_START)
-    def test_future_start_only_returns_error(self, mock_parse, mock_range):
+    def test_future_start_only_returns_error(self, mock_range):
         """A future start without end must error rather than silently empty."""
-        mock_parse.return_value = datetime(2099, 1, 1, tzinfo=_UTC)
         result, err = _fetch_rates_with_warmup(
             'EURUSD', 16385, 'H1', 5, 0, '2099-01-01', None,
             retry=False, sanity_check=False,
@@ -568,11 +539,9 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
         mock_range.assert_not_called()
 
     @patch(_RATES_RANGE)
-    @patch(_PARSE_START)
-    def test_start_only(self, mock_parse, mock_range):
+    def test_start_only(self, mock_range):
         """Only start_datetime provided."""
         t1 = datetime(2025, 1, 1, tzinfo=_UTC)
-        mock_parse.return_value = t1
         # Five displayed rows plus the observed continuation.
         rates = _make_rates(6, base_ts=t1.timestamp() + 600)
         mock_range.return_value = rates
@@ -582,24 +551,18 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
             retry=False, sanity_check=False, diagnostics=diagnostics,
         )
         self.assertIsNone(err)
-        self.assertEqual(result, rates)
+        self.assertEqual(result.to_dict('records'), rates)
         mock_range.assert_called_once()
         self.assertTrue(diagnostics["range_fetch"]["provider_bounded"])
         self.assertTrue(diagnostics["range_fetch"]["provider_end_bounded"])
-        self.assertEqual(
-            diagnostics["range_fetch"]["requested_end_source"],
-            "wall_clock_now",
-        )
         self.assertGreater(
             diagnostics["freshness"]["data_freshness_seconds"],
             0,
         )
 
     @patch(_RATES_RANGE)
-    @patch(_PARSE_START)
-    def test_start_only_expands_across_closed_session(self, mock_parse, mock_range):
+    def test_start_only_expands_across_closed_session(self, mock_range):
         t1 = datetime(2025, 1, 4, tzinfo=_UTC)
-        mock_parse.return_value = t1
         rates = _make_rates(5, base_ts=t1.timestamp() + (2 * 86400))
         mock_range.side_effect = [[], rates]
 
@@ -609,17 +572,15 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
         )
 
         self.assertIsNone(err)
-        self.assertEqual(result, rates)
+        self.assertEqual(result.to_dict('records'), rates)
         self.assertEqual(mock_range.call_count, 2)
         first_end = mock_range.call_args_list[0].args[3]
         second_end = mock_range.call_args_list[1].args[3]
         self.assertGreater(second_end, first_end)
 
-    @patch(_PARSE_START)
-    def test_start_only_scans_past_old_eight_doubling_limit(self, mock_parse):
+    def test_start_only_scans_past_old_eight_doubling_limit(self):
         start = datetime(2025, 1, 4, tzinfo=_UTC)
         first_bar = start + timedelta(hours=45)
-        mock_parse.return_value = start
         rates = _make_rates(3, base_ts=first_bar.timestamp() + 120, step=60)
         provider_ends = []
 
@@ -634,7 +595,7 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
             )
 
         self.assertIsNone(err)
-        self.assertEqual(result, rates)
+        self.assertEqual(result.to_dict('records'), rates)
         self.assertGreater(len(provider_ends), 8)
         self.assertGreaterEqual(provider_ends[-1], first_bar)
 
@@ -651,15 +612,13 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
         )
 
         self.assertIsNone(err)
-        self.assertEqual(result, rates)
+        self.assertEqual(result.to_dict('records'), rates)
         self.assertEqual(mock_range.call_args.args[2], first_bar)
 
     @patch(_RATES_RANGE)
-    @patch(_PARSE_START)
     def test_pre_epoch_start_only_is_rejected_before_mt5_call(
-        self, mock_parse, mock_range
+        self, mock_range
     ):
-        mock_parse.return_value = datetime(1969, 6, 1, tzinfo=_UTC)
         result, err = _fetch_rates_with_warmup(
             'EURUSD', 16385, 'M1', 1, 0, '1969-06-01', None,
             include_incomplete=True, retry=False, sanity_check=False,
@@ -695,10 +654,8 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
         self.assertNotIn('Invalid argument', err)
         mock_range.assert_called_once()
 
-    @patch(_PARSE_START)
-    def test_start_only_invalid(self, mock_parse):
+    def test_start_only_invalid(self):
         """start_datetime fails to parse (no end)."""
-        mock_parse.return_value = None
         result, err = _fetch_rates_with_warmup(
             'EURUSD', 16385, 'H1', 5, 0, 'bad', None,
             retry=False, sanity_check=False,
@@ -707,10 +664,8 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
         self.assertIn('Could not parse date', err)
 
     @patch(_RATES_RANGE)
-    @patch(_PARSE_START)
-    def test_start_only_unknown_timeframe_seconds(self, mock_parse, mock_range):
+    def test_start_only_unknown_timeframe_seconds(self, mock_range):
         """start only with a timeframe whose seconds can't be resolved."""
-        mock_parse.return_value = datetime(2025, 1, 1, tzinfo=_UTC)
         with patch(f'{_DS}.TIMEFRAME_SECONDS', {}):
             result, err = _fetch_rates_with_warmup(
                 'EURUSD', 16385, 'H1', 5, 0, '2025-01-01', None,
@@ -720,13 +675,8 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
         self.assertIn('Unable to determine', err)
 
     @patch(_RATES_RANGE)
-    @patch(_PARSE_START)
-    def test_start_and_end_unknown_timeframe_seconds(self, mock_parse, mock_range):
+    def test_start_and_end_unknown_timeframe_seconds(self, mock_range):
         """start/end fetches should fail fast when timeframe seconds are unavailable."""
-        mock_parse.side_effect = [
-            datetime(2025, 1, 1, tzinfo=_UTC),
-            datetime(2025, 1, 2, tzinfo=_UTC),
-        ]
         with patch(f'{_DS}.TIMEFRAME_SECONDS', {}):
             result, err = _fetch_rates_with_warmup(
                 'EURUSD', 16385, 'H1', 5, 0, '2025-01-01', '2025-01-02',
@@ -736,11 +686,9 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
         self.assertIn('Unable to determine', err)
 
     @patch(_RATES_FROM)
-    @patch(_PARSE_START)
-    def test_end_only(self, mock_parse, mock_from):
+    def test_end_only(self, mock_from):
         """Only end_datetime provided."""
         t2 = datetime(2025, 1, 2, tzinfo=_UTC)
-        mock_parse.return_value = t2
         rates = _make_rates(5, base_ts=t2.timestamp())
         mock_from.return_value = rates
         result, err = _fetch_rates_with_warmup(
@@ -748,17 +696,15 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
             include_incomplete=True, retry=False, sanity_check=False,
         )
         self.assertIsNone(err)
-        self.assertEqual(result, rates)
+        self.assertEqual(result.to_dict('records'), rates)
         requested_end = mock_from.call_args.args[2]
         self.assertEqual(requested_end.date(), t2.date())
         self.assertEqual(requested_end.hour, 23)
         # Inclusive cutoff and continuation lookahead each need one extra row.
         self.assertEqual(mock_from.call_args.args[3], 7)
 
-    @patch(_PARSE_START)
-    def test_end_only_invalid(self, mock_parse):
+    def test_end_only_invalid(self):
         """end_datetime fails to parse (no start)."""
-        mock_parse.return_value = None
         result, err = _fetch_rates_with_warmup(
             'EURUSD', 16385, 'H1', 5, 0, None, 'bad',
             retry=False, sanity_check=False,
@@ -873,7 +819,7 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
             )
 
         self.assertIsNone(err)
-        self.assertEqual(result, stale_rates)
+        self.assertEqual(result.to_dict('records'), stale_rates)
         freshness = diagnostics['freshness']
         self.assertTrue(freshness['freshness_policy_relaxed'])
         self.assertEqual(freshness['market_session_status'], 'closed')
@@ -896,7 +842,7 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
         self.assertIsNone(err)
         self.assertIsNotNone(result)
         self.assertGreaterEqual(len(result), 1)
-        for row in result:
+        for row in result.to_dict('records'):
             self.assertIn('time', row)
             self.assertGreaterEqual(
                 float(row['time']),
@@ -931,7 +877,7 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
         )
         self.assertIsNone(tuple_err)
         self.assertGreaterEqual(len(tuple_result), 1)
-        self.assertIn('time', tuple_result[-1])
+        self.assertEqual(tuple_result['time'].iloc[-1], end_open.timestamp())
 
         mock_from.return_value = dict_rows
         dict_result, dict_err = _fetch_rates_with_warmup(
@@ -942,7 +888,7 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
         )
         self.assertIsNone(dict_err)
         self.assertGreaterEqual(len(dict_result), 1)
-        self.assertIn('time', dict_result[0])
+        self.assertEqual(dict_result['time'].iloc[0], dict_rows[0]['time'])
 
     @patch(_RATES_FROM)
     def test_bounded_last_n_empty_provider_rows_do_not_crash(self, mock_from):
@@ -978,59 +924,19 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
 class TestBuildRatesDf(unittest.TestCase):
     """Tests for _build_rates_df."""
 
-    @patch(f'{_DS}._rates_to_df')
-    def test_basic_utc(self, mock_to_df):
-        """UTC mode: stores __epoch and formats time column."""
-        raw_df = pd.DataFrame({
-            'time': [1000.0, 2000.0],
-            'open': [1.1, 1.2],
-            'tick_volume': [50, 60],
-        })
-        mock_to_df.return_value = raw_df
-        df = _build_rates_df([{}, {}], use_client_tz=False)
-        self.assertIn('__epoch', df.columns)
+    def test_times_and_volume_have_a_second_name(self):
+        df = _build_rates_df([{'time': 1000.0, 'open': 1.1, 'tick_volume': 50}, {'time': 2000.0, 'open': 1.2, 'tick_volume': 60}])
         self.assertEqual(list(df['__epoch']), [1000.0, 2000.0])
-        # time column should be string-formatted (not raw float)
-        self.assertIsInstance(df['time'].iloc[0], str)
-
-    @patch(f'{_DS}._rates_to_df')
-    def test_client_tz(self, mock_to_df):
-        """Client-tz mode: applies local time formatting."""
-        raw_df = pd.DataFrame({
-            'time': [1000.0, 2000.0],
-            'open': [1.1, 1.2],
-            'tick_volume': [50, 60],
-        })
-        mock_to_df.return_value = raw_df
-        df = _build_rates_df([{}, {}], use_client_tz=True)
-        self.assertIn('__epoch', df.columns)
-        self.assertIsInstance(df['time'].iloc[0], str)
-
-    @patch(f'{_DS}._rates_to_df')
-    def test_volume_alias(self, mock_to_df):
-        """If 'volume' is absent but 'tick_volume' exists, it gets aliased."""
-        raw_df = pd.DataFrame({
-            'time': [1000.0],
-            'tick_volume': [123],
-        })
-        mock_to_df.return_value = raw_df
-        df = _build_rates_df([{}], use_client_tz=False)
-        self.assertIn('volume', df.columns)
-        self.assertEqual(df['volume'].iloc[0], 123)
+        self.assertEqual(list(df['volume']), [50, 60])
         self.assertEqual(df.attrs['volume_source'], 'tick_volume')
 
-    @patch(f'{_DS}._rates_to_df')
-    def test_volume_already_present(self, mock_to_df):
-        """If 'volume' already exists, tick_volume is not aliased."""
-        raw_df = pd.DataFrame({
-            'time': [1000.0],
-            'volume': [999],
-            'tick_volume': [123],
-        })
-        mock_to_df.return_value = raw_df
-        df = _build_rates_df([{}], use_client_tz=False)
+    def test_a_volume_of_the_gateway_is_kept(self):
+        df = _build_rates_df([{'time': 1000.0, 'volume': 999, 'tick_volume': 123}])
         self.assertEqual(df['volume'].iloc[0], 999)
         self.assertNotIn('volume_source', df.attrs)
+
+    def test_no_volume_at_all(self):
+        self.assertNotIn('volume', _build_rates_df([{'time': 1000.0, 'open': 1.1}]).columns)
 
 
 # ============================================================================

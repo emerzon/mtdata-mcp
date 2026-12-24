@@ -20,7 +20,7 @@ def _fake_market(monkeypatch):
 
 @pytest.mark.parametrize("start", [None, "2024-01-01T14:00Z"])
 @pytest.mark.parametrize("end", ["2024-01-01T17:00Z", "2024-01-01T17:30Z"])
-def test_candle_cutoff_precedes_initial_and_retry_transforms(monkeypatch, start, end):
+def test_candle_cutoff_precedes_filters_and_indicators(monkeypatch, start, end):
     last = pd.Timestamp("2024-01-01T17:00Z").timestamp()
     observed = []
 
@@ -35,7 +35,7 @@ def test_candle_cutoff_precedes_initial_and_retry_transforms(monkeypatch, start,
 
     def compute(df, *args, **kwargs):
         observed.append(("indicator", df["__epoch"].max(), df.close.max()))
-        df["SMA_2"] = np.nan if len(observed) <= 2 else df.close.rolling(2).mean()
+        df["SMA_2"] = df.close.rolling(2).mean()
         return ["SMA_2"]
 
     monkeypatch.setattr(candles, "_fetch_rates_with_warmup", fetch)
@@ -46,13 +46,13 @@ def test_candle_cutoff_precedes_initial_and_retry_transforms(monkeypatch, start,
         indicators="sma(2)", denoise={"method": "kalman", "when": "pre_ti"},
     )
     assert result.get("success"), result.get("error")
-    assert [item[0] for item in observed] == ["denoise", "indicator"] * 2
+    assert [item[0] for item in observed] == ["denoise", "indicator"]
     assert all(epoch == last - 3600 and price < 2 for _, epoch, price in observed)
 
 
 def test_day_label_still_selects_the_final_intraday_open():
     bounded, *_ = candles._prepare_candle_window(
-        _make_rates(2, base_ts=1704153600, step=3600), use_client_tz=False,
+        candles._build_rates_df(_make_rates(2, base_ts=1704153600, step=3600)),
         headers=[], include_spread=False, price_point=None, timeframe="H1",
         completion_epoch=1704153600, start=None, end="2024-01-01", limit=2, range_selection=None,
     )
@@ -95,5 +95,5 @@ def test_partial_initial_vwap_session_is_never_published_as_daily(monkeypatch):
     result = candles.fetch_candles(
         "EURUSD", timeframe="M1", end="2024-01-02T13:00Z", limit=5, indicators="vwap", force_utc=True,
     )
-    assert result["error_code"] == "data_fetch_candles_incomplete_indicators"
-    assert "broker session start" in str(result["warnings"])
+    assert [row["vwap_d"] for row in result["data"]] == [None] * 5
+    assert "vwap_d on 5" in str(result["warnings"])

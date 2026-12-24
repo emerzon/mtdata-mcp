@@ -8,9 +8,9 @@ import pytest
 
 from mtdata.core import diagnostics
 from mtdata.core.causal import common
-from mtdata.services.data_service.candles import (
+from mtdata.utils.bar_completion import (
     _drop_incomplete_tail,
-    _drop_incomplete_tail_df,
+    _drop_incomplete_tail_frame,
 )
 
 
@@ -18,7 +18,7 @@ from mtdata.services.data_service.candles import (
 def test_all_unfinished_tail_bars_are_removed(kind):
     rows = [{"time": value, "close": 1.0} for value in [0.0, 60.0, 120.0, 180.0]]
     if kind == "frame":
-        result, trimmed = _drop_incomplete_tail_df(
+        result, trimmed = _drop_incomplete_tail_frame(
             pd.DataFrame(rows), "M1", current_time_epoch=150.0
         )
         assert trimmed

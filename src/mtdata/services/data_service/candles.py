@@ -23,26 +23,22 @@ from ...shared.constants import (
     MAX_BARS_PER_READ,
     MAX_HISTORY_BARS,
     SANITY_BARS_TOLERANCE,
-    TI_NAN_WARMUP_FACTOR,
-    TI_NAN_WARMUP_MIN_ADD,
     TIMEFRAME_MAP,
     TIMEFRAME_SECONDS,
 )
 from ...shared.schema import DenoiseSpec, IndicatorSpec, SimplifySpec, TimeframeLiteral
 from ...shared.validators import invalid_timeframe_error
 from ...utils.bar_completion import (
-    _drop_incomplete_tail,
-    _is_last_bar_forming,
-    closed_bar_count,
+    _drop_incomplete_tail_frame as _drop_incomplete_tail_df,
 )
 from ...utils.bar_completion import (
-    _drop_incomplete_tail_frame as _drop_incomplete_tail_df,
+    _is_last_bar_forming,
+    closed_bar_count,
 )
 from ...utils.coercion import (
     coerce_finite_float,
     coerce_scalar,
     exact_integer,
-    finite_real,
     round_finite,
 )
 from ...utils.denoise import (
@@ -117,7 +113,6 @@ from ...utils.ohlcv import validate_and_clean_ohlcv_frame
 from ...utils.quote import tick_epoch
 from ...utils.simplify import _normalize_simplify_spec, _simplify_dataframe_rows_ext
 from ...utils.time import (
-    _format_datetime_minute_explicit,
     _format_time_minimal,
     _format_time_minimal_local,
     _resolve_client_tz,
@@ -183,73 +178,14 @@ def _provider_rates_missing_time_error() -> Dict[str, Any]:
     )
 
 
-def _rate_row_as_mapping(row: Any) -> Optional[Dict[str, Any]]:
-    """Normalize one copy_rates_* row to a mapping with named MT5 fields."""
-    if isinstance(row, dict):
-        return dict(row)
-    names = getattr(getattr(row, "dtype", None), "names", None)
-    if names:
-        try:
-            return {str(name): row[name] for name in names}
-        except Exception:
-            return None
-    if isinstance(row, (tuple, list)):
-        if not row:
-            return None
-        return {
-            name: row[index]
-            for index, name in enumerate(_MT5_RATE_FIELD_ORDER)
-            if index < len(row)
-        }
-    try:
-        return {"time": row["time"]}
-    except Exception:
-        return None
-
-
-def _rate_row_epoch(row: Any) -> Optional[float]:
-    mapped = row if isinstance(row, dict) else _rate_row_as_mapping(row)
-    if not mapped or "time" not in mapped:
-        return None
-    return finite_real(mapped["time"])
-
-
-def _normalize_provider_rate_rows(
-    rates: Any,
-) -> tuple[Optional[List[Dict[str, Any]]], Optional[Dict[str, Any]]]:
-    """Convert provider rates to validated mappings before time filtering."""
-    if rates is None:
-        return None, None
-    try:
-        if len(rates) == 0:
-            return [], None
-    except TypeError:
-        return None, _provider_rates_missing_time_error()
-
-    if isinstance(rates, pd.DataFrame):
-        if "time" not in rates.columns:
-            return None, _provider_rates_missing_time_error()
-        return rates.to_dict("records"), None
-
-    names = getattr(getattr(rates, "dtype", None), "names", None)
-    if names:
-        if "time" not in names:
-            return None, _provider_rates_missing_time_error()
-        try:
-            frame = _rates_to_df(rates)
-        except Exception:
-            return None, _provider_rates_missing_time_error()
-        if "time" not in frame.columns:
-            return None, _provider_rates_missing_time_error()
-        return frame.to_dict("records"), None
-
-    rows: List[Dict[str, Any]] = []
-    for row in rates:
-        mapped = _rate_row_as_mapping(row)
-        if mapped is None or "time" not in mapped:
-            return None, _provider_rates_missing_time_error()
-        rows.append(mapped)
-    return rows, None
+def _rates_frame(rates: Any) -> pd.DataFrame:
+    """Return bars as a table, whatever kind of rows a gateway gives."""
+    frame = _rates_to_df(rates)
+    if len(frame) and "time" not in frame:
+        if not isinstance(frame.columns, pd.RangeIndex) or len(frame.columns) > len(_MT5_RATE_FIELD_ORDER):
+            raise _RateDataShapeError(_provider_rates_missing_time_error())
+        frame.columns = _MT5_RATE_FIELD_ORDER[:len(frame.columns)]
+    return frame
 
 
 _MT5_INVALID_DATE_RANGE_ERROR = (
@@ -367,7 +303,7 @@ def _candle_table_from_frame(
                     public_frame[column],
                     digits,
                 )
-    records = public_frame.to_dict("records")
+    records = public_frame.astype(object).where(public_frame.notna(), None).to_dict("records")
     return {
         "data": records,
         "row_key": "data",
@@ -538,11 +474,11 @@ def _note_closed_market(freshness_meta: Dict[str, Any], closure: Dict[str, Any])
             freshness_meta[target_key] = closure[source_key]
 
 
-def _many_bars_are_missing(newer_quote: Optional[float], last_open: float, timeframe: str) -> bool:
+def _many_bars_are_missing(newer_quote: float, last_open: float, timeframe: str) -> bool:
     """A few missing bars are normal for a symbol that is quoted but rarely changes, a missing day is not."""
     seconds = TIMEFRAME_SECONDS[timeframe]
     tolerated = SANITY_BARS_TOLERANCE if seconds < 86_400 else 1
-    return newer_quote is not None and newer_quote - last_open > (tolerated + 1) * seconds
+    return newer_quote - last_open > (tolerated + 1) * seconds
 
 
 def _late_bars_text(symbol: str, timeframe: str, newer_quote: float, last_open: float) -> str:
@@ -595,317 +531,126 @@ def _fetch_rates_with_warmup(  # noqa: C901
     symbol_info: Any = None,
     gateway: Any = None,
     snapshot: Optional[datetime] = None,
-):
-    """Fetch MT5 rates with optional warmup, and look again for a moment if quotes show that bars are missing.
+) -> Tuple[Optional[pd.DataFrame], Any]:
+    """Read the bars of a request and ``warmup_bars`` bars before them. Returns them, or None and the reason.
 
-    ``sanity_check`` refuses old bars, ``rate_age`` tells whether trading hours explain their age.
+    If quotes show that the newest bars are missing, it looks again for a moment. ``sanity_check`` refuses old bars,
+    ``rate_age`` tells whether trading hours explain their age.
     """
+    seconds_per_bar, problem = _resolve_fetch_timeframe_seconds(timeframe)
+    if problem:
+        return None, problem
+    now = snapshot or broker_now()
+    first, last = None, now
+    if start_datetime:
+        first, problem = _parse_fetch_datetime_arg(start_datetime, timeframe=timeframe)
+    if end_datetime and not problem:
+        last, problem = _parse_fetch_datetime_arg(end_datetime, end_bound=True, timeframe=timeframe)
+        if snapshot is not None and not problem:
+            last = min(last, snapshot)
+    if first is not None and not problem:
+        problem = _future_start_error(start_datetime, first, seconds_per_bar)
+        if end_datetime and not problem and first > last:
+            problem = "start must be before or equal to end."
+    if problem:
+        return None, problem
+    for name, text, moment in (("start", start_datetime, first), ("end", end_datetime, last)):
+        if moment is not None and moment < _MT5_HISTORY_QUERY_MIN:
+            return None, (
+                f"{name} datetime {text} is before MT5's supported history boundary (1970-01-01T00:00:00Z)."
+            )
+    if first is not None and timeframe in {"W1", "MN1"} and _is_calendar_query_bound(start_datetime):
+        # The week or month that contains the first day opened before it.
+        first = max(first - timedelta(seconds=seconds_per_bar), _MT5_HISTORY_QUERY_MIN)
+    expected_end_ts = _utc_epoch_seconds(last)
 
-    def _copy_rates_from(
-        to_date: datetime,
-        count: int,
-    ) -> Any:
+    def _read_until(moment: datetime, count: int) -> Optional[pd.DataFrame]:
+        """Read so many bars, up to the one that had opened by a moment."""
         if gateway is None:
-            return _mt5_copy_rates_from(
-                symbol,
-                mt5_timeframe,
-                to_date,
-                count,
-            )
-        copy_rates_from = getattr(gateway, "copy_rates_from", None)
-        if callable(copy_rates_from):
-            return copy_rates_from(
-                symbol,
-                mt5_timeframe,
-                to_date,
-                count,
-            )
-        return gateway.copy_rates_from_pos(
-            symbol,
-            mt5_timeframe,
-            0,
-            count,
-        )
+            rates = _mt5_copy_rates_from(symbol, mt5_timeframe, moment, count)
+        elif callable(getattr(gateway, "copy_rates_from", None)):
+            rates = gateway.copy_rates_from(symbol, mt5_timeframe, moment, count)
+        else:
+            rates = gateway.copy_rates_from_pos(symbol, mt5_timeframe, 0, count)
+        return None if rates is None else _rates_frame(rates)
 
-    def _copy_rates_range(
-        from_date: datetime,
-        to_date: datetime,
-    ) -> Any:
+    def _read_between(begin: datetime, until: datetime) -> Optional[pd.DataFrame]:
         if gateway is None:
-            return _mt5_copy_rates_range(
-                symbol,
-                mt5_timeframe,
-                from_date,
-                to_date,
-            )
-        return gateway.copy_rates_range(
-            symbol,
-            mt5_timeframe,
-            from_date,
-            to_date,
+            rates = _mt5_copy_rates_range(symbol, mt5_timeframe, begin, until)
+        else:
+            rates = gateway.copy_rates_range(symbol, mt5_timeframe, begin, until)
+        return None if rates is None else _rates_frame(rates)
+
+    def _count(rows: pd.DataFrame) -> int:
+        return _eligible_range_count(
+            rows, timeframe, start_datetime, end_datetime,
+            include_incomplete=include_incomplete, live=live, snapshot=snapshot,
         )
 
-    trailing_range = bool(
-        (start_datetime or end_datetime)
-        and (
-            str(range_selection or "").strip().lower() == "last_n"
-            or (end_datetime and not start_datetime)
-        )
-    )
-    # The inclusive provider cutoff can return a bar that closes after end.
-    # Keep another row beyond that boundary to prove whether a page has more.
-    extra_bars = 2 if trailing_range else 0 if include_incomplete else 1
+    page_filled = False
 
-    def _fetch_trailing(upper: datetime, lower: Optional[datetime] = None):
-        budget = max(1, candles + warmup_bars + extra_bars)
-        max_budget = max(budget, min(MAX_BARS_PER_READ, max(MAX_HISTORY_BARS, budget * 2)))
-        lower_epoch = _utc_epoch_seconds(lower) if lower is not None else 0.0
-        upper_epoch = _utc_epoch_seconds(upper)
+    def _read_backwards() -> Optional[pd.DataFrame]:
+        """Read the page before the end, the warm-up, and one more bar if there is another page."""
+        budget = candles + warmup_bars + 2  # One of them may close after the end.
+        largest = max(budget, min(MAX_BARS_PER_READ, max(MAX_HISTORY_BARS, 2 * budget)))
         while True:
-            trailing = _copy_rates_from(upper, budget)
-            if trailing is None:
+            rows = _read_until(last, budget)
+            if rows is None:
                 return None
-            rows, shape_error = _normalize_provider_rate_rows(trailing)
-            if shape_error:
-                raise _RateDataShapeError(shape_error)
-            filtered = [
-                row for row in (rows or [])
-                if (epoch := _rate_row_epoch(row)) is not None
-                and lower_epoch <= epoch <= upper_epoch
-            ]
-            qualifying = _eligible_range_count(
-                filtered, timeframe, start_datetime, end_datetime,
-                include_incomplete=include_incomplete, live=live, snapshot=snapshot,
-            )
-            # Duplicate revisions, bad corrections and a cutoff bar can fill
-            # the entire provider budget without proving another page exists.
-            exhausted = len(trailing) < budget or any(
-                (epoch := _rate_row_epoch(row)) is not None and epoch <= lower_epoch
-                for row in (rows or [])
-            )
-            if qualifying > candles or exhausted:
+            reached_start = len(rows) < budget or first is not None and rows["time"].min() <= first.timestamp()
+            if len(rows):
+                rows = rows[rows["time"] <= expected_end_ts]
+            found = _count(rows)
+            # Revisions and rejected bars can fill the whole read without showing that another page exists.
+            if found > candles or reached_start:
                 break
-            if budget >= max_budget:
+            if budget >= largest:
                 raise _RateDataShapeError(build_error_payload(
                     "Could not establish candle pagination within the provider row budget.",
                     code="candle_history_window_exhausted", operation="data_fetch_candles",
                     remediation="Narrow the requested range or reduce the candle limit.",
                 ))
-            budget = min(max_budget, budget * 2)
+            budget = min(largest, 2 * budget)
         if diagnostics is not None:
-            diagnostics.setdefault("range_fetch", {}).update({
-                "provider_bounded": qualifying > candles,
-                "provider_row_budget": budget,
-                "provider_end": _format_time_minimal(upper_epoch),
-                "provider_end_bounded": True,
-                "selection_anchor": "end",
-            })
-        return filtered
+            diagnostics["range_fetch"] = {"provider_bounded": found > candles, "provider_end_bounded": True}
+        if first is not None and len(rows) and rows["time"].max() < first.timestamp():
+            return rows.iloc[:0]
+        return rows
 
-    page_filled = False
-
-    def _fetch_forward(candidate_end: datetime, upper: datetime, anchor: datetime):
+    def _read_forwards() -> Optional[pd.DataFrame]:
+        """Read the page after the start, one more bar if there is another page, and the warm-up before it."""
         nonlocal page_filled
-        # A public page needs one actual lookahead bar. Analytical history
-        # callers without pagination only need the requested sample.
-        required = candles + int(diagnostics is not None)
-        longest = from_date_internal + timedelta(seconds=seconds_per_bar * MAX_BARS_PER_READ)
-        if upper > longest:
-            candidate_end = min(candidate_end, longest)
+        longest = timedelta(seconds=seconds_per_bar * MAX_BARS_PER_READ)
+        span = min(longest, timedelta(seconds=seconds_per_bar * max(3 * candles, candles + 7)))
         while True:
-            result = _copy_rates_range(from_date_internal, candidate_end)
-            if result is None:
+            until = last if last - first <= span else first + span
+            rows = _read_between(first, until) if first <= last else pd.DataFrame()
+            if rows is None:
                 return None
-            bounded = candidate_end < upper
-            qualifying = 0
-            if bounded or not end_datetime:
-                qualifying = _eligible_range_count(
-                    result, timeframe, start_datetime, end_datetime,
-                    include_incomplete=include_incomplete, live=live, snapshot=snapshot,
-                )
-            page_filled = qualifying >= required
-            if page_filled or not bounded:
-                if diagnostics is not None:
-                    diagnostics["range_fetch"].update({
-                        # Two-sided windows retain the full provider prefix;
-                        # only a one-sided trim hides its lookahead row.
-                        "provider_bounded": not end_datetime and qualifying > candles,
-                        "provider_end": _format_time_minimal(_utc_epoch_seconds(candidate_end)),
-                        "provider_end_bounded": bounded,
-                    })
-                return result
-            # Closed sessions and rejected corrections consume calendar time.
-            # Expand to the frozen cutoff even for long, sparse ranges.
-            elapsed = max(seconds_per_bar, (candidate_end - anchor).total_seconds())
-            remaining = (upper - anchor).total_seconds()
-            further = upper if 2 * elapsed >= remaining else anchor + timedelta(seconds=2 * elapsed)
-            # Beyond the longest read, the adapter refuses.
-            candidate_end = longest if candidate_end < longest < further else further
-
-    if diagnostics is not None:
-        diagnostics.pop("freshness", None)
-    if start_datetime and end_datetime:
-        seconds_per_bar, timeframe_error = _resolve_fetch_timeframe_seconds(timeframe)
-        if timeframe_error:
-            return None, timeframe_error
-        from_date, from_date_error = _parse_fetch_datetime_arg(
-            start_datetime,
-            timeframe=timeframe,
-        )
-        to_date, to_date_error = _parse_fetch_datetime_arg(
-            end_datetime,
-            end_bound=True,
-            timeframe=timeframe,
-        )
-        if from_date_error or to_date_error:
-            return None, from_date_error or to_date_error
-        if snapshot is not None:
-            to_date = min(to_date, snapshot)
-        if from_date > to_date:
-            return None, "start must be before or equal to end."
-        if from_date < _MT5_HISTORY_QUERY_MIN:
-            return None, (
-                f"start datetime {start_datetime} is before MT5's supported history "
-                "boundary (1970-01-01T00:00:00Z)."
-            )
-        if to_date < _MT5_HISTORY_QUERY_MIN:
-            return None, (
-                f"end datetime {end_datetime} is before MT5's supported history "
-                "boundary (1970-01-01T00:00:00Z)."
-            )
-        future_error = _future_start_error(start_datetime, from_date, seconds_per_bar)
-        if future_error:
-            return None, future_error
-        overlap_periods = int(
-            timeframe in {"W1", "MN1"}
-            and _is_calendar_query_bound(start_datetime)
-        )
-        from_date_internal = _mt5_history_start_with_warmup(
-            from_date,
-            seconds_per_bar * (warmup_bars + extra_bars + overlap_periods),
-        )
-        expected_end_ts = _utc_epoch_seconds(to_date)
-        requested_rows = max(1, candles + warmup_bars + extra_bars)
-        available_span_seconds = max(
-            0.0,
-            float((to_date - from_date_internal).total_seconds()),
-        )
-        initial_span_seconds = min(
-            available_span_seconds,
-            seconds_per_bar * max(requested_rows * 2, requested_rows + 7),
-        )
+            found = _count(rows)
+            # A page needs one bar more than it shows. Loaders for analyses have no pages.
+            page_filled = found >= candles + int(diagnostics is not None)
+            if page_filled or until >= last:
+                break
+            # Closed hours take time, too. Beyond the longest read, the adapter refuses.
+            span = longest if span < longest < 2 * span else 2 * span
         if diagnostics is not None:
             diagnostics["range_fetch"] = {
-                "provider_bounded": False,
-                "provider_start": _format_time_minimal(
-                    _utc_epoch_seconds(from_date_internal)
-                ),
-                "requested_start": _format_time_minimal(
-                    _utc_epoch_seconds(from_date)
-                ),
-                "provider_row_budget": requested_rows,
+                # The caller cuts a period with two ends itself.
+                "provider_bounded": not end_datetime and found > candles, "provider_end_bounded": until < last,
             }
+        if warmup_bars and len(rows) and first > _MT5_HISTORY_QUERY_MIN:
+            earlier = _read_until(first - timedelta(seconds=1), warmup_bars)
+            if earlier is not None and len(earlier):
+                rows = pd.concat([earlier[earlier["time"] < first.timestamp()], rows], ignore_index=True)
+        return rows
 
-        def _fetch():
-            if str(range_selection or "").strip().lower() == "last_n":
-                return _fetch_trailing(to_date, from_date_internal)
-            candidate_end = min(
-                to_date,
-                from_date_internal + timedelta(seconds=initial_span_seconds),
-            )
-            return _fetch_forward(candidate_end, to_date, from_date_internal)
-
-    elif start_datetime:
-        from_date, from_date_error = _parse_fetch_datetime_arg(
-            start_datetime,
-            timeframe=timeframe,
-        )
-        if from_date_error:
-            return None, from_date_error
-        seconds_per_bar, timeframe_error = _resolve_fetch_timeframe_seconds(timeframe)
-        if timeframe_error:
-            return None, timeframe_error
-        if from_date < _MT5_HISTORY_QUERY_MIN:
-            return None, (
-                f"start datetime {start_datetime} is before MT5's supported history "
-                "boundary (1970-01-01T00:00:00Z)."
-            )
-        future_error = _future_start_error(start_datetime, from_date, seconds_per_bar)
-        if future_error:
-            return None, future_error
-        now_utc = snapshot or broker_now()
-        scan_start = max(from_date, _MT5_HISTORY_QUERY_MIN)
-        overlap_periods = int(
-            timeframe in {"W1", "MN1"}
-            and _is_calendar_query_bound(start_datetime)
-        )
-        from_date_internal = _mt5_history_start_with_warmup(
-            scan_start,
-            seconds_per_bar * (warmup_bars + extra_bars + overlap_periods),
-        )
-        requested_rows = candles + extra_bars
-        last_n_requested = str(range_selection or "").strip().lower() == "last_n"
-        # A start-only query defaults to "the first N bars from start".
-        # `--selection last_n` instead keeps the latest N bars since start.
-        span_seconds = seconds_per_bar * max(requested_rows * 3, requested_rows + 7)
-        to_date = now_utc
-        if not last_n_requested and span_seconds < (now_utc - scan_start).total_seconds():
-            to_date = scan_start + timedelta(seconds=span_seconds)
-        expected_end_ts = _utc_epoch_seconds(now_utc)
-        if diagnostics is not None:
-            diagnostics["range_fetch"] = {
-                "provider_bounded": False,
-                "provider_start": _format_time_minimal(
-                    _utc_epoch_seconds(from_date_internal)
-                ),
-                "requested_start": _format_time_minimal(
-                    _utc_epoch_seconds(from_date)
-                ),
-                "requested_end": _format_time_minimal(expected_end_ts),
-                "requested_end_source": "wall_clock_now",
-                "provider_row_budget": requested_rows,
-            }
-
-        def _fetch():
-            if last_n_requested:
-                return _fetch_trailing(now_utc, from_date_internal)
-            return _fetch_forward(to_date, now_utc, scan_start)
-
-    elif end_datetime:
-        to_date, to_date_error = _parse_fetch_datetime_arg(
-            end_datetime,
-            end_bound=True,
-            timeframe=timeframe,
-        )
-        if to_date_error:
-            return None, to_date_error
-        if snapshot is not None:
-            to_date = min(to_date, snapshot)
-        if to_date < _MT5_HISTORY_QUERY_MIN:
-            return None, (
-                f"end datetime {end_datetime} is before MT5's supported history "
-                "boundary (1970-01-01T00:00:00Z)."
-            )
-        seconds_per_bar, timeframe_error = _resolve_fetch_timeframe_seconds(timeframe)
-        if timeframe_error:
-            return None, timeframe_error
-        expected_end_ts = _utc_epoch_seconds(to_date)
-
-        def _fetch():
-            return _fetch_trailing(to_date)
-
-    else:
-        utc_now = broker_now()
-        seconds_per_bar, timeframe_error = _resolve_fetch_timeframe_seconds(timeframe)
-        if timeframe_error:
-            return None, timeframe_error
-        expected_end_ts = _utc_epoch_seconds(utc_now)
-
-        def _fetch():
-            return _copy_rates_from(
-                utc_now,
-                candles + warmup_bars + extra_bars,
-            )
+    def _fetch() -> Optional[pd.DataFrame]:
+        if first is None and not end_datetime:
+            return _read_until(now, candles + warmup_bars + int(not include_incomplete))
+        if first is None or range_selection == "last_n":
+            return _read_backwards()
+        return _read_forwards()
 
     wall_clock_ts = _utc_epoch_seconds(broker_now())
     range_query = bool(start_datetime or end_datetime)
@@ -913,9 +658,9 @@ def _fetch_rates_with_warmup(  # noqa: C901
     live = expected_end_ts >= (wall_clock_ts - 60 if snapshot is None else _utc_epoch_seconds(snapshot))
     freshness_reference_ts = wall_clock_ts if live and range_query else expected_end_ts
 
-    def _describe_newest_bar(rates: Any, newer_quote: Optional[float]) -> Dict[str, Any]:
+    def _describe_newest_bar(rates: pd.DataFrame, newer_quote: Optional[float]) -> Dict[str, Any]:
         """Rate the age of the newest complete bar. ``stale_reason`` is set if it is older than trading hours explain."""
-        last_open = float(rates[-1]["time"])
+        last_open = float(rates["time"].iloc[-1])
         if live:
             # The newest bar that can be complete ended here.
             cutoff = timeframe_bar_open_epoch(freshness_reference_ts, timeframe)
@@ -926,7 +671,7 @@ def _fetch_rates_with_warmup(  # noqa: C901
             complete_open = complete_at = last_open  # The forming bar itself shows that quotes arrive.
         else:
             # Two bars can share a time after clocks have gone forward.
-            opens = [float(row["time"]) for row in rates[-3:]]
+            opens = rates["time"].tail(3).astype(float)
             complete = [opened for opened in opens if opened < last_open or not forming]
             complete_open = complete[-1] if complete else None
             complete_at = bar_close_epoch(complete_open, timeframe) if complete else None
@@ -1000,10 +745,11 @@ def _fetch_rates_with_warmup(  # noqa: C901
         if rates is None:
             return None, None
         if len(rates) > 0:
+            last_open = float(rates["time"].iloc[-1])
             # The first N bars after a start date are complete without the newest ones.
             if live and not page_filled:
                 newer_quote = _quote_after_last_bar(
-                    symbol, timeframe, rates[-1]["time"], expected_end_ts, symbol_info=symbol_info, gateway=gateway,
+                    symbol, timeframe, last_open, expected_end_ts, symbol_info=symbol_info, gateway=gateway,
                 )
             if rate_age:
                 freshness = _describe_newest_bar(rates, newer_quote)
@@ -1017,9 +763,9 @@ def _fetch_rates_with_warmup(  # noqa: C901
             break
         time.sleep(HISTORY_SYNC_POLL)
 
-    many_are_missing = len(rates) > 0 and _many_bars_are_missing(newer_quote, rates[-1]["time"], timeframe)
+    many_are_missing = newer_quote is not None and _many_bars_are_missing(newer_quote, last_open, timeframe)
     if newer_quote is not None and "stale_reason" in freshness:
-        freshness["stale_reason"] = _late_bars_text(symbol, timeframe, newer_quote, rates[-1]["time"])
+        freshness["stale_reason"] = _late_bars_text(symbol, timeframe, newer_quote, last_open)
     if range_query and diagnostics is not None:
         diagnostics["range_fetch"]["newest_bars_missing"] = many_are_missing
     if not sanity_check or "stale_reason" not in freshness:
@@ -1035,18 +781,6 @@ def _fetch_rates_with_warmup(  # noqa: C901
     if problem is not None:
         return None, f"Data appears stale: {problem} Set allow_stale=true to get the bars that MT5 has."
     return rates, None
-
-
-def _mt5_history_start_with_warmup(
-    start: datetime,
-    warmup_seconds: int,
-) -> datetime:
-    """Subtract warmup without crossing MT5's Unix-time query boundary."""
-    if start <= _MT5_HISTORY_QUERY_MIN:
-        return _MT5_HISTORY_QUERY_MIN
-    available_seconds = (start - _MT5_HISTORY_QUERY_MIN).total_seconds()
-    bounded_warmup = min(max(0.0, float(warmup_seconds)), available_seconds)
-    return start - timedelta(seconds=bounded_warmup)
 
 
 def _resolve_fetch_timeframe_seconds(timeframe: TimeframeLiteral) -> tuple[Optional[int], Optional[str]]:
@@ -1088,53 +822,13 @@ def _collect_candle_time_alignment(
         }
 
 
-def _format_rate_times(epoch_series: pd.Series, *, use_client_tz: bool) -> pd.Series:
-    epochs = pd.to_numeric(epoch_series, errors="coerce")
-    dt_series = pd.to_datetime(epochs, unit="s", utc=True, errors="coerce")
-
-    if use_client_tz:
-        try:
-            target_tz = mt5_config.get_client_tz()
-            if target_tz is None:
-                target_tz = datetime.now().astimezone().tzinfo
-            if target_tz is not None:
-                dt_series = dt_series.dt.tz_convert(target_tz)
-        except Exception:
-            pass
-
-    formatted = dt_series.map(
-        lambda value: (
-            _format_datetime_minute_explicit(value.to_pydatetime(warn=False))
-            if pd.notna(value)
-            else None
-        )
-    )
-    if bool(formatted.isna().any()):
-        formatter = _format_time_minimal_local if use_client_tz else _format_time_minimal
-        fallback = epochs.map(lambda value: formatter(float(value)) if pd.notna(value) else None)
-        formatted = formatted.where(~formatted.isna(), fallback)
-    return formatted
-
-
-def _build_rates_df(
-    rates: Any,
-    use_client_tz: bool,
-    *,
-    format_time: bool = True,
-) -> pd.DataFrame:
-    """Normalize raw MT5 rates into a DataFrame with epoch and display time columns."""
-    df = _rates_to_df(rates)
+def _build_rates_df(rates: Any) -> pd.DataFrame:
+    """Return bars as a table with their times in ``__epoch``. ``volume`` is another name for the tick volume."""
+    df = _rates_frame(rates)
     df['__epoch'] = df['time']
-    if format_time:
-        df["time"] = _format_rate_times(
-            df["time"],
-            use_client_tz=use_client_tz,
-        )
     if 'volume' not in df.columns and 'tick_volume' in df.columns:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            df['volume'] = df['tick_volume']
-            df.attrs['volume_source'] = 'tick_volume'
+        df['volume'] = df['tick_volume']
+        df.attrs['volume_source'] = 'tick_volume'
     return df
 
 
@@ -1222,7 +916,7 @@ def _eligible_range_count(
     """Count distinct, valid target bars before a one-sided range trims to limit."""
     if not len(rates):
         return 0
-    frame = _build_rates_df(rates, False, format_time=False)
+    frame = _build_rates_df(rates)
     try:
         frame, _ = validate_and_clean_ohlcv_frame(frame, epoch_col="__epoch")
     except ValueError as exc:
@@ -1410,57 +1104,19 @@ def _extend_unique_headers(headers: List[str], columns: List[str]) -> None:
             headers.append(column)
 
 
-def _build_candle_headers(
-    rates: Any,
-    ohlcv: Optional[str],
-    *,
-    include_spread: bool = False,
-) -> List[str]:
-    """Build the initial candle header set before transforms add derived columns."""
-    def _volume_values(field: str) -> List[int]:
-        values: List[int] = []
-        for rate in rates:
-            try:
-                value = rate[field]
-            except (IndexError, KeyError, TypeError, ValueError):
-                value = 0
-            try:
-                values.append(int(value))
-            except (TypeError, ValueError, OverflowError):
-                values.append(0)
-        return values
-
-    tick_volumes = _volume_values("tick_volume")
-    real_volumes = _volume_values("real_volume")
-
-    has_tick_volume = len(set(tick_volumes)) > 1 or any(value != 0 for value in tick_volumes)
-    has_real_volume = len(set(real_volumes)) > 1 or any(value != 0 for value in real_volumes)
+def _build_candle_headers(rates: pd.DataFrame, ohlcv: Optional[str], *, include_spread: bool = False) -> List[str]:
+    """Name the columns of the answer before indicators and filters add theirs."""
     requested = _normalize_ohlcv_arg(ohlcv)
-
-    headers = ["time"]
-    if requested is not None:
-        if "O" in requested:
-            headers.append("open")
-        if "H" in requested:
-            headers.append("high")
-        if "L" in requested:
-            headers.append("low")
-        if "C" in requested:
-            headers.append("close")
-        if "V" in requested:
-            headers.append("tick_volume")
-        if include_spread:
-            headers.append("spread_points")
-        return headers
-
-    headers.extend(["open", "high", "low", "close"])
-    if has_tick_volume:
-        headers.append("tick_volume")
-    if has_real_volume:
-        headers.append("real_volume")
-    if include_spread:
-        headers.append("spread_points")
-    return headers
+    if requested is None:
+        volumes = [
+            name for name in ("tick_volume", "real_volume")
+            if name in rates and pd.to_numeric(rates[name], errors="coerce").fillna(0).ne(0).any()
+        ]
+        headers = ["time", "open", "high", "low", "close", *volumes]
+    else:
+        names = {"O": "open", "H": "high", "L": "low", "C": "close", "V": "tick_volume"}
+        headers = ["time", *(name for letter, name in names.items() if letter in requested)]
+    return [*headers, "spread_points"] if include_spread else headers
 
 
 def _candle_volume_metadata(headers: List[str]) -> Dict[str, Any]:
@@ -1663,10 +1319,6 @@ def _denoise_history_context(
     return context
 
 
-def _latest_indicator_values_missing(df: pd.DataFrame, columns: List[str]) -> bool:
-    return bool(len(df) and (any(c not in df for c in columns) or _indicator_gaps(df.tail(1), columns)))
-
-
 def _apply_stage_denoise(
     df: pd.DataFrame,
     headers: List[str],
@@ -1832,21 +1484,26 @@ def _indicator_gaps(df: pd.DataFrame, columns: List[str]) -> Dict[str, pd.Series
     return gaps
 
 
-def _drop_incomplete_indicator_rows(
-    df: pd.DataFrame,
-    ti_cols: List[str],
-) -> Tuple[pd.DataFrame, int, List[str]]:
-    gaps = _indicator_gaps(df, ti_cols)
+def _missing_values_warning(df: pd.DataFrame, columns: List[str]) -> Optional[Dict[str, Any]]:
+    """Say which indicators have no value on some candles, and whether the newest candle is one of them."""
+    gaps = _indicator_gaps(df, columns)
     if not gaps:
-        return df, 0, []
-    missing_mask = pd.DataFrame(gaps).any(axis=1)
-    return df.loc[~missing_mask].copy(), int(missing_mask.sum()), list(gaps)
+        return None
+    counts = ", ".join(f"{column} on {int(missing.sum())}" for column, missing in gaps.items())
+    newest = ", ".join(column for column, missing in gaps.items() if missing.iloc[-1])
+    return {
+        "code": "indicator_values_missing",
+        "scope": "candles",
+        "message": (
+            f"Of {len(df)} candles, some have no value: {counts}. MT5 has too few bars before them, or the bars do not "
+            "allow the calculation." + (f" The newest candle has no {newest}." if newest else "")
+        ),
+    }
 
 
 def _prepare_candle_window(
-    rates: Any,
+    df: pd.DataFrame,
     *,
-    use_client_tz: bool,
     headers: List[str],
     include_spread: bool,
     price_point: Optional[float],
@@ -1859,7 +1516,6 @@ def _prepare_candle_window(
     include_forming: bool = False,
 ) -> Tuple[pd.DataFrame, List[str], int, int]:
     """Resolve revisions and bar completion before any stateful transform."""
-    df = _build_rates_df(rates, use_client_tz, format_time=False)
     if include_spread:
         _normalize_candle_spread_columns(df, headers, price_point=price_point)
     original_count = len(df)
@@ -1882,21 +1538,6 @@ def _prepare_candle_window(
         elif target.index[-1] != df.index[-1]:
             df = df.loc[:target.index[-1]].copy()
     return df, notices, original_count - clean_count, unfinished
-
-
-def _rebuild_candle_indicator_window(
-    df: pd.DataFrame,
-    *,
-    denoise: Optional[DenoiseSpec],
-    ti_spec: Optional[str],
-    headers: List[str],
-    applications: List[Dict[str, Any]],
-) -> List[str]:
-    """Run both filter stages against the cleaned retry snapshot."""
-    _apply_stage_denoise(df, headers, denoise, applications, when="pre_ti")
-    ti_cols = _apply_indicator_stage(df, headers, ti_spec, denoise)
-    _apply_stage_denoise(df, headers, denoise, applications, when="post_ti", require_explicit_when=True)
-    return ti_cols
 
 
 def _describe_session_gap(
@@ -2344,16 +1985,15 @@ def fetch_history_frame(  # noqa: C901
             "requested range. Widen or correct the historical range."
         )
 
-    df = _rates_to_df(rates)
-    if "volume" not in df.columns and "tick_volume" in df.columns:
-        df["volume"] = df["tick_volume"]
-        df.attrs["volume_source"] = "tick_volume"
+    df = _build_rates_df(rates).drop(columns="__epoch")
     rows_before_quality = int(len(df))
     df, history_warnings = validate_and_clean_ohlcv_frame(df, epoch_col="time")
     rows_after_quality = int(len(df))
-    newer_quote, last_open = diagnostics.get("newer_quote_epoch"), float(rates[-1]["time"])
-    if _many_bars_are_missing(newer_quote, last_open, timeframe):
-        history_warnings.append(_late_bars_text(resolved_symbol, timeframe, newer_quote, last_open))
+    newer_quote = diagnostics.get("newer_quote_epoch")
+    if newer_quote is not None:
+        last_open = float(rates["time"].iloc[-1])
+        if _many_bars_are_missing(newer_quote, last_open, timeframe):
+            history_warnings.append(_late_bars_text(resolved_symbol, timeframe, newer_quote, last_open))
 
     if parsed_start is not None:
         df = df.loc[df["time"] >= parsed_start.timestamp()]
@@ -2573,11 +2213,13 @@ def fetch_candles(  # noqa: C901
             return _build_no_data_error_with_context(
                 symbol, timeframe, mt5_timeframe, start_datetime, end_datetime
             )
+        rates = _build_rates_df(rates)
         raw_bars_fetched = int(len(rates))
+        last_opens = rates["time"].tail(2).astype(float).tolist()
         include_forming = include_incomplete and bool(rate_fetch_diagnostics.get("live"))
         past_partial_bar = (
             include_incomplete and not include_forming and end_datetime and not _is_calendar_query_bound(end_datetime)
-            and _was_forming_at(rates[-1]["time"], timeframe, _parse_end_datetime(end_datetime))
+            and _was_forming_at(last_opens[-1], timeframe, _parse_end_datetime(end_datetime))
         )
         live_bar_reference_epoch = _resolve_live_bar_reference_epoch(symbol, timeframe)
         if snapshot is not None:
@@ -2585,80 +2227,36 @@ def fetch_candles(  # noqa: C901
         # Requested bounds only clip the returned window. Bar completion is a
         # live fact and must never be advanced by a future range end.
         completion_reference_epoch = live_bar_reference_epoch
-        initial_incomplete_trimmed = 0
-        trailing_gap_epochs: Optional[Tuple[float, float]] = None
-        if not include_incomplete:
-            rates_before_trim = int(len(rates))
-            if not historical_bounds_requested and rates_before_trim >= 2:
-                try:
-                    raw_previous_epoch = float(rates[-2]["time"])
-                    raw_tail_epoch = float(rates[-1]["time"])
-                    raw_gap = _describe_session_gap(
-                        raw_previous_epoch,
-                        raw_tail_epoch,
-                        expected_bar_seconds=float(
-                            TIMEFRAME_SECONDS.get(timeframe, 0) or 0
-                        ),
-                        use_client_tz=False,
-                    )
-                    if raw_gap is not None:
-                        trailing_gap_epochs = (raw_previous_epoch, raw_tail_epoch)
-                except (
-                    KeyError,
-                    TypeError,
-                    ValueError,
-                    IndexError,
-                    OverflowError,
-                    OSError,
-                ):
-                    trailing_gap_epochs = None
-            rates = _drop_incomplete_tail(
-                rates,
-                timeframe,
-                current_time_epoch=completion_reference_epoch,
-            )
-            initial_incomplete_trimmed = rates_before_trim - int(len(rates))
-            if not initial_incomplete_trimmed:
-                trailing_gap_epochs = None
-        if len(rates) == 0:
-            return _build_no_data_error_with_context(
-                symbol, timeframe, mt5_timeframe, start_datetime, end_datetime
-            )
-        headers = _build_candle_headers(
-            rates,
-            ohlcv,
-            include_spread=include_spread,
-        )
-        
-        # Construct DataFrame to support indicators and consistent output
+        headers = _build_candle_headers(rates, ohlcv, include_spread=include_spread)
         client_tz = None if force_utc else _resolve_client_tz()
         _use_ctz = client_tz is not None
-        window_options = dict(
-            use_client_tz=_use_ctz,
-            include_spread=include_spread,
-            price_point=price_point,
-            timeframe=timeframe,
-            completion_epoch=None if include_incomplete else completion_reference_epoch,
-            start=start_datetime if denoise or ti_spec else None,
-            end=end_datetime if denoise or ti_spec else None,
-            limit=candles,
-            range_selection=range_selection,
-            include_forming=include_forming,
-        )
         try:
-            df, ohlcv_warnings, quality_rows_removed, extra_trimmed = _prepare_candle_window(
-                rates, headers=headers, **window_options,
+            df, ohlcv_warnings, quality_rows_removed, incomplete_candles_skipped = _prepare_candle_window(
+                rates,
+                headers=headers,
+                include_spread=include_spread,
+                price_point=price_point,
+                timeframe=timeframe,
+                completion_epoch=None if include_incomplete else completion_reference_epoch,
+                start=start_datetime if denoise or ti_spec else None,
+                end=end_datetime if denoise or ti_spec else None,
+                limit=candles,
+                range_selection=range_selection,
+                include_forming=include_forming,
             )
         except ValueError as exc:
             return {"error": str(exc)}
-        initial_incomplete_trimmed += extra_trimmed
-        if len(df) == 0:
+        if df.empty and quality_rows_removed < raw_bars_fetched:
+            return _build_no_data_error_with_context(
+                symbol, timeframe, mt5_timeframe, start_datetime, end_datetime
+            )
+        if df.empty:
             return {"error": f"No valid candle data available for {symbol}"}
 
         # Track denoise metadata if applied
         denoise_apps: List[Dict[str, Any]] = []
         denoise_warnings: List[str] = []
-        ti_warnings: List[str] = []
+        ti_warnings: List[Dict[str, Any]] = []
         minimum_denoise_bars = int(
             (denoise_history_context or {}).get("minimum_bars") or 0
         )
@@ -2726,137 +2324,8 @@ def fetch_candles(  # noqa: C901
             include_forming=include_forming,
         )
         rows_after_target_trim = int(len(df))
-        warmup_retry_meta: Dict[str, Any] = {
-            "applied": False,
-            "warmup_bars": int(warmup_bars),
-        }
-        indicator_rows_dropped = 0
-
-        # If TI requested, check for NaNs and retry once with increased warmup
-        if ti_spec and ti_cols:
-            try:
-                if _indicator_gaps(df, ti_cols):
-                    # Increase warmup and refetch once
-                    warmup_bars_retry = max(int(warmup_bars * TI_NAN_WARMUP_FACTOR), warmup_bars + TI_NAN_WARMUP_MIN_ADD)
-                    retry_diagnostics: Dict[str, Any] = {}
-                    with _symbol_ready_guard(symbol, info_before=_info_before) as (err, retry_info):
-                        if err:
-                            raise ValueError(err)
-                        rates_retry, rates_retry_error = _fetch_rates_with_warmup(
-                            symbol,
-                            mt5_timeframe,
-                            timeframe,
-                            candles,
-                            warmup_bars_retry,
-                            start_datetime,
-                            end_datetime,
-                            include_incomplete=include_incomplete,
-                            retry=True,
-                            sanity_check=not bool(allow_stale) and not historical_bounds_requested,
-                            diagnostics=retry_diagnostics,
-                            range_selection=range_selection,
-                            snapshot=snapshot,
-                            symbol_info=retry_info or _info_before,
-                        )
-                    retry_applied = not rates_retry_error and rates_retry is not None and len(rates_retry) > 0
-                    warmup_retry_meta = {
-                        "applied": bool(retry_applied),
-                        "window_used": False,
-                        "warmup_bars": int(warmup_bars_retry),
-                        "raw_bars_fetched": int(len(rates_retry)) if rates_retry is not None else 0,
-                    }
-                    if rates_retry_error:
-                        if isinstance(rates_retry_error, dict):
-                            return rates_retry_error
-                        warmup_retry_meta["error"] = str(rates_retry_error)
-                        ti_warnings.append(
-                            "Indicator warmup retry failed: "
-                            f"{rates_retry_error}. Indicator values may be incomplete."
-                        )
-                    # Publish the retry only once every stage, including the
-                    # final range selection, has completed successfully.
-                    if retry_applied:
-                        retry_headers = _build_candle_headers(rates_retry, ohlcv, include_spread=include_spread)
-                        retry_df, retry_notices, retry_removed, retry_trimmed = _prepare_candle_window(
-                            rates_retry, headers=retry_headers, **window_options,
-                        )
-                        if retry_df.empty or len(retry_df) < minimum_denoise_bars:
-                            raise ValueError("Insufficient valid candle history on warmup retry.")
-                        retry_apps: List[Dict[str, Any]] = []
-                        retry_cols = _rebuild_candle_indicator_window(
-                            retry_df, denoise=denoise, ti_spec=ti_spec,
-                            headers=retry_headers, applications=retry_apps,
-                        )
-                        retry_warnings = consume_denoise_warnings(retry_df)
-                        retry_df = _trim_df_to_target(
-                            retry_df,
-                            start_datetime,
-                            end_datetime,
-                            candles,
-                            copy_rows=True,
-                            timeframe=timeframe,
-                            range_selection=range_selection,
-                            include_forming=include_forming,
-                        )
-                        if retry_df.empty or set(retry_cols) != set(ti_cols) or any(c not in retry_df for c in ti_cols):
-                            raise ValueError("Warmup retry did not return the requested indicator window.")
-                        df, headers, ti_cols = retry_df, retry_headers, retry_cols
-                        denoise_apps, denoise_warnings = retry_apps, retry_warnings
-                        ohlcv_warnings, quality_rows_removed = retry_notices, retry_removed
-                        initial_incomplete_trimmed = retry_trimmed
-                        rate_fetch_diagnostics = retry_diagnostics
-                        freshness_diagnostics = retry_diagnostics.get("freshness")
-                        warmup_retry_meta["window_used"] = True
-                        raw_bars_fetched = len(rates_retry)
-                        rows_after_target_trim = int(len(df))
-            except Exception as exc:
-                warmup_retry_meta["error"] = str(exc)
-                logger.warning("Indicator warmup retry failed", exc_info=True)
-                ti_warnings.append(
-                    f"Indicator warmup retry failed: {exc}. Indicator values may be incomplete."
-                )
-
-        if ti_spec and ti_cols:
-            df, dropped_rows, missing_indicator_cols = _drop_incomplete_indicator_rows(df, ti_cols)
-            if dropped_rows:
-                indicator_rows_dropped += int(dropped_rows)
-                warmup_retry_meta["incomplete_rows_dropped"] = int(dropped_rows)
-                warmup_retry_meta["incomplete_indicator_columns"] = list(missing_indicator_cols)
-                if any(col.startswith("vwap_d") for col in missing_indicator_cols):
-                    ti_warnings.append(
-                        "Daily VWAP unavailable for rows without the broker session start or positive volume."
-                    )
-                if len(df) == 0:
-                    warning_text = (
-                        f"Dropped {dropped_rows} candle rows with incomplete indicator values; "
-                        "no complete indicator rows remain."
-                    )
-                    if warning_text not in ti_warnings:
-                        ti_warnings.append(warning_text)
-                    return {
-                        "success": False,
-                        "error_code": "data_fetch_candles_incomplete_indicators",
-                        "error": (
-                            f"No complete indicator rows available for {symbol} {timeframe}; "
-                            "increase limit, reduce indicator lookback, or allow a larger "
-                            "historical warmup window."
-                        ),
-                        "symbol": symbol,
-                        "timeframe": timeframe,
-                        "indicator_columns": list(missing_indicator_cols),
-                        "warnings": list(ti_warnings),
-                        "meta": {
-                            "diagnostics": {
-                                "query": {
-                                    "warmup_retry": warmup_retry_meta,
-                                },
-                            },
-                        },
-                    }
-                ti_warnings.append(
-                    f"Dropped {dropped_rows} candle rows with incomplete indicator values after warmup."
-                )
-                rows_after_target_trim = int(len(df))
+        if missing_values := _missing_values_warning(df, ti_cols):
+            ti_warnings.append(missing_values)
 
         # Ensure headers are unique and exist in df
         headers = [h for h in headers if h in df.columns]
@@ -2871,19 +2340,11 @@ def fetch_candles(  # noqa: C901
         spacing_quality = _candle_spacing_quality(df, timeframe=timeframe)
         expected_bar_seconds = float(TIMEFRAME_SECONDS.get(timeframe, 0) or 0)
         gap_after_last_bar: Optional[Dict[str, Any]] = None
-        if trailing_gap_epochs is not None and "__epoch" in df.columns and len(df):
-            try:
-                returned_tail_epoch = float(df["__epoch"].iloc[-1])
-                previous_epoch, forming_epoch = trailing_gap_epochs
-                if math.isclose(returned_tail_epoch, previous_epoch, abs_tol=0.001):
-                    gap_after_last_bar = _describe_session_gap(
-                        previous_epoch,
-                        forming_epoch,
-                        expected_bar_seconds=expected_bar_seconds,
-                        use_client_tz=_use_ctz,
-                    )
-            except (TypeError, ValueError, OverflowError, OSError):
-                gap_after_last_bar = None
+        if incomplete_candles_skipped and not historical_bounds_requested and len(last_opens) == 2:
+            if float(df["__epoch"].iloc[-1]) == last_opens[0]:
+                gap_after_last_bar = _describe_session_gap(
+                    *last_opens, expected_bar_seconds=expected_bar_seconds, use_client_tz=_use_ctz,
+                )
         if gap_after_last_bar is not None:
             gap_after_last_bar.update(
                 {
@@ -2970,11 +2431,9 @@ def fetch_candles(  # noqa: C901
         candles_requested = int(candles)
         candles_excluded = max(0, candles_requested - candles_returned)
         simplification_excluded = max(0, source_rows_returned - candles_returned)
-        incomplete_candles_skipped = initial_incomplete_trimmed
         has_forming_candle = bool(incomplete_candles_skipped or tail_is_forming)
         forming_candle_included = bool(include_incomplete and tail_is_forming)
         forming_candle_skipped = bool(incomplete_candles_skipped and not include_incomplete)
-        latest_indicator_missing = _latest_indicator_values_missing(df, ti_added_cols)
         if forming_candle_included:
             forming_candle_status = "included"
         elif forming_candle_skipped:
@@ -3025,15 +2484,12 @@ def fetch_candles(  # noqa: C901
             0,
             source_rows_excluded - incomplete_candles_skipped,
         )
-        indicator_excluded = min(int(indicator_rows_dropped), remaining_after_forming)
-        remaining_after_indicator = max(0, remaining_after_forming - indicator_excluded)
-        quality_excluded = min(int(quality_rows_removed), remaining_after_indicator)
-        remaining_excluded = max(0, remaining_after_indicator - quality_excluded)
+        quality_excluded = min(int(quality_rows_removed), remaining_after_forming)
+        remaining_excluded = max(0, remaining_after_forming - quality_excluded)
         window_shortfall = remaining_excluded if (start_datetime or end_datetime) else 0
         source_shortfall = max(0, remaining_excluded - window_shortfall)
         candle_excluded_total = (
             incomplete_candles_skipped
-            + indicator_excluded
             + quality_excluded
             + window_shortfall
             + source_shortfall
@@ -3045,7 +2501,6 @@ def fetch_candles(  # noqa: C901
             "source_rows_returned": source_rows_returned,
             "excluded": {
                 "forming_bar": incomplete_candles_skipped,
-                "indicator_warmup": indicator_excluded,
                 "quality_filtered": quality_excluded,
                 "simplification": simplification_excluded,
                 "window_or_source_shortfall": window_shortfall + source_shortfall,
@@ -3104,10 +2559,7 @@ def fetch_candles(  # noqa: C901
                         "denoise_warmup_bars": int(denoise_warmup_bars),
                         "raw_bars_fetched": raw_bars_fetched,
                         "rows_after_target_trim": rows_after_target_trim,
-                        "indicator_rows_dropped": int(indicator_rows_dropped),
                         "quality_rows_removed": int(quality_rows_removed),
-                        "cache_status": "unknown",
-                        "warmup_retry": warmup_retry_meta,
                         **(
                             dict(rate_fetch_diagnostics.get("range_fetch"))
                             if isinstance(
@@ -3212,13 +2664,7 @@ def fetch_candles(  # noqa: C901
                 "cannot be recovered."
             )
         if incomplete_candles_skipped and not include_incomplete:
-            if ti_spec and latest_indicator_missing:
-                payload["hint"] = (
-                    "Latest forming candle was skipped. Set include_incomplete=true only if you need "
-                    "that bar; increase limit if requested indicators need more warmup context."
-                )
-            else:
-                payload["hint"] = "Set include_incomplete=true to include the latest forming candle."
+            payload["hint"] = "Set include_incomplete=true to include the latest forming candle."
         if isinstance(freshness_diagnostics, dict):
             payload["meta"]["diagnostics"]["freshness"] = dict(freshness_diagnostics)
         if include_spread:

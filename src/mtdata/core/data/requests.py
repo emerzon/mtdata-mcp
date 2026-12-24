@@ -399,8 +399,8 @@ class DataFetchCandlesRequest(_DetailNormalizedRequest):
             "Range queries also default to a 20-bar page and provide a continuation "
             "cursor when more matching bars remain. Pass an explicit larger limit "
             "to retrieve more of the range in one response. "
-            "Requested indicators automatically fetch extra warmup bars, so the "
-            "returned window has valid indicator values without raising the limit."
+            "Indicators get the bars before the first candle that they need, so "
+            "the limit need not be raised for them."
         ),
     )
     start: Optional[str] = Field(

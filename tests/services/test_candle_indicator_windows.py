@@ -61,11 +61,12 @@ def test_short_candle_displays_request_filter_specific_context(method, params, m
 
 
 @pytest.mark.parametrize("spec", ["psar", "hilo", "td_seq", "qqe(14)", "supertrend(7,3)"])
-def test_inactive_indicator_legs_do_not_discard_candles_or_trigger_refetch(spec):
+def test_inactive_indicator_legs_are_no_missing_values(spec):
     rates = _history()
     result, read = _fetch(rates, indicators=spec, limit=50)
     assert result["success"], result
     assert [row["time"] for row in result["data"]] == list(rates["time"][-50:])
+    assert "warnings" not in result
     read.assert_called_once()
 
 
@@ -74,105 +75,38 @@ def test_psar_missing_both_legs_is_still_incomplete_per_parameter_set():
         "psarl_a_dn": [1., np.nan, np.nan], "psars_a_dn": [np.nan, 2., np.nan],
         "psarl_b_dn": [np.nan, np.nan, 1.], "psars_b_dn": [1., 2., np.nan],
     })
-    columns = list(frame.columns)
-    assert candles._latest_indicator_values_missing(frame, columns)
-    complete, dropped, missing = candles._drop_incomplete_indicator_rows(frame, columns)
-    assert dropped == 1 and missing == ["psarl_a_dn", "psars_a_dn"]
-    pd.testing.assert_frame_equal(complete, frame.iloc[:2])
+    gaps = candles._indicator_gaps(frame, list(frame.columns))
+    assert {column: missing.tolist() for column, missing in gaps.items()} == {
+        "psarl_a_dn": [False, False, True], "psars_a_dn": [False, False, True],
+    }
 
 
-def test_retry_uses_only_completed_final_revisions_before_filtering():
+def test_filters_and_indicators_see_only_completed_final_revisions():
     rates = _history(40)
-    retry = np.insert(rates, 36, rates[36])
-    retry["close"][36] = retry["high"][36] = 1e5  # superseded revision
-    retry["close"][34] = 1e6  # invalid OHLC
-    retry["close"][-1] = retry["high"][-1] = 1e7  # forming candle
+    revised = np.insert(rates, 36, rates[36])
+    revised["close"][36] = revised["high"][36] = 1e5  # superseded revision
+    revised["close"][34] = 1e6  # invalid OHLC
+    revised["close"][-1] = revised["high"][-1] = 1e7  # forming candle
     observed = []
 
     def indicator(frame, spec):
         observed.append(frame["close"].to_numpy(copy=True))
-        frame["signal"] = np.nan if len(observed) == 1 else frame["close"]
+        frame["signal"] = frame["close"]
         return ["signal"]
 
     with patch.object(candles, "_apply_ta_indicators", side_effect=indicator):
         result, read = _fetch(
-            rates[-10:], retry, cutoff=rates["time"][-1] + 20, limit=5, indicators="sma(3)",
+            revised, cutoff=rates["time"][-1] + 20, limit=5, indicators="sma(3)",
             denoise={"method": "sma", "window": 3, "causality": "zero_phase"},
         )
     assert result["success"], result
-    assert read.call_count == 2
+    read.assert_called_once()
     expected = pd.Series(np.delete(rates["close"][:-1], 34)).rolling(3, min_periods=1, center=True).mean()
-    np.testing.assert_allclose(observed[1], expected)
+    np.testing.assert_allclose(observed[0], expected)
     assert [row["time"] for row in result["data"]] == list(rates["time"][[33, 35, 36, 37, 38]])
     query = result["meta"]["diagnostics"]["query"]
     assert query["quality_rows_removed"] == 2
-    assert query["raw_bars_fetched"] == len(retry)
-
-
-def test_post_filter_retry_failure_keeps_original_target_and_its_metadata():
-    rates = _history(40)
-
-    def indicator(frame, spec):
-        frame["signal"] = frame["close"]
-        frame.loc[frame.index[-3], "signal"] = np.nan
-        return ["signal"]
-
-    original = candles.apply_denoise_util
-
-    def post_filter(frame, spec):
-        if len(frame) > 10:
-            raise ValueError("retry post-filter failed")
-        return original(frame, spec)
-
-    with (
-        patch.object(candles, "_apply_ta_indicators", side_effect=indicator),
-        patch.object(candles, "apply_denoise_util", side_effect=post_filter),
-    ):
-        result, _ = _fetch(
-            rates[-10:], rates, limit=5, indicators="sma(3)",
-            denoise={"method": "ema", "when": "post_ti", "alpha": 0.5},
-        )
-    assert result["success"], result
-    assert [row["time"] for row in result["data"]] == list(rates["time"][[-5, -4, -2, -1]])
-    assert all("close_dn" in row for row in result["data"])
-    assert result["denoise"]["history_context"]["history_bars_fetched"] == 10
-    assert result["meta"]["diagnostics"]["query"]["warmup_retry"]["window_used"] is False
-    assert any("retry post-filter failed" in warning for warning in result["warnings"])
-
-
-@pytest.mark.parametrize("retry_succeeds", [True, False])
-def test_retry_pagination_and_freshness_describe_the_published_snapshot(retry_succeeds):
-    rates = _history(40)
-    snapshots = iter((rates[-11:-1], rates))
-
-    def read(*args, diagnostics, **kwargs):
-        batch = next(snapshots)
-        diagnostics.update({
-            "range_fetch": {"provider_bounded": len(batch) == 40},
-            "freshness": {"last_bar_open_epoch": batch["time"][-1]},
-        })
-        return batch, None
-
-    def indicator(frame, spec):
-        if len(frame) > 10 and not retry_succeeds:
-            raise ValueError("retry transform failed")
-        frame["signal"] = frame["close"]
-        if len(frame) == 10:
-            frame.loc[frame.index[-1], "signal"] = np.nan
-        return ["signal"]
-
-    with (
-        patch.object(candles, "resolve_broker_symbol_name", return_value="TEST"),
-        patch.object(candles, "get_symbol_info_cached", return_value=None),
-        patch.object(candles, "_symbol_ready_guard", return_value=nullcontext((None, None))),
-        patch.object(candles, "_fetch_rates_with_warmup", side_effect=read),
-        patch.object(candles, "_apply_ta_indicators", side_effect=indicator),
-    ):
-        result = candles.fetch_candles("TEST", limit=5, end="2024-01-03", indicators="sma(3)")
-    diagnostics = result["meta"]["diagnostics"]
-    assert diagnostics["query"]["provider_bounded"] is retry_succeeds
-    assert diagnostics["query"]["warmup_retry"]["window_used"] is retry_succeeds
-    assert diagnostics["freshness"]["last_bar_open_epoch"] == rates["time"][-1 if retry_succeeds else -2]
+    assert query["raw_bars_fetched"] == len(revised)
 
 
 @pytest.mark.parametrize("stage", ["pre_ti", "post_ti"])

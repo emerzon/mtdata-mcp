@@ -94,25 +94,3 @@ def test_candle_time_formatting_is_vectorized_with_exact_utc_and_dst_values() ->
     ]
 
 
-def test_rate_frame_can_defer_display_time_conversion(monkeypatch) -> None:
-    raw = pd.DataFrame(
-        {
-            "time": [1_700_000_000.0],
-            "open": [1.1],
-            "high": [1.2],
-            "low": [1.0],
-            "close": [1.15],
-            "tick_volume": [10],
-        }
-    )
-    monkeypatch.setattr(
-        "mtdata.services.data_service.candles._format_rate_times",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            AssertionError("display time conversion must be deferred")
-        ),
-    )
-
-    frame = _build_rates_df(raw, False, format_time=False)
-
-    assert frame["time"].tolist() == [1_700_000_000.0]
-    assert frame["__epoch"].tolist() == [1_700_000_000.0]

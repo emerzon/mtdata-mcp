@@ -105,18 +105,6 @@ class TestEdgeCases(unittest.TestCase):
     # _build_rates_df / _trim_df_to_target edge cases                    #
     # ------------------------------------------------------------------ #
 
-    def test_build_rates_df_no_tick_volume(self):
-        """DataFrame without tick_volume column doesn't crash."""
-        raw_df = pd.DataFrame({
-            'time': [1000.0],
-            'open': [1.1],
-            'volume': [10],
-        })
-        with patch(f'{_DS}._rates_to_df', return_value=raw_df):
-            df = _build_rates_df([{}], use_client_tz=False)
-        self.assertIn('volume', df.columns)
-        self.assertEqual(df['volume'].iloc[0], 10)
-
     def test_trim_df_start_only_fewer_than_candles(self):
         """start_only with fewer matching rows than candles requested."""
         base = 1_000_000.0

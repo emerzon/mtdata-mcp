@@ -618,7 +618,6 @@ class TestFetchCandlesCore(unittest.TestCase):
             result['candle_counts']['excluded'],
             {
                 'forming_bar': 1,
-                'indicator_warmup': 0,
                 'quality_filtered': 0,
                 'window_or_source_shortfall': 0,
                 'simplification': 0,
@@ -727,7 +726,6 @@ class TestFetchCandlesCore(unittest.TestCase):
         self.assertEqual(query['raw_bars_fetched'], 10)
         self.assertEqual(result['candles'], 5)
         self.assertIn('latency_ms', query)
-        self.assertIn('warmup_retry', query)
         freshness = diagnostics['freshness']
         self.assertEqual(
             set(freshness.keys()),

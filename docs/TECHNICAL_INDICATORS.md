@@ -58,6 +58,12 @@ Indicators add new columns to the output:
 time,open,high,low,close,tick_volume,ema_20,ema_50,rsi_14,macd_12_26_9,macd_h_12_26_9,macd_s_12_26_9
 ```
 
+Every candle that you ask for is in the answer. mtdata loads the bars that an
+indicator needs before the first one, also across nights and weekends, so a
+candle has the same values whatever `--start` and `--limit` are. A value that
+cannot be calculated is `null`, and a warning names the indicator. That happens
+where the broker's history begins, and with bars that do not move at all.
+
 Candle responses normalize indicator columns to lowercase
 `indicator_param1_param2` (the same names `indicators_describe` reports), and
 denoise `columns=` must use those names. Forecast feature diagnostics preserve

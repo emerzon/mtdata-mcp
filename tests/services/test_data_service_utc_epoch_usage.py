@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 from zoneinfo import ZoneInfo
 
 import pandas as pd
+import pytest
 
 from mtdata.services import data_service
 from mtdata.services.data_service import query as data_service_query
@@ -151,6 +152,10 @@ def test_calendar_timeframe_instant_end_uses_bar_close() -> None:
     assert out["close"].tolist() == [1.0]
 
 
+def _bar(opened: float) -> dict:
+    return {"time": opened, "open": 1.1, "high": 1.2, "low": 1.0, "close": 1.15}
+
+
 def test_daily_date_only_provider_range_starts_at_broker_session_open() -> None:
     broker_tz = ZoneInfo("Europe/Nicosia")
     captured: dict[str, datetime] = {}
@@ -158,7 +163,7 @@ def test_daily_date_only_provider_range_starts_at_broker_session_open() -> None:
 
     def copy_rates(_symbol, _timeframe, start, end):
         captured.update(start=start, end=end)
-        return [{"time": expected_open.timestamp()}]
+        return [_bar(expected_open.timestamp())]
 
     with (
         patch.object(data_service.candles.mt5_config, "get_server_tz", return_value=broker_tz),
@@ -178,7 +183,7 @@ def test_daily_date_only_provider_range_starts_at_broker_session_open() -> None:
         )
 
     assert error is None
-    assert rates == [{"time": expected_open.timestamp()}]
+    assert rates["time"].tolist() == [expected_open.timestamp()]
     assert captured["start"] == expected_open
     assert captured["end"] == datetime(
         2026, 8, 13, 20, 59, 59, 999999, tzinfo=timezone.utc
@@ -341,31 +346,9 @@ def test_trim_weekly_and_monthly_date_only_ranges_match_containing_period() -> N
         assert out["close"].tolist() == [expected_close]
 
 
-def test_fetch_rates_with_warmup_uses_utc_epoch_seconds_for_end_ts() -> None:
-    rates = [{"time": 1000.0}]
-    with patch("mtdata.services.data_service.candles._parse_start_datetime") as mock_parse, patch(
-        "mtdata.services.data_service.candles._utc_epoch_seconds", return_value=1000.0
-    ) as mock_epoch, patch("mtdata.services.data_service.candles._mt5_copy_rates_range", return_value=rates):
-        mock_parse.side_effect = [datetime(2025, 1, 1, 0, 0), datetime(2025, 1, 1, 1, 0)]
-        out_rates, out_err = data_service.candles._fetch_rates_with_warmup(
-            symbol="EURUSD",
-            mt5_timeframe=1,
-            timeframe="H1",
-            candles=10,
-            warmup_bars=2,
-            start_datetime="2025-01-01 00:00",
-            end_datetime="2025-01-01 01:00",
-            retry=False,
-            sanity_check=False,
-        )
-
-    assert out_err is None
-    assert out_rates == rates
-    assert mock_epoch.called
-
-
-def test_weekly_range_safety_budget_does_not_overflow_datetime() -> None:
-    rates = [{"time": 1_700_000_000.0}]
+@pytest.mark.parametrize("timeframe", ["W1", "MN1"])
+def test_a_range_of_long_bars_does_not_overflow_datetime(timeframe) -> None:
+    rates = [_bar(datetime(2026, 7, 5, 21, tzinfo=timezone.utc).timestamp())]
     captured = {}
 
     def _copy_rates(_symbol, _timeframe, start, end):
@@ -386,7 +369,7 @@ def test_weekly_range_safety_budget_does_not_overflow_datetime() -> None:
         out_rates, out_err = data_service.candles._fetch_rates_with_warmup(
             symbol="EURUSD",
             mt5_timeframe=1,
-            timeframe="W1",
+            timeframe=timeframe,
             candles=100_000,
             warmup_bars=0,
             start_datetime="2026-07-01",
@@ -397,7 +380,7 @@ def test_weekly_range_safety_budget_does_not_overflow_datetime() -> None:
         )
 
     assert out_err is None
-    assert out_rates == rates
+    assert out_rates.to_dict("records") == rates
     assert captured["start"].year == 2026
     assert captured["start"] < captured["end"]
 
