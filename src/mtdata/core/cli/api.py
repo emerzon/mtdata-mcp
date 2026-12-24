@@ -187,7 +187,6 @@ from ..unified_params import add_global_args_to_parser
 ToolInfo = Dict[str, Any]
 
 CLI_PROGRAM = "mtdata-cli"
-_SHELL_SESSION_DEPTH = 0
 _INTERACTIVE_SHELL_SESSION_DEPTH = 0
 _BACKGROUND_COMMAND_REMEDIATION = (
     "Use an interactive 'mtdata-cli shell', an MCP server, or the Web API so "
@@ -2567,9 +2566,6 @@ def _main():  # noqa: C901
         if isinstance(status, int):
             return int(status)
         return 0
-    except KeyboardInterrupt as exc:
-        print("\nAborted by user", *getattr(exc, "__notes__", ()), sep="\n", file=sys.stderr)
-        return 1
     except Exception as e:
         if _debug_enabled():
             import traceback
@@ -2736,153 +2732,144 @@ def _shell_inherited_argv_for_command(
     return filtered
 
 
+def _read_shell_line(
+    line: str,
+    *,
+    inherited: Sequence[str],
+    timeframe_commands: Optional[set[str]],
+    command_names: Optional[set[str]],
+) -> Tuple[List[str], Optional[Dict[str, Any]]]:
+    """Split a line into arguments. Return them and, if the line cannot run, the error that says why."""
+    try:
+        command_argv = _split_shell_command(line)
+    except ValueError as exc:
+        return [], build_error_payload(
+            f"Invalid command line: {exc}", code="cli_invalid_arguments", operation="shell"
+        )
+    argv = [
+        *_shell_inherited_argv_for_command(inherited, command_argv, timeframe_commands=timeframe_commands),
+        *command_argv,
+    ]
+    raw_command = _resolve_raw_cli_command(argv)
+    command = raw_command.replace("-", "_")
+    if command == "shell":
+        return argv, build_error_payload(
+            "A shell session is already active.", code="cli_invalid_arguments", operation="shell"
+        )
+    known = {*(command_names if command_names is not None else known_command_names()), "shell"}
+    if raw_command and command not in known:
+        message = f"Unknown command: {raw_command}"
+        suggestions = difflib.get_close_matches(command, sorted(known), n=3, cutoff=COMMAND_SUGGESTION_CUTOFF)
+        if suggestions:
+            message += f". Did you mean: {', '.join(suggestions)}?"
+        return argv, build_error_payload(
+            message,
+            code="cli_unknown_command",
+            operation="cli",
+            remediation=f"Run '{display_program_name(sys.argv[0])} --help' to list commands.",
+            documentation="docs/CLI.md",
+        )
+    return argv, None
+
+
+def _shell_error_record(line_number: int, command: Optional[str], status: int, error: Dict[str, Any]) -> Dict[str, Any]:
+    return {"line": line_number, "command": command, "success": False, "status": status, "result": error}
+
+
+def _run_batch(program: str, **session: Any) -> int:
+    """Run the lines of stdin. An interrupt ends the batch, so that no order goes out after an aborted wait."""
+    overall_status = line_number = 0
+    running: Optional[str] = None
+    try:
+        for line_number, line in enumerate(iter(sys.stdin.readline, ""), start=1):
+            command = line.strip()
+            if not command or command.startswith("#"):
+                continue
+            if command.lower() in {"exit", "quit"}:
+                break
+            running = command
+            argv, error = _read_shell_line(command, **session)
+            if error is not None:
+                status, record = 2, _shell_error_record(line_number, command, 2, error)
+            else:
+                record, status = _shell_batch_record(
+                    line_number=line_number, command=command, command_argv=argv, program=program
+                )
+            _write_shell_batch_record(record)
+            running = None
+            # A wrong command counts more than a failed one, whichever comes first.
+            overall_status = max(overall_status, status)
+    except KeyboardInterrupt:
+        _write_shell_batch_record(_shell_error_record(
+            line_number if running else line_number + 1,
+            running,
+            1,
+            build_error_payload(
+                "The batch was interrupted.",
+                code="interrupted",
+                operation="shell",
+                remediation=(
+                    "No later line has run. Check what an interrupted command has done, for example with "
+                    "trade_get_open, before you repeat it."
+                ),
+            ),
+        ))
+        return max(overall_status, 1)
+    return overall_status
+
+
+def _run_prompt(program: str, **session: Any) -> int:
+    """Run what the user types. An interrupt ends the command and leads back to the prompt."""
+    print("mtdata-cli shell (type 'exit' or 'quit' to stop)")
+    while True:
+        try:
+            command = input("mtdata> ").strip()
+        except EOFError:
+            print("")
+            return 0
+        except KeyboardInterrupt:
+            print("")
+            continue
+        if not command or command.startswith("#"):
+            continue
+        if command.lower() in {"exit", "quit"}:
+            return 0
+        try:
+            argv, error = _read_shell_line(command, **session)
+            if error is None:
+                sys.argv = [program, *argv]
+                main()
+            elif "--json" in argv or resolve_cli_output_format_env() == CLI_FORMAT_JSON:
+                cli_io.write_cli_text(dumps_json(error, indent=None))
+            else:
+                print(error["error"], file=sys.stderr)
+                if "remediation" in error:
+                    print(error["remediation"], file=sys.stderr)
+        except SystemExit:
+            continue  # argparse has written its error or help text.
+        except KeyboardInterrupt:
+            print("\nAborted by user", file=sys.stderr)
+
+
 def run_shell(
     *,
     interactive: bool = True,
-    inherited_argv: Optional[Sequence[str]] = None,
+    inherited_argv: Sequence[str] = (),
     timeframe_commands: Optional[set[str]] = None,
     command_names: Optional[set[str]] = None,
 ) -> int:
     """Run repeated CLI commands while reusing the initialized Python process."""
-    global _INTERACTIVE_SHELL_SESSION_DEPTH, _SHELL_SESSION_DEPTH
+    global _INTERACTIVE_SHELL_SESSION_DEPTH
 
-    if interactive:
-        print("mtdata-cli shell (type 'exit' or 'quit' to stop)")
     original_argv = list(sys.argv)
-    inherited = list(inherited_argv or ())
-    overall_status = 0
-    line_number = 0
-    _SHELL_SESSION_DEPTH += 1
-    if interactive:
-        _INTERACTIVE_SHELL_SESSION_DEPTH += 1
+    session = {
+        "inherited": inherited_argv, "timeframe_commands": timeframe_commands, "command_names": command_names,
+    }
+    _INTERACTIVE_SHELL_SESSION_DEPTH += interactive
     try:
-        while True:
-            if interactive:
-                try:
-                    line = input("mtdata> ")
-                except EOFError:
-                    print("")
-                    return overall_status
-                except KeyboardInterrupt:
-                    print("")
-                    continue
-            else:
-                line = sys.stdin.readline()
-                if line == "":
-                    return overall_status
-                line_number += 1
-            stripped = line.strip()
-            if not stripped or stripped.startswith("#"):
-                continue
-            if stripped.lower() in {"exit", "quit"}:
-                return overall_status
-            try:
-                command_argv = _split_shell_command(stripped)
-            except ValueError as exc:
-                message = f"Invalid command line: {exc}"
-                if interactive:
-                    print(message, file=sys.stderr)
-                else:
-                    overall_status = 2
-                    _write_shell_batch_record(
-                        {
-                            "line": line_number,
-                            "command": stripped,
-                            "success": False,
-                            "status": 2,
-                            "result": build_error_payload(message, code="cli_invalid_arguments", operation="shell"),
-                        }
-                    )
-                continue
-            command_inherited = _shell_inherited_argv_for_command(
-                inherited,
-                command_argv,
-                timeframe_commands=timeframe_commands,
-            )
-            effective_command_argv = [*command_inherited, *command_argv]
-            raw_command = _resolve_raw_cli_command(effective_command_argv)
-            normalized_command = raw_command.replace("-", "_")
-            if normalized_command == "shell":
-                message = "A shell session is already active."
-                if interactive:
-                    print(message, file=sys.stderr)
-                else:
-                    overall_status = 2
-                    _write_shell_batch_record(
-                        {
-                            "line": line_number,
-                            "command": stripped,
-                            "success": False,
-                            "status": 2,
-                            "result": build_error_payload(message, code="cli_invalid_arguments", operation="shell"),
-                        }
-                    )
-                continue
-            shell_commands = {
-                *(command_names if command_names is not None else known_command_names()),
-                "shell",
-            }
-            if raw_command and normalized_command not in shell_commands:
-                message = f"Unknown command: {raw_command}"
-                suggestions = difflib.get_close_matches(
-                    normalized_command,
-                    sorted(shell_commands),
-                    n=3,
-                    cutoff=COMMAND_SUGGESTION_CUTOFF,
-                )
-                if suggestions:
-                    message += f". Did you mean: {', '.join(suggestions)}?"
-                payload = build_error_payload(
-                    message,
-                    code="cli_unknown_command",
-                    operation="cli",
-                    remediation=(
-                        f"Run '{display_program_name(original_argv[0])} --help' "
-                        "to list commands."
-                    ),
-                    documentation="docs/CLI.md",
-                )
-                if not interactive:
-                    overall_status = 2
-                    _write_shell_batch_record(
-                        {
-                            "line": line_number,
-                            "command": stripped,
-                            "success": False,
-                            "status": 2,
-                            "result": payload,
-                        }
-                    )
-                elif "--json" in effective_command_argv or resolve_cli_output_format_env() == CLI_FORMAT_JSON:
-                    cli_io.write_cli_text(dumps_json(payload, indent=None))
-                else:
-                    print(message, file=sys.stderr)
-                    print(payload["remediation"], file=sys.stderr)
-                continue
-            if not interactive:
-                record, status = _shell_batch_record(
-                    line_number=line_number,
-                    command=stripped,
-                    command_argv=effective_command_argv,
-                    program=original_argv[0],
-                )
-                _write_shell_batch_record(record)
-                if status != 0:
-                    # Usage/configuration errors take precedence over ordinary
-                    # tool failures, independent of line order.
-                    overall_status = max(overall_status, status)
-                continue
-            sys.argv = [original_argv[0], *effective_command_argv]
-            try:
-                main()
-            except SystemExit:
-                # argparse has already rendered its error or help text. Keep the
-                # warmed shell alive for the next command.
-                continue
+        return (_run_prompt if interactive else _run_batch)(original_argv[0], **session)
     finally:
-        if interactive:
-            _INTERACTIVE_SHELL_SESSION_DEPTH -= 1
-        _SHELL_SESSION_DEPTH -= 1
+        _INTERACTIVE_SHELL_SESSION_DEPTH -= interactive
         sys.argv = original_argv
 
 

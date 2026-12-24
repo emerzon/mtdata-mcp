@@ -81,6 +81,10 @@ as in the fill example above. A duration wait with a request-level `symbol` or
 `symbols` requires a non-empty watch list. A watcher may instead carry its own
 symbol.
 
+To act only after the event, join the commands with `&&`. In a
+[batch](CLI.md#deeper-detail-shell-batches-and-long-jobs) the next line runs even if the wait
+has failed.
+
 ---
 
 ## Example 3 — pause for five seconds

@@ -73,11 +73,9 @@ def _documented_cli_commands():
             body = fence.group("body")
             body_start_line = text.count("\n", 0, fence.start("body")) + 1
             for offset, logical_line in _logical_shell_lines(body, language):
-                match = CLI_COMMAND_RE.search(logical_line)
-                if match is None:
-                    continue
-                command = match.group("command").strip("`'\"")
-                yield path, body_start_line + offset, command, match.group("arguments")
+                for match in filter(None, map(CLI_COMMAND_RE.search, logical_line.split("&&"))):
+                    command = match.group("command").strip("`'\"")
+                    yield path, body_start_line + offset, command, match.group("arguments")
 
 
 def _fresh_tool_catalog() -> dict[str, object]:

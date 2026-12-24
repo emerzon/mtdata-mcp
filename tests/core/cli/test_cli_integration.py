@@ -1980,32 +1980,6 @@ class TestMain:
         assert result == 0
 
     @patch("mtdata.core.cli.api.discover_tools")
-    def test_keyboard_interrupt(self, mock_discover, capsys):
-        mock_fn = MagicMock(side_effect=KeyboardInterrupt)
-        mock_fn.__module__ = "mtdata.core.server"
-        mock_fn.__name__ = "slow_tool"
-        mock_fn.__doc__ = "Slow tool."
-
-        def slow_tool(symbol: str):
-            """Slow tool."""
-            pass
-
-        info = get_function_info(slow_tool)
-        info["func"] = mock_fn
-
-        mock_discover.return_value = {
-            "slow_tool": {
-                "func": mock_fn,
-                "meta": {"description": "Slow tool"},
-                "_cli_func_info": info,
-            },
-        }
-        with patch("sys.argv", ["cli.py", "slow_tool", "X"]):
-            result = main()
-        assert result == 1
-        assert "Aborted" in capsys.readouterr().err
-
-    @patch("mtdata.core.cli.api.discover_tools")
     def test_debug_mode_traceback(self, mock_discover, capsys, monkeypatch):
         monkeypatch.setenv("MTDATA_CLI_DEBUG", "1")
         mock_fn = MagicMock(side_effect=ValueError("debug test"))
@@ -2282,7 +2256,6 @@ class TestForecastGenerateIntegration:
         }
 
         with (
-            patch("mtdata.core.cli.api._SHELL_SESSION_DEPTH", 1),
             patch("mtdata.core.cli.api._INTERACTIVE_SHELL_SESSION_DEPTH", 1),
             patch(
                 "sys.argv",

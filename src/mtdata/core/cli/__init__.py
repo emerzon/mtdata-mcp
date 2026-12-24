@@ -110,6 +110,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     """Handle cheap entry-point modes before importing the full tool graph."""
     try:
         return _main(argv)
+    except KeyboardInterrupt as exc:
+        # Also while the modules of a command are loaded, which takes longer than most commands.
+        print("\nAborted by user", *getattr(exc, "__notes__", ()), sep="\n", file=sys.stderr)
+        return 1
     except Exception as exc:
         if cli_io.is_broken_pipe_error(exc):
             cli_io.silence_broken_pipe()

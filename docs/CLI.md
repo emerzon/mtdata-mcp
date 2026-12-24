@@ -43,6 +43,18 @@ or null for an empty response. Diagnostics use `stderr`. Shared options may foll
 `shell`, for example `mtdata-cli shell --json --timeframe H4`. A shell
 timeframe applies only to child commands that accept one.
 
+A failed line does not stop the batch. So never put an order after a wait: if the
+wait times out, the order still goes out. Two commands joined by `&&` stop at the
+first failure (Bash, cmd, PowerShell 7):
+
+```bash
+mtdata-cli wait_event EURUSD --timeframe H1 && mtdata-cli trade_place EURUSD --volume 0.01 --order-type BUY --stop-loss 1.00 --take-profit 2.00 --dry-run true
+```
+
+`Ctrl+C` ends the whole batch. No later line runs, the last record says
+`error_code: interrupted`, and the exit status is `1`. In the interactive shell it
+only ends the current command.
+
 Keep a long-lived process for agents and apps: `mtdata-stdio`,
 `mtdata-streamable-http`, or `mtdata-webapi`.
 
