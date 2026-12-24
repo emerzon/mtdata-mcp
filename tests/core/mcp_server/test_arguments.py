@@ -52,6 +52,7 @@ def test_a_former_name_does_not_close_the_winners_too(terminal):
     ("tools_list", {"limt": 2}, "limt (did you mean limit?)"),
     ("strategy_backtest", {"symbol": "XRPUSD", "cost_model": "fixed"}, "cost_model (was removed. Trades are charged the broker's"),
     ("market_ticker", {"symbol": "XRPUSD", "nonsense": 1}, 'error: "Unknown argument: nonsense."'),
+    ("trade_risk_analyze", {"risk_pct": 1}, r'risk_pct (use sizing={\"risk_pct\": ...})'),
     ("trade_get_open", {"__cli_raw": True}, "Unknown argument: __cli_raw."),
 ])
 def test_the_message_says_what_to_write_instead(name, arguments, advice):

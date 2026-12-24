@@ -140,7 +140,7 @@ setup.
 ## Sizing and Execution
 
 1. Call `trade_risk_analyze` with direction, executable-side entry, stop,
-   target, `desired_risk_pct=0.5`, and `sizing_method="fixed_fraction"`.
+   target, and `sizing={"method": "fixed_fraction", "risk_pct": 0.5}`.
 2. Block if portfolio risk is incomplete/unlimited, any position lacks defined
    risk, suggested volume is zero, or the candidate breaches entry, symbol, or
    account limits.

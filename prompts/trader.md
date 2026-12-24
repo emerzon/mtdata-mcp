@@ -555,7 +555,7 @@ Before any market order, pending order, or scale-in:
 10. If entry, stop, and target are already specified, run `forecast_barrier_prob` on the exact proposed geometry with the resolved trade direction.
 11. If TP/SL geometry is unclear, the trade is countertrend, or size is above baseline, run `forecast_barrier_optimize` with the resolved trade direction using `grid_style="preset"`, `preset=TRADING_MODE`, `search_profile="fast"`, and `top_k=3`.
 12. If the optimizer returns `status!="ok"` or `recommendation="avoid"`, do not force the trade. Either redesign the plan materially or wait. `review` needs evidence of your own for the direction.
-13. Run `trade_risk_analyze(symbol="{{SYMBOL}}", desired_risk_pct=..., entry=..., stop_loss=..., take_profit=...)`.
+13. Run `trade_risk_analyze(symbol="{{SYMBOL}}", sizing={"method": "fixed_fraction", "risk_pct": ...}, entry=..., stop_loss=..., take_profit=...)`.
     Pass `direction="long"` for longs or `direction="short"` for shorts so the tool can validate the geometry.
 14. Convert the tool suggestion into `final_volume` with this clamp order:
    - start from `trade_risk_analyze -> suggested_volume`

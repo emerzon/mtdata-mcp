@@ -24,6 +24,7 @@ _KNOWN_AS = {
     "type": ("order_type", "option_type"),
     **dict.fromkeys(("lot", "lots", "size", "quantity", "qty"), ("volume",)),
     **dict.fromkeys(("id", "position", "position_id", "position_ticket", "order_ticket"), ("ticket",)),
+    **dict.fromkeys(("risk_pct", "desired_risk_pct"), ('sizing={"risk_pct": ...}', "risk_pct")),
     "slippage": ("deviation",),
     "profit_only": ("pnl_filter=profit",),
     "loss_only": ("pnl_filter=loss",),
