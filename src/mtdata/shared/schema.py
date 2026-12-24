@@ -15,12 +15,12 @@ from typing import (
     Literal,
     Optional,
     Tuple,
+    TypedDict,
     Union,
     is_typeddict,
 )
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
-from typing_extensions import TypedDict
 
 from ..utils.coercion import finite_real
 from .annotations import get_runtime_annotations, get_runtime_signature

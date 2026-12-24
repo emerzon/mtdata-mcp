@@ -15,11 +15,11 @@ from typing import (
     get_args,
     get_origin,
     get_type_hints,
+    is_typeddict,
 )
 
 from mcp.server.fastmcp.utilities.func_metadata import func_metadata
 from pydantic import BaseModel, ValidationError
-from typing_extensions import is_typeddict
 
 from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.execution_logging import infer_result_success

@@ -9,12 +9,11 @@ Utility helpers (utils.utils, formatting, parse_kv) live in dedicated test modul
 """
 
 import logging
-from typing import Any, Dict, List, Literal, Optional, Union
+from typing import Any, Dict, List, Literal, Optional, TypedDict, Union
 
 import numpy as np
 import pandas as pd
 import pytest
-from typing_extensions import TypedDict
 
 from mtdata.shared.schema import (
     _DENOISE_METHODS,

@@ -16,7 +16,6 @@ dependencies = [
     # MCP 2 removed mcp.server.fastmcp (renamed to MCPServer). Before 1.30, the Streamable HTTP server never forgets a
     # session (CVE-2026-59951).
     "mcp>=1.30.0,<2",
-    "typing-extensions>=4.16.0",
     "python-dotenv>=1.2.3",
     # Before 1.5, it does not know quarters such as "Q3 2026", and keeps the settings of every text that it reads.
     "dateparser>=1.5.1",

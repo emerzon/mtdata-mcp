@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import argparse
-from typing import Annotated, Union, get_args, get_origin
+from typing import Annotated, TypedDict, Union, get_args, get_origin
 
 import pytest
 from pydantic import BaseModel, Field
-from typing_extensions import TypedDict
 
 from mtdata.core.cli.parsing import discovery as cli_discovery
 from mtdata.shared.schema import get_function_info
