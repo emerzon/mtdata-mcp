@@ -509,6 +509,12 @@ SCHEMA_CONTRACT_CASES = [
         {"filter_name": "Market Cap."},
     ),
     (
+        "screener-signal-mode",
+        "screener",
+        {"signal": "Top Gainers"},
+        {"signal": "Top Gainers", "list_filters": True},
+    ),
+    (
         "volume-profile-bucket-control",
         "volume_profile_levels",
         {"symbol": "EURUSD", "bucket_count": 10},

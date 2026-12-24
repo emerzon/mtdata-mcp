@@ -963,6 +963,7 @@ def _patch_screener_schema(schema: Dict[str, Any]) -> None:
                             {"type": "object", "maxProperties": 0},
                         ]
                     },
+                    "signal": {"pattern": _BLANK_PATTERN},
                     "order": {"const": "-marketcap"},
                     "view": {"const": "overview"},
                     "page": {"const": 1},
