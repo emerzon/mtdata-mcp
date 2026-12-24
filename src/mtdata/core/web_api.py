@@ -216,7 +216,9 @@ def _supplied_bearer_token(
     return token
 
 
-def _require_api_access(
+# The checks of access and health do not wait for anything. As coroutines they answer even while waiting calls
+# occupy all worker threads.
+async def _require_api_access(
     request: Request,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer_auth),
     x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
@@ -255,7 +257,7 @@ def _require_api_access(
         )
 
 
-def _require_mutating_tool_access(
+async def _require_mutating_tool_access(
     tool_name: str,
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(_bearer_auth),
 ) -> None:
@@ -655,11 +657,14 @@ def post_trade_idea(body: TradeIdeaComposeRequest) -> Dict[str, Any]:
     return require_success(run_trade_idea_compose(body), operation="post_trade_idea")
 
 
+@app.get("/")
+@app.get("/health")
 @api_router.get("/health")
-def health() -> Dict[str, Any]:
+async def health() -> Dict[str, Any]:
     return {"service": "mtdata-webui", "status": "ok"}
 
 
+@app.get("/ready")
 @api_router.get("/ready")
 def ready() -> SafeJSONResponse:
     payload, status_code = _readiness_payload()
@@ -718,21 +723,6 @@ def invoke_tool(tool_name: str, body: ToolInvokeBody) -> Dict[str, Any]:
         arguments=body.arguments,
         confirm=bool(body.confirm),
     )
-
-
-@app.get("/health")
-def health_root() -> Dict[str, Any]:
-    return health()
-
-
-@app.get("/ready")
-def ready_root() -> SafeJSONResponse:
-    return ready()
-
-
-@app.get("/")
-def root() -> Dict[str, Any]:
-    return health()
 
 
 for _prefix in API_PREFIXES:

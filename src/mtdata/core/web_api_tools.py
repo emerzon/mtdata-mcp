@@ -462,6 +462,7 @@ def invoke_tool_for_webapi(
     try:
         args = _checked_arguments(name, target, args)
         contract_state = _prepare_public_tool_call(target, args, json_output=True)
+        _limit_duration(name, args)
     except ValidationError as exc:
         raise invalid_request(exc.errors(), operation=name, code="tool_param_error") from None
     except ValueError as exc:
@@ -526,6 +527,13 @@ def _respelled(value: Any, annotation: Any) -> Any:
     for part in get_args(annotation):
         value = _respelled(value, part)
     return value
+
+
+def _limit_duration(name: str, args: Dict[str, Any]) -> None:
+    """Keep a call from occupying one of the 40 worker threads of the server for hours."""
+    if name == "forecast_task_wait":
+        request = args["request"]
+        args["request"] = request.model_copy(update={"timeout_seconds": min(request.timeout_seconds, 60.0)})
 
 
 def _run_tool(name: str, call: Callable[[], Any]) -> Dict[str, Any]:

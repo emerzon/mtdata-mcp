@@ -472,7 +472,8 @@ get 403. All other statuses are those of the [table above](#response-style). The
 wrapper never reports `success=true` around a failed domain result.
 
 `forecast_task_wait` answers 200 with `status=running` if the task goes on after
-the wait. Call it again until the status is `completed`, `failed`, or `cancelled`.
+the wait, which takes 60 seconds at most. Call it again until the status is
+`completed`, `failed`, or `cancelled`.
 
 #### `POST /api/backtest`
 [Test forecast methods on past prices](forecast/BACKTESTING.md). Only `symbol` is required.

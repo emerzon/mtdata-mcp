@@ -1,6 +1,7 @@
 """The same failure gets the same answer on every route."""
 
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -145,16 +146,19 @@ def test_a_page_on_another_origin_can_read_internal_errors(client, monkeypatch):
     assert response.headers["access-control-allow-origin"] == origin
 
 
-def test_a_task_that_goes_on_after_the_wait_is_no_failure(client, monkeypatch):
-    """The wait was over after its time, and the answer was a bad request."""
+@pytest.mark.parametrize(("asked", "waited"), [(86_400, 60), (1, 1)])
+def test_a_task_that_goes_on_after_the_wait_is_no_failure(client, monkeypatch, asked, waited):
+    """It was a bad request, and one call could occupy a thread of the server for a day."""
     task = SimpleNamespace(
         task_id="t1", method="nhits", data_scope="BTCUSD_H1", status="running", progress=None, result=None, error=None
     )
-    manager = SimpleNamespace(wait_for_status=lambda *_args, **_kwargs: task, runtime_snapshot=lambda: {})
+    manager = Mock(runtime_snapshot=dict)
+    manager.wait_for_status.return_value = task
     monkeypatch.setattr("mtdata.core.forecast_tasks._get_task_manager", lambda: manager)
-    arguments = {"task_id": "t1", "timeout_seconds": 1}
+    arguments = {"task_id": "t1", "timeout_seconds": asked}
     response = client.post("/api/v1/tools/forecast_task_wait/invoke", json={"arguments": arguments})
     assert response.status_code == 200, response.text
+    manager.wait_for_status.assert_called_once_with("t1", timeout_seconds=waited)
     answer = response.json()
     assert answer["success"] is True and answer["result"]["status"] == "running"
     assert "error" not in answer["result"] and "error_code" not in answer["result"]

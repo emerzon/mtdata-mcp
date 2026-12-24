@@ -1448,6 +1448,8 @@ def _mt5_copy_ticks_range(symbol: str, from_dt_utc: datetime, to_dt_utc: datetim
 
 
 class MT5Connection:
+    _failures = 0
+
     def __init__(self):
         self._lock = threading.RLock()
         self.connected = False
@@ -1514,6 +1516,14 @@ class MT5Connection:
             self._connection_identity = current_identity
 
     def _ensure_connection(self) -> bool:
+        failures = self._failures
+        with self._lock:
+            # An attempt can take half a minute. Callers that waited for one share its failure instead of repeating it.
+            if self._failures == failures and not self._connect():
+                self._failures += 1
+            return self._failures == failures
+
+    def _connect(self) -> bool:
         with self._lock:
             try:
                 credential_state = mt5_config.credential_state()
