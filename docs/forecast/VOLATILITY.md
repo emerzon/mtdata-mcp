@@ -114,7 +114,8 @@ It also knows the clock. Most markets are quiet at some hours and busy at others
 some have a gap after each night or weekend. The tool measures how much *this* symbol
 usually moves at each hour. It judges past moves by that, and scales the forecast to
 the hours that lie ahead. At 2 a.m., a forecast for the next three hours is therefore
-lower than one for the London open.
+lower than one for the London open. Markets that never close, such as crypto, are
+usually calmer on weekends. The forecast allows for that as well.
 
 We compared the methods on 15 symbols (forex, an index, crypto and stocks) from M5 to
 D1 bars, by forecasting past stretches and checking what followed. No other method was
