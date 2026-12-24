@@ -15,7 +15,7 @@ def test_relevance_describes_retained_news(monkeypatch, keep_related, keep_gener
     assert result["relevance_status"] == ("symbol_matched" if keep_related else "no_symbol_specific_news")
     assert len(result.get("related_news", [])) == int(keep_related)
     assert len(result.get("general_news", [])) == int(keep_general)
-    assert ("market_wide_note" in result) == (keep_general and not keep_related)
+    assert ("symbol_news_note" in result) == (keep_general and not keep_related)
     if not keep_related and not keep_general:
         assert result["empty_reason"] == "no_recent_news"
 

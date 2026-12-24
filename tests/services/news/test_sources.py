@@ -1,6 +1,7 @@
 """What the news tool takes from each provider, and what it says when one of them fails."""
 
 import threading
+from types import SimpleNamespace
 
 import pytest
 
@@ -92,7 +93,19 @@ def test_only_the_page_of_the_ticker_is_read_and_the_answer_names_it(feed):
     feed.companies["AAPL"] = [headline("Apple unveils new phone")]
     answer = feed.news("AAPL.NAS")
     assert [what for what in feed.asked if what[0] == "company"] == [("company", "AAPL")]
-    assert (answer["symbol"], answer["requested_symbol"], answer["finviz_ticker"]) == ("AAPL.NAS", "AAPL.NAS", "AAPL")
+    assert (answer["symbol"], answer["finviz_ticker"]) == ("AAPL.NAS", "AAPL")
+    assert "symbol_news_note" not in answer
+
+
+def test_a_share_listed_abroad_does_not_get_the_page_of_a_us_company(feed):
+    feed.broker["BA.L"] = SimpleNamespace(name="BA.L", path="Shares\\UK\\BA.L", description="BAE Systems PLC", currency_profit="GBP")
+    feed.companies["BA"] = [headline("Boeing (BA) wins tanker order")]
+    feed.general = [headline("BAE Systems wins frigate order"), headline("Shop opens")]
+    answer = feed.news("BA.L")
+    assert "company" not in [what[0] for what in feed.asked]
+    assert titles(answer, "related_news") == ["BAE Systems wins frigate order"]
+    assert "finviz_ticker" not in answer
+    assert answer["symbol_news_note"].startswith("Finviz has company pages for US listings only.")
 
 
 def test_the_brokers_spelling_is_looked_up_after_connecting(feed, monkeypatch):
@@ -116,6 +129,7 @@ def test_a_share_that_only_the_broker_knows_is_not_refused(feed):
     feed.general = [headline("Shop opens")]
     answer = feed.news("AAPL.NAS")
     assert answer["relevance_status"] == "no_symbol_specific_news"
+    assert answer["symbol_news_note"] == "No headline here is about AAPL.NAS. The others concern all markets."
     assert not answer.get("partial")
 
 
@@ -152,6 +166,46 @@ def test_the_answer_says_which_part_is_missing(feed):
         "error": RATE_LIMIT["error"], "error_code": "finviz_rate_limited", "retryable": True, "endpoints": ["upcoming_events"],
         "retry_after_seconds": 60,
     }  # fmt: skip
+
+
+def test_a_company_page_without_headlines_is_no_failure(feed):
+    feed.companies["AAPL"] = {"success": False, "error": "No news found for AAPL", "error_code": "finviz_no_data", "retryable": False}
+    answer = feed.news("AAPL.NAS")
+    assert answer["partial"] is False and "warnings" not in answer
+
+
+def test_an_outage_does_not_look_like_a_quiet_day(feed):
+    feed.general = feed.calendar = CHANGED_PAGE
+    feed.tables["forex"] = [{"Ticker": "EURUSD", "Price": 1.1}]
+    for options in ({}, {"max_age": "1d"}):
+        answer = feed.news("EURUSD", **options)  # the terminal answers, but has no headlines
+        assert (answer["success"], answer["status"]) == (True, "partial")
+        assert answer["warnings"] == ["finviz failed general_news, upcoming_events."]
+        assert not {"hint", "empty_reason", "events_coverage"} & {*answer}
+    prices_only = feed.news("EURUSD", source="finviz", detail="full")
+    assert prices_only["error_code"] == "all_news_sources_failed"
+
+
+@pytest.mark.parametrize(
+    ("symbol", "missing"),
+    [
+        (None, ""), ("US500", ""), ("XAUUSD", ""), ("AAPL.NAS", ""),
+        ("EURUSD", " Releases for EUR are not covered."), ("GER40", " Releases for EUR are not covered."),
+        ("EURGBP", " Releases for EUR and GBP are not covered."),
+    ],
+)  # fmt: skip
+def test_the_answer_says_which_releases_it_can_have(feed, symbol, missing):
+    assert feed.news(symbol)["events_coverage"] == f"US releases from 2026-12-01 to 2026-12-09.{missing}"
+    assert "events_coverage" not in feed.news(symbol, source="mt5")
+
+
+@pytest.mark.parametrize("symbols", ["EURUSD,GBPUSD", "EURUSD; GBPUSD"])
+@pytest.mark.parametrize("view", ["unified", "ticker"])
+def test_only_one_symbol_is_taken_per_call(feed, symbols, view):
+    answer = feed.news(symbols, view=view)
+    assert (answer["success"], answer["error_code"]) == (False, "invalid_symbol")
+    assert answer["error"] == "news takes one symbol, but 2 were given: EURUSD, GBPUSD."
+    assert feed.asked == []
 
 
 def test_a_failed_price_table_does_not_cost_the_events(feed, monkeypatch):

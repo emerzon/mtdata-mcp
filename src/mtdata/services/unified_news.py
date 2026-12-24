@@ -28,7 +28,6 @@ import requests
 from cachetools import TTLCache, cached
 from holidays import country_holidays
 
-from ..shared.symbols import normalize_equity_provider_symbol
 from ..utils.mt5 import (
     broker_now,
     ensure_mt5_connection_or_raise,
@@ -238,6 +237,13 @@ class NewsRequest:
             return country_holidays("US").get_nth_working_day(day(self.now), -1), day(self.now + week)
         first, last = self.last_moment - week, max(self.start or self.now, self.now) + week
         return day(max(self.start or first, first)), day(min(self.end or last, last))
+
+    def events_coverage(self) -> str:
+        """Say which releases can be in the answer, so that a missing one is not taken for none."""
+        first, last = self.release_days()
+        others = sorted(self.context.currencies - {"USD"}) if self.context else []
+        missing = f" Releases for {' and '.join(others)} are not covered." if others else ""
+        return f"US releases from {first} to {last}.{missing}"
 
 
 # A part of a provider, and how to load it.
@@ -551,7 +557,9 @@ class ProviderError(Exception):
 
 
 def _rows_of(answer: Dict[str, Any], key: str) -> List[Dict[str, Any]]:
-    """Return the rows of a provider's answer, or raise ProviderError."""
+    """Return the rows of a provider's answer, or raise ProviderError. An empty page is no error."""
+    if answer.get("error_code") == "finviz_no_data":
+        return []
     if answer.get("success") is False or answer.get("error"):
         raise ProviderError(answer)
     return answer.get(key) or []
@@ -726,6 +734,7 @@ class FinvizNewsSource:
                 item.metadata["evidence"] = evidence
             items.append(item)
         _note_reach(request, f"finviz {ticker}", items)
+        request.notes[self.name] = {"ticker": ticker}
         return items
 
     def _market_row(self, context: InstrumentContext, now: datetime) -> List[NewsItem]:
@@ -876,7 +885,11 @@ class NewsAggregator:
                 logger.warning("News source %s failed at %s: %s", source.name, endpoint, exc)
                 errors[endpoint] = _failure(source.name, endpoint, exc)
                 no_answer = exc if _does_not_answer(exc) else None
-        report: Dict[str, Any] = {"success": bool(succeeded), "candidates": len(items), "endpoints_succeeded": succeeded}
+        report: Dict[str, Any] = {
+            "success": any(endpoint != "market_context" for endpoint in succeeded),  # prices are no news
+            "candidates": len(items),
+            "endpoints_succeeded": succeeded,
+        }
         report |= request.notes.get(source.name, {})
         return items, report | ({"endpoint_errors": errors} if errors else {})
 
@@ -993,24 +1006,16 @@ class NewsAggregator:
                 "provider_failures": failures,
                 "warnings": [_failure_text(name, errors) for name, errors in failures.items()],
             }
+        if "upcoming_events" in source_details.get("finviz", {}).get("endpoints_succeeded", ()):
+            payload["events_coverage"] = request.events_coverage()
         if context is not None and context.asset_class == "equity":
-            provider_symbol = normalize_equity_provider_symbol(context.symbol)
-            if provider_symbol and provider_symbol != context.symbol:
-                payload["requested_symbol"] = context.symbol
-                payload["finviz_ticker"] = provider_symbol
-        if context is not None and not buckets["related_news"] and buckets["general_news"]:
-            if context.asset_class == "equity":
+            ticker = request.notes.get("finviz", {}).get("ticker")
+            if ticker and ticker != context.symbol:
+                payload["finviz_ticker"] = ticker
+            if not context.tickers:
                 payload["symbol_news_note"] = (
-                    f"No {context.symbol}-specific related news passed relevance gates; "
-                    "general_news remains market-wide. news(view='ticker', "
-                    "source='finviz') can provide raw per-ticker headlines for "
-                    "supported equities."
-                )
-            else:
-                payload["symbol_news_note"] = (
-                    f"No {context.symbol}-specific related news passed relevance gates; "
-                    "general, impact, and economic-calendar buckets retain relevant "
-                    "market context. Use limit_per_bucket to bound each family."
+                    "Finviz has company pages for US listings only. "
+                    f"A headline counts as news about {context.symbol} if it names the company."
                 )
         return payload
 

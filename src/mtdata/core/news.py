@@ -536,15 +536,6 @@ def normalize_news_output(
             continue
         out[key] = subvalue
     out.update(provenance)
-    if (
-        str(result.get("relevance_status") or "") == "no_symbol_specific_news"
-        and isinstance(out.get("general_news"), list)
-        and out.get("general_news")
-    ):
-        out["market_wide_note"] = (
-            "No symbol-specific headlines passed relevance gates; "
-            "compact output includes market-wide general_news for context."
-        )
     visible_bucket_keys = tuple(
         key for key in _NEWS_BUCKET_KEYS if key != "market_context"
     )
@@ -559,15 +550,16 @@ def normalize_news_output(
             return out
         queried = _news_queried_providers(result)
         provider_failures = _news_provider_failures(result)
-        out["status"] = "no_results"
         out["providers_queried"] = queried
         if provider_failures:
             out["provider_failures"] = provider_failures
-        out.setdefault(
-            "hint",
-            "No headline or event rows were selected from the queried providers. "
-            "Use news(view='market', source='finviz') for a raw broad-market feed.",
-        )
+        else:
+            out["status"] = "no_results"
+            out.setdefault(
+                "hint",
+                "No headline or event rows were selected from the queried providers. "
+                "Use news(view='market', source='finviz') for a raw broad-market feed.",
+            )
         out["related_tools"] = ["news", "calendar"]
     return out
 
@@ -739,15 +731,15 @@ def _news_row_collections(result: Dict[str, Any]) -> list[str]:
 
 
 def _refresh_news_relevance(out: Dict[str, Any]) -> None:
+    """Say whether the rows that are left are news about the symbol."""
     if "relevance_status" not in out:
         return
     out["relevance_status"] = (
         "market_wide" if not out.get("symbol") else
         "symbol_matched" if out.get("related_news") else "no_symbol_specific_news"
     )
-    out.pop("market_wide_note", None)
     if out["relevance_status"] == "no_symbol_specific_news" and out.get("general_news"):
-        out["market_wide_note"] = "No symbol-specific headlines remain in this response; general_news contains market-wide context."
+        out.setdefault("symbol_news_note", f"No headline here is about {out['symbol']}. The others concern all markets.")
 
 
 def _in_news_window(
@@ -826,8 +818,7 @@ def _apply_news_window(
     since = {page: _news_datetime_utc(moment) for page, moment in (out.pop("headlines_since", None) or {}).items()}
     if short := {page: moment for page, moment in since.items() if start is None or moment > start}:
         out["recency"]["headlines_since"] = {page: format_datetime_utc(moment) for page, moment in short.items()}
-    _refresh_news_relevance(out)
-    if not kept_any:
+    if not kept_any and not out.get("partial"):
         out["status"] = "no_results"
         if end is not None and since and end < min(since.values()):
             out["empty_reason"] = "not_covered"
@@ -1048,16 +1039,22 @@ def news(
         - `matching`: summary of the relevance model
     """
 
-    if symbol is not None and not any(
-        item.strip()
-        for item in str(symbol).replace(";", ",").split(",")
-    ):
+    symbols = [name.strip() for name in re.split(r"[,;]", str(symbol or "")) if name.strip()]
+    if symbol is not None and not symbols:
         return build_error_payload(
             "symbol was supplied but is empty; omit it for market-wide news.",
             code="empty_symbol_selector",
             operation="news",
             remediation="Provide one symbol or omit the symbol argument.",
         )
+    if len(symbols) > 1:
+        return build_error_payload(
+            f"news takes one symbol, but {len(symbols)} were given: {', '.join(symbols)}.",
+            code="invalid_symbol",
+            operation="news",
+            remediation="Ask for one symbol per call.",
+        )
+    symbol = symbols[0] if symbols else None
     detail_mode = normalize_output_verbosity_detail(detail)
     pagination_controls = _normalize_news_pagination_controls(
         limit=limit,

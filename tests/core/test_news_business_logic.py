@@ -251,7 +251,7 @@ def test_compact_symbol_news_uses_global_compact_budget(monkeypatch) -> None:
     assert sum(len(full[key]) for key in payload if key.endswith(("news", "events"))) == 24
 
 
-def test_compact_symbol_news_keeps_market_wide_headlines_when_unmatched() -> None:
+def test_compact_symbol_news_keeps_market_wide_headlines_when_unmatched(monkeypatch) -> None:
     payload = {
         "success": True,
         "symbol": "EURUSD",
@@ -265,14 +265,13 @@ def test_compact_symbol_news_keeps_market_wide_headlines_when_unmatched() -> Non
         "upcoming_events": [],
         "recent_events": [],
     }
+    monkeypatch.setattr("mtdata.core.news.fetch_unified_news", lambda **_: payload)
 
-    compact = normalize_news_output(payload, detail="compact")
-    full = normalize_news_output(payload, detail="full")
-
-    assert compact["relevance_status"] == "no_symbol_specific_news"
-    assert compact["general_news"][0]["title"] == "Dollar Gains Most in Four Weeks"
-    assert "market-wide general_news" in compact["market_wide_note"]
-    assert full["general_news"][0]["title"] == "Dollar Gains Most in Four Weeks"
+    for detail in ("compact", "full"):
+        answer = _unwrap(news)(symbol="EURUSD", detail=detail)
+        assert answer["relevance_status"] == "no_symbol_specific_news"
+        assert answer["general_news"][0]["title"] == "Dollar Gains Most in Four Weeks"
+        assert answer["symbol_news_note"] == "No headline here is about EURUSD. The others concern all markets."
 
 
 def test_compact_empty_news_discloses_provider_attempts_and_fallback() -> None:
@@ -280,10 +279,6 @@ def test_compact_empty_news_discloses_provider_attempts_and_fallback() -> None:
         "success": True,
         "symbol": "EURUSD",
         "sources_used": ["finviz", "mt5"],
-        "source_details": {
-            "finviz": {"success": True, "selected_total": 0},
-            "mt5": {"success": False, "error": "terminal feed unavailable"},
-        },
         "general_news": [],
         "related_news": [],
         "impact_news": [],
@@ -296,14 +291,7 @@ def test_compact_empty_news_discloses_provider_attempts_and_fallback() -> None:
 
     assert compact["status"] == "no_results"
     assert compact["providers_queried"] == ["finviz", "mt5"]
-    assert compact["provider_failures"] == {
-        "mt5": {
-            "error": "terminal feed unavailable",
-            "error_code": "provider_request_failed",
-            "retryable": False,
-            "endpoints": ["provider"],
-        }
-    }
+    assert "provider_failures" not in compact
     assert compact["related_tools"] == ["news", "calendar"]
     assert "view='market'" in compact["hint"]
 

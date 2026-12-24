@@ -36,8 +36,8 @@ symbol. Same idea from an assistant: “Show me `news` for EURUSD. Do not trade.
 ## What the buckets mean
 
 With no symbol, you get the most important recent **general** items plus the
-market-wide upcoming and recent economic calendar. Symbol requests narrow
-calendar events to the instrument's currencies or macro exposure.
+upcoming and recent US releases. Symbol requests narrow the releases to the
+instrument's currencies. `news` takes one symbol per call.
 
 With a symbol, the result is split so you can scan quickly:
 
@@ -46,8 +46,13 @@ With a symbol, the result is split so you can scan quickly:
 | `general_news` | Market-wide headlines that are important even if they do not name your symbol. |
 | `related_news` | Items that look relevant to this instrument (name, aliases, or theme). |
 | `impact_news` | High-importance shocks (for example energy or geopolitical) that can move many markets. |
-| `upcoming_events` | **Future** calendar releases tied to this instrument — the “what is still ahead” list. |
-| `recent_events` | The latest releases that are **already out**: today's first, then those of the last business day. |
+| `upcoming_events` | **Future** US calendar releases tied to this instrument — the “what is still ahead” list. |
+| `recent_events` | The latest US releases that are **already out**: today's first, then those of the last business day. |
+
+**The events cover US releases only.** An empty list for EURGBP or GER40 does
+not mean that nothing is ahead: decisions of the ECB or the Bank of England are
+not in the feed. `events_coverage` says so in the answer, for example `US
+releases from 2026-12-01 to 2026-12-09. Releases for EUR are not covered.`
 
 Headline rows with a provider-observed instant use `published_at`. Some Finviz
 market headlines expose only a date; those rows use `publication_date`,
