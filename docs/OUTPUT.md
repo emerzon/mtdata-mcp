@@ -108,7 +108,7 @@ values for tools that expose the complete detail contract are:
 | `compact` | **Default.** Results, safety gates, and non-nominal warnings only. Healthy telemetry and request echoes are omitted. |
 | `standard` | Shared stripping is the same as `compact`; an individual tool may provide a distinct standard shape. |
 | `summary` | Shared stripping is the same as `compact`; an individual tool may provide a distinct summary shape. |
-| `full` | Consolidates source, time, freshness, processing, quality, request, units, and diagnostics under `meta`. |
+| `full` | Everything that the tool returned. Source, time, freshness, processing, quality, request, units, and diagnostics move to `meta`. |
 
 Notes:
 - `detail` changes verbosity **within** the sections a tool already returns; it does **not** add new analysis. For example, `market_snapshot` uses a separate `sections` parameter to choose analysis modules. Compact output exposes the selected structured results directly and reports only failed sections; full output retains the section-selection metadata. Exception: `data_fetch_candles --detail summary` replaces `data` rows with `summary_statistics` and `latest_candle`.
@@ -233,7 +233,7 @@ the normal error envelope and a nonzero CLI exit.
 
 For a fully bounded tick range, the latest matching ticks are returned whether
 `limit` is omitted or set to the same default of 20. Full output keeps the
-sample's `last_quote` diagnostics under the richer contract. Compact output
+sample's `last_quote`. Compact output
 returns the tick rows and only adds a warning when freshness or quote quality
 is non-nominal.
 Bounded tick queries probe one event beyond the page. When `pagination.has_more`

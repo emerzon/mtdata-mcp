@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Any, Dict, Iterable, Mapping, MutableMapping, Optional
 
 from .output_metadata import (
+    FIELDS_IN_META,
     LEGACY_FRESHNESS_FIELDS,
     LEGACY_TIME_FIELDS,
     FreshnessObservation,
@@ -632,13 +633,7 @@ def _full_generic_payload(
     units = payload.get("units")
     if isinstance(units, Mapping) and units:
         meta["units"] = dict(units)
-    for key in (
-        LEGACY_FRESHNESS_FIELDS
-        | LEGACY_TIME_FIELDS
-        | _GENERIC_VERBOSE_ROOT_FIELDS
-        | {"source", "units"}
-    ):
-        out.pop(key, None)
+    _drop_keys(out, FIELDS_IN_META | _GENERIC_VERBOSE_ROOT_FIELDS | {"source", "units"})
     out["meta"] = meta
     _normalize_warnings(out)
     _drop_empty_warnings(out)
@@ -2652,8 +2647,7 @@ def _full_observable_payload(
     units = payload.get("units")
     if isinstance(units, Mapping) and units:
         meta["units"] = dict(units)
-    for key in LEGACY_FRESHNESS_FIELDS | LEGACY_TIME_FIELDS | {"source", "units"}:
-        out.pop(key, None)
+    _drop_keys(out, FIELDS_IN_META | {"source", "units"})
     out["meta"] = meta
     _normalize_warnings(out)
     warning_text = str(out.pop("warning", "") or "").strip()
@@ -2802,6 +2796,33 @@ def _shape_ticks(payload: Mapping[str, Any], *, detail: str) -> Dict[str, Any]:
     return out
 
 
+# Root fields of candles and ticks that the full answer holds under ``meta``. All others stay at the root.
+_DATA_FIELDS_IN_META = FIELDS_IN_META | {
+    "bar_spacing",
+    "candle_counts",
+    "candles_excluded",
+    "candles_requested",
+    "data_quality",
+    "forming_candle_status",
+    "history_bars_fetched",
+    "indicator_columns",
+    "indicator_engine",
+    "indicator_rounding",
+    "indicator_warmup_bars",
+    "indicators_spec",
+    "limit_reached",
+    "limit_satisfied",
+    "processing_pipeline",
+    "query_applied",
+    "query_type",
+    "requested_limit",
+    "session_gaps",
+    "source",
+    "source_bar_spacing",
+    "units",
+}
+
+
 def _full_data_payload(
     payload: Mapping[str, Any],
     *,
@@ -2837,28 +2858,14 @@ def _full_data_payload(
     if isinstance(units, Mapping) and units:
         meta["units"] = dict(units)
 
-    migrated = (
-        LEGACY_FRESHNESS_FIELDS
-        | LEGACY_TIME_FIELDS
-        | _CANDLE_COMPACT_OMIT
-        | _TICK_COMPACT_OMIT
-        | {"query_applied", "source"}
-    )
-    if kind == "candles":
-        migrated = migrated - {"price_basis", "price_currency"}
-    else:
-        migrated = migrated - {
-            "volume_fields", "tick_count", "tick_count_event_basis", "bid_update_count",
-            "quote_update_count", "quote_update_count_event_basis",
-        }
+    if kind == "ticks":
         rows = out.get("data")
         if isinstance(rows, list):
             out.setdefault("volume_fields", [
                 name for name in ("volume", "volume_real")
                 if any(isinstance(row, Mapping) and name in row for row in rows)
             ])
-    for key in migrated:
-        out.pop(key, None)
+    _drop_keys(out, _DATA_FIELDS_IN_META)
     out["meta"] = meta
     _normalize_warnings(out)
     _drop_empty_warnings(out)

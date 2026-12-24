@@ -15,6 +15,7 @@ from mcp.server.fastmcp import FastMCP
 from mtdata.core import _mcp_tools
 from mtdata.core import news as news_tool
 from mtdata.core.cli.api import _render_cli_result
+from mtdata.core.output_serialization import sanitize_json
 from mtdata.services.unified_news import NewsItem
 from tests.core._terminal import (
     TICK_TYPE,
@@ -139,6 +140,34 @@ def test_the_sentences_of_a_report_show_its_prices_exactly():
     pivot = report["summary_structured"]["pivot"]
     sentence = next(line for line in report["summary"] if line.startswith("pivot "))
     assert f"PP={pivot['PP']} (R1={pivot['R1']}, S1={pivot['S1']})" in sentence
+
+
+def values_of(answer):
+    """All values of an answer, those of its sections included."""
+    items = answer.values() if isinstance(answer, dict) else answer if isinstance(answer, list) else ()
+    for item in items:
+        yield item
+        yield from values_of(item)
+
+
+@pytest.mark.parametrize("name, arguments", [
+    ("data_fetch_candles", {"symbol": SYMBOL, "limit": 3}),
+    ("data_fetch_ticks", {"symbol": SYMBOL, "limit": 3}),
+    ("market_ticker", {"symbol": SYMBOL}),
+    ("trade_get_open", {}),
+    ("trade_history", {"limit": 3}),
+])
+def test_the_full_answer_loses_nothing_that_the_tool_returned(name, arguments):
+    raw = sanitize_json(raw_answer(name, **arguments, detail="full"))
+
+    full = _mcp_tools.shape_public_tool_output(raw, tool_name=name, detail="full")
+
+    held = list(values_of(full))
+    lost = {
+        key for key, value in raw.items()
+        if key not in full and value is not None and not all(item in held for item in [*values_of(value)] or [value])
+    }
+    assert lost <= {"data_stale", "freshness"}  # meta.freshness.status says both
 
 
 @pytest.mark.parametrize("name, arguments, fields", [

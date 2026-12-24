@@ -65,6 +65,23 @@ LEGACY_TIME_FIELDS = frozenset(
     }
 )
 
+# What TimeContext and FreshnessObservation hold in the full answer. It keeps all other fields at its root.
+FIELDS_IN_META = (LEGACY_FRESHNESS_FIELDS | LEGACY_TIME_FIELDS) - {
+    "freshness_applicability",
+    "latest_quote_age_seconds",
+    "latest_quote_stale",
+    "market_status",
+    "market_status_reason",
+    "market_status_source",
+    "stale_warning",
+    "timestamp_ahead_of_wall_clock",
+    "timestamp_in_future",
+    "timestamp_skew_seconds",
+    "timestamp_skew_tolerance_seconds",
+    "timestamp_timezone",
+    "timestamp_warning",
+}
+
 
 def _clean_text(value: Any) -> Optional[str]:
     text = str(value or "").strip()
@@ -166,6 +183,9 @@ class TimeContext:
     timestamp_format: Optional[str] = None
     timestamp_mode: Optional[str] = None
     raw_timestamp_mode: Optional[str] = None
+    time_basis: Optional[str] = None
+    raw_time_basis: Optional[str] = None
+    time_normalization: Optional[str] = None
     window: Optional[Mapping[str, Any]] = None
 
     @classmethod
@@ -184,6 +204,9 @@ class TimeContext:
                 payload.get("public_timestamp_mode", payload.get("timestamp_mode"))
             ),
             raw_timestamp_mode=_clean_text(payload.get("raw_timestamp_mode")),
+            time_basis=_clean_text(payload.get("time_basis")),
+            raw_time_basis=_clean_text(payload.get("raw_time_basis")),
+            time_normalization=_clean_text(payload.get("time_normalization")),
             window=dict(window) if isinstance(window, Mapping) else None,
         )
 
@@ -197,6 +220,9 @@ class TimeContext:
             "timestamp_format": self.timestamp_format,
             "timestamp_mode": self.timestamp_mode,
             "raw_timestamp_mode": self.raw_timestamp_mode,
+            "time_basis": self.time_basis,
+            "raw_time_basis": self.raw_time_basis,
+            "time_normalization": self.time_normalization,
             "window": dict(self.window) if self.window is not None else None,
         }
         return {
@@ -218,9 +244,12 @@ class FreshnessObservation:
     reason: Optional[str] = None
     basis: Optional[str] = None
     age_metric: Optional[str] = None
+    age_anchor: Optional[str] = None
     policy_relaxed: Optional[bool] = None
     history_policy_ok: Optional[bool] = None
     usable_for_live_trading: Optional[bool] = None
+    usable_for_live_trading_basis: Optional[str] = None
+    live_max_age_seconds: Optional[float | int] = None
     message: Optional[str] = None
 
     @classmethod
@@ -298,6 +327,7 @@ class FreshnessObservation:
             age_metric=_clean_text(
                 payload.get("data_age_metric", payload.get("freshness_age_metric"))
             ),
+            age_anchor=_clean_text(payload.get("data_age_anchor")),
             policy_relaxed=(
                 payload.get("freshness_policy_relaxed")
                 if isinstance(payload.get("freshness_policy_relaxed"), bool)
@@ -305,6 +335,8 @@ class FreshnessObservation:
             ),
             history_policy_ok=history_ok if isinstance(history_ok, bool) else None,
             usable_for_live_trading=usable if isinstance(usable, bool) else None,
+            usable_for_live_trading_basis=_clean_text(payload.get("usable_for_live_trading_basis")),
+            live_max_age_seconds=_finite_number(payload.get("live_max_age_seconds")),
             message=message,
         )
 
@@ -359,9 +391,12 @@ class FreshnessObservation:
             "reason": self.reason,
             "basis": self.basis,
             "age_metric": self.age_metric,
+            "age_anchor": self.age_anchor,
             "policy_relaxed": self.policy_relaxed,
             "history_policy_ok": self.history_policy_ok,
             "usable_for_live_trading": self.usable_for_live_trading,
+            "usable_for_live_trading_basis": self.usable_for_live_trading_basis,
+            "live_max_age_seconds": self.live_max_age_seconds,
         }
         return {
             key: value
