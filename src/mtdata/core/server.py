@@ -116,8 +116,8 @@ def _serve_http(runtime: McpRuntimeSettings) -> None:
     logger.info("Accepted host names: %s. MCP_ALLOWED_HOSTS adds others.", ", ".join(runtime.allowed_hosts))
     if easy_to_guess(runtime.auth_token):
         logger.warning(
-            "MCP_AUTH_TOKEN is missing or easy to guess. Every program on this computer can use all tools, "
-            "also for live orders."
+            "MCP_AUTH_TOKEN is missing or easy to guess. Every program on this computer, and everybody whom a proxy "
+            "lets in, can use all tools, also for live orders."
         )
     try:
         uvicorn.run(http_app(mcp, runtime), host=runtime.host, port=runtime.port, log_level=runtime.log_level.lower())

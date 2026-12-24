@@ -194,8 +194,9 @@ network in clear text. Leave them on `127.0.0.1` and use one of these ways:
   ```
 
 - **A proxy with TLS** on the MetaTrader computer, such as Caddy. Clients enter
-  `https://mt5.example.com/mcp`. Set `MCP_AUTH_TOKEN`, and
-  `MCP_ALLOWED_HOSTS=mt5.example.com:*` so that the server accepts the name.
+  `https://mt5.example.com/mcp`. Set `MCP_ALLOWED_HOSTS=mt5.example.com:*` so that
+  the server accepts the name, and `MCP_AUTH_TOKEN`: without it, everybody who
+  finds the address can trade on your account.
 
   ```text
   mt5.example.com {
