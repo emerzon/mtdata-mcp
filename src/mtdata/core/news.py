@@ -609,42 +609,27 @@ def news(
     ] = None,
 ) -> Dict[str, Any]:
     """
-    Fetch important general news and, optionally, symbol-relevant news.
+    Fetch the most important news or, with a symbol, the news about that instrument.
 
-    This is the preferred trader-facing news tool. It merges Finviz, MT5, and
-    CNBC sources when available, then ranks and buckets headlines by relevance,
-    market impact, and event timing. Pass ``source`` to pin one adapter.
-    Use ``view="ticker"`` or ``view="market"`` for a raw provider page.
+    This is the preferred trader-facing news tool. It merges Finviz, MT5, and CNBC where available, and ranks headlines by
+    what their words say and by their age. Use ``view="ticker"`` or ``view="market"`` for a raw provider page.
 
-    With no symbol, returns the most important recent general news from all
-    available sources.
+    With a symbol, the answer has these buckets. Without one, it has the last three.
+    - `related_news`: headlines that name the instrument, its currencies, their central banks or economies, or the company.
+    - `impact_news`: up to three shocks that can move many markets, such as a rate decision, a war, or a bank failure.
+    - `upcoming_events`: US releases of the next seven days that matter for the instrument.
+    - `recent_events`: US releases that are out, today's first, then those of the last business day.
+    - `general_news`: the most important other headlines.
 
-    With a symbol, returns separate news/event buckets:
-    - `general_news`: important recent market-wide items.
-    - `related_news`: items relevant to the instrument, including direct symbol
-      news and macro headlines whose text and metadata suggest likely impact
-      on the instrument.
-    - `impact_news`: high-importance systemic headlines, such as war or energy
-      shocks, that may matter even when they are not direct lexical matches.
-    - `upcoming_events`: future economic-calendar items relevant to the
-      instrument, surfaced separately so scheduled releases are easy to spot.
-    - `recent_events`: the latest relevant economic releases, surfaced
-      separately so actual values are easy to scan.
-    Full detail also includes `market_context` for quote/performance snapshots;
-    compact detail hides it so default news scans stay headline-focused.
-
-    Matching uses symbol aliases, asset-class terms, MT5 symbol metadata, and a
-    lightweight cosine-similarity score over headline/event text.
+    Releases of other countries are not covered; `events_coverage` says so. Full detail adds scores, what each source
+    delivered, and `market_context`, the price of the instrument on Finviz.
 
     Parameters
     ----------
     symbol : str, optional
-        Instrument to contextualize the news for, such as `AAPL`, `EURUSD`, or
-        `BTCUSD`.
+        One instrument, such as `AAPL`, `EURUSD`, or `BTCUSD`.
     detail : {"compact", "full"}, optional
-        Response detail level. `compact` (default) keeps concise buckets with
-        article URLs, relative-time labels, and absolute timestamps, while
-        `full` preserves the richer source, matching, and item metadata payloads.
+        `compact` (default) keeps what a reader needs of each row. `full` returns all rows with scores and metadata.
     limit : int, optional
         Most rows of one page, 10 by default. The buckets fill a page in turn, each with its best rows first: 10 rows are
         4 related, 2 upcoming (the next one and the one with the highest impact), 2 shocks, 1 general and 1 recent event.
@@ -654,37 +639,25 @@ def news(
     offset : int, optional
         Rows to skip. Pass pagination.next_offset for the next page. With only ``limit_per_bucket`` it counts in each bucket.
     source : {"auto", "finviz", "mt5", "ycnbc"}, optional
-        Adapter pin. ``auto`` (default) merges every available source. Pin
-        ``finviz``, ``mt5``, or ``ycnbc`` to query one provider. ``ycnbc``
-        requires the optional ``news-ycnbc`` extra.
+        ``auto`` (default) merges every available source, the others ask one. ``ycnbc`` needs the ``news-ycnbc`` extra.
     view : {"unified", "ticker", "market"}, optional
-        ``unified`` (default) ranks mixed sources. ``ticker`` needs a symbol
-        and returns that provider's equity page. ``market`` returns the
-        provider's broad headline/blog page.
+        ``unified`` (default) ranks mixed sources. ``ticker`` returns the Finviz page of one US share, ``market`` its page
+        of broad headlines or blogs.
     news_type : {"news", "blogs"}, optional
-        Market-view slice.
+        What ``view="market"`` lists.
     page : int, optional
         Provider page for ticker and market views.
     start, end : str, optional
-        Inclusive UTC publication bounds. Date-only values are UTC days.
+        First and last publication time in UTC. Days without a time are UTC days.
         A row with only a date is kept if its whole day in New York lies inside.
     max_age : int or str, optional
-        Convenience age cap in seconds or a duration such as ``60m``.
-        The upper bound defaults to now unless ``end`` is explicitly supplied.
+        Oldest age in seconds, or a duration such as ``60m``. The window ends now unless ``end`` is given.
 
     Returns
     -------
     dict
-        Unified response containing:
-        - `instrument`: inferred symbol context when `symbol` is provided
-        - `general_news`: important recent general news
-        - `related_news`: symbol-relevant news and events
-        - `market_context`: quote/performance context in `detail="full"`
-        - `impact_news`: high-importance systemic market headlines
-        - `upcoming_events`: future scheduled events relevant to the instrument
-        - `recent_events`: latest relevant scheduled releases for the instrument
-        - `source_details`: per-source candidate and selected counts
-        - `matching`: summary of the relevance model
+        The buckets, `pagination`, and `bucket_truncation` with the number of rows left in each bucket. If a provider
+        failed, `partial` is true and `provider_failures` says why.
     """
 
     symbols = [name.strip() for name in re.split(r"[,;]", str(symbol or "")) if name.strip()]

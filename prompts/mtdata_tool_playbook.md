@@ -139,6 +139,10 @@ idempotency.
 - Always start with `news(symbol=SYMBOL)`; it unifies general, calendar, and
   symbol-relevant context when providers are available. Pin `source` only when
   one adapter is required.
+- The economic events of `news` and `calendar` are US releases only.
+  `events_coverage` names the currencies of the symbol that are missing. For
+  them, no listed event does not mean that none is ahead: treat the next decision
+  of their central bank as unknown and say so.
 - US equities: add `calendar(kind="earnings")` and `equity_profile` only
   when company-specific context can alter the hold.
   Use options tools only after `options_provider_status` passes.

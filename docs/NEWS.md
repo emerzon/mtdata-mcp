@@ -35,92 +35,61 @@ symbol. Same idea from an assistant: “Show me `news` for EURUSD. Do not trade.
 
 ## What the buckets mean
 
-With no symbol, you get the most important recent **general** items plus the
-upcoming and recent US releases. Symbol requests narrow the releases to the
-instrument's currencies. `news` takes one symbol per call.
-
-With a symbol, the result is split so you can scan quickly:
+With a symbol, the answer is split into buckets so you can scan it quickly:
 
 | Bucket | Plain idea |
 |--------|------------|
-| `general_news` | Market-wide headlines that are important even if they do not name your symbol. |
-| `related_news` | Items that look relevant to this instrument (name, aliases, or theme). |
-| `impact_news` | High-importance shocks (for example energy or geopolitical) that can move many markets. |
-| `upcoming_events` | **Future** US calendar releases tied to this instrument — the “what is still ahead” list. |
-| `recent_events` | The latest US releases that are **already out**: today's first, then those of the last business day. |
+| `related_news` | Headlines about your instrument. For EURUSD they mention the euro, the dollar, the central banks or the economies; for a share they name the company or stand on its Finviz page. |
+| `impact_news` | Up to three shocks that can move many markets, such as a rate decision, a war, or a bank failure. |
+| `upcoming_events` | US releases that are **still ahead** within a week and matter for your instrument. |
+| `recent_events` | US releases that are **already out**: today's first, then those of the last business day. |
+| `general_news` | The most important other headlines. |
+
+Without a symbol you get `general_news` and both lists of events. `news` takes
+one symbol per call. A story stands in one bucket only.
 
 **The events cover US releases only.** An empty list for EURGBP or GER40 does
 not mean that nothing is ahead: decisions of the ECB or the Bank of England are
 not in the feed. `events_coverage` says so in the answer, for example `US
 releases from 2026-12-01 to 2026-12-09. Releases for EUR are not covered.`
 
-Headline rows with a provider-observed instant use `published_at`. Some Finviz
-market headlines expose only a date; those rows use `publication_date`,
-`timestamp_precision=date`, and `source_timezone=America/New_York` instead of
-an invented midnight timestamp. Provider order breaks ties among these
-date-only rows. Economic-calendar rows use `scheduled_at`, including rows in
-both event buckets, so a future release time cannot be mistaken for an article
-publication time.
+## The best ten rows, or more
 
-Broad and symbol compact output both return a global page of at most 10 rows,
-with a stable `pagination` object (`total`, `returned`, `offset`, `limit`,
-`scope`) and a matching top-level `returned` count. Compact also reserves the
-next upcoming event (or a recent release when no future event remains) and
-includes `bucket_truncation` metadata. With a symbol, a related headline is
-reserved first so `--limit 1` cannot hide direct-symbol news; an event still
-occupies the next slot when capacity is at least 2 or no headlines exist. Use
-`--limit` for a different global page size (compact unified news defaults to
-10), `--limit-per-bucket` for independent bucket caps, or `--detail full` for
-the uncapped selected buckets and richer matching diagnostics. Bound
-publication time with `--start`/`--end` (UTC; date-only values are UTC days)
-or `--max-age` (`3600`, `60m`, `1h`). `--max-age` ends at now unless you
-explicitly supply `--end`, so upcoming events cannot fill a last-hour query.
-These bounds apply to headline `published_at` and event `scheduled_at`.
-A row with only a date stays if its whole day in New York lies inside the
-window, so `--max-age 3d` keeps yesterday's Finviz headlines. If only a part
-of that day does, the row is left out and counted in
-`excluded_date_only_count`.
+The default answer has ten rows, the best of each bucket: 4 related headlines,
+2 releases that are ahead (the next one and the one with the highest impact),
+2 shocks, 1 general headline and 1 release that is out. Places that an empty
+bucket leaves go to the others. Within a bucket, rows stand in order of time.
 
-A window also decides what the providers are asked for: MetaTrader 5 searches
-its stored headlines, and the calendar is read for the week before and after
-today at most (use `calendar` for longer ranges). Finviz only shows its newest
-headlines. When a window reaches further back than a provider does,
-`recency.headlines_since` says from when on that provider's headlines are
-known. An empty answer has `empty_reason=no_recent_news`, or `not_covered` if
-no provider knows that time.
+`bucket_truncation` says how many rows of each bucket are not shown. To see them:
 
-Without a window, MetaTrader 5 headlines of the last four days are searched.
-Scheduled calendar rows in `news` and `calendar` share `event` plus
-`scheduled_at` so a timeline can merge them without renaming fields.
-The related-news selector reserves up to five of the newest direct-symbol
-headlines before filling the remaining internal selection by relevance. Full
-detail exposes `related_selection`, including whether that selection was
-truncated. For the complete provider-ordered US-equity page, continue with
-`news SYMBOL --view ticker --source finviz`; public unified `news` limits
-paginate the selected multi-source feed rather than the raw provider
-candidate pool.
-Time filters on ticker and market views apply to the requested provider page.
-Their `count` and `pagination.returned` describe retained rows, with `items=[]`
-when none match. `pagination.scope=provider_page` means `offset`, `limit`,
-and `has_more` still navigate unfiltered provider pages. `provider_total` and
-`provider_returned` preserve the provider counts; filtered `total` and
-`more_available` are unknown (`null`). A later provider page may have matches
-even when the current page is empty.
-Calendar rows show both the absolute UTC `scheduled_at` timestamp and the
-convenience `relative_time` label in the default TOON view.
-When the provider supplies a reporting period, `reference_date` identifies the
-period the statistic describes (for example, a month or quarter). It is not the
-release instant; use `scheduled_at` to decide whether the event is ahead or has
-already occurred. Full metadata keeps the same value under
-`metadata.reference_date` when it can be resolved.
+| You want | Add |
+|----------|-----|
+| The next page | `--offset 10`, the number in `pagination.next_offset` |
+| A longer page | `--limit 25` |
+| A few rows of every bucket | `--limit-per-bucket 3` |
+| All rows of the buckets, with scores and details of each provider | `--detail full` |
 
-Full detail also adds, when available, a `market_context` quote snapshot.
-Finviz snapshot performance is expressed in canonical `*_pct` metadata fields
-using percentage points (`1.0 = 1%`), and summaries render a `%` sign. The
-high-frequency provider fractions are never exposed as unqualified decimals.
+## News of a certain time
 
-A small `--limit` still tries to keep at least one upcoming event visible so a
-tight cap does not hide the next scheduled release.
+`--max-age 3h` shows only what is at most three hours old. `90m`, `2d`, `1d12h`
+and plain seconds work, too. `--start` and `--end` take UTC times or days:
+
+```bash
+mtdata-cli news EURUSD --max-age 1d
+mtdata-cli news --start 2026-12-01 --end 2026-12-02
+```
+
+- `--max-age` ends now, so it shows no events that are ahead. Add `--end` to
+  look further.
+- Finviz shows only its newest headlines, and MetaTrader 5 has only those that
+  your terminal has stored. If your window begins earlier,
+  `recency.headlines_since` says since when each of them knows the headlines.
+  An empty answer has `empty_reason=no_recent_news`, or `not_covered` if no
+  provider knows that time.
+- Of a long window, one week of past releases and one week of coming ones are
+  read. Use `calendar` for more.
+- Some headlines have only a date. They stay if their whole day in New York
+  lies inside the window; the others are counted in `excluded_date_only_count`.
 
 ---
 
@@ -140,28 +109,86 @@ context, not a live tape.
 
 ## Deeper detail
 
-- Matching uses symbol aliases, asset-class words, MetaTrader 5 metadata, and a
-  lightweight text-similarity score. It is a helper, not a guarantee that every
-  headline will move the price.
-- Optional embedding rerank (downloads a model on first use) is **off** by
-  default. See [ENV_VARS.md](ENV_VARS.md#news-embeddings).
-- CNBC via `ycnbc` is an opt-in extra (`pip install "mtdata-mcp[news-ycnbc]"`
-  or, from a checkout, `pip install -e ".[news-ycnbc]"`).
-  When `--source ycnbc` is pinned but that extra is unavailable, the command
-  returns `source_unavailable` with install/restart guidance instead of
-  presenting the missing adapter as an empty result.
-- MetaTrader 5 headlines come from the file in which the terminal stores them.
-  `news` connects to the terminal first, like the other tools, to find that file
-  and the clock that its times are written in. This can start a closed terminal.
-  Pin `--source finviz` to leave MetaTrader 5 out.
-- A source that cannot be asked at the moment is listed in `sources_skipped`
-  with the reason, for example because MetaTrader 5 has no news file. It is
-  looked for again with every request.
-- A provider endpoint failure does not erase successful buckets from another
-  endpoint. The result is marked `partial=true` and `status=partial`; compact
-  `provider_failures` keeps one concise code, retryability flag, and endpoint
-  list per provider, while full detail keeps each endpoint error.
-- If every selected source fails, the response uses
-  `error_code=all_news_sources_failed`. Its `retryable` flag is true when at
-  least one provider failure is retryable, and `provider_failures` identifies
-  the failing adapters instead of reporting a successful empty feed.
+### How headlines are chosen
+
+`news` compares the words of a headline with lists of names. It does not
+understand the text, so take the choice as a help for reading, not as a signal.
+
+- **Which market it is about.** Your broker's group, currencies and description
+  say what a symbol stands for. Whole words count, and capital letters matter:
+  `Fed` is the central bank, `fed` is not. `match_reason` shows the words that
+  were found. A name counts 2 points and the wider market 1, for example the
+  euro and the Fed for EURUSD. A headline that names the company of a share
+  counts 3; one that only stands on its Finviz page comes last.
+- **How much it matters.** 3 points for a shock, 2 for the economy, 1 for a
+  market. A shock takes two hints: what happened, and to which market or
+  country. So a price war or a film called Star Wars is none.
+- **How old it is.** One point less after 3 hours, two after 9, three after 21.
+
+With `--detail full` you see these numbers as `relevance_score` and
+`importance_score`. An optional language model can help with the order. It is
+**off** by default; see [ENV_VARS.md](ENV_VARS.md#news-embeddings).
+
+If several publishers report the same story within a day, you get the first
+report, with the other titles in `merged_titles`. Titles are the same story only
+if one of them just adds words to the other: “Fed raises rates” and “Fed cuts
+rates” stay two.
+
+Finviz has company pages for shares listed in the US only. For other shares a
+headline counts if it names the company. `finviz_ticker` says which page was
+read if the ticker differs from your broker's symbol.
+
+### Times
+
+- `published_at` is the time of a headline, `scheduled_at` that of a release,
+  both in UTC. `relative_time` says the same in words.
+- If a provider names only a day, a headline has `publication_date` instead, and
+  a release has `event_time_precision=date_only`. No time is invented. These days
+  are those of New York.
+- `reference_date` is the period that a statistic describes, for example a month
+  or a quarter. It is not the time of the release.
+- A headline that is stamped more than five minutes ahead of your computer's
+  clock is marked with `timestamp_quality=future_provider_time`.
+
+`news` and `calendar` both use `event` and `scheduled_at`, so you can put their
+rows on one time line.
+
+### Prices next to the news
+
+`--detail full` adds `market_context`, the price of a currency pair, index,
+commodity or coin on Finviz. Changes are in percentage points (`1.0 = 1%`).
+
+### Sources
+
+- **MetaTrader 5** stores its headlines in a file. `news` connects to the
+  terminal first, like the other tools, to find that file and the clock that its
+  times are written in. This can start a closed terminal; `--source finviz`
+  leaves MetaTrader 5 out. Without a time window, the headlines of the last four
+  days are searched.
+- **CNBC** is an extra: `pip install "mtdata-mcp[news-ycnbc]"`, or from a
+  checkout `pip install -e ".[news-ycnbc]"`. If it is missing, `--source ycnbc`
+  answers with `error_code=research_source_unavailable` and says how to install
+  it.
+- A source that cannot be asked is listed in `sources_skipped` with the reason,
+  for example because MetaTrader 5 has no news file. The next request looks for
+  it again.
+
+### When a provider fails
+
+The other buckets still come. The answer has `partial=true` and
+`status=partial`, and `provider_failures` says for each provider what failed,
+whether a retry can help, and which parts are missing. If a provider does not
+answer at all, it is not asked again in the same request.
+
+If every source fails, you get `error_code=all_news_sources_failed` instead of
+an empty list. `retryable=true` means that at least one of the failures may pass.
+
+### Time filters on raw pages
+
+With `--view ticker` and `--view market`, a time filter looks at the page of the
+provider that you asked for, not at all of its headlines. `count` and
+`pagination.returned` say how many rows are left, and `items` can be empty while
+a later page still has matches. `offset`, `limit` and `has_more` keep counting
+the unfiltered pages (`pagination.scope=provider_page`), whose numbers are in
+`provider_total` and `provider_returned`. How many rows match in total is not
+known (`null`).

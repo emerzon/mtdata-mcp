@@ -329,6 +329,7 @@ Do not rerun `market_status` or `news` every loop by default if the last context
   - a major event just occurred
   - price makes an abnormal move that may be news-driven
 - `calendar(kind="economic", impact="high", limit=20)` is the default structured event-calendar read. Use it together with `news(...)`, not as a replacement for it.
+- Both list US releases only. `events_coverage` of `news(...)` names the currencies that are missing: for these, treat central bank decisions and data as unknown, not as absent.
 - Use asset-class Finviz tools as secondary drill-down only when you need extra detail beyond `news(...)`.
 - If a high-impact event is within 30 minutes, either reduce aggression, simplify risk, or use a deliberate breakout/pending plan. Do not drift into the event passively.
 
