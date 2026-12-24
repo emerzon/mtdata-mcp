@@ -144,13 +144,14 @@ def get_stock_description(symbol: str) -> Dict[str, Any]:
 
 @_answer("news", company=True)
 def get_stock_news(symbol: str, limit: int = 20, page: int = 1) -> Dict[str, Any]:
-    """Get the headlines of a company's page with title, link, date and source."""
+    """Get the name of a company and the headlines of its page with title, link, date and source."""
     ticker, rows = _company(symbol, "news")
     if not rows:
         raise FinvizNoData(f"Finviz lists no news for {ticker}.")
     news, total, limit, page, pages = paginate_finviz_records(rows, limit=limit, page=page)
     return {
         "symbol": ticker,
+        "company": _company(symbol, "name")[1],
         "count": len(news),
         "total": total,
         "limit": limit,

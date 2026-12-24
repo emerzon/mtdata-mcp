@@ -51,7 +51,7 @@ from .finviz.dates import (
 from .finviz.utils import finviz_calendar_impact, finviz_percent_value
 from .news_embeddings import get_news_embedding_service
 from .news_service import get_mt5_news
-from .news_text import normalize_news_text
+from .news_text import LEGAL_SUFFIXES, normalize_news_text
 
 logger = logging.getLogger(__name__)
 
@@ -192,20 +192,6 @@ _EQUITY_DESCRIPTION_STOPWORDS = {
     "plc",
     "shares",
 }
-_EQUITY_LEGAL_SUFFIXES = frozenset(
-    {
-        "inc",
-        "incorporated",
-        "corp",
-        "corporation",
-        "ltd",
-        "limited",
-        "llc",
-        "plc",
-        "co",
-        "company",
-    }
-)
 # First token is the common/company name; remaining tokens are distinctive products.
 _EQUITY_SYMBOL_HINTS = {
     "AAPL": "apple iphone mac ipad ios",
@@ -582,7 +568,7 @@ def _equity_common_name_and_products(
 def _equity_has_legal_name(text: str, common_name: Optional[str]) -> bool:
     if not common_name:
         return False
-    return any(f"{common_name} {suffix}" in text for suffix in _EQUITY_LEGAL_SUFFIXES)
+    return any(f"{common_name} {suffix}" in text for suffix in LEGAL_SUFFIXES)
 
 
 def _equity_alias_is_entity(alias: str, context: "InstrumentContext") -> bool:
@@ -592,7 +578,7 @@ def _equity_alias_is_entity(alias: str, context: "InstrumentContext") -> bool:
         return True
     common_name, products = _equity_common_name_and_products(context)
     if common_name and common_name in alias_tokens and any(
-        suffix in alias_tokens for suffix in _EQUITY_LEGAL_SUFFIXES
+        suffix in alias_tokens for suffix in LEGAL_SUFFIXES
     ):
         return True
     if products & set(alias_tokens):
@@ -610,7 +596,7 @@ def _looks_like_person_surname(title: str, common_name: Optional[str]) -> bool:
     )
     for match in pattern.finditer(title):
         following = _tokenize(title[match.end():])
-        if following and following[0] in _EQUITY_LEGAL_SUFFIXES:
+        if following and following[0] in LEGAL_SUFFIXES:
             continue
         return True
     return False

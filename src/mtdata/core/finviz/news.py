@@ -1,6 +1,5 @@
 """Finviz news adapters and news payload normalizers."""
 
-import re
 from datetime import datetime, timedelta, timezone
 from typing import (
     Annotated,
@@ -34,7 +33,7 @@ from mtdata.services.finviz.dates import (
     parse_finviz_datetime,
     parse_finviz_publication_date,
 )
-from mtdata.services.news_text import normalize_news_text
+from mtdata.services.news_text import headline_evidence, normalize_news_text
 from mtdata.shared.output_contract import normalize_output_detail
 from mtdata.shared.schema import DetailLiteral
 
@@ -188,22 +187,6 @@ def _normalize_finviz_news_item(
     return out
 
 
-def _finviz_news_item_has_symbol_evidence(item: Any, symbol: str) -> bool:
-    if not isinstance(item, dict):
-        return False
-    symbol_text = str(symbol or "").strip()
-    title = str(item.get("title") or "")
-    if not symbol_text or not title:
-        return False
-    return bool(
-        re.search(
-            rf"(?<![A-Za-z0-9]){re.escape(symbol_text)}(?![A-Za-z0-9])",
-            title,
-            flags=re.IGNORECASE,
-        )
-    )
-
-
 def _normalize_finviz_news_payload(
     result: Dict[str, Any],
     *,
@@ -333,8 +316,10 @@ def finviz_news(
         )
         if error is not None:
             return error
+        result = get_stock_news(symbol_norm, limit=limit, page=page)
+        company = result.pop("company", "")
         payload = _normalize_finviz_news_payload(
-            get_stock_news(symbol_norm, limit=limit, page=page),
+            result,
             detail=detail,
             kind="provider_associated",
             limit=limit,
@@ -347,15 +332,11 @@ def finviz_news(
             "for symbol-evidence relevance filtering."
         )
         for item in payload.get("items") or []:
-            if not isinstance(item, dict):
-                continue
-            if _finviz_news_item_has_symbol_evidence(item, symbol_norm):
-                item["kind"] = "direct_symbol"
-                item["relevance_basis"] = "headline_symbol_token"
+            evidence = headline_evidence(item.get("title") or "", ticker=symbol_norm, company=company)
+            if evidence is not None:
+                item |= {"kind": "direct_symbol", "relevance_basis": f"headline_{evidence}"}
             else:
-                item["relevance_basis"] = (
-                    "finviz_ticker_page_association_unverified"
-                )
+                item["relevance_basis"] = "finviz_ticker_page_association_unverified"
         return _attach_finviz_symbol_identity(
             payload,
             requested_symbol=symbol,

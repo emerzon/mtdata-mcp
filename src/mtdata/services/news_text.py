@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, Optional
 
+LEGAL_SUFFIXES = frozenset(
+    {"inc", "incorporated", "corp", "corporation", "ltd", "limited", "llc", "plc", "co", "company"}
+)
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _WHITESPACE_RE = re.compile(r"\s+")
 _MOJIBAKE_MARKERS = ("\u00c3", "\u00c2", "\u00e2", "\u00d4", "\u00c7", "\ufffd")
@@ -71,3 +74,29 @@ def normalize_news_text(value: Any) -> Any:
     text = _repair_news_mojibake(value.strip())
     text = _CONTROL_RE.sub(" ", text)
     return _WHITESPACE_RE.sub(" ", text).strip()
+
+
+def _name_without_legal_form(company: str) -> str:
+    """Return "Apple" for "Apple Inc", as headlines call the company."""
+    words = company.split()
+    while len(words) > 1 and words[-1].strip(".,&()").lower() in LEGAL_SUFFIXES | {"", "the", "adr"}:
+        words.pop()
+    return " ".join(words).rstrip(",")
+
+
+def headline_evidence(title: str, *, ticker: str, company: str) -> Optional[str]:
+    """Say what in a headline names a company: "company_name", "symbol_token", or None.
+
+    Many tickers are ordinary words, such as NOW, IT or ALL. So a ticker counts only in capitals. One of up to three
+    letters, or one in a headline that is all in capitals, needs a form such as $NOW, (NOW) or NYSE: NOW.
+    """
+    name = _name_without_legal_form(company)
+    name = name.upper() if title.isupper() else name
+    if name and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", title):
+        return "company_name"
+    symbol = re.escape(ticker).replace(r"\-", "[-.]")
+    marked = rf"(?:\$|\(|\b[A-Z]{{2,}}:\s?){symbol}(?!\w)"
+    bare = rf"(?<!\w){symbol}(?!\w)"
+    if re.search(marked, title) or (len(ticker) > 3 and not title.isupper() and re.search(bare, title)):
+        return "symbol_token"
+    return None
