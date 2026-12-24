@@ -437,9 +437,13 @@ def load_market(
     closes = frame["close"].astype(float)
     if entry:
         price, closing = assumed_quotes(entry, direction)
+        if not entry.get("spread"):
+            closing = None  # nobody said what the spread is
         source, spread_source = "pending_entry" if entry.get("expiry_bars") else "hypothetical_entry", "entry"
     elif price:
         closing = quote.get("reference_bid" if long else "reference_ask")
+        if closing and (closing > price if long else closing < price):
+            closing = None  # an inverted quote has no spread
         fresh = quote.get("reference_usable_for_live")
         source = f"{'live' if fresh else 'last'}_tick_{'ask' if long else 'bid'}"
         spread_source = "live_quote" if fresh else "last_quote"

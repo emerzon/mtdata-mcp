@@ -67,6 +67,9 @@ def test_an_assumed_price_replaces_the_market_and_brings_its_own_spread(market):
     assert grid["trading_costs"]["cost_per_trade"] == pytest.approx(100 * 5 / 45_950)
     assert grid["trading_costs"]["spread_source"] == "entry"
     assert grid["best"]["tp_price"] < 45_950 < grid["best"]["sl_price"]
+    # Without one, the costs are not known, instead of zero.
+    unknown = _search(entry={"price": 45_950})["trading_costs"]
+    assert unknown["spread_source"] == "missing" and "spread" in unknown["missing_assumptions"]
 
 
 def test_cancellation_expiry_and_post_fill_sequencing():

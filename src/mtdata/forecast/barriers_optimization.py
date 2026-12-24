@@ -153,13 +153,21 @@ class _Search:
             ["rank_value", "tp", "sl"], ascending=[False, True, True], ignore_index=True,
         )
 
-    def verdict(self, row: pd.Series, model: BarrierModel) -> Verdict:
+    def loss_without_trend(
+        self, models: Sequence[BarrierModel], row: pd.Series, weights: Optional[Sequence[float]] = None,
+    ) -> float:
+        """What a pair loses if the price has no trend: its costs, and more if stops fill beyond their level."""
+        if not self.settings.gap_aware_stops:
+            return self.cost
+        return -float(self.score([model.with_trend(0.0) for model in models], _only(row), weights)["ev"].iloc[0])
+
+    def verdict(self, row: pd.Series, model: BarrierModel, loss: Optional[float] = None) -> Verdict:
         if self.objective in ROBUST_OBJECTIVES and row["ev"] > 0 >= row[self.objective]:
             return Verdict(False, "avoid", (
                 f"Its {self.objective} is {row[self.objective]:.2g}, so the gain does not survive the stressed cases."
             ))
         return judge(
-            ev=row["ev"], ev_error=row["ev_se"], cost=self.cost, prob_tp=row["prob_tp_first"],
+            ev=row["ev"], ev_error=row["ev_se"], cost=self.cost if loss is None else loss, prob_tp=row["prob_tp_first"],
             prob_open=row["prob_no_hit"], trend_basis=model.inputs.trend_basis, t_value=model.past_trend.t_value,
             unit=self.geometry.mode, missing_costs=self.geometry.costs.missing,
         )
@@ -586,10 +594,11 @@ def forecast_barrier_optimize(  # noqa: C901
         found, best, checks = {}, None, {}
         if len(ranked):
             best = ranked.iloc[chosen_row]
-            verdict = search.verdict(best, model)
+            loss = search.loss_without_trend(list(models.values()), best, shares)
+            verdict = search.verdict(best, model, loss)
             status = "ok" if verdict.viable else "non_viable"
             recommendation, explanation = verdict.recommendation, verdict.reason
-            found["best"] = {"viable": verdict.viable, **_row(best), "ev_without_trend": -search.cost}
+            found["best"] = {"viable": verdict.viable, **_row(best), "ev_without_trend": -loss}
             if ensemble:
                 found["best"]["member_metrics"] = {
                     name: search.score([member], _only(best))[_SHOWN].iloc[0].to_dict() for name, member in models.items()
@@ -606,7 +615,9 @@ def forecast_barrier_optimize(  # noqa: C901
                     better = search.ranked(pd.concat([scored, score(beyond)], ignore_index=True)).iloc[0]
                     flags |= {"better_beyond": bool(better["rank_value"] > best["rank_value"]), "tp": better["tp"], "sl": better["sl"]}
                 found["boundary_analysis"] = flags
-            found["trend"] = trend_answer(model, exposure=float(best["exposure"]), cost_pct=costs.total, long=long)
+            found["trend"] = trend_answer(
+                model, exposure=float(best["exposure"]), cost_pct=loss / geometry.units_per_pct, long=long,
+            )
         else:
             status, recommendation = "no_candidates", "avoid"
             named = ", ".join(f"{name}={value:g}" for name, value in limits.items())

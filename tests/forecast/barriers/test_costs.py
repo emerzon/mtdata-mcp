@@ -65,6 +65,26 @@ def test_the_reported_spread_is_the_one_in_the_odds(market, live):
     assert "after the spread" in pair["ev_basis"]
 
 
+@pytest.mark.parametrize("direction", ["long", "short"])
+def test_an_inverted_quote_has_no_spread(market, direction):
+    """The bid of an old quote can lie above the ask. That looked like a gain in the odds and like a cost in the answer."""
+    market(walk(last=1.1), bid=1.1002, ask=1.1, reference_usable_for_live=False)
+    result = _search(direction)
+    assert result["best"]["ev"] == pytest.approx(0, abs=1e-9) and result["best"]["ev_without_trend"] == 0
+    assert result["trading_costs"]["spread_source"] == "missing" and result["recommendation"] == "avoid"
+
+
+def test_stops_that_fill_beyond_their_level_cost_more_than_the_spread(market):
+    """Without a trend, such a pair loses more than its costs, but the answer said that it loses just them."""
+    market(walk(last=1.1), bid=1.0999, ask=1.1)
+    plain, careful = (_search(gap_aware_stops=gaps, enable_drift_stress=True) for gaps in (False, True))
+    assert careful["best"]["ev_without_trend"] == pytest.approx(careful["best"]["ev"])
+    assert careful["best"]["ev_without_trend"] == careful["checks"]["drift_stress"][0]["ev"]
+    assert careful["best"]["ev_without_trend"] < 1.5 * plain["best"]["ev_without_trend"] < 0
+    # It takes a stronger trend to pay for that, too.
+    assert careful["trend"]["needed_pct_per_bar"] > 1.5 * plain["trend"]["needed_pct_per_bar"]
+
+
 def test_missing_costs_are_named_with_the_options_that_set_them(market):
     market(walk(last=1.1))
     result = _search()
