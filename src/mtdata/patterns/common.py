@@ -64,15 +64,16 @@ class Swing:
 def ohlc_arrays(df: pd.DataFrame) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Open, high, low and close of the bars."""
     prices = df[["open", "high", "low", "close"]].to_numpy(dtype=float)
-    if not np.isfinite(prices).all():
-        raise ValueError("Every bar needs an open, high, low and close.")
+    if not (np.isfinite(prices) & (prices > 0)).all():
+        raise ValueError("Every bar needs an open, high, low and close above zero.")
     open_, high, low, close = prices.T
     return open_, high, low, close
 
 
-def median_atr(high: np.ndarray, low: np.ndarray, close: np.ndarray) -> float:
-    """Median ATR(14) of the bars: the unit for swing sizes and distances. 0 with too few bars."""
-    atr = compute_atr_sma(high, low, close, 14)
+def median_atr_share(high: np.ndarray, low: np.ndarray, close: np.ndarray) -> float:
+    """Median ATR(14) of the bars as a share of the price: the unit for swing sizes and distances. 0 with too few
+    bars. Measured in price, it would be too small for the latest bars of a market that has doubled."""
+    atr = compute_atr_sma(np.log(high), np.log(low), np.log(close), 14)
     atr = atr[np.isfinite(atr)]
     return float(np.median(atr)) if atr.size else 0.0
 
@@ -80,7 +81,8 @@ def median_atr(high: np.ndarray, low: np.ndarray, close: np.ndarray) -> float:
 def find_swings(
     open_: np.ndarray, high: np.ndarray, low: np.ndarray, close: np.ndarray, min_move: float
 ) -> List[Swing]:
-    """Turning points with a move of at least ``min_move`` on both sides, highs and lows in turn.
+    """Turning points with a move of at least ``min_move``, a share of the price, on both sides. Highs and lows
+    follow each other in turn.
 
     A bar counts as two prices, its low first if it closed up, else its high first. The last swing is the
     extreme of the leg that is still running, so nothing has confirmed it yet.
@@ -91,9 +93,10 @@ def find_swings(
     path = np.empty(2 * close.size)
     path[0::2] = np.where(rising, low, high)
     path[1::2] = np.where(rising, high, low)
+    logs = np.log(path)
     found = sorted(
-        [(int(at), "high") for at in find_peaks(path, prominence=min_move)[0]]
-        + [(int(at), "low") for at in find_peaks(-path, prominence=min_move)[0]]
+        [(int(at), "high") for at in find_peaks(logs, prominence=min_move)[0]]
+        + [(int(at), "low") for at in find_peaks(-logs, prominence=min_move)[0]]
     )
     # Two highs or two lows in a row are the same price twice: keep the first.
     turns = [turn for before, turn in zip([(0, "")] + found, found) if turn[1] != before[1]]
@@ -102,7 +105,7 @@ def find_swings(
 
     swings: List[Swing] = []
     for (at, kind), (until, _) in zip(turns, turns[1:] + [(path.size - 1, "")]):
-        away = np.abs(path[at : until + 1] - path[at])
+        away = np.abs(logs[at : until + 1] - logs[at])
         confirmed = at + int(np.argmax(away >= min_move))
         swings.append(Swing(at // 2, kind, float(path[at]), confirmed // 2))
     at, kind = turns[-1]

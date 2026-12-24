@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from mtdata.patterns.common import median_atr, ohlc_arrays
+from mtdata.patterns.common import median_atr_share, ohlc_arrays
 from mtdata.patterns.harmonic import (
     HarmonicDetectorConfig,
     detect_harmonic_patterns,
@@ -104,8 +104,8 @@ def test_the_stop_leaves_half_an_average_bar_beyond_the_pattern():
     """0.2% of the price was a fifth of a daily bar and 3.5 bars of five minutes."""
     for name, furthest in (("Gartley", 100.0), ("Crab", 38.2), ("ABCD", 130.0)):
         frame = around(TEXTBOOK[name], TEXTBOOK[name][-1] + 10)
-        atr = median_atr(*ohlc_arrays(frame)[1:])
         pattern = detect(frame, pattern_types=[name])[0]
+        atr = median_atr_share(*ohlc_arrays(frame)[1:]) * pattern.swings[-1].price
         assert pattern.invalidation_price == pytest.approx(furthest - 0.5 * atr)
         assert detect(frame, pattern_types=[name], stop_buffer_atr=2)[0].invalidation_price == pytest.approx(
             furthest - 2 * atr

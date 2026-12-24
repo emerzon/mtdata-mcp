@@ -14,7 +14,7 @@ from .common import (
     DEFAULT_SWING_ATR,
     Swing,
     find_swings,
-    median_atr,
+    median_atr_share,
     ohlc_arrays,
     swing_runs,
 )
@@ -188,8 +188,8 @@ def detect_harmonic_patterns(
     if problems:
         raise ValueError(problems[0])
     open_, high, low, close = ohlc_arrays(df)
-    atr = median_atr(high, low, close)
-    swings = find_swings(open_, high, low, close, cfg.swing_atr * atr)
+    atr_share = median_atr_share(high, low, close)
+    swings = find_swings(open_, high, low, close, cfg.swing_atr * atr_share)
     wanted = {_shape_key(value) for value in cfg.pattern_types}
     if price is not None:
         high, low = np.r_[high, price], np.r_[low, price]
@@ -207,7 +207,7 @@ def detect_harmonic_patterns(
             last_leg = abs(run[-2].price - last.price)
             targets = (last.price + sign * 0.382 * last_leg, last.price + sign * 0.618 * last_leg)
             furthest = min(sign * last.price, sign * run[0].price) * sign
-            invalidation = furthest - sign * cfg.stop_buffer_atr * atr
+            invalidation = furthest - sign * cfg.stop_buffer_atr * atr_share * last.price
             found.append(
                 HarmonicPatternResult(
                     name=shape.name,

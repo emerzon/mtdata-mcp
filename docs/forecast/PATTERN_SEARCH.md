@@ -151,7 +151,7 @@ ABCD,bullish,unconfirmed,"2026-11-09T22:00Z","2026-11-12T17:00Z",0.67980,0.68314
 `target_reached` does not mean that a trade would have worked. The first target is so close to
 the last point that the price has usually touched it before anyone can be sure of that point.
 
-**What to expect.** We looked at 9,269 patterns at the moment they first appeared with both
+**What to expect.** We looked at 9,249 patterns at the moment they first appeared with both
 prices untouched, on 13 markets from M5 to D1. The price touched the target before the
 invalidation price in 42% of the cases. If the price moved like a coin toss, it would have been
 41% for the same distances, before any costs.
@@ -203,14 +203,15 @@ Impulse,down,confirmed,"2026-11-04T12:00Z",1.12729,"2026-12-04T12:00Z",1.07898,6
 | `confirmed` | The price has turned by at least one swing since the last point |
 | `bars_since_confirmation` | How many bars ago that happened |
 
-The smallest wave is three ATR long, which the answer gives in price as `swing_size`. To count
+The smallest wave is three ATR long. The size is a percentage, so that the waves of a market that
+has doubled stay comparable; `atr` and `swing_size` give both sizes at the last price. To count
 larger or smaller waves, change it: `--config '{"swing_atr": 5}'`. Every wave lasts at least 5
 bars and a whole count at most 250 (`max_pattern_span_bars`).
 `--detail full` adds each turning point with its price and the time at which it was confirmed:
 0 to 5 for an impulse, S (the start), A, B and C for a correction.
 
-**What to expect.** A count describes what happened. We followed 6,118 newly confirmed counts
-on 13 markets from M5 to D1: 20 bars later the price had gone the way of the count in 50.0% of
+**What to expect.** A count describes what happened. We followed 6,141 newly confirmed counts
+on 13 markets from M5 to D1: 20 bars later the price had gone the way of the count in 49.8% of
 them, as if by a coin. Use the start and end prices as reference levels, not as a forecast.
 
 The mode counts waves of one size. It does not look for waves inside waves, and it names no

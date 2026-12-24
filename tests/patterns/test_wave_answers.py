@@ -8,7 +8,7 @@ import pytest
 
 from mtdata.core import patterns as core_patterns
 from mtdata.core.patterns_requests import PatternsDetectRequest
-from mtdata.patterns.common import median_atr, ohlc_arrays
+from mtdata.patterns.common import median_atr_share, ohlc_arrays
 from tests.patterns._bars import WAVES, bars_through, random_bars
 
 # A bullish ABCD that completes at 130 in bar 80, with its first target at 149.1
@@ -40,6 +40,11 @@ def ask(monkeypatch):
 def time_of(frame, index, *, closed=False):
     epoch = float(frame["time"].iloc[index]) + (float(frame["time"].iloc[1] - frame["time"].iloc[0]) if closed else 0)
     return datetime.fromtimestamp(epoch, tz=timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+
+
+def atr_of(frame):
+    """Usual range of a bar at the last close."""
+    return median_atr_share(*ohlc_arrays(frame)[1:]) * float(frame["close"].iloc[-1])
 
 
 def all_keys(value):
@@ -227,7 +232,7 @@ def test_the_swing_size_can_be_chosen(ask):
     usual = ask({"H1": frame}, mode="elliott", timeframe="H1")
     larger = ask({"H1": frame}, mode="elliott", timeframe="H1", config={"swing_atr": 14})
 
-    atr = median_atr(*ohlc_arrays(frame)[1:])
+    atr = atr_of(frame)
 
     assert usual["atr"] == pytest.approx(atr, rel=0.01)
     assert usual["swing_size"] == pytest.approx(3 * atr, rel=0.01)
@@ -245,7 +250,7 @@ def test_an_open_harmonic_pattern_measures_its_levels_from_the_last_close(ask):
     frame = bars_through([*ABCD, (84, 134.0)])
     answer = ask({"H1": frame}, mode="harmonic", timeframe="H1", config={"pattern_types": "abcd"})
     row, = answer["top_patterns"]
-    atr = median_atr(*ohlc_arrays(frame)[1:])
+    atr = atr_of(frame)
 
     assert answer["current_price"] == 134.0
     assert row == {
@@ -256,7 +261,7 @@ def test_an_open_harmonic_pattern_measures_its_levels_from_the_last_close(ask):
         "end_date": time_of(frame, 80),
         "completion_price": 130.0,
         "target_price": 149.1,
-        "invalidation_price": pytest.approx(130.0 - atr / 2),
+        "invalidation_price": pytest.approx(130.0 - 130.0 / 134.0 * atr / 2),
         "age_bars": 4,
         "target_distance_atr": round((149.1 - 134.0) / atr, 1),
         "invalidation_distance_atr": round((134.0 - 130.0 + atr / 2) / atr, 1),
@@ -319,7 +324,7 @@ def test_the_nearest_unbroken_levels_come_first_on_both_sides(ask):
 
 def test_a_level_tells_its_distance_and_when_it_was_known(ask):
     frame = bars_through(WAVES)
-    atr = median_atr(*ohlc_arrays(frame)[1:])
+    atr = atr_of(frame)
     row, *_ = ask({"H1": frame}, mode="fractal", timeframe="H1", detail="full")["patterns"]
 
     assert row == {
@@ -406,7 +411,7 @@ def test_a_scan_of_all_modes_measures_every_timeframe_from_the_newest_close(ask_
     answer = ask_all(frames, detail="full", config={"harmonic": {"pattern_types": "abcd"}})
     pattern, = answer["harmonic"]["patterns"]
     levels = [row for row in answer["fractal"]["patterns"] if row["timeframe"] == "D1"]
-    atr = median_atr(*ohlc_arrays(daily)[1:])
+    atr = atr_of(daily)
 
     assert answer["current_price"] == newest
     assert pattern["status"] == status

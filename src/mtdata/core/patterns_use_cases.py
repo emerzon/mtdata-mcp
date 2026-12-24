@@ -144,7 +144,7 @@ _FRACTAL_CONFIG_EXTRA_KEYS = {
     "volume_profile_max_tick_window_days",
     "volume_profile_max_ticks",
 }
-# Of 448 recent patterns on 13 markets a history of 60 bars still finds 14%, 100 bars half and 150 bars 70%
+# Of 465 recent patterns on 13 markets a history of 60 bars still finds 14%, 100 bars half and 150 bars 70%
 _MODE_RECOMMENDED_MIN_BARS = {
     "harmonic": 120,
     "elliott": 150,

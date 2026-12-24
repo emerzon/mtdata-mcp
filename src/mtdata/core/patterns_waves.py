@@ -11,7 +11,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import pandas as pd
 
-from ..patterns.common import Swing, median_atr, ohlc_arrays
+from ..patterns.common import Swing, median_atr_share, ohlc_arrays
 from ..patterns.elliott import ElliottWaveConfig, detect_elliott_waves
 from ..patterns.fractal import FractalDetectorConfig, detect_fractal_patterns
 from ..patterns.harmonic import HarmonicDetectorConfig, detect_harmonic_patterns
@@ -37,7 +37,7 @@ class _Bars:
     def __init__(self, df: pd.DataFrame, price: Optional[float] = None) -> None:
         _, high, low, close = ohlc_arrays(df)
         self.count = len(df)
-        self.atr = median_atr(high, low, close)
+        self.atr = median_atr_share(high, low, close) * float(close[-1])
         self._newest_price = float(close[-1]) if price is None else price
         self._digits = df.attrs.get("price_digits")
         self._times = df["time"].to_numpy(dtype=float)

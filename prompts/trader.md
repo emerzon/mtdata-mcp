@@ -502,7 +502,7 @@ Use these when they can sharpen the decision. Do not run them by default every c
 - `patterns_detect(mode="elliott")`
   Use for reference levels: it names finished five-wave impulses and three-wave corrections with their start and end prices.
   If you omit `timeframe`, it scans H1, H4 and D1 and shows the newest count of each.
-  `direction` is where the waves ran, not where the price goes next. After 6,118 counts the price went that way in 50% of the cases, so a count must not choose the direction, raise conviction or change the size.
+  `direction` is where the waves ran, not where the price goes next. After 6,141 counts the price went that way in 50% of the cases, so a count must not choose the direction, raise conviction or change the size.
   `status="developing"` means that the last point can still move. `bars_since_confirmation` tells how old a confirmed count is.
 
 - `patterns_detect(mode="classic", detail="compact", config={"native_multiscale": true})`
