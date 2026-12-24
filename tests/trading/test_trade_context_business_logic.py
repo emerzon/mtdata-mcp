@@ -90,11 +90,11 @@ def test_trade_ready_fails_closed_when_quote_or_market_status_is_unknown() -> No
     assert "market_opening_status_unknown" in readiness["blockers"]
 
 
-def test_trade_ready_names_fresh_locked_quote_blocker() -> None:
+def test_trade_ready_names_fresh_crossed_quote_blocker() -> None:
     quote = {
         "freshness_state": "live",
         "data_stale": False,
-        "spread_quality": "locked",
+        "spread_quality": "inverted",
         "usable_for_live_trading": False,
     }
 
@@ -110,13 +110,13 @@ def test_trade_ready_names_fresh_locked_quote_blocker() -> None:
     )
     quality = _build_quote_quality(quote)
 
-    assert readiness["blockers"] == ["quote_locked"]
-    assert quality["status"] == "locked"
+    assert readiness["blockers"] == ["quote_spread_not_executable"]
+    assert quality["status"] == "invalid_spread"
     assert quality["freshness_status"] == "live"
     assert quality["freshness_is_live"] is True
     assert "is_live" not in quality
     assert quality["usable_for_live_trading"] is False
-    assert quality["spread_quality"] == "locked"
+    assert quality["spread_quality"] == "inverted"
 
 
 def test_quote_quality_names_live_freshness_and_source_conflict_separately() -> None:

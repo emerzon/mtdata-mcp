@@ -635,7 +635,7 @@ usable for live trading before pagination; pass `--quote-usable-only false`
 only when inspecting stale or otherwise non-executable snapshots intentionally.
 Other rankings keep such rows by default because their scores use completed
 bars; compact rows therefore include `spread_quality` and
-`quote_usable_for_live_trading` so a locked or otherwise unsafe live quote
+`quote_usable_for_live_trading` so a crossed or otherwise unsafe live quote
 cannot look executable.
 
 Price-change rankings compare the previous completed close with the latest

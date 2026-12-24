@@ -192,8 +192,8 @@ A wrong PC clock does not block an order as long as quotes arrive: mtdata
 measures the clock against them and rates the quote by the corrected time. If no
 new quote arrives to check the clock, a quote up to 30 seconds ahead of the PC
 is still accepted; the preview then shows `clock_reconciled` and
-`local_clock_lag_seconds`. Larger leads, old quotes and quotes without a
-positive spread remain hard blockers. See
+`local_clock_lag_seconds`. Larger leads, old quotes, and quotes without a bid, without an
+ask, or with an ask below the bid remain hard blockers. A spread of zero is fine. See
 [If the PC clock is wrong](TIMESTAMPS.md#if-the-pc-clock-is-wrong).
 
 ### Order types

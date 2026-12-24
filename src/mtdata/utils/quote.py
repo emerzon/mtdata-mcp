@@ -22,7 +22,7 @@ from .market_metadata import (
 from .tick_flags import bid_ask_flags
 
 QUOTE_EXECUTION_READINESS_BASIS = (
-    "quote_age_market_session_and_positive_spread"
+    "quote_age_market_session_and_two_sided_quote"
 )
 QUOTE_EXECUTION_SOURCE_AGREEMENT_BASIS = (
     "quote_age_market_session_spread_and_source_agreement"
@@ -142,8 +142,8 @@ def enforce_quote_execution_readiness(
     """Apply the canonical executable-quote gate to a freshness context.
 
     Tick freshness alone only establishes that a quote is current and the
-    market session is active. Live execution additionally requires a positive
-    two-sided spread. Small same-timestamp book disagreements are disclosed
+    market session is active. Live execution additionally requires a bid and an
+    ask that is not below it. Small same-timestamp book disagreements are disclosed
     but do not by themselves mark a two-sided quote unusable.
     """
     spread = compute_spread_metrics(bid, ask)
@@ -173,12 +173,8 @@ def enforce_quote_execution_readiness(
         context["usable_for_live_trading_basis"] = "submission_tick_freshness_required"
         if not (context.get("data_stale") is True and context.get("warning")):
             warnings.append(str(context.get("send_path_freshness_error") or "Submission tick freshness cannot be verified."))
-    if spread_quality == "locked":
-        warnings.append(
-            "Locked quote (bid equals ask) is not usable for live trading."
-        )
-    elif spread_quality != "two_sided":
-        warnings.append("Quote is not a valid positive two-sided market.")
+    if spread_quality != "two_sided":
+        warnings.append("The quote has no bid, no ask, or an ask below the bid, so it is not usable for live trading.")
     if source_conflict:
         warnings.append(
             "Cached and streamed quotes disagree at the same timestamp; "
@@ -293,18 +289,14 @@ def compute_spread_metrics(
     tick_value_money: Any = None,
     account_currency: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Return unrounded spread measurements and a canonical quote-quality label."""
+    """Return unrounded spread measurements and a canonical quote-quality label.
 
+    A spread of zero is valid. On accounts with raw spreads it is an everyday state: the lowest spread of a minute is
+    zero in 91% of the stored EURUSD bars.
+    """
     bid_value = positive_quote_value(bid)
     ask_value = positive_quote_value(ask)
-    if bid_value is None or ask_value is None:
-        quality = "one_sided"
-    elif ask_value < bid_value:
-        quality = "inverted"
-    elif ask_value == bid_value:
-        quality = "locked"
-    else:
-        quality = "two_sided"
+    quality = _pair_quality(bid_value, ask_value)
 
     out: Dict[str, Any] = {
         "mid": None,
@@ -317,7 +309,7 @@ def compute_spread_metrics(
         "spread_quality": quality,
         "pricing_basis": "quote_only",
     }
-    if quality not in {"two_sided", "locked"}:
+    if quality != "two_sided":
         return out
 
     spread = canonical_quote_spread(bid_value, ask_value)
@@ -396,28 +388,25 @@ def _latest_stream_ticks(
         closed_at = closure[0].timestamp()
         if (since_epoch or 0.0) <= closed_at:
             return _latest_stream_ticks(gateway, symbol, now_epoch=closed_at, since_epoch=since_epoch)
-    return _newest(recent), _newest(recent & (bids > 0) & (asks > bids) & np.isfinite(asks))
+    return _newest(recent), _newest(recent & (bids > 0) & (asks >= bids) & np.isfinite(asks))
 
 
 def _quote_pair(tick: Any) -> tuple[Optional[float], Optional[float]]:
     return positive_quote_value(tick_value(tick, "bid")), positive_quote_value(tick_value(tick, "ask"))
 
 
-def _quote_pair_quality(tick: Any) -> str:
-    bid, ask = _quote_pair(tick)
+def _pair_quality(bid: Optional[float], ask: Optional[float]) -> str:
     if bid is None or ask is None:
         return "one_sided"
-    if ask < bid:
-        return "inverted"
-    if ask == bid:
-        return "locked"
-    return "two_sided"
+    return "inverted" if ask < bid else "two_sided"
+
+
+def _quote_pair_quality(tick: Any) -> str:
+    return _pair_quality(*_quote_pair(tick))
 
 
 def _quote_pair_quality_rank(tick: Any) -> int:
-    return {"inverted": 0, "one_sided": 1, "locked": 2, "two_sided": 3}[
-        _quote_pair_quality(tick)
-    ]
+    return {"inverted": 0, "one_sided": 1, "two_sided": 2}[_quote_pair_quality(tick)]
 
 
 def _symbol_point(gateway: Any, symbol: str) -> Optional[float]:
@@ -608,7 +597,7 @@ def resolve_quote_tick(
     quote_conflict = same_epoch and pairs_differ and not benign_reconciliation
     raw_rank = _quote_pair_quality_rank(raw_tick)
     stream_rank = _quote_pair_quality_rank(stream_tick)
-    stream_execution_ready = stream_live_ready and stream_rank == 3
+    stream_execution_ready = stream_live_ready and stream_rank == 2
     use_stream_for_conflict = quote_conflict and stream_rank >= raw_rank
     reject_lower_quality_stream = (
         raw_tick is not None
@@ -621,7 +610,7 @@ def resolve_quote_tick(
         or use_stream_for_conflict
         or (newer_stream and not reject_lower_quality_stream)
         # Only a missing side is worth going back to an older tick.
-        or (raw_rank < 3 and stream_execution_ready)
+        or (raw_rank < 2 and stream_execution_ready)
     )
     if not use_stream:
         metadata["quote_source_state"] = (

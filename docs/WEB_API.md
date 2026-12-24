@@ -219,7 +219,7 @@ Fetch OHLCV candles for a symbol.
 Get the latest quote using the same compact schema as `market_ticker`, including
 mid/spread, its `time`, and the `usable_for_live_trading` gate. `detail=full` adds
 `time_epoch`, the time in seconds.
-Healthy freshness telemetry is omitted; stale, closed, locked, or conflicting
+Healthy freshness telemetry is omitted; stale, closed, crossed, or conflicting
 quotes carry structured `warnings`.
 Unavailable FX `last` and volume values are omitted rather than represented as zero.
 

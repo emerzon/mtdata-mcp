@@ -2848,7 +2848,7 @@ def market_scan(  # noqa: C901
     activation. Use `symbols_top_markets` for a quick all-market overview with
     separate spread, volume, and mover leaderboards. `quote_usable_only` defaults
     to true for spread and live-price-change rankings and the `tight_spread`
-    preset, excluding stale, future, locked, inverted, and one-sided quotes
+    preset, excluding stale, future, inverted, and one-sided quotes
     before pagination. Set it explicitly for other rankings. Locked or invalid
     quotes cannot satisfy a maximum-spread filter. `rsi_above` and `rsi_below`
     are strict comparisons against the unrounded RSI. `allow_partial` defaults true

@@ -1061,7 +1061,7 @@ def apply_market_gates(section: Dict[str, Any], params: Dict[str, Any]) -> Dict[
     if not spread_limit_configured:
         gate['note'] = (
             'No maximum spread threshold is configured; this gate verifies only '
-            'quote execution readiness and a positive spread.'
+            'quote execution readiness and a valid spread.'
         )
     elif spread_ok is None:
         gate['reason'] = 'Configured spread threshold could not be evaluated.'

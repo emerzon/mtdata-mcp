@@ -1443,7 +1443,7 @@ class TestSymbolsDescribe:
     @patch(f"{_MT5}.copy_ticks_range", return_value=[])
     @patch(f"{_MT5}.symbol_info_tick")
     @patch(f"{_MT5}.symbol_info")
-    def test_describe_marks_locked_quote_not_live_ready(
+    def test_describe_marks_crossed_quote_not_live_ready(
         self,
         mock_info,
         mock_tick,
@@ -1462,15 +1462,15 @@ class TestSymbolsDescribe:
         mock_tick.return_value = SimpleNamespace(
             time=1_700_000_099.0,
             bid=1.1,
-            ask=1.1,
+            ask=1.0999,
         )
 
         result = _get_symbols_describe()("EURUSD")
 
         details = result["details"]
-        assert details["spread_quality"] == "locked"
+        assert details["spread_quality"] == "inverted"
         assert details["usable_for_live_trading"] is False
-        assert "Locked quote" in details["warning"]
+        assert "below the bid" in details["warning"]
 
     # Sunday 20:00 UTC is still within standard weekend closure; 21:00 is market open.
     @patch("mtdata.core.symbols.time.time", return_value=1779652800.0)

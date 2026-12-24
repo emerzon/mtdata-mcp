@@ -931,14 +931,14 @@ def test_trade_risk_analyze_explicit_entry_keeps_quote_trust_as_research(
     assert out.get("error_code") is None
 
 
-def test_trade_risk_analyze_blocks_sizing_from_locked_quote() -> None:
+def test_trade_risk_analyze_blocks_sizing_from_crossed_quote() -> None:
     mt5 = MagicMock()
     mt5.account_info.return_value = SimpleNamespace(equity=1000.0, currency="USD")
     mt5.positions_get.return_value = []
     mt5.symbol_info.return_value = _make_symbol_info()
     mt5.symbol_info_tick.return_value = SimpleNamespace(
         bid=100.0,
-        ask=100.0,
+        ask=99.0,
         time=time.time(),
     )
 
@@ -950,7 +950,7 @@ def test_trade_risk_analyze_blocks_sizing_from_locked_quote() -> None:
             stop_loss=95.0,
         )
 
-    assert out["quote_context"]["spread_quality"] == "locked"
+    assert out["quote_context"]["spread_quality"] == "inverted"
     assert out["quote_context"]["usable_for_live_trading"] is False
     assert out["candidate_valid"] is False
     assert out["error_code"] == "quote_not_live_ready"

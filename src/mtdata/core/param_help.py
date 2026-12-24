@@ -585,7 +585,7 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Auto keeps tight spreads and oversold RSI ascending; most other ranks descending."
     ),
     ("market_scan", "quote_usable_only"): (
-        "Exclude quotes that are stale, future-dated, locked, inverted, or one-sided. "
+        "Exclude quotes that are stale, future-dated, inverted, or one-sided. "
         "Defaults to true for spread rankings and the tight-spread preset."
     ),
     ("outliers_detect", "score_fields"): (

@@ -120,7 +120,7 @@ def _close(broker):
 
 
 @pytest.mark.parametrize("first_code", [None, "10030", 10004])
-@pytest.mark.parametrize("bid,ask", [(True, 101.), (100., 100.), (102., 101.), (100., float("nan"))])
+@pytest.mark.parametrize("bid,ask", [(True, 101.), (102., 101.), (100., float("nan"))])
 def test_close_checks_spread_before_each_send_even_when_age_is_optional(monkeypatch, first_code, bid, ask):
     broker = _broker(retcode=first_code)
     monkeypatch.setattr(execution._stdlib_time, "sleep", lambda _: None)
@@ -390,7 +390,7 @@ def test_requote_budget_is_not_reset_by_switching_fill_modes(monkeypatch):
     assert {request["type_filling"] for request in sent} == {0}
 
 
-@pytest.mark.parametrize("bid,ask", [(True, 101.), (101., 101.), (102., 101.), (0., 100.)])
+@pytest.mark.parametrize("bid,ask", [(True, 101.), (102., 101.), (0., 100.)])
 def test_market_send_requires_a_valid_final_quote(monkeypatch, bid, ask):
     broker = _market_broker(monkeypatch, [(100., 101.), (bid, ask)])
     result = orders._place_market_order("EURUSD", .1, "BUY", gateway=broker)

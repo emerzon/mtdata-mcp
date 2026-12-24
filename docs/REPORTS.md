@@ -163,7 +163,7 @@ Useful controls:
   `execution_gates` section always returns a gate decision. Configure an
   additional spread cap with `params.spread_max_ticks` or
   `params.spread_max_pips`; without one, the gate checks quote readiness and a
-  valid positive spread.
+  valid spread.
 - `--detail` controls canonical response detail; use `--detail full` for richer
   metadata and diagnostics.
 

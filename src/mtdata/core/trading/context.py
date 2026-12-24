@@ -47,8 +47,6 @@ def _quote_readiness_blocker(quote: Dict[str, Any]) -> Optional[str]:
         spread = compute_spread_metrics(quote.get("bid"), quote.get("ask"))
         if spread["spread_valid"] is not True:
             spread_quality = spread["spread_quality"]
-    if spread_quality == "locked":
-        return "quote_locked"
     if quote.get("spread_valid") is False or (spread_quality and spread_quality != "two_sided"):
         return "quote_spread_not_executable"
     if (
@@ -409,7 +407,6 @@ def _build_quote_quality(quote: Any) -> Dict[str, Any]:
             "quote_stale": "stale",
             "quote_future_timestamp": "future_timestamp",
             "submission_tick_not_fresh": "submission_tick_not_fresh",
-            "quote_locked": "locked",
             "quote_source_conflict": "source_conflict",
             "quote_spread_not_executable": "invalid_spread",
         }.get(blocker, "not_live_ready")

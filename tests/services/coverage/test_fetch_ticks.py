@@ -530,7 +530,7 @@ class TestFetchTicks(unittest.TestCase):
         self.assertTrue(result['usable_for_live_trading'])
         self.assertEqual(
             result['usable_for_live_trading_basis'],
-            'quote_age_market_session_and_positive_spread',
+            'quote_age_market_session_and_two_sided_quote',
         )
         self.assertTrue(result['data'][-1]['spread_sample_eligible'])
         self.assertEqual(result['last_quote']['spread'], 0.0001)
@@ -552,7 +552,7 @@ class TestFetchTicks(unittest.TestCase):
         self.assertTrue(result['usable_for_live_trading'])
         self.assertEqual(
             result['usable_for_live_trading_basis'],
-            'quote_age_market_session_and_positive_spread',
+            'quote_age_market_session_and_two_sided_quote',
         )
 
     @patch(_TICKS_RANGE)

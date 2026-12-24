@@ -116,7 +116,6 @@ def test_preconditions_require_observed_account_readiness_and_margin(override, b
 
 @pytest.mark.parametrize("detail", ["compact", "full"])
 @pytest.mark.parametrize("quote, blocker", [
-    ({"bid": 10., "ask": 10.}, "quote_locked"),
     ({"bid": 11., "ask": 10.}, "quote_spread_not_executable"),
     ({"bid": True, "ask": 10.}, "quote_spread_not_executable"),
     ({"timestamp_in_future": True}, "quote_future_timestamp"),

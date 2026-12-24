@@ -74,11 +74,11 @@ def test_pending_expiration_distinguishes_validity_modes_and_malformed_epochs():
 
 def test_open_positions_share_a_quote_and_respect_spread_veto():
     payload = {"items": [{"symbol": "EURUSD", "ticket": i} for i in range(2)]}
-    gateway = SimpleNamespace(symbol_info_tick=Mock(return_value=SimpleNamespace(time=1000, bid=1., ask=1.)))
+    gateway = SimpleNamespace(symbol_info_tick=Mock(return_value=SimpleNamespace(time=1000, bid=1., ask=.9)))
     positions._attach_open_position_quote_context(payload, gateway, now_epoch=1001, account_currency="USD")
     gateway.symbol_info_tick.assert_called_once()
     assert payload["quote_freshness_summary"]["live_usable_quotes"] == 0
-    assert all(row["usable_for_live_trading"] is False and row["spread_quality"] == "locked" for row in payload["items"])
+    assert all(row["usable_for_live_trading"] is False and row["spread_quality"] == "inverted" for row in payload["items"])
 
 
 def test_stream_recovery_cannot_override_missing_submission_tick():

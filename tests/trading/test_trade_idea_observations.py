@@ -39,7 +39,7 @@ def test_trade_idea_rejects_ambiguous_or_unrepresentable_controls(params):
 
 
 @pytest.mark.parametrize("override", [
-    {"bid": 1.1002}, {"bid": True}, {"spread_valid": False}, {"spread_quality": "locked"},
+    {"bid": 1.1003}, {"bid": True}, {"spread_valid": False}, {"spread_quality": "inverted"},
     {"timestamp_in_future": True}, {"send_path_tick_fresh": False}, {"success": False},
 ])
 def test_contradictory_session_quote_cannot_reach_sizing(override):

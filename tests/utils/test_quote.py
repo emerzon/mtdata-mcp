@@ -34,21 +34,14 @@ def test_quote_spread_bps_rejects_locked_and_invalid_quotes() -> None:
     assert quote_spread_bps(1.2, 1.1) is None
 
 
-def test_quote_execution_readiness_requires_positive_two_sided_spread() -> None:
-    live = {
-        "usable_for_live_trading": True,
-        "usable_for_live_trading_basis": "quote_age_and_market_session",
-    }
-
-    result = enforce_quote_execution_readiness(live, bid=1.1, ask=1.1)
-
-    assert result["spread_quality"] == "locked"
-    assert result["spread_valid"] is False
-    assert result["usable_for_live_trading"] is False
-    assert result["usable_for_live_trading_basis"] == (
-        "quote_age_market_session_and_positive_spread"
-    )
-    assert "Locked quote" in result["warning"]
+@pytest.mark.parametrize("bid, ask, usable", [(1.1, 1.1, True), (1.1, 1.0999, False), (0.0, 1.1, False)])
+def test_a_spread_of_zero_is_good_enough_for_an_order(bid, ask, usable) -> None:
+    """On accounts with raw spreads, a quarter of all quotes in quiet minutes have none, and no order got through."""
+    live = {"usable_for_live_trading": True, "usable_for_live_trading_basis": "quote_age_and_market_session"}
+    result = enforce_quote_execution_readiness(live, bid=bid, ask=ask)
+    assert result["spread_valid"] is usable and result["usable_for_live_trading"] is usable
+    assert result["usable_for_live_trading_basis"] == "quote_age_market_session_and_two_sided_quote"
+    assert ("warning" in result) is not usable
 
 
 def test_quote_execution_readiness_preserves_fresh_two_sided_quote() -> None:
@@ -150,7 +143,7 @@ def test_canonical_quote_midpoint_preserves_half_tick_without_float_artifacts(
     [
         (1.1, None, "one_sided", None, False),
         (1.2, 1.1, "inverted", None, False),
-        (1.1, 1.1, "locked", 0.0, False),
+        (1.1, 1.1, "two_sided", 0.0, True),
     ],
 )
 def test_compute_spread_metrics_classifies_quote_boundaries(
@@ -220,112 +213,20 @@ def test_resolve_quote_tick_ignores_sub_point_equal_timestamp_noise() -> None:
     assert "quote_source_conflict" not in metadata
 
 
-def test_resolve_quote_tick_keeps_two_sided_cache_over_newer_bid_only_lock() -> None:
+@pytest.mark.parametrize("flags", [0, 2, 6])
+@pytest.mark.parametrize("cached_is_new", [True, False])
+def test_the_newest_quote_counts_even_if_its_spread_is_zero(flags, cached_is_new) -> None:
+    """An older quote with a spread was shown as the current one."""
     now = 1_700_000_100.0
-    cached = SimpleNamespace(
-        bid=1.15304,
-        ask=1.15310,
-        time_msc=(now - 1.0) * 1000,
-    )
-    streamed = {
-        "bid": 1.15310,
-        "ask": 1.15310,
-        "flags": 2,
-        "time_msc": (now - 0.5) * 1000,
-    }
+    old = {"bid": 1.15304, "ask": 1.15310, "flags": 6, "time_msc": (now - 1.0) * 1000}
+    new = {"bid": 1.15310, "ask": 1.15310, "flags": flags, "time_msc": (now - 0.5) * 1000}
     gateway = SimpleNamespace(
-        COPY_TICKS_ALL=0,
-        TICK_FLAG_BID=2,
-        TICK_FLAG_ASK=4,
-        symbol_info=lambda _symbol: SimpleNamespace(point=0.00001),
-        copy_ticks_range=lambda *_args: [streamed],
+        COPY_TICKS_ALL=0, TICK_FLAG_BID=2, TICK_FLAG_ASK=4,
+        symbol_info=lambda _symbol: SimpleNamespace(point=0.00001), copy_ticks_range=lambda *_args: [old, new],
     )
-
-    selected, metadata = resolve_quote_tick(
-        gateway,
-        "EURUSD",
-        cached,
-        now_epoch=now,
-    )
-
-    assert selected is cached
-    assert metadata["quote_source_state"] == "reconciled_lower_quality_stream_update"
-    assert "quote_source_conflict" not in metadata
-
-
-def test_resolve_quote_tick_keeps_two_sided_cache_over_unflagged_locked_tick() -> None:
-    now = 1_700_000_100.0
-    cached = SimpleNamespace(
-        bid=1.15304,
-        ask=1.15310,
-        time_msc=(now - 1.0) * 1000,
-    )
-    streamed = {
-        "bid": 1.15310,
-        "ask": 1.15310,
-        "flags": 0,
-        "time_msc": (now - 0.5) * 1000,
-    }
-    gateway = SimpleNamespace(
-        COPY_TICKS_ALL=0,
-        TICK_FLAG_BID=2,
-        TICK_FLAG_ASK=4,
-        symbol_info=lambda _symbol: SimpleNamespace(point=0.00001),
-        copy_ticks_range=lambda *_args: [streamed],
-    )
-
-    selected, metadata = resolve_quote_tick(
-        gateway,
-        "EURUSD",
-        cached,
-        now_epoch=now,
-    )
-
-    assert selected is cached
-    assert metadata["quote_source_state"] == "reconciled_lower_quality_stream_update"
-
-
-def test_resolve_quote_tick_walks_back_from_newer_bid_only_lock() -> None:
-    now = 1_700_000_100.0
-    locked = {
-        "bid": 1.15310,
-        "ask": 1.15310,
-        "flags": 2,
-        "time_msc": (now - 0.2) * 1000,
-    }
-    coherent = {
-        "bid": 1.15304,
-        "ask": 1.15310,
-        "flags": 6,
-        "time_msc": (now - 0.5) * 1000,
-    }
-    gateway = SimpleNamespace(
-        COPY_TICKS_ALL=0,
-        TICK_FLAG_BID=2,
-        TICK_FLAG_ASK=4,
-        symbol_info=lambda _symbol: SimpleNamespace(point=0.00001),
-        copy_ticks_range=lambda *_args: [coherent, locked],
-    )
-
-    selected, metadata = resolve_quote_tick(
-        gateway,
-        "EURUSD",
-        SimpleNamespace(**locked),
-        now_epoch=now,
-    )
-
-    assert selected is coherent
-    assert compute_spread_metrics(selected["bid"], selected["ask"])[
-        "spread_quality"
-    ] == "two_sided"
-    assert metadata["quote_source_state"] == "reconciled_recent_two_sided_stream"
-    assert metadata["raw_last_stream_event"] == {
-        "time_epoch": now - 0.2,
-        "bid": 1.15310,
-        "ask": 1.15310,
-        "spread_quality": "locked",
-        "one_sided_update": True,
-    }
+    cached = SimpleNamespace(**(new if cached_is_new else old))
+    selected, _metadata = resolve_quote_tick(gateway, "EURUSD", cached, now_epoch=now)
+    assert (tick_value(selected, "bid"), tick_value(selected, "ask")) == (1.15310, 1.15310)
 
 
 def test_resolve_quote_tick_tolerates_small_future_skew_without_downgrade() -> None:

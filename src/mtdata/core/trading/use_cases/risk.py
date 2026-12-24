@@ -3452,7 +3452,6 @@ def _position_mark_freshness(
         spread_quality = str(item.get("spread_quality") or "").strip().lower()
         if item.get("spread_valid") is False:
             spread_reasons = {
-                "locked": "locked_quote",
                 "one_sided": "one_sided_quote",
                 "crossed": "crossed_quote",
             }
@@ -3461,7 +3460,7 @@ def _position_mark_freshness(
                 "reason": spread_reasons.get(spread_quality, "invalid_spread"),
                 "spread_quality": spread_quality or "invalid",
             }
-            if spread_quality in {"locked", "one_sided", "crossed"}:
+            if spread_quality in {"one_sided", "crossed"}:
                 mark["retry_hint"] = "Refresh the quote and retry."
             return mark
         if item.get("data_stale") is True:

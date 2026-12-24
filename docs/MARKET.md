@@ -48,8 +48,10 @@ Ranking tools keep those apart on purpose:
 - Use bar fields (`close`, RSI, SMA) for “how did this market behave?”
 - Use `bid`, `ask`, `mid`, and `quote_as_of` for “what would I pay *now*?”
 
-If a live quote is locked, one-sided, or otherwise unsafe, spread-ranked scans
-drop it unless you pass `--quote-usable-only false` to inspect it on purpose.
+If a live quote has no bid or no ask, or its ask lies below its bid, spread-ranked
+scans drop it unless you pass `--quote-usable-only false` to inspect it on purpose.
+A spread of zero is fine: on accounts with raw spreads it is common, and the
+cheapest moment to trade.
 
 Most brokers build bars from bid prices, so buying costs a spread more than the
 chart shows. `data_fetch_candles` names the side in `price_basis` and the currency

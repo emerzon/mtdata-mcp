@@ -155,7 +155,7 @@ def test_market_snapshot_quote_compaction_keeps_price_context():
     }
 
 
-def test_market_snapshot_summary_surfaces_locked_quote_warning() -> None:
+def test_market_snapshot_summary_surfaces_inverted_quote_warning() -> None:
     summary = snapshot_mod._snapshot_summary(
         "EURUSD",
         {
@@ -163,7 +163,7 @@ def test_market_snapshot_summary_surfaces_locked_quote_warning() -> None:
                 "success": True,
                 "mid": 1.1,
                 "spread_pips": 0.0,
-                "spread_quality": "locked",
+                "spread_quality": "inverted",
                 "usable_for_live_trading": False,
                 "warning": (
                     "Locked quote (bid equals ask) is not usable for live trading."
@@ -182,7 +182,7 @@ def test_snapshot_execution_cannot_open_when_quote_is_not_live_ready() -> None:
         {
             "quote": {
                 "usable_for_live_trading": False,
-                "spread_quality": "locked",
+                "spread_quality": "inverted",
             },
             "status": {
                 "status": "probably_open",
@@ -207,7 +207,7 @@ def test_snapshot_reconciles_earlier_quote_only_status_block() -> None:
                 "is_tradable": True,
                 "can_open_new_positions": False,
                 "trade_mode_allows_opening": True,
-                "reason": "locked_quote",
+                "reason": "inverted_quote",
             },
         }
     )
@@ -683,7 +683,7 @@ def test_market_snapshot_compact_defaults_to_lean_snapshot(monkeypatch):
             "usable_for_live_trading": True,
             "live_max_age_seconds": 60,
             "freshness_reason": "live_quote",
-            "usable_for_live_trading_basis": "quote_age_market_session_and_positive_spread",
+            "usable_for_live_trading_basis": "quote_age_market_session_and_two_sided_quote",
             "status": "open",
             "status_source": "trade_mode_and_tick_freshness",
             "status_confidence": "heuristic",
@@ -887,7 +887,7 @@ def test_market_snapshot_exposes_quote_and_assembly_timestamps(monkeypatch):
                 "data_stale": False,
                 "usable_for_live_trading": True,
                 "usable_for_live_trading_basis": (
-                    "quote_age_market_session_and_positive_spread"
+                    "quote_age_market_session_and_two_sided_quote"
                 ),
             }
         if name == "levels":
@@ -907,7 +907,7 @@ def test_market_snapshot_exposes_quote_and_assembly_timestamps(monkeypatch):
     assert result["data_stale"] is False
     assert result["usable_for_live_trading"] is True
     assert result["usable_for_live_trading_basis"] == (
-        "quote_age_market_session_and_positive_spread"
+        "quote_age_market_session_and_two_sided_quote"
     )
     assert result["assembled_at"] == "2026-06-15T19:34:08Z"
     assert result["timezone"] == "UTC"
@@ -940,7 +940,7 @@ def test_market_snapshot_revalidates_quote_at_assembly_time() -> None:
             "live_max_age_seconds": 10.0,
             "usable_for_live_trading": True,
             "usable_for_live_trading_basis": (
-                "quote_age_market_session_and_positive_spread"
+                "quote_age_market_session_and_two_sided_quote"
             ),
         }
     }
@@ -955,7 +955,7 @@ def test_market_snapshot_revalidates_quote_at_assembly_time() -> None:
     assert quote["data_age_seconds"] == 61.0
     assert quote["usable_for_live_trading"] is False
     assert quote["usable_for_live_trading_basis"] == (
-        "quote_age_market_session_and_positive_spread"
+        "quote_age_market_session_and_two_sided_quote"
     )
     assert quote["freshness_reason"] == "quote_age_exceeds_live_threshold"
     assert warning == {
@@ -978,7 +978,7 @@ def test_market_snapshot_revalidation_keeps_executable_quote_basis() -> None:
             "ask": 1.1002,
             "usable_for_live_trading": True,
             "usable_for_live_trading_basis": (
-                "quote_age_market_session_and_positive_spread"
+                "quote_age_market_session_and_two_sided_quote"
             ),
         }
     }
@@ -992,18 +992,18 @@ def test_market_snapshot_revalidation_keeps_executable_quote_basis() -> None:
     assert warning is None
     assert sections["quote"]["usable_for_live_trading"] is True
     assert sections["quote"]["usable_for_live_trading_basis"] == (
-        "quote_age_market_session_and_positive_spread"
+        "quote_age_market_session_and_two_sided_quote"
     )
 
 
-def test_market_snapshot_revalidation_never_upgrades_locked_quote() -> None:
+def test_market_snapshot_revalidation_never_upgrades_inverted_quote() -> None:
     sections = {
         "quote": {
             "success": True,
             "time_epoch": 1_700_000_000.0,
             "usable_for_live_trading": False,
             "usable_for_live_trading_basis": "positive_spread_required",
-            "spread_quality": "locked",
+            "spread_quality": "inverted",
         }
     }
 

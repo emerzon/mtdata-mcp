@@ -755,7 +755,7 @@ def test_market_ticker_mid_keeps_quote_readiness_separate_from_executability() -
     assert out["quote_usable_for_live_trading"] is True
     assert out["usable_for_live_trading"] is True
     assert out["usable_for_live_trading_basis"] == (
-        "quote_age_market_session_and_positive_spread"
+        "quote_age_market_session_and_two_sided_quote"
     )
     assert out["selected_value_executable"] is False
 
@@ -1000,7 +1000,7 @@ def test_market_ticker_uses_last_stream_tick_when_millisecond_timestamps_tie() -
     assert "quote_source_conflict" not in out
 
 
-def test_market_ticker_keeps_positive_cached_quote_over_locked_stream_conflict() -> None:
+def test_market_ticker_names_two_different_quotes_of_the_same_time() -> None:
     now = 1_700_000_100.0
     cached_tick = SimpleNamespace(
         bid=1.15304,
@@ -1031,16 +1031,15 @@ def test_market_ticker_keeps_positive_cached_quote_over_locked_stream_conflict()
 
         out = _raw_market_ticker("EURUSD", detail="compact")
 
-    assert out["bid"] == 1.15304
-    assert out["ask"] == 1.15326
-    assert out["quote_source"] == "mt5.symbol_info_tick"
+    assert out["bid"] == out["ask"] == 1.15310
+    assert out["quote_source"] == "mt5.copy_ticks_range"
     assert out["quote_source_state"] == "reconciled_equal_timestamp_conflict"
     assert out["usable_for_live_trading"] is False
     assert out["spread_valid"] is True
     assert out["spread_quality"] == "two_sided"
 
 
-def test_market_ticker_marks_locked_quote_unusable() -> None:
+def test_market_ticker_accepts_a_spread_of_zero() -> None:
     now = 1_700_000_100.0
     tick = SimpleNamespace(bid=1.1, ask=1.1, last=1.1, time=now - 1.0)
     with patch("mtdata.core.market_depth.mt5") as mt5, patch(
@@ -1059,10 +1058,9 @@ def test_market_ticker_marks_locked_quote_unusable() -> None:
         out = _raw_market_ticker("EURUSD", detail="compact")
 
     assert out["spread"] == 0.0
-    assert out["spread_valid"] is False
-    assert out["spread_quality"] == "locked"
-    assert out["usable_for_live_trading"] is False
-    assert "Locked quote" in out["warning"]
+    assert out["spread_valid"] is True
+    assert out["usable_for_live_trading"] is True
+    assert "warning" not in out
 
 
 def test_market_ticker_mid_preserves_half_point_precision() -> None:

@@ -252,11 +252,11 @@ def test_trade_stress_test_labels_entry_price_fallback_as_non_live():
     assert "usable_for_live_trading" not in result
 
 
-def test_trade_stress_test_names_locked_quote_as_usability_blocker():
+def test_trade_stress_test_names_one_sided_quote_as_usability_blocker():
     gateway = _Gateway()
     gateway.symbol_info_tick = lambda _symbol: SimpleNamespace(
         bid=1.1,
-        ask=1.1,
+        ask=0.0,
         time=int(time.time()),
     )
 
@@ -276,8 +276,8 @@ def test_trade_stress_test_names_locked_quote_as_usability_blocker():
     assert result["unusable_marks"] == [
         {
             "symbol": "EURUSD",
-            "reason": "locked_quote",
-            "spread_quality": "locked",
+            "reason": "one_sided_quote",
+            "spread_quality": "one_sided",
             "retry_hint": "Refresh the quote and retry.",
         }
     ]

@@ -144,8 +144,6 @@ def _relative_strength_quote_status(quote_quality: Dict[str, Any]) -> str:
     if quote_quality.get("usable_for_live_trading") is True:
         return "live_ready"
     spread_quality = quote_quality.get("spread_quality")
-    if spread_quality == "locked":
-        return "locked_quote"
     if spread_quality not in (None, "two_sided"):
         return "invalid_quote"
     if isinstance(quote_quality.get("quote_source_conflict"), dict):

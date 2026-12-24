@@ -690,11 +690,11 @@ def test_tick_frame_marks_locked_quotes_as_unusable() -> None:
     assert frame.iloc[2]["spread_quality"] == "locked"
 
 
-def test_microstructure_reconciles_latest_locked_update_with_live_quote() -> None:
+def test_microstructure_reconciles_latest_crossed_update_with_live_quote() -> None:
     gateway = FakeGateway()
     gateway.tick_rows = _ticks()
     latest = gateway.tick_rows[-1]
-    latest["ask"] = latest["bid"]
+    latest["ask"] = latest["bid"] - 0.0001
 
     result = analyze_microstructure(
         MarketMicrostructureRequest(symbol="EURUSD", minutes_back=60),
@@ -705,16 +705,15 @@ def test_microstructure_reconciles_latest_locked_update_with_live_quote() -> Non
     assert spread["latest"] == pytest.approx(2.0)
     assert spread["spread_valid"] is True
     assert spread["spread_quality"] == "two_sided"
-    assert spread["raw_update_quality"] == "locked"
+    assert spread["raw_update_quality"] == "inverted"
     assert spread["source"] == "mt5.symbol_info_tick"
     assert spread["regime"] == "wider_than_window"
     assert spread["latest_to_window_median_ratio"] == pytest.approx(2.0)
-    assert result["data_quality"]["locked_quote_ticks"] == 1
-    assert result["data_quality"]["latest_raw_update_quality"] == "locked"
+    assert result["data_quality"]["latest_raw_update_quality"] == "inverted"
     assert any("canonical reconciled" in warning for warning in result["warnings"])
 
 
-def test_microstructure_uses_recent_executable_quote_when_live_quote_is_locked() -> None:
+def test_microstructure_counts_a_live_quote_without_a_spread() -> None:
     gateway = FakeGateway()
     gateway.tick_rows = _ticks()
     latest = gateway.tick_rows[-1]
@@ -731,15 +730,10 @@ def test_microstructure_uses_recent_executable_quote_when_live_quote_is_locked()
     )
 
     spread = result["summary"]["spread"]
-    assert spread["latest"] == pytest.approx(1.0)
+    assert spread["latest"] == 0.0
     assert spread["spread_valid"] is True
-    assert spread["spread_quality"] == "two_sided"
-    assert spread["raw_update_quality"] == "locked"
-    assert spread["source"] == "mt5.copy_ticks_range"
-    assert spread["source_state"] == "reconciled_recent_two_sided_stream"
-    assert spread["regime"] == "near_window_median"
-    assert spread["latest_to_window_median_ratio"] == pytest.approx(1.0)
-    assert any("canonical reconciled" in warning for warning in result["warnings"])
+    assert spread["regime"] == "tighter_than_window"
+    assert not any("not executable" in warning for warning in result["warnings"])
 
 
 def test_execution_quality_matches_order_and_computes_markout() -> None:
@@ -2992,7 +2986,7 @@ def test_relative_strength_uses_reconciled_quote_for_spread_filter() -> None:
     assert all(row["spread_pct"] < 0.005 for row in result["rankings"])
 
 
-def test_relative_strength_keeps_locked_quotes_in_historical_rankings() -> None:
+def test_relative_strength_keeps_crossed_quotes_in_historical_rankings() -> None:
     gateway = FakeGateway()
     now = _now()
     original_tick = gateway.symbol_info_tick
@@ -3000,7 +2994,7 @@ def test_relative_strength_keeps_locked_quotes_in_historical_rankings() -> None:
 
     def symbol_info_tick(symbol: str):
         if symbol == "USDJPY":
-            return SimpleNamespace(bid=1.1, ask=1.1, time=now)
+            return SimpleNamespace(bid=1.1, ask=1.09, time=now)
         return original_tick(symbol)
 
     def copy_ticks_range(symbol, start, end, flags):
@@ -3029,11 +3023,11 @@ def test_relative_strength_keeps_locked_quotes_in_historical_rankings() -> None:
     }
     assert ranked_symbols == {"EURUSD", "GBPUSD", "USDJPY"}
     assert result["data_quality"]["quote_not_live_ready_symbols"] == ["USDJPY"]
-    locked = next(
+    crossed = next(
         row for row in [*result["leaders"], *result["laggards"]]
         if row["symbol"] == "USDJPY"
     )
-    assert locked["quote_status"] == "locked_quote"
+    assert crossed["quote_status"] == "invalid_quote"
     assert any("not live-ready" in warning for warning in result["warnings"])
 
 

@@ -93,6 +93,8 @@ def _microstructure_latest_quote(
     """Return execution quote state while retaining the final raw update state."""
     raw_epoch = float(latest_tick["epoch"])
     raw_quality = str(latest_tick["spread_quality"])
+    if raw_quality == "locked":  # A spread of zero is a valid quote, although the statistics leave it out.
+        raw_quality = "two_sided"
     out: Dict[str, Any] = {
         "bid": latest_tick.get("bid"),
         "ask": latest_tick.get("ask"),
@@ -505,7 +507,7 @@ def analyze_microstructure(  # noqa: C901
         latest_spread_quality = str(latest_quote["spread_quality"])
         latest_quote_epoch = float(latest_quote["epoch"])
         latest_spread = None
-        if latest_spread_quality in {"two_sided", "locked"}:
+        if latest_spread_quality == "two_sided":
             latest_absolute_spread = float(latest_quote["ask"]) - float(
                 latest_quote["bid"]
             )
@@ -531,9 +533,7 @@ def analyze_microstructure(  # noqa: C901
             else None
         )
         spread_regime = (
-            "locked_quote"
-            if latest_spread_quality == "locked"
-            else "unreliable_quote"
+            "unreliable_quote"
             if latest_spread_quality != "two_sided"
             else "wider_than_window"
             if latest_to_window_ratio is not None
@@ -552,11 +552,6 @@ def analyze_microstructure(  # noqa: C901
                 "The final raw tick-stream update was not executable; latest spread "
                 "uses the canonical reconciled live quote while raw update quality "
                 "remains in data_quality."
-            )
-        elif latest_spread_quality == "locked":
-            warnings.append(
-                "Latest analyzed quote is locked (bid equals ask); its zero "
-                "spread is not usable for execution."
             )
         elif latest_spread_quality != "two_sided":
             warnings.append(

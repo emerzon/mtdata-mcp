@@ -324,7 +324,7 @@ def test_market_scan_midpoint_retains_half_tick_precision() -> None:
     assert row["mid"] == 4404.265
 
 
-def test_market_scan_locked_quote_is_explicitly_unsafe() -> None:
+def test_a_spread_of_zero_is_a_usable_quote() -> None:
     from mtdata.core.symbols import _build_market_scan_spread_row
 
     symbol = _make_symbol("XRPUSD", path="Crypto", point=0.0001, digits=4)
@@ -342,45 +342,41 @@ def test_market_scan_locked_quote_is_explicitly_unsafe() -> None:
 
     assert error is None
     assert row["spread"] == 0.0
-    assert row["spread_valid"] is False
-    assert row["spread_quality"] == "locked"
-    assert row["usable_for_live_trading"] is False
-    assert "Locked quote" in row["warning"]
+    assert row["spread_valid"] is True
+    assert row["spread_quality"] == "two_sided"
+    assert row["usable_for_live_trading"] is True
+    assert "warning" not in row
 
 
 @patch("mtdata.core.symbols.scan._extract_group_path_util", side_effect=lambda s: s.path)
 @patch("mtdata.core.symbols.mt5.symbol_info_tick")
 @patch("mtdata.core.symbols.mt5.symbols_get")
-def test_top_markets_ranks_locked_quotes_after_valid_spreads(
+def test_top_markets_ranks_a_spread_of_zero_first(
     mock_symbols_get,
     mock_tick,
     mock_group,
 ) -> None:
     mock_symbols_get.return_value = [
-        _make_symbol("LOCKED", path="Crypto"),
+        _make_symbol("ZERO", path="Crypto"),
         _make_symbol("VALID", path="Crypto"),
     ]
     mock_tick.side_effect = lambda symbol: {
-        "LOCKED": SimpleNamespace(bid=1.0, ask=1.0, time=1_700_000_000),
+        "ZERO": SimpleNamespace(bid=1.0, ask=1.0, time=1_700_000_000),
         "VALID": SimpleNamespace(bid=1.0, ask=1.0005, time=1_700_000_000),
     }[symbol]
 
     with patch("mtdata.core.symbols.time.time", return_value=1_700_000_000):
         result = _get_symbols_top_markets()(rank_by="spread", limit=2)
 
-    assert [row["symbol"] for row in result["data"]] == ["VALID", "LOCKED"]
-    locked = result["data"][1]
-    assert locked["spread_valid"] is False
-    assert locked["spread_quality"] == "locked"
-    assert locked["usable_for_live_trading"] is False
-    assert result["unsafe_quote_rows"] == 1
+    assert [row["symbol"] for row in result["data"]] == ["ZERO", "VALID"]
+    assert all(row["usable_for_live_trading"] for row in result["data"])
 
 
 @patch("mtdata.core.symbols.scan._extract_group_path_util", side_effect=lambda s: s.path)
 @patch("mtdata.core.symbols.scan._mt5_copy_rates_from_pos")
 @patch("mtdata.core.symbols.mt5.symbol_info_tick")
 @patch("mtdata.core.symbols.mt5.symbols_get")
-def test_market_scan_ranks_locked_quotes_after_valid_spreads(
+def test_market_scan_ranks_a_spread_of_zero_first(
     mock_symbols_get,
     mock_tick,
     mock_rates,
@@ -388,11 +384,11 @@ def test_market_scan_ranks_locked_quotes_after_valid_spreads(
 ) -> None:
     now = 1_700_010_800.0
     mock_symbols_get.return_value = [
-        _make_symbol("LOCKED", path="Crypto"),
+        _make_symbol("ZERO", path="Crypto"),
         _make_symbol("VALID", path="Crypto"),
     ]
     mock_tick.side_effect = lambda symbol: {
-        "LOCKED": SimpleNamespace(bid=1.0, ask=1.0, time=now - 1.0),
+        "ZERO": SimpleNamespace(bid=1.0, ask=1.0, time=now - 1.0),
         "VALID": SimpleNamespace(bid=1.0, ask=1.0005, time=now - 1.0),
     }[symbol]
     rates = [
@@ -411,45 +407,8 @@ def test_market_scan_ranks_locked_quotes_after_valid_spreads(
             detail="full",
         )
 
-    assert [row["symbol"] for row in result["data"]] == ["VALID"]
-    assert result["quote_usable_only"] is True
-    assert result["quote_eligibility"] == {
-        "basis": "quote_usable_for_live_trading",
-        "required": True,
-        "excluded_symbols": 1,
-        "excluded_reasons": {"quote_locked": 1},
-        "excluded_examples": [{"symbol": "LOCKED", "reason": "quote_locked"}],
-    }
-
-    with patch("mtdata.core.symbols.time.time", return_value=now):
-        include_unsafe = _get_market_scan()(
-            rank_by="spread",
-            timeframe="H1",
-            lookback=3,
-            limit=2,
-            quote_usable_only=False,
-            detail="full",
-        )
-
-    assert [row["symbol"] for row in include_unsafe["data"]] == ["VALID", "LOCKED"]
-    locked = include_unsafe["data"][1]
-    assert locked["spread_valid"] is False
-    assert locked["spread_quality"] == "locked"
-    assert locked["quote_usable_for_live_trading"] is False
-    assert include_unsafe["unsafe_quote_rows"] == 1
-
-    with patch("mtdata.core.symbols.time.time", return_value=now):
-        compact = _get_market_scan()(
-            timeframe="H1",
-            lookback=3,
-            limit=2,
-        )
-
-    compact_locked = next(
-        row for row in compact["data"] if row["symbol"] == "LOCKED"
-    )
-    assert compact_locked["spread_quality"] == "locked"
-    assert compact_locked["quote_usable_for_live_trading"] is False
+    assert [row["symbol"] for row in result["data"]] == ["ZERO", "VALID"]
+    assert result["quote_eligibility"]["excluded_symbols"] == 0
 
     with patch("mtdata.core.symbols.time.time", return_value=now):
         tight_only = _get_market_scan()(
@@ -460,7 +419,7 @@ def test_market_scan_ranks_locked_quotes_after_valid_spreads(
             limit=2,
         )
 
-    assert [row["symbol"] for row in tight_only["data"]] == ["VALID"]
+    assert [row["symbol"] for row in tight_only["data"]] == ["ZERO", "VALID"]
 
 
 def test_market_scan_freshness_uses_broker_crypto_category_on_weekends() -> None:

@@ -251,8 +251,8 @@ def _revalidate_snapshot_quote(
     )
     quote.update(freshness)
     # Revalidation may expire a previously valid quote, but it must never
-    # upgrade a quote that the canonical ticker rejected for a locked,
-    # inverted, one-sided, or conflicted market.
+    # upgrade a quote that the canonical ticker rejected for an inverted,
+    # one-sided, or conflicted market.
     if not was_usable:
         quote["usable_for_live_trading"] = False
         if prior_basis not in (None, ""):

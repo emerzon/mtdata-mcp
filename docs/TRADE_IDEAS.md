@@ -112,7 +112,7 @@ Reports (`report_generate`) remain research packages. This command is the **deci
 ## Safety
 
 - The composer **rejects** any live send. There is no `dry_run=false` flag.
-- Stale, locked, or non-tradable quotes stand down and keep `suggested_volume` at `0`.
+- Stale, crossed, or non-tradable quotes stand down and keep `suggested_volume` at `0`.
 - Prefer a demo account even for previews that you later copy into `trade_place`.
 - See [TRADING_SAFETY.md](TRADING_SAFETY.md) before you ever set `--dry-run false` on `trade_place` itself.
 
