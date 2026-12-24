@@ -868,6 +868,8 @@ def _filter_output_path(
     if not path:
         return value, True
     if isinstance(value, dict):
+        if (whole := ".".join(path)) in value:  # Some names have a dot of their own.
+            return _projected_member(value, whole, value[whole]), True
         key = path[0]
         if key not in value:
             return {}, False
@@ -1203,8 +1205,7 @@ def _paths_of(
     for key in preserved_keys:
         _add_nested_paths(str(key), value.get(key))
     _add_nested_paths("meta", value.get("meta"))
-    for name in _row_collection_names(value):
-        rows = value.get(name)
+    for name, rows in value.items():
         if not isinstance(rows, list):
             continue
         nested_keys = {

@@ -196,6 +196,7 @@ def test_json_and_both_texts_say_the_same(monkeypatch, capsys, call):
 
         assert "error" not in answer.mcp_json
         assert_all_say_the_same(answer)
+        assert names_that_cannot_be_selected(name, raw, answer) == []
         if detail == "compact":
             assert len(answer.mcp_text) <= LONGEST.get(call, 3_000)
         if detail == "full":
@@ -232,6 +233,18 @@ def assert_all_say_the_same(answer):
     assert [place for place, value in values.items() if is_an_age_with_decimals(place, value)] == []
     # The hours of an exchange are in its own time, which in London is the same as UTC in winter.
     assert [place for place, value in values.items() if "+00:00" in str(value) and "markets[" not in place] == []
+
+
+def names_that_cannot_be_selected(name, raw, answer):
+    """Whoever reads a name in an answer may ask for this field alone in the next call."""
+    places = {*dict(fields_of_json(answer.mcp_json)), *fields_of_text(answer.mcp_text)}
+    names = {re.sub(r"\[\d+\](\.items(?=\[|$))?", "", place) for place in places}
+    selections = {
+        field: _mcp_tools._select_output_fields(
+            answer.mcp_json, field, tool_name=name, fuller_forms=lambda: [sanitize_json(raw)],
+        ) for field in names
+    }
+    return sorted(field for field, selection in selections.items() if "unresolved_output_fields" in selection)
 
 
 def is_a_number_as_text(place, value):

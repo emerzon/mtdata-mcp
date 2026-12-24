@@ -68,6 +68,12 @@ def test_an_answer_that_cannot_be_presented_is_shown_as_it_is(monkeypatch, part)
     assert "90001" in answer and "TRADE_RETCODE_DONE" in answer and "bug" not in answer
 
 
+def test_a_wrong_name_shows_the_columns_of_all_rows():
+    """The list had forecast, but not forecast.value, so nobody could find the right name for forecast.price."""
+    answer = text_of(call("forecast_generate", symbol="XRPUSD", method="theta", horizon=3, output_fields="forecast.price"))
+    assert "forecast.value" in answer and "forecast.lower_price" in answer
+
+
 def test_a_query_with_only_wrong_names_fails_and_names_the_right_ones():
     answer = text_of(call("market_ticker", symbol="XRPUSD", output_fields="prise"))
 
