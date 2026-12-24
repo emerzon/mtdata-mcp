@@ -750,6 +750,7 @@ _FALLBACK_FORECAST_METHODS: Tuple[str, ...] = (
     "chronos_bolt",
     "timesfm",
     "timesfm3",
+    "timestral",
     "ensemble",
     "analog",
 )

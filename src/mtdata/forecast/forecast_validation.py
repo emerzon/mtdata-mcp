@@ -533,6 +533,9 @@ def _install_hint_from_requires(requires: Any) -> Optional[str]:
     tokens: List[str] = []
     if isinstance(requires, list):
         tokens = [str(req).strip().lower() for req in requires if str(req).strip()]
+    for token in tokens:
+        if " @ " in token:  # names the address to install from, because it is not on PyPI
+            return f'pip install "{token}"'
     blob = " ".join(tokens)
     for needles, hint in _METHOD_DEPENDENCY_INSTALL_HINTS:
         if any(needle in blob for needle in needles):

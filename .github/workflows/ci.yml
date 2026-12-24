@@ -66,9 +66,10 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e ".[forecast-foundation]" pytest
+          python -m pip install "timestral @ https://github.com/mistralai/timestral/archive/refs/tags/v1.0.0.zip"
 
       - name: Verify real foundation packages
-        run: python -c "import chronos, torch; print(f'torch={torch.__version__} chronos={chronos.__version__}')"
+        run: python -c "import chronos, timestral, torch; print(f'torch={torch.__version__} chronos={chronos.__version__} timestral={timestral.__version__}')"
 
       - name: Run real foundation inference smoke
         run: python -m pytest tests/forecast/test_foundation_real_smoke.py -q

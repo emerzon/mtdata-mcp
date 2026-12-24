@@ -1,4 +1,4 @@
-"""Real forecasts with the smallest model of each family, if its package is installed. Downloads 50 MB once."""
+"""Real forecasts with the smallest model of each family, if its package is installed. Downloads 71 MB once."""
 
 import json
 import os
@@ -45,6 +45,7 @@ _SCRIPT = textwrap.dedent(
 
 @pytest.mark.parametrize("method, model", [
     ("chronos3", "amazon/chronos-3-tiny"),
+    ("timestral", "mistralai/Timestral-5M"),
 ])
 def test_smallest_model_recognizes_a_daily_pattern(method, model):
     row = find_forecast_method_row(method)

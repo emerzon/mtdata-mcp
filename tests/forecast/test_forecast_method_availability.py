@@ -59,6 +59,7 @@ def test_install_hint_names_this_project_and_not_its_namesake_on_pypi(monkeypatc
         {"method": "chronos3", "available": False, "requires": ["chronos-forecasting>=3.0.0", "torch"]},
         {"method": "timesfm", "available": False, "requires": ["timesfm>=3.0.1", "torch"]},
         {"method": "sf_theta", "available": False, "requires": ["statsforecast"]},
+        {"method": "timestral", "available": False, "requires": ["timestral @ https://example.com/timestral.zip", "torch"]},
     ]
     monkeypatch.setattr("mtdata.forecast.forecast_validation.get_forecast_methods_snapshot", lambda: {"methods": rows})
 
@@ -68,6 +69,7 @@ def test_install_hint_names_this_project_and_not_its_namesake_on_pypi(monkeypatc
         'pip install "mtdata-mcp[forecast-foundation]"',
         'pip install "mtdata-mcp[forecast-timesfm]"',
         'pip install "mtdata-mcp[forecast-classical]"',
+        'pip install "timestral @ https://example.com/timestral.zip"',
     ]
 
 

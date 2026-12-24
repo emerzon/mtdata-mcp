@@ -18,7 +18,7 @@ from mtdata.shared.schema import _FORECAST_METHODS
 
 HISTORY = pd.Series([100.0, 102.0, 101.0, 105.0, 104.0])
 CHRONOS = ("chronos3", "chronos2", "chronos_bolt")
-WITH_FEATURES = ("chronos3", "chronos2", "timesfm3")
+WITH_FEATURES = ("chronos3", "chronos2", "timesfm3", "timestral")
 DECILES = [k / 10 for k in range(1, 10)]
 WIDE = [0.01, 0.05, *DECILES, 0.95, 0.99]
 
@@ -26,6 +26,16 @@ WIDE = [0.01, 0.05, *DECILES, 0.95, 0.99]
 def _paths(history, horizon, levels):
     """Forecasts that show what went in: the last value, one more per bar, and ten times the quantile."""
     return float(history[-1]) + np.arange(horizon)[:, None] + 10 * (np.array(levels) - 0.5)
+
+
+class FakeTensor(np.ndarray):
+    """An array that has to be fetched from the device, as with PyTorch."""
+
+    def cpu(self):
+        return self
+
+    def numpy(self):
+        return np.asarray(self)
 
 
 class FakeModel:
@@ -76,6 +86,13 @@ class FakeTimesFM3(FakeModel):
         return types.SimpleNamespace(quantiles=_paths(history, horizon, DECILES))
 
 
+class FakeTimestral(FakeModel):
+    def forecast(self, history, prediction_length, known_covariates):
+        self.asked.append({"target": history, "features": None if known_covariates is None else known_covariates[0]})
+        values = _paths(history, prediction_length, WIDE)[None, None].view(FakeTensor)
+        return types.SimpleNamespace(quantile_levels=tuple(WIDE), quantiles=values)
+
+
 @pytest.fixture(autouse=True)
 def loaded(monkeypatch):
     """Install the stand-ins, and list the models that get loaded."""
@@ -95,6 +112,8 @@ def loaded(monkeypatch):
             ForecastConfig=lambda **settings: types.SimpleNamespace(**settings)),
         "timesfm3": types.SimpleNamespace(TimesFM3Forecaster=types.SimpleNamespace(
             from_pretrained=lambda name, device: keep(FakeTimesFM3(name, device)))),
+        "timestral": types.SimpleNamespace(TimestralForecaster=types.SimpleNamespace(
+            from_pretrained=lambda name, device: keep(FakeTimestral(name, device)))),
         "huggingface_hub": types.SimpleNamespace(hf_hub_download=lambda repo, file: f"{repo}/{file}"),
     }
     for name, module in modules.items():

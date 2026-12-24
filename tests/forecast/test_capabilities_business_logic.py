@@ -92,6 +92,7 @@ def test_pretrained_capabilities_include_registry_backed_read_surface_metadata()
     assert by_method["timesfm3"]["requires"] == ["timesfm>=3.0.1", "torch"]
     # Licenses that limit what you may do with the weights.
     assert "research only" in by_method["timesfm3"]["notes"]
+    assert "$20 million" in by_method["timestral"]["notes"]
 
 
 def test_capabilities_pass_on_why_an_installation_is_broken(monkeypatch):

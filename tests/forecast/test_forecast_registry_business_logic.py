@@ -151,6 +151,17 @@ def test_torchvision_is_not_needed(installed):
     assert _row("chronos3")["available"] is True
 
 
+def test_requirement_with_an_address_is_found_by_its_name(monkeypatch):
+    checked = []
+    monkeypatch.setattr(fr._importlib_util, "find_spec", lambda name: checked.append(name))
+
+    available, reqs = fr._check_requirements("timestral", ["timestral @ https://example.com/timestral-1.0.zip"])
+
+    assert available is False
+    assert checked == ["timestral"]
+    assert reqs == ["timestral @ https://example.com/timestral-1.0.zip"]
+
+
 @pytest.mark.parametrize("method, slow", [
     ("theta", False), ("mlf_lightgbm", False), ("mlf_rf", False), ("sf_autoets", False), ("ensemble", False),
     ("sarima", True), ("sf_autoarima", True), ("skt_autoets", True), ("chronos2", True),

@@ -331,3 +331,29 @@ class TimesFM3Method(PretrainedMethod):
             past_future_covariates=np.hstack(features) if features else None,
         )
         return model.config.quantiles, answer.quantiles
+
+
+@ForecastRegistry.register("timestral")
+class TimestralMethod(PretrainedMethod):
+    """Timestral by Mistral AI (2026), good for volume and fast. No license if your company or employer has a revenue over $20 million a month. Reads features."""
+
+    NAME = "timestral"
+    MODEL = "mistralai/Timestral-28M"
+    LIBRARY = "timestral"
+    # Not on PyPI, where anybody could still take the name.
+    PACKAGE = "timestral @ https://github.com/mistralai/timestral/archive/refs/tags/v1.0.0.zip"
+    READS_FEATURES = True
+    PARAMS = _settings(MODEL)
+
+    def load(self, library: Any, model_name: str, device: str) -> Any:
+        return library.TimestralForecaster.from_pretrained(model_name, device=device)
+
+    def predict(
+        self, model: Any, history: np.ndarray, horizon: int, features: _Features,
+    ) -> Tuple[Sequence[float], np.ndarray]:
+        answer = model.forecast(
+            history, prediction_length=horizon,
+            known_covariates=np.hstack(features)[None] if features else None,
+        )
+        # One series with one variable.
+        return answer.quantile_levels, answer.quantiles[0, 0].cpu().numpy()

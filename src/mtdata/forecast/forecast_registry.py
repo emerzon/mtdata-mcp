@@ -23,7 +23,7 @@ QUICK_METHODS = frozenset(
 )
 
 # Models that need no training, only a download. The first one is the default among them.
-PRETRAINED_METHODS = ("chronos3", "chronos2", "chronos_bolt", "timesfm", "timesfm3")
+PRETRAINED_METHODS = ("chronos3", "chronos2", "chronos_bolt", "timesfm", "timesfm3", "timestral")
 
 # Methods that can need seconds per forecast. The first three only do if the history
 # repeats every day.
@@ -338,7 +338,7 @@ def _check_requirements(method: str, requires: List[str]) -> Tuple[bool, List[st
             continue
         if name.lower().startswith("python "):
             continue
-        for sep in (">=", "==", "<=", "~=", ">", "<"):
+        for sep in (" @ ", ">=", "==", "<=", "~=", ">", "<"):
             if sep in name:
                 name = name.split(sep, 1)[0].strip()
                 break
