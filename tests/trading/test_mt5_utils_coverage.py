@@ -852,7 +852,7 @@ class TestInspectMt5TimeAlignment:
         )
         monkeypatch.setattr(_mt5_mod, "_ensure_symbol_ready", lambda symbol: None)
         monkeypatch.setattr(_mt5_mod.time, "time", lambda: now)
-        monkeypatch.setattr(_mt5_mod.mt5, "symbol_info_tick", lambda symbol: MagicMock(time=now - 1.0))
+        monkeypatch.setattr(_mt5_mock.symbol_info_tick, "side_effect", lambda symbol: MagicMock(time=now - 1.0))
         monkeypatch.setattr(
             _mt5_mod,
             "_mt5_copy_rates_from_pos",
@@ -880,7 +880,7 @@ class TestInspectMt5TimeAlignment:
         monkeypatch.setattr(_mt5_mod, "ensure_mt5_connection_or_raise", lambda **kwargs: None)
         monkeypatch.setattr(_mt5_mod, "_ensure_symbol_ready", lambda symbol: None)
         monkeypatch.setattr(_mt5_mod.time, "time", lambda: now)
-        monkeypatch.setattr(_mt5_mod.mt5, "symbol_info_tick", lambda symbol: MagicMock(time=now + 3600.0))
+        monkeypatch.setattr(_mt5_mock.symbol_info_tick, "side_effect", lambda symbol: MagicMock(time=now + 3600.0))
         monkeypatch.setattr(
             _mt5_mod,
             "_mt5_copy_rates_from_pos",
@@ -910,8 +910,8 @@ class TestInspectMt5TimeAlignment:
         monkeypatch.setattr(_mt5_mod.time, "time", lambda: now)
         monkeypatch.setattr(_mt5_mod.mt5_config, "time_offset_minutes", 120)
         monkeypatch.setattr(
-            _mt5_mod.mt5,
-            "symbol_info_tick",
+            _mt5_mock.symbol_info_tick,
+            "side_effect",
             lambda symbol: MagicMock(time=now - 1.0 + 7200.0),
         )
         monkeypatch.setattr(
@@ -936,7 +936,7 @@ class TestInspectMt5TimeAlignment:
         monkeypatch.setattr(_mt5_mod, "ensure_mt5_connection_or_raise", lambda **kwargs: None)
         monkeypatch.setattr(_mt5_mod, "_ensure_symbol_ready", lambda symbol: None)
         monkeypatch.setattr(_mt5_mod.time, "time", lambda: now)
-        monkeypatch.setattr(_mt5_mod.mt5, "symbol_info_tick", lambda symbol: MagicMock(time=now - 1.0))
+        monkeypatch.setattr(_mt5_mock.symbol_info_tick, "side_effect", lambda symbol: MagicMock(time=now - 1.0))
         monkeypatch.setattr(
             _mt5_mod,
             "_mt5_copy_rates_from_pos",
@@ -960,7 +960,7 @@ class TestInspectMt5TimeAlignment:
         monkeypatch.setattr(_mt5_mod, "_ensure_symbol_ready", lambda symbol: None)
         monkeypatch.setattr(_mt5_mod.time, "time", lambda: now)
         # Simulate a Friday tick sampled on Sunday: unusable for offset inference.
-        monkeypatch.setattr(_mt5_mod.mt5, "symbol_info_tick", lambda symbol: MagicMock(time=now - 147600.0))
+        monkeypatch.setattr(_mt5_mock.symbol_info_tick, "side_effect", lambda symbol: MagicMock(time=now - 147600.0))
         monkeypatch.setattr(
             _mt5_mod,
             "_mt5_copy_rates_from_pos",
