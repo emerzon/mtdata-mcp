@@ -526,6 +526,13 @@ def _shape_analysis_info(
     detail: str,
     tool_name: str,
 ) -> Dict[str, Any]:
+    if isinstance(forecast := payload.get("forecast_answer"), Mapping):
+        # The forecast of a background job looks like the answer that forecast_generate would have given,
+        # but a short answer about the job has no place for metadata.
+        payload = {**payload, "forecast_answer": apply_public_output_profile(
+            dict(forecast), tool_name="forecast_generate",
+            detail="full" if detail == forecast.get("detail") == "full" else "compact",
+        )}
     if detail == "full":
         return _full_generic_payload(payload, scope=tool_name)
 

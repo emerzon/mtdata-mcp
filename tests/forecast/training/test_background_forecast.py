@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 from pydantic import ValidationError
 
+from mtdata.core._mcp_tools import shape_public_tool_output
 from mtdata.forecast.interface import ForecastResult
 from mtdata.forecast.requests import ForecastGenerateRequest
 from tests.forecast.training._made_up import MadeUp
@@ -40,6 +41,32 @@ def test_job_answers_like_the_request_would_have_without_waiting(tools, market, 
     assert answer["last_observation_time"] == expected["last_observation_time"]
     assert list(answer)[:5] == list(expected)[:5]
     assert set(expected) <= {*answer, "timezone", "source"}
+
+
+def _public(tools, *, detail, detail_of_job):
+    """The same forecast as a direct answer and as that of a job. Its bars are few, and years old."""
+    settings = {"method": "made_up", "detail": detail, "lookback": 380}
+    direct = shape_public_tool_output(tools.generate(**settings), tool_name="forecast_generate", detail=detail)
+    job = tools.wait(task_id=tools.generate(async_mode=True, **settings)["task_id"], detail=detail_of_job)
+    return direct, shape_public_tool_output(job, tool_name="forecast_task_wait", detail=detail_of_job)["forecast_answer"]
+
+
+@pytest.mark.parametrize("detail_of_job", ["compact", "full"])
+def test_public_forecast_of_a_job_has_the_warnings_of_a_direct_one(tools, detail_of_job):
+    direct, answer = _public(tools, detail="compact", detail_of_job=detail_of_job)
+    assert [warning["code"] for warning in answer["warnings"]] == ["history_too_short", "data_stale"]
+    assert answer == {key: value for key, value in direct.items() if key != "source"}
+
+
+def test_full_forecast_in_a_full_answer_has_the_metadata_of_a_direct_one(tools):
+    direct, answer = _public(tools, detail="full", detail_of_job="full")
+    assert answer["meta"]["freshness"] == direct["meta"]["freshness"]
+    assert answer["meta"]["freshness"][0]["status"] == "stale"
+
+
+def test_full_forecast_in_a_short_answer_still_says_that_its_bars_are_old(tools):
+    _, answer = _public(tools, detail="full", detail_of_job="compact")
+    assert "data_stale" in [warning["code"] for warning in answer["warnings"]]
 
 
 def test_fitting_model_answers_at_once(tools):
