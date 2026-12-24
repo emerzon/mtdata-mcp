@@ -22,24 +22,6 @@ CalendarKind = Literal["economic", "earnings", "dividends"]
 CalendarView = Literal["range", "period"]
 
 
-def _stamp_calendar_freshness(payload: Any) -> Any:
-    if not isinstance(payload, dict):
-        return payload
-    if payload.get("success") is False and payload.get("error"):
-        return payload
-    from .finviz.common import _attach_finviz_fetch_timestamp
-
-    out = _attach_finviz_fetch_timestamp(payload)
-    out.setdefault("is_realtime", False)
-    if out.get("data_delayed") is not True and out.get("freshness") != "finviz_delayed":
-        out.setdefault(
-            "freshness_note",
-            "data_fetched_at is retrieval time. Finviz calendar rows are not "
-            "a real-time feed.",
-        )
-    return out
-
-
 @mcp.tool()
 def calendar(
     kind: Annotated[
@@ -316,7 +298,8 @@ def calendar(
                 page=page,
                 detail=detail,
             )
-        return _stamp_calendar_freshness(stamp_provider(payload, provider="finviz"))
+        out = stamp_provider(payload, provider="finviz")
+        return out if out.get("error") else {**out, "is_realtime": False}
 
     return run_logged_operation(
         logger,

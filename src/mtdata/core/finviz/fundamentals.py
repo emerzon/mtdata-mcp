@@ -5,14 +5,12 @@ from typing import (
     Dict,
     List,
     Optional,
+    Sequence,
     Tuple,
-    Union,
 )
 
 from mtdata.core.finviz.common import (
-    _FINVIZ_DELAYED_FRESHNESS,
-    _FINVIZ_DETAIL_ERROR,
-    _FINVIZ_USD_PRICE_CURRENCY,
+    _add_finviz_price_age,
     _append_finviz_warning,
     _attach_finviz_symbol_identity,
     _finviz_error_payload,
@@ -37,7 +35,8 @@ from mtdata.services.finviz.dates import (
 from mtdata.shared.output_contract import normalize_output_verbosity_detail
 from mtdata.shared.schema import DetailLiteral
 
-_FINVIZ_FUNDAMENTAL_CATEGORIES: Dict[str, Tuple[str, ...]] = {
+# The metrics of each section of the profile. The section "all" has every one.
+FUNDAMENTAL_SECTIONS: Dict[str, Tuple[str, ...]] = {
     "summary": (
         "company",
         "sector",
@@ -126,11 +125,6 @@ _FINVIZ_FUNDAMENTAL_CATEGORIES: Dict[str, Tuple[str, ...]] = {
         "employees",
         "ipo",
     ),
-}
-_FINVIZ_FUNDAMENTAL_CATEGORY_ALIASES = {
-    "overview": "summary",
-    "tech": "technical",
-    "valuation_metrics": "valuation",
 }
 # Cells with two numbers, such as "360.83 -5.10%" or "1.11 (0.32%)".
 _FINVIZ_TWO_NUMBER_CELLS = {
@@ -257,194 +251,81 @@ def _add_finviz_52w_quality_flags(
         fundamentals["data_quality_warnings"] = existing
 
 
-def _parse_finviz_fields(fields: Optional[Union[str, list[str]]]) -> Optional[list[str]]:
-    if fields is None:
-        return None
-    if isinstance(fields, str):
-        return [field.strip() for field in fields.split(",") if field.strip()]
-    return [str(field).strip() for field in fields if str(field).strip()]
-
-
-def _parse_finviz_fundamental_categories(
-    category: Any,
-) -> tuple[list[str], str]:
-    category_input = str(category or "summary").strip().lower()
-    parts: list[str] = []
-    for raw_part in category_input.replace(";", ",").split(","):
-        part = raw_part.strip().lower()
-        if not part:
-            continue
-        part = _FINVIZ_FUNDAMENTAL_CATEGORY_ALIASES.get(part, part)
-        if part not in parts:
-            parts.append(part)
-    if not parts:
-        parts = ["summary"]
-    mode = "all" if "all" in parts else ",".join(parts)
-    return parts, mode
-
-
-def _filter_finviz_fundamentals_payload(
-    result: Dict[str, Any],
-    *,
-    detail: str,
-    category: str,
-    fields: Optional[Union[str, list[str]]],
+def _select_finviz_metrics(
+    result: Dict[str, Any], *, sections: Sequence[str], fields: Optional[str], detail: str
 ) -> Dict[str, Any]:
-    cells = result.get("fundamentals")
-    if not isinstance(cells, dict):
-        return result
-
-    detail_mode = normalize_output_verbosity_detail(detail, default="compact")
-    category_input = str(category or "summary").strip().lower()
-    category_parts, category_mode = _parse_finviz_fundamental_categories(category)
-    if str(detail or "compact").strip().lower() not in {"compact", "standard", "summary", "full"}:
-        return _finviz_error_payload(
-            _FINVIZ_DETAIL_ERROR,
-            code="finviz_fundamentals_invalid_detail",
-            operation="finviz_fundamentals",
-            details={"detail": detail},
-        )
-    invalid_categories = [
-        part
-        for part in category_parts
-        if part != "all" and part not in _FINVIZ_FUNDAMENTAL_CATEGORIES
-    ]
-    if invalid_categories:
-        return _finviz_error_payload(
-            (
-                "category must be one of: all, "
-                + ", ".join(sorted(_FINVIZ_FUNDAMENTAL_CATEGORIES))
-                + "."
-            ),
-            code="finviz_fundamentals_invalid_category",
-            operation="finviz_fundamentals",
-            details={"category": category, "invalid": invalid_categories},
-        )
-
-    metrics, names = _read_finviz_metrics(cells)
-    requested_fields = _parse_finviz_fields(fields)
-    missing_fields: list[str] = []
-    if requested_fields is not None:
+    """Name the metrics of a company page and keep those of the sections, or the ones listed in ``fields``."""
+    metrics, names = _read_finviz_metrics(result["fundamentals"])
+    missing: List[str] = []
+    if fields is not None:
+        asked = list(dict.fromkeys(field.strip() for field in fields.split(",") if field.strip()))
         wanted: List[str] = []
-        for field in dict.fromkeys(requested_fields):
+        for field in asked:
             found = [field] if field in metrics else names.get(field.lower(), [])
             wanted += found
             if not found:
-                missing_fields.append(field)
+                missing.append(field)
         if not wanted:
-            error = _finviz_error_payload(
+            return _finviz_error_payload(
                 "fields must contain at least one available Finviz fundamental field.",
                 code="finviz_fundamentals_fields_invalid",
                 operation="finviz_fundamentals",
-                details={"requested_fields": requested_fields, "missing_fields": missing_fields},
+                details={"requested_fields": asked, "missing_fields": missing},
+                valid_values={"fields": sorted(metrics)},
+                remediation=(
+                    "Choose a field from valid_values.fields, or omit fields and use --sections all to see every "
+                    "available metric."
+                ),
             )
-            error["valid_values"] = {"fields": sorted(metrics)}
-            error["remediation"] = (
-                "Choose a field from valid_values.fields, or omit fields and use "
-                "--sections all to see every available metric."
-            )
-            return error
-        category_out = "custom"
-    elif category_mode == "all":
+    elif "all" in sections:
         wanted = list(metrics)
-        category_out = "all"
     else:
-        wanted = [name for part in category_parts for name in _FINVIZ_FUNDAMENTAL_CATEGORIES[part]]
+        wanted = [name for section in sections for name in FUNDAMENTAL_SECTIONS[section]]
         wanted = [name if name in metrics else f"raw_{name}" for name in wanted]
-        category_out = category_mode
 
-    filtered = {name: metrics[name] for name in wanted if name in metrics}
-    selected_count = len(filtered)
-    _add_finviz_large_number_formats(filtered)
-    out = dict(result)
-    out["currency"] = "USD"
-    _add_finviz_52w_quality_flags(
-        filtered,
-        include_diagnostics=detail_mode == "full",
-    )
-    out["fundamentals"] = filtered
-    if filtered.get("data_quality_warnings"):
+    shown = {name: metrics[name] for name in wanted if name in metrics}
+    omitted = len(metrics) - len(shown)
+    _add_finviz_large_number_formats(shown)
+    detail_mode = normalize_output_verbosity_detail(detail, default="compact")
+    out = {**result, "fundamentals": shown, "currency": "USD", "detail": detail_mode}
+    _add_finviz_52w_quality_flags(shown, include_diagnostics=detail_mode == "full")
+    if shown.get("data_quality_warnings"):
         out["trust"] = "degraded"
-    units = _finviz_units(filtered)
+    units = _finviz_units(shown)
     if units:
         out["units"] = units
-    out["detail"] = detail_mode
-    out["category"] = category_out
-    out["freshness"] = _FINVIZ_DELAYED_FRESHNESS
-    out["data_delayed"] = True
-    if "price" in filtered:
-        out["price_source"] = _FINVIZ_DELAYED_FRESHNESS
-        out["price_currency"] = _FINVIZ_USD_PRICE_CURRENCY
-    if category_input != category_mode:
-        out["category_requested"] = category_input
+    _add_finviz_price_age(out, us_shares=True)
     if detail_mode == "full":
-        out["available_field_count"] = len(metrics)
-        out["omitted_field_count"] = len(metrics) - selected_count
-    if missing_fields:
-        out["missing_fields"] = missing_fields
-        out["partial_failure"] = True
-        _append_finviz_warning(
-            out,
-            "Some requested fundamental fields were unavailable and were omitted.",
-        )
+        out |= {"available_field_count": len(metrics), "omitted_field_count": omitted}
+    if missing:
+        out |= {"missing_fields": missing, "partial_failure": True}
+        _append_finviz_warning(out, "Some requested fundamental fields were unavailable and were omitted.")
     return out
 
 
 def finviz_fundamentals(
     symbol: str,
-    detail: DetailLiteral = "compact",  # type: ignore
-    category: str = "summary",
+    sections: Sequence[str] = ("summary",),
     fields: Optional[str] = None,
+    detail: DetailLiteral = "compact",  # type: ignore
 ) -> Dict[str, Any]:
+    """Get the metrics of a US company, such as P/E, EPS, market cap, 52-week range and analyst targets.
+
+    ``sections`` are keys of FUNDAMENTAL_SECTIONS, or "all". ``fields`` picks single metrics instead, by the names of
+    an answer or by Finviz's own labels, separated by commas.
     """
-    Get fundamental data for a US stock symbol.
-    
-    Returns metrics like P/E, EPS, market cap, sector, industry, dividend yield,
-    52-week range, analyst recommendations, and more.
-    
-    Parameters
-    ----------
-    symbol : str
-        US stock ticker or broker-style equity symbol (for example AAPL or
-        AAPL.NAS). The response distinguishes the requested symbol from the
-        normalized Finviz ticker.
-    
-    Returns
-    -------
-    dict
-        Fundamental metrics for the stock. By default this returns a compact
-        summary. ``category="all"`` returns every available metric.
-    
-    Example
-    -------
-    >>> finviz_fundamentals("AAPL")
-    {"success": True, "symbol": "AAPL", "fundamentals": {"pe_ratio": "28.5", ...}}
-    """
+
     def _run() -> Dict[str, Any]:
-        symbol_norm, error = _require_equity_symbol(
-            symbol,
-            tool_name="finviz_fundamentals",
-        )
+        ticker, error = _require_equity_symbol(symbol, tool_name="finviz_fundamentals")
         if error is not None:
             return error
-        result = get_stock_fundamentals(symbol_norm)
-        result = _filter_finviz_fundamentals_payload(
-            result,
-            detail=detail,
-            category=category,
-            fields=fields,
-        )
-        return _attach_finviz_symbol_identity(
-            result,
-            requested_symbol=symbol,
-            finviz_ticker=symbol_norm,
-        )
+        result = get_stock_fundamentals(ticker)
+        if result.get("success"):
+            result = _select_finviz_metrics(result, sections=sections, fields=fields, detail=detail)
+        return _attach_finviz_symbol_identity(result, requested_symbol=symbol, finviz_ticker=ticker)
 
     return _run_logged_tool(
-        "finviz_fundamentals",
-        {"symbol": symbol, "detail": detail, "category": category, "fields": fields},
-        _run,
-        include_equity_session=True,
+        "finviz_fundamentals", {"symbol": symbol, "sections": sections, "fields": fields, "detail": detail}, _run
     )
 
 

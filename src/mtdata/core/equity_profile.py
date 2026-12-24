@@ -64,8 +64,7 @@ def _fetch_finviz_profile(
 
     fund_sections = [item for item in sections if item in _FUNDAMENTAL_SECTIONS]
     if fund_sections:
-        category = "all" if "all" in fund_sections else ",".join(fund_sections)
-        fetch("fundamentals", finviz_impl.finviz_fundamentals, detail=detail, category=category, fields=fields)
+        fetch("fundamentals", finviz_impl.finviz_fundamentals, detail=detail, sections=fund_sections, fields=fields)
     if "description" in sections:
         fetch("description", finviz_impl.finviz_description, detail=detail)
     if "ratings" in sections:
@@ -106,43 +105,12 @@ def _parse_sections(value: Optional[str]) -> tuple[str, ...] | Dict[str, Any]:
     return tuple(parts or _DEFAULT_SECTIONS)
 
 
-def _stamp_equity_profile_observation(
-    payload: Dict[str, Any],
-    *,
-    provider: str,
-) -> Dict[str, Any]:
-    if not isinstance(payload, dict):
-        return payload
-    if payload.get("success") is False or payload.get("error"):
-        return payload
-    if str(provider or "").strip().lower() != "finviz":
-        return payload
-    from .finviz.common import (
-        _FINVIZ_DELAY_MINUTES_MAX,
-        _FINVIZ_DELAY_MINUTES_MIN,
-        _FINVIZ_DELAYED_FRESHNESS,
-        _attach_finviz_fetch_timestamp,
-    )
-
-    out = dict(payload)
-    out.setdefault("freshness", _FINVIZ_DELAYED_FRESHNESS)
-    out.setdefault("data_delayed", True)
-    out.setdefault(
-        "nominal_provider_delay_minutes",
-        {
-            "minimum": _FINVIZ_DELAY_MINUTES_MIN,
-            "maximum": _FINVIZ_DELAY_MINUTES_MAX,
-        },
-    )
-    return _attach_finviz_fetch_timestamp(out, include_equity_session=True)
-
-
 def _profile_section_error(key: str, payload: Any) -> Optional[Dict[str, Any]]:
     if isinstance(payload, dict) and payload:
         if payload.get("error") or payload.get("success", True) is not True or payload.get("status") in ("error", "failed"):
             return {**payload, "success": False, "error": payload.get("error") or f"{key} section failed."}
         if key == "fundamentals":
-            if isinstance(payload.get(key), dict) or ("category" in payload and key not in payload):
+            if isinstance(payload.get(key), dict):
                 return None
         elif key == "description":
             text = payload.get("text", payload.get(key))
@@ -228,7 +196,7 @@ def _compose_profile(
                 "data_fetched_at"
             ):
                 out["data_fetched_at"] = payload["data_fetched_at"]
-    return _stamp_equity_profile_observation(out, provider=provider)
+    return out
 
 
 @mcp.tool()

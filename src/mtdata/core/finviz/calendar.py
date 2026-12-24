@@ -23,9 +23,9 @@ from mtdata.core.finviz.common import (
     _FINVIZ_CALENDAR_LOCAL_TIMEZONE,
     _FINVIZ_CALENDAR_LOCAL_TZ,
     _FINVIZ_NUMERIC_SUFFIX_MULTIPLIERS,
+    _add_finviz_price_age,
     _append_finviz_warning,
     _apply_finviz_pagination_contract,
-    _attach_finviz_delayed_root_metadata,
     _finviz_units_of_rows,
     _format_finviz_large_number,
     _normalize_finviz_output_key,
@@ -1243,7 +1243,7 @@ def finviz_earnings(
         if units:
             out["units"] = units
         if any("price" in row for row in rows):
-            _attach_finviz_delayed_root_metadata(out)
+            _add_finviz_price_age(out, us_shares=True)
             out["price_change_basis"] = "daily_market_move"
         if not result["reports_in_period"]:
             out["message"] = "Finviz lists no reports for this period."

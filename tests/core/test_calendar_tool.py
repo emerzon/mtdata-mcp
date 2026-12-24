@@ -282,17 +282,3 @@ def test_economic_calendar_trade_balance_uses_currency_unit_when_unparseable() -
     assert "previous_value" not in row
 
 
-def test_calendar_success_includes_retrieval_freshness(monkeypatch) -> None:
-    monkeypatch.setattr(
-        "mtdata.core.finviz.run_finviz_calendar",
-        lambda **_kwargs: {"success": True, "items": [{"event": "CPI"}], "count": 1},
-    )
-
-    result = _unwrap(calendar)(kind="economic")
-
-    assert result["success"] is True
-    assert result["data_fetched_at"].endswith("Z")
-    assert "T" in result["data_fetched_at"]
-    assert result["is_realtime"] is False
-
-

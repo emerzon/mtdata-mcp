@@ -15,8 +15,8 @@ from typing import (
 from pydantic import Field
 
 from mtdata.core.finviz.common import (
-    _FINVIZ_DELAYED_FRESHNESS,
     _FINVIZ_USD_PRICE_CURRENCY,
+    _add_finviz_price_age,
     _append_finviz_warning,
     _apply_finviz_pagination_contract,
     _build_tool_contract_meta,
@@ -473,7 +473,6 @@ def _screen_payload(result: Dict[str, Any], *, limit: int, detail: str) -> Dict[
     """Name the cells of the stocks and keep those that matter in the chosen view."""
     detail_mode = normalize_output_verbosity_detail(detail, default="compact")
     rows = [_read_finviz_screen_row(row) for row in result["stocks"]]
-    has_price = any(row.get("price") is not None for row in rows)
     if detail_mode != "full":
         rows = [_compact_finviz_screen_row(row, view=result["view"]) for row in rows]
     out = {key: value for key, value in result.items() if key != "stocks"}
@@ -487,12 +486,12 @@ def _screen_payload(result: Dict[str, Any], *, limit: int, detail: str) -> Dict[
         out, returned=len(rows), limit=result["limit"], page=result["page"], total=result["total"]
     )
     out["detail"] = detail_mode
-    if has_price:
-        out["price_currency"] = _FINVIZ_USD_PRICE_CURRENCY
-        out["price_source"] = _FINVIZ_DELAYED_FRESHNESS
-        out["freshness"] = _FINVIZ_DELAYED_FRESHNESS
+    if rows:
+        _add_finviz_price_age(out, us_shares=True)
     units = _finviz_units_of_rows(rows)
     shown = {key for row in rows for key, value in row.items() if value is not None}
+    if "price" in shown:
+        out["price_currency"] = _FINVIZ_USD_PRICE_CURRENCY
     for key, unit in _SCREEN_UNITS.items():
         if key in shown:
             units[key] = unit
@@ -595,9 +594,4 @@ def finviz_screen(
             return result
         return _screen_payload(result, limit=limit, detail=detail)
 
-    return _run_logged_tool(
-        "finviz_screen",
-        fields,
-        _run,
-        include_equity_session=True,
-    )
+    return _run_logged_tool("finviz_screen", fields, _run)

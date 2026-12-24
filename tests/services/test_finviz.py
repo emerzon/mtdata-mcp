@@ -103,10 +103,6 @@ class TestFinvizTools:
             "price": "delayed_web_quote_not_executable",
         }
         assert result["price_currency_basis"] == "quote_currency"
-        assert result["price_source"] == "finviz_delayed"
-        assert result["freshness"] == "finviz_delayed"
-        assert result["data_quality"] == "delayed"
-        assert result["data_delayed"] is True
         assert result["nominal_provider_delay_minutes"] == {
             "minimum": 15,
             "maximum": 20,
@@ -307,10 +303,6 @@ class TestFinvizTools:
         assert result["performance_format"] == "percent"
         assert result["data_limitations"] == {"performance_periods": ["day"]}
         assert result["price_currency"] == "USD"
-        assert result["price_source"] == "finviz_delayed"
-        assert result["freshness"] == "finviz_delayed"
-        assert result["data_quality"] == "delayed"
-        assert result["data_delayed"] is True
         assert result["nominal_provider_delay_minutes"] == {
             "minimum": 15,
             "maximum": 20,
@@ -491,10 +483,6 @@ class TestFinvizTools:
             "performance_periods": ["day"],
             "contract_identity": "expiry_exchange_and_roll_basis_unavailable",
         }
-        assert result["price_source"] == "finviz_delayed"
-        assert result["freshness"] == "finviz_delayed"
-        assert result["data_quality"] == "delayed"
-        assert result["data_delayed"] is True
         assert result["nominal_provider_delay_minutes"] == {
             "minimum": 15,
             "maximum": 20,
@@ -509,8 +497,6 @@ class TestFinvizTools:
                 "name": "Nasdaq 100",
                 "price": 20100.5,
                 "perf_day_pct": 0.8,
-                "contract_identity_status": "unavailable",
-                "series_basis": "provider_generic_root_unknown",
             }
         ]
 
@@ -561,14 +547,11 @@ class TestFinvizTools:
         result = raw(detail="full")
 
         assert result["detail"] == "full"
-        assert result["data_fetched_at"].endswith("Z")
         assert result["items"] == [
             {
                 "symbol": "NQ",
                 "name": "Nasdaq 100",
                 "perf_day_pct": 0.8,
-                "contract_identity_status": "unavailable",
-                "series_basis": "provider_generic_root_unknown",
             }
         ]
         assert result["performance_format"] == "percent"

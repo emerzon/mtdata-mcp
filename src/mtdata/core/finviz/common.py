@@ -2,11 +2,7 @@
 
 import logging
 import re
-from datetime import (
-    datetime,
-    timedelta,
-    timezone,
-)
+from datetime import datetime
 from decimal import Decimal
 from typing import (
     Any,
@@ -32,7 +28,7 @@ from mtdata.shared.symbols import (
     non_us_venue_suffix,
     normalize_equity_provider_symbol,
 )
-from mtdata.utils.time import format_datetime_utc
+from mtdata.utils.freshness import closed_session_context
 
 logger = logging.getLogger("mtdata.core.finviz")
 
@@ -133,268 +129,43 @@ def _attach_finviz_symbol_identity(
     requested_symbol: Any,
     finviz_ticker: str,
 ) -> Dict[str, Any]:
-    """Expose the provider rewrite without replacing the broker identifier."""
-    if not isinstance(payload, dict):
+    """Name the symbol as it was asked for and the ticker that stands for it, if the two differ."""
+    if str(requested_symbol).strip().upper() == finviz_ticker:
         return payload
-    out = dict(payload)
-    out["requested_symbol"] = str(requested_symbol)
-    out["finviz_ticker"] = finviz_ticker
-    return out
+    return {**payload, "requested_symbol": str(requested_symbol), "finviz_ticker": finviz_ticker}
 
 
-def _finviz_holiday_resolver(
-    country: str,
-    session_dt: Any,
-    exchange: Optional[str],
-) -> tuple[bool, Optional[str]]:
-    from mtdata.shared.market_sessions import exchange_holidays
+def _us_market_state(now: datetime) -> Dict[str, Any]:
+    """Say whether US shares trade, as market_status does, and outside regular hours when they last closed."""
+    from mtdata.core.market_status import _check_market_status
 
-    if not exchange:
-        return False, None
-    holidays = exchange_holidays(str(exchange), session_dt.year)
-    date_key = session_dt.date()
-    if date_key in holidays:
-        return True, str(holidays[date_key])
-    return False, None
+    state = {"market_state": _check_market_status("NYSE", now.astimezone(_FINVIZ_CALENDAR_LOCAL_TZ))["status"]}
+    # Any share with the suffix of the exchange gets its calendar.
+    closure = closed_session_context("SPY.NYSE", now_epoch=now.timestamp())
+    return state | {"latest_completed_session": closure["assumed_closure_start"]} if closure else state
 
 
-def _us_equity_session_context(
-    now_utc: Optional[datetime] = None,
-) -> Dict[str, Any]:
-    """NYSE/NASDAQ session fields for delayed US-equity snapshots."""
-    from mtdata.shared.market_sessions import (
-        MARKET_SESSIONS,
-        is_early_close_session,
-    )
-
-    now = now_utc or finviz_dates.finviz_now()
-    if now.tzinfo is None:
-        now = now.replace(tzinfo=timezone.utc)
-    market = MARKET_SESSIONS["NYSE"]
-    tz = ZoneInfo(str(market["timezone"]))
-    now_local = now.astimezone(tz)
-    country = str(market["country"])
-    exchange = str(market.get("exchange_calendar") or "XNYS")
-    weekday = now_local.weekday()
-    is_holiday, holiday_name = _finviz_holiday_resolver(country, now_local, exchange)
-    early_close = is_early_close_session(
-        market,
-        country,
-        now_local,
-        holiday_resolver=_finviz_holiday_resolver,
-    )
-    open_hour, open_minute = market["open"]
-    close_hour, close_minute = market["close"]
-    if early_close and market.get("early_close"):
-        close_hour, close_minute = market["early_close"]
-    open_time = now_local.replace(
-        hour=open_hour, minute=open_minute, second=0, microsecond=0
-    )
-    close_time = now_local.replace(
-        hour=close_hour, minute=close_minute, second=0, microsecond=0
-    )
-    pre_open = market.get("pre_open")
-    after_hours_close = market.get("after_hours_close")
-    if weekday >= 5:
-        market_state = "closed"
-        market_state_reason = "weekend"
-    elif is_holiday and not early_close:
-        market_state = "closed"
-        market_state_reason = "holiday"
-    elif now_local < open_time:
-        if pre_open:
-            pre_open_time = now_local.replace(
-                hour=pre_open[0], minute=pre_open[1], second=0, microsecond=0
+def _add_finviz_price_age(out: Dict[str, Any], *, us_shares: bool = False) -> None:
+    """Say how old the prices of an answer can be. Finviz names a delay, but not the time of a price."""
+    out["nominal_provider_delay_minutes"] = {"minimum": 15, "maximum": 20}
+    if us_shares:
+        out |= _us_market_state(finviz_dates.finviz_now())
+        if out["market_state"] != "open":
+            _append_finviz_warning(
+                out, "Outside regular US trading hours, prices can be those of latest_completed_session."
             )
-            if now_local >= pre_open_time:
-                market_state = "pre_market"
-                market_state_reason = None
-            else:
-                market_state = "closed"
-                market_state_reason = "overnight"
-        else:
-            market_state = "closed"
-            market_state_reason = "before_open"
-    elif now_local < close_time:
-        market_state = "open"
-        market_state_reason = None
-    elif after_hours_close:
-        after_hours_close_time = now_local.replace(
-            hour=after_hours_close[0],
-            minute=after_hours_close[1],
-            second=0,
-            microsecond=0,
+    if out.get("detail") == "full":
+        out["observation_time_status"] = "provider_timestamp_unavailable"
+        out["observation_time_note"] = (
+            "data_fetched_at is the time of the download. Finviz does not say when a price was observed; the delay is "
+            "the one that it publishes for trading hours."
         )
-        if now_local < after_hours_close_time:
-            market_state = "after_hours"
-            market_state_reason = None
-        else:
-            market_state = "closed"
-            market_state_reason = "overnight"
-    else:
-        market_state = "closed"
-        market_state_reason = "post_close"
-
-    cursor = now_local
-    latest_close = None
-    session_date = None
-    for _ in range(14):
-        day_holiday, _name = _finviz_holiday_resolver(country, cursor, exchange)
-        day_early = is_early_close_session(
-            market,
-            country,
-            cursor,
-            holiday_resolver=_finviz_holiday_resolver,
-        )
-        trading_day = cursor.weekday() < 5 and (not day_holiday or day_early)
-        if trading_day:
-            day_close_hour, day_close_minute = market["close"]
-            if day_early and market.get("early_close"):
-                day_close_hour, day_close_minute = market["early_close"]
-            day_close = cursor.replace(
-                hour=day_close_hour,
-                minute=day_close_minute,
-                second=0,
-                microsecond=0,
-            )
-            if now_local >= day_close:
-                latest_close = day_close
-                session_date = day_close.date()
-                break
-            if market_state == "open":
-                session_date = cursor.date()
-                previous = cursor - timedelta(days=1)
-                for _offset in range(10):
-                    prev_holiday, _prev_name = _finviz_holiday_resolver(
-                        country, previous, exchange
-                    )
-                    prev_early = is_early_close_session(
-                        market,
-                        country,
-                        previous,
-                        holiday_resolver=_finviz_holiday_resolver,
-                    )
-                    if previous.weekday() < 5 and (not prev_holiday or prev_early):
-                        prev_close_hour, prev_close_minute = market["close"]
-                        if prev_early and market.get("early_close"):
-                            prev_close_hour, prev_close_minute = market["early_close"]
-                        latest_close = previous.replace(
-                            hour=prev_close_hour,
-                            minute=prev_close_minute,
-                            second=0,
-                            microsecond=0,
-                        )
-                        break
-                    previous -= timedelta(days=1)
-                break
-        cursor = (cursor - timedelta(days=1)).replace(
-            hour=12, minute=0, second=0, microsecond=0
-        )
-
-    out: Dict[str, Any] = {
-        "observation_age_status": "unknown",
-        "market_state": market_state,
-        "session_venue": exchange,
-        "session_timezone": str(market["timezone"]),
-    }
-    if market_state_reason:
-        out["market_state_reason"] = market_state_reason
-    if holiday_name and market_state_reason == "holiday":
-        out["holiday"] = holiday_name
-    if session_date is not None:
-        out["session_date"] = session_date.isoformat()
-    if latest_close is not None:
-        out["latest_completed_session"] = format_datetime_utc(
-            latest_close.astimezone(timezone.utc)
-        )
-    return out
+        if us_shares:
+            out["session_timezone"] = _FINVIZ_CALENDAR_LOCAL_TIMEZONE
 
 
-def _attach_finviz_equity_session_observation(
-    payload: Dict[str, Any],
-    *,
-    now_utc: Optional[datetime] = None,
-) -> Dict[str, Any]:
-    session = _us_equity_session_context(now_utc)
-    out = dict(payload)
-    for key, value in session.items():
-        out.setdefault(key, value)
-    if session.get("market_state") != "open":
-        warning = {
-            "code": "observation_age_unknown_outside_rth",
-            "market_state": session.get("market_state"),
-            "message": (
-                "Finviz's 15-20 minute delay is a published nominal window, "
-                "not a measured observation age. Outside regular US cash hours "
-                "the displayed price may be the regular close or an older session."
-            ),
-        }
-        out.setdefault("observation_age_warning", warning)
-        _append_finviz_warning(out, warning["message"])
-    return out
-
-
-def _attach_finviz_fetch_timestamp(
-    payload: Dict[str, Any],
-    *,
-    include_equity_session: bool = False,
-) -> Dict[str, Any]:
-    if "error" in payload or payload.get("success") is False:
-        return payload
-    out = dict(payload)
-    fetched_at = finviz_dates.finviz_now()
-    out.setdefault("data_fetched_at", format_datetime_utc(fetched_at))
-    rows = out.get("items")
-    delayed_values = bool(
-        out.get("data_delayed") is True
-        or out.get("price_source") == _FINVIZ_DELAYED_FRESHNESS
-        or out.get("freshness") == _FINVIZ_DELAYED_FRESHNESS
-        or (
-            isinstance(rows, list)
-            and any(
-                isinstance(row, dict) and row.get("data_delayed") is True
-                for row in rows
-            )
-        )
-    )
-    if delayed_values:
-        out.setdefault("observation_time_status", "provider_timestamp_unavailable")
-        out.setdefault("observation_age_status", "unknown")
-        out.setdefault(
-            "nominal_provider_delay_minutes",
-            {
-                "minimum": _FINVIZ_DELAY_MINUTES_MIN,
-                "maximum": _FINVIZ_DELAY_MINUTES_MAX,
-            },
-        )
-        out.setdefault(
-            "observation_time_note",
-            "data_fetched_at is transport time. Finviz does not provide the "
-            "observation timestamp, so no observation instant or window is inferred. "
-            "nominal_provider_delay_minutes is the published 15-20 minute delay, "
-            "not a measured age, and does not bound quote age outside regular hours.",
-        )
-        if include_equity_session:
-            out = _attach_finviz_equity_session_observation(out, now_utc=fetched_at)
-    return out
-
-
-def _run_logged_tool(
-    operation: str,
-    fields: Dict[str, Any],
-    fn: Callable[[], Dict[str, Any]],
-    *,
-    include_equity_session: bool = False,
-) -> Dict[str, Any]:
-    return run_logged_operation(
-        logger,
-        operation=operation,
-        func=lambda: _attach_finviz_fetch_timestamp(
-            fn(),
-            include_equity_session=include_equity_session,
-        ),
-        **fields,
-    )
+def _run_logged_tool(operation: str, fields: Dict[str, Any], fn: Callable[[], Dict[str, Any]]) -> Dict[str, Any]:
+    return run_logged_operation(logger, operation=operation, func=fn, **fields)
 
 
 _FINVIZ_MARKET_KEY_ALIASES = {"perf_half": "perf_half_year"}
@@ -516,10 +287,6 @@ _FINVIZ_DETAIL_ERROR = (
     "detail must be one of: compact, standard, summary, full. "
     "Finviz standard/summary output uses the compact shape."
 )
-_FINVIZ_DELAYED_FRESHNESS = "finviz_delayed"
-_FINVIZ_DELAY_MINUTES_MIN = 15
-_FINVIZ_DELAY_MINUTES_MAX = 20
-_FINVIZ_DELAYED_DATA_QUALITY = "delayed"
 _FINVIZ_PERFORMANCE_RANK_BY = {
     "5min": "perf_5min_pct",
     "hour": "perf_hour_pct",
@@ -831,20 +598,6 @@ def _compact_finviz_screen_row(
     return out
 
 
-def _attach_finviz_delayed_root_metadata(out: Dict[str, Any]) -> None:
-    out["price_source"] = _FINVIZ_DELAYED_FRESHNESS
-    out["freshness"] = _FINVIZ_DELAYED_FRESHNESS
-    out["data_quality"] = _FINVIZ_DELAYED_DATA_QUALITY
-    out["data_delayed"] = True
-    out.setdefault(
-        "nominal_provider_delay_minutes",
-        {
-            "minimum": _FINVIZ_DELAY_MINUTES_MIN,
-            "maximum": _FINVIZ_DELAY_MINUTES_MAX,
-        },
-    )
-
-
 def _finviz_units(names: Iterable[str]) -> Dict[str, str]:
     """Units of the named metrics, for those whose name does not say it."""
     return {
@@ -1017,8 +770,8 @@ def _normalize_finviz_market_payload(  # noqa: C901
     if has_price and rows_key == "pairs":
         out["price_currency_basis"] = "quote_currency"
         _append_finviz_warning(out, _FINVIZ_FOREX_DELAYED_PRICE_WARNING)
-    if has_price or rows_key == "futures":
-        _attach_finviz_delayed_root_metadata(out)
+    if rows:
+        _add_finviz_price_age(out)
     if symbol_filter_norm is not None and not rows:
         market = {"pairs": "forex", "coins": "crypto", "futures": "futures"}[rows_key]
         _append_finviz_warning(out, f"No Finviz {market} row matched symbol {symbol_filter_norm}.")
@@ -1027,9 +780,6 @@ def _normalize_finviz_market_payload(  # noqa: C901
         if rows and rows[0].get("symbol") not in (None, ""):
             out["provider_symbol"] = out["symbol"] = str(rows[0]["symbol"])
     if rows_key == "futures":
-        for row in output_rows:
-            row["contract_identity_status"] = "unavailable"
-            row["series_basis"] = "provider_generic_root_unknown"
         _append_finviz_warning(out, _FINVIZ_FUTURES_DELAYED_WARNING)
     out["performance_format"] = "percent"
     if rank_field is not None:

@@ -154,7 +154,6 @@ def test_a_row_shows_day_session_and_the_delayed_price(site, new_york):
             "volume": 2_298_437,
         }
     ]
-    assert result["price_source"] == "finviz_delayed" and result["data_delayed"] is True
     assert result["price_change_basis"] == "daily_market_move"
     assert result["units"] == {"price_change_pct": "percent (1.0 = 1%)"}
     assert "--start 2026-12-21 --end 2026-12-27" in result["hint"]

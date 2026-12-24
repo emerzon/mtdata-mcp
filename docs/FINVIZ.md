@@ -108,10 +108,9 @@ mtdata-cli equity_profile AAPL --sections valuation,ownership --json
 
 `--sections` and `--detail` are independent: `sections=all` returns every
 metric of the page in compact, too. Several fundamental slices
-(`valuation,ownership`) return the **union** of those field groups, not the
-full `category=all` dump. One slice returns that payload plus
-`providers_used`. Extra slices nest under `fundamentals`, `description`,
-`ratings`, `peers`, and `insider`.
+(`valuation,ownership`) return the fields of all of them. Fundamentals are at
+`fundamentals`; the other slices are at `description`, `ratings`, `peers`, and
+`insider`.
 
 Percentage metrics are JSON numbers on the `1.0 = 1%` scale and carry
 `units`. Finviz gives next year's earnings per share (EPS) twice: what
@@ -249,9 +248,8 @@ return a complete command for requesting futures context explicitly.
 Forex, crypto, and futures rows share one schema: the delayed `price`, and
 `perf_*_pct` as percent (`1.0 = 1%`). Quarter and half-year horizons are
 `perf_quarter_pct` and `perf_half_year_pct`. Check `units` and
-`performance_format`. Futures rows do not say which contract they stand for
-(`contract_identity_status=unavailable`), and rate futures such as `10Y` show
-a yield as their price.
+`performance_format`. Futures rows do not say which contract they stand for,
+and rate futures such as `10Y` show a yield as their price.
 
 ---
 
@@ -275,16 +273,13 @@ market views. Full contract: [NEWS.md](NEWS.md).
 
 ### Delay and throttling
 
-Finviz states a nominal 15–20 minute delay. Rows expose
-`nominal_provider_delay_minutes_min` / `nominal_provider_delay_minutes_max`;
-the payload root uses `nominal_provider_delay_minutes` plus
-`observation_time_status=provider_timestamp_unavailable` and
-`observation_age_status=unknown`. That range is the provider’s published
-window, not a measured observation age. Equity snapshots also add NYSE
-`market_state`, `session_date`, and `latest_completed_session` from the
-exchange calendar. Outside regular hours a structured
-`observation_age_warning` makes it explicit that the 15–20 minute window
-does not bound quote age.
+Finviz prices are 15 to 20 minutes old by its own account
+(`nominal_provider_delay_minutes`). It never says when a price was observed;
+`data_fetched_at` is only the time of the download. For US shares the answer
+therefore also has the `market_state` of the New York Stock Exchange: `open`,
+`pre_market`, `after_hours`, or `closed`. Unless it is `open`, a price can be
+that of the last regular close, whose time is `latest_completed_session`, and a
+warning says so.
 
 Finviz limits how often it can be asked. mtdata therefore loads a page only
 once for all sections of a company, and keeps what it has read for a minute:
