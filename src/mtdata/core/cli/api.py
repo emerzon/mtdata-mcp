@@ -139,8 +139,7 @@ def _invoke_cli_tool_function(
             request_id,
         )
 
-    warning_texts: List[str] = []
-    seen: set[str] = set()
+    library_warnings: List[Dict[str, str]] = []
     for record in warning_records:
         category = getattr(record, "category", Warning)
         if isinstance(category, type) and issubclass(
@@ -158,32 +157,15 @@ def _invoke_cli_tool_function(
         # multiline values that are needlessly expensive for agents to parse.
         # Preserve the warning message itself as a compact, path-free string.
         text = " ".join(str(getattr(record, "message", "")).split())
-        if not text or text in seen:
-            continue
-        seen.add(text)
-        warning_texts.append(text)
+        warning = {"code": "library_warning", "message": text}
+        if text and warning not in library_warnings:
+            library_warnings.append(warning)
 
-    if warning_texts:
-        if isinstance(result, dict):
-            out = dict(result)
-            combined: List[str] = []
-            existing = out.get("warnings")
-            if isinstance(existing, list):
-                for item in existing:
-                    item_text = str(item).strip()
-                    if item_text and item_text not in combined:
-                        combined.append(item_text)
-            elif isinstance(existing, str):
-                existing_text = existing.strip()
-                if existing_text:
-                    combined.append(existing_text)
-            for item in warning_texts:
-                if item not in combined:
-                    combined.append(item)
-            out["warnings"] = combined
-            result = out
-        else:
-            result = {"success": True, "data": result, "warnings": warning_texts}
+    if library_warnings:
+        if not isinstance(result, dict):
+            result = {"success": True, "data": result}
+        own = result.get("warnings") or []
+        result = {**result, "warnings": [*([own] if isinstance(own, str) else own), *library_warnings]}
 
     if isinstance(result, dict) and _result_has_tool_error(result):
         result = normalize_error_payload(

@@ -1273,8 +1273,7 @@ class TestMain:
         assert "stdout noise" not in out.out
         assert "stderr noise" not in out.err
         assert "ok: true" in out.out
-        assert "warnings[1]:" in out.out
-        assert "runtime warning" in out.out
+        assert "warnings[1]{code,message}:\n  library_warning,runtime warning\n" in out.out
 
     @patch("mtdata.core.cli.api.discover_tools")
     def test_cli_ignores_deprecation_warnings_in_structured_output(
@@ -1335,7 +1334,9 @@ class TestMain:
 
         assert result == 0
         payload = json.loads(capsys.readouterr().out)
-        assert payload["warnings"] == ["optimizer input is poorly scaled"]
+        assert payload["warnings"] == [
+            {"code": "library_warning", "message": "optimizer input is poorly scaled"}
+        ]
 
     @patch("mtdata.core.cli.api.discover_tools")
     def test_cli_ignores_import_warnings_in_structured_output(

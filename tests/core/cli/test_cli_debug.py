@@ -10,6 +10,7 @@ import logging
 import os
 import sys
 import types
+import warnings
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Literal, Optional, Tuple, Union
 from unittest.mock import MagicMock, call, patch
@@ -150,3 +151,18 @@ def test_cli_finish_log_matches_exit_predicate(caplog) -> None:
         "event=finish" in record.message and "success=False" in record.message
         for record in caplog.records
     )
+
+
+def test_warnings_of_libraries_leave_those_of_the_tool_as_they_are() -> None:
+    from mtdata.core.cli.api import _invoke_cli_tool_function
+
+    stale = {"code": "stale_position_quotes", "message": "Some quotes are stale.", "stale_tickets": [1, 2]}
+
+    def tool() -> dict:
+        for _ in range(2):
+            warnings.warn("The fit did not converge.", RuntimeWarning)
+        return {"success": True, "warnings": [stale]}
+
+    result = _invoke_cli_tool_function(tool, args=argparse.Namespace(), cmd_name="fit", kwargs={})
+
+    assert result["warnings"] == [stale, {"code": "library_warning", "message": "The fit did not converge."}]
