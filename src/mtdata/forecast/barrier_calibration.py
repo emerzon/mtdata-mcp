@@ -27,24 +27,12 @@ from .common import (
     next_times_from_last,
     uses_standard_weekend_projection,
 )
+from .monte_carlo import fit_garch_model
 
 GBM_METHODS = frozenset({"mc_gbm", "mc_gbm_bb"})
 DEFAULT_DRIFT_SHRINKAGE = 0.75
 # Weight of the previous estimate after each bar: an average age of 100 bars.
 ADAPTIVE_DECAY = 0.99
-
-
-def _garch_sigma(returns: np.ndarray) -> float:
-    if len(returns) < 50:
-        raise ValueError("GARCH volatility needs at least 50 returns.")
-    try:
-        from arch import arch_model
-    except ImportError as exc:
-        raise ValueError("GARCH volatility requires arch.") from exc
-    fit = arch_model(100 * returns, mean="Constant", p=1, q=1).fit(disp="off")
-    if fit.convergence_flag:
-        raise ValueError("GARCH estimation did not converge.")
-    return math.sqrt(float(fit.forecast(horizon=1).variance.iloc[-1, 0])) / 100
 
 
 def _time_of_day_slots(
@@ -117,7 +105,8 @@ def _volatility_estimate(mode: str, returns: np.ndarray, decay: float) -> float:
     if mode == "robust":
         return float(np.median(abs(returns - np.median(returns)))) * 1.4826022185
     if mode == "garch":
-        return _garch_sigma(returns)
+        fitted, scale = fit_garch_model(returns)
+        return math.sqrt(float(fitted.forecast(horizon=1, reindex=False).variance.iloc[-1, 0])) / scale
     if mode == "ewma":
         weights = decay ** np.arange(len(returns) - 1, -1, -1)
         center = np.average(returns, weights=weights)

@@ -30,6 +30,7 @@ except Exception:  # pragma: no cover - defensive fallback
     _SklearnConvergenceWarning = Warning
 
 from ..utils.coercion import coerce_finite_float
+from .volatility_models import fit_garch, garch_scale
 
 HmmSimulationValue = Union[np.ndarray, str]
 
@@ -872,6 +873,26 @@ def simulate_jump_diffusion_mc(
     }
 
 
+def fit_garch_model(returns: np.ndarray, *, p: int = 1, q: int = 1) -> Tuple[Any, float]:
+    """Fit a GARCH model with a constant mean. Returns it and the factor that its returns were scaled by."""
+    try:
+        from arch import arch_model
+    except ImportError as exc:
+        raise ImportError("GARCH models need the 'arch' package.") from exc
+    if len(returns) < 50 or not np.any(returns):
+        raise ValueError("GARCH models need at least 50 returns of a price that moves.")
+    scale = garch_scale(returns)
+    fitted = fit_garch(arch_model, returns * scale, "garch", mean="Constant", p=p, q=q, dist="normal")
+    if fitted.convergence_flag:
+        # At the border of stable models the search often stops without being sure. It was
+        # right if a second one from there gains less than a point of log-likelihood.
+        first = fitted
+        fitted = first.model.fit(starting_values=first.params, disp="off", show_warning=False)
+        if fitted.convergence_flag and not fitted.loglikelihood - first.loglikelihood < 1:
+            raise ValueError("The GARCH model could not be fitted to these returns. Use another method or other bars.")
+    return fitted, scale
+
+
 def simulate_garch_mc(
     prices: np.ndarray,
     horizon: int,
@@ -881,31 +902,10 @@ def simulate_garch_mc(
     q_order: int = 1,
     price_drift: Optional[float] = None,
 ) -> Dict[str, np.ndarray]:
-    """Fit GARCH(p,q) model and simulate forward paths.
-    
-    Requires 'arch' package.
-    """
-    try:
-        from arch import arch_model
-    except ImportError:
-        raise ImportError("The 'arch' library is required for GARCH simulations.")
-
+    """Fit a GARCH(p,q) model and simulate forward paths."""
     _, rets, last_price = _prepare_simulation_history(prices, "garch")
-    
-    # Scale returns for numerical stability (common practice with GARCH)
-    scale = 100.0
-    rets_scaled = rets * scale
-    
-    # Fit GARCH(p,q)
-    # Use Mean='Zero' assuming daily drift is negligible compared to vol for short horizons,
-    # or 'Constant' to capture drift. Let's use Constant.
-    am = arch_model(rets_scaled, vol='GARCH', p=p_order, q=q_order, dist='normal', mean='Constant')
-    
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        # disp='off' prevents printing convergence info
-        res = am.fit(disp='off', show_warning=False)
-    
+    res, scale = fit_garch_model(rets, p=p_order, q=q_order)
+
     # Forecast via simulation
     # 'simulations' arg is number of paths
     sim_rng = np.random.RandomState(int(seed) if seed is not None else 42)

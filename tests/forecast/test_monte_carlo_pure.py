@@ -12,6 +12,7 @@ from mtdata.forecast.monte_carlo import (
     _normalize_probability_vector,
     _normalize_transition_matrix,
     _safe_log,
+    fit_garch_model,
     fit_gaussian_mixture_1d,
     gbm_single_barrier_upcross_prob,
     simulate_bootstrap_mc,
@@ -431,6 +432,8 @@ def test_simulate_garch_mc_uses_canonical_arch_model_keywords(monkeypatch):
         class _Model:
             def fit(self, disp='off', show_warning=False):
                 class _Result:
+                    convergence_flag = 0
+
                     def forecast(self, horizon, method, simulations, rng, random_state, reindex):
                         values = np.zeros((1, simulations, horizon), dtype=float)
                         return SimpleNamespace(simulations=SimpleNamespace(values=values))
@@ -459,6 +462,8 @@ def test_simulate_garch_mc_raises_when_forecast_has_no_simulations(monkeypatch):
         class _Model:
             def fit(self, disp='off', show_warning=False):
                 class _Result:
+                    convergence_flag = 0
+
                     def forecast(self, **_forecast_kwargs):
                         return SimpleNamespace(simulations=None)
 
@@ -602,3 +607,34 @@ def test_price_drift_sets_only_how_fast_the_average_price_grows(simulate):
     np.testing.assert_allclose(prices[-1] * np.exp(np.cumsum(fixed["return_paths"], axis=1)), paths)
     factor = paths / free["price_paths"]
     np.testing.assert_allclose(factor, np.broadcast_to(factor[0], factor.shape))
+
+
+@pytest.mark.parametrize("sigma", [0.00005, 0.002, 0.03])
+def test_garch_volatility_fits_the_returns_whatever_their_size(sigma):
+    """On M1 bars of a currency pair, the simulated moves were up to 100 times too large or too small."""
+    pytest.importorskip("arch")
+    for seed in range(5):
+        prices = 1.1 * np.exp(np.cumsum(np.random.default_rng(seed).normal(0, sigma, 2000)))
+        paths = simulate_garch_mc(prices, horizon=12, n_sims=1000, seed=1)["return_paths"]
+        assert paths.std() == pytest.approx(sigma, rel=0.25)
+
+
+def test_a_garch_model_that_was_not_found_is_an_error(monkeypatch):
+    class _Model:
+        def fit(self, starting_values=None, **settings):
+            # The second search still improves the first one by far.
+            return SimpleNamespace(convergence_flag=8, model=self, params=[1], loglikelihood=100.0 if starting_values else 0.0)
+
+    fake_arch = ModuleType("arch")
+    fake_arch.arch_model = lambda returns, **settings: _Model()
+    monkeypatch.setitem(sys.modules, "arch", fake_arch)
+    returns = np.random.default_rng(1).normal(0, 0.001, 200)
+    with pytest.raises(ValueError, match="could not be fitted"):
+        fit_garch_model(returns)
+    # A search that merely is not sure, but finds nothing better, was right.
+    monkeypatch.setattr(_Model, "fit", lambda self, **settings: SimpleNamespace(
+        convergence_flag=8, model=self, params=[1], loglikelihood=100.0,
+    ))
+    assert fit_garch_model(returns)[0].loglikelihood == 100
+    with pytest.raises(ValueError, match="at least 50 returns"):
+        fit_garch_model(returns[:49])
