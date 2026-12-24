@@ -552,8 +552,8 @@ def _resolve_release_regions(
     if not country and not currency:
         return None, None
     names = {"USA": "US", "UK": "GB"}
-    for code, (name, _money) in RELEASE_REGIONS.items():
-        names |= {code: code, name.replace(" ", "").upper(): code}
+    for code, (name, money) in RELEASE_REGIONS.items():
+        names |= {code: code, money: code, name.replace(" ", "").upper(): code}
     wanted_code = names.get(re.sub(r"[^A-Z]", "", str(country or "").upper()))
     wanted_money = str(currency or "").strip().upper()
     if country and wanted_code is None:

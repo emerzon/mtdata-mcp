@@ -47,7 +47,10 @@ def week(site, new_york):
     return {"start": "2026-12-21", "end": "2026-12-25"}
 
 
-@pytest.mark.parametrize("filters", [{}, {"currency": "USD"}, {"country": "US"}, {"country": "United States"}, {"country": "USA", "currency": "usd"}])
+@pytest.mark.parametrize(
+    "filters",
+    [{}, {"currency": "USD"}, {"country": "US"}, {"country": "United States"}, {"country": "USD"}, {"country": "USA", "currency": "usd"}],
+)
 def test_a_us_filter_keeps_every_us_release_in_order_of_time(week, filters):
     result = releases(**week, **filters)
     assert names(result) == [event for _ticker, event, _date, _importance in WEEK]
