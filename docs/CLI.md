@@ -886,10 +886,7 @@ time controls, and order. The cursor freezes the first page's exact UTC bounds
 and expires after one hour; start a fresh query after expiration. Offset and
 page-number inputs are not supported because relative windows and changing
 account history make them unstable.
-Use `--magic` to isolate one strategy on shared accounts. The
-`trade_history --column-style humanized` option applies display labels in TOON
-and other table renderers. JSON item keys, `units`, and `--output-fields`
-paths stay canonical snake_case at every detail level, including `--detail full`.
+Use `--magic` to isolate one strategy on shared accounts.
 `--detail summary` returns period aggregates (counts, net P&L for deals, period
 bounds) without a row tape.
 For deal history and journals, `--side buy|sell` filters the execution

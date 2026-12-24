@@ -400,10 +400,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("trade_execution_quality", "min_sample"): (
         "Minimum eligible fills required for sufficient execution-quality evidence."
     ),
-    ("trade_history", "column_style"): (
-        "Display labels for TOON/table output: snake_case or humanized. JSON "
-        "item keys, units, and output_fields paths stay snake_case."
-    ),
     ("market_microstructure_analyze", "max_ticks"): (
         "Maximum raw ticks retained for microstructure analysis."
     ),

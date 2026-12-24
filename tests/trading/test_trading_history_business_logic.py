@@ -689,7 +689,6 @@ def test_trade_history_full_detail_uses_normalized_deal_items() -> None:
         }
     ]
     assert out["request_echo"]["history_kind"] == "deals"
-    assert out["request_echo"]["column_style"] == "snake_case"
     assert out["units"] == {"volume": "broker_lot"}
 
 
@@ -711,36 +710,6 @@ def test_trade_history_full_detail_uses_top_level_timezone_only() -> None:
     assert out["timezone"] == "UTC"
     assert "timezone" not in out["items"][0]
     assert "deal_details" not in out["items"][0]
-
-
-def test_trade_history_full_detail_keeps_canonical_json_keys_when_humanized() -> None:
-    out = normalize_trade_history_output(
-        [
-            {
-                "ticket": 11,
-                "order": 22,
-                "time": "2024-01-01 12:00:00",
-                "symbol": "EURUSD",
-                "volume": 0.5,
-                "price": 1.2345,
-                "entry_label": "Out",
-                "comment": "closed",
-            }
-        ],
-        request=TradeHistoryRequest(
-            history_kind="deals",
-            detail="full",
-            column_style="humanized",
-        ),
-    )
-
-    assert out["items"][0]["deal_ticket"] == 11
-    assert out["items"][0]["symbol"] == "EURUSD"
-    assert out["items"][0]["comment"] == "closed"
-    assert "Deal Ticket" not in out["items"][0]
-    assert out["units"] == {"volume": "broker_lot"}
-    assert "normalized_items" not in out
-    assert out["request_echo"]["column_style"] == "humanized"
 
 
 def test_trade_history_full_detail_uses_normalized_order_items() -> None:
@@ -835,7 +804,7 @@ def test_trade_history_summary_aggregates_without_row_tape() -> None:
     assert out["units"]["net_pnl"] == "account_currency"
 
 
-def test_trade_history_compact_humanized_keeps_canonical_json_keys() -> None:
+def test_trade_history_compact_names_the_times_of_an_order() -> None:
     out = normalize_trade_history_output(
         [
             {
@@ -851,16 +820,13 @@ def test_trade_history_compact_humanized_keeps_canonical_json_keys() -> None:
         request=TradeHistoryRequest(
             history_kind="orders",
             detail="compact",
-            column_style="humanized",
         ),
     )
 
     assert out["items"][0]["placed_time"] == "2024-01-01 12:00:00"
     assert out["items"][0]["done_time"] == "2024-01-01 12:05:00"
     assert out["items"][0]["volume_initial"] == 1.0
-    assert out["column_style"] == "humanized"
     assert "time_setup" not in out["items"][0]
-    assert "Placed Time" not in out["items"][0]
     assert "normalized_items" not in out
 
 

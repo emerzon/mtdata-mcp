@@ -427,17 +427,8 @@ class TradeHistoryRequest(_SideNormalizedRequest):
     detail: DetailLiteral = Field(
         default="compact",
         description=(
-            "Response detail level. Compact returns a page of snake_case rows; "
-            "summary returns period aggregates without a row tape; full expands "
-            "raw MT5 attributes. JSON keys stay snake_case at every detail level."
-        ),
-    )
-    column_style: Literal["snake_case", "humanized"] = Field(
-        default="snake_case",
-        description=(
-            "Display label style for TOON/table renderers. JSON and "
-            "output_fields paths stay canonical snake_case; humanized only "
-            "renames columns in display output."
+            "Response detail level. Compact returns a page of rows; "
+            "summary returns period aggregates without rows; full adds the raw MT5 attributes."
         ),
     )
     start: Optional[str] = None

@@ -447,17 +447,9 @@ def _render_cli_result(result: Any, *, args: Any, cmd_name: str) -> Any:
         contract_state=resolve_output_contract(args),
         output_fields=getattr(args, "output_fields", None),
     )
-    fmt = _resolve_cli_formatter(args)
-    display = result
-    if (cmd_name == "trade_history" and fmt != CLI_FORMAT_JSON
-            and getattr(args, "column_style", None) == "humanized"
-            and isinstance(result, dict) and isinstance(result.get("items"), list)):
-        from ...shared.trade_history_output import humanize_trade_history_items
-
-        display = {**result, "items": humanize_trade_history_items(result["items"])}
     output = _format_result_for_cli(
-        display,
-        fmt=fmt,
+        result,
+        fmt=_resolve_cli_formatter(args),
         precision=getattr(args, "precision", None),
     )
     if output:

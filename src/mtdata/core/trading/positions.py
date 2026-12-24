@@ -985,9 +985,6 @@ def _trade_history_request_echo(request: Any, *, history_kind: Any) -> Dict[str,
     echo: Dict[str, Any] = {}
     if history_kind is not None:
         echo["history_kind"] = history_kind
-    column_style = getattr(request, "column_style", None)
-    if column_style is not None:
-        echo["column_style"] = column_style
     for field in (
         "start",
         "end",
@@ -1120,7 +1117,6 @@ def _finalize_trade_history_items(
         if isinstance(item, dict) and item.get("timezone"):
             timezone_label = str(item["timezone"])
             break
-    # JSON keeps canonical snake_case keys; TOON applies humanized labels.
     if include_request_metadata:
         out["items"] = [
             _full_trade_history_row(item, history_kind=history_kind)
@@ -1198,9 +1194,6 @@ def normalize_trade_history_output(
     else:
         if history_kind is not None:
             out["history_kind"] = history_kind
-        column_style = getattr(request, "column_style", None)
-        if column_style is not None:
-            out["column_style"] = column_style
     if out.get("success") is True:
         out.setdefault("timezone", timezone_label)
         _attach_trade_volume_units(out)
