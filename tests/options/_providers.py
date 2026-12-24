@@ -117,8 +117,9 @@ class OptionMarket:
         quote = {
             "symbol": request.path.rsplit("/", 1)[-1], "quoteType": "INDEX" if self.kind == "index" else "EQUITY",
             "regularMarketPrice": self.spot, "regularMarketTime": int(self._seconds_ago(self.spot_age)),
-            "currency": "USD", "marketState": "REGULAR", "exchange": "NMS", "fullExchangeName": "NasdaqGS", "exchangeDataDelayedBy": 0,
-            "exchangeTimezoneName": "America/New_York", "quoteSourceName": "Nasdaq Real Time Price", **self.yahoo_quote,
+            "currency": "USD", "marketState": "REGULAR", "exchange": "NMS", "fullExchangeName": "NasdaqGS",
+            "exchangeDataDelayedBy": 0, "exchangeTimezoneName": "America/New_York",
+            "quoteSourceName": "Nasdaq Real Time Price", **self.yahoo_quote,
         }
         options = [{"expirationDate": epoch(chosen), "calls": rows["call"], "puts": rows["put"]}]
         result = {"expirationDates": [epoch(day) for day in listed], "quote": quote, "options": options}
