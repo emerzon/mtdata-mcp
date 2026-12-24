@@ -608,7 +608,6 @@ class TestFinvizTools:
             ("AAPL.NAS", "AAPL"),
             ("MSFT.O", "MSFT"),
             ("NVDA.TQ", "NVDA"),
-            ("AAPL.L", "AAPL"),
         ):
             symbol, error = _normalize_equity_symbol(
                 raw_symbol,

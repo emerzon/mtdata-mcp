@@ -19,7 +19,8 @@ from mtdata.shared.output_contract import (
 
 from ..shared.schema import DetailLiteral
 from ..shared.symbols import (
-    EQUITY_BROKER_SUFFIXES,
+    NON_US_VENUE_SUFFIXES,
+    US_LISTING_SUFFIXES,
     is_probably_crypto_symbol,
     is_probably_forex_symbol,
 )
@@ -108,55 +109,6 @@ _OPTIONS_CHAIN_SORT_BY = (
     "volume",
     "moneyness_pct",
 )
-# Documented MT5 US-listing suffixes, excluding L (London Stock Exchange).
-_OPTIONS_US_LISTING_SUFFIXES = frozenset(EQUITY_BROKER_SUFFIXES - {"L"})
-# Venue suffixes that identify a non-US listing. These must not be stripped
-# and must not be rewritten to a different country's underlier.
-_OPTIONS_NON_US_VENUE_SUFFIXES = frozenset(
-    {
-        "L",
-        "LSE",
-        "LON",
-        "TO",
-        "CN",
-        "PA",
-        "BE",
-        "DE",
-        "HA",
-        "HM",
-        "DU",
-        "MU",
-        "SW",
-        "VX",
-        "MI",
-        "MA",
-        "MC",
-        "AS",
-        "LS",
-        "ST",
-        "CO",
-        "HE",
-        "OL",
-        "IC",
-        "IR",
-        "HK",
-        "AX",
-        "NZ",
-        "KS",
-        "KQ",
-        "SS",
-        "SZ",
-        "TW",
-        "TWO",
-        "SI",
-        "BO",
-        "NS",
-        "SA",
-        "MX",
-        "JO",
-        "TA",
-    }
-)
 _OPTIONS_SYMBOL_PATTERN = re.compile(r"^[A-Z0-9^][A-Z0-9.^=_/-]{0,63}$")
 _OPTIONS_EXPIRATION_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _OPTIONS_PROVIDER_SYMBOL_ALIASES = {
@@ -197,9 +149,9 @@ def _normalize_options_underlier(normalized: str) -> tuple[Optional[str], Option
     match = re.fullmatch(r"(.+)[._-]([A-Z0-9]+)", without_session)
     if match is not None:
         root, suffix = match.group(1), match.group(2)
-        if suffix in _OPTIONS_NON_US_VENUE_SUFFIXES:
+        if suffix in NON_US_VENUE_SUFFIXES:
             return None, _options_unsupported_venue_error(normalized, suffix)
-        if suffix in _OPTIONS_US_LISTING_SUFFIXES:
+        if suffix in US_LISTING_SUFFIXES:
             without_session = root
     if re.fullmatch(r"[A-Z0-9]{1,6}[./][A-Z]", without_session):
         without_session = without_session[:-2] + "-" + without_session[-1]

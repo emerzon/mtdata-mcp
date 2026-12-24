@@ -1,5 +1,9 @@
 """The page of a company on a stand-in site, read by finvizfinance itself."""
 
+import pytest
+
+from mtdata.core.equity_profile import equity_profile
+from mtdata.core.news import news
 from mtdata.services.finviz import (
     get_stock_description,
     get_stock_fundamentals,
@@ -59,3 +63,21 @@ def test_the_other_parts_of_the_page(site):
     assert (rating["Status"], rating["Outer"], rating["Rating"], rating["Price"]) == (
         "Downgrade", "Loop Capital", "Buy → Hold", "$330",
     )  # fmt: skip
+
+
+@pytest.mark.parametrize("symbol", ["TSCO.L", "ba.l", "RR.L", "MC.PA", "SAN.PA", "SAP.DE", "SHOP.TO", "7203_T.L-24"])
+@pytest.mark.parametrize("tool, arguments", [(equity_profile, {}), (news, {"view": "ticker", "source": "finviz"})])
+def test_a_share_listed_abroad_is_not_answered_with_a_us_company(site, tool, arguments, symbol):
+    result = tool.__wrapped__(symbol=symbol, **arguments)
+    assert result["success"] is False
+    assert result["error_code"] == "finviz_unsupported_symbol"
+    assert "is listed outside the US" in result["error"] and "US listings only" in result["error"]
+    assert site.requests == []
+
+
+@pytest.mark.parametrize("symbol, ticker", [("AAPL.NAS", "AAPL"), ("AAPL.NAS-24", "AAPL"), ("BRK.B", "BRK-B"), ("F.NYSE", "F")])
+def test_us_suffixes_of_a_broker_are_understood(site, symbol, ticker):
+    site.pages["/quote.ashx"] = company_page()
+    result = equity_profile.__wrapped__(symbol=symbol)
+    assert (result["requested_symbol"], result["finviz_ticker"]) == (symbol, ticker)
+    assert site.requests[0].params == {"t": ticker}

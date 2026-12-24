@@ -29,6 +29,7 @@ from mtdata.shared.output_contract import (
 )
 from mtdata.shared.symbols import (
     finviz_forex_symbol_to_mt5,
+    non_us_venue_suffix,
     normalize_equity_provider_symbol,
 )
 from mtdata.utils.time import format_datetime_utc
@@ -82,6 +83,18 @@ def _normalize_equity_symbol(symbol: str, *, tool_name: str) -> tuple[Optional[s
             code="finviz_symbol_required",
             operation=tool_name,
             details={"tool": tool_name},
+        )
+    venue = non_us_venue_suffix(symbol)
+    if venue is not None:
+        return None, _finviz_error_payload(
+            f"{str(symbol).strip().upper()} is listed outside the US (.{venue}), and Finviz covers US listings only.",
+            code="finviz_unsupported_symbol",
+            operation=tool_name,
+            details={"symbol": str(symbol), "suffix": venue},
+            remediation=(
+                "If the company also has a US listing, pass that ticker, for example VOD for Vodafone. The letters "
+                "before the suffix alone can belong to another company."
+            ),
         )
     if looks_like_non_equity_symbol(symbol_norm):
         return None, _finviz_error_payload(

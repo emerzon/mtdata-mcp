@@ -44,9 +44,11 @@ mtdata-cli asset_performance --universe forex --json
 In the Web UI, open **Tools** and search the same command names. From an
 assistant: “Run `equity_profile` for AAPL. Do not trade.”
 
-Company tools take exchange tickers such as `AAPL`. MetaTrader 5 symbols may
-be suffixed (`AAPL.NAS`). Those suffixes are accepted and reported as
-`requested_symbol` plus `finviz_ticker`. Several broker contracts can match
+Company tools take US tickers such as `AAPL`. MetaTrader 5 symbols may
+be suffixed (`AAPL.NAS`). Suffixes of US exchanges are accepted and reported as
+`requested_symbol` plus `finviz_ticker`. A share listed elsewhere, such as
+`TSCO.L` in London, is refused: in the US the same letters can stand for
+another company. Several broker contracts can match
 one ticker, so the reverse mapping is not guessed. If a MetaTrader 5 tool
 rejects the bare ticker, use its `details.did_you_mean` list or
 `symbols_list --search AAPL`.

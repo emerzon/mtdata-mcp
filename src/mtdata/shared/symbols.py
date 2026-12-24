@@ -90,6 +90,57 @@ EQUITY_BROKER_SUFFIXES = frozenset(
 )
 
 
+# "L" is London. It stays in the set above, which only says what a broker may append to a share.
+US_LISTING_SUFFIXES = EQUITY_BROKER_SUFFIXES - {"L"}
+# Suffixes of listings outside the US. The same letters can be another company there: TSCO.L is Tesco, TSCO is Tractor
+# Supply. So these symbols must not be shortened for a source that knows US listings only.
+NON_US_VENUE_SUFFIXES = frozenset(
+    {
+        "L",
+        "LSE",
+        "LON",
+        "TO",
+        "CN",
+        "PA",
+        "BE",
+        "DE",
+        "HA",
+        "HM",
+        "DU",
+        "MU",
+        "SW",
+        "VX",
+        "MI",
+        "MA",
+        "MC",
+        "AS",
+        "LS",
+        "ST",
+        "CO",
+        "HE",
+        "OL",
+        "IC",
+        "IR",
+        "HK",
+        "AX",
+        "NZ",
+        "KS",
+        "KQ",
+        "SS",
+        "SZ",
+        "TW",
+        "TWO",
+        "SI",
+        "BO",
+        "NS",
+        "SA",
+        "MX",
+        "JO",
+        "TA",
+    }
+)
+
+
 def _alnum_upper(symbol: Any) -> str:
     return "".join(ch for ch in str(symbol or "").upper().strip() if ch.isalnum())
 
@@ -123,6 +174,13 @@ def normalize_equity_provider_symbol(symbol: Any) -> str:
     if re.fullmatch(r"[A-Z0-9]{1,6}[./][A-Z]", root):
         root = root[:-2] + "-" + root[-1]
     return root
+
+
+def non_us_venue_suffix(symbol: Any) -> str | None:
+    """Return the suffix of a share that is listed outside the US, such as "L" for TSCO.L, otherwise None."""
+    without_session = re.sub(r"[._-]24$", "", str(symbol or "").strip().upper())
+    match = re.fullmatch(r".+[._-]([A-Z0-9]+)", without_session)
+    return match[1] if match is not None and match[1] in NON_US_VENUE_SUFFIXES else None
 
 
 def is_probably_crypto_symbol(symbol: Any) -> bool:
