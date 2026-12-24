@@ -520,6 +520,7 @@ class MT5Config:
         self.server: Optional[str] = None
         self.timeout = 30
         self.server_tz_name: Optional[str] = None
+        self.server_tz_detected = False  # The stored bars showed it, because nothing is set.
         self.client_tz_name: Optional[str] = None
         self.time_offset_minutes = 0
         self.broker_time_check_enabled = False
@@ -554,7 +555,7 @@ class MT5Config:
             )
             timeout = 30
         self.timeout = timeout
-        self.server_tz_name = server_tz_name
+        self.server_tz_name, self.server_tz_detected = server_tz_name, False
         self.client_tz_name = client_tz_name
         self.time_offset_minutes = get_int_env("MT5_TIME_OFFSET_MINUTES", 0)
         self.broker_time_check_enabled = get_bool_env("MTDATA_BROKER_TIME_CHECK", default=False)

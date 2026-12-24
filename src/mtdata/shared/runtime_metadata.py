@@ -262,7 +262,7 @@ def build_runtime_timezone_meta(
     if isinstance(server_offset_minutes, int) and server_offset_minutes != 0:
         server_source = "MT5_TIME_OFFSET_MINUTES"
     elif server_tz_config or server_tz_resolved:
-        server_source = "MT5_SERVER_TZ"
+        server_source = "stored_bars" if getattr(cfg, "server_tz_detected", False) is True else "MT5_SERVER_TZ"
 
     server_tzinfo = _resolve_tzinfo(server_tz_obj) or _resolve_tzinfo(server_tz_resolved or server_tz_config)
     client_tzinfo = _resolve_tzinfo(client_tz_obj) or _resolve_tzinfo(client_tz_resolved or client_tz_config)
