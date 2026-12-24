@@ -79,6 +79,7 @@ def test_check_requirements_strips_versions_and_maps_python_dotenv(monkeypatch):
 @pytest.fixture
 def installed(monkeypatch):
     """Pretend that these packages are installed: versions, and what torchvision asks for."""
+    fr.get_forecast_methods_data()  # loads the libraries, which look for packages themselves
     versions = {"chronos-forecasting": "3.0.0", "timesfm": "3.0.2", "torch": "2.13.0+cpu", "torchvision": "0.28.0"}
     pins = ["numpy", "torch (==2.13.0)", "scipy ; extra == 'scipy'"]
 
@@ -100,8 +101,6 @@ def _row(method):
 
 
 def test_pretrained_methods_are_checked_without_loading_them(installed, monkeypatch):
-    fr.ForecastRegistry.get_all_method_names()  # loads the adapters
-
     def fail(name):
         raise AssertionError(f"unexpected import: {name}")
 
