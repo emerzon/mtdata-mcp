@@ -54,16 +54,23 @@ def test_a_missing_limit_comes_from_the_usual_range(market):
     np.testing.assert_allclose(ratio["sl_range"], [move, 4 * move], rtol=1e-3)
 
 
-@pytest.mark.parametrize("params", [
-    {"tp_min": 0.6, "tp_max": 0.3}, {"sl_min": 0.6, "sl_max": 0.3},
-    {"grid_style": "ratio", "ratio_min": 4, "ratio_max": 0.5},
+@pytest.mark.parametrize(("params", "words"), [
+    ({"tp_min": 0.6, "tp_max": 0.3}, "tp_min (0.6) is larger than tp_max (0.3)"),
+    ({"sl_min": 0.6, "sl_max": 0.3}, "sl_min (0.6) is larger than sl_max (0.3)"),
+    ({"grid_style": "ratio", "ratio_min": 4, "ratio_max": 0.5}, "ratio_min (4) is larger than ratio_max (0.5)"),
+    # All levels were 3 usual moves away or more, against a limit of 1.
+    ({"vol_min_mult": 3, "vol_max_mult": 1}, "vol_min_mult (3) is larger than vol_max_mult (1)"),
 ])
-def test_crossed_limits_are_an_error(market, params):
+def test_crossed_limits_are_an_error(market, params, words):
     market(walk())
     result = _search(params=params)
-    name = next(iter(params.keys() - {"grid_style"}))[:-4]
-    assert result["error_code"] == "invalid_input"
-    assert f"{name}_min" in result["error"] and "is larger than" in result["error"]
+    assert result["error_code"] == "invalid_input" and words in result["error"]
+
+
+def test_limits_that_the_grid_does_not_use_do_not_matter(market):
+    """Reports fill in all four limits, whatever the grid."""
+    market(walk())
+    assert "error" not in _search(grid_style="volatility", params={"tp_min": 3, "tp_max": 1.5})
 
 
 def test_supplied_limits_select_the_fixed_grid(market):
@@ -132,7 +139,7 @@ def test_a_level_below_the_smallest_distance_is_not_searched(market):
     kept = pair_table(_search(params={"tp_min": 0.1, "tp_max": 0.5, "tp_steps": 5, "sl_min": 0.3, "min_barrier_pct": 0.25}))
     assert sorted(set(kept.tp.round(6))) == [0.3, 0.4, 0.5]
     none = _search(mode="ticks", params={"tp_min": 1, "tp_max": 2, "sl_min": 1, "sl_max": 2, "min_barrier_ticks": 10})
-    assert "below 10 ticks" in none["error"] and "min_barrier_ticks" in none["error"]
+    assert "at least 10 ticks away" in none["error"] and "min_barrier_ticks" in none["error"]
     wrong = _search(params={"min_barrier_pips": 2})
     assert "Use min_barrier_pct" in wrong["error"]
 

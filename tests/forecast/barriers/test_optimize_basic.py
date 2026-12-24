@@ -135,7 +135,7 @@ def test_a_simulated_method_reports_paths_seed_and_errors(market):
     result = _search(method="mc_gbm", params={"n_sims": 400, "seed": 2**32 + 9})
     assert (result["calculation"], result["n_sims"], result["seed"]) == ("simulated", 400, 9)
     assert result["best"]["ev_se"] > 0 and result["best"]["prob_se"] > 0
-    assert any("only checks simulated closes" in text for text in result["warnings"])
+    assert any("only check simulated closes" in text for text in result["warnings"])
     # Without a seed, the same request repeats its paths even while the quote moves.
     seeds = []
     for quote in (100.0, 100.01):

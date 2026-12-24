@@ -71,8 +71,8 @@ def calculation_answer(model: BarrierModel, params: Dict[str, Any], *, n_sims: i
     warnings = []
     if model.sample.sigma is None:
         warnings.append(
-            "This method only checks simulated closes. It misses touches inside a bar, so both levels are "
-            "reached somewhat more often than it says."
+            "Except mc_gbm_bb, methods only check simulated closes. They miss touches inside a bar, so both levels are "
+            "reached somewhat more often than they say."
         )
     first = model.runs[0]
     states, fitted = first.get("requested_n_states"), first.get("fitted_n_states")

@@ -118,7 +118,7 @@ def test_simulated_methods_state_their_error(market, method):
     result = _pair(method=method, params={"n_sims": 300, "seed": 2**32 + 5}, **RESEARCH)
     assert (result["method"], result["calculation"], result["n_sims"], result["seed"]) == (method, "simulated", 300, 5)
     assert result["ev_pct_se"] > 0 and result["prob_se"] == pytest.approx(0.03, abs=0.01)
-    assert any("only checks simulated closes" in text for text in result["warnings"])
+    assert any("only check simulated closes" in text for text in result["warnings"])
     repeated = _pair(method=method, params={"n_sims": 300, "seed": 5}, **RESEARCH)
     assert repeated["prob_tp_first"] == result["prob_tp_first"]
 

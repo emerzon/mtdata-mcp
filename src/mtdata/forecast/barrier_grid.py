@@ -74,15 +74,18 @@ def smallest_distance(settings: SearchSettings, geometry: Geometry) -> float:
     return max(given[geometry.mode] or 0.0, costs)
 
 
-def _limits(name: str, low: Optional[float], high: Optional[float], usual: tuple[float, float]) -> tuple[float, float]:
-    """The user's limits. A missing one comes from the usual range, but never exceeds the other."""
+def _limits(
+    settings: SearchSettings, lowest: str, highest: str, usual: tuple[float, float] = (1.0, 1.0),
+) -> tuple[float, float]:
+    """Two limits of the user. A missing one comes from the usual range, but never crosses the other."""
+    low, high = getattr(settings, lowest), getattr(settings, highest)
     ratio = usual[1] / usual[0]
     if low is None:
         low = usual[0] if high is None else min(usual[0], high / ratio)
     if high is None:
         high = max(usual[1], low * ratio)
     if low > high:
-        raise ValueError(f"{name}_min ({low:g}) is larger than {name}_max ({high:g}).")
+        raise ValueError(f"{lowest} ({low:g}) is larger than {highest} ({high:g}).")
     return low, high
 
 
@@ -106,24 +109,23 @@ def candidate_pairs(
         move = 100 * per_pct * per_bar * float(np.sqrt(horizon))
         tick = geometry.tick_size / geometry.unit if geometry.tick_size else 0.0
         floor = max(smallest, 2 * tick, settings.vol_floor_pct * per_pct, settings.vol_floor_ticks * tick)
-        tp_start = max(floor, move * settings.vol_min_mult)
-        sl_start = max(floor, move * settings.vol_min_mult * _STOP_START)
-        tp = tp_start, max(1.1 * tp_start, move * settings.vol_max_mult)
-        sl = sl_start, max(1.1 * sl_start, move * settings.vol_min_mult * _STOP_START * settings.vol_sl_multiplier)
+        nearest, farthest = _limits(settings, "vol_min_mult", "vol_max_mult")
+        tp_start, sl_start = max(floor, move * nearest), max(floor, move * nearest * _STOP_START)
+        tp = tp_start, max(1.1 * tp_start, move * farthest)
+        sl = sl_start, max(1.1 * sl_start, move * nearest * _STOP_START * settings.vol_sl_multiplier)
         if style != "volatility":
-            tp = _limits("tp", settings.tp_min, settings.tp_max, tp)
-            sl = _limits("sl", settings.sl_min, settings.sl_max, sl)
+            tp = _limits(settings, "tp_min", "tp_max", tp)
+            sl = _limits(settings, "sl_min", "sl_max", sl)
     stops = np.linspace(*sl, sl_steps)
     if style == "ratio":
-        limits = settings.ratio_min, settings.ratio_max
-        ratios = np.linspace(*_limits("ratio", *limits, limits), tp_steps)
+        ratios = np.linspace(*_limits(settings, "ratio_min", "ratio_max"), tp_steps)
         pairs = [(stop * ratio, stop) for stop in stops for ratio in ratios]
     else:
         pairs = list(product(np.linspace(*tp, tp_steps), stops))
     kept = [(float(target), float(stop)) for target, stop in pairs if min(target, stop) >= smallest * (1 - 1e-9)]
     if not kept:
         raise ValueError(
-            f"Every distance is below {smallest:.4g} {geometry.mode}, the smallest that the settings allow "
-            f"({settings.min_barrier_multiplier:g} times the costs, or min_barrier_{geometry.mode}). Try wider levels."
+            f"No pair has both levels at least {smallest:.4g} {geometry.mode} away, the smallest distance that the settings "
+            f"allow ({settings.min_barrier_multiplier:g} times the costs, or min_barrier_{geometry.mode}). Try wider levels."
         )
     return kept
