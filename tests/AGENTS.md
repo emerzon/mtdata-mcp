@@ -54,6 +54,7 @@ Large modules use subdirectories for organization:
 | `tests/services/wait_event/` | 4 focused wait event files | `test_wait_event_use_cases.py` (2,744 lines) |
 | `tests/services/finviz/` | Finviz tools on a stand-in site (`_site.py`) below the `finvizfinance` library, so that its parsers run too | `test_finviz_service_hardening.py` and parts of `test_finviz.py` |
 | `tests/services/news/` | Ranked news on made-up providers with a fixed clock (`_feed.py`), labelled headlines (`_labelled.py`) and built `news.dat` files (`_file.py`) | `test_unified_news_business_logic.py` and `test_news_observations.py` |
+| `tests/services/candles/` | Candle requests through the public tool on a made-up market with weekends, nights, pauses and a moving clock (`_market.py`). `market.ask(...)` is a request, `market.reads` what the terminal had to load | new; checks properties, such as "the pages add up to the period" |
 | `tests/services/coverage/` | 6 focused data-service test files | `test_data_service_coverage.py` (2,992 lines) |
 | `tests/forecast/barriers/` | Focused barrier test files on made-up prices. The `market` fixture sets the bars and the quote that every barrier tool sees | `test_forecast_barriers.py` (2,723 lines) |
 | `tests/forecast/volatility/` | 10 focused volatility test files on simulated markets of known volatility | `test_volatility_coverage.py` (2,643 lines) |
@@ -116,7 +117,7 @@ Large modules use subdirectories for organization:
   - `_helpers.py` (141 lines): shared imports, fixture builders, patch-target constants
   - `test_internals.py` (670 lines): helper tests, TestShiftRateTimes, TestFetchRatesWithWarmup, TestBuildRatesDf, TestTrimDfToTarget
   - `test_fetch_candles_core.py` (846 lines): success paths, error paths, datetime queries, forming-candle and quality-filter behaviour
-  - `test_fetch_candles_indicators.py` (497 lines): indicator specs, NaN warmup-retry variants
+  - `test_fetch_candles_indicators.py` (497 lines): indicator specs and display names
   - `test_fetch_candles_advanced.py` (160 lines): simplify and denoise features
   - `test_fetch_ticks.py` (667 lines): all fetch_ticks tests including volume stats and simplify
   - `test_edge_cases.py` (237 lines): edge cases from TestEdgeCases

@@ -78,6 +78,9 @@ class Market(Terminal):
         for field in ("open", "high", "low", "close"):
             rows[field] = np.round(rows[field], self.symbols[symbol].digits)
         rows["tick_volume"], rows["spread"] = rng.integers(50, 500, len(rows)), rng.integers(0, 3, len(rows))
+        minutes = quoted(symbol, self.now - 5 * DAY, self.now, 1)
+        if minutes[-1] < self.now - 60:
+            self.symbols[symbol].last_quote = minutes[-1] + 59.0  # The market is closed.
         return rows
 
     def lag(self, reads: int, until: str) -> None:

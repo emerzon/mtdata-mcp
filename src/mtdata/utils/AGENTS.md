@@ -7,14 +7,14 @@ Shared numerical and formatting helpers imported by `core/`, `forecast/`, `patte
 | File | Lines | Purpose |
 |------|-------|---------|
 | `indicators.py` | — | 193 technical indicators (pandas-ta; optional TA-Lib oracle backend) |
-| `denoise/` | package | 10+ signal filters: wavelet, EMD, VMD, Kalman, Savgol, LOESS, etc. |
+| `denoise/` | package | 10+ signal filters: wavelet, EMD, VMD, Kalman, Savgol, LOESS, etc. `history.py` says how many earlier bars each one needs |
 | `simplify.py` | 1038 | Price series simplification/compression |
 | `dimred.py` | 445 | Dimension reduction (PCA, t-SNE, UMAP wrappers) |
 | `minimal_output.py` | 109 | Compact output formatting for CLI/MCP responses |
 | `formatting.py` | — | String/number formatting utilities |
 | `mt5.py` | — | The only way to the terminal: connection, the broker's clock, the error of the PC clock, reads of bars (repeated in one place, limited in size), hidden symbols |
 | `quote.py` | — | The newest quote of a symbol from MT5's cache and the tick stream, and whether it is good enough to trade on |
-| `freshness.py` | — | Age of quotes and bars; trading hours, holidays and pauses of forex, index CFDs, stocks and crypto |
+| `freshness.py` | — | Age of quotes and bars; trading hours, holidays and pauses of forex, index CFDs, stocks and crypto; missing bars that they do not explain (`find_holes`) |
 | `bar_completion.py` | — | Which bars are finished |
 | `time.py` | — | Reading and writing times, and the grid of bars (weeks start on Sunday) |
 | `mt5_enums.py` | — | MT5 enum definitions |
@@ -22,7 +22,8 @@ Shared numerical and formatting helpers imported by `core/`, `forecast/`, `patte
 | `market_metadata.py` | — | Market metadata helpers |
 | `regime_heuristics.py` | — | Regime detection helpers |
 | `symbol.py` | — | Symbol normalization/lookup |
-| `utils.py` | — | General-purpose helpers (`_normalize_ohlcv_arg`, etc.) |
+| `ohlcv.py` | — | Cleaning of bars, and the one choice between traded and tick volume |
+| `utils.py` | — | General-purpose helpers, and the one reader of dates: "Dec 4" and "last week" are whole periods, "2 days ago" is a moment |
 | `__init__.py` | — | Package init (docstring only) |
 
 ## CONVENTIONS

@@ -409,12 +409,10 @@ def data_fetch_candles(
         Candle timeframe: "M1", "M5", "M15", "M30", "H1", "H4", "D1", "W1", "MN1"
 
     detail : {"compact", "standard", "summary", "full"}, optional
-        Response detail level. `compact` (default) returns rows plus concise
-        freshness when available. `summary` returns metadata and diagnostics
-        without candle rows. `standard` also includes latency and policy
-        freshness signals with rows. `full` preserves the debug `meta`
-        diagnostics block.
-    
+        `compact` (default) and `standard` return rows and what needs attention.
+        `summary` returns statistics and the latest candle instead of rows.
+        `full` adds time, freshness, quality and processing details in `meta`.
+
     limit : int, optional
         Maximum number of candles to return. By default the latest 20, or with a
         start the first 300 of the period.
