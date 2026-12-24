@@ -431,8 +431,8 @@ def _describe_closure(closure: _Closure, now_utc: datetime, item: str, data_age_
                 "freshness_policy_relaxed": (
                     math.isfinite(data_epoch)
                     and raw_age_seconds >= 0
-                    and data_epoch
-                    >= closure.start.timestamp() - float(QUOTE_STALE_SECONDS)
+                    # Some brokers stop five minutes before the exchange does, and ages are rounded.
+                    and data_epoch >= closure.start.timestamp() - QUOTE_STALE_SECONDS - 1
                 ),
             }
         )

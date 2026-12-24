@@ -52,6 +52,19 @@ def test_a_closed_market_does_not_make_a_range_stale(market):
     assert "older than it should be" not in texts(answer)
 
 
+def test_a_stock_that_stops_before_the_exchange_does_is_closed_and_not_stale(market):
+    """Its last bar ended exactly at the limit of five minutes, so half of all answers called the candles old."""
+    market = market("2026-12-22 12:00")
+    bars = market.load("TSLA.NAS", "M5", 10)
+    ends_early = bars["time"] % 86_400 < 23 * 3600 - 300  # 16:00 in New York is 23:00 at the broker.
+    market.bars["TSLA.NAS", 5] = bars[ends_early]
+    market.symbols["TSLA.NAS"].last_quote -= 300
+    for _ in range(10):
+        answer = market.ask("TSLA.NAS", "M5", start="2026-12-21")
+        assert times(answer)[-1] == "2026-12-21T20:50Z"
+        assert codes(answer) == ["market_closed"], texts(answer)
+
+
 def test_a_later_page_does_not_wait_for_bars_after_the_first_page(market):
     market = market()
     market.load("EURUSD", "M1", 3)
