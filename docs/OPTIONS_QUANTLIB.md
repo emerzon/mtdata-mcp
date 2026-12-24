@@ -262,12 +262,12 @@ full` adds the units and the assumptions.
   whole price (`rebate_cashflow: due_now_and_included_in_price`). After an earlier
   hit it counts as paid (`paid_before_valuation`), and nothing is left.
 - With `--model heston`, QuantLib calculates on a grid, which goes wrong if
-  volatility is close to zero most of the time. mtdata therefore prices two plain
-  options on the same grid, whose exact price is known. If the grid misses them by
-  more than 0.5% of the knock-out price, you get the error
-  `heston_parameters_outside_engine_range` instead of a wrong price. A price that
-  passes is usually within 1% of the truth and can be off by 5%, or by 10% if the
-  option costs less than about 0.3% of spot.
+  volatility is close to zero most of the time, and gets less exact over years.
+  mtdata therefore prices two plain options on the same grid, whose exact price is
+  known. If the grid misses them by more than 0.5% of the knock-out price, you get
+  the error `heston_parameters_outside_engine_range` instead of a wrong price. A
+  price that passes is usually within 1% of the truth and can be off by 5%, or by
+  10% if the option costs less than about 0.3% of spot.
 
 ---
 

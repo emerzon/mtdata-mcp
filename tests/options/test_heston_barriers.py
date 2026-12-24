@@ -73,6 +73,28 @@ def test_parameters_that_the_grid_cannot_handle_are_refused(params, barrier_type
     assert "price" not in result
 
 
+def test_a_refusal_does_not_blame_the_variance_alone():
+    # Here it is far from zero, but after five years few of these options are left, and the grid is off by 0.02.
+    result = _price((0.075, 3.0, 0.0685, 0.78, -0.6), maturity_days=1825, barrier=130.0)
+
+    assert result["error_code"] == "heston_parameters_outside_engine_range"
+    assert "by 0.019." in result["error"]
+    assert "if the option lives for years" in result["error"]
+
+
+@pytest.mark.parametrize("rho", [-1.0, 1.0])
+@pytest.mark.parametrize("contract", [
+    {"barrier": 110.0, "barrier_type": "up_out"},
+    {"barrier": 90.0, "barrier_type": "down_in", "barrier_already_hit": True},
+])
+def test_variance_may_follow_the_price_exactly(rho, contract):
+    at_the_end, before = (_price((0.075, 3.0, 0.0685, 0.78, r), **contract) for r in (rho, 0.9999 * rho))
+
+    assert at_the_end["success"] is True, at_the_end
+    assert at_the_end["price"] == pytest.approx(before["price"], rel=0.001)
+    assert at_the_end["pricing_inputs"]["heston_rho"] == rho
+
+
 @pytest.mark.parametrize("params, contract", [
     # Right at the strike and wrong at the barrier: the grid says 8.63, and a simulation 9.72.
     ((0.247, 0.5, 0.15, 2.6, -0.4), {"strike": 83.0, "barrier": 112.0, "barrier_type": "up_out"}),

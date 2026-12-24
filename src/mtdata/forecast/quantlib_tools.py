@@ -271,7 +271,9 @@ def _price_option(
     lower rates and a lower volatility.
     """
     if heston is not None:
-        heston = {name: value if name == "rho" else value * time_share for name, value in heston.items()}
+        # QuantLib's exact engine fails if rho is exactly -1 or 1.
+        rho = max(1e-9 - 1, min(1 - 1e-9, heston["rho"]))
+        heston = {**{name: value * time_share for name, value in heston.items()}, "rho": rho}
     exercise = ql.EuropeanExercise(maturity)
     payoff = ql.PlainVanillaPayoff(ql.Option.Call if option_type == "call" else ql.Option.Put, strike)
 
@@ -330,7 +332,8 @@ def _check_heston_grid(
 ) -> None:
     """Refuse a price from the grid if it is wrong for plain options at the strike and at the barrier.
 
-    The grid breaks down when variance is often close to zero, and a finer one does not help.
+    The grid breaks down when variance is often close to zero, and a finer one does not help. Over years its small
+    errors add up, while less and less is left of the knock-out.
     """
     worst = 0.0
     for level in levels:
@@ -344,8 +347,9 @@ def _check_heston_grid(
     if not worst <= max(_GRID_ERROR_LIMIT * knock_out, _WORTHLESS * spot):
         ratio = 4 * model.kappa() * model.theta() / model.sigma() ** 2
         raise _OutsideEngineRange(
-            "QuantLib's grid cannot price barrier options with these Heston parameters: even plain options come out "
-            f"wrong. Variance is too often close to zero (4 * kappa * theta / sigma^2 is {ratio:.2g})."
+            "QuantLib's grid is not exact enough for this option: with the same Heston parameters it misses the known "
+            f"price of a plain option by {worst:.2g}. That happens if variance is often close to zero "
+            f"(4 * kappa * theta / sigma^2 is {ratio:.2g}), or if the option lives for years."
         )
 
 
@@ -472,8 +476,8 @@ def _price_contract(
                     str(ex),
                     "heston_parameters_outside_engine_range",
                     remediation=(
-                        "Use the parameters of options_heston_calibrate unchanged, or price with "
-                        "model=black_scholes_merton and a volatility."
+                        "Price with model=black_scholes_merton and a volatility, or with the parameters that "
+                        "options_heston_calibrate finds for another expiration."
                     ),
                 ) from ex
             except Exception as ex:
