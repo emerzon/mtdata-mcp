@@ -1050,7 +1050,7 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
 # What the help of the command line says after these texts. An empty command stands for all with the common text.
 COMMAND_LINE_FORMS: Dict[tuple[str, str], str] = {
     ("", "denoise"): (
-        "Examples: --denoise kalman or --denoise '{\"method\":\"kalman\",\"params\":{\"lookback\":100}}'."
+        "Examples: --denoise kalman or --denoise '{\"method\":\"ema\",\"params\":{\"span\":10}}'."
     ),
     ("", "params"): "Examples: --params alpha=0.3,beta=0.1 or --params '{\"alpha\":0.3,\"beta\":0.1}'.",
     ("", "features"): (

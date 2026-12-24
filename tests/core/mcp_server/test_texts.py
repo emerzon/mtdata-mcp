@@ -102,6 +102,16 @@ def test_tools_accept_the_examples_in_their_texts():
     assert count > 40
 
 
+def test_the_example_for_smoothing_works(monkeypatch):
+    """The texts of twelve tools gave the filter a setting that it does not have. A schema cannot tell that."""
+    connect(monkeypatch, _mt5_stub)
+    text, = {schema["properties"]["denoise"]["description"] for schema in SCHEMAS.values() if "denoise" in schema["properties"]}
+    example, = _examples(text)
+
+    result = call("data_fetch_candles", symbol="XRPUSD", limit=5, denoise=example)
+    assert not result.isError, text_of(result)
+
+
 @pytest.mark.parametrize("tool, parameter", [("confluence_levels", "side"), ("temporal_analyze", "group_by")])
 def test_texts_name_all_values_and_no_others(tool, parameter):
     node = SCHEMAS[tool]["properties"][parameter]

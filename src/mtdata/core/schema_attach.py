@@ -127,10 +127,6 @@ def _set_denoise_param(params: Dict[str, Any], required_params: set[str]) -> Non
     if "denoise" not in required_params:
         options.append({"type": "null"})
     params["denoise"] = {
-        "description": (
-            "Denoise preset name such as kalman, or a JSON spec such as "
-            '{"method":"kalman","params":{"lookback":100}}.'
-        ),
         "anyOf": options,
         "examples": ["kalman", {"method": "kalman"}],
     }

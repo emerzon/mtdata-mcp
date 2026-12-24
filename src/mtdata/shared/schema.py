@@ -218,7 +218,7 @@ PARAM_HINTS = {
     "indicators": "Indicators as compact specs like 'rsi_14', 'rsi(length=14)', 'macd(12,26,9)', or 'macd(fast=12,slow=26,signal=9)', or JSON like '[{\"name\":\"rsi\",\"params\":{\"length\":14}}]'. Bare names such as 'rsi' are also accepted.",
     "denoise": (
         "Smooth the prices first: a method of denoise_list_methods such as kalman, or "
-        "{\"method\":\"kalman\",\"params\":{\"lookback\":100}}."
+        "{\"method\":\"ema\",\"params\":{\"span\":10}}."
     ),
     "simplify": (
         "Return fewer rows: a mode such as select, or {\"mode\":\"select\",\"method\":\"lttb\",\"ratio\":0.2}."

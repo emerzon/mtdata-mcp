@@ -2914,7 +2914,7 @@ class TestResolveParamKwargs:
         }
         kwargs, _ = _resolve_param_kwargs(param, None)
         assert "--denoise kalman" in kwargs["help"]
-        assert '"method":"kalman"' in kwargs["help"]
+        assert '"method":"ema"' in kwargs["help"]
 
     def test_params_help_mentions_json_and_key_value_examples(self):
         param = {
