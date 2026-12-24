@@ -142,11 +142,9 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "of the answer have names like rsi_14."
     ),
     ("data_fetch_candles", "limit"): (
-        "Maximum returned bars. Latest queries default to 20 most-recent bars. "
-        "Explicit --start/--end ranges also default to a 20-bar page and return a "
-        "continuation cursor when more bars remain. Queries with --start retain the "
-        "earliest matching bars (first-N); otherwise the latest "
-        "bars are retained. Indicator warmup bars are fetched in addition to returned rows."
+        "Maximum candles to return. Without --start, the latest 20 by default. With --start, "
+        "the first 300 by default, and pagination.next_cursor for the others. The bars that "
+        "indicators need before the first candle come on top."
     ),
     ("data_fetch_candles", "start"): (
         "Inclusive range start. A timestamp start keeps bars whose open is at "

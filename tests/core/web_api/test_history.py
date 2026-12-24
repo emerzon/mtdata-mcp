@@ -33,9 +33,10 @@ def test_the_cursor_leads_through_a_whole_range(two_days, client):
     assert [at[:16] for at in seen] == hours
 
 
-@pytest.mark.parametrize(("limit", "source", "count"), [({}, "default", 20), ({"limit": 7}, "user", 7)])
+@pytest.mark.parametrize(("limit", "source", "count"), [({}, "default", None), ({"limit": 7}, "user", 7)])
 def test_the_answer_tells_whose_limit_was_used(two_days, client, limit, source, count):
-    """It called the default of 20 bars a wish of the user."""
-    answer = _history(client, **two_days[0], **limit, detail="full")
-    assert len(answer["data"]) == count
+    """It called the default a wish of the user. Without a limit, a period comes in one piece."""
+    window, hours = two_days
+    answer = _history(client, **window, **limit, detail="full")
+    assert len(answer["data"]) == (count or len(hours))
     assert answer["meta"]["request"]["query_applied"]["limit_source"] == source

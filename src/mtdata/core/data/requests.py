@@ -48,6 +48,9 @@ _MAGIC_NUMBER_DESCRIPTION = (
     "strategy trades. Use as a filter for one strategy; omit for all magic numbers."
 )
 DATA_FETCH_CANDLES_DEFAULT_LIMIT = 20
+# With dates, the period says how many candles are wanted. This many hold yesterday in M5 (288 bars of a forex pair), last
+# week in H1 (120), last month in H4 (127) and last year in D1 (259). Only last month in H1 (506) takes two pages.
+DATA_FETCH_CANDLES_PERIOD_LIMIT = 300
 DATA_FETCH_CANDLES_MAX_LIMIT = MAX_HISTORY_BARS
 DATA_FETCH_TICKS_DEFAULT_LIMIT = 20
 DATA_FETCH_TICKS_MAX_LIMIT = 50_000
@@ -392,13 +395,8 @@ class DataFetchCandlesRequest(_DetailNormalizedRequest):
         ge=1,
         le=DATA_FETCH_CANDLES_MAX_LIMIT,
         description=(
-            "Maximum bars to return. Unbounded and end-only queries select the "
-            "latest bars (default "
-            f"{DATA_FETCH_CANDLES_DEFAULT_LIMIT}, kept small for compact output). "
-            "Any query with start selects the earliest bars at or after start. "
-            "Range queries also default to a 20-bar page and provide a continuation "
-            "cursor when more matching bars remain. Pass an explicit larger limit "
-            "to retrieve more of the range in one response. "
+            f"Maximum candles to return. Without start, the latest {DATA_FETCH_CANDLES_DEFAULT_LIMIT} by default. "
+            f"With start, the first {DATA_FETCH_CANDLES_PERIOD_LIMIT} by default, and a cursor for the others. "
             "Indicators get the bars before the first candle that they need, so "
             "the limit need not be raised for them."
         ),

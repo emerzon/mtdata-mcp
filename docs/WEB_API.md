@@ -186,7 +186,8 @@ Fetch OHLCV candles for a symbol.
 - **Query Params:**
   - `symbol` (string, required): e.g., "EURUSD".
   - `timeframe` (string): Default "H1".
-  - `limit` (int): Number of bars (default 20, like the data tool; at most 100,000).
+  - `limit` (int): Number of bars, at most 100,000. By default the latest 20, or with `start`
+    all of the period up to 300, like the data tool.
   - `start`, `end` (string, optional): ISO dates or relative strings.
   - `cursor` (string, optional): If a range has more bars than `limit`, the answer has
     `pagination.next_cursor`. Repeat the request with it to get the next bars.

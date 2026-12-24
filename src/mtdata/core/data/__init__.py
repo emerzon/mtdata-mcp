@@ -415,9 +415,10 @@ def data_fetch_candles(
         freshness signals with rows. `full` preserves the debug `meta`
         diagnostics block.
     
-    limit : int, optional (default=20)
-        Maximum number of candles to return
-    
+    limit : int, optional
+        Maximum number of candles to return. By default the latest 20, or with a
+        start the first 300 of the period.
+
     start : str, optional
         Start time (dateparser)
 

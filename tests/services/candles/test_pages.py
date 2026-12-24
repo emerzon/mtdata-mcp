@@ -151,9 +151,43 @@ def test_a_limit_nobody_asked_for_excludes_no_candles(market):
     assert answer["meta"]["quality"]["candle_counts"]["excluded"] == {"total": 0}
 
 
+@pytest.mark.parametrize(("timeframe", "period", "candles"), [
+    ("M5", {"start": "yesterday", "end": "yesterday"}, 288),
+    ("H1", {"start": "last week", "end": "last week"}, 120),  # It runs from Monday to Sunday.
+    ("H1", {"start": "2 days ago", "end": "now"}, 41),
+    ("H1", {"start": "2026-12-18"}, 63),
+])
+def test_dates_without_a_limit_return_the_whole_period(market, timeframe, period, candles):
+    market = market()
+    market.load("EURUSD", timeframe, 40)
+
+    answer = market.ask(timeframe=timeframe, **period)
+
+    assert len(answer["data"]) == candles
+    assert "pagination" not in answer
+    assert "cover only" not in texts(answer)
+
+
+@pytest.mark.parametrize("period", [{"start": "2026-11-01", "end": "2026-11-30"}, {"start": "2026-11-01"}])
+def test_a_long_period_starts_with_its_first_300_candles(market, period):
+    market = market()
+    market.load("EURUSD", "H1", 60)
+
+    pages = _pages(market, **period)
+
+    assert [len(page["data"]) for page in pages[:-1]] == [300] * (len(pages) - 1)
+    assert times(pages[0])[0] == "2026-11-01T22:00Z"
+    assert times(pages[-1])[-1] == ("2026-11-30T23:00Z" if "end" in period else "2026-12-22T14:00Z")
+
+
 def test_the_text_says_first_that_candles_are_missing(market):
     market = market()
     market.load("EURUSD", "H1", 60)
-    text = data_fetch_candles(symbol="EURUSD", start="2026-11-01", end="2026-11-30", limit=100)
-    assert "These 100 candles cover only" in text[:text.index("\ndata[100]")]
+    text = data_fetch_candles(symbol="EURUSD", start="2026-11-01", end="2026-11-30")
+    assert "These 300 candles cover only" in text[:text.index("\ndata[300]")]
 
+
+def test_no_dates_mean_the_latest_20_candles(market):
+    market = market()
+    market.load("EURUSD", "H1", 10)
+    assert len(market.ask()["data"]) == len(market.ask(end="now")["data"]) == 20

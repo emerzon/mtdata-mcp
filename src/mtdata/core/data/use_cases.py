@@ -68,6 +68,7 @@ from ...utils.utils import (
 from ..mt5_gateway import mt5_connection_error
 from .requests import (
     DATA_FETCH_CANDLES_DEFAULT_LIMIT,
+    DATA_FETCH_CANDLES_PERIOD_LIMIT,
     DATA_FETCH_TICKS_DEFAULT_LIMIT,
     DataFetchCandlesRequest,
     DataFetchTicksRequest,
@@ -876,9 +877,10 @@ def _normalize_candle_query_error(  # noqa: C901
 
 
 def _effective_candle_limit(request: DataFetchCandlesRequest) -> int:
-    if "limit" not in request.model_fields_set and request.start and request.simplify is not None:
-        return MAX_HISTORY_BARS  # A sketch of a period shows all of it.
-    return request.limit
+    if "limit" in request.model_fields_set or not request.start:
+        return request.limit
+    # A sketch of a period shows all of it.
+    return DATA_FETCH_CANDLES_PERIOD_LIMIT if request.simplify is None else MAX_HISTORY_BARS
 
 
 def _annotate_empty_candle_result(

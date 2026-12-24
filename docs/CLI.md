@@ -387,14 +387,14 @@ always resolve in UTC, not the broker D1 session: `--start 2026-08-14` begins
 at `2026-08-14T00:00:00Z` and `--end 2026-08-14` includes through UTC
 end-of-day. Pass an explicit timestamp when the window must match a broker
 session open.
-When `--start` and `--limit` are combined, candles are returned in ascending
-order from the start bound (first-N). When `--limit` is omitted, range queries
-return a 20-bar page. Follow `pagination.next_cursor` with the original range
-arguments and selection to continue, or pass an explicit larger `--limit` when
-one larger response is intentional. `--selection last_n` starts at the latest
-end of a range; following its cursor moves backward through earlier candles.
-Every page keeps its rows in ascending time order. Omit `--start` for latest-N
-retrieval.
+With `--start`, you get all candles of the period, up to 300. That is enough for
+yesterday in M5, last week in H1, or last year in D1. If there are more, the
+answer starts with the dates that it covers. Repeat the command with
+`--cursor` and the value of `pagination.next_cursor` to get the next ones, or
+pass a larger `--limit`. `--selection last_n` starts at the end of the period
+instead, and its cursor leads back in time. Every page keeps its rows in
+ascending time order. Without `--start`, you get the latest 20 candles, or the
+last 20 before `--end`.
 
 ---
 

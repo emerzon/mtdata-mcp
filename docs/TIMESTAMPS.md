@@ -150,12 +150,11 @@ the serialized row values. Candle and tick rows default to `timestamp_format=iso
 Latest-N queries expose `limit_satisfied`. Requests with dates expose
 `range_complete`, and `query_applied` with the resolved start and end. Use
 `pagination.next_cursor` to continue a period that is not complete. A request
-with only an end asks for the candles before it, so it is complete.
-A timestamp start keeps bars whose
-open is at or after start. Timestamp ends use `end_filter=bar_close` and keep
-bars whose close is at or before end — fully contained bars only.
-Request full detail
-to inspect the full normalization contract:
+with only an end asks for the candles before it, so it is complete. A timestamp
+start keeps bars whose open is at or after start. Timestamp ends use
+`end_filter=bar_close` and keep bars whose close is at or before end — fully
+contained bars only. Request full detail to inspect the full normalization
+contract:
 
 ```bash
 mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 5 --detail full --json
