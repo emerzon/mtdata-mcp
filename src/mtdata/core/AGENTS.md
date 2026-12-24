@@ -28,7 +28,7 @@ All 82 MCP tools (+1 conditional), CLI commands, web API endpoints, and server t
 | `market_depth.py` | 1172 | Market depth tools |
 | `market_snapshot.py` | — | Unified market snapshot tools |
 | `market_status.py` | — | Market/session status tools |
-| `options.py` | — | Options and QuantLib tools |
+| `options.py`, `options_use_cases.py` | — | Options tools and checks of their input; which contracts to show and how good the quotes are |
 | `symbols/` | — | Symbol listing/search/scan tools |
 | `labels.py` | 1437 | Labeling tools |
 | `pivot.py` | 655 | Pivot, support/resistance and confluence tools |

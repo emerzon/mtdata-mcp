@@ -124,7 +124,7 @@ Feature notes:
 - Forecasting libraries: `statsforecast>=2.1.1`, `sktime>=1.1.0`, `mlforecast` (plus `lightgbm` for GBMs)
 - Volatility (GARCH/ARCH): `arch`
 - Simplification accelerator: `tsdownsample` is included in the full package-index install path (`requirements.txt` / `[all]`; pin `>=0.1.5.1`) and remains optional for lean installs
-- Barrier option pricing & Heston calibration: `QuantLib`
+- Barrier option pricing, Heston calibration, and Greeks in option chains: `QuantLib`
 - `sampler=cmaes` in `forecast_barrier_optimize`: `cmaes`
 - Neural network forecasters (`nhits`, `tft`, `patchtst`, `nbeatsx`): [do not work at the moment](TROUBLESHOOTING.md#neural-forecast-models-unavailable), so there is nothing to install
 - TA-Lib: optional `pandas-ta` oracle backend. Indicators work without it; install `TA-Lib` if you want the C implementations

@@ -62,7 +62,10 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 | `tune.py` | 282 | Search for better settings: finds them at earlier test points, checks them at later ones |
 | `tuning_space.py` | 299 | Settings to try per method, own search spaces, search algorithms (Optuna) |
 | `tuning_report.py` | 346 | Choice between default and tuned settings, answers of the three tools |
-| `quantlib_tools.py` | 2016 | QuantLib barrier pricing, Heston calibration |
+| `quantlib_tools.py` | 2016 | Prices and Greeks of barrier options from QuantLib |
+| `option_smile.py` | — | Forward price, volatilities and Greeks that follow from the quotes of a chain |
+| `heston_calibration.py` | — | Heston's model fitted to one expiration |
+| `option_inputs.py` | — | Checks of input that the options tools share |
 
 ### Shared
 

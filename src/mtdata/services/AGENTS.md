@@ -9,7 +9,7 @@ Thin service layer for external data sources. No business logic — data retriev
 | `data_service/` | package | **MT5 history gateway**: candles, ticks. `__init__.py` re-exports the public API; `query.py` (datetime/calendar bounds, `query_applied`), `errors.py` (no-data/weekend/last-error), `candles.py` (warmup, denoise/indicators, `fetch_candles`, bars for tests with `history_with_warmup`, at most `MAX_HISTORY_BARS`), `ticks.py` (flag decode, backward/forward fetch, `fetch_ticks`). `core/data/` stays the MCP/wait-event layer. |
 | `finviz/` | package | Finviz web scraping: fundamentals, screening, news, economic calendar |
 | `research/` | package | Shared research errors/payloads; registry used by multi-source news |
-| `options_service.py` | — | Options chain data retrieval |
+| `options_service.py` | — | Option chains from Yahoo and Tradier in one form, with contract terms, expiry times and errors. It always loads a whole expiration |
 | `news_service.py` | — | Finds and reads the terminal's `news.dat` |
 | `unified_news.py` | — | Unified news provider orchestration |
 | `news_markets.py` | — | What a symbol stands for: one table of currencies, indices, commodities and coins with their words and names elsewhere |
