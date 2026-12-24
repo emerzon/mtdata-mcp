@@ -153,6 +153,17 @@ def test_the_call_is_logged(market, caplog):
     assert "error_code=options_unsupported_symbol" in ends[1]
 
 
+def test_what_the_provider_layer_warns_about_reaches_the_answer(market):
+    market.use("tradier", None)
+    market.yahoo_quote = {"exchangeDataDelayedBy": 0, "quoteSourceName": "Delayed Quote"}
+
+    told = str(_chain()["warnings"])
+
+    assert "Yahoo does not say how old its quotes are" in told
+    assert "These data come from Yahoo. Tradier needs an API key" in told
+    assert "underlying_quote_delay_conflict" in told
+
+
 def test_what_differs_stays_with_its_contract(market):
     market.chains["2026-12-18"] = [contract("call", 230.0), contract("call", 240.0, bid=0.0)]
 

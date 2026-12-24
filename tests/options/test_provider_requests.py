@@ -124,6 +124,15 @@ def test_a_new_crumb_is_fetched_once_when_yahoo_wants_one(market):
     assert len(refused) == 1
 
 
+def test_a_refusal_in_spite_of_a_new_crumb_is_final(market):
+    market.fails["yahoo"] = lambda request: (
+        answer("fresh") if request.path == "/v1/test/getcrumb" else answer("unauthorized", 401)
+    )
+
+    assert get_options_expirations("AAPL")["error_code"] == "options_provider_auth"
+    assert [request.path for request in market.requests].count("/v1/test/getcrumb") == 1
+
+
 @pytest.mark.parametrize("crumb", ["", "<html>consent</html>", "x" * 300])
 def test_without_a_crumb_the_request_ends_as_refused(market, crumb):
     market.fails["yahoo"] = lambda request: (

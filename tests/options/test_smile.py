@@ -62,6 +62,17 @@ def test_the_noise_of_options_in_the_money_does_no_harm(market):
         assert row["implied_volatility"] == pytest.approx(_volatility(row["strike"]), abs=0.001)
 
 
+def test_only_strikes_near_the_forward_decide_about_it(market):
+    rows = [_quoted(side, k / 2) for k in range(460, 545, 5) for side in ("call", "put")]
+    for row in rows:
+        if row["side"] == "put" and row["strike"] > 240:
+            row["ask"] += 2.0  # Puts in the money are quoted loosely.
+    market.chains["2026-12-18"] = rows
+
+    for row in _chain(market, strikes=None)["options"]:
+        assert row["implied_volatility"] == pytest.approx(_volatility(row["strike"]), abs=0.001)
+
+
 def test_filters_do_not_take_the_other_side_away_from_the_calculation(market):
     complete = {row["contract"]: row for row in _chain(market)["options"]}
 
