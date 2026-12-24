@@ -27,7 +27,8 @@ def _used(store, handle, days_ago):
 
 
 def _files(store):
-    return {path.relative_to(store.root).as_posix() for path in store.root.rglob("*") if path.is_file()}
+    """All files but the lock, which filelock 4 removes after use, while version 3 leaves it."""
+    return {path.relative_to(store.root).as_posix() for path in store.root.rglob("*") if path.is_file()} - {".lock"}
 
 
 def test_model_comes_back_as_it_was_saved(store):
@@ -37,7 +38,7 @@ def test_model_comes_back_as_it_was_saved(store):
     assert store.load_bytes(handle.model_id) == data
     found = store.get(handle.model_id)
     assert (found.method, found.data_scope, found.timeframe, found.metadata) == ("mlf_rf", "EURUSD_H1", "H1", {"epochs": 50})
-    assert _files(store) == {".lock", ".cleaned", "mlf_rf/EURUSD_H1/abc/model.bin", "mlf_rf/EURUSD_H1/abc/metadata.json"}
+    assert _files(store) == {".cleaned", "mlf_rf/EURUSD_H1/abc/model.bin", "mlf_rf/EURUSD_H1/abc/metadata.json"}
 
 
 def test_second_training_replaces_the_model(store):
@@ -129,7 +130,7 @@ def test_cleanup_removes_what_ended_programs_left_behind(store):
     (store.root / "empty" / "S_H1").mkdir(parents=True)
     assert store.cleanup_expired() == 2
     assert _files(store) == {
-        ".lock", ".cleaned", ".task-diagnostics/new.log",
+        ".cleaned", ".task-diagnostics/new.log",
         *(f"{kept.model_id}/{name}" for name in ("model.bin", "metadata.json")),
     }
     assert not (store.root / "empty").exists()
@@ -142,7 +143,7 @@ def test_cleanup_leaves_the_files_of_others_alone(store):
         (store.root / name).parent.mkdir(parents=True, exist_ok=True)
         (store.root / name).write_text("mine")
     assert store.cleanup_expired() == 0
-    assert _files(store) == {".lock", ".cleaned", *others}
+    assert _files(store) == {".cleaned", *others}
 
 
 def test_saving_cleans_up_once_a_day(store):
