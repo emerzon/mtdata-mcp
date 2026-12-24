@@ -222,6 +222,16 @@ def test_next_h4_close_stays_on_broker_grid_across_dst(
     assert payload["next_candle_close_server"] == expected_server
 
 
+def test_a_fixed_offset_counts_more_than_the_named_zone(monkeypatch) -> None:
+    monkeypatch.setattr(time.mt5_config, "server_tz_name", "Europe/Nicosia")
+    monkeypatch.setattr(time.mt5_config, "time_offset_minutes", 180)
+
+    payload = _next_candle_wait_payload("H1", now_utc=datetime(2026, 1, 6, 12, 30, tzinfo=timezone.utc))
+
+    assert payload["next_candle_close_server"] == "2026-01-06T16:00:00+03:00"
+    assert (payload["server_timezone"], payload["server_utc_offset"]) == ("UTC+3", "+03:00")
+
+
 def test_next_candle_wait_payload_without_symbol_has_no_market_session(
     utc_server_clock,
 ) -> None:

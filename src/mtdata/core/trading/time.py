@@ -16,6 +16,7 @@ from ...utils.freshness import closed_session_context
 from ...utils.mt5 import broker_now, broker_now_epoch, mt5
 from ...utils.quote import tick_epoch
 from ...utils.time import (
+    _broker_calendar_timezone,
     format_datetime_utc,
     format_epoch_utc,
     next_timeframe_bar_close_epoch,
@@ -290,36 +291,14 @@ def _next_candle_wait_payload(
         reopens = datetime.fromisoformat(closure["assumed_closure_end"])
         if next_close_utc <= reopens:
             next_close_utc = _next_candle_close_utc(timeframe, now_utc=reopens)
-    try:
-        server_tz = mt5_config.get_server_tz()
-    except Exception:
-        server_tz = None
-    if server_tz is not None:
-        server_close_aware = next_close_utc.astimezone(server_tz)
-        offset = server_close_aware.utcoffset()
-        server_offset_seconds = int(offset.total_seconds()) if offset else 0
-    else:
-        try:
-            server_offset_seconds = int(
-                mt5_config.get_time_offset_seconds(at_time=next_close_utc)
-            )
-        except TypeError:
-            server_offset_seconds = int(mt5_config.get_time_offset_seconds())
-        except Exception:
-            server_offset_seconds = 0
-        server_close_aware = next_close_utc.astimezone(
-            timezone(timedelta(seconds=server_offset_seconds))
-        )
-    server_utc_offset = _format_utc_offset(server_offset_seconds)
+    server_close = next_close_utc.astimezone(_broker_calendar_timezone(next_close_utc))
+    server_offset_seconds = int(server_close.utcoffset().total_seconds())
+    # A fixed offset overrides the named zone.
+    named_zone = None if mt5_config.time_offset_minutes else mt5_config.server_tz_name
     wait_seconds = max(
         0.0,
         float((next_close_utc - current_utc).total_seconds()) + max(0.0, float(buffer_seconds)),
     )
-
-    try:
-        server_tz_name = getattr(mt5_config, "server_tz_name", None) or f"UTC{int(mt5_config.get_time_offset_seconds()) / 3600:+g}"
-    except Exception:
-        server_tz_name = "UTC"
 
     payload = {
         "timeframe": str(timeframe).upper().strip(),
@@ -327,9 +306,9 @@ def _next_candle_wait_payload(
         "sleep_seconds": float(wait_seconds),
         "started_at_utc": format_datetime_utc(current_utc, timespec="auto"),
         "next_candle_close_utc": format_datetime_utc(next_close_utc, timespec="auto"),
-        "next_candle_close_server": server_close_aware.isoformat(),
-        "server_timezone": str(server_tz_name),
-        "server_utc_offset": server_utc_offset,
+        "next_candle_close_server": server_close.isoformat(),
+        "server_timezone": named_zone or f"UTC{server_offset_seconds / 3600:+g}",
+        "server_utc_offset": _format_utc_offset(server_offset_seconds),
     }
     if closure:
         for key in ("market_status", "market_status_reason", "assumed_closure_start", "assumed_closure_end"):
