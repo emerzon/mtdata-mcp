@@ -136,10 +136,11 @@ mtdata-cli volume_profile_levels EURUSD --start "1 day ago" --json
 
 **Ticks or bars.** A tick is a single change of the quote. A profile from ticks is
 exact, but busy symbols have hundreds of thousands of them per day. So the tool
-looks at the one-minute bars first, which count their ticks. If there are at most
-`max_ticks`, it loads them. If there are more, it estimates the profile from the
-bars and splits the volume of each bar equally between its low, close, and high.
-`profile_source` names what was used, and `note` says why.
+looks at the one-minute bars first, which count their ticks. If the window is no
+longer than a day and holds at most `max_ticks`, it loads them. Otherwise it
+estimates the profile from the bars and splits the volume of each bar equally
+between its low, close, and high. `profile_source` names what was used, and
+`note` says why.
 
 **What is counted.** Most currency brokers do not know the traded volume, only
 the number of ticks. `volume_kind` tells which one you see.
