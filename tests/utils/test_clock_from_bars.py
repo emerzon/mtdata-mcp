@@ -57,6 +57,7 @@ def test_the_bars_show_the_clock_at_any_moment(monkeypatch, now, last_quote, pc_
     assert mt5.MT5Adapter().symbol_info_tick("TSLA.NAS").time == utc("2026-12-18 20:59:59")
     warning, = [text for text in answer["warnings"] if "MT5_SERVER_TZ" in text]
     assert "stored bars show" in warning and "MT5_SERVER_TZ=America/New_York+7" in warning
+    assert "clock_basis" not in answer  # The warning says it. Only the full answer has the field, too.
 
 
 @pytest.mark.parametrize("now", ["2026-07-15 12:20", "2026-12-22 13:20"])

@@ -1542,6 +1542,7 @@ def _compact_candles_payload(
         "volume_note",
         "bar_time_convention",
         "meta",
+        "clock_basis",
         "raw_time_basis",
         "raw_timestamp_mode",
         "time_normalization",
