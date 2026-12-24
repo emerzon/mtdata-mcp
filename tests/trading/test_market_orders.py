@@ -179,12 +179,20 @@ def test_a_requote_within_the_allowance_is_accepted_and_reported(broker):
     assert (answer["quoted_price"], answer["price"], answer["slippage_points"]) == (1.1001, pytest.approx(1.10018), 8)
 
 
-def test_the_price_is_read_after_the_pause_and_not_before(broker):
-    moments = []
-    broker.on_send = lambda request: moments.append((broker.now, request["price"]))
-    broker.replies = [requoted(broker, 5)]
+def test_the_price_is_read_after_the_pause_and_not_before(broker, monkeypatch):
+    """It was read first, so it was 0.15 s old when it went out, and the next requote was likelier."""
+    start, current = broker.now, broker.symbol_info_tick
+
+    def rising(name):
+        if broker.now > start + 0.1:
+            broker.quote(1.10005, 1.10015)
+        return current(name)
+
+    monkeypatch.setattr(broker, "symbol_info_tick", rising)
+    broker.replies = [broker.TRADE_RETCODE_REQUOTE]
     place(**LEVELS)
-    assert moments[1][0] - moments[0][0] == pytest.approx(0.15, abs=1e-3) and moments[1][1] == pytest.approx(1.10015)
+    assert [request["price"] for request in broker.sent] == [1.1001, 1.10015]
+    assert broker.now - start == pytest.approx(0.15, abs=1e-3)
 
 
 @pytest.mark.parametrize("spread, limit, allowed", [(5, None, 20), (400, None, 800), (400, "300", 300)])
