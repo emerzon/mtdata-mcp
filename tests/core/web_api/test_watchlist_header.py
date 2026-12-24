@@ -67,6 +67,12 @@ def test_failed_news_are_an_error_of_their_provider(client, monkeypatch):
     assert (response.status_code, response.json()["error"]) == (502, "Finviz wants a pause.")
 
 
+def test_news_of_an_unknown_symbol_are_not_found(broker, client):
+    """The news tool has a code of its own for that, which was a 400, unlike on all other routes."""
+    response = client.get("/api/v1/news", params={"symbol": "NO SUCH SYMBOL"})
+    assert (response.status_code, response.json()["error_code"]) == (404, "news_symbol_unavailable")
+
+
 def test_the_account_does_not_wait_for_the_news(broker, client, monkeypatch):
     """Equity and positions appeared after the slowest news website had answered, and 60 positions were shown as 50."""
     def fails(**_):

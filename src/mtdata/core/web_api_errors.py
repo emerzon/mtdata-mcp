@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 # The first pattern that occurs in the error code decides. All other failures are a 400.
 _STATUS_OF_CODE = (
-    (404, "not_found|levels_missing|radar_empty"),
+    (404, "not_found|symbol_unavailable|levels_missing|radar_empty"),
     (409, "in_progress"),
     (422, "invalid|param|validation_error|opt_in|too_many_symbols|too_large"),
     (500, "internal"),
