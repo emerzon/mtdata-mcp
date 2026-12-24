@@ -364,6 +364,14 @@ def test_a_scan_of_all_modes_has_the_same_rows_as_the_mode_alone(ask, ask_all, m
     ]
 
 
+def test_a_summary_of_all_modes_counts_the_rows_of_each(ask_all):
+    answer = ask_all({"H1": bars_through(WAVES)}, timeframe="H1", detail="summary", top_k=1)
+
+    assert answer["section_counts"]["elliott"] == 2 and answer["section_counts"]["fractal"] > 2
+    assert answer["current_price"] == 108.0
+    assert not {"harmonic", "elliott", "fractal"} & set(answer)
+
+
 def test_a_level_of_several_timeframes_is_listed_once_for_the_largest(ask_all):
     """All timeframes have the same bars here. The last close comes from the bars that reach furthest."""
     frames = {name: bars_through(WAVES, timeframe=name) for name in ("M30", "H1", "H4", "D1", "W1")}

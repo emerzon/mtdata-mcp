@@ -11,7 +11,7 @@ Files mirror `src/mtdata/` module structure with suffix indicating scope:
 | `_pure` | Unit tests for pure functions, no mocks | 500 | `test_indicators_pure.py` |
 | `_business_logic` | Logic tests, may mock external deps | 800 | `test_core_forecast_business_logic.py` |
 | `_coverage` | Comprehensive coverage of a module | 1,000 | `test_cli_coverage.py` |
-| `_extended` | Integration/extended scenarios | 600 | `test_elliott_extended.py` |
+| `_extended` | Integration/extended scenarios | 600 | `test_barriers_extended.py` |
 | _(no suffix)_ | General tests | 500 | `test_data_service.py` |
 
 ### Size Guidelines
@@ -47,7 +47,7 @@ Large modules use subdirectories for organization:
 |-----------|----------|---------------|
 | `tests/core/cli/` | 6 focused CLI test files | `test_cli_coverage.py` (6,006 lines) |
 | `tests/patterns/coverage/` | 7 focused pattern test files | `test_patterns_core_coverage.py` (2,461 lines) |
-| `tests/patterns/` | 3 split pattern business logic files | `test_patterns_business_logic.py` (3,736 lines) |
+| `tests/patterns/` | Pattern tests by detector; `_bars.py` draws bars through given turning points | `test_patterns_business_logic.py` (3,736 lines) |
 | `tests/trading/coverage/` | 7 focused trading test files | `test_trading_coverage.py` (2,837 lines) |
 | `tests/services/wait_event/` | 4 focused wait event files | `test_wait_event_use_cases.py` (2,744 lines) |
 | `tests/services/coverage/` | 6 focused data-service test files | `test_data_service_coverage.py` (2,992 lines) |

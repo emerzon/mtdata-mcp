@@ -1114,6 +1114,7 @@ def _highlights_all_mode_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         "symbol": payload.get("symbol"),
         "mode": "all",
         "timeframes": payload.get("timeframes"),
+        **{key: payload[key] for key in ("current_price", "price_precision") if key in payload},
         "total_patterns": int(payload.get("total_patterns") or 0),
     }
 

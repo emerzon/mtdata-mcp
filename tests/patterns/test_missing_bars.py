@@ -38,6 +38,15 @@ def test_the_night_of_a_stock_is_no_hole(timeframe, opens):
     assert warnings_for("TSLA.NAS", timeframe, times[: 8 * 3600 // SECONDS[timeframe]]) == []  # one night only
 
 
+def test_a_holiday_of_the_exchange_is_no_hole():
+    """Thanksgiving, with a short session on the day after."""
+    times = every_day("14:00:00", "21:00:00", timeframe="H1", days=("2026-11-23", "2026-11-25"))
+    friday = bars_between(("2026-11-27 14:00", "2026-11-27 18:00"), timeframe="H1")
+
+    assert warnings_for("TSLA.NAS", "H1", times.append(friday)) == []
+    assert len(warnings_for("EURUSD", "H1", times.append(friday))) == 1
+
+
 def test_a_broker_may_open_a_stock_some_minutes_later_than_the_exchange():
     assert warnings_for("TSLA.NAS", "M5", every_day("13:35:00", "19:55:00", timeframe="M5")) == []
 
