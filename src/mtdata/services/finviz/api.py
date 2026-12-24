@@ -377,7 +377,7 @@ def get_earnings_calendar(
         "period": period,
         "period_start": first_day.isoformat(),
         "period_end": last_day.isoformat(),
-        "include_elapsed": not skips_reported,
+        "include_elapsed": include_elapsed or period_key == "previous-week",
         "calendar_reference_at": now.isoformat(timespec="seconds"),
         "calendar_timezone": FINVIZ_CALENDAR_TIMEZONE,
         "reports_in_period": matches,

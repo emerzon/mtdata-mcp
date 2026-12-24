@@ -166,6 +166,7 @@ def test_each_period_has_its_own_filter(site, new_york, period, token):
     new_york("2026-12-22 10:00")
     result = earnings(period=period)
     assert result["message"] == "Finviz lists no reports for this period."
+    assert result["include_elapsed"] is (period == "previous-week")
     assert site.requests[0].params["f"] == f"earningsdate_{token}"
 
 
