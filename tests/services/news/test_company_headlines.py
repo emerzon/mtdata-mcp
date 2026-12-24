@@ -192,9 +192,12 @@ def test_nearly_all_headlines_about_a_company_are_recognized_and_few_others(comp
 
 def test_the_headline_shows_whether_an_ordinary_word_means_the_company():
     assert names("TGT", "Target Corp", "Why Target's stock fell")
+    assert names("TGT", "Target Corp", "Why Target\u2019s CEO is upbeat about its next target")
     assert names("F", "Ford Motor Co", "Tesla, Ford recall trucks")
     assert not names("TGT", "Target Corp", "Three Stocks That Hit Their Price Target")
     assert not names("F", "Ford Motor Co", "Harrison Ford sues over sales of memorabilia")
+    assert not names("SNAP", "Snap Inc", "Stocks Snap Losing Streak as Earnings Beat")
+    assert not names("ON", "ON Semiconductor Corp", "On Tuesday, stocks slipped")
     # A surname, and the index.
     assert not names("AAPL", "Apple Inc", "Kestra Financial names Kelly Apple wealth management head")
     assert not names("DOW", "Dow Inc", "Dow reclaims 50,000 as stocks end higher")

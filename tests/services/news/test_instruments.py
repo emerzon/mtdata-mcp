@@ -191,6 +191,13 @@ def test_foreign_shares_have_no_ticker_at_us_sites(symbol, description, profit):
     assert described(symbol, "Stock CFD's\\Europe", description, profit, profit).tickers == []
 
 
+def test_without_a_broker_only_the_symbol_tells_where_a_share_is_listed():
+    assert describe_instrument("BA.L").tickers == []
+    assert described("BA.L", "Stock CFD's\\Europe", "BAE Systems plc").tickers == []  # whatever it is settled in
+    # What stands before an unknown suffix can be another company.
+    assert describe_instrument("AAPL.OQ").tickers == ["AAPL.OQ"]
+
+
 def test_names_at_finviz_and_cnbc():
     def elsewhere(symbol):
         context = describe_instrument(symbol)

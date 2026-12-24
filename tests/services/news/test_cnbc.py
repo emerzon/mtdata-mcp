@@ -80,6 +80,12 @@ def test_a_text_that_is_no_time_gives_none(feed, cnbc, text):
     assert not {"published_at", "publication_date"} & {*news}
 
 
+def test_of_several_pages_the_one_that_reaches_back_least_says_since_when_it_knows_the_news(feed, cnbc):
+    cnbc.pages = {"latest": [row("Oil slips", "2 hours ago")], "energy": [row("Gas firms", "3 days ago")]}
+    recency = feed.news(source="ycnbc", start="2026-11-01")["recency"]
+    assert recency["headlines_since"] == {"ycnbc": "2026-12-02T13:00:00Z"}
+
+
 def test_the_quote_page_counts_for_its_symbol(feed, cnbc):
     cnbc.quotes = {".NDX": [row("Nasdaq 100 rebounds"), row("Chip makers shine", "9 min ago")]}
     answer = feed.news("NAS100", detail="full")

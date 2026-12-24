@@ -26,6 +26,18 @@ def test_a_companys_page_counts_as_a_whole_with_the_rows_that_name_it_first(feed
     }  # fmt: skip
 
 
+def test_a_shock_on_the_companys_page_does_not_push_its_own_news_aside(feed):
+    feed.companies["AAPL"] = [headline("Stocks plunge as Israel strikes Iran", 1), headline("Apple opens a store", 90)]
+    assert titles(feed.news("AAPL.NAS", limit=1), "related_news") == ["Apple opens a store"]
+
+
+def test_the_name_on_the_finviz_page_counts_if_the_broker_calls_the_share_otherwise(feed):
+    feed.broker["AAPL.NAS"].description = "US share CFD 24h"
+    feed.companies["AAPL"] = {"success": True, "company": "Apple Inc", "news": [headline("Apple opens a store")]}
+    (row,) = feed.news("AAPL.NAS")["related_news"]
+    assert (row["match_reason"], row["relevance_score"]) == ({"basis": "company_name"}, 3.0)
+
+
 def test_the_market_feed_counts_for_a_share_only_if_it_names_the_company(feed):
     feed.general = [
         headline("Frost hits apple growers", 1),
@@ -151,6 +163,7 @@ def test_full_detail_has_the_instruments_own_market_row(feed, symbol, title, sum
         "futures": FUTURES,
         "forex": [
             {"Ticker": "BTCUSD", "Pair": "BTC/USD", "Price": 73711.3},
+            {"Ticker": "EURGBP", "Pair": "EUR/GBP", "Price": 0.88},
             {"Ticker": "EURUSD", "Pair": "EUR/USD", "Price": 1.1717, "Perf Day": 0.0029, "Perf Week": -0.0039},
         ],
         "crypto": [

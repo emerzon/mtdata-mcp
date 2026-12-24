@@ -42,6 +42,8 @@ DIFFERENT = [
     ("ECB official backs further rate cuts", "ECB official opposes further rate cuts"),
     ("Trump says he will fire the Fed chair", "Trump says he will not fire the Fed chair"),
     ("Greece will pay its debt in full", "Greece won't pay its debt in full"),
+    ("Apple to buy Disney for $200 billion", "Apple to buy Disney for $200 billion? Not so fast"),
+    ("Powell will resign as Fed chair in May", "White House denies Powell will resign as Fed chair in May"),
     # The same words in another order, and words inside that turn the headline around.
     ("Stocks fall as yields rise", "Stocks rise as yields fall"),
     ("Trump signs tariff order on steel", "Trump refuses to sign tariff order on steel"),

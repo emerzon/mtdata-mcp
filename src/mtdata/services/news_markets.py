@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field, replace
+from itertools import chain
 from types import SimpleNamespace
 from typing import Any, Dict, Mapping, NamedTuple, Optional
 
@@ -229,13 +230,10 @@ def _currency_words(code: str, description: str = "") -> tuple[str, ...]:
 
 def _find_asset(table: Mapping[str, Asset], name: str, description: str) -> Optional[str]:
     """Find an index or commodity by how its symbol begins, or else by a word of the description."""
-    starts = [(len(start), key) for key, asset in table.items() for start in asset.symbols if name.startswith(start)]
-    if starts:
-        return max(starts)[1]
-    words = description.upper()
-    return next(
-        (key for key, asset in table.items() if any(re.search(rf"\b{start}\b", words) for start in asset.symbols)), None
-    )
+    text = description.upper()
+    by_name = (key for key, asset in table.items() if name.startswith(asset.symbols))
+    by_word = (key for key, asset in table.items() if re.search(rf"\b(?:{'|'.join(asset.symbols)})\b", text))
+    return next(chain(by_name, by_word), None)
 
 
 def _guess_by_name(name: str) -> Optional[str]:

@@ -163,6 +163,7 @@ def test_a_share_that_the_broker_does_not_list_is_found_by_the_name_that_finviz_
         "Microsoft lifts outlook", "Microsoft to cut 9,000 jobs", "Fine for Microsoft in France",
     ]  # fmt: skip
     assert answer["instrument"]["description"] == answer["source_details"]["finviz"]["company"] == "Microsoft Corp"
+    assert "finviz_ticker" not in answer  # it is the symbol
 
 
 def test_an_unknown_symbol_is_refused(feed):

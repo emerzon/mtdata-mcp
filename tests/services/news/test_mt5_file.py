@@ -1,5 +1,6 @@
 """Reading headlines from the terminal's news.dat, on files built like the real ones."""
 
+import os
 import sys
 import time
 from datetime import datetime, timedelta, timezone
@@ -69,6 +70,24 @@ def test_a_file_that_is_cut_off_keeps_the_complete_headlines(path):
     last = record(stamp(1), "Cut off here")
     write(path, [record(stamp(2), "Complete"), last[:-40]])
     assert subjects(path) == ["Complete"]
+
+
+@pytest.mark.parametrize("damage", [(-6, 7), (0x118 + 12, 27), (0x118 + 12 + 4, 9)])
+def test_what_only_looks_like_a_headline_is_none(path, damage):
+    # Another kind of the last field, an odd length of the subject, and another kind of the first field.
+    place, value = damage
+    odd = bytearray(record(stamp(1), "Broken headline"))
+    odd[place] = value
+    write(path, [bytes(odd), record(stamp(2), "Complete")])
+    assert subjects(path) == ["Complete"]
+
+
+def test_a_file_with_headlines_is_preferred_to_an_empty_one_that_changed_later(tmp_path):
+    files = [tmp_path / name for name in ("used.dat", "new.dat")]
+    write(files[0], [record(stamp(), "First")])
+    write(files[1])
+    os.utime(files[0], (1, 1))
+    assert reader._rank_news_candidates(files) == str(files[0])
 
 
 @pytest.mark.parametrize("content", [b"", b"\0" * 428, None])

@@ -51,6 +51,12 @@ def test_a_headline_about_the_symbol_is_searched_in_the_last_four_days(feed, min
     feed.mt5 = [mt5_headline(f"Story {n} of this week", n * 5) for n in range(2000)]
     feed.mt5.append(mt5_headline("Riksbank holds, EUR/USD steady after ECB minutes", minutes))
     assert bool(feed.news("EURUSD").get("related_news")) is found
+    assert feed.news("EURUSD", start="2026-11-20")["related_news"]
+
+
+def test_start_and_max_age_both_count(feed):
+    assert feed.news(start="2026-12-01", max_age="1h")["recency"]["start"] == "2026-12-02T14:00:00Z"
+    assert feed.news(start="2026-12-02T14:30Z", max_age="1h")["recency"]["start"] == "2026-12-02T14:30:00Z"
 
 
 @pytest.mark.parametrize(
