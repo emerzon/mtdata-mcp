@@ -1,6 +1,7 @@
 
 import logging
 import time
+from contextlib import ExitStack
 from typing import Any, Dict, Literal, Optional
 
 from mtdata.shared.error_envelope import build_error_payload
@@ -37,7 +38,7 @@ from ..utils.market_metadata import (
 )
 from ..utils.mt5 import (
     MT5ConnectionError,
-    _ensure_symbol_ready,
+    _symbol_ready_guard,
     account_currency_from_gateway,
     broker_now_epoch,
     describe_mt5_time_normalization,
@@ -250,28 +251,6 @@ def _compact_market_ticker_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
-def _format_mt5_error_text(error: Any) -> str:
-    if isinstance(error, tuple) and len(error) >= 2:
-        code = error[0]
-        message = error[1]
-        if message not in (None, ""):
-            return f"{code}: {message}"
-        return str(code)
-    return str(error)
-
-
-def _describe_symbol_select_error(symbol: str, error: Any) -> str:
-    text = str(_format_mt5_error_text(error or "")).strip()
-    lowered = text.lower()
-    if lowered in {"success", "1: success"}:
-        return f"Symbol '{symbol}' was not found or is not available in MT5."
-    if any(marker in lowered for marker in ("call failed", "unknown symbol", "not found", "invalid symbol")):
-        return f"Symbol '{symbol}' was not found or is not available in MT5."
-    if text:
-        return f"Failed to select symbol {symbol}: {text}"
-    return f"Failed to select symbol {symbol}."
-
-
 def _market_ticker_error(
     message: Any,
     *,
@@ -333,7 +312,7 @@ def _market_depth_fetch_impl(symbol: str, spread: bool = False, require_dom: boo
     def _run() -> Dict[str, Any]:  # noqa: C901
         mt5_gateway: Any = None
         symbol_input: Optional[str] = None
-        hidden_symbol = None
+        stack = ExitStack()
 
         def _finalize(payload: Dict[str, Any]) -> Dict[str, Any]:
             if symbol_input is not None:
@@ -354,20 +333,12 @@ def _market_depth_fetch_impl(symbol: str, spread: bool = False, require_dom: boo
                 gateway=mt5_gateway,
             )
             started = time.perf_counter()
-            before = mt5_gateway.symbol_info(broker_symbol)
-            if getattr(before, "visible", None) is False:
-                hidden_symbol = broker_symbol
-            if not mt5_gateway.symbol_select(broker_symbol, True):
-                return {
-                    "error": _describe_symbol_select_error(
-                        broker_symbol,
-                        mt5_gateway.last_error(),
-                    )
-                }
-
+            symbol_error, _info = stack.enter_context(
+                _symbol_ready_guard(broker_symbol, gateway=mt5_gateway, require_tick=False)
+            )
             symbol_info = mt5_gateway.symbol_info(broker_symbol)
-            if symbol_info is None:
-                return {"error": f"Symbol {broker_symbol} not found"}
+            if symbol_error or symbol_info is None:
+                return {"error": symbol_error or f"Symbol {broker_symbol} not found"}
 
             digits = symbol_price_digits_optional(symbol_info)
             point = symbol_price_point(symbol_info) or 0.0
@@ -680,11 +651,7 @@ def _market_depth_fetch_impl(symbol: str, spread: bool = False, require_dom: boo
         except Exception as exc:
             return {"error": f"Error getting market depth: {str(exc)}"}
         finally:
-            if hidden_symbol is not None:
-                try:
-                    mt5_gateway.symbol_select(hidden_symbol, False)
-                except Exception:
-                    logger.warning("Could not restore Market Watch visibility for %s", hidden_symbol)
+            stack.close()
 
     return run_logged_operation(
         logger,
@@ -738,7 +705,7 @@ def market_ticker(  # noqa: C901
     detail_mode = normalize_output_verbosity_detail(detail, default="compact")
 
     def _run() -> Dict[str, Any]:  # noqa: C901
-        restore_symbol: Optional[str] = None
+        stack = ExitStack()
         mt5_gateway: Any = None
 
         def _finalize(payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -755,31 +722,7 @@ def market_ticker(  # noqa: C901
             mt5_gateway.ensure_connection()
             resolved_symbol = resolve_broker_symbol_name(symbol, gateway=mt5_gateway)
             started = time.perf_counter()
-            info_before = mt5_gateway.symbol_info(resolved_symbol)
-            was_visible = (
-                bool(getattr(info_before, "visible", True))
-                if info_before is not None
-                else None
-            )
-            if not mt5_gateway.symbol_select(resolved_symbol, True):
-                suggestions = symbol_suggestions_from_gateway(mt5_gateway, symbol)
-                return _finalize(
-                    _market_ticker_error(
-                        _describe_symbol_select_error(
-                            resolved_symbol, mt5_gateway.last_error()
-                        ),
-                        code="symbol_not_found",
-                        remediation=(
-                            f"Verify the broker symbol name with symbols_list(search_term='{symbol}') "
-                            "or symbols_top_markets, then retry with an available MT5 symbol."
-                        ),
-                        details={"symbol": symbol, "did_you_mean": suggestions},
-                    )
-                )
-            if was_visible is False:
-                restore_symbol = resolved_symbol
-                _ensure_symbol_ready(resolved_symbol)
-
+            symbol_error, _info = stack.enter_context(_symbol_ready_guard(resolved_symbol, gateway=mt5_gateway))
             symbol_info = mt5_gateway.symbol_info(resolved_symbol)
             if symbol_info is None:
                 suggestions = symbol_suggestions_from_gateway(mt5_gateway, symbol)
@@ -813,7 +756,7 @@ def market_ticker(  # noqa: C901
                 )
                 return _finalize(
                     _market_ticker_error(
-                        f"Failed to get tick data for {resolved_symbol}",
+                        symbol_error or f"Failed to get tick data for {resolved_symbol}",
                         code="market_ticker_tick_unavailable",
                         remediation=remediation,
                         details=details,
@@ -1155,11 +1098,7 @@ def market_ticker(  # noqa: C901
                 )
             )
         finally:
-            if restore_symbol is not None:
-                try:
-                    mt5.symbol_select(restore_symbol, False)
-                except Exception:
-                    pass
+            stack.close()
 
     return run_logged_operation(
         logger,

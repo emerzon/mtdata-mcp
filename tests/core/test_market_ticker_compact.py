@@ -168,14 +168,6 @@ def test_compact_ticker_preserves_future_timestamp_cause() -> None:
     assert "warning" not in result
 
 
-def test_symbol_selection_does_not_report_success_as_an_error_detail() -> None:
-    from mtdata.core.market_depth import _describe_symbol_select_error
-
-    assert _describe_symbol_select_error("NOTREAL", (1, "Success")) == (
-        "Symbol 'NOTREAL' was not found or is not available in MT5."
-    )
-
-
 def test_compact_ticker_keeps_market_status_and_conflict_size() -> None:
     result = _compact_market_ticker_payload(
         {

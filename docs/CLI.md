@@ -663,8 +663,8 @@ after a partial page: some candidates may not have been attempted yet.
 Hidden-symbol activation is temporary. MTData serializes it with visible
 Market Watch snapshots across local processes, so concurrent
 `symbols_list --universe visible` and default rankings do not observe
-internally activated symbols. A visible-universe read may briefly wait for the
-current symbol sample to finish.
+internally activated symbols. While one process reads a hidden symbol, the
+others may have to wait briefly. After 15 seconds they give up and say so.
 
 ### Fetch Market Data
 ```bash

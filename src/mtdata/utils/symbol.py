@@ -71,24 +71,6 @@ def symbol_suggestions_from_gateway(
     return suggestions
 
 
-def _set_symbol_visibility(
-    gateway: Any,
-    symbol: str,
-    *,
-    was_visible: bool,
-    visible: bool,
-) -> None:
-    if was_visible:
-        return
-    select = getattr(gateway, "symbol_select", None)
-    if not callable(select):
-        return
-    try:
-        select(symbol, visible)
-    except Exception:
-        return
-
-
 def find_live_extended_session_symbols(
     gateway: Any,
     requested_symbol: str,
@@ -96,7 +78,10 @@ def find_live_extended_session_symbols(
     limit: int = 3,
 ) -> list[dict[str, str]]:
     """Find executable extended-session siblings for a symbol."""
-    from .mt5 import broker_now_epoch  # utils.mt5 needs this module
+    from .mt5 import (  # utils.mt5 needs this module
+        _symbol_ready_guard,
+        broker_now_epoch,
+    )
 
     requested = str(requested_symbol or "").strip()
     if not requested or gateway is None:
@@ -124,14 +109,15 @@ def find_live_extended_session_symbols(
         )
         if not is_related or not is_extended:
             continue
-        was_visible = bool(getattr(info, "visible", True))
-        _set_symbol_visibility(gateway, name, was_visible=was_visible, visible=True)
         try:
-            resolved_tick, quote_meta = resolve_quote_tick(
-                gateway,
-                name,
-                now_epoch=now_epoch,
-            )
+            with _symbol_ready_guard(name, info, gateway=gateway) as (error, _info):
+                if error:
+                    continue
+                resolved_tick, quote_meta = resolve_quote_tick(
+                    gateway,
+                    name,
+                    now_epoch=now_epoch,
+                )
             freshness = build_tick_freshness_context(
                 name,
                 tick_epoch=tick_epoch(resolved_tick),
@@ -147,9 +133,7 @@ def find_live_extended_session_symbols(
                 quote_source_conflict=quote_meta.get("quote_source_conflict"),
             )
         except Exception:
-            _set_symbol_visibility(gateway, name, was_visible=was_visible, visible=False)
             continue
-        _set_symbol_visibility(gateway, name, was_visible=was_visible, visible=False)
         if freshness.get("usable_for_live_trading") is not True:
             continue
         matches.append(

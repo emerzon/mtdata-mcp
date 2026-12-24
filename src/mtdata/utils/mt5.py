@@ -12,10 +12,11 @@ import os
 import tempfile
 import threading
 import time
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache, partial
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, Iterable, Iterator, Optional, Tuple
 
@@ -50,8 +51,7 @@ _QUOTE_WATCH_SECONDS = 3.0
 _QUOTE_WATCH_POLL_SECONDS = 0.1
 _BROKER_RETRY_SECONDS = 10.0  # Each attempt can take up to MT5_TIMEOUT if a login is configured.
 _SYMBOL_VISIBILITY_LOCK_ENV = "MTDATA_SYMBOL_VISIBILITY_LOCK"
-_symbol_visibility_thread_lock = threading.RLock()
-_symbol_visibility_lock_state = threading.local()
+_VISIBILITY_LOCK_TIMEOUT = 15.0
 
 
 class MT5ConnectionError(RuntimeError):
@@ -88,64 +88,35 @@ def _load_mt5_module() -> Any:
 _mt5_lock = threading.RLock()
 
 
-def _symbol_visibility_lock_path() -> str:
-    configured = str(os.getenv(_SYMBOL_VISIBILITY_LOCK_ENV, "") or "").strip()
-    if configured:
-        return os.path.abspath(os.path.expanduser(configured))
-    return os.path.join(tempfile.gettempdir(), "mtdata-symbol-visibility.lock")
+@lru_cache(maxsize=None)
+def _visibility_lock(path: str) -> Any:
+    """Return the lock that keeps other threads and other mtdata processes out. Its owner may take it again."""
+    from filelock import FileLock
+
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    return FileLock(path)
 
 
 @contextmanager
 def _symbol_visibility_snapshot_guard() -> Iterator[None]:
     """Serialize temporary symbol selection with visible-universe snapshots.
 
-    MT5 Market Watch visibility is terminal-wide and is observable from other
-    Python processes. The file lock supplies the missing process boundary; the
-    reentrant thread lock also keeps local callers ordered.
+    Market Watch belongs to the terminal, so all mtdata processes see its changes.
     """
-    with _symbol_visibility_thread_lock:
-        depth = int(getattr(_symbol_visibility_lock_state, "depth", 0) or 0)
-        if depth > 0:
-            _symbol_visibility_lock_state.depth = depth + 1
-            try:
-                yield
-            finally:
-                _symbol_visibility_lock_state.depth = depth
-            return
-        lock_path = _symbol_visibility_lock_path()
-        os.makedirs(os.path.dirname(lock_path), exist_ok=True)
-        lock_file = open(lock_path, "a+b")  # noqa: SIM115 - lifetime spans yield
-        _symbol_visibility_lock_state.depth = 1
-        try:
-            lock_file.seek(0, os.SEEK_END)
-            if lock_file.tell() == 0:
-                lock_file.write(b"\0")
-                lock_file.flush()
-            lock_file.seek(0)
-            if os.name == "nt":
-                import msvcrt
-
-                while True:
-                    try:
-                        msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
-                        break
-                    except OSError:
-                        time.sleep(0.05)
-            else:
-                import fcntl
-
-                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                lock_file.seek(0)
-                if os.name == "nt":
-                    msvcrt.locking(lock_file.fileno(), msvcrt.LK_UNLCK, 1)
-                else:
-                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
-        finally:
-            _symbol_visibility_lock_state.depth = 0
-            lock_file.close()
+    lock = _visibility_lock(
+        os.getenv(_SYMBOL_VISIBILITY_LOCK_ENV) or os.path.join(tempfile.gettempdir(), "mtdata-symbol-visibility.lock")
+    )
+    try:
+        lock.acquire(timeout=_VISIBILITY_LOCK_TIMEOUT)
+    except TimeoutError as exc:
+        raise TimeoutError(
+            "Another mtdata process has been reading a hidden symbol for more than "
+            f"{_VISIBILITY_LOCK_TIMEOUT:.0f} s. Try again, or stop that process if it hangs."
+        ) from exc
+    try:
+        yield
+    finally:
+        lock.release()
 
 
 class MT5Adapter:
@@ -1373,31 +1344,31 @@ def _symbol_ready_guard(
     gateway: Any = None,
     require_tick: bool = True,
 ) -> Iterator[Tuple[Optional[str], Optional[Any]]]:
-    """Ensure symbol readiness and restore original visibility on exit."""
-    with _symbol_visibility_snapshot_guard():
-        symbol_source = gateway if gateway is not None else mt5
-        info = (
-            info_before
-            if info_before is not None
-            else _symbol_info_from_source(symbol_source, symbol)
-        )
-        was_visible = (
-            bool(getattr(info, "visible", False))
-            if info is not None and getattr(info, "visible", None) is not None
-            else None
-        )
+    """Make a symbol readable for a while, and hide it again if it was hidden.
+
+    Other mtdata processes have to wait only as long as a hidden symbol is switched on.
+    """
+    symbol_source = gateway if gateway is not None else mt5
+    with ExitStack() as lock:
+        try:
+            lock.enter_context(_symbol_visibility_snapshot_guard())
+        except TimeoutError as exc:
+            yield str(exc), info_before
+            return
+        # Without the lock, a symbol that another process has just switched on would look visible.
+        info = _symbol_info_from_source(symbol_source, symbol) or info_before
+        hidden = getattr(info, "visible", None) is False
         err = _ensure_symbol_ready(symbol, gateway=gateway, require_tick=require_tick)
+        if not hidden:
+            lock.close()
         try:
             yield err, info
         finally:
-            if was_visible is False:
-                try:
+            if hidden:
+                with suppress(Exception):
                     symbol_source.symbol_select(symbol, False)
-                except Exception:
-                    pass
 
 
-# Historical reads still need the Market Watch lock, selection and cleanup.
 # A missing current tick does not determine whether history is available.
 symbol_history_guard = partial(_symbol_ready_guard, require_tick=False)
 

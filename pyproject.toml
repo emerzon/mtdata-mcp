@@ -27,6 +27,8 @@ dependencies = [
     "holidays>=0.103",
     # Trading hours, holidays and half days of the stock exchanges.
     "exchange_calendars>=4.13.4",
+    # Lets one mtdata process at a time switch hidden symbols on.
+    "filelock>=3.24.3",
     "scipy>=1.18.1",
     # sktime 1.1.x still requires scikit-learn<1.8.
     "scikit-learn>=1.7.2,<1.8",

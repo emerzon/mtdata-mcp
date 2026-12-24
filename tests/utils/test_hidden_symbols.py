@@ -1,0 +1,94 @@
+"""Hidden symbols are switched on for a moment. Other mtdata processes must neither see that nor wait for long."""
+
+import os
+from inspect import unwrap
+
+import pytest
+from filelock import FileLock
+
+import mtdata.core.trading as trading
+from mtdata.core.data import data_fetch_candles
+from mtdata.core.data.requests import DataFetchCandlesRequest
+from mtdata.core.market_depth import market_ticker
+from mtdata.core.symbols import symbols_list
+from mtdata.core.trading.requests import TradeGetOpenRequest
+from mtdata.utils import mt5
+from tests._terminal import HOUR, Terminal
+
+
+@pytest.fixture
+def other_process():
+    """The lock as another process has it: with a handle of its own on the same file."""
+    return FileLock(os.environ["MTDATA_SYMBOL_VISIBILITY_LOCK"], timeout=0, thread_local=False)
+
+
+@pytest.fixture
+def terminal(monkeypatch):
+    terminal = Terminal("2026-12-08 13:20").add("EURUSD").add("GBPJPY", visible=False)
+    for name in ("EURUSD", "GBPJPY"):
+        terminal.add_bars(name, terminal.TIMEFRAME_H1, [terminal.now - age * HOUR for age in range(60)])
+    terminal.install(monkeypatch, server_tz="America/New_York+7")
+    monkeypatch.setattr(mt5, "_VISIBILITY_LOCK_TIMEOUT", 0.2)
+    return terminal
+
+
+def _others_must_wait(other_process) -> bool:
+    try:
+        with other_process:
+            return False
+    except TimeoutError:
+        return True
+
+
+@pytest.mark.parametrize(("symbol", "hidden"), [("EURUSD", False), ("GBPJPY", True)])
+def test_only_a_hidden_symbol_keeps_others_waiting(terminal, other_process, symbol, hidden):
+    with mt5.symbol_history_guard(symbol) as (error, _info):
+        assert error is None
+        assert terminal.symbols[symbol].visible is True
+        assert _others_must_wait(other_process) is hidden
+    assert terminal.symbols[symbol].visible is not hidden
+    assert not _others_must_wait(other_process)
+
+
+@pytest.mark.parametrize("read", [
+    lambda: unwrap(market_ticker)(symbol="GBPJPY"),
+    lambda: unwrap(data_fetch_candles)(DataFetchCandlesRequest(symbol="GBPJPY", timeframe="H1", limit=5)),
+])
+def test_tools_read_hidden_symbols_under_the_lock(terminal, other_process, read, monkeypatch):
+    seen = []
+    quote = terminal.symbol_info_tick
+
+    def symbol_info_tick(name):
+        if name == "GBPJPY" and terminal.symbols[name].visible:
+            seen.append(_others_must_wait(other_process))
+        return quote(name)
+
+    monkeypatch.setattr(terminal, "symbol_info_tick", symbol_info_tick)
+    assert read()["success"] is True
+    assert seen and all(seen)
+    assert terminal.symbols["GBPJPY"].visible is False
+
+
+def test_a_process_that_holds_the_lock_for_long_is_named(terminal, other_process):
+    with other_process:
+        candles = unwrap(data_fetch_candles)(DataFetchCandlesRequest(symbol="GBPJPY", timeframe="H1", limit=5))
+        symbols = unwrap(symbols_list)(universe="visible")
+        # Reading positions switches no symbol on.
+        positions = unwrap(trading.trade_get_open)(TradeGetOpenRequest(symbol="EURUSD"))
+
+    for answer in (candles, symbols):
+        assert "Another mtdata process has been reading a hidden symbol" in answer["error"]
+    assert "error" not in positions
+    assert terminal.symbols["GBPJPY"].visible is False
+
+
+def test_open_positions_of_an_unknown_symbol(terminal):
+    answer = unwrap(trading.trade_get_open)(TradeGetOpenRequest(symbol="EURUSDX"))
+    assert answer["error_code"] == "symbol_not_found"
+
+
+def test_a_failure_does_not_keep_the_lock(terminal, other_process):
+    with pytest.raises(ValueError, match="broken"), mt5.symbol_history_guard("GBPJPY"):
+        raise ValueError("broken")
+    assert terminal.symbols["GBPJPY"].visible is False
+    assert not _others_must_wait(other_process)

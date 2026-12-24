@@ -547,7 +547,7 @@ def test_market_ticker_uses_canonical_broker_symbol_case() -> None:
 
     assert out["symbol"] == "QQQ"
     mt5.symbol_select.assert_called_once_with("QQQ", True)
-    mt5.symbol_info_tick.assert_called_once_with("QQQ")
+    mt5.symbol_info_tick.assert_called_with("QQQ")
 
 
 def test_market_ticker_restores_hidden_symbol_visibility() -> None:
@@ -1494,8 +1494,9 @@ def test_market_ticker_logs_finish_event(caplog) -> None:
     )
 
 
-def test_market_ticker_rewrites_invalid_symbol_selection_error() -> None:
+def test_market_ticker_suggests_symbols_for_an_unknown_name() -> None:
     with patch("mtdata.core.market_depth.mt5") as mt5:
+        mt5.symbol_info.return_value = None
         mt5.symbol_select.return_value = False
         mt5.last_error.return_value = (-1, "Terminal: Call failed")
         mt5.symbols_get.return_value = [
@@ -1508,7 +1509,7 @@ def test_market_ticker_rewrites_invalid_symbol_selection_error() -> None:
 
         out = _raw_market_ticker("FAKESYMBOL")
 
-    assert out["error"] == "Symbol 'FAKESYMBOL' was not found or is not available in MT5."
+    assert out["error"] == "Symbol FAKESYMBOL not found"
     assert out["success"] is False
     assert out["error_code"] == "symbol_not_found"
     assert out["operation"] == "market_ticker"
