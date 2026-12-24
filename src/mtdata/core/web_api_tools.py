@@ -34,6 +34,7 @@ from ..shared.tool_policy import LIVE_TRADE_MUTATION_TOOLS, LIVE_TRADE_MUTATION_
 from ..utils.coercion import UNPARSED_BOOL, parse_strict_bool
 from ._mcp_tools import (
     TOOL_CATALOG_DETAIL_MODES,
+    _callable_exposes_kwarg,
     _coerce_kwargs_for_callable,
     _prepare_public_tool_call,
     _request_model_signature_fields,
@@ -421,6 +422,7 @@ def invoke_tool_for_webapi(
     *,
     arguments: Optional[Dict[str, Any]] = None,
     confirm: bool = False,
+    idempotency_key: Optional[str] = None,
 ) -> Dict[str, Any]:
     ensure_tools_bootstrapped()
     name = str(tool_name or "").strip()
@@ -459,6 +461,8 @@ def invoke_tool_for_webapi(
     output_fields = args.pop("output_fields", None)
 
     target = unwrap_tool_callable(fn)
+    if not args.get("idempotency_key") and _callable_exposes_kwarg(target, "idempotency_key"):
+        args["idempotency_key"] = idempotency_key
     try:
         args = _checked_arguments(name, target, args)
         contract_state = _prepare_public_tool_call(target, args, json_output=True)

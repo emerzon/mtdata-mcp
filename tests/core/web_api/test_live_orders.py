@@ -2,6 +2,7 @@
 
 import time
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
@@ -35,7 +36,7 @@ def trade(broker, client, mt5_module, monkeypatch):
 
     mt5_module.order_send.side_effect = order_send
 
-    def send(*answers, tool="trade_place", **more):
+    def send(*answers, tool="trade_place", key=None, **more):
         broker.answers = answers
         arguments = {
             "symbol": "BTCUSD", "volume": 0.1, "order_type": "BUY", "stop_loss": 1_000.0, "take_profit": 1_100.0,
@@ -43,7 +44,7 @@ def trade(broker, client, mt5_module, monkeypatch):
         }
         return client.post(
             f"/api/v1/tools/{tool}/invoke", json={"arguments": arguments, "confirm": True},
-            headers={"Authorization": "Bearer secret"},
+            headers={"Authorization": "Bearer secret", **({"Idempotency-Key": key} if key else {})},
         )
 
     return send
@@ -99,6 +100,27 @@ def test_nothing_was_sent_while_the_terminal_is_closed(broker, trade):
     broker.up = False
     response = trade(DONE)
     assert (response.status_code, broker.sent) == (503, [])
+
+
+def test_the_header_keeps_a_repeated_order_from_being_sent_twice(broker, trade):
+    """A client that lost the answer repeats the request. The header was ignored, and a second order followed."""
+    key = uuid4().hex
+    assert trade(DONE, key=key).status_code == 200
+    sent = len(broker.sent)
+    for repeated in (trade(DONE, key=key), trade(DONE, key="another", idempotency_key=key)):
+        assert (repeated.status_code, repeated.json()["result"]["duplicate"]) == (200, True)
+    changed = trade(DONE, key=key, volume=0.2)
+    assert changed.status_code == 400 and "different trade request" in changed.json()["error"]
+    assert len(broker.sent) == sent
+    trade(DONE)
+    assert len(broker.sent) > sent
+
+
+def test_tools_without_a_key_ignore_the_header(broker, client):
+    response = client.post(
+        "/api/v1/tools/market_status/invoke", json={"arguments": {"symbol": "BTCUSD"}}, headers={"Idempotency-Key": "k"},
+    )
+    assert response.status_code == 200, response.text
 
 
 def test_a_repeated_key_gets_the_first_answer_again(client, trade, monkeypatch):

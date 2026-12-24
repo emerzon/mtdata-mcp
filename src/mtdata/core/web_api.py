@@ -709,7 +709,13 @@ def get_tool(
     "/tools/{tool_name}/invoke",
     dependencies=[Depends(_require_mutating_tool_access)],
 )
-def invoke_tool(tool_name: str, body: ToolInvokeBody) -> Dict[str, Any]:
+def invoke_tool(
+    tool_name: str,
+    body: ToolInvokeBody,
+    idempotency_key: Annotated[
+        Optional[str], Header(description="A repeated live order with the same key gets the first result again.")
+    ] = None,
+) -> Dict[str, Any]:
     """Invoke a registered MCP tool.
 
     Bearer authentication protects every mutation-capable tool invocation.
@@ -722,6 +728,7 @@ def invoke_tool(tool_name: str, body: ToolInvokeBody) -> Dict[str, Any]:
         tool_name,
         arguments=body.arguments,
         confirm=bool(body.confirm),
+        idempotency_key=idempotency_key,
     )
 
 
