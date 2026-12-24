@@ -53,11 +53,14 @@ executed under account safety and mtdata volume guardrails.
 `candidate_valid: true` means both the geometry is valid and, when sizing was
 requested, the candidate is sizeable. If direction, stop, or target is invalid,
 or sizing was requested and blocked (critical margin, guardrail volume, or a
-non-live quote), the response retains the account and portfolio snapshot but
-returns `success: false`, `candidate_valid: false`, `candidate_status: invalid`
-or `blocked`, a structured `error_code` or `position_sizing_error`, and
-`portfolio_snapshot_status: available`; CLI callers receive a nonzero exit
-status. Suggested volume is clamped to the same symbol volume guardrails that
+non-live quote), the response returns `success: false`, `candidate_valid: false`,
+`candidate_status: invalid` or `blocked`, and a structured `error_code` or
+`position_sizing_error`; CLI callers receive a nonzero exit status. The short
+answer then shows only the candidate and the reason. Your account and portfolio
+were still read, as `portfolio_snapshot_status: available` says, and
+`--detail full` shows their figures.
+
+Suggested volume is clamped to the same symbol volume guardrails that
 `trade_place` enforces; when no compliant size exists,
 `recommendation_status` is `blocked` and the binding rule is included. If free
 margin is too low for the suggested volume, `position_sizing_error` includes
