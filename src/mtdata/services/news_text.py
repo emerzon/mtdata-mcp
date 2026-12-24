@@ -5,8 +5,12 @@ from __future__ import annotations
 import re
 from typing import Any, Optional
 
-LEGAL_SUFFIXES = frozenset(
-    {"inc", "incorporated", "corp", "corporation", "ltd", "limited", "llc", "plc", "co", "company"}
+_LEGAL_FORMS = frozenset(
+    "inc incorporated corp corporation ltd limited llc plc co company ag se sa nv spa ab asa oyj kgaa".split()
+)
+# What brokers add to the name of a company: "Bank of America Corporation Common Stock", "Alphabet Inc. - Class A".
+_SHARE_KIND = re.compile(
+    r"[\s-]+(?:\(|(?:common|ordinary|class [a-c]|american deposit[ao]ry|adr|cfd)\b).*", re.IGNORECASE
 )
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _WHITESPACE_RE = re.compile(r"\s+")
@@ -80,8 +84,8 @@ def normalize_news_text(value: Any) -> Any:
 # but not "Bank".
 _NO_NAME_ALONE = frozenset(
     """advanced air allied american applied banco bank best beyond boston british camden capital charles charter church
-    cincinnati cms columbia consolidated digital dollar dow dutch electronic eli energy equity erie essex expand extra
-    fair federal fidelity fifth first five gen general genuine global globe grocery hartford home host illinois
+    cincinnati cms columbia consolidated deutsche digital dollar dow dutch electronic eli energy equity erie essex expand
+    extra fair federal fidelity fifth first five gen general genuine global globe grocery hartford home host illinois
     interactive international invitation iron jack johnson las live mitsubishi morgan nasdaq national new news norfolk
     north northern norwegian old packaging palo principal public quest regency republic rio royal s&p sba south southern
     southwest standard state steel super taiwan texas the trade u.s. under union united universal urban us walt warner
@@ -130,11 +134,11 @@ _BRANDS = {
 
 def _company_names(company: str) -> tuple[set[str], str]:
     """Return how headlines call "Goldman Sachs Group Inc": the names of several words, and the single word "Goldman"."""
-    company = re.sub(r"^the\s", "", company, flags=re.IGNORECASE)
+    company = _SHARE_KIND.sub("", re.sub(r"^the\s", "", company, flags=re.IGNORECASE))
     names = {company.rstrip(".")}  # "Dow Inc" is the company, "Dow" is the index
     words = [re.sub(r"\.com$", "", word.rstrip(",")) for word in company.split()]
-    for endings in (LEGAL_SUFFIXES | {"", "the", "adr", "and"}, _LONG_FORMS):
-        while len(words) > 1 and words[-1].strip(".,&()").lower() in endings:
+    for endings in (_LEGAL_FORMS | {"", "the", "and"}, _LONG_FORMS):
+        while len(words) > 1 and re.sub(r"[.,&()]", "", words[-1]).lower() in endings:
             words.pop()
         names.add(" ".join(words))
     alone = words[0] if words else ""

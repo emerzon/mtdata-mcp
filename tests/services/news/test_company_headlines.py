@@ -217,6 +217,24 @@ def test_all_forms_of_a_companys_name_are_known_but_no_part_that_means_something
     assert not names("META", "Meta Platforms Inc", "Precious metals rally as gold hits record")
 
 
+@pytest.mark.parametrize(
+    ("company", "title"),
+    [
+        ("Bank of America Corporation Common Stock", "Bank of America profit beats estimates"),
+        ("Home Depot, Inc. (The) Common Stock", "Home Depot warns on housing slowdown"),
+        ("American Airlines Group, Inc. - Class A Common Stock", "American Airlines cuts forecast"),
+        ("American Express Co - CFD", "American Express raises fees"),
+        ("Bank of America Corp (US0605051046)", "Bank of America profit beats estimates"),
+        ("BP p.l.c. American Depositary Shares", "BP to cut 5,000 jobs"),
+        ("Deutsche Bank AG", "Deutsche Bank profit jumps"),
+        ("Air Liquide S.A.", "Air Liquide lifts outlook"),
+    ],
+)
+def test_what_brokers_add_to_a_name_does_not_hide_it(company, title):
+    assert names("XYZ", company, title)
+    assert not names("XYZ", company, "Deutsche Telekom, American Water and Air Canada rise")
+
+
 # These were found among 830 headlines for 500 large companies.
 @pytest.mark.parametrize(
     ("ticker", "company", "title"),
