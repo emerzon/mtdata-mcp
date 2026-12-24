@@ -21,16 +21,14 @@ from .patterns_support import (
     _config_float,
     _config_int,
     _dedupe_repeated_regime_context,
-    _elliott_completed_preview,
-    _elliott_hidden_completed_note,
     _empty_patterns_note,
-    _filter_non_actionable_elliott_warnings,
     _highlights_all_mode_payload,
     _pattern_series,
     _visible_pattern_rows,
     score_all_mode_patterns,
     validate_ensemble_weights,
 )
+from .patterns_waves import WAVE_MODES, short_rows, sorted_rows, wave_response
 
 _ALL_MODE_TIMEFRAMES = ("M30", "H1", "H4", "D1", "W1")
 _ALL_MODE_SECTIONS = ("candlestick", "classic", "harmonic", "elliott", "fractal")
@@ -330,21 +328,11 @@ def _attach_signal_bias_summary(resp: Dict[str, Any], deps: "PatternsDetectDeps"
     summary["signal_bias"] = signal_bias
 
 
-def _attach_recommended_min_bars(
-    resp: Dict[str, Any], mode: str, lookback: Any
-) -> None:
-    if not isinstance(resp, dict) or resp.get("error"):
+def _attach_recommended_min_bars(resp: Dict[str, Any], mode: str, searched_bars: int) -> None:
+    recommended = _MODE_RECOMMENDED_MIN_BARS[mode]
+    if searched_bars >= recommended:
         return
-    recommended = _MODE_RECOMMENDED_MIN_BARS.get(str(mode).strip().lower())
-    if recommended is None:
-        return
-    try:
-        requested = int(resp.get("candles", lookback))
-    except Exception:
-        requested = 0
-    if requested >= int(recommended):
-        return
-    resp["recommended_min_bars"] = int(recommended)
+    resp["recommended_min_bars"] = recommended
     data_quality = resp.get("data_quality")
     if not isinstance(data_quality, dict):
         data_quality = {}
@@ -488,7 +476,6 @@ class PatternsDetectDeps:
     format_fractal_patterns: Any
     format_harmonic_patterns: Any
     detect_candlestick_patterns: Any
-    elliott_timeframe_suggestion: Any
     resolve_elliott_scan_timeframes: Any
     validate_classic_config_errors: Any
     validate_fractal_config: Any
@@ -610,22 +597,11 @@ def run_patterns_detect(  # noqa: C901
                 **fetch_kwargs,
             )
 
-    def _elliott_rows(frame: Any, config: Any) -> List[Dict[str, Any]]:
-        # A shared config can see both denoised and raw frames in one scan.
-        config._external_denoise_applied = bool(frame.attrs.get("pattern_denoise_applied"))
-        return deps.format_elliott_patterns(frame, config)
-
     def _project_rows(response: Dict[str, Any]) -> Dict[str, Any]:
         # Run after summaries, which describe the entire visible window.
         if detail_value != "standard":
             return response
-        projected = _limit_pattern_payload_rows(response, top_k=request.top_k)
-        if isinstance(projected.get("findings"), list):
-            projected["findings"] = [
-                {key: value for key, value in finding.items() if key != "patterns"}
-                for finding in projected["findings"]
-            ]
-        return projected
+        return _limit_pattern_payload_rows(response, top_k=request.top_k)
 
     if mode_value == "candlestick":
         config_value = request.config if isinstance(request.config, dict) else {}
@@ -1014,7 +990,7 @@ def run_patterns_detect(  # noqa: C901
             detail=detail_value,
             top_k=request.top_k,
         )
-        _attach_recommended_min_bars(resp, mode_value, request.lookback)
+        _attach_recommended_min_bars(resp, mode_value, len(df))
         _attach_signal_bias_summary(resp, deps)
         return _project_rows(resp)
 
@@ -1030,42 +1006,18 @@ def run_patterns_detect(  # noqa: C901
             cfg.validate()
         except ValueError as exc:
             return {"error": f"Invalid Elliott config: {exc}"}
-        cfg.top_k = max(int(cfg.top_k), int(request.top_k))
-        elliott_user_cfg = request.config if isinstance(request.config, dict) else {}
-        if "recent_bars" not in elliott_user_cfg:
-            cfg.recent_bars = max(3, min(20, round(int(request.lookback) * 0.05)))
 
         if tf_norm:
-            age_bars, span_bars = _timeframe_aware_age_limits(
-                tf_norm, int(request.lookback)
-            )
-            if "max_pattern_age_bars" not in elliott_user_cfg:
-                cfg.max_pattern_age_bars = age_bars
-            if "max_pattern_span_bars" not in elliott_user_cfg:
-                cfg.max_pattern_span_bars = span_bars
             df, err = _fetch_pattern_frame(
-                tf_norm,
-                request.lookback,
-                fetch_floor_bars=_MODE_FETCH_FLOOR_BARS["elliott"],
+                tf_norm, request.lookback, fetch_floor_bars=_MODE_FETCH_FLOOR_BARS["elliott"],
             )
             if err:
                 return err
-            out_list = _elliott_rows(df, cfg)
-            resp = deps.build_pattern_response(
-                request.symbol,
-                tf_norm,
-                request.lookback,
-                mode_value,
-                out_list,
-                request.include_completed,
-                request.include_series,
-                request.series_time,
-                df,
-                detail=detail_value,
-                top_k=request.top_k,
+            resp = wave_response(
+                request, {tf_norm: (df, deps.format_elliott_patterns(df, cfg))}, swing_atr=cfg.swing_atr,
             )
-            _attach_recommended_min_bars(resp, mode_value, request.lookback)
-            return _project_rows(resp)
+            _attach_recommended_min_bars(resp, mode_value, len(df))
+            return resp
 
         scanned_timeframes = deps.resolve_elliott_scan_timeframes(cfg)
         if not scanned_timeframes:
@@ -1076,114 +1028,20 @@ def run_patterns_detect(  # noqa: C901
                     "Omit scan_timeframes to use the H1/H4/D1 default."
                 )
             }
-        findings: List[Dict[str, Any]] = []
-        combined_patterns: List[Dict[str, Any]] = []
+        found: Dict[str, Any] = {}
         failed_timeframes: Dict[str, str] = {}
-        series_by_timeframe: Dict[str, Dict[str, Any]] = {}
-        warnings_out: List[str] = []
-        completed_hidden_total = 0
-        hidden_completed_rows_total: List[Dict[str, Any]] = []
-
         for tf in scanned_timeframes:
-            age_bars, span_bars = _timeframe_aware_age_limits(
-                tf, int(request.lookback)
-            )
-            if "max_pattern_age_bars" not in elliott_user_cfg:
-                cfg.max_pattern_age_bars = age_bars
-            if "max_pattern_span_bars" not in elliott_user_cfg:
-                cfg.max_pattern_span_bars = span_bars
             try:
                 df, err = _fetch_pattern_frame(
-                    tf,
-                    request.lookback,
-                    fetch_floor_bars=_MODE_FETCH_FLOOR_BARS["elliott"],
+                    tf, request.lookback, fetch_floor_bars=_MODE_FETCH_FLOOR_BARS["elliott"],
                 )
                 if err or df is None:
                     failed_timeframes[tf] = str((err or {}).get("error", "No candle data"))
-                    continue
-                tf_patterns = _elliott_rows(df, cfg)
+                else:
+                    found[tf] = (df, deps.format_elliott_patterns(df, cfg))
             except Exception as exc:
                 failed_timeframes[tf] = str(exc) or type(exc).__name__
-                continue
-
-            filtered = (
-                tf_patterns
-                if request.include_completed
-                else [
-                    d
-                    for d in tf_patterns
-                    if str(d.get("status", "")).lower()
-                    in {"forming", "developing"}
-                ]
-            )
-            completed_hidden = (
-                0
-                if request.include_completed
-                else int(
-                    sum(
-                        1
-                        for d in tf_patterns
-                        if str(d.get("status", "")).lower() in {"completed", "confirmed"}
-                    )
-                )
-            )
-            completed_hidden_total += int(completed_hidden)
-            hidden_completed_rows = [
-                {**dict(d), "timeframe": tf}
-                for d in tf_patterns
-                if str(d.get("status", "")).lower() in {"completed", "confirmed"}
-            ]
-            completed_preview = _elliott_completed_preview(hidden_completed_rows)
-            hidden_completed_rows_total.extend(hidden_completed_rows)
-            finding_row: Dict[str, Any] = {
-                "timeframe": tf,
-                "n_patterns": int(len(filtered)),
-                "patterns": filtered,
-            }
-            adaptation = df.attrs.get("elliott_adaptation")
-            if isinstance(adaptation, dict):
-                finding_row["adaptation"] = dict(adaptation)
-            if completed_hidden > 0:
-                finding_row["completed_patterns_hidden"] = int(completed_hidden)
-                if completed_preview:
-                    finding_row["completed_patterns_preview"] = completed_preview
-                finding_row["note"] = _elliott_hidden_completed_note(
-                    completed_hidden, completed_preview
-                )
-            if int(len(filtered)) == 0:
-                if completed_hidden > 0:
-                    finding_row["diagnostic"] = (
-                        f"No developing Elliott Wave structures detected in {int(request.lookback)} {tf} bars. "
-                        f"{int(completed_hidden)} confirmed structure(s) were detected but hidden by default. "
-                        f"{deps.elliott_timeframe_suggestion(tf)}"
-                    )
-                else:
-                    finding_row["diagnostic"] = (
-                        f"No valid Elliott Wave structures detected in {int(request.lookback)} {tf} bars. "
-                        f"{deps.elliott_timeframe_suggestion(tf)}"
-                    )
-            tf_warnings = _filter_non_actionable_elliott_warnings(
-                df.attrs.get("warnings"),
-                mode="elliott",
-                diagnostic=finding_row.get("diagnostic"),
-                n_patterns=int(len(filtered)),
-            )
-            if tf_warnings:
-                finding_row["warnings"] = tf_warnings
-                warnings_out.extend(f"{tf}: {warning_text}" for warning_text in tf_warnings)
-            findings.append(finding_row)
-
-            for row in filtered:
-                merged = dict(row)
-                merged["timeframe"] = tf
-                combined_patterns.append(merged)
-
-            if request.include_series:
-                series_by_timeframe[tf] = _pattern_series(
-                    df, request.series_time, to_float_np=deps.to_float_np, format_time=deps.format_time_minimal,
-                )
-
-        if not findings:
+        if not found:
             return {
                 **build_error_payload(
                     f"Elliott scan failed for {request.symbol} across all timeframes.",
@@ -1191,78 +1049,11 @@ def run_patterns_detect(  # noqa: C901
                 ),
                 "failed_timeframes": failed_timeframes,
             }
-
-        resp: Dict[str, Any] = {
-            "success": True,
-            "symbol": request.symbol,
-            "timeframe": "ALL",
-            "lookback": int(request.lookback),
-            "mode": mode_value,
-            "scanned_timeframes": scanned_timeframes,
-            "findings": findings,
-            "patterns": combined_patterns,
-            "n_patterns": int(len(combined_patterns)),
-        }
-        if int(len(combined_patterns)) == 0:
-            if completed_hidden_total > 0:
-                resp["diagnostic"] = (
-                    "No developing Elliott Wave structures were detected across scanned timeframes. "
-                    f"{int(completed_hidden_total)} confirmed structure(s) were detected but hidden by default. "
-                    "Try increasing lookback or focusing on higher-structure windows like H4/D1."
-                )
-            else:
-                resp["diagnostic"] = (
-                    "No valid Elliott Wave structures were detected across scanned timeframes. "
-                    "Try increasing lookback or focusing on higher-structure windows like H4/D1."
-                )
-        if completed_hidden_total > 0:
-            resp["completed_patterns_hidden"] = int(completed_hidden_total)
-            completed_preview_total = _elliott_completed_preview(
-                hidden_completed_rows_total
-            )
-            if completed_preview_total:
-                resp["completed_patterns_preview"] = completed_preview_total
-            resp["note"] = _elliott_hidden_completed_note(
-                completed_hidden_total, completed_preview_total
-            )
-        if failed_timeframes:
-            resp["failed_timeframes"] = failed_timeframes
-        if warnings_out:
-            resp["warnings"] = warnings_out
-        if request.include_series:
-            resp["series_by_timeframe"] = series_by_timeframe
-        if detail_value in {"compact", "summary"}:
-            compact_resp = deps.compact_patterns_payload(
-                resp, preview_limit=request.top_k
-            )
-            if detail_value == "summary":
-                return {
-                    key: value
-                    for key, value in compact_resp.items()
-                    if key
-                    in {
-                        "success",
-                        "symbol",
-                        "timeframe",
-                        "lookback",
-                        "mode",
-                        "n_patterns",
-                        "top_patterns",
-                        "pattern_status",
-                        "status_scope",
-                        "status_window_bars",
-                        "pattern_confidence",
-                        "bias",
-                        "highlights",
-                        "review_recommended",
-                        "warnings",
-                        "note",
-                        "failed_timeframes",
-                        "adaptation",
-                    }
-                }
-            return compact_resp
-        return _dedupe_repeated_regime_context(_project_rows(resp))
+        resp = wave_response(
+            request, found, swing_atr=cfg.swing_atr, scan=True, failed_timeframes=failed_timeframes,
+        )
+        _attach_recommended_min_bars(resp, mode_value, min(len(df) for df, _ in found.values()))
+        return resp
 
     if mode_value == "all":
         timeframes = [tf_norm] if tf_norm else list(_ALL_MODE_TIMEFRAMES)
@@ -1271,7 +1062,6 @@ def run_patterns_detect(  # noqa: C901
         classic_patterns: List[Dict[str, Any]] = []
         harmonic_patterns: List[Dict[str, Any]] = []
         elliott_patterns: List[Dict[str, Any]] = []
-        elliott_adaptations: Dict[str, Dict[str, Any]] = {}
         fractal_patterns: List[Dict[str, Any]] = []
         series_by_timeframe: Dict[str, Dict[str, Any]] = {}
         section_errors: Dict[str, Dict[str, str]] = {}
@@ -1354,7 +1144,6 @@ def run_patterns_detect(  # noqa: C901
             section_errors["elliott"] = {
                 tf: f"Invalid Elliott config: {exc}" for tf in timeframes
             }
-        elliott_cfg.top_k = max(int(elliott_cfg.top_k), int(request.top_k))
 
         classic_config_errors = deps.validate_classic_config_errors(classic_cfg)
         classic_config_error_msg = classic_engine_config_error(classic_options)
@@ -1379,13 +1168,6 @@ def run_patterns_detect(  # noqa: C901
             for tf in timeframes:
                 section_errors["harmonic"][tf] = msg
 
-        # Elliott waves are multi-bar structures. Resolve omitted recency from
-        # the analysis window consistently with single-mode detection.
-        if "recent_bars" not in elliott_options:
-            elliott_cfg.recent_bars = max(
-                3, min(20, round(int(request.lookback) * 0.05))
-            )
-
         effective_top_k = request.top_k
 
         for tf in timeframes:
@@ -1394,11 +1176,10 @@ def run_patterns_detect(  # noqa: C901
 
             # Apply timeframe-aware age/span defaults (only when user didn't set them)
             age_bars, span_bars = _timeframe_aware_age_limits(tf, tf_limit)
-            for detector, options in ((classic_cfg, classic_options), (elliott_cfg, elliott_options)):
-                if "max_pattern_age_bars" not in options:
-                    detector.max_pattern_age_bars = age_bars
-                if "max_pattern_span_bars" not in options:
-                    detector.max_pattern_span_bars = span_bars
+            if "max_pattern_age_bars" not in classic_options:
+                classic_cfg.max_pattern_age_bars = age_bars
+            if "max_pattern_span_bars" not in classic_options:
+                classic_cfg.max_pattern_span_bars = span_bars
             if "max_age_bars" not in fractal_options:
                 fractal_cfg.max_age_bars = age_bars
 
@@ -1498,13 +1279,9 @@ def run_patterns_detect(  # noqa: C901
             # ── Elliott ──
             if tf not in section_errors.get("elliott", {}):
                 try:
-                    elliott_rows = _elliott_rows(df, elliott_cfg)
-                    adaptation = df.attrs.get("elliott_adaptation")
-                    if isinstance(adaptation, dict):
-                        elliott_adaptations[tf] = dict(adaptation)
-                    for row in elliott_rows:
-                        if isinstance(row, dict):
-                            elliott_patterns.append({**row, "timeframe": tf, "_data_length": n_bars})
+                    elliott_patterns += [
+                        {"timeframe": tf, **row} for row in deps.format_elliott_patterns(df, elliott_cfg)
+                    ]
                 except Exception as exc:
                     section_errors.setdefault("elliott", {})[tf] = str(exc)
 
@@ -1518,17 +1295,12 @@ def run_patterns_detect(  # noqa: C901
                 except Exception as exc:
                     section_errors.setdefault("fractal", {})[tf] = str(exc)
 
-        # Filter completed patterns for classic/elliott/fractal
+        # Filter completed patterns for classic/fractal
         if not request.include_completed:
             classic_patterns = [
                 r
                 for r in classic_patterns
                 if str(r.get("status", "")).lower() != "completed"
-            ]
-            elliott_patterns = [
-                r
-                for r in elliott_patterns
-                if str(r.get("status", "")).lower() not in {"completed", "confirmed"}
             ]
             fractal_patterns = [
                 r
@@ -1540,13 +1312,11 @@ def run_patterns_detect(  # noqa: C901
         score_all_mode_patterns(candlestick_patterns, request.lookback)
         score_all_mode_patterns(classic_patterns, request.lookback)
         score_all_mode_patterns(harmonic_patterns, request.lookback)
-        score_all_mode_patterns(elliott_patterns, request.lookback)
         score_all_mode_patterns(fractal_patterns, request.lookback)
         for section_rows in (
             candlestick_patterns,
             classic_patterns,
             harmonic_patterns,
-            elliott_patterns,
             fractal_patterns,
         ):
             for row in section_rows:
@@ -1605,8 +1375,7 @@ def run_patterns_detect(  # noqa: C901
             },
             "elliott": {
                 "n_patterns": len(elliott_patterns),
-                "patterns": elliott_patterns,
-                "adaptation_by_timeframe": elliott_adaptations,
+                "patterns": sorted_rows(elliott_patterns),
             },
             "fractal": {
                 "n_patterns": len(fractal_patterns),
@@ -1652,11 +1421,9 @@ def run_patterns_detect(  # noqa: C901
         if detail_value == "summary":
             projected = _highlights_all_mode_payload(resp)
         elif detail_value in ("compact", "standard"):
-            projected = _compact_all_mode_payload(
-                resp,
-                preview_limit=request.top_k,
-                include_diagnostics=detail_value == "standard",
-            )
+            for section in WAVE_MODES:
+                resp[section]["patterns"] = short_rows(resp[section]["patterns"], request.top_k)
+            projected = _compact_all_mode_payload(resp, preview_limit=request.top_k)
         else:
             projected = _dedupe_repeated_regime_context(resp)
         return _apply_all_mode_partial_policy(

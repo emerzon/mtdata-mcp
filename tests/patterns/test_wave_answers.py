@@ -1,0 +1,259 @@
+"""Answers of the tool for the modes that name swings, from made-up bars to the finished rows."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+import pytest
+
+from mtdata.core import patterns as core_patterns
+from mtdata.core.patterns_requests import PatternsDetectRequest
+from tests.patterns._bars import WAVES, bars, bars_through, random_bars
+
+
+@pytest.fixture
+def ask(monkeypatch):
+    """Ask the tool about ``{timeframe: bars}``; a text in place of bars is the error of the broker."""
+
+    def _ask(frames, **request):
+        def fetch(symbol, timeframe, limit, denoise, **_):
+            frame = frames[timeframe]
+            return (None, {"error": frame}) if isinstance(frame, str) else (frame, None)
+
+        monkeypatch.setattr(core_patterns, "ensure_mt5_connection_or_raise", lambda: None)
+        monkeypatch.setattr(core_patterns, "_fetch_pattern_data", fetch)
+        request = PatternsDetectRequest(symbol="EURUSD", **request)
+        return core_patterns.patterns_detect(request=request, __cli_raw=True)
+
+    return _ask
+
+
+def time_of(frame, index, *, closed=False):
+    epoch = float(frame["time"].iloc[index]) + (float(frame["time"].iloc[1] - frame["time"].iloc[0]) if closed else 0)
+    return datetime.fromtimestamp(epoch, tz=timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+
+
+def all_keys(value):
+    if isinstance(value, dict):
+        return set(value).union(*(all_keys(item) for item in value.values()))
+    if isinstance(value, list):
+        return set().union(*(all_keys(item) for item in value))
+    return set()
+
+
+# ── Elliott ──────────────────────────────────────────────────────────────
+
+
+def test_an_old_impulse_says_how_long_ago_it_was_confirmed(ask):
+    """Every count once claimed to be confirmed 0 bars ago."""
+    frame = bars_through(WAVES)
+    answer = ask({"H1": frame}, mode="elliott", timeframe="H1", detail="full")
+    correction, impulse = answer["patterns"]
+    turned = next(bar for bar in range(75, 131) if frame["low"][bar] <= 125.0 - answer["swing_size"])
+
+    assert answer["n_patterns"] == 2
+    assert {key: impulse[key] for key in impulse if key != "points"} == {
+        "name": "Impulse",
+        "direction": "up",
+        "status": "confirmed",
+        "start_date": time_of(frame, 12),
+        "start_price": 90.0,
+        "end_date": time_of(frame, 74),
+        "end_price": 125.0,
+        "bars_since_confirmation": 130 - turned,
+        "confirmed_at_index": turned,
+    }
+    assert 50 < impulse["bars_since_confirmation"] < 55
+    assert (correction["name"], correction["direction"], correction["end_price"]) == ("Correction", "down", 100.0)
+
+
+def test_full_detail_lists_every_point_with_the_close_of_the_bar_that_confirmed_it(ask):
+    """The opening time of that bar would be one bar before the turn was known."""
+    frame = bars_through(WAVES)
+    _, impulse = ask({"H1": frame}, mode="elliott", timeframe="H1", detail="full")["patterns"]
+
+    assert [(point["label"], point["index"], point["price"]) for point in impulse["points"]] == [
+        ("0", 12, 90.0), ("1", 24, 102.0), ("2", 32, 95.0), ("3", 50, 118.0), ("4", 60, 108.0), ("5", 74, 125.0),
+    ]
+    assert impulse["points"][-1]["date"] == time_of(frame, 74)
+    assert impulse["points"][-1]["confirmation_date"] == time_of(frame, impulse["confirmed_at_index"], closed=True)
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_points_alternate_and_are_confirmed_after_they_happened(ask, seed):
+    answer = ask({"H1": random_bars(1500, seed)}, mode="elliott", timeframe="H1", detail="full")
+
+    assert answer["n_patterns"] > 5
+    for row in answer["patterns"]:
+        points = row["points"]
+        ups = [later["price"] > earlier["price"] for earlier, later in zip(points, points[1:])]
+        assert all(ups[::2]) != all(ups[1::2]) and len(set(ups[::2])) == len(set(ups[1::2])) == 1
+        assert ups[0] is (row["direction"] == "up")
+        assert all(point["confirmation_date"] is None or point["confirmation_date"] > point["date"] for point in points)
+
+
+@pytest.mark.parametrize("detail", ["summary", "compact", "standard"])
+def test_short_answers_have_the_same_rows_without_the_points(ask, detail):
+    answer = ask({"H1": bars_through(WAVES)}, mode="elliott", timeframe="H1", detail=detail, top_k=1)
+    rows = answer["patterns" if detail == "standard" else "top_patterns"]
+
+    assert answer["n_patterns"] == 2 and answer["patterns_shown"] == 1
+    assert [set(row) for row in rows] == [
+        {"name", "direction", "status", "start_date", "start_price", "end_date", "end_price", "bars_since_confirmation"}
+    ]
+    assert rows[0]["name"] == "Correction"
+    assert answer["current_price"] == 108.0
+
+
+def test_a_running_wave_is_developing_and_has_no_confirmation(ask):
+    row, = ask({"H1": bars_through(WAVES).iloc[:76]}, mode="elliott", timeframe="H1", detail="full")["patterns"]
+
+    assert row["status"] == "developing"
+    assert "bars_since_confirmation" not in row and "confirmed_at_index" not in row
+    assert row["points"][-1]["confirmation_date"] is None
+
+
+@pytest.mark.parametrize("timeframe", ["W1", "MN1", "D1", "M5"])
+def test_waves_are_found_on_every_timeframe(ask, timeframe):
+    """A limit in days once allowed 15 weekly bars per pattern, too few for any wave count."""
+    answer = ask({timeframe: bars_through(WAVES, timeframe=timeframe)}, mode="elliott", timeframe=timeframe)
+
+    assert [row["name"] for row in answer["top_patterns"]] == ["Correction", "Impulse"]
+    assert "note" not in answer
+
+
+def test_a_scan_shows_every_timeframe_before_a_second_row_of_one(ask):
+    frames = {timeframe: bars_through(WAVES, timeframe=timeframe) for timeframe in ("H1", "H4", "D1")}
+    answer = ask(frames, mode="elliott")
+
+    assert answer["timeframe"] == "ALL"
+    assert answer["n_patterns"] == 6 and answer["patterns_shown"] == 3
+    assert [(row["timeframe"], row["name"]) for row in answer["top_patterns"]] == [
+        ("D1", "Correction"), ("H4", "Correction"), ("H1", "Correction"),
+    ]
+    assert [(row["timeframe"], row["n_patterns"], row["searched_bars"]) for row in answer["timeframe_findings"]] == [
+        ("H1", 2, 131), ("H4", 2, 131), ("D1", 2, 131),
+    ]
+
+
+def test_a_scan_lists_each_row_once_in_full_detail(ask):
+    frames = {timeframe: bars_through(WAVES, timeframe=timeframe) for timeframe in ("H1", "H4", "D1")}
+    answer = ask(frames, mode="elliott", detail="full")
+
+    assert len(answer["patterns"]) == 6
+    assert "patterns" not in all_keys(answer["timeframe_findings"])
+
+
+def test_a_scan_goes_on_without_a_timeframe_that_fails(ask):
+    frames = {"H1": bars_through(WAVES), "H4": "No data", "D1": bars_through(WAVES, timeframe="D1")}
+    answer = ask(frames, mode="elliott")
+
+    assert answer["success"] is True and answer["n_patterns"] == 4
+    assert answer["failed_timeframes"] == {"H4": "No data"}
+    failed = ask(dict.fromkeys(frames, "No data"), mode="elliott")
+    assert failed["success"] is False and set(failed["failed_timeframes"]) == {"H1", "H4", "D1"}
+
+
+@pytest.mark.parametrize("timeframe", ["H1", None])
+def test_a_history_that_is_too_short_is_named_with_and_without_a_timeframe(ask, timeframe):
+    frames = {name: bars_through(WAVES, timeframe=name) for name in ("H1", "H4", "D1")}
+    answer = ask(frames, mode="elliott", timeframe=timeframe)
+
+    assert answer["recommended_min_bars"] == 150
+    assert answer["data_quality"]["status"] == "insufficient_history"
+
+
+def test_an_empty_answer_names_the_bars_that_were_searched(ask):
+    frame = bars_through([(0, 100.0), (199, 150.0)])
+    answer = ask({"H1": frame}, mode="elliott", timeframe="H1", lookback=500)
+
+    assert answer["n_patterns"] == 0 and answer["searched_bars"] == 200
+    assert answer["note"] == "No Elliott waves in the last 200 H1 bars. A longer lookback searches more history."
+
+
+def test_prices_have_the_digits_of_the_symbol(ask):
+    frame = bars_through([(bar, price / 97.0) for bar, price in WAVES])
+    frame.attrs["price_digits"] = 3
+    answer = ask({"H1": frame}, mode="elliott", timeframe="H1")
+
+    assert answer["price_precision"] == 3
+    assert answer["current_price"] == round(108.0 / 97.0, 3)
+    assert answer["top_patterns"][1]["start_price"] == round(90.0 / 97.0, 3)
+
+
+def test_warnings_about_the_bars_reach_the_answer(ask):
+    frame = bars_through(WAVES)
+    frame.attrs["warnings"] = ["Two bars are missing."]
+
+    assert ask({"H1": frame}, mode="elliott", timeframe="H1")["warnings"] == ["Two bars are missing."]
+    scan = ask({"H1": frame, "H4": frame, "D1": frame}, mode="elliott")
+    assert scan["warnings"] == ["H1: Two bars are missing.", "H4: Two bars are missing.", "D1: Two bars are missing."]
+
+
+def test_a_series_can_be_added_to_look_up_the_points(ask):
+    answer = ask({"H1": bars_through(WAVES)}, mode="elliott", timeframe="H1", detail="full", include_series=True)
+    _, impulse = answer["patterns"]
+
+    assert [answer["series_close"][point["index"]] for point in impulse["points"]] == [90, 102, 95, 118, 108, 125]
+    assert answer["series_time"][74] == impulse["end_date"]
+
+
+@pytest.mark.parametrize("key", ["scale_mode", "min_prominence_pct", "scan_min_distances", "recent_bars", "top_k"])
+def test_settings_without_effect_are_rejected(ask, key):
+    answer = ask({"H1": bars_through(WAVES)}, mode="elliott", timeframe="H1", config={key: 3})
+
+    assert answer["error"] == f"Invalid config key(s): ['{key}']"
+
+
+def test_the_swing_size_can_be_chosen(ask):
+    frame = bars_through(WAVES)
+    usual = ask({"H1": frame}, mode="elliott", timeframe="H1")
+    larger = ask({"H1": frame}, mode="elliott", timeframe="H1", config={"swing_atr": 14})
+
+    assert usual["swing_size"] == pytest.approx(3 * usual["atr"])
+    assert larger["swing_size"] == pytest.approx(14 * usual["atr"]) and larger["n_patterns"] == 0
+    assert ask({"H1": frame}, mode="elliott", timeframe="H1", config={"swing_atr": 0})["error"].startswith(
+        "Invalid Elliott config: swing_atr"
+    )
+
+
+# ── All modes ────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("detail", ["compact", "standard", "full"])
+def test_a_scan_of_all_modes_has_the_same_elliott_rows(ask, monkeypatch, detail):
+    monkeypatch.setattr(core_patterns, "_detect_candlestick_patterns", lambda **_: {"data": []})
+    frame = bars_through([*WAVES, (160, 101.0)])
+    section = ask({"H1": frame}, mode="all", timeframe="H1", detail=detail)["elliott"]
+    alone = ask({"H1": frame}, mode="elliott", timeframe="H1", detail=detail)
+
+    assert section["n_patterns"] == alone["n_patterns"] >= 2
+    assert section["patterns"] == [
+        {"timeframe": "H1", **row} for row in alone["top_patterns" if detail == "compact" else "patterns"]
+    ]
+
+
+# ── No answer reads like a forecast ──────────────────────────────────────
+
+FORECAST_WORDS = {
+    "confidence", "match_score", "pattern_confidence", "structural_score", "template_fit", "bias", "signal_bias",
+    "pattern_status", "review_recommended", "suggested_review", "dominant_direction", "signal_eligible", "calibration",
+    "confidence_basis",
+}
+
+
+@pytest.mark.parametrize("detail", ["summary", "compact", "standard", "full"])
+@pytest.mark.parametrize("mode", ["elliott"])
+def test_wave_answers_hold_no_score_and_no_suggestion(ask, mode, detail):
+    """The moves after 13,815 wave counts went their way in half of the cases, whatever the score."""
+    answer = ask({"H1": bars_through(WAVES)}, mode=mode, timeframe="H1", detail=detail)
+
+    assert answer["n_patterns"] > 0
+    assert not all_keys(answer) & FORECAST_WORDS
+    assert answer["is_signal"] is False
+
+
+def test_flat_prices_are_an_empty_answer_and_no_error(ask):
+    flat = bars(*[bars_through([(0, 5.0), (199, 5.0)])["close"].to_numpy()] * 2)
+
+    assert ask({"H1": flat}, mode="elliott", timeframe="H1")["n_patterns"] == 0

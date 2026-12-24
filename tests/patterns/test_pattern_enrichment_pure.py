@@ -1,7 +1,9 @@
+import numpy as np
 import pytest
 
 from mtdata.patterns.enrichment import (
     _config_bool,
+    _round_value,
     directional_regime_verdict,
     volume_confirmation_verdict,
 )
@@ -48,3 +50,11 @@ def test_config_bool_reuses_canonical_spellings_and_defaults() -> None:
     assert _config_bool({"enabled": "off"}, "enabled", True) is False
     assert _config_bool({"enabled": "invalid"}, "enabled", True) is True
     assert _config_bool({"enabled": None}, "enabled", False) is False
+
+
+def test_rounding_keeps_types_and_leaves_texts_alone() -> None:
+    """A wave label "1" or the year "2026" once became a number."""
+    rounded = _round_value({"flag": True, "count": np.int64(3), "score": 0.123456789, "label": "1", "years": ["2026"]})
+
+    assert rounded == {"flag": True, "count": 3, "score": 0.12345679, "label": "1", "years": ["2026"]}
+    assert rounded["flag"] is True and type(rounded["count"]) is int and type(rounded["label"]) is str

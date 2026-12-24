@@ -43,6 +43,8 @@ def compact_report_pattern_row(row: Dict[str, Any]) -> Dict[str, Any]:
         "match_score",
         "score",
         "time",
+        "end_date",
+        "end_price",
         "timeframe",
         "status",
     ):

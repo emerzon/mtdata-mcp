@@ -35,7 +35,7 @@ def _classic(**options):
 
 @pytest.fixture
 def detectors():
-    frame = pd.DataFrame({"close": [1., 2., 3.], "time": [10, 20, 30]})
+    frame = pd.DataFrame({**dict.fromkeys(("open", "high", "low", "close"), [1., 2., 3.]), "time": [10, 20, 30]})
     return replace(
         _patterns_detect_deps(), fetch_pattern_data=Mock(return_value=(frame, None)),
         run_classic_engine=Mock(return_value=([], None)), enrich_classic_patterns=lambda rows, *_: rows,
@@ -213,7 +213,7 @@ def test_all_mode_timeframe_fetch_failure_keeps_independent_results_and_indices(
 
 @pytest.mark.parametrize("section,config", [
     ("classic", {"min_distance": 1.3}), ("harmonic", {"min_confidence": True}),
-    ("fractal", {"right_bars": "2.00000000000000001"}), ("elliott", {"recent_bars": True}),
+    ("fractal", {"right_bars": "2.00000000000000001"}), ("elliott", {"swing_atr": True}),
     ("elliott", {"validate": "bad"}), ("classic", {"min_confidence": float("nan")}),
     ("classic", {"use_robust_fit": 2}), ("harmonic", "wrong"),
 ])
@@ -229,23 +229,23 @@ def test_nested_override_can_repair_one_detector_without_hiding_invalid_shared_c
     output = run_patterns_detect(_all(
         timeframe="H1", config={"min_distance": 1.5, "classic": {"min_distance": 5}},
     ), all_modes)
-    assert set(output["errors"]) == {"harmonic", "elliott"}
+    assert set(output["errors"]) == {"harmonic"}
     all_modes.run_classic_engine.assert_called_once()
 
 
 def test_scoped_detector_settings_preserve_independent_timeframe_defaults(all_modes):
     output = run_patterns_detect(_all(timeframe="W1", config={
         "classic": {"native_multiscale": True, "max_pattern_age_bars": 31},
-        "elliott": {"recent_bars": 7, "max_pattern_span_bars": 43},
+        "elliott": {"swing_atr": 2, "max_pattern_span_bars": 43},
         "use_volume_confirmation": True, "candlestick": {"use_volume_confirmation": False},
     }), all_modes)
     assert not output["failed_count"]
     classic, options = all_modes.run_classic_engine.call_args.args[-2:]
     elliott = all_modes.format_elliott_patterns.call_args.args[1]
     assert options["native_multiscale"] and classic.use_volume_confirmation
-    assert classic.max_pattern_age_bars == 31 and elliott.max_pattern_age_bars is not None
+    assert classic.max_pattern_age_bars == 31
     assert elliott.max_pattern_span_bars == 43 and classic.max_pattern_span_bars < 43
-    assert elliott.recent_bars == 7
+    assert elliott.swing_atr == 2.0
     assert all_modes.detect_candlestick_patterns.call_args.kwargs["config"] == {"use_volume_confirmation": False}
 
 
@@ -256,29 +256,19 @@ def test_bad_candlestick_namespace_cannot_fall_back_to_defaults(all_modes):
 
 
 @pytest.mark.parametrize("mode", ["all", "elliott"])
-def test_elliott_denoise_decision_uses_each_frame_and_isolates_failures(all_modes, mode):
-    raw, _ = all_modes.fetch_pattern_data.return_value
-    smoothed = raw.copy()
-    smoothed.attrs["pattern_denoise_applied"] = True
+def test_a_timeframe_that_fails_does_not_stop_an_elliott_scan(all_modes, mode):
+    good = all_modes.fetch_pattern_data.return_value
     count = 5 if mode == "all" else 3
-    all_modes.fetch_pattern_data.side_effect = [(smoothed, None), RuntimeError("offline")] + [(raw, None)] * (count - 2)
-    flags = []
-
-    def detect(frame, config):
-        flags.append(config._external_denoise_applied)
-        if len(flags) == 2:
-            raise RuntimeError("wave fit failed")
-        return [{"wave_type": "Impulse", "status": "forming", "confidence": .8}]
-
-    all_modes.format_elliott_patterns.side_effect = detect
+    all_modes.fetch_pattern_data.side_effect = [good, RuntimeError("offline")] + [good] * (count - 2)
+    row = [{"name": "Impulse", "status": "confirmed"}]
+    all_modes.format_elliott_patterns.side_effect = [row, RuntimeError("wave fit failed")] + [row] * (count - 3)
     output = run_patterns_detect(PatternsDetectRequest(mode=mode, symbol="TEST", detail="full"), all_modes)
-    assert flags == [True] + [False] * (count - 2)
     errors = output["errors"]["elliott"] if mode == "all" else output["failed_timeframes"]
     assert set(errors.values()) == {"offline", "wave fit failed"}
     assert output.get("elliott", output)["n_patterns"] == count - 2
 
 
-@pytest.mark.parametrize("mode", ["all", "elliott", "classic"])
+@pytest.mark.parametrize("mode", ["all", "classic"])
 @pytest.mark.parametrize("clock", ["string", "epoch"])
 def test_incomplete_series_preserve_bar_alignment_across_modes(all_modes, mode, clock):
     frame, _ = all_modes.fetch_pattern_data.return_value
@@ -351,7 +341,7 @@ def test_single_mode_bias_and_review_do_not_promote_rounded_scores(all_modes):
     assert compact["pattern_status"] == "uncertain" and not compact["review_recommended"]
 
 
-@pytest.mark.parametrize("mode", ["candlestick", "classic", "elliott", "harmonic", "fractal"])
+@pytest.mark.parametrize("mode", ["candlestick", "classic", "harmonic", "fractal"])
 def test_ranked_preview_is_consistent_across_output_formats(all_modes, mode):
     rows = [
         {"name": name, "pattern": name, "wave_type": name, "status": "active" if mode == "fractal" else "forming",

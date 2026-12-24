@@ -1,4 +1,4 @@
-"""Regression tests for the pattern API, candlestick and Elliott review fixes.
+"""Regression tests for the pattern API and candlestick review fixes.
 
 Each test pins a defect where the code silently substituted different data than
 requested, or asserted a property of its own output that the computation could
@@ -30,13 +30,6 @@ from mtdata.patterns.candlestick import (
     _extract_candlestick_rows,
 )
 from mtdata.patterns.common import prepare_ohlc_pattern_inputs
-from mtdata.patterns.elliott import (
-    ElliottPivot,
-    ElliottWaveConfig,
-    _build_pivot_records,
-    _enforce_min_distance_on_pivots_with_settlement,
-    detect_elliott_waves,
-)
 
 # ── Denoise must cover the whole candle ──────────────────────────────────
 
@@ -284,134 +277,3 @@ class TestRobustWhitelistPhantoms:
         discloses backend gaps rather than intersecting them away silently."""
         assert "outside" in _ROBUST_CANDLESTICK_WHITELIST
 
-
-# ── Elliott causality ────────────────────────────────────────────────────
-
-
-class TestElliottPivotSettlement:
-    def test_surviving_pivot_is_settled_at_the_rejected_challenger(self):
-        """A pivot that only survived spacing once a later bar lost is not
-        knowable at its own index."""
-        # Bar 4's move from the anchor is smaller, so bar 3 survives -- but that
-        # is only determined once bar 4 has been seen.
-        close = np.array([10.0, 12.0, 11.0, 15.0, 14.0], dtype=float)
-
-        kept, settled = _enforce_min_distance_on_pivots_with_settlement(
-            [0, 3, 4], close, 3
-        )
-
-        assert kept == [0, 3]
-        assert settled[3] == 4
-
-    def test_displacing_pivot_is_settled_at_its_own_index(self):
-        close = np.array([10.0, 12.0, 11.0, 15.0, 9.0, 20.0, 8.0], dtype=float)
-
-        kept, settled = _enforce_min_distance_on_pivots_with_settlement(
-            [0, 3, 4, 5], close, 3
-        )
-
-        # Bar 5's move is larger, so it displaces bar 3; it is knowable at bar 5.
-        assert kept == [0, 5]
-        assert settled[5] == 5
-
-    def test_settlement_pushes_confirmation_index_forward(self):
-        close = np.array([10.0, 20.0, 9.0, 21.0, 8.0], dtype=float)
-        records = _build_pivot_records(
-            [0, 1],
-            close,
-            1.0,
-            kinds={0: "trough", 1: "peak"},
-            settled_at={1: 4},
-        )
-
-        peak = next(record for record in records if record.index == 1)
-        assert peak.confirmation_index >= 4
-
-    def test_records_without_settlement_are_unchanged(self):
-        close = np.array([10.0, 20.0, 9.0, 21.0, 8.0], dtype=float)
-        records = _build_pivot_records(
-            [0, 1], close, 1.0, kinds={0: "trough", 1: "peak"}
-        )
-
-        peak = next(record for record in records if record.index == 1)
-        assert peak.confirmation_index == 2
-
-
-class TestElliottAvailabilityIsReproducible:
-    def _frame(self, seed: int, n: int = 320) -> pd.DataFrame:
-        rng = np.random.default_rng(seed)
-        close = 100 + np.cumsum(rng.normal(0.02, 0.9, n))
-        high = close + np.abs(rng.normal(0, 0.4, n))
-        low = close - np.abs(rng.normal(0, 0.4, n))
-        return pd.DataFrame(
-            {
-                "time": np.arange(n, dtype=float) * 3600.0,
-                "open": np.clip(close + rng.normal(0, 0.3, n), low, high),
-                "high": high,
-                "low": low,
-                "close": close,
-                "tick_volume": rng.integers(100, 900, n).astype(float),
-            }
-        )
-
-    def test_available_at_index_never_precedes_the_right_edge(self):
-        """Pivot scale and spacing are whole-window statistics.
-
-        Truncating history at a confirmation-derived index reproduced the same
-        structure only a minority of the time, so the guarantee is the right
-        edge and the older figure is reported as a labelled estimate.
-        """
-        checked = 0
-        for seed in range(6):
-            df = self._frame(seed)
-            cfg = ElliottWaveConfig(
-                min_confidence=0.0
-            )
-            for result in detect_elliott_waves(df, cfg) or []:
-                checked += 1
-                assert result.available_at_index == len(df) - 1
-                details = result.details or {}
-                assert details["available_at_index_basis"] == "input_window_right_edge"
-                assert details["earliest_possible_index_estimate"] <= len(df) - 1
-                assert "not safe for backtest" in details[
-                    "earliest_possible_index_caveat"
-                ]
-        assert checked, "expected at least one Elliott structure"
-
-
-class TestElliottFallbackPivotKinds:
-    def test_removed_config_knobs_are_rejected_not_ignored(self):
-        for name in (
-            "impulse_rule_weight",
-            "impulse_cls_weight",
-            "correction_rule_weight",
-            "correction_cls_weight",
-            "unconfirmed_pattern_penalty",
-            "unconfirmed_terminal_pivot_penalty",
-        ):
-            with pytest.raises(TypeError):
-                ElliottWaveConfig(**{name: 0.5})
-
-    def test_pivot_kinds_come_from_detection_not_sequence_parity(self):
-        """Parity flips every kind when the window starts on the other leg.
-
-        Under OHLC geometry the kind selects high vs low, so a flipped kind
-        reports the wrong extreme as the wave point and invalidation level.
-        """
-        close = np.array([10.0, 20.0, 12.0, 25.0, 15.0, 30.0], dtype=float)
-        records = _build_pivot_records(
-            [0, 1, 2, 3, 4, 5],
-            close,
-            1.0,
-            kinds={0: "trough", 1: "peak", 2: "trough", 3: "peak", 4: "trough", 5: "peak"},
-        )
-
-        assert [record.kind for record in records] == [
-            "trough",
-            "peak",
-            "trough",
-            "peak",
-            "trough",
-            "peak",
-        ]
-        assert all(isinstance(record, ElliottPivot) for record in records)

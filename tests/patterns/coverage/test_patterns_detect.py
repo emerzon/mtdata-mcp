@@ -605,71 +605,6 @@ class TestPatternsDetect:
             _call_patterns_detect(symbol="EURUSD", mode="classic", timeframe="H1")
         mock_fetch.assert_called_once()
 
-    @patch("mtdata.core.patterns._format_elliott_patterns")
-    @patch("mtdata.core.patterns._fetch_pattern_data")
-    def test_elliott_mode_single_tf(self, mock_fetch, mock_format):
-        df = _make_ohlcv_df(200)
-        mock_fetch.return_value = (df, None)
-        mock_format.return_value = [{"wave_type": "Impulse", "status": "forming"}]
-        result = _call_patterns_detect(symbol="EURUSD", mode="elliott", timeframe="H1")
-        assert result.get("success") is True
-
-    @patch("mtdata.core.patterns._format_elliott_patterns")
-    @patch("mtdata.core.patterns._fetch_pattern_data")
-    def test_elliott_mode_single_tf_zero_patterns_includes_diagnostic(self, mock_fetch, mock_format):
-        df = _make_ohlcv_df(200)
-        df.attrs["warnings"] = [
-            "Data quality warning: detected time gaps larger than 1.5 bar intervals.",
-            "Pattern detection used the latest closed bars only.",
-        ]
-        mock_fetch.return_value = (df, None)
-        mock_format.return_value = []
-        result = _call_patterns_detect(symbol="EURUSD", mode="elliott", timeframe="H1")
-        assert result.get("success") is True
-        assert "diagnostic" in result
-        assert "No valid Elliott Wave structures detected" in str(result.get("diagnostic"))
-        assert result.get("warnings") == ["Pattern detection used the latest closed bars only."]
-
-    @patch("mtdata.core.patterns._format_elliott_patterns")
-    @patch("mtdata.core.patterns._fetch_pattern_data")
-    def test_elliott_mode_diagnostic_does_not_repeat_current_timeframe(self, mock_fetch, mock_format):
-        df = _make_ohlcv_df(200)
-        mock_fetch.return_value = (df, None)
-        mock_format.return_value = []
-        result = _call_patterns_detect(symbol="EURUSD", mode="elliott", timeframe="D1")
-        diagnostic = str(result.get("diagnostic") or "")
-        assert result.get("success") is True
-        assert "--timeframe D1 or --timeframe D1" not in diagnostic
-        assert "Try --timeframe H4 or --timeframe W1." in diagnostic
-
-    @patch("mtdata.core.patterns._format_elliott_patterns")
-    @patch("mtdata.core.patterns._fetch_pattern_data")
-    def test_elliott_mode_all_tf(self, mock_fetch, mock_format):
-        df = _make_ohlcv_df(200)
-        mock_fetch.return_value = (df, None)
-        mock_format.return_value = [{"wave_type": "Impulse", "status": "forming"}]
-        result = _call_patterns_detect(symbol="EURUSD", mode="elliott", timeframe=None)
-        assert result.get("success") is True
-        assert "timeframe_findings" in result
-        assert all("patterns" not in row for row in result["timeframe_findings"])
-
-    @patch("mtdata.core.patterns._format_elliott_patterns")
-    @patch("mtdata.core.patterns._fetch_pattern_data")
-    def test_elliott_mode_all_tf_zero_patterns_includes_diagnostic(self, mock_fetch, mock_format):
-        df = _make_ohlcv_df(200)
-        mock_fetch.return_value = (df, None)
-        mock_format.return_value = []
-        result = _call_patterns_detect(symbol="EURUSD", mode="elliott", timeframe=None)
-        assert result.get("success") is True
-        assert result.get("n_patterns") == 0
-        assert "diagnostic" in result
-
-    @patch("mtdata.core.patterns._fetch_pattern_data")
-    def test_elliott_all_tf_all_fail(self, mock_fetch):
-        mock_fetch.return_value = (None, {"error": "No data"})
-        result = _call_patterns_detect(symbol="EURUSD", mode="elliott", timeframe=None)
-        assert "error" in result
-
     @patch("mtdata.core.patterns._format_fractal_patterns")
     @patch("mtdata.core.patterns._fetch_pattern_data")
     def test_fractal_mode_success(self, mock_fetch, mock_format):
@@ -847,7 +782,7 @@ class TestPatternsDetectAllMode:
             "start_index": 0, "end_index": 10,
         }], None)
         mock_elliott.return_value = [{
-            "wave_type": "impulse", "status": "forming", "confidence": 0.7,
+            "name": "Impulse", "status": "confirmed",
             "start_date": "2024-01-01", "end_date": "2024-01-10",
         }]
         mock_fractal.return_value = [{
@@ -1279,19 +1214,13 @@ class TestPatternsDetectAllMode:
             {"name": "Wedge", "status": "forming", "confidence": 0.7,
              "start_index": 5, "end_index": 15},
         ], None)
-        mock_elliott.return_value = [
-            {"wave_type": "impulse", "status": "completed", "confidence": 0.8},
-            {"wave_type": "corrective", "status": "forming", "confidence": 0.6},
-        ]
+        mock_elliott.return_value = []
 
         result = _call_patterns_detect(symbol="EURUSD", mode="all", timeframe="H1",
                                        include_completed=False)
         assert result["success"] is True
         # Only forming patterns should remain
-        for patt in result["classic"]["patterns"]:
-            assert patt["status"] != "completed"
-        for patt in result["elliott"]["patterns"]:
-            assert patt["status"] != "completed"
+        assert [patt["name"] for patt in result["classic"]["patterns"]] == ["Wedge"]
 
     @patch("mtdata.core.patterns._format_elliott_patterns")
     @patch("mtdata.core.patterns._run_classic_engine")
@@ -1310,9 +1239,7 @@ class TestPatternsDetectAllMode:
             "name": f"Classic{i}", "status": "forming", "confidence": 0.8,
             "start_index": 0, "end_index": 10,
         } for i in range(12)], None)
-        mock_elliott.return_value = [{
-            "wave_type": f"wave{i}", "status": "forming", "confidence": 0.7,
-        } for i in range(12)]
+        mock_elliott.return_value = [{"name": f"wave{i}", "status": "confirmed"} for i in range(12)]
 
         result = _call_patterns_detect(symbol="EURUSD", mode="all", timeframe="H1",
                                        detail="compact")
@@ -1323,9 +1250,9 @@ class TestPatternsDetectAllMode:
         tf_summary = result["candlestick"]["by_timeframe"]["H1"]
         assert tf_summary["bullish"] == 12
         assert len(tf_summary["top"]) <= 3
-        # Classic/Elliott still trimmed to 8
-        assert len(result["classic"]["patterns"]) <= 8
-        assert len(result["elliott"]["patterns"]) <= 8
+        # Classic and Elliott show top_k rows
+        assert len(result["classic"]["patterns"]) == 3
+        assert len(result["elliott"]["patterns"]) == 3
 
     @patch("mtdata.core.patterns._format_fractal_patterns")
     @patch("mtdata.core.patterns._format_harmonic_patterns")
@@ -1419,7 +1346,7 @@ class TestPatternsDetectAllMode:
     @patch("mtdata.core.patterns._fetch_pattern_data")
     @patch("mtdata.core.patterns._detect_candlestick_patterns")
     def test_all_mode_sorted_by_relevance_desc(self, mock_candle, mock_fetch, mock_engine, mock_elliott):
-        """Classic/Elliott sections are sorted by relevance descending."""
+        """The classic section is sorted by relevance descending."""
         df = _make_ohlcv_df(200)
         mock_candle.return_value = {"data": []}
         mock_fetch.return_value = (df, None)
@@ -1427,18 +1354,10 @@ class TestPatternsDetectAllMode:
             {"name": "A", "status": "forming", "confidence": 0.5, "start_index": 0, "end_index": 190},
             {"name": "B", "status": "forming", "confidence": 0.9, "start_index": 0, "end_index": 5},
         ], None)
-        mock_elliott.return_value = [
-            {"wave_type": "X", "status": "forming", "confidence": 0.4, "end_index": 195},
-            {"wave_type": "Y", "status": "forming", "confidence": 0.8, "end_index": 10},
-        ]
+        mock_elliott.return_value = []
 
         result = _call_patterns_detect(symbol="EURUSD", mode="all", timeframe="H1")
-        # Classic and Elliott should be sorted by relevance desc
-        for section in ("classic", "elliott"):
-            patterns = result[section]["patterns"]
-            confs = [p.get("confidence", 0) for p in patterns]
-            # At least verify they are ordered (relevance-based, not necessarily by confidence)
-            assert len(patterns) > 0, f"{section} should have patterns"
+        assert [row["name"] for row in result["classic"]["patterns"]] == ["A", "B"]
 
     @patch("mtdata.core.patterns._format_elliott_patterns")
     @patch("mtdata.core.patterns._run_classic_engine")
@@ -1457,8 +1376,7 @@ class TestPatternsDetectAllMode:
             "start_index": 100, "end_index": 195,
         }], None)
         mock_elliott.return_value = [{
-            "wave_type": "impulse", "status": "forming", "confidence": 0.7,
-            "end_index": 190,
+            "name": "Impulse", "status": "confirmed", "end_date": "2024-01-08T00:00Z",
         }]
 
         result = _call_patterns_detect(
@@ -1481,9 +1399,8 @@ class TestPatternsDetectAllMode:
         for h in highlights:
             assert "section" in h
             assert "confidence" in h
-        # Classic/Elliott should surface due to section weight advantage
-        sections = [h["section"] for h in highlights]
-        assert "classic" in sections or "elliott" in sections
+        # Classic should surface due to section weight advantage
+        assert highlights[0]["section"] == "classic"
 
     @patch("mtdata.core.patterns._format_elliott_patterns")
     @patch("mtdata.core.patterns._run_classic_engine")
@@ -1509,28 +1426,6 @@ class TestPatternsDetectAllMode:
         classic_names = [p["name"] for p in result["classic"]["patterns"]]
         # New-Moderate should rank first due to recency boost
         assert classic_names[0] == "New-Moderate"
-
-    @patch("mtdata.core.patterns._format_elliott_patterns")
-    @patch("mtdata.core.patterns._run_classic_engine")
-    @patch("mtdata.core.patterns._fetch_pattern_data")
-    @patch("mtdata.core.patterns._detect_candlestick_patterns")
-    def test_all_mode_elliott_generous_recent_bars(self, mock_candle, mock_fetch, mock_engine, mock_elliott):
-        """All-mode uses generous recent_bars so Elliott 'forming' patterns survive."""
-        df = _make_ohlcv_df(200)
-        # Pattern ending 15 bars from tip — would be "completed" with default
-        # recent_bars=3 but should be "forming" with all-mode's generous setting
-        mock_candle.return_value = {"data": []}
-        mock_fetch.return_value = (df, None)
-        mock_engine.return_value = ([], None)
-        mock_elliott.return_value = [
-            {"wave_type": "impulse", "status": "forming", "confidence": 0.75,
-             "end_index": 185},
-        ]
-
-        result = _call_patterns_detect(symbol="EURUSD", mode="all", timeframe="H1")
-        assert result["success"] is True
-        assert result["elliott"]["patterns"]  # has forming patterns
-
 
 class TestRelevanceScoring:
     """Unit tests for the relevance scoring helpers."""
@@ -1584,13 +1479,9 @@ class TestRelevanceScoring:
                  "reference_price": 1.2, "target_price": 1.3,
                  "end_date": "2026-01-02", "end_index": 42},
             ]},
-            "elliott": {"patterns": [
-                {"wave_type": "impulse", "status": "forming",
-                 "confidence": 0.7, "relevance": 0.7, "recency": 0.6, "timeframe": "H4"},
-            ]},
         }
         highlights = _build_highlights(payload, limit=3)
-        assert len(highlights) == 3
+        assert len(highlights) == 2
         # Classic should be first due to higher relevance * 1.0 weight
         assert highlights[0]["section"] == "classic"
         assert "price" in highlights[0]  # reference_price mapped to price

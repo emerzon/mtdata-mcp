@@ -33,6 +33,12 @@ def test_compact_report_pattern_row_maps_live_compact_fields() -> None:
     assert item["match_score"] == 0.7
 
 
+def test_compact_report_pattern_row_says_where_a_wave_ended() -> None:
+    wave = {"name": "Impulse", "direction": "down", "status": "confirmed", "end_date": "2026-12-04T12:00Z", "end_price": 1.07}
+
+    assert compact_report_pattern_row({**wave, "bars_since_confirmation": 69}) == wave
+
+
 def test_summarize_confluence_payload_keeps_nearest_levels() -> None:
     out = summarize_confluence_payload(
         {

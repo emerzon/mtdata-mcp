@@ -118,15 +118,14 @@ Fibonacci-ratio patterns built from alternating pivot legs.
 
 The harmonic detector reports both forming and completed XABCD/ABCD candidates.
 Those lifecycle states are both primary harmonic findings and are therefore
-returned even when the shared `--include-completed` flag is false. That flag
-continues to control historical visibility for classic, Elliott, and fractal
-modes.
+returned even when the shared `--include-completed` flag is false. Elliott mode
+always returns both states, too. The flag controls historical visibility for
+classic and fractal modes.
 
-For harmonic and Elliott results, `available_at_index` is the right edge of the
+For harmonic results, `available_at_index` is the right edge of the
 requested window, reported as `available_at_index_basis:
 "input_window_right_edge"`. That is the only index at which the result is
-guaranteed reproducible: pivot prominence, min-distance spacing and (for
-Elliott under the default `scale_mode="auto"`) the swing scale itself are all
+guaranteed reproducible: pivot prominence and min-distance spacing are
 measured across the whole window, so a later bar can add, remove or move a
 pivot. Each row also carries `earliest_possible_index_estimate`, a heuristic
 derived from per-pivot price confirmation, alongside
@@ -167,6 +166,50 @@ mtdata-cli patterns_detect EURUSD --timeframe H1 --mode harmonic --config "patte
 A completed bullish harmonic is not a `long_setup` after price has already
 reached the first target or broken invalidation. Compact output still keeps
 `target_price` and `invalidation_price` for an active current setup.
+
+### Elliott Waves
+
+Elliott theory reads a trend as five waves and the move against it as three. This mode looks
+for both shapes among the larger swings of the chart and tells you where each one started and
+ended.
+
+```bash
+mtdata-cli patterns_detect EURUSD --timeframe H4 --mode elliott --lookback 300
+```
+
+Without `--timeframe` it scans H1, H4 and D1 and shows the newest count of each. A row reads
+like this:
+
+```
+name,direction,status,start_date,start_price,end_date,end_price,bars_since_confirmation
+Impulse,down,confirmed,"2026-11-04T12:00Z",1.12729,"2026-12-04T12:00Z",1.07898,69
+```
+
+| Word | Meaning |
+|------|---------|
+| **Impulse** | Five waves. Wave 2 takes back only part of wave 1, wave 3 is not the shortest, wave 4 stays out of the range of wave 1, and wave 5 makes a new extreme. Expect one in about 2,000 bars. |
+| **Correction** | Three waves A, B and C: B takes back only part of A, and C ends beyond A. Expect one in about 100 bars. |
+| `direction` | Where the waves run (`up` or `down`), not where the price goes next |
+| `developing` | The last wave is still running, so its end can move |
+| `confirmed` | The price has turned by at least one swing since the last point |
+| `bars_since_confirmation` | How many bars ago that happened |
+
+A swing is a move of at least three average bar ranges
+([ATR](../GLOSSARY.md#atr-average-true-range)). The answer gives this size in price as
+`swing_size`. To count larger or smaller waves, change it: `--config '{"swing_atr": 5}'`. Every
+wave lasts at least 5 bars and a whole count at most 250 (`max_pattern_span_bars`).
+`--detail full` adds each turning point with its price and the time at which it was confirmed.
+
+**What to expect.** A count describes what happened. We followed 6,118 newly confirmed counts
+on 13 markets from M5 to D1: 20 bars later the price had gone the way of the count in 50.0% of
+them, as if by a coin. Use the start and end prices as reference levels, not as a forecast.
+
+The mode counts waves of one size. It does not look for waves inside waves, and it names no
+current wave and no next target.
+
+**For backtests:** the swing size comes from all bars of the window. If you cut the history at
+the bar that confirmed a count, you find the same count in about 70% of the cases. So ask again
+with `--end` for every point in time instead of using `confirmation_date`.
 
 ### Fractal Patterns
 
@@ -424,6 +467,7 @@ very differently, which is the usual case.
 | Curated candlestick subset | `mtdata-cli patterns_detect EURUSD --mode candlestick --robust-only true` |
 | Chart patterns | `mtdata-cli patterns_detect EURUSD --mode classic` |
 | Harmonic patterns | `mtdata-cli patterns_detect EURUSD --mode harmonic` |
+| Elliott waves | `mtdata-cli patterns_detect EURUSD --mode elliott` |
 | Fractal levels and breakouts | `mtdata-cli patterns_detect EURUSD --mode fractal` |
 | Analog forecast | `mtdata-cli forecast_generate EURUSD --method analog --ci-alpha 0.1` |
 

@@ -140,7 +140,7 @@ def _empty_patterns_note(
 
 
 def _pattern_label(row: Dict[str, Any]) -> Optional[str]:
-    for key in ("pattern", "name", "wave_type"):
+    for key in ("pattern", "name"):
         value = row.get(key)
         if value not in (None, ""):
             return str(value)
@@ -266,127 +266,6 @@ def _visible_pattern_rows(
     ]
 
 
-def _filter_non_actionable_elliott_warnings(
-    warnings_in: Any,
-    *,
-    mode: str = "elliott",
-    diagnostic: Any,
-    n_patterns: int,
-) -> List[str]:
-    """Drop data-quality Elliott warnings when no patterns were found.
-
-    Only applies in ``elliott`` mode with a diagnostic present and zero
-    patterns; otherwise the cleaned warnings are returned unchanged.
-    """
-    if not isinstance(warnings_in, list):
-        return []
-    warnings_clean = [str(w) for w in warnings_in if str(w)]
-    if str(mode).strip().lower() != "elliott" or not diagnostic or int(n_patterns) != 0:
-        return warnings_clean
-    return [
-        warning_text
-        for warning_text in warnings_clean
-        if not warning_text.startswith("Data quality warning:")
-    ]
-
-
-def _elliott_preview_sort_key(row: Dict[str, Any]) -> Tuple[float, float, str]:
-    conf = _safe_float(row.get("confidence")) or 0.0
-    end_idx = _safe_float(row.get("end_index"))
-    label = _pattern_label(row) or ""
-    return (
-        float(conf),
-        float(end_idx) if end_idx is not None else float("-inf"),
-        label,
-    )
-
-
-def _elliott_completed_preview(
-    patterns: List[Dict[str, Any]],
-    *,
-    timeframe: Optional[str] = None,
-    limit: int = 3,
-) -> List[Dict[str, Any]]:
-    if int(limit) <= 0:
-        return []
-    completed_rows = [
-        row
-        for row in patterns
-        if isinstance(row, dict) and _pattern_has_status(row, "completed")
-    ]
-    preview: List[Dict[str, Any]] = []
-    for row in sorted(completed_rows, key=_elliott_preview_sort_key, reverse=True)[
-        : int(limit)
-    ]:
-        item: Dict[str, Any] = {}
-        tf_value = timeframe if timeframe not in (None, "") else row.get("timeframe")
-        if tf_value not in (None, ""):
-            item["timeframe"] = tf_value
-        label = _pattern_label(row)
-        if label:
-            item["pattern"] = label
-        for key in (
-            "status",
-            "confidence",
-            "start_date",
-            "end_date",
-            "start_index",
-            "end_index",
-        ):
-            value = row.get(key)
-            if value not in (None, ""):
-                item[key] = value
-        details = row.get("details")
-        if isinstance(details, dict):
-            direction = details.get("sequence_direction")
-            if direction in (None, ""):
-                direction = details.get("trend")
-            if direction not in (None, ""):
-                item["direction"] = direction
-            if "pattern_confirmed" in details:
-                item["pattern_confirmed"] = bool(details.get("pattern_confirmed"))
-            if "has_unconfirmed_terminal_pivot" in details:
-                item["has_unconfirmed_terminal_pivot"] = bool(
-                    details.get("has_unconfirmed_terminal_pivot")
-                )
-        if not item:
-            item = dict(row)
-        preview.append(item)
-    return preview
-
-
-def _elliott_hidden_completed_note(
-    completed_hidden: int,
-    preview: Optional[List[Dict[str, Any]]] = None,
-) -> str:
-    strongest_text = ""
-    if isinstance(preview, list) and preview:
-        strongest = preview[0]
-        parts: List[str] = []
-        timeframe = strongest.get("timeframe")
-        if timeframe not in (None, ""):
-            parts.append(str(timeframe))
-        pattern = strongest.get("pattern")
-        if pattern not in (None, ""):
-            parts.append(str(pattern))
-        direction = strongest.get("direction")
-        if direction not in (None, ""):
-            parts.append(str(direction))
-        strongest_text = " ".join(parts).strip()
-        start_date = strongest.get("start_date")
-        end_date = strongest.get("end_date")
-        if start_date not in (None, "") and end_date not in (None, ""):
-            strongest_text = f"{strongest_text} {start_date} -> {end_date}".strip()
-        conf = _safe_float(strongest.get("confidence"))
-        if conf is not None:
-            strongest_text = f"{strongest_text} (confidence {float(conf):.2f})".strip()
-    note = f"{int(completed_hidden)} confirmed structure(s) hidden; "
-    if strongest_text:
-        note += f"strongest hidden count: {strongest_text}; "
-    note += "set include_completed=true to include them."
-    return note
-
-
 def _normalize_pattern_bias(value: Any) -> Optional[str]:
     s = str(value or "").strip().lower()
     if not s:
@@ -413,13 +292,6 @@ def _row_pattern_bias(row: Dict[str, Any]) -> Optional[str]:
             bias = _normalize_pattern_bias(details.get(key))
             if bias:
                 return bias
-        pattern_family = str(details.get("pattern_family") or "").strip().lower()
-        trend_context = str(details.get("trend_context") or "").strip().lower()
-        if pattern_family != "correction" and trend_context != "counter_trend":
-            for key in ("sequence_direction", "trend"):
-                bias = _normalize_pattern_bias(details.get(key))
-                if bias:
-                    return bias
     return None
 
 
@@ -613,28 +485,6 @@ def _pattern_data_quality_summary(warnings_in: Any) -> Optional[Dict[str, Any]]:
         "status": "warning",
         "patterns_reliability": "degraded",
         "issues": list(dict.fromkeys(issues)),
-    }
-
-
-def _compact_elliott_adaptation(value: Any) -> Any:
-    if not isinstance(value, dict):
-        return value
-    keys = (
-        "adaptive",
-        "mode",
-        "causality",
-        "calibration_bars",
-        "base_threshold_pct",
-        "scan_pairs",
-        "selected_filter",
-        "denoise_mode",
-        "denoise_skip_reason",
-        "fallback_reason",
-    )
-    return {
-        key: value[key]
-        for key in keys
-        if key in value and value[key] not in (None, "", [], {})
     }
 
 
@@ -941,7 +791,6 @@ def _compact_patterns_payload(  # noqa: C901
         "engine_errors",
         "ensemble_weights",
         "ensemble_breakdown",
-        "scanned_timeframes",
     ):
         value = payload.get(key)
         if value not in (None, "", [], {}):
@@ -949,7 +798,6 @@ def _compact_patterns_payload(  # noqa: C901
     for key in (
         "warnings",
         "note",
-        "diagnostic",
         "completed_patterns_hidden",
         "broken_levels_hidden",
     ):
@@ -957,45 +805,12 @@ def _compact_patterns_payload(  # noqa: C901
         if value not in (None, "", [], {}):
             compact[key] = value
 
-    findings = payload.get("findings")
-    if isinstance(findings, list):
-        tf_summary: List[Dict[str, Any]] = []
-        hidden_total = 0
-        for item in findings:
-            if not isinstance(item, dict):
-                continue
-            tf_row: Dict[str, Any] = {
-                "timeframe": item.get("timeframe"),
-                "n_patterns": item.get("n_patterns"),
-            }
-            hidden = item.get("completed_patterns_hidden")
-            if hidden not in (None, "", 0):
-                try:
-                    hidden_i = int(hidden)
-                except Exception:
-                    hidden_i = 0
-                if hidden_i:
-                    tf_row["completed_patterns_hidden"] = hidden_i
-                    hidden_total += hidden_i
-            tf_summary.append(tf_row)
-        if tf_summary:
-            compact["timeframe_findings"] = tf_summary
-        if hidden_total and compact.get("completed_patterns_hidden") in (None, "", 0):
-            compact["completed_patterns_hidden"] = int(hidden_total)
-
-    if isinstance(payload.get("failed_timeframes"), dict) and payload.get(
-        "failed_timeframes"
-    ):
-        compact["failed_timeframes"] = payload.get("failed_timeframes")
-
     if "series_close" in payload:
         compact["series_close"] = payload.get("series_close")
     if "series_time" in payload:
         compact["series_time"] = payload.get("series_time")
     if "series_epoch" in payload:
         compact["series_epoch"] = payload.get("series_epoch")
-    if "series_by_timeframe" in payload:
-        compact["series_by_timeframe"] = payload.get("series_by_timeframe")
 
     return compact
 
@@ -1013,7 +828,7 @@ def _dedupe_repeated_regime_context(payload: Dict[str, Any]) -> Dict[str, Any]:
             out["patterns"] = rows_out
             out["regime_context"] = shared_context
 
-    for section_name in ("candlestick", "classic", "harmonic", "elliott", "fractal"):
+    for section_name in ("candlestick", "classic"):
         section = out.get(section_name)
         if not isinstance(section, dict):
             continue
@@ -1026,28 +841,6 @@ def _dedupe_repeated_regime_context(payload: Dict[str, Any]) -> Dict[str, Any]:
             section_out["patterns"] = section_rows_out
             section_out["regime_context"] = shared_context
             out[section_name] = section_out
-
-    findings = out.get("findings")
-    if isinstance(findings, list):
-        findings_out: List[Any] = []
-        changed = False
-        for finding in findings:
-            if not isinstance(finding, dict) or not isinstance(finding.get("patterns"), list):
-                findings_out.append(finding)
-                continue
-            finding_rows, shared_context = _dedupe_rows_regime_context(
-                finding["patterns"]
-            )
-            if shared_context:
-                finding_out = dict(finding)
-                finding_out["patterns"] = finding_rows
-                finding_out["regime_context"] = shared_context
-                findings_out.append(finding_out)
-                changed = True
-            else:
-                findings_out.append(finding)
-        if changed:
-            out["findings"] = findings_out
 
     return out
 
@@ -1125,11 +918,6 @@ _ALL_COMPACT_HARMONIC_KEYS = (
     "lifecycle", "bias_scope",
     "start_date", "end_date",
 )
-_ALL_COMPACT_ELLIOTT_KEYS = (
-    "timeframe", "wave_type", "status", "confidence", "structural_score",
-    "rule_valid", "is_recent", "bars_since_confirmation",
-    "scan_scale_id", "alternate_group_id", "start_date", "end_date",
-)
 _ALL_COMPACT_FRACTAL_KEYS = (
     "timeframe", "name", "status", "confidence", "direction", "bias",
     "level_price", "reference_price", "level_state",
@@ -1164,7 +952,6 @@ def _is_actionable_highlight_row(row: Dict[str, Any]) -> bool:
 _SECTION_WEIGHT = {
     "classic": 1.0,
     "harmonic": 1.0,
-    "elliott": 1.0,
     "fractal": 0.75,
     "candlestick": 0.5,
 }
@@ -1290,7 +1077,7 @@ def _build_highlights(
 ) -> List[Dict[str, Any]]:
     """Build a merged top-N list across all sections, ranked by weighted relevance.
 
-    Applies section weights (classic/elliott > candlestick) and enforces
+    Applies section weights (classic > candlestick) and enforces
     diversity (max 2 entries from the same section+timeframe).
     """
     candidates: List[Dict[str, Any]] = []
@@ -1345,20 +1132,6 @@ def _build_highlights(
             "target_price": row.get("target_price"),
             "invalidation_price": row.get("invalidation_price"),
             "_relevance": (row.get("relevance", 0) or 0) * _SECTION_WEIGHT["harmonic"],
-        })
-
-    for row in eligible("elliott"):
-        candidates.append({
-            "section": "elliott",
-            "timeframe": row.get("timeframe"),
-            "name": row.get("wave_type"),
-            "direction": None,
-            "status": row.get("status"),
-            "confidence": row.get("confidence"),
-            "time": row.get("end_date", row.get("start_date")),
-            "bar_index": row.get("end_index", row.get("start_index")),
-            "price": None,
-            "_relevance": (row.get("relevance", 0) or 0) * _SECTION_WEIGHT["elliott"],
         })
 
     for row in eligible("fractal"):
@@ -1425,7 +1198,6 @@ def _compact_all_mode_payload(
     payload: Dict[str, Any],
     *,
     preview_limit: int = 3,
-    include_diagnostics: bool = False,
 ) -> Dict[str, Any]:
     """Compact the all-mode response for trader-focused quick analysis.
     
@@ -1465,11 +1237,12 @@ def _compact_all_mode_payload(
     else:
         compact["candlestick"] = {"by_timeframe": {}}
 
-    # Classic + Harmonic + Elliott + Fractal: trimmed pattern lists.
+    compact["elliott"] = payload.get("elliott", {"patterns": []})
+
+    # Classic + Harmonic + Fractal: trimmed pattern lists.
     for section_name, keys in (
         ("classic", _ALL_COMPACT_CLASSIC_KEYS),
         ("harmonic", _ALL_COMPACT_HARMONIC_KEYS),
-        ("elliott", _ALL_COMPACT_ELLIOTT_KEYS),
         ("fractal", _ALL_COMPACT_FRACTAL_KEYS),
     ):
         section = payload.get(section_name, {})
@@ -1501,14 +1274,6 @@ def _compact_all_mode_payload(
             value = section.get(key)
             if value not in (None, "", [], {}):
                 result[key] = value
-        if section_name == "elliott" and include_diagnostics:
-            adaptations = section.get("adaptation_by_timeframe")
-            if isinstance(adaptations, dict) and adaptations:
-                result["adaptation_by_timeframe"] = {
-                    str(timeframe): _compact_elliott_adaptation(adaptation)
-                    for timeframe, adaptation in adaptations.items()
-                    if isinstance(adaptation, dict)
-                }
         compact[section_name] = result
 
     errors = payload.get("errors")
@@ -1558,15 +1323,6 @@ def _highlights_all_mode_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
 
     if section_counts:
         compact["section_counts"] = section_counts
-    elliott_section = payload.get("elliott")
-    if isinstance(elliott_section, dict):
-        adaptations = elliott_section.get("adaptation_by_timeframe")
-        if isinstance(adaptations, dict) and adaptations:
-            compact["elliott_adaptation_by_timeframe"] = {
-                str(timeframe): _compact_elliott_adaptation(adaptation)
-                for timeframe, adaptation in adaptations.items()
-                if isinstance(adaptation, dict)
-            }
     signal_bias = _summarize_pattern_bias(signal_inputs)
     if signal_bias:
         compact["signal_bias"] = signal_bias
@@ -1769,126 +1525,6 @@ def _attach_classic_volume_confirmation(
     else:
         payload["status"] = "pending"
         confidence_delta = 0.0
-
-    if abs(confidence_delta) > 1e-12:
-        applied = _apply_confidence_delta(out, confidence_delta)
-        if abs(applied) > 1e-12:
-            payload["confidence_delta"] = _round_value(applied)
-
-    details["volume_confirmation"] = payload
-    out["details"] = details
-    return out
-
-
-def _elliott_wave_indices(details: Dict[str, Any]) -> List[int]:
-    points = details.get("wave_points_labeled")
-    if not isinstance(points, list):
-        return []
-    out: List[int] = []
-    for item in points:
-        if not isinstance(item, dict):
-            continue
-        idx = _safe_float(item.get("index"))
-        if idx is None:
-            continue
-        out.append(int(idx))
-    return out
-
-
-def _attach_elliott_volume_confirmation(
-    row: Dict[str, Any],
-    df: pd.DataFrame,
-    config: Any,
-) -> Dict[str, Any]:
-    out = dict(row)
-    details = out.get("details")
-    if not isinstance(details, dict):
-        details = {}
-    else:
-        details = dict(details)
-
-    payload: Dict[str, Any] = {
-        "mode": "wave_segments",
-        "status": "disabled"
-        if not _config_bool(config, "use_volume_confirmation", True)
-        else "unavailable",
-        "volume_source": None,
-    }
-    if payload["status"] == "disabled":
-        details["volume_confirmation"] = payload
-        out["details"] = details
-        return out
-
-    wave_type = (
-        str(out.get("wave_type") or details.get("pattern_family") or "").strip().lower()
-    )
-    family = str(details.get("pattern_family") or wave_type).strip().lower()
-    structure_type = str(details.get("structure_type") or "").strip().lower()
-    if family not in {"impulse", "correction"} and structure_type not in {
-        "impulse_strict",
-        "outer_abc_candidate",
-    }:
-        details["volume_confirmation"] = payload
-        out["details"] = details
-        return out
-    if structure_type == "impulse_strict":
-        family = "impulse"
-    elif structure_type == "outer_abc_candidate":
-        family = "correction"
-
-    volume, source = _resolve_volume_series(df)
-    payload["volume_source"] = source
-    payload.update(volume_provenance(source))
-    if volume is None or source is None:
-        details["volume_confirmation"] = payload
-        out["details"] = details
-        return out
-
-    pivots = _elliott_wave_indices(details)
-    if len(pivots) < 4:
-        details["volume_confirmation"] = payload
-        out["details"] = details
-        return out
-
-    segment_averages: Dict[int, float] = {}
-    for segment_index in range(len(pivots) - 1):
-        seg_avg = _volume_window_mean(
-            volume, pivots[segment_index] + 1, pivots[segment_index + 1]
-        )
-        if seg_avg is not None:
-            segment_averages[segment_index] = float(seg_avg)
-
-    trend_slots = [0, 2, 4] if family == "impulse" else [0, 2]
-    counter_slots = [1, 3] if family == "impulse" else [1]
-    trend_values = [segment_averages[i] for i in trend_slots if i in segment_averages]
-    counter_values = [
-        segment_averages[i] for i in counter_slots if i in segment_averages
-    ]
-    if not trend_values or not counter_values:
-        details["volume_confirmation"] = payload
-        out["details"] = details
-        return out
-
-    trend_avg = float(np.mean(np.asarray(trend_values, dtype=float)))
-    counter_avg = float(np.mean(np.asarray(counter_values, dtype=float)))
-    ratio = (trend_avg / counter_avg) if counter_avg > 0 else None
-
-    payload["trend_segment_avg_volume"] = _round_value(trend_avg)
-    payload["counter_segment_avg_volume"] = _round_value(counter_avg)
-    payload["trend_segments_used"] = int(len(trend_values))
-    payload["counter_segments_used"] = int(len(counter_values))
-    if ratio is not None and np.isfinite(ratio):
-        payload["trend_to_counter_ratio"] = _round_value(ratio)
-
-    min_ratio = _config_float(config, "volume_confirm_min_ratio", 1.05, minimum=1.0)
-    bonus = _config_float(config, "volume_confirm_bonus", 0.06, minimum=0.0)
-    penalty = _config_float(config, "volume_confirm_penalty", 0.04, minimum=0.0)
-    payload["status"], confidence_delta = volume_confirmation_verdict(
-        ratio,
-        min_ratio=min_ratio,
-        bonus=bonus,
-        penalty=penalty,
-    )
 
     if abs(confidence_delta) > 1e-12:
         applied = _apply_confidence_delta(out, confidence_delta)
@@ -2182,39 +1818,6 @@ def _enrich_classic_patterns(
             _enrich_classic_pattern_row(row, df, config, regime_by_end[asof_i])
         )
     return out
-
-
-def _enrich_elliott_patterns(
-    rows: List[Dict[str, Any]], df: pd.DataFrame, config: Any = None
-) -> List[Dict[str, Any]]:
-    out: List[Dict[str, Any]] = []
-    regime_by_end: Dict[int, Optional[Dict[str, Any]]] = {}
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        details = row.get("details") if isinstance(row.get("details"), dict) else {}
-        available_at = _safe_float(details.get("available_at_index"))
-        if available_at is None:
-            available_at = _safe_float(row.get("end_index"))
-        end = len(df)
-        if available_at is not None:
-            end = max(0, min(len(df), int(available_at) + 1))
-        if end not in regime_by_end:
-            regime_by_end[end] = _infer_market_regime(df.iloc[:end], config)
-        regime_context = regime_by_end[end]
-        enriched = _attach_elliott_volume_confirmation(row, df, config)
-        out.append(_attach_regime_context(enriched, regime_context, config))
-    raw_min_confidence = getattr(config, "min_confidence", 0.0)
-    min_confidence = (
-        float(raw_min_confidence)
-        if isinstance(raw_min_confidence, (int, float, np.integer, np.floating))
-        else 0.0
-    )
-    return [
-        row
-        for row in out
-        if (score := _row_confidence_weight(row)) is not None and score >= min(1.0, float(min_confidence))
-    ]
 
 
 def _summarize_engine_findings(

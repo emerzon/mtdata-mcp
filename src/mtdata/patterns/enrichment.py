@@ -13,8 +13,8 @@ from ..utils.regime_heuristics import infer_market_regime
 
 def _round_value(value: Any) -> Any:
     """Round floats while preserving JSON scalar and container types."""
-    if value is None:
-        return None
+    if value is None or isinstance(value, str):
+        return value
     if isinstance(value, (bool, np.bool_)):
         return bool(value)
     if isinstance(value, (int, np.integer)):

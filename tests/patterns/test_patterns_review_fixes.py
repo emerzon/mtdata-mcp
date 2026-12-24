@@ -16,12 +16,7 @@ from mtdata.patterns.common import (
     _coerce_pattern_time_epoch,
     prepare_ohlc_pattern_inputs,
 )
-from mtdata.patterns.elliott import (
-    ElliottWaveConfig,
-    _enforce_min_distance_on_pivots,
-    _ohlc_zigzag_pivots_indices,
-    detect_elliott_waves,
-)
+from mtdata.patterns.elliott import ElliottWaveConfig
 from mtdata.patterns.fractal import detect_fractal_patterns
 
 
@@ -72,20 +67,6 @@ def test_double_top_rejects_intervening_higher_high() -> None:
     assert not any(pattern.name == "Double Top" for pattern in out)
 
 
-def test_min_distance_keeps_impulse_origin() -> None:
-    close = np.array([100.0, 101.0, 102.0, 108.0, 104.0, 112.0], dtype=float)
-    kept = _enforce_min_distance_on_pivots([0, 3, 5], close, min_distance=5)
-    assert kept[0] == 0
-
-
-def test_ohlc_zigzag_does_not_self_confirm_wide_bar() -> None:
-    high = np.array([100.0, 112.0, 111.0], dtype=float)
-    low = np.array([99.0, 99.5, 108.0], dtype=float)
-    pivots, directions = _ohlc_zigzag_pivots_indices(high, low, threshold_pct=5.0)
-    assert len(pivots) == len(set(pivots))
-    assert directions.count("up") + directions.count("down") == len(directions)
-
-
 def test_datetime64_time_is_epoch_seconds() -> None:
     times = pd.date_range("2024-01-01", periods=5, freq="h", tz="UTC")
     seconds = _coerce_pattern_time_epoch(times, 5)
@@ -112,7 +93,7 @@ def test_prepare_ohlc_accepts_datetime64_index_column() -> None:
     assert float(times[0]) == pytest.approx(df["time"].iloc[0].timestamp(), abs=1.0)
 
 
-def test_elliott_and_fractal_datetime_times_are_epoch_seconds(monkeypatch) -> None:
+def test_fractal_datetime_times_are_epoch_seconds(monkeypatch) -> None:
     n = 80
     times = pd.date_range("2024-01-01", periods=n, freq="h", tz="UTC")
     close = np.linspace(1.0, 1.2, n)
@@ -133,11 +114,9 @@ def test_elliott_and_fractal_datetime_times_are_epoch_seconds(monkeypatch) -> No
         captured.append(out)
         return out
 
-    monkeypatch.setattr("mtdata.patterns.elliott._coerce_pattern_time_epoch", _capture)
     monkeypatch.setattr("mtdata.patterns.fractal._coerce_pattern_time_epoch", _capture)
-    detect_elliott_waves(df)
     detect_fractal_patterns(df)
-    assert len(captured) == 2
+    assert len(captured) == 1
     for seconds in captured:
         assert seconds.size == n
         assert float(np.nanmax(seconds)) < 1e12

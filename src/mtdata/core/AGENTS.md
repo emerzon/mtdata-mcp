@@ -102,6 +102,7 @@ All 82 MCP tools (+1 conditional), CLI commands, web API endpoints, and server t
 | `unified_params.py` | Shared parameter definitions |
 | `features.py` | Internal rolling feature extraction helper used by forecast/regime code |
 | `patterns_support.py` (2625) | Complex pattern detection helpers |
+| `patterns_waves.py` | Rows and answers of the pattern mode elliott |
 | `patterns_requests.py` | Pattern request models |
 | `patterns_use_cases.py` | Pattern detection orchestration |
 | `data/requests.py` | Data request models |

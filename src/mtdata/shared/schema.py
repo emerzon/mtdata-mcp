@@ -404,7 +404,7 @@ PARAM_HINTS = {
     "include_completed": (
         "Include completed lifecycle structures alongside forming results. "
         "Candlestick mode always scans closed-bar detections; use last_n_bars "
-        "to restrict their recency. Harmonic mode always returns both states."
+        "to restrict their recency. Harmonic and Elliott modes always return both states."
     ),
     "include_series": "Include raw series in output.",
     "config": "Pattern-specific config overrides (JSON or k=v).",

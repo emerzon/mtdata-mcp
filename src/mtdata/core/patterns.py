@@ -26,7 +26,6 @@ from ..patterns.common import (
     should_drop_last_live_bar,
 )
 from ..patterns.elliott import ElliottWaveConfig as _ElliottCfg
-from ..patterns.elliott import detect_elliott_waves as _detect_elliott_waves
 from ..patterns.enrichment import observed_confidence
 from ..patterns.fractal import FractalDetectorConfig as _FractalCfg
 from ..patterns.fractal import detect_fractal_patterns as _detect_fractal_patterns
@@ -53,6 +52,7 @@ from ..utils.mt5 import (
     ensure_mt5_connection_or_raise,
     mt5,
     resolve_public_symbol,
+    symbol_price_digits_optional,
 )
 from ..utils.ohlcv import validate_and_clean_ohlcv_frame
 from ..utils.time import _format_time_minimal, format_epoch_utc
@@ -67,13 +67,9 @@ from .patterns_support import (
     _compact_patterns_payload,
     _count_patterns_with_status,
     _dedupe_repeated_regime_context,
-    _elliott_completed_preview,
-    _elliott_hidden_completed_note,
     _empty_patterns_note,
     _enrich_classic_patterns,
-    _enrich_elliott_patterns,
     _estimate_classic_bars_to_completion,
-    _filter_non_actionable_elliott_warnings,
     _format_pattern_dates,
     _index_pos_for_timestamp,
     _infer_stock_pattern_confidence,
@@ -93,6 +89,8 @@ from .patterns_support import (
     _visible_pattern_rows,
 )
 from .patterns_use_cases import PatternsDetectDeps, run_patterns_detect
+from .patterns_waves import WAVE_MODES
+from .patterns_waves import elliott_rows as _format_elliott_patterns
 from .volume_profile import compute_volume_profile_payload
 
 logger = logging.getLogger(__name__)
@@ -222,7 +220,7 @@ def _fetch_pattern_data(  # noqa: C901
         return None, {"error": f"Failed to enable symbol '{symbol}' in MT5: {exc}"}
 
     try:
-        return _fetch_pattern_data_after_select(
+        df, error = _fetch_pattern_data_after_select(
             symbol,
             timeframe,
             limit,
@@ -233,6 +231,9 @@ def _fetch_pattern_data(  # noqa: C901
             end=end,
             fetch_floor_bars=fetch_floor_bars,
         )
+        if df is not None:
+            df.attrs["price_digits"] = symbol_price_digits_optional(_info)
+        return df, error
     finally:
         if selected_temporarily:
             try:
@@ -398,28 +399,6 @@ def _fetch_pattern_data_after_select(  # noqa: C901
     return df, None
 
 
-def _elliott_timeframe_suggestion(timeframe: Optional[str]) -> str:
-    tf = str(timeframe or "").upper()
-    suggestion_map: Dict[str, List[str]] = {
-        "M1": ["H1", "H4"],
-        "M5": ["H1", "H4"],
-        "M15": ["H1", "H4"],
-        "M30": ["H4", "D1"],
-        "H1": ["H4", "D1"],
-        "H4": ["D1", "W1"],
-        "D1": ["H4", "W1"],
-        "W1": ["D1", "MN1"],
-        "MN1": ["W1", "D1"],
-    }
-    raw_suggestions = suggestion_map.get(tf, ["H4", "D1"])
-    suggestions = [s for s in raw_suggestions if s != tf]
-    if not suggestions:
-        suggestions = ["H4"] if tf != "H4" else ["D1"]
-    if len(suggestions) == 1:
-        return f"Try --timeframe {suggestions[0]} or increase --lookback."
-    return f"Try --timeframe {suggestions[0]} or --timeframe {suggestions[1]}."
-
-
 def _resolve_elliott_scan_timeframes(cfg: _ElliottCfg) -> List[str]:
     raw_scan = getattr(cfg, "scan_timeframes", None)
     requested: List[str] = []
@@ -478,7 +457,6 @@ def _patterns_detect_deps() -> PatternsDetectDeps:
         format_fractal_patterns=_format_fractal_patterns,
         format_harmonic_patterns=_format_harmonic_patterns,
         detect_candlestick_patterns=_detect_candlestick_patterns,
-        elliott_timeframe_suggestion=_elliott_timeframe_suggestion,
         resolve_elliott_scan_timeframes=_resolve_elliott_scan_timeframes,
         validate_classic_config_errors=_fatal_classic_detector_config_errors,
         validate_fractal_config=_validate_fractal_detector_config,
@@ -589,12 +567,7 @@ def _build_pattern_response(  # noqa: C901
         if include_completed or include_stale
         else _count_patterns_with_status(patterns, "stale")
     )
-    elliott_preview = (
-        _elliott_completed_preview(patterns, timeframe=timeframe)
-        if str(mode).lower() == "elliott" and completed_hidden > 0
-        else []
-    )
-    
+
     resp: Dict[str, Any] = {
         "success": True,
         "symbol": symbol,
@@ -611,10 +584,6 @@ def _build_pattern_response(  # noqa: C901
             "basis": "closed_bar_detections",
             "recency_control": "last_n_bars",
         }
-    if str(mode).lower() == "elliott":
-        adaptation = df.attrs.get("elliott_adaptation")
-        if isinstance(adaptation, dict):
-            resp["adaptation"] = _round_value(adaptation)
     if completed_hidden > 0:
         hidden_count_key = (
             "broken_levels_hidden"
@@ -622,23 +591,8 @@ def _build_pattern_response(  # noqa: C901
             else "completed_patterns_hidden"
         )
         resp[hidden_count_key] = int(completed_hidden)
-        if elliott_preview:
-            resp["completed_patterns_preview"] = elliott_preview
-        resp["note"] = (
-            _elliott_hidden_completed_note(completed_hidden, elliott_preview)
-            if str(mode).lower() == "elliott"
-            else (
-                (
-                    f"{int(completed_hidden)} broken fractal level(s) hidden; "
-                    "set include_completed=true to include them."
-                )
-                if str(mode).lower() == "fractal"
-                else (
-                    f"{int(completed_hidden)} completed pattern(s) hidden; "
-                    "set include_completed=true to include them."
-                )
-            )
-        )
+        hidden_label = "broken fractal level(s)" if str(mode).lower() == "fractal" else "completed pattern(s)"
+        resp["note"] = f"{int(completed_hidden)} {hidden_label} hidden; set include_completed=true to include them."
     if stale_hidden > 0:
         resp["stale_levels_hidden"] = int(stale_hidden)
         stale_note = (
@@ -649,21 +603,7 @@ def _build_pattern_response(  # noqa: C901
         resp["note"] = (
             f"{existing_note} {stale_note}" if existing_note else stale_note
         )
-    if str(mode).lower() == "elliott" and int(len(filtered)) == 0:
-        if completed_hidden > 0:
-            resp["diagnostic"] = (
-                f"No developing Elliott Wave structures detected in {int(limit)} {timeframe} bars. "
-                f"{int(completed_hidden)} confirmed structure(s) were detected but hidden by default. "
-                f"{_elliott_timeframe_suggestion(timeframe)} "
-                "You can also increase lookback or focus on a clearer trending segment."
-            )
-        else:
-            resp["diagnostic"] = (
-                f"No valid Elliott Wave structures detected in {int(limit)} {timeframe} bars. "
-                f"{_elliott_timeframe_suggestion(timeframe)} "
-                "You can also increase lookback or focus on a clearer trending segment."
-            )
-    if str(mode).lower() != "elliott" and int(len(filtered)) == 0 and "note" not in resp:
+    if int(len(filtered)) == 0 and "note" not in resp:
         # Without observed_bars the note asserts a pattern-absence conclusion
         # over bars that were never fetched, and recommends more lookback when
         # short history is the actual constraint.
@@ -748,19 +688,8 @@ def _build_pattern_response(  # noqa: C901
     
     warnings_out = df.attrs.get("warnings")
     if isinstance(warnings_out, list) and warnings_out:
-        filtered_warnings = _filter_non_actionable_elliott_warnings(
-            warnings_out,
-            mode=mode,
-            diagnostic=resp.get("diagnostic"),
-            n_patterns=int(len(filtered)),
-        )
-        if filtered_warnings:
-            if "warnings" not in resp:
-                resp["warnings"] = []
-            if isinstance(resp["warnings"], list):
-                for warning_text in filtered_warnings:
-                    if warning_text not in resp["warnings"]:
-                        resp["warnings"].append(warning_text)
+        reported = resp.setdefault("warnings", [])
+        reported.extend(warning for warning in map(str, warnings_out) if warning not in reported)
 
     _attach_pattern_geometry_disclosure(resp, df, limit=limit)
     
@@ -799,125 +728,10 @@ def _build_pattern_response(  # noqa: C901
                     "data_quality",
                     "warnings",
                     "note",
-                    "failed_timeframes",
-                    "adaptation",
                 }
             }
         return compact_resp
-    if detail_value == "standard" and isinstance(resp.get("adaptation"), dict):
-        standard_adaptation = dict(resp["adaptation"])
-        standard_adaptation.pop("candidate_metrics", None)
-        resp["adaptation"] = standard_adaptation
     return _dedupe_repeated_regime_context(resp)
-
-
-def _format_elliott_patterns(  # noqa: C901 - response contract is intentionally explicit
-    df: pd.DataFrame, cfg: _ElliottCfg
-) -> List[Dict[str, Any]]:
-    """Run Elliott detection on prepared data and normalize result rows."""
-    pats = _detect_elliott_waves(df, cfg)
-    out_list: List[Dict[str, Any]] = []
-    n_bars = len(df)
-
-    for p in pats:
-        try:
-            confidence = observed_confidence(p.confidence)
-            if confidence is None:
-                continue
-            start_date, end_date = _format_pattern_dates(p.start_time, p.end_time)
-            details = {k: _round_value(v) for k, v in (p.details or {}).items()}
-            wave_type = str(p.wave_type or "")
-            state = str(
-                details.get("structure_state")
-                or getattr(p, "structure_state", "")
-                or ""
-            ).strip().lower()
-            if not state and "pattern_confirmed" in details:
-                state = "confirmed" if bool(details.get("pattern_confirmed")) else "developing"
-            status = "confirmed" if state == "confirmed" else "developing"
-            row: Dict[str, Any] = {
-                "wave_type": wave_type,
-                "status": status,
-                "confidence": confidence,
-                "start_index": int(p.start_index),
-                "end_index": int(p.end_index),
-                "start_date": start_date,
-                "end_date": end_date,
-                "details": details,
-            }
-            available_at_index = getattr(p, "available_at_index", None)
-            if available_at_index is not None:
-                row["available_at_index"] = int(available_at_index)
-            available_at_time = getattr(p, "available_at_time", None)
-            if available_at_time is not None:
-                row["available_at_time"] = float(available_at_time)
-            if details.get("structural_score") is not None:
-                row["structural_score"] = float(details["structural_score"])
-            for key in (
-                "rule_valid",
-                "template_fit",
-                "scan_threshold_pct",
-                "scan_scale_id",
-                "alternate_group_id",
-                "alternate_count",
-                "span_bars",
-                "span_share_of_lookback",
-            ):
-                if details.get(key) is not None:
-                    row[key] = details[key]
-
-            # v2 status is causal; recency is independent metadata.
-            structure_complete = details.get("structure_complete")
-            if structure_complete is None:
-                structure_complete = details.get("pattern_confirmed")
-            terminal_confirmed = details.get("terminal_confirmed")
-            if terminal_confirmed is None and "has_unconfirmed_terminal_pivot" in details:
-                terminal_confirmed = not bool(details.get("has_unconfirmed_terminal_pivot"))
-            try:
-                bars_since_geometry_end = max(
-                    0, int(n_bars) - 1 - int(p.end_index)
-                )
-            except Exception:
-                bars_since_geometry_end = None
-            available_index = getattr(p, "available_at_index", None)
-            if available_index is None:
-                available_index = details.get("available_at_index")
-            try:
-                bars_since_confirmation = max(
-                    0, int(n_bars) - 1 - int(available_index)
-                )
-            except Exception:
-                bars_since_confirmation = None
-            if structure_complete is not None:
-                row["structure_complete"] = bool(structure_complete)
-                details["structure_complete"] = bool(structure_complete)
-            if terminal_confirmed is not None:
-                row["terminal_confirmed"] = bool(terminal_confirmed)
-                details["terminal_confirmed"] = bool(terminal_confirmed)
-            if bars_since_geometry_end is not None:
-                row["bars_since_geometry_end"] = int(bars_since_geometry_end)
-                details["bars_since_geometry_end"] = int(bars_since_geometry_end)
-            if bars_since_confirmation is not None:
-                row["bars_since_confirmation"] = int(bars_since_confirmation)
-                details["bars_since_confirmation"] = int(bars_since_confirmation)
-                configured_recent = getattr(cfg, "recent_bars", None)
-                recent_bars = max(
-                    1,
-                    int(configured_recent)
-                    if configured_recent is not None
-                    else max(3, min(20, round(n_bars * 0.05))),
-                )
-                row["is_recent"] = bool(bars_since_confirmation < recent_bars)
-                details["is_recent"] = bool(
-                    bars_since_confirmation < recent_bars
-                )
-            details.setdefault("status_basis", "causal_confirmation")
-            row["details"] = details
-            out_list.append(row)
-        except Exception:
-            logger.debug("Dropping Elliott pattern during formatting", exc_info=True)
-            continue
-    return _enrich_elliott_patterns(out_list, df, cfg)
 
 
 def _format_pattern_timestamp(epoch_value: Any) -> Optional[str]:
@@ -1596,11 +1410,9 @@ def _apply_config_to_obj(cfg: Any, config: Optional[Dict[str, Any]]) -> List[str
                     invalid_keys.append(str(k))
                     continue
                 setattr(cfg, k, bool(coerced))
-            elif isinstance(current, int) or (
-                current is None and v is not None and k in {"recent_bars", "max_pattern_age_bars", "max_pattern_span_bars"}
-            ):
+            elif isinstance(current, int):
                 setattr(cfg, k, exact_integer(v))
-            elif isinstance(current, float) or (k == "swing_threshold_pct" and v is not None):
+            elif isinstance(current, float):
                 if isinstance(v, bool) or not np.isfinite(float(v)):
                     raise ValueError
                 setattr(cfg, k, float(v))
@@ -1622,6 +1434,8 @@ def _attach_pattern_usage_notice(result: Dict[str, Any]) -> None:
         return
     result.setdefault("is_signal", False)
     result.setdefault("usage", "information_only")
+    if result.get("mode") in WAVE_MODES:
+        return  # these rows have no score to explain
     compact_shape = "patterns_shown" in result or (
         result.get("mode") == "all" and "highlights" in result
     )
@@ -1896,8 +1710,7 @@ def patterns_detect(
         Chart timeframe: "M1", "M5", "M15", "M30", "H1", "H4", "D1", "W1", "MN1"
         For `mode="all"`, when omitted, a default multi-timeframe set
         (`M30`, `H1`, `H4`, `D1`, `W1`) is scanned automatically.
-        For `mode="elliott"`, when omitted, a higher-structure subset
-        (`H1`, `H4`, `D1`) is scanned automatically.
+        For `mode="elliott"`, when omitted, `H1`, `H4` and `D1` are scanned.
     
     mode : str, optional (default="candlestick")
         Pattern detection method:
@@ -1907,7 +1720,8 @@ def patterns_detect(
         - "classic": Chart patterns (Head & Shoulders, Triangles, Flags, etc.)
         - "harmonic": Fibonacci-ratio patterns (ABCD, Gartley, Bat, Butterfly, Crab, etc.)
         - "fractal": Bill Williams-style bullish/bearish fractal levels with breakout context
-        - "elliott": Elliott Wave patterns
+        - "elliott": five-wave impulses and three-wave corrections with their
+          start and end prices
 
     detail : str, optional (default="compact")
         Output verbosity:
@@ -1964,17 +1778,12 @@ def patterns_detect(
         - native_scale_factors: list[float] (e.g. [0.8, 1.0, 1.25])
         - pivot_use_hl, pivot_use_atr_adaptive_prominence, pivot_use_atr_adaptive_distance
         - calibrate_confidence, confidence_calibration_map, confidence_calibration_blend
-        Elliott v2 options include:
-        - scale_mode: "auto" (default) or "fixed"
-        - adaptive_denoise: "auto", "off", or "diagnostic"
-        - adaptive_window_bars and adaptive_min_improvement
-        - swing_threshold_pct for one exact scan, or scan_thresholds_pct for a multi-scale scan
-        - scan_min_distances, pattern_types, min_impulse_bars, min_correction_bars
-        - min_structural_score, max_pattern_span_bars, max_pattern_age_bars
-        - pivot_price_source: "close" or "ohlc"
-        Elliott v2 reports outer-leg geometry and causal pivot confirmation. It
-        does not infer nested degrees, internal 5-3-5 subdivisions, the current
-        wave number, or a prospective next leg.
+        Elliott options:
+        - swing_atr: smallest wave in average bar ranges (default 3)
+        - pattern_types: ["impulse", "correction"], max_pattern_span_bars
+        - scan_timeframes: what to scan when no timeframe is given
+        Elliott mode counts waves of one size on highs and lows. It names no
+        waves inside waves, no current wave number and no next leg.
         Useful fractal options include:
         - left_bars, right_bars
         - breakout_basis: "close" or "high_low"
@@ -2007,8 +1816,8 @@ def patterns_detect(
     include_completed : bool, optional (default=False)
         Include completed lifecycle structures alongside forming results.
         Candlestick mode always scans closed-bar detections; use
-        `last_n_bars` to restrict their recency. Harmonic mode always returns
-        both forming and completed candidates because both are primary findings.
+        `last_n_bars` to restrict their recency. Harmonic and Elliott modes
+        always return both states.
 
     allow_partial : bool, optional (default=True)
         In `mode="all"`, retain usable detector/timeframe results after some

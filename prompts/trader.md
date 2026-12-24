@@ -187,7 +187,7 @@ Tier 2: escalation only
 - `forecast_conformal_intervals` when the range of a forecast could change the plan and should be tested first
 - `forecast_volatility_estimate` when stop or target distance is unclear
 - `patterns_detect(mode="classic")` when structure is important
-- `patterns_detect(mode="elliott")` when higher-timeframe context matters
+- `patterns_detect(mode="elliott")` when you need the turning points of the larger swings
 - `regime_detect` on `HIGHER_TF` for countertrend or reversal-sensitive decisions
 - `market_depth_fetch` when spread/DOM quality could change execution
 - extra news refresh when an abnormal move or event risk is present
@@ -447,12 +447,12 @@ Read it as a churn filter:
 Use `patterns_detect` deliberately:
 - `mode="candlestick"` for timing near levels
 - `mode="classic"` for structure, breakout zones, and measured moves
-- `mode="elliott"` for higher-timeframe context, used sparingly
+- `mode="elliott"` for the start and end prices of larger swings, used sparingly
 
 Recommended usage:
 - candlestick: recent-only on `EXECUTION_TF`, e.g. `last_n_bars=5`, `top_k=3`, `min_strength=0.90`
 - classic: `detail="compact"` on `PRIMARY_TF`; use `config={"native_multiscale": true}` when structure matters
-- elliott: omit timeframe for the built-in multi-timeframe scan when higher-timeframe context is needed, or run it on `HIGHER_TF`
+- elliott: omit timeframe to scan H1, H4 and D1, or run it on `HIGHER_TF`
 
 Patterns are supporting evidence. They are not a standalone reason to trade.
 
@@ -500,13 +500,10 @@ Analog directional rule:
 Use these when they can sharpen the decision. Do not run them by default every cycle.
 
 - `patterns_detect(mode="elliott")`
-  Use for higher-timeframe structural context, especially after extended trends, suspected exhaustion, or possible regime transition.
-  If you omit `timeframe`, mtdata performs its built-in multi-timeframe Elliott scan.
-  Treat v2 output as causal outer-leg geometry only. It does not infer nested
-  degrees, internal 5-3-5 subdivisions, the current wave number, or the next leg;
-  wave-5 targets are retrospective fit diagnostics.
-  Prefer `structural_score`, `rule_valid`, and `bars_since_confirmation` over
-  interpreting `confidence` as a calibrated probability.
+  Use for reference levels: it names finished five-wave impulses and three-wave corrections with their start and end prices.
+  If you omit `timeframe`, it scans H1, H4 and D1 and shows the newest count of each.
+  `direction` is where the waves ran, not where the price goes next. After 6,118 counts the price went that way in 50% of the cases, so a count must not choose the direction, raise conviction or change the size.
+  `status="developing"` means that the last point can still move. `bars_since_confirmation` tells how old a confirmed count is.
 
 - `patterns_detect(mode="classic", detail="compact", config={"native_multiscale": true})`
   Use near consolidation, breakout, or measured-move structure when a plain candlestick read is too shallow.

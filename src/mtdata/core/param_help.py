@@ -71,7 +71,7 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("patterns_detect", "include_completed"): (
         "Include completed lifecycle structures alongside forming results. "
         "Candlestick mode always scans closed-bar detections; use --last-n-bars "
-        "to restrict their recency. Harmonic mode always returns both states."
+        "to restrict their recency. Harmonic and Elliott modes always return both states."
     ),
     ("patterns_detect", "top_k"): (
         "Detector candidate/collision budget and compact, summary, or standard "
