@@ -1068,27 +1068,26 @@ def _attach_candle_page(
         # The forming bar belongs to a later page.
         result.pop("hint", None)
         result.update(forming_candle_status="none", has_forming_candle=False)
-    # A later page starts after the last candle of the page before it.
-    starts_later = query.get("history_starts_later") and not (request.cursor and from_start)
     missing = {
         "newest_bars_missing": query.get("newest_bars_missing"),
         "timeframe_spacing_mismatch": result.get("timeframe_spacing_mismatch"),
         # With an end alone, the limit says how many candles are wanted.
         "limit": more and request.start,
-        "history_starts_later": starts_later,
+        "history_starts_later": query.get("history_starts_later"),
         "forming_bar_excluded": result.get("forming_candle_status") == "skipped" and request.start,
     }
     reason = next((name for name, found in missing.items() if found), None)
     result["range_complete"] = reason is None
     if reason:
         result["range_incomplete_reason"] = reason
-    if starts_later:
+    if query.get("history_starts_later"):
         result.setdefault("warnings", []).append({
             "code": "history_starts_later",
             "scope": "candles",
             "message": (
-                f"MT5 has no bars of this period before {format_epoch_utc(query['page_opens'][0], timespec='minutes')}. "
-                "It may still be loading them, or its setting \"Max bars in chart\" is too low."
+                f"MT5 has no bars before {format_epoch_utc(query['page_opens'][0], timespec='minutes')}. The history of "
+                "your broker may begin there. If not, MT5 may still be loading older bars, or its setting \"Max bars in "
+                "chart\" is too low."
             ),
         })
     if not more and not request.cursor:

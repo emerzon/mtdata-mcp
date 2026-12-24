@@ -2012,8 +2012,16 @@ def fetch_candles(  # noqa: C901
         range_fetch = rate_fetch_diagnostics.get("range_fetch") or {}
         if start_datetime and page_opens and not (range_selection == "last_n" and range_fetch.get("more_bars")):
             starts, _ = _parse_fetch_datetime_arg(start_datetime, timeframe=timeframe)
-            before_first = np.array([_utc_epoch_seconds(starts), page_opens[0]])
-            history_starts_later = bool(_worth_naming(describe_pauses(before_first)[1], expected_bar_seconds))
+            # Later pages start a moment after the last bar of the page before them.
+            opened_before = timeframe_bar_open_epoch(_utc_epoch_seconds(starts - timedelta(microseconds=1)), timeframe)
+            missing_first = describe_pauses(np.array([opened_before, page_opens[0]]))[1]
+            if _worth_naming(missing_first, expected_bar_seconds):
+                # Holidays and outages leave hours empty, too. Only MT5 can tell whether it has older bars.
+                with _symbol_ready_guard(symbol, info_before=_info_before):
+                    older = _mt5_copy_rates_from(symbol, mt5_timeframe, starts, 1)
+                history_starts_later = older is None or not len(older)
+                if not history_starts_later:
+                    holes += missing_first
         spacing_quality = _bar_spacing(df["__epoch"], timeframe)
         gap_after_last_bar: Optional[Dict[str, Any]] = None
         if incomplete_candles_skipped and not historical_bounds_requested and len(last_opens) == 2:

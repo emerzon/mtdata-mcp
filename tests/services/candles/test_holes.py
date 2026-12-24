@@ -106,7 +106,38 @@ def test_a_history_that_starts_later_is_not_the_whole_period(market, start, firs
     assert times(answer)[0] == first
     assert (answer["range_complete"], answer["range_incomplete_reason"]) == (False, "history_starts_later")
     assert codes(answer) == ["history_starts_later"]
-    assert f"MT5 has no bars of this period before {first}." in texts(answer)
+    assert f"MT5 has no bars before {first}. The history of your broker may begin there." in texts(answer)
+
+
+@pytest.mark.parametrize("limit", [500, 24])
+def test_a_period_that_begins_in_a_hole_is_no_late_history(market, limit):
+    """After an outage or on a holiday, the answer claimed that MT5 had no older bars at all."""
+    market = market()
+    market.load("EURUSD", "H1", 40)
+    _remove(market, "EURUSD", "H1", "2026-12-16 10:00", "2026-12-16 15:00")
+
+    answer = market.ask(start="2026-12-16T12:00Z", end="2026-12-18", limit=limit)
+
+    assert times(answer)[0] == "2026-12-16T16:00Z"
+    assert answer.get("range_incomplete_reason") == (None if limit == 500 else "limit")
+    assert codes(answer) == ["missing_bars"]
+    assert "4 bars are missing from 2026-12-16T12:00Z to 2026-12-16T16:00Z." in texts(answer)
+
+
+def test_a_hole_between_two_pages_is_named(market):
+    market = market()
+    market.load("EURUSD", "H1", 40)
+    _remove(market, "EURUSD", "H1", "2026-12-16 10:00", "2026-12-16 15:00")
+    period = {"start": "2026-12-16", "end": "2026-12-16", "limit": 10}
+
+    first = market.ask(**period)
+    second = market.ask(**period, cursor=first["pagination"]["next_cursor"])
+
+    assert (times(first)[-1], times(second)[0]) == ("2026-12-16T09:00Z", "2026-12-16T16:00Z")
+    assert codes(first) == []
+    assert codes(second) == ["missing_bars"]
+    assert "6 bars are missing from 2026-12-16T10:00Z to 2026-12-16T16:00Z." in texts(second)
+    assert second["range_complete"] is True
 
 
 @pytest.mark.parametrize(("symbol", "timeframe", "start", "end"), [
