@@ -5,6 +5,7 @@ from typing import Any, Optional
 import numpy as np
 import pandas as pd
 
+from ..analytics.trade_costs import SpreadUnavailable, TradeCostModel
 from ..utils.barriers import (
     get_pip_size,
     get_tick_size,
@@ -12,8 +13,9 @@ from ..utils.barriers import (
     resolve_barrier_prices,
 )
 from ..utils.coercion import round_significant
+from ..utils.strategy_execution import SimulatedTrade
 from ..utils.time import format_epoch_utc
-from .barrier_calibration import BarHistory
+from .barrier_calibration import BarHistory, bars_to_load
 from .barrier_constants import EXACT_METHOD
 from .barrier_metrics import probability_scores
 from .barrier_model import learn
@@ -27,8 +29,13 @@ def volatility_regime(prices: np.ndarray) -> str:
     return "high" if ratio > 1.25 else "low" if ratio < 0.75 else "normal"
 
 
+def _training_bars(request: ForecastBarrierBacktestRequest) -> int:
+    """Bars before each test point, by default as many as a live request uses."""
+    return request.lookback or bars_to_load(request.timeframe)
+
+
 def required_bars(request: ForecastBarrierBacktestRequest) -> int:
-    return request.lookback + request.horizon + (request.steps - 1) * (request.spacing or request.horizon)
+    return _training_bars(request) + request.horizon + (request.steps - 1) * (request.spacing or request.horizon)
 
 
 def _checked_bars(request: ForecastBarrierBacktestRequest, frame: pd.DataFrame) -> pd.DataFrame:
@@ -55,7 +62,7 @@ def _checked_bars(request: ForecastBarrierBacktestRequest, frame: pd.DataFrame) 
 def _entry_bars(request: ForecastBarrierBacktestRequest) -> list[int]:
     """First bar after every test point."""
     spacing = request.spacing or request.horizon
-    return [request.lookback + step * spacing for step in range(request.steps)]
+    return [_training_bars(request) + step * spacing for step in range(request.steps)]
 
 
 def walk_forward(
@@ -71,6 +78,7 @@ def walk_forward(
     data = _checked_bars(request, frame)
     ohlc = data[["open", "high", "low", "close"]].to_numpy(dtype=float)
     history = BarHistory.from_frame(data, request.symbol, request.timeframe)
+    training = _training_bars(request)
     long = request.direction == "long"
     # The live TP/SL tools snap even percentage and absolute levels to the
     # executable price increment. Use those same levels for forecasts and labels.
@@ -87,7 +95,7 @@ def walk_forward(
         )
         if tp is None or not min(tp, sl) < closing < max(tp, sl):
             raise ValueError(f"Invalid levels at test point {i + 1}; use distances valid at every point.")
-        seen = history.part(end - request.lookback, end)
+        seen = history.part(end - training, end)
         model = learn(request.method, request.params, seen, request.horizon, n_sims=request.n_sims, seed=request.seed + i)
         outcome = model.score(tp, sl, anchor=closing, entry=entry, cost=fees)
         odds = {"tp": outcome.prob_tp[0], "sl": outcome.prob_sl[0], "timeout": outcome.prob_open[0]}
@@ -132,7 +140,21 @@ def run_barrier_backtest(request: ForecastBarrierBacktestRequest) -> dict[str, A
     request = request.model_copy(update={"symbol": symbol})
     frame = fetch_history(symbol, request.timeframe, required_bars(request), as_of=request.as_of,
                           start=request.start, end=request.end)
-    rows = walk_forward(request, frame, fees=request.cost_bps / 10_000)
+    bars = _checked_bars(request, frame)
+    costs = TradeCostModel(
+        symbol, request.timeframe, bars, spread_bps=request.spread_bps, slippage_bps=request.slippage_bps,
+        commission_bps_per_side=request.commission_bps_per_side, include_financing=False,
+    )
+    # Both directions need the spread at the entry, which is what a long trade pays.
+    entries = [
+        SimulatedTrade(1, bar, bar, float(bars["open"][bar]), float(bars["close"][bar]), "horizon", "close")
+        for bar in _entry_bars(request)
+    ]
+    try:
+        priced = costs.price(entries)[0]
+    except SpreadUnavailable as exc:
+        return exc.payload
+    rows = walk_forward(request, bars, spreads=priced.spread_bps / 10_000, fees=priced.fixed_bps / 10_000)
     scored = _known_order(rows)
     metrics = probability_scores(scored, bins=request.bins)
     metrics["predicted_ev_pct"] = float(np.mean([r["predicted_ev_pct"] for r in scored]))
@@ -144,15 +166,19 @@ def run_barrier_backtest(request: ForecastBarrierBacktestRequest) -> dict[str, A
         scores = probability_scores([r for r in scored if r["regime"] == name], bins=request.bins)
         regimes[name] = {k: scores[k] for k in ("samples", "brier_score", "ece", "realized_ev_pct", "sample_status")}
     unused = {"n_sims", "seed"} if request.method == EXACT_METHOD else set()
-    settings = request.model_dump(exclude_none=True, exclude=unused)
+    settings = request.model_dump(
+        exclude_none=True, exclude={"spread_bps", "slippage_bps", "commission_bps_per_side"} | unused,
+    )
     result = {
         "success": True, **settings, "spacing": request.spacing or request.horizon,
+        "lookback": _training_bars(request),
         "first_anchor": rows[0]["anchor_time"], "last_anchor": rows[-1]["anchor_time"],
         "validation": "non_overlapping_walk_forward", "outcome_basis": "historical_ohlc",
-        "metrics": _rounded(metrics), "regimes": _rounded(regimes),
+        "metrics": _rounded(metrics), "regimes": _rounded(regimes), "trading_costs": costs.describe(priced),
     }
-    if frame.attrs.get("warnings"):
-        result["warnings"] = list(frame.attrs["warnings"])
+    warnings = [*(frame.attrs.get("warnings") or []), *costs.warnings(priced)]
+    if warnings:
+        result["warnings"] = warnings
     if alias:
         result["requested_symbol"] = alias
     if request.detail == "full":

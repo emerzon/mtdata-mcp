@@ -68,6 +68,34 @@ def test_both_tools_compare_the_same_models(market):
         assert evidence["selected"] == result["method"] and len(evidence["scores"]) == 3
 
 
+def test_a_comparison_loads_more_bars_but_does_not_shorten_the_history_of_the_answer(market):
+    """The answer once came from 500 bars instead of 2,000 after the comparison."""
+    frame = walk(3000, candles=True)
+    state = market(frame)
+    result = _pair(params=COMPARE)
+    assert state.loads[0][0] == bars_to_compare("H1", 12) == 2000 + 60 * 12
+    assert result["history_bars_used"] == 2000
+    assert result["model_selection"]["lookback"] == 2000 and result["model_selection"]["steps"] == 60
+    plain = _pair()
+    if result["method"] == plain["method"]:
+        assert result["ev_pct"] == plain["ev_pct"]
+
+
+def test_the_comparison_learns_from_as_much_as_the_live_answer(market):
+    frame = walk(2800, candles=True)
+    market(frame)
+    seen = []
+    learn = barrier_backtest.learn
+
+    def watched(method, params, history, horizon, **settings):
+        seen.append(len(history.closes))
+        return learn(method, params, history, horizon, **settings)
+
+    with patch("mtdata.forecast.barrier_backtest.learn", side_effect=watched):
+        _pair(params=COMPARE)
+    assert set(seen) == {2000}
+
+
 @pytest.mark.parametrize(("frame", "horizon", "words"), [
     (walk(500, candles=True), 20, "there are too few bars for it"),
     (walk(2800), 12, "there are too few bars for it"),  # closes alone do not show touches

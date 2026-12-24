@@ -44,7 +44,7 @@ def test_the_backtest(short_history, monkeypatch):
     monkeypatch.setattr(barrier_backtest, "get_tick_size", lambda symbol: 0.01)
     monkeypatch.setattr(barrier_backtest, "resolve_forecast_symbol", lambda symbol: (symbol, None))
     request = ForecastBarrierBacktestRequest(
-        symbol="TEST", lookback=100, horizon=4, steps=3,
+        symbol="TEST", lookback=100, horizon=4, steps=3, spread_bps=1, commission_bps_per_side=0,
         barrier={"unit": "pct", "take_profit": 1, "stop_loss": 1},
     )
     assert barrier_backtest.run_barrier_backtest(request)["warnings"] == [WARNING]

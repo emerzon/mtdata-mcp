@@ -594,15 +594,18 @@ samples jointly and overstates same-bar ties for close levels. The optimizer rep
 ### Validate probabilities on history
 
 ```bash
-mtdata-cli forecast_barrier_backtest EURUSD --barrier 'unit=pct,take_profit=0.4,stop_loss=0.6' --horizon 12 --lookback 250 --steps 60 --cost-bps 2 --detail full
+mtdata-cli forecast_barrier_backtest EURUSD --barrier 'unit=pct,take_profit=0.4,stop_loss=0.6' --horizon 12 --steps 60 --detail full
 ```
 
-Each forecast uses only the trailing `lookback` completed bars. The next
+Each forecast uses only the trailing `lookback` completed bars, by default as many as
+a live answer. The next
 `horizon` OHLC bars determine the outcome. `spacing` defaults to the horizon
 and must avoid overlapping outcomes. Opening gaps through stops fill at the
 open; otherwise both levels touched in the same bar follow `same_bar_policy`
-(default stop first, `neutral` adds a fourth outcome with zero gross return).
-Timeouts use the last close. Net EV deducts `cost_bps` once per trade.
+(default stop first, `neutral` leaves such trades out and reports their number).
+Timeouts use the last close. Trades are charged the broker's real spread, slippage
+and your usual commission; set `--spread-bps`, `--slippage-bps` or
+`--commission-bps-per-side` for your own figures.
 
 Lower multiclass Brier score, log loss and expected calibration error (`ece`)
 are better. Positive Brier skill beats a baseline of past outcomes with one
@@ -617,8 +620,8 @@ each anchor, using 0.75 and 1.25 as cutoffs.
 
 `method=auto` uses `mc_gbm_bb` unless you ask for a comparison. On unfiltered,
 immediate-entry data, `params.selection_mode=walk_forward` compares GBM with and
-without bridges and bootstrap on the latest 50–60 disjoint OHLC outcomes, with 250
-training bars per fit. It uses the requested percentage distances (converted
+without bridges and bootstrap on the latest 50–60 disjoint OHLC outcomes, with as many
+training bars per fit as a live answer. It uses the requested percentage distances (converted
 from the exit quote) or the center of the optimizer grid. `model_selection`
 records the experiment and any fallback. Lower Brier loss wins after penalties
 for calibration error, changes between halves and log loss. The current

@@ -13,6 +13,8 @@ from mtdata.forecast.requests import ForecastBarrierBacktestRequest
 
 from ._helpers import walk
 
+COSTS = {"spread_bps": 0, "slippage_bps": 0, "commission_bps_per_side": 0}
+
 
 def _row(outcome, *odds, result=0.0):
     return {
@@ -24,7 +26,7 @@ def _row(outcome, *odds, result=0.0):
 def _experiment(**options):
     options = {
         "lookback": 20, "horizon": 2, "steps": 2, "n_sims": 200, "detail": "full",
-        "barrier": {"unit": "pct", "take_profit": 1, "stop_loss": 1}, **options,
+        "barrier": {"unit": "pct", "take_profit": 1, "stop_loss": 1}, **COSTS, **options,
     }
     return ForecastBarrierBacktestRequest(symbol="EURUSD", **options)
 
@@ -88,6 +90,43 @@ def test_trades_with_an_unknown_order_are_left_out_and_counted(replay, flat):
     flat.loc[20, "low"] = 98
     with pytest.raises(ValueError, match="Every trade reached both levels"):
         replay(flat, same_bar_policy="neutral")
+
+
+@pytest.mark.parametrize("direction", ["long", "short"])
+def test_costs_are_those_of_the_other_backtests(replay, flat, direction):
+    result = replay(flat, direction=direction, spread_bps=4, slippage_bps=1, commission_bps_per_side=0.5)
+    assert result["trading_costs"]["round_trip_cost_bps"] == pytest.approx(4 + 2 * 1 + 2 * 0.5)
+    # Prices stand still, so a trade loses exactly its costs.
+    assert result["metrics"]["realized_ev_pct"] == pytest.approx(-0.07, abs=1e-4)
+    assert result["metrics"]["predicted_ev_pct"] == pytest.approx(-0.07, abs=1e-4)
+    with pytest.raises(ValueError, match="cost_bps was removed; use spread_bps"):
+        _experiment(cost_bps=5)
+
+
+def test_the_real_spread_at_each_entry_is_used_by_default(replay, flat, monkeypatch):
+    def quotes(symbol, windows, **settings):
+        return {start: (100.0, 100.03 if start < 21 * 3600 else 100.09) for start, _ in windows}
+
+    monkeypatch.setattr("mtdata.analytics.trade_costs.fetch_first_quotes", quotes)
+    for direction in ("long", "short"):
+        result = replay(flat, spread_bps=None, direction=direction)
+        assert [row["spread_bps"] for row in result["forecasts"]] == pytest.approx([3, 9])
+        # A long trade is bought at the ask, a short one is bought back there.
+        assert result["forecasts"][0]["entry_price"] == pytest.approx(100.03 if direction == "long" else 100)
+        assert result["metrics"]["realized_ev_pct"] == pytest.approx(-0.06, abs=1e-3)
+        assert result["trading_costs"]["spread_source"] == "real_quotes"
+
+
+def test_the_history_is_that_of_the_live_tools(replay):
+    """The live answer learned from 2,000 bars while the backtest rated one from 250."""
+    frame = walk(2100, candles=True)
+    result = replay(frame, lookback=None, steps=5, horizon=12)
+    assert replay.loads == [2000 + 5 * 12] and result["lookback"] == 2000
+    first = result["forecasts"][0]
+    known = engine.BarHistory.from_frame(frame.iloc[-2060:-60], "EURUSD", "H1")
+    start = float(known.closes[-1])
+    live = engine.learn("mc_gbm_bb", {}, known, 12).score(first["tp_price"], first["sl_price"], anchor=start, entry=start)
+    assert first["probabilities"]["tp"] == pytest.approx(float(live.prob_tp[0]))
 
 
 def test_exact_odds_are_scored_as_they_are_and_rare_simulated_ones_never_as_impossible(replay):

@@ -18,7 +18,7 @@ from .requests import ForecastBarrierBacktestRequest
 
 _OUTCOMES = 60
 _FEWEST_OUTCOMES = 50
-_LOOKBACK = 250
+_FEWEST_BARS = 250
 _FALLBACKS = {
     "insufficient_completed_ohlc": "there are too few bars for it",
     "need_two_or_more_explicit_models": "it needs at least two named models",
@@ -28,8 +28,8 @@ _FALLBACKS = {
 
 
 def bars_to_compare(timeframe: str, horizon: int) -> int:
-    """Bars that a comparison needs besides those of a live request."""
-    return max(bars_to_load(timeframe), _LOOKBACK + _OUTCOMES * horizon)
+    """Bars that let every test point learn from as much history as a live request."""
+    return bars_to_load(timeframe) + _OUTCOMES * horizon
 
 
 def model_scores(rows: list[dict[str, Any]], regime: str) -> dict[str, Any]:
@@ -58,7 +58,7 @@ def compare_models(
     barrier: dict[str, Any], same_bar_policy: str, params: dict[str, Any], methods: list[str],
 ) -> dict[str, Any]:
     """Compute evidence locally; never accept user-supplied accuracy claims."""
-    lookback = _LOOKBACK
+    lookback = min(bars_to_load(timeframe), max(_FEWEST_BARS, len(frame) - _OUTCOMES * horizon))
     steps = min(_OUTCOMES, max(0, (len(frame) - lookback) // horizon))
     report: dict[str, Any] = {
         "basis": "non_overlapping_walk_forward", "lookback": lookback, "steps": steps,

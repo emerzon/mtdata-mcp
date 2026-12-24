@@ -691,17 +691,29 @@ class ForecastBarrierBacktestRequest(_PublicForecastRequest):
     method: Literal["mc_gbm", "mc_gbm_bb", "bootstrap", "garch", "hmm_mc", "heston", "jump_diffusion"] = "mc_gbm_bb"
     params: Dict[str, Any] = Field(default_factory=dict, description="Method-specific parameters only.")
     horizon: int = Field(12, ge=1, le=MAX_FORECAST_HORIZON, description="Outcome bars after each historical close.")
-    lookback: int = Field(250, ge=10, le=100_000)
+    lookback: Optional[int] = Field(
+        None, ge=10, le=100_000,
+        description="Bars before each test point that the method learns from. Default: as many as the live tools use.",
+    )
     steps: int = Field(50, ge=1, le=MAX_BACKTEST_STEPS)
     spacing: Optional[int] = Field(None, ge=1, le=MAX_BACKTEST_SPACING, description="Defaults to horizon.")
     n_sims: int = Field(1000, ge=1, le=100_000, description="Paths at each test point; mc_gbm_bb needs none.")
     seed: int = Field(42, ge=0, le=4_294_967_295)
     bins: int = Field(10, ge=2, le=50, description="Equal-width probability bins per outcome.")
-    cost_bps: FiniteFloat = Field(0, ge=0, description="Total assumed round-trip costs in basis points.")
+    spread_bps: SpreadBps = None
+    slippage_bps: SlippageBps = DEFAULT_SLIPPAGE_BPS
+    commission_bps_per_side: CommissionBps = None
     as_of: Optional[str] = None
     start: Optional[str] = None
     end: Optional[str] = None
     detail: DetailLiteral = "compact"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_removed_cost(cls, values: Any) -> Any:
+        return reject_removed_field(
+            values, field_name="cost_bps", replacement="spread_bps, slippage_bps and commission_bps_per_side",
+        )
 
     @model_validator(mode="after")
     def _validate_experiment(self) -> "ForecastBarrierBacktestRequest":
