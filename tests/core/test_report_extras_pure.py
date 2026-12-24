@@ -20,6 +20,15 @@ def test_compact_report_pattern_row_says_where_a_wave_ended() -> None:
     assert compact_report_pattern_row({**wave, "bars_since_confirmation": 69, "distance_atr": None}) == wave
 
 
+def test_compact_report_pattern_row_says_what_completes_a_chart_pattern() -> None:
+    top = {
+        "name": "Double Top", "direction": "bearish", "status": "forming", "end_date": "2026-12-22T12:00Z",
+        "trigger_price": 1.07,
+    }
+
+    assert compact_report_pattern_row({**top, "target_price": 1.06, "distance_atr": 0.4}) == top
+
+
 def test_summarize_confluence_payload_keeps_nearest_levels() -> None:
     out = summarize_confluence_payload(
         {

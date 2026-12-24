@@ -32,7 +32,7 @@ def extract_report_pattern_rows(payload: Any, *, limit: int = 5) -> List[Dict[st
 
 
 def compact_report_pattern_row(row: Dict[str, Any]) -> Dict[str, Any]:
-    keys = ("timeframe", "name", "direction", "status", "end_date", "end_price")
+    keys = ("timeframe", "name", "direction", "status", "end_date", "end_price", "trigger_price")
     return {key: row[key] for key in keys if not _empty(row.get(key))}
 
 
