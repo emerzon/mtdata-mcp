@@ -9,7 +9,7 @@ All 82 MCP tools (+1 conditional), CLI commands, web API endpoints, and server t
 | File | Lines | Domain |
 |------|-------|--------|
 | `data/` | — | Data fetch tools (candles, ticks, wait events) |
-| `forecast.py` | 2072 | Forecast generation, backtest and tuning tools |
+| `forecast.py` | 2050 | Forecast generation, backtest and tuning tools |
 | `forecast_tasks.py` | — | Forecast training/task/model-store tools |
 | `analytics.py` | — | Advanced analytics, strategy validation, portfolio risk |
 | `diagnostics.py` | — | Time-series diagnostics tools |

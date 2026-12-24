@@ -8,13 +8,13 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 
 | File | Lines | Purpose |
 |------|-------|---------|
-| `forecast_engine.py` | 2434 | Main orchestrator: prep → run → post-process |
+| `forecast_engine.py` | 2114 | Main orchestrator: prep → run → post-process |
 | `price_range.py` | 45 | Range around price and return forecasts, from recent volatility |
 | `range_check.py` | 51 | Tests that range on past forecasts and corrects its width (`forecast_conformal_intervals`) |
 | `forecast_preprocessing.py` | 879 | Data cleaning, normalization, feature extraction |
-| `forecast_validation.py` | 595 | Input validation and sanity checks |
+| `forecast_validation.py` | 598 | Input validation and sanity checks |
 | `forecast_methods.py` | 210 | Method dispatch helpers |
-| `forecast.py` | 180 | High-level forecast convenience functions |
+| `forecast.py` | 183 | High-level forecast convenience functions |
 | `use_cases/` | — | Forecast use-case orchestration (`compact`, `generate`, `barriers`, `barrier_answers`, `sktime_index`) |
 | `requests.py` | 1029 | Forecast request models |
 
