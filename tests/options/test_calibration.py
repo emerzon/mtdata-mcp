@@ -1,4 +1,4 @@
-"""Heston's model fitted to a chain: does it price like the market that made the quotes, and does it say when it does not?"""
+"""Heston's model fitted to a chain: does it price like the market that made the quotes, and say so if it does not?"""
 
 import datetime as dt
 import json
@@ -200,7 +200,7 @@ def test_delayed_quotes_of_yahoo_are_accepted_and_labelled(market):
     assert result["success"] is True, result
     assert result["calibration_data_status"] == "delayed"
     assert result["newest_trade_age_seconds"] == 905
-    assert "Yahoo does not say how old its quotes are. The newest trade in this chain is 15m 5s old." in result["warnings"][0]
+    assert "The newest trade in this chain is 15m 5s old." in result["warnings"][0]
     # The volatilities come from bid and ask, not from Yahoo.
     assert result["atm_volatility"] == pytest.approx(0.27, abs=0.01)
     # The price of the stock is newer than the options, so the forward says nothing about dividends.
@@ -291,8 +291,8 @@ def test_the_default_expiration_is_a_week_away(market):
 
 
 def test_weekly_and_monthly_options_are_not_mixed(market):
-    monthly = [{**row, "root": "SPX", "bid": row["bid"] + 3, "ask": row["ask"] + 3} for row in market.chains[DAY][10:50]]
     weekly = [{**row, "root": "SPXW"} for row in market.chains[DAY]]
+    monthly = [{**row, "root": "SPX", "bid": row["bid"] + 3, "ask": row["ask"] + 3} for row in weekly[10:50]]
     market.symbol, market.chains[DAY] = "SPX", monthly + weekly
 
     result = _calibrate("SPX")

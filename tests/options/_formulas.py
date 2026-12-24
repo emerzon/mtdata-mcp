@@ -73,8 +73,10 @@ def black_price(forward: float, strike: float, years: float, vol: float, *, side
     return exp(-rate * years) * sign * (forward * cdf(sign * point) - strike * cdf(sign * (point - deviation)))
 
 
-def heston_price(forward: float, strike: float, years: float, params: Dict[str, float], *, side: str, rate: float) -> float:
-    """Price of a plain option in Heston's model: Lewis (2001), with the characteristic function of Albrecher et al. (2007)."""
+def heston_price(
+    forward: float, strike: float, years: float, params: Dict[str, float], *, side: str, rate: float,
+) -> float:
+    """Price of a plain option in Heston's model: Lewis (2001) with the characteristic function of Albrecher (2007)."""
     v0, kappa, theta, sigma, rho = (params[name] for name in ("v0", "kappa", "theta", "sigma", "rho"))
     points, weights = np.polynomial.legendre.leggauss(64)
     edges = max(200.0, 60.0 / sqrt(max(v0, theta) * years)) * np.linspace(0, 1, 41) ** 2

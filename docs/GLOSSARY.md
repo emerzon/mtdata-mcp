@@ -1038,7 +1038,7 @@ An open-source C++ library (with Python bindings) for quantitative finance, prov
 
 A stochastic volatility model where the asset price and its variance follow correlated stochastic processes. Characterized by five parameters: v0 (initial variance), kappa (mean reversion speed), theta (long-run variance), sigma (vol of vol), and rho (correlation).
 
-**When to use:** Pricing barrier options and exotic derivatives where constant-volatility (Black-Scholes) assumptions are inadequate.
+**When to use:** Pricing barrier options and exotic derivatives where constant-volatility (Black-Scholes) assumptions are inadequate. `options_heston_calibrate` reads the five numbers from the options of one expiration. See [OPTIONS_QUANTLIB.md](OPTIONS_QUANTLIB.md#fit-the-smile).
 
 ### Optuna
 **Plain idea:** a library that searches for good settings, and learns from earlier tries where better ones are likely.

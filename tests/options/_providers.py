@@ -1,7 +1,7 @@
 """Yahoo and Tradier on a made-up option market, below the HTTP library: our requests and parsing run unchanged.
 
-Yahoo's fields are those of its public option page. Tradier's come from the source of openbb-tradier 1.5.1, because no live
-answer was recorded.
+Yahoo's fields are those of its public option page. Tradier's come from the source of openbb-tradier 1.5.1, because no
+live answer was recorded.
 """
 
 from __future__ import annotations
@@ -116,8 +116,8 @@ class OptionMarket:
             })
         quote = {
             "symbol": request.path.rsplit("/", 1)[-1], "quoteType": "INDEX" if self.kind == "index" else "EQUITY",
-            "regularMarketPrice": self.spot, "regularMarketTime": int(self._seconds_ago(self.spot_age)), "currency": "USD",
-            "marketState": "REGULAR", "exchange": "NMS", "fullExchangeName": "NasdaqGS", "exchangeDataDelayedBy": 0,
+            "regularMarketPrice": self.spot, "regularMarketTime": int(self._seconds_ago(self.spot_age)),
+            "currency": "USD", "marketState": "REGULAR", "exchange": "NMS", "fullExchangeName": "NasdaqGS", "exchangeDataDelayedBy": 0,
             "exchangeTimezoneName": "America/New_York", "quoteSourceName": "Nasdaq Real Time Price", **self.yahoo_quote,
         }
         options = [{"expirationDate": epoch(chosen), "calls": rows["call"], "puts": rows["put"]}]

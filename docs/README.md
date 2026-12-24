@@ -89,7 +89,7 @@ How we write these pages: [STYLE.md](STYLE.md) (Contributor).
 | Document | Audience | Description |
 |----------|----------|-------------|
 | [FINVIZ.md](FINVIZ.md) | User | Company dossiers, screens, calendars, delayed cross-asset tables |
-| [OPTIONS_QUANTLIB.md](OPTIONS_QUANTLIB.md) | User | Options chains and local barrier pricing |
+| [OPTIONS_QUANTLIB.md](OPTIONS_QUANTLIB.md) | User | Look up options on US shares, and price barrier options on your machine |
 | [WEB_API.md](WEB_API.md) | Operator | HTTP routes behind the Web UI |
 
 ## Tutorials

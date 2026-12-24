@@ -51,7 +51,8 @@ def test_a_chain_of_another_expiration_is_never_shown(market, undated_first):
 def test_each_provider_gets_its_own_spelling(market, symbol, yahoo, tradier):
     market.use("tradier", "key")
     result = get_options_expirations(symbol)
-    assert {request.params.get("symbol") or request.params["symbols"] for request in market.asked("tradier")} == {tradier}
+    asked = {request.params.get("symbol") or request.params["symbols"] for request in market.asked("tradier")}
+    assert asked == {tradier}
     assert result["symbol"] == symbol
     assert result.get("provider_symbol", symbol) == tradier
 
