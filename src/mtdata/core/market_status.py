@@ -36,7 +36,6 @@ from ..utils.freshness import closed_session_context
 from ..utils.market_metadata import build_tick_freshness_context
 from ..utils.mt5 import (
     MT5ConnectionError,
-    _normalize_times_in_struct,
     broker_now,
     ensure_mt5_connection_or_raise,
     resolve_broker_symbol_name,
@@ -478,7 +477,6 @@ def _infer_symbol_schedule_from_recent_candles(
             "confidence": "unavailable",
             "candles_analyzed": 0,
         }
-    rates = _normalize_times_in_struct(rates)
 
     slots: set[Tuple[int, int]] = set()
     active_weekdays: set[int] = set()

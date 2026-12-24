@@ -38,7 +38,7 @@ def test_normalize_times_in_struct_preserves_native_utc_epochs(monkeypatch) -> N
     monkeypatch.setattr(mt5_mod.mt5_config, "server_tz_name", "Europe/Nicosia", raising=False)
     monkeypatch.setattr(mt5_mod.mt5_config, "time_offset_minutes", 120, raising=False)
 
-    result = mt5_mod._normalize_times_in_struct(arr)
+    result = mt5_mod._normalize_times_in_struct(arr, mode="native_utc")
 
     assert result is arr
     assert result.tolist() == arr.tolist()

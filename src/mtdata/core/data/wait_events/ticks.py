@@ -17,7 +17,6 @@ from typing import (
 from mtdata.core.data.requests import WAIT_EVENT_MAX_TICKS, WaitEventWindow
 from mtdata.utils.coercion import coerce_finite_float as _finite_number
 from mtdata.utils.coercion import parse_mt5_uint64
-from mtdata.utils.mt5 import _to_server_query_dt
 from mtdata.utils.tick_flags import is_mt5_trade_event
 from mtdata.utils.time import format_datetime_utc
 
@@ -184,8 +183,8 @@ def _fetch_market_ticks_range(
         flags = getattr(gateway, "COPY_TICKS_ALL", 0)
         rows = _require_gateway_rows(gateway.copy_ticks_range(
             symbol,
-            _to_server_query_dt(from_dt_utc),
-            _to_server_query_dt(to_dt_utc),
+            from_dt_utc,
+            to_dt_utc,
             flags,
         ))
     except Exception as exc:

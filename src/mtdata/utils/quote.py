@@ -365,31 +365,6 @@ def quote_spread_bps(bid: Any, ask: Any) -> Optional[float]:
     return round((ask_value - bid_value) / mid * 10_000.0, 4)
 
 
-def symbol_info_spread_bps(
-    *,
-    spread_points: Any,
-    point: Any,
-    bid: Any,
-    ask: Any,
-    fallback_mid: Any = None,
-) -> Optional[float]:
-    """Convert MT5 spread-point metadata to basis points using quote or close mid."""
-    spread_pts = positive_quote_value(spread_points)
-    point_value = positive_quote_value(point)
-    if spread_pts is None or point_value is None:
-        return None
-    bid_value = positive_quote_value(bid)
-    ask_value = positive_quote_value(ask)
-    if bid_value is not None and ask_value is not None and ask_value > bid_value:
-        mid = bid_value + (ask_value - bid_value) / 2
-    else:
-        mid = positive_quote_value(fallback_mid)
-    if mid is None:
-        return None
-    bps = spread_pts * point_value / mid * 10_000.0
-    return round(bps, 4) if math.isfinite(bps) else None
-
-
 def compute_spread_metrics(
     bid: Any,
     ask: Any,

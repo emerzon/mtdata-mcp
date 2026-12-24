@@ -633,12 +633,6 @@ def test_run_wait_event_ignores_replayed_preexisting_order_history() -> None:
     assert result["matched_event"] is None
 
 def test_run_wait_event_advances_history_poll_cursors_per_stream(monkeypatch) -> None:
-    monkeypatch.setattr(
-        wait_event_account,
-        "_to_server_query_dt",
-        lambda dt: wait_event_ticks._normalize_utc_datetime(dt),
-    )
-
     clock = FakeClock(datetime(2026, 3, 15, 12, 0, 0, 500000, tzinfo=timezone.utc))
     gateway = TrackingHistoryWindowGateway(
         history_orders_seq=[[], [], [], []],

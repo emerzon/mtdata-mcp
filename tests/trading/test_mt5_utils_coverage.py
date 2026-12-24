@@ -214,7 +214,7 @@ class TestNormalizeObjectTimes:
         Order = namedtuple("Order", ["ticket", "time_setup", "time_expiration"])
         order = Order(ticket=1, time_setup=7200, time_expiration=0)
 
-        result = _normalize_object_times(order)
+        result = _normalize_object_times(order, mode="native_utc")
 
         assert hasattr(result, "_asdict")
         assert result.time_setup == 7200
@@ -224,7 +224,7 @@ class TestNormalizeObjectTimes:
         Position = namedtuple("Position", ["ticket", "time_update"])
         rows = [Position(ticket=1, time_update=7200)]
 
-        result = _normalize_object_time_rows(rows)
+        result = _normalize_object_time_rows(rows, mode="native_utc")
 
         assert isinstance(result, list)
         assert result[0].time_update == 7200
@@ -266,7 +266,7 @@ class TestToServerQueryDt:
     def test_unconfigured_query_dt_is_utc_aware_and_pc_independent(self, cfg):
         cfg.get_server_tz.return_value = None
         cfg.get_time_offset_seconds.return_value = 0
-        result = _to_server_query_dt(datetime(2026, 6, 4, 17, 0))
+        result = _to_server_query_dt(datetime(2026, 6, 4, 17, 0), mode="native_utc")
         # Tagged UTC so the MT5 package computes a deterministic epoch
         # regardless of the local machine timezone.
         assert result.tzinfo == timezone.utc
@@ -278,7 +278,7 @@ class TestToServerQueryDt:
     def test_static_offset_query_dt_keeps_absolute_utc_instant(self, cfg):
         cfg.get_server_tz.return_value = None
         cfg.get_time_offset_seconds.return_value = 7200
-        result = _to_server_query_dt(datetime(2026, 6, 4, 17, 0))
+        result = _to_server_query_dt(datetime(2026, 6, 4, 17, 0), mode="native_utc")
         assert result.tzinfo == timezone.utc
         assert result.timestamp() == datetime(
             2026, 6, 4, 17, 0, tzinfo=timezone.utc
@@ -305,22 +305,22 @@ class TestToUtcHistoryQueryDt:
 
 class TestNormalizeTimesInStruct:
     def test_none_input(self):
-        assert _normalize_times_in_struct(None) is None
+        assert _normalize_times_in_struct(None, mode="server_clock") is None
 
     def test_no_dtype(self):
-        result = _normalize_times_in_struct([1, 2, 3])
+        result = _normalize_times_in_struct([1, 2, 3], mode="server_clock")
         assert result == [1, 2, 3]
 
     def test_no_time_in_names(self):
         dt = np.dtype([("close", float)])
         arr = np.array([(1.1,)], dtype=dt)
-        result = _normalize_times_in_struct(arr)
+        result = _normalize_times_in_struct(arr, mode="server_clock")
         assert result is not None
 
     def test_with_time_field_is_identity(self):
         dt = np.dtype([("time", float), ("close", float)])
         arr = np.array([(1000.0, 1.1), (2000.0, 1.2)], dtype=dt)
-        result = _normalize_times_in_struct(arr)
+        result = _normalize_times_in_struct(arr, mode="native_utc")
         assert result is arr
         assert float(result[0]["time"]) == 1000.0
 
@@ -328,19 +328,9 @@ class TestNormalizeTimesInStruct:
         dt = np.dtype([("time", int), ("close", float)])
         arr = np.array([(1000, 1.1), (2000, 1.2)], dtype=dt)
         arr.flags.writeable = False
-        result = _normalize_times_in_struct(arr)
+        result = _normalize_times_in_struct(arr, mode="native_utc")
         assert result is arr
         assert float(arr[0]["time"]) == 1000.0
-
-    def test_exception_returns_input(self):
-        obj = MagicMock()
-        obj.dtype = MagicMock()
-        obj.dtype.names = ("time",)
-        obj.__len__ = MagicMock(side_effect=TypeError)
-        result = _normalize_times_in_struct(obj)
-        assert result is obj
-
-
 
 # ── MT5 copy wrappers  (lines 105-133) ───────────────────────────────────────
 

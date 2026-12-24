@@ -863,11 +863,7 @@ def _rates_to_df(rates: Any):
     return pd.DataFrame(rates)
 
 
-def _to_server_query_dt(
-    dt: Any,
-    *,
-    mode: str = _MT5_TIMESTAMP_MODE_NATIVE,
-) -> Any:
+def _to_server_query_dt(dt: Any, *, mode: str) -> Any:
     """Return an MT5 query bound on the terminal's detected clock axis."""
     if isinstance(dt, (int, float)) and not isinstance(dt, bool):
         epoch = float(dt)
@@ -907,7 +903,7 @@ _MT5_TIME_FIELDS = (
 )
 
 
-def _normalize_times_in_struct(arr: Any, *, mode: str = _MT5_TIMESTAMP_MODE_NATIVE) -> Any:
+def _normalize_times_in_struct(arr: Any, *, mode: str) -> Any:
     """Convert the times of bars or ticks to UTC. Ticks with a doubtful hour get a field time_ambiguous."""
     names = getattr(getattr(arr, "dtype", None), "names", None) or ()
     fields = [field for field in _MT5_TIME_FIELDS if field in names]
@@ -939,7 +935,7 @@ def _normalize_times_in_struct(arr: Any, *, mode: str = _MT5_TIMESTAMP_MODE_NATI
     return out
 
 
-def _normalize_object_times(obj: Any, *, mode: str = _MT5_TIMESTAMP_MODE_NATIVE) -> Any:
+def _normalize_object_times(obj: Any, *, mode: str) -> Any:
     """Convert the times of a quote, deal, order or position to UTC. A doubtful hour adds time_ambiguous."""
     if obj is None or str(mode) != _MT5_TIMESTAMP_MODE_SERVER:
         return obj
@@ -967,7 +963,7 @@ def _normalize_object_times(obj: Any, *, mode: str = _MT5_TIMESTAMP_MODE_NATIVE)
     return obj._replace(**times) if hasattr(obj, "_replace") else SimpleNamespace(**{**data, **times})
 
 
-def _normalize_object_time_rows(rows: Any, *, mode: str = _MT5_TIMESTAMP_MODE_NATIVE) -> Any:
+def _normalize_object_time_rows(rows: Any, *, mode: str) -> Any:
     """Convert the times of a list of deals, orders or positions to UTC."""
     if rows is None or str(mode) != _MT5_TIMESTAMP_MODE_SERVER:
         return rows

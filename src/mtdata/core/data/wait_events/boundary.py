@@ -26,7 +26,6 @@ from mtdata.shared.constants import (
     TIMEFRAME_MAP,
     TIMEFRAME_SECONDS,
 )
-from mtdata.utils.mt5 import _normalize_times_in_struct, _to_server_query_dt
 from mtdata.utils.time import bar_close_epoch, timeframe_bar_open_epoch
 
 _BOUNDARY_CANDLE_LOOKBACK_BARS = 3
@@ -192,10 +191,10 @@ def _fetch_boundary_candle_rows(
             rows = gateway.copy_rates_from(
                 symbol,
                 mt5_timeframe,
-                _to_server_query_dt(query_to_utc),
+                query_to_utc,
                 _BOUNDARY_CANDLE_LOOKBACK_BARS,
             )
-            coerced = _coerce_rows(_normalize_times_in_struct(rows))
+            coerced = _coerce_rows(rows)
             if coerced:
                 return coerced
         except Exception:
@@ -206,10 +205,10 @@ def _fetch_boundary_candle_rows(
             rows = gateway.copy_rates_range(
                 symbol,
                 mt5_timeframe,
-                _to_server_query_dt(from_utc),
-                _to_server_query_dt(query_to_utc),
+                from_utc,
+                query_to_utc,
             )
-            return _coerce_rows(_normalize_times_in_struct(rows))
+            return _coerce_rows(rows)
         except Exception:
             return []
     return []

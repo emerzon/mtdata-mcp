@@ -26,7 +26,6 @@ from mtdata.core.data.wait_events.ticks import (
 )
 from mtdata.shared.market_units import snap_to_increment
 from mtdata.utils.coercion import exact_integer
-from mtdata.utils.mt5 import _to_server_query_dt
 
 _ACCOUNT_HISTORY_SEED_LOOKBACK_SECONDS = 5.0
 
@@ -78,8 +77,8 @@ def _seed_account_history_state(
     seed_from_utc = started_at_utc - timedelta(seconds=_ACCOUNT_HISTORY_SEED_LOOKBACK_SECONDS)
     try:
         rows = _require_gateway_rows(fetch_impl(
-            _to_server_query_dt(seed_from_utc),
-            _to_server_query_dt(started_at_utc),
+            seed_from_utc,
+            started_at_utc,
         ))
     except Exception as exc:
         return {"error": f"Failed to fetch {label}: {exc}"}
@@ -101,23 +100,6 @@ def _seed_account_history_state(
         "cursor_from_utc": _normalize_utc_datetime(started_at_utc),
     }
 
-def _seed_account_history_keys(
-    *,
-    fetch_impl: Any,
-    started_at_utc: datetime,
-    row_kind: str,
-    label: str,
-) -> set[tuple[Any, ...]] | Dict[str, Any]:
-    seeded = _seed_account_history_state(
-        fetch_impl=fetch_impl,
-        started_at_utc=started_at_utc,
-        row_kind=row_kind,
-        label=label,
-    )
-    if isinstance(seeded, dict) and "error" in seeded:
-        return seeded
-    return set(seeded.get("seen_keys", set()))
-
 def _collect_new_account_history_rows(
     *,
     fetch_impl: Any,
@@ -136,8 +118,8 @@ def _collect_new_account_history_rows(
     try:
         rows = _require_gateway_rows(
             fetch_impl(
-                _to_server_query_dt(fetch_from_utc),
-                _to_server_query_dt(observed_at_utc),
+                fetch_from_utc,
+                observed_at_utc,
             )
         )
     except Exception as exc:

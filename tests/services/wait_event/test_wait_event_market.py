@@ -1188,12 +1188,6 @@ def test_collect_new_account_history_rows_keeps_same_second_coarse_rows() -> Non
     assert rows[0]["ticket"] == 7001
 
 def test_collect_new_account_history_rows_advances_poll_cursor(monkeypatch) -> None:
-    monkeypatch.setattr(
-        wait_event_account,
-        "_to_server_query_dt",
-        lambda dt: wait_event_ticks._normalize_utc_datetime(dt),
-    )
-
     started = datetime(2026, 3, 15, 12, 0, 0, 500000, tzinfo=timezone.utc)
     state = {"cursor_from_utc": started}
     calls = []
@@ -1234,69 +1228,6 @@ def test_collect_new_account_history_rows_advances_poll_cursor(monkeypatch) -> N
             datetime(2026, 3, 15, 12, 0, 1, 700000, tzinfo=timezone.utc),
         ),
     ]
-
-def test_seed_account_history_keys_tags_server_window_as_utc(monkeypatch) -> None:
-    calls = []
-
-    monkeypatch.setattr(
-        wait_event_account,
-        "_to_server_query_dt",
-        lambda dt: (dt - timedelta(hours=2)).astimezone(timezone.utc),
-    )
-
-    def fetch_impl(dt_from, dt_to):
-        calls.append((dt_from, dt_to))
-        return []
-
-    started = datetime(2026, 3, 15, 12, 0, 0, tzinfo=timezone.utc)
-    seen = wait_event_account._seed_account_history_keys(
-        fetch_impl=fetch_impl,
-        started_at_utc=started,
-        row_kind="deal",
-        label="deal history",
-    )
-
-    assert seen == set()
-    assert calls == [
-        (
-            datetime(2026, 3, 15, 9, 59, 55, tzinfo=timezone.utc),
-            datetime(2026, 3, 15, 10, 0, 0, tzinfo=timezone.utc),
-        )
-    ]
-
-def test_fetch_market_ticks_range_tags_server_window_as_utc(monkeypatch) -> None:
-    captured = {}
-
-    monkeypatch.setattr(
-        wait_event_ticks,
-        "_to_server_query_dt",
-        lambda dt: (dt - timedelta(hours=3)).astimezone(timezone.utc),
-    )
-
-    class Gateway:
-        COPY_TICKS_ALL = 0
-
-        def symbol_select(self, symbol, visible=True):
-            return True
-
-        def copy_ticks_range(self, symbol, dt_from, dt_to, flags):
-            captured["args"] = (symbol, dt_from, dt_to, flags)
-            return []
-
-    out = wait_event_ticks._fetch_market_ticks_range(
-        gateway=Gateway(),
-        symbol="EURUSD",
-        from_dt_utc=datetime(2026, 3, 15, 12, 0, 0, tzinfo=timezone.utc),
-        to_dt_utc=datetime(2026, 3, 15, 12, 5, 0, tzinfo=timezone.utc),
-    )
-
-    assert out == []
-    assert captured["args"] == (
-        "EURUSD",
-        datetime(2026, 3, 15, 9, 0, 0, tzinfo=timezone.utc),
-        datetime(2026, 3, 15, 9, 5, 0, tzinfo=timezone.utc),
-        0,
-    )
 
 def test_normalize_tick_rows_keeps_epoch_and_time_msc_on_same_utc_basis() -> None:
     rows = [
@@ -1484,4 +1415,3 @@ def test_market_tick_retention_error_reports_clear_cap_failure(monkeypatch) -> N
         "first_retained_epoch": 0.0,
         "last_retained_epoch": 4.0,
     }
-
