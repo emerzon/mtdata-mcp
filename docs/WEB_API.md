@@ -59,7 +59,7 @@ trains a model in the background like `forecast_train`. Other forecasts need no
 token, although they may keep a trained model in the
 [model store](FORECAST.md#background-training--model-store) for later requests.
 
-Without a token, the API answers only requests that name this computer:
+While no token is configured, the API answers only requests that name this computer:
 `localhost`, `127.0.0.1`, or `[::1]`, on any port. A website that you open
 could otherwise point its own name at your computer and read your account.
 Such a request gets HTTP 403 with `error_code=web_api_foreign_site`. If your

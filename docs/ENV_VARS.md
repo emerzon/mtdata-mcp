@@ -91,7 +91,7 @@ Control how the MCP server binds and exposes endpoints.
 | `FASTMCP_HOST` | `127.0.0.1` | Bind address |
 | `FASTMCP_PORT` | `8000` | Listen port |
 | `FASTMCP_ALLOW_REMOTE` | `false` | Set to `1` to allow non-loopback binds (e.g. `0.0.0.0`) |
-| `MCP_AUTH_TOKEN` | — | Bearer / API-key token for SSE and streamable-HTTP. **Required** when binding to a non-loopback address. Optional on loopback; when set, clients must send `Authorization: Bearer <token>` or `X-API-Key: <token>`. Not used for `stdio`. |
+| `MCP_AUTH_TOKEN` | — | Bearer / API-key token for SSE and streamable-HTTP. **Required** when binding to a non-loopback address. Optional on loopback; when set, clients must send `Authorization: Bearer <token>` or `X-API-Key: <token>`. ASCII characters only. Not used for `stdio`. |
 | `MCP_ALLOWED_HOSTS` | — | Comma-separated externally used host patterns (for example `mt5.example.com:*`). Required for wildcard remote binds such as `0.0.0.0`. |
 | `MCP_ALLOWED_ORIGINS` | — | Comma-separated allowed HTTP Origin patterns for remote MCP clients. |
 | `FASTMCP_LOG_LEVEL` | `INFO` | Logging level |
@@ -110,7 +110,7 @@ Settings for the FastAPI server that powers the React Web UI.
 | `WEBAPI_HOST` | `127.0.0.1` | Bind address |
 | `WEBAPI_PORT` | `8000` | Listen port |
 | `WEBAPI_ALLOW_REMOTE` | `false` | Set to `1` to allow non-loopback binds |
-| `WEBAPI_AUTH_TOKEN` | — | API authentication token. **Required** for every mutation-capable Tools invocation (including dry-run previews) and when binding to a non-loopback address. Mutating calls must send `Authorization: Bearer <token>`; read-only calls may also use `X-API-Key`. |
+| `WEBAPI_AUTH_TOKEN` | — | API authentication token. **Required** for every mutation-capable Tools invocation (including dry-run previews) and when binding to a non-loopback address. Mutating calls must send `Authorization: Bearer <token>`; read-only calls may also use `X-API-Key`. ASCII characters only. |
 | `CORS_ORIGINS` | `http://127.0.0.1:5173,http://localhost:5173` | Comma-separated addresses of web pages that may call the API. Without a token, pages of this computer may do so on any port. Wildcard `*` is rejected when credentials are enabled. |
 | `WEBUI_DIST_DIR` | `webui/dist` | Path to the built Web UI static files (`index.html` required). Relative defaults are resolved from the process working directory, then parent directories. Run `mtdata-webapi` from the repository root, or set an absolute path. When missing, `/app` returns enablement guidance instead of a silent skip. |
 
