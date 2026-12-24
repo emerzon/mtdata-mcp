@@ -135,10 +135,18 @@ def test_explicit_range_is_capped_to_requested_lookback_for_prefetched_history()
     assert resolved["close"].tolist() == list(np.arange(10, 20) + 100.0)
 
 
-@pytest.mark.parametrize("method", ["naive", "theta", "holt", "arima", "seasonal_naive", "mc_gbm", "ensemble", "chronos2"])
+@pytest.mark.parametrize("method", ["naive", "theta", "holt", "arima", "seasonal_naive", "mc_gbm", "ensemble"])
 def test_forecasts_learn_from_a_thousand_bars_by_default(method):
     assert fe.default_training_bars(method, 12, "H1") == 1_000
     assert fe.default_training_bars(method, 12, "D1") == 1_000
+
+
+@pytest.mark.parametrize("method", ["chronos3", "timesfm", "timestral"])
+def test_pretrained_models_see_four_thousand_bars_by_default(method):
+    assert fe.default_training_bars(method, 12, "H1") == 4_000
+    # Five years at most.
+    assert fe.default_training_bars(method, 12, "D1") == 1_826
+    assert fe.default_training_bars(method, 12, "W1") == 260
 
 
 def test_weekly_and_monthly_forecasts_do_not_ask_for_decades_of_prices():

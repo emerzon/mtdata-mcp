@@ -1101,7 +1101,7 @@ def _add_forecast_generate_args(cmd_parser: argparse.ArgumentParser) -> None:
         default=None,
         help=(
             "Historical bars to learn from. "
-            "By default 1,000 bars, or five years of weekly or monthly bars."
+            "By default 1,000 bars, 4,000 for pretrained models, or five years of weekly or monthly bars."
         ),
     )
     group_window.add_argument(

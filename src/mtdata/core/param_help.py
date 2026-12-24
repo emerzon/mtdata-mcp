@@ -337,7 +337,7 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ),
     ("forecast_generate", "lookback"): (
         "Historical bars to learn from. "
-        "By default 1,000 bars, or five years of weekly or monthly bars."
+        "By default 1,000 bars, 4,000 for pretrained models, or five years of weekly or monthly bars."
     ),
     ("forecast_train", "lookback"): (
         "Historical bars to learn from. "
@@ -345,7 +345,7 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ),
     ("forecast_conformal_intervals", "lookback"): (
         "Historical bars that each forecast learns from. "
-        "By default 1,000 bars, or five years of weekly or monthly bars."
+        "By default 1,000 bars, 4,000 for pretrained models, or five years of weekly or monthly bars."
     ),
     ("forecast_volatility_estimate", "lookback"): (
         "Closed bars to use. By default at least 2,000, and at least four weeks. "

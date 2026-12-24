@@ -76,7 +76,7 @@ _NEURAL: Space = {
     "batch_size": _whole(16, 64),
     "learning_rate": Range(1e-4, 1e-2, log=True),
 }
-_CONTEXT: Space = {"context_length": _whole(64, 512)}
+_CONTEXT: Space = {"context_length": _whole(250, 4000, log=True)}
 _ARMA: Space = {"p": _whole(0, 2), "d": _whole(0, 1), "q": _whole(0, 2)}
 
 _PRICE_SPACES: Dict[str, Space] = {
