@@ -99,9 +99,9 @@ def test_a_given_lookback_limits_every_method(monkeypatch):
 
 
 def test_the_default_history_is_that_of_a_live_forecast(monkeypatch):
-    rows = _rows(hourly(monkeypatch, 6_000).test(methods=["ses", "analog"], steps=2, params_per_method={"analog": {"search_depth": 2_000}}))
+    rows = _rows(hourly(monkeypatch, 6_000).test(methods=["ses", "analog"], steps=2))
     assert rows["ses"]["training_bars"] == default_training_bars("ses", 12, "H1") == 1_000
-    assert rows["analog"]["training_bars"] == default_training_bars("analog", 12, "H1", {"search_depth": 2_000}) > 2_000
+    assert rows["analog"]["training_bars"] == default_training_bars("analog", 12, "H1") == 5_000
 
 
 def test_a_start_is_the_first_forecast_bar_and_the_test_fills_the_period(monkeypatch):

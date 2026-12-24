@@ -16,6 +16,7 @@ unresolvable or where a dependent framework has not migrated yet.
 |------|----------|-------------|--------------|
 | MCP SDK | 1.28.1 | 1.29.0 (`<2`) | Server and Web API import smoke; MCP 2 dropped `mcp.server.fastmcp` |
 | Unused direct pins | Prefect FastMCP, PyYAML, h5py | Removed | No remaining imports; Prefect FastMCP is distinct from MCP SDK FastMCP |
+| Pattern search | stumpy, hnswlib (`[pattern-search-hnsw]`) | Removed | `analog` forecasts search with NumPy and SciPy in about a millisecond; no compiler needed |
 | Over-declared pins | matplotlib, TA-Lib, torchvision, extra hmmlearn | Demoted | matplotlib unused; TA-Lib is pandas-ta's optional oracle; torchvision unused; hmmlearn already core |
 | Patch floors | dotenv 1.2.2, holidays 0.102, SciPy 1.18.0, Uvicorn 0.52.1, Transformers 5.15.0, Hub 1.27, numba 0.66 | 1.2.3 / 0.103 / 1.18.1 / 0.52.4 / 5.15.1 / 1.28 / 0.67 | PyPI latest within existing upper bounds; numba 0.67 has a Windows cp314 wheel |
 | StatsForecast | 1.7.6 | 2.1.1 | Windows cp314 wheel resolution plus a real `Naive` forecast |
@@ -24,7 +25,6 @@ unresolvable or where a dependent framework has not migrated yet.
 | ycnbc | Git commit `d5e5029` | PyPI 1.0.12 | Same 1.0.12 release; `[news-ycnbc]` no longer uses a Direct URL (PyPI rejects git extras) |
 | Foundation stack | Torch 2.11 / Transformers 5.12 floor | Torch 2.13 / Transformers 5.15.1 floor | Windows cp314 wheel resolution |
 | Scientific/runtime packages | Earlier compatible floors | Latest compatible releases | Full `[all]` resolver pass |
-| HNSW search | Opt-in helper only | `[pattern-search-hnsw]` and `[all]` | Fresh local cp314 wheel built from `hnswlib` 0.8.0 source; CI installs the extra |
 | Web UI | React 18, Lightweight Charts 4, Tailwind 3, TypeScript 5 | React 19.2, Lightweight Charts 5.2.1, Vite 8.2.2, Tailwind 4.3, TypeScript 7.0 | Frontend tests, type-check, production build, and visual smoke |
 
 The Python floor updates also include current compatible releases of MetaTrader5,
@@ -43,7 +43,6 @@ ranges.
 | NeuralForecast | 3.2.1 | Requires Ray; Ray 2.57 has cp314 wheels for Linux/macOS but not Windows | Ray publishes a Windows cp314 wheel or NeuralForecast makes Ray optional |
 | MCP SDK | 2.0.0 | MCP 2 renamed `FastMCP` to `MCPServer` and removed `mcp.server.fastmcp` | Server import paths are migrated |
 | hmmlearn | 0.3.3 | No upstream cp314 wheel, but the MSVC source build succeeds and remains in core | Prefer an upstream wheel to remove the compiler prerequisite |
-| hnswlib | 0.8.0 | No upstream wheels at all; the validated MSVC build is now supported | Prefer an upstream Windows cp314 wheel |
 | GluonTS / Lag-Llama | GluonTS 0.17.0 | GluonTS now resolves, but mtdata has no GluonTS or Lag-Llama adapter to enable | An adapter and model contract are implemented and tested |
 | stock-pattern | repository `main` | Repository still has no `pyproject.toml` or `setup.py` | Upstream becomes pip-installable or mtdata vendors a maintained adapter |
 
@@ -55,7 +54,6 @@ python -m pip install --dry-run --ignore-installed -e ".[all]"
 
 # Verify source builds that have no upstream cp314 wheels.
 python -m pip wheel --no-cache-dir --no-deps "hmmlearn==0.3.3"
-python -m pip wheel --no-cache-dir --no-deps "hnswlib==0.8.0"
 
 # Frontend verification.
 cd webui

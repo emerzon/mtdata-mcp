@@ -65,7 +65,7 @@ exceptions:
 
 - Weekly and monthly charts use five years, because 1,000 of their bars would be decades.
 - Methods with a season use at least three seasons, which matters below M5.
-- `analog` searches the latest 5,000 bars and a little more.
+- `analog` searches the latest 5,000 bars, but not more than ten years.
 
 A shorter history mostly teaches a method noise. We forecast 12 bars ahead at past points
 of 15 markets, from M15 to D1, and compared the errors with those of assuming that the
@@ -157,24 +157,12 @@ simulation intervals.
 
 | Method | Key params (default) | Notes |
 |--------|----------------------|-------|
-| `analog` | `window_size=64`, `search_depth=5000`, `top_k=20`, `metric=euclidean`, `min_separation=window_size/4`, `ci_alpha=0.05` | Nearest-neighbour analogs from history |
+| `analog` | `window_size=32`, `top_k=200` | What followed the past stretches that moved most like the latest one; see [Analog Forecasting](PATTERN_SEARCH.md#analog-forecasting) |
 | `ensemble` | combines multiple methods | Blends member forecasts |
 
 ```bash
-mtdata-cli forecast_generate EURUSD --method analog --params "window_size=96,top_k=30"
+mtdata-cli forecast_generate EURUSD --method analog --params "window_size=64"
 ```
-
-Analog intervals use the same empirical-tail policy, based on weighted
-effective paths at the least-supported forecast step. The default `top_k=20`
-therefore returns a point forecast without a nominal 95% interval. For those
-intervals, increase `top_k` above 40 and provide enough history/search depth to
-retain at least 40 effective paths; unequal weights may require more matches.
-The response explains the actual and required counts in `ci_sample_support`
-(compact output: `uncertainty.sample_support`). These counts do not establish
-that historical matches are independent or that the interval is calibrated.
-For intervals calibrated on forecast errors, use `forecast_conformal_intervals`
-with sufficient calibration history. Explicit `min_effective_paths` remains
-an optional gate on the whole analog ensemble, including the point forecast.
 
 ---
 

@@ -312,81 +312,46 @@ mtdata-cli patterns_detect EURUSD --mode candlestick --min-strength 0.85
 
 ## Analog Forecasting
 
-Finds historical windows that "look like" the current market and uses them to predict what happens next.
-
-### Concept
-
-"History doesn't repeat, but it rhymes."
-
-1. Take the last N bars (the "query window")
-2. Search through historical data for similar patterns
-3. Look at what happened after those patterns
-4. Average/aggregate those future moves into a forecast
-
-### Basic Usage
+"History doesn't repeat, but it rhymes." An analog forecast looks for past stretches that
+moved like the latest one, and shows what happened after them.
 
 ```bash
-mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method analog --params "window_size=64 top_k=20"
+mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method analog --ci-alpha 0.1
 ```
 
-### Parameters
+1. It takes the changes from bar to bar over the latest 32 bars.
+2. It compares them with every past stretch of the same length. Only the shape counts, not
+   the price level or the size of the moves.
+3. It keeps the 200 most similar stretches and scales what followed them to the size of
+   the latest moves.
+4. The forecast is the middle (median) of these outcomes, and the range shows how far apart
+   they were.
+
+### Read the answer
+
+- `best_matches` lists the five most similar stretches with their first and last bar, so
+  that you can look them up on a chart. `change_after_pct` is what the price did next.
+- `similarity` goes from -1 (mirror image) over 0 (nothing in common) to 1 (same shape).
+  Matches over 32 bars usually reach 0.3 to 0.6.
+- `matches` tells how many past stretches the forecast is based on.
+
+### Settings
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `window_size` | 64 | Length of pattern to match |
-| `search_depth` | 5000 | How far back to search |
-| `top_k` | 20 | Number of similar patterns to use |
-| `metric` | euclidean | Initial distance: euclidean, cosine, correlation |
-| `scale` | zscore | Normalization: zscore, minmax, none |
-| `refine_metric` | dtw | Refinement: dtw, softdtw, affine, ncc, none |
-| `search_engine` | ckdtree | Search algorithm |
+| `window_size` | 32 | Bars of the latest stretch that past ones are compared with |
+| `top_k` | 200 | Most similar past stretches to use |
 
-### Scaling Options
+The search covers the latest 5,000 bars, but not more than ten years. Use `--lookback` for
+a longer or shorter history. At least 10 matches are needed, and 20 for a 90% range.
 
-| Scale | Description | When to Use |
-|-------|-------------|-------------|
-| `zscore` | Standardize to mean=0, std=1 | Default, handles varying volatility |
-| `minmax` | Scale to [0,1] | When range matters more than volatility |
-| `none` | No scaling | When absolute levels matter |
+### What to expect
 
-### Distance Metrics
-
-The `metric` parameter controls the initial candidate search (must be fast — Euclidean-family):
-
-| Metric | Description |
-|--------|-------------|
-| `euclidean` | Standard L2 distance (default, fastest) |
-| `cosine` | Cosine distance after vector normalization |
-| `correlation` | Correlation distance after centering and normalization |
-
-The `refine_metric` parameter re-ranks candidates using a slower, more precise metric:
-
-| Refine Metric | Description |
-|---------------|-------------|
-| `dtw` | Dynamic Time Warping (handles time warping) |
-| `softdtw` | Differentiable DTW |
-| `ncc` | Normalized cross-correlation |
-| `affine` | Affine-invariant distance |
-
-**Example with refinement:**
-```bash
-mtdata-cli forecast_generate EURUSD --horizon 12 --method analog --params "window_size=64 metric=euclidean refine_metric=dtw"
-```
-
-This first finds candidates with fast Euclidean distance, then refines ranking using DTW.
-
-### Search Engines
-
-| Engine | Description |
-|--------|-------------|
-| `ckdtree` | Scipy KD-tree (default, fast) |
-| `hnsw` | Approximate nearest neighbor (scalable `hnswlib` backend; included in `[all]`, or add to lean installs through the source-build path in [../SETUP.md](../SETUP.md)) |
-| `matrix_profile` | STUMPY-based (specialized for time series) |
-| `mass` | Mueen's MASS algorithm |
-
-`matrix_profile` and `mass` require `metric=euclidean` with `scale=zscore`.
-Unsupported values and incompatible combinations are rejected rather than
-silently replaced with another similarity algorithm.
+Similar stretches show what is possible, not what comes next. We forecast 3, 12 and 48 bars
+ahead at 6,558 past points of 15 markets, from M5 to D1. The errors were as large as those
+of assuming that the price stays where it is (+0.1%). Fewer matches made them larger: +0.4%
+with 100 matches and +1.2% with 50. Matches from other symbols or other timeframes and more
+elaborate comparisons, such as dynamic time warping, did not help either.
 
 ---
 
@@ -405,14 +370,15 @@ mtdata-cli patterns_detect EURUSD --mode candlestick --robust-only true
 
 ### Analog-Based Targets
 
-Use analog forecasts to set price targets:
+See how far similar stretches went before you choose a target:
 
 ```bash
-# Find similar historical patterns
-mtdata-cli forecast_generate EURUSD --method analog --params "window_size=64 top_k=20" --json
-
-# Use forecast percentiles for TP levels
+mtdata-cli forecast_generate EURUSD --method analog --ci-alpha 0.2 --json
 ```
+
+One in ten similar stretches ended above `upper_price`, and one in ten below `lower_price`.
+The price can also touch a level on the way, so ask the [barrier tools](../BARRIER_FUNCTIONS.md)
+how likely it is that a target is reached at all.
 
 ### Combining with Technical Analysis
 
@@ -445,19 +411,8 @@ data[5]{time,pattern}:
 
 ### Analog Forecast
 
-```json
-{
-  "forecast": [1.1755, 1.1758, 1.1762, ...],
-  "lower": [1.1740, 1.1738, ...],
-  "upper": [1.1770, 1.1778, ...],
-  "analogs_found": 20
-}
-```
-
-**Interpretation:**
-- `forecast`: Median of analog outcomes
-- `lower`/`upper`: Spread of analog outcomes
-- Wide spread = diverse outcomes in similar historical patterns
+See [Read the answer](#read-the-answer). A wide range means that similar stretches ended
+very differently, which is the usual case.
 
 ---
 
@@ -470,8 +425,7 @@ data[5]{time,pattern}:
 | Chart patterns | `mtdata-cli patterns_detect EURUSD --mode classic` |
 | Harmonic patterns | `mtdata-cli patterns_detect EURUSD --mode harmonic` |
 | Fractal levels and breakouts | `mtdata-cli patterns_detect EURUSD --mode fractal` |
-| Analog forecast | `mtdata-cli forecast_generate EURUSD --method analog --params "window_size=64 top_k=20"` |
-| Analog with DTW | `mtdata-cli forecast_generate EURUSD --method analog --params "refine_metric=dtw"` |
+| Analog forecast | `mtdata-cli forecast_generate EURUSD --method analog --ci-alpha 0.1` |
 
 ---
 

@@ -46,10 +46,8 @@ This is a historical candle close, not a live executable bid or ask.
 `data_as_of` and `last_observation_time` are that completed bar's close;
 `last_bar_open` keeps the MT5 row timestamp.
 
-For `analog` forecasts, compact output retains concise `component_status` and
-`ensemble_metrics` summaries. Raw analog paths, per-timeframe diagnostics, and
-component diagnostic blobs are available with `--detail standard` or
-`--detail full`.
+For `analog` forecasts, `best_matches` names the most similar past stretches; see
+[Analog Forecasting](PATTERN_SEARCH.md#analog-forecasting).
 
 ---
 
@@ -81,7 +79,7 @@ non-empty `--params` mapping.
 |-----------|---------|-------------|
 | `--timeframe` | `H1` | Candle timeframe |
 | `--horizon` | 12 | Available bars to forecast; closed equity-session intervals do not count |
-| `--lookback` | auto | Historical bars to learn from: [1,000 for most methods](METHODS.md#how-much-history-a-forecast-learns-from). For analog forecasts this is a hard upper bound: `search_depth` is reduced to fit, or the request fails if `window_size` and `horizon` cannot fit. |
+| `--lookback` | auto | Historical bars to learn from: [1,000 for most methods](METHODS.md#how-much-history-a-forecast-learns-from). |
 | `--as-of` | now | Reference time (for backtesting) |
 | `--start` / `--end` | — | Bounded training range; use this range style instead of `--as-of` |
 
@@ -89,12 +87,8 @@ When an explicit historical range contains fewer bars than `--lookback`, the
 forecast remains available but reports `lookback_satisfied=false`, the exact
 `lookback_shortfall_bars`, and low reliability with a structured warning.
 
-For `analog`, an explicit lookback must contain at least
-`2 × window_size + horizon` bars. A smaller request returns
-`analog_lookback_too_small` with `minimum_lookback_bars`. Otherwise the
-effective `search_depth` is capped at
-`lookback - (2 × window_size + horizon - 1)`. Without `--lookback`, the method
-fetches its configured search depth plus the required window/horizon overhead.
+A short history also leaves `analog` few similar stretches to find. With fewer than 10, the
+request fails and says so.
 
 ### Target
 | Parameter | Default | Description |
@@ -302,7 +296,7 @@ mtdata-cli forecast_generate EURUSD --library mlforecast --method LGBMRegressor
 
 | Model | Description | Example Params |
 |-------|-------------|----------------|
-| `analog` | Historical pattern matching | `window_size=64 top_k=20` |
+| `analog` | What followed similar past stretches | `window_size=64` |
 | `ensemble` | Combine multiple methods | `{"methods":["theta","naive"],"mode":"rmse_weighted"}` |
 
 ### Foundation
@@ -340,7 +334,7 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 24 --library pretra
 
 ### Analog Forecasting
 ```bash
-mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method analog --params "window_size=64 search_depth=5000 top_k=20"
+mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method analog --params "window_size=64"
 ```
 
 ### With Denoising

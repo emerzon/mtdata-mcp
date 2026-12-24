@@ -27,7 +27,7 @@ timezones, website and assistant entry points.
 | **OS** | Windows (required for MT5) |
 | **Python** | **3.14** |
 | **MetaTrader 5** | Installed, running, and logged in (demo recommended) |
-| **Build tools** | Visual Studio Build Tools 2022 with **Desktop development with C++** (`hmmlearn` and full-stack `hnswlib` are source-built on Python 3.14) |
+| **Build tools** | Visual Studio Build Tools 2022 with **Desktop development with C++** (`hmmlearn` is source-built on Python 3.14) |
 
 ## Recommended first run
 
@@ -104,8 +104,6 @@ The base package is intentionally lean. Install extras as needed:
   `pip install -e .[web]`
 - Dimensionality reduction (UMAP):
   `pip install -e .[dimred-ext]`
-- HNSW pattern-search accelerator (source build):
-  `pip install -e .[pattern-search-hnsw]`
 - News embeddings (semantic reranking):
   `pip install -e .[news-embeddings]`
 - CNBC news source (PyPI):
@@ -125,37 +123,14 @@ Feature notes:
 - Forecasting libraries: `statsforecast>=2.1.1`, `sktime>=1.1.0`, `mlforecast` (plus `lightgbm` for GBMs)
 - Volatility (GARCH/ARCH): `arch`
 - Simplification accelerator: `tsdownsample` is included in the full package-index install path (`requirements.txt` / `[all]`; pin `>=0.1.5.1`) and remains optional for lean installs
-- Pattern-search accelerator: `hnswlib` is included in `[all]`; lean installs can use `[pattern-search-hnsw]` or the helper file below
 - Barrier option pricing & Heston calibration: `QuantLib`
 - `sampler=cmaes` in `forecast_barrier_optimize`: `cmaes`
 - Neural network forecasters (`nhits`, `tft`, `patchtst`, `nbeatsx`): manual/nonstandard setup only; not included in `requirements.txt` or a package extra (blocked on Windows 3.14 by missing `ray` wheels)
 - TA-Lib: optional `pandas-ta` oracle backend. Indicators work without it; install `TA-Lib` if you want the C implementations
 
-### 5. HNSW Source-Build Path for Lean Installs
-
-The full `[all]` stack already includes this accelerator. Use the dedicated extra or helper when starting from a lean install:
-
-- `hnswlib` for the `hnsw` analog-search engine
-
-Helper file:
-
-```bash
-pip install -r requirements-optional-src.txt
-```
-
-Notes:
-
-- This source-build path is validated on Windows/Python 3.14 with Visual Studio Build Tools 2022.
-- On Python 3.14, pip builds `hnswlib` from source because a compatible Windows wheel is unavailable.
-- `hnswlib` is a C++ extension build. On Windows, install Visual Studio Build Tools 2022 with the **Desktop development with C++** workload first.
-- If you only want this accelerator, install it directly instead of the helper file:
-  - `pip install hnswlib==0.8.0`
-  - `pip install -e .[pattern-search-hnsw]`
-- If you want the LTTB simplification accelerator without the full `[all]` extra, install it directly with `pip install "tsdownsample>=0.1.5.1"`.
-
 Tip: `mtdata-cli forecast_list_methods --json` shows `available` and `requires` per method.
 
-### 6. Manual stock-pattern Installation
+### 5. Manual stock-pattern Installation
 
 The `stock-pattern` library does not have a `setup.py` or `pyproject.toml`, so it cannot be installed via pip. Install manually:
 
@@ -432,7 +407,6 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method theta
 ```
 mtdata/
 ├── requirements.txt    # Python dependencies
-├── requirements-optional-src.txt  # Opt-in native/source-built accelerators
 ├── pyproject.toml      # Package configuration
 ├── .env                # Local configuration (create this)
 ├── src/mtdata/

@@ -92,10 +92,10 @@ Simple baseline (Theta):
 mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --library native --method theta --json
 ```
 
-Pattern-based “analog” forecast (nearest-neighbor style):
+What followed the past stretches that look most like the latest one:
 
 ```bash
-mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --library native --method analog --params "window_size=64 search_depth=5000 top_k=20 scale=zscore" --json
+mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --library native --method analog --ci-alpha 0.1 --json
 ```
 
 Optional: foundation model (if available):

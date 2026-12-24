@@ -3,7 +3,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
-from ..common import empirical_interval_support
+from ..common import interval_from_paths
 from ..common import log_returns_from_prices as _log_returns_from_prices
 from ..forecast_registry import ForecastRegistry
 from ..interface import ForecastMethod, ForecastResult
@@ -15,19 +15,7 @@ def _ci_from_sims(
 ) -> Tuple[Optional[Tuple[np.ndarray, np.ndarray]], Dict[str, Any]]:
     if not isinstance(alpha, (float, int)) or not 0.0 < float(alpha) < 1.0:
         return None, {}
-    support = empirical_interval_support(
-        n_paths=len(paths), effective_paths=float(len(paths)), alpha=float(alpha)
-    )
-    support["basis"] = "simulation_draws"
-    metadata = {"ci_sample_support": support}
-    if support["status"] != "available":
-        metadata["ci_unavailable_reason"] = support["reason"]
-        return None, metadata
-    lo_q = float(alpha / 2.0)
-    hi_q = float(1.0 - alpha / 2.0)
-    lo = np.quantile(paths, lo_q, axis=0)
-    hi = np.quantile(paths, hi_q, axis=0)
-    return (np.asarray(lo, dtype=float), np.asarray(hi, dtype=float)), metadata
+    return interval_from_paths(paths, float(alpha))
 
 
 def _prepare_monte_carlo_target(

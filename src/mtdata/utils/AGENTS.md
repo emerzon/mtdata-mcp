@@ -11,7 +11,6 @@ Shared numerical and formatting helpers imported by `core/`, `forecast/`, `patte
 | `simplify.py` | 913 | Price series simplification/compression |
 | `dimred.py` | 592 | Dimension reduction (PCA, t-SNE, UMAP wrappers) |
 | `minimal_output.py` | 2467 | Compact output formatting for CLI/MCP responses |
-| `patterns.py` | 804 | Pattern detection helpers (NOT the `patterns/` module) |
 | `formatting.py` | — | String/number formatting utilities |
 | `mt5.py` | — | MT5 connection wrapper (`mt5_connection` context manager) |
 | `mt5_enums.py` | — | MT5 enum definitions |
@@ -24,7 +23,6 @@ Shared numerical and formatting helpers imported by `core/`, `forecast/`, `patte
 
 ## CONVENTIONS
 
-- **`utils/patterns.py` ≠ `patterns/`**: This file has shared pattern helpers; the `patterns/` package has the actual detectors.
 - **No `__init__.py` exports** — import modules directly: `from mtdata.utils.denoise import ...`
 - **Heavy numerical**: Most files depend on numpy, scipy, pandas. `indicators.py` wraps pandas-ta; TA-Lib is optional.
 - **`denoise/` filter methods** follow a common signature: `(series, **params) → filtered_series`. Each filter is a standalone function.

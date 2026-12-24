@@ -371,28 +371,9 @@ MTDATA_CLI_DEBUG=1 mtdata-cli forecast_generate EURUSD --horizon 12
    ```bash
    pip install -r requirements.txt
    ```
-3. Follow the manual copy steps in [SETUP.md](SETUP.md#6-manual-stock-pattern-installation).
+3. Follow the manual copy steps in [SETUP.md](SETUP.md#5-manual-stock-pattern-installation).
 
 If that still fails, leave it out and use the rest of mtdata without that integration. CNBC news (`ycnbc`), TimesFM, `chronos2`, and `chronos_bolt` are available from package-index extras.
-
-### Optional hnswlib Source Build Fails
-
-**Symptom:** `pip install -r requirements-optional-src.txt` fails while building `hnswlib` on Python 3.14.
-
-**What this path is for:**
-- `hnswlib`: optional accelerator for `search_engine=hnsw`
-
-**Requirements by package:**
-- Visual Studio Build Tools 2022 with the **Desktop development with C++** workload
-
-**Recommended recovery steps:**
-```bash
-pip install hnswlib==0.8.0
-```
-
-If `hnswlib` fails, leave it out and use `search_engine=ckdtree` instead.
-
-`tsdownsample` is no longer part of this source-build helper. It is included in the full package-index install path and can also be installed directly with `pip install "tsdownsample>=0.1.5.1"`. If it is absent, mtdata falls back to the built-in Python simplification path.
 
 ### QuantLib Import Error
 

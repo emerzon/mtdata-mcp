@@ -59,7 +59,7 @@ def test_custom_targets_keep_the_bar_clock(values, gap):
 
 
 @pytest.mark.parametrize("method, lookback, expected", [
-    ("fourier_ols", None, 1_000), ("analog", None, 5_128), ("naive", 118, 118),
+    ("fourier_ols", None, 1_000), ("analog", None, 5_000), ("naive", 118, 118),
 ])
 def test_conformal_fits_share_the_same_training_length(method, lookback, expected):
     req = ForecastConformalIntervalsRequest(

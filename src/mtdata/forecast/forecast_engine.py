@@ -65,8 +65,7 @@ from .common import (
 )
 from .exceptions import ModelCompatibilityError, UnknownFeatureColumnError
 from .forecast_validation import (
-    analog_overhead_bars,
-    analog_window,
+    ANALOG_WINDOW,
     attach_denoise_causality_disclosure,
     ensemble_cv_window,
     ensemble_members,
@@ -261,39 +260,6 @@ def _forecast_dimred_method_error(
 
 
 
-def _cap_analog_params_to_lookback(
-    params: Dict[str, Any],
-    *,
-    lookback: Optional[int],
-    horizon: int,
-) -> Optional[Dict[str, Any]]:
-    """Bound analog search_depth so history never exceeds an explicit lookback."""
-    window_size, search_depth = analog_window(params)
-    if lookback is None:
-        return None
-    overhead = analog_overhead_bars(window_size, horizon)
-    min_bars = overhead + 1
-    if int(lookback) < min_bars:
-        return {
-            "error": (
-                f"Analog lookback {int(lookback)} cannot fit window_size={window_size} "
-                f"and horizon={int(horizon)}; at least {min_bars} bars are required."
-            ),
-            "error_code": "analog_lookback_too_small",
-            "lookback": int(lookback),
-            "minimum_lookback_bars": min_bars,
-            "window_size": window_size,
-            "horizon": int(horizon),
-            "remediation": (
-                f"Increase --lookback to at least {min_bars}, or reduce window_size."
-            ),
-        }
-    fitted = min(search_depth, int(lookback) - overhead)
-    if fitted < search_depth:
-        params["search_depth"] = fitted
-    return None
-
-
 def _forecast_window(horizon: Any, lookback: Any) -> tuple[int, Optional[int]]:
     return (
         forecast_count("horizon", horizon, maximum=MAX_FORECAST_HORIZON),
@@ -313,6 +279,9 @@ def _forecast_seasonality(params: Dict[str, Any], timeframe: str) -> int:
 _HISTORY_BARS = 1000
 _HISTORY_YEARS = 5
 _HISTORY_SEASONS = 3
+# The more past stretches there are to choose from, the more similar the best ones are.
+_ANALOG_BARS = 5000
+_ANALOG_YEARS = 10
 # Least history of a forecast of the past, if no lookback says otherwise.
 FEWEST_TRAINING_BARS = 50
 # Methods that repeat the last season, even if the history shows no pattern.
@@ -337,8 +306,8 @@ def _fewest_bars(method_l: str, horizon: int, seasonality: int, params: Dict[str
     """History below which a forecast is marked as unreliable."""
     season = _season_to_show(method_l, seasonality, params)
     if method_l == 'analog':
-        window_size, search_depth = analog_window(params)
-        return max(100, search_depth + analog_overhead_bars(window_size, horizon))
+        window = forecast_count("window_size", params.get("window_size", ANALOG_WINDOW), minimum=5)
+        return max(300, int(horizon) + 9 * window)
     if method_l == 'ensemble':
         if ensemble_mode(params) == 'rmse_weighted':
             cv_points, min_train = ensemble_cv_window(params, len(ensemble_members(params)), horizon)
@@ -359,10 +328,9 @@ def _calculate_lookback_bars(method_l: str, horizon: int, lookback: Optional[int
         return int(lookback)
     params = params or {}
     fewest = _fewest_bars(method_l, horizon, seasonality, params)
-    if method_l == 'analog':
-        return fewest
-    years = int(_HISTORY_YEARS * 365.25 * 86400 / TIMEFRAME_SECONDS[timeframe])
-    return max(fewest, min(_HISTORY_BARS, years), _HISTORY_SEASONS * _season_to_show(method_l, seasonality, params))
+    bars, years = (_ANALOG_BARS, _ANALOG_YEARS) if method_l == 'analog' else (_HISTORY_BARS, _HISTORY_YEARS)
+    recent = min(bars, int(years * 365.25 * 86400 / TIMEFRAME_SECONDS[timeframe]))
+    return max(fewest, recent, _HISTORY_SEASONS * _season_to_show(method_l, seasonality, params))
 
 
 def default_training_bars(
@@ -783,15 +751,6 @@ def build_training_context(
         raise ValueError(str(feature_error["error"]))
 
     p = _parse_kv_or_json(params)
-    if method_l == "analog":
-        from .methods.analog import validated_analog_params
-
-        p = validated_analog_params(p)
-        analog_error = _cap_analog_params_to_lookback(
-            p, lookback=lookback, horizon=int(horizon)
-        )
-        if analog_error is not None:
-            raise ValueError(str(analog_error["error"]))
     seasonality = _forecast_seasonality(p, timeframe)
     need = _calculate_lookback_bars(method_l, int(horizon), lookback, seasonality, timeframe, params=p)
     df, base_col, _ = _resolve_history_context(
@@ -2255,31 +2214,14 @@ def forecast_engine(  # noqa: C901
                 p = {key: value for key, value in p.items() if key != "ci_alpha"}
         except ValueError as exc:
             return {"error": str(exc), "error_code": "invalid_ci_alpha"}
-        if method_l == "analog":
-            from .methods.analog import validated_analog_params
-
-            try:
-                p = validated_analog_params(p)
-            except ValueError as ex:
-                return {
-                    "error": str(ex),
-                    "error_code": "invalid_analog_similarity_settings",
-                }
-            analog_error = _cap_analog_params_to_lookback(
-                p, lookback=lookback, horizon=int(horizon)
-            )
-            if analog_error is not None:
-                return analog_error
         try:
             seasonality = _forecast_seasonality(p, timeframe)
+            need = _calculate_lookback_bars(method_l, horizon, lookback, seasonality, timeframe, params=p)
         except ValueError as exc:
             return {"error": str(exc), "error_code": "invalid_forecast_window"}
 
         if method_l == 'seasonal_naive' and (not seasonality or seasonality <= 0):
             return {"error": "seasonal_naive requires a positive 'seasonality' in params or auto period"}
-
-        # Calculate lookback bars
-        need = _calculate_lookback_bars(method_l, horizon, lookback, seasonality, timeframe, params=p)
 
         # Fetch data (or reuse prefetched) and optional denoise
         try:

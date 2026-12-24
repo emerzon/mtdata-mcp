@@ -54,32 +54,21 @@ _FORECAST_PREFERRED_COLUMNS = ("y_hat", "mean", "median", "pred", "forecast")
 DEFAULT_NEURAL_SEED = 42
 
 
-def empirical_interval_support(
-    *, n_paths: int, effective_paths: float, alpha: float
-) -> Dict[str, Any]:
-    """Describe a minimum empirical-tail sample policy, not a coverage guarantee."""
-    if not math.isfinite(alpha) or not 0.0 < alpha < 1.0:
-        raise ValueError("alpha must be between 0 and 1.")
-    minimum = max(5, math.ceil(2.0 / alpha))
-    available = (
-        math.isfinite(effective_paths)
-        and n_paths >= minimum
-        and effective_paths >= minimum - 1e-9
-    )
-    support: Dict[str, Any] = {
-        "status": "available" if available else "unavailable",
-        "n_paths": int(n_paths),
-        "effective_paths": float(effective_paths),
-        "minimum_effective_paths": minimum,
-        "policy": "at_least_one_effective_path_per_tail",
-    }
-    if not available:
-        support["reason"] = (
-            f"Empirical intervals at alpha={alpha:g} require at least {minimum} "
-            f"effective paths; received {effective_paths:.6g} from {n_paths} paths. "
-            "Increase the path sample to obtain empirical intervals for this target."
-        )
-    return support
+def interval_from_paths(
+    paths: np.ndarray, alpha: Optional[float],
+) -> Tuple[Optional[Tuple[np.ndarray, np.ndarray]], Dict[str, Any]]:
+    """The middle ``1 - alpha`` of the paths at each step, or why there are too few for it."""
+    if alpha is None:
+        return None, {}
+    fewest = max(5, math.ceil(2 / alpha))
+    if len(paths) < fewest:
+        return None, {"ci_unavailable_reason": (
+            f"A {100 * (1 - alpha):g}% range needs at least {fewest} paths; there are {len(paths)}."
+        )}
+    lower, upper = np.quantile(paths, [alpha / 2, 1 - alpha / 2], axis=0)
+    return (lower, upper), {}
+
+
 _FORECAST_AUXILIARY_COLUMN_RE = re.compile(
     r"(?:^|[-_])(lo|low|lower|hi|high|upper|interval|quantile|fitted|residual|cutoff)(?:[-_].*)?$",
     re.IGNORECASE,

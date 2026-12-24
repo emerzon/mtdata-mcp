@@ -47,12 +47,6 @@ def test_simulation_count_controls_interval_availability(method, target, n_sims,
     np.testing.assert_array_equal(result.forecast, point_only.forecast)
     assert np.all(np.isfinite(result.forecast))
     assert result.forecast.shape == (3,)
-    support = result.metadata["ci_sample_support"]
-    assert support["status"] == ("available" if available else "unavailable")
-    assert support["basis"] == "simulation_draws"
-    assert support["n_paths"] == n_sims
-    assert support["effective_paths"] == float(n_sims)
-    assert support["minimum_effective_paths"] == minimum
     assert (result.ci_values is not None) == available
     if available:
         lower, upper = result.ci_values
@@ -61,7 +55,9 @@ def test_simulation_count_controls_interval_availability(method, target, n_sims,
         assert np.all(upper > lower)
         assert "ci_unavailable_reason" not in result.metadata
     else:
-        assert result.metadata["ci_unavailable_reason"] == support["reason"]
+        assert result.metadata["ci_unavailable_reason"].endswith(
+            f"needs at least {minimum} paths; there are {n_sims}."
+        )
     if method.name == "hmm_mc":
         assert result.metadata["warnings"] == [
             "HMM fit collapsed from 2 requested regimes to 1 fitted regimes."
@@ -86,7 +82,7 @@ def test_unrequested_or_invalid_alpha_does_not_claim_interval_support(method, ta
         params={"n_sims": 40, "quantity": quantity}, ci_alpha=alpha,
     )
     assert result.ci_values is None
-    assert "ci_sample_support" not in result.metadata
+    assert "ci_unavailable_reason" not in result.metadata
     assert np.all(np.isfinite(result.forecast))
 
 
@@ -100,4 +96,4 @@ def test_support_counts_returned_draws_instead_of_requested_draws(monkeypatch):
         params={"n_sims": 100}, ci_alpha=0.05,
     )
     assert result.ci_values is None
-    assert result.metadata["ci_sample_support"]["n_paths"] == 2
+    assert result.metadata["ci_unavailable_reason"].endswith("there are 2.")

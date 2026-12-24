@@ -16,6 +16,10 @@ _ZERO_PHASE_DENOISE_WARNING = (
 )
 
 
+# Bars that the analog method compares, unless its window_size says otherwise.
+ANALOG_WINDOW = 32
+
+
 def forecast_count(name: str, value: Any, *, minimum: int = 1, maximum: int = sys.maxsize) -> int:
     try:
         count = exact_integer(value)
@@ -24,18 +28,6 @@ def forecast_count(name: str, value: Any, *, minimum: int = 1, maximum: int = sy
     if not minimum <= count <= maximum:
         raise ValueError(f"{name} must be an integer between {minimum} and {maximum}.")
     return count
-
-
-def analog_window(params: Dict[str, Any]) -> tuple[int, int]:
-    return (
-        forecast_count("window_size", params.get("window_size", 64), minimum=5),
-        forecast_count("search_depth", params.get("search_depth", 5000)),
-    )
-
-
-def analog_overhead_bars(window_size: int, horizon: int) -> int:
-    """Bars beyond the candidate starts: pattern tail, observed future and disjoint query."""
-    return (2 * window_size) + horizon - 1
 
 
 def ensemble_members(params: Dict[str, Any]) -> List[str]:

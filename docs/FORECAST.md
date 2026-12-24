@@ -187,17 +187,14 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method mc_gbm 
 
 ### Analog Forecasting
 
-Finds historical windows similar to the current pattern and averages what happened next.
+Finds the past stretches that moved most like the latest one, and shows what happened next.
 
 ```bash
-mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method analog --params "window_size=64 top_k=20"
+mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method analog --ci-alpha 0.1
 ```
 
-**Parameters:**
-- `window_size`: Pattern length to match (default: 64 bars)
-- `search_depth`: How far back to search (default: 5000 bars)
-- `top_k`: Number of similar patterns to average (default: 20)
-- `metric`: Initial search metric (euclidean, cosine, correlation); use `refine_metric=dtw` for DTW re-ranking
+`best_matches` in the answer names the dates of the most similar stretches, so that you can
+look at them on a chart. See [Analog Forecasting](forecast/PATTERN_SEARCH.md#analog-forecasting).
 
 ---
 

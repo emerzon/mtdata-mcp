@@ -16,17 +16,13 @@ def test_pattern_imports_defer_optional_numerical_backends():
 
         import mtdata.core.patterns
 
-        assert "mtdata.utils.patterns" not in sys.modules
-        assert "stumpy" not in sys.modules
         assert "sklearn" not in sys.modules
         assert "umap" not in sys.modules
 
-        import mtdata.utils.patterns
         from mtdata.utils.dimred import list_dimred_methods
 
         methods = list_dimred_methods()
         assert isinstance(methods["pca"]["available"], bool)
-        assert "stumpy" not in sys.modules
         assert "sklearn" not in sys.modules
         assert "umap" not in sys.modules
         """
