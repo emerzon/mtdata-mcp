@@ -1185,10 +1185,6 @@ def forecast_models_list(
                     "Use forecast_train to create a model, or run forecast_list_methods "
                     "with profile=all and supports_training=true to inspect trainable methods."
                 )
-                out["actions"] = [
-                    "mtdata-cli forecast_list_methods --profile all --supports_training true",
-                    "mtdata-cli forecast_train --help",
-                ]
                 out["related_tools"] = [
                     "forecast_train",
                     "forecast_list_methods",

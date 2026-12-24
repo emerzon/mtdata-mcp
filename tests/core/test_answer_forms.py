@@ -197,6 +197,7 @@ def test_json_and_both_texts_say_the_same(monkeypatch, capsys, call):
         assert "error" not in answer.mcp_json
         assert_all_say_the_same(answer)
         assert names_that_cannot_be_selected(name, raw, answer) == []
+        assert not re.search(r"(?<![\w-])--[a-z]|mtdata-cli", answer.mcp_text)  # Only the command line knows these.
         if detail == "compact":
             assert len(answer.mcp_text) <= LONGEST.get(call, 3_000)
         if detail == "full":
