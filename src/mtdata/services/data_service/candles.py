@@ -1042,7 +1042,9 @@ def _fetch_rates_with_warmup(  # noqa: C901
             if exc.errno == errno.EINVAL:
                 return None, _MT5_INVALID_DATE_RANGE_ERROR
             raise
-        if rates is not None and len(rates) > 0:
+        if rates is None:
+            break
+        if len(rates) > 0:
             last_t = rates[-1]["time"]
             freshness_policy_bars = (
                 SANITY_BARS_TOLERANCE + int(not include_incomplete) if range_query else 1

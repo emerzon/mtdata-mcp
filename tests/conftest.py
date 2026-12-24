@@ -269,6 +269,8 @@ def pytest_runtest_setup(item):
     sys.modules["MetaTrader5"] = getattr(getattr(item, "module", None), "_mt5_stub", _DEFAULT_MT5_STUB)
     if "mtdata.utils.mt5" in sys.modules:
         sys.modules["mtdata.utils.mt5"].clear_mt5_timestamp_mode_cache()
+        # Waiting for a quote takes real time. Only the made-up terminal, which has its own time, sends new ones.
+        sys.modules["mtdata.utils.mt5"]._QUOTE_WATCH_SECONDS = 0.0
     _clear_scipy_lru_cache()
 
 

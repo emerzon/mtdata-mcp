@@ -626,7 +626,7 @@ class TestFetchCandlesIndicators(unittest.TestCase):
         mock_cfg,
     ):
         mock_cfg.get_time_offset_seconds.return_value = 0
-        mock_from.side_effect = [_make_rates(30, step=3600), None, _make_rates(60, step=3600)]
+        mock_from.side_effect = [_make_rates(30, step=3600), [], _make_rates(60, step=3600)]
 
         call_count = [0]
 

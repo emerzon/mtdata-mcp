@@ -825,8 +825,8 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
 
     @patch(_RATES_FROM)
     def test_retry_logic(self, mock_from):
-        """Retry returns data on second attempt."""
-        mock_from.side_effect = [None, _make_rates(5)]
+        """An empty answer can be the first one, before the terminal has loaded the history."""
+        mock_from.side_effect = [[], _make_rates(5)]
         with patch(f'{_DS}.FETCH_RETRY_DELAY', 0):
             result, err = _fetch_rates_with_warmup(
                 'EURUSD', 16385, 'H1', 5, 0, None, None,

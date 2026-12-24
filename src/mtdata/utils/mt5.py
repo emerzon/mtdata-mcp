@@ -18,7 +18,6 @@ from datetime import datetime, timedelta, timezone
 from functools import lru_cache, partial
 from types import SimpleNamespace
 from typing import Any, Dict, Iterable, Iterator, Optional, Tuple
-from uuid import uuid4
 
 from ..bootstrap.settings import mt5_config
 from ..shared.constants import DATA_POLL_INTERVAL, DATA_READY_TIMEOUT
@@ -63,16 +62,11 @@ class MT5TimestampConfigurationError(RuntimeError):
     """Raised when a live MT5 tick contradicts the broker timezone config."""
 
 
-def _safe_mt5_error_code(error: Any) -> str:
-    """Return the diagnostic code from ``last_error`` without logging its text."""
-    if (
-        isinstance(error, (tuple, list))
-        and error
-        and isinstance(error[0], int)
-        and not isinstance(error[0], bool)
-    ):
-        return str(error[0])
-    return "unknown"
+def _mt5_error_code(error: Any) -> Optional[int]:
+    """Return the number from ``last_error``. Its text can hold account details and must not be logged."""
+    if isinstance(error, (tuple, list)) and error and isinstance(error[0], int) and not isinstance(error[0], bool):
+        return error[0]
+    return None
 
 
 def _data_ready_timing() -> tuple[float, float]:
@@ -266,14 +260,32 @@ class MT5Adapter:
             rows = getattr(module, method_name)(symbol, *arguments(partial(_to_server_query_dt, mode=mode)))
         return _normalize_times_in_struct(rows, mode=mode)
 
+    def _copy_rates(self, method_name, symbol, arguments):
+        """Read bars, and again if that failed but may work now. Callers need not repeat it."""
+        attempt = 0
+        while True:
+            attempt += 1
+            with _mt5_lock:
+                _enforce_read_spacing()
+                rows = self._copy(method_name, symbol, arguments)
+                if rows is not None:
+                    return rows
+                code = _mt5_error_code(self.last_error())
+            logger.warning("event=mt5_read_failed operation=%s symbol=%s error_code=%s", method_name, symbol, code)
+            if attempt >= _attempts_worth_making(code):
+                return None
+            if mt5_connection.connected and not mt5_connection.is_connected():
+                mt5_connection._ensure_connection()
+            time.sleep(_READ_RETRY_DELAY * attempt)
+
     def copy_rates_from(self, symbol, timeframe, dt_from, count):
-        return self._copy("copy_rates_from", symbol, lambda raw: (timeframe, raw(dt_from), count))
+        return self._copy_rates("copy_rates_from", symbol, lambda raw: (timeframe, raw(dt_from), count))
 
     def copy_rates_range(self, symbol, timeframe, dt_from, dt_to):
-        return self._copy("copy_rates_range", symbol, lambda raw: (timeframe, raw(dt_from), raw(dt_to)))
+        return self._copy_rates("copy_rates_range", symbol, lambda raw: (timeframe, raw(dt_from), raw(dt_to)))
 
     def copy_rates_from_pos(self, symbol, timeframe, start_pos, count):
-        return self._copy("copy_rates_from_pos", symbol, lambda _raw: (timeframe, start_pos, count))
+        return self._copy_rates("copy_rates_from_pos", symbol, lambda _raw: (timeframe, start_pos, count))
 
     def copy_ticks_from(self, symbol, dt_from, count, flags):
         return self._copy("copy_ticks_from", symbol, lambda raw: (raw(dt_from), count, flags))
@@ -896,12 +908,7 @@ def _normalize_object_time_rows(rows: Any, *, mode: str = _MT5_TIMESTAMP_MODE_NA
     return (list if isinstance(rows, list) else tuple)(_normalize_object_times(row, mode=mode) for row in rows)
 
 
-# ---------------------------------------------------------------------------
-# Read-operation retry & rate-budget helpers
-# ---------------------------------------------------------------------------
-
-_MT5_READ_MAX_RETRIES = 2        # 3 total attempts for read-only calls
-_MT5_READ_BASE_DELAY = 0.5      # exponential backoff base (seconds)
+_READ_RETRY_DELAY = 0.5
 _MT5_READ_MIN_SPACING = 0.05    # minimum seconds between consecutive reads
 _mt5_last_read_ts: float = 0.0  # monotonic timestamp of last read call
 
@@ -916,159 +923,29 @@ def _enforce_read_spacing() -> None:
     _mt5_last_read_ts = time.monotonic()
 
 
-def _recover_dropped_read_connection(
-    *,
-    read_id: Optional[str] = None,
-    operation: Optional[str] = None,
-    symbol: Optional[str] = None,
-    attempt: Optional[int] = None,
-    max_attempts: Optional[int] = None,
-) -> bool:
-    """Reconnect a session that was established before an MT5 read failed."""
-    connection = globals().get("mt5_connection")
-    if connection is None or not bool(getattr(connection, "connected", False)):
-        return False
-    try:
-        if connection.is_connected():
-            return False
-        logger.warning(
-            "event=mt5_read_reconnect read_id=%s operation=%s symbol=%s "
-            "attempt=%s max_attempts=%s",
-            read_id,
-            operation,
-            symbol,
-            attempt,
-            max_attempts,
-        )
-        return bool(connection._ensure_connection())
-    except Exception as exc:
-        logger.warning(
-            "event=mt5_read_reconnect_failed read_id=%s operation=%s symbol=%s "
-            "attempt=%s max_attempts=%s error=%s",
-            read_id,
-            operation,
-            symbol,
-            attempt,
-            max_attempts,
-            exc,
-        )
-        return False
-
-
-def _mt5_read_with_retry(
-    fn,
-    *args,
-    max_retries: int = _MT5_READ_MAX_RETRIES,
-    operation: Optional[str] = None,
-    symbol: Optional[str] = None,
-):
-    """Execute a read-only MT5 operation with bounded retry and backoff.
-
-    Only for **idempotent** read calls (``copy_rates_*``, ``copy_ticks_*``).
-    Write operations (``order_send``, ``symbol_select``, market-book lifecycle)
-    must **never** use this helper — duplicate execution would be dangerous.
-
-    Returns the first non-``None`` result, or ``None`` if all attempts fail.
-    """
-    max_attempts = max_retries + 1
-    operation_name = str(operation or getattr(fn, "__name__", "mt5_read"))
-    read_id: Optional[str] = None
-    for attempt in range(max_attempts):
-        with _mt5_lock:
-            _enforce_read_spacing()
-            result = fn(*args)
-        if result is not None:
-            return result
-        if attempt < max_retries:
-            if read_id is None:
-                read_id = uuid4().hex[:12]
-            attempt_number = attempt + 1
-            _recover_dropped_read_connection(
-                read_id=read_id,
-                operation=operation_name,
-                symbol=symbol,
-                attempt=attempt_number,
-                max_attempts=max_attempts,
-            )
-            delay = _MT5_READ_BASE_DELAY * (2 ** attempt)
-            logger.warning(
-                "event=mt5_read_retry read_id=%s operation=%s symbol=%s "
-                "attempt=%d max_attempts=%d delay_seconds=%.1f",
-                read_id,
-                operation_name,
-                symbol,
-                attempt_number,
-                max_attempts,
-                delay,
-            )
-            time.sleep(delay)
-    if read_id is None:
-        read_id = uuid4().hex[:12]
-    logger.warning(
-        "event=mt5_read_exhausted read_id=%s operation=%s symbol=%s attempts=%d",
-        read_id,
-        operation_name,
-        symbol,
-        max_attempts,
-    )
-    return None
+def _attempts_worth_making(error_code: Optional[int]) -> int:
+    """Tell how often to try a read that failed with this code of MetaTrader."""
+    if error_code is not None and error_code <= -10_000:
+        return 3  # The terminal could not be reached. It may come back.
+    if error_code in {-2, -3, -5, -6, -7}:
+        return 1  # Wrong parameters, memory, version, login, unsupported: it would fail again.
+    return 2  # The cause is unclear. The terminal may have started to download the history.
 
 
 def _mt5_copy_rates_from(symbol: str, timeframe, to_dt_utc: datetime, count: int):
-    dt_srv = _to_server_query_dt(to_dt_utc)
-    data = _mt5_read_with_retry(
-        mt5.copy_rates_from,
-        symbol,
-        timeframe,
-        dt_srv,
-        count,
-        operation="copy_rates_from",
-        symbol=symbol,
-    )
-    return _normalize_times_in_struct(data)
+    return mt5.copy_rates_from(symbol, timeframe, to_dt_utc, count)
 
 
 def _mt5_copy_rates_range(symbol: str, timeframe, from_dt_utc: datetime, to_dt_utc: datetime):
-    dt_from = _to_server_query_dt(from_dt_utc)
-    dt_to = _to_server_query_dt(to_dt_utc)
-    data = _mt5_read_with_retry(
-        mt5.copy_rates_range,
-        symbol,
-        timeframe,
-        dt_from,
-        dt_to,
-        operation="copy_rates_range",
-        symbol=symbol,
-    )
-    return _normalize_times_in_struct(data)
+    return mt5.copy_rates_range(symbol, timeframe, from_dt_utc, to_dt_utc)
 
 
 def _mt5_copy_rates_from_pos(symbol: str, timeframe, start_pos: int, count: int):
-    data = _mt5_read_with_retry(
-        mt5.copy_rates_from_pos,
-        symbol,
-        timeframe,
-        start_pos,
-        count,
-        operation="copy_rates_from_pos",
-        symbol=symbol,
-    )
-    return _normalize_times_in_struct(data)
+    return mt5.copy_rates_from_pos(symbol, timeframe, start_pos, count)
 
 
 def _mt5_copy_ticks_range(symbol: str, from_dt_utc: datetime, to_dt_utc: datetime, flags: int):
-    dt_from = _to_server_query_dt(from_dt_utc)
-    dt_to = _to_server_query_dt(to_dt_utc)
-    data = _mt5_read_with_retry(
-        mt5.copy_ticks_range,
-        symbol,
-        dt_from,
-        dt_to,
-        flags,
-        operation="copy_ticks_range",
-        symbol=symbol,
-    )
-    return _normalize_times_in_struct(data)
+    return mt5.copy_ticks_range(symbol, from_dt_utc, to_dt_utc, flags)
 
 
 def _forget_terminal() -> None:
@@ -1223,7 +1100,7 @@ class MT5Connection:
                         logger.error(
                             "Failed to initialize MT5 with configured credentials "
                             "(error_code=%s)",
-                            _safe_mt5_error_code(mt5.last_error()),
+                            _mt5_error_code(mt5.last_error()),
                         )
                         self.last_error = _MT5_CONNECTION_FAILURE_MESSAGE
                         return False
@@ -1245,7 +1122,7 @@ class MT5Connection:
                     if not mt5.initialize(timeout=timeout_ms):
                         logger.error(
                             "Failed to initialize MT5 (error_code=%s)",
-                            _safe_mt5_error_code(mt5.last_error()),
+                            _mt5_error_code(mt5.last_error()),
                         )
                         self.last_error = _MT5_CONNECTION_FAILURE_MESSAGE
                         return False

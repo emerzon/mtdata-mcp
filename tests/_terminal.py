@@ -128,6 +128,7 @@ class Terminal(ModuleType):
         monkeypatch.setattr(mt5, "mt5_connection", mt5.MT5Connection())
         monkeypatch.setattr(mt5.mt5_service, "connection", mt5.mt5_connection)
         monkeypatch.setattr(mt5, "_mt5_last_read_ts", 0.0)
+        monkeypatch.setattr(mt5, "_QUOTE_WATCH_SECONDS", 3.0)
         mt5.clear_mt5_timestamp_mode_cache()
         mt5.clear_symbol_info_cache()
         return self

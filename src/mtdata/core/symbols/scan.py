@@ -552,7 +552,9 @@ def _market_scan_completed_rates(
             ),
             now_epoch=now_epoch,
         )
-        if refreshed is None or len(refreshed) < 1:
+        if refreshed is None:
+            break
+        if len(refreshed) < 1:
             continue
         saw_refresh = True
         rates = refreshed

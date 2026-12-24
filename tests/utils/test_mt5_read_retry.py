@@ -1,170 +1,92 @@
-"""Tests for _mt5_read_with_retry and _enforce_read_spacing helpers."""
+"""How often bars are read, and how fast one after another."""
 
 from __future__ import annotations
 
-import re
 import threading
 import time
-from unittest.mock import MagicMock, patch
+from types import SimpleNamespace
+from unittest.mock import patch
 
+import pytest
+
+from mtdata.services.data_service import fetch_history_frame
 from mtdata.utils import mt5 as mt5_mod
+from tests._terminal import HOUR, Terminal
 
 
-class TestMt5ReadWithRetry:
-    """Verify bounded retry, backoff, and exhaustion behaviour."""
+@pytest.fixture
+def terminal(monkeypatch):
+    """A terminal that fails to answer any request for bars."""
+    terminal = Terminal("2026-12-08 13:20").add("EURUSD")
+    terminal.add_bars("EURUSD", terminal.TIMEFRAME_H1, [terminal.now - age * HOUR for age in range(60)])
+    terminal.install(monkeypatch, server_tz="America/New_York+7")
+    terminal.reads, terminal.failures = 0, 1000
+    answer = terminal.copy_rates_from
 
-    def test_returns_immediately_on_first_success(self):
-        fn = MagicMock(return_value=[1, 2, 3])
-        result = mt5_mod._mt5_read_with_retry(fn, "a", "b", max_retries=2)
-        assert result == [1, 2, 3]
-        assert fn.call_count == 1
+    def copy_rates_from(*args):
+        terminal.reads += 1
+        return answer(*args) if terminal.reads > terminal.failures else None
 
-    def test_retries_on_none_then_succeeds(self):
-        fn = MagicMock(side_effect=[None, [4, 5]])
-        with patch.object(mt5_mod, "_MT5_READ_BASE_DELAY", 0.001):
-            result = mt5_mod._mt5_read_with_retry(fn, "x", max_retries=2)
-        assert result == [4, 5]
-        assert fn.call_count == 2
+    terminal.copy_rates_from = copy_rates_from
+    return terminal
 
-    def test_reconnects_dropped_session_before_retry(self):
-        fn = MagicMock(side_effect=[None, [4, 5]])
-        connection = MagicMock(connected=True)
-        connection.is_connected.return_value = False
-        connection._ensure_connection.return_value = True
 
-        with (
-            patch.object(mt5_mod, "mt5_connection", connection),
-            patch.object(mt5_mod, "_MT5_READ_BASE_DELAY", 0.001),
-        ):
-            result = mt5_mod._mt5_read_with_retry(fn, max_retries=1)
+@pytest.mark.parametrize(("error", "reads", "pauses"), [
+    (-2, 1, 0.0),  # wrong parameters
+    (1, 2, 0.5),  # no error is named, the history may be loading
+    (-4, 2, 0.5),  # no history
+    (-10_004, 3, 1.5),  # the terminal cannot be reached
+])
+def test_a_failed_read_is_repeated_only_if_that_can_help(terminal, error, reads, pauses):
+    terminal.last_error = lambda: (error, "a text")
+    mt5_mod.mt5.symbol_info("EURUSD")
+    started = terminal.now
 
-        assert result == [4, 5]
-        connection._ensure_connection.assert_called_once_with()
+    assert mt5_mod.mt5.copy_rates_from("EURUSD", terminal.TIMEFRAME_H1, terminal.now, 5) is None
+    assert terminal.reads == reads
+    assert terminal.now - started == pytest.approx(pauses, abs=0.2)
 
-    def test_reconnect_logs_share_structured_read_context(self, caplog):
-        fn = MagicMock(side_effect=[None, [4, 5]])
-        connection = MagicMock(connected=True)
-        connection.is_connected.return_value = False
-        connection._ensure_connection.return_value = True
 
-        with (
-            patch.object(mt5_mod, "mt5_connection", connection),
-            patch.object(mt5_mod, "_MT5_READ_BASE_DELAY", 0.001),
-            caplog.at_level("WARNING", logger="mtdata.utils.mt5"),
-        ):
-            result = mt5_mod._mt5_read_with_retry(
-                fn,
-                max_retries=1,
-                operation="copy_rates_from",
-                symbol="EURUSD",
-            )
+def test_the_history_loader_adds_no_attempts_of_its_own(terminal):
+    with pytest.raises(RuntimeError, match="Failed to get rates"):
+        fetch_history_frame("EURUSD", "H1", 5)
+    assert terminal.reads == 2
 
-        assert result == [4, 5]
-        reconnect = next(
-            record.message
-            for record in caplog.records
-            if "event=mt5_read_reconnect " in record.message
-        )
-        retry = next(
-            record.message
-            for record in caplog.records
-            if "event=mt5_read_retry " in record.message
-        )
-        reconnect_id = re.search(r"read_id=([0-9a-f]{12})", reconnect)
-        retry_id = re.search(r"read_id=([0-9a-f]{12})", retry)
-        assert reconnect_id is not None
-        assert retry_id is not None
-        assert reconnect_id.group(1) == retry_id.group(1)
-        assert "operation=copy_rates_from" in reconnect
-        assert "symbol=EURUSD" in reconnect
-        assert "attempt=1 max_attempts=2" in retry
 
-    def test_does_not_reinitialize_when_session_remains_connected(self):
-        fn = MagicMock(side_effect=[None, [4, 5]])
-        connection = MagicMock(connected=True)
-        connection.is_connected.return_value = True
+def test_the_second_attempt_can_succeed(terminal):
+    terminal.failures = 1
+    assert len(fetch_history_frame("EURUSD", "H1", 5)) == 5
 
-        with (
-            patch.object(mt5_mod, "mt5_connection", connection),
-            patch.object(mt5_mod, "_MT5_READ_BASE_DELAY", 0.001),
-        ):
-            result = mt5_mod._mt5_read_with_retry(fn, max_retries=1)
 
-        assert result == [4, 5]
-        connection._ensure_connection.assert_not_called()
+def test_a_lost_session_is_connected_again_before_the_next_attempt(terminal):
+    mt5_mod.mt5_connection._ensure_connection()
+    terminal.failures, terminal.connected = 1, False
 
-    def test_returns_none_after_all_retries_exhausted(self):
-        fn = MagicMock(return_value=None)
-        with patch.object(mt5_mod, "_MT5_READ_BASE_DELAY", 0.001):
-            result = mt5_mod._mt5_read_with_retry(fn, max_retries=2)
-        assert result is None
-        assert fn.call_count == 3  # initial + 2 retries
+    assert len(mt5_mod.mt5.copy_rates_from("EURUSD", terminal.TIMEFRAME_H1, terminal.now, 5)) == 5
+    assert terminal.calls.count("initialize") == 2
 
-    def test_zero_retries_means_single_attempt(self):
-        fn = MagicMock(return_value=None)
-        result = mt5_mod._mt5_read_with_retry(fn, max_retries=0)
-        assert result is None
-        assert fn.call_count == 1
 
-    def test_passes_all_positional_args(self):
-        fn = MagicMock(return_value="ok")
-        mt5_mod._mt5_read_with_retry(fn, 1, "two", 3.0, max_retries=0)
-        fn.assert_called_once_with(1, "two", 3.0)
+def test_concurrent_reads_respect_minimum_spacing():
+    read_at: list[float] = []
+    module = SimpleNamespace(copy_rates_from_pos=lambda *_args: read_at.append(time.monotonic()) or [])
 
-    def test_backoff_increases_with_attempts(self):
-        """Verify exponential sleep durations across retries."""
-        fn = MagicMock(side_effect=[None, None, "ok"])
-        sleeps: list[float] = []
-        original_sleep = time.sleep
+    with (
+        patch.object(mt5_mod.MT5Adapter, "_module", lambda _self: module),
+        patch.object(mt5_mod, "_terminal_mode", return_value="native_utc"),
+        patch.object(mt5_mod, "_MT5_READ_MIN_SPACING", 0.02),
+    ):
+        threads = [
+            threading.Thread(target=mt5_mod.MT5Adapter().copy_rates_from_pos, args=("EURUSD", 1, 0, 5))
+            for _ in range(3)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
 
-        def _capture_sleep(duration: float):
-            sleeps.append(duration)
-            # Actually sleep only tiny amount to keep test fast
-            original_sleep(0.001)
-
-        with (
-            patch.object(mt5_mod, "_MT5_READ_BASE_DELAY", 1.0),
-            patch.object(mt5_mod, "_MT5_READ_MIN_SPACING", 0.0),
-            patch("time.sleep", _capture_sleep),
-        ):
-            mt5_mod._mt5_read_with_retry(fn, max_retries=2)
-
-        # After 1st failure: delay = 1.0 * 2^0 = 1.0
-        # After 2nd failure: delay = 1.0 * 2^1 = 2.0
-        assert len(sleeps) == 2
-        assert sleeps[0] == 1.0
-        assert sleeps[1] == 2.0
-
-    def test_concurrent_reads_respect_minimum_spacing(self):
-        call_times: list[float] = []
-        results: list[str] = []
-
-        def _fn(label: str) -> str:
-            call_times.append(time.monotonic())
-            return label
-
-        with patch.object(mt5_mod, "_MT5_READ_MIN_SPACING", 0.02):
-            mt5_mod._mt5_last_read_ts = 0.0
-            threads = [
-                threading.Thread(
-                    target=lambda value=value: results.append(
-                        mt5_mod._mt5_read_with_retry(_fn, value, max_retries=0)
-                    )
-                )
-                for value in ("a", "b", "c")
-            ]
-            for thread in threads:
-                thread.start()
-            for thread in threads:
-                thread.join()
-
-        assert sorted(results) == ["a", "b", "c"]
-        ordered = sorted(call_times)
-        min_gap = min(
-            ordered[idx] - ordered[idx - 1]
-            for idx in range(1, len(ordered))
-        )
-        assert min_gap >= 0.015
+    read_at.sort()
+    assert len(read_at) == 3
+    assert min(later - earlier for earlier, later in zip(read_at, read_at[1:])) >= 0.015
 
 
 class TestEnforceReadSpacing:
@@ -191,68 +113,6 @@ class TestEnforceReadSpacing:
         with patch.object(mt5_mod, "_MT5_READ_MIN_SPACING", 0.0):
             mt5_mod._enforce_read_spacing()
         assert mt5_mod._mt5_last_read_ts > 0.0
-
-
-class TestCopyFunctionsUseRetry:
-    """Confirm _mt5_copy_* wrappers delegate through _mt5_read_with_retry."""
-
-    def test_copy_rates_from_retries_on_none(self):
-        from datetime import datetime, timezone
-
-        with (
-            patch.object(mt5_mod.mt5, "copy_rates_from", side_effect=[None, "data"]),
-            patch.object(mt5_mod, "_to_server_query_dt", return_value=datetime(2026, 1, 1)),
-            patch.object(mt5_mod, "_normalize_times_in_struct", side_effect=lambda x: x),
-            patch.object(mt5_mod, "_MT5_READ_BASE_DELAY", 0.001),
-            patch.object(mt5_mod, "_MT5_READ_MIN_SPACING", 0.0),
-        ):
-            result = mt5_mod._mt5_copy_rates_from("EURUSD", 16408, datetime(2026, 1, 1, tzinfo=timezone.utc), 100)
-        assert result == "data"
-
-    def test_copy_rates_range_retries_on_none(self):
-        from datetime import datetime, timezone
-
-        with (
-            patch.object(mt5_mod.mt5, "copy_rates_range", side_effect=[None, "data"]),
-            patch.object(mt5_mod, "_to_server_query_dt", return_value=datetime(2026, 1, 1)),
-            patch.object(mt5_mod, "_normalize_times_in_struct", side_effect=lambda x: x),
-            patch.object(mt5_mod, "_MT5_READ_BASE_DELAY", 0.001),
-            patch.object(mt5_mod, "_MT5_READ_MIN_SPACING", 0.0),
-        ):
-            result = mt5_mod._mt5_copy_rates_range(
-                "EURUSD", 16408,
-                datetime(2026, 1, 1, tzinfo=timezone.utc),
-                datetime(2026, 1, 2, tzinfo=timezone.utc),
-            )
-        assert result == "data"
-
-    def test_copy_rates_from_pos_retries_on_none(self):
-        with (
-            patch.object(mt5_mod.mt5, "copy_rates_from_pos", side_effect=[None, "data"]),
-            patch.object(mt5_mod, "_normalize_times_in_struct", side_effect=lambda x: x),
-            patch.object(mt5_mod, "_MT5_READ_BASE_DELAY", 0.001),
-            patch.object(mt5_mod, "_MT5_READ_MIN_SPACING", 0.0),
-        ):
-            result = mt5_mod._mt5_copy_rates_from_pos("EURUSD", 16408, 0, 100)
-        assert result == "data"
-
-    def test_copy_ticks_range_retries_on_none(self):
-        from datetime import datetime, timezone
-
-        with (
-            patch.object(mt5_mod.mt5, "copy_ticks_range", side_effect=[None, "data"]),
-            patch.object(mt5_mod, "_to_server_query_dt", return_value=datetime(2026, 1, 1)),
-            patch.object(mt5_mod, "_normalize_times_in_struct", side_effect=lambda x: x),
-            patch.object(mt5_mod, "_MT5_READ_BASE_DELAY", 0.001),
-            patch.object(mt5_mod, "_MT5_READ_MIN_SPACING", 0.0),
-        ):
-            result = mt5_mod._mt5_copy_ticks_range(
-                "EURUSD",
-                datetime(2026, 1, 1, tzinfo=timezone.utc),
-                datetime(2026, 1, 2, tzinfo=timezone.utc),
-                1,
-            )
-        assert result == "data"
 
 
 class TestSymbolCandlePriceBasis:
