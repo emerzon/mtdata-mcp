@@ -39,6 +39,12 @@ def test_an_unknown_index_never_promises_shares(market, provider):
     assert _terms(market, provider, "^BKX", root="BKX") == (100, None, None, None)
 
 
+def test_the_spelling_of_an_index_is_enough(market):
+    market.yahoo_quote = {"quoteType": None}
+
+    assert _terms(market, "yahoo", "^BKX", root="BKX") == (100, None, None, None)
+
+
 @pytest.mark.parametrize("size, root, multiplier, status", [
     (100, None, 100, "standard"),
     (10, None, 10, "from_provider"),

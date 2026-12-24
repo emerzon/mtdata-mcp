@@ -54,14 +54,14 @@ def test_each_provider_gets_its_own_spelling(market, symbol, yahoo, tradier):
     asked = {request.params.get("symbol") or request.params["symbols"] for request in market.asked("tradier")}
     assert asked == {tradier}
     assert result["symbol"] == symbol
-    assert result.get("provider_symbol", symbol) == tradier
+    assert result.get("provider_symbol") == (tradier if tradier != symbol else None)
 
     # The spelling also changes when Yahoo steps in.
     market.fails["tradier"] = answer("broken", 500)
     result = get_options_expirations(symbol)
     assert market.asked("yahoo")[-1].path.endswith(f"/{yahoo}")
     assert result["symbol"] == symbol
-    assert result.get("provider_symbol", symbol) == yahoo
+    assert result.get("provider_symbol") == (yahoo if yahoo != symbol else None)
 
 
 def _busy(market, times, status=429, **headers):
@@ -92,6 +92,14 @@ def test_nobody_waits_longer_than_five_seconds(market, monkeypatch, wait, told):
     assert result["error_code"] == "options_provider_rate_limit"
     assert result.get("retry_after_seconds") == told
     assert sum(market.pauses) <= 5.0
+
+
+def test_a_provider_that_is_down_can_say_for_how_long(market):
+    _busy(market, 9, 503, Retry_After="120")
+
+    result = get_options_expirations("AAPL")
+
+    assert (result["error_code"], result["retry_after_seconds"]) == ("options_provider_unavailable", 120)
 
 
 def test_yahoo_requests_are_a_second_apart(market, monkeypatch):
@@ -143,3 +151,6 @@ def test_without_a_crumb_the_request_ends_as_refused(market, crumb):
 
     assert result["error_code"] == "options_provider_auth"
     assert "Tradier" in result["remediation"]
+    # What Yahoo sent instead of a crumb is not sent back.
+    get_options_expirations("AAPL")
+    assert all("crumb" not in request.params for request in market.requests)

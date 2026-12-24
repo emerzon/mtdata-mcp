@@ -35,6 +35,7 @@ def test_each_kind_of_failure_has_its_code_and_plain_words(market, ask, failure,
     assert result["error_code"] == code
     assert words in result["error"]
     assert result["remediation"]
+    assert "provider_attempts" not in result
     # The address holds a session value of Yahoo.
     assert "http" not in json.dumps(result).replace("(HTTP", "").lower()
     assert "crumb" not in json.dumps(result)

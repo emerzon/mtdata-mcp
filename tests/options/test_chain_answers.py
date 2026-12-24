@@ -136,6 +136,29 @@ def test_the_short_answer_tells_common_facts_once(market):
     assert full["units"]["vega_per_vol_point"]
 
 
+def test_a_single_contract_keeps_its_facts_to_itself(market):
+    chain = _chain(limit=1)
+
+    assert "shared_contract_status" not in chain
+    assert chain["options"][0]["exercise_style"] == "american"
+
+
+def test_the_verdict_is_about_the_contracts_that_are_shown(market):
+    market.use("tradier", "key")
+    market.chains["2026-12-18"] = [contract("call", 230.0), contract("call", 240.0, bid=0.0)]
+
+    assert [_chain(limit=1, offset=offset)["option_chain_quality"] for offset in (0, 1)] == ["live_usable", "unusable"]
+
+
+def test_the_short_answer_leaves_out_where_the_data_come_from(market):
+    market.use("tradier", None)
+    short, full = _chain(), _chain(detail="full")
+
+    assert full["provider_attempts"]
+    assert not {"provider_attempts", "retrieved_at", "underlying_price_source"} & short.keys()
+    assert set(short["underlying_quote"]) == {"market_state", "is_delayed", "delay_seconds"}
+
+
 def test_the_default_page_is_short_unless_details_are_wanted(market):
     market.chains["2026-12-18"] = [contract(side, float(k)) for k in range(100, 350) for side in ("call", "put")]
 
