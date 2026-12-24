@@ -63,7 +63,6 @@ def training_context(
     df: pd.DataFrame,
     series: pd.Series,
     base_col: str,
-    quantity: str,
     window: Dict[str, Any],
     lookback_bars: int,
     exog: Optional[np.ndarray] = None,
@@ -74,7 +73,7 @@ def training_context(
     dimred_params: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """What a model depends on besides the settings of its method."""
-    context = {
+    return {
         # Asked for, not received: a missing bar makes no other model.
         "lookback_bars": int(lookback_bars),
         "target_points": int(len(series)),
@@ -88,10 +87,6 @@ def training_context(
         "exog_columns": int(exog.shape[1]) if exog is not None and exog.ndim > 1 else 0,
         "training_window_mode": window["mode"],
     }
-    transform = str((target_spec or {}).get("transform") or "").strip().lower()
-    if quantity == "return" or transform in {"log", "log_return", "pct", "pct_change", "return"}:
-        context["invalid_target_value_policy"] = "mask_v1"
-    return context
 
 
 def training_spec(
@@ -111,7 +106,7 @@ def training_spec(
 ) -> TrainingSpec:
     """Describe a training. ``preparation`` is what ``training_context`` needs to know in addition."""
     params = {**params, "quantity": quantity}
-    context = training_context(series=series, quantity=quantity, window=window, exog=exog, **preparation)
+    context = training_context(series=series, window=window, exog=exog, **preparation)
     fingerprint = forecaster.training_fingerprint(
         horizon=horizon,
         seasonality=seasonality,

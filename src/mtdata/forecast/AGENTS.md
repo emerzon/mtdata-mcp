@@ -73,6 +73,8 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 | `training.py` | What a training learns from, and the identity of the model. `forecast_generate`, `forecast_train` and the workers share it |
 | `job_store.py` | List of the training jobs of all programs (`MTDATA_FORECAST_JOBS_DB`). A job belongs to the program that submitted it |
 | `task_manager.py` | Trainings of this program: queue, one process per training, time limit, cancellation |
+| `model_store.py` | Trained models on disk, which all programs share (`MTDATA_MODEL_STORE`) |
+| `model_cache.py` | Large pretrained models in the memory of this program |
 | `target_builder.py` | Forecast target construction |
 | `series_traits.py` | Whether a history wanders like prices, and whether it repeats itself after a season |
 
