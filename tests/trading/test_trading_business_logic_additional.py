@@ -433,7 +433,7 @@ def test_run_trade_place_logs_finish_event(caplog):
     assert result["success"] is True
     assert result["order_id"] == 7
     assert result["guardrails_enabled"] is False
-    assert any("without configured trade guardrails" in warning for warning in result["warnings"])
+    assert [warning["code"] for warning in result["warnings"]] == ["guardrails_not_configured"]
     assert any(
         "event=finish operation=trade_place success=True" in record.message
         for record in caplog.records

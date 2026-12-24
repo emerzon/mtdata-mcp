@@ -83,6 +83,23 @@ def test_text_tells_a_working_limit_order_from_a_filled_one(terminal):
     assert "\nprice:" not in text
 
 
+def test_an_order_without_protection_says_so_in_codes():
+    """The made-up broker fills the order, but shows no position for it."""
+    answer = json_answer("trade_place", **CANDIDATE, order_type="BUY", volume=0.1, dry_run=False)
+
+    assert [warning["code"] for warning in answer["warnings"]] == [
+        "protection_unverified", "auto_close_failed", "guardrails_not_configured",
+    ]
+    assert all(warning["message"] for warning in answer["warnings"])
+
+
+def test_a_warning_without_a_code_of_its_own_gets_none():
+    answer = json_answer("trade_place", **CANDIDATE, order_type="BUY", volume=0.1, dry_run=True)
+
+    assert answer["warnings"][0]["message"].startswith("Dry run only.")
+    assert all("code" not in warning for warning in answer["warnings"])
+
+
 def test_text_shows_the_verdict_and_the_levels_of_a_risk_check():
     text = text_answer("trade_risk_analyze", **CANDIDATE, direction="long", entry=1.07, sizing=SIZING)
 

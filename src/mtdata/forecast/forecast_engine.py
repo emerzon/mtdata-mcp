@@ -2391,14 +2391,10 @@ def forecast_engine(  # noqa: C901
                 if key != "warning"
             }
         )
-        sample_warning = sample_quality.get("warning")
-        if sample_warning:
-            warnings = result.get("warnings")
-            if not isinstance(warnings, list):
-                warnings = []
-            if sample_warning not in warnings:
-                warnings.append(str(sample_warning))
-            result["warnings"] = warnings
+        if sample_warning := sample_quality.get("warning"):
+            result["warnings"] = [
+                *(result.get("warnings") or []), {"code": "history_too_short", "message": sample_warning},
+            ]
         if broker_time_check_result and broker_time_check_result.get("status") == "misaligned":
             warning_text = str(broker_time_check_result.get("warning") or "").strip()
             if warning_text:

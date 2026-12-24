@@ -328,15 +328,13 @@ def _round_optional_number(value: Any, digits: int) -> Optional[float]:
     return round_finite(value, digits, on_invalid="none")
 
 
-def _coerce_warning_list(value: Any) -> List[str]:
-    if isinstance(value, list):
-        return [str(item) for item in value if str(item).strip()]
-    if value is None:
-        return []
-    if isinstance(value, str):
-        text = value.strip()
-        return [text] if text else []
-    return [str(value)]
+def _add_warning(result: Dict[str, Any], code: str, message: str) -> None:
+    """Add a warning to which a program has to react, unless the result has one with this code."""
+    warnings = result.get("warnings") or []
+    warnings = [warnings] if isinstance(warnings, str) else list(warnings)
+    if not any(isinstance(item, dict) and item.get("code") == code for item in warnings):
+        warnings.append({"code": code, "message": message})
+    result["warnings"] = warnings
 
 
 def _trade_row_to_dict(row: Any) -> Dict[str, Any]:
@@ -543,19 +541,13 @@ def _attach_live_guardrail_status(
     out["guardrails_enabled"] = enabled
     if enabled:
         return out
-    warning = (
+    _add_warning(
+        out,
+        "guardrails_not_configured",
         "Live trade submitted without configured trade guardrails. Set "
         "MTDATA_TRADE_GUARDRAILS_ENABLED=1 and configure symbol, volume, or "
-        "risk limits to enable pre-trade protection."
+        "risk limits to enable pre-trade protection.",
     )
-    warnings_out = (
-        [str(item).strip() for item in out.get("warnings", []) if str(item).strip()]
-        if isinstance(out.get("warnings"), list)
-        else []
-    )
-    if warning not in warnings_out:
-        warnings_out.append(warning)
-    out["warnings"] = warnings_out
     return out
 
 

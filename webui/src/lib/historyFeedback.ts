@@ -21,7 +21,7 @@ export function responseWarningMessages(
 ): string[] {
   const messages: string[] = []
   for (const warning of response?.warnings ?? []) {
-    if (typeof warning !== 'string' && ignoredCodes.has(warning.code)) continue
+    if (typeof warning !== 'string' && ignoredCodes.has(warning.code ?? '')) continue
     const message = warningText(warning)
     if (message) messages.push(`${prefix}: ${message}`)
   }

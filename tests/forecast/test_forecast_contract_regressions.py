@@ -250,7 +250,7 @@ def test_explicit_lookback_shortfall_degrades_forecast_reliability() -> None:
     assert result["method_history_shortfall_bars"] == 55
     assert result["lookback_satisfied"] is False
     assert result["lookback_shortfall_bars"] == 55
-    assert any("45 of 100 bars" in warning for warning in result["warnings"])
+    assert any("45 of 100 bars" in warning["message"] for warning in result["warnings"])
 
 
 def test_thin_theta_history_reports_method_minimum_in_compact_fields() -> None:
@@ -284,7 +284,7 @@ def test_thin_theta_history_reports_method_minimum_in_compact_fields() -> None:
     ]
     assert result["diagnostics"]["history_fetch_bars_requested"] == 40
     assert result["diagnostics"]["minimum_history_bars_requested"] == 300
-    assert any("minimum history is 300 bars" in warning for warning in result["warnings"])
+    assert any("minimum history is 300 bars" in warning["message"] for warning in result["warnings"])
 
 
 def test_historical_range_uses_information_cutoff_for_target_states() -> None:

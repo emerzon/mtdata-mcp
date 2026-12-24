@@ -224,7 +224,7 @@ class _ProtectionOutcome(TypedDict, total=False):
     position_ticket_resolution: Optional[Dict[str, Any]]
     protection_status: str
     sl_tp_result: Dict[str, Any]
-    warnings: List[str]
+    warnings: List[Dict[str, str]]
 
 
 def _attach_post_fill_protection(  # noqa: C901
@@ -247,7 +247,7 @@ def _attach_post_fill_protection(  # noqa: C901
     Returns a structured outcome with position resolution info, the SL/TP
     result dict, an optional protection_status key, and accumulated warnings.
     """
-    warnings_out: List[str] = []
+    warnings_out: List[Dict[str, str]] = []
     sl_tp_requested = bool(stop_loss is not None or take_profit is not None)
 
     if not sl_tp_requested:
@@ -463,10 +463,10 @@ def _attach_post_fill_protection(  # noqa: C901
                 "Run trade_get_open immediately to find the live position ticket, "
                 "then use trade_modify --ticket TICKET"
             )
-        warnings_out.append(
-            "CRITICAL: Order filled but TP/SL could not be applied. "
-            f"{action_text}, or close the position."
-        )
+        warnings_out.append({
+            "code": "unprotected_position",
+            "message": f"CRITICAL: Order filled but TP/SL could not be applied. {action_text}, or close the position.",
+        })
     elif sl_tp_apply_status == "unverified":
         if position_ticket is not None:
             action_text = (
@@ -484,14 +484,10 @@ def _attach_post_fill_protection(  # noqa: C901
                 "Run trade_get_open immediately to find the live position and confirm "
                 "its protection levels."
             )
-        warnings_out.append(
-            "WARNING: Order filled but TP/SL protection could not be verified. "
-            f"{action_text}"
-        )
-    if sl_tp_verification_failed:
-        warnings_out.append(
-            "SL/TP verification readback failed after broker acceptance. Verify the live position protection directly."
-        )
+        warnings_out.append({
+            "code": "protection_unverified",
+            "message": f"WARNING: Order filled but TP/SL protection could not be verified. {action_text}",
+        })
 
     # --- Build outcome ---
     outcome: _ProtectionOutcome = {
@@ -941,7 +937,7 @@ def _submit_order_request(
 
 def _attach_comment_response_metadata(
     out: Dict[str, Any],
-    warnings_out: List[str],
+    warnings_out: List[Any],
     *,
     comment_sanitization: Optional[Dict[str, Any]],
     comment_truncation: Optional[Dict[str, Any]],
@@ -1663,7 +1659,7 @@ def _place_market_order(  # noqa: C901
                 position_ticket_candidates or None
             )
             protection_status = None
-            warnings_out: List[str] = []
+            warnings_out: List[Any] = []
             if execution_status == "unverified":
                 return {
                     **fill, "retcode": retcode, "retcode_name": mt5.retcode_name(retcode),
@@ -1694,10 +1690,7 @@ def _place_market_order(  # noqa: C901
                 ) or position_ticket_candidates_out
                 sl_tp_result = protection_outcome["sl_tp_result"]
                 protection_status = protection_outcome.get("protection_status")
-                for warning in list(protection_outcome.get("warnings") or []):
-                    warning_text = str(warning).strip()
-                    if warning_text:
-                        warnings_out.append(warning_text)
+                warnings_out.extend(protection_outcome.get("warnings") or [])
             elif not sl_tp_requested:
                 if execution_status != "queued":
                     position_obj, resolved_ticket, resolve_info = _resolve_market_fill(

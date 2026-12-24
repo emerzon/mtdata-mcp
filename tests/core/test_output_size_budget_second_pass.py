@@ -551,12 +551,7 @@ def test_compact_analysis_diagnostics_keep_results(
             "tick_rate": 12.5,
             "spread": {"median_pips": 0.8},
         }
-        assert compact["warnings"] == [
-            {
-                "code": "data_warning",
-                "message": "Real trade volume is insufficient.",
-            }
-        ]
+        assert compact["warnings"] == [{"message": "Real trade volume is insufficient."}]
         assert "note" not in compact
     else:
         assert compact[result_key] == raw[result_key]

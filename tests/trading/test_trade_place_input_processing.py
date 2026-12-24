@@ -1123,7 +1123,9 @@ def test_trade_place_auto_closes_unverified_market_fill() -> None:
     assert out.get("error_code") == "protection_not_verified"
     assert out.get("protection_status") == "auto_closed_after_sl_tp_fail"
     assert "verify protection" in out.get("warnings", [])
-    assert any("could not be verified" in warning.lower() for warning in out.get("warnings", [])), out
+    assert [warning["code"] for warning in out["warnings"] if isinstance(warning, dict)] == [
+        "protection_unverified", "guardrails_not_configured",
+    ]
 
 
 def test_trade_place_treats_unknown_protection_status_as_unverified() -> None:
@@ -1184,7 +1186,9 @@ def test_trade_place_does_not_treat_auto_close_not_found_as_closed() -> None:
 
     assert out.get("protection_status") != "auto_closed_after_sl_tp_fail"
     assert out.get("auto_close_result", {}).get("already_closed") is not True
-    assert any("AUTO-CLOSE FAILED" in warning for warning in out.get("warnings", [])), out
+    assert [warning["code"] for warning in out["warnings"]] == [
+        "unprotected_position", "auto_close_failed", "guardrails_not_configured",
+    ]
 
 
 def test_trade_place_defaults_to_auto_closing_unprotected_market_fill() -> None:

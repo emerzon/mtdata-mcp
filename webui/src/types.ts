@@ -51,7 +51,7 @@ export type RuntimeTimezoneMeta = {
 }
 
 export type OutputWarning = {
-  code: string
+  code?: string
   message: string
   scope?: string
   [key: string]: unknown

@@ -151,10 +151,16 @@ threshold, reason, or policy fields. A non-nominal condition appears once:
 }
 ```
 
-`code`, `scope`, and `message` are stable warning fields. Additional keys are
-small condition-specific context. Identical warning messages are emitted once,
-even when nested components discovered the same condition under different
-scopes; the most specific code and available context are retained. Candle rows do not repeat `bar_state` or
+Every warning has a `message`. It also has a `code` where a program may have to
+react, for example `data_stale`, `history_too_short`, or `ranking_incomplete`,
+and after a live order `unprotected_position`, `protection_unverified`,
+`auto_close_failed`, or `guardrails_not_configured`. The CLI passes on remarks
+of Python libraries as `library_warning`. `scope` names the part of the answer
+that is meant, and further keys give details.
+
+Identical warning messages are emitted once, even when nested components
+discovered the same condition under different scopes; the most specific code and
+available context are retained. Candle rows do not repeat `bar_state` or
 `gap_before`: a forming row is identified once by `forming_candle_index`, and
 session gaps produce one `session_gap` warning. Full output retains the
 complete gap and forming-bar diagnostics under `meta.quality`.

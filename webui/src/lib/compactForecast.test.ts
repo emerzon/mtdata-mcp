@@ -116,7 +116,7 @@ describe('forecastResultFeedback', () => {
       ci_status: 'unavailable',
       ci_alpha: 0.1,
       trust_blockers: ['insufficient_history_sample'],
-      warnings: ['Low-history forecast.', { code: 'data_warning', message: 'Low-history forecast.' }],
+      warnings: ['Low-history forecast.', { code: 'history_too_short', message: 'Low-history forecast.' }],
     })
     expect(feedback).toEqual({
       tone: 'warning',
@@ -165,7 +165,7 @@ describe('backtestResultFeedback', () => {
     const feedback = backtestResultFeedback(
       backtest({
         status: 'partial',
-        warnings: ['ses missed 2 of 50 test points.', { code: 'data_warning', message: 'Gaps in the history.' }],
+        warnings: ['ses missed 2 of 50 test points.', { message: 'Gaps in the history.' }],
       })
     )
     expect(feedback.tone).toBe('warning')

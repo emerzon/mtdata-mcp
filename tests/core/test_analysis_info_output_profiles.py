@@ -300,7 +300,7 @@ def test_error_warnings_use_the_same_structured_schema_as_success() -> None:
         detail="full",
     )
 
-    expected = [{"code": "data_warning", "message": "No order was sent."}]
+    expected = [{"message": "No order was sent."}]
     assert compact["warnings"] == expected
     assert full["warnings"] == expected
 

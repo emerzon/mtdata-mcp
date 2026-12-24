@@ -224,7 +224,7 @@ def test_forecast_engine_surfaces_short_history_reliability():
             "shortfall_bars": 297,
         }
     ]
-    assert any("Low-history forecast" in item for item in out["warnings"])
+    assert "history_too_short" in [item["code"] for item in out["warnings"] if isinstance(item, dict)]
 
 
 def test_preprocessing_helpers_and_output_format():
@@ -1327,7 +1327,7 @@ def test_forecast_engine_surfaces_broker_time_misalignment_warning(monkeypatch):
 
     assert out["success"] is True
     assert out["diagnostics"]["broker_time_check"]["status"] == "misaligned"
-    assert any("Low-history forecast" in item for item in out["warnings"])
+    assert "history_too_short" in [item["code"] for item in out["warnings"] if isinstance(item, dict)]
     assert (
         "MT5 UTC timestamp sanity check failed: latest tick is 3600s in the future"
         in out["warnings"]
@@ -1378,7 +1378,7 @@ def test_forecast_engine_keeps_stale_broker_time_check_diagnostic_only(monkeypat
 
     assert out["success"] is True
     assert out["diagnostics"]["broker_time_check"]["status"] == "stale"
-    assert any("Low-history forecast" in item for item in out["warnings"])
+    assert "history_too_short" in [item["code"] for item in out["warnings"] if isinstance(item, dict)]
     assert not any("market is closed" in item for item in out["warnings"])
 
 

@@ -109,11 +109,12 @@ def test_run_trade_place_replays_duplicate_result_without_resending(tmp_path):
         "order_sent": True,
         "would_send_order": True,
         "guardrails_enabled": False,
-        "warnings": [
-            "Live trade submitted without configured trade guardrails. Set "
+        "warnings": [{
+            "code": "guardrails_not_configured",
+            "message": "Live trade submitted without configured trade guardrails. Set "
             "MTDATA_TRADE_GUARDRAILS_ENABLED=1 and configure symbol, volume, or "
-            "risk limits to enable pre-trade protection."
-        ],
+            "risk limits to enable pre-trade protection.",
+        }],
         "idempotency_key": "place-1",
         "idempotency_scope": "sqlite",
         "idempotency_durable": True,
@@ -372,11 +373,12 @@ def test_run_trade_modify_replays_duplicate_result_without_resending(tmp_path):
         "order_sent": True,
         "would_send_order": True,
         "guardrails_enabled": False,
-        "warnings": [
-            "Live trade submitted without configured trade guardrails. Set "
+        "warnings": [{
+            "code": "guardrails_not_configured",
+            "message": "Live trade submitted without configured trade guardrails. Set "
             "MTDATA_TRADE_GUARDRAILS_ENABLED=1 and configure symbol, volume, or "
-            "risk limits to enable pre-trade protection."
-        ],
+            "risk limits to enable pre-trade protection.",
+        }],
         "idempotency_key": "modify-1",
         "idempotency_scope": "sqlite",
         "idempotency_durable": True,

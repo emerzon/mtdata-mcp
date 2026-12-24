@@ -105,7 +105,7 @@ export function computeAnchorForecastMetrics(
 }
 
 export function outputWarningMessage(warning: OutputWarningLike): string {
-  return typeof warning === 'string' ? warning : warning.message || warning.code
+  return typeof warning === 'string' ? warning : warning.message || warning.code || ''
 }
 
 function humanizeStatus(value: string): string {

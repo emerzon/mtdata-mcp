@@ -3801,7 +3801,7 @@ def market_scan(  # noqa: C901
                     "symbol(s) could not be evaluated. Ranking is incomplete."
                 )
                 out["remediation"] = "Inspect failed_symbols and correct the symbol or history errors. Relaxing scan filters does not repair evaluation failures."
-                out.setdefault("warnings", []).append(out["message"])
+                out.setdefault("warnings", []).append({"code": "ranking_incomplete", "message": out["message"]})
                 if not out["success"]:
                     out["error_code"] = "market_scan_incomplete"
                     out["error"] = out["message"]

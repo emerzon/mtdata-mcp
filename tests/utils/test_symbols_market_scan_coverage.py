@@ -2786,6 +2786,7 @@ class TestMarketScan:
         assert "Requested symbol(s) not found and excluded from the scan: NOTAREALPAIR." in result["warnings"]
         assert result["ranking_complete"] is False
         assert "Ranking is incomplete" in result["message"]
+        assert {"code": "ranking_incomplete", "message": result["message"]} in result["warnings"]
 
     @patch("mtdata.core.symbols.scan._extract_group_path_util", side_effect=lambda s: s.path)
     @patch("mtdata.core.symbols.scan._mt5_copy_rates_from_pos")

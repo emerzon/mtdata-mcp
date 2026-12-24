@@ -129,7 +129,6 @@ def test_provider_status_cli_preserves_invalid_environment_selection():
         "MTDATA_OPTIONS_PROVIDER": ["auto", "tradier", "yahoo"]
     }
     assert payload["warnings"][0] == {
-        "code": "data_warning",
         "message": (
             "Invalid MTDATA_OPTIONS_PROVIDER value 'yahho'; "
             "effective provider fallback is yahoo."

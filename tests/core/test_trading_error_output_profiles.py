@@ -8,10 +8,7 @@ def _json_size(payload: dict) -> int:
 
 
 def test_compact_trade_place_preview_error_keeps_only_actionable_state() -> None:
-    warning = {
-        "code": "data_warning",
-        "message": "Dry run only. No order was sent to MT5.",
-    }
+    warning = {"message": "Dry run only. No order was sent to MT5."}
     payload = {
         "success": False,
         "error": (

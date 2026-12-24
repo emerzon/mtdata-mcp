@@ -2977,61 +2977,29 @@ def _candle_gaps(payload: Mapping[str, Any]) -> list[Dict[str, Any]]:
 
 
 def _normalize_warnings(payload: MutableMapping[str, Any]) -> None:
+    """Give every warning as an object, and equal messages once with the details of all."""
     warnings = payload.get("warnings")
     if not isinstance(warnings, list):
         return
-    normalized: list[Any] = []
-    seen: dict[tuple[Any, ...], int] = {}
+    found: Dict[Any, Dict[str, Any]] = {}
     for warning in warnings:
-        if isinstance(warning, Mapping):
-            rendered: Any = dict(warning)
-            rendered_message = " ".join(str(rendered.get("message") or "").split())
-            if rendered_message:
-                rendered["message"] = rendered_message
-            message = rendered_message.lower()
-            marker = (
-                ("message", message)
-                if message
-                else (
-                    "warning",
-                    rendered.get("code"),
-                    rendered.get("scope"),
-                )
-            )
-        else:
-            message = str(warning).strip()
-            if not message:
-                continue
-            rendered = {"code": "data_warning", "message": message}
-            marker = ("message", " ".join(message.lower().split()))
-        existing_index = seen.get(marker)
-        if existing_index is not None:
-            existing = normalized[existing_index]
-            if not isinstance(existing, Mapping) or not isinstance(rendered, Mapping):
-                continue
-            existing_score = (
-                (4 if existing.get("code") != "data_warning" else 0)
-                + (1 if existing.get("scope") else 0)
-                + len(existing)
-            )
-            rendered_score = (
-                (4 if rendered.get("code") != "data_warning" else 0)
-                + (1 if rendered.get("scope") else 0)
-                + len(rendered)
-            )
-            preferred, other = (
-                (dict(rendered), existing)
-                if rendered_score > existing_score
-                else (dict(existing), rendered)
-            )
-            for key, value in other.items():
-                if key not in preferred and value not in (None, "", [], {}):
-                    preferred[key] = value
-            normalized[existing_index] = preferred
+        row = dict(warning) if isinstance(warning, Mapping) else {"message": str(warning)}
+        message = " ".join(str(row.get("message") or "").split())
+        if message:
+            row["message"] = message
+        elif not isinstance(warning, Mapping):
             continue
-        seen[marker] = len(normalized)
-        normalized.append(rendered)
-    payload["warnings"] = normalized
+        same = message.lower() or (row.get("code"), row.get("scope"))
+        first = found.get(same, {})
+        best, other = (row, first) if _details_of_warning(row) > _details_of_warning(first) else (first, row)
+        more = _without_empty(other, keep_false=True)
+        found[same] = {**best, **{key: more[key] for key in more if key not in best}}
+    payload["warnings"] = list(found.values())
+
+
+def _details_of_warning(warning: Mapping[str, Any]) -> int:
+    """How much a warning says besides its message. A code counts most."""
+    return 4 * bool(warning.get("code")) + bool(warning.get("scope")) + len(warning)
 
 
 def _drop_empty_warnings(payload: MutableMapping[str, Any]) -> None:
@@ -3048,7 +3016,7 @@ def _drop_legacy_gap_warnings(payload: MutableMapping[str, Any]) -> None:
         for warning in warnings
         if not (
             isinstance(warning, Mapping)
-            and warning.get("code") == "data_warning"
+            and "code" not in warning
             and "session gap" in str(warning.get("message") or "").lower()
         )
     ]

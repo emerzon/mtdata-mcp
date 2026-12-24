@@ -320,6 +320,4 @@ def test_compact_report_keeps_degraded_section_status_and_warning() -> None:
 
     assert result["section_run_status"] == "partial"
     assert result["sections_status"]["summary"]["partial"] == 1
-    assert result["warnings"] == [
-        {"code": "data_warning", "message": "Forecast section timed out."}
-    ]
+    assert result["warnings"] == [{"message": "Forecast section timed out."}]

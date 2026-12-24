@@ -19,12 +19,12 @@ from mtdata.core.trading.time import expiration_preview
 from mtdata.core.trading.use_cases.common import (
     _TRADE_IDEMPOTENCY_STORE,
     TradeIdempotencyStore,
+    _add_warning,
     _attach_live_guardrail_status,
     _attach_trade_correlation,
     _best_effort_trade_guardrail_account_info,
     _best_effort_trade_guardrail_pending_orders,
     _best_effort_trade_guardrail_positions,
-    _coerce_warning_list,
     _dry_run_blocker_error,
     _guardrail_order_side,
     _invalid_order_type_payload,
@@ -1058,7 +1058,6 @@ def run_trade_place(  # noqa: C901
                 sl_tp_failed = sl_tp_status == "failed"
                 sl_tp_unverified = sl_tp_status not in {"applied", "failed"}
                 if sl_tp_requested and (sl_tp_failed or sl_tp_unverified):
-                    warnings_out = _coerce_warning_list(result.get("warnings"))
                     pos_ticket = result.get("position_ticket")
                     if sl_tp_failed and pos_ticket is not None:
                         critical = (
@@ -1077,10 +1076,9 @@ def run_trade_place(  # noqa: C901
                             "CRITICAL: TP/SL attachment was accepted but could not be verified. "
                             "Confirm the live protection levels before treating this position as protected."
                         )
-                    if critical not in warnings_out:
-                        warnings_out.append(critical)
-                    if warnings_out:
-                        result["warnings"] = warnings_out
+                    _add_warning(
+                        result, "unprotected_position" if sl_tp_failed else "protection_unverified", critical
+                    )
                     auto_close_result = _recover_unprotected_fill(
                         result, request, symbol=symbol_norm, side=order_type_norm,
                         close_positions=close_positions, safe_int_ticket=safe_int_ticket,
@@ -1102,14 +1100,12 @@ def run_trade_place(  # noqa: C901
                         result["protection_status"] = "auto_closed_after_sl_tp_fail"
                         result["success"] = False
                     else:
-                        warnings_out = _coerce_warning_list(result.get("warnings"))
-                        auto_close_warning = (
+                        _add_warning(
+                            result,
+                            "auto_close_failed",
                             "AUTO-CLOSE FAILED: position protection remains unresolved; "
-                            "reconcile and close immediately."
+                            "reconcile and close immediately.",
                         )
-                        if auto_close_warning not in warnings_out:
-                            warnings_out.append(auto_close_warning)
-                        result["warnings"] = warnings_out
                         result["success"] = False
 
                     if sl_tp_unverified:
