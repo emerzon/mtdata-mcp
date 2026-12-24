@@ -1681,6 +1681,7 @@ def _add_tool_command_arguments(
     param_docs: Optional[Dict[str, str]] = None,
 ) -> None:
     """Add the exact command-specific and universal CLI argument contract."""
+    cli_discovery.refuse_repeated_options(parser)
     if cmd_name == "forecast_generate":
         add_global_args_to_parser(
             parser,

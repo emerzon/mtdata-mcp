@@ -278,6 +278,17 @@ FX aliases such as `EUR/USD` and `eurusd` resolve to the broker name
 echoes both `symbol` and `symbol_input`. Equity suffixes are load-bearing:
 `TSLA.NAS` and `TSLA.NAS-24` are different contracts.
 
+### Several values
+Put several values into one option, separated by commas or blanks:
+```bash
+mtdata-cli data_fetch_candles EURUSD --indicators "rsi(14),ema(20)"
+mtdata-cli forecast_backtest_run EURUSD --methods theta ses
+```
+
+Give each option once. An option that stands in a command twice is an error (exit
+`2`), also under its other name, such as `--side` and `--order-type`. Only `--set`
+can be repeated, for different settings.
+
 ### Timeframe
 Specify market data granularity with `--timeframe`:
 ```bash

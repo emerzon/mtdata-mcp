@@ -184,11 +184,9 @@ def parse_set_overrides(
     def _assign_path(root: Dict[str, Any], parts: List[str], value: Any) -> None:
         node = root
         for part in parts[:-1]:
-            existing = node.get(part)
-            if not isinstance(existing, dict):
-                existing = {}
-                node[part] = existing
-            node = existing
+            node = node.setdefault(part, {}) if isinstance(node, dict) else None
+        if not isinstance(node, dict) or parts[-1] in node:
+            raise ValueError(f"--set {left} contradicts another --set. Give it once.")
         node[parts[-1]] = value
 
     for item in items or []:
@@ -744,6 +742,18 @@ def create_command_function(  # noqa: C901
                             cmd_name=cmd_name,
                         )
                         return 2
+                    if isinstance(arg_value, dict):
+                        given = {*arg_value, *(arg_value.get("params") or ())} if param_name == "denoise" else arg_value
+                        if repeated := [key for key in extra if key in given]:
+                            option = f"--{param_name.replace('_', '-')}"
+                            render_cli_result(
+                                _build_cli_error(
+                                    f"{option}-params repeats {', '.join(repeated)} of {option}. Give it once."
+                                ),
+                                args=args,
+                                cmd_name=cmd_name,
+                            )
+                            return 2
                     if extra:
                         if param_name == "denoise" and isinstance(arg_value, dict):
                             from mtdata.utils.denoise.api import (
@@ -768,9 +778,7 @@ def create_command_function(  # noqa: C901
                         elif arg_value is None or arg_value == {}:
                             arg_value = extra
                         elif isinstance(arg_value, dict):
-                            for key, value in extra.items():
-                                if key not in arg_value:
-                                    arg_value[key] = value
+                            arg_value = {**arg_value, **extra}
                         else:
                             arg_value = extra
                 if param_name in set_overrides:

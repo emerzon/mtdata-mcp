@@ -52,7 +52,7 @@ def _value_format(
     if schema_type == "object" or isinstance(property_schema.get("properties"), dict):
         return "json_object"
     if schema_type == "array":
-        return "repeatable_values"
+        return "list"
     if schema_type == "boolean":
         return "boolean"
     return "scalar"
@@ -203,8 +203,10 @@ def _parser_contract(  # noqa: C901
 
         if action.nargs == 0:
             value_format = "boolean"
-        elif action.nargs in {"*", "+"} or action.__class__.__name__ == "_AppendAction":
-            value_format = "repeatable_values"
+        elif action.nargs in {"*", "+"}:
+            value_format = "list"
+        elif isinstance(action, argparse._AppendAction):
+            value_format = "repeatable_option"
         else:
             value_format = "scalar"
         binding: Dict[str, Any] = {

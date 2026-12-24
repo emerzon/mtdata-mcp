@@ -284,6 +284,36 @@ def _validated_cli_scalar(ptype: Any, base_type: type):
     return _parse
 
 
+class _GivenOnce:
+    """An option that stands twice in a command contradicts itself. argparse would keep the last value silently."""
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        option_string: Optional[str] = None,
+    ) -> None:
+        if option_string:
+            given = vars(namespace).setdefault("_given_options", {})
+            if self.dest in given:
+                first = given[self.dest]
+                problem = "is given twice" if first == option_string else f"repeats {first}"
+                raise argparse.ArgumentError(None, f"{option_string} {problem}. Give it once.")
+            given[self.dest] = option_string
+        super().__call__(parser, namespace, values, option_string)
+
+
+def refuse_repeated_options(parser: argparse.ArgumentParser) -> None:
+    """Let the options that are added to this parser from now on be given once. Only --set can be repeated."""
+    for name, action in {
+        None: argparse._StoreAction,
+        "store_const": argparse._StoreConstAction,
+        "store_true": argparse._StoreTrueAction,
+    }.items():
+        parser.register("action", name, type(action.__name__, (_GivenOnce, action), {}))
+
+
 def _parse_cli_bool_value(value: Any) -> str:
     """Accept the shared bool vocabulary and return argparse's canonical token."""
     parsed = parse_bool_like(value)
