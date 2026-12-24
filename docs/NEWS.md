@@ -149,6 +149,9 @@ read if the ticker differs from your broker's symbol.
   or a quarter. It is not the time of the release.
 - A headline that is stamped more than five minutes ahead of your computer's
   clock is marked with `timestamp_quality=future_provider_time`.
+- MetaTrader 5 stamps its headlines with the
+  [clock of your broker](TIMESTAMPS.md#the-brokers-clock). If nothing shows which
+  clock that is, `warnings` says so, because these times may be hours off.
 
 `news` and `calendar` both use `event` and `scheduled_at`, so you can put their
 rows on one time line.

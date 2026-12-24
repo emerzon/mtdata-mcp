@@ -127,19 +127,20 @@ def test_a_file_is_read_again_only_after_a_change(path, monkeypatch):
     assert subjects(path) == ["Second", "First"]
 
 
-def test_broker_time_is_read_as_such_except_in_the_hour_that_comes_twice(path, monkeypatch):
-    def summer_time_ends(epoch, *, mode):
-        assert mode == "server_clock"
-        if epoch == stamp(60):
-            raise ValueError("ambiguous")
-        return epoch - 2 * 3600
-
+def test_broker_time_is_read_as_such_also_in_the_hour_that_comes_twice(path, monkeypatch):
+    """On 2 November 2025 the clock of most brokers went back from 09:00 to 08:00, from UTC+3 to UTC+2."""
     monkeypatch.setattr(reader, "get_mt5_timestamp_mode", lambda: "server_clock")
-    monkeypatch.setattr(reader, "_mt5_epoch_to_utc", summer_time_ends)
-    write(path, [record(stamp(), "Clear"), record(stamp(60), "Ambiguous")])
+    monkeypatch.setattr(terminal.mt5_config, "server_tz_name", "America/New_York+7")
+    broker_times = {"Before": "07:30", "Twice": "08:30", "After": "09:30"}
+    write(path, [
+        record(datetime.fromisoformat(f"2025-11-02T{at}+00:00").timestamp(), subject)
+        for subject, at in broker_times.items()
+    ])
     headlines, about = reader.read_news_file(str(path))
-    assert [(item.subject, item.timestamp) for item in headlines] == [("Clear", NOON - timedelta(hours=2))]
-    assert about["timestamp_mode"] == "server_clock"
+    assert {item.subject: f"{item.timestamp:%H:%M}" for item in headlines} == {
+        "Before": "04:30", "Twice": "06:30", "After": "07:30",
+    }
+    assert (about["timestamp_mode"], about["parse_health"]["status"]) == ("server_clock", "ok")
 
 
 @pytest.mark.parametrize("symbol", [None, "EURUSD"])
@@ -155,6 +156,13 @@ def test_the_clock_of_the_terminal_is_looked_up_before_its_news_are_read(feed, m
     assert row["published_at"] == "2026-12-02T14:50:00Z"
     about = answer["source_details"]["mt5"]
     assert (about["connected"], about["timestamp_mode"]) == (True, "server_clock")
+
+
+def test_an_answer_with_headlines_of_the_terminal_says_if_its_clock_is_only_assumed(feed, monkeypatch):
+    monkeypatch.setattr(service, "terminal_clock_warning", lambda: "All times assume UTC.")
+    feed.mt5 = [mt5_headline("Euro jumps")]
+    assert feed.news("EURUSD")["warnings"] == ["All times assume UTC."]
+    assert "warnings" not in feed.news("EURUSD", source="finviz")
 
 
 def test_a_look_at_the_quotes_shows_the_clock_of_the_terminal(monkeypatch):

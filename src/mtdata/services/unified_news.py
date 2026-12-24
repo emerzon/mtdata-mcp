@@ -34,6 +34,7 @@ from ..utils.mt5 import (
     get_symbol_info_cached,
     mt5,
     resolve_broker_symbol_name,
+    terminal_clock_warning,
 )
 from ..utils.time import format_datetime_utc
 from .finviz import (
@@ -916,6 +917,8 @@ class NewsAggregator:
                 "provider_failures": failures,
                 "warnings": [_failure_text(name, errors) for name, errors in failures.items()],
             }
+        if "mt5" in selected and (doubt := terminal_clock_warning()):
+            payload["warnings"] = [*payload.get("warnings", ()), doubt]  # its headlines may be hours off
         if "upcoming_events" in source_details.get("finviz", {}).get("endpoints_succeeded", ()):
             payload["events_coverage"] = request.events_coverage()
         if context is not None and context.asset_class == "equity":

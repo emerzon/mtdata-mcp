@@ -143,10 +143,7 @@ class MT5NewsParser:
         if not (self.MIN_TIMESTAMP <= timestamp_raw <= self.MAX_TIMESTAMP):
             return None
 
-        try:
-            timestamp_utc = _mt5_epoch_to_utc(float(timestamp_raw), mode=self.timestamp_mode)
-        except ValueError:
-            return None  # broker time in the hour that comes twice in autumn
+        timestamp_utc = _mt5_epoch_to_utc(float(timestamp_raw), mode=self.timestamp_mode)
         return datetime.fromtimestamp(timestamp_utc, tz=timezone.utc)
 
 
