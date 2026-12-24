@@ -429,6 +429,8 @@ def volume_profile_levels(  # noqa: PLR0913
     `source="auto"` uses ticks if the window has at most `max_ticks` in `max_tick_window_days`,
     else an estimate from one-minute bars; `note` says so.
     `volume_kind` tells what was counted: most FX brokers only report the number of ticks.
+    For orientation, not a signal: in tests on 14 markets price turned back at these prices
+    as often as at others.
     """
 
     return run_mt5_logged_operation(

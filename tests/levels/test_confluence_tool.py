@@ -203,14 +203,9 @@ class TestVolumeProfile:
         assert result["volume_profile"] == {"profile_source": "m1_bars", "window": PROFILE["window"]}
         assert "volume_profile" not in _zones()
 
-    @pytest.mark.parametrize("failure", [RuntimeError("missing tick history"), {"error": "missing tick history"}])
-    def test_failure_keeps_the_other_levels(self, waves, monkeypatch, failure):
-        def compute(**_settings):
-            if isinstance(failure, Exception):
-                raise failure
-            return failure
-
-        monkeypatch.setattr(pivot, "compute_volume_profile_payload", compute)
+    def test_failure_keeps_the_other_levels(self, waves, monkeypatch):
+        failure = {"error": "missing tick history"}
+        monkeypatch.setattr(pivot, "compute_volume_profile_payload", lambda **_settings: failure)
         result = _zones(volume_profile_source="ticks")
         assert result["success"] and result["levels"]
         assert {"code": "volume_profile_unavailable", "message": "missing tick history"} in result["warnings"]

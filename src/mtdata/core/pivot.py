@@ -65,6 +65,7 @@ from .level_inputs import (
 )
 from .mt5_gateway import create_mt5_gateway
 from .volume_profile import (
+    _MAX_LOOKBACK,
     _MAX_M1_BARS,
     _MAX_TICK_WINDOW_DAYS,
     _MAX_TICKS,
@@ -89,32 +90,14 @@ _LEVEL_PRICE_FIELD_NAMES = frozenset(
 )
 
 
-def _round_level_price(value: Any, *, digits: int) -> Any:
-    return round_finite(value, digits, on_invalid="passthrough")
-
-
 def _round_level_payload_prices(value: Any, *, digits: Optional[int], key: Optional[str] = None) -> Any:
-    if digits is None:
-        return value
-    if key == "tolerance":
+    if digits is None or key == "tolerance":
         return value
     if isinstance(value, dict):
-        return {
-            item_key: _round_level_payload_prices(
-                item_value,
-                digits=digits,
-                key=str(item_key),
-            )
-            for item_key, item_value in value.items()
-        }
+        return {name: _round_level_payload_prices(item, digits=digits, key=name) for name, item in value.items()}
     if isinstance(value, list):
-        return [
-            _round_level_payload_prices(item, digits=digits, key=key)
-            for item in value
-        ]
-    if key in _LEVEL_PRICE_FIELD_NAMES or (isinstance(key, str) and key.endswith("_price")):
-        return _round_level_price(value, digits=digits)
-    return value
+        return [_round_level_payload_prices(item, digits=digits, key=key) for item in value]
+    return round_finite(value, digits, on_invalid="passthrough") if key in _LEVEL_PRICE_FIELD_NAMES else value
 
 
 _PIVOT_METHOD_INFO: Dict[str, Dict[str, str]] = {
@@ -153,13 +136,10 @@ def _load_pivot_bar(symbol: str, timeframe: str, end: Optional[str]) -> tuple[An
     return bars.iloc[-1], warnings
 
 
-_MAX_LOOKBACK = 20_000
 _LEVELS_NOTE = (
     "Past turning points for orientation. In tests on 14 markets price turned back here "
     "as often as at any other price at the same distance."
 )
-
-
 _CONFLUENCE_NOTE = (
     "Zones for orientation. Nearly as many appear by chance, and in tests on 14 markets price "
     "turned back here as often as at any other price."
@@ -279,6 +259,8 @@ def pivot_compute_points(
     only one pivot method.
     Pass `end` or `as_of` for a historical cutoff so the source bar is the last
     completed bar at or before that instant (no look-ahead).
+    For orientation, not a signal: in tests on 14 markets price turned back at pivots
+    as often as at other prices.
     Use `support_resistance_levels` for past turning points of the price.
     """
     def _run() -> Dict[str, Any]:
@@ -486,13 +468,10 @@ def confluence_levels(  # noqa: C901
             warnings = level_warnings + [item for item in warnings if item not in level_warnings]
             profile = None
             if volume_profile_source != "off":
-                try:
-                    profile = compute_volume_profile_payload(
-                        symbol=resolved_symbol, start=start or found["scan_window"]["start"], end=end,
-                        source=volume_profile_source, bucket_count=80, round_prices=False, **profile_limits,
-                    )
-                except Exception as exc:
-                    profile = {"error": str(exc)}
+                profile = compute_volume_profile_payload(
+                    symbol=resolved_symbol, start=start or found["scan_window"]["start"], end=end,
+                    source=volume_profile_source, bucket_count=80, round_prices=False, **profile_limits,
+                )
                 if profile.get("error"):
                     warnings.append({"code": "volume_profile_unavailable", "message": str(profile["error"])})
                     profile = None
