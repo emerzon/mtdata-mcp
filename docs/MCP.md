@@ -94,6 +94,30 @@ Clients on other computers need a token and
 
 ---
 
+## Calls that take long
+
+Waits, searches and trainings can take minutes, and clients stop waiting at some
+point: many after 60 seconds, some later. mtdata sends a progress message every
+10 seconds. A client that asks for them and counts them as a sign of life, such
+as Claude Code, then waits on.
+
+If yours gives up anyway:
+
+- **Raise its limit.** In Claude Code that is `timeout`, in milliseconds, in the
+  entry of the server in `.mcp.json`.
+- **Wait in short steps.** Call `wait_event` with `max_wait_seconds=50` and
+  repeat it. Look at `trade_get_open` in between, because an order that is filled
+  between two waits is not reported. `forecast_task_wait` can be repeated as well.
+- **Limit searches.** `forecast_tune_optuna`, `forecast_tune_genetic` and
+  `forecast_optimize_hints` take `max_search_time_seconds`. Start trainings with
+  `async_mode=true` and ask for them later with `forecast_task_status`.
+
+Up to 16 waits run at a time. A wait that its client has forgotten counts until it
+ends. [Trading safety](TRADING_SAFETY.md#trade_place) says what becomes of an
+order whose client has given up.
+
+---
+
 ## What to try first (read-only)
 
 Ask the assistant to:

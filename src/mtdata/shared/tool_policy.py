@@ -9,6 +9,8 @@ MUTATING_TOOLS = LIVE_TRADE_MUTATION_TOOLS | {
     "forecast_task_cancel",
     "forecast_task_cancel_all",
 }
+# These tools sleep until something happens.
+WAITING_TOOLS = frozenset({"wait_event", "forecast_task_wait"})
 LIVE_TRADE_MUTATION_WARNING = (
     "LIVE ORDER WARNING: this command can send real MT5 trade requests when "
     "--dry-run false. Preview mode is the default."

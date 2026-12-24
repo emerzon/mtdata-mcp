@@ -6,8 +6,12 @@ import asyncio
 import inspect
 import logging
 import math
+import time
 import types
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from dataclasses import dataclass
+from functools import partial
 from functools import wraps as _wraps
 from typing import (
     Annotated,
@@ -22,6 +26,8 @@ from typing import (
 )
 
 import anyio
+from mcp.server.fastmcp import Context
+from mcp.server.lowlevel.server import request_ctx
 from mcp.types import CallToolResult, TextContent
 from pydantic import BaseModel, Field, ValidationError
 
@@ -52,7 +58,7 @@ from ..shared.feature_flags import (
     feature_enabled,
 )
 from ..shared.tool_categories import tool_catalog_category
-from ..shared.tool_policy import MUTATING_TOOLS
+from ..shared.tool_policy import MUTATING_TOOLS, WAITING_TOOLS
 from ..utils.coercion import UNPARSED_BOOL, coerce_scalar, parse_bool_like
 from ..utils.minimal_output import format_result_minimal
 from .output_profiles import apply_public_output_profile
@@ -61,6 +67,12 @@ from .output_serialization import dumps_json, sanitize_json
 _ORIG_TOOL_DECORATOR: Any = None
 _REGISTRY_UNSET = object()
 _TOOL_CATALOG_SCHEMA_VERSION = "1.0"
+_PROGRESS_SECONDS = 10.0
+# Not every client says that it has given up on a wait. Threads of their own keep such waits from holding up the other
+# tools, trade_close among them.
+_MOST_WAITS = 16
+_WAIT_THREADS = ThreadPoolExecutor(_MOST_WAITS, thread_name_prefix="mtdata-wait")
+_running_waits: set[asyncio.Future] = set()
 logger = logging.getLogger(__name__)
 
 
@@ -1916,6 +1928,29 @@ def answer_text(answer: Any, *, as_json: bool) -> str:
     return dumps_json(answer, indent=None, separators=(",", ":"))
 
 
+def _mcp_result(answer: Any, *, as_json: bool) -> CallToolResult:
+    return CallToolResult(
+        content=[TextContent(type="text", text=answer_text(answer, as_json=as_json))],
+        isError=not infer_result_success(answer),
+    )
+
+
+def _start_wait(wait: Callable[[], CallToolResult]) -> asyncio.Future:
+    running = asyncio.get_running_loop().run_in_executor(_WAIT_THREADS, copy_context().run, wait)
+    _running_waits.add(running)
+    running.add_done_callback(_running_waits.discard)
+    return running
+
+
+async def _report_progress(operation: str, seconds: float) -> None:
+    """Tell a client that wants to know it that the call still runs. Some then wait longer for the answer."""
+    try:
+        context = Context(request_context=request_ctx.get())
+        await context.report_progress(round(seconds), None, f"{operation} has been running for {seconds:.0f} s")
+    except Exception:  # The outcome of the call matters more than this message.
+        logger.debug("operation=%s No progress message could be sent", operation, exc_info=True)
+
+
 def _recording_tool_decorator(*dargs, **dkwargs):  # type: ignore[override]  # noqa: C901
     if _ORIG_TOOL_DECORATOR is None:
         def _noop(func):
@@ -2016,12 +2051,9 @@ def _recording_tool_decorator(*dargs, **dkwargs):  # type: ignore[override]  # n
                 answer, as_json = _invoke_wrapped(*a, **kw)
             return answer if as_json else answer_text(answer, as_json=False)
 
-        def _mcp_result(*a, **kw) -> CallToolResult:
+        def _run_for_client(*a, **kw) -> CallToolResult:
             answer, as_json = _invoke_wrapped(*a, **kw)
-            return CallToolResult(
-                content=[TextContent(type="text", text=answer_text(answer, as_json=as_json))],
-                isError=not infer_result_success(answer),
-            )
+            return _mcp_result(answer, as_json=as_json)
 
         try:
             cleaned = _sanitize_annotations(func)
@@ -2050,11 +2082,24 @@ def _recording_tool_decorator(*dargs, **dkwargs):  # type: ignore[override]  # n
         @_wraps(func)
         async def _async_wrapped(*a, **kw):
             """Run the tool in a thread, so that the server can answer other requests meanwhile."""
+            name = func.__name__
             call = begin_client_call()
             with ensure_request_id_scope() as request_id:
-                worker = asyncio.create_task(asyncio.to_thread(_mcp_result, *a, **kw))
+                if name not in WAITING_TOOLS:
+                    worker = asyncio.create_task(asyncio.to_thread(_run_for_client, *a, **kw))
+                elif len(_running_waits) < _MOST_WAITS:
+                    worker = _start_wait(partial(_run_for_client, *a, **kw))
+                else:
+                    full = _error_answer(
+                        RuntimeError(f"The server is busy with {_MOST_WAITS} waits and takes no more of them."),
+                        "too_many_waits", name,
+                        "Cancel a wait or let one end. Tools for quotes, positions and tasks answer at any time.",
+                    )
+                    return _mcp_result(full, as_json=parse_bool_like(kw.get("json")) is True)
                 try:
-                    return await asyncio.shield(worker)
+                    while not (await asyncio.wait({worker}, timeout=_PROGRESS_SECONDS))[0]:
+                        await _report_progress(name, time.monotonic() - call.arrived)
+                    return worker.result()
                 except asyncio.CancelledError:
                     # The library has told the client already that the request was cancelled, or the client is gone.
                     # The thread goes on: an order that was not sent yet stays unsent, and a wait ends.
@@ -2066,7 +2111,7 @@ def _recording_tool_decorator(*dargs, **dkwargs):  # type: ignore[override]  # n
                         logger.warning(
                             "operation=%s request_id=%s The client gave up on this call after its request had gone to "
                             "the broker, and does not know the outcome: %.500s",
-                            func.__name__, request_id, outcome,
+                            name, request_id, outcome,
                         )
                     raise
 

@@ -199,6 +199,10 @@ is the baseline risk warning for leveraged short-horizon operation.
 - `error_code=cancelled_before_send` means that nothing reached the broker: the
   call was cancelled, or had to wait too long for MetaTrader. Refresh the quote
   and check the setup before you send it again; its idempotency key is free.
+- A wait or a search without an answer has met the time limit of your client.
+  Repeat `wait_event` with `max_wait_seconds=50`, and set
+  `max_search_time_seconds` for searches. `error_code=too_many_waits` means that
+  16 waits run already: read quotes and positions directly instead.
 - Retry a broker action at most once, with the same idempotency key, and only
   after identifying a correctable cause. Do not retry into a widening spread,
   stale quote, event blackout, hard blocker, or invalid geometry.
