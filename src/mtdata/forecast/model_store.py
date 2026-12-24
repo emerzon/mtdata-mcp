@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
-from filelock import FileLock
+from filelock import FileLock, Timeout
 
 from ..bootstrap.env import get_float_env
 from ..utils.atomic_io import atomic_write_bytes, atomic_write_text
@@ -44,6 +44,13 @@ def _env_ttl_seconds() -> float:
     return max(0.0, days * _DAY)
 
 
+def store_problem(exc: OSError) -> str:
+    """Why the store did not work, in words for the user and without local paths."""
+    if isinstance(exc, Timeout):
+        return "another program keeps the store locked, or its folder cannot be written"
+    return exc.strerror or type(exc).__name__
+
+
 class ModelStore:
     """Keeps trained models for all programs of this user."""
 
@@ -54,8 +61,9 @@ class ModelStore:
     ) -> None:
         self._root = Path(root) if root else Path(_env_root())
         self._ttl = ttl_seconds if ttl_seconds is not None else _env_ttl_seconds()
-        # Works between threads as well, and a program that ends releases it.
-        self._lock = FileLock(self._root / ".lock", timeout=60, poll_interval=0.01)
+        # Works between threads as well, and a program that ends releases it. On Windows, the whole time
+        # passes if this program may not write to the folder, so it is not long.
+        self._lock = FileLock(self._root / ".lock", timeout=10, poll_interval=0.01)
 
     @property
     def root(self) -> Path:

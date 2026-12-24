@@ -892,14 +892,14 @@ def _lookback_of_model(model_id: str) -> Optional[int]:
 
 def _find_stored_model(spec: TrainingSpec, model_id: Optional[str]) -> "TrainedModelHandle":
     """The stored model that a request names, or else the one that fits its settings."""
-    from .model_store import model_store
+    from .model_store import model_store, store_problem
 
     if model_id and model_id.rpartition("/")[0] != spec.model_id.rpartition("/")[0]:
         raise _ModelUnusable(f"The model ID '{model_id}' does not belong to {spec.method} on {spec.data_scope}.")
     try:
         handle = model_store.get(model_id or spec.model_id, include_expired=True)
     except OSError as exc:
-        raise _ModelUnusable(f"The model store cannot be read: {exc.strerror or type(exc).__name__}.") from exc
+        raise _ModelUnusable(f"The model store cannot be read: {store_problem(exc)}.") from exc
     if handle is not None and not model_store.has_expired(handle):
         if handle.params_hash != spec.params_hash:
             # Models of older versions have another identity, too, and then no change of the settings helps.
@@ -1173,13 +1173,13 @@ def _run_registered_forecast_method(
         res.metadata = {**(trained.metadata or {}), **(res.metadata or {})}
         stored = None
         if model_cache == "reuse" and storable:
-            from .model_store import model_store
+            from .model_store import model_store, store_problem
 
             try:
                 stored = store_model(model_store, spec, trained)
             except OSError as exc:
                 logger.warning("Model %s could not be stored: %s", spec.model_id, exc)
-                reason = f"The model could not be stored: {exc.strerror or type(exc).__name__}."
+                reason = f"The model could not be stored: {store_problem(exc)}."
                 res.metadata["warnings"] = [*(res.metadata.get("warnings") or []), reason]
         return answer(res, stored)
 

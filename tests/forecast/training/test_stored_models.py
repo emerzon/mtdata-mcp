@@ -141,9 +141,12 @@ def test_reason_of_a_failed_prediction_reaches_the_user(forecast, store, monkeyp
     assert store.describe_model(model)["last_used"] == last_used
 
 
+LOCKED = "another program keeps the store locked, or its folder cannot be written"
+
+
 @pytest.mark.parametrize("error, reason", [
     (OSError(28, "No space left on device"), "No space left on device"),
-    (Timeout("C:/Users/me/.mtdata/models/.lock"), "Timeout"),
+    (Timeout("C:/Users/me/.mtdata/models/.lock"), LOCKED),
 ])
 def test_forecast_survives_a_store_that_cannot_be_written(forecast, monkeypatch, error, reason):
     expected = forecast(model_cache="ephemeral")["forecast"]
@@ -154,12 +157,16 @@ def test_forecast_survives_a_store_that_cannot_be_written(forecast, monkeypatch,
     assert "model_info" not in answer
 
 
-def test_forecast_survives_a_store_that_cannot_be_read(forecast, store, monkeypatch):
+@pytest.mark.parametrize("error, reason", [
+    (PermissionError(13, "Permission denied"), "Permission denied"),
+    (Timeout("C:/Users/me/.mtdata/models/.lock"), LOCKED),
+])
+def test_forecast_survives_a_store_that_cannot_be_read(forecast, store, monkeypatch, error, reason):
     model_id = forecast()["model_info"]["model_id"]
-    monkeypatch.setattr(store, "_read_handle", Mock(side_effect=PermissionError(13, "Permission denied")))
+    monkeypatch.setattr(store, "_read_handle", Mock(side_effect=error))
     assert forecast(model_cache="use_existing")["success"]
     for request in ({"model_id": model_id}, {"model_cache": "require_existing"}):
-        assert forecast(**request)["error"] == "The model store cannot be read: Permission denied."
+        assert forecast(**request)["error"] == f"The model store cannot be read: {reason}."
 
 
 def test_model_of_another_library_version_is_trained_again(forecast, monkeypatch):
