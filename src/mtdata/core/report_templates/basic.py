@@ -245,6 +245,8 @@ def template_basic(  # noqa: C901
                 else pivot_period
             )
             pivot_section = {
+                'current_price': piv.get('current_price'),
+                'position': piv.get('position'),
                 'levels': piv.get('levels'),
                 'methods': piv.get('methods'),
                 'source': piv.get('source'),

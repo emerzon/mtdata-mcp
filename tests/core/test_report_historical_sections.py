@@ -21,7 +21,9 @@ def test_basic_pivots_and_barriers_share_cutoff(monkeypatch, end, expected_end):
         calls.append((func.__name__, kwargs))
         if func.__name__ == "pivot_compute_points":
             return {
-                "levels": {"PP": 1.1},
+                "levels": [{"level": "PP", "price": 1.1, "distance_pct": -8.333}],
+                "current_price": 1.2,
+                "position": "above PP",
                 "period": {"start": "2024-01-30T00:00:00Z", "end": "2024-01-31T00:00:00Z"},
             }
         assert func.__name__ == "forecast_barrier_optimize"
@@ -47,6 +49,8 @@ def test_basic_pivots_and_barriers_share_cutoff(monkeypatch, end, expected_end):
     sections = report["sections"]
     for section in (sections["pivot"], sections["pivot_multi"]["H4"]):
         assert section["source_bar_time"].startswith("2024-01-31T00:00")
+        # The distances of the levels mean nothing without the price that they start from.
+        assert (section["current_price"], section["position"]) == (1.2, "above PP")
     assert [kwargs["timeframe"] for name, kwargs in calls if name == "pivot_compute_points"] == ["D1", "H4"]
     assert len(calls) == 4
     assert all(kwargs["end"] == expected_end for _, kwargs in calls)

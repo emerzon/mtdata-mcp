@@ -1370,6 +1370,8 @@ def attach_multi_timeframes(  # noqa: C901
                             period.get('end') if isinstance(period, dict) else period
                         )
                         pivot_out = {
+                            'current_price': res.get('current_price'),
+                            'position': res.get('position'),
                             'levels': res.get('levels'),
                             'methods': res.get('methods'),
                             'period': period,

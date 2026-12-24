@@ -328,7 +328,9 @@ class TestAttachMultiTimeframesCacheThreading:
         def _tracking_pivot(*, symbol, timeframe, end):
             fetched_pivots.append(timeframe)
             return {
-                "levels": [{"level": "PP", "classic": 1.0}],
+                "current_price": 1.1,
+                "position": "above PP",
+                "levels": [{"level": "PP", "price": 1.0, "distance_pct": -9.091}],
                 "methods": [{"method": "classic"}],
                 "period": "2025-01-01",
                 "calculation_basis": "completed_bar",
@@ -400,7 +402,9 @@ class TestAttachMultiTimeframesCacheThreading:
         }
         assert report["sections"]["pivot_multi"] == {
             "W1": {
-                "levels": [{"level": "PP", "classic": 1.0}],
+                "current_price": 1.1,
+                "position": "above PP",
+                "levels": [{"level": "PP", "price": 1.0, "distance_pct": -9.091}],
                 "methods": [{"method": "classic"}],
                 "period": "2025-01-01",
                 "timeframe": "W1",
