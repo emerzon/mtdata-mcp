@@ -17,11 +17,9 @@ from ..utils.mt5 import (
     MT5ConnectionError,
     symbol_candle_price_basis,
     symbol_price_digits_optional,
-    symbol_price_point,
 )
 from ..utils.quote import (
     compute_spread_metrics,
-    enforce_quote_execution_readiness,
     positive_quote_value,
     resolve_quote_tick,
     tick_value,
@@ -31,8 +29,7 @@ from ..utils.quote import (
 )
 from ..utils.time import format_epoch_utc, format_observation_utc
 
-_QUOTE_PROBLEMS = {
-    "future_timestamp": "its time lies in the future",
+_OLD_QUOTE = {
     "market_closed": "the market is closed",
     "stale_age": "it is too old",
     "quote_age_exceeds_live_threshold": "it is a few seconds too old",
@@ -82,7 +79,7 @@ def newest_quote(gateway: Any, symbol: str, info: Any) -> Dict[str, Any]:
     """
     now_epoch = datetime.now(timezone.utc).timestamp()
     # A live quote is good enough for a map. Checking it against the ticks would load 15 minutes of them.
-    tick, source = resolve_quote_tick(gateway, symbol, now_epoch=now_epoch, refresh_policy="if_needed")
+    tick, _ = resolve_quote_tick(gateway, symbol, now_epoch=now_epoch, refresh_policy="if_needed")
     epoch = quote_tick_epoch(tick)
     if epoch is None:
         return {"problem": "there is none"}
@@ -90,28 +87,20 @@ def newest_quote(gateway: Any, symbol: str, info: Any) -> Dict[str, Any]:
     side = "last" if symbol_candle_price_basis(info) == "last_trade" else "bid"
     if prices[side] is None:
         return {"problem": f"it has no {side} price"}
-    context = {
-        **build_tick_freshness_context(symbol, tick_epoch=epoch, now_epoch=now_epoch, item="reference quote"),
-        **source,
-    }
-    enforce_quote_execution_readiness(
-        context, bid=prices["bid"], ask=prices["ask"], quote_source_conflict=source.get("quote_source_conflict"),
-        point=symbol_price_point(info),
-    )
-    problem = None
-    if context.get("usable_for_live_trading") is not True:
-        problem = _QUOTE_PROBLEMS.get(str(context.get("freshness_reason"))) or context.get("warning")
-        problem = str(problem or "it cannot be used").rstrip(".")
-        # Age alone does not make a price wrong.
-        if context.get("timestamp_in_future") or not context["spread_valid"] or source.get("quote_source_conflict"):
-            return {"problem": problem}
-    metrics, digits = compute_spread_metrics(prices["bid"], prices["ask"]), symbol_price_digits_optional(info)
+    # Bid and ask may be equal. With some brokers that is so in every sixth quote of the majors.
+    spread, digits = compute_spread_metrics(prices["bid"], prices["ask"]), symbol_price_digits_optional(info)
+    if spread["spread"] is None:
+        return {"problem": "its bid and ask are not valid"}
+    freshness = build_tick_freshness_context(symbol, tick_epoch=epoch, now_epoch=now_epoch, item="reference quote")
+    if freshness.get("timestamp_in_future"):
+        return {"problem": "its time lies in the future"}
+    live = freshness.get("usable_for_live_trading") is True
     return {
         "side": side,
-        "prices": {**prices, "mid": metrics["mid"]},
+        "prices": {**prices, "mid": spread["mid"]},
         "epoch": epoch,
-        "spread": metrics["spread"] if digits is None else round_finite(metrics["spread"], digits),
-        "problem": problem,
+        "spread": spread["spread"] if digits is None else round_finite(spread["spread"], digits),
+        "problem": None if live else _OLD_QUOTE.get(str(freshness.get("freshness_reason")), "it is not live"),
     }
 
 

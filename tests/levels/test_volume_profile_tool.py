@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 
 from mtdata.core import volume_profile
-from mtdata.core.pivot import confluence_levels
+from mtdata.core.pivot import confluence_levels, support_resistance_levels
 from mtdata.core.volume_profile import volume_profile_levels
 from mtdata.utils.time import format_epoch_utc
 
@@ -110,15 +110,22 @@ class TestWhatIsLoaded:
         else:
             assert [item["code"] for item in wanted["warnings"]] == ["ticks_incomplete"]
 
-    @pytest.mark.parametrize(("spread", "price_source"), [(0.0, "mid"), (0.02, "last")])
-    def test_ticks_without_the_wanted_price_name_one_that_works(self, market, spread, price_source):
-        """Without a spread there is no middle of bid and ask, and currencies have no last trade."""
-        market(spread=spread)
-        assert _profile(price_source=price_source)["profile_source"] == "m1_bars"
-        wanted = _profile(source="ticks", price_source=price_source)
+    def test_ticks_without_the_wanted_price_name_one_that_works(self, market):
+        """Currencies have no last trade."""
+        market()
+        assert _profile(price_source="last")["profile_source"] == "m1_bars"
+        wanted = _profile(source="ticks", price_source="last")
         assert wanted["details"]["parameter"] == "price_source"
         assert "price_source=bid" in wanted["remediation"]
-        assert _profile(source="ticks", price_source="bid")["profile_source"] == "ticks"
+
+    def test_quotes_without_a_spread_count(self, market):
+        """Some brokers often quote bid and ask alike. Such ticks were left out, and the last close was the price."""
+        terminal = market(spread=0.0)
+        result = _profile()
+        assert result["profile_source"] == "ticks" and "warnings" not in result
+        assert (result["current_price"], result["current_price_source"]) == (terminal.bid, "live_tick_mid")
+        levels = support_resistance_levels.__wrapped__("BTCUSD")
+        assert (levels["current_price_source"], levels["spread"]) == ("live_tick_bid", 0)
 
 
 class TestDefaultWindow:

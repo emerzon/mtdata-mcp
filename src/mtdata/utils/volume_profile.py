@@ -29,7 +29,10 @@ Observations = Tuple[np.ndarray, np.ndarray, str]
 
 
 def usable_ticks(ticks: pd.DataFrame, price_source: str) -> pd.DataFrame:
-    """Ticks that have the price. ``mid`` needs a bid and an ask."""
+    """Ticks that have the price. ``mid`` needs a bid and an ask, which may be equal."""
+    if price_source == "mid":
+        quoted = ticks[(ticks["bid"] > 0) & (ticks["ask"] >= ticks["bid"])]
+        return quoted.assign(mid=(quoted["bid"] + quoted["ask"]) / 2)
     prices = ticks[price_source]
     return ticks[np.isfinite(prices) & (prices > 0)]
 

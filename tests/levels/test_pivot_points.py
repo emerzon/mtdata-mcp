@@ -80,7 +80,7 @@ def test_symbol_whose_bars_come_from_trades_is_compared_with_the_last_trade(term
 
 
 @pytest.mark.parametrize(("quote", "problem"), [
-    ({"quoted": False}, "there is none"), ({"ask": 1}, "two-sided market"), ({"quote_age": -300}, "in the future"),
+    ({"quoted": False}, "there is none"), ({"ask": 1}, "bid and ask"), ({"quote_age": -300}, "in the future"),
     ({"info.chart_mode": 1}, "no last price"),  # its bars come from trades, and there was none
 ])
 def test_without_a_usable_quote_the_last_close_is_the_price(terminal, quote, problem):

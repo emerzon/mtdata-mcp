@@ -115,8 +115,9 @@ def test_ticks_count_once_unless_they_report_trades():
 
 
 def test_ticks_without_the_price_are_left_out():
-    ticks = _ticks(mid=[np.nan, 1.1, np.nan], last=[0.0, 0.0, 1.2])
-    assert usable_ticks(ticks, "mid")["mid"].tolist() == [1.1]
+    ticks = _ticks(bid=[0.0, 1.0, 1.25, 1.5], ask=[1.0, 1.25, 1.25, 1.25], last=[0.0, 0.0, 0.0, 1.2])
+    # Without a bid or with a crossed quote there is no middle. Without a spread there is one.
+    assert usable_ticks(ticks, "mid")["mid"].tolist() == [1.125, 1.25]
     assert usable_ticks(ticks, "last")["last"].tolist() == [1.2]
 
 
