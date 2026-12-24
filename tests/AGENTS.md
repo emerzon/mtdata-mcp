@@ -11,7 +11,7 @@ Files mirror `src/mtdata/` module structure with suffix indicating scope:
 | `_pure` | Unit tests for pure functions, no mocks | 500 | `test_indicators_pure.py` |
 | `_business_logic` | Logic tests, may mock external deps | 800 | `test_core_forecast_business_logic.py` |
 | `_coverage` | Comprehensive coverage of a module | 1,000 | `test_cli_coverage.py` |
-| `_extended` | Integration/extended scenarios | 600 | `test_barriers_extended.py` |
+| `_extended` | Integration/extended scenarios | 600 | `test_preprocessing_extended.py` |
 | _(no suffix)_ | General tests | 500 | `test_data_service.py` |
 
 ### Size Guidelines
