@@ -93,7 +93,8 @@ eligible preview, including an unconfirmed bulk dry run, exits `0`.
 A blocked preview leaves out the figures of the order that is not sent, such as
 margin and distances. `--detail full` shows them, and for every preview the quote
 with its age, the state of the account, the smallest distance that the broker
-allows for stops, the allowed slippage, and all limits in `guardrails_preview`.
+allows for stops, the allowed slippage, and what your guardrails decide, in
+`guardrails_preview`.
 If your guardrails do not count on a demo account but would stop the same order on
 a real one, the preview says so with the blocker `guardrails_would_block_live`.
 
@@ -204,13 +205,14 @@ ask below the bid stop both. A spread of zero is fine. See
 ### What became of a live order
 
 `success=true` means that the whole market order is filled and has the stop and
-target that you asked for, or that a pending order is waiting. Otherwise look at
-`error_code`, and at `remediation`, which names the next step:
+target that you asked for, or that a pending order is waiting. If the price hit the
+stop or target at once, `exit` shows at which price the position ended. Otherwise
+look at `error_code`, and at `remediation`, which names the next step:
 
 | `error_code` | What happened |
 |--------------|---------------|
 | `order_send_ambiguous` | MetaTrader gave no clear answer, and mtdata did not find the order. It may still be carried out, so look at your positions and orders before you send it again. |
-| `partially_filled` | Only a part was filled, and the rest is cancelled. Do not send the full volume again. |
+| `partially_filled` | Only a part was filled. `error` says whether the rest is cancelled or still waiting. Do not send the full volume again. |
 | `order_queued` | The broker has taken the order, but not filled it yet. |
 | `protection_not_applied`, `protection_not_verified` | The position did not get its stop or target. `error` says whether mtdata has closed it again. |
 | `position_levels_lost` | The order added to a position on a netting account, and the position has lost its stop or target. Set them at once. |
@@ -239,7 +241,9 @@ duration such as `"2 hours"`, a time such as `"2027-01-15 18:00"` on the clock o
 `CLIENT_TZ`, UTC epoch seconds, or a date, which means the end of that day. mtdata
 refuses times in the past and expirations that the broker does not allow for the
 symbol, and then names those that it allows. A broker that takes only orders for the
-day gets them without `--expiration`, too, and the answer says so.
+day gets them without `--expiration`, too, and the answer says so. Some brokers end
+orders only with a date. The day then ends on the broker's clock, not on yours:
+`expiration_resolved_utc` shows when.
 
 ### Accounts with one position per symbol
 
@@ -257,6 +261,8 @@ none. Therefore:
 
 `position_effect` says whether an order opens, increases, reduces, or reverses the
 position. The preview also names its volume afterwards, in `position_volume_after`.
+If another program trades the symbol at the same moment, the warning
+`position_volume_differs` names the volume that the position really has.
 
 ### Order types
 
@@ -387,7 +393,7 @@ Reduce-only checks the current open positions before allowing an opposite-side
 order no larger than the net position. On hedging accounts, `trade_place` cannot
 guarantee a reduction, so use `trade_close` with a position ticket instead.
 
-See [ENV_VARS.md § Trade Guardrails](ENV_VARS.md#trade-guardrails) for every variable, defaults, formats, and a ready-to-copy `.env` block. A dry run returns a `guardrails_preview` so you can confirm which rules would fire before going live. On a demo account where enforcement is ignored, inspect `would_block_live` and `live_projection`; these evaluate the configured rules without changing demo enforcement.
+See [ENV_VARS.md § Trade Guardrails](ENV_VARS.md#trade-guardrails) for every variable, defaults, formats, and a ready-to-copy `.env` block. A dry run names every rule that would stop the order. With `--detail full` it also has `guardrails_preview`, which says whether guardrails are on and what they decide. On a demo account where enforcement is ignored, look there at `would_block_live` and `live_projection`; these evaluate the configured rules without changing demo enforcement.
 
 Live market and pending placements are serialized within one mtdata process so
 the portfolio snapshot, guardrail decision, and broker submission are atomic

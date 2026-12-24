@@ -792,10 +792,12 @@ account guardrails, and broker behavior.
 
 Public symbol aliases with separators, such as `EUR/USD`, are resolved against
 the connected broker catalog before report, session, position/order-read, and
-order-preview calls. When the alias is unambiguous, responses use the canonical
+order calls. When the alias is unambiguous, responses use the canonical
 broker name in `symbol` and preserve the request spelling in `symbol_input`.
 Use the exact broker symbol from `symbols_list` when compact aliases are
 ambiguous (for example, when a broker exposes multiple suffixed variants).
+Upper and lower case only matter for orders at a broker that lists two names such
+as `EURUSDm` and `EURUSDM`: write the one that you mean.
 
 Accepted `order_type` values (case-insensitive; `-` or space is normalized to `_`):
 `BUY`, `SELL`, `BUY_LIMIT`, `BUY_STOP`, `BUY_STOP_LIMIT`, `SELL_LIMIT`,
