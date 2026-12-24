@@ -8,8 +8,8 @@ from typing import Any, Dict, Iterable
 from mtdata.utils.coercion import round_significant
 
 _PRICES = frozenset({
-    "reference_price", "simulation_reference_price", "last_price_close", "tp_price", "sl_price", "tp_abs", "sl_abs",
-    "barrier", "entry_quote", "reference_bid", "reference_ask", "price", "invalidation_price",
+    "reference_price", "simulation_reference_price", "tp_price", "sl_price", "barrier", "entry_quote", "reference_bid",
+    "reference_ask", "price", "invalidation_price",
 })
 _SIGNIFICANT_DIGITS = 4
 _ODDS = ("prob_tp_first", "prob_sl_first", "prob_no_hit")
