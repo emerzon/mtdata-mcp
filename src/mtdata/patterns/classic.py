@@ -47,9 +47,6 @@ def _prepare_classic_inputs(
         df,
         max_bars=int(cfg.max_bars),
         min_input_bars=max(20, int(getattr(cfg, "min_input_bars", 100))),
-        log_label="Classic pattern detection",
-        log_extra="; pivot geometry will be less reliable than true OHLC.",
-        time_mode="empty",
     )
 
 

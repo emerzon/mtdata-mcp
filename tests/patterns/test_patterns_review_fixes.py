@@ -85,7 +85,7 @@ def test_prepare_ohlc_accepts_datetime64_index_column() -> None:
         }
     )
     prepared = prepare_ohlc_pattern_inputs(
-        df, max_bars=200, min_input_bars=20, time_mode="empty"
+        df, max_bars=200, min_input_bars=20
     )
     assert prepared is not None
     _, times, *_ = prepared

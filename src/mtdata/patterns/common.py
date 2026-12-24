@@ -328,11 +328,8 @@ def prepare_ohlc_pattern_inputs(
     *,
     max_bars: int,
     min_input_bars: int,
-    log_label: str = "Pattern detection",
-    log_extra: str = "",
-    time_mode: Literal["empty", "arange"] = "arange",
 ) -> Optional[Tuple[pd.DataFrame, np.ndarray, np.ndarray, np.ndarray, np.ndarray, int]]:
-    """Slice history and extract close/high/low/time arrays for pattern detectors."""
+    """Slice history and extract close/high/low/time arrays for the classic detector."""
     if not isinstance(df, pd.DataFrame) or "close" not in df.columns:
         return None
     # Slicing produces a copy, so degradation recorded on ``df`` below would not
@@ -358,12 +355,11 @@ def prepare_ohlc_pattern_inputs(
     )
     if used_close_for_high or used_close_for_low:
         logging.getLogger(__name__).warning(
-            "%s falling back to close for missing/mismatched "
-            "high/low columns (high_fallback=%s, low_fallback=%s)%s",
-            log_label,
+            "Classic pattern detection falling back to close for missing/mismatched "
+            "high/low columns (high_fallback=%s, low_fallback=%s); pivot geometry "
+            "will be less reliable than true OHLC.",
             used_close_for_high,
             used_close_for_low,
-            log_extra,
         )
     # A logger call cannot reach the tool response. Record the degradation on the
     # frame so the API layer can disclose that pivots came from close-only or
@@ -385,17 +381,11 @@ def prepare_ohlc_pattern_inputs(
     if n < int(min_input_bars):
         return None
 
+    times = np.asarray([], dtype=float)
     if "time" in df.columns:
-        times = _coerce_pattern_time_epoch(df["time"], n)
-        if times.size != n or not np.isfinite(times).any():
-            if time_mode == "arange":
-                times = np.arange(n, dtype=float)
-            else:
-                times = np.asarray([], dtype=float)
-    elif time_mode == "arange":
-        times = np.arange(n, dtype=float)
-    else:
-        times = np.asarray([], dtype=float)
+        epochs = _coerce_pattern_time_epoch(df["time"], n)
+        if epochs.size == n and np.isfinite(epochs).any():
+            times = epochs
 
     return df, times, close, high, low, n
 
