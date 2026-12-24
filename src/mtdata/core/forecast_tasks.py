@@ -46,7 +46,6 @@ from ._mcp_instance import mcp
 logger = logging.getLogger(__name__)
 
 DetailLevel = DetailLiteral
-_PUBLIC_TASK_ERROR_LIMIT = 1_000
 _FINAL = frozenset({"completed", "failed", "cancelled"})
 # Longest wait for trainings to stop after they were cancelled.
 _CANCEL_WAIT_SECONDS = 3.0
@@ -490,20 +489,6 @@ def _recent_completed_model_tasks(
     return rows
 
 
-def _public_task_error(value: Any) -> str:
-    """Project current and legacy task diagnostics to a concise public summary."""
-    from ..forecast.task_manager import scrub_local_paths
-
-    text = str(value or "Forecast training failed.").strip()
-    for marker in ("\nWorker traceback:", "\nTraceback", "\nWorker diagnostic tail:"):
-        text = text.split(marker, 1)[0]
-    text = " ".join(text.split())
-    text = scrub_local_paths(text)
-    if len(text) > _PUBLIC_TASK_ERROR_LIMIT:
-        text = text[: _PUBLIC_TASK_ERROR_LIMIT - 3].rstrip() + "..."
-    return text
-
-
 def _task_error_type(value: Any) -> Optional[str]:
     match = re.match(r"^([A-Za-z_][A-Za-z0-9_.]*):\s", str(value or ""))
     return match.group(1) if match else None
@@ -531,7 +516,7 @@ def _mark_terminal_task_failure(payload: Dict[str, Any], task: Any) -> None:
             {
                 "success": False,
                 "error_code": "forecast_training_failed",
-                "error": _public_task_error(getattr(task, "error", None)),
+                "error": task.error or "Forecast training failed.",
             }
         )
     elif task.status == "cancelled":
@@ -613,13 +598,12 @@ def _task_status_payload(task: Any, *, detail: DetailLevel, runtime: Dict[str, A
         if not (task.forecast and store_status == "missing"):  # a model that was only good for this forecast
             payload.update(_use_of_new_model(task.result, store_status))
     if task.status == "failed" and task.error:
-        public_error = _public_task_error(task.error)
-        payload["task_error"] = public_error
+        payload["task_error"] = task.error
         payload["task_error_code"] = "forecast_training_failed"
-        error_type = _task_error_type(public_error)
+        error_type = _task_error_type(task.error)
         if error_type:
             payload["task_error_type"] = error_type
-        payload.update(_failure_guidance(public_error))
+        payload.update(_failure_guidance(task.error))
     if detail == "full":
         payload["runtime"] = {key: runtime.get(key) for key in ("workers", "queue")}
     return payload
@@ -628,9 +612,9 @@ def _task_status_payload(task: Any, *, detail: DetailLevel, runtime: Dict[str, A
 def _task_list_item_payload(task: Any, *, detail: DetailLevel, runtime: Dict[str, Any]) -> Dict[str, Any]:
     payload = _task_payload(task, detail=detail, runtime=runtime)
     if task.error:
-        payload["error"] = _public_task_error(task.error)
+        payload["error"] = task.error
         if task.status == "failed":
-            payload.update(_failure_guidance(payload["error"]))
+            payload.update(_failure_guidance(task.error))
     return payload
 
 

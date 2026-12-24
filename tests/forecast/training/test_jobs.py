@@ -7,7 +7,11 @@ from unittest.mock import Mock
 
 import pytest
 
-from mtdata.forecast.task_manager import TaskManager, _format_worker_exit
+from mtdata.forecast.task_manager import (
+    TaskManager,
+    _format_worker_exit,
+    _public_training_error,
+)
 from tests.forecast.training._made_up import WORKER_SECONDS, training
 
 
@@ -179,6 +183,19 @@ def test_cancelling_an_ended_or_unknown_job_says_so(manager, held, tools):
     manager.wait_for_status(task)
     assert tools.cancel(task_id=task)["error"] == "The training has already ended: completed."
     assert tools.cancel(task_id="none")["error_code"] == "forecast_task_not_found"
+
+
+@pytest.mark.parametrize("error, public", [
+    (PermissionError(13, "Permission denied", r"C:\Users\Jane Doe\.mtdata\models\.lock"),
+     "PermissionError: [Errno 13] Permission denied: '<local-path>'"),
+    (RuntimeError(r"C:\Users\Jane Mary Doe\lib\a.py is broken. Look at D:\logs"),
+     "RuntimeError: <local-path> is broken. Look at <local-path>"),
+    (ValueError("no price in /home/jane/.mtdata/x.bin, 1/2 of the bars"),
+     "ValueError: no price in <local-path> 1/2 of the bars"),
+    (ValueError("first line\n  second line"), "ValueError: first line second line"),
+])
+def test_public_error_is_one_line_without_the_name_of_the_user(error, public):
+    assert _public_training_error(error, exception_type=type(error).__name__) == public
 
 
 def test_worker_exit_names_the_cause():

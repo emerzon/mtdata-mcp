@@ -82,17 +82,12 @@ class TestForecastTaskStatus:
         assert result["result"]["metadata"] == {"epochs": 12}
         assert result["runtime"] == {"workers": {"light_limit": 4}, "queue": {"pending": 0}}
 
-    def test_failed_task_redacts_legacy_worker_traceback(self):
+    def test_failed_task_says_why(self):
         from mtdata.core.forecast_tasks import forecast_task_status
 
         mock_tm = MagicMock()
         mock_tm.get_status.return_value = _make_task(
-            status="failed",
-            error=(
-                "InvalidParameterError: max_depth must be an integer\n"
-                "Worker traceback:\nTraceback (most recent call last):\n"
-                '  File "C:\\private\\worker.py", line 42'
-            ),
+            status="failed", error="InvalidParameterError: max_depth must be an integer",
         )
 
         with patch(_PATCH_TM, return_value=mock_tm):
@@ -106,8 +101,6 @@ class TestForecastTaskStatus:
         )
         assert result["task_error_code"] == "forecast_training_failed"
         assert result["task_error_type"] == "InvalidParameterError"
-        assert "Traceback" not in result["task_error"]
-        assert "C:\\private" not in result["task_error"]
 
     def test_missing_task_uses_error_envelope(self):
         from mtdata.core.forecast_tasks import forecast_task_status
