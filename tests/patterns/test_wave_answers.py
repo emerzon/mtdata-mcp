@@ -177,7 +177,7 @@ def test_an_empty_answer_names_the_bars_that_were_searched(ask):
     answer = ask({"H1": frame}, mode="elliott", timeframe="H1", lookback=500)
 
     assert answer["n_patterns"] == 0 and answer["searched_bars"] == 200
-    assert answer["note"] == "No Elliott waves in the last 200 H1 bars. A longer lookback searches more history."
+    assert answer["note"] == "No Elliott waves in the 200 H1 bars searched. A longer lookback covers more history."
 
 
 def test_prices_have_the_digits_of_the_symbol(ask):
@@ -219,8 +219,11 @@ def test_the_swing_size_can_be_chosen(ask):
     usual = ask({"H1": frame}, mode="elliott", timeframe="H1")
     larger = ask({"H1": frame}, mode="elliott", timeframe="H1", config={"swing_atr": 14})
 
-    assert usual["swing_size"] == pytest.approx(3 * usual["atr"])
-    assert larger["swing_size"] == pytest.approx(14 * usual["atr"]) and larger["n_patterns"] == 0
+    atr = median_atr(*ohlc_arrays(frame)[1:])
+
+    assert usual["atr"] == pytest.approx(atr, rel=0.01)
+    assert usual["swing_size"] == pytest.approx(3 * atr, rel=0.01)
+    assert larger["swing_size"] == pytest.approx(14 * atr, rel=0.01) and larger["n_patterns"] == 0
     assert ask({"H1": frame}, mode="elliott", timeframe="H1", config={"swing_atr": 0})["error"].startswith(
         "Invalid Elliott config: swing_atr"
     )
@@ -286,7 +289,7 @@ def test_a_harmonic_request_without_a_timeframe_uses_hourly_bars(ask):
 def test_an_empty_harmonic_answer_names_the_bars_that_were_searched(ask):
     answer = ask({"H1": bars_through([(0, 100.0), (199, 150.0)])}, mode="harmonic")
 
-    assert answer["note"] == "No harmonic patterns in the last 200 H1 bars. A longer lookback searches more history."
+    assert answer["note"] == "No harmonic patterns in the 200 H1 bars searched. A longer lookback covers more history."
 
 
 # ── Fractal levels ───────────────────────────────────────────────────────
@@ -397,4 +400,4 @@ def test_wave_answers_hold_no_score_and_no_suggestion(ask, mode, detail):
 def test_flat_prices_are_an_empty_answer_and_no_error(ask, mode):
     answer = ask({"H1": bars_through([(0, 5.0), (199, 5.0)])}, mode=mode, timeframe="H1")
 
-    assert answer["n_patterns"] == 0 and "in the last 200 H1 bars" in answer["note"]
+    assert answer["n_patterns"] == 0 and "in the 200 H1 bars searched" in answer["note"]

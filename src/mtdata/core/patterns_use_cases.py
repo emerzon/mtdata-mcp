@@ -276,20 +276,15 @@ def _attach_signal_bias_summary(resp: Dict[str, Any], deps: "PatternsDetectDeps"
 
 
 def _attach_recommended_min_bars(resp: Dict[str, Any], mode: str, searched_bars: int) -> None:
+    """Say so if the history is too short for patterns of four to six swings."""
     recommended = _MODE_RECOMMENDED_MIN_BARS[mode]
-    if searched_bars >= recommended:
-        return
-    resp["recommended_min_bars"] = recommended
-    data_quality = resp.get("data_quality")
-    if not isinstance(data_quality, dict):
-        data_quality = {}
-        resp["data_quality"] = data_quality
-    data_quality.setdefault("status", "insufficient_history")
-    data_quality.setdefault("patterns_reliability", "limited")
-    data_quality.setdefault(
-        "note",
-        f"{mode} detection is unreliable below {int(recommended)} bars.",
-    )
+    if searched_bars < recommended:
+        resp["recommended_min_bars"] = recommended
+        resp["data_quality"] = {
+            "status": "insufficient_history",
+            "patterns_reliability": "limited",
+            "note": f"With fewer than {recommended} bars most {mode} patterns stay unseen.",
+        }
 
 
 def _classic_ensemble_breakdown(

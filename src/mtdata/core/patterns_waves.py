@@ -246,9 +246,9 @@ def wave_response(
     facts = {}
     for timeframe, (df, _) in found.items():
         bars = _Bars(df)
-        facts[timeframe] = {"searched_bars": bars.count, "atr": bars.price(bars.atr)}
+        facts[timeframe] = {"searched_bars": bars.count, "atr": float(f"{bars.atr:.3g}")}
         if swing_atr is not None:
-            facts[timeframe]["swing_size"] = bars.price(swing_atr * bars.atr)
+            facts[timeframe]["swing_size"] = float(f"{swing_atr * bars.atr:.3g}")
     section = wave_section(
         request.mode,
         [{"timeframe": timeframe, **row} if scan else row for timeframe, (_, own) in found.items() for row in own],
@@ -269,7 +269,7 @@ def wave_response(
     }
     if not rows:
         searched = ", ".join(f"{own['searched_bars']} {timeframe}" for timeframe, own in facts.items())
-        out["note"] = f"No {_LABELS[request.mode]} in the last {searched} bars. A longer lookback searches more history."
+        out["note"] = f"No {_LABELS[request.mode]} in the {searched} bars searched. A longer lookback covers more history."
     warnings = [
         f"{timeframe}: {warning}" if scan else str(warning)
         for timeframe, (df, _) in found.items()
