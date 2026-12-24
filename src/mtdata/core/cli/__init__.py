@@ -29,6 +29,7 @@ from .formatting import _format_result_for_cli
 from .output_format import (
     CLI_FORMAT_JSON,
     CLI_FORMAT_TOON,
+    read_output_format_from_file,
     resolve_cli_output_format_env,
 )
 
@@ -112,6 +113,7 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
     """Handle cheap entry-point modes before importing the full tool graph."""
     words = list(sys.argv[1:] if argv is None else argv)
     program = display_program_name(sys.argv[0])
+    read_output_format_from_file()
     if (status := quick_answer(words, program)) is not None:
         return status
 

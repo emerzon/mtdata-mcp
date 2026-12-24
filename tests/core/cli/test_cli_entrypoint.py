@@ -827,6 +827,21 @@ def test_environment_json_for_lightweight_modes(monkeypatch, capsys):
     assert not json.loads(capsys.readouterr().out)["success"]
 
 
+@pytest.mark.parametrize(("argv", "status"), [(["nope"], 2), (["--version"], 0), ([], 1)])
+def test_the_format_in_the_settings_file_holds_for_the_first_answers(tmp_path, monkeypatch, capsys, argv, status):
+    from mtdata.core.cli import main
+
+    path = tmp_path / "settings.env"
+    path.write_text("MTDATA_OUTPUT_FORMAT=json\n", encoding="utf-8")
+    monkeypatch.setenv("MTDATA_ENV_FILE", str(path))
+    monkeypatch.delenv("MTDATA_OUTPUT_FORMAT", raising=False)
+
+    with patch.dict("sys.modules", {"mtdata.core.cli.api": None}):
+        assert main(argv) == status
+
+    assert isinstance(json.loads(capsys.readouterr().out), dict)
+
+
 def test_shell_parse_errors_have_results(monkeypatch, capsys):
     import io
     import json

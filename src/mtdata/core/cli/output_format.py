@@ -3,6 +3,7 @@
 import os
 from typing import Any, Sequence
 
+from mtdata.bootstrap.env import find_env_file
 from mtdata.shared.error_envelope import build_error_payload
 
 CLI_FORMAT_TOON = "toon"
@@ -22,6 +23,21 @@ def normalize_cli_output_format(value: Any) -> str:
         f"Invalid {CLI_OUTPUT_FORMAT_ENV} value {value!r}. "
         f"Expected one of: {', '.join(CLI_OUTPUT_FORMAT_CHOICES)}."
     )
+
+
+def read_output_format_from_file() -> None:
+    """Take the format from the settings file for the answers that are given before all settings are read."""
+    path = find_env_file()
+    if os.getenv(CLI_OUTPUT_FORMAT_ENV, "").strip() or path is None or not path.is_file():
+        return
+    from dotenv import dotenv_values
+
+    try:
+        value = dotenv_values(path).get(CLI_OUTPUT_FORMAT_ENV)
+    except (OSError, UnicodeDecodeError):
+        return  # load_environment() says what is wrong with the file.
+    if value:
+        os.environ[CLI_OUTPUT_FORMAT_ENV] = value
 
 
 def resolve_cli_output_format_env() -> str:
@@ -48,13 +64,3 @@ def _invalid_output_format_payload(argv: Sequence[str]) -> dict[str, Any] | None
             documentation="docs/ENV_VARS.md",
         )
     return None
-
-
-__all__ = [
-    "CLI_FORMAT_JSON",
-    "CLI_FORMAT_TOON",
-    "CLI_OUTPUT_FORMAT_CHOICES",
-    "CLI_OUTPUT_FORMAT_ENV",
-    "normalize_cli_output_format",
-    "resolve_cli_output_format_env",
-]
