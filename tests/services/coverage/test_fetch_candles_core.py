@@ -35,6 +35,7 @@ from ._helpers import (
     _mock_symbol_guard,
     _mock_symbol_guard_error,
     _mt5_stub,
+    _this_minute,
 )
 
 
@@ -770,7 +771,7 @@ class TestFetchCandlesCore(unittest.TestCase):
     @patch(_GUARD, _mock_symbol_guard)
     def test_session_gap_annotation(self, mock_warmup, mock_ctz, mock_info, mock_from, mock_cfg):
         mock_cfg.get_time_offset_seconds.return_value = 0
-        t0 = _NOW_TS - 13 * 3600
+        t0 = _this_minute() - 13 * 3600
         rates = [
             {
                 'time': t0,

@@ -1,10 +1,11 @@
 """Shared helpers, fixtures, and patch-target constants for data_service coverage tests."""
 
+import time
 import unittest
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from types import SimpleNamespace  # noqa: F401 — re-exported for test modules
-from typing import Any, Iterator, Tuple
+from typing import Any, Iterator, Optional, Tuple
 from unittest.mock import MagicMock
 
 import numpy as np
@@ -26,6 +27,11 @@ _mt5_stub.TICK_FLAG_SELL = 64
 _UTC = timezone.utc
 _NOW = datetime.now(_UTC).replace(second=0, microsecond=0)
 _NOW_TS = _NOW.timestamp()
+
+
+def _this_minute() -> float:
+    """When a bar opens that is the newest one now. _NOW_TS dates from the import, maybe from the hour before."""
+    return time.time() // 60 * 60
 
 # ---------------------------------------------------------------------------
 # Symbol-guard stubs
@@ -49,9 +55,11 @@ def _mock_symbol_guard_error(*args: Any, **kwargs: Any) -> Iterator[Tuple[str, N
 # ---------------------------------------------------------------------------
 
 
-def _make_rates(n: int, *, base_ts: float = _NOW_TS, step: int = 60,
+def _make_rates(n: int, *, base_ts: Optional[float] = None, step: int = 60,
                 tick_vol: int = 100, real_vol: int = 0, spread: int = 1) -> list:
-    """Generate a list of rate dicts mimicking MT5 structured array rows."""
+    """Generate a list of rate dicts mimicking MT5 structured array rows. By default, the last one opens this minute."""
+    if base_ts is None:
+        base_ts = _this_minute()
     rates = []
     for i in range(n):
         rates.append({
@@ -67,7 +75,7 @@ def _make_rates(n: int, *, base_ts: float = _NOW_TS, step: int = 60,
     return rates
 
 
-def _make_rates_array(n: int, *, base_ts: float = _NOW_TS, step: int = 60,
+def _make_rates_array(n: int, *, base_ts: Optional[float] = None, step: int = 60,
                       tick_vol: int = 100, real_vol: int = 0) -> np.ndarray:
     """Generate a NumPy structured array like MetaTrader5 copy_rates_* returns."""
     fields = ("time", "open", "high", "low", "close", "tick_volume", "real_volume", "spread")
@@ -135,7 +143,7 @@ _TICKS_SIMPLIFY_EXT = f'{_DS_TICKS}._simplify_dataframe_rows_ext'
 
 # Re-export unittest for convenience so test modules can just import from here
 __all__ = [
-    '_UTC', '_NOW', '_NOW_TS',
+    '_UTC', '_NOW', '_NOW_TS', '_this_minute',
     '_mt5_stub',
     '_mock_symbol_guard', '_mock_symbol_guard_error',
     '_make_rates', '_make_rates_array', '_make_ticks',
