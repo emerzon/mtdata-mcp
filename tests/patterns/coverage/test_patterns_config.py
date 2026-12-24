@@ -1,34 +1,8 @@
-"""Tests for pattern status helpers and configuration."""
+"""Tests for pattern configuration."""
 
 from types import SimpleNamespace
 
 import pytest
-
-# ── pattern status helpers ─────────────────────────────────────────────────
-
-class TestPatternStatusHelpers:
-
-    def test_visible_pattern_rows_and_counts_share_status_normalization(self):
-        from mtdata.core.patterns_support import (
-            _count_patterns_with_status,
-            _visible_pattern_rows,
-        )
-
-        rows = [
-            {"status": " forming "},
-            {"status": "detected"},
-            {"status": "COMPLETED"},
-            {"status": "broken"},
-            {"status": "other"},
-        ]
-
-        visible = _visible_pattern_rows(rows, include_completed=False)
-
-        assert visible == rows[:2]
-        assert _count_patterns_with_status(rows, "forming") == 1
-        assert _count_patterns_with_status(rows, "completed") == 1
-        assert _count_patterns_with_status(rows, "broken") == 1
-
 
 # ── _apply_config_to_obj ────────────────────────────────────────────────
 
@@ -39,27 +13,27 @@ class TestApplyConfigToObj:
         return _apply_config_to_obj(cfg, config)
 
     def test_sets_float_attr(self):
-        obj = SimpleNamespace(min_prominence_pct=0.5)
-        unknown = self._call(obj, {"min_prominence_pct": 0.8})
-        assert obj.min_prominence_pct == pytest.approx(0.8)
+        obj = SimpleNamespace(swing_atr=0.5)
+        unknown = self._call(obj, {"swing_atr": 0.8})
+        assert obj.swing_atr == pytest.approx(0.8)
         assert unknown == []
 
     def test_sets_int_attr(self):
-        obj = SimpleNamespace(min_distance=5)
-        unknown = self._call(obj, {"min_distance": 10})
-        assert obj.min_distance == 10
+        obj = SimpleNamespace(max_bars=5)
+        unknown = self._call(obj, {"max_bars": 10})
+        assert obj.max_bars == 10
         assert unknown == []
 
     def test_sets_bool_attr_from_string(self):
-        obj = SimpleNamespace(use_robust_fit=False)
-        unknown = self._call(obj, {"use_robust_fit": "true"})
-        assert obj.use_robust_fit is True
+        obj = SimpleNamespace(scan_historical=False)
+        unknown = self._call(obj, {"scan_historical": "true"})
+        assert obj.scan_historical is True
         assert unknown == []
 
     def test_sets_bool_false_from_string(self):
-        obj = SimpleNamespace(use_robust_fit=True)
-        unknown = self._call(obj, {"use_robust_fit": "false"})
-        assert obj.use_robust_fit is False
+        obj = SimpleNamespace(scan_historical=True)
+        unknown = self._call(obj, {"scan_historical": "false"})
+        assert obj.scan_historical is False
         assert unknown == []
 
     def test_sets_list_from_string(self):

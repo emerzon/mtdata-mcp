@@ -1,34 +1,6 @@
 """Tests for pattern engine management and selection."""
 
-from datetime import datetime, timezone
-from typing import Any, Dict
-from unittest.mock import MagicMock, patch
-
-import numpy as np
-import pandas as pd
-import pytest
-
-# ---------------------------------------------------------------------------
-# Helpers to build mock data
-# ---------------------------------------------------------------------------
-
-def _make_ohlcv_df(n: int = 200, *, with_time: bool = True, with_volume: bool = True) -> pd.DataFrame:
-    """Build a synthetic OHLCV dataframe."""
-    rng = np.random.RandomState(42)
-    base = 1.1000 + np.cumsum(rng.randn(n) * 0.0005)
-    data: Dict[str, Any] = {
-        "open": base,
-        "high": base + rng.uniform(0.0001, 0.001, n),
-        "low": base - rng.uniform(0.0001, 0.001, n),
-        "close": base + rng.randn(n) * 0.0002,
-    }
-    if with_time:
-        start = int(datetime(2024, 1, 1, tzinfo=timezone.utc).timestamp())
-        data["time"] = np.arange(start, start + n * 3600, 3600)[:n]
-    if with_volume:
-        data["tick_volume"] = rng.randint(100, 5000, n)
-    return pd.DataFrame(data)
-
+from tests.patterns._bars import random_bars
 
 # ── _normalize_engine_name ────────────────────────────────────────────────
 
@@ -132,41 +104,6 @@ class TestSelectClassicEngines:
         assert engines.count("native") == 1
 
 
-# ── _resolve_engine_weights ──────────────────────────────────────────────
-
-class TestResolveEngineWeights:
-
-    def _call(self, engines, weights):
-        from mtdata.core.patterns import _resolve_engine_weights
-        return _resolve_engine_weights(engines, weights)
-
-    def test_defaults_to_1(self):
-        result = self._call(["native", "stock_pattern"], None)
-        assert result == {"native": 1.0, "stock_pattern": 1.0}
-
-    def test_custom_weights(self):
-        result = self._call(["native", "stock_pattern"], {"native": 2.0, "stock_pattern": 0.5})
-        assert result["native"] == 2.0
-        assert result["stock_pattern"] == 0.5
-
-    def test_ignores_unknown_engines(self):
-        result = self._call(["native"], {"native": 1.5, "unknown": 3.0})
-        assert "unknown" not in result
-
-    def test_ignores_invalid_weight(self):
-        result = self._call(["native"], {"native": "bad"})
-        assert result["native"] == 1.0
-
-    def test_allows_zero_weight_as_exclusion(self):
-        result = self._call(["native", "stock_pattern"], {"native": 0.0, "stock_pattern": 1.0})
-        assert result["native"] == 0.0
-        assert result["stock_pattern"] == 1.0
-
-    def test_ignores_negative_weight(self):
-        result = self._call(["native"], {"native": -1.0})
-        assert result["native"] == 1.0
-
-
 # ── _available_classic_engines ───────────────────────────────────────────
 
 class TestAvailableClassicEngines:
@@ -189,7 +126,7 @@ class TestRegisterClassicEngine:
             _register_classic_engine,
         )
         @_register_classic_engine("__test_engine__")
-        def dummy(symbol, df, cfg, config):
+        def dummy(symbol, df, cfg, config, price):
             return [], None
         assert "__test_engine__" in _CLASSIC_ENGINE_REGISTRY
         del _CLASSIC_ENGINE_REGISTRY["__test_engine__"]
@@ -204,13 +141,12 @@ class TestRunClassicEngine:
         return _run_classic_engine(engine, symbol, df, cfg, config)
 
     def test_unknown_engine(self):
-        pats, err = self._call("nonexistent_xyz", "EURUSD", _make_ohlcv_df(), None, None)
+        pats, err = self._call("nonexistent_xyz", "EURUSD", random_bars(200, 42), None, None)
         assert pats == []
         assert "Unsupported" in err
 
-    @patch("mtdata.core.patterns._detect_classic_patterns", return_value=[])
-    def test_native_engine(self, mock_detect):
+    def test_native_engine(self):
         from mtdata.patterns.classic import ClassicDetectorConfig
-        pats, err = self._call("native", "EURUSD", _make_ohlcv_df(), ClassicDetectorConfig(), None)
-        assert pats == []
-        assert err is None
+        pats, err = self._call("native", "EURUSD", random_bars(200, 42), ClassicDetectorConfig(), None)
+        assert err is None and pats
+        assert {row["status"] for row in pats} <= {"forming", "completed", "target_reached", "invalidated"}

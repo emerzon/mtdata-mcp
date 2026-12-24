@@ -18,10 +18,10 @@ def _empty(value: Any) -> bool:
 
 
 def extract_report_pattern_rows(payload: Any, *, limit: int = 5) -> List[Dict[str, Any]]:
-    """Prefer compact `top_patterns`, then legacy `recent_patterns` / table rows."""
+    """Rows of a short pattern answer, of a report section or of a table."""
     if not isinstance(payload, dict):
         return []
-    for key in ("top_patterns", "recent_patterns", "recent"):
+    for key in ("top_patterns", "recent"):
         rows = payload.get(key)
         if isinstance(rows, list) and rows:
             return [row for row in rows[: max(1, int(limit))] if isinstance(row, dict)]
@@ -32,36 +32,8 @@ def extract_report_pattern_rows(payload: Any, *, limit: int = 5) -> List[Dict[st
 
 
 def compact_report_pattern_row(row: Dict[str, Any]) -> Dict[str, Any]:
-    item: Dict[str, Any] = {}
-    for key in (
-        "pattern",
-        "name",
-        "type",
-        "direction",
-        "signal",
-        "confidence",
-        "match_score",
-        "score",
-        "time",
-        "end_date",
-        "end_price",
-        "timeframe",
-        "status",
-    ):
-        value = row.get(key)
-        if not _empty(value):
-            item[key] = value
-    if "name" not in item:
-        label = row.get("pattern") or row.get("type")
-        if not _empty(label):
-            item["name"] = label
-    if "match_score" not in item:
-        score = row.get("confidence")
-        if score is None:
-            score = row.get("score")
-        if not _empty(score):
-            item["match_score"] = score
-    return item
+    keys = ("timeframe", "name", "direction", "status", "end_date", "end_price")
+    return {key: row[key] for key in keys if not _empty(row.get(key))}
 
 
 def summarize_confluence_payload(payload: Dict[str, Any], *, limit: int = 5) -> Dict[str, Any]:

@@ -241,7 +241,6 @@ PARAM_HINTS = {
     "min_overlap": "Minimum overlapping transformed samples required for each pair before a pairwise statistic is calculated.",
     "min_regime_bars": "Minimum bars a detected regime must span; shorter runs are merged to reduce noisy state flicker.",
     "ensemble": "Enable multi-engine consensus merge when true.",
-    "ensemble_weights": "Optional JSON weight map used when ensemble aggregation is weighted.",
     "library": "Forecast library/group (e.g. native, statsforecast, sktime).",
     "model": "Model identifier for this tool.",
     "template": (
@@ -376,7 +375,7 @@ PARAM_HINTS = {
     "universe": "Symbol scan universe: visible (fast default) or all (includes hidden tradable symbols and may be slower).",
     "series_time": "Series timestamp format (string or epoch).",
     "include_completed": (
-        "Include completed chart patterns and broken fractal levels. "
+        "Include chart patterns that have broken out and broken fractal levels. "
         "Candlestick mode always scans closed-bar detections; use last_n_bars "
         "to restrict their recency. Harmonic and Elliott modes always return both states."
     ),

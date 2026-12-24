@@ -96,7 +96,6 @@ class PatternsDetectRequest(BaseModel):
             raise ValueError(f"Invalid engine: {invalid[0]}")
         return normalized
     ensemble: bool = False
-    ensemble_weights: Optional[Dict[str, Any]] = None
     include_series: bool = False
     series_time: Literal["string", "epoch"] = "string"
     include_completed: bool = False

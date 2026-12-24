@@ -69,7 +69,7 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Show only the zones above the price (or resistance) or below it (or support)."
     ),
     ("patterns_detect", "include_completed"): (
-        "Include completed chart patterns and broken fractal levels. "
+        "Include chart patterns that have broken out and broken fractal levels. "
         "Candlestick mode always scans closed-bar detections; use --last-n-bars "
         "to restrict their recency. Harmonic and Elliott modes always return both states."
     ),

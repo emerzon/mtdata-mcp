@@ -1119,8 +1119,6 @@ def _compact_volatility_term_structure(payload: MutableMapping[str, Any]) -> Non
 def _compact_pattern_payload(payload: MutableMapping[str, Any]) -> None:
     if payload.get("usage") == "information_only" and payload.get("is_signal") is False:
         payload.pop("usage", None)
-    if payload.get("review_recommended") is False:
-        payload.pop("review_recommended", None)
     _drop_keys(
         payload,
         {
@@ -1128,18 +1126,10 @@ def _compact_pattern_payload(payload: MutableMapping[str, Any]) -> None:
             "assumed_closure_seconds",
             "assumed_closure_start",
             "data_as_of_epoch",
-            "effective_window",
             "forming_candle_status",
             "latest_bar_complete",
-            "result_limit",
-            "result_limit_note",
-            "top_k_contract",
         },
     )
-    if payload.get("status_window_bars") == payload.get("requested_lookback"):
-        payload.pop("status_window_bars", None)
-    if payload.get("lookback_satisfied") is True:
-        payload.pop("lookback_satisfied", None)
 
 
 def _compact_regime_payload(payload: MutableMapping[str, Any]) -> None:

@@ -550,22 +550,3 @@ def test_compact_trade_stress_test_omits_freshness_when_not_applicable() -> None
 
     assert "data_stale" not in result
     assert "warnings" not in result
-
-
-def test_compact_patterns_keeps_confidence_scope() -> None:
-    result = shape_public_tool_output(
-        {
-            "success": True,
-            "pattern_confidence": 0.149,
-            "confidence_basis": (
-                "match_score is per-pattern heuristic fit; pattern_confidence "
-                "is aggregate directional strength"
-            ),
-            "status_scope": "historical_window",
-        },
-        tool_name="patterns_detect",
-        detail="compact",
-    )
-
-    assert result["status_scope"] == "historical_window"
-    assert "aggregate directional strength" in result["confidence_basis"]

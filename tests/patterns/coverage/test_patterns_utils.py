@@ -4,28 +4,42 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from mtdata.core.patterns_support import (
+    _config_bool,
+    _config_float,
+    _config_int,
+    _round_value,
+)
+from mtdata.patterns.common import interval_containment_ratio, interval_overlap_ratio
+
 # ── _round_value ──────────────────────────────────────────────────────────
 
-class TestRoundValue:
 
-    def _call(self, x):
-        from mtdata.core.patterns import _round_value
-        return _round_value(x)
+def test_rounding_keeps_types_and_leaves_texts_alone() -> None:
+    """A wave label "1" or the year "2026" once became a number."""
+    rounded = _round_value({"flag": True, "count": np.int64(3), "ratio": 0.123456789, "label": "1", "years": ["2026"]})
 
-    def test_rounds_float(self):
-        assert self._call(1.123456789012) == pytest.approx(1.12345679, abs=1e-8)
+    assert rounded == {"flag": True, "count": 3, "ratio": 0.12345679, "label": "1", "years": ["2026"]}
+    assert rounded["flag"] is True and type(rounded["count"]) is int and type(rounded["label"]) is str
+    assert _round_value(None) is None
 
-    def test_rounds_int(self):
-        assert self._call(5) == 5.0
 
-    def test_rounds_numpy_float(self):
-        assert self._call(np.float64(2.999999999)) == pytest.approx(3.0)
+# ── numbers and switches of a config ─────────────────────────────────────
 
-    def test_non_numeric_passthrough(self):
-        assert self._call("hello") == "hello"
 
-    def test_none_passthrough(self):
-        assert self._call(None) is None
+def test_config_bool_reuses_canonical_spellings_and_defaults() -> None:
+    assert _config_bool({"enabled": "on"}, "enabled", False) is True
+    assert _config_bool({"enabled": "off"}, "enabled", True) is False
+    assert _config_bool({"enabled": "invalid"}, "enabled", True) is True
+    assert _config_bool({"enabled": None}, "enabled", False) is False
+
+
+def test_numbers_of_a_config_replace_the_defaults() -> None:
+    config = {"volume_profile_max_ticks": "4000", "volume_profile_tolerance_points": 1.35}
+
+    assert _config_int(config, "volume_profile_max_ticks", 50_000) == 4000
+    assert _config_float(config, "volume_profile_tolerance_points", 25.0) == 1.35
+    assert _config_int({}, "volume_profile_max_ticks", 50_000) == 50_000
 
 
 # ── _to_jsonable ──────────────────────────────────────────────────────────
@@ -91,36 +105,6 @@ class TestTimestampToLabel:
         assert self._call("2024-01-01") is None
 
 
-# ── _to_float_safe ───────────────────────────────────────────────────────
-
-class TestToFloatSafe:
-
-    def _call(self, value, default=0.6):
-        from mtdata.core.patterns_support import _to_float_safe
-        return _to_float_safe(value, default=default)
-
-    def test_valid_float(self):
-        assert self._call(1.5) == 1.5
-
-    def test_valid_int(self):
-        assert self._call(3) == 3.0
-
-    def test_nan_returns_default(self):
-        assert self._call(float("nan")) == 0.6
-
-    def test_inf_returns_default(self):
-        assert self._call(float("inf")) == 0.6
-
-    def test_string_returns_default(self):
-        assert self._call("abc") == 0.6
-
-    def test_none_returns_default(self):
-        assert self._call(None) == 0.6
-
-    def test_custom_default(self):
-        assert self._call("bad", default=0.9) == 0.9
-
-
 # ── _parse_native_scale_factors ──────────────────────────────────────────
 
 class TestParseNativeScaleFactors:
@@ -172,50 +156,18 @@ class TestParseNativeScaleFactors:
         assert len(result) == 3
 
 
-# ── _interval_overlap_ratio ──────────────────────────────────────────────
-
-class TestIntervalOverlapRatio:
-
-    def _call(self, a_start, a_end, b_start, b_end):
-        from mtdata.patterns.common import interval_overlap_ratio
-        return interval_overlap_ratio(a_start, a_end, b_start, b_end)
-
-    def test_full_overlap(self):
-        assert self._call(0, 10, 0, 10) == pytest.approx(1.0)
-
-    def test_no_overlap(self):
-        assert self._call(0, 5, 10, 15) == pytest.approx(0.0)
-
-    def test_partial_overlap(self):
-        ratio = self._call(0, 10, 5, 15)
-        assert 0 < ratio < 1
-
-    def test_contained(self):
-        ratio = self._call(0, 20, 5, 10)
-        assert 0 < ratio < 1
-
-    def test_zero_width(self):
-        ratio = self._call(5, 5, 5, 5)
-        assert ratio == pytest.approx(1.0)
+# ── overlap of two spans of bars ─────────────────────────────────────────
 
 
-# ── _format_pattern_dates ────────────────────────────────────────────────
+def test_the_overlap_is_a_share_of_both_spans_together():
+    assert interval_overlap_ratio(0, 10, 0, 10) == interval_overlap_ratio(5, 5, 5, 5) == 1.0
+    assert interval_overlap_ratio(0, 5, 10, 15) == 0.0
+    assert interval_overlap_ratio(0, 9, 5, 14) == pytest.approx(5 / 15)
+    assert interval_overlap_ratio(100, 140, 60, 200) < 0.3
 
-class TestFormatPatternDates:
 
-    def _call(self, start, end):
-        from mtdata.core.patterns import _format_pattern_dates
-        return _format_pattern_dates(start, end)
-
-    def test_both_none(self):
-        s, e = self._call(None, None)
-        assert s is None and e is None
-
-    def test_valid_epochs(self):
-        s, e = self._call(1704067200.0, 1704153600.0)
-        assert s is not None and e is not None
-        assert isinstance(s, str) and isinstance(e, str)
-
-    def test_start_only(self):
-        s, e = self._call(1704067200.0, None)
-        assert s is not None and e is None
+def test_the_containment_is_a_share_of_the_shorter_span():
+    assert interval_containment_ratio(100, 140, 60, 200) == interval_containment_ratio(10, 20, 10, 20) == 1.0
+    assert interval_containment_ratio(0, 10, 50, 60) == 0.0
+    # Bars 10 to 20, 11 bars, are in both; the shorter span has the 21 bars from 0 to 20
+    assert interval_containment_ratio(0, 20, 10, 40) == pytest.approx(11 / 21)

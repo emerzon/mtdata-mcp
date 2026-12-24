@@ -1357,7 +1357,7 @@ def test_report_generate_compact_keeps_actionable_section_summaries():
     }
     sections["patterns"] = {
         "recent": [
-            {"pattern": "hammer", "direction": "bullish", "confidence": 0.8, "debug": "drop"}
+            {"name": "hammer", "direction": "bullish", "end_price": 1.09, "debug": "drop"}
         ]
     }
     rep = _make_report(sections=sections)
@@ -1390,11 +1390,9 @@ def test_report_generate_compact_keeps_actionable_section_summaries():
     assert structured["backtest"]["best_method"] == "EMA"
     assert structured["patterns"]["recent"] == [
         {
-            "pattern": "hammer",
             "name": "hammer",
             "direction": "bullish",
-            "confidence": 0.8,
-            "match_score": 0.8,
+            "end_price": 1.09,
         }
     ]
     assert out["timezone"] == "UTC"

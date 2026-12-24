@@ -447,15 +447,15 @@ Read it as a churn filter:
 ### Patterns
 Use `patterns_detect` deliberately:
 - `mode="candlestick"` for timing near levels
-- `mode="classic"` for structure, breakout zones, and measured moves
+- `mode="classic"` for the prices at which a visible shape would break
 - `mode="elliott"` for the start and end prices of larger swings, used sparingly
 
 Recommended usage:
 - candlestick: recent-only on `EXECUTION_TF`, e.g. `last_n_bars=5`, `top_k=5`. The rows are names of shapes, newest first, with the direction that textbooks give them. They say nothing about the next move.
-- classic: `detail="compact"` on `PRIMARY_TF`; use `config={"native_multiscale": true}` when structure matters
+- classic: `detail="compact"` on `PRIMARY_TF`; use `config={"native_multiscale": true}` when structure matters. The rows are the shapes that are still forming, latest first. Add `include_completed=true` to see recent breaks.
 - elliott: omit timeframe to scan H1, H4 and D1, or run it on `HIGHER_TF`
 
-Patterns are supporting evidence. They are not a standalone reason to trade.
+Patterns describe the chart. They are no evidence for a direction and no reason to trade.
 
 ### Regime
 Use `regime_detect` before new risk and before major scale-ins:
@@ -507,7 +507,8 @@ Use these when they can sharpen the decision. Do not run them by default every c
   `status="developing"` means that the last point can still move. `bars_since_confirmation` tells how old a confirmed count is.
 
 - `patterns_detect(mode="classic", detail="compact", config={"native_multiscale": true})`
-  Use near consolidation, breakout, or measured-move structure when a plain candlestick read is too shallow.
+  Use near consolidation to see where the shape would break: at `trigger_price`, or at `support` and `resistance` if it can break both ways. `distance_atr` tells how far that is.
+  `direction` is what textbooks expect, or the direction of the break. After 12,002 breaks the price went on that way in 50% of the cases, and `target_price` came before `invalidation_price` as often as by chance. So a chart pattern must not choose the direction, raise conviction or change the size, and its target is no reason for a TP.
 
 - `support_resistance_levels(symbol="{{SYMBOL}}", timeframe="auto")`
   A map of past turning points, nearest first. See `Level-map policy` for when to refresh it and what it cannot tell.

@@ -1,63 +1,19 @@
-"""Tests for main pattern detection, data fetching, and relevance scoring."""
+"""Tests for main pattern detection and data fetching."""
 
-import threading
-import time
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-from types import SimpleNamespace
-from typing import Any, Dict
 from unittest.mock import MagicMock, patch
 
 import numpy as np
-import pandas as pd
 import pytest
 from pydantic import ValidationError
 
 from mtdata.core.patterns_requests import PatternsDetectRequest
-
-# ---------------------------------------------------------------------------
-# Helpers to build mock data
-# ---------------------------------------------------------------------------
-
-def _make_ohlcv_df(n: int = 200, *, with_time: bool = True, with_volume: bool = True) -> pd.DataFrame:
-    """Build a synthetic OHLCV dataframe."""
-    rng = np.random.RandomState(42)
-    base = 1.1000 + np.cumsum(rng.randn(n) * 0.0005)
-    data: Dict[str, Any] = {
-        "open": base,
-        "high": base + rng.uniform(0.0001, 0.001, n),
-        "low": base - rng.uniform(0.0001, 0.001, n),
-        "close": base + rng.randn(n) * 0.0002,
-    }
-    if with_time:
-        start = int(datetime(2024, 1, 1, tzinfo=timezone.utc).timestamp())
-        data["time"] = np.arange(start, start + n * 3600, 3600)[:n]
-    if with_volume:
-        data["tick_volume"] = rng.randint(100, 5000, n)
-    return pd.DataFrame(data)
+from tests.patterns._bars import random_bars
 
 
 def _make_rates_array(n: int = 200) -> np.ndarray:
     """Simulate the structured array returned by MT5 copy_rates_from."""
-    df = _make_ohlcv_df(n, with_time=True, with_volume=True)
-    return df.to_records(index=False)
-
-
-def _mock_pattern_result(**overrides):
-    """Build a SimpleNamespace mimicking ClassicPatternResult / ElliottWaveResult."""
-    defaults = dict(
-        name="Triangle",
-        wave_type="Impulse",
-        status="forming",
-        confidence=0.85,
-        start_index=10,
-        end_index=50,
-        start_time=1704067200.0,
-        end_time=1704110400.0,
-        details={"some_key": 1.23456789012},
-    )
-    defaults.update(overrides)
-    return SimpleNamespace(**defaults)
+    return random_bars(n, 42).to_records(index=False)
 
 
 def _fully_unwrap(fn):
@@ -124,6 +80,19 @@ class TestFetchPatternData:
         self._call("EURUSD", "H1", 50, fetch_floor_bars=150)
 
         assert mock_rates.call_args.args[3] == 150
+
+    @patch("mtdata.core.patterns.mt5")
+    @patch("mtdata.core.patterns._mt5_copy_rates_range")
+    def test_a_window_that_is_cut_by_the_lookback_says_so(self, mock_rates, mock_mt5):
+        """Patterns before the cut were once missing without a word."""
+        mock_mt5.symbol_info.return_value = MagicMock(visible=True)
+        mock_rates.return_value = _make_rates_array(200)
+        cut, _ = self._call("EURUSD", "H1", 150, start="2024-01-01")
+        whole, _ = self._call("EURUSD", "H1", 200, start="2024-01-01")
+
+        assert len(cut) == 150 and len(whole) == 200
+        assert "Only the last 150 bars were searched, not all since 2024-01-01: lookback limits them." in cut.attrs["warnings"]
+        assert not [text for text in whole.attrs.get("warnings", []) if "bars were searched" in text]
 
     @patch("mtdata.core.patterns.mt5")
     @patch("mtdata.core.patterns._mt5_copy_rates_from")
@@ -201,7 +170,7 @@ class TestFetchPatternData:
     def test_uses_broker_tick_reference_for_live_bar_trim(self, mock_rates, mock_mt5):
         mock_mt5.symbol_info.return_value = MagicMock(visible=True)
         now_ts = int(datetime.now(timezone.utc).timestamp())
-        rates_df = _make_ohlcv_df(200)
+        rates_df = random_bars(200, 42)
         start_ts = now_ts - (((len(rates_df) - 1) * 3600) + 3660)
         rates_df["time"] = np.arange(start_ts, start_ts + len(rates_df) * 3600, 3600)
         mock_rates.return_value = rates_df.to_records(index=False)
@@ -420,16 +389,6 @@ class TestPatternsDetect:
         result = _call_patterns_detect(symbol="EURUSD", mode="classic", timeframe="H1")
         assert "error" in result
 
-    @patch("mtdata.core.patterns._run_classic_engine")
-    @patch("mtdata.core.patterns._fetch_pattern_data")
-    def test_classic_mode_success(self, mock_fetch, mock_engine):
-        df = _make_ohlcv_df(200)
-        mock_fetch.return_value = (df, None)
-        mock_engine.return_value = ([{"name": "Triangle", "status": "forming", "confidence": 0.8,
-                                       "start_index": 0, "end_index": 10}], None)
-        result = _call_patterns_detect(symbol="EURUSD", mode="classic", timeframe="H1")
-        assert result.get("success") is True
-
     @patch("mtdata.core.patterns._fetch_pattern_data")
     def test_classic_invalid_config_key_returns_error_before_fetch(self, mock_fetch):
         result = _call_patterns_detect(
@@ -449,32 +408,9 @@ class TestPatternsDetect:
             timeframe="H1",
             config={"max_bars": 0},
         )
-        assert result == {
-            "error": "Invalid classic config: max_bars must be positive, got 0"
-        }
+        assert result["error_code"] == "invalid_parameter"
+        assert result["error"] == "Invalid classic config: max_bars must be at least 100, got 0"
         mock_fetch.assert_not_called()
-
-    @patch("mtdata.core.patterns._run_classic_engine")
-    @patch("mtdata.core.patterns._fetch_pattern_data")
-    def test_classic_mode_allows_engine_extra_config_keys(self, mock_fetch, mock_engine):
-        df = _make_ohlcv_df(200)
-        mock_fetch.return_value = (df, None)
-        mock_engine.return_value = ([{
-            "name": "Triangle",
-            "status": "forming",
-            "confidence": 0.8,
-            "start_index": 0,
-            "end_index": 10,
-        }], None)
-        result = _call_patterns_detect(
-            symbol="EURUSD",
-            mode="classic",
-            timeframe="H1",
-            config={"native_multiscale": True},
-        )
-        assert result.get("success") is True
-        mock_fetch.assert_called_once()
-        mock_engine.assert_called_once()
 
     @patch("mtdata.core.patterns._fetch_pattern_data", side_effect=RuntimeError("boom"))
     def test_classic_fetch_exception_propagates(self, mock_fetch):
@@ -522,7 +458,7 @@ class TestPatternsDetect:
     @patch("mtdata.core.patterns._run_classic_engine")
     @patch("mtdata.core.patterns._fetch_pattern_data")
     def test_classic_invalid_engine(self, mock_fetch, mock_engine):
-        df = _make_ohlcv_df(200)
+        df = random_bars(200, 42)
         mock_fetch.return_value = (df, None)
         with pytest.raises(ValueError, match="engine"):
             _call_patterns_detect(
@@ -535,48 +471,9 @@ class TestPatternsDetect:
     @patch("mtdata.core.patterns._run_classic_engine")
     @patch("mtdata.core.patterns._fetch_pattern_data")
     def test_classic_all_engines_error(self, mock_fetch, mock_engine):
-        df = _make_ohlcv_df(200)
+        df = random_bars(200, 42)
         mock_fetch.return_value = (df, None)
         mock_engine.return_value = ([], "engine error")
         result = _call_patterns_detect(symbol="EURUSD", mode="classic", timeframe="H1")
-        # Should return error or empty response
-        assert isinstance(result, dict)
-
-
-class TestRelevanceScoring:
-    """Unit tests for the relevance scoring helpers."""
-
-    def test_bar_age_recency_recent(self):
-        from mtdata.core.patterns_support import _bar_age_recency
-        # end_index at the very end → recency near 1.0
-        score = _bar_age_recency({"end_index": 499}, 500)
-        assert score > 0.95
-
-    def test_bar_age_recency_old(self):
-        from mtdata.core.patterns_support import _bar_age_recency
-        # end_index near the start → recency near 0.0
-        score = _bar_age_recency({"end_index": 5}, 500)
-        assert score < 0.1
-
-    def test_bar_age_recency_missing_end_index(self):
-        from mtdata.core.patterns_support import _bar_age_recency
-        score = _bar_age_recency({}, 500)
-        assert score < 0.01
-
-    def test_bar_age_recency_zero_limit(self):
-        from mtdata.core.patterns_support import _bar_age_recency
-        score = _bar_age_recency({"end_index": 50}, 0)
-        assert score == 0.0
-
-    def test_score_all_mode_patterns_attaches_fields(self):
-        from mtdata.core.patterns_support import score_all_mode_patterns
-        rows = [
-            {"confidence": 0.9, "end_index": 10},
-            {"confidence": 0.5, "end_index": 190},
-        ]
-        score_all_mode_patterns(rows, 200)
-        for r in rows:
-            assert "relevance" in r
-            assert "recency" in r
-        # The recent one (end_index=190) should be first
-        assert rows[0]["end_index"] == 190
+        assert (result["success"], result["error"]) == (False, "engine error")
+        assert result["error_code"] == "pattern_engines_failed"

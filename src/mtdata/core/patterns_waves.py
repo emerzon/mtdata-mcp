@@ -1,4 +1,4 @@
-"""Rows and answers of the pattern modes candlestick, elliott, harmonic and fractal.
+"""Rows and answers of the pattern modes.
 
 The rows hold facts, newest or nearest first: name, direction, state, times, prices and distances. They carry
 no score and no bias, because the shapes say nothing about the next move (docs/forecast/PATTERN_SEARCH.md).
@@ -12,6 +12,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 import pandas as pd
 
 from ..patterns.candlestick import detect_candlestick_patterns
+from ..patterns.classic import ClassicDetectorConfig, detect_classic_patterns
 from ..patterns.common import Swing, median_atr_share, ohlc_arrays
 from ..patterns.elliott import ElliottWaveConfig, detect_elliott_waves
 from ..patterns.fractal import FractalDetectorConfig, detect_fractal_patterns
@@ -20,29 +21,33 @@ from ..utils.time import _format_time_minimal, bar_close_epoch
 from .patterns_requests import PatternsDetectRequest
 from .patterns_support import _pattern_series
 
-WAVE_MODES = ("candlestick", "harmonic", "elliott", "fractal")
 _LABELS = {
     "candlestick": "candlestick patterns",
+    "classic": "chart patterns",
     "harmonic": "harmonic patterns",
     "elliott": "Elliott waves",
     "fractal": "unbroken fractal levels",
 }
-# The price has met the target or the invalidation of these patterns
-_FINISHED = ("target_reached", "invalidated")
+# The price has met the target or the invalidation of these patterns, or they never broke and are gone
+_FINISHED = ("target_reached", "invalidated", "expired")
+# How many rows are left out unless include_completed is set
+_HIDDEN = {"fractal": "broken_levels_hidden", "classic": "completed_patterns_hidden"}
 # Only full detail shows these
 _FULL_DETAIL_KEYS = (
-    "index", "confirmed_at_index", "confirmation_date", "target_price_2", "zone_low", "zone_high", "ratios",
-    "expected_ratios", "points",
+    "index", "start_index", "end_index", "confirmed_at_index", "confirmation_date", "target_price_2", "zone_low",
+    "zone_high", "ratios", "expected_ratios", "points", "details",
 )
 
 
 class _Bars:
     """Times, prices and distances of the analysed bars, rounded and formatted for rows. Distances run from
-    ``price``, or from the last close if there is no newer price."""
+    ``price``, or from the last close if there is no newer price. ``skipped`` bars before these count in the
+    indices of the rows."""
 
-    def __init__(self, df: pd.DataFrame, price: Optional[float] = None) -> None:
+    def __init__(self, df: pd.DataFrame, price: Optional[float] = None, skipped: int = 0) -> None:
         _, high, low, close = ohlc_arrays(df)
         self.count = len(df)
+        self.skipped = skipped
         self.atr = median_atr_share(high, low, close) * float(close[-1])
         self._newest_price = float(close[-1]) if price is None else price
         self._digits = df.attrs.get("price_digits")
@@ -72,7 +77,7 @@ class _Bars:
         return [
             {
                 "label": label,
-                "index": swing.index,
+                "index": swing.index + self.skipped,
                 "date": self.opened(swing.index),
                 "price": self.price(swing.price),
                 "confirmation_date": None if swing.confirmed_at is None else self.closed(swing.confirmed_at),
@@ -96,6 +101,46 @@ def candlestick_rows(df: pd.DataFrame, names: Sequence[str], first: int = 0) -> 
         }
         for pattern in detect_candlestick_patterns(df, names, first)
     ]
+
+
+def chart_rows(
+    df: pd.DataFrame, config: ClassicDetectorConfig, price: Optional[float] = None
+) -> List[Dict[str, Any]]:
+    """One row per chart pattern among the newest ``max_bars`` bars. ``distance_atr`` runs from the last close or a
+    newer ``price`` to the price whose break matters: the trigger or the nearest line."""
+    searched = df.iloc[-config.max_bars :]
+    bars = _Bars(searched, price, len(df) - len(searched))
+    rows = []
+    for pattern in detect_classic_patterns(searched, config, price):
+        labels, swings = zip(*pattern.points)
+        row: Dict[str, Any] = {
+            "name": pattern.name,
+            "direction": pattern.direction,
+            "status": pattern.status,
+            "start_date": bars.opened(pattern.start_index),
+            "end_date": bars.opened(swings[-1].index),
+        }
+        if pattern.breakout_index is not None:
+            row["breakout_date"] = bars.closed(pattern.breakout_index)
+            row["bars_since_breakout"] = bars.age(pattern.breakout_index)
+        for key in ("support", "resistance", "trigger_price", "target_price", "invalidation_price"):
+            value = getattr(pattern, key)
+            if value is not None:
+                row[key] = bars.price(value)
+        row["distance_atr"] = min(
+            bars.distance(value)
+            for value in (pattern.trigger_price, pattern.support, pattern.resistance)
+            if value is not None
+        )
+        row.update(
+            start_index=pattern.start_index + bars.skipped,
+            end_index=pattern.end_index + bars.skipped,
+            confirmed_at_index=pattern.confirmed_at_index + bars.skipped,
+            confirmation_date=bars.closed(pattern.confirmed_at_index),
+            points=bars.points(labels, swings),
+        )
+        rows.append(row)
+    return rows
 
 
 def elliott_rows(df: pd.DataFrame, config: ElliottWaveConfig) -> List[Dict[str, Any]]:
@@ -183,8 +228,8 @@ def fractal_rows(
 
 
 def _sorted_waves(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Newest first, also across timeframes. Patterns that met their target or invalidation follow the others."""
-    newest = sorted(rows, key=lambda row: str(row.get("end_date") or ""), reverse=True)
+    """Latest event first, also across timeframes. Patterns that met their target or invalidation follow the others."""
+    newest = sorted(rows, key=lambda row: str(row.get("breakout_date") or row.get("end_date") or ""), reverse=True)
     return sorted(newest, key=lambda row: row.get("status") in _FINISHED)
 
 
@@ -230,16 +275,15 @@ def _short_row(row: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def wave_section(
-    mode: str, rows: List[Dict[str, Any]], price: float, *, limit: Optional[int], include_broken: bool
+    mode: str, rows: List[Dict[str, Any]], price: float, *, limit: Optional[int], include_completed: bool
 ) -> Dict[str, Any]:
-    """The rows of one mode in order: all of them with every field, or the first ``limit`` in short form."""
-    hidden = 0
-    if mode == "fractal":
-        found = len(rows)
-        rows = [row for row in _sorted_levels(rows, price) if include_broken or row.get("status") != "broken"]
-        hidden = found - len(rows)
-    else:
-        rows = _sorted_waves(rows)
+    """The rows of one mode in order: all of them with every field, or the first ``limit`` in short form. Broken
+    levels and chart patterns that do not form any more are only counted unless they are asked for."""
+    found = len(rows)
+    rows = _sorted_levels(rows, price) if mode == "fractal" else _sorted_waves(rows)
+    if not include_completed and mode in _HIDDEN:
+        rows = [row for row in rows if row.get("status") not in ("broken", "completed", *_FINISHED)]
+    hidden = found - len(rows)
     section: Dict[str, Any] = {"n_patterns": len(rows)}
     if limit is not None:
         first = _nearest_levels(rows, price, limit) if mode == "fractal" else _first_waves(rows, limit)
@@ -247,7 +291,7 @@ def wave_section(
             section["patterns_shown"] = len(first)
         rows = [_short_row(row) for row in first]
     if hidden:
-        section["broken_levels_hidden"] = hidden
+        section[_HIDDEN[mode]] = hidden
     section["patterns"] = rows
     return section
 
@@ -285,7 +329,7 @@ def wave_response(
         [{"timeframe": timeframe, **row} if scan else row for timeframe, (_, own) in found.items() for row in own],
         price["current_price"],
         limit=None if request.detail == "full" else request.top_k,
-        include_broken=request.include_completed,
+        include_completed=request.include_completed,
     )
     rows = section.pop("patterns")
 
@@ -300,7 +344,10 @@ def wave_response(
     }
     if not rows:
         searched = ", ".join(f"{own['searched_bars']} {timeframe}" for timeframe, own in facts.items())
-        out["note"] = f"No {_LABELS[request.mode]} in the {searched} bars searched."
+        label = _LABELS[request.mode]
+        if request.mode == "classic" and not request.include_completed:
+            label = "forming " + label
+        out["note"] = f"No {label} in the {searched} bars searched."
         if request.last_n_bars is None:
             out["note"] += " A longer lookback covers more history."
     warnings = [

@@ -68,7 +68,6 @@ _TWO_COMMA_SEPARATED_TOKENS_PATTERN = (
     rf"^[{_SCHEMA_WS}]*[^{_SCHEMA_WS},]+[{_SCHEMA_WS}]*,"
     rf"[{_SCHEMA_WS}]*[^{_SCHEMA_WS},]+[{_SCHEMA_WS}]*$"
 )
-_CONTAINS_COMMA_OR_SEMICOLON_PATTERN = r"^.*[,;].*$"
 
 _SchemaPatcher = Callable[[Dict[str, Any]], None]
 
@@ -1033,30 +1032,6 @@ def _patch_patterns_detect_schema(schema: Dict[str, Any]) -> None:
             "then": {
                 "required": ["mode"],
                 "properties": {"mode": {"const": "classic"}},
-            },
-        },
-        {
-            "if": {"required": ["ensemble_weights"]},
-            "then": {
-                "allOf": [
-                    {
-                        "required": ["mode"],
-                        "properties": {"mode": {"const": "classic"}},
-                    },
-                    {
-                        "anyOf": [
-                            _explicit_value("ensemble", True),
-                            {
-                                "required": ["engine"],
-                                "properties": {
-                                    "engine": {
-                                        "pattern": _CONTAINS_COMMA_OR_SEMICOLON_PATTERN
-                                    }
-                                },
-                            },
-                        ]
-                    },
-                ]
             },
         },
         {

@@ -1,4 +1,3 @@
-import copy
 import logging
 import warnings
 from dataclasses import replace
@@ -13,9 +12,8 @@ from mtdata.shared.runtime_metadata import run_mt5_logged_operation
 
 from ..patterns.candlestick import WARMUP_BARS
 from ..patterns.classic import ClassicDetectorConfig as _ClassicCfg
-from ..patterns.classic import detect_classic_patterns as _detect_classic_patterns
-from ..patterns.classic_impl.config import (
-    fatal_classic_detector_config_errors as _fatal_classic_detector_config_errors,
+from ..patterns.classic import (
+    validate_classic_detector_config as _validate_classic_detector_config,
 )
 from ..patterns.common import (
     closed_bar_cutoff_epoch,
@@ -24,7 +22,7 @@ from ..patterns.common import (
     should_drop_last_live_bar,
 )
 from ..patterns.elliott import ElliottWaveConfig as _ElliottCfg
-from ..patterns.enrichment import observed_confidence
+from ..patterns.ensemble import merge_classic_ensemble as _merge_classic_ensemble
 from ..patterns.fractal import FractalDetectorConfig as _FractalCfg
 from ..patterns.fractal import (
     validate_fractal_detector_config as _validate_fractal_detector_config,
@@ -55,35 +53,22 @@ from ..utils.utils import to_float_np as __to_float_np
 from ..utils.volume_profile import annotate_level_confluence
 from ._mcp_instance import mcp
 from .mt5_gateway import create_mt5_gateway, mt5_connection_error
-from .patterns_requests import PatternsDetailLiteral, PatternsDetectRequest
+from .patterns_requests import PatternsDetectRequest
 from .patterns_support import (
     _build_stock_pattern_frame,
-    _compact_patterns_payload,
-    _count_patterns_with_status,
-    _empty_patterns_note,
-    _enrich_classic_patterns,
-    _estimate_classic_bars_to_completion,
-    _format_pattern_dates,
     _index_pos_for_timestamp,
-    _infer_stock_pattern_confidence,
     _load_stock_pattern_utils,
     _map_stock_pattern_name,
-    _merge_classic_ensemble,
     _normalize_engine_name,
     _parse_engine_list,
     _parse_native_scale_factors,
-    _pattern_series,
-    _resolve_engine_weights,
     _round_value,
-    _summarize_engine_findings,
-    _summarize_pattern_bias,
     _timestamp_to_label,
     _to_jsonable,
-    _visible_pattern_rows,
 )
 from .patterns_use_cases import PatternsDetectDeps, run_patterns_detect
-from .patterns_waves import WAVE_MODES
 from .patterns_waves import candlestick_rows as _format_candlestick_patterns
+from .patterns_waves import chart_rows as _format_chart_patterns
 from .patterns_waves import elliott_rows as _format_elliott_patterns
 from .patterns_waves import fractal_rows as _format_fractal_patterns
 from .patterns_waves import harmonic_rows as _format_harmonic_patterns
@@ -94,7 +79,7 @@ logger = logging.getLogger(__name__)
 _CLASSIC_ENGINE_ORDER = ("native", "stock_pattern")
 _DEFAULT_ELLIOTT_SCAN_TIMEFRAMES = ("H1", "H4", "D1")
 ClassicEngineRunner = Callable[
-    [str, pd.DataFrame, _ClassicCfg, Optional[Dict[str, Any]]],
+    [str, pd.DataFrame, _ClassicCfg, Optional[Dict[str, Any]], Optional[float]],
     Tuple[List[Dict[str, Any]], Optional[str]],
 ]
 _CLASSIC_ENGINE_REGISTRY: Dict[str, ClassicEngineRunner] = {}
@@ -401,6 +386,8 @@ def _fetch_pattern_data_after_select(  # noqa: C901
     # Trim to requested limit
     if len(df) > int(limit):
         df = df.iloc[-int(limit):].copy()
+        if start:
+            warnings_out.append(f"Only the last {limit} bars were searched, not all since {start}: lookback limits them.")
 
     # Freshness warning: flag when the most recent bar is unusually old.
     # Uses a generous threshold (7 days) to tolerate weekend/holiday closures.
@@ -471,7 +458,6 @@ def _resolve_elliott_scan_timeframes(cfg: _ElliottCfg) -> List[str]:
 
 def _patterns_detect_deps() -> PatternsDetectDeps:
     return PatternsDetectDeps(
-        compact_patterns_payload=_compact_patterns_payload,
         fetch_pattern_data=_fetch_pattern_data,
         classic_cfg_cls=_ClassicCfg,
         elliott_cfg_cls=_ElliottCfg,
@@ -481,19 +467,14 @@ def _patterns_detect_deps() -> PatternsDetectDeps:
         select_classic_engines=_select_classic_engines,
         available_classic_engines=_available_classic_engines,
         run_classic_engine=_run_classic_engine,
-        resolve_engine_weights=_resolve_engine_weights,
         merge_classic_ensemble=_merge_classic_ensemble,
-        enrich_classic_patterns=_enrich_classic_patterns,
-        summarize_engine_findings=_summarize_engine_findings,
-        summarize_pattern_bias=_summarize_pattern_bias,
-        build_pattern_response=_build_pattern_response,
         format_elliott_patterns=_format_elliott_patterns,
         format_fractal_patterns=_format_fractal_patterns,
         format_harmonic_patterns=_format_harmonic_patterns,
         fetch_candles=_fetch_candles,
         format_candlestick_patterns=_format_candlestick_patterns,
         resolve_elliott_scan_timeframes=_resolve_elliott_scan_timeframes,
-        validate_classic_config_errors=_fatal_classic_detector_config_errors,
+        validate_classic_config=_validate_classic_detector_config,
         validate_fractal_config=_validate_fractal_detector_config,
         validate_harmonic_config=_validate_harmonic_detector_config,
         compute_volume_profile_payload=compute_volume_profile_payload,
@@ -501,257 +482,6 @@ def _patterns_detect_deps() -> PatternsDetectDeps:
         format_time_minimal=_format_time_minimal,
         to_float_np=__to_float_np,
     )
-
-
-def _attach_pattern_geometry_disclosure(
-    resp: Dict[str, Any],
-    df: pd.DataFrame,
-    *,
-    limit: Any = None,
-) -> None:
-    """Surface pivot-geometry degradation recorded by the detector prep step.
-
-    ``prepare_ohlc_pattern_inputs`` records close-only fallbacks, per-bar
-    extreme repairs and its own ``max_bars`` truncation on the frame. Without
-    this read the whole channel is dead and the response reports an analyzed bar
-    count it did not analyze.
-    """
-    if df is None:
-        return
-    fallback = getattr(df, "attrs", {}).get("pattern_ohlc_fallback")
-    if not isinstance(fallback, dict):
-        return
-    resp["pivot_geometry"] = dict(fallback)
-    messages: List[str] = []
-    if fallback.get("used_close_for_high") or fallback.get("used_close_for_low"):
-        messages.append(
-            "Pivot geometry used close prices for missing or mismatched "
-            "high/low columns; wick-based extremes were unavailable."
-        )
-    repaired = int(fallback.get("repaired_high_bars") or 0) + int(
-        fallback.get("repaired_low_bars") or 0
-    )
-    if repaired:
-        messages.append(
-            f"Substituted close for unusable high/low values on {repaired} "
-            "bar(s); pivot prominence on those bars is understated."
-        )
-    analyzed = fallback.get("analyzed_bars")
-    try:
-        requested = int(limit) if limit is not None else None
-    except (TypeError, ValueError):
-        requested = None
-    if (
-        isinstance(analyzed, int)
-        and requested is not None
-        and analyzed < requested
-    ):
-        messages.append(
-            f"Only the most recent {analyzed} of {requested} requested bars "
-            "were analyzed; the detector caps its input window (config "
-            "max_bars)."
-        )
-        resp["analyzed_bars"] = int(analyzed)
-    if messages:
-        existing = resp.setdefault("warnings", [])
-        if isinstance(existing, list):
-            for message in messages:
-                if message not in existing:
-                    existing.append(message)
-
-
-def _build_pattern_response(  # noqa: C901
-    symbol: str,
-    timeframe: str,
-    limit: int,
-    mode: str,
-    patterns: List[Dict[str, Any]],
-    include_completed: bool,
-    include_series: bool,
-    series_time: str,
-    df: pd.DataFrame,
-    detail: PatternsDetailLiteral = "compact",
-    top_k: int = 8,
-) -> Dict[str, Any]:
-    """Build the response dict for pattern detection results."""
-    # Filter patterns based on include_completed
-    filtered = _visible_pattern_rows(patterns, include_completed=include_completed)
-    completed_hidden = 0 if include_completed else _count_patterns_with_status(patterns, "completed")
-
-    resp: Dict[str, Any] = {
-        "success": True,
-        "symbol": symbol,
-        "timeframe": timeframe,
-        "lookback": int(limit),
-        "mode": mode,
-        "patterns": filtered,
-        "n_patterns": int(len(filtered)),
-        "candles": int(len(df)),
-    }
-    if completed_hidden > 0:
-        resp["completed_patterns_hidden"] = int(completed_hidden)
-        resp["note"] = f"{int(completed_hidden)} completed pattern(s) hidden; set include_completed=true to include them."
-    if int(len(filtered)) == 0 and "note" not in resp:
-        # Without observed_bars the note asserts a pattern-absence conclusion
-        # over bars that were never fetched, and recommends more lookback when
-        # short history is the actual constraint.
-        resp["note"] = _empty_patterns_note(
-            mode,
-            limit,
-            timeframe,
-            observed_bars=int(len(df)) if df is not None else None,
-        )
-    
-    # Add data freshness metadata for high timeframes with ancient patterns
-    # For MN1 (monthly) and W1 (weekly), check if patterns are very old
-    tf_upper = str(timeframe).upper()
-    if tf_upper in ("MN1", "W1") and filtered:
-        oldest_pattern_time = None
-        newest_pattern_time = None
-        
-        # Extract pattern times from all detected patterns
-        for pattern in filtered:
-            try:
-                if "end_date" in pattern:
-                    # Pattern end_date is a string like "2011-08-31 21:00".
-                    # An unresolved date must not become the string "None",
-                    # which is truthy and then breaks the year parse below.
-                    end_date_raw = pattern.get("end_date")
-                    end_date_str = (
-                        str(end_date_raw) if end_date_raw is not None else ""
-                    )
-                    if end_date_str and oldest_pattern_time is None:
-                        oldest_pattern_time = end_date_str
-                        newest_pattern_time = end_date_str
-                    elif end_date_str:
-                        # Keep track of oldest and newest
-                        if end_date_str < oldest_pattern_time:
-                            oldest_pattern_time = end_date_str
-                        if end_date_str > newest_pattern_time:
-                            newest_pattern_time = end_date_str
-                elif "time" in pattern:
-                    time_val = pattern.get("time")
-                    if time_val and oldest_pattern_time is None:
-                        oldest_pattern_time = str(time_val)
-                        newest_pattern_time = str(time_val)
-                    elif time_val:
-                        time_str = str(time_val)
-                        if time_str < oldest_pattern_time:
-                            oldest_pattern_time = time_str
-                        if time_str > newest_pattern_time:
-                            newest_pattern_time = time_str
-            except Exception:
-                continue
-        
-        # Add data freshness info if we found pattern times
-        if oldest_pattern_time and newest_pattern_time:
-            resp["data_freshness"] = {
-                "oldest_pattern": oldest_pattern_time,
-                "newest_pattern": newest_pattern_time,
-            }
-            
-            # Calculate years spanned
-            try:
-                # Try to extract years from date strings (format: "YYYY-MM-DD HH:MM")
-                oldest_year = int(oldest_pattern_time.split("-")[0]) if oldest_pattern_time else None
-                newest_year = int(newest_pattern_time.split("-")[0]) if newest_pattern_time else None
-                if oldest_year and newest_year:
-                    years_spanned = newest_year - oldest_year
-                    if years_spanned >= 10:
-                        resp["data_freshness"]["years_spanned"] = years_spanned
-                        # Add warning if patterns are very old or span many years
-                        if "warnings" not in resp:
-                            resp["warnings"] = []
-                        if isinstance(resp["warnings"], list):
-                            warning_msg = (
-                                f"Caution: Monthly timeframe patterns span {years_spanned}+ years "
-                                f"(from {oldest_year} to {newest_year}). "
-                                "Older patterns may not reflect current market structure. "
-                                "Consider using W1 or D1 for more recent patterns, or increase "
-                                "the lookback to see more recent bars."
-                            )
-                            resp["warnings"].append(warning_msg)
-            except Exception:
-                pass
-    
-    warnings_out = df.attrs.get("warnings")
-    if isinstance(warnings_out, list) and warnings_out:
-        reported = resp.setdefault("warnings", [])
-        reported.extend(warning for warning in map(str, warnings_out) if warning not in reported)
-
-    _attach_pattern_geometry_disclosure(resp, df, limit=limit)
-    
-    # Include series data if requested
-    if include_series:
-        resp.update(_pattern_series(df, series_time))
-
-    detail_value = str(detail).lower().strip()
-    if detail_value in ("compact", "summary"):
-        compact_resp = _compact_patterns_payload(resp, preview_limit=top_k)
-        if detail_value == "summary":
-            return {
-                key: value
-                for key, value in compact_resp.items()
-                if key
-                in {
-                    "success",
-                    "symbol",
-                    "timeframe",
-                    "lookback",
-                    "mode",
-                    "n_patterns",
-                    "summary",
-                    "recent_patterns",
-                    "top_patterns",
-                    "pattern_status",
-                    "pattern_confidence",
-                    "bias",
-                    "review_recommended",
-                    "suggested_review",
-                    "dominant_direction",
-                    "show_all_hint",
-                    "result_limit",
-                    "result_limit_note",
-                    "data_quality",
-                    "warnings",
-                    "note",
-                }
-            }
-        return compact_resp
-    return resp
-
-
-def _format_classic_native_patterns(df: pd.DataFrame, cfg: _ClassicCfg) -> List[Dict[str, Any]]:
-    pats = _detect_classic_patterns(df, cfg)
-    out_list: List[Dict[str, Any]] = []
-    n_bars = len(df)
-    for p in pats:
-        try:
-            confidence = observed_confidence(p.confidence)
-            if confidence is None:
-                continue
-            start_date, end_date = _format_pattern_dates(p.start_time, p.end_time)
-            d = {
-                "name": p.name,
-                "status": p.status,
-                "confidence": confidence,
-                "start_index": int(p.start_index),
-                "end_index": int(p.end_index),
-                "start_date": start_date,
-                "end_date": end_date,
-                "details": {k: _round_value(v) for k, v in (p.details or {}).items()},
-            }
-            if p.status == 'forming':
-                est = _estimate_classic_bars_to_completion(
-                    p.name, d["details"], int(d["start_index"]), int(d["end_index"]), n_bars
-                )
-                if est is not None:
-                    d["bars_to_completion"] = int(est)
-            out_list.append(d)
-        except Exception:
-            logger.debug("Dropping classic pattern during formatting", exc_info=True)
-            continue
-    return out_list
 
 
 def _register_classic_engine(name: str) -> Callable[[ClassicEngineRunner], ClassicEngineRunner]:
@@ -799,67 +529,25 @@ def _run_classic_engine_native(
     df: pd.DataFrame,
     cfg: _ClassicCfg,
     config: Optional[Dict[str, Any]],
+    price: Optional[float] = None,
 ) -> Tuple[List[Dict[str, Any]], Optional[str]]:
-    _ = symbol
-    cfg_map = config if isinstance(config, dict) else {}
-    if parse_bool_like(cfg_map.get("native_multiscale", False)) is not True:
-        return _format_classic_native_patterns(df, cfg), None
-
-    scales = _parse_native_scale_factors(config)
-    if len(scales) <= 1:
-        return _format_classic_native_patterns(df, cfg), None
-
-    per_scale: Dict[str, List[Dict[str, Any]]] = {}
-    scale_by_key: Dict[str, float] = {}
-    base_min_dist = int(max(2, getattr(cfg, "min_distance", 5)))
-    base_prom = float(max(1e-6, getattr(cfg, "min_prominence_pct", 0.5)))
-    for scale in scales:
-        key = f"native_scale_{scale:.4f}"
-        cfg_i = copy.deepcopy(cfg)
-        try:
-            cfg_i.min_distance = max(2, int(round(base_min_dist * float(scale))))
-        except Exception:
-            cfg_i.min_distance = base_min_dist
-        try:
-            cfg_i.min_prominence_pct = max(0.05, float(base_prom * float(scale)))
-        except Exception:
-            cfg_i.min_prominence_pct = base_prom
-        rows = _format_classic_native_patterns(df, cfg_i)
-        for row in rows:
-            d = row.get("details")
-            if not isinstance(d, dict):
-                d = {}
-            d = dict(d)
-            d["native_scale_factor"] = float(scale)
-            row["details"] = d
-        per_scale[key] = rows
-        scale_by_key[key] = float(scale)
-
-    non_empty = {k: v for k, v in per_scale.items() if v}
-    if not non_empty:
-        return [], None
-    if len(non_empty) == 1:
-        return list(next(iter(non_empty.values()))), None
-
-    overlap = 0.45
+    """Chart patterns of our own detectors, with ``native_multiscale`` among swings of several sizes."""
+    options = config or {}
+    scales = [1.0]
+    if parse_bool_like(options.get("native_multiscale", False)) is True:
+        scales = _parse_native_scale_factors(config)
     try:
-        overlap = float(cfg_map.get("native_multiscale_overlap", overlap))
-    except Exception:
-        overlap = 0.45
-    overlap = float(max(0.2, min(0.9, overlap)))
-
-    merged = _merge_classic_ensemble(non_empty, {k: 1.0 for k in non_empty.keys()}, overlap_threshold=overlap)
+        found = {
+            f"{scale:g}": _format_chart_patterns(df, replace(cfg, swing_atr=cfg.swing_atr * scale), price)
+            for scale in scales
+        }
+    except ValueError as exc:
+        return [], str(exc)
+    if len(found) == 1:
+        return next(iter(found.values())), None
+    merged = _merge_classic_ensemble(found, overlap_threshold=float(options.get("native_multiscale_overlap", 0.45)))
     for row in merged:
-        details = row.get("details")
-        if not isinstance(details, dict):
-            details = {}
-        details = dict(details)
-        src = [str(x) for x in row.get("source_engines", [])]
-        details["native_multiscale"] = True
-        details["native_multiscale_overlap"] = float(overlap)
-        details["native_scale_support"] = int(len(src))
-        details["native_scale_factors"] = [float(scale_by_key[s]) for s in src if s in scale_by_key]
-        row["details"] = details
+        row["native_scale_factors"] = [float(scale) for scale in row.pop("source_engines")]
     return merged, None
 
 
@@ -879,8 +567,9 @@ def _run_classic_engine_stock_pattern(
     df: pd.DataFrame,
     cfg: _ClassicCfg,
     config: Optional[Dict[str, Any]],
+    price: Optional[float] = None,
 ) -> Tuple[List[Dict[str, Any]], Optional[str]]:
-    _ = cfg
+    _ = cfg, price
     sp_utils, load_err = _load_stock_pattern_utils(config)
     if load_err:
         return [], load_err
@@ -910,30 +599,18 @@ def _run_classic_engine_stock_pattern(
         return pivots_cache[pivot_type]
 
     fn_specs = [
-        ("find_double_top", "both"),
-        ("find_double_bottom", "both"),
-        ("find_triangles", "both"),
-        ("find_hns", "both"),
-        ("find_reverse_hns", "both"),
-        ("find_bullish_flag", "low"),
-        ("find_bearish_flag", "high"),
-        ("find_uptrend_line", "low"),
-        ("find_downtrend_line", "high"),
+        ("find_double_top", "both", "bearish"),
+        ("find_double_bottom", "both", "bullish"),
+        ("find_triangles", "both", "neutral"),
+        ("find_hns", "both", "bearish"),
+        ("find_reverse_hns", "both", "bullish"),
+        ("find_bullish_flag", "low", "bullish"),
+        ("find_bearish_flag", "high", "bearish"),
+        ("find_uptrend_line", "low", "bullish"),
+        ("find_downtrend_line", "high", "bearish"),
     ]
-    stock_pattern_bias = {
-        "find_double_top": "bearish",
-        "find_double_bottom": "bullish",
-        "find_triangles": "neutral",
-        "find_hns": "bearish",
-        "find_reverse_hns": "bullish",
-        "find_bullish_flag": "bullish",
-        "find_bearish_flag": "bearish",
-        "find_uptrend_line": "bullish",
-        "find_downtrend_line": "bearish",
-    }
     out_list: List[Dict[str, Any]] = []
-    n_bars = len(df)
-    for fn_name, pivot_type in fn_specs:
+    for fn_name, pivot_type, direction in fn_specs:
         fn = getattr(sp_utils, fn_name, None)
         if not callable(fn):
             continue
@@ -946,9 +623,6 @@ def _run_classic_engine_stock_pattern(
             continue
         if not isinstance(res, dict):
             continue
-        if "confidence" in res and observed_confidence(res["confidence"]) is None:
-            continue
-
         start_ts = res.get("start")
         end_ts = res.get("end")
         s_idx = _index_pos_for_timestamp(sp_df.index, start_ts)
@@ -956,63 +630,31 @@ def _run_classic_engine_stock_pattern(
         if s_idx is None or e_idx is None or e_idx < s_idx:
             continue
 
-        name = _map_stock_pattern_name(res)
-        details = _to_jsonable(
-            {
-                k: v
-                for k, v in res.items()
-                if k
-                not in {
-                    "sym",
-                    "pattern",
-                    "alt_name",
-                    "start",
-                    "end",
-                    "df_start",
-                    "df_end",
-                }
-            }
-        )
-        if isinstance(details, dict):
-            details = dict(details)
-            details.setdefault("bias", stock_pattern_bias.get(fn_name, "neutral"))
-            details["confidence_source"] = (
-                "detector" if "confidence" in res else "touches" if res.get("touches") is not None else "default"
-            )
+        details = {
+            key: value
+            for key, value in res.items()
+            if key not in {"sym", "pattern", "alt_name", "start", "end", "df_start", "df_end", "confidence"}
+        }
         status = _infer_stock_pattern_status(res)
         if status == "detected":
             # Williams-style right confirmation: a structure whose end is
             # still inside bars_right of the right edge is forming.
-            status = (
-                "forming"
-                if int(e_idx) >= int(len(sp_df) - max(1, bars_right) - 1)
-                else "completed"
-            )
-        confidence_cap = 0.95 if status == "forming" else 1.0
-        d: Dict[str, Any] = {
-            "name": name,
-            "status": status,
-            "confidence": float(
-                max(0.0, min(confidence_cap, _infer_stock_pattern_confidence(res)))
-            ),
-            "start_index": int(s_idx),
-            "end_index": int(e_idx),
-            "start_date": _timestamp_to_label(sp_df.index[s_idx]),
-            "end_date": _timestamp_to_label(sp_df.index[e_idx]),
-            "details": {k: _round_value(v) for k, v in dict(details).items()} if isinstance(details, dict) else {"raw": details},
-        }
-        if status == "forming":
-            est = _estimate_classic_bars_to_completion(
-                name,
-                d["details"],
-                int(d["start_index"]),
-                int(d["end_index"]),
-                n_bars,
-            )
-            if est is not None:
-                d["bars_to_completion"] = int(est)
-        out_list.append(d)
+            status = "forming" if e_idx >= len(sp_df) - max(1, bars_right) - 1 else "completed"
+        name = _map_stock_pattern_name(res)
+        out_list.append(
+            {
+                "name": name,
+                "direction": {"Ascending Triangle": "bullish", "Descending Triangle": "bearish"}.get(name, direction),
+                "status": status,
+                "start_date": _timestamp_to_label(sp_df.index[s_idx]),
+                "end_date": _timestamp_to_label(sp_df.index[e_idx]),
+                "start_index": s_idx,
+                "end_index": e_idx,
+                "details": _round_value(_to_jsonable(details)),
+            }
+        )
     return out_list, None
+
 
 def _run_classic_engine(
     engine: str,
@@ -1020,11 +662,13 @@ def _run_classic_engine(
     df: pd.DataFrame,
     cfg: _ClassicCfg,
     config: Optional[Dict[str, Any]],
+    price: Optional[float] = None,
 ) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+    """Rows of one engine or why it has none. Distances run from the last close or a newer ``price``."""
     runner = _CLASSIC_ENGINE_REGISTRY.get(_normalize_engine_name(engine))
     if runner is None:
         return [], f"Unsupported classic engine: {engine}"
-    return runner(symbol, df, cfg, config)
+    return runner(symbol, df, cfg, config, price)
 
 
 def _apply_config_to_obj(cfg: Any, config: Optional[Dict[str, Any]]) -> List[str]:
@@ -1084,27 +728,6 @@ def _attach_pattern_usage_notice(result: Dict[str, Any]) -> None:
         return
     result.setdefault("is_signal", False)
     result.setdefault("usage", "information_only")
-    if result.get("mode") in WAVE_MODES:
-        return  # these rows have no score to explain
-    compact_shape = "patterns_shown" in result or (
-        result.get("mode") == "all"
-    )
-    if compact_shape:
-        result.setdefault(
-            "confidence_basis",
-            "match_score is per-pattern heuristic fit; pattern_confidence is aggregate directional strength. Neither is a historical win rate.",
-        )
-        return
-    result.setdefault(
-        "calibration",
-        {
-            "confidence": "heuristic pattern score, not historical win rate",
-            "note": (
-                "Validate patterns with labels_triple_barrier or a backtest before "
-                "treating bias/action fields as trading signals."
-            ),
-        },
-    )
 
 
 _LIVE_FRESHNESS_AGE_KEYS = (
@@ -1162,19 +785,6 @@ def _attach_pattern_observation_window(
         last_bar_open = max(str(value) for value in last_opens)
         result.setdefault("last_bar_open", last_bar_open)
         result.setdefault("effective_end", last_bar_open)
-    window = result.get("effective_window")
-    if isinstance(window, dict):
-        for source_key, window_key in (
-            ("requested_start", "requested_start"),
-            ("requested_end", "requested_end"),
-            ("effective_start", "start"),
-            ("effective_end", "end"),
-            ("last_bar_open", "last_bar_open"),
-            ("data_as_of", "data_as_of"),
-        ):
-            value = result.get(source_key)
-            if value not in (None, "") and window_key not in window:
-                window[window_key] = value
 
 
 def _record_pattern_observation(
@@ -1268,8 +878,8 @@ def _attach_pattern_freshness_contract(
         return
     if len(available) == 1:
         freshness = next(iter(available.values()))
-        # While the market is closed, both have a note. For candlesticks it is the same one.
-        notes = dict.fromkeys(note for note in (result.get("note"), freshness.get("note")) if note)
+        # While the market is closed, both have a note
+        notes = [note for note in (result.get("note"), freshness.get("note")) if note]
         result.update(freshness)
         if notes:
             result["note"] = " ".join(notes)
@@ -1319,6 +929,8 @@ def patterns_detect(
     request: PatternsDetectRequest,
 ) -> Dict[str, Any]:
     """Detect chart patterns (candlestick, classic, harmonic, fractal, or Elliott Wave).
+
+    They describe past prices. In our tests none of them told the next move better than a coin.
     
     **REQUIRED**: symbol parameter must be provided (e.g., "EURUSD", "BTCUSD")
     
@@ -1342,7 +954,8 @@ def patterns_detect(
         - "all": Comprehensive scan - candlestick + classic + harmonic + fractal + Elliott across
           multiple timeframes. Returns sectioned output.
         - "candlestick": Japanese candlestick patterns (Doji, Hammer, Engulfing, etc.)
-        - "classic": Chart patterns (Head & Shoulders, Triangles, Flags, etc.)
+        - "classic": Chart patterns (head and shoulders, triangles, flags, etc.) with the
+          price that would complete them, target and invalidation
         - "harmonic": Fibonacci-ratio patterns (ABCD, Gartley, Bat, Butterfly, Crab, etc.)
         - "fractal": nearest unbroken fractal highs and lows (Bill Williams) as resistance
           and support, with their distance from the last close
@@ -1351,10 +964,10 @@ def patterns_detect(
 
     detail : str, optional (default="compact")
         Output verbosity:
-        - "compact": trader-focused summary with recent patterns and pattern mix.
-        - "standard": sectioned all-mode output with trimmed pattern rows.
-        - "summary": the same rows as compact; for mode="all" only the number of patterns.
-        - "full": complete pattern rows suitable for research/debugging.
+        - "compact": the first `top_k` patterns, one short row each
+        - "standard": the same rows as compact
+        - "summary": the same rows as compact; for mode="all" only the number of patterns
+        - "full": every pattern with its turning points
     
     lookback : int, optional (default=150)
         Maximum number of historical bars to analyze after applying any time window
@@ -1388,11 +1001,12 @@ def patterns_detect(
     
     config : dict, optional
         Pattern-specific configuration parameters.
-        Useful classic options include:
-        - native_multiscale: bool
-        - native_scale_factors: list[float] (e.g. [0.8, 1.0, 1.25])
-        - pivot_use_hl, pivot_use_atr_adaptive_prominence, pivot_use_atr_adaptive_distance
-        - calibrate_confidence, confidence_calibration_map, confidence_calibration_blend
+        Classic options:
+        - swing_atr: smallest swing in average bar ranges (default 3)
+        - native_multiscale: true to search swings of several sizes at once
+        - native_scale_factors: factors of swing_atr for that (default [0.8, 1, 1.25])
+        - scan_historical: true to list the patterns of the past, too, each with the
+          bar at which it could first be seen (use with include_completed)
         Elliott options:
         - swing_atr: smallest wave in average bar ranges (default 3)
         - pattern_types: ["impulse", "correction"], max_pattern_span_bars
@@ -1416,12 +1030,8 @@ def patterns_detect(
         Supplying engine for another mode is an error.
 
     ensemble : bool, optional (default=False)
-        For classic mode, merge detections from multiple engines into consensus results.
-
-    ensemble_weights : dict, optional
-        Nonnegative per-engine weights for consensus confidence, e.g.
-        {"native": 1.0, "stock_pattern": 0.8}. Omitted weights default to 1.
-        Zero excludes an engine; keep at least one positive weight.
+        For classic mode, merge the patterns that several engines found. `source_engines`
+        names the engines behind each row.
     
     include_series : bool, optional (default=False)
         Include the price series data in the response
@@ -1430,7 +1040,7 @@ def patterns_detect(
         Time format for series data
     
     include_completed : bool, optional (default=False)
-        Include completed chart patterns and broken fractal levels.
+        Include chart patterns that have broken out and broken fractal levels.
         Candlestick mode always scans closed-bar detections; use
         `last_n_bars` to restrict their recency. Harmonic and Elliott modes
         always return both states.
@@ -1538,22 +1148,6 @@ def patterns_detect(
                         "Zero-phase denoising uses future bars within the requested window; "
                         "historical pattern values are retrospective and may repaint."
                     )
-
-                    def _qualify_causality(value: Any) -> None:
-                        if isinstance(value, dict):
-                            basis = value.get("status_basis")
-                            if isinstance(basis, str) and basis:
-                                value["status_basis"] = (
-                                    "retrospective_zero_phase_preprocessing"
-                                )
-                                value.setdefault("status_basis_before_denoise", basis)
-                            for child in value.values():
-                                _qualify_causality(child)
-                        elif isinstance(value, list):
-                            for child in value:
-                                _qualify_causality(child)
-
-                    _qualify_causality(result)
             _attach_pattern_usage_notice(result)
             result = attach_completed_bar_input_policy(result)
         return result

@@ -5,7 +5,6 @@ from __future__ import annotations
 import pandas as pd
 import pytest
 
-from mtdata.core.patterns_support import _pattern_data_quality_summary
 from mtdata.patterns.common import data_quality_warnings
 
 SECONDS = {"M5": 300, "M15": 900, "H1": 3600, "D1": 86400, "W1": 604800}
@@ -78,7 +77,6 @@ def test_a_hole_in_the_session_is_named_with_its_start_and_end(timeframe, hole):
     start, end = (pd.Timestamp(time).strftime("%Y-%m-%dT%H:%MZ") for time in hole)
 
     assert f"bars are missing from {start} to {end}." in warning
-    assert _pattern_data_quality_summary([warning])["issues"] == ["time_gaps"]
 
 
 def test_of_several_holes_the_longest_is_named_and_the_others_are_counted():

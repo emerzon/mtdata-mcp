@@ -123,8 +123,9 @@ Require all:
 - Location leaves enough room to the next opposing zone for cost-adjusted
   reward/risk.
 
-Recent robust classic/candlestick patterns may refine the trigger. The nearest
-levels of `patterns_detect(mode="fractal")` show the room to the next swing.
+The `trigger_price` of a forming chart pattern (`patterns_detect(mode="classic")`)
+may refine the trigger, and the nearest levels of `mode="fractal"` show the room
+to the next swing. The direction of a pattern says nothing about the next move.
 Forecast direction may raise or lower confidence only after its method passes
 rolling validation. Neither can create a setup.
 

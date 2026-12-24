@@ -1,34 +1,16 @@
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
 from ..patterns.candlestick import select_patterns
-from ..patterns.enrichment import (
-    _config_bool,
-    _config_float,
-    _config_int,
-    ranked_pattern_rows,
-)
-from ..patterns.ensemble import (
-    classic_engine_config_error,
-    classic_observation,
-    normalized_weights,
-)
+from ..patterns.ensemble import classic_engine_config_error
 from ..shared.constants import TIMEFRAME_SECONDS
 from ..shared.error_envelope import build_error_payload
 from ..shared.validators import unknown_mapping_keys_error
 from ..utils.volume_profile import profile_level_rows
 from .patterns_requests import PatternsDetectRequest
-from .patterns_support import (
-    _compact_all_mode_payload,
-    _count_all_mode_payload,
-    _pattern_series,
-    _visible_pattern_rows,
-    score_all_mode_patterns,
-    validate_ensemble_weights,
-)
+from .patterns_support import _config_bool, _config_float, _config_int, _pattern_series
 from .patterns_waves import price_fields, wave_response, wave_section
 
 _ALL_MODE_TIMEFRAMES = ("M30", "H1", "H4", "D1", "W1")
@@ -69,16 +51,23 @@ def _apply_all_mode_partial_policy(
     }
 
 
-def _apply_classic_limits(cfg: Any, options: Dict[str, Any], timeframe: str) -> None:
-    """Longest and oldest chart pattern, unless the caller chose them. The length counts bars, as the shapes do:
-    90 days were 15 weekly bars, too few for any shape. The end may be 180 days old, or 30 to 400 bars."""
-    if "max_pattern_span_bars" not in options:
-        cfg.max_pattern_span_bars = 250
+def _apply_classic_age_limit(cfg: Any, options: Dict[str, Any], timeframe: str) -> None:
+    """The last event of a chart pattern may be 180 days old, or 30 to 400 bars, unless the caller chose a limit."""
     if "max_pattern_age_bars" not in options:
         cfg.max_pattern_age_bars = max(30, min(400, 180 * 86400 // TIMEFRAME_SECONDS[timeframe]))
 
 
+def _search_limit_warnings(cfg: Any, lookback: int) -> List[str]:
+    if lookback <= cfg.max_bars:
+        return []
+    return [
+        f"Only the newest {cfg.max_bars} of {lookback} bars were searched for chart patterns. "
+        "max_bars in config sets this limit."
+    ]
+
+
 _ALL_MODE_SECTION_KEYS = ("classic", "elliott", "fractal", "harmonic", "candlestick")
+
 
 def _section_config(
     config: Optional[Dict[str, Any]],
@@ -109,7 +98,6 @@ def _section_config(
 
 
 _CLASSIC_CONFIG_EXTRA_KEYS = {
-    "ensemble_weights",
     "native_multiscale",
     "native_multiscale_overlap",
     "native_scale_factors",
@@ -145,54 +133,6 @@ def _unknown_config_keys_for_mode(mode: str, unknown_keys: List[str]) -> List[st
     return list(unknown_keys)
 
 
-def _limit_pattern_payload_rows(payload: Any, *, top_k: Any) -> Any:
-    try:
-        limit = int(top_k)
-    except Exception:
-        return payload
-    if limit <= 0 or not isinstance(payload, dict):
-        return payload
-
-    rows = payload.get("data")
-    rows_key = "data"
-    if not isinstance(rows, list):
-        rows = payload.get("patterns")
-        rows_key = "patterns"
-    if not isinstance(rows, list):
-        return payload
-
-    limited = ranked_pattern_rows(rows)[:limit]
-    out = dict(payload)
-    out[rows_key] = limited
-    if len(rows) <= limit:
-        return out
-    for count_key in ("count", "n_patterns"):
-        if count_key in out:
-            out[count_key] = len(limited)
-    out["available_count"] = len(rows)
-    out["truncated"] = True
-    out["top_k"] = limit
-    out["show_all_hint"] = "Increase top_k or use detail='full' for all detected patterns."
-    return out
-
-
-def _attach_signal_bias_summary(resp: Dict[str, Any], deps: "PatternsDetectDeps") -> None:
-    summary = resp.get("summary")
-    if isinstance(summary, dict) and summary.get("signal_bias"):
-        return
-
-    rows = resp.get("patterns")
-    if not isinstance(rows, list):
-        return
-    signal_bias = deps.summarize_pattern_bias(rows)
-    if not signal_bias:
-        return
-    if not isinstance(summary, dict):
-        summary = {}
-        resp["summary"] = summary
-    summary["signal_bias"] = signal_bias
-
-
 def _attach_recommended_min_bars(resp: Dict[str, Any], mode: str, searched_bars: int) -> None:
     """Say so if the history is too short for patterns of four to six swings."""
     recommended = _MODE_RECOMMENDED_MIN_BARS[mode]
@@ -204,33 +144,6 @@ def _attach_recommended_min_bars(resp: Dict[str, Any], mode: str, searched_bars:
             "note": f"{mode.capitalize()} patterns are long: half of the recent ones began about 80 bars ago or earlier. "
             "A short history misses many of them.",
         }
-
-
-def _classic_ensemble_breakdown(
-    per_engine: Dict[str, List[Dict[str, Any]]],
-    engines: List[str],
-    weights: Dict[str, float],
-    include_completed: bool,
-) -> List[Dict[str, Any]]:
-    rows_out: List[Dict[str, Any]] = []
-    effective = normalized_weights(engines, weights)
-    for engine in engines:
-        visible = _visible_pattern_rows(per_engine[engine], include_completed=include_completed)
-        weight = max(0.0, float(weights.get(engine, 1.0)))
-        top_confidence = max((row["confidence"] for row in visible), default=None)
-        contribution = weight * len(visible)
-        rows_out.append(
-            {
-                "engine": engine,
-                "weight": round(weight, 4),
-                "effective_weight": round(effective.get(engine, 0.), 4),
-                "n_patterns": len(visible),
-                "top_confidence": round(top_confidence, 4) if top_confidence is not None else None,
-                "contribution_score": round(contribution, 4) if math.isfinite(contribution) else None,
-            }
-        )
-    rows_out.sort(key=lambda item: effective.get(item["engine"], 0.) * item["n_patterns"], reverse=True)
-    return rows_out
 
 
 def _all_mode_invalid_config_keys(
@@ -317,7 +230,6 @@ def _all_mode_invalid_config_keys(
 
 @dataclass(frozen=True)
 class PatternsDetectDeps:
-    compact_patterns_payload: Any
     fetch_pattern_data: Any
     classic_cfg_cls: Any
     elliott_cfg_cls: Any
@@ -327,19 +239,14 @@ class PatternsDetectDeps:
     select_classic_engines: Any
     available_classic_engines: Any
     run_classic_engine: Any
-    resolve_engine_weights: Any
     merge_classic_ensemble: Any
-    enrich_classic_patterns: Any
-    summarize_engine_findings: Any
-    summarize_pattern_bias: Any
-    build_pattern_response: Any
     format_elliott_patterns: Any
     format_fractal_patterns: Any
     format_harmonic_patterns: Any
     fetch_candles: Any
     format_candlestick_patterns: Any
     resolve_elliott_scan_timeframes: Any
-    validate_classic_config_errors: Any
+    validate_classic_config: Any
     validate_fractal_config: Any
     validate_harmonic_config: Any
     compute_volume_profile_payload: Any
@@ -404,9 +311,7 @@ def run_patterns_detect(  # noqa: C901
             ),
             "example": "--mode classic --engine native",
         }
-    if (
-        bool(request.ensemble) or request.ensemble_weights is not None
-    ) and mode_value != "classic":
+    if request.ensemble and mode_value != "classic":
         return {"error": "ensemble applies only to mode='classic'."}
     if request.last_n_bars is not None and mode_value not in {"candlestick", "all"}:
         return {
@@ -453,12 +358,6 @@ def run_patterns_detect(  # noqa: C901
                 **fetch_kwargs,
             )
 
-    def _project_rows(response: Dict[str, Any]) -> Dict[str, Any]:
-        # Run after summaries, which describe the entire visible window.
-        if detail_value != "standard":
-            return response
-        return _limit_pattern_payload_rows(response, top_k=request.top_k)
-
     if mode_value == "candlestick":
         # Candlestick patterns have no settings
         config_error = unknown_mapping_keys_error(
@@ -494,16 +393,15 @@ def run_patterns_detect(  # noqa: C901
         )
         if unknown_cfg:
             return {"error": f"Invalid config key(s): {sorted(unknown_cfg)}"}
-        config_errors = deps.validate_classic_config_errors(cfg)
-        if config_errors:
-            return {"error": f"Invalid classic config: {config_errors[0]}"}
-        user_cfg = request.config if isinstance(request.config, dict) else {}
-        if error := classic_engine_config_error(user_cfg):
+        if problems := deps.validate_classic_config(cfg):
+            return build_error_payload(
+                f"Invalid classic config: {problems[0]}", code="invalid_parameter", operation="patterns_detect"
+            )
+        options = request.config or {}
+        if error := classic_engine_config_error(options):
             return build_error_payload(error, code="invalid_parameter", operation="patterns_detect")
-        _apply_classic_limits(cfg, user_cfg, tf_single)
-        engines, invalid_engines = deps.select_classic_engines(
-            request.engine or "native", request.ensemble
-        )
+        _apply_classic_age_limit(cfg, options, tf_single)
+        engines, invalid_engines = deps.select_classic_engines(request.engine or "native", request.ensemble)
         if invalid_engines:
             return {
                 "error": (
@@ -511,102 +409,41 @@ def run_patterns_detect(  # noqa: C901
                     f"Valid options: {list(deps.available_classic_engines())}"
                 )
             }
-
-        run_ensemble = bool(request.ensemble) or len(engines) > 1
-        requested_weights = user_cfg.get("ensemble_weights")
-        if request.ensemble_weights is not None:
-            if requested_weights is not None:
-                return build_error_payload(
-                    "Supply ensemble_weights either directly or in config, not both.",
-                    code="incompatible_parameters", operation="patterns_detect",
-                )
-            requested_weights = request.ensemble_weights
-        if requested_weights is not None and not run_ensemble:
-            return build_error_payload(
-                "ensemble_weights requires ensemble=true or multiple engines.",
-                code="incompatible_parameters", operation="patterns_detect",
-                remediation="Set ensemble=true or pass multiple engines before supplying weights.",
-            )
-        if weight_error := validate_ensemble_weights(engines, requested_weights):
-            return weight_error
-        weight_map = deps.resolve_engine_weights(engines, requested_weights)
-        engines = [engine for engine in engines if weight_map[engine] > 0]
         df, err = _fetch_pattern_frame(
-            tf_single,
-            request.lookback,
-            fetch_floor_bars=_MODE_FETCH_FLOOR_BARS["classic"],
+            tf_single, min(request.lookback, cfg.max_bars), fetch_floor_bars=_MODE_FETCH_FLOOR_BARS["classic"]
         )
         if err:
             return err
         per_engine: Dict[str, List[Dict[str, Any]]] = {}
         engine_errors: Dict[str, str] = {}
-        rejected_rows: Dict[str, int] = {}
-        for eng in engines:
+        for engine in engines:
             try:
-                patt_rows, eng_err = deps.run_classic_engine(
-                    eng, request.symbol, df, cfg, request.config
-                )
+                rows, error = deps.run_classic_engine(engine, request.symbol, df, cfg, options)
             except Exception as exc:
-                engine_errors[eng] = str(exc) or type(exc).__name__
-                continue
-            if eng_err:
-                engine_errors[eng] = eng_err
-            elif not isinstance(patt_rows, list):
-                engine_errors[eng] = "Classic engine returned no pattern list."
-            elif run_ensemble:
-                observations = [row for item in patt_rows if (row := classic_observation(item)) is not None]
-                if len(observations) < len(patt_rows):
-                    rejected_rows[eng] = len(patt_rows) - len(observations)
-                per_engine[eng] = observations
+                rows, error = [], str(exc) or type(exc).__name__
+            if error:
+                engine_errors[engine] = error
             else:
-                per_engine[eng] = patt_rows
+                per_engine[engine] = rows
         if not per_engine:
-            return {
-                **build_error_payload(
-                    "No classic engines produced results",
-                    code="pattern_engines_failed", operation="patterns_detect",
-                ),
-                "engines_run": engines, "engine_errors": engine_errors,
-            }
-        out_list = (
-            deps.merge_classic_ensemble(per_engine, weight_map)
-            if run_ensemble else list(per_engine[engines[0]])
-        )
-        if out_list:
-            out_list = deps.enrich_classic_patterns(out_list, df)
-        resp = deps.build_pattern_response(
-            request.symbol,
-            tf_single,
-            request.lookback,
-            mode_value,
-            out_list,
-            request.include_completed,
-            request.include_series,
-            request.series_time,
-            df,
-            detail=detail_value,
-            top_k=request.top_k,
-        )
-        resp["engine"] = "ensemble" if run_ensemble else engines[0]
-        resp["engines_run"] = engines
-        resp["engine_findings"] = deps.summarize_engine_findings(
-            per_engine, list(per_engine), request.include_completed
-        )
-        if run_ensemble:
-            resp["ensemble_weights"] = weight_map
-            if rejected_rows:
-                resp["rejected_detections"] = rejected_rows
-            resp["ensemble_breakdown"] = _classic_ensemble_breakdown(
-                per_engine,
-                list(per_engine),
-                weight_map,
-                request.include_completed,
+            return build_error_payload(
+                "; ".join(engine_errors.values() if len(engines) == 1 else map(": ".join, engine_errors.items())),
+                code="pattern_engines_failed",
+                operation="patterns_detect",
             )
-        _attach_signal_bias_summary(resp, deps)
+        rows = deps.merge_classic_ensemble(per_engine) if len(engines) > 1 else per_engine[engines[0]]
+        resp = wave_response(request, {tf_single: (df, rows)}, swing_atr=cfg.swing_atr)
+        if limits := _search_limit_warnings(cfg, request.lookback):
+            resp.setdefault("warnings", []).extend(limits)
+        resp["engine"] = "ensemble" if len(engines) > 1 else engines[0]
+        if len(engines) > 1:
+            resp["engine_findings"] = [
+                {"engine": engine, "n_patterns": len(found)} for engine, found in per_engine.items()
+            ]
         if engine_errors:
             resp["engine_errors"] = engine_errors
             resp["partial_failure"] = True
-        return _project_rows(resp)
+        return resp
 
     if mode_value == "fractal":
         tf_single = tf_norm or "H1"
@@ -778,7 +615,6 @@ def run_patterns_detect(  # noqa: C901
         timeframes = [tf_norm] if tf_norm else list(_ALL_MODE_TIMEFRAMES)
 
         candlesticks: List[Dict[str, Any]] = []
-        classic_patterns: List[Dict[str, Any]] = []
         frames: Dict[str, Any] = {}
         series_by_timeframe: Dict[str, Dict[str, Any]] = {}
         section_errors: Dict[str, Dict[str, str]] = {}
@@ -854,14 +690,11 @@ def run_patterns_detect(  # noqa: C901
                 tf: f"Invalid Elliott config: {exc}" for tf in timeframes
             }
 
-        classic_config_errors = deps.validate_classic_config_errors(classic_cfg)
-        classic_config_error_msg = classic_engine_config_error(classic_options)
-        if "ensemble_weights" in classic_options:
-            classic_config_error_msg = "ensemble_weights applies only to mode='classic'."
-        if classic_config_errors:
-            classic_config_error_msg = (
-                f"Invalid classic config: {classic_config_errors[0]}"
-            )
+        classic_problems = [
+            *deps.validate_classic_config(classic_cfg), *filter(None, [classic_engine_config_error(classic_options)]),
+        ]
+        if classic_problems and "classic" not in section_errors:
+            section_errors["classic"] = {tf: f"Invalid classic config: {classic_problems[0]}" for tf in timeframes}
 
         fractal_config_errors = deps.validate_fractal_config(fractal_cfg)
         if fractal_config_errors:
@@ -878,8 +711,6 @@ def run_patterns_detect(  # noqa: C901
                 section_errors["harmonic"][tf] = msg
 
         for tf in timeframes:
-            _apply_classic_limits(classic_cfg, classic_options, tf)
-
             # ── Candlestick ──
             if tf not in section_errors.get("candlestick", {}):
                 try:
@@ -907,62 +738,41 @@ def run_patterns_detect(  # noqa: C901
                     df, request.series_time, to_float_np=deps.to_float_np, format_time=deps.format_time_minimal,
                 )
 
-            # ── Classic (native engine) ──
-            n_bars = len(df)
-            if classic_config_error_msg:
-                section_errors.setdefault("classic", {})[tf] = classic_config_error_msg
-            elif tf not in section_errors.get("classic", {}):
-                try:
-                    patt_rows, eng_err = deps.run_classic_engine(
-                        "native", request.symbol, df, classic_cfg, classic_options or None
-                    )
-                    if eng_err:
-                        section_errors.setdefault("classic", {})[tf] = eng_err
-                    elif patt_rows:
-                        enriched = deps.enrich_classic_patterns(patt_rows, df)
-                        for row in enriched:
-                            if isinstance(row, dict):
-                                classic_patterns.append({**row, "timeframe": tf, "_data_length": n_bars})
-                except Exception as exc:
-                    section_errors.setdefault("classic", {})[tf] = str(exc)
-
-        # Filter completed classic patterns
-        if not request.include_completed:
-            classic_patterns = [
-                r
-                for r in classic_patterns
-                if str(r.get("status", "")).lower() != "completed"
-            ]
-
-        # Score and sort by relevance (confidence + recency)
-        score_all_mode_patterns(classic_patterns, request.lookback)
-        for row in classic_patterns:
-            row.pop("_data_length", None)
-
         # The last daily or weekly close can be days old, so all distances run from the newest one
         price = price_fields(frames.values()) if frames else {}
         newest = price.get("current_price", 0.0)
         limit = None if detail_value == "full" else request.top_k
-        waves: Dict[str, Dict[str, Any]] = {
-            "candlestick": wave_section("candlestick", candlesticks, newest, limit=limit, include_broken=True)
+        sections: Dict[str, Dict[str, Any]] = {
+            "candlestick": wave_section("candlestick", candlesticks, newest, limit=limit, include_completed=True)
         }
+
+        def chart_patterns(timeframe: str, frame: Any) -> List[Dict[str, Any]]:
+            _apply_classic_age_limit(classic_cfg, classic_options, timeframe)
+            found, error = deps.run_classic_engine(
+                "native", request.symbol, frame, classic_cfg, classic_options, price=newest
+            )
+            if error:
+                raise ValueError(error)
+            return found
+
         for section, rows_of in (
-            ("harmonic", lambda frame: deps.format_harmonic_patterns(frame, harmonic_cfg, newest)),
-            ("elliott", lambda frame: deps.format_elliott_patterns(frame, elliott_cfg)),
-            ("fractal", lambda frame: deps.format_fractal_patterns(frame, fractal_cfg, newest)),
+            ("classic", chart_patterns),
+            ("harmonic", lambda _, frame: deps.format_harmonic_patterns(frame, harmonic_cfg, newest)),
+            ("elliott", lambda _, frame: deps.format_elliott_patterns(frame, elliott_cfg)),
+            ("fractal", lambda _, frame: deps.format_fractal_patterns(frame, fractal_cfg, newest)),
         ):
             rows = []
             for tf, df in frames.items():
                 if tf in section_errors.get(section, {}):
                     continue
                 try:
-                    rows += [{"timeframe": tf, **row} for row in rows_of(df)]
+                    rows += [{"timeframe": tf, **row} for row in rows_of(tf, df)]
                 except Exception as exc:
                     section_errors.setdefault(section, {})[tf] = str(exc)
-            waves[section] = wave_section(
-                section, rows, newest, limit=limit, include_broken=request.include_completed,
+            sections[section] = wave_section(
+                section, rows, newest, limit=limit, include_completed=request.include_completed,
             )
-        total = len(classic_patterns) + sum(section["n_patterns"] for section in waves.values())
+        counts = {section: found["n_patterns"] for section, found in sections.items()}
 
         failed_items = _all_mode_failed_items(section_errors)
         requested_count = len(_ALL_MODE_SECTIONS) * len(timeframes)
@@ -995,12 +805,8 @@ def run_patterns_detect(  # noqa: C901
             "mode": "all",
             "timeframes": timeframes,
             **price,
-            "classic": {
-                "n_patterns": len(classic_patterns),
-                "patterns": classic_patterns,
-            },
-            **waves,
-            "total_patterns": total,
+            **({"section_counts": counts} if detail_value == "summary" else sections),
+            "total_patterns": sum(counts.values()),
             "requested_count": requested_count,
             "succeeded_count": succeeded_count,
             "failed_count": failed_count,
@@ -1011,24 +817,14 @@ def run_patterns_detect(  # noqa: C901
         if request.include_series and series_by_timeframe:
             resp["series_by_timeframe"] = series_by_timeframe
 
-        if classic_patterns:
-            bias = deps.summarize_pattern_bias(classic_patterns)
-            if bias:
-                resp["classic"]["signal_bias"] = bias
-
+        warnings = [
+            f"{tf}: {warning}" for tf, frame in frames.items() for warning in frame.attrs.get("warnings") or []
+        ] + _search_limit_warnings(classic_cfg, request.lookback)
+        if warnings:
+            resp["warnings"] = warnings
         if section_errors:
             resp["errors"] = section_errors
-
-        if detail_value == "summary":
-            projected = _count_all_mode_payload(resp)
-        elif detail_value in ("compact", "standard"):
-            projected = _compact_all_mode_payload(resp, preview_limit=request.top_k)
-        else:
-            projected = resp
-        return _apply_all_mode_partial_policy(
-            projected,
-            allow_partial=request.allow_partial,
-        )
+        return _apply_all_mode_partial_policy(resp, allow_partial=request.allow_partial)
 
     return {
         "error": (

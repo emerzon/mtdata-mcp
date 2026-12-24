@@ -8,35 +8,16 @@ from mtdata.core.report.extras import (
 )
 
 
-def test_extract_report_pattern_rows_prefers_top_patterns() -> None:
-    rows = extract_report_pattern_rows(
-        {
-            "top_patterns": [{"name": "hammer", "match_score": 0.81}],
-            "recent_patterns": [{"pattern": "doji"}],
-        }
-    )
+def test_extract_report_pattern_rows_takes_the_rows_of_a_short_answer() -> None:
+    rows = [{"name": "hammer", "direction": "bullish"}, {"name": "doji", "direction": "neutral"}]
 
-    assert rows == [{"name": "hammer", "match_score": 0.81}]
-
-
-def test_extract_report_pattern_rows_falls_back_to_recent_patterns() -> None:
-    rows = extract_report_pattern_rows({"recent_patterns": [{"pattern": "doji"}]})
-    assert rows == [{"pattern": "doji"}]
-
-
-def test_compact_report_pattern_row_maps_live_compact_fields() -> None:
-    item = compact_report_pattern_row(
-        {"name": "engulfing", "direction": "bearish", "match_score": 0.7}
-    )
-    assert item["name"] == "engulfing"
-    assert item["direction"] == "bearish"
-    assert item["match_score"] == 0.7
+    assert extract_report_pattern_rows({"top_patterns": rows}, limit=1) == rows[:1]
 
 
 def test_compact_report_pattern_row_says_where_a_wave_ended() -> None:
     wave = {"name": "Impulse", "direction": "down", "status": "confirmed", "end_date": "2026-12-04T12:00Z", "end_price": 1.07}
 
-    assert compact_report_pattern_row({**wave, "bars_since_confirmation": 69}) == wave
+    assert compact_report_pattern_row({**wave, "bars_since_confirmation": 69, "distance_atr": None}) == wave
 
 
 def test_summarize_confluence_payload_keeps_nearest_levels() -> None:

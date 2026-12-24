@@ -9,7 +9,9 @@ import pytest
 from mtdata.core import patterns
 from mtdata.core.patterns import _patterns_detect_deps
 from mtdata.core.patterns_requests import PatternsDetectRequest
+from mtdata.core.patterns_support import _pattern_series
 from mtdata.core.patterns_use_cases import run_patterns_detect
+from mtdata.patterns.elliott import ElliottWaveConfig
 from mtdata.patterns.ensemble import merge_classic_ensemble
 
 
@@ -36,87 +38,65 @@ def detectors():
     frame = pd.DataFrame({**dict.fromkeys(("open", "high", "low", "close"), [1., 2., 3.]), "time": [10, 20, 30]})
     return replace(
         _patterns_detect_deps(), fetch_pattern_data=Mock(return_value=(frame, None)),
-        run_classic_engine=Mock(return_value=([], None)), enrich_classic_patterns=lambda rows, *_: rows,
+        run_classic_engine=Mock(return_value=([], None)),
     )
 
 
-@pytest.mark.parametrize("weights", [
-    {"native": False}, {"native": float("inf")}, {"native": -1}, {"other": 1},
-    {"native": 0, "stock_pattern": 0}, {"stock-pattern": 1, "Stock_Pattern": 0},
-])
-def test_invalid_weights_fail_before_data_fetch_even_for_empty_scans(detectors, weights):
-    for options in ({"ensemble_weights": weights}, {"config": {"ensemble_weights": weights}}):
-        output = run_patterns_detect(_classic(**options), detectors)
-        assert output["error_code"] == "invalid_parameter"
-    detectors.fetch_pattern_data.assert_not_called()
+def _shape(start=0, end=2, status="forming", **fields):
+    return {"name": "Triangle", "status": status, "start_index": start, "end_index": end, **fields}
 
 
-def test_excluded_engine_cannot_change_empty_scan_or_mask_a_failure(detectors):
-    request = _classic(ensemble_weights={"stock_pattern": 0})
-    empty = run_patterns_detect(request, detectors)
-    assert empty["engine"] == "ensemble" and empty["engines_run"] == ["native"]
-    assert empty["n_patterns"] == 0 and empty["ensemble_weights"]["stock_pattern"] == 0
-    assert detectors.run_classic_engine.call_count == 1
-    detectors.run_classic_engine.return_value = ([], "unavailable")
-    failed = run_patterns_detect(request, detectors)
-    assert not failed["success"] and failed["engine_errors"] == {"native": "unavailable"}
-
-
-def test_ensemble_identity_is_independent_of_number_of_successful_detections(detectors):
-    pattern = {"name": "Triangle", "status": "forming", "start_index": 0, "end_index": 2, "confidence": .8}
-    detectors.run_classic_engine.side_effect = [([pattern], None), ([], None)]
-    output = run_patterns_detect(_classic(ensemble_weights={"native": 2}, detail="full"), detectors)
+def test_every_engine_is_named_even_if_it_finds_nothing(detectors):
+    detectors.run_classic_engine.side_effect = [([_shape()], None), ([], None)]
+    output = run_patterns_detect(_classic(detail="full"), detectors)
     assert output["engine"] == "ensemble"
     assert output["patterns"][0]["source_engines"] == ["native"]
-    assert [row["n_patterns"] for row in output["engine_findings"]] == [1, 0]
+    assert output["engine_findings"] == [
+        {"engine": "native", "n_patterns": 1}, {"engine": "stock_pattern", "n_patterns": 0},
+    ]
 
 
-@pytest.mark.parametrize("weight", [1e308, 5e-324])
-def test_ensemble_consensus_is_invariant_to_extreme_weight_scaling(detectors, weight):
-    row = {"name": "Triangle", "status": "forming", "start_index": 0, "end_index": 2, "confidence": .8}
-    detectors.run_classic_engine.side_effect = [([row, row], None), ([{**row, "confidence": .4}], None)]
-    output = run_patterns_detect(_classic(
-        ensemble_weights={"native": weight, "stock_pattern": weight}, detail="full",
-    ), detectors)
-    assert output["patterns"][0]["confidence"] == pytest.approx(.6)
-    breakdown = output["ensemble_breakdown"]
-    assert [item["effective_weight"] for item in breakdown] == [.5, .5]
-    if weight > 1:
-        assert breakdown[0]["contribution_score"] is None
-
-
-def test_late_bridge_merges_both_components_with_one_vote_per_engine():
-    def triangle(start, score):
-        return {"name": "Triangle", "start_index": start, "end_index": start + 9, "confidence": score}
-
-    rows = {"left": [triangle(0, .8), triangle(0, .2)], "right": [triangle(6, .8)], "bridge": [triangle(3, .5)]}
-    results = [merge_classic_ensemble(dict(order), {}) for order in permutations(rows.items())]
-    assert all(result == results[0] for result in results)
-    pattern, = results[0]
-    assert pattern["confidence"] == pytest.approx(.7)
-    assert pattern["support_count"] == 3 and pattern["end_index"] == 15
-    assert len(merge_classic_ensemble(rows, {"bridge": 0})) == 2
-
-
-@pytest.mark.parametrize("invalid", [
-    {"confidence": float("nan")}, {"confidence": True}, {"confidence": -1}, {"confidence": 1.01},
-    {"confidence": "bad"}, {"start_index": 2.5}, {"end_index": -1}, {"end_index": None},
-])
-def test_malformed_detection_cannot_promote_or_outvote_a_valid_pattern(invalid):
-    good = {"name": "Triangle", "start_index": 2, "end_index": 9, "confidence": .6, "status": "forming"}
-    bad = {**good, "status": "completed", **invalid}
-    result, = merge_classic_ensemble({"first": [bad], "second": [good]}, {})
-    assert result["source_engines"] == ["second"]
-    assert result["confidence"] == .6 and result["status"] == "forming"
-
-
-def test_classic_engine_exception_keeps_verified_sibling_and_reweights_breakdown(detectors):
-    row = {"name": "Triangle", "status": "forming", "start_index": 0, "end_index": 2, "confidence": .6}
-    detectors.run_classic_engine.side_effect = [([row], None), RuntimeError("offline")]
+def test_an_engine_that_fails_leaves_the_rows_of_the_other(detectors):
+    detectors.run_classic_engine.side_effect = [([_shape()], None), RuntimeError("offline")]
     output = run_patterns_detect(_classic(detail="full"), detectors)
     assert output["partial_failure"] and output["engine_errors"] == {"stock_pattern": "offline"}
-    assert output["patterns"][0]["support_count"] == 1
-    assert output["ensemble_breakdown"][0]["effective_weight"] == 1
+    assert output["patterns"][0]["source_engines"] == ["native"]
+
+    detectors.run_classic_engine.side_effect = [([], "too few bars"), RuntimeError("offline")]
+    failed = run_patterns_detect(_classic(), detectors)
+    assert (failed["success"], failed["error_code"]) == (False, "pattern_engines_failed")
+    assert failed["error"] == "native: too few bars; stock_pattern: offline"
+
+
+def test_the_same_shape_of_several_engines_is_one_row_whatever_their_order():
+    """The third shape overlaps with both others, which are too far apart to be one shape without it."""
+    rows = {"left": [_shape(0, 9), _shape(0, 9)], "right": [_shape(6, 15)], "bridge": [_shape(3, 12)]}
+    results = [merge_classic_ensemble(dict(order)) for order in permutations(rows.items())]
+    assert all(result == results[0] for result in results)
+    pattern, = results[0]
+    assert pattern == {**_shape(6, 15), "source_engines": ["bridge", "left", "right"]}
+    assert len(merge_classic_ensemble({key: rows[key] for key in ("left", "right")})) == 2
+
+
+@pytest.mark.parametrize("wide, tight, count", [((60, 200), (100, 140), 1), ((0, 40), (120, 160), 2)])
+def test_a_shape_within_another_is_the_same_one(wide, tight, count):
+    """One engine counts the bars up to the break, another only those between the peaks."""
+    merged = merge_classic_ensemble({"native": [_shape(*tight)], "stock_pattern": [_shape(*wide)]})
+    assert len(merged) == count
+    others = merge_classic_ensemble({"native": [_shape()], "stock_pattern": [{**_shape(), "name": "Double Top"}]})
+    assert len(others) == 2
+
+
+def test_a_merged_pattern_that_is_completed_has_its_break():
+    """The state once came from one version of the pattern and the rest from another that was still forming."""
+    broken = _shape(0, 118, "completed", direction="bearish", breakout_date="2026-01-05T04:00Z")
+    forming = _shape(0, 125, direction="bullish")
+    expired = _shape(0, 130, "expired", direction="bullish")
+
+    pattern, = merge_classic_ensemble({"a": [forming], "b": [broken], "c": [expired]})
+    assert pattern == {**broken, "source_engines": ["a", "b", "c"]}
+    pattern, = merge_classic_ensemble({"a": [forming], "c": [expired]})
+    assert pattern["status"] == "forming"
 
 
 @pytest.fixture
@@ -135,9 +115,8 @@ def _all(**options):
 
 
 def test_all_mode_failed_detectors_supply_no_rows(all_modes):
-    stale = {"name": "Triangle", "status": "forming", "confidence": 1., "bias": "bullish"}
     all_modes.format_candlestick_patterns.side_effect = ValueError("no candles")
-    all_modes.run_classic_engine.return_value = ([stale], "missing engine")
+    all_modes.run_classic_engine.return_value = ([_shape()], "missing engine")
     output = run_patterns_detect(_all(timeframe="H1", allow_partial=False), all_modes)
     assert output["error_code"] == "patterns_partial_failure" and output["failed_count"] == 2
     assert output["total_patterns"] == 0
@@ -156,10 +135,10 @@ def test_all_mode_timeframe_fetch_failure_keeps_independent_results_and_indices(
 
 
 @pytest.mark.parametrize("section,config", [
-    ("classic", {"min_distance": 1.3}), ("harmonic", {"ratio_tolerance": True}),
+    ("classic", {"max_pattern_span_bars": 1.3}), ("harmonic", {"ratio_tolerance": True}),
     ("fractal", {"right_bars": "2.00000000000000001"}), ("elliott", {"swing_atr": True}),
-    ("elliott", {"validate": "bad"}), ("classic", {"min_confidence": float("nan")}),
-    ("classic", {"use_robust_fit": 2}), ("harmonic", "wrong"),
+    ("elliott", {"validate": "bad"}), ("classic", {"tolerance_atr": float("nan")}),
+    ("classic", {"scan_historical": 2}), ("harmonic", "wrong"),
 ])
 def test_invalid_nested_controls_fail_only_their_own_detector(all_modes, section, config):
     result = run_patterns_detect(_all(timeframe="H1", config={section: config}), all_modes)
@@ -173,7 +152,7 @@ def test_nested_override_can_repair_one_detector_without_hiding_invalid_shared_c
     output = run_patterns_detect(_all(
         timeframe="H1", config={"swing_atr": -1, "elliott": {"swing_atr": 5}},
     ), all_modes)
-    assert set(output["errors"]) == {"harmonic"}
+    assert set(output["errors"]) == {"classic", "harmonic"}
     all_modes.format_elliott_patterns.assert_called_once()
 
 
@@ -221,114 +200,12 @@ def test_a_timeframe_that_fails_does_not_stop_an_elliott_scan(all_modes, mode):
     assert output.get("elliott", output)["n_patterns"] == count - 2
 
 
-@pytest.mark.parametrize("mode", ["all", "classic"])
-@pytest.mark.parametrize("clock", ["string", "epoch"])
-def test_incomplete_series_preserve_bar_alignment_across_modes(all_modes, mode, clock):
-    frame, _ = all_modes.fetch_pattern_data.return_value
-    frame["time"] = [60, float("nan"), 180]
-    frame["close"] = [float("inf"), 2., 3.]
-    output = run_patterns_detect(PatternsDetectRequest(
-        mode=mode, symbol="TEST", detail="full", include_series=True, series_time=clock,
-    ), all_modes)
-    series = output if mode == "classic" else output["series_by_timeframe"]["H1"]
+@pytest.mark.parametrize("clock, key", [("string", "series_time"), ("epoch", "series_epoch")])
+def test_a_series_keeps_one_place_per_bar(clock, key):
+    """The indices of the rows count in it."""
+    series = _pattern_series(pd.DataFrame({"time": [60, float("nan"), 180], "close": [float("inf"), 2., 3.]}), clock)
     assert series["series_close"] == [None, 2., 3.]
-    times = series["series_epoch" if clock == "epoch" else "series_time"]
-    assert len(times) == 3 and times[1] is None and times[0] < times[2]
-
-
-@pytest.mark.parametrize("bad", [None, float("nan"), float("inf"), -.1, 1.01, True, "bad"])
-def test_invalid_fit_cannot_turn_into_a_perfect_match_or_gain_confirmation(monkeypatch, bad):
-    def triangle(score):
-        return SimpleNamespace(
-            confidence=score, start_time=10, end_time=30, name="Triangle",
-            status="completed", start_index=0, end_index=2, details={},
-        )
-
-    monkeypatch.setattr(patterns, "_detect_classic_patterns", lambda *_: [triangle(bad), triangle(0)])
-    rows = patterns._format_classic_native_patterns(pd.DataFrame({"close": [1, 2, 3]}), None)
-    assert [row["confidence"] for row in rows] == [0]
-    rejected = {"confidence": bad, "strength": 1.}
-    assert patterns._summarize_pattern_bias([{"bias": "bullish", **rejected}, {"bias": "bearish"}]) is None
-
-
-def test_ensemble_diagnostics_count_only_visible_valid_detections(detectors):
-    row = {"name": "Triangle", "status": "developing", "start_index": 0, "end_index": 2, "confidence": 0}
-    detectors.run_classic_engine.side_effect = [
-        ([{**row, "confidence": float("nan")}, row], None),
-        ([{**row, "start_index": -1}, {**row, "name": "Other", "status": "confirmed"}], None),
-    ]
-    result = run_patterns_detect(_classic(detail="full"), detectors)
-    assert result["rejected_detections"] == {"native": 1, "stock_pattern": 1}
-    assert [item["n_patterns"] for item in result["engine_findings"]] == [1, 0]
-    assert [item["n_patterns"] for item in result["ensemble_breakdown"]] == [1, 0]
-    assert [item["top_confidence"] for item in result["ensemble_breakdown"]] == [0, None]
-
-
-@pytest.mark.parametrize("detail", ["compact", "standard", "summary", "full"])
-def test_combined_scan_keeps_waves_out_of_bias(all_modes, detail):
-    wave = {"direction": "bullish", "status": "completed", "end_date": "2026-01-05T00:00Z"}
-    all_modes.format_harmonic_patterns.return_value = [{"name": "Gartley", **wave}, {"name": "Bat", **wave}]
-    all_modes.format_elliott_patterns.return_value = [{"name": "Impulse", **wave, "direction": "up"}]
-    all_modes.run_classic_engine.return_value = ([{"name": "Triangle", "bias": "bearish", "confidence": .6}], None)
-    result = run_patterns_detect(_all(timeframe="H1").model_copy(update={"detail": detail}), all_modes)
-    bias = result.get("classic", result)["signal_bias"]
-    assert bias["net_bias"] == "bearish" and not bias["conflict"]
-    if detail == "summary":
-        assert result["section_counts"]["harmonic"] == 2 and result["section_counts"]["elliott"] == 1
-    else:
-        assert "signal_bias" not in result["harmonic"] and "signal_bias" not in result["elliott"]
-        assert result["harmonic"]["n_patterns"] == len(result["harmonic"]["patterns"]) == 2
-
-
-def test_single_mode_bias_and_review_do_not_promote_rounded_scores(all_modes):
-    all_modes.run_classic_engine.return_value = ([
-        {"name": "Second", "status": "forming", "bias": "bullish", "confidence": .49993},
-        {"name": "Best", "status": "forming", "bias": "bullish", "confidence": .49994},
-    ], None)
-    request = PatternsDetectRequest(symbol="TEST", mode="classic", detail="full")
-    output = run_patterns_detect(request, all_modes)
-    bias = output["summary"]["signal_bias"]
-    assert bias["strongest_bullish"]["pattern"] == "Best" and not bias["conflict"]
-    compact = run_patterns_detect(request.model_copy(update={"detail": "compact"}), all_modes)
-    assert compact["pattern_status"] == "uncertain" and not compact["review_recommended"]
-
-
-def test_ranked_preview_is_consistent_across_output_formats(all_modes):
-    rows = [
-        {"name": name, "pattern": name, "status": "forming",
-         "bias": "bullish" if score > .5 else "bearish", "confidence": score, "end_index": end, "start_index": 0}
-        for name, score, end in [
-            ("Low", .3, 2), ("First", .8, 1), ("Latest", .8, 2), ("Tie", .8, 1), ("Best", .80001, 0),
-        ]
-    ]
-    all_modes.run_classic_engine.return_value = (rows, None)
-    request = PatternsDetectRequest(symbol="TEST", mode="classic", timeframe="H1", top_k=3)
-    for detail in ("compact", "standard", "summary", "full"):
-        output = run_patterns_detect(request.model_copy(update={"detail": detail}), all_modes)
-        shown = output.get("patterns", output.get("top_patterns"))
-        if detail == "full":
-            assert len(shown) == 5
-        else:
-            assert [row["name"] for row in shown] == ["Best", "Latest", "First"]
-        if detail == "standard":
-            assert output["available_count"] == 5
-            assert output["summary"]["signal_bias"]["bearish_patterns"] == 1
-
-
-@pytest.mark.parametrize("detail", ["compact", "standard", "full"])
-def test_combined_ranking_uses_precise_fit_and_only_observed_recency(all_modes, detail):
-    all_modes.run_classic_engine.return_value = ([
-        {"name": name, "confidence": score, "end_index": end}
-        for name, score, end in [
-            ("Outside", .99, 3), ("Fractional", .99, 2.5), ("Bad", float("nan"), 2),
-            ("Close", .70001, 2), ("Best", .70002, 2),
-        ]
-    ], None)
-    request = _all(timeframe="H1", top_k=1).model_copy(update={"detail": detail})
-    output = run_patterns_detect(request, all_modes)
-    assert output["classic"]["patterns"][0]["name"] == "Best"
-    if detail == "full":
-        assert output["classic"]["patterns"][-1]["relevance"] is None
+    assert series[key][1] is None and series[key][0] < series[key][2]
 
 
 def test_stock_pattern_cannot_invent_a_span_from_unresolved_timestamps(monkeypatch):
@@ -364,14 +241,14 @@ def test_invalid_engine_adapter_config_fails_before_fetch(detectors, config):
     detectors.fetch_pattern_data.assert_not_called()
 
 
-def test_native_multiscale_respects_string_false_and_keeps_distinct_scales(monkeypatch):
-    row = {"name": "Triangle", "start_index": 0, "end_index": 2, "confidence": .6}
-    detect = Mock(side_effect=lambda *_: [dict(row)])
-    monkeypatch.setattr(patterns, "_format_classic_native_patterns", detect)
-    cfg = patterns._ClassicCfg()
-    options = {"native_scale_factors": [1., 1.001], "native_multiscale": "false"}
-    patterns._run_classic_engine_native("TEST", pd.DataFrame(), cfg, options)
-    detect.assert_called_once()
-    options["native_multiscale"] = "true"
-    rows, _ = patterns._run_classic_engine_native("TEST", pd.DataFrame(), cfg, options)
-    assert rows[0]["details"]["native_scale_factors"] == [1., 1.001]
+@pytest.mark.parametrize("engine, valid", [("native,stock_pattern", True), ("precise_patterns", False)])
+def test_engines_are_named_in_a_list(engine, valid):
+    if valid:
+        assert PatternsDetectRequest(symbol="EURUSD", mode="classic", engine=engine, ensemble=True).engine == engine
+    else:
+        with pytest.raises(ValueError, match="engine"):
+            PatternsDetectRequest(symbol="EURUSD", mode="classic", engine=engine)
+
+
+def test_unknown_elliott_timeframes_do_not_become_m1():
+    assert patterns._resolve_elliott_scan_timeframes(ElliottWaveConfig(scan_timeframes=["HOUR", "H1h"])) == []

@@ -1,6 +1,6 @@
 # patterns/ — Pattern Detection
 
-Chart pattern and Elliott wave detection. 15 files across `patterns/` and `classic_impl/`.
+Candlestick, chart, harmonic and fractal patterns and Elliott waves.
 
 ## PUBLIC API
 
@@ -16,9 +16,10 @@ Exported from `__init__.py`:
 | File | Lines | Purpose |
 |------|-------|---------|
 | `__init__.py` | 31 | Public API exports (see above) |
-| `classic.py` | 338 | Facade — delegates to `classic_impl/` algorithms |
+| `classic.py` | 341 | Chart patterns: runs the detectors of `classic_impl/` on the latest bars, or on every bar of the past |
 | `elliott.py` | — | Elliott wave counts on the shared swings |
-| `candlestick.py` | 1546 | Candlestick pattern detection |
+| `candlestick.py` | 1546 | Candlestick patterns, as pandas-ta-classic finds them |
+| `ensemble.py` | — | One row for a chart pattern that several engines or swing sizes found |
 | `fractal.py` | — | Fractal highs and lows, by the rule of MetaTrader's indicator |
 | `harmonic.py` | — | Harmonic patterns on the shared swings |
 | `common.py` | 662 | Shared pattern types and helpers. `find_swings` is the one search for turning points |
@@ -27,17 +28,17 @@ Exported from `__init__.py`:
 
 | File | Purpose |
 |------|---------|
-| `config.py` | Detection configuration/thresholds |
-| `reversal.py` | Head-and-shoulders, double tops/bottoms |
-| `continuation.py` | Flags, pennants, rectangles |
-| `shapes.py` | Triangles, wedges, channels |
-| `trend.py` | Trendline-based patterns |
-| `utils.py` | Shared geometry/math helpers |
+| `config.py` | Settings and the result of one pattern |
+| `utils.py` | `Chart` (bars, swings, distances in ATR), the best line through swings, and how a pattern ends |
+| `shapes.py` | Trend lines and what two of them make: channels, rectangles, triangles, wedges, broadenings |
+| `reversal.py` | Double and triple tops and bottoms, head-and-shoulders |
+| `continuation.py` | Flags and pennants, cups and roundings |
 | `__init__.py` | Subpackage init |
 
 ## CONVENTIONS
 
 - `classic.py` is the ONLY entry point for classic patterns — never call `classic_impl/` directly.
 - Optional dependency `stock-pattern` (manual install; see `docs/SETUP.md` §5) is wired as a classic **engine** in `core/patterns.py` (`engine="stock_pattern"` / `ensemble=true`), not inside `classic.py`.
-- Consumed by `core/patterns.py` (MCP tools), `core/patterns_support.py` (2625 lines of helpers) and `core/patterns_waves.py` (rows of the Elliott, harmonic and fractal modes).
-- The Elliott, harmonic and fractal detectors return shapes only: no score, no bias. Tests showed that they say nothing about the next move.
+- Consumed by `core/patterns.py` (MCP tools), `core/patterns_support.py` (2625 lines of helpers) and `core/patterns_waves.py` (rows and answers of all modes).
+- The detectors return shapes only: no score, no bias. Tests showed that they say nothing about the next move.
+- Every distance and limit counts in median ATR(14) of the analysed bars, so that it means the same on every symbol and timeframe. The proportions of chart patterns are shares of their own height.

@@ -3,37 +3,13 @@
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
-from typing import Any, Dict
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-import numpy as np
 import pandas as pd
-import pytest
 
-# ── _infer_stock_pattern_confidence ──────────────────────────────────────
-
-class TestInferStockPatternConfidence:
-
-    def _call(self, row):
-        from mtdata.core.patterns import _infer_stock_pattern_confidence
-        return _infer_stock_pattern_confidence(row)
-
-    def test_explicit_confidence(self):
-        assert self._call({"confidence": 0.75}) == pytest.approx(0.75)
-
-    def test_confidence_clamped_high(self):
-        assert self._call({"confidence": 1.5}) == pytest.approx(1.0)
-
-    def test_confidence_clamped_low(self):
-        assert self._call({"confidence": -0.5}) == pytest.approx(0.0)
-
-    def test_touches_based(self):
-        result = self._call({"touches": 5})
-        assert 0.35 <= result <= 0.95
-
-    def test_no_data_default(self):
-        assert self._call({}) == 0.6
+from mtdata.core import patterns
+from tests.patterns._bars import random_bars
 
 
 class TestInferStockPatternStatus:
@@ -64,6 +40,8 @@ class TestMapStockPatternName:
 
     def test_trng_with_alt(self):
         assert self._call({"pattern": "TRNG", "alt_name": "Ascending"}) == "Ascending Triangle"
+        # The same name as our own search has, or the two rows would never merge
+        assert self._call({"pattern": "TRNG", "alt_name": "Symmetric"}) == "Symmetrical Triangle"
 
     def test_dtop(self):
         assert self._call({"pattern": "DTOP", "alt_name": ""}) == "Double Top"
@@ -175,3 +153,46 @@ class TestIndexPosForTimestamp:
         idx = pd.DatetimeIndex(pd.to_datetime(["2024-01-01", "2024-01-02"]))
         result = self._call(idx, "2025-06-01")
         assert result is None
+
+
+# ── _build_stock_pattern_frame ───────────────────────────────────────────
+
+class TestBuildStockPatternFrame:
+
+    def _call(self, df):
+        from mtdata.core.patterns import _build_stock_pattern_frame
+        return _build_stock_pattern_frame(df)
+
+    def test_basic(self):
+        result = self._call(random_bars(50, 1))
+        assert list(result.columns) == ["Open", "High", "Low", "Close", "Volume"]
+        assert len(result) == 50 and isinstance(result.index, pd.DatetimeIndex)
+
+    def test_no_time_column(self):
+        result = self._call(random_bars(50, 1).drop(columns="time"))
+        assert isinstance(result.index, pd.RangeIndex)
+
+    def test_uppercase_columns(self):
+        df = pd.DataFrame({
+            "Open": [1.0], "High": [1.1], "Low": [0.9], "Close": [1.05], "Volume": [100]
+        })
+        assert len(self._call(df)) == 1
+
+
+def test_rows_of_the_library_have_a_textbook_direction_and_no_score(monkeypatch):
+    frame = random_bars(120, 1)
+    first, last = pd.to_datetime(frame["time"].iloc[[20, -1]], unit="s")
+    span = {"start": first, "end": last}
+    library = SimpleNamespace(
+        get_max_min=lambda *_, **__: frame,
+        find_triangles=lambda *_: {"pattern": "TRNG", "alt_name": "Descending", **span, "confidence": 0.9, "slope": 0.1},
+        find_double_bottom=lambda *_: {"pattern": "DBOT", **span},
+    )
+    monkeypatch.setattr(patterns, "_load_stock_pattern_utils", lambda _: (library, None))
+    rows, error = patterns._run_classic_engine("stock_pattern", "EURUSD", frame, None, {})
+
+    assert error is None
+    assert [(row["name"], row["direction"], row["status"]) for row in rows] == [
+        ("Double Bottom", "bullish", "forming"), ("Descending Triangle", "bearish", "forming"),
+    ]
+    assert rows[1]["details"] == {"slope": 0.1} and "confidence" not in rows[1]
