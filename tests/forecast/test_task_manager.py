@@ -23,16 +23,13 @@ from mtdata.forecast.model_store import ModelStore
 from mtdata.forecast.task_manager import (
     TaskManager,
     TrainingTask,
-    _execute_training_spec,
     _snapshot,
-    _TrainingSpec,
 )
 from tests.forecast.training._made_up import (
     WORKER_SECONDS,
-    MadeUp,
     Workers,
-    prices,
     registered,
+    training,
 )
 
 
@@ -118,7 +115,7 @@ class TestTaskManagerBasic(_TaskManagerTestCase):
         self.assertNotIn("old-completed", [task.task_id for task in self.tm.list_tasks()])
 
     def test_submit_and_complete(self):
-        task_id, is_new = self.tm.submit("made_up", prices(), 5, 1, {}, "EURUSD_H1")
+        task_id, is_new = self.tm.submit(training())
         self.assertTrue(is_new)
 
         final = self.tm.wait_for_status(task_id, timeout_seconds=WORKER_SECONDS)
@@ -158,16 +155,15 @@ class TestTaskManagerBasic(_TaskManagerTestCase):
         self.assertEqual(persisted.status, "completed")
 
     def test_failed_task_persists_error(self):
-        task_id, _ = self.tm.submit("made_up", prices(), 5, 1, {"error": "training boom"}, "EURUSD_H1")
+        task_id, _ = self.tm.submit(training(error="training boom"))
         final = self.tm.wait_for_status(task_id, timeout_seconds=WORKER_SECONDS)
 
         self.assertEqual(final.status, "failed")
         self.assertIn("training boom", final.error)
 
     def test_canonical_hash_dedups_identical_submissions(self):
-        series = prices()
-        tid1, new1 = self.tm.submit("made_up", series, 5, 1, {"seconds": 0.2}, "EURUSD_H1")
-        tid2, new2 = self.tm.submit("made_up", series, 5, 1, {"seconds": 0.2}, "EURUSD_H1")
+        tid1, new1 = self.tm.submit(training(seconds=0.2))
+        tid2, new2 = self.tm.submit(training(seconds=0.2))
 
         self.assertTrue(new1)
         self.assertFalse(new2)
@@ -176,19 +172,9 @@ class TestTaskManagerBasic(_TaskManagerTestCase):
     def test_submit_spec_returns_existing_task_after_integrity_race(self):
         existing = TrainingTask(
             task_id="winner-task",
-            method="fake",
+            method="made_up",
             data_scope="EURUSD_H1",
             params_hash="hash-1",
-        )
-        spec = _TrainingSpec(
-            task_kind="train",
-            method_name="fake",
-            data_scope="EURUSD_H1",
-            params_hash="hash-1",
-            horizon=5,
-            seasonality=1,
-            params={},
-            timeframe="H1",
         )
 
         with patch.object(
@@ -200,151 +186,21 @@ class TestTaskManagerBasic(_TaskManagerTestCase):
             "_create_task_locked",
             side_effect=sqlite3.IntegrityError("UNIQUE constraint failed"),
         ):
-            task_id, is_new = self.tm._submit_spec(spec, training_category="fast")
+            task_id, is_new = self.tm.submit(training())
 
         self.assertEqual(task_id, "winner-task")
         self.assertFalse(is_new)
 
     def test_different_params_do_not_dedup(self):
-        series = prices()
-        tid1, new1 = self.tm.submit("made_up", series, 5, 1, {"seconds": 0.01}, "EURUSD_H1")
-        tid2, new2 = self.tm.submit("made_up", series, 5, 1, {"seconds": 0.1}, "EURUSD_H1")
+        tid1, new1 = self.tm.submit(training(seconds=0.01))
+        tid2, new2 = self.tm.submit(training(seconds=0.1))
 
         self.assertTrue(new1)
         self.assertTrue(new2)
         self.assertNotEqual(tid1, tid2)
 
-    def test_forecast_request_hash_uses_resolved_training_context(self):
-        context = SimpleNamespace(
-            method_l="made_up",
-            data_scope="EURUSD_H1",
-            target_series=prices(),
-            horizon=5,
-            seasonality=18,
-            method_params={"lr": 0.01},
-            exog_used=None,
-            timeframe="H1",
-        )
-
-        with (
-            patch(
-                "mtdata.forecast.forecast_engine.build_training_context",
-                return_value=context,
-            ) as build_context,
-            patch.object(self.tm, "_submit_spec", return_value=("task-1", True)) as submit,
-        ):
-            result = self.tm.submit_forecast_request(
-                symbol="EURUSD",
-                timeframe="H1",
-                method_name="made_up",
-                horizon=5,
-                start="2025-01-01",
-                end="2025-12-31",
-                params={"lr": 0.01},
-            )
-
-        self.assertEqual(result, ("task-1", True))
-        spec = submit.call_args.args[0]
-        expected_hash = ForecastMethod.hash_fingerprint(
-            MadeUp().training_fingerprint(
-                horizon=5,
-                seasonality=18,
-                params={"lr": 0.01, "quantity": "price"},
-                timeframe="H1",
-                has_exog=False,
-            )
-        )
-        self.assertEqual(spec.task_kind, "prepared")
-        self.assertEqual(spec.seasonality, 18)
-        self.assertEqual(spec.params_hash, expected_hash)
-        self.assertEqual(
-            spec.training_window,
-            {
-                "mode": "range",
-                "start": "2025-01-01",
-                "end": "2025-12-31",
-            },
-        )
-        build_context.assert_called_once_with(
-            symbol="EURUSD",
-            timeframe="H1",
-            method="made_up",
-            horizon=5,
-            lookback=None,
-            as_of=None,
-            start="2025-01-01",
-            end="2025-12-31",
-            params={"lr": 0.01},
-            quantity="price",
-        )
-
-    def test_training_window_is_saved_with_model_metadata(self):
-        training_window = {
-            "mode": "range",
-            "start": "2025-01-01",
-            "end": "2025-12-31",
-        }
-        spec = _TrainingSpec(
-            task_kind="prepared",
-            method_name="made_up",
-            data_scope="EURUSD_H1",
-            params_hash="window-hash",
-            horizon=5,
-            seasonality=1,
-            params={"_training_context": {"training_end_epoch": 1_700_000_000.0}},
-            timeframe="H1",
-            series=prices(),
-            training_window=training_window,
-            compatibility_fingerprint={
-                "method": "made_up",
-                "horizon": 5,
-                "seasonality": 1,
-                "timeframe": "H1",
-                "has_exog": False,
-                "params": {
-                    "quantity": "price",
-                    "alpha": 0.1,
-                    "_training_context": {
-                        "features": {"lags": [1, 2]},
-                        "denoise": None,
-                        "target_spec": None,
-                        "dimred": None,
-                    },
-                },
-            },
-        )
-
-        handle = _execute_training_spec(
-            spec,
-            store_root=str(self._store.root),
-            progress_callback=None,
-            cancel_token=CancelToken(lambda: False),
-            source_task_id="task-window",
-        )
-
-        self.assertEqual(handle.metadata["training_window"], training_window)
-        self.assertEqual(
-            handle.metadata["training_context"],
-            {"training_end_epoch": 1_700_000_000.0},
-        )
-        self.assertEqual(handle.metadata["compatibility_fingerprint"]["horizon"], 5)
-        self.assertEqual(
-            handle.metadata["reuse_request"],
-            {
-                "symbol": "EURUSD",
-                "timeframe": "H1",
-                "method": "made_up",
-                "horizon": 5,
-                "quantity": "price",
-                "params": {"alpha": 0.1},
-                "features": {"lags": [1, 2]},
-                "start": "2025-01-01",
-                "end": "2025-12-31",
-            },
-        )
-
     def test_progress_and_heartbeat_update_task(self):
-        task_id, _ = self.tm.submit("made_up", prices(), 5, 1, {}, "EURUSD_H1")
+        task_id, _ = self.tm.submit(training())
         final = self.tm.wait_for_status(task_id, timeout_seconds=WORKER_SECONDS)
 
         self.assertIsNotNone(final.progress)
@@ -352,7 +208,7 @@ class TestTaskManagerBasic(_TaskManagerTestCase):
         self.assertIsNotNone(final.heartbeat_at)
 
     def test_wait_for_status_returns_terminal_snapshot(self):
-        task_id, _ = self.tm.submit("made_up", prices(), 5, 1, {}, "EURUSD_H1")
+        task_id, _ = self.tm.submit(training())
         waited = self.tm.wait_for_status(task_id, timeout_seconds=WORKER_SECONDS)
 
         self.assertEqual(waited.status, "completed")
@@ -384,8 +240,8 @@ class TestTaskManagerCancelAndList(unittest.TestCase):
         self.assertFalse(result["cancel_requested"])
 
     def test_cancel_pending_task(self):
-        self.tm.submit("made_up", prices(), 5, 1, {"seconds": 0.4}, "EURUSD_H1")
-        task_id, _ = self.tm.submit("made_up", prices(), 5, 1, {"seconds": 0.5}, "EURUSD_H1")
+        self.tm.submit(training(seconds=0.4))
+        task_id, _ = self.tm.submit(training(seconds=0.5))
         result = self.tm.cancel(task_id)
         final = self.tm.wait_for_status(task_id, timeout_seconds=WORKER_SECONDS)
 
@@ -393,7 +249,7 @@ class TestTaskManagerCancelAndList(unittest.TestCase):
         self.assertEqual(final.status, "cancelled")
 
     def test_cancel_completed_task(self):
-        task_id, _ = self.tm.submit("made_up", prices(), 5, 1, {}, "EURUSD_H1")
+        task_id, _ = self.tm.submit(training())
         self.tm.wait_for_status(task_id, timeout_seconds=WORKER_SECONDS)
         result = self.tm.cancel(task_id)
 
@@ -401,7 +257,7 @@ class TestTaskManagerCancelAndList(unittest.TestCase):
         self.assertFalse(result["cancel_requested"])
 
     def test_list_tasks_with_filter(self):
-        task_id, _ = self.tm.submit("made_up", prices(), 5, 1, {}, "EURUSD_H1")
+        task_id, _ = self.tm.submit(training())
         self.tm.wait_for_status(task_id, timeout_seconds=WORKER_SECONDS)
 
         completed = self.tm.list_tasks(status="completed")
@@ -412,7 +268,7 @@ class TestTaskManagerCancelAndList(unittest.TestCase):
 
 class TestTaskManagerCleanup(_TaskManagerTestCase):
     def test_cleanup_removes_old_tasks(self):
-        tid, _ = self.tm.submit("made_up", prices(), 5, 1, {}, "EURUSD_H1")
+        tid, _ = self.tm.submit(training())
         self.tm.wait_for_status(tid, timeout_seconds=WORKER_SECONDS)
         removed = self.tm.cleanup_completed(max_age_seconds=0.0)
 
@@ -420,7 +276,7 @@ class TestTaskManagerCleanup(_TaskManagerTestCase):
         self.assertIsNone(self.tm.get_status(tid))
 
     def test_cleanup_keeps_recent_tasks(self):
-        tid, _ = self.tm.submit("made_up", prices(), 5, 1, {}, "EURUSD_H1")
+        tid, _ = self.tm.submit(training())
         self.tm.wait_for_status(tid, timeout_seconds=WORKER_SECONDS)
         removed = self.tm.cleanup_completed(max_age_seconds=3600.0)
 
@@ -449,8 +305,8 @@ class TestHeavyRuntimeScheduling(_TaskManagerTestCase):
             )
 
         with patch.object(self.tm, "_run_heavy_task", side_effect=_fake_heavy_runner):
-            t1, _ = self.tm.submit("made_up_heavy", prices(), 5, 1, {"x": 1}, "EURUSD_H1")
-            t2, _ = self.tm.submit("made_up_heavy", prices(), 5, 1, {"x": 2}, "GBPUSD_H1")
+            t1, _ = self.tm.submit(training("made_up_heavy", x=1))
+            t2, _ = self.tm.submit(training("made_up_heavy", symbol="GBPUSD", x=2))
             self.tm.wait_for_status(t1, timeout_seconds=WORKER_SECONDS)
             self.tm.wait_for_status(t2, timeout_seconds=WORKER_SECONDS)
 
@@ -458,16 +314,7 @@ class TestHeavyRuntimeScheduling(_TaskManagerTestCase):
 
     def test_heavy_timeout_drains_late_terminal_events(self):
         task = self.tm._create_task("heavy", "EURUSD_H1", "hash-1")
-        spec = _TrainingSpec(
-            task_kind="train",
-            method_name="heavy",
-            data_scope="EURUSD_H1",
-            params_hash="hash-1",
-            horizon=5,
-            seasonality=1,
-            params={},
-            timeframe="H1",
-        )
+        spec = training("made_up_heavy")
 
         class _FakeQueue:
             def __init__(self):
@@ -535,16 +382,7 @@ class TestHeavyRuntimeScheduling(_TaskManagerTestCase):
 
     def test_heavy_task_finalizer_joins_queue_and_kills_lingering_process(self):
         task = self.tm._create_task("heavy", "EURUSD_H1", "hash-2")
-        spec = _TrainingSpec(
-            task_kind="train",
-            method_name="heavy",
-            data_scope="EURUSD_H1",
-            params_hash="hash-2",
-            horizon=5,
-            seasonality=1,
-            params={},
-            timeframe="H1",
-        )
+        spec = training("made_up_heavy")
 
         class _FakeQueue:
             def __init__(self):
@@ -617,6 +455,8 @@ class TestTaskManagerShutdown(unittest.TestCase):
     def test_submit_after_shutdown_raises(self):
         import tempfile
 
+        _offer_made_up_methods(self)
+
         tmpdir = tempfile.mkdtemp()
         store = ModelStore(root=tmpdir)
         job_store = JobStore(path=os.path.join(tmpdir, "jobs.sqlite"))
@@ -624,7 +464,7 @@ class TestTaskManagerShutdown(unittest.TestCase):
         tm.shutdown(wait=False)
 
         with self.assertRaises(RuntimeError):
-            tm.submit("made_up", prices(), 5, 1, {}, "EURUSD_H1")
+            tm.submit(training())
 
         import shutil
 
@@ -633,7 +473,7 @@ class TestTaskManagerShutdown(unittest.TestCase):
 
 class TestSnapshotImmutability(_TaskManagerTestCase):
     def test_get_status_returns_snapshot_not_live_ref(self):
-        tid, _ = self.tm.submit("made_up", prices(), 5, 1, {"seconds": 0.2}, "EURUSD_H1")
+        tid, _ = self.tm.submit(training(seconds=0.2))
         snap1 = self.tm.get_status(tid)
         snap1.status = "cancelled"
         snap2 = self.tm.get_status(tid)
@@ -658,7 +498,7 @@ class TestTaskManagerPersistence(unittest.TestCase):
         _offer_made_up_methods(self)
         tm = TaskManager(max_workers=1, store=self._store, job_store=self._job_store)
         tm._mp_context = Workers()
-        tid, _ = tm.submit("made_up", prices(), 5, 1, {}, "EURUSD_H1")
+        tid, _ = tm.submit(training())
         tm.wait_for_status(tid, timeout_seconds=WORKER_SECONDS)
         tm.shutdown(wait=True)
 

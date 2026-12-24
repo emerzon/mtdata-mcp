@@ -3,7 +3,7 @@
 import pickle
 
 from mtdata.forecast.forecast_registry import ForecastRegistry
-from tests.forecast.training._made_up import WORKER_SECONDS, prices
+from tests.forecast.training._made_up import WORKER_SECONDS, training
 
 
 def _trainable_methods():
@@ -18,14 +18,14 @@ def test_every_trainable_method_can_be_sent_to_a_worker(manager, monkeypatch):
     monkeypatch.setattr(manager, "_run_heavy_task", lambda task_id, spec, timeout: sent.append(spec))
     methods = _trainable_methods()
     for method in methods:
-        manager.submit(method, prices(), 3, 1, {}, "EURUSD_H1")
+        manager.submit(training(method))
     manager.shutdown(wait=True)
-    assert [pickle.loads(pickle.dumps(spec)).method_name for spec in sorted(sent, key=lambda s: s.method_name)] == methods
+    assert [pickle.loads(pickle.dumps(spec)).method for spec in sorted(sent, key=lambda s: s.method)] == methods
 
 
 def test_worker_trains_one_method_of_every_library(manager, store):
     methods = ("sf_theta", "skt_naive", "mlf_lightgbm")
-    jobs = {method: manager.submit(method, prices(), 3, 1, {}, "EURUSD_H1")[0] for method in methods}
+    jobs = {method: manager.submit(training(method))[0] for method in methods}
     for method, job in jobs.items():
         done = manager.wait_for_status(job, timeout_seconds=WORKER_SECONDS)
         assert (done.status, done.error) == ("completed", None)

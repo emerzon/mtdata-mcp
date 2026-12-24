@@ -3,7 +3,6 @@ Forecast engine core logic and orchestration.
 """
 
 import logging
-from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Tuple
 
@@ -79,10 +78,7 @@ from .forecast_validation import (
     validated_feature_usage,
 )
 from .interface import ArtifactCompatibilityError, ForecastCallContext
-from .model_compatibility import (
-    build_model_reuse_metadata,
-    fingerprint_mismatches,
-)
+from .model_compatibility import fingerprint_mismatches
 from .observations import FORECAST_PATH_FIELDS, FORECAST_ROW_KEYS
 from .price_range import FEWEST_BARS, expected_moves, half_width
 from .requests import MAX_FORECAST_HORIZON, forecast_ci_alpha
@@ -112,6 +108,7 @@ from .target_builder import (
     build_target_series,
     target_lag,
 )
+from .training import TrainingSpec, store_model, training_spec, training_window
 
 logger = logging.getLogger(__name__)
 
@@ -171,18 +168,6 @@ def _forecast_calendar_gap_rows(
             }
         )
     return gaps, total_skipped
-
-
-@dataclass(frozen=True)
-class TrainingExecutionContext:
-    method_l: str
-    data_scope: str
-    target_series: pd.Series
-    horizon: int
-    seasonality: int
-    method_params: Dict[str, Any]
-    timeframe: str
-    exog_used: Optional[np.ndarray]
 
 
 def feature_capability_error(
@@ -596,7 +581,7 @@ def _prepare_feature_context(
     return X, future_exog, feat_info
 
 
-def build_training_context(
+def build_training_spec(
     symbol: str,
     timeframe: TimeframeLiteral = "H1",
     method: ForecastMethodLiteral = DEFAULT_FORECAST_METHOD,
@@ -617,7 +602,8 @@ def build_training_context(
     prefetched_df: Optional[pd.DataFrame] = None,
     prefetched_base_col: Optional[str] = None,
     prefetched_denoise_spec: Optional[Any] = None,
-) -> TrainingExecutionContext:
+) -> TrainingSpec:
+    """Load and prepare what a method learns from, in the same way as a forecast does."""
     horizon, lookback = _forecast_window(horizon, lookback)
     target_lag(target_spec)
     method_l = str(method).lower().strip()
@@ -645,7 +631,7 @@ def build_training_context(
     p = _parse_kv_or_json(params)
     seasonality = _forecast_seasonality(p, timeframe)
     need = _calculate_lookback_bars(method_l, int(horizon), lookback, seasonality, timeframe, params=p)
-    df, base_col, _ = _resolve_history_context(
+    df, base_col, denoise_used = _resolve_history_context(
         symbol=symbol,
         timeframe=timeframe,
         need=need,
@@ -688,35 +674,25 @@ def build_training_context(
             "Requested features could not be prepared: "
             f"{feature_info['error']}"
         )
-    training_params = dict(p)
-    training_params["_training_context"] = _training_context_fingerprint(
-        df=df,
-        target_series=target_series,
-        base_col=base_col,
-        quantity=quantity_l,
-        denoise=denoise,
-        features=features,
-        target_spec=target_spec,
-        exog=X,
-        dimred_method=dimred_method,
-        dimred_params=dimred_params,
-        training_window_mode=(
-            "as_of"
-            if as_of is not None
-            else "range"
-            if start is not None or end is not None
-            else "latest"
-        ),
-    )
-    return TrainingExecutionContext(
-        method_l=method_l,
-        data_scope=f"{symbol}_{timeframe}",
-        target_series=target_series,
+    return training_spec(
+        ForecastRegistry.get(method_l),
+        method=method_l,
+        symbol=symbol,
+        timeframe=str(timeframe),
         horizon=int(horizon),
         seasonality=int(seasonality),
-        method_params=training_params,
-        timeframe=str(timeframe),
-        exog_used=X,
+        params=p,
+        quantity=quantity_l,
+        series=target_series,
+        exog=X,
+        window=training_window(lookback, as_of, start, end),
+        df=df,
+        base_col=base_col,
+        denoise=denoise_used,
+        features=features,
+        target_spec=target_spec,
+        dimred_method=dimred_method,
+        dimred_params=dimred_params,
     )
 
 
@@ -866,91 +842,6 @@ def _forecast_history_sample_quality(
         )
         out["warning"] = " ".join(warning_parts)
     return out
-
-
-def _compute_model_key(
-    forecaster: "ForecastMethod",
-    method_l: str,
-    horizon: int,
-    seasonality: int,
-    params: Dict[str, Any],
-    timeframe: str,
-    has_exog: bool,
-) -> str:
-    """Compute a stable params_hash for the model store lookup."""
-    from .interface import ForecastMethod as _FM
-    fp = forecaster.training_fingerprint(
-        horizon=horizon,
-        seasonality=seasonality,
-        params=params,
-        timeframe=timeframe,
-        has_exog=has_exog,
-    )
-    return _FM.hash_fingerprint(fp)
-
-
-def _stable_training_value(value: Any) -> Any:
-    if hasattr(value, "model_dump"):
-        return value.model_dump(mode="json")
-    if isinstance(value, dict):
-        return {
-            str(key): _stable_training_value(item)
-            for key, item in sorted(value.items(), key=lambda pair: str(pair[0]))
-        }
-    if isinstance(value, (list, tuple)):
-        return [_stable_training_value(item) for item in value]
-    return value
-
-
-def _training_context_fingerprint(
-    *,
-    df: pd.DataFrame,
-    target_series: pd.Series,
-    base_col: str,
-    quantity: str,
-    denoise: Any,
-    features: Any,
-    target_spec: Any,
-    exog: Optional[np.ndarray],
-    dimred_method: Optional[str] = None,
-    dimred_params: Optional[Dict[str, Any]] = None,
-    training_window_mode: str = "latest",
-) -> Dict[str, Any]:
-    if features in (None, {}):
-        features = {}
-    fingerprint = {
-        "target_points": int(len(target_series)),
-        "history_start_epoch": float(df["time"].iloc[0]),
-        "training_end_epoch": float(df["time"].iloc[-1]),
-        "base_col": str(base_col),
-        "denoise": _stable_training_value(denoise),
-        "features": _stable_training_value(features),
-        "target_spec": _stable_training_value(target_spec),
-        "dimred": (
-            {
-                "method": str(dimred_method),
-                "params": _stable_training_value(dimred_params or {}),
-            }
-            if dimred_method
-            else None
-        ),
-        "exog_columns": int(exog.shape[1]) if exog is not None and exog.ndim > 1 else 0,
-        "training_window_mode": str(training_window_mode),
-    }
-    target_transform = (
-        str(target_spec.get("transform") or "").strip().lower()
-        if isinstance(target_spec, dict)
-        else ""
-    )
-    if str(quantity).strip().lower() == "return" or target_transform in {
-        "log",
-        "log_return",
-        "pct",
-        "pct_change",
-        "return",
-    }:
-        fingerprint["invalid_target_value_policy"] = "mask_v1"
-    return fingerprint
 
 
 def _params_hash_from_model_id(
@@ -1146,34 +1037,11 @@ def _try_predict_with_stored_model(  # noqa: C901
         return None
 
 
-def _submit_async_training(
-    forecaster: "ForecastMethod",
-    method_l: str,
-    target_series: pd.Series,
-    horizon: int,
-    seasonality: int,
-    params: Dict[str, Any],
-    data_scope: str,
-    params_hash: str,
-    timeframe: str,
-    exog: Optional[np.ndarray],
-    training_window: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
+def _submit_async_training(forecaster: "ForecastMethod", spec: TrainingSpec) -> Dict[str, Any]:
     """Submit a background training task. Returns an async response dict."""
     from .task_manager import get_task_manager
 
-    tm = get_task_manager()
-    task_id, is_new = tm.submit(
-        method_name=method_l,
-        series=target_series,
-        horizon=horizon,
-        seasonality=seasonality,
-        params=params,
-        data_scope=data_scope,
-        exog=exog,
-        timeframe=timeframe,
-        training_window=training_window,
-    )
+    task_id, is_new = get_task_manager().submit(spec)
 
     category = getattr(forecaster, "training_category", "unknown")
     duration_hint = {
@@ -1185,8 +1053,8 @@ def _submit_async_training(
     return {
         "status": "pending" if is_new else "running",
         "task_id": task_id,
-        "method": method_l,
-        "data_scope": data_scope,
+        "method": spec.method,
+        "data_scope": spec.data_scope,
         "estimated_duration": duration_hint,
         "next_step": (
             f"Poll forecast_task_status(task_id='{task_id}') for progress. "
@@ -1206,7 +1074,7 @@ def _run_registered_forecast_method(
     params: Dict[str, Any],
     ci_alpha: Optional[float],
     as_of: Optional[str],
-    training_window_mode: Optional[str] = None,
+    window: Optional[Dict[str, Any]] = None,
     quantity_l: str,
     symbol: str,
     timeframe: TimeframeLiteral,
@@ -1219,14 +1087,10 @@ def _run_registered_forecast_method(
     target_spec: Optional[Dict[str, Any]] = None,
     dimred_method: Optional[str] = None,
     dimred_params: Optional[Dict[str, Any]] = None,
-    training_window: Optional[Dict[str, Any]] = None,
     async_mode: bool = False,
     model_id: Optional[str] = None,
     model_cache: Literal["reuse", "ephemeral", "require_existing"] = "reuse",
 ) -> Tuple[np.ndarray, Optional[np.ndarray], Dict[str, Any]]:
-    training_window_mode = str(
-        training_window_mode or ("as_of" if as_of is not None else "latest")
-    ).strip().lower()
     forecaster = ForecastRegistry.get(method_l)
     method_params = dict(params)
     declared_params = getattr(forecaster, "PARAMS", ())
@@ -1298,41 +1162,34 @@ def _run_registered_forecast_method(
 
     # --- Model store fast path ---
     if supports_training:
-        data_scope = f"{symbol}_{timeframe}"
-        has_exog = X is not None
-        training_params = dict(method_params)
-        training_params["quantity"] = quantity_l
-        training_params["_training_context"] = _training_context_fingerprint(
-            df=df,
-            target_series=target_series,
-            base_col=base_col,
+        spec = training_spec(
+            forecaster,
+            method=method_l,
+            symbol=symbol,
+            timeframe=str(timeframe),
+            horizon=horizon,
+            seasonality=seasonality,
+            params=method_params,
             quantity=quantity_l,
+            series=target_series,
+            exog=X,
+            window=window or training_window(as_of=as_of),
+            df=df,
+            base_col=base_col,
             denoise=denoise_spec_used,
             features=features,
             target_spec=target_spec,
-            exog=X,
             dimred_method=dimred_method,
             dimred_params=dimred_params,
-            training_window_mode=training_window_mode,
         )
-        compatibility_fingerprint = forecaster.training_fingerprint(
-            horizon=horizon,
-            seasonality=seasonality,
-            params=training_params,
-            timeframe=str(timeframe),
-            has_exog=has_exog,
-        )
-        expected_params_hash = _compute_model_key(
-            forecaster, method_l, horizon, seasonality,
-            training_params, str(timeframe), has_exog,
-        )
+        data_scope = spec.data_scope
         if requested_model_id:
             supplied_params_hash = _params_hash_from_model_id(
                 requested_model_id,
                 method=method_l,
                 data_scope=data_scope,
             )
-            if supplied_params_hash != expected_params_hash:
+            if supplied_params_hash != spec.params_hash:
                 from .model_store import model_store as _store
 
                 supplied_handle = _store.find(
@@ -1350,28 +1207,25 @@ def _run_registered_forecast_method(
                 )
                 mismatches = fingerprint_mismatches(
                     stored_fingerprint,
-                    compatibility_fingerprint,
+                    spec.fingerprint,
                 )
                 raise ModelCompatibilityError(
                     f"model_id '{requested_model_id}' is incompatible with the "
                     "requested forecast identity.",
                     model_id=requested_model_id,
                     stored_fingerprint=stored_fingerprint,
-                    requested_fingerprint=compatibility_fingerprint,
+                    requested_fingerprint=spec.fingerprint,
                     mismatches=mismatches,
                 )
-            params_hash = supplied_params_hash
-        else:
-            params_hash = expected_params_hash
 
         model_rejection: Dict[str, Any] = {}
         live_model_update = (
-            training_window_mode == "latest"
+            spec.window["mode"] == "latest"
             and bool(getattr(forecaster, "supports_live_model_update", False))
         )
         if cache_policy != "ephemeral":
             stored_result = _try_predict_with_stored_model(
-                forecaster, method_l, data_scope, params_hash,
+                forecaster, method_l, data_scope, spec.params_hash,
                 target_series, horizon, seasonality,
                 method_params, future_exog, call_kwargs,
                 float(df["time"].iloc[-1]),
@@ -1414,24 +1268,15 @@ def _run_registered_forecast_method(
 
         # No stored model — async route for any trainable method when requested
         if async_mode:
-            # Pass training_params (includes quantity) so TaskManager's recomputed
-            # hash matches the model-store key used above.
-            async_resp = _submit_async_training(
-                forecaster, method_l, target_series,
-                horizon, seasonality, training_params,
-                data_scope, params_hash, str(timeframe), X,
-                training_window,
-            )
-            raise _AsyncTrainingStarted(async_resp)
+            raise _AsyncTrainingStarted(_submit_async_training(forecaster, spec))
 
     # --- Default synchronous path ---
     if supports_training:
-        training_context = training_params.pop("_training_context", None)
         trained = forecaster.train(
             target_series,
             horizon,
             seasonality,
-            training_params,
+            spec.params,
             exog=X,
             timeframe=str(timeframe),
         )
@@ -1439,28 +1284,7 @@ def _run_registered_forecast_method(
         if cache_policy != "ephemeral":
             from .model_store import model_store as _store
 
-            handle = _store.save(
-                method=method_l,
-                data_scope=data_scope,
-                params_hash=params_hash,
-                artifact_bytes=trained.artifact_bytes,
-                metadata={
-                    **(trained.metadata or {}),
-                    "params_used": trained.params_used,
-                    "source_task_id": None,
-                    "training_context": training_context,
-                    **(
-                        {"training_window": dict(training_window)}
-                        if training_window
-                        else {}
-                    ),
-                    **build_model_reuse_metadata(
-                        compatibility_fingerprint,
-                        data_scope,
-                        training_window,
-                    ),
-                },
-            )
+            handle = store_model(_store, spec, trained)
         artifact = forecaster.deserialize_artifact(trained.artifact_bytes)
         res = forecaster.predict_with_model(
             artifact,
@@ -2227,13 +2051,7 @@ def forecast_engine(  # noqa: C901
                 params=p,
                 ci_alpha=ci_alpha if own_range else None,
                 as_of=as_of,
-                training_window_mode=(
-                    "as_of"
-                    if as_of is not None
-                    else "range"
-                    if start is not None or end is not None
-                    else "latest"
-                ),
+                window=training_window(lookback, as_of, start, end),
                 quantity_l=quantity_l,
                 symbol=symbol,
                 timeframe=timeframe,
@@ -2246,19 +2064,6 @@ def forecast_engine(  # noqa: C901
                 target_spec=target_spec,
                 dimred_method=dimred_method,
                 dimred_params=dimred_params,
-                training_window={
-                    "mode": (
-                        "as_of"
-                        if as_of is not None
-                        else "range"
-                        if start is not None or end is not None
-                        else "latest"
-                    ),
-                    **({"lookback": int(lookback)} if lookback is not None else {}),
-                    **({"as_of": as_of} if as_of is not None else {}),
-                    **({"start": start} if start is not None else {}),
-                    **({"end": end} if end is not None else {}),
-                },
                 async_mode=async_mode,
                 model_id=model_id,
                 model_cache=model_cache,

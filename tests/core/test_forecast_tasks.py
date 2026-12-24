@@ -1140,78 +1140,6 @@ class TestForecastTrain:
                 horizon=501,
             )
 
-    def test_training_returns_task_snapshot(self):
-        from mtdata.core.forecast_tasks import forecast_train
-
-        task = _make_task(status="pending")
-        mock_tm = MagicMock()
-        mock_tm.submit_forecast_request.return_value = ("task-train-1", True)
-        mock_tm.get_status.return_value = task
-
-        with (
-            patch(_PATCH_TM, return_value=mock_tm),
-            patch("mtdata.utils.mt5.ensure_mt5_connection_or_raise"),
-            patch(
-                "mtdata.forecast.forecast_validation.forecast_method_resolution_error",
-                return_value=None,
-            ),
-        ):
-            result = _unwrap(forecast_train)(
-                ForecastTrainRequest(
-                    symbol="EURUSD",
-                    timeframe="H1",
-                    method="nhits",
-                    horizon=24,
-                    lookback=500,
-                    as_of="2026-01-15T12:00:00Z",
-                )
-            )
-
-        assert result["success"] is True
-        assert result["status"] == "pending"
-        assert result["task_id"] == "task-abc"
-        assert result["training_window"] == {
-            "mode": "as_of",
-            "lookback": 500,
-            "as_of": "2026-01-15T12:00:00Z",
-        }
-        assert "mtdata-cli shell" in result["process_lifetime_warning"]
-        mock_tm.submit_forecast_request.assert_called_once_with(
-            symbol="EURUSD",
-            timeframe="H1",
-            method_name="nhits",
-            horizon=24,
-            lookback=500,
-            as_of="2026-01-15T12:00:00Z",
-            start=None,
-            end=None,
-            params=None,
-            quantity="price",
-        )
-
-    @pytest.mark.parametrize("method", ["sf_naive", "skt_naive"])
-    def test_training_preserves_registered_library_alias_identity(self, method):
-        from mtdata.core.forecast_tasks import forecast_train
-
-        task = _make_task(status="pending", method=method)
-        mock_tm = MagicMock()
-        mock_tm.submit_forecast_request.return_value = ("task-train-1", True)
-        mock_tm.get_status.return_value = task
-
-        with (
-            patch(_PATCH_TM, return_value=mock_tm),
-            patch("mtdata.utils.mt5.ensure_mt5_connection_or_raise"),
-        ):
-            result = _unwrap(forecast_train)(
-                ForecastTrainRequest(symbol="EURUSD", method=method)
-            )
-
-        call = mock_tm.submit_forecast_request.call_args.kwargs
-        assert call["method_name"] == method
-        assert call["params"] is None
-        assert result["method"] == method
-        assert "requested_method" not in result
-
     def test_training_can_wait_for_completed_model(self):
         from mtdata.core.forecast_tasks import forecast_train
 
@@ -1230,13 +1158,14 @@ class TestForecastTrain:
             result=handle,
         )
         mock_tm = MagicMock()
-        mock_tm.submit_forecast_request.return_value = ("task-train-1", True)
+        mock_tm.submit.return_value = ("task-train-1", True)
         mock_tm.get_status.return_value = running
         mock_tm.wait_for_status.return_value = completed
 
         with (
             patch(_PATCH_TM, return_value=mock_tm),
             patch("mtdata.utils.mt5.ensure_mt5_connection_or_raise"),
+            patch("mtdata.forecast.forecast_engine.build_training_spec", return_value=SimpleNamespace(window={})),
         ):
             result = _unwrap(forecast_train)(
                 ForecastTrainRequest(
@@ -1265,12 +1194,13 @@ class TestForecastTrain:
             error="training exploded",
         )
         mock_tm = MagicMock()
-        mock_tm.submit_forecast_request.return_value = ("task-train-1", True)
+        mock_tm.submit.return_value = ("task-train-1", True)
         mock_tm.get_status.return_value = failed
 
         with (
             patch(_PATCH_TM, return_value=mock_tm),
             patch("mtdata.utils.mt5.ensure_mt5_connection_or_raise"),
+            patch("mtdata.forecast.forecast_engine.build_training_spec", return_value=SimpleNamespace(window={})),
         ):
             result = _unwrap(forecast_train)(
                 ForecastTrainRequest(

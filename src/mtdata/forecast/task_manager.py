@@ -27,26 +27,21 @@ from typing import Any, Dict, List, Literal, Optional
 # interpreter exit (best-effort; SIGKILL/OOM still leave OS orphans).
 _LIVE_TASK_MANAGERS: weakref.WeakSet = weakref.WeakSet()
 
-import numpy as np
-import pandas as pd
-
 from ..bootstrap.env import get_float_env, get_int_env
 from .forecast_registry import ForecastRegistry
 from .interface import (
     CancelToken,
-    ForecastMethod,
     TrainedModelHandle,
     TrainingCancelledError,
     TrainingProgress,
 )
 from .job_store import JobRecord, JobStore
-from .model_compatibility import build_model_reuse_metadata
 from .model_store import ModelStore
+from .training import TrainingSpec, store_model
 
 logger = logging.getLogger(__name__)
 
 TaskStatus = Literal["pending", "running", "completed", "failed", "cancelled"]
-TaskKind = Literal["prepared", "forecast_request"]
 
 _MAX_WORKERS_DEFAULT = 4
 _HEAVY_WORKERS_DEFAULT = 1
@@ -221,12 +216,12 @@ def _remove_training_diagnostic(path: str | Path) -> None:
 
 
 @contextmanager
-def _capture_training_diagnostics(path: str | Path, spec: "_TrainingSpec", task_id: str):
+def _capture_training_diagnostics(path: str | Path, spec: TrainingSpec, task_id: str):
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
     with target.open("w", encoding="utf-8", buffering=1) as stream:
         stream.write(
-            f"task_id={task_id} method={spec.method_name} "
+            f"task_id={task_id} method={spec.method} "
             f"data_scope={spec.data_scope} params_hash={spec.params_hash}\n"
         )
         handler = logging.StreamHandler(stream)
@@ -271,23 +266,6 @@ class TrainingTask:
     pid: Optional[int] = None
     heartbeat_at: Optional[float] = None
     cancel_requested: bool = False
-
-
-@dataclass(frozen=True)
-class _TrainingSpec:
-    task_kind: TaskKind
-    method_name: str
-    data_scope: str
-    params_hash: str
-    horizon: int
-    seasonality: int
-    params: Dict[str, Any]
-    timeframe: str = ""
-    series: Optional[pd.Series] = None
-    exog: Optional[np.ndarray] = None
-    request_payload: Optional[Dict[str, Any]] = None
-    training_window: Optional[Dict[str, Any]] = None
-    compatibility_fingerprint: Optional[Dict[str, Any]] = None
 
 
 @dataclass
@@ -432,41 +410,8 @@ def _ensure_training_methods_registered() -> None:
     )
 
 
-def _prepare_spec_inputs(spec: _TrainingSpec) -> Dict[str, Any]:
-    if spec.task_kind == "prepared":
-        if spec.series is None:
-            raise ValueError("Prepared training task requires a series")
-        return {
-            "method_name": spec.method_name,
-            "data_scope": spec.data_scope,
-            "params_hash": spec.params_hash,
-            "series": spec.series,
-            "horizon": spec.horizon,
-            "seasonality": spec.seasonality,
-            "params": dict(spec.params),
-            "exog": spec.exog,
-            "timeframe": spec.timeframe,
-        }
-
-    from .forecast_engine import build_training_context
-
-    payload = dict(spec.request_payload or {})
-    context = build_training_context(**payload)
-    return {
-        "method_name": context.method_l,
-        "data_scope": context.data_scope,
-        "params_hash": spec.params_hash,
-        "series": context.target_series,
-        "horizon": context.horizon,
-        "seasonality": context.seasonality,
-        "params": dict(context.method_params),
-        "exog": context.exog_used,
-        "timeframe": context.timeframe,
-    }
-
-
 def _execute_training_spec(
-    spec: _TrainingSpec,
+    spec: TrainingSpec,
     *,
     store_root: str,
     progress_callback,
@@ -474,47 +419,20 @@ def _execute_training_spec(
     source_task_id: Optional[str] = None,
 ) -> TrainedModelHandle:
     _ensure_training_methods_registered()
-    prepared = _prepare_spec_inputs(spec)
     cancel_token.raise_if_cancelled()
     # The spec carries only the name, because the classes behind names such as sf_theta cannot be pickled.
-    method_obj = ForecastRegistry.get(prepared["method_name"])
-    training_params = dict(prepared["params"])
-    training_context = training_params.pop("_training_context", None)
-    result = method_obj.train(
-        prepared["series"],
-        int(prepared["horizon"]),
-        int(prepared["seasonality"]),
-        training_params,
+    trained = ForecastRegistry.get(spec.method).train(
+        spec.series,
+        spec.horizon,
+        spec.seasonality,
+        dict(spec.params),
         progress_callback=progress_callback,
         cancel_token=cancel_token,
-        exog=prepared["exog"],
-        timeframe=prepared["timeframe"],
+        exog=spec.exog,
+        timeframe=spec.timeframe,
     )
     cancel_token.raise_if_cancelled()
-    store = ModelStore(root=store_root)
-    metadata: Dict[str, Any] = {
-        **(result.metadata or {}),
-        "params_used": result.params_used,
-        "source_task_id": source_task_id,
-        "training_context": training_context,
-    }
-    if spec.compatibility_fingerprint:
-        metadata.update(
-            build_model_reuse_metadata(
-                spec.compatibility_fingerprint,
-                prepared["data_scope"],
-                spec.training_window,
-            )
-        )
-    if spec.training_window:
-        metadata["training_window"] = dict(spec.training_window)
-    return store.save(
-        method=prepared["method_name"],
-        data_scope=prepared["data_scope"],
-        params_hash=prepared["params_hash"],
-        artifact_bytes=result.artifact_bytes,
-        metadata=metadata,
-    )
+    return store_model(ModelStore(root=store_root), spec, trained, source_task_id=source_task_id)
 
 
 def _process_heartbeat_loop(event_queue: Any, stop_event: threading.Event, interval: float) -> None:
@@ -526,7 +444,7 @@ def _process_heartbeat_loop(event_queue: Any, stop_event: threading.Event, inter
 
 
 def _process_training_entry(
-    spec: _TrainingSpec,
+    spec: TrainingSpec,
     task_id: str,
     store_root: str,
     event_queue: Any,
@@ -735,7 +653,7 @@ class TaskManager:
             )
         return stopped
 
-    def _apply_process_event(self, task_id: str, spec: _TrainingSpec, event: Dict[str, Any]) -> bool:
+    def _apply_process_event(self, task_id: str, spec: TrainingSpec, event: Dict[str, Any]) -> bool:
         try:
             return self._handle_process_event(task_id, spec, event)
         except Exception as exc:
@@ -753,7 +671,7 @@ class TaskManager:
             )
             return True
 
-    def _drain_process_events(self, task_id: str, spec: _TrainingSpec, event_queue: Any) -> bool:
+    def _drain_process_events(self, task_id: str, spec: TrainingSpec, event_queue: Any) -> bool:
         terminal = False
         while True:
             try:
@@ -852,27 +770,6 @@ class TaskManager:
         if stale:
             logger.warning("Marked %d persisted forecast task(s) as failed during recovery", stale)
 
-    def _compute_model_identity(
-        self,
-        method_name: str,
-        *,
-        horizon: int,
-        seasonality: int,
-        params: Dict[str, Any],
-        timeframe: str,
-        has_exog: bool,
-    ) -> tuple[str, Dict[str, Any]]:
-        _ensure_training_methods_registered()
-        forecaster = ForecastRegistry.get(method_name)
-        fingerprint = forecaster.training_fingerprint(
-            horizon=horizon,
-            seasonality=seasonality,
-            params=dict(params or {}),
-            timeframe=timeframe,
-            has_exog=has_exog,
-        )
-        return ForecastMethod.hash_fingerprint(fingerprint), fingerprint
-
     def _get_existing_task_locked(
         self, method_name: str, data_scope: str, params_hash: str
     ) -> Optional[TrainingTask]:
@@ -919,12 +816,8 @@ class TaskManager:
         self._cache_task(task)
         return task
 
-    def _submit_spec(
-        self,
-        spec: _TrainingSpec,
-        *,
-        training_category: str,
-    ) -> tuple[str, bool]:
+    def submit(self, spec: TrainingSpec) -> tuple[str, bool]:
+        """Start a training, or return the job that already trains the same model."""
         if self._shutdown:
             raise RuntimeError("TaskManager is shut down")
 
@@ -932,23 +825,24 @@ class TaskManager:
         # submissions cannot both observe "no existing task" and start training.
         with self._lock:
             existing = self._get_existing_task_locked(
-                spec.method_name, spec.data_scope, spec.params_hash
+                spec.method, spec.data_scope, spec.params_hash
             )
             if existing is not None:
                 return existing.task_id, False
 
             try:
                 task = self._create_task_locked(
-                    spec.method_name, spec.data_scope, spec.params_hash
+                    spec.method, spec.data_scope, spec.params_hash
                 )
             except sqlite3.IntegrityError:
                 existing = self._get_existing_task_locked(
-                    spec.method_name, spec.data_scope, spec.params_hash
+                    spec.method, spec.data_scope, spec.params_hash
                 )
                 if existing is not None:
                     return existing.task_id, False
                 raise
 
+        training_category = str(ForecastRegistry.get_method_info(spec.method)["training_category"])
         timeout_seconds = self._timeout_for_category(training_category)
 
         try:
@@ -987,126 +881,7 @@ class TaskManager:
         future.add_done_callback(_discard_completed_future)
         return task.task_id, True
 
-    def submit(
-        self,
-        method_name: str,
-        series: pd.Series,
-        horizon: int,
-        seasonality: int,
-        params: dict,
-        data_scope: str,
-        *,
-        exog: Optional[np.ndarray] = None,
-        timeframe: str = "",
-        training_window: Optional[Dict[str, Any]] = None,
-        **kwargs: Any,
-    ) -> tuple[str, bool]:
-        if self._shutdown:
-            raise RuntimeError("TaskManager is shut down")
-        info = ForecastRegistry.get_method_info(method_name)
-        params_for_hash = dict(params or {})
-        canonical_hash, compatibility_fingerprint = self._compute_model_identity(
-            method_name,
-            horizon=int(horizon),
-            seasonality=int(seasonality),
-            params=params_for_hash,
-            timeframe=str(timeframe or ""),
-            has_exog=exog is not None,
-        )
-        spec = _TrainingSpec(
-            task_kind="prepared",
-            method_name=method_name,
-            data_scope=data_scope,
-            params_hash=canonical_hash,
-            horizon=int(horizon),
-            seasonality=int(seasonality),
-            params=dict(params or {}),
-            timeframe=str(timeframe or ""),
-            series=series.copy(),
-            exog=np.array(exog, copy=True) if isinstance(exog, np.ndarray) else exog,
-            training_window=(dict(training_window) if training_window else None),
-            compatibility_fingerprint=compatibility_fingerprint,
-        )
-        return self._submit_spec(spec, training_category=str(info.get("training_category", "moderate")))
-
-    def submit_forecast_request(
-        self,
-        *,
-        symbol: str,
-        timeframe: str,
-        method_name: str,
-        horizon: int,
-        lookback: Optional[int] = None,
-        as_of: Optional[str] = None,
-        start: Optional[str] = None,
-        end: Optional[str] = None,
-        params: Optional[Dict[str, Any]] = None,
-        quantity: str = "price",
-    ) -> tuple[str, bool]:
-        if self._shutdown:
-            raise RuntimeError("TaskManager is shut down")
-        from .forecast_engine import build_training_context
-
-        info = ForecastRegistry.get_method_info(method_name)
-        if not info.get("supports_training"):
-            raise ValueError(f"Method '{method_name}' does not support separate training.")
-
-        request_params = dict(params or {})
-        context = build_training_context(
-            symbol=symbol,
-            timeframe=timeframe,
-            method=method_name,
-            horizon=int(horizon),
-            lookback=lookback,
-            as_of=as_of,
-            start=start,
-            end=end,
-            params=request_params,
-            quantity=quantity,
-        )
-        params_for_hash = dict(context.method_params)
-        params_for_hash["quantity"] = str(quantity)
-        canonical_hash, compatibility_fingerprint = self._compute_model_identity(
-            context.method_l,
-            horizon=context.horizon,
-            seasonality=context.seasonality,
-            params=params_for_hash,
-            timeframe=context.timeframe,
-            has_exog=context.exog_used is not None,
-        )
-        spec = _TrainingSpec(
-            task_kind="prepared",
-            method_name=context.method_l,
-            data_scope=context.data_scope,
-            params_hash=canonical_hash,
-            horizon=context.horizon,
-            seasonality=context.seasonality,
-            params=dict(context.method_params),
-            timeframe=context.timeframe,
-            series=context.target_series.copy(),
-            exog=(
-                np.array(context.exog_used, copy=True)
-                if isinstance(context.exog_used, np.ndarray)
-                else context.exog_used
-            ),
-            training_window={
-                "mode": (
-                    "as_of"
-                    if as_of is not None
-                    else "range"
-                    if start is not None or end is not None
-                    else "latest"
-                ),
-                **({"lookback": int(lookback)} if lookback is not None else {}),
-                **({"as_of": as_of} if as_of is not None else {}),
-                **({"start": start} if start is not None else {}),
-                **({"end": end} if end is not None else {}),
-            },
-            compatibility_fingerprint=compatibility_fingerprint,
-        )
-        return self._submit_spec(spec, training_category=str(info.get("training_category", "moderate")))
-
-    def _handle_process_event(self, task_id: str, spec: _TrainingSpec, event: Dict[str, Any]) -> bool:
+    def _handle_process_event(self, task_id: str, spec: TrainingSpec, event: Dict[str, Any]) -> bool:
         if self._task_is_terminal(task_id):
             return True
         event_type = str(event.get("type") or "").lower()
@@ -1136,7 +911,7 @@ class TaskManager:
                     "event=forecast_training_failed worker=heavy task_id=%s "
                     "method=%s data_scope=%s error=%s",
                     task_id,
-                    spec.method_name,
+                    spec.method,
                     spec.data_scope,
                     error_text,
                 )
@@ -1150,7 +925,7 @@ class TaskManager:
                 return True
             handle = _deserialize_result(
                 result_payload,
-                method=spec.method_name,
+                method=spec.method,
                 data_scope=spec.data_scope,
                 params_hash=spec.params_hash,
                 created_at=completed_at,
@@ -1161,7 +936,7 @@ class TaskManager:
                     "event=forecast_training_failed worker=heavy task_id=%s "
                     "method=%s data_scope=%s error=%s",
                     task_id,
-                    spec.method_name,
+                    spec.method,
                     spec.data_scope,
                     error_text,
                 )
@@ -1204,7 +979,7 @@ class TaskManager:
                     "event=forecast_training_worker_traceback task_id=%s method=%s "
                     "data_scope=%s diagnostic=\n%s",
                     task_id,
-                    spec.method_name,
+                    spec.method,
                     spec.data_scope,
                     traceback_text,
                 )
@@ -1212,7 +987,7 @@ class TaskManager:
                 "event=forecast_training_failed worker=heavy task_id=%s "
                 "method=%s data_scope=%s error=%s",
                 task_id,
-                spec.method_name,
+                spec.method,
                 spec.data_scope,
                 " ".join(error_text.split())[:500],
             )
@@ -1227,7 +1002,7 @@ class TaskManager:
         return False
 
     def _run_heavy_task(  # noqa: C901
-        self, task_id: str, spec: _TrainingSpec, timeout_seconds: float
+        self, task_id: str, spec: TrainingSpec, timeout_seconds: float
     ) -> None:
         event_queue = self._mp_context.Queue()
         cancel_event = self._mp_context.Event()

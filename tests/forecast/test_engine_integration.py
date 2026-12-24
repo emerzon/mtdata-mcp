@@ -1,5 +1,5 @@
 """Tests for Phase 2 engine integration: model store lookup, async routing,
-_compute_model_key, _try_predict_with_stored_model, and _submit_async_training.
+_try_predict_with_stored_model, and _submit_async_training.
 
 These test the wiring added to forecast_engine.py without needing real ML
 libraries — all heavy deps are mocked.
@@ -125,137 +125,6 @@ def _sample_df(n: int = 100) -> pd.DataFrame:
         "close": close,
         "volume": np.linspace(1000.0, 1200.0, n),
     })
-
-
-# ---------------------------------------------------------------------------
-# Tests: _compute_model_key
-# ---------------------------------------------------------------------------
-
-class TestComputeModelKey:
-
-    def test_returns_stable_hash(self):
-        stub = _StubTrainable()
-        key1 = fe._compute_model_key(stub, "stub_trainable", 10, 24, {"lr": 0.01}, "H1", False)
-        key2 = fe._compute_model_key(stub, "stub_trainable", 10, 24, {"lr": 0.01}, "H1", False)
-        assert key1 == key2
-        assert isinstance(key1, str)
-        assert len(key1) > 8
-
-    def test_different_params_different_hash(self):
-        stub = _StubTrainable()
-        key1 = fe._compute_model_key(stub, "stub_trainable", 10, 24, {"lr": 0.01}, "H1", False)
-        key2 = fe._compute_model_key(stub, "stub_trainable", 10, 24, {"lr": 0.1}, "H1", False)
-        assert key1 != key2
-
-    def test_different_horizon_different_hash(self):
-        stub = _StubTrainable()
-        key1 = fe._compute_model_key(stub, "stub_trainable", 10, 24, {}, "H1", False)
-        key2 = fe._compute_model_key(stub, "stub_trainable", 20, 24, {}, "H1", False)
-        assert key1 != key2
-
-    def test_exog_flag_affects_hash(self):
-        stub = _StubTrainable()
-        key_no = fe._compute_model_key(stub, "stub_trainable", 10, 24, {}, "H1", False)
-        key_yes = fe._compute_model_key(stub, "stub_trainable", 10, 24, {}, "H1", True)
-        assert key_no != key_yes
-
-    def test_pipeline_context_affects_hash(self):
-        stub = _StubTrainable()
-        first = fe._compute_model_key(
-            stub,
-            "stub_trainable",
-            10,
-            24,
-            {"_training_context": {"target_points": 500, "denoise": {"method": "ema"}}},
-            "H1",
-            False,
-        )
-        second = fe._compute_model_key(
-            stub,
-            "stub_trainable",
-            10,
-            24,
-            {"_training_context": {"target_points": 2000, "denoise": None}},
-            "H1",
-            False,
-        )
-
-        assert first != second
-
-    def test_training_window_does_not_affect_hash(self):
-        stub = _StubTrainable()
-        context = {
-            "base_col": "close",
-            "denoise": None,
-            "features": None,
-            "target_spec": None,
-            "exog_columns": 0,
-        }
-        first = fe._compute_model_key(
-            stub,
-            "stub_trainable",
-            10,
-            24,
-            {
-                "_training_context": {
-                    **context,
-                    "target_points": 500,
-                    "history_start_epoch": 1000.0,
-                    "training_end_epoch": 2000.0,
-                }
-            },
-            "H1",
-            False,
-        )
-        second = fe._compute_model_key(
-            stub,
-            "stub_trainable",
-            10,
-            24,
-            {
-                "_training_context": {
-                    **context,
-                    "target_points": 501,
-                    "history_start_epoch": 1001.0,
-                    "training_end_epoch": 5600.0,
-                }
-            },
-            "H1",
-            False,
-        )
-
-        assert first == second
-
-    def test_historical_training_anchor_affects_hash(self):
-        stub = _StubTrainable()
-        base_context = {
-            "base_col": "close",
-            "denoise": None,
-            "features": None,
-            "target_spec": None,
-            "exog_columns": 0,
-            "training_window_mode": "as_of",
-        }
-        first = fe._compute_model_key(
-            stub,
-            "stub_trainable",
-            10,
-            24,
-            {"_training_context": {**base_context, "training_end_epoch": 2000.0}},
-            "H1",
-            False,
-        )
-        second = fe._compute_model_key(
-            stub,
-            "stub_trainable",
-            10,
-            24,
-            {"_training_context": {**base_context, "training_end_epoch": 5600.0}},
-            "H1",
-            False,
-        )
-
-        assert first != second
 
 
 # ---------------------------------------------------------------------------
@@ -550,10 +419,7 @@ class TestSubmitAsyncTraining:
         mock_tm.submit.return_value = ("task-uuid-1", True)
 
         with patch(_PATCH_GET_TM, return_value=mock_tm):
-            resp = fe._submit_async_training(
-                stub, "nhits", _sample_series(), 10, 24, {"lr": 0.01},
-                "EURUSD_H1", "hash123", "H1", None,
-            )
+            resp = fe._submit_async_training(stub, SimpleNamespace(method="nhits", data_scope="EURUSD_H1"))
 
         assert resp["status"] == "pending"
         assert resp["task_id"] == "task-uuid-1"
@@ -567,10 +433,7 @@ class TestSubmitAsyncTraining:
         mock_tm.submit.return_value = ("task-uuid-2", False)
 
         with patch(_PATCH_GET_TM, return_value=mock_tm):
-            resp = fe._submit_async_training(
-                stub, "mlforecast", _sample_series(), 5, 12, {},
-                "GBPUSD_M15", "hash456", "M15", None,
-            )
+            resp = fe._submit_async_training(stub, SimpleNamespace(method="mlforecast", data_scope="GBPUSD_M15"))
 
         assert resp["status"] == "running"
 
@@ -761,7 +624,7 @@ class TestRunRegisteredForecastMethodIntegration:
         mock_store.find.return_value = None
 
         with patch.object(fe, "ForecastRegistry", FakeReg), \
-             patch.object(fe, "_compute_model_key", return_value="missing_model"), \
+             patch.object(ForecastMethod, "hash_fingerprint", return_value="missing_model"), \
              patch(_PATCH_MODEL_STORE, mock_store):
             with pytest.raises(ValueError, match="was not found in the model store"):
                 fe._run_registered_forecast_method(
@@ -800,7 +663,7 @@ class TestRunRegisteredForecastMethodIntegration:
         kwargs["as_of"] = "2026-01-01T00:00:00Z"
 
         with patch.object(fe, "ForecastRegistry", FakeReg), patch.object(
-            fe, "_compute_model_key", return_value="abc"
+            ForecastMethod, "hash_fingerprint", return_value="abc"
         ), patch(_PATCH_MODEL_STORE, mock_store):
             with pytest.raises(ValueError, match="historical_anchor_mismatch"):
                 fe._run_registered_forecast_method(**kwargs)
@@ -954,7 +817,7 @@ class TestRunRegisteredForecastMethodIntegration:
         mock_store.load_bytes.return_value = b"artifact"
 
         with patch.object(fe, "ForecastRegistry", FakeReg), \
-             patch.object(fe, "_compute_model_key", return_value="expected_id"), \
+             patch.object(ForecastMethod, "hash_fingerprint", return_value="expected_id"), \
              patch(_PATCH_MODEL_STORE, mock_store):
             with pytest.raises(ModelCompatibilityError, match="incompatible") as caught:
                 fe._run_registered_forecast_method(

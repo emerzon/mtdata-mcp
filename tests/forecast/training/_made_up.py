@@ -19,6 +19,7 @@ from mtdata.forecast.interface import (
     TrainingProgress,
     TrainResult,
 )
+from mtdata.forecast.training import TrainingSpec, training_spec, training_window
 from tests.analytics.strategies._broker import HOUR, bars_from, random_walk
 
 # Longest wait for a worker. On a busy computer, starting Python alone takes seconds.
@@ -108,7 +109,11 @@ class Market:
         return bars.iloc[-need:].reset_index(drop=True)
 
 
-def prices(count: int = 100) -> pd.Series:
-    """A history that wanders a little around 110."""
-    noise = np.random.default_rng(42).normal(0, 0.5, count)
-    return pd.Series(np.linspace(100, 120, count) + noise)
+def training(method: str = "made_up", symbol: str = "EURUSD", **params: Any) -> TrainingSpec:
+    """A training on 100 hourly bars."""
+    bars = bars_from(random_walk(100))
+    return training_spec(
+        ForecastRegistry.get(method), method=method, symbol=symbol, timeframe="H1", horizon=5, seasonality=1,
+        params=params, quantity="price", series=bars["close"], exog=None, window=training_window(),
+        df=bars, base_col="close",
+    )

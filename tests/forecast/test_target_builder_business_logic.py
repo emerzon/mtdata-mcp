@@ -131,7 +131,7 @@ def test_public_target_lags_must_be_positive_exact_counts(monkeypatch, lag):
     with pytest.raises(ValueError, match="target_spec.k"):
         tb.build_target_series(_ohlc_df(5), base_col="close", target_spec=spec)
     with pytest.raises(ValueError, match="target_spec.k"):
-        engine.build_training_context(symbol="TEST", target_spec=spec)
+        engine.build_training_spec(symbol="TEST", target_spec=spec)
     assert "target_spec.k" in engine.forecast_engine(symbol="TEST", target_spec=spec)["error"]
 
 

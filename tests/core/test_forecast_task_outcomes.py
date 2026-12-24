@@ -175,11 +175,11 @@ def _train(manager, status):
     task.progress = None
     task.error = "training failed" if status == "failed" else None
     task.result = SimpleNamespace(model_id="mlf_rf/TEST_H1/id") if status == "completed" else None
-    manager.submit_forecast_request.return_value = ("fast", False)
+    manager.submit.return_value = ("fast", False)
     manager.get_status.return_value = task if status else None
     with (
         patch("mtdata.utils.mt5.ensure_mt5_connection_or_raise"),
-        patch("mtdata.forecast.forecast_validation.forecast_method_resolution_error", return_value=None),
+        patch("mtdata.forecast.forecast_engine.build_training_spec", return_value=SimpleNamespace(window={})),
     ):
         return unwrap(tasks.forecast_train)(tasks.ForecastTrainRequest(symbol="TEST", method="mlf_rf"))
 
@@ -213,22 +213,22 @@ def test_training_checks_support_before_connecting_or_queuing(manager):
     assert result["error_code"] == "forecast_training_unsupported"
     assert "forecast_list_methods" in result["related_tools"]
     connect.assert_not_called()
-    manager.submit_forecast_request.assert_not_called()
+    manager.submit.assert_not_called()
 
 
 def test_training_submits_the_canonical_catalog_method(manager):
     task = _task("canonical")
     task.method = "mlf_rf"
     task.progress = None
-    manager.submit_forecast_request.return_value = ("canonical", True)
+    manager.submit.return_value = ("canonical", True)
     manager.get_status.return_value = task
     with (
         patch("mtdata.utils.mt5.ensure_mt5_connection_or_raise"),
-        patch("mtdata.forecast.forecast_validation.forecast_method_resolution_error", return_value=None),
+        patch("mtdata.forecast.forecast_engine.build_training_spec", return_value=SimpleNamespace(window={})) as build,
     ):
         result = unwrap(tasks.forecast_train)(tasks.ForecastTrainRequest(symbol="TEST", method="MLF-RF"))
     assert result["requested_method"] == "MLF-RF"
-    assert manager.submit_forecast_request.call_args.kwargs["method_name"] == "mlf_rf"
+    assert build.call_args.kwargs["method"] == "mlf_rf"
 
 
 @pytest.mark.parametrize("status", ["completed", "failed", "cancelled"])

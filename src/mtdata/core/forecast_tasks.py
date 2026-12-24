@@ -260,25 +260,6 @@ class ForecastTrainRequest(BaseModel):
                 raise ValueError(error)
         return self
 
-    def training_window(self) -> Dict[str, Any]:
-        """Return the user-requested training window as stable response metadata."""
-        window: Dict[str, Any] = {
-            "mode": (
-                "as_of"
-                if self.as_of is not None
-                else "range"
-                if self.start is not None or self.end is not None
-                else "latest"
-            )
-        }
-        if self.lookback is not None:
-            window["lookback"] = int(self.lookback)
-        for field_name in ("as_of", "start", "end"):
-            value = getattr(self, field_name)
-            if value is not None:
-                window[field_name] = value
-        return window
-
 
 class ForecastTaskStatusRequest(BaseModel):
     task_id: str = Field(..., description="Task ID returned by forecast_train or auto-training.")
@@ -976,6 +957,7 @@ def forecast_train(request: ForecastTrainRequest) -> Dict[str, Any]:
     """Start training, optionally waiting for the stored model artifact."""
     def _execute() -> Dict[str, Any]:
         from ..forecast.capabilities import resolve_capability_request
+        from ..forecast.forecast_engine import build_training_spec
         from ..forecast.forecast_validation import (
             find_forecast_method_row,
             forecast_method_resolution_error,
@@ -1020,10 +1002,10 @@ def forecast_train(request: ForecastTrainRequest) -> Dict[str, Any]:
 
         ensure_mt5_connection_or_raise()
         tm = _get_task_manager()
-        task_id, submitted = tm.submit_forecast_request(
+        spec = build_training_spec(
             symbol=request.symbol,
             timeframe=request.timeframe,
-            method_name=resolved_method,
+            method=resolved_method,
             horizon=request.horizon,
             lookback=request.lookback,
             as_of=request.as_of,
@@ -1032,6 +1014,7 @@ def forecast_train(request: ForecastTrainRequest) -> Dict[str, Any]:
             params=training_params,
             quantity=request.quantity,
         )
+        task_id, submitted = tm.submit(spec)
         task = tm.get_status(task_id)
         terminal = {"completed", "failed", "cancelled"}
         while request.wait and (task is None or task.status not in terminal):
@@ -1049,7 +1032,7 @@ def forecast_train(request: ForecastTrainRequest) -> Dict[str, Any]:
             detail="compact",
             runtime=tm.runtime_snapshot(),
         )
-        payload["training_window"] = request.training_window()
+        payload["training_window"] = spec.window
         if resolved_method != request.method:
             payload["requested_method"] = request.method
         if request.wait:

@@ -14,21 +14,8 @@ from mtdata.forecast.task_manager import (
     _configured_task_ttl_seconds,
     _format_worker_exit,
     _process_training_entry,
-    _TrainingSpec,
 )
-
-
-def _make_spec() -> _TrainingSpec:
-    return _TrainingSpec(
-        task_kind="prepared",
-        method_name="heavy",
-        data_scope="EURUSD_H1",
-        params_hash="hash-1",
-        horizon=5,
-        seasonality=1,
-        params={},
-        timeframe="H1",
-    )
+from tests.forecast.training._made_up import training
 
 
 class _TaskManagerBusinessLogicCase(unittest.TestCase):
@@ -53,7 +40,7 @@ class TestTaskManagerHeavyRuntime(_TaskManagerBusinessLogicCase):
         with self.assertLogs("mtdata.forecast.task_manager", level="ERROR") as logs:
             terminal = self.tm._handle_process_event(
                 task.task_id,
-                _make_spec(),
+                training("theta"),
                 {"type": "failed", "error": "disk full\nwhile saving"},
             )
 
@@ -61,7 +48,7 @@ class TestTaskManagerHeavyRuntime(_TaskManagerBusinessLogicCase):
         output = "\n".join(logs.output)
         self.assertIn("event=forecast_training_failed", output)
         self.assertIn(f"task_id={task.task_id}", output)
-        self.assertIn("method=heavy", output)
+        self.assertIn("method=theta", output)
         self.assertIn("data_scope=EURUSD_H1", output)
         self.assertIn("error=disk full while saving", output)
 
@@ -107,7 +94,7 @@ class TestTaskManagerHeavyRuntime(_TaskManagerBusinessLogicCase):
         with self.assertLogs("mtdata.forecast.task_manager", level="ERROR") as logs:
             terminal = self.tm._handle_process_event(
                 task.task_id,
-                _make_spec(),
+                training("theta"),
                 {
                     "type": "failed",
                     "error": "bad scale",
@@ -137,7 +124,7 @@ class TestTaskManagerHeavyRuntime(_TaskManagerBusinessLogicCase):
 
         terminal = self.tm._handle_process_event(
             task.task_id,
-            _make_spec(),
+            training("theta"),
             {
                 "type": "completed",
                 "result": {"model_id": "heavy/EURUSD_H1/hash-1"},
@@ -173,7 +160,7 @@ class TestTaskManagerHeavyRuntime(_TaskManagerBusinessLogicCase):
             side_effect=ValueError("bad training scale"),
         ):
             _process_training_entry(
-                _make_spec(),
+                training("theta"),
                 "task-python-failure",
                 self._tmpdir,
                 event_queue,
@@ -199,7 +186,7 @@ class TestTaskManagerHeavyRuntime(_TaskManagerBusinessLogicCase):
 
         terminal = self.tm._handle_process_event(
             task.task_id,
-            _make_spec(),
+            training("theta"),
             {
                 "type": "completed",
                 "heartbeat_at": 2.0,
@@ -226,7 +213,7 @@ class TestTaskManagerHeavyRuntime(_TaskManagerBusinessLogicCase):
 
         terminal = self.tm._handle_process_event(
             task.task_id,
-            _make_spec(),
+            training("theta"),
             {
                 "type": "completed",
                 "heartbeat_at": 2.0,
@@ -279,7 +266,7 @@ class TestTaskManagerHeavyRuntime(_TaskManagerBusinessLogicCase):
         )
 
         with patch.object(self.tm, "_mp_context", fake_context):
-            self.tm._run_heavy_task(task.task_id, _make_spec(), timeout_seconds=30.0)
+            self.tm._run_heavy_task(task.task_id, training("theta"), timeout_seconds=30.0)
 
         status = self.tm.get_status(task.task_id)
         self.assertIsNotNone(status)
@@ -323,7 +310,7 @@ class TestTaskManagerHeavyRuntime(_TaskManagerBusinessLogicCase):
         )
 
         with patch.object(self.tm, "_mp_context", fake_context):
-            self.tm._run_heavy_task(task.task_id, _make_spec(), timeout_seconds=30.0)
+            self.tm._run_heavy_task(task.task_id, training("theta"), timeout_seconds=30.0)
 
         status = self.tm.get_status(task.task_id)
         self.assertIsNotNone(status)

@@ -5,14 +5,15 @@ import pandas as pd
 import pytest
 
 from mtdata.forecast import forecast_engine
-from mtdata.forecast.interface import ForecastResult
+from mtdata.forecast.interface import ForecastMethod, ForecastResult
 
 FEATURES = {"indicators": "rsi(14),roc(12)", "future_covariates": ["hour"], "observed_future_policy": "carry_forward"}
 
 
-class _Recorder:
+class _Recorder(ForecastMethod):
     """A method that keeps what the engine gives it and repeats the last value."""
 
+    name = "recorder"
     PARAMS: list = []
     supports_historical_exog = True
     supports_future_exog = True
@@ -77,8 +78,8 @@ def test_a_wrong_indicator_is_reported(bars, method, indicators, problem):
 
 
 def test_models_are_trained_with_the_same_inputs(bars, method):
-    context = forecast_engine.build_training_context(
+    context = forecast_engine.build_training_spec(
         "EURUSD", method="recorder", horizon=3, features=FEATURES, prefetched_df=bars.copy()
     )
     _forecast(bars)
-    np.testing.assert_allclose(context.exog_used, method.inputs)
+    np.testing.assert_allclose(context.exog, method.inputs)

@@ -31,62 +31,6 @@ def _df(n: int = 20) -> pd.DataFrame:
     )
 
 
-def test_training_context_versions_return_value_policy():
-    df = _df(4)
-    target = pd.Series([1.0, 2.0, 3.0], index=df.index[-3:])
-    kwargs = {
-        "df": df,
-        "target_series": target,
-        "base_col": "close",
-        "denoise": None,
-        "features": None,
-        "target_spec": None,
-        "exog": None,
-    }
-
-    price_context = fe._training_context_fingerprint(quantity="price", **kwargs)
-    return_context = fe._training_context_fingerprint(quantity="return", **kwargs)
-
-    assert "invalid_target_value_policy" not in price_context
-    assert return_context["invalid_target_value_policy"] == "mask_v1"
-    assert fe._training_context_fingerprint(
-        quantity="price",
-        **{**kwargs, "features": None},
-    )["features"] == fe._training_context_fingerprint(
-        quantity="price",
-        **{**kwargs, "features": {}},
-    )["features"]
-
-
-def test_training_context_includes_dimensionality_reduction_identity():
-    df = _df(4)
-    target = pd.Series([1.0, 2.0, 3.0], index=df.index[-3:])
-    kwargs = {
-        "df": df,
-        "target_series": target,
-        "base_col": "close",
-        "quantity": "price",
-        "denoise": None,
-        "features": {"lags": [1, 2]},
-        "target_spec": None,
-        "exog": np.ones((3, 2)),
-    }
-
-    pca = fe._training_context_fingerprint(
-        dimred_method="pca",
-        dimred_params={"n_components": 1},
-        **kwargs,
-    )
-    none = fe._training_context_fingerprint(**kwargs)
-
-    assert pca["dimred"] == {
-        "method": "pca",
-        "params": {"n_components": 1},
-    }
-    assert pca != none
-
-
-
 def test_ensemble_adaptive_lookback_covers_requested_cv_window():
     assert fe._calculate_lookback_bars(
         "ensemble",

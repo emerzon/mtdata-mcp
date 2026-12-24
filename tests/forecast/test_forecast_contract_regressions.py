@@ -179,7 +179,7 @@ def test_tsne_is_rejected_as_forecast_preprocessing() -> None:
 def test_engine_and_training_refuse_ambiguous_budgets_before_retrieval(monkeypatch, override):
     monkeypatch.setattr(fe, "_fetch_history", lambda *a, **kw: pytest.fail("unexpected history fetch"))
     with pytest.raises(ValueError, match="integer"):
-        fe.build_training_context(symbol="TEST", method="naive", **override)
+        fe.build_training_spec(symbol="TEST", method="naive", **override)
     result = fe.forecast_engine(symbol="TEST", method="naive", **override)
     assert result["error_code"] == "invalid_forecast_window"
 
@@ -192,8 +192,8 @@ def test_lookback_caps_the_same_sample_for_training_and_inference(monkeypatch, p
     monkeypatch.setattr(fe, "get_symbol_info_cached", lambda symbol: None)
     args = dict(symbol="EURUSD", method="naive", horizon=2, lookback=10, as_of=as_of,
                 prefetched_df=history if prefetched else None)
-    training = fe.build_training_context(**args)
-    assert training.target_series.tolist() == history.close.tolist()[-10:]
+    training = fe.build_training_spec(**args)
+    assert training.series.tolist() == history.close.tolist()[-10:]
     result = fe.forecast_engine(**args)
     assert result["diagnostics"]["history_bars_used"] == 10
     assert result["diagnostics"]["history_start_epoch"] == history.time.iloc[-10]
@@ -212,7 +212,7 @@ def test_missing_or_disordered_history_cannot_be_retagged_at_the_latest_bar(monk
     monkeypatch.setattr(fe, "_run_registered_forecast_method", lambda **kw: pytest.fail("invalid inputs reached model"))
     args = dict(symbol="EURUSD", method="naive", horizon=2, prefetched_df=history, quantity=quantity)
     with pytest.raises(ValueError):
-        fe.build_training_context(**args)
+        fe.build_training_spec(**args)
     assert fe.forecast_engine(**args)["error_code"] == "invalid_forecast_history"
 
 
@@ -220,11 +220,11 @@ def test_custom_target_warmup_is_allowed_but_missing_final_observations_are_not(
     history = _history_frame()
     history["indicator"] = history.close.rolling(10).mean()
     args = dict(symbol="EURUSD", method="naive", prefetched_df=history, target_spec={"base": "indicator"})
-    context = fe.build_training_context(**args)
-    assert context.target_series.index.tolist() == list(range(9, 100))
+    context = fe.build_training_spec(**args)
+    assert context.series.index.tolist() == list(range(9, 100))
     history.loc[99, "indicator"] = np.nan
     with pytest.raises(ValueError, match="latest bar"):
-        fe.build_training_context(**args)
+        fe.build_training_spec(**args)
 
 
 def test_explicit_lookback_shortfall_degrades_forecast_reliability() -> None:
