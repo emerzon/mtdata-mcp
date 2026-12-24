@@ -143,8 +143,11 @@ def main(
     runtime_settings: Optional[McpRuntimeSettings] = None,
 ):
     """Main entry point for the MCP server"""
-    load_environment()
-    runtime = runtime_settings or load_mcp_runtime_settings(transport_override=transport)
+    try:
+        load_environment()
+        runtime = runtime_settings or load_mcp_runtime_settings(transport_override=transport)
+    except ValueError as exc:
+        raise SystemExit(f"{SERVICE_NAME} cannot start. {exc}") from None
     protocol = _take_protocol_streams() if runtime.transport == "stdio" else None
     # sklearn asks joblib for the physical CPU count before every first
     # KMeans fit. On Windows, resolving that count from an asyncio worker can

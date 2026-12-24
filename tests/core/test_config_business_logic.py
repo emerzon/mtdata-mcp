@@ -125,17 +125,19 @@ def test_get_time_offset_seconds_uses_historical_offset_for_requested_instant(mo
     assert conf.get_time_offset_seconds(at_time=naive_summer) == 10800
 
 
-def test_mt5_config_handles_invalid_offset(monkeypatch):
-    monkeypatch.setenv("MT5_TIME_OFFSET_MINUTES", "not-a-number")
-    monkeypatch.delenv("MT5_SERVER_TZ", raising=False)
-    monkeypatch.delenv("CLIENT_TZ", raising=False)
-    monkeypatch.delenv("MT5_CLIENT_TZ", raising=False)
+@pytest.mark.parametrize("raw", ["3h", "1.5", "900", "-841"])
+def test_a_wrong_offset_is_refused_like_a_wrong_time_zone(monkeypatch, raw):
+    """It counted as 0, so all times were wrong by the whole offset, with only a line in the log."""
+    monkeypatch.setenv("MT5_TIME_OFFSET_MINUTES", raw)
 
-    conf = cfg.MT5Config()
+    with pytest.raises(ValueError, match="Invalid MT5_TIME_OFFSET_MINUTES"):
+        cfg.MT5Config()
 
-    assert conf.time_offset_minutes == 0
-    assert conf.get_time_offset_seconds() == 0
-    assert conf.get_server_tz() is None
+
+def test_a_blank_offset_counts_as_not_set(monkeypatch):
+    monkeypatch.setenv("MT5_TIME_OFFSET_MINUTES", " ")
+
+    assert cfg.MT5Config().get_time_offset_seconds() == 0
 
 
 @pytest.mark.parametrize("name", ["MT5_SERVER_TZ", "CLIENT_TZ", "MT5_CLIENT_TZ"])
@@ -255,7 +257,7 @@ def test_load_environment_logs_reload_failures(monkeypatch, caplog):
     )
 
 
-def test_load_environment_rejects_invalid_timezone_configuration(monkeypatch, caplog):
+def test_load_environment_rejects_invalid_timezone_configuration(monkeypatch):
     monkeypatch.setattr(cfg, "_ENV_LOADED", False)
     monkeypatch.setattr(
         cfg,
@@ -269,22 +271,11 @@ def test_load_environment_rejects_invalid_timezone_configuration(monkeypatch, ca
         ),
     )
 
-    with caplog.at_level("WARNING"), pytest.raises(
-        cfg.InvalidTimezoneConfiguration,
-        match="CLIENT_TZ",
-    ):
+    with pytest.raises(cfg.InvalidTimezoneConfiguration, match="CLIENT_TZ"):
         cfg.load_environment(force=True)
 
-    assert any(
-        "Failed to reload MT5 configuration" in record.message
-        for record in caplog.records
-    )
 
-
-def test_load_environment_activates_guardrail_kill_switch_on_reload_failure(
-    monkeypatch,
-    caplog,
-):
+def test_load_environment_activates_guardrail_kill_switch_on_reload_failure(monkeypatch):
     fail_closed_calls = []
     monkeypatch.setattr(cfg, "_ENV_LOADED", False)
     monkeypatch.setattr(
@@ -294,7 +285,7 @@ def test_load_environment_activates_guardrail_kill_switch_on_reload_failure(
             reload_from_env=lambda: (_ for _ in ()).throw(
                 RuntimeError("invalid guardrail policy")
             ),
-            activate_fail_closed=lambda: fail_closed_calls.append(True),
+            activate_fail_closed=fail_closed_calls.append,
         ),
     )
     monkeypatch.setattr(
@@ -313,14 +304,9 @@ def test_load_environment_activates_guardrail_kill_switch_on_reload_failure(
         SimpleNamespace(reload_from_env=lambda: None),
     )
 
-    with caplog.at_level("WARNING"):
-        cfg.load_environment(force=True)
+    cfg.load_environment(force=True)
 
-    assert fail_closed_calls == [True]
-    assert any(
-        "Failed to reload trade guardrails configuration" in record.message
-        for record in caplog.records
-    )
+    assert fail_closed_calls == ["invalid guardrail policy"]
 
 
 def test_load_environment_force_reload_overrides_dotenv(monkeypatch):

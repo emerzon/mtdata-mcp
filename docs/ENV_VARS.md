@@ -25,6 +25,13 @@ file adds those that are missing there. mtdata reads the first of these files:
 
 The servers log which file they read, or that there is none.
 
+A variable without a value counts as not set. `MTDATA_TRADING_ENABLED` is the
+exception: without a value it blocks orders. A value that cannot be read is
+never replaced silently where money depends on it. With a wrong account number,
+time zone, or offset, programs stop and name the variable. A trade limit that
+cannot be read blocks all orders, and `trade_account_info` and trade previews
+say which one it is.
+
 ---
 
 ## MT5 connection
@@ -59,7 +66,7 @@ stored bars ([how](TIMESTAMPS.md#how-mtdata-finds-the-clock)).
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `MT5_SERVER_TZ` | found in the bars | The clock of your broker's server: `America/New_York+7` for most forex brokers, or an IANA timezone such as `Europe/London`. Handles summer time automatically. |
-| `MT5_TIME_OFFSET_MINUTES` | `0` | Fixed broker offset from UTC in minutes. A non-zero value overrides `MT5_SERVER_TZ`. |
+| `MT5_TIME_OFFSET_MINUTES` | `0` | Fixed broker offset from UTC in minutes, at most 14 hours. A non-zero value overrides `MT5_SERVER_TZ`. |
 | `MT5_CLIENT_TZ` / `CLIENT_TZ` | auto-detect | IANA timezone of the local machine. `CLIENT_TZ` takes precedence if both are set. |
 
 Explicit timezone names are validated during startup. An unknown IANA name is
@@ -238,7 +245,7 @@ Optional pre-trade controls that can block `trade_place` and risk-increasing pen
 |----------|---------|-------------|
 | `MTDATA_TRADE_GUARDRAILS_ENABLED` | `false` | Master switch for guardrail evaluation. Guardrails also activate automatically when specific guardrail variables are configured. |
 | `MTDATA_TRADE_GUARDRAILS_IGNORE_ON_DEMO` | `false` | When `true`, configured guardrails are skipped for demo accounts. Leave unset so demo rehearsals use the same caps as live. This modifies guardrail behavior but does not activate guardrails by itself. |
-| `MTDATA_TRADING_ENABLED` | `true` | Set to `0` / `false` to block all new trade placements via mtdata. |
+| `MTDATA_TRADING_ENABLED` | `true` | Set to `0` / `false` to block all new trade placements via mtdata. A blank value blocks them, too. |
 | `MTDATA_TRADE_ALLOWED_SYMBOLS` | — | Comma-separated allowlist of tradable symbols, e.g. `EURUSD,BTCUSD,XAUUSD`. When set, symbols outside the list are blocked. |
 | `MTDATA_TRADE_BLOCKED_SYMBOLS` | — | Comma-separated blocklist of symbols that mtdata must refuse. |
 | `MTDATA_TRADE_MAX_VOLUME` | — | Global max order volume cap. |

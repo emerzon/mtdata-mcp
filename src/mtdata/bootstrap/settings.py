@@ -207,7 +207,7 @@ def _env_optional_float(name: str) -> Optional[float]:
         value = float(text)
     except (TypeError, ValueError):
         raise ValueError(
-            f"Invalid {name}={raw!r}; expected a number, not a silent fallback."
+            f"Invalid {name}={raw!r}; expected a number such as 0.5."
         ) from None
     if not math.isfinite(value):
         raise ValueError(f"Invalid {name}={raw!r}; value must be finite.")
@@ -227,9 +227,24 @@ def _env_strict_optional_int(name: str) -> Optional[int]:
         raise ValueError(f"Invalid {name}={raw!r}; expected an integer.") from None
 
 
+def _env_login() -> Optional[int]:
+    try:
+        return _env_strict_optional_int("MT5_LOGIN")
+    except ValueError:
+        # The value is not shown: whoever mixed up the lines has written the password here.
+        raise ValueError("Invalid MT5_LOGIN; expected the number of the account, digits only.") from None
+
+
+def _env_offset_minutes() -> int:
+    minutes = _env_strict_optional_int("MT5_TIME_OFFSET_MINUTES") or 0
+    if abs(minutes) > 14 * 60:
+        raise ValueError(f"Invalid MT5_TIME_OFFSET_MINUTES={minutes}; no clock is more than 14 hours (840) from UTC.")
+    return minutes
+
+
 def _env_strict_bool(name: str, *, default: bool) -> bool:
     raw = os.getenv(name)
-    if raw is None:
+    if raw is None or not raw.strip():
         return bool(default)
     parsed = parse_bool_like(raw)
     if parsed is not UNPARSED_BOOL:
@@ -326,6 +341,7 @@ class _TradeGuardrailPolicy(_GuardrailSection):
         self.enabled = False
         self.ignore_on_demo = False
         self.trading_enabled = True
+        self.problem: Optional[str] = None  # Why trading is blocked, if a setting could not be read.
         self.allowed_symbols: list[str] = []
         self.blocked_symbols: list[str] = []
         self.max_volume: Optional[float] = None
@@ -356,6 +372,7 @@ class TradeGuardrailsRuntimeConfig(_GuardrailSection):
             "enabled",
             "ignore_on_demo",
             "trading_enabled",
+            "problem",
             "allowed_symbols",
             "blocked_symbols",
             "max_volume",
@@ -370,7 +387,10 @@ class TradeGuardrailsRuntimeConfig(_GuardrailSection):
         object.__setattr__(self, "_reload_lock", threading.Lock())
         object.__setattr__(self, "_policy_version", 0)
         object.__setattr__(self, "_policy", _TradeGuardrailPolicy())
-        self.reload_from_env()
+        try:
+            self.reload_from_env()
+        except ValueError as exc:
+            self.activate_fail_closed(str(exc))
 
     def __getattr__(self, name: str) -> object:
         if name in self._POLICY_FIELDS:
@@ -406,6 +426,8 @@ class TradeGuardrailsRuntimeConfig(_GuardrailSection):
         policy.trading_enabled = _env_strict_bool(
             "MTDATA_TRADING_ENABLED", default=True
         )
+        if os.getenv("MTDATA_TRADING_ENABLED", "1").strip() == "":
+            raise ValueError("MTDATA_TRADING_ENABLED is blank. Set 1 to allow orders or 0 to block them, or remove it.")
         policy.allowed_symbols = [
             symbol.upper() for symbol in get_csv_env("MTDATA_TRADE_ALLOWED_SYMBOLS")
         ]
@@ -459,18 +481,24 @@ class TradeGuardrailsRuntimeConfig(_GuardrailSection):
             object.__setattr__(self, "_policy", candidate)
             self._policy_version += 1
 
-    def activate_fail_closed(self) -> None:
-        """Install a complete kill-switch policy after a reload failure."""
+    def activate_fail_closed(self, problem: str) -> None:
+        """Block all orders, because a limit that cannot be read must not be taken for no limit."""
+        _LOGGER.error("Orders are blocked. %s", problem)
         candidate = _TradeGuardrailPolicy()
         candidate.enabled = True
         candidate.trading_enabled = False
+        candidate.problem = problem
         with self._reload_lock:
             object.__setattr__(self, "_policy", candidate)
             self._policy_version += 1
 
 
 def load_environment(*, force: bool = False) -> bool:
-    """Load environment variables from `.env` once for application entrypoints."""
+    """Read the settings once when a program starts: process variables, and what a `.env` file adds to them.
+
+    Raises ValueError with the name of the file or the variable if mtdata could work on a wrong account or with a
+    wrong clock. A trade limit that cannot be read blocks all orders instead.
+    """
     global _ENV_LOADED
     with _ENV_LOAD_LOCK:
         if _ENV_LOADED and not force:
@@ -488,15 +516,6 @@ def load_environment(*, force: bool = False) -> bool:
             except (OSError, UnicodeDecodeError) as exc:
                 raise ValueError(f"The settings in {env_path} could not be read; save the file as UTF-8. {exc}") from None
 
-        _ENV_LOADED = True
-        config_obj = globals().get("mt5_config")
-        if config_obj is not None:
-            try:
-                config_obj.reload_from_env(warn_if_timezone_missing=True)
-            except Exception as exc:
-                _LOGGER.warning("Failed to reload MT5 configuration from environment: %s", exc)
-                if isinstance(exc, InvalidTimezoneConfiguration):
-                    raise
         embeddings_obj = globals().get("news_embeddings_config")
         if embeddings_obj is not None:
             try:
@@ -508,22 +527,29 @@ def load_environment(*, force: bool = False) -> bool:
             try:
                 guardrails_obj.reload_from_env()
             except Exception as exc:
-                fail_closed = getattr(guardrails_obj, "activate_fail_closed", None)
-                if callable(fail_closed):
-                    fail_closed()
-                _LOGGER.warning("Failed to reload trade guardrails configuration from environment: %s", exc)
+                guardrails_obj.activate_fail_closed(str(exc))
         options_obj = globals().get("options_data_config")
         if options_obj is not None:
             try:
                 options_obj.reload_from_env()
             except Exception as exc:
                 _LOGGER.warning("Failed to reload options data configuration from environment: %s", exc)
+        config_obj = globals().get("mt5_config")
+        if config_obj is not None:
+            try:
+                config_obj.reload_from_env(warn_if_timezone_missing=True)
+            except ValueError:
+                raise
+            except Exception as exc:
+                _LOGGER.warning("Failed to reload MT5 configuration from environment: %s", exc)
+        _ENV_LOADED = True
         return loaded
 
 class MT5Config:
     """MetaTrader5 connection configuration."""
 
-    def __init__(self, *, warn_if_timezone_missing: bool = True):
+    def __init__(self, *, warn_if_timezone_missing: bool = True, strict: bool = True):
+        self.problem: Optional[str] = None  # A setting that cannot be read. mtdata does not connect with it.
         self.login: Optional[str] = None
         self._login_value: Optional[int] = None
         self.password: Optional[str] = None
@@ -536,24 +562,29 @@ class MT5Config:
         self.broker_time_check_enabled = False
         self.broker_time_check_ttl_seconds = 60
         self.order_magic = 234000
-        self.reload_from_env(warn_if_timezone_missing=warn_if_timezone_missing)
+        try:
+            self.reload_from_env(warn_if_timezone_missing=warn_if_timezone_missing)
+        except ValueError:
+            if strict:
+                raise
 
     def reload_from_env(self, *, warn_if_timezone_missing: bool = True) -> None:
-        server_tz_name = _validated_timezone_name(
-            "MT5_SERVER_TZ",
-            os.getenv("MT5_SERVER_TZ"),
-        )
         client_env_name = (
             "CLIENT_TZ"
             if str(os.getenv("CLIENT_TZ") or "").strip()
             else "MT5_CLIENT_TZ"
         )
-        client_tz_name = _validated_timezone_name(
-            client_env_name,
-            os.getenv(client_env_name),
-        )
+        try:
+            server_tz_name = _validated_timezone_name("MT5_SERVER_TZ", os.getenv("MT5_SERVER_TZ"))
+            client_tz_name = _validated_timezone_name(client_env_name, os.getenv(client_env_name))
+            login = _env_login()
+            offset_minutes = _env_offset_minutes()
+        except ValueError as exc:
+            self.problem = str(exc)
+            raise
+        self.problem = None
         self.login = os.getenv("MT5_LOGIN")
-        self._login_value = _env_strict_optional_int("MT5_LOGIN")
+        self._login_value = login
         self.password = os.getenv("MT5_PASSWORD")
         self.server = os.getenv("MT5_SERVER")
         timeout_raw = os.getenv("MT5_TIMEOUT")
@@ -567,7 +598,7 @@ class MT5Config:
         self.timeout = timeout
         self.server_tz_name, self.server_tz_detected = server_tz_name, False
         self.client_tz_name = client_tz_name
-        self.time_offset_minutes = get_int_env("MT5_TIME_OFFSET_MINUTES", 0)
+        self.time_offset_minutes = offset_minutes
         self.broker_time_check_enabled = get_bool_env("MTDATA_BROKER_TIME_CHECK", default=False)
         ttl_raw = os.getenv("MTDATA_BROKER_TIME_CHECK_TTL_SECONDS")
         ttl_seconds = get_int_env("MTDATA_BROKER_TIME_CHECK_TTL_SECONDS", 60)
@@ -599,7 +630,9 @@ class MT5Config:
         return self.server
     
     def credential_state(self) -> str:
-        """Return ``none``, ``complete``, or ``partial`` credential state."""
+        """Return ``none``, ``complete``, ``partial``, or ``invalid`` credential state."""
+        if self.problem:
+            return "invalid"
         configured = (
             self.get_login() is not None,
             bool(self.password),
@@ -730,8 +763,9 @@ class OptionsDataConfig:
         )
 
 
-# Global configuration instance. Entry points call `load_environment()` explicitly.
-mt5_config = MT5Config(warn_if_timezone_missing=False)
+# Global configuration instances. Entry points call `load_environment()` explicitly. A wrong process variable does not
+# stop the import, but it keeps mtdata from the terminal, or blocks orders if it is a trade limit.
+mt5_config = MT5Config(warn_if_timezone_missing=False, strict=False)
 news_embeddings_config = NewsEmbeddingsConfig()
 trade_guardrails_config = TradeGuardrailsRuntimeConfig()
 options_data_config = OptionsDataConfig()

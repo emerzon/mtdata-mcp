@@ -8,7 +8,7 @@ from mtdata.shared.feature_flags import (
 )
 
 
-@pytest.mark.parametrize("value", ["1", "true", "TRUE", " yes ", "on"])
+@pytest.mark.parametrize("value", ["1", "true", "TRUE", " yes ", "y", "on"])
 def test_market_depth_feature_accepts_canonical_true_values(value: str) -> None:
     assert feature_enabled(
         MARKET_DEPTH_FETCH_FEATURE,

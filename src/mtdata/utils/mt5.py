@@ -1177,6 +1177,8 @@ class MT5Connection:
                 )
                 self.last_error = _MT5_CONNECTION_FAILURE_MESSAGE
                 return False
+            if credential_state == "invalid":
+                return self._reject_connection(str(mt5_config.problem))
             if credential_state == "partial":
                 logger.error(
                     "Incomplete MT5 credentials. Configure MT5_LOGIN, MT5_PASSWORD, "

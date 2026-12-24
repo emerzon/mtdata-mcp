@@ -206,7 +206,8 @@ def _main(argv: Optional[Sequence[str]] = None) -> int:
             sys.argv = original_argv
 
     if effective_argv == ["shell"]:
-        api.load_environment()
+        if (status := api.settings_status()) is not None:
+            return status
         return api.run_shell(interactive=sys.stdin.isatty())
     if not cacheable:
         return _run_api()

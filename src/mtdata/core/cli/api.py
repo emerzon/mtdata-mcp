@@ -2089,6 +2089,16 @@ def main():  # noqa: C901
         raise
 
 
+def settings_status() -> Optional[int]:
+    """Read the settings. Return the exit status if one of them is wrong."""
+    try:
+        load_environment()
+    except ValueError as exc:
+        print(f"{CLI_PROGRAM}: {exc}", file=sys.stderr)
+        return 2
+    return None
+
+
 def _main():  # noqa: C901
     """Main CLI entry point with dynamic parameter discovery"""
     raw_argv = sys.argv[1:]
@@ -2096,7 +2106,8 @@ def _main():  # noqa: C901
         print(f"{CLI_PROGRAM} {_cli_version()}")
         return 0
 
-    load_environment()
+    if (status := settings_status()) is not None:
+        return status
     invalid_format_status = cli_io.invalid_output_format_status(raw_argv)
     if invalid_format_status is not None:
         return invalid_format_status

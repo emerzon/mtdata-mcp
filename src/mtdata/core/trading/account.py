@@ -16,7 +16,7 @@ from mtdata.shared.output_contract import (
 )
 from mtdata.shared.runtime_metadata import attach_mt5_source, run_mt5_logged_operation
 
-from ...bootstrap.settings import mt5_config
+from ...bootstrap.settings import mt5_config, trade_guardrails_config
 from ...shared.schema import DetailLiteral
 from ...utils.coercion import coerce_finite_float, coerce_optional_bool, round_finite
 from ...utils.freshness import forex_closure_window
@@ -1342,6 +1342,11 @@ def trade_account_info(
                 "<symbol> before sending an order."
             )
         payload = _trade_account_payload_for_mode(payload, mode=requested_mode)
+        if trade_guardrails_config.problem:
+            payload["warnings"] = [{
+                "code": "orders_blocked_by_setting",
+                "message": safety.trading_disabled_reason(trade_guardrails_config),
+            }]
         return attach_mt5_source(
             ensure_common_meta(
                 payload,

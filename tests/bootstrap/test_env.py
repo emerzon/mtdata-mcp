@@ -35,9 +35,19 @@ def test_get_int_env_warns_and_falls_back(monkeypatch, caplog) -> None:
 
 
 def test_get_float_env_warns_and_falls_back(monkeypatch, caplog) -> None:
-    monkeypatch.setenv("MTDATA_TEST_FLOAT", "")
+    monkeypatch.setenv("MTDATA_TEST_FLOAT", "abc")
     assert get_float_env("MTDATA_TEST_FLOAT", 1.5) == 1.5
-    assert "MTDATA_TEST_FLOAT is blank" in caplog.text
+    assert "Invalid MTDATA_TEST_FLOAT='abc'" in caplog.text
+
+
+def test_blank_values_count_as_not_set(monkeypatch, caplog) -> None:
+    """Clients that build the environment from a form pass blank texts for what the user left out."""
+    monkeypatch.setenv("MTDATA_TEST", "  ")
+
+    assert get_bool_env("MTDATA_TEST", default=True) is True
+    assert get_int_env("MTDATA_TEST", 7) == 7
+    assert get_float_env("MTDATA_TEST", 1.5) == 1.5
+    assert caplog.text == ""
 
 
 def test_get_csv_env_falls_back_when_empty(monkeypatch) -> None:

@@ -8,7 +8,96 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from mtdata.bootstrap import settings
+from mtdata.bootstrap.settings import (
+    load_environment,
+    mt5_config,
+    trade_guardrails_config,
+)
+from mtdata.core import cli, server
+from mtdata.utils.mt5 import mt5_connection
+from tests.core._terminal import Terminal, connect, json_answer
+
+_mt5_stub = Terminal()
+
+ORDER = {"symbol": "XRPUSD", "order_type": "BUY", "volume": 0.1, "stop_loss": 1.065, "take_profit": 1.08}
+
+
+@pytest.fixture
+def env_file(tmp_path, monkeypatch):
+    """Write a settings file and read it, as a program does when it starts."""
+    def read(text: str, name: str = "settings.env") -> None:
+        path = tmp_path / name
+        path.write_text(text, encoding="utf-8")
+        monkeypatch.setenv("MTDATA_ENV_FILE", str(path))
+        monkeypatch.setattr(settings, "_ENV_LOADED", False)
+        load_environment()
+
+    return read
+
+
+@pytest.mark.parametrize("line, problem", [
+    ("MT5_LOGIN=1234 5678", "MT5_LOGIN"), ("MT5_LOGIN=myPassword", "MT5_LOGIN"),
+    ("MT5_TIME_OFFSET_MINUTES=3h", "MT5_TIME_OFFSET_MINUTES='3h'"), ("CLIENT_TZ=Mars", "CLIENT_TZ='Mars'"),
+])
+def test_a_program_does_not_start_with_a_wrong_account_or_clock(env_file, monkeypatch, line, problem):
+    """With a typo in MT5_LOGIN, mtdata used whichever account the terminal had open, and lost the other settings."""
+    monkeypatch.setattr(mt5_connection, "connected", False)
+
+    with pytest.raises(ValueError, match=f"Invalid {problem}") as refusal:
+        env_file(f"MT5_PASSWORD=secret\nMT5_SERVER=Demo\n{line}\n")
+
+    assert "myPassword" not in str(refusal.value)
+    with pytest.raises(ValueError):  # Nor with a second try.
+        load_environment()
+    assert mt5_config.credential_state() == "invalid"
+    assert not mt5_connection._ensure_connection()
+    assert problem in mt5_connection.last_error
+
+
+@pytest.mark.parametrize("line", [
+    "MTDATA_TRADE_MAX_VOLUME=0,5", "MTDATA_TRADE_GUARDRAILS_ENABLED=maybe", "MTDATA_TRADING_ENABLED=",
+])
+def test_a_limit_that_cannot_be_read_blocks_orders_and_is_named(env_file, monkeypatch, line):
+    terminal = connect(monkeypatch, _mt5_stub)
+    env_file(line)
+    name = line.partition("=")[0]
+
+    assert name in json_answer("trade_account_info")["warnings"][0]["message"]
+    preview = json_answer("trade_place", **ORDER)
+    assert preview["preview_ok"] is False and name in preview["error"]
+    live = json_answer("trade_place", **ORDER, dry_run=False)
+    assert live["order_sent"] is False and name in live["violations"][0]
+    assert terminal.sent == []
+
+
+@pytest.mark.parametrize("name", [
+    "MTDATA_TRADE_GUARDRAILS_ENABLED", "MTDATA_TRADE_GUARDRAILS_IGNORE_ON_DEMO", "MTDATA_TRADE_SAFETY_REDUCE_ONLY",
+    "MTDATA_TRADE_SAFETY_REQUIRE_STOP_LOSS", "MTDATA_TRADE_MAX_VOLUME", "MT5_LOGIN", "MT5_TIME_OFFSET_MINUTES",
+])
+def test_a_blank_setting_counts_as_not_set(env_file, name):
+    """A blank switch stopped every program, or switched trading off."""
+    env_file(f"{name}=\n")
+
+    assert not trade_guardrails_config.is_enabled()
+    assert mt5_config.credential_state() == "none"
+
+
+@pytest.mark.parametrize("variables", [
+    {"MTDATA_TRADE_GUARDRAILS_ENABLED": ""}, {"MTDATA_TRADE_MAX_VOLUME": "0,5"}, {"MT5_LOGIN": "x"},
+])
+def test_a_wrong_process_variable_does_not_stop_the_import(variables):
+    code = (
+        "from mtdata.bootstrap.settings import mt5_config, trade_guardrails_config as limits;"
+        "print(limits.trading_enabled, mt5_config.credential_state())"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], env={**os.environ, **variables}, capture_output=True, text=True, timeout=60,
+    )
+    blocked, state = "0,5" in variables.values(), "invalid" if "MT5_LOGIN" in variables else "none"
+    assert result.stdout.split() == [str(not blocked), state], result.stderr
 
 
 def test_an_installed_program_finds_the_settings_file(tmp_path):
@@ -36,3 +125,18 @@ def test_an_installed_program_finds_the_settings_file(tmp_path):
     assert limit() == "0.2"
     (tmp_path / "named").write_text("MTDATA_TRADE_MAX_VOLUME=0.1")
     assert limit(MTDATA_ENV_FILE=str(tmp_path / "named")) == "0.1"
+
+
+@pytest.mark.parametrize("name, value, problem", [
+    ("MT5_LOGIN", "x", "Invalid MT5_LOGIN; expected the number of the account"),
+    ("MTDATA_ENV_FILE", "missing.env", "MTDATA_ENV_FILE names no file: missing.env"),
+])
+@pytest.mark.parametrize("arguments", [["symbols_list"], ["symbols_list", "--help"], ["shell"]])
+def test_programs_name_a_wrong_setting_in_one_line(monkeypatch, capsys, name, value, problem, arguments):
+    monkeypatch.setenv(name, value)
+    monkeypatch.setattr(settings, "_ENV_LOADED", False)
+
+    with pytest.raises(SystemExit, match=f"Server cannot start. {problem}"):
+        server.main_stdio()
+    assert cli.main(arguments) == 2
+    assert capsys.readouterr().err.startswith(f"mtdata-cli: {problem}")

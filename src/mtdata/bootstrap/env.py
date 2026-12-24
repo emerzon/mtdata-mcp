@@ -27,9 +27,9 @@ def find_env_file() -> Optional[Path]:
 
 
 def get_bool_env(name: str, default: bool = False) -> bool:
-    """Read a boolean environment variable, warning before using a default."""
+    """Read a boolean environment variable, warning before using a default. A blank value counts as not set."""
     raw = os.getenv(name)
-    if raw is None:
+    if raw is None or not raw.strip():
         return bool(default)
     parsed = parse_bool_like(raw)
     if parsed is not UNPARSED_BOOL:
@@ -45,13 +45,10 @@ def get_bool_env(name: str, default: bool = False) -> bool:
 
 
 def get_int_env(name: str, default: int) -> int:
-    """Read an integer environment variable, warning before using a default."""
+    """Read an integer environment variable, warning before using a default. A blank value counts as not set."""
     raw = os.getenv(name)
-    if raw is None:
-        return int(default)
-    text = str(raw).strip()
+    text = str(raw or "").strip()
     if not text:
-        _LOGGER.warning("%s is blank; using default %s.", name, default)
         return int(default)
     try:
         return int(text)
@@ -61,13 +58,10 @@ def get_int_env(name: str, default: int) -> int:
 
 
 def get_float_env(name: str, default: float) -> float:
-    """Read a float environment variable, warning before using a default."""
+    """Read a float environment variable, warning before using a default. A blank value counts as not set."""
     raw = os.getenv(name)
-    if raw is None:
-        return float(default)
-    text = str(raw).strip()
+    text = str(raw or "").strip()
     if not text:
-        _LOGGER.warning("%s is blank; using default %s.", name, default)
         return float(default)
     try:
         return float(text)

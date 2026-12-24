@@ -1638,7 +1638,7 @@ class TestMainEntryPoints:
         mock_mcp.run = MagicMock()
         from mtdata.core.server import main
 
-        with pytest.raises(ValueError, match="FASTMCP_ALLOW_REMOTE"):
+        with pytest.raises(SystemExit, match="FASTMCP_ALLOW_REMOTE"):
             main()
 
         mock_bootstrap.assert_not_called()

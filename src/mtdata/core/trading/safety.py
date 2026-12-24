@@ -266,6 +266,14 @@ def _guardrails_active(config: Optional[Any]) -> bool:
     )
 
 
+def trading_disabled_reason(config: Any) -> str:
+    """Say why the kill switch is on: because of its setting, or because a limit could not be read."""
+    problem = getattr(config, "problem", None)
+    if isinstance(problem, str):
+        return f"Orders are blocked until this setting is corrected: {problem}"
+    return "Trading is disabled by guardrail configuration."
+
+
 def _wallet_limits_active(limits: Optional[WalletRiskLimits]) -> bool:
     return limits is not None and _model_has_values(limits)
 
@@ -616,7 +624,7 @@ def resolve_volume_guardrail(
             "blocked": True,
             "max_volume": 0.0,
             "binding_rule": "trading_disabled",
-            "reason": "Trading is disabled by guardrail configuration.",
+            "reason": trading_disabled_reason(config),
         }
 
     blocked = {_normalize_symbol(item) for item in (config.blocked_symbols or [])}
@@ -1307,7 +1315,7 @@ def evaluate_trade_guardrails(
         return None
     if config is not None and not config.trading_enabled:
         return _build_guardrail_block(
-            ["Trading is disabled by guardrail configuration."],
+            [trading_disabled_reason(config)],
             rule="trading_disabled",
             context={"symbol": _normalize_symbol(symbol)},
         )
