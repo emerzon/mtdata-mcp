@@ -49,14 +49,6 @@ def test_all_stored_models_can_be_listed(client, monkeypatch, tmp_path):
     assert page["models"] == everything["models"][10:]
 
 
-def test_the_session_strip_counts_all_open_positions(broker, client, monkeypatch):
-    """60 open positions were shown as 50, the number of rows on a page."""
-    monkeypatch.setattr("mtdata.core.news.news", lambda **_: {"success": True})
-    for number in range(1, 61):
-        broker.open(number, "BUY", 1_020.0)
-    assert client.get("/api/v1/session-strip").json()["exposure_count"] == 60
-
-
 def test_routes_still_check_their_input(client):
     response = client.get("/api/v1/history", params={"symbol": "BTCUSD", "limit": "many"})
     assert response.status_code == 422

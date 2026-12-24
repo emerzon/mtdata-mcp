@@ -524,7 +524,6 @@ export type RadarResponse = {
 export type SessionStripResponse = {
   success?: boolean
   account?: {
-    login?: number | string
     server?: string
     company?: string
     equity?: number
@@ -532,17 +531,35 @@ export type SessionStripResponse = {
     currency?: string
     is_demo?: boolean
   }
-  account_error?: string
-  news?: Array<{ title: string; time?: string; source?: string; bucket?: string }>
   exposure_count?: number
   market_status?: {
     status?: string
-    is_tradable?: boolean
     can_open_new_positions?: boolean
     reason?: string
   }
   partial_failure?: boolean
-  failed_sections?: string[]
+  /** Why a section is missing. */
+  failed_sections?: Partial<Record<'account' | 'exposure' | 'market_status', string>>
+}
+
+export type NewsRow = {
+  bucket: string
+  title: string
+  source?: string
+  kind?: string
+  impact?: string
+  published_at?: string
+  scheduled_at?: string
+  relative_time?: string
+  url?: string
+}
+
+export type NewsResponse = {
+  success?: boolean
+  symbol?: string
+  /** About the symbol first, then the next events, then the rest. */
+  items: NewsRow[]
+  warnings?: OutputWarningLike[]
 }
 
 export type ChartOverlayPane = 'price' | 'rsi' | 'macd' | 'volume'

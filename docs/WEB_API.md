@@ -258,10 +258,26 @@ Batched watchlist rows for the chart workspace. Cap is 20 symbols.
 
 #### `GET /api/session-strip`
 
-Read-only account / news / exposure summary. Individual sections may fail
-without failing the whole payload.
+A few numbers for the header of a page: `account` (server, equity, balance),
+`exposure_count` (all open positions), and, for a symbol, `market_status`. If one
+of them cannot be read, the others still come, and `failed_sections` gives the
+reason.
 
-- **Query:** optional `symbol` for session status and related headlines.
+- **Query:** `symbol` (optional).
+
+#### `GET /api/news`
+
+Headlines and economic releases from the [news tool](NEWS.md), as one list
+`items`. News about the symbol come first, then the next events, then the rest.
+Each row has `title`, `source`, `kind`, and `relative_time` such as "in 30
+minutes". `published_at` tells when a headline came out (`publication_date` if
+only the day is known), `scheduled_at` when a release is due, and `impact` how
+much it can move the market. `bucket` says why the row is there.
+
+- **Query:** `symbol` (optional).
+
+The server asks news websites for each request, so do not poll it more often
+than every few minutes.
 
 #### `POST /api/trade-ideas`
 

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { getErrorMessage, getRadar, getSessionStrip } from '../api/client'
+import { getErrorMessage, getNews, getRadar, getSessionStrip } from '../api/client'
 import type { LayoutBreakpoint } from '../lib/layout'
 import { WorkspacePanelShell } from './WorkspacePanelShell'
 import { loadJSON, saveJSON } from '../lib/storage'
@@ -82,6 +82,13 @@ export function RadarPanel({
     enabled: open,
     refetchInterval: 60_000,
   })
+  // Each request loads pages of news websites.
+  const newsQuery = useQuery({
+    queryKey: ['news', symbol],
+    queryFn: () => getNews(symbol || undefined),
+    enabled: open,
+    staleTime: 10 * 60_000,
+  })
 
   const rowsBySymbol = useMemo(() => {
     const map = new Map<string, RadarRow>()
@@ -136,9 +143,13 @@ export function RadarPanel({
             {session?.market_status?.status && (
               <div>Session {session.market_status.status}</div>
             )}
-            {session?.account_error && <div>Account unavailable</div>}
-            {session?.news?.slice(0, 3).map((item) => (
+            {session?.failed_sections?.account && (
+              <div title={session.failed_sections.account}>Account unavailable</div>
+            )}
+            {newsQuery.error && <div title={getErrorMessage(newsQuery.error)}>News unavailable</div>}
+            {newsQuery.data?.items.slice(0, 3).map((item) => (
               <div key={item.title} className="truncate text-slate-500">
+                {item.relative_time && <span className="mr-2 text-slate-400">{item.relative_time}</span>}
                 {item.title}
               </div>
             ))}

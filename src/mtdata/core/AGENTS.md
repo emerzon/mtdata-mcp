@@ -79,7 +79,7 @@ All 82 MCP tools (+1 conditional), CLI commands, web API endpoints, and server t
 | `web_api_handlers.py` | REST route handlers |
 | `web_api_geometry.py` | Chart routes: price levels as their tools list them, positions and orders |
 | `radar.py` | Watchlist radar compose |
-| `web_api_radar.py` | Radar and session-strip HTTP routes |
+| `web_api_radar.py` | Watchlist routes: radar, session strip, news |
 | `web_api_models.py` | Request/response Pydantic models |
 
 ### Infrastructure

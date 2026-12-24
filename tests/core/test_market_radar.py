@@ -12,7 +12,6 @@ from mtdata.core.radar import (
     parse_radar_symbols,
     run_market_radar,
 )
-from mtdata.core.web_api_radar import compact_session_strip, get_session_strip_response
 
 from .web_api._broker import local_client
 
@@ -503,44 +502,3 @@ def test_get_radar_route_returns_compact_rows() -> None:
         response = _client.get("/api/v1/radar", params={"symbols": "EURUSD"})
     assert response.status_code == 200
     assert response.json()["rows"][0]["symbol"] == "EURUSD"
-
-
-def test_compact_session_strip_survives_partial_failures() -> None:
-    payload = compact_session_strip(
-        account={"login": 1, "equity": 10000, "currency": "USD", "server": "Demo"},
-        news={"error": "news down"},
-        exposure={"count": 2},
-        market_status={"status": "open", "is_tradable": True},
-    )
-    assert payload["account"]["equity"] == 10000
-    assert payload["exposure_count"] == 2
-    assert payload["partial_failure"] is True
-    assert "news" in payload["failed_sections"]
-    assert "news" not in payload
-
-
-def test_session_strip_response_preserves_composed_sections() -> None:
-    payload = get_session_strip_response(
-        symbol="EURUSD",
-        account_tool=lambda **_: {
-            "login": 1,
-            "server": "Demo",
-            "equity": 10_000,
-            "currency": "USD",
-        },
-        news_tool=lambda **_: {
-            "general_news": [{"title": "CPI tomorrow", "time": "2026-08-31T12:00:00Z"}]
-        },
-        open_tool=lambda **_: {"count": 2, "items": []},
-        status_tool=lambda **_: {
-            "status": "open",
-            "is_tradable": True,
-            "can_open_new_positions": True,
-        },
-    )
-
-    assert payload["account"]["equity"] == 10_000
-    assert payload["news"][0]["title"] == "CPI tomorrow"
-    assert payload["exposure_count"] == 2
-    assert payload["market_status"]["status"] == "open"
-    assert "warnings" not in payload

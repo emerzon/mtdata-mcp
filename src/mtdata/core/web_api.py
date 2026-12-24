@@ -100,6 +100,9 @@ from .web_api_models import (
     ToolInvokeBody,
 )
 from .web_api_radar import (
+    get_news_response as _get_news_response,
+)
+from .web_api_radar import (
     get_radar_response as _get_radar_response,
 )
 from .web_api_radar import (
@@ -625,6 +628,11 @@ def get_radar(
 @api_router.get("/session-strip")
 def get_session_strip(symbol: Optional[str] = Query(None)) -> Dict[str, Any]:
     return _get_session_strip_response(symbol=symbol)
+
+
+@api_router.get("/news")
+def get_news(symbol: Optional[str] = Query(None)) -> Dict[str, Any]:
+    return _get_news_response(symbol=symbol)
 
 
 @api_router.get("/tick")

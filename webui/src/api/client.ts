@@ -21,6 +21,7 @@ import type {
   BacktestResult,
   ConfluenceResponse,
   ExposureResponse,
+  NewsResponse,
   RadarResponse,
   SessionStripResponse,
   TradeIdeaPayload,
@@ -292,6 +293,11 @@ export async function getSessionStrip(symbol?: string): Promise<SessionStripResp
   const { data } = await api.get<SessionStripResponse>('session-strip', {
     params: symbol ? { symbol } : undefined,
   })
+  return data
+}
+
+export async function getNews(symbol?: string): Promise<NewsResponse> {
+  const { data } = await api.get<NewsResponse>('news', { params: symbol ? { symbol } : undefined })
   return data
 }
 
