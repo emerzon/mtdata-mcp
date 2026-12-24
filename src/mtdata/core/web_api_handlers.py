@@ -364,18 +364,20 @@ def get_history_response(  # noqa: C901
 
     denoise_spec: Optional[Dict[str, Any]] = None
     if denoise_method_val:
-        meta = get_denoise_methods()
-        if isinstance(meta, dict):
-            methods = {method.get("method"): method for method in (meta.get("methods") or [])}
-            method_meta = methods.get(denoise_method_val)
-            if not method_meta or not bool(method_meta.get("available", True)):
-                req = method_meta.get("requires") if method_meta else ""
-                suffix = f"Requires {req}" if req else ""
-                raise http_error(
-                    f"Denoise method '{denoise_method_val}' is not available. {suffix}".strip(),
-                    code="denoise_method_unavailable",
-                    operation="get_history",
-                )
+        methods = {method["method"]: method for method in get_denoise_methods()["methods"]}
+        if denoise_method_val not in methods:
+            raise http_error(
+                f"Unknown denoise method: {denoise_method_val}. Valid names are: {', '.join(methods)}.",
+                code="denoise_params_invalid",
+                operation="get_history",
+            )
+        if not methods[denoise_method_val]["available"]:
+            raise http_error(
+                f"Denoise method '{denoise_method_val}' needs the Python package "
+                f"{methods[denoise_method_val]['requires']}.",
+                code="dependency_missing",
+                operation="get_history",
+            )
         try:
             denoise_spec = _history_denoise_spec(denoise_method_val, denoise_params_val, normalize_denoise_spec)
         except DenoiseCausalityError as exc:

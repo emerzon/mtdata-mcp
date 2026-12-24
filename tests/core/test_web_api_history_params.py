@@ -33,7 +33,7 @@ def test_wavelet_catalog_only_offers_discrete_denoising_families():
     ("kalman", '{"params":{"q":1,"process_var":2}}'), ("sma", "columns=close,window=-1"),
     ("kalman", '{"q":1,"params":{"process_var":2}}'), ("sma", '{"params":{},"unkown":5}'),
     ("sma", '{"params":{"window":2,"window":3}}'), ("sma", '{"when":"post_ti","when":"pre_ti"}'),
-    ("stl", '{"causality":"zero_phase"}'),
+    ("stl", '{"causality":"zero_phase"}'), ("emaa", "span=3"),
 ])
 def test_history_returns_filter_configuration_errors_before_connecting(method, params):
     with (

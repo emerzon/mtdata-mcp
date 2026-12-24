@@ -21,11 +21,11 @@ logger = logging.getLogger(__name__)
 _STATUS_OF_CODE = (
     (404, "not_found|levels_missing|radar_empty"),
     (409, "in_progress"),
-    (422, "invalid|param|validation|too_many_symbols|too_large"),
+    (422, "invalid|param|validation_error|too_many_symbols|too_large"),
     (500, "internal"),
     (501, "dependency"),
     (504, "timeout"),
-    (503, "mt5.*(connection|unavailable|quote)|market_ticker_(tick|quote)_unavailable"),
+    (503, "mt5.*(connection|unavailable|quote)|(tick|quote)_unavailable"),
     (502, "provider|upstream|rate_limit|sources_failed|finviz_(connection|endpoint|parse|unauthorized|unavailable)"),
 )
 _CODE_OF_EXCEPTION = (

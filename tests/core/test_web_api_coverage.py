@@ -985,7 +985,8 @@ class TestGetHistory:
         with patch.object(mt5_connection, "_ensure_connection", return_value=True), \
              patch("mtdata.core.web_api._get_denoise_methods", return_value=dn_methods):
             resp = _client.get("/api/history", params={"symbol": "EURUSD", "denoise_method": "wavelet"})
-        assert resp.status_code == 400
+        assert (resp.status_code, resp.json()["error_code"]) == (501, "dependency_missing")
+        assert "pywt" in resp.json()["error"]
 
     def test_denoise_json_extra_params_no_params_key(self):
         """When JSON dict has no 'params' key, non-reserved keys become params."""
