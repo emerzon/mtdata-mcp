@@ -66,23 +66,6 @@ _ERROR_GUIDANCE: Dict[str, Dict[str, Any]] = {
         "remediation": "Use view=period only with kind=earnings, or switch to view=range.",
         "related_tools": ["calendar", "news"],
     },
-    "options_unsupported_symbol": {
-        "remediation": (
-            "Options-chain tools require a US-listed underlier such as AAPL. Use "
-            "market_ticker or data_fetch_candles for broker FX and crypto symbols."
-        ),
-        "related_tools": [
-            "options_provider_status",
-            "market_ticker",
-            "symbols_list",
-        ],
-    },
-    "capability_unavailable": {
-        "remediation": (
-            "Omit the unsupported filter, or use a provider/tool that implements "
-            "the requested capability."
-        ),
-    },
     "dependency_missing": {
         "remediation": (
             "Install the optional dependency group required by this method, then retry."

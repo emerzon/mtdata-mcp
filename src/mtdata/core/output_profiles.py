@@ -142,9 +142,6 @@ _TRADING_TOOLS = frozenset(
 _GENERIC_COMPACT_TIME_OMIT = LEGACY_TIME_FIELDS - {"data_window"}
 _GENERIC_VERBOSE_ROOT_FIELDS = frozenset(
     {
-        "catalog_cached",
-        "catalog_fetched_at",
-        "catalog_freshness",
         "catalog_source",
         "debug",
         "diagnostics",
@@ -625,18 +622,8 @@ def _full_generic_payload(
     }
     if request:
         meta["request"] = request
-    catalog = {
-        key: payload[key]
-        for key in (
-            "catalog_cached",
-            "catalog_fetched_at",
-            "catalog_freshness",
-            "catalog_source",
-        )
-        if payload.get(key) not in (None, "", [], {})
-    }
-    if catalog:
-        meta["catalog"] = catalog
+    if payload.get("catalog_source"):
+        meta["catalog"] = {"catalog_source": payload["catalog_source"]}
     units = payload.get("units")
     if isinstance(units, Mapping) and units:
         meta["units"] = dict(units)
