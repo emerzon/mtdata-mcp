@@ -18,6 +18,8 @@ _ROOT = Path(__file__).resolve().parents[1]
 _SRC = _ROOT / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
+# Tests that start a new Python must find this checkout there, too, and not an installed one.
+os.environ["PYTHONPATH"] = os.pathsep.join(filter(None, (str(_SRC), os.environ.get("PYTHONPATH"))))
 
 
 def _make_mt5_stub() -> MagicMock:
