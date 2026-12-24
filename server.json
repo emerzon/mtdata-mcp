@@ -43,6 +43,20 @@
           "format": "string"
         },
         {
+          "name": "MT5_SERVER_TZ",
+          "description": "Clock of the broker's server: America/New_York+7 for most forex brokers, or an IANA time zone",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        },
+        {
+          "name": "MTDATA_ENV_FILE",
+          "description": "Full path of a .env file with all other settings, such as trade limits",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "filepath"
+        },
+        {
           "name": "MTDATA_TRADE_GUARDRAILS_ENABLED",
           "description": "Enable optional pre-trade guardrails (recommended)",
           "isRequired": false,

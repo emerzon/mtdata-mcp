@@ -57,13 +57,23 @@ They differ in who can use the tools, and in what a real order needs:
 ## Claude Desktop (stdio)
 
 After installing this repo (PyPI package **`mtdata-mcp`**, CLI **`mtdata-cli`**),
-add this to `claude_desktop_config.json`:
+ask for the full path of the server in the terminal where you use `mtdata-cli`:
+
+```powershell
+(Get-Command mtdata-stdio).Source
+```
+
+Claude Desktop does not know your Python environment, so it needs this path. Write
+it into `claude_desktop_config.json`, with two backslashes for each one:
 
 ```json
 {
   "mcpServers": {
     "mtdata": {
-      "command": "mtdata-stdio"
+      "command": "C:\\Users\\you\\miniconda3\\envs\\mtdata\\Scripts\\mtdata-stdio.exe",
+      "env": {
+        "MTDATA_ENV_FILE": "C:\\Users\\you\\mtdata\\.env"
+      }
     }
   }
 }
@@ -72,15 +82,11 @@ add this to `claude_desktop_config.json`:
 Restart Claude Desktop. You should see mtdata tools in the tool list. Keep
 MetaTrader 5 running in the same Windows session.
 
-Settings such as trade limits can stay in your `.env` file, if you say where it is:
-
-```json
-"command": "mtdata-stdio",
-"env": { "MTDATA_ENV_FILE": "C:\\Users\\you\\mtdata\\.env" }
-```
-
-You can also write single settings into the `env` block; they win over the file.
-See [where the settings come from](ENV_VARS.md#where-the-settings-come-from).
+The `env` block says where your `.env` file with the settings is. Without a file,
+write them into the block itself, for example your broker's clock as
+`"MT5_SERVER_TZ": "America/New_York+7"`, your own time zone as `CLIENT_TZ`, and
+trade limits. They win over the file. See
+[where the settings come from](ENV_VARS.md#where-the-settings-come-from).
 
 ---
 
@@ -101,7 +107,6 @@ about 60,000 tokens. If your model has less room, or you only need some of them,
 name the categories or tools to offer:
 
 ```json
-"command": "mtdata-stdio",
 "env": { "MTDATA_MCP_TOOLS": "symbols,market,news,data_fetch_candles,forecast_generate,trade_get_open" }
 ```
 

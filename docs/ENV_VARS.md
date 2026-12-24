@@ -55,6 +55,11 @@ MT5_SERVER=YourBroker-Demo
 MT5_TIMEOUT=30
 ```
 
+`MTDATA_SYMBOL_VISIBILITY_LOCK` names the file with which several mtdata programs
+take turns when they show a hidden symbol in Market Watch for a moment. By default
+it is in the folder for temporary files. Set it only if programs on the same
+terminal use different ones, and then to the same path for all.
+
 ---
 
 ## Timezone

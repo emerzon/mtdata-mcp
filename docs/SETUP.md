@@ -302,19 +302,9 @@ The published distribution name is **`mtdata-mcp`**. Use **`mtdata-cli`** (not
 `mtdata`) so this project does not collide with the unrelated
 [mtdata](https://pypi.org/project/mtdata/) CLI. The import remains `mtdata`.
 
-Host, port, path and token of the two HTTP servers are
+[MCP.md](MCP.md#claude-desktop-stdio) shows how to connect Claude Desktop and
+others. Host, port, path and token of the two HTTP servers are
 [settings](ENV_VARS.md#mcp-server).
-
-**Claude Desktop configuration example** (`claude_desktop_config.json`):
-```json
-{
-  "mcpServers": {
-    "mtdata": {
-      "command": "mtdata-stdio"
-    }
-  }
-}
-```
 
 ### Web UI + API
 
