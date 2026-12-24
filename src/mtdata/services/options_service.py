@@ -46,7 +46,7 @@ _YAHOO_SESSION_LOCK = _threading.Lock()
 _YAHOO_AUTH_LOCK = _threading.Lock()
 _YAHOO_RATE_LIMIT_LOCK = _threading.Lock()
 _YAHOO_LAST_REQUEST_MONOTONIC = 0.0
-_OPTIONS_PROVIDER_MODES = {"auto", "tradier", "yahoo"}
+OPTIONS_PROVIDER_MODES = ("auto", "tradier", "yahoo")
 _PROVIDERS_WITH_QUOTE_TIMES = frozenset({"tradier"})
 
 CURRENT_FOR_SECONDS = 900.0
@@ -129,7 +129,7 @@ def provider_has_quote_times(provider: str) -> bool:
 
 def options_providers() -> List[str]:
     """Name the providers that are asked, in this order."""
-    mode = _requested_options_provider_mode()
+    mode = options_data_config.provider
     if mode == "tradier" or (mode == "auto" and options_data_config.api_key):
         return ["tradier", "yahoo"]
     return ["yahoo"]
@@ -558,10 +558,6 @@ def _get_yahoo_session() -> requests.Session:
         return _YAHOO_SESSION
 
 
-def _requested_options_provider_mode() -> str:
-    return str(options_data_config.provider).strip().lower()
-
-
 def _provider_label(provider: str) -> str:
     return "Tradier" if provider == "tradier" else "Yahoo"
 
@@ -615,12 +611,12 @@ def _with_provenance(
     spelling = {} if provider_symbol == symbol else {"provider_symbol": provider_symbol}
     out = {"success": True, "symbol": symbol, **spelling, **answer}
     warnings = list(out.get("warnings") or [])
-    configured = _requested_options_provider_mode()
-    if configured not in _OPTIONS_PROVIDER_MODES:
+    configured = options_data_config.provider
+    if configured not in OPTIONS_PROVIDER_MODES:
         out["configured_provider"] = configured
         warnings.insert(0, (
-            f"Invalid MTDATA_OPTIONS_PROVIDER value {configured!r}; effective provider fallback is "
-            f"{answer['provider']}."
+            f"MTDATA_OPTIONS_PROVIDER={configured!r} is no provider, so Yahoo is asked. "
+            f"Use {', '.join(OPTIONS_PROVIDER_MODES)}."
         ))
     if failures:
         out["configured_provider"] = configured
@@ -668,7 +664,7 @@ def _advice(error: OptionsError) -> str:
         return retry
     return (
         f"{retry} Yahoo is asked without a login and refuses some requests. For reliable data get a key from Tradier "
-        "and set MTDATA_OPTIONS_API_KEY and MTDATA_OPTIONS_PROVIDER=tradier."
+        "and set MTDATA_OPTIONS_API_KEY."
     )
 
 
@@ -737,7 +733,7 @@ def _read_json(provider: str, send: Callable[[], requests.Response]) -> Dict[str
     label = _provider_label(provider)
 
     def failure(code: str, message: str, **fields: Any) -> OptionsError:
-        return OptionsError(provider, f"options_{code}", f"{label} {message}.", **fields)
+        return OptionsError(provider, code, f"{label} {message}.", **fields)
 
     try:
         with send() as response:
@@ -745,24 +741,24 @@ def _read_json(provider: str, send: Callable[[], requests.Response]) -> Dict[str
             wait = _parse_retry_after_seconds(response.headers.get("Retry-After"))
             waiting = {} if wait is None else {"retry_after_seconds": math.ceil(wait)}
             if status in (401, 403):
-                raise failure("provider_auth", f"refused the request (HTTP {status})")
+                raise failure("options_provider_auth", f"refused the request (HTTP {status})")
             if status == 404:
-                raise failure("data_not_found", "does not know this symbol")
+                raise failure("options_data_not_found", "does not know this symbol")
             if status == 429:
-                raise failure("provider_rate_limit", "got too many requests (HTTP 429)", **waiting)
+                raise failure("options_provider_rate_limit", "got too many requests (HTTP 429)", **waiting)
             if status >= 500:
-                raise failure("provider_unavailable", f"has a problem (HTTP {status})", **waiting)
+                raise failure("options_provider_unavailable", f"has a problem (HTTP {status})", **waiting)
             if status >= 400:
-                raise failure("provider_error", f"refused the request (HTTP {status})")
+                raise failure("options_provider_error", f"refused the request (HTTP {status})")
             data = response.json()
     except requests.exceptions.JSONDecodeError:
-        raise failure("provider_error", "sent an answer that is not JSON") from None
+        raise failure("options_provider_error", "sent an answer that is not JSON") from None
     except requests.exceptions.Timeout:
-        raise failure("provider_timeout", f"did not answer within {_HTTP_TIMEOUT_SECONDS:g} seconds") from None
+        raise failure("options_provider_timeout", f"did not answer within {_HTTP_TIMEOUT_SECONDS:g} seconds") from None
     except requests.exceptions.RequestException:
-        raise failure("provider_unreachable", "could not be reached") from None
+        raise failure("options_provider_unreachable", "could not be reached") from None
     if not isinstance(data, dict):
-        raise failure("provider_error", "sent an answer in an unknown form")
+        raise failure("options_provider_error", "sent an answer in an unknown form")
     return data
 
 

@@ -132,7 +132,7 @@ def test_a_misspelled_provider_is_pointed_out(market, ask):
 
     assert result["provider"] == "yahoo"
     assert result["configured_provider"] == "yahho"
-    assert "Invalid MTDATA_OPTIONS_PROVIDER value 'yahho'" in result["warnings"][0]
+    assert "MTDATA_OPTIONS_PROVIDER='yahho' is no provider" in result["warnings"][0]
 
 
 def test_another_symbol_is_suggested_only_if_the_symbol_is_the_problem(market, ask):

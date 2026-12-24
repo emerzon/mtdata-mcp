@@ -77,7 +77,7 @@ Optional guardrails (allowed symbols, max volume, max risk % of equity) are docu
 **Notes**
 
 - `market_depth_fetch` requires `MTDATA_ENABLE_MARKET_DEPTH_FETCH=1` and broker Level 2/DOM data.
-- Options chains default to Yahoo Finance; Tradier is available with env config. Pure QuantLib pricing does not need a chain provider.
+- Option chains come from Yahoo, or from Tradier if you set its API key. Pricing with QuantLib needs neither.
 
 For method-level detail, see [docs/FORECAST.md](docs/FORECAST.md) and [docs/forecast/METHODS.md](docs/forecast/METHODS.md).
 

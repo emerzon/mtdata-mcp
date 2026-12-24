@@ -1,4 +1,4 @@
-"""Which contracts of an option chain to show, in which order, and how good their quotes are."""
+"""What the options tools answer: which contracts they show, and how good the quotes are."""
 
 from __future__ import annotations
 
@@ -6,7 +6,9 @@ import time
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
+from ..bootstrap.settings import options_data_config
 from ..services.options_service import (
+    OPTIONS_PROVIDER_MODES,
     get_options_chain,
     get_options_expirations,
     options_providers,
@@ -37,6 +39,51 @@ _CHAIN_UNITS = {
     "vega_per_vol_point": "change of the price if volatility rises by 0.01",
     "rho": "change of the price if the yearly rate rises by 0.01",
 }
+
+
+def provider_status(*, full: bool) -> Dict[str, Any]:
+    """Describe the settings. No provider is asked."""
+    mode, key = options_data_config.provider, bool(options_data_config.api_key)
+    valid = mode in OPTIONS_PROVIDER_MODES
+    effective = "tradier" if key and options_providers()[0] == "tradier" else "yahoo"
+    if not valid:
+        status, action = "invalid_using_fallback", "correct_provider_configuration"
+        advice = f"Set MTDATA_OPTIONS_PROVIDER to {', '.join(OPTIONS_PROVIDER_MODES)}, and restart mtdata."
+    elif effective == "tradier":
+        status, action, advice = "ready", None, None
+    elif key:
+        status, action = "ready_degraded", "use_the_tradier_key"
+        advice = "A key for Tradier is set but not used. Set MTDATA_OPTIONS_PROVIDER=auto, and restart mtdata."
+    else:
+        status = "misconfigured_using_fallback" if mode == "tradier" else "ready_degraded"
+        action = "configure_tradier_credentials"
+        advice = "For reliable chains get a key from Tradier, set MTDATA_OPTIONS_API_KEY, and restart mtdata."
+    return {
+        "success": valid,
+        **({} if valid else {
+            "error": f"MTDATA_OPTIONS_PROVIDER={mode!r} is no provider. Option chains come from Yahoo meanwhile.",
+            "error_code": "options_provider_invalid",
+            "parameter": "MTDATA_OPTIONS_PROVIDER",
+            "value": mode,
+            "valid_values": {"MTDATA_OPTIONS_PROVIDER": list(OPTIONS_PROVIDER_MODES)},
+        }),
+        "configured_provider": mode,
+        "effective_provider": effective,
+        "api_key_configured": key,
+        "configuration_status": status,
+        "health_status": "unknown_not_checked",
+        **({} if effective == "tradier" else {"warnings": [
+            "Option chains come from Yahoo without a login. It refuses some requests and does not say how old its "
+            "quotes are."
+        ]}),
+        **({"recommended_action": action, "remediation": advice} if action else {}),
+        **({
+            "chain_dependent_tools": ["options_expirations", "options_chain", "options_heston_calibrate"],
+            "local_tools": ["options_barrier_price"],
+            "base_url": options_data_config.base_url,
+            "tradier_docs": "https://documentation.tradier.com/",
+        } if full else {}),
+    }
 
 
 def expirations_answer(symbol: str, *, limit: Optional[int], offset: int, full: bool) -> Dict[str, Any]:
@@ -139,7 +186,7 @@ def _matching(
     def strikes(rows: List[Dict[str, Any]]) -> str:
         found = [row["strike"] for row in rows]
         distances = "" if not price else (
-            f", which is {_moneyness_pct(min(found), price):.1f}% to {_moneyness_pct(max(found), price):.1f}% from the price"
+            f", {_moneyness_pct(min(found), price):.1f}% to {_moneyness_pct(max(found), price):.1f}% from the price"
         )
         return f"No strike lies in this range. They go from {min(found):g} to {max(found):g}{distances}."
 

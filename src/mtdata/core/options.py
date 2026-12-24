@@ -43,19 +43,6 @@ _BARRIER_FULL_DETAIL_FIELDS = frozenset(
         "valuation_timezone",
     }
 )
-_OPTIONS_PROVIDER_STATUS_COMPACT_FIELDS = (
-    "success",
-    "error",
-    "error_code",
-    "effective_provider",
-    "provider_mode",
-    "configuration_status",
-    "health_status",
-    "degraded",
-    "recommended_action",
-    "warnings",
-    "detail",
-)
 _SYMBOL = re.compile(r"[A-Z0-9^][A-Z0-9.^=_/-]{0,63}")
 
 
@@ -127,176 +114,18 @@ def _is_full(detail: Any) -> bool:
     return normalize_output_verbosity_detail(detail) == "full"
 
 
-def _options_provider_readiness() -> Dict[str, Any]:
-    from ..bootstrap.settings import options_data_config
-
-    provider = str(getattr(options_data_config, "provider", "yahoo")).strip().lower()
-    allowed_provider_values = {"auto", "tradier", "yahoo"}
-    provider_configuration_valid = provider in allowed_provider_values
-    api_key_configured = bool(getattr(options_data_config, "api_key", None))
-    configuration_error_code = None
-    if not provider_configuration_valid:
-        effective_provider = "yahoo"
-        configured_provider_ready = False
-        configured_provider_status = "invalid_using_fallback"
-        configuration_error_code = "options_provider_invalid"
-        recommendation = (
-            f"MTDATA_OPTIONS_PROVIDER={provider!r} is unsupported. mtdata will "
-            "use anonymous Yahoo only as an explicit best-effort fallback until "
-            "the setting is corrected."
-        )
-    elif provider == "tradier" and not api_key_configured:
-        effective_provider = "yahoo"
-        configured_provider_ready = False
-        configured_provider_status = "misconfigured_using_fallback"
-        recommendation = (
-            "Configured Tradier mode is missing MTDATA_OPTIONS_API_KEY. mtdata will "
-            "retry anonymous Yahoo cookie/crumb access as a best-effort fallback, but reliable "
-            "options chains still require Tradier credentials."
-        )
-    else:
-        effective_provider = (
-            "tradier" if provider == "auto" and api_key_configured
-            else "yahoo" if provider == "auto"
-            else provider
-        )
-        configured_provider_ready = effective_provider == "yahoo" or (
-            effective_provider == "tradier" and api_key_configured
-        )
-        configured_provider_status = (
-            "ready_degraded"
-            if configured_provider_ready and effective_provider == "yahoo"
-            else "ready"
-            if configured_provider_ready
-            else "unsupported"
-        )
-        recommendation = (
-            "Yahoo options data uses anonymous cookie/crumb access and may still return "
-            "401/429. For reliable chains, set MTDATA_OPTIONS_PROVIDER=tradier and "
-            "MTDATA_OPTIONS_API_KEY."
-        ) if effective_provider == "yahoo" else None
-    chain_request_supported = effective_provider in {"yahoo", "tradier"}
-    provider_mode = (
-        "anonymous_fallback" if effective_provider == "yahoo" else "credentialed"
-    )
-    action_required = (
-        "correct_options_provider"
-        if not provider_configuration_valid
-        else None
-        if chain_request_supported
-        else "configure_options_provider"
-    )
-    remediation = None
-    if not provider_configuration_valid:
-        remediation = (
-            "Set MTDATA_OPTIONS_PROVIDER to one of: auto, tradier, yahoo; then "
-            "restart mtdata."
-        )
-    elif not chain_request_supported:
-        remediation = (
-            "Set MTDATA_OPTIONS_PROVIDER to yahoo or configure Tradier credentials."
-        )
-    warnings = []
-    if not provider_configuration_valid:
-        warnings.append(
-            f"Invalid MTDATA_OPTIONS_PROVIDER value {provider!r}; effective "
-            "provider fallback is yahoo."
-        )
-    if provider_mode == "anonymous_fallback":
-        warnings.append(
-            "Options chain access is using anonymous Yahoo cookie/crumb fallback; "
-            "it is best-effort and may return 401/429."
-        )
-    out = {
-        "configured_provider": provider,
-        "effective_provider": effective_provider,
-        "api_key_configured": api_key_configured,
-        "provider_configuration_valid": provider_configuration_valid,
-        "configuration_error_code": configuration_error_code,
-        "provider_configured": configured_provider_ready,
-        "configured_provider_ready": configured_provider_ready,
-        "configured_provider_status": configured_provider_status,
-        "local_tools_ready": True,
-        "chain_request_supported": chain_request_supported,
-        "chain_health_checked": False,
-        "chain_provider_reachable": None,
-        "chain_data_ready": None,
-        "usable_now": None,
-        "live_chain_requests_expected_to_work": None,
-        "chain_health_status": "unknown_not_checked",
-        "degraded": bool(provider_mode == "anonymous_fallback"),
-        "provider_mode": provider_mode,
-        "supported_providers": ["tradier", "yahoo"],
-        "allowed_provider_values": sorted(allowed_provider_values),
-        "chain_dependent_tools": [
-            "options_expirations",
-            "options_chain",
-            "options_heston_calibrate",
-        ],
-        "local_tools": ["options_barrier_price"],
-        "action_required": action_required,
-        "recommended_action": (
-            "correct_provider_configuration"
-            if not provider_configuration_valid
-            else "configure_tradier_credentials"
-            if provider_mode == "anonymous_fallback"
-            else None
-        ),
-        "recommendation": recommendation,
-        "remediation": remediation,
-    }
-    if warnings:
-        out["warnings"] = warnings
-    return out
-
-
 @mcp.tool()
 def options_provider_status(
     detail: DetailLiteral = "compact",  # type: ignore
 ) -> Dict[str, Any]:
-    """Report configured options-chain provider readiness without querying market data."""
-    readiness = _options_provider_readiness()
-    invalid_provider = readiness.get("configuration_error_code") == (
-        "options_provider_invalid"
-    )
-    payload: Dict[str, Any] = {
-        "success": not invalid_provider,
-        **readiness,
-        "configuration_status": readiness.get("configured_provider_status"),
-        "health_status": readiness.get("chain_health_status"),
-    }
-    if invalid_provider:
-        payload.update(
-            {
-                "error": (
-                    "MTDATA_OPTIONS_PROVIDER contains an unsupported provider "
-                    "selection."
-                ),
-                "error_code": "options_provider_invalid",
-                "parameter": "MTDATA_OPTIONS_PROVIDER",
-                "value": readiness.get("configured_provider"),
-                "valid_values": {
-                    "MTDATA_OPTIONS_PROVIDER": readiness.get(
-                        "allowed_provider_values"
-                    )
-                },
-            }
-        )
-    detail_mode = normalize_output_verbosity_detail(detail)
-    if detail_mode == "full":
-        from ..bootstrap.settings import options_data_config
+    """Say from which provider option chains come, according to the settings.
 
-        payload["tradier_docs"] = "https://documentation.tradier.com/"
-        payload["base_url"] = getattr(options_data_config, "base_url", None)
-    else:
-        compact = {
-            key: payload[key]
-            for key in _OPTIONS_PROVIDER_STATUS_COMPACT_FIELDS
-            if key in payload and payload[key] is not None
-        }
-        compact["detail"] = "compact"
-        payload = compact
-    return _answer("options_provider_status", lambda: payload, detail=detail)
+    No provider is asked, so this does not show whether one answers. Run
+    ``options_expirations`` to find out.
+    """
+    from .options_use_cases import provider_status
+
+    return _answer("options_provider_status", lambda: provider_status(full=_is_full(detail)), detail=detail)
 
 
 @mcp.tool()
@@ -335,11 +164,11 @@ def options_chain(
     max_strike: Annotated[Optional[float], Field(description="Highest strike to show.")] = None,
     min_moneyness_pct: Annotated[
         Optional[float],
-        Field(description="Lowest distance of the strike from the price of the underlying, in percent; -5 is 5% below."),
+        Field(description="Lowest distance of the strike from the underlying price, in percent; -5 is 5% below."),
     ] = None,
     max_moneyness_pct: Annotated[
         Optional[float],
-        Field(description="Highest distance of the strike from the price of the underlying, in percent; 5 is 5% above."),
+        Field(description="Highest distance of the strike from the underlying price, in percent; 5 is 5% above."),
     ] = None,
     quote_usable_only: bool = False,
     max_quote_age_seconds: Annotated[Optional[int], Field(ge=1)] = None,
@@ -384,7 +213,8 @@ def options_chain(
         )
 
     return _answer(
-        "options_chain", make, symbol=symbol, expiration=expiration, option_type=option_type, limit=limit, detail=detail,
+        "options_chain", make, symbol=symbol, expiration=expiration, option_type=option_type, limit=limit,
+        detail=detail,
     )
 
 

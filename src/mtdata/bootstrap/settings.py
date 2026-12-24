@@ -672,13 +672,13 @@ class OptionsDataConfig:
     """Options data provider configuration."""
 
     def __init__(self) -> None:
-        self.provider = "yahoo"
+        self.provider = "auto"
         self.api_key: Optional[str] = None
         self.base_url: Optional[str] = None
         self.reload_from_env()
 
     def reload_from_env(self) -> None:
-        provider = os.getenv("MTDATA_OPTIONS_PROVIDER", "yahoo").strip().lower()
+        provider = os.getenv("MTDATA_OPTIONS_PROVIDER", "").strip().lower() or "auto"
         if provider not in {"auto", "yahoo", "tradier"}:
             _LOGGER.warning(
                 "Invalid MTDATA_OPTIONS_PROVIDER=%r; using yahoo.",

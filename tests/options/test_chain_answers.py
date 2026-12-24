@@ -50,7 +50,7 @@ def test_a_closed_market_is_named_as_the_cause(market):
 @pytest.mark.parametrize("filters, words", [
     ({"min_open_interest": 1_000_000}, "The largest open interest is 400"),
     ({"min_volume": 51}, "The largest volume is 50"),
-    ({"min_strike": 300}, "They go from 210 to 250, which is -8.7% to 8.7% from the price"),
+    ({"min_strike": 300}, "They go from 210 to 250, -8.7% to 8.7% from the price"),
     ({"max_moneyness_pct": -20}, "They go from 210 to 250"),
     ({"min_strike": 225, "max_moneyness_pct": -5}, "They go from 230 to 250"),
 ])

@@ -158,12 +158,12 @@ With `--detail full`, `matching.embeddings` says whether it is loaded.
 
 ## Options Data
 
-Provider configuration for the options-chain tools (`options_expirations`, `options_chain`, `options_heston_calibrate`). The pure QuantLib calculator `options_barrier_price` does not require any of these. Run `options_provider_status` to check the effective configuration and whether mtdata is currently in authenticated or best-effort fallback mode.
+Where option chains come from (`options_expirations`, `options_chain`, `options_heston_calibrate`). Without any of these settings they come from Yahoo. The calculator `options_barrier_price` needs none of them. `options_provider_status` shows the result. See [Options and QuantLib](OPTIONS_QUANTLIB.md).
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `MTDATA_OPTIONS_PROVIDER` | `yahoo` | Options-chain provider: `tradier`, `yahoo`, or `auto`. Yahoo negotiates an anonymous cookie/crumb but remains a best-effort fallback that may return 401/429. When `tradier` or `auto` is selected, mtdata retries Yahoo if Tradier is unavailable or misconfigured, but reliable chain access still requires a Tradier API key. Unsupported values remain visible as invalid in `options_provider_status`; Yahoo may be used only as the separately labeled effective fallback. |
-| `MTDATA_OPTIONS_API_KEY` | — | Tradier API token (required for `tradier`). `TRADIER_TOKEN` and `TRADIER_API_KEY` are also accepted. |
+| `MTDATA_OPTIONS_PROVIDER` | `auto` | `auto` asks Tradier if a key is set, and Yahoo otherwise. `tradier` always asks Tradier first. In both cases Yahoo steps in if Tradier fails. `yahoo` asks only Yahoo, which needs no key but refuses some requests |
+| `MTDATA_OPTIONS_API_KEY` | — | API key of Tradier. `TRADIER_TOKEN` and `TRADIER_API_KEY` are accepted as well |
 | `MTDATA_OPTIONS_BASE_URL` | `https://api.tradier.com/v1` | Tradier API base URL. |
 
 ---

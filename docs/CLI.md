@@ -576,11 +576,11 @@ See [ADVANCED_ANALYTICS.md](ADVANCED_ANALYTICS.md) for data requirements, exampl
 ### Options & QuantLib
 | Command | Description |
 |---------|-------------|
-| `options_provider_status` | Report options-chain configuration and static request support without claiming live data readiness |
-| `options_expirations` | List available option expiration dates |
-| `options_chain` | Fetch options chain snapshot with filtering |
-| `options_barrier_price` | Price a barrier option using QuantLib |
-| `options_heston_calibrate` | Calibrate Heston stochastic volatility model |
+| `options_provider_status` | Say from which provider option chains come, according to the settings |
+| `options_expirations` | List the dates on which options expire |
+| `options_chain` | Show the options for one expiration, with volatility and Greeks |
+| `options_barrier_price` | Price a barrier option on your machine |
+| `options_heston_calibrate` | Fit Heston's volatility model to the options of one expiration |
 
 See [OPTIONS_QUANTLIB.md](OPTIONS_QUANTLIB.md) for detailed examples.
 

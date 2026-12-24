@@ -145,7 +145,9 @@ idempotency.
   of their central bank as unknown and say so.
 - US equities: add `calendar(kind="earnings")` and `equity_profile` only
   when company-specific context can alter the hold.
-  Use options tools only after `options_provider_status` passes.
+  Before you rely on option prices, check `option_chain_quality` in
+  `options_chain`: without a Tradier key they come from Yahoo, about 15 minutes
+  late.
 - FX: add `calendar(kind="economic")` and `asset_performance(universe="forex")`
   when currency or macro context is missing from `news`.
 - Futures, metals, and indices: add `asset_performance(universe="futures")`
