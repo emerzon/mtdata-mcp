@@ -96,7 +96,7 @@ You see the patterns that are still forming, the latest one first:
 
 ```
 name,direction,status,start_date,end_date,distance_atr,invalidation_price,resistance,target_price,trigger_price
-Double Top,bearish,forming,"2026-12-21T16:00Z","2026-12-22T12:00Z",0.4,1.07250,null,1.06300,1.06748
+Double Top,bearish,forming,"2026-12-21T16:00Z","2026-12-22T12:00Z",0.4,1.0725,null,1.063,1.06748
 Descending Resistance Line,bearish,forming,"2026-12-15T20:00Z","2026-12-22T12:00Z",2.6,null,1.07071,null,null
 Double Bottom,bullish,forming,"2026-12-16T20:00Z","2026-12-18T23:00Z",6.2,1.06575,null,1.08287,1.07458
 ```
@@ -191,7 +191,7 @@ A row reads like this. Open patterns come first, then the finished ones, each ne
 
 ```
 name,direction,status,start_date,end_date,completion_price,target_price,invalidation_price,age_bars,target_distance_atr,invalidation_distance_atr
-ABCD,bullish,unconfirmed,"2026-11-09T22:00Z","2026-11-12T17:00Z",0.67980,0.68314,0.67935,6,2.6,1.7
+ABCD,bullish,unconfirmed,"2026-11-09T22:00Z","2026-11-12T17:00Z",0.6798,0.68314,0.67935,6,2.6,1.7
 ```
 
 | Field | Meaning |
