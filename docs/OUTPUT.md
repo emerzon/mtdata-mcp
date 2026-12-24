@@ -37,7 +37,10 @@ Successful tool responses are JSON objects that carry a `success` flag plus the 
 
 JSON serialization is type-preserving: string values are never reparsed or
 rewritten, and every finite float remains a JSON number with its value intact,
-including tiny or large values represented with exponent notation.
+including tiny or large values represented with exponent notation. A number that
+is missing or infinite is `null`. Whole numbers beyond 2^53, which JavaScript
+rounds, get a second field with their digits as text, such as `ticket_exact`.
+CLI, MCP and Web API convert answers in the same way.
 
 ### Partial composite results
 

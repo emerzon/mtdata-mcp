@@ -45,6 +45,7 @@ from ..shared.feature_flags import (
 from ..shared.tool_categories import tool_catalog_category
 from ..utils.coercion import UNPARSED_BOOL, coerce_scalar, parse_bool_like
 from .output_profiles import apply_public_output_profile
+from .output_serialization import sanitize_json
 
 _ORIG_TOOL_DECORATOR: Any = None
 _REGISTRY_UNSET = object()
@@ -1393,6 +1394,8 @@ _QUOTE_CONTEXT_KEYS = frozenset({
 
 def _projected_member(value: dict, key: str, filtered: Any) -> dict:
     out = {key: filtered}
+    if f"{key}_exact" in value:
+        out.update((k, value[k]) for k in (f"{key}_exact", "identifier_encoding") if k in value)
     if key in _QUOTE_PRICE_KEYS and (
         key in {"bid", "ask", "mid"} or "bid" in value or "ask" in value or "quote_as_of" in value
     ):
@@ -1901,9 +1904,9 @@ def shape_public_tool_output(
     detail: Any = None,
     output_fields: Any = None,
 ) -> Any:
-    """Apply the canonical structured-output shaping for every public transport."""
+    """Shape one answer for every public transport, as plain JSON values."""
     if not isinstance(result, dict):
-        return result
+        return sanitize_json(result)
     if contract_state is None:
         contract_state = resolve_output_contract({}, detail=detail)
     normalized_tool_name = str(tool_name or "").strip()
@@ -1935,6 +1938,7 @@ def shape_public_tool_output(
         tool_name=normalized_tool_name,
         detail=contract_state.shape_detail,
     )
+    public_out = sanitize_json(public_out)
     if output_fields:
         rich_out = apply_public_output_profile(
             rich_input,
@@ -1942,9 +1946,9 @@ def shape_public_tool_output(
             detail="full",
         )
         selection_source = _selection_source_with_targeted_rich_fields(
-            raw=rich_input,
+            raw=sanitize_json(rich_input),
             compact=public_out,
-            rich=rich_out,
+            rich=sanitize_json(rich_out),
             fields=output_fields,
         )
         return _select_output_fields(

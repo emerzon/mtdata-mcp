@@ -1,14 +1,17 @@
+"""Answers as plain JSON values, the same for every transport."""
+
 from __future__ import annotations
 
 import json
 import math
-import types
-from datetime import datetime
-from typing import Any, Callable
+import re
+from collections.abc import Mapping
+from typing import Any
 
-from ..utils.freshness import is_derived_age_seconds_key, round_age_seconds
-
-_JSON_UNSET = object()
+# JavaScript and most JSON readers round whole numbers beyond this one.
+_LAST_EXACT_INTEGER = 2**53 - 1
+# Half of a character, as a broker's text can end in one. Neither UTF-8 nor JSON can hold it.
+_HALF_CHARACTER = re.compile(r"[\ud800-\udfff]")
 
 
 def dumps_json(
@@ -16,15 +19,10 @@ def dumps_json(
     *,
     indent: int | None = 2,
     separators: tuple[str, str] | None = None,
-    string_normalizer: Callable[[str], str] | None = None,
 ) -> str:
-    """Serialize a JSON-compatible copy without altering finite float values."""
-    payload = sanitize_json(
-        value,
-        string_normalizer=string_normalizer,
-    )
+    """Write an answer as strict JSON, with every finite number unchanged."""
     return json.dumps(
-        payload,
+        sanitize_json(value),
         ensure_ascii=False,
         indent=indent,
         allow_nan=False,
@@ -32,131 +30,52 @@ def dumps_json(
     )
 
 
-def _json_float(value: float) -> Any:
-    if not math.isfinite(value):
-        return None
-    return value
+def sanitize_json(value: Any) -> Any:
+    """Return a copy that holds only dicts, lists, texts, finite numbers, true, false and null.
 
-
-def _json_special_value(
-    value: Any,
-    *,
-    string_normalizer: Callable[[str], str] | None = None,
-) -> Any:
-    if isinstance(value, datetime):
-        return value.isoformat()
-    if isinstance(value, (bytes, bytearray)):
-        try:
-            return bytes(value).decode("utf-8", errors="replace")
-        except Exception:
-            return str(value)
-
-    isoformat = getattr(value, "isoformat", None)
-    if callable(isoformat):
-        try:
-            return isoformat()
-        except Exception:
-            pass
-
-    try:
-        import numpy as np  # type: ignore
-
-        if isinstance(value, np.ndarray):
-            return [
-                sanitize_json(
-                    v,
-                    string_normalizer=string_normalizer,
-                )
-                for v in value.tolist()
-            ]
-        if isinstance(value, np.integer):
-            return int(value.item())
-        if isinstance(value, np.bool_):
-            return bool(value.item())
-        if isinstance(value, np.floating):
-            return _json_float(float(value.item()))
-    except Exception:
-        pass
-
-    return _JSON_UNSET
-
-
-def _sanitize_mapped_value(
-    key: str,
-    value: Any,
-    *,
-    string_normalizer: Callable[[str], str] | None,
-) -> Any:
-    sanitized = sanitize_json(
-        value,
-        string_normalizer=string_normalizer,
-    )
-    if not is_derived_age_seconds_key(key):
-        return sanitized
-    if isinstance(sanitized, bool) or not isinstance(sanitized, (int, float)):
-        return sanitized
-    return round_age_seconds(sanitized)
-
-
-def sanitize_json(
-    value: Any,
-    *,
-    string_normalizer: Callable[[str], str] | None = None,
-) -> Any:
-    """Return a JSON-compatible presentation copy without requiring CLI imports."""
-    if isinstance(value, str):
-        return string_normalizer(value) if string_normalizer is not None else value
-    if value is None or isinstance(value, (int, bool)):
+    Whole numbers that are too large for JavaScript get a copy of their digits as text, whatever they are called.
+    """
+    if value is None or isinstance(value, (bool, int)):
         return value
     if isinstance(value, float):
-        return _json_float(value)
-    if isinstance(value, dict):
-        return {
-            str(k): _sanitize_mapped_value(
-                str(k),
-                v,
-                string_normalizer=string_normalizer,
-            )
-            for k, v in value.items()
-        }
-    asdict = getattr(value, "_asdict", None)
-    if callable(asdict):
-        try:
-            return sanitize_json(
-                asdict(),
-                string_normalizer=string_normalizer,
-            )
-        except Exception:
-            pass
-    if isinstance(value, (list, tuple, set)):
-        return [
-            sanitize_json(
-                v,
-                string_normalizer=string_normalizer,
-            )
-            for v in value
-        ]
-    if isinstance(value, types.GeneratorType):
-        return [
-            sanitize_json(
-                v,
-                string_normalizer=string_normalizer,
-            )
-            for v in value
-        ]
-    if isinstance(value, range):
-        return [
-            sanitize_json(
-                v,
-                string_normalizer=string_normalizer,
-            )
-            for v in value
-        ]
-    special_value = _json_special_value(
-        value,
-        string_normalizer=string_normalizer,
-    )
-    if special_value is not _JSON_UNSET:
-        return special_value
+        return float(value) if math.isfinite(value) else None
+    if isinstance(value, str):
+        return _HALF_CHARACTER.sub("\ufffd", value)
+    if isinstance(value, tuple) and hasattr(value, "_asdict"):
+        value = value._asdict()
+    if isinstance(value, Mapping):
+        out: dict[str, Any] = {}
+        for key, item in value.items():
+            name = str(key)
+            out[name] = plain = sanitize_json(item)
+            digits = _digits_of_large_numbers(plain)
+            if digits is not None:
+                out[f"{name}_exact"] = digits
+                out["identifier_encoding"] = "decimal_string_in_exact_fields"
+        return out
+    if isinstance(value, (list, tuple, set, frozenset, range)):
+        return [sanitize_json(item) for item in value]
+    return _plain_leaf(value)
 
-    return str(value)
+
+def _digits_of_large_numbers(value: Any) -> Any:
+    if isinstance(value, int) and abs(value) > _LAST_EXACT_INTEGER:
+        return str(value)
+    if isinstance(value, list) and any(isinstance(item, int) and abs(item) > _LAST_EXACT_INTEGER for item in value):
+        return [str(item) if isinstance(item, int) else item for item in value]
+    return None
+
+
+def _plain_leaf(value: Any) -> Any:
+    """Convert what JSON does not know: numpy and pandas values, dates, decimals, models."""
+    text = str(value)
+    if text in {"NaT", "<NA>"}:
+        return None
+    if type(value).__module__.startswith(("numpy", "pandas")) and hasattr(value, "tolist"):
+        return sanitize_json(value.tolist())
+    from pydantic_core import to_jsonable_python
+
+    try:
+        return sanitize_json(to_jsonable_python(value, inf_nan_mode="null", fallback=str))
+    except Exception:
+        return text

@@ -18,32 +18,22 @@ from .output_format import (
     resolve_cli_output_format_env,
 )
 
+# In JSON, a double quote inside a text comes with a backslash.
 _SYMBOL_SEARCH_CALL_PATTERN = re.compile(
-    r"symbols_list\(search_term=(?P<quote>['\"])(?P<term>.*?)(?P=quote)\)"
+    r"""symbols_list\(search_term=(?P<quote>\\?['"])(?P<term>.*?)(?P=quote)\)"""
 )
 
 
-def _normalize_cli_command_hint(value: str) -> str:
+def _with_cli_commands(text: str) -> str:
+    """Show the advice to search for a symbol as a command that can be typed."""
     program = current_cli_program_name()
     return _SYMBOL_SEARCH_CALL_PATTERN.sub(
         lambda match: (
             f"{program} symbols_list --search-term "
             f"{match.group('quote')}{match.group('term')}{match.group('quote')}"
         ),
-        value,
+        text,
     )
-
-
-def _normalize_cli_command_hints(value: Any) -> Any:
-    if isinstance(value, str):
-        return _normalize_cli_command_hint(value)
-    if isinstance(value, dict):
-        return {key: _normalize_cli_command_hints(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_normalize_cli_command_hints(item) for item in value]
-    if isinstance(value, tuple):
-        return tuple(_normalize_cli_command_hints(item) for item in value)
-    return value
 
 
 def _resolve_cli_formatter(args: Any) -> str:
@@ -75,34 +65,20 @@ def _format_result_for_cli(
         cmd_name=cmd_name,
         precision=precision_policy.mode,
         preserve_payload_shape=preserve_payload_shape,
-        normalize_hints=fmt_s != CLI_FORMAT_JSON,
     )
     if fmt_s == CLI_FORMAT_JSON:
-        payload = {"text": prepared} if isinstance(prepared, str) else prepared
-        return _dumps_json(
-            payload,
-            indent=2,
-            string_normalizer=_normalize_cli_command_hint,
-        )
-    if isinstance(prepared, str):
-        return prepared
-    try:
-        return _shared_minimal(
+        text = _dumps_json({"text": prepared} if isinstance(prepared, str) else prepared)
+    elif isinstance(prepared, str):
+        text = prepared
+    else:
+        text = _shared_minimal(
             prepared,
             verbose=verbose,
             precision=precision_policy.mode,
             tool_name=cmd_name,
             preserve_payload_shape=preserve_payload_shape,
         )
-    except TypeError:
-        try:
-            return _shared_minimal(
-                prepared,
-                verbose=verbose,
-                preserve_payload_shape=preserve_payload_shape,
-            )
-        except Exception:
-            return str(prepared) if prepared is not None else ""
+    return _with_cli_commands(text)
 
 
 def _prune_compact_runtime_meta(result: Any) -> Any:
@@ -590,9 +566,8 @@ def _prepare_cli_payload(
     cmd_name: str,
     precision: Any = None,
     preserve_payload_shape: bool = False,
-    normalize_hints: bool = True,
 ) -> Any:
-    prepared = _normalize_cli_command_hints(result) if normalize_hints else result
+    prepared = result
     if preserve_payload_shape:
         return prepared
     compact_numbers = resolve_output_precision(

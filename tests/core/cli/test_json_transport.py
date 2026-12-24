@@ -18,7 +18,7 @@ def test_shell_json_record_sanitizes_nested_nonfinite_numbers(capsys):
     payload = json.loads(output)
     assert payload["result"]["price"] == 0.00001
     assert payload["result"]["values"] == [None, None]
-    assert payload["time"] == "2026-09-04T00:00:00+00:00"
+    assert payload["time"] == "2026-09-04T00:00:00Z"
 
 
 def test_lightweight_cli_error_uses_shared_serializer(monkeypatch, capsys):

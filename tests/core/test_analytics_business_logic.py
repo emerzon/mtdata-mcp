@@ -1211,10 +1211,7 @@ def test_execution_quality_reports_magic_filter_without_precision_loss() -> None
         gateway,
     )
 
-    assert result["filters_applied"] == {
-        "magic": magic,
-        "magic_exact": str(magic),
-    }
+    assert result["filters_applied"] == {"magic": magic}
     assert result["summary"]["fills"] == 1
 
 

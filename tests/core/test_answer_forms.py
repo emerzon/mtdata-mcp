@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import json
+from collections import namedtuple
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 
@@ -27,8 +29,11 @@ def terminal(monkeypatch):
     return connect(monkeypatch, _mt5_stub)
 
 
+Forms = namedtuple("Forms", "mcp_json cli_json mcp_text cli_text")
+
+
 def forms(monkeypatch, capsys, name, raw, detail="compact"):
-    """One answer as the JSON of MCP, the text of MCP and the text of the CLI."""
+    """One answer as an MCP client and a user of the CLI get it."""
     server = FastMCP("one answer")
     monkeypatch.setattr(_mcp_tools, "_ORIG_TOOL_DECORATOR", server.tool)
     monkeypatch.setattr(_mcp_tools, "_upsert_tool_registration", lambda *_args, **_kwargs: None)
@@ -38,8 +43,22 @@ def forms(monkeypatch, capsys, name, raw, detail="compact"):
 
     tool.__name__ = name
     _mcp_tools._recording_tool_decorator()(tool)
-    _render_cli_result(deepcopy(raw), args=argparse.Namespace(detail=detail), cmd_name=name)
-    return text_answer(name, server, detail=detail, json=True), text_answer(name, server, detail=detail), capsys.readouterr().out.strip()
+
+    def of_mcp(as_json):
+        return text_answer(name, server, detail=detail, json=as_json)
+
+    def of_cli(as_json):
+        _render_cli_result(deepcopy(raw), args=argparse.Namespace(detail=detail, json=as_json), cmd_name=name)
+        return capsys.readouterr().out.strip()
+
+    return Forms(strict_json(of_mcp(True)), strict_json(of_cli(True)), of_mcp(False), of_cli(False))
+
+
+def strict_json(text):
+    def refuse(token):
+        raise ValueError(f"{token} is not JSON")
+
+    return json.loads(text, parse_constant=refuse)
 
 
 def test_text_tells_a_working_limit_order_from_a_filled_one(terminal):
@@ -88,15 +107,16 @@ def test_text_shows_how_much_an_event_matters_and_where_a_headline_leads(monkeyp
 
 
 @pytest.mark.parametrize("name, arguments", [
+    ("forecast_backtest_run", {"symbol": SYMBOL, "steps": 5, "methods": ["naive", "drift"], "detail": "full"}),
+    ("forecast_generate", {"symbol": SYMBOL, "detail": "full"}),
     ("forecast_list_methods", {"limit": 3}),
     ("forecast_list_library_models", {"library": "native", "limit": 3}),
     ("support_resistance_levels", {"symbol": SYMBOL, "detail": "standard"}),
     ("trade_close", {"target": "pending", "close_all": True}),
-    ("forecast_generate", {"symbol": SYMBOL, "detail": "full"}),
+    ("trade_get_open", {"detail": "full"}),
 ])
-def test_mcp_prints_the_text_of_the_cli(monkeypatch, capsys, name, arguments):
-    _json, mcp_text, cli_text = forms(
-        monkeypatch, capsys, name, raw_answer(name, **arguments), arguments.get("detail", "compact"),
-    )
+def test_mcp_and_cli_give_the_same_answer(monkeypatch, capsys, name, arguments):
+    answer = forms(monkeypatch, capsys, name, raw_answer(name, **arguments), arguments.get("detail", "compact"))
 
-    assert mcp_text == cli_text
+    assert answer.mcp_text == answer.cli_text
+    assert answer.mcp_json == answer.cli_json

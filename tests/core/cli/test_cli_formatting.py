@@ -257,13 +257,6 @@ class TestFormatResultForCli:
         assert "last_price: 1.15825" in result
         assert "last_price: 1.158\n" not in result
 
-    @patch("mtdata.core.cli.formatting._shared_minimal", side_effect=TypeError("bad"))
-    def test_toon_format_fallback(self, mock_shared):
-        result = _format_result_for_cli(
-            {"a": 1}, fmt="toon", verbose=False, cmd_name="test_cmd"
-        )
-        assert isinstance(result, str)
-
     def test_trade_command_no_simplify_numbers(self):
         # trade_ commands should NOT simplify numbers
         result = _format_result_for_cli(
@@ -724,34 +717,17 @@ class TestFormatResultForCli:
         )
         assert "symbols_list(search_term" not in payload["remediation"]
 
-    def test_json_normalizes_cli_hints_during_serialization_without_prewalk(self):
-        result = {
-            "data": [
-                {
-                    "note": (
-                        "Verify with "
-                        "symbols_list(search_term='EURUSD')."
-                    )
-                }
-            ]
-        }
-
-        with patch(
-            "mtdata.core.cli.formatting._normalize_cli_command_hints",
-            side_effect=AssertionError("JSON must not prewalk the payload"),
-        ):
-            payload = json.loads(
-                _format_result_for_cli(
-                    result,
-                    fmt="json",
-                    verbose=False,
-                    cmd_name="data_fetch_candles",
-                )
-            )
-
-        assert payload["data"][0]["note"].endswith(
-            "mtdata-cli symbols_list --search-term 'EURUSD'."
+    @pytest.mark.parametrize("quote", ["'", '"'])
+    def test_json_shows_the_symbol_search_as_a_command(self, quote):
+        text = _format_result_for_cli(
+            {"data": [{"note": f"Verify with symbols_list(search_term={quote}EURUSD{quote})."}]},
+            fmt="json",
+            verbose=False,
+            cmd_name="data_fetch_candles",
         )
+
+        note = json.loads(text)["data"][0]["note"]
+        assert note.endswith(f"mtdata-cli symbols_list --search-term {quote}EURUSD{quote}.")
 
     def test_symbol_search_remediation_uses_module_invocation_name(self, monkeypatch):
         monkeypatch.setattr(sys, "argv", [r"C:\code\mtdata\__main__.py", "market_ticker"])

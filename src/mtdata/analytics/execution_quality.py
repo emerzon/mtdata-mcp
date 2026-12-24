@@ -1117,12 +1117,7 @@ def analyze_execution_quality(  # noqa: C901
     if request.side is not None:
         filters_applied["side"] = request.side
     if request.magic is not None:
-        filters_applied.update(
-            {
-                "magic": int(request.magic),
-                "magic_exact": str(request.magic),
-            }
-        )
+        filters_applied["magic"] = int(request.magic)
     fill_sample_quality = {
         "status": (
             "not_applicable"
