@@ -611,11 +611,13 @@ def _normalize_trade_read_output(
 
 
 def _compact_trade_read_output(out: Dict[str, Any], *, request: Any) -> Dict[str, Any]:
-    if (
-        out.get("kind") == "trade_history"
-        or _include_trade_read_request_metadata(request)
-        or not out.get("success", False)
-    ):
+    if out.get("kind") == "trade_history" or not out.get("success", False):
+        return out
+    returned = len(out["items"])
+    _move_paging_into_block(
+        out, request=request, total=int(out.get("total_count") or returned), returned=returned
+    )
+    if _include_trade_read_request_metadata(request):
         return out
     if int(out.get("count") or 0) == 0:
         kind = str(out.get("kind") or "")
@@ -629,6 +631,7 @@ def _compact_trade_read_output(out: Dict[str, Any], *, request: Any) -> Dict[str
             "count": 0,
             "items": [],
             "row_key": "items",
+            "pagination": out["pagination"],
             "empty": True,
         }
         if out.get("as_of"):
@@ -1041,27 +1044,45 @@ def _insert_trade_history_period_context(
     return ordered
 
 
+_PAGING_FIELDS = (
+    "total_count",
+    "offset",
+    "limit",
+    "has_more",
+    "more_available",
+    "truncated",
+    "next_cursor",
+    "cursor_expires_at",
+    "snapshot_start",
+    "snapshot_end",
+)
+
+
+def _move_paging_into_block(out: Dict[str, Any], *, request: Any, total: int, returned: int) -> None:
+    """Gather in ``pagination`` what a query says about its page."""
+    page = {field: out.pop(field) for field in _PAGING_FIELDS if field in out}
+    limit = page.get("limit")
+    pagination = build_pagination_meta(
+        total=total,
+        returned=returned,
+        offset=int(page.get("offset") or 0),
+        limit=getattr(request, "limit", None) if limit is None else limit,
+    )
+    for field in ("has_more", "more_available", "next_cursor", "cursor_expires_at", "snapshot_start", "snapshot_end"):
+        if page.get(field) is not None:
+            pagination[field] = page[field]
+    if page.get("next_cursor") is not None or getattr(request, "cursor", None):
+        pagination["mode"] = "keyset"
+    out["pagination"] = pagination
+
+
 def _finalize_trade_history_summary(
     out: Dict[str, Any],
     *,
     history_kind: Any,
     total_count: int,
 ) -> None:
-    for field in (
-        "offset",
-        "limit",
-        "has_more",
-        "more_available",
-        "truncated",
-        "page",
-        "pages",
-        "next_offset",
-        "next_page",
-        "next_cursor",
-        "cursor_expires_at",
-        "snapshot_start",
-        "snapshot_end",
-    ):
+    for field in _PAGING_FIELDS:
         out.pop(field, None)
     out.pop("items", None)
     out.pop("pagination", None)
@@ -1094,47 +1115,7 @@ def _finalize_trade_history_items(
     include_request_metadata: bool,
 ) -> str:
     timezone_label = "UTC"
-    offset_value = int(out.get("offset") or getattr(request, "offset", 0) or 0)
-    limit_value = out.get("limit")
-    if limit_value is None:
-        limit_value = getattr(request, "limit", None)
-    out["pagination"] = build_pagination_meta(
-        total=total_count,
-        returned=len(raw_items),
-        offset=offset_value,
-        limit=limit_value,
-    )
-    if out.get("has_more") is not None:
-        out["pagination"]["has_more"] = bool(out["has_more"])
-    if out.get("more_available") is not None:
-        out["pagination"]["more_available"] = int(out["more_available"])
-    for field in (
-        "next_cursor",
-        "cursor_expires_at",
-        "snapshot_start",
-        "snapshot_end",
-    ):
-        if out.get(field) is not None:
-            out["pagination"][field] = out[field]
-    if out.get("next_cursor") is not None or getattr(request, "cursor", None):
-        out["pagination"]["mode"] = "keyset"
-    for field in (
-        "total_count",
-        "offset",
-        "limit",
-        "has_more",
-        "more_available",
-        "truncated",
-        "page",
-        "pages",
-        "next_offset",
-        "next_page",
-        "next_cursor",
-        "cursor_expires_at",
-        "snapshot_start",
-        "snapshot_end",
-    ):
-        out.pop(field, None)
+    _move_paging_into_block(out, request=request, total=total_count, returned=len(raw_items))
     for item in raw_items:
         if isinstance(item, dict) and item.get("timezone"):
             timezone_label = str(item["timezone"])

@@ -221,7 +221,11 @@ def test_trade_history_compact_hoists_uniform_basis_and_drops_request_prose() ->
 
     assert result["price_basis"] == "executed_fill"
     assert result["pagination"] == {
+        "offset": 0,
+        "limit": None,
+        "returned": 1,
         "has_more": True,
+        "total": 20,
         "next_cursor": "opaque-token",
     }
     assert result["units"] == {"volume": "broker_lot"}

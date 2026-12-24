@@ -63,7 +63,7 @@ def test_normalize_trade_read_output_keeps_request_echoes_by_default():
     )
 
     assert out["symbol"] == "EURUSD"
-    assert out["limit"] == 5
+    assert out["pagination"]["limit"] == 5
     assert out["scope"] == "symbol"
     assert out["count"] == 1
     assert out["row_key"] == "items"
@@ -177,6 +177,7 @@ def test_normalize_trade_read_output_compact_empty_keeps_contract_shape():
 
     as_of = out.pop("as_of", None)
     assert isinstance(as_of, str) and as_of.endswith("Z")
+    assert out.pop("pagination")["total"] == 0
     assert out == {
         "success": True,
         "kind": "open_positions",

@@ -271,6 +271,7 @@ def apply_public_output_profile(
     normalized = str(tool_name or "").strip().lower()
     result = dict(result)
     _apply_page_beyond_total_guidance(result)
+    _add_next_offset(result)
     if result.get("error"):
         error_result = dict(result)
         _normalize_warnings(error_result)
@@ -391,7 +392,7 @@ def _shape_trading(
                 scope=f"{tool_name}.{quote_key}",
             )
     _compact_trade_rows(out)
-    _compact_pagination(out, include_core=False)
+    _compact_pagination(out)
     if isinstance(out.get("items"), list):
         out.pop("count", None)
 
@@ -2163,21 +2164,6 @@ def _compact_trading_token_payload(
             payload.pop("protection_summary", None)
 
 
-_COMPACT_PAGINATION_CONTEXT_FIELDS = (
-    "scope",
-    "selection",
-    "source_events_returned",
-    "total_lower_bound",
-    "provider_total",
-    "provider_returned",
-    "mode",
-    "snapshot_start",
-    "snapshot_end",
-    "page_beyond_total",
-    "suggested_offset",
-)
-
-
 def _apply_page_beyond_total_guidance(
     payload: MutableMapping[str, Any],
 ) -> None:
@@ -2208,70 +2194,37 @@ def _apply_page_beyond_total_guidance(
         )
 
 
-def _compact_pagination(
-    payload: MutableMapping[str, Any],
-    *,
-    include_core: bool = True,
-) -> None:
+def _add_next_offset(payload: MutableMapping[str, Any]) -> None:
+    """Say where the next page starts, unless a cursor does."""
+    pagination = payload.get("pagination")
+    if (
+        not isinstance(pagination, Mapping)
+        or pagination.get("has_more") is not True
+        or pagination.get("next_cursor")
+        or pagination.get("next_offset") is not None
+    ):
+        return
+    # A filter can leave fewer rows than the page took from its source.
+    taken = pagination.get("provider_returned", pagination.get("source_events_returned", pagination.get("returned")))
+    payload["pagination"] = {**pagination, "next_offset": (pagination.get("offset") or 0) + (taken or 0)}
+
+
+def _compact_pagination(payload: MutableMapping[str, Any]) -> None:
     pagination = payload.get("pagination")
     if not isinstance(pagination, Mapping):
         return
     payload.pop("count", None)
-    if not include_core:
-        if pagination.get("has_more") is not True:
-            payload.pop("pagination", None)
-            return
-        compact_continuation: Dict[str, Any] = {"has_more": True}
-        if pagination.get("next_cursor") not in (None, ""):
-            compact_continuation["next_cursor"] = pagination["next_cursor"]
-        else:
-            offset = pagination.get("offset")
-            returned = pagination.get("returned")
-            if isinstance(offset, int) and isinstance(returned, int):
-                compact_continuation["next_offset"] = offset + returned
-        payload["pagination"] = compact_continuation
-        return
-    try:
-        offset = max(0, int(pagination.get("offset") or 0))
-    except (TypeError, ValueError):
-        offset = 0
-    try:
-        returned = max(0, int(pagination.get("returned") or 0))
-    except (TypeError, ValueError):
-        returned = 0
-    has_more = pagination.get("has_more") is True
-    compact: Dict[str, Any] = {
-        "offset": offset,
-        "limit": pagination.get("limit"),
-        "returned": returned,
-        "has_more": has_more,
-        "total": pagination.get("total"),
+    omit = {"more_available", "total_before_bucket_limit"}
+    if pagination.get("has_more") is not True:
+        omit |= {"continuation_direction", "cursor_expires_at"}
+    core = {
+        "offset": pagination.get("offset") or 0,
+        **{key: pagination.get(key) for key in ("limit", "returned", "has_more", "total")},
     }
-    for key in _COMPACT_PAGINATION_CONTEXT_FIELDS:
-        if key in pagination and pagination[key] is not None:
-            compact[key] = pagination[key]
-    if has_more:
-        if pagination.get("next_cursor") not in (None, ""):
-            compact["next_cursor"] = pagination["next_cursor"]
-            if pagination.get("continuation_direction") not in (None, ""):
-                compact["continuation_direction"] = pagination[
-                    "continuation_direction"
-                ]
-            if pagination.get("cursor_expires_at") not in (None, ""):
-                compact["cursor_expires_at"] = pagination["cursor_expires_at"]
-        else:
-            next_offset = pagination.get("next_offset")
-            source_advance = pagination.get(
-                "provider_returned",
-                pagination.get("source_events_returned", returned),
-            )
-            compact["next_offset"] = (
-                next_offset
-                if isinstance(next_offset, int)
-                else offset
-                + (source_advance if isinstance(source_advance, int) else returned)
-            )
-    payload["pagination"] = compact
+    payload["pagination"] = {
+        **core,
+        **{key: value for key, value in pagination.items() if key not in omit | core.keys() and value is not None},
+    }
 
 
 def _shape_market(
@@ -2897,7 +2850,7 @@ def _full_data_payload(
         | LEGACY_TIME_FIELDS
         | _CANDLE_COMPACT_OMIT
         | _TICK_COMPACT_OMIT
-        | {"pagination", "query_applied", "source"}
+        | {"query_applied", "source"}
     )
     if kind == "candles":
         migrated = migrated - {"price_basis", "price_currency"}
@@ -2989,7 +2942,6 @@ def _data_request_metadata(payload: Mapping[str, Any]) -> Dict[str, Any]:
             "limit_reached": payload.get("limit_reached"),
             "query_type": payload.get("query_type"),
             "query_applied": payload.get("query_applied"),
-            "pagination": payload.get("pagination"),
         },
         keep_false=True,
     )

@@ -59,8 +59,10 @@ Apply this parser after every call, before interpreting tool-specific fields.
    Stale quotes block new risk. Compare event times in one explicit timezone.
 4. **Collections:** prefer the collection identified by `row_key` or
    `canonical_source`. Otherwise inspect, in order, `items`, `rows`, `data`,
-   `series`, `groups`, or a documented tool-specific collection. Respect
-   `count`, `total_count`, pagination, and empty collections.
+   `series`, `groups`, or a documented tool-specific collection. An answer can be one page
+   of several: while `pagination.has_more` is true, repeat the call with
+   `cursor` set to `pagination.next_cursor`, or `offset` to
+   `pagination.next_offset`. Add up exposure only over all pages.
 5. **Units:** read `units`, `digits`, `point`, `trade_tick_size`, currency, and
    percentage/fraction labels before comparing numbers. A value of `0.55` is
    not interchangeable with `55` unless the contract says so.

@@ -250,13 +250,15 @@ symbol, timeframe, start, and end values. A provider-bounded candle page reports
 `total: null` and an evidence-based `total_lower_bound`; it never presents the
 fetched prefix as the full range.
 
-Every pageable compact response keeps one pagination block, including complete
-and empty pages. The five core fields are always `offset`, `limit`, `returned`,
-`has_more`, and `total`. An offset page adds `next_offset` only when more rows
-remain. A cursor page adds `next_cursor` instead and may retain fields needed to
-continue safely, such as `continuation_direction`, `selection`,
-`source_events_returned`, or `total_lower_bound`. Full output may additionally
-include `more_available` and provider diagnostics.
+Every answer of a list that can be paged keeps one `pagination` block at its
+root, at every detail level, including complete and empty pages. The five core
+fields are always `offset`, `limit`, `returned`, `has_more`, and `total`. An
+offset page adds `next_offset` only when more rows remain. A cursor page adds
+`next_cursor` instead and may retain fields needed to continue safely, such as
+`continuation_direction`, `selection`, `source_events_returned`, or
+`total_lower_bound`. Full output may additionally include `more_available` and
+provider diagnostics. An answer that is no page of a longer list, such as the
+newest candles, has no such block.
 
 `total` is an exact integer when the filtered collection is known before
 slicing. This includes catalogs, symbols and options collections, forecast
@@ -316,12 +318,13 @@ retain `count` in their route-specific DTO.
 Tools that accept a one-based `page` input convert it to the zero-based
 `pagination.offset` value.
 
-`trade_history` is the keyset-pagination exception: its default page size is
-20 (capped at 500), and `pagination.next_cursor` freezes the resolved UTC window plus the last
+`trade_get_open`, `trade_get_pending`, and `trade_history` continue with a cursor
+only; `offset` counts the rows of earlier pages. For `trade_history` the default
+page size is 20 (capped at 500), and `pagination.next_cursor` freezes the resolved UTC window plus the last
 history time/ticket key. Reuse that cursor with unchanged history filters and
 time controls. This avoids skips or duplicates when relative windows move or
 the account history changes between calls. Trade-history cursors expire after
-one hour; `offset` and `page` are not accepted by that tool. Cursors are opaque:
+one hour; `offset` and `page` are not accepted by these tools. Cursors are opaque:
 store and return the exact string rather than decoding it or depending on its
 representation.
 

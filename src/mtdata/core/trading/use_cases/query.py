@@ -747,6 +747,7 @@ def _run_trade_query_impl(
             pagination: Dict[str, Any] = {
                 "items": records,
                 "total_count": int(total_count),
+                "offset": int(total_count - remaining_count),
                 "limit": int(limit_value) if limit_value else None,
                 "has_more": has_more,
             }

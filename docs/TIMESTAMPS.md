@@ -267,7 +267,7 @@ Ambiguous individual ticks and nonexistent local times still fail normalization.
 Tick ranges with an end default to `last_n`. Each page is chronological, and
 the cursor moves toward older events (`continuation_direction=reverse`).
 Pass `--selection first_n` with a start and end for forward backfills.
-Full responses include pagination under `meta.request` and clock details under `meta.time`.
+Full responses include clock details under `meta.time`; `pagination` stays at the root.
 
 
 ### Pending-order expiration
