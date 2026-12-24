@@ -1099,18 +1099,10 @@ class TestMcpToolSchemas:
         assert "args" not in props
         assert "args" not in set(schema.get("required") or [])
         assert props["symbol"]["type"] == "string"
-        symbols_schema = props["symbols"]
-        symbols_array = next(
-            (
-                option
-                for option in symbols_schema.get("anyOf", [])
-                if option.get("type") == "array"
-            ),
-            symbols_schema,
-        )
-        assert symbols_array["minItems"] == 1
-        assert symbols_array["maxItems"] == 12
-        assert symbols_array["uniqueItems"] is True
+        assert [option["type"] for option in props["symbols"]["anyOf"]] == ["array", "string"]
+        assert props["symbols"]["minItems"] == 1
+        assert props["symbols"]["maxItems"] == 12
+        assert props["symbols"]["uniqueItems"] is True
         assert props["timeframe"]["type"] == "string"
         assert "wait_next_bar" not in props
         assert watch_for["type"] == "array"

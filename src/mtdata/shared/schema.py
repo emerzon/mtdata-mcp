@@ -492,6 +492,23 @@ def spell_timeframe(value: Any) -> Any:
     return name if name in TIMEFRAME_MAP else value
 
 
+def _with_commas(value: Any) -> Any:
+    if not isinstance(value, (list, tuple)):
+        return value
+    if not value:
+        raise ValueError("The list is empty. Name a symbol, or leave the argument out.")
+    return ",".join(map(str, value))
+
+
+def _as_list(value: Any) -> Any:
+    return [part.strip() for part in value.split(",") if part.strip()] if isinstance(value, str) else value
+
+
+# Callers name several symbols as a list or separated by commas. A tool gets the form that it works with.
+_ListOrText = Union[Annotated[List[str], Field(min_length=1)], str]
+SymbolsText = Annotated[str, BeforeValidator(_with_commas, json_schema_input_type=_ListOrText)]
+SymbolsList = Annotated[List[str], BeforeValidator(_as_list, json_schema_input_type=_ListOrText)]
+
 _TIMEFRAME_CHOICES = tuple(TIMEFRAME_MAP.keys())
 TimeframeLiteral = Annotated[Literal[_TIMEFRAME_CHOICES], BeforeValidator(spell_timeframe)]  # type: ignore
 AutoTimeframeLiteral = Union[TimeframeLiteral, Literal["auto"]]

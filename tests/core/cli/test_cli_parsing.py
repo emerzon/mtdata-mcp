@@ -1006,7 +1006,7 @@ class TestAddDynamicArguments:
         help_text = _strip_ansi(parser.format_help())
 
         assert "--symbols SYMBOLS" in help_text
-        assert "Comma-separated MT5 symbols" in help_text
+        assert "MT5 symbols to scan" in help_text
         assert parser.parse_args(["EURUSD", "GBPUSD"]).symbols == ["EURUSD", "GBPUSD"]
         assert (
             parser.parse_args(["--symbols", "EURUSD,GBPUSD"])._cli_option_symbols
@@ -2373,7 +2373,7 @@ class TestResolveParamKwargs:
             cmd_name=cmd_name,
         )
 
-        assert "MT5 symbols, separated by commas" in kwargs["help"]
+        assert "MT5 symbols, as a list or separated by commas" in kwargs["help"]
         assert "Spaces work like commas" in kwargs["help"]
         assert "Optional with --group" in kwargs["help"]
 

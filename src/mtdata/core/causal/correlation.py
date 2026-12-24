@@ -53,7 +53,7 @@ from mtdata.shared.constants import (
 )
 from mtdata.shared.output_contract import normalize_output_verbosity_detail
 from mtdata.shared.runtime_metadata import run_mt5_logged_operation
-from mtdata.shared.schema import DetailLiteral, TimeframeLiteral
+from mtdata.shared.schema import DetailLiteral, SymbolsText, TimeframeLiteral
 from mtdata.utils.mt5 import ensure_mt5_connection_or_raise, mt5
 
 logger = logging.getLogger("mtdata.core.causal")
@@ -373,7 +373,7 @@ def _build_correlation_summary(
 
 @mcp.tool()
 def correlation_matrix(  # noqa: C901
-    symbols: Optional[str] = None,
+    symbols: Optional[SymbolsText] = None,
     group: Optional[str] = None,
     timeframe: TimeframeLiteral = "H1",
     limit: Annotated[int, Field(ge=1)] = 50,

@@ -48,6 +48,7 @@ from ...shared.constants import (
 from ...shared.market_units import forex_points_per_pip
 from ...shared.schema import (
     DetailLiteral,
+    SymbolsText,
     TimeframeLiteral,
 )
 from ...shared.symbols import _alnum_upper
@@ -2810,7 +2811,7 @@ _MARKET_SCAN_PRESETS: Dict[str, Dict[str, Any]] = {
 
 @mcp.tool()
 def market_scan(  # noqa: C901
-    symbols: Optional[str] = None,
+    symbols: Optional[SymbolsText] = None,
     group: Optional[str] = None,
     preset: Optional[str] = None,
     limit: Annotated[int, Field(ge=1)] = 10,

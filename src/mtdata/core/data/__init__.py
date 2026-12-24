@@ -8,7 +8,7 @@ from mtdata.shared.execution_logging import run_logged_operation
 
 from ...services.data_service import fetch_candles, fetch_ticks
 from ...shared.constants import TIMEFRAME_SECONDS
-from ...shared.schema import DetailLiteral, TimeframeLiteral
+from ...shared.schema import DetailLiteral, SymbolsList, TimeframeLiteral
 from ...utils.mt5 import (
     ensure_mt5_connection_or_raise,
 )
@@ -552,7 +552,7 @@ def data_fetch_ticks(
 @mcp.tool()
 def wait_event(
     symbol: Optional[str] = None,
-    symbols: Optional[List[str]] = None,
+    symbols: Optional[SymbolsList] = None,
     *,
     timeframe: Optional[TimeframeLiteral] = None,
     max_wait_seconds: Optional[float] = None,

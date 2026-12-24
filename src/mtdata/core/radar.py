@@ -12,7 +12,7 @@ from mtdata.shared.execution_logging import run_logged_operation
 from mtdata.shared.output_contract import attach_success_guidance, build_pagination_meta
 from mtdata.shared.runtime_metadata import attach_mt5_source
 
-from ..shared.schema import DetailLiteral, TimeframeLiteral
+from ..shared.schema import DetailLiteral, SymbolsText, TimeframeLiteral
 from ..utils.time import format_datetime_utc, present
 from ._mcp_instance import mcp
 from .tool_calling import call_tool_sync_structured
@@ -73,10 +73,10 @@ RadarCaller = Callable[[str, Dict[str, Any]], Any]
 class MarketRadarRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    symbols: Optional[str] = Field(
+    symbols: Optional[SymbolsText] = Field(
         default=None,
         description=(
-            "Comma-separated watchlist. Omit to seed from broker majors, then "
+            "Watchlist, as a list or separated by commas. Omit to seed from broker majors, then "
             "top markets if none of those names exist."
         ),
     )

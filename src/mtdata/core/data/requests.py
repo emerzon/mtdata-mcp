@@ -24,6 +24,7 @@ from ...shared.schema import (
     DetailLiteral,
     IndicatorSpec,
     SimplifySpec,
+    SymbolsList,
     TimeframeLiteral,
     normalize_required_symbol,
     reject_removed_field,
@@ -862,7 +863,7 @@ class WaitEventRequest(_WaitAccountEventBase):
         ),
     )
     end_on: List[WaitBoundaryEventSpec] = Field(default_factory=list)
-    symbols: Optional[List[str]] = Field(
+    symbols: Optional[SymbolsList] = Field(
         default=None,
         min_length=1,
         max_length=WAIT_EVENT_MAX_SYMBOLS,

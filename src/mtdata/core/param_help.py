@@ -407,7 +407,7 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "--min-cycles."
     ),
     ("causal_discover_signals", "symbols"): (
-        "MT5 symbols, separated by commas (e.g. EURUSD,GBPUSD); one symbol "
+        "MT5 symbols, as a list or separated by commas (e.g. EURUSD,GBPUSD); one symbol "
         "auto-expands to its MT5 group. Optional with --group."
     ),
     ("trade_execution_quality", "side"): "Execution fill side filter: buy or sell.",
@@ -540,7 +540,7 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Historical bars per symbol used for causal tests."
     ),
     ("cointegration_test", "symbols"): (
-        "MT5 symbols, separated by commas (e.g. EURUSD,GBPUSD); one symbol auto-expands "
+        "MT5 symbols, as a list or separated by commas (e.g. EURUSD,GBPUSD); one symbol auto-expands "
         "to its MT5 group. Optional with --group. Pair order is ignored: each unordered pair uses the "
         "alphabetically first symbol as the Engle-Granger dependent (orientation_policy=canonical_symbol_order)."
     ),
@@ -556,17 +556,17 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Historical bars per symbol used for the correlation window."
     ),
     ("correlation_matrix", "symbols"): (
-        "MT5 symbols, separated by commas (e.g. EURUSD,GBPUSD); one symbol auto-expands "
+        "MT5 symbols, as a list or separated by commas (e.g. EURUSD,GBPUSD); one symbol auto-expands "
         "to its MT5 group. Optional with --group."
     ),
     ("cross_correlation", "symbols"): (
-        "MT5 symbols, separated by commas (e.g. EURUSD,GBPUSD)."
+        "MT5 symbols, as a list or separated by commas (e.g. EURUSD,GBPUSD)."
     ),
     ("market_scan", "symbols"): (
-        "Comma-separated MT5 symbols to scan. Optional with --group."
+        "MT5 symbols to scan, as a list or separated by commas. Optional with --group."
     ),
     ("market_relative_strength", "symbols"): (
-        "MT5 symbols to rank, separated by commas (e.g. EURUSD,GBPUSD). "
+        "MT5 symbols to rank, as a list or separated by commas (e.g. EURUSD,GBPUSD). "
         "Provide at least two symbols, use --group to rank "
         "an MT5 group, or omit both to rank the visible Market Watch universe. "
         "Use a homogeneous group when comparable peers are required."
@@ -869,7 +869,7 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "A duration wait with a symbol requires a non-empty watch_for."
     ),
     ("wait_event", "symbols"): (
-        "Basket of 1-12 trading symbols. Cannot be combined with symbol; omitted-symbol "
+        "Basket of 1-12 trading symbols, as a list or separated by commas. Cannot be combined with symbol; omitted-symbol "
         "watchers apply to every basket member, and explicitly named watcher symbols "
         "must belong to the basket."
     ),

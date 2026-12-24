@@ -146,3 +146,19 @@ def test_every_advice_names_an_argument_that_some_tool_has():
     advised = {meant.partition("=")[0] for choices in _KNOWN_AS.values() for meant in choices}
 
     assert advised <= names
+
+
+@pytest.mark.parametrize("tool, more", [
+    ("cointegration_test", {}), ("correlation_matrix", {}), ("causal_discover_signals", {}), ("market_scan", {}),
+    ("market_radar", {}), ("market_relative_strength", {}), ("cross_correlation", {"bootstrap_samples": 50}),
+    ("wait_event", {"max_wait_seconds": 0.1, "watch_for": [{"type": "price_touch_level", "level": 1e-9}], "json": True}),
+])
+def test_symbols_are_a_list_or_separated_by_commas(monkeypatch, tool, more):
+    """Seven tools refused a list, and wait_event refused the text."""
+    connect(monkeypatch, _mt5_stub)
+    names = ["XRPUSD", "BTCUSD"]
+    answers = [text_of(call(tool, symbols=symbols, **more)) for symbols in (names, "XRPUSD, BTCUSD")]
+
+    assert all("invalid_input" not in answer and "BTCUSD" in answer for answer in answers)
+    empty = call(tool, symbols=[], **more)
+    assert empty.isError and "symbol" in text_of(empty)

@@ -587,21 +587,7 @@ def _patch_wait_event_schema(schema: Dict[str, Any]) -> None:
 
     symbols_schema = params.get("symbols")
     if isinstance(symbols_schema, dict):
-        symbols_options = symbols_schema.get("anyOf")
-        if isinstance(symbols_options, list):
-            for option in symbols_options:
-                if isinstance(option, dict) and option.get("type") == "array":
-                    option["uniqueItems"] = True
-                    option["items"] = {
-                        "type": "string",
-                        "pattern": _NONBLANK_PATTERN,
-                    }
-        elif symbols_schema.get("type") == "array":
-            symbols_schema["uniqueItems"] = True
-            symbols_schema["items"] = {
-                "type": "string",
-                "pattern": _NONBLANK_PATTERN,
-            }
+        symbols_schema.update(uniqueItems=True, items={"type": "string", "pattern": _NONBLANK_PATTERN})
 
     params.pop("poll_interval_seconds", None)
     for keyword in ("if", "then", "else", "allOf"):
@@ -755,7 +741,7 @@ def _patch_cross_correlation_schema(schema: Dict[str, Any]) -> None:
     params, _required = _schema_params(schema)
     symbols = params.get("symbols")
     if isinstance(symbols, dict):
-        symbols["pattern"] = _TWO_COMMA_SEPARATED_TOKENS_PATTERN
+        symbols.update(pattern=_TWO_COMMA_SEPARATED_TOKENS_PATTERN, minItems=2, maxItems=2)
 
 
 def _patch_nonblank_symbols_schema(schema: Dict[str, Any]) -> None:

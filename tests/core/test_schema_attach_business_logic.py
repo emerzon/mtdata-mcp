@@ -315,15 +315,7 @@ def test_attach_schemas_to_tools_patches_wait_event_with_discriminated_watch_spe
     assert "default" not in candle_close["properties"]["type"]
     assert params["max_wait_seconds"]["minimum"] == 0.0
     assert "poll_interval_seconds" not in params
-    symbols_schema = params["symbols"]
-    symbols_array = next(
-        (
-            option
-            for option in symbols_schema.get("anyOf", [])
-            if option.get("type") == "array"
-        ),
-        symbols_schema,
-    )
+    symbols_array = params["symbols"]  # These keywords do not count for the other form, a text.
     assert symbols_array["minItems"] == 1
     assert symbols_array["maxItems"] == 12
     assert symbols_array["uniqueItems"] is True

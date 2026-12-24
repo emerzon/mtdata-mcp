@@ -31,6 +31,7 @@ from mtdata.shared.schema import (
     IncludeFinancing,
     SlippageBps,
     SpreadBps,
+    SymbolsText,
     TimeframeLiteral,
     normalize_optional_symbol,
     normalize_required_symbol,
@@ -532,7 +533,7 @@ class PortfolioRiskDecomposeRequest(BaseModel):
 
 class MarketRelativeStrengthRequest(BaseModel):
     as_of: Optional[str] = Field(None, description="Historical UTC cutoff; requires explicit symbols and excludes live quote/spread filters.")
-    symbols: Optional[str] = None
+    symbols: Optional[SymbolsText] = None
     group: Optional[str] = None
     universe: Literal["visible", "all"] = "visible"
     timeframe: TimeframeLiteral = "H1"
