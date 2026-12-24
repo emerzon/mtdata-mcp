@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Literal, Optional, Tuple, Union
 from ..utils.coercion import UNPARSED_BOOL, finite_real, parse_bool_like
 from .exceptions import BacktestRefused
 from .forecast_methods import get_forecast_method_names, get_method_param_names
+from .forecast_registry import PRETRAINED_METHODS
 from .volatility_catalog import GARCH_METHODS, VOLATILITY_METHODS, WINDOW_METHODS
 
 Params = Dict[str, Any]
@@ -98,7 +99,7 @@ _PRICE_SPACES: Dict[str, Space] = {
         "min_child_samples": _whole(20, 200, log=True),
     },
     **dict.fromkeys(("nhits", "nbeatsx", "tft", "patchtst"), _NEURAL),
-    **dict.fromkeys(("chronos_bolt", "chronos2", "timesfm", "timesfm3"), _CONTEXT),
+    **dict.fromkeys(PRETRAINED_METHODS, _CONTEXT),
 }
 _VOLATILITY_SPACES: Dict[str, Space] = {
     "ewma": {"lambda_": Range(0.9, 0.995)},

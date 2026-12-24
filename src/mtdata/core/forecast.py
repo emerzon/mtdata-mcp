@@ -204,10 +204,9 @@ def _forecast_payload_may_use_gpu(operation: str, payload: Dict[str, Any]) -> bo
         )
 
         if operation == "forecast_generate":
-            method = payload.get("method")
-            if _is_pretrained_gpu_request(payload):
-                method = method or "chronos2"
-            return forecast_method_may_use_gpu(method, payload.get("params"))
+            return _is_pretrained_gpu_request(payload) or forecast_method_may_use_gpu(
+                payload.get("method"), payload.get("params")
+            )
 
         if operation == "forecast_backtest_run":
             return forecast_methods_may_use_gpu(
@@ -1501,9 +1500,8 @@ def _forecast_list_library_models_impl(
             "models": model_rows,
             **availability_meta,
             "usage": [
-                "mtdata-cli forecast_generate SYMBOL --library pretrained --method chronos2",
-                "mtdata-cli forecast_generate SYMBOL --library pretrained --method timesfm",
-                "mtdata-cli forecast_generate SYMBOL --library pretrained --method timesfm3",
+                "mtdata-cli forecast_generate SYMBOL --method chronos3 --target-spec column=tick_volume",
+                "mtdata-cli forecast_generate SYMBOL --method chronos3 --params model_name=amazon/chronos-3-small",
             ],
         })
 
@@ -1613,7 +1611,7 @@ def _forecast_ci_method(item: Dict[str, Any]) -> Optional[str]:
         return "analog_quantile"
     if category in {"statsforecast", "sktime"}:
         return "provider_prediction_interval"
-    if method_name in {"chronos2", "chronos_bolt", "timesfm", "timesfm3"} or category == "pretrained":
+    if category == "pretrained":
         return "probabilistic_model_quantile"
     return None
 

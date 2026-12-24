@@ -74,7 +74,7 @@ forecast-foundation = [
     "torch>=2.13.0,<3",
     "pillow>=12.3.0",
     "accelerate>=1.14.0",
-    "chronos-forecasting>=2.3.1",
+    "chronos-forecasting>=3.0.0",
     "transformers>=5.15.1,<6",
     "huggingface-hub>=1.28.0,<2",
 ]
@@ -111,7 +111,7 @@ all = [
     "torch>=2.13.0,<3",
     "pillow>=12.3.0",
     "accelerate>=1.14.0",
-    "chronos-forecasting>=2.3.1",
+    "chronos-forecasting>=3.0.0",
     "transformers>=5.15.1,<6",
     "huggingface-hub>=1.28.0,<2",
     "timesfm[torch]>=3.0.1,<4",

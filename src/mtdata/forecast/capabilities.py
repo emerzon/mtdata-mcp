@@ -9,8 +9,6 @@ from .exceptions import ForecastError
 from .forecast_registry import ForecastRegistry, get_forecast_methods_data
 from .interface import ForecastCapabilityDescriptor
 
-_PRETRAINED_METHODS = {"chronos2", "chronos_bolt", "timesfm", "timesfm3"}
-
 _STATSFORECAST_MODEL_DESCRIPTIONS = {
     "ADIDA": "Adds up sparse demand over longer periods, forecasts the sums, and splits them again.",
     "ARCH": "Lets the variance of returns depend on the last shocks. Forecasts zero for the returns themselves.",
@@ -79,7 +77,7 @@ def _namespace_for_method(method_name: str, category: str) -> str:
         return "statsforecast"
     if method_norm.startswith("skt_") or category_norm == "sktime":
         return "sktime"
-    if method_norm in _PRETRAINED_METHODS or category_norm == "pretrained":
+    if category_norm == "pretrained":
         return "pretrained"
     if method_norm.startswith("mlf_") or category_norm in {"mlforecast", "ml", "machine_learning"}:
         return "mlforecast"
@@ -210,7 +208,8 @@ def _registered_descriptor(method_name: str, row: Dict[str, Any], category: str)
         selector_value=str(selector_value) if selector_value is not None else None,
         selector_mode=selector_mode,
         source="registry",
-        notes=attrs.get("notes"),
+        # Whose model it is, and whether its license limits what you may do with it.
+        notes=attrs.get("notes") or (row.get("description") if namespace == "pretrained" else None),
     )
 
 

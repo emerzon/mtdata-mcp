@@ -19,6 +19,9 @@ QUICK_METHODS = frozenset(
     {"naive", "drift", "seasonal_naive", "fourier_ols", "theta", "ses", "holt", "mc_gbm"}
 )
 
+# Models that need no training, only a download. The first one is the default among them.
+PRETRAINED_METHODS = ("chronos3", "chronos2", "chronos_bolt", "timesfm", "timesfm3")
+
 # Methods that can need seconds per forecast. The first three only do if the history
 # repeats every day.
 _SLOW_METHODS = frozenset({"sarima", "sf_autoarima", "skt_autoets", "statsforecast", "mlforecast", "sktime"})
@@ -121,10 +124,6 @@ METHOD_DESCRIPTIONS: Dict[str, str] = {
     "nhits": "NeuralForecast NHITS deep model for hierarchical interpolation forecasts.",
     "patchtst": "NeuralForecast PatchTST transformer model for patched time-series windows.",
     "tft": "NeuralForecast Temporal Fusion Transformer for multivariate sequence forecasts.",
-    "chronos2": "Chronos-2 pretrained foundation model for probabilistic time-series forecasts.",
-    "chronos_bolt": "Chronos Bolt pretrained foundation model for fast time-series forecasts.",
-    "timesfm": "TimesFM pretrained foundation model for long-context time-series forecasts.",
-    "timesfm3": "TimesFM 3.0 pretrained foundation model for univariate forecasts with optional covariates.",
 }
 
 _FORECAST_METHOD_MODULES = (
@@ -250,34 +249,6 @@ def _extract_description(cls: Any, fallback: str) -> str:
 
 
 @lru_cache(maxsize=1)
-def _check_chronos_runtime_support() -> Tuple[bool, List[str]]:
-    """Check Chronos presence without importing GPU-backed runtime modules.
-
-    Forecast metadata is requested by CLI/web UI/backtest defaults, so importing
-    Chronos here can import torch/torchao and initialize GPU state before a
-    Chronos forecast is actually requested. The adapter validates pipeline APIs
-    at execution time, where importing the runtime is expected.
-    """
-    try:
-        if _importlib_util.find_spec("chronos") is None:
-            return False, ["chronos-forecasting"]
-    except Exception:
-        return False, ["chronos-forecasting"]
-    return True, []
-
-
-@lru_cache(maxsize=1)
-def _check_timesfm3_runtime_support() -> Tuple[bool, List[str]]:
-    """TimesFM 3.0 lives in the timesfm>=3.0.1 distribution as the timesfm3 package."""
-    try:
-        if _importlib_util.find_spec("timesfm3") is None:
-            return False, ["timesfm>=3.0.1"]
-    except Exception:
-        return False, ["timesfm>=3.0.1"]
-    return True, []
-
-
-@lru_cache(maxsize=1)
 def _check_neuralforecast_runtime_support() -> Tuple[bool, List[str]]:
     """Check for the modern NeuralForecast API without importing torch."""
     try:
@@ -315,7 +286,6 @@ def _check_requirements(method: str, requires: List[str]) -> Tuple[bool, List[st
     module_name_overrides = {
         "scikit-learn": "sklearn",
         "chronos-forecasting": "chronos",
-        "chronos-forecasting>=2.0.0": "chronos",
         "python-dotenv": "dotenv",
     }
     for req in list(reqs):
@@ -336,21 +306,11 @@ def _check_requirements(method: str, requires: List[str]) -> Tuple[bool, List[st
             available = False
 
     extra_reqs: List[str] = []
-    if method in ("chronos_bolt", "chronos2"):
-        chronos_ok, chronos_reqs = _check_chronos_runtime_support()
-        if not chronos_ok:
-            available = False
-            extra_reqs.extend(chronos_reqs)
     if method in ("nhits", "nbeatsx", "tft", "patchtst"):
         neural_ok, neural_reqs = _check_neuralforecast_runtime_support()
         if not neural_ok:
             available = False
             extra_reqs.extend(neural_reqs)
-    if method == "timesfm3":
-        timesfm3_ok, timesfm3_reqs = _check_timesfm3_runtime_support()
-        if not timesfm3_ok:
-            available = False
-            extra_reqs.extend(timesfm3_reqs)
     for extra in extra_reqs:
         name = str(extra).strip()
         if not name or name in seen:
@@ -393,6 +353,7 @@ def is_slow_method(method: str) -> bool:
 
 
 __all__ = [
+    "PRETRAINED_METHODS",
     "QUICK_METHODS",
     'ForecastRegistry',
     'get_available_forecast_methods',

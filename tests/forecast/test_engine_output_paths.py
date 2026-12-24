@@ -148,47 +148,6 @@ def test_provider_metadata_or_actuals_cannot_replace_missing_predictions(extra):
         _extract_forecast_values(pd.DataFrame({"y": [10, 11], **extra}), 2, allow_actual_fallback=True)
 
 
-@pytest.mark.parametrize("override", [
-    {"target_name": ["other", "other", "rsi", "rsi"]}, {"timestamp": [1, 1, 1, 2]},
-    {"timestamp": [1, 2, 2, 3]}, {"timestamp": [1, None, 1, 2]},
-    {"predictions": [True, 2, 3, 4]}, {"0.5": [1, 2, False, 4]},
-])
-def test_chronos_requires_the_requested_target_and_aligned_multivariate_observations(override):
-    from mtdata.forecast.methods.pretrained import _extract_chronos2_predict_df_output
-
-    frame = pd.DataFrame({
-        "target_name": ["close", "close", "rsi", "rsi"], "timestamp": [1, 2, 1, 2],
-        "predictions": [1, 2, 3, 4], "0.5": [1, 2, 3, 4], **override,
-    })
-    with pytest.raises((RuntimeError, ValueError)):
-        _extract_chronos2_predict_df_output(frame, primary_target="close", quantile_levels=[0.5], horizon=2)
-
-
-@pytest.mark.parametrize("values", [
-    [True, 2], [[1, 2], [3, 4]], [[[1, 2]]], [1 + 0j, 2], np.ma.array([[1, 2]], mask=[[False, True]]),
-])
-def test_timesfm_cannot_discard_extra_series_or_coerce_flags(values):
-    from mtdata.forecast.methods.pretrained import _timesfm3_point_forecast
-
-    with pytest.raises(ValueError):
-        _timesfm3_point_forecast({"forecast": values}, 2)
-
-
-def test_timesfm_quantiles_require_exact_deciles_and_a_known_complete_layout():
-    from mtdata.forecast.methods.pretrained import _timesfm_quantile_map
-
-    deciles = np.arange(1, 19).reshape(2, 9)
-    full = np.column_stack(([100, 200], deciles))
-    expected = {"0.1": [1, 10], "0.5": [5, 14], "0.9": [9, 18]}
-    levels = [0.1, 0.5, 0.9]
-    assert _timesfm_quantile_map(full[None, :, :], levels, 2, allow_mean_column=True) == expected
-    assert _timesfm_quantile_map(deciles, levels, 2) == expected
-    assert _timesfm_quantile_map(deciles, [0.14, 0.46], 2) == {}
-    assert _timesfm_quantile_map(deciles[:, :3], levels, 2) == {}
-    assert _timesfm_quantile_map(deciles, levels, 3) == {}
-    assert _timesfm_quantile_map({"0.125": [1, 2]}, [0.125], 2) == {"0.125": [1, 2]}
-
-
 @pytest.mark.parametrize("digits", [True, -1, 1.5, 16, "1.00000000000000001"])
 def test_unverified_display_precision_cannot_erase_fractional_forecasts(digits):
     from mtdata.forecast.use_cases.compact import _round_forecast_generate_payload

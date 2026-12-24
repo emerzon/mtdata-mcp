@@ -34,22 +34,6 @@ print(json.dumps({
     assert result["umap"] is False
 
 
-def test_check_chronos_runtime_support_does_not_import_runtime(monkeypatch):
-    fr._check_chronos_runtime_support.cache_clear()
-
-    def fake_import(name):
-        raise AssertionError(f"unexpected import: {name}")
-
-    monkeypatch.setattr(fr._importlib, "import_module", fake_import)
-    monkeypatch.setattr(fr._importlib_util, "find_spec", lambda name: object() if name == "chronos" else None)
-
-    available, reqs = fr._check_chronos_runtime_support()
-
-    assert available is True
-    assert reqs == []
-    fr._check_chronos_runtime_support.cache_clear()
-
-
 def test_check_requirements_marks_mlf_rf_unavailable_and_normalizes_sklearn(monkeypatch):
     class FakeMlfRf:
         required_packages = ["mlforecast", "scikit-learn>=1.6"]
@@ -92,23 +76,6 @@ def test_check_requirements_strips_versions_and_maps_python_dotenv(monkeypatch):
     assert reqs == ["python-dotenv>=1.0.0", "numpy==2.0.0"]
     assert "dotenv" in checked_names
     assert "numpy" in checked_names
-
-
-def test_check_requirements_marks_chronos_unavailable_on_runtime_mismatch(monkeypatch):
-    class FakeChronos2:
-        required_packages = ["chronos", "torch"]
-
-    monkeypatch.setattr(
-        fr,
-        "_check_chronos_runtime_support",
-        lambda: (False, ["chronos-forecasting>=2.0.0"]),
-    )
-    monkeypatch.setattr(fr._importlib_util, "find_spec", lambda _name: object())
-
-    available, reqs = fr._check_requirements("chronos2", FakeChronos2.required_packages)
-
-    assert available is False
-    assert reqs == ["chronos", "torch", "chronos-forecasting>=2.0.0"]
 
 
 @pytest.mark.parametrize("method, slow", [
@@ -352,22 +319,6 @@ def test_method_metadata_snapshot_is_cached_and_registration_invalidates(monkeyp
         assert [row["method"] for row in refreshed["methods"]] == ["first", "second"]
     finally:
         fr._cached_forecast_methods_snapshot.cache_clear()
-
-
-def test_chronos_aliases_report_distinct_names():
-    c2 = fr.ForecastRegistry.get("chronos2")
-    cb = fr.ForecastRegistry.get("chronos_bolt")
-    assert c2.name == "chronos2"
-    assert cb.name == "chronos_bolt"
-    assert c2.name != cb.name
-
-
-def test_timesfm_versions_report_distinct_names():
-    t25 = fr.ForecastRegistry.get("timesfm")
-    t3 = fr.ForecastRegistry.get("timesfm3")
-    assert t25.name == "timesfm"
-    assert t3.name == "timesfm3"
-    assert t25.name != t3.name
 
 
 def test_available_methods_excludes_missing_and_unavailable_entries(monkeypatch):

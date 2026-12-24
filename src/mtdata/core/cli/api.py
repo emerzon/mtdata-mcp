@@ -1463,14 +1463,13 @@ def _build_epilog(functions: Dict[str, ToolInfo]) -> str:
         f"  {CLI_PROGRAM} forecast_generate EURUSD --library native --method theta --timeframe H1 --horizon 24"
     )
     lines.append("")
-    lines.append("  # Foundation model (Chronos-2) with covariates")
+    lines.append("  # Volume, with a pretrained model that also knows the hour and the weekday")
     lines.append(
-        f"  {CLI_PROGRAM} forecast_generate BTCUSD --library pretrained --method chronos2 --timeframe H1 --horizon 12 \\"
+        f"  {CLI_PROGRAM} forecast_generate BTCUSD --method chronos3 --timeframe H1 --horizon 12 \\"
     )
     lines.append(
-        '    --features "include=open,high future_covariates=hour,dow,is_holiday" \\'
+        '    --target-spec column=tick_volume --features "future_covariates=hour,dow" --json'
     )
-    lines.append("    --json")
     lines.append("")
     lines.append("  # Would a forecast method have been better than guessing?")
     lines.append(

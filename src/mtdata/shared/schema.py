@@ -745,6 +745,7 @@ _FALLBACK_FORECAST_METHODS: Tuple[str, ...] = (
     "mlf_lightgbm",
     "statsforecast",
     "sktime",
+    "chronos3",
     "chronos2",
     "chronos_bolt",
     "timesfm",

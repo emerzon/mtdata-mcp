@@ -85,14 +85,13 @@ def test_pretrained_capabilities_include_registry_backed_read_surface_metadata()
     assert [str(row.get("method")) for row in rows] == sorted(str(row.get("method")) for row in rows)
 
     by_method = {str(row.get("method")): row for row in rows}
-    assert by_method["chronos2"]["requires"] == ["chronos-forecasting>=2.0.0", "torch"]
-    assert by_method["chronos2"]["params"][0]["name"] == "model_name"
-    assert "amazon/chronos-2" in by_method["chronos2"]["notes"]
-    assert "amazon/chronos-bolt-base" in by_method["chronos_bolt"]["notes"]
-    assert by_method["timesfm"]["requires"] == ["timesfm", "torch"]
-    assert "PyPI" in by_method["timesfm"]["notes"]
+    assert by_method["chronos3"]["requires"] == ["chronos-forecasting>=3.0.0", "torch"]
+    assert by_method["chronos3"]["params"][0]["name"] == "model_name"
+    assert "amazon/chronos-3" in by_method["chronos3"]["params"][0]["description"]
+    assert "Amazon" in by_method["chronos3"]["notes"]
     assert by_method["timesfm3"]["requires"] == ["timesfm>=3.0.1", "torch"]
-    assert "non-commercial" in by_method["timesfm3"]["notes"]
+    # Licenses that limit what you may do with the weights.
+    assert "research only" in by_method["timesfm3"]["notes"]
 
 
 def test_explicit_library_rejects_foreign_method_aliases():

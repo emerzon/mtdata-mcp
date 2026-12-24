@@ -8,9 +8,9 @@ Usage::
 
     from mtdata.forecast.model_cache import model_cache
 
-    model = model_cache.get_or_load(
-        key="chronos-t5-small/cpu",
-        loader=lambda: load_chronos_model("small", device="cpu"),
+    model, how = model_cache.get_or_load(
+        key="chronos:amazon/chronos-3-mini:cpu",
+        loader=lambda: BaseChronosPipeline.from_pretrained("amazon/chronos-3-mini", device_map="cpu"),
     )
 """
 

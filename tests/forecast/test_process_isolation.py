@@ -45,6 +45,11 @@ def test_should_isolate_gpu_forecast_by_default(monkeypatch):
         "forecast_generate",
         {"library": "pretrained", "method": "chronos2", "params": {}},
     )
+    # Without a method, the library picks one of its own.
+    assert core_forecast._should_isolate_forecast_operation(
+        "forecast_generate",
+        {"library": "pretrained", "method": "ensemble", "params": {}},
+    )
     assert not core_forecast._should_isolate_forecast_operation(
         "forecast_generate",
         {"library": "native", "method": "theta", "params": {}},

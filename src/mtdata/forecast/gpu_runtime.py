@@ -6,20 +6,11 @@ import sys
 import warnings
 from typing import Any, Iterable, Mapping
 
+from .forecast_registry import PRETRAINED_METHODS
+
 logger = logging.getLogger(__name__)
 
-GPU_BACKED_FORECAST_METHODS = frozenset(
-    {
-        "chronos2",
-        "chronos_bolt",
-        "timesfm",
-        "timesfm3",
-        "nhits",
-        "nbeatsx",
-        "tft",
-        "patchtst",
-    }
-)
+GPU_BACKED_FORECAST_METHODS = frozenset({*PRETRAINED_METHODS, "nhits", "nbeatsx", "tft", "patchtst"})
 
 
 def _method_tokens(value: Any) -> list[str]:

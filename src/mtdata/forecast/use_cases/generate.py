@@ -14,7 +14,7 @@ from mtdata.forecast.exceptions import (
     raise_if_error_result,
 )
 from mtdata.forecast.forecast import execute_forecast as _forecast_impl
-from mtdata.forecast.forecast_registry import ForecastRegistry
+from mtdata.forecast.forecast_registry import PRETRAINED_METHODS, ForecastRegistry
 from mtdata.forecast.forecast_validation import (
     find_forecast_method_row,
     forecast_method_resolution_error,
@@ -50,8 +50,6 @@ from mtdata.shared.execution_logging import (
 )
 
 logger = logging.getLogger("mtdata.forecast.use_cases")
-
-_PRETRAINED_FORECAST_METHODS = ("chronos2", "chronos_bolt", "timesfm", "timesfm3")
 
 
 def _forecast_method_dependency_or_unknown_error(
@@ -192,7 +190,7 @@ def run_forecast_generate(  # noqa: C901
             elif lib == "sktime":
                 resolved_method = "sktime"
             elif lib == "pretrained":
-                resolved_method = method or "chronos2"
+                resolved_method = method or PRETRAINED_METHODS[0]
             elif lib == "mlforecast":
                 resolved_method = "mlforecast"
             else:
@@ -217,15 +215,15 @@ def run_forecast_generate(  # noqa: C901
                 resolved_method = "sktime"
                 params.setdefault("estimator", dotted)
         elif lib == "pretrained":
-            if method and method.strip().lower() not in _PRETRAINED_FORECAST_METHODS:
+            if method and method.strip().lower() not in PRETRAINED_METHODS:
                 raise ForecastError(
                     _library_method_error(
                         library="pretrained",
                         method=method,
-                        valid_methods=_PRETRAINED_FORECAST_METHODS,
+                        valid_methods=PRETRAINED_METHODS,
                     )
                 )
-            resolved_method = method or "chronos2"
+            resolved_method = method or PRETRAINED_METHODS[0]
         elif lib == "mlforecast":
             if not method:
                 raise ForecastError("method is required for library=mlforecast")

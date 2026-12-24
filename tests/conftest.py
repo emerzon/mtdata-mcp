@@ -78,7 +78,7 @@ _DEFAULT_MT5_STUB = sys.modules.setdefault("MetaTrader5", _make_mt5_stub())
 def _clear_scipy_lru_cache():
     """Clear scipy's _issubclass_fast LRU cache.
 
-    test_pretrained_coverage.py injects a fake ``torch`` module.  scipy's
+    test_pretrained_models.py injects a fake ``torch`` module.  scipy's
     ``_issubclass_fast`` is decorated with ``@lru_cache`` and caches lookups
     against ``sys.modules["torch"]``.  If the cache entry is created while
     the fake module is installed, later tests that pass real numpy arrays
