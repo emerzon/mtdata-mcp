@@ -39,7 +39,7 @@ Root probes (`/`, `/health`, `/ready`) are listed when the UI surfaces them.
 | `/api/v1/trade-ideas` | POST | used | Idea panel | Preview-only compose; draws TP/SL/entry on the chart. |
 | `/api/v1/tools` | GET | used | Tools runner catalog | Compact paginated MCP tool index + surface meta |
 | `/api/v1/tools/{name}` | GET | used | Tools runner detail | Parameter field descriptors |
-| `/api/v1/tools/{name}/invoke` | POST | used | Tools runner run | Mutation tools require `confirm=true` |
+| `/api/v1/tools/{name}/invoke` | POST | used | Tools runner run | Tools that change something need the token, and a live run also `dry_run=false` and `confirm=true` |
 
 Full MCP tool → UI surface matrix: [WEBUI_TOOL_COVERAGE.md](WEBUI_TOOL_COVERAGE.md).
 

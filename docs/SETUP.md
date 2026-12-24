@@ -382,7 +382,7 @@ Web UI / API configuration:
 - `WEBAPI_HOST` (default `127.0.0.1`)
 - `WEBAPI_PORT` (default `8000`)
 - `WEBAPI_ALLOW_REMOTE=1` to permit a non-loopback bind
-- `WEBAPI_AUTH_TOKEN` to require `Authorization: Bearer <token>` or `X-API-Key: <token>` on API requests
+- `WEBAPI_AUTH_TOKEN` to require `Authorization: Bearer <token>` or `X-API-Key: <token>` on API requests (only the Bearer form for calls that can change something)
 - `CORS_ORIGINS` with explicit origins only (wildcard `*` is rejected when credentials are enabled)
 - `WEBUI_DIST_DIR` to override the built UI directory (default `webui/dist`; run `mtdata-webapi` from the repository root or set an absolute path)
 

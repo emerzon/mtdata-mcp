@@ -6,7 +6,7 @@ Local HTTP access to mtdata for dashboards, notebooks, scripts, and apps — and
 
 If you want to *use* the website, start at [WEBUI.md](WEBUI.md). This page is the route reference.
 
-Dedicated chart routes (`/history`, `/forecast/price`, …) are a focused research subset. The Tools invoke path (`POST /api/v1/tools/{name}/invoke`) can run almost the full CLI/MCP catalog. Tune jobs stay CLI/MCP-only. A `trade_*` invocation is live-capable only when the wrapper has `"confirm": true` and its `arguments` set `"dry_run": false`.
+Dedicated chart routes (`/history`, `/forecast/price`, …) are a focused research subset. The Tools invoke path (`POST /api/v1/tools/{name}/invoke`) can run almost the full CLI/MCP catalog. Tune jobs stay CLI/MCP-only. An order goes out only if the request carries the token, the wrapper has `"confirm": true`, and its `arguments` set `"dry_run": false`.
 
 **Base URL:** `http://localhost:8000` (default)
 
@@ -103,9 +103,25 @@ Security checklist for remote access:
 - Use explicit `CORS_ORIGINS`; do not rely on browser defaults.
 - Treat API access as sensitive because endpoints can expose account, symbol, and market context from the running MT5 terminal.
 
+### Open without a token
+
+These addresses answer everybody who can reach the server, also if a token is
+set. They show nothing of your account.
+
+| Address | What it shows |
+|---------|---------------|
+| `/`, `/health` | That the server runs. |
+| `/ready` | Whether it reaches MetaTrader. |
+| `/app/` | The chart workspace. Its requests for data need the token. |
+| `/docs`, `/redoc`, `/openapi.json` | All routes with their parameters. |
+
+`/docs` is a page on which you can also try the routes: open
+`http://127.0.0.1:8000/docs`, and enter a token with **Authorize**. The browser
+loads parts of that page from the internet.
+
 ## Response Style
 
-Responses are JSON. Most endpoints return compact, UI-oriented payloads rather than the full CLI/MCP output contract. Use the `detail=full` request parameter for richer historical rows or method diagnostics. When a successful Web API wrapper echoes that choice, the response field is `detail_level`; `detail` is not overloaded as both a verbosity string and an error container.
+Responses are JSON. Most endpoints return compact, UI-oriented payloads rather than the full CLI/MCP output contract. Use the `detail=full` request parameter for richer historical rows or method diagnostics. The catalogs `/methods`, `/models`, and `/tools` name the chosen level in `detail_level`.
 
 Every response includes `X-Request-ID`. Clients may supply a log-safe identifier
 in the same request header (1–128 letters, digits, `.`, `_`, `:`, or `-`); the
@@ -198,7 +214,8 @@ Fetch OHLCV candles for a symbol.
 
 #### `GET /api/tick`
 Get the latest quote using the same compact schema as `market_ticker`, including
-mid/spread, ISO and epoch timestamps, and the `usable_for_live_trading` gate.
+mid/spread, its `time`, and the `usable_for_live_trading` gate. `detail=full` adds
+`time_epoch`, the time in seconds.
 Healthy freshness telemetry is omitted; stale, closed, locked, or conflicting
 quotes carry structured `warnings`.
 Unavailable FX `last` and volume values are omitted rather than represented as zero.

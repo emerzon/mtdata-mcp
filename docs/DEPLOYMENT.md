@@ -8,7 +8,7 @@ use [SETUP.md](SETUP.md#running-mtdata). User tours: [MCP.md](MCP.md) · [WEBUI.
 
 **Related:** [Setup (run modes)](SETUP.md#running-mtdata) · [Env vars](ENV_VARS.md#mcp-server) · [Web API](WEB_API.md) · [Trading safety](TRADING_SAFETY.md)
 
-> **Safety:** An MCP service exposes the full CLI tool surface, including `trade_*` on the MT5 account that is logged in. The Web API’s dedicated chart routes stay research-oriented, but `POST /api/v1/tools/{name}/invoke` can run the same catalog — including `trade_place`, `trade_modify`, and `trade_close` — when the client sends `confirm=true`. Those tools still default to dry-run preview. Bind either service to loopback, require an auth token, prefer a demo account, and read [TRADING_SAFETY.md](TRADING_SAFETY.md). See [Security hardening](#security-hardening).
+> **Safety:** An MCP service exposes the full CLI tool surface, including `trade_*` on the MT5 account that is logged in. The Web API’s dedicated chart routes stay research-oriented, but `POST /api/v1/tools/{name}/invoke` can run the same catalog, including `trade_place`, `trade_modify`, and `trade_close`. Calls of these tools need the token as a Bearer header and are previews. A real order also needs `dry_run=false` and `confirm=true`. Bind either service to loopback, require an auth token, prefer a demo account, and read [TRADING_SAFETY.md](TRADING_SAFETY.md). See [Security hardening](#security-hardening).
 
 ---
 
@@ -79,8 +79,11 @@ mtdata-sse                 # or: mtdata-streamable-http / mtdata-webapi
 Then, from another terminal:
 
 ```powershell
-# Web API readiness (returns {"service":"mtdata-webui","status":"ok"})
+# The Web API runs (returns {"service":"mtdata-webui","status":"ok"})
 curl http://127.0.0.1:8001/health
+
+# The Web API reaches MetaTrader (HTTP 200, or 503 if not)
+curl http://127.0.0.1:8001/ready
 
 # MCP SSE endpoint is reachable (streams events; Ctrl+C to stop)
 $env:MCP_AUTH_TOKEN = "change-me"
@@ -178,7 +181,7 @@ protocol endpoint.
 ## Security hardening
 
 - **Stay on loopback** (`127.0.0.1`) unless you truly need remote access. Non-loopback binds require `FASTMCP_ALLOW_REMOTE=1` / `WEBAPI_ALLOW_REMOTE=1` **and** an auth token.
-- **Always set a token** — `MCP_AUTH_TOKEN` (SSE/streamable-HTTP) and `WEBAPI_AUTH_TOKEN` (Web API). Clients then send `Authorization: Bearer <token>` or `X-API-Key: <token>`.
+- **Always set a token** — `MCP_AUTH_TOKEN` (SSE/streamable-HTTP) and `WEBAPI_AUTH_TOKEN` (Web API). Clients then send `Authorization: Bearer <token>` or `X-API-Key: <token>`. Web API calls that can change something, such as orders and trainings, accept the Bearer form only. A few addresses stay [open without a token](WEB_API.md#open-without-a-token).
 - For the bundled Web UI, enter `WEBAPI_AUTH_TOKEN` through the toolbar's **Auth** control. The value remains in memory for that tab only and is not persisted.
 - **Pin CORS** — set `CORS_ORIGINS` to explicit origins. A wildcard `*` is rejected when credentials are enabled.
 - **Firewall** — if you expose a non-loopback port, restrict it to trusted source IPs.
