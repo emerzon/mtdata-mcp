@@ -1114,9 +1114,10 @@ def _run_registered_forecast_method(
             if model_cache == "reuse" and not storable:
                 metadata["warnings"] = [*(metadata.get("warnings") or []), f"The model could not be stored: {_UMAP}."]
             if model is not None:
+                training = "background_training" if async_mode else "synchronous_training"
                 metadata["model_info"] = {
                     "model_id": model.model_id,
-                    "source": "synchronous_training" if new_bars is None else "model_store",
+                    "source": training if new_bars is None else "model_store",
                     "reuse_policy": "live_latest_artifact" if goes_on else "exact_training_anchor",
                     "trained_at": format_epoch_utc(model.created_at),
                     "training_end": training_end(model),

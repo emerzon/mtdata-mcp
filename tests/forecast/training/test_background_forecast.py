@@ -41,7 +41,8 @@ def test_job_answers_like_the_request_would_have_without_waiting(tools, market, 
 
 
 def test_fitting_model_answers_at_once(tools):
-    tools.wait(task_id=tools.train(method="made_up")["task_id"])
+    job = tools.wait(task_id=tools.generate(method="made_up", async_mode=True)["task_id"])
+    assert job["forecast_answer"]["model_info"]["source"] == "background_training"
     answer = tools.generate(method="made_up", async_mode=True)
     assert answer["model_info"]["source"] == "model_store"
     assert "task_id" not in answer
