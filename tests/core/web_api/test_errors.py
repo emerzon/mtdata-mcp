@@ -5,7 +5,9 @@ from unittest.mock import Mock
 
 import pytest
 
+from mtdata.bootstrap.tools import bootstrap_tools
 from mtdata.core import web_api, web_api_tools
+from mtdata.core._mcp_tools import get_tool_functions
 from mtdata.core.web_api_errors import http_status_for_error
 from mtdata.forecast.exceptions import ForecastError
 from mtdata.utils.denoise import DenoiseCausalityError
@@ -78,6 +80,15 @@ def test_a_closed_terminal_is_no_mistake_in_the_request(broker, client, path):
     response = client.get("/api/v1/instruments") if path == "/instruments" else _ask(client, path)
     assert (response.status_code, response.json()["error_code"]) == (503, "mt5_connection_error"), response.text
     assert "Failed to connect to MetaTrader5" in response.json()["error"]
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_a_closed_terminal_has_the_same_code_for_assistants_and_on_the_cli(broker, tool):
+    """Nine tools let the exception through, and only the Web API knew what it means."""
+    bootstrap_tools()
+    broker.up = False
+    answer = get_tool_functions()[tool](symbol="BTCUSD", **TOOLS[tool], json=True)
+    assert (answer["success"], answer["error_code"]) == (False, "mt5_connection_error")
 
 
 @pytest.mark.parametrize(("failure", "status", "code"), [

@@ -416,6 +416,8 @@ def test_normalize_error_payload_preserves_guidance_for_canonical_invalid_date()
 @pytest.mark.parametrize(("error", "code", "expected"), [
     ("Symbol 'NOPE' was not found in MT5. Use symbols_list.", "history_unavailable", "symbol_not_found"),
     ("Failed to connect to MetaTrader5. Ensure MT5 terminal is running.", None, "mt5_connection_error"),
+    ("Failed to connect to MetaTrader5. Ensure MT5 terminal is running.", "tool_execution_error", "mt5_connection_error"),
+    ("The order was sent. Failed to connect to MetaTrader5.", "protection_not_verified", "protection_not_verified"),
     ("The terminal still loads bars.", "history_unavailable", "history_unavailable"),
 ])
 def test_the_text_names_the_cause_that_the_code_leaves_open(error, code, expected):
