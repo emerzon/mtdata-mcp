@@ -73,5 +73,6 @@ def test_a_flat_account_has_an_empty_page(terminal, name):
 
     answer = json_answer(name)
 
+    page = answer["pagination"]
     assert answer["items"] == []
-    assert (answer["pagination"]["returned"], answer["pagination"]["has_more"], answer["pagination"]["total"]) == (0, False, 0)
+    assert (page["returned"], page["has_more"], page["total"]) == (0, False, 0)

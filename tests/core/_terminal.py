@@ -107,12 +107,21 @@ class Terminal(ModuleType):
 
     def _position(self, ticket, symbol, side, volume, price, *, sl=0.0, tp=0.0, magic=0, comment=""):
         at = int(self.opened) - 7_200
-        return Position(ticket, at, at * 1000, at, at * 1000, side, magic, ticket, 3, volume, price, sl, tp, price, -0.42, 0.0, symbol, comment, "")
+        return Position(
+            ticket, at, at * 1000, at, at * 1000, side, magic, ticket, 3, volume, price, sl, tp, price, -0.42, 0.0,
+            symbol, comment, "",
+        )
 
-    def _order(self, ticket, symbol, kind, volume, price, *, sl=0.0, tp=0.0, stop_limit=0.0, magic=0, comment="", done=0, state=1, position=0):
+    def _order(
+        self, ticket, symbol, kind, volume, price, *,
+        sl=0.0, tp=0.0, stop_limit=0.0, magic=0, comment="", done=0, state=1, position=0,
+    ):
         at = done or int(self.opened) - 600
         left = 0.0 if done else volume
-        return Order(ticket, at, at * 1000, done, done * 1000, 0, kind, 0, 1, state, magic, position, 0, 3, volume, left, price, sl, tp, price, stop_limit, symbol, comment, "")
+        return Order(
+            ticket, at, at * 1000, done, done * 1000, 0, kind, 0, 1, state, magic, position, 0, 3, volume, left,
+            price, sl, tp, price, stop_limit, symbol, comment, "",
+        )
 
     def _trade_the_past(self) -> None:
         self.deals, self.past_orders = [], []
@@ -134,7 +143,9 @@ class Terminal(ModuleType):
                     ticket, order, at, at * 1000, kind, leg, magic, 60_000 + trade, reason, volume, price,
                     -3.5 * volume, 0.0, profit, 0.0, symbol, "", "",
                 ))
-                self.past_orders.append(self._order(order, symbol, kind, volume, price, magic=magic, done=at, state=4, position=60_000 + trade))
+                self.past_orders.append(self._order(
+                    order, symbol, kind, volume, price, magic=magic, done=at, state=4, position=60_000 + trade,
+                ))
 
     def initialize(self, *_args, **_kwargs): return True
     def login(self, *_args, **_kwargs): return True
@@ -143,16 +154,21 @@ class Terminal(ModuleType):
     def version(self): return (500, 5000, "1 Jan 2026")
 
     def terminal_info(self):
-        return SimpleNamespace(connected=self.connected, trade_allowed=True, tradeapi_disabled=False, maxbars=100_000, name="MetaTrader 5", path="", data_path="")
+        return SimpleNamespace(
+            connected=self.connected, trade_allowed=True, tradeapi_disabled=False, maxbars=100_000,
+            name="MetaTrader 5", path="", data_path="",
+        )
 
     def account_info(self):
         profit = sum(position.profit for position in self.positions_get())
         margin = sum(self.order_calc_margin(p.type, p.symbol, p.volume, p.price_open) for p in self.positions)
         equity = 10_000.0 + profit
         return SimpleNamespace(
-            login=1001, trade_mode=0, leverage=30, limit_orders=200, margin_so_mode=0, trade_allowed=True, trade_expert=True, margin_mode=2,
-            currency_digits=2, fifo_close=False, balance=10_000.0, credit=0.0, profit=profit, equity=equity, margin=margin, margin_free=equity - margin,
-            margin_level=equity / margin * 100.0, margin_so_call=90.0, margin_so_so=50.0, name="Test", server="Fake-Demo", currency="USD", company="Fake Broker",
+            login=1001, name="Test", server="Fake-Demo", company="Fake Broker", currency="USD", currency_digits=2,
+            trade_mode=0, margin_mode=2, leverage=30, limit_orders=200, fifo_close=False,
+            trade_allowed=True, trade_expert=True, balance=10_000.0, credit=0.0, profit=profit, equity=equity,
+            margin=margin, margin_free=equity - margin, margin_level=equity / margin * 100.0,
+            margin_so_mode=0, margin_so_call=90.0, margin_so_so=50.0,
         )
 
     def symbol_info(self, symbol):
@@ -162,13 +178,18 @@ class Terminal(ModuleType):
         point = 10.0 ** -digits
         day = self._rates(symbol, TIMEFRAME_MAP["D1"])
         return SimpleNamespace(
-            name=symbol, path=f"Crypto\\{symbol}", description=symbol, visible=True, select=True, custom=False, digits=digits, point=point, spread=8, spread_float=True,
-            trade_mode=4, trade_calc_mode=0, trade_exemode=2, trade_tick_size=point, trade_contract_size=contract, chart_mode=0, currency="USD",
-            trade_tick_value=point * contract, trade_tick_value_profit=point * contract, trade_tick_value_loss=point * contract, trade_stops_level=0, trade_freeze_level=0,
-            volume_min=0.01, volume_max=200.0, volume_step=0.01, volume_limit=0.0, currency_base=symbol[:3], currency_profit="USD", currency_margin="USD",
-            swap_mode=1, swap_long=-6.3, swap_short=2.1, swap_rollover3days=3, filling_mode=3, order_mode=127, expiration_mode=15, margin_initial=0.0,
-            margin_maintenance=0.0, margin_hedged=contract, time=int(time.time()), bid=price, ask=round(price + 8 * point, digits), last=0.0, volume=0, volume_real=0.0,
-            session_open=float(day["open"][-1]), session_close=float(day["close"][-2]), session_deals=0, ticks_bookdepth=0, start_time=0, expiration_time=0,
+            name=symbol, path=f"Crypto\\{symbol}", description=symbol, visible=True, select=True, custom=False,
+            currency="USD", currency_base=symbol[:3], currency_profit="USD", currency_margin="USD", chart_mode=0,
+            digits=digits, point=point, spread=8, spread_float=True,
+            trade_mode=4, trade_calc_mode=0, trade_exemode=2, trade_contract_size=contract, trade_tick_size=point,
+            trade_tick_value=point * contract, trade_tick_value_profit=point * contract,
+            trade_tick_value_loss=point * contract, trade_stops_level=0, trade_freeze_level=0,
+            volume_min=0.01, volume_max=200.0, volume_step=0.01, volume_limit=0.0,
+            swap_mode=1, swap_long=-6.3, swap_short=2.1, swap_rollover3days=3,
+            filling_mode=3, order_mode=127, expiration_mode=15, start_time=0, expiration_time=0,
+            margin_initial=0.0, margin_maintenance=0.0, margin_hedged=contract,
+            time=int(time.time()), bid=price, ask=round(price + 8 * point, digits), last=0.0, volume=0, volume_real=0.0,
+            session_open=float(day["open"][-1]), session_close=float(day["close"][-2]), session_deals=0, ticks_bookdepth=0,
         )
 
     def symbols_get(self, *_args, **_kwargs): return tuple(map(self.symbol_info, MARKETS))
@@ -228,18 +249,22 @@ class Terminal(ModuleType):
         share = np.clip((at - bars["time"][row]) / step, 0.0, 1.0)
         digits = MARKETS[symbol][1]
         ticks = np.zeros(len(at), dtype=TICK_TYPE)
+        quoted = time.time() - self.quote_age
+        newest = at > quoted - 60 // TICKS_PER_MINUTE - 1  # has the prices of the quote
         ticks["bid"] = (bars["open"][row] * (1.0 - share) + bars["close"][row] * share).round(digits)
-        ticks["ask"] = (ticks["bid"] + (8 + at // 5 % 4) * 10.0 ** -digits).round(digits)
+        ticks["bid"][newest] = MARKETS[symbol][0]
+        ticks["ask"] = (ticks["bid"] + np.where(newest, 8, 8 + at // 5 % 4) * 10.0 ** -digits).round(digits)
         ticks["time"], ticks["time_msc"], ticks["flags"] = at, at * 1000 + 137, 6
-        newest = min(end, time.time() - self.quote_age)
-        return ticks[(ticks["time_msc"] >= start * 1000) & (ticks["time_msc"] <= newest * 1000)]
+        return ticks[(ticks["time_msc"] >= start * 1000) & (ticks["time_msc"] <= min(end, quoted) * 1000)]
 
     def copy_ticks_range(self, symbol, start, end, _flags):
         return self._ticks(symbol, _epoch(start), _epoch(end)) if symbol in MARKETS else None
 
     def copy_ticks_from(self, symbol, start, count, _flags):
         first = _epoch(start)
-        return self._ticks(symbol, first, first + 60 * (2 + count // TICKS_PER_MINUTE))[:count] if symbol in MARKETS else None
+        if symbol not in MARKETS:
+            return None
+        return self._ticks(symbol, first, first + 60 * (2 + count // TICKS_PER_MINUTE))[:count]
 
     def positions_get(self, symbol=None, ticket=None, group=None):
         rows = []
@@ -285,7 +310,10 @@ class Terminal(ModuleType):
         market = request["action"] == self.TRADE_ACTION_DEAL
         price = (info.ask if request["type"] % 2 == 0 else info.bid) if market else 0.0
         number = 90_000 + 2 * len(self.sent)
-        return Result(10009, number + 1 if market else 0, number, request.get("volume", 0.0), price, info.bid, info.ask, "Request executed", 77, 0, request)
+        return Result(
+            10009, number + 1 if market else 0, number, request.get("volume", 0.0), price, info.bid, info.ask,
+            "Request executed", 77, 0, request,
+        )
 
     def market_book_add(self, _symbol): return False
     def market_book_get(self, _symbol): return None
@@ -304,15 +332,15 @@ def connect(monkeypatch, terminal: Terminal) -> Terminal:
     return terminal
 
 
-def text_answer(name: str, server: Any = mcp, **arguments: Any) -> str:
+def text_answer(name: str, server: Any = mcp, /, **arguments: Any) -> str:
     """What the MCP server sends for one call."""
     return "".join(block.text for block in asyncio.run(server.call_tool(name, arguments)))
 
 
-def json_answer(name: str, server: Any = mcp, **arguments: Any) -> dict[str, Any]:
+def json_answer(name: str, server: Any = mcp, /, **arguments: Any) -> dict[str, Any]:
     return json.loads(text_answer(name, server, json=True, **arguments))
 
 
-def raw_answer(name: str, **arguments: Any) -> dict[str, Any]:
+def raw_answer(name: str, /, **arguments: Any) -> dict[str, Any]:
     """What a tool returns before anything is left out or turned into text."""
     return asyncio.run(mcp._tool_manager.get_tool(name).fn(**arguments, __cli_raw=True))

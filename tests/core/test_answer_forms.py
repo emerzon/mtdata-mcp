@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from collections import namedtuple
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
@@ -14,6 +15,7 @@ from mcp.server.fastmcp import FastMCP
 
 from mtdata.core import _mcp_tools
 from mtdata.core import news as news_tool
+from mtdata.core._mcp_instance import mcp
 from mtdata.core.cli.api import _render_cli_result
 from mtdata.core.output_serialization import sanitize_json
 from mtdata.services.unified_news import NewsItem
@@ -26,12 +28,117 @@ from tests.core._terminal import (
     raw_answer,
     text_answer,
 )
+from tests.core._text_reader import fields_of_json, fields_of_text, shows
 
 _mt5_stub = Terminal()
 
 SYMBOL = "XRPUSD"
+ONE = {"symbol": SYMBOL}
+THREE = {"symbols": "XRPUSD,ETHUSD,BTCUSD"}
 CANDIDATE = {"symbol": SYMBOL, "stop_loss": 1.065, "take_profit": 1.08}
 SIZING = {"method": "fixed_fraction", "risk_pct": 1.0}
+BARRIERS = {"kind": "tp_sl", "unit": "pct", "take_profit": 0.4, "stop_loss": 0.3}
+
+# Calls of the tools that need no data from the web, as tool or as tool:variant.
+CALLS = {
+    "causal_discover_signals": THREE,
+    "cointegration_test": THREE,
+    "confluence_levels": ONE,
+    "correlation_matrix": THREE,
+    "cross_correlation": {"symbols": "XRPUSD,ETHUSD", "bootstrap_samples": 50},
+    "data_fetch_candles": {**ONE, "limit": 4, "indicators": "rsi(14),macd,bbands"},
+    "data_fetch_candles:summary": {**ONE, "limit": 50, "detail": "summary"},
+    "data_fetch_ticks": {**ONE, "limit": 5},
+    "data_fetch_ticks:summary": {**ONE, "limit": 50, "detail": "summary"},
+    "denoise_describe": {"method": "ema"},
+    "denoise_list_methods": {},
+    "forecast_backtest_run": {**ONE, "steps": 5, "methods": "naive,drift"},
+    "forecast_barrier_backtest": {**ONE, "barrier": BARRIERS, "steps": 10, "n_sims": 200},
+    "forecast_barrier_optimize": {**ONE, "search_profile": "fast"},
+    "forecast_barrier_prob": {**ONE, "barrier": BARRIERS},
+    "forecast_conformal_intervals": {**ONE, "steps": 10, "horizon": 4, "method": "drift"},
+    "forecast_generate": ONE,
+    "forecast_generate:return": {**ONE, "quantity": "return", "horizon": 4},
+    "forecast_list_library_models": {"library": "native", "limit": 5},
+    "forecast_list_methods": {"limit": 6},
+    "forecast_models_cleanup": {},
+    "forecast_models_list": {},
+    "forecast_task_list": {},
+    "forecast_volatility_estimate": ONE,
+    "indicators_describe": {"name": "rsi"},
+    "indicators_list": {"limit": 5},
+    "labels_triple_barrier": {**ONE, "barrier": BARRIERS, "limit": 8},
+    "market_microstructure_analyze": ONE,
+    "market_radar": THREE,
+    "market_relative_strength": {"limit": 2},
+    "market_scan": {"limit": 2},
+    "market_snapshot": ONE,
+    "market_status": {},
+    "market_status:symbol": ONE,
+    "market_status:symbols": {"symbol": "XRPUSD,NOPE"},
+    "market_ticker": ONE,
+    "options_barrier_price": {"spot": 100, "strike": 100, "barrier": 120, "maturity_days": 30},
+    "options_provider_status": {},
+    "outliers_detect": ONE,
+    "patterns_detect": ONE,
+    "patterns_detect:all": {**ONE, "mode": "all"},
+    "pivot_compute_points": ONE,
+    "portfolio_risk_decompose": {"lookback": 300, "simulations": 500},
+    "regime_detect": ONE,
+    "regime_detect:hmm": {**ONE, "method": "hmm"},
+    "report_generate": ONE,
+    "seasonality_detect": ONE,
+    "stationarity_test": ONE,
+    "strategy_backtest": {**ONE, "lookback": 1000},
+    "strategy_validate": {**ONE, "lookback": 1500, "strategy": "sma_cross"},
+    "support_resistance_levels": ONE,
+    "support_resistance_levels:standard": {**ONE, "detail": "standard"},
+    "symbols_describe": ONE,
+    "symbols_list": {"limit": 2},
+    "symbols_top_markets": {"limit": 2},
+    "temporal_analyze": ONE,
+    "tools_list": {"limit": 5},
+    "trade_account_info": {},
+    "trade_close": {"ticket": 70_001},
+    "trade_close:pending": {"target": "pending", "close_all": True},
+    "trade_execution_quality": {},
+    "trade_get_open": {},
+    "trade_get_pending": {},
+    "trade_history": {},
+    "trade_history:orders": {"history_kind": "orders", "limit": 5},
+    "trade_idea_compose": ONE,
+    "trade_journal_analyze": {},
+    "trade_modify": {"ticket": 70_001, "stop_loss": 1.06},
+    "trade_place": {**CANDIDATE, "volume": 0.1, "order_type": "BUY"},
+    "trade_risk_analyze": {},
+    "trade_risk_analyze:candidate": {**CANDIDATE, "direction": "long", "entry": 1.07, "sizing": SIZING},
+    "trade_session_context": ONE,
+    "trade_stress_test": {"shock_pct": -2},
+    "trade_var_cvar_calculate": {"lookback": 300},
+    "volatility_term_structure": ONE,
+    "volume_profile_levels": {**ONE, "timeframe": "M1", "lookback": 60},
+    "wait_event": {"max_wait_seconds": 1},
+}
+NOT_CALLED = {
+    "asset_performance", "calendar", "equity_profile", "news", "options_chain", "options_expirations",
+    "options_heston_calibrate", "screener",  # need the web
+    "forecast_models_delete", "forecast_optimize_hints", "forecast_task_cancel", "forecast_task_cancel_all",
+    "forecast_task_status", "forecast_task_wait", "forecast_train", "forecast_tune_genetic", "forecast_tune_optuna",
+    "market_depth_fetch",  # need a stored model, a running job, more time, or a broker with an order book
+}
+# The compact text has at most 3,000 characters, but these answers have more to say.
+LONGEST = {
+    "cointegration_test": 4_500,
+    "market_relative_strength": 3_700,
+    "market_scan": 3_300,
+    "patterns_detect:all": 8_000,
+    "strategy_backtest": 3_300,
+    "trade_execution_quality": 3_800,
+    "trade_history": 5_000,
+    "trade_idea_compose": 4_100,
+    "trade_risk_analyze": 4_300,
+    "trade_risk_analyze:candidate": 6_300,
+}
 
 
 @pytest.fixture(autouse=True)
@@ -71,6 +178,79 @@ def strict_json(text):
     return json.loads(text, parse_constant=refuse)
 
 
+@pytest.mark.parametrize("call", CALLS)
+def test_json_and_both_texts_say_the_same(monkeypatch, capsys, call):
+    name, arguments = call.split(":")[0], CALLS[call]
+    takes_detail = "detail" in mcp._tool_manager.get_tool(name).parameters["properties"].keys() - arguments.keys()
+    for detail in ["compact", "full"] if takes_detail else [arguments.get("detail", "compact")]:
+        raw = raw_answer(name, **{**arguments, "detail": detail} if takes_detail else arguments)
+
+        answer = forms(monkeypatch, capsys, name, raw, detail)
+
+        assert "error" not in answer.mcp_json
+        assert_all_say_the_same(answer)
+        if detail == "compact":
+            assert len(answer.mcp_text) <= LONGEST.get(call, 3_000)
+        if detail == "full":
+            assert names_lost(sanitize_json(raw), answer.mcp_json) <= {"data_stale", "freshness"}  # in meta.freshness
+
+
+@pytest.mark.parametrize("name, arguments", [
+    ("market_status", {"symbol": "NOPE", "detail": "full"}),
+    ("temporal_analyze", {"symbol": SYMBOL, "offset": -1}),
+    ("trade_place", {**CANDIDATE, "volume": 1_000.0, "order_type": "BUY"}),
+    ("trade_risk_analyze", {**CANDIDATE, "stop_loss": 1.075, "direction": "long", "entry": 1.07, "sizing": SIZING}),
+])
+def test_an_error_is_the_same_in_every_form(monkeypatch, capsys, name, arguments):
+    answer = forms(monkeypatch, capsys, name, raw_answer(name, **arguments), arguments.get("detail", "compact"))
+
+    assert answer.mcp_json["success"] is False
+    assert answer.mcp_json.keys() >= {"error", "error_code", "request_id"}
+    assert_all_say_the_same(answer)
+
+
+def test_no_tool_is_forgotten():
+    tools = {tool.name for tool in mcp._tool_manager.list_tools()}
+
+    assert tools - {call.split(":")[0] for call in CALLS} - NOT_CALLED == set()
+
+
+def assert_all_say_the_same(answer):
+    assert answer.mcp_json == answer.cli_json
+    assert answer.mcp_text == answer.cli_text
+    values, shown = dict(fields_of_json(answer.mcp_json)), fields_of_text(answer.mcp_text)
+    assert [place for place in values if place not in shown] == []
+    assert [place for place, value in values.items() if not shows(shown[place], value)] == []
+    assert [place for place, value in values.items() if is_a_number_as_text(place, value)] == []
+    assert [place for place, value in values.items() if is_an_age_with_decimals(place, value)] == []
+
+
+def is_a_number_as_text(place, value):
+    looks = isinstance(value, str) and re.fullmatch(r"-?\d+(\.\d+)?|nan|inf|true|false", value.lower())
+    return looks and not place.endswith(("_exact", "version"))
+
+
+def is_an_age_with_decimals(place, value):
+    return place.endswith("age_seconds") and isinstance(value, float) and value > 1 and value % 1 > 0
+
+
+def names_lost(raw, full):
+    """What a tool returned, but its public answer holds neither at the same place nor in any section."""
+    held = list(values_of(full))
+    return {
+        name for name, value in raw.items()
+        if name not in full and value is not None and not all(item in held for item in [*values_of(value)] or [value])
+    }
+
+
+def values_of(answer):
+    """All values of an answer, those of its sections included."""
+    items = answer.values() if isinstance(answer, dict) else answer if isinstance(answer, list) else ()
+    for item in items:
+        yield item
+        yield from values_of(item)
+
+
 def test_text_tells_a_working_limit_order_from_a_filled_one(terminal):
     terminal.reply = lambda request: Result(10009, 0, 95_001, request["volume"], 0.0, 0.0, 0.0, "", 7, 0, request)
 
@@ -83,8 +263,10 @@ def test_text_tells_a_working_limit_order_from_a_filled_one(terminal):
     assert "\nprice:" not in text
 
 
-def test_an_order_without_protection_says_so_in_codes():
+def test_an_order_without_protection_says_so_in_codes(monkeypatch):
     """The made-up broker fills the order, but shows no position for it."""
+    monkeypatch.setattr("mtdata.core.trading.orders._POSITION_RESOLUTION_WAIT_SCHEDULE_SECONDS", ())
+
     answer = json_answer("trade_place", **CANDIDATE, order_type="BUY", volume=0.1, dry_run=False)
 
     assert [warning["code"] for warning in answer["warnings"]] == [
@@ -112,13 +294,17 @@ def test_text_shows_the_verdict_and_the_levels_of_a_risk_check():
 
 def test_text_shows_how_much_an_event_matters_and_where_a_headline_leads(monkeypatch):
     tomorrow = (datetime.now(timezone.utc) + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
-    event = {"provider": "finviz", "source": "Economic Calendar", "kind": "economic_event", "scheduled_at": tomorrow, "timestamp_precision": "date_only"}
+    event = {
+        "provider": "finviz", "source": "Economic Calendar", "kind": "economic_event", "scheduled_at": tomorrow,
+        "timestamp_precision": "date_only",
+    }
     monkeypatch.setattr(news_tool, "fetch_unified_news", lambda *_args, **_kwargs: {
         "success": True,
         "symbol": SYMBOL,
         "sources_used": ["finviz"],
         "related_news": [NewsItem(
-            title="Euro slips", provider="finviz", source="Example", published_at=tomorrow - timedelta(days=2), url="https://example.org/a", relevance_score=3.2,
+            title="Euro slips", provider="finviz", source="Example", published_at=tomorrow - timedelta(days=2),
+            url="https://example.org/a", relevance_score=3.2,
         ).to_dict()],
         "upcoming_events": [
             NewsItem(title="US CPI", metadata={"impact": "high"}, **event).to_dict(),
@@ -152,6 +338,7 @@ def test_a_session_warns_once_about_an_old_quote(terminal):
 
     assert [warning["code"] for warning in answer["quote"]["warnings"]] == ["data_delayed"]
     assert "warnings" not in answer["quote_quality"]
+    assert "warnings" not in answer
 
 
 def test_zeros_that_explain_an_empty_result_are_shown(monkeypatch, terminal):
@@ -180,34 +367,6 @@ def test_the_sentences_of_a_report_show_its_prices_exactly():
     assert f"PP={pivot['PP']} (R1={pivot['R1']}, S1={pivot['S1']})" in sentence
 
 
-def values_of(answer):
-    """All values of an answer, those of its sections included."""
-    items = answer.values() if isinstance(answer, dict) else answer if isinstance(answer, list) else ()
-    for item in items:
-        yield item
-        yield from values_of(item)
-
-
-@pytest.mark.parametrize("name, arguments", [
-    ("data_fetch_candles", {"symbol": SYMBOL, "limit": 3}),
-    ("data_fetch_ticks", {"symbol": SYMBOL, "limit": 3}),
-    ("market_ticker", {"symbol": SYMBOL}),
-    ("trade_get_open", {}),
-    ("trade_history", {"limit": 3}),
-])
-def test_the_full_answer_loses_nothing_that_the_tool_returned(name, arguments):
-    raw = sanitize_json(raw_answer(name, **arguments, detail="full"))
-
-    full = _mcp_tools.shape_public_tool_output(raw, tool_name=name, detail="full")
-
-    held = list(values_of(full))
-    lost = {
-        key for key, value in raw.items()
-        if key not in full and value is not None and not all(item in held for item in [*values_of(value)] or [value])
-    }
-    assert lost <= {"data_stale", "freshness"}  # meta.freshness.status says both
-
-
 @pytest.mark.parametrize("name, arguments, fields", [
     ("market_ticker", {"symbol": SYMBOL}, "bid,ask"),
     ("market_status", {}, "markets"),
@@ -232,19 +391,3 @@ def test_a_selection_finds_what_only_the_full_answer_has():
     assert selected["meta"]["source"] == {"server": "Fake-Demo"}
     assert selected["usable_for_live_trading"] is True
     assert "point" not in json_answer("market_ticker", symbol=SYMBOL)
-
-
-@pytest.mark.parametrize("name, arguments", [
-    ("forecast_backtest_run", {"symbol": SYMBOL, "steps": 5, "methods": ["naive", "drift"], "detail": "full"}),
-    ("forecast_generate", {"symbol": SYMBOL, "detail": "full"}),
-    ("forecast_list_methods", {"limit": 3}),
-    ("forecast_list_library_models", {"library": "native", "limit": 3}),
-    ("support_resistance_levels", {"symbol": SYMBOL, "detail": "standard"}),
-    ("trade_close", {"target": "pending", "close_all": True}),
-    ("trade_get_open", {"detail": "full"}),
-])
-def test_mcp_and_cli_give_the_same_answer(monkeypatch, capsys, name, arguments):
-    answer = forms(monkeypatch, capsys, name, raw_answer(name, **arguments), arguments.get("detail", "compact"))
-
-    assert answer.mcp_text == answer.cli_text
-    assert answer.mcp_json == answer.cli_json

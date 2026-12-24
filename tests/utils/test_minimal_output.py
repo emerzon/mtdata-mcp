@@ -68,7 +68,8 @@ def test_a_p_value_that_was_rounded_to_zero_is_not_called_zero():
 
 
 @pytest.mark.parametrize("value", [
-    "line one\nline two", 'say "no"', "a,b", "a:b", " padded ", "tab\there", "C:\\new", "", "0700", "1e5", "-3.5", "true", "null",
+    "line one\nline two", 'say "no"', "a,b", "a:b", " padded ", "tab\there", "C:\\new", "",
+    "0700", "1e5", "-3.5", "true", "null",
 ])
 def test_texts_stay_on_one_line_and_can_be_told_from_values(value):
     text = text_of({"rows": [{"text": value, "side": "long"}], "again": [value, "long"]}).splitlines()
