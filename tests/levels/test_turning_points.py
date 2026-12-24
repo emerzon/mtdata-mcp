@@ -95,8 +95,10 @@ def test_extreme_counts_only_after_price_moved_away():
     assert max(row["value"] for row in _rows(turned)) == pytest.approx(116, abs=0.2)
 
 
-def test_confirmed_turning_points_do_not_move_with_later_bars():
-    closes = 1_000 + np.random.default_rng(8).normal(0, 3, 700).cumsum()
+@pytest.mark.parametrize("seed", [7, 8, 10, 14])
+def test_confirmed_turning_points_stay_whatever_follows(seed):
+    """If ATR rose before price turned again, the earlier of two highs used to vanish from the list."""
+    closes = 1_000 + np.random.default_rng(seed).normal(0, 3, 700).cumsum()
     bars = bars_from(closes, wick=1.0)
     seen = {}
     for count in range(500, 700, 7):

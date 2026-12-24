@@ -135,15 +135,19 @@ def _find_turns(bars: pd.DataFrame, timeframe: str, bar_range: np.ndarray) -> Li
     move = np.repeat(_TURN_ATR * np.maximum(bar_range, usual), 2)
     found = [(int(at), _HIGH) for at in find_peaks(path, prominence=move)[0]]
     found += [(int(at), _LOW) for at in find_peaks(-path, prominence=move)[0]]
-    turns: List[_Turn] = []
+    turns: List[Tuple[int, int]] = []
     for at, kind in sorted(found):
-        bar = at // 2
-        turn = _Turn(bar, opened[bar], bar_close_epoch(opened[bar], timeframe), float(path[at]), kind)
-        if not turns or turns[-1].kind != kind:
-            turns.append(turn)
-        elif kind * turn.price > kind * turns[-1].price:
-            turns[-1] = turn
-    return turns
+        if turns and turns[-1][1] == kind:
+            last = turns[-1][0]
+            if path[at] == path[last]:
+                continue
+            # Volatility changed in between, so the turn that parts them was too small for its own time.
+            turns.append((last + int(np.argmin(kind * path[last:at])), -kind))
+        turns.append((at, kind))
+    return [
+        _Turn(at // 2, opened[at // 2], bar_close_epoch(opened[at // 2], timeframe), float(path[at]), kind)
+        for at, kind in turns
+    ]
 
 
 def _trace_level(turns: List[_Turn], bars: pd.DataFrame, timeframe: str, bar_range: float) -> _Level:
