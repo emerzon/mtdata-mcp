@@ -14,6 +14,11 @@ unresolvable or where a dependent framework has not migrated yet.
 
 | Area | Previous | Migrated to | Verification |
 |------|----------|-------------|--------------|
+| What new installations got on 2026-12-24 | The lowest allowed versions | cachetools 8.0, dateparser 1.5, FastAPI 0.168, filelock 4.7, numba 0.68, Optuna 5.1, pytest 9.2, QuantLib 1.44, sktime 1.3, statsmodels 0.15, umap-learn 0.6, Uvicorn 0.58 | The whole test suite with both sets of versions, and 3,000 results on stored bars: forecasts, fits, prices and denoised series are the same. Optuna tries other settings for the same seed and finds equally good ones |
+| Indicators | pandas-ta-classic 0.6.52 | 0.9.0 (`<0.10`) | `natr`, `trima` and `sarext` now equal TA-Lib. `kst`, `stc`, `vfi`, `ebsw` and `cksp` follow their definitions, and `dm` has new column names. `rsi`, `atr`, `adx`, `macd`, `ema`, `bbands` and `stoch` did not change. Minor versions change numbers, so test before raising the limit |
+| Volatility models | arch 8.0.0 | 9.0.0 | Only `gjr_garch` with `dist=skewt` changes, and now agrees with simulations of the same model |
+| Denoising | EMD-signal 1.10.0 | 1.10.5 | `eemd` is 0.8 usual moves away from the price instead of up to 5, because its trials no longer share one noise. `emd` did not change |
+| Security notices | mcp 1.29, requests 2.32, filelock 3.24 | 1.30 / 2.33 / 4.3 | `pip-audit`: 130 notices for the versions of August, 2 for those of December, both without a fix (LightGBM reading a prepared text model, Pillow's ImageMath). mtdata uses neither function |
 | MCP SDK | 1.28.1 | 1.29.0 (`<2`) | Server and Web API import smoke; MCP 2 dropped `mcp.server.fastmcp` |
 | Unused direct pins | Prefect FastMCP, PyYAML, h5py | Removed | No remaining imports; Prefect FastMCP is distinct from MCP SDK FastMCP |
 | Pattern search | stumpy, hnswlib (`[pattern-search-hnsw]`) | Removed | `analog` forecasts search with NumPy and SciPy in about a millisecond; no compiler needed |
@@ -42,6 +47,7 @@ ranges.
 | pandas | 3.0.5 | StatsForecast 2.1.1, sktime 1.1.0, and MLForecast 1.1.0 require `pandas<3` | All three upstream constraints permit pandas 3 and adapter tests pass |
 | NumPy | 2.5.2 | sktime 1.1.0 still requires `numpy<2.5` (numba 0.67 allows `numpy<2.6`) | sktime raises its ceiling |
 | scikit-learn | 1.9.0 | sktime 1.1.0 requires `scikit-learn<1.8` | sktime raises its ceiling |
+| statsmodels 0.16 | not released | `adfuller` and `kpss` will return objects, of which `stationarity_test` reads positions that they do not have. 0.15 announces it on every call | 0.16 is out, or 0.15 is the lowest version: then pass `result_object=True` and read the names |
 | ruptures | 1.1.10 | Stable release declares `Requires-Python <3.14` and has no cp314 wheel | A stable release accepts real Python 3.14 patch versions |
 | NeuralForecast | 3.4.1 | Can be installed on Windows since Ray 2.59.1 of November 2026, but refuses what mtdata's adapter passes to it: bars numbered 0, 1, 2 with an hourly frequency. `nhits`, `nbeatsx`, `tft` and `patchtst` are therefore reported as not available | The adapter is repaired or removed |
 | MCP SDK | 2.0.0 | MCP 2 renamed `FastMCP` to `MCPServer` and removed `mcp.server.fastmcp` | Server import paths are migrated |
