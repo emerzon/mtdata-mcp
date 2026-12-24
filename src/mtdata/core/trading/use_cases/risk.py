@@ -33,10 +33,6 @@ from mtdata.core.trading.use_cases.common import (
     _round_optional_number,
     logger,
 )
-from mtdata.services.data_service.candles import (
-    _is_last_bar_forming,
-    fetch_history_frame,
-)
 from mtdata.shared.constants import BROKER_VOLUME_UNIT, TIMEFRAME_SECONDS
 from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.execution_logging import (
@@ -3924,6 +3920,12 @@ def run_trade_var_cvar_calculate(  # noqa: C901
     forming_candle_statuses: Dict[str, str] = {}
 
     def load_history(symbol: str, count: int) -> Any:
+        # This loads the libraries for indicators, which no order needs. trade_close must work without them.
+        from mtdata.services.data_service.candles import (
+            _is_last_bar_forming,
+            fetch_history_frame,
+        )
+
         # The extra bar makes up for a forming bar that is dropped.
         bars = fetch_history_frame(
             symbol, timeframe_value, count + 1, include_incomplete=True, gateway=gateway,
