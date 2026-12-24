@@ -103,12 +103,12 @@ def test_headlines_in_other_scripts_are_not_all_the_same():
     assert len(service._merge_stories(items)) == 4
 
 
-def test_a_thousand_headlines_are_merged_in_a_moment():
+def test_the_headlines_of_two_months_are_merged_in_a_moment():
     words = "euro yen gold oil stocks bonds banks rates jobs trade china japan france".split()
     items = [
-        service.NewsItem(f"{words[n % 13]} {words[n % 7]} report {n} says {words[n % 11]} moves", "mt5", "wire", published_at=ago(n))
-        for n in range(3000)
+        service.NewsItem(f"{words[n % 13]} {words[n % 7]} report {n} says {words[n % 11]} moves", "mt5", "wire", published_at=ago(n * 5))
+        for n in range(16000)
     ]
     begin = datetime.now()
-    assert len(service._merge_stories(items)) == 3000
-    assert (datetime.now() - begin).total_seconds() < 2  # 0.1 s; comparing each with all others took a minute
+    assert len(service._merge_stories(items)) == 16000
+    assert (datetime.now() - begin).total_seconds() < 8  # 1 s; a look at the stories of all days took 20 s

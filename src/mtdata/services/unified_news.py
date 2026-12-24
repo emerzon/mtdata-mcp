@@ -457,10 +457,11 @@ def _story_words(title: str) -> frozenset[str]:
     return frozenset(word[:-1] if len(word) > 3 and re.search(r"[^s]s$", word) else word for word in words)
 
 
-def _day_of(item: NewsItem) -> Optional[str]:
-    if item.published_at is None:
-        return item.publication_date
-    return item.published_at.astimezone(_NEW_YORK).date().isoformat()
+def _day_of(item: NewsItem) -> int:
+    """Number the days in New York. A headline without any date gets 0."""
+    if item.published_at is not None:
+        return item.published_at.astimezone(_NEW_YORK).toordinal()
+    return date.fromisoformat(item.publication_date).toordinal() if item.publication_date else 0
 
 
 def _is_same_story(short: NewsItem, words: frozenset[str], other: NewsItem, other_words: frozenset[str]) -> bool:
@@ -480,18 +481,20 @@ def _merge_stories(items: List[NewsItem]) -> List[NewsItem]:
     """List each story once, as the first report of it, and keep the other titles, addresses and publishers with it."""
     stories: List[tuple[frozenset[str], List[NewsItem]]] = []
     by_url: Dict[str, int] = {}
-    by_word: Dict[str, List[int]] = {}
-    # A shorter title comes first, so that it finds all the longer ones. Its longest word leads to it.
+    by_word: Dict[tuple[str, int], List[int]] = {}
+    # A shorter title comes first, so that it finds all the longer ones. Its longest word and its day lead to it.
     for words, item in sorted(((_story_words(item.title), item) for item in items), key=lambda pair: len(pair[0])):
+        day = _day_of(item)
         found = by_url.get(item.url or "")
         if found is None:
-            near = (number for word in words for number in by_word.get(word, ()))
+            keys = ((word, near_day) for word in words for near_day in (day - 1, day, day + 1))
+            near = (number for key in keys for number in by_word.get(key, ()))
             found = next(
                 (n for n in near if _is_same_story(stories[n][1][0], stories[n][0], item, words)), len(stories)
             )
         if found == len(stories):
             stories.append((words, []))
-            by_word.setdefault(max(words, key=len, default=""), []).append(found)
+            by_word.setdefault((max(words, key=len, default=""), day), []).append(found)
         stories[found][1].append(item)
         if item.url:
             by_url.setdefault(item.url, found)
