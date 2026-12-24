@@ -8,6 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from mtdata.core import forecast_tasks
+from mtdata.core._mcp_tools import shape_public_tool_output
 
 DAY = 86400
 
@@ -65,6 +66,17 @@ def test_limit_holds_for_preview_and_deletion(cleanup, unused):
 def test_deletion_refuses_an_offset_that_would_skip_models(cleanup):
     with pytest.raises(ValidationError, match="Repeat the call without offset"):
         cleanup(dry_run=False, offset=10)
+
+
+@pytest.mark.parametrize("detail", ["compact", "full"])
+def test_whoever_follows_the_pages_of_a_deletion_deletes_all(cleanup, unused, store, detail):
+    unused(*[8] * 5)
+    page, left = {"next_offset": 0}, []
+    while "next_offset" in page:
+        answer = cleanup(limit=2, dry_run=False, offset=page["next_offset"], detail=detail)
+        page = shape_public_tool_output(answer, tool_name="forecast_models_cleanup", detail=detail)["pagination"]
+        left.append(len(store.list_models(include_expired=True)))
+    assert left == [3, 1, 0]
 
 
 def test_failed_deletions_are_named_and_do_not_stop_the_others(cleanup, unused, store, monkeypatch):

@@ -1380,6 +1380,11 @@ def forecast_models_cleanup(request: ForecastModelsCleanupRequest) -> Dict[str, 
                 else:
                     failed.append(model_id)
 
+        pagination = build_pagination_meta(
+            total=total_matches, returned=len(preview), limit=request.limit, offset=request.offset,
+        )
+        if pagination["has_more"] and not request.dry_run:
+            pagination["next_offset"] = 0  # The deleted models have left the list.
         result = {
             "success": True,
             "detail": detail_mode,
@@ -1393,12 +1398,7 @@ def forecast_models_cleanup(request: ForecastModelsCleanupRequest) -> Dict[str, 
             "count": len(preview),
             "models": preview,
             "row_key": "models",
-            "pagination": build_pagination_meta(
-                total=total_matches,
-                returned=len(preview),
-                limit=request.limit,
-                offset=request.offset,
-            ),
+            "pagination": pagination,
             "generated_at": format_epoch_utc(generated_at),
         }
         if unverified:
