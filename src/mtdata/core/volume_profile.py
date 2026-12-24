@@ -130,25 +130,22 @@ def _utc_epoch(value: datetime) -> float:
 
 def _load_minutes(
     symbol: str, *, start: Optional[str], end: Optional[str], timeframe: Optional[str], lookback: int, max_bars: int,
-) -> Tuple[pd.DataFrame, float, Optional[float], List[Dict[str, Any]]]:
-    """Load the one-minute bars of the window.
-
-    Returns them with the start and the end of the window (None for one that runs until now) and warnings.
-    """
+    now: float,
+) -> Tuple[pd.DataFrame, float, float, List[Dict[str, Any]]]:
+    """Load the one-minute bars of the window. Returns them with its start and end, and warnings."""
+    until = now if end is None else _utc_epoch(_parse_end_datetime(end))
     if start is None and timeframe is None:
         bars, warnings = load_bars(symbol, "M1", min(_DEFAULT_MINUTES, max_bars), end=end)
-        return bars, float(bars["time"].iloc[0]), None if end is None else _utc_epoch(_parse_end_datetime(end)), warnings
+        return bars, float(bars["time"].iloc[0]), until, warnings
     if start is None:
         frame, warnings = load_bars(symbol, timeframe, lookback, end=end)
-        first, last = float(frame["time"].iloc[0]), bar_close_epoch(float(frame["time"].iloc[-1]), timeframe)
+        first, until = float(frame["time"].iloc[0]), bar_close_epoch(float(frame["time"].iloc[-1]), timeframe)
         if timeframe == "M1" and len(frame) <= max_bars:
-            return frame, first, last, warnings
-        window = {"start": format_epoch_utc(first), "end": format_epoch_utc(last)}
+            return frame, first, until, warnings
+        window = {"start": format_epoch_utc(first), "end": format_epoch_utc(until)}
     else:
-        first = _utc_epoch(_parse_start_datetime(start))
-        last = None if end is None else _utc_epoch(_parse_end_datetime(end))
-        warnings, window = [], {"start": start, "end": end}
-    minutes = math.ceil(((datetime.now(timezone.utc).timestamp() if last is None else last) - first) / 60) + 2
+        first, warnings, window = _utc_epoch(_parse_start_datetime(start)), [], {"start": start, "end": end}
+    minutes = math.ceil((until - first) / 60) + 2
     try:
         bars, notes = load_bars(symbol, "M1", max(1, min(max_bars, minutes)), range_selection="last_n", **window)
     except NoHistory as exc:
@@ -159,7 +156,7 @@ def _load_minutes(
             "code": "max_m1_bars_reached",
             "message": f"Only the newest {max_bars:,} one-minute bars of the window were used.",
         }]
-    return bars, first, last, warnings + notes
+    return bars, first, until, warnings + notes
 
 
 def _empty_window(symbol: str, window: Dict[str, Any], exc: NoHistory) -> NoHistory:
@@ -176,7 +173,7 @@ def _empty_window(symbol: str, window: Dict[str, Any], exc: NoHistory) -> NoHist
 
 
 def _load_ticks(
-    symbol: str, bars: pd.DataFrame, first: float, last: Optional[float], *, price_source: str, max_ticks: int,
+    symbol: str, bars: pd.DataFrame, first: float, until: float, *, price_source: str, max_ticks: int,
     retry: bool = True,
 ) -> Tuple[pd.DataFrame, List[Dict[str, Any]]]:
     """Load the usable ticks of the window, or the newest ones if it holds more than ``max_ticks``."""
@@ -189,8 +186,8 @@ def _load_ticks(
             "code": "max_ticks_reached",
             "message": f"The window holds about {expected:,} ticks, but only the newest {max_ticks:,} were used.",
         })
-    until = datetime.now(timezone.utc) if last is None else datetime.fromtimestamp(last, timezone.utc)
-    ticks, _ = fetch_tick_frame(symbol, datetime.fromtimestamp(first, timezone.utc), until, max_ticks, retry=retry)
+    window = (datetime.fromtimestamp(epoch, timezone.utc) for epoch in (first, until))
+    ticks, _ = fetch_tick_frame(symbol, *window, max_ticks, retry=retry)
     usable = usable_ticks(ticks, price_source)
     if usable.empty:
         raise NoHistory(f"The ticks of {symbol} in this window have no {price_source} price.")
@@ -203,7 +200,7 @@ def _load_ticks(
 
 
 def _choose_ticks(
-    symbol: str, bars: pd.DataFrame, first: float, last: Optional[float], *, source: str, price_source: str,
+    symbol: str, bars: pd.DataFrame, first: float, until: float, *, source: str, price_source: str,
     limits: Dict[str, int],
 ) -> Tuple[Optional[pd.DataFrame], str, List[Dict[str, Any]]]:
     """Return the ticks if the profile shall use them. Else, for ``auto``, say why it cannot.
@@ -214,11 +211,10 @@ def _choose_ticks(
         return None, "", []
     if source == "ticks":
         ticks, warnings = _load_ticks(
-            symbol, bars, first, last, price_source=price_source, max_ticks=limits["max_ticks"],
+            symbol, bars, first, until, price_source=price_source, max_ticks=limits["max_ticks"],
         )
         return ticks, "", warnings
     days, count = limits["max_tick_window_days"], int(bars["tick_volume"].sum())
-    until = datetime.now(timezone.utc).timestamp() if last is None else last
     # A window such as "1 day ago" to "now" is a moment longer than one day.
     if until - first > days * 86_400 + 1:
         return None, f"the window is longer than max_tick_window_days={days}", []
@@ -226,7 +222,7 @@ def _choose_ticks(
         return None, f"the window holds about {count:,} ticks, more than max_ticks={limits['max_ticks']:,}", []
     try:
         ticks, gaps = _load_ticks(
-            symbol, bars, first, last, price_source=price_source, max_ticks=limits["max_ticks"], retry=False,
+            symbol, bars, first, until, price_source=price_source, max_ticks=limits["max_ticks"], retry=False,
         )
     except (NoHistory, RuntimeError):
         ticks, gaps = None, []
@@ -252,11 +248,12 @@ def _build_profile(
         live = live_price(gateway, symbol, info) if show_price and end is None else {}
 
     # The loaders take the same lock, so they can only run after the guard.
-    bars, first, last, warnings = _load_minutes(
+    bars, first, until, warnings = _load_minutes(
         symbol, start=start, end=end, timeframe=timeframe, lookback=limits["lookback"], max_bars=limits["max_m1_bars"],
+        now=datetime.now(timezone.utc).timestamp(),
     )
     ticks, reason, notes = _choose_ticks(
-        symbol, bars, first, last, source=source, price_source=price_source, limits=limits,
+        symbol, bars, first, until, source=source, price_source=price_source, limits=limits,
     )
     warnings += notes
     if ticks is None:
