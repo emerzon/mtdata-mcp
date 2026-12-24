@@ -25,7 +25,6 @@ class MT5NewsRecord:
     timestamp: datetime
     subject: str
     source: str
-    flags: int = 0
 
 
 class MT5NewsParser:
@@ -102,76 +101,29 @@ class MT5NewsParser:
         }
         return list(records.values())
 
-    def _parse_inline_record(self, data: bytes, offset: int) -> Optional[MT5NewsRecord]:
+    def _parse_inline_record(self, data: Any, offset: int) -> Optional[MT5NewsRecord]:
         """Parse one inline headline record and its paired compact index record."""
-        if data[offset:offset + 12] != b'\x00' * 12:
+        subject, end = self._parse_text(data, offset + 12, kind=3, longest=2000)
+        source, end = self._parse_text(data, end, kind=4, longest=200)
+        if not source or not any(letter.isalpha() for letter in subject) or end + 6 > len(data):
             return None
-
-        try:
-            subject_length = struct.unpack('<I', data[offset + 12:offset + 16])[0]
-            subject_type = struct.unpack('<H', data[offset + 16:offset + 18])[0]
-        except struct.error:
-            return None
-
-        if subject_type != 3 or subject_length < 2 or subject_length > 2000 or subject_length % 2 != 0:
-            return None
-
-        subject_start = offset + 18
-        subject_end = subject_start + subject_length
-        if subject_end + 12 > len(data):
-            return None
-
-        try:
-            subject = data[subject_start:subject_end].decode('utf-16-le').rstrip('\x00')
-        except UnicodeDecodeError:
-            return None
-        subject = normalize_news_text(subject)
-
-        if not subject or not any(ch.isalpha() for ch in subject):
-            return None
-
-        try:
-            source_length = struct.unpack('<I', data[subject_end:subject_end + 4])[0]
-            source_type = struct.unpack('<H', data[subject_end + 4:subject_end + 6])[0]
-        except struct.error:
-            return None
-
-        if source_type != 4 or source_length < 2 or source_length > 200 or source_length % 2 != 0:
-            return None
-
-        source_start = subject_end + 6
-        source_end = source_start + source_length
-        if source_end + 6 > len(data):
-            return None
-
-        try:
-            source = data[source_start:source_end].decode('utf-16-le').rstrip('\x00')
-        except UnicodeDecodeError:
-            return None
-        source = normalize_news_text(source)
-
-        if not source:
-            return None
-
-        try:
-            metadata_length = struct.unpack('<I', data[source_end:source_end + 4])[0]
-            metadata_type = struct.unpack('<H', data[source_end + 4:source_end + 6])[0]
-        except struct.error:
-            return None
-
-        if metadata_type != 5 or metadata_length > 4096:
-            return None
-
+        metadata_length, metadata_kind = struct.unpack_from("<IH", data, end)
         timestamp = self._parse_timestamp_for_record(data, offset)
-        if not timestamp:
+        if metadata_kind != 5 or metadata_length > 4096 or timestamp is None:
             return None
+        return MT5NewsRecord(timestamp, subject, source)
 
-        flags = 0
-        metadata_start = source_end + 6
-        if metadata_length >= 4 and metadata_start + 4 <= len(data):
-            flags = struct.unpack('<I', data[metadata_start:metadata_start + 4])[0]
-
-        return MT5NewsRecord(timestamp=timestamp, subject=subject, source=source, flags=flags)
+    @staticmethod
+    def _parse_text(data: Any, start: int, *, kind: int, longest: int) -> tuple[str, int]:
+        """Read a text and where it ends. It has its length and its kind in front. Return "" if it is no such text."""
+        if start + 6 > len(data):
+            return "", len(data)
+        length, found_kind = struct.unpack_from("<IH", data, start)
+        end = start + 6 + length
+        if found_kind != kind or length > longest or length % 2 or end > len(data):
+            return "", len(data)
+        text = data[start + 6 : end].decode("utf-16-le", errors="replace")
+        return normalize_news_text(text.rstrip("\x00")), end
 
     def _parse_timestamp_for_record(self, data: bytes, inline_offset: int) -> Optional[datetime]:
         """Read the compact index record paired with an inline headline record."""
