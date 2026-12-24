@@ -473,7 +473,7 @@ PARAM_HINTS = {
     "min_touches": "How often price must have turned at a level. Turning points less than six bars apart count once.",
     "max_levels": "Return at most this many levels, the nearest ones.",
     "max_distance_pct": "Leave out levels further from the price than this percentage. No limit by default.",
-    "min_source_families": "Minimum independent level-source families required for confluence. Default 2 requires agreement from at least two families.",
+    "min_source_families": "How many kinds of levels a zone needs: pivots, past turning points, Fibonacci levels, volume profile. 1 shows every group of levels.",
     "pivot_timeframe": "MT5 timeframe used for formula pivot levels; D1 gives conventional daily pivots.",
     "sr_timeframe": "Support/resistance timeframe; auto merges M15, H1, H4, and D1 where supported.",
     "pivot_method": "Pivot formula to use: classic, fibonacci, camarilla, woodie, or demark.",

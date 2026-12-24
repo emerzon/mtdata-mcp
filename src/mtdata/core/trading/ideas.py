@@ -387,7 +387,7 @@ def _compact_structure(payload: Any) -> List[Dict[str, Any]]:
         if price is None:
             continue
         item: Dict[str, Any] = {"price": price}
-        for key in ("type", "role", "score", "source_families"):
+        for key in ("type", "role", "source_families"):
             if row.get(key) not in (None, "", []):
                 item[key] = row[key]
         if "type" not in item:
@@ -519,7 +519,6 @@ def _snap_exit(
         "to": snapped,
         "source": "confluence",
         "type": best.get("type"),
-        "score": best.get("score"),
     }
 
 

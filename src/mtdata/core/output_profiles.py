@@ -1620,71 +1620,7 @@ def _compact_microstructure(payload: MutableMapping[str, Any]) -> None:
 
 
 def _compact_confluence(payload: MutableMapping[str, Any]) -> None:
-    _drop_keys(
-        payload,
-        {
-            "count",
-            "enabled_source_families",
-            "forming_candle_status",
-            "input_bar_policy",
-            "latest_bar_complete",
-            "max_enabled_source_families",
-            "min_source_families",
-            "pivot_timeframe",
-            "price_precision",
-            "quote_source",
-            "quote_source_state",
-            "score_basis",
-            "sr_timeframe",
-            "tolerance",
-            "units",
-        },
-    )
-    if payload.get("reference_quote_usable_for_live_trading") is False:
-        payload.pop("reference_quote_freshness_state", None)
-    if payload.get("reference_quote_usable_for_live_trading") is True:
-        _drop_keys(
-            payload,
-            {
-                "reference_quote_freshness_reason",
-                "reference_quote_freshness_state",
-            },
-        )
-    if str(payload.get("spread_quality") or "").lower() in {
-        "ok",
-        "two_sided",
-        "valid",
-    }:
-        payload.pop("spread_quality", None)
-    volume_status = payload.get("volume_profile_status")
-    if isinstance(volume_status, Mapping):
-        status = volume_status.get("status")
-        if status in {"available", "disabled", "off"}:
-            payload.pop("volume_profile_status", None)
-        elif status not in (None, ""):
-            payload["volume_profile_status"] = {"status": status}
-    levels = payload.get("levels")
-    if isinstance(levels, list):
-        compact_levels: list[Any] = []
-        role_counts: Dict[str, int] = {}
-        for level in levels:
-            if not isinstance(level, Mapping):
-                compact_levels.append(level)
-                continue
-            item = dict(level)
-            role = str(item.get("role") or "")
-            if role:
-                role_counts[role] = role_counts.get(role, 0) + 1
-            if item.get("centroid_role") == item.get("role"):
-                item.pop("centroid_role", None)
-            compact_levels.append(item)
-        payload["levels"] = compact_levels
-        coverage = payload.get("level_coverage")
-        if isinstance(coverage, Mapping) and all(
-            coverage.get(role, 0) == role_counts.get(role, 0)
-            for role in set(coverage) | set(role_counts)
-        ):
-            payload.pop("level_coverage", None)
+    _drop_keys(payload, {"forming_candle_status", "input_bar_policy", "latest_bar_complete", "price_precision"})
 
 
 def _compact_portfolio_context(payload: MutableMapping[str, Any]) -> None:
@@ -2660,16 +2596,11 @@ def _compact_market_snapshot_payload(payload: MutableMapping[str, Any]) -> None:
         if execution.get("reason") in (None, ""):
             execution.pop("reason", None)
 
-    _drop_keys(
-        snapshot, {"latest_match_score_scale", "pattern_scan_note", "score_basis"}
-    )
+    _drop_keys(snapshot, {"latest_match_score_scale", "pattern_scan_note"})
     if snapshot.get("pattern_usage") == "information_only":
         snapshot.pop("pattern_usage", None)
     if snapshot.get("range_count") and snapshot.get("containing_range"):
         snapshot.pop("range_count", None)
-    containing_range = snapshot.get("containing_range")
-    if isinstance(containing_range, MutableMapping):
-        containing_range.pop("score", None)
     levels_context = snapshot.get("levels_context")
     if isinstance(levels_context, MutableMapping):
         _drop_keys(

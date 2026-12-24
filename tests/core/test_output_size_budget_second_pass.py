@@ -535,43 +535,6 @@ def test_compact_portfolio_risk_keeps_unmodeled_proposal_status() -> None:
             {"window", "units"},
             0.48,
         ),
-        (
-            "confluence_levels",
-            {
-                "success": True,
-                "levels": [
-                    {
-                        "price": 1.1,
-                        "score": 4.5,
-                        "families": ["pivot", "volume"],
-                        "role": "above",
-                        "centroid_role": "above",
-                    }
-                ],
-                "count": 1,
-                "enabled_source_families": ["pivot", "support_resistance"],
-                "min_source_families": 2,
-                "pivot_timeframe": "D1",
-                "sr_timeframe": "auto",
-                "tolerance": {"pct": 0.15, "points": None},
-                "level_coverage": {"above": 1},
-                "forming_candle_status": "excluded",
-                "input_bar_policy": "closed_bars_only",
-                "latest_bar_complete": True,
-                "max_enabled_source_families": 4,
-                "price_precision": 5,
-                "score_basis": {"higher_is_stronger": True},
-                "units": {"price": "quote_currency"},
-                "reference_quote_usable_for_live_trading": True,
-                "reference_quote_freshness_reason": "within_threshold",
-                "reference_quote_freshness_state": "live",
-                "spread_quality": "two_sided",
-                "volume_profile_status": {"status": "available", "bins": 50},
-            },
-            "levels",
-            {"count", "input_bar_policy", "score_basis", "units"},
-            0.48,
-        ),
     ],
 )
 def test_compact_analysis_diagnostics_keep_results(
@@ -595,23 +558,6 @@ def test_compact_analysis_diagnostics_keep_results(
             }
         ]
         assert "note" not in compact
-    elif tool_name == "confluence_levels":
-        assert compact[result_key] == [
-            {
-                "price": 1.1,
-                "score": 4.5,
-                "families": ["pivot", "volume"],
-                "role": "above",
-            }
-        ]
-        assert {
-            "enabled_source_families",
-            "level_coverage",
-            "min_source_families",
-            "pivot_timeframe",
-            "sr_timeframe",
-            "tolerance",
-        }.isdisjoint(compact)
     else:
         assert compact[result_key] == raw[result_key]
         assert "forming_candle_status" not in compact

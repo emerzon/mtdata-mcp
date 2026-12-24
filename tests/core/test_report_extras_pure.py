@@ -41,7 +41,6 @@ def test_summarize_confluence_payload_keeps_nearest_levels() -> None:
                 {
                     "price": 1.102,
                     "role": "above",
-                    "score": 14.2,
                     "distance_pct": 0.18,
                     "source_families": ["pivot_formula", "touch_derived"],
                     "sources": [{"unused": True}],
@@ -54,7 +53,6 @@ def test_summarize_confluence_payload_keeps_nearest_levels() -> None:
         {
             "price": 1.102,
             "role": "above",
-            "score": 14.2,
             "distance_pct": 0.18,
             "source_families": ["pivot_formula", "touch_derived"],
         }

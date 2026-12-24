@@ -99,20 +99,26 @@ def group_prices(prices: Sequence[float], tolerance: float) -> List[np.ndarray]:
     return sorted((np.flatnonzero(labels == label) for label in np.unique(labels)), key=lambda group: values[group[0]])
 
 
+def distance_pct(value: float, price: float) -> float:
+    return (value / price - 1) * 100
+
+
 def _bar_ranges(bars: pd.DataFrame) -> Tuple[np.ndarray, Optional[float]]:
     """The usual size of a bar at every bar, and ATR(14) at the last one if there are enough bars."""
-    atr = ta.atr(bars["high"], bars["low"], bars["close"], length=_ATR_BARS, talib=False)
+    enough = len(bars) >= _ATR_BARS
+    atr = ta.atr(bars["high"], bars["low"], bars["close"], length=_ATR_BARS, talib=False) if enough else None
     if atr is None or atr.isna().all():
         return np.full(len(bars), (bars["high"] - bars["low"]).median()), None
     return atr.bfill().to_numpy(), float(atr.iloc[-1])
 
 
-def _tolerance(tolerance_pct: Optional[float], price: float, bar_range: float, atr: Optional[float]) -> Dict[str, Any]:
-    if tolerance_pct is None:
-        unit = f"ATR({_ATR_BARS})" if atr is not None else "the median bar range"
-        return {"price": _TOLERANCE_ATR * bar_range, "basis": f"{_TOLERANCE_ATR:g} x {unit}"}
-    basis = f"{tolerance_pct:g}% of the price" if tolerance_pct else "equal prices only"
-    return {"price": price * tolerance_pct / 100, "basis": basis}
+def percent_tolerance(percent: float, price: float) -> Dict[str, Any]:
+    return {"price": price * percent / 100, "basis": f"{percent:g}% of the price" if percent else "equal prices only"}
+
+
+def _atr_tolerance(bar_range: float, atr: Optional[float]) -> Dict[str, Any]:
+    unit = f"ATR({_ATR_BARS})" if atr is not None else "the median bar range"
+    return {"price": _TOLERANCE_ATR * bar_range, "basis": f"{_TOLERANCE_ATR:g} x {unit}"}
 
 
 def _find_turns(bars: pd.DataFrame, timeframe: str, bar_range: np.ndarray) -> List[_Turn]:
@@ -167,7 +173,10 @@ def _scan(timeframe: str, bars: pd.DataFrame, tolerance_pct: Optional[float]) ->
     bars = bars.reset_index(drop=True)
     bar_ranges, atr = _bar_ranges(bars)
     bar_range = float(bar_ranges[-1])
-    tolerance = _tolerance(tolerance_pct, float(bars["close"].iloc[-1]), bar_range, atr)
+    if tolerance_pct is None:
+        tolerance = _atr_tolerance(bar_range, atr)
+    else:
+        tolerance = percent_tolerance(tolerance_pct, float(bars["close"].iloc[-1]))
     turns = _find_turns(bars, timeframe, bar_ranges)
     levels = [
         _trace_level([turns[at] for at in group], bars, timeframe, bar_range)
@@ -207,7 +216,7 @@ def _describe(level: _Level, price: float, atr: Optional[float], show_timeframes
         "value": value,
         "zone_low": low,
         "zone_high": high,
-        "distance_pct": round((value / price - 1) * 100, 3),
+        "distance_pct": round(distance_pct(value, price), 3),
     }
     if atr:
         row["distance_atr"] = round((value - price) / atr, 2)
@@ -266,7 +275,7 @@ def _fibonacci(scan: _Scan, price: float) -> Optional[Dict[str, Any]]:
                 "kind": kind,
                 "value": value,
                 "type": "support" if value <= price else "resistance",
-                "distance_pct": round((value / price - 1) * 100, 3),
+                "distance_pct": round(distance_pct(value, price), 3),
             }
             for kind, ratio, value in sorted(targets, key=lambda target: target[2])
         ],
@@ -285,8 +294,8 @@ def _choose_side(
     If none has enough touches, the nearest turning point stands in, and a warning says so.
     """
     rows = [row for row in rows if row["type"] == side]
-    reach = np.inf if max_distance_pct is None else price * max_distance_pct / 100
-    near = [row for row in rows if abs(row["value"] - price) <= reach]
+    reach = np.inf if max_distance_pct is None else max_distance_pct + 1e-9
+    near = [row for row in rows if abs(distance_pct(row["value"], price)) <= reach]
     enough = [row for row in near if row["touches"] >= min_touches]
     if enough:
         return enough[:max_levels], []
@@ -350,7 +359,7 @@ def find_levels(
         "ranges": ranges[:max_levels],
         "atr": None if unit.atr is None else _significant(unit.atr),
         "atr_timeframe": unit.timeframe if merged else None,
-        "tolerance": _show_tolerance(unit.tolerance),
+        "tolerance": show_tolerance(unit.tolerance),
         "scan_window": window,
         "lookback_bars": max(len(scan.bars) for scan in scans),
         "per_timeframe": [_describe_scan(scan) for scan in scans] if merged else None,
@@ -371,7 +380,7 @@ def _significant(value: float) -> float:
     return float(f"{value:.3g}")
 
 
-def _show_tolerance(tolerance: Dict[str, Any]) -> Dict[str, Any]:
+def show_tolerance(tolerance: Dict[str, Any]) -> Dict[str, Any]:
     return {**tolerance, "price": _significant(tolerance["price"])}
 
 
@@ -382,7 +391,7 @@ def _describe_scan(scan: _Scan) -> Dict[str, Any]:
         "start": _format_time_minimal(_opened(scan)),
         "end": _format_time_minimal(_closed(scan)),
         "atr": None if scan.atr is None else _significant(scan.atr),
-        "tolerance": _show_tolerance(scan.tolerance),
+        "tolerance": show_tolerance(scan.tolerance),
     }
 
 

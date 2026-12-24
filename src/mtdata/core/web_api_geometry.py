@@ -43,12 +43,6 @@ def compact_confluence_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
             role = str(row.get("role") or "").strip().lower()
             if role:
                 item["role"] = role
-            score = _as_float(row.get("score"))
-            if score is not None:
-                item["score"] = score
-            source_count = row.get("source_count")
-            if isinstance(source_count, int):
-                item["source_count"] = source_count
             record_count = row.get("record_count")
             if isinstance(record_count, int):
                 item["record_count"] = record_count

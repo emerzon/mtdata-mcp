@@ -1595,7 +1595,7 @@ def _make_full_sections():
             },
         },
         "patterns": {"recent": []},
-        "confluence": {"levels": [{"price": 1.102, "role": "at", "score": 12.0}]},
+        "confluence": {"levels": [{"price": 1.102, "role": "inside"}]},
     }
 
 

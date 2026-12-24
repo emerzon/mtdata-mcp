@@ -198,7 +198,9 @@ Calculate pivot points.
 
 #### `GET /api/confluence`
 
-Compact confluence zones for chart overlays (`price`, `type`, `score`, optional range).
+Zones in which levels of different kinds lie close together, nearest first. Each has `price`, `type`, `role`,
+`source_families`, `record_count`, and `range`. They are a map, not a signal; see
+[LEVELS.md](LEVELS.md#confluence_levels).
 
 - **Query:** `symbol` (required), `pivot_timeframe` (default `D1`), `sr_timeframe` (default `auto`).
 

@@ -73,7 +73,7 @@ def summarize_confluence_payload(payload: Dict[str, Any], *, limit: int = 5) -> 
                 continue
             item = {
                 key: row[key]
-                for key in ("price", "role", "score", "distance_pct", "source_families")
+                for key in ("price", "role", "distance_pct", "source_families")
                 if not _empty(row.get(key))
             }
             if item:
@@ -81,7 +81,7 @@ def summarize_confluence_payload(payload: Dict[str, Any], *, limit: int = 5) -> 
             if len(levels) >= max(1, int(limit)):
                 break
     out: Dict[str, Any] = {"levels": levels}
-    for key in ("reference_price", "coverage_note", "level_scan_note"):
+    for key in ("reference_price", "coverage_note"):
         if not _empty(payload.get(key)):
             out[key] = payload.get(key)
     return out
@@ -223,7 +223,7 @@ def attach_optional_report_sections(
             symbol=symbol,
             pivot_timeframe=str(params.get("confluence_pivot_timeframe") or "D1"),
             sr_timeframe=str(params.get("confluence_sr_timeframe") or "auto"),
-            lookback=int(params.get("confluence_lookback", 200)),
+            **({"lookback": int(params["confluence_lookback"])} if "confluence_lookback" in params else {}),
             start=start,
             end=end,
             max_levels=int(params.get("confluence_max_levels", 5)),

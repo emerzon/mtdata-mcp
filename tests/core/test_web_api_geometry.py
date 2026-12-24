@@ -25,9 +25,7 @@ def test_compact_confluence_payload_keeps_zones() -> None:
                 {
                     "role": "above",
                     "price": 1.1044,
-                    "score": 4.2,
                     "source_families": ["pivot_formula", "touch_derived"],
-                    "source_count": 2,
                     "record_count": 3,
                     "range": {"low": 1.1042, "high": 1.1046, "width": 0.0004},
                 }
@@ -40,7 +38,6 @@ def test_compact_confluence_payload_keeps_zones() -> None:
     assert level["role"] == "above"
     assert level["type"] == "resistance"
     assert level["source_families"] == ["pivot_formula", "touch_derived"]
-    assert level["source_count"] == 2
     assert level["record_count"] == 3
 
 
@@ -49,7 +46,7 @@ def test_compact_confluence_payload_rejects_non_finite_geometry() -> None:
         {
             "levels": [
                 {"price": float("inf")},
-                {"price": 1.1, "score": float("-inf")},
+                {"price": 1.1, "range": {"low": float("-inf"), "high": float("nan")}},
             ]
         }
     )
@@ -130,7 +127,7 @@ def test_get_confluence_route_returns_compact_levels() -> None:
         return_value={
             "success": True,
             "symbol": "EURUSD",
-            "levels": [{"type": "support", "price": 1.09, "score": 2.0}],
+            "levels": [{"type": "support", "price": 1.09}],
         },
     ):
         response = _client.get("/api/v1/confluence", params={"symbol": "EURUSD"})

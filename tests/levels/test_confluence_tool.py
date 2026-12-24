@@ -13,6 +13,7 @@ from ._terminal import Terminal, legs
 
 PROFILE = {
     "success": True, "profile_source": "m1_bars", "volume_kind": "tick_volume", "is_synthetic": True,
+    "window": {"start": "2026-01-01T00:00:00Z", "end": "2026-01-02T00:00:00Z"},
     "poc": {"level": "POC", "price": 1_050.0},
     "vah": {"level": "VAH", "price": 1_060.0},
     "val": {"level": "VAL", "price": 1_040.0},
@@ -54,6 +55,7 @@ def test_zones_join_pivots_turning_points_and_fibonacci(waves):
     assert result["spread"] == pytest.approx(0.02)
     families = {family for zone in result["levels"] for family in zone["source_families"]}
     assert families == {"pivot_formula", "touch_derived", "swing_fibonacci"}
+    assert "score" not in str(result) and "as often as at any other price" in result["note"]
     for zone in result["levels"]:
         assert len(zone["source_families"]) >= 2
         for value in (zone["price"], *zone["range"].values()):
@@ -78,6 +80,29 @@ def test_rejected_quote_is_named_in_the_warning(waves):
     assert result["reference_price_source"] == "last_completed_bar_close"
     (warning,) = [item for item in result["warnings"] if item["code"] == "reference_price_fallback_last_close"]
     assert "live quote was not used" in warning["message"]
+
+
+def test_public_answer_holds_no_more_than_the_zones_need(waves):
+    answer = confluence_levels("BTCUSD", json=True)
+    assert set(answer) - {"timezone", "source", "meta"} == {
+        "success", "symbol", "reference_price", "reference_price_source", "reference_price_as_of", "spread",
+        "price_basis", "levels", "pivot_period",
+    }
+    for zone in answer["levels"]:
+        assert set(zone) == {"price", "range", "role", "distance_pct", "source_families", "record_count"}
+
+
+def test_turning_points_of_one_side_do_not_warn_about_zones(waves):
+    """The zones may still have levels on that side, such as pivots and Fibonacci levels."""
+    waves.bid, waves.ask = 1_200.0, 1_200.02
+    assert support_resistance_levels.__wrapped__("BTCUSD")["warnings"][0]["code"] == "no_resistance_levels"
+    result = _zones()
+    assert "warnings" not in result and result["coverage_note"].startswith("No zone above the price")
+
+
+def test_description_says_that_zones_are_no_signal():
+    text = " ".join(confluence_levels.__wrapped__.__doc__.split())
+    assert "not a signal" in text and "12.0 of 12.4" in text
 
 
 def test_smaller_answer_keeps_the_same_zones(waves):
@@ -109,6 +134,18 @@ def test_wrong_settings_are_refused_before_anything_is_loaded(monkeypatch, name,
             assert result["details"]["parameter"] == name
 
 
+@pytest.mark.parametrize(("settings", "parameter", "remediation"), [
+    ({"min_source_families": 4}, "min_source_families", "volume_profile_source=auto"),
+    ({"min_source_families": 5, "volume_profile_source": "auto"}, "min_source_families", "4 or less"),
+    ({"side": "left"}, "side", "above, below"),
+])
+def test_filters_that_no_zone_can_pass_are_refused(monkeypatch, settings, parameter, remediation):
+    monkeypatch.setattr(pivot, "create_mt5_gateway", lambda **_kwargs: pytest.fail("asked the terminal"))
+    result = _zones(**settings)
+    assert (result["error_code"], result["details"]["parameter"]) == ("invalid_parameter", parameter)
+    assert remediation in result["remediation"]
+
+
 def test_wrong_pivot_method_names_the_valid_ones(waves):
     assert _zones(pivot_method="quarterly")["error"] == (
         "Invalid pivot method: quarterly. Valid methods: classic, fibonacci, camarilla, woodie, demark"
@@ -118,14 +155,15 @@ def test_wrong_pivot_method_names_the_valid_ones(waves):
 @pytest.mark.parametrize(("points", "width"), [(0, 0), (5, 0.05), (0.1, 0.001)])
 def test_tolerance_in_points_uses_the_point_of_the_broker(waves, points, width):
     waves.info.trade_tick_size = 0.25
-    assert _zones(tolerance_points=points)["tolerance"]["price"] == width
+    tolerance = _zones(tolerance_points=points, detail="standard")["tolerance"]
+    assert tolerance == {"price": width, "basis": f"{points:g} points"}
 
 
 def test_points_need_a_point_size(waves):
     waves.info.point = None
     result = _zones(tolerance_points=2)
     assert result["details"]["parameter"] == "tolerance_points" and waves.requests == []
-    assert _zones(tolerance_points=0)["tolerance"]["price"] == 0
+    assert _zones(tolerance_points=0, detail="standard")["tolerance"]["price"] == 0
 
 
 def test_symbol_without_digits_keeps_exact_prices(waves):
@@ -152,17 +190,20 @@ class TestVolumeProfile:
         assert defaults["volume_profile_max_tick_window_days"] == 1 and defaults["volume_profile_max_m1_bars"] == 20_000
 
     def test_covers_the_same_window(self, waves, profile):
+        """A symbol with a short history has fewer bars than lookback; that is no reason to fail."""
         window = {"start": _days_ago(waves, 20), "end": _days_ago(waves, 10)}
         _zones(volume_profile_source="auto", **window)
-        assert {name: profile[0].get(name) for name in ("start", "end", "timeframe", "lookback")} == {
-            **window, "timeframe": None, "lookback": None,
-        }
-        _zones(volume_profile_source="ticks", sr_timeframe="H4", lookback=100, volume_profile_max_m1_bars=5_000)
-        assert (profile[1]["timeframe"], profile[1]["lookback"], profile[1]["max_m1_bars"]) == ("H4", 100, 5_000)
+        assert {name: profile[0][name] for name in window} == window
+        _zones(volume_profile_source="ticks", sr_timeframe="H4", lookback=20_000, volume_profile_max_m1_bars=5_000)
+        scanned = support_resistance_levels.__wrapped__("BTCUSD", timeframe="H4", lookback=20_000)["scan_window"]
+        assert (profile[1]["start"], profile[1]["end"], profile[1]["max_m1_bars"]) == (scanned["start"], None, 5_000)
 
     def test_takes_part_in_the_zones(self, waves, profile):
-        result = _zones(volume_profile_source="auto", min_source_families=1, detail="full")
+        result = _zones(volume_profile_source="auto", min_source_families=4, detail="full")
+        assert result["enabled_source_families"][-1] == "volume_profile"
         assert any(row["family"] == "volume_profile" for row in result["candidates"])
+        assert result["volume_profile"] == {"profile_source": "m1_bars", "window": PROFILE["window"]}
+        assert "volume_profile" not in _zones()
 
     @pytest.mark.parametrize("failure", [RuntimeError("missing tick history"), {"error": "missing tick history"}])
     def test_failure_keeps_the_other_levels(self, waves, monkeypatch, failure):

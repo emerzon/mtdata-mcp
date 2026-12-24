@@ -2678,28 +2678,20 @@ def run_report_generate(  # noqa: C901
                 if isinstance(backtest_summary, dict) and backtest_summary.get("beats_benchmark") is False:
                     narrative_parts.append(backtest_summary["explanation"])
                 if isinstance(summary_structured.get("levels"), list) and summary_structured["levels"]:
-                    strongest = summary_structured["levels"][0]
-                    if isinstance(strongest, dict) and strongest.get("price") is not None:
+                    nearest = summary_structured["levels"][0]
+                    if isinstance(nearest, dict) and nearest.get("price") is not None:
                         level_precision = (
                             market_summary.get("price_precision")
                             if isinstance(market_summary, dict)
                             else None
                         )
                         level_text = (
-                            format_number(
-                                strongest.get("price"), decimals=level_precision
-                            )
+                            format_number(nearest["price"], decimals=level_precision)
                             if isinstance(level_precision, int)
-                            else format_number(strongest.get("price"))
+                            else format_number(nearest["price"])
                         )
-                        narrative_parts.append(
-                            f"Highest-scoring confluence is {level_text}"
-                            + (
-                                f" ({strongest.get('role')})."
-                                if strongest.get("role")
-                                else "."
-                            )
-                        )
+                        role = f" ({nearest['role']})" if nearest.get("role") else ""
+                        narrative_parts.append(f"The nearest confluence zone is {level_text}{role}.")
                 if isinstance(summary_structured.get("barriers"), dict):
                     if summary_structured["barriers"].get("ev_edge_conflict"):
                         narrative_parts.append("Barrier EV and edge disagree; treat as lower confidence.")

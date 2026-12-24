@@ -108,43 +108,45 @@ the latest swing that contains the price.
 
 ## `confluence_levels`
 
-Finds nearby high-confluence zones where **multiple level methods agree**. It
-combines formula pivots, touch-derived support/resistance, Fibonacci swing levels,
-and optional volume-profile levels.
+Shows where levels of different kinds lie close together: pivots, past turning
+points, and Fibonacci levels, and with `volume_profile_source` also a volume
+profile. Such a place is called a zone.
 
 ```bash
-mtdata-cli confluence_levels EURUSD --pivot-timeframe D1 --sr-timeframe auto --json
-mtdata-cli confluence_levels EURUSD --min-source-families 2 --max-levels 5 --json
+mtdata-cli confluence_levels EURUSD --json
+mtdata-cli confluence_levels EURUSD --min-source-families 3 --detail standard --json
 ```
+
+**Agreement between levels says little.** Five pivot methods draw so many lines
+that 82% of all prices within a day's usual range have a pivot within 0.15%.
+When we moved the turning points and Fibonacci levels at random, 12.0 of 12.4
+zones were still there. And in 45,000 cases on 14 markets price turned back at
+50% of the zones, and at 50% of other prices, however many kinds of levels
+agreed. So zones have no score and are listed by their distance.
+
+Each zone has a `price` (its middle level), a `range` from its lowest to its
+highest level, a `role` (`above` or `below` the price, or `inside` if the zone
+contains it), `distance_pct`, the kinds of levels in it (`source_families`), and
+their number (`record_count`). `--detail standard` lists the levels of each zone.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `pivot_timeframe` | `D1` | Timeframe for the formula pivot inputs. |
-| `sr_timeframe` | `auto` | Timeframe for support/resistance inputs (`auto` merges M15–D1). |
+| `pivot_timeframe` | `D1` | The last complete bar of this timeframe gives the pivots. |
+| `pivot_method` | — | Use one pivot method (`classic`, `fibonacci`, …) instead of all five. |
+| `sr_timeframe` | `auto` | Timeframe of the turning points; `auto` merges M15, H1, H4, and D1. |
 | `lookback` | `500` | Bars per timeframe in which turning points are searched. |
-| `tolerance_pct` | `0.15` | Clustering tolerance in percentage points (`0.15` = 0.15%) for merging levels into a zone. |
-| `tolerance_points` | — | Broker-point count; overrides `tolerance_pct`. On five-digit EURUSD, `10 × point(0.00001) = 0.0001` price width. |
-| `min_touches` | `2` | Minimum touches for the S/R component. |
-| `max_levels` | `5` | Maximum confluence zones to return. |
+| `start` / `end` | — | Optional time window, as for `support_resistance_levels`. |
+| `min_touches` | `2` | How often price must have turned at a turning point. |
+| `tolerance_pct` | `0.15` | Largest width of a zone, in percent of the price. |
+| `tolerance_points` | — | The same in broker points; it replaces `tolerance_pct`. On five-digit EURUSD, 10 points are 0.0001. |
+| `min_source_families` | `2` | How many kinds of levels a zone needs. `1` shows every group of levels. |
+| `side` | `both` | `above` or `below` shows the zones on one side of the price only. |
+| `max_levels` | `5` | Zones to return, the nearest ones. |
 | `max_distance_pct` | — | Leave out zones that are further away than this. |
-| `min_source_families` | `2` | Require this many independent families per zone (use `1` to include single-family clusters). |
-| `pivot_method` | — | Restrict pivots to one method (`classic`, `fibonacci`, …). |
-| `volume_profile_source` | `off` | Optional volume-profile input. Use `auto`, `ticks`, or `m1_bars` to enable it. |
-| `volume_profile_max_tick_window_days` | `1` | Cap the raw-tick window, matching `volume_profile_levels`; longer `auto` windows use the disclosed M1 approximation. |
-| `volume_profile_max_ticks` | `50000` | Cap the number of ticks pulled for volume profile. |
-| `volume_profile_max_m1_bars` | `20000` | Cap M1 approximation work when volume profile is enabled. |
+| `volume_profile_source` | `off` | `auto`, `ticks`, or `m1_bars` adds a volume profile of the same period. It is off by default because it loads many one-minute bars. |
+| `volume_profile_max_tick_window_days`, `volume_profile_max_ticks`, `volume_profile_max_m1_bars` | `1`, `50000`, `20000` | Limits of that profile, as for `volume_profile_levels`. |
 
-The default `min_source_families=2` requires independent agreement. Pass
-`min_source_families=1` to include single-family clusters.
-Volume-profile computation is opt-in because it can require a much larger M1
-history request than the other level families.
-
-**Output:** `levels` sorted by `score`, each with a `price`, contributing
-`source_families`, and `distance_pct` from current price. Compact output
-keeps `source_families`; the contributing `sources` list appears at
-`--detail standard` or `full`.
-
-Use `support_resistance_levels` for the structural S/R component on its own.
+Use `support_resistance_levels` for the turning points alone.
 
 ---
 

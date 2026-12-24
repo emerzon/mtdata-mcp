@@ -478,7 +478,7 @@ task state can survive process restarts. See
 | `indicators_describe` | Get indicator details |
 | `patterns_detect` | Detect candlestick, chart, harmonic, fractal, and Elliott patterns |
 | `volume_profile_levels` | Compute POC, VAH, and VAL from bounded ticks or M1-bar approximation |
-| `confluence_levels` | Rank multi-source consensus zones (pivots + S/R + Fibonacci + optional volume profile) |
+| `confluence_levels` | Show where pivots, turning points, and Fibonacci levels lie close together |
 | `pivot_compute_points` | Calculate pivot levels |
 | `support_resistance_levels` | Show the nearest prices at which price turned before |
 | `correlation_matrix` | Pairwise correlation matrix between symbols |

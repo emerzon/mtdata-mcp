@@ -250,17 +250,12 @@ def test_compact_market_snapshot_drops_prose_but_keeps_execution_gates() -> None
             "support_count": 3,
             "resistance_count": 4,
             "range_count": 1,
-            "containing_range": {"low": 1.09, "high": 1.11, "score": 18.9},
-            "score_basis": {
-                "scale": "unbounded_nonnegative",
-                "higher_is_stronger": True,
-            },
+            "containing_range": {"value": 1.10, "zone_low": 1.09, "zone_high": 1.11, "touches": 3},
             "levels_context": {
-                "lookback_bars": 200,
-                "structure_as_of": "2026-08-29T11:00:00Z",
+                "lookback_bars": 500,
                 "scan_window": {"start": "2026-08-20", "end": "2026-08-29"},
                 "input_bar_policy": "closed_bars_only",
-                "current_price_source": "latest_quote_mid",
+                "current_price_source": "live_tick_bid",
             },
             "latest_pattern_bias": "bullish",
             "pattern_is_signal": False,
@@ -289,7 +284,6 @@ def test_compact_market_snapshot_drops_prose_but_keeps_execution_gates() -> None
     assert compact["snapshot"]["pattern_is_signal"] is False
     assert compact["warnings"] == [warning]
     assert "summary" not in compact
-    assert "score_basis" not in compact["snapshot"]
     assert _json_size(compact) <= _json_size(raw) * 0.5
 
 

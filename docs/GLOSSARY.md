@@ -1070,9 +1070,11 @@ A distribution of traded volume across price rather than time. The **Point of Co
 **In mtdata:** Computed by `volume_profile_levels` from bounded ticks or an M1-bar approximation. See [LEVELS.md](LEVELS.md).
 
 ### Confluence
-A price zone where several independent methods (pivots, support/resistance, Fibonacci, volume profile) agree, raising the odds of a reaction.
+A price zone in which levels of different kinds lie close together: pivots, support/resistance, Fibonacci, volume profile.
+It sounds like strong evidence, but there are so many levels that nearly all such zones arise by chance. In our test on 14
+markets price turned back there no more often than elsewhere.
 
-**In mtdata:** Ranked by `confluence_levels`; default `min_source_families=2` requires independent agreement. See [LEVELS.md](LEVELS.md).
+**In mtdata:** Listed by `confluence_levels`, nearest first. See [LEVELS.md](LEVELS.md#confluence_levels).
 
 ### Fundamental Analysis
 Evaluating a security by examining its intrinsic value through financial statements, earnings, revenue, P/E ratios, and other economic data — as opposed to technical analysis which focuses on price/volume patterns.

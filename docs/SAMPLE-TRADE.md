@@ -50,7 +50,7 @@ That returns a narrative, suggested direction, TP/SL geometry, a sized volume, g
 | **`pivot_compute_points`** | `symbol=EURUSD`, `timeframe=D1` | <ul><li>The compact default returns the classic pivot ladder. Use `detail=standard` or `detail=full` to compare classic, Fibonacci, Camarilla, Woodie, and DeMark tables.</li><li>Every method lists **support (S1, S2, …)** and **resistance (R1, R2, …)** tiers that traders monitor.</li></ul> |
 | **Result** | Classic levels from those inputs: <br>- Pivot (PP) = 1.17307 <br>- R1 = 1.18046 <br>- S1 = 1.16870 <br>- R2 = 1.18483 | **Interpretation** <br>- Price 1.1776 is between PP and R1. The levels describe reference prices; touching or crossing one is not itself a forecast. |
 
-Use **`confluence_levels`** when you want the pivot ladder ranked against data-driven support/resistance and Fibonacci swing levels. It highlights zones where independent methods cluster, such as a daily pivot resistance sitting within a few pips of an H1 resistance retest and a 61.8% Fibonacci retracement.
+Use **`confluence_levels`** to see where pivots lie close to past turning points and Fibonacci levels. Such zones help with orientation, but they are no signal: nearly as many arise by chance ([Price levels](LEVELS.md#confluence_levels)).
 
 ---
 

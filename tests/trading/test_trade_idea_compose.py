@@ -172,13 +172,11 @@ def _confluence() -> Dict[str, Any]:
             {
                 "type": "resistance",
                 "price": 1.1044,
-                "score": 4.2,
                 "range": {"low": 1.1042, "high": 1.1046, "width": 0.0004},
             },
             {
                 "type": "support",
                 "price": 1.0938,
-                "score": 3.1,
                 "range": {"low": 1.0936, "high": 1.0940, "width": 0.0004},
             },
         ],
