@@ -34,6 +34,15 @@ def test_a_short_name_does_not_make_a_new_york_stock(symbol):
 def test_the_broker_says_what_is_crypto():
     assert _closed("TONUSD", f"{SATURDAY} 12:00", path="Crypto\\Altcoins") is None
     assert _closed("TONUSD", f"{SATURDAY} 12:00", path="CFD") == ("weekend", None)
+    assert _closed("BITQ.NAS", f"{SATURDAY} 12:00", path="Stocks", description="Crypto Industry Fund") == ("weekend", "NASDAQ")
+
+
+@pytest.mark.parametrize(("symbol", "description"), [
+    ("USTECH", "NASDAQ 100"), ("NAS100.cash", "NASDAQ 100 Cash"), ("UK100", "London Stock Exchange 100"),
+])
+def test_the_exchange_of_an_index_does_not_make_it_a_stock(symbol, description):
+    assert _closed(symbol, f"{TUESDAY} 08:05", path="CFD", description=description) is None
+    assert _closed(symbol, f"{SATURDAY} 12:00", path="CFD", description=description) == ("weekend", None)
 
 
 @pytest.mark.parametrize(("symbol", "info", "venue"), [

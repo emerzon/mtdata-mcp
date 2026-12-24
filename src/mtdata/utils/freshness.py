@@ -61,7 +61,7 @@ _VENUE_BY_TEXT = {
     "ASX": "ASX",
 }
 _STOCK_CALC_MODES = {32, 38}  # SYMBOL_CALC_MODE_EXCH_STOCKS and SYMBOL_CALC_MODE_EXCH_STOCKS_MOEX
-_STOCK_WORDS = re.compile(r"\b(?:STOCKS?|EQUIT(?:Y|IES)|SHARES?|ETFS?)\b")
+_STOCK_WORDS = re.compile(r"\b(?:STOCKS?(?! EXCHANGE)|EQUIT(?:Y|IES)|SHARES?|ETFS?)\b")
 _INDEX_WORDS = re.compile(r"\b(?:INDEX|INDEXES|INDICES)\b")
 _INDEX_NAME = re.compile(r"\W?[A-Z]{2,7}\d{2,4}(?:\W\w+)?")  # US500, #GER40, NAS100.cash
 _ALL_WEEK = re.compile(r"(?<!\d)24\s*[/_\\-]\s*7(?!\d)")
@@ -182,28 +182,33 @@ def _trading_schedule(symbol: Any, symbol_info: Any = None) -> tuple[str, Option
         for field in ("path", "description", "exchange")
     )
     details = f"{path} {description} {exchange}"
+    in_stock_group = _STOCK_WORDS.search(path) is not None
+    is_stock = _STOCK_WORDS.search(details) or _symbol_detail(symbol_info, "trade_calc_mode") in _STOCK_CALC_MODES
 
-    def _says(*words: str) -> bool:
-        return re.search(rf"\b(?:{'|'.join(words)})\b", details) is not None
+    def _says(words: str, text: str) -> bool:
+        return re.search(rf"\b(?:{words})\b", text) is not None
 
-    if is_probably_crypto_symbol(name) or "CRYPTO" in details or _ALL_WEEK.search(f"{name} {details}"):
+    # A stock can be described as a crypto, metal or index fund, and an index as NASDAQ 100.
+    if (
+        is_probably_crypto_symbol(name) or "CRYPTO" in details and not in_stock_group
+        or _ALL_WEEK.search(f"{name} {details}")
+    ):
         return "crypto", None
     if re.search(r"[._-]24$", name):
         return "weekdays", None  # A stock with extended hours. Its exact pauses are unknown.
-    if _INDEX_WORDS.search(path) or not _STOCK_WORDS.search(path):  # A stock can be described as a metal or index fund.
+    if _INDEX_WORDS.search(path) or not in_stock_group:
         if _INDEX_WORDS.search(details) or not path and _INDEX_NAME.fullmatch(name):
             return "index", None
         if is_probably_fx_session_symbol(name, path=path):
             return "forex" if is_probably_forex_symbol(name) else "weekdays", None
 
-    venue = next((venue for hint, venue in _VENUE_BY_TEXT.items() if _says(hint)), None)
+    home = details if is_stock else f"{path} {exchange}"
+    venue = next((venue for hint, venue in _VENUE_BY_TEXT.items() if _says(hint, home)), None)
     if venue is None and (ticker := re.fullmatch(r"(.+)[._-]([A-Z0-9]+)", name)):
         venue = _VENUE_BY_SUFFIX.get(ticker[2])
         if venue is None and ticker[1][0].isdigit():
             venue = _VENUE_BY_NUMBER_SUFFIX.get(ticker[2])
-    if venue is None and _says("US", "USA", "UNITED STATES") and (
-        _STOCK_WORDS.search(details) or _symbol_detail(symbol_info, "trade_calc_mode") in _STOCK_CALC_MODES
-    ):
+    if venue is None and is_stock and _says("US|USA|UNITED STATES", details):
         venue = "NYSE"
     return ("stock", venue) if venue else ("weekdays", None)
 
