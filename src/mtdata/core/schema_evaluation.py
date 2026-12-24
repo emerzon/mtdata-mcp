@@ -77,7 +77,10 @@ _PYDANTIC_CONSTRAINT_KEYWORDS = frozenset(
 # These are intentional breaking migrations.  Keeping them here makes the scan
 # catch accidental reintroduction of aliases after the implementation is
 # simplified.
+_LEVEL_SCORE_PARAMETERS = frozenset({"volume_weighting", "reaction_bars", "adx_period", "decay_half_life_bars"})
 _SIMPLIFIED_PARAMETERS: Mapping[str, tuple[frozenset[str], frozenset[str]]] = {
+    "confluence_levels": (_LEVEL_SCORE_PARAMETERS, frozenset()),
+    "support_resistance_levels": (_LEVEL_SCORE_PARAMETERS, frozenset()),
     "denoise_list_methods": (frozenset({"no_extras"}), frozenset({"core_only"})),
     "forecast_backtest_run": (
         frozenset({"dimred_method", "dimred_params", "method"}),

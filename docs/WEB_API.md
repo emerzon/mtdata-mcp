@@ -247,30 +247,28 @@ composer cannot send a live order. See [TRADE_IDEAS.md](TRADE_IDEAS.md).
 Also available at `POST /api/v1/trade-ideas`.
 
 #### `GET /api/support-resistance`
-Identify support and resistance levels, plus Fibonacci retracement/extension levels from the most relevant completed swing.
+Show the prices nearest to the current one at which price turned before. They are
+a map, not a signal; [LEVELS.md](LEVELS.md#support_resistance_levels) explains
+the fields and what a test on 14 markets showed.
 
-- **Query Params:**
+- **Query Params** (defaults of the `support_resistance_levels` tool):
   - `symbol` (string, required).
-  - `timeframe` (string): Default `"H1"`. Pass `auto` to merge levels from `M15`, `H1`, `H4`, and `D1`.
-  - `lookback` (int): History depth to analyze (default `200`, matching the support/resistance tool).
-  - `tolerance_pct` (float): Clustering tolerance in percentage points (default `0.15`, meaning 0.15%).
-  - `min_touches` (int): Minimum touches per level (default 2).
-  - `max_levels` (int): Max levels per side (default 4).
-  - `max_distance_pct` (float, optional): Percentage distance cap from current price (default `5.0`).
-  - `volume_weighting` (`off` | `auto`): Volume weighting mode (default `off`).
-  - `reaction_bars` (int): Reaction window used for level qualification (default `6`).
-  - `adx_period` (int): ADX period used in scoring (default `14`).
-  - `decay_half_life_bars` (int, optional): Half-life for recency decay.
-  - `detail` (`compact` | `standard` | `summary` | `full`): Response detail level.
-- **Response Notes:**
-  - The default response is compact: it returns actionable support/resistance lists and omits heavier diagnostics.
-  - Pass `detail=full` for the rich shape described below.
-  - Rich level rows include a price `zone_low`/`zone_high` envelope rather than only a single line.
-  - Rich output includes `status` and `breakout_analysis` for broken levels and role-reversal confirmations.
-  - In `auto` mode, overlapping same-event confirmations across timeframes are deduped instead of fully double-counted.
-  - Qualification now uses distinct test `episodes`, while raw `touches` remain available as secondary detail.
-  - Rich output includes both base and effective adaptive settings: `tolerance_pct`/`reaction_bars` are the inputs, while `effective_tolerance_pct`/`effective_reaction_bars` reflect the current ATR regime.
-  - Rich output includes a `fibonacci` section with retracement levels `23.6%`, `38.2%`, `50%`, `61.8%`, `78.6%` and extensions `127.2%`, `161.8%`, anchored to ATR-filtered historical swings and labeled relative to the latest price.
+  - `timeframe` (string): Default `H1`. Pass `auto` to merge levels from `M15`, `H1`, `H4`, and `D1`.
+  - `lookback` (int): Bars to search per timeframe (default `500`).
+  - `tolerance_pct` (float, optional): How far apart the touches of one level may be, in percent of the
+    price. Leave it out for half an ATR(14); `0` joins equal prices only.
+  - `min_touches` (int): Touches that a level needs (default `2`).
+  - `max_levels` (int): Levels per side (default `4`).
+  - `max_distance_pct` (float, optional): Leave out levels that are further away than this.
+  - `detail` (`compact` | `standard` | `summary` | `full`): Response detail level (default `compact`).
+- **Response:**
+  - `supports`, `resistances`, and `ranges` (zones that contain the price), nearest first. Each level has
+    `value`, `zone_low`, `zone_high`, `distance_pct`, `distance_atr`, `touches`, `last_touch`, `status`
+    (`intact`, `broken`, or `role_reversal`), `crossings`, and `last_crossing`.
+  - `current_price` (the bid), `spread`, `atr`, `tolerance` (the width that was used, and what it is based
+    on), `lookback_bars`, and `scan_window`.
+  - `detail=standard` adds `first_touch`, `side`, and `per_timeframe` for `auto`. `detail=full` adds
+    `fibonacci`: retracements and extensions of the latest swing that contains the price.
 
 #### `GET /api/denoise/methods`
 List available denoising algorithms and their parameters.

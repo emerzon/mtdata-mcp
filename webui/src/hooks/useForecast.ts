@@ -12,6 +12,7 @@ import type {
   ForecastPayload,
   PivotLevel,
   SupportResistanceLevel,
+  SupportResistanceResponse,
   ChartOverlay,
   ForecastPriceBody,
   ParamDef,
@@ -46,13 +47,7 @@ type PivotResource = {
 
 type SupportResistanceResource = {
   levels: SupportResistanceLevel[]
-  meta: {
-    method: string
-    tolerance_pct: number
-    min_touches: number
-    lookback?: number
-    window?: { start?: string | null; end?: string | null }
-  }
+  meta: Pick<SupportResistanceResponse, 'tolerance' | 'lookback_bars' | 'scan_window'>
 }
 
 const hasNoPivotLevels = (data: PivotResource) => !data.levels.length
@@ -137,11 +132,9 @@ export function useSupportResistance(symbol: string, timeframe: string) {
       return {
         levels,
         meta: {
-          method: data.method ?? 'swing',
-          tolerance_pct: data.tolerance_pct ?? nextControls.tolerance_pct,
-          min_touches: data.min_touches ?? nextControls.min_touches,
-          lookback: data.lookback ?? nextControls.lookback,
-          window: data.scan_window,
+          tolerance: data.tolerance,
+          lookback_bars: data.lookback_bars,
+          scan_window: data.scan_window,
         },
       }
     },

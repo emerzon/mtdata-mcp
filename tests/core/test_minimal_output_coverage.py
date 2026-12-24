@@ -10,7 +10,6 @@ from mtdata.utils.minimal_output import (
     _normalize_forecast_payload,
     _normalize_market_status_payload,
     _normalize_market_ticker_payload,
-    _normalize_support_resistance_payload,
     _normalize_trade_payload,
     _normalize_trade_table_payload,
     _normalize_triple_barrier_payload,
@@ -776,25 +775,6 @@ class TestNormalizeTradePayload:
         assert result["blockers"] == ["invalid_stop_loss"]
         assert result["remediation"] == "Move stop_loss below the entry price."
         assert result["validation"] == validation
-
-
-class TestNormalizeSupportResistancePayload:
-    def test_compact_keeps_lookback_bars(self):
-        result = _normalize_support_resistance_payload(
-            {
-                "success": True,
-                "symbol": "EURUSD",
-                "timeframe": "H1",
-                "lookback_bars": 200,
-                "supports": [],
-                "resistances": [],
-            },
-            verbose=False,
-            tool_name="support_resistance_levels",
-        )
-
-        assert result is not None
-        assert result["lookback_bars"] == 200
 
 
 class TestNormalizeTradeTablePayload:

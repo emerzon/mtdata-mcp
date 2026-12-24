@@ -598,6 +598,14 @@ _CLI_NEAR_MISS_REMEDIATIONS: Dict[tuple[str, str], str] = {
     ("denoise_describe", "--method"): (
         "denoise_describe takes the method name positionally or with --name."
     ),
+    **{
+        (tool, flag): (
+            f"{flag} only changed the score of levels, which said nothing about them. "
+            "The score is gone, so leave this option out."
+        )
+        for tool in ("support_resistance_levels", "confluence_levels")
+        for flag in ("--volume-weighting", "--reaction-bars", "--adx-period", "--decay-half-life-bars")
+    },
 }
 
 def _option_tokens_from_text(text: str) -> List[str]:

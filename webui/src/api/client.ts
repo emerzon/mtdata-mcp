@@ -244,10 +244,6 @@ export async function getPivots(params: PivotParams): Promise<PivotResponse> {
 export type SupportResistanceParams = Pick<SrQueryParams, 'symbol'> &
   Partial<Omit<SrQueryParams, 'symbol'>> & {
   max_distance_pct?: number
-  volume_weighting?: 'off' | 'auto'
-  reaction_bars?: number
-  adx_period?: number
-  decay_half_life_bars?: number
   }
 
 export async function getSupportResistance(

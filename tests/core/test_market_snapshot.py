@@ -33,7 +33,6 @@ def test_market_snapshot_help_discloses_builtin_section_methods():
     assert "quote_as_of" in doc
     assert "top-level `timezone` is `UTC`" in doc
     assert "lookback=150" in doc
-    assert "lookback=200 completed" in doc
     assert "input_bar_policy=closed_bars_only" in doc
     assert "full status detail" in doc
 
@@ -648,10 +647,9 @@ def test_market_snapshot_compact_defaults_to_lean_snapshot(monkeypatch):
             return {
                 "success": True,
                 "scan_window": {"start": "2026-01-01", "end": "2026-01-02"},
-                "structure_as_of": "2026-01-02T00:00:00Z",
-                "lookback_bars": 200,
+                "lookback_bars": 500,
                 "input_bar_policy": "closed_bars_only",
-                "current_price_source": "live_tick_mid",
+                "current_price_source": "live_tick_bid",
                 "current_price_as_of": "2026-01-02T00:00:01Z",
                 "supports": [{"type": "support", "value": 1.098}],
                 "resistances": [{"type": "resistance", "value": 1.105}],
@@ -702,11 +700,10 @@ def test_market_snapshot_compact_defaults_to_lean_snapshot(monkeypatch):
         "support_count": 1,
         "resistance_count": 1,
         "levels_context": {
-            "lookback_bars": 200,
-            "structure_as_of": "2026-01-02T00:00:00Z",
+            "lookback_bars": 500,
             "scan_window": {"start": "2026-01-01", "end": "2026-01-02"},
             "input_bar_policy": "closed_bars_only",
-            "current_price_source": "live_tick_mid",
+            "current_price_source": "live_tick_bid",
             "current_price_as_of": "2026-01-02T00:00:01Z",
         },
         "pattern_count": 2,
@@ -819,11 +816,11 @@ def test_market_snapshot_nearest_levels_respect_quote_side(monkeypatch):
             return {
                 "success": True,
                 "supports": [
-                    {"type": "support", "value": 1.10015},
+                    {"type": "support", "value": 1.10005},
                     {"type": "support", "value": 1.0999},
                 ],
                 "resistances": [
-                    {"type": "resistance", "value": 1.1},
+                    {"type": "resistance", "value": 1.09995},
                     {"type": "resistance", "value": 1.1004},
                 ],
             }
@@ -1040,8 +1037,7 @@ def test_market_snapshot_standard_strips_nested_request_echoes(monkeypatch):
                 "symbol": symbol,
                 "timeframe": timeframe,
                 "detail": "compact",
-                "mode": "single",
-                "levels": [{"value": 1.1}],
+                "supports": [{"value": 1.1}],
             }
         if name == "patterns":
             return {
@@ -1065,7 +1061,7 @@ def test_market_snapshot_standard_strips_nested_request_echoes(monkeypatch):
     assert "summary" not in result
     assert result["levels"] == {
         "success": True,
-        "levels": [{"value": 1.1}],
+        "supports": [{"value": 1.1}],
     }
     assert result["patterns"] == {
         "success": True,
@@ -1126,20 +1122,8 @@ def test_market_snapshot_qualifies_uncertain_pattern_bias(monkeypatch):
     )
 
 
-def test_market_snapshot_compact_carries_score_basis(monkeypatch):
+def test_market_snapshot_compact_names_the_scale_of_a_pattern_match(monkeypatch):
     def fake_call_section(name, symbol, timeframe, horizon, detail):
-        if name == "levels":
-            return {
-                "success": True,
-                "supports": [{"value": 1.16, "score": 18.9}],
-                "resistances": [],
-                "ranges": [{"low": 1.15, "high": 1.17, "score": 18.9}],
-                "score_basis": {
-                    "scale": "unbounded_nonnegative",
-                    "higher_is_stronger": True,
-                    "definition": "omitted from snapshot compact",
-                },
-            }
         if name == "patterns":
             return {
                 "success": True,
@@ -1154,10 +1138,6 @@ def test_market_snapshot_compact_carries_score_basis(monkeypatch):
 
     snapshot = _raw_market_snapshot(symbol="EURUSD", detail="compact")["snapshot"]
 
-    assert snapshot["score_basis"] == {
-        "scale": "unbounded_nonnegative",
-        "higher_is_stronger": True,
-    }
     assert snapshot["latest_match_score"] == 0.94
     assert snapshot["latest_match_score_scale"] == "similarity_0_to_1"
 

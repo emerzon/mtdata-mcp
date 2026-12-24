@@ -58,7 +58,11 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("support_resistance_levels", "timeframe"): (
         "Price-history timeframe. Choose M1, M2, M3, M4, M5, M6, M10, M12, "
         "M15, M20, M30, H1, H2, H3, H4, H6, H8, H12, D1, W1, MN1, or auto. "
-        "Auto selects a timeframe from the requested lookback."
+        "Auto merges the levels of M15, H1, H4 and D1."
+    ),
+    ("support_resistance_levels", "tolerance_pct"): (
+        "Touches within this percentage of the price form one level; 0 joins equal prices only. "
+        "By default half an ATR(14) of the timeframe."
     ),
     ("patterns_detect", "include_completed"): (
         "Include completed lifecycle structures alongside forming results. "

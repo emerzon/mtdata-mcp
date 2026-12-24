@@ -56,40 +56,53 @@ Use `support_resistance_levels` for past turning points of the price.
 
 ## `support_resistance_levels`
 
-Detects support/resistance levels around the current price from historical structure.
+Shows the prices nearest to the current one at which price turned before:
+`supports` below it, `resistances` above it, and `ranges` for a zone that
+contains it.
 
 ```bash
-mtdata-cli support_resistance_levels EURUSD --timeframe H1 --lookback 200 --json
+mtdata-cli support_resistance_levels EURUSD --json
 mtdata-cli support_resistance_levels EURUSD --timeframe auto --detail standard --json
 ```
+
+**Read it as a map, not as a signal.** In a test on 14 markets from M5 to D1,
+price came back to 94,000 levels. It turned back at 47.5% of them, and at 47.5%
+of other prices at the same distance. Levels with many touches did no better,
+and levels that had never been broken did a little worse (44%). So there is no
+score, and levels are listed by their distance alone.
+
+| Field | Meaning |
+|-------|---------|
+| `value` | The level: the median price of its touches. |
+| `zone_low`, `zone_high` | The lowest and the highest touch. |
+| `distance_pct`, `distance_atr` | Distance from `current_price`, in percent and in [ATR](GLOSSARY.md#atr-average-true-range), the usual size of one bar. |
+| `touches`, `last_touch` | How often price turned there, and when it last did. Turns less than six bars apart count once. |
+| `status` | `intact`: since the first touch, no bar has closed more than 0.15 ATR beyond the zone. `broken`: at least one has. `role_reversal`: price broke through and later turned there from the other side. |
+| `crossings`, `last_crossing` | How often closes went through the zone, in either direction, and when they last did. |
+
+A high or low counts once price has moved 1.3 ATR away from it, so later bars do
+not move it. MetaTrader draws bars from bid prices, so levels and
+`current_price` are bid prices too. The stop of a short trade is triggered by
+the ask, which is one `spread` higher.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `timeframe` | `H1` | Bar timeframe, or `auto` to merge levels from M15, H1, H4, and D1. |
-| `lookback` | `200` | Bars to search: the newest ones inside the window. |
+| `lookback` | `500` | Bars to search per timeframe: the newest ones inside the window. |
 | `start` / `end` | — | Optional time window. `start` (e.g. `"1 month ago"`) leaves out older bars. Without an `end` the window runs until now and distances use the live price; with one they use the last close before it. |
-| `tolerance_pct` | `0.15` | Price-cluster tolerance in percentage points (`0.15` = 0.15%) when grouping touches into one level. |
-| `min_touches` | `2` | Minimum tests before a price qualifies as a level. |
-| `max_levels` | `4` | Maximum levels to return. |
-| `max_distance_pct` | `5.0` | Keep levels within this % of current price; pass `none`/`null` (CLI) or `None` (Python) for all. |
-| `volume_weighting` | `off` | Set `auto` to weight touches by traded volume. |
-| `reaction_bars` | `6` | Bars after a test used to measure bounce strength. |
-| `adx_period` | `14` | ADX period for pre-test trend-strength weighting. |
-| `decay_half_life_bars` | — | Optional exponential time decay so recent tests matter more. |
+| `tolerance_pct` | half an ATR | How far apart the touches of one level may be, in percent of the price. The default follows the symbol and the timeframe, and `tolerance` in the answer names it. `0` joins equal prices only. |
+| `min_touches` | `2` | Touches that a level needs. If no level of a side has that many, the nearest turning point is shown with a warning. |
+| `max_levels` | `4` | Levels to return on each side. |
+| `max_distance_pct` | — | Leave out levels that are further away than this. |
 
-**Score** combines repeated tests of a level, bounce strength after each test
-(normalized by ATR), pre-test ADX trend strength, exponential time decay, and
-ATR-filtered Fibonacci retracement/extension levels from the most relevant swing.
+With `timeframe=auto`, `source_timeframes` names the timeframes that show a
+level. A turn that several of them show counts once, a level is `intact` only if
+all of them say so, and `atr` is the one of `atr_timeframe` (H1).
 
-**Output:** ranked `supports` and `resistances` lists. Each row's price is
-`value`, with `score`, a `type` reflecting current price geometry (support
-below price, resistance above), and a `dominant_source` showing whether the
-historical tests mostly behaved as support or resistance. `--detail standard` adds
-Fibonacci swing levels; `--detail full` returns the raw
-diagnostic payload. Compact output also reports `lookback_bars`.
-
-Use `confluence_levels` to cluster these levels with pivots and Fibonacci into
-scored consensus zones.
+`--detail standard` adds `first_touch`, the `side` of the level on which price
+has closed since, and the settings of each merged timeframe. `--detail full`
+adds [Fibonacci](https://en.wikipedia.org/wiki/Fibonacci_retracement) levels of
+the latest swing that contains the price.
 
 ---
 
@@ -108,15 +121,14 @@ mtdata-cli confluence_levels EURUSD --min-source-families 2 --max-levels 5 --jso
 |-----------|---------|-------------|
 | `pivot_timeframe` | `D1` | Timeframe for the formula pivot inputs. |
 | `sr_timeframe` | `auto` | Timeframe for support/resistance inputs (`auto` merges M15–D1). |
-| `lookback` | `200` | Bars of history for the S/R component. |
+| `lookback` | `500` | Bars per timeframe in which turning points are searched. |
 | `tolerance_pct` | `0.15` | Clustering tolerance in percentage points (`0.15` = 0.15%) for merging levels into a zone. |
 | `tolerance_points` | — | Broker-point count; overrides `tolerance_pct`. On five-digit EURUSD, `10 × point(0.00001) = 0.0001` price width. |
 | `min_touches` | `2` | Minimum touches for the S/R component. |
 | `max_levels` | `5` | Maximum confluence zones to return. |
-| `max_distance_pct` | `5.0` | Keep zones within this % of current price; pass `none`/`null` (CLI) or `None` (Python) for all. |
+| `max_distance_pct` | — | Leave out zones that are further away than this. |
 | `min_source_families` | `2` | Require this many independent families per zone (use `1` to include single-family clusters). |
 | `pivot_method` | — | Restrict pivots to one method (`classic`, `fibonacci`, …). |
-| `volume_weighting` | `off` | Set `auto` to volume-weight the S/R component. |
 | `volume_profile_source` | `off` | Optional volume-profile input. Use `auto`, `ticks`, or `m1_bars` to enable it. |
 | `volume_profile_max_tick_window_days` | `1` | Cap the raw-tick window, matching `volume_profile_levels`; longer `auto` windows use the disclosed M1 approximation. |
 | `volume_profile_max_ticks` | `50000` | Cap the number of ticks pulled for volume profile. |

@@ -54,8 +54,9 @@ At boot, reconnect, broker-day change, or contract/ownership ambiguity:
 3. Fetch completed H1, M15, and M5 candles with small packs:
    - H1/M15: `ema(20),ema(50),adx(14),atr(14),chop(14),er(10),rsi(14),mfi(14)`.
    - M5: `ema(20),rsi(14),atr(14),bbands(20,2),mfi(14)`.
-4. Build M15 support/resistance zones with reaction/touch evidence, confluence
-   levels, and volume-profile POC/VAH/VAL when the volume source is usable.
+4. Map the M15 range with `support_resistance_levels` (`touches`, `status`,
+   `crossings`) and volume-profile POC/VAH/VAL when the volume source is usable.
+   The map shows where price turned, not that it will turn there again.
 5. Run `regime_detect(method="rule_based")` on M15. If raw structure and the
    rule-based result disagree, use HMM or a change-point method to decide
    whether to block; do not average the labels into confidence.
@@ -76,8 +77,8 @@ broker-day change. Never tune RSI or band thresholds in the live loop.
 
 Require all before entering `range_valid`:
 
-- M15 has two bounded sides with at least two meaningful reactions per side or
-  equivalent strong confluence. The range cannot be inferred from one swing.
+- M15 has two bounded sides with at least two touches per side. The range
+  cannot be inferred from one swing, and confluence does not replace touches.
 - The usable path between inner boundary envelopes is at least 8 current
   spreads wide and can support net reward/risk of 1.50 from an outer entry.
 - H1 is not in a strong opposing trend and M15 ADX/efficiency/choppiness do not

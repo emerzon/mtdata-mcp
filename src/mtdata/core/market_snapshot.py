@@ -202,33 +202,9 @@ def _compact_quote_units(units: Any) -> Optional[Dict[str, Any]]:
     return compact or None
 
 
-def _level_count(levels: Dict[str, Any], side: str) -> Optional[int]:
-    counts = levels.get("level_counts")
-    declared = _observed_count(counts.get(side)) if isinstance(counts, dict) else None
-    rows = levels.get(f"{side}s")
-    if isinstance(rows, list):
-        return max(len(rows), declared or 0)
-    return declared
-
-
 def _compact_levels_context(levels: Dict[str, Any]) -> Dict[str, Any]:
-    context: Dict[str, Any] = {}
-    for key in ("lookback_bars", "lookback", "limit"):
-        lookback = _observed_count(levels.get(key), minimum=1)
-        if lookback is not None:
-            context["lookback_bars"] = lookback
-            break
-    for key in (
-        "structure_as_of",
-        "scan_window",
-        "input_bar_policy",
-        "current_price_source",
-        "current_price_as_of",
-    ):
-        value = levels.get(key)
-        if value not in (None, "", [], {}):
-            context[key] = value
-    return context
+    keys = ("lookback_bars", "scan_window", "input_bar_policy", "current_price_source", "current_price_as_of")
+    return {key: levels[key] for key in keys if levels.get(key) not in (None, "", [], {})}
 
 
 def _snapshot_quote_epoch(quote: Dict[str, Any]) -> Optional[float]:
@@ -475,17 +451,10 @@ def _nearest_level_value(
         return None
 
     # The final quote may have moved since the levels section was built.
-    candidates = [payload.get(f"nearest_{side}")]
-    nearest = payload.get("nearest")
-    if isinstance(nearest, dict):
-        candidates.append(nearest.get(side))
-    levels = payload.get(f"{side}s")
-    if isinstance(levels, list):
-        candidates.extend(levels)
     best = None
     best_distance = None
-    for level in candidates:
-        value = level.get("value") if isinstance(level, dict) else level
+    for level in payload.get(f"{side}s") or []:
+        value = level.get("value")
         price = positive_quote_value(value)
         if price is None:
             continue
@@ -503,8 +472,8 @@ def _containing_range(ranges: Any, reference_price: Optional[float]) -> Optional
     for zone in ranges:
         if not isinstance(zone, dict):
             continue
-        low = positive_quote_value(zone.get("zone_low", zone.get("low")))
-        high = positive_quote_value(zone.get("zone_high", zone.get("high")))
+        low = positive_quote_value(zone.get("zone_low"))
+        high = positive_quote_value(zone.get("zone_high"))
         if low is not None and high is not None and low <= reference_price <= high:
             return zone
     return None
@@ -730,11 +699,9 @@ def _snapshot_summary_payload(sections: Dict[str, Any]) -> Dict[str, Any]:  # no
         out["execution"] = execution
 
     if isinstance(levels, dict) and not _section_failed(levels):
-        reference_price = positive_quote_value(out.get("mid"))
-        if reference_price is None:
-            reference_price = compute_spread_metrics(out.get("bid"), out.get("ask"))["mid"]
-        if reference_price is None:
-            reference_price = positive_quote_value(levels.get("current_price"))
+        # Levels are bid prices, like the bars that they come from.
+        quoted = compute_spread_metrics(out.get("bid"), out.get("ask"))["mid"] is not None
+        reference_price = positive_quote_value(out.get("bid") if quoted else levels.get("current_price"))
         support = _nearest_level_value(
             levels, "support", reference_price=reference_price
         )
@@ -743,23 +710,14 @@ def _snapshot_summary_payload(sections: Dict[str, Any]) -> Dict[str, Any]:  # no
         )
         out["nearest_support"] = support
         out["nearest_resistance"] = resistance
-        out["support_count"] = _level_count(levels, "support")
-        out["resistance_count"] = _level_count(levels, "resistance")
-        range_count = _level_count(levels, "range")
+        out["support_count"] = len(levels.get("supports") or [])
+        out["resistance_count"] = len(levels.get("resistances") or [])
+        range_count = len(levels.get("ranges") or [])
         if range_count:
             out["range_count"] = range_count
             containing = _containing_range(levels.get("ranges"), reference_price)
             if containing is not None:
                 out["containing_range"] = containing
-        score_basis = levels.get("score_basis")
-        if isinstance(score_basis, dict):
-            compact_basis = {
-                key: score_basis[key]
-                for key in ("scale", "higher_is_stronger")
-                if key in score_basis
-            }
-            if compact_basis:
-                out["score_basis"] = compact_basis
         levels_context = _compact_levels_context(levels)
         if levels_context:
             out["levels_context"] = levels_context
@@ -875,9 +833,7 @@ def _embedded_section_payload(name: str, payload: Any) -> Any:
     out = dict(payload)
     for key in ("symbol", "timeframe", "detail"):
         out.pop(key, None)
-    if name == "levels":
-        out.pop("mode", None)
-    elif name == "patterns":
+    if name == "patterns":
         for key in ("mode", "calibration"):
             out.pop(key, None)
     return out
@@ -903,9 +859,6 @@ def _call_section(name: str, symbol: str, timeframe: str, horizon: int, detail: 
                 support_resistance_levels,
                 symbol=symbol,
                 timeframe=timeframe,
-                detail="compact",
-                lookback=200,
-                max_levels=4,
             )
         if name == "status":
             from .market_status import market_status
@@ -978,8 +931,8 @@ def market_snapshot(
     - quote: ``market_ticker``; honors top-level ``detail``
     - status: ``market_status`` symbol tradability, detail=compact
       (full status detail when snapshot ``detail`` is standard/full)
-    - levels: support/resistance, detail=compact, lookback=200 completed
-      bars (``input_bar_policy=closed_bars_only``), max_levels=4
+    - levels: support/resistance with that tool's defaults, from completed
+      bars (``input_bar_policy=closed_bars_only``)
     - patterns: candlestick mode only, detail=summary, lookback=150, top_k=3,
       last_n_bars=3
     - regime (opt-in): HMM only, detail=compact (labeled current regime)

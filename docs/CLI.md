@@ -480,7 +480,7 @@ task state can survive process restarts. See
 | `volume_profile_levels` | Compute POC, VAH, and VAL from bounded ticks or M1-bar approximation |
 | `confluence_levels` | Rank multi-source consensus zones (pivots + S/R + Fibonacci + optional volume profile) |
 | `pivot_compute_points` | Calculate pivot levels |
-| `support_resistance_levels` | Compute single-source structural support/resistance around the current price |
+| `support_resistance_levels` | Show the nearest prices at which price turned before |
 | `correlation_matrix` | Pairwise correlation matrix between symbols |
 | `cross_correlation` | Estimate lead/lag correlation between two symbols |
 | `cointegration_test` | Engle-Granger pair tests or Johansen multivariate cointegration |

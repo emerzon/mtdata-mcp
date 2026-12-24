@@ -1053,9 +1053,11 @@ A financial derivative whose payoff depends on whether the underlying asset's pr
 **In mtdata:** Barrier analysis is central to TP/SL optimization. See [BARRIER_FUNCTIONS.md](BARRIER_FUNCTIONS.md).
 
 ### Support and Resistance
-Price levels where buying pressure (support) or selling pressure (resistance) tends to concentrate, causing price to pause or reverse.
+Prices at which the market turned before: support lies below the current price, resistance above it.
+Many traders expect price to pause or reverse there again. In our test on 14 markets it did so no more often than at any
+other price, so use them for orientation.
 
-**In mtdata:** Detected via `support_resistance_levels` and the Web API `/api/support-resistance` endpoint. See [WEB_API.md](WEB_API.md) and [LEVELS.md](LEVELS.md).
+**In mtdata:** Listed by `support_resistance_levels`, nearest first, and by the Web API `/api/support-resistance` endpoint. See [LEVELS.md](LEVELS.md) and [WEB_API.md](WEB_API.md).
 
 ### Pivot Points
 Formula-derived price levels (a central pivot plus resistances R1–R3 and supports S1–S3) computed from the prior bar's high, low, and close. Common methods include classic, Fibonacci, Camarilla, Woodie, and DeMark.

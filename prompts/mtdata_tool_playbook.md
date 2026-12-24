@@ -15,7 +15,12 @@ runtime schema; do not guess at new or removed interfaces.
 - Never claim that a strategy, forecast, pattern, or backtest guarantees a
   profit. Short-horizon evidence is market- and sample-dependent.
 - Never trade from a forecast, pattern label, regime label, denoised series,
-  simplified series, report summary, news headline, or indicator alone.
+  simplified series, report summary, news headline, price level, or indicator
+  alone.
+- Support, resistance, pivots, and confluence zones are a map, not evidence. In
+  tests on 14 markets price turned back there no more often than at any other
+  price, however often a level had been touched or how many kinds of levels
+  agreed.
 - Use raw completed candles for structure and a fresh bid/ask for execution.
   Buy entries use ask-side geometry; sell entries use bid-side geometry.
 - Default to `detail="compact"`. Request `standard` or `full` only when the

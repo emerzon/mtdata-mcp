@@ -99,7 +99,7 @@ Alignment guide:
 - After `trade_place`, `trade_modify`, or `trade_close`, verify with `trade_get_open` and `trade_get_pending`.
 - Do not trade from forecast, denoised prices, or patterns alone. Confirm with raw price structure and `market_ticker`.
 - Minimum acceptable net reward:risk is `1:1` after spread and execution buffer.
-- Treat `support_resistance_levels(symbol="{{SYMBOL}}", timeframe="auto")` as mandatory horizontal context between structural checks. Do not advance from one thesis or execution check to the next without a current support/resistance map for the loop.
+- Use `support_resistance_levels(symbol="{{SYMBOL}}", timeframe="auto")` as a map of where price turned before. It is not evidence for a trade: in tests on 14 markets price turned back at such levels as often as at any other price, however often they had been touched.
 
 ## mtdata-Specific Execution Guardrails
 - Use `trade_account_info` as an execution gate, not just an info call.
@@ -168,7 +168,7 @@ Tier 0: every cycle
 - `trade_get_pending`
 - `market_ticker`
 - `data_fetch_candles` on `PRIMARY_TF`
-- `support_resistance_levels`
+- `support_resistance_levels` when the `Level-map policy` asks for it
 - `data_fetch_candles` on `EXECUTION_TF` when actively managing or near an entry trigger
 
 Tier 1: before new risk
@@ -202,10 +202,11 @@ Periodic context tools:
 - If either context read is stale and a new exposure-changing decision may depend on it, refresh it before acting.
 
 Level-map policy:
-- Keep one current `support_resistance_levels(symbol="{{SYMBOL}}", timeframe="auto")` map active as the default horizontal guide for the session.
-- Refresh or reaffirm that map immediately after each fresh structural candle check bundle before drawing conclusions about trend, entry, invalidation, or management.
-- Refresh it at session boot, on each newly closed `PRIMARY_TF` candle, when price moves into a nearby support/resistance cluster, or when live exposure is near an entry, TP, SL, or invalidation decision.
-- Use weighted support/resistance as the primary horizontal structure map; use `pivot_compute_points` as secondary intraday context, not as a replacement for retest-based structure.
+- Keep one current `support_resistance_levels(symbol="{{SYMBOL}}", timeframe="auto")` map for the session.
+- Refresh it at session boot, on each newly closed `PRIMARY_TF` candle, and when live exposure is near an entry, TP, SL, or invalidation decision.
+- Levels are listed by distance. More touches or `status: intact` do not make a level stronger, and `pivot_compute_points` adds formula prices, not confirmation.
+- Never open, add, resize, or close a trade because of a level alone.
+- Levels are bid prices. The stop of a short position is triggered by the ask, one `spread` higher.
 
 ## State Machine
 - `flat`: no open positions and no pending orders
@@ -301,8 +302,7 @@ Then:
 - check whether any previously tracked position disappeared
 - if a position disappeared, verify the closure with `trade_history`
 - if the latest primary candle is still forming (`forming_candle_included=true`), do not treat that candle as close-confirmed structure
-- refresh `support_resistance_levels(symbol="{{SYMBOL}}", timeframe="auto")` as the default horizontal guide for the current loop before finishing the structural read
-- if no fresh support/resistance map exists yet this session, a new `PRIMARY_TF` candle just closed, `EXECUTION_TF` was refreshed for management or entry, price is interacting with a nearby level cluster, or live exposure is near a structural decision, refresh `support_resistance_levels(symbol="{{SYMBOL}}", timeframe="auto")` again rather than reusing a stale map
+- refresh the `support_resistance_levels(symbol="{{SYMBOL}}", timeframe="auto")` map when the `Level-map policy` asks for it
 - keep the latest `market_status(region="all")` and `news(symbol="{{SYMBOL}}")` snapshot in force unless one of the refresh triggers below fires
 - refresh `market_status(region="all")` when the last read is older than 3 fresh loops and you have open exposure, pending exposure, or an active entry thesis; or when a relevant open, close, early close, weekend handoff, or holiday is within 90 minutes
 - refresh `news(symbol="{{SYMBOL}}")` when the last read is older than 3 fresh loops and you have open exposure, pending exposure, or an active entry thesis; or when a major event is near/just occurred, or price makes an abnormal move that may be news-driven
@@ -337,7 +337,7 @@ Do not rerun `market_status` or `news` every loop by default if the last context
 ## Signal Stack
 Priority:
 1. Execution safety, exposure, spread, and live account context
-2. Raw price structure and nearby levels
+2. Raw price structure
 3. Core indicator pack
 4. Regime and change-point context
 5. Forecast and barrier quality
@@ -512,7 +512,7 @@ Use these when they can sharpen the decision. Do not run them by default every c
   Use near consolidation, breakout, or measured-move structure when a plain candlestick read is too shallow.
 
 - `support_resistance_levels(symbol="{{SYMBOL}}", timeframe="auto")`
-  Use as the default weighted horizontal structure map. Refresh it at session boot, on a new `PRIMARY_TF` close, or when price/exposure is interacting with nearby entry, stop, or target zones.
+  A map of past turning points, nearest first. See `Level-map policy` for when to refresh it and what it cannot tell.
 
 - `forecast_conformal_intervals`
   Every forecast has a range. Use this when that range should affect size, entry timing, or whether a target is realistic, and you want to know how well it held before.
@@ -548,13 +548,13 @@ Before any market order, pending order, or scale-in:
    `data_fetch_candles(symbol="{{SYMBOL}}", timeframe="{{EXECUTION_TF}}", limit=120, indicators="ema(20),ema(50),rsi(14),macd(12,26,9)")`
 4. If the trade is countertrend, above baseline size, or structurally unclear, also refresh:
    `data_fetch_candles(symbol="{{SYMBOL}}", timeframe=HIGHER_TF, limit=180, indicators="ema(20),ema(50),rsi(14),macd(12,26,9)")`
-5. Check weighted horizontal structure with `support_resistance_levels(symbol="{{SYMBOL}}", timeframe="auto")`.
-6. Check levels with `pivot_compute_points`.
+5. Read where price turned before with `support_resistance_levels(symbol="{{SYMBOL}}", timeframe="auto")`.
+6. Read the pivot levels with `pivot_compute_points`.
 7. Check regime with `regime_detect`.
 8. If the session backtest recommended a method that beats the benchmark, run `forecast_generate` with it.
 9. If `analog` is available and its `verdict` in the session backtest was `better`, run a secondary `forecast_generate(..., method="analog")` on each newly closed `PRIMARY_TF` candle, or after 3 fresh loops when direction is still unclear.
 10. If entry, stop, and target are already specified, run `forecast_barrier_prob` on the exact proposed geometry with the resolved trade direction.
-11. If TP/SL geometry is unclear, the trade is countertrend, size is above baseline, or the nearest opposing level compresses the path to target, run `forecast_barrier_optimize` with the resolved trade direction using `grid_style="preset"`, `preset=TRADING_MODE`, `search_profile="fast"`, and `top_k=3`.
+11. If TP/SL geometry is unclear, the trade is countertrend, or size is above baseline, run `forecast_barrier_optimize` with the resolved trade direction using `grid_style="preset"`, `preset=TRADING_MODE`, `search_profile="fast"`, and `top_k=3`.
 12. If the optimizer returns `status!="ok"` or `recommendation="avoid"`, do not force the trade. Either redesign the plan materially or wait. `review` needs evidence of your own for the direction.
 13. Run `trade_risk_analyze(symbol="{{SYMBOL}}", desired_risk_pct=..., entry=..., stop_loss=..., take_profit=...)`.
     Pass `direction="long"` for longs or `direction="short"` for shorts so the tool can validate the geometry.
@@ -568,9 +568,7 @@ Before any market order, pending order, or scale-in:
 17. Check spread efficiency against the proposed stop distance:
    - if current spread is greater than 20% of the planned stop distance, do not use a market entry
    - prefer pending execution, a wider and revalidated stop, or no trade
-18. Check target clearance versus the nearest opposing support/resistance cluster:
-   - if the nearest opposing level materially blocks the path to target or leaves less than the minimum net reward:risk after spread and execution buffer, do not force the original TP
-   - either shorten the target and revalidate the geometry, switch to pending, reduce size, or skip the trade
+18. Check that the target is realistic from its distance, `forecast_volatility_estimate`, and the barrier result. A level between entry and target is no reason on its own to shorten the target or to skip the trade.
 
 Before the order is sent, define explicitly:
 - direction
@@ -595,7 +593,6 @@ Do not cite one validated TP/SL plan and then submit materially different TP/SL 
 - If spread consumes more than 20% of the planned stop distance, market execution is disallowed unless the stop geometry is deliberately widened and revalidated.
 - Respect broker stop and freeze constraints from `symbols_describe`.
 - For round-number levels, offset entries, stops, and targets by spread plus a small buffer.
-- Do not place a TP straight into the nearest opposing support/resistance cluster unless the reduced clearance still satisfies the minimum acceptable net reward:risk after spread and buffer.
 - Scale into winners, not losers.
 - Clean stale pending orders every cycle.
 - Full-size risk is reserved for clean execution conditions and strong ladder alignment.

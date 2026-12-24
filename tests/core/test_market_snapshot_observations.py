@@ -137,12 +137,11 @@ def test_snapshot_reports_an_aligned_parallel_array_forecast(monkeypatch):
 
 def test_nearest_levels_reconsider_all_prices_against_final_quote(monkeypatch):
     levels = {
-        "current_price": 100, "nearest_support": "invalid", "nearest_resistance": 115,
-        "nearest": {"support": {"value": 98}, "resistance": float("inf")},
+        "current_price": 100,
         "supports": [{"value": 101}, {"value": 99}],
         "resistances": [{"value": 100.5}, {"value": 103}],
     }
-    with_quote = _compose(monkeypatch, {"quote": {"mid": 102}, "levels": levels})["snapshot"]
+    with_quote = _compose(monkeypatch, {"quote": {"bid": 102, "ask": 102.5}, "levels": levels})["snapshot"]
     assert with_quote["nearest_support"] == 101
     assert with_quote["nearest_resistance"] == 103
     alone = _compose(monkeypatch, {"levels": levels})["snapshot"]
@@ -151,18 +150,16 @@ def test_nearest_levels_reconsider_all_prices_against_final_quote(monkeypatch):
 
 
 def test_snapshot_rechecks_compact_zone_edges_after_quote_moves(monkeypatch):
-    from mtdata.utils.support_resistance import compact_support_resistance_payload
-
-    levels = compact_support_resistance_payload({
+    levels = {
         "current_price": 100,
         "ranges": [
-            {"type": "range", "zone_low": 99, "zone_high": 100.99999999, "contains_current_price": True},
-            {"type": "range", "zone_low": 98, "zone_high": 101, "contains_current_price": True},
+            {"type": "range", "zone_low": 99, "zone_high": 100.99999999},
+            {"type": "range", "zone_low": 98, "zone_high": 101},
         ],
-    })
-    at_edge = _compose(monkeypatch, {"quote": {"bid": 100.9, "ask": 101.1}, "levels": levels})
+    }
+    at_edge = _compose(monkeypatch, {"quote": {"bid": 101, "ask": 101.2}, "levels": levels})
     assert at_edge["snapshot"]["containing_range"]["zone_low"] == 98
-    outside = _compose(monkeypatch, {"quote": {"mid": 102}, "levels": levels})
+    outside = _compose(monkeypatch, {"quote": {"bid": 102, "ask": 102.2}, "levels": levels})
     assert "containing_range" not in outside["snapshot"]
     assert outside["snapshot"]["range_count"] == 2
 
@@ -203,27 +200,12 @@ def test_snapshot_does_not_recreate_suppressed_window_bias_from_highlights(monke
     assert result["window_pattern_confidence"] == .5
 
 
-@pytest.mark.parametrize("invalid", [True, -2, float("inf"), "2.00000000000000001", "unknown", {}])
-def test_invalid_level_counts_cannot_break_an_independent_quote(monkeypatch, invalid):
-    levels = {
-        "lookback_bars": invalid, "level_counts": {"support": invalid, "range": invalid, "resistance": invalid},
-        "supports": [95], "ranges": [{"low": 99, "high": 101}],
-    }
-    result = _compose(monkeypatch, {"quote": {"mid": 100}, "levels": levels})["snapshot"]
-    assert result["mid"] == 100 and result["support_count"] == result["range_count"] == 1
-    assert result["resistance_count"] is None
-    assert result["containing_range"]["low"] == 99
-    assert "levels_context" not in result
-
-
-def test_level_counts_keep_reported_totals_and_observed_minima(monkeypatch):
-    levels = {
-        "level_counts": {"support": "4", "resistance": 0}, "supports": [95], "resistances": [110],
-        "lookback_bars": False, "lookback": "200.0",
-    }
+def test_snapshot_counts_the_levels_that_the_answer_lists(monkeypatch):
+    levels = {"supports": [{"value": 95}, {"value": 90}], "resistances": [], "lookback_bars": 500}
     result = _compose(monkeypatch, {"levels": levels})["snapshot"]
-    assert result["support_count"] == 4 and result["resistance_count"] == 1
-    assert result["levels_context"]["lookback_bars"] == 200
+    assert (result["support_count"], result["resistance_count"]) == (2, 0)
+    assert "range_count" not in result
+    assert result["levels_context"] == {"lookback_bars": 500}
 
 
 def test_latest_match_visible_even_when_outside_ranked_preview():

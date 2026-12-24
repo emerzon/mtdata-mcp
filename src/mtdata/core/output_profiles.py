@@ -1237,32 +1237,7 @@ def _compact_regime_payload(payload: MutableMapping[str, Any]) -> None:
 
 
 def _compact_support_resistance(payload: MutableMapping[str, Any]) -> None:
-    if payload.get("current_price_as_of") == payload.get("structure_as_of"):
-        payload.pop("current_price_as_of", None)
-        payload.pop("current_price_time_basis", None)
-    warnings = payload.get("warnings")
-    warning_codes = {
-        str(item.get("code"))
-        for item in (warnings if isinstance(warnings, list) else [])
-        if isinstance(item, Mapping)
-    }
-    if str(payload.get("reference_price_warning_code")) in warning_codes:
-        payload.pop("reference_price_warning_code", None)
-    _drop_keys(
-        payload,
-        {
-            "data_lineage",
-            "detail",
-            "forming_candle_status",
-            "latest_bar_complete",
-            "price_precision",
-            "role_note",
-            "score_basis",
-            "units",
-        },
-    )
-    if payload.get("level_scan_note") and payload.get("warnings"):
-        payload.pop("level_scan_note", None)
+    _drop_keys(payload, {"detail", "forming_candle_status", "latest_bar_complete", "price_precision"})
 
 
 def _compact_temporal_payload(payload: MutableMapping[str, Any]) -> None:

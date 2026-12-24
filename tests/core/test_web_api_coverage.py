@@ -1,6 +1,7 @@
 """Comprehensive tests for mtdata.core.web_api module."""
 from __future__ import annotations
 
+import inspect
 import json
 import sys
 from datetime import datetime, timezone
@@ -1708,8 +1709,7 @@ class TestGetSupportResistance:
             return_value={
                 "success": True,
                 "supports": [{"type": "support", "value": 1.1}],
-            "resistances": [],
-            "level_counts": {"support": 1, "resistance": 0, "total": 1},
+                "resistances": [],
             }
         )
         with patch("mtdata.core.web_api._call_tool_raw", return_value=tool):
@@ -1718,13 +1718,16 @@ class TestGetSupportResistance:
             )
 
         assert response.status_code == 200
-        kwargs = tool.call_args.kwargs
-        assert kwargs["lookback"] == 200
-        assert kwargs["max_distance_pct"] == 5.0
-        assert kwargs["volume_weighting"] == "off"
-        assert kwargs["reaction_bars"] == 6
-        assert kwargs["adx_period"] == 14
-        assert kwargs["decay_half_life_bars"] is None
+        defaults = {name: item.default for name, item in inspect.signature(web_api.support_resistance_levels).parameters.items()}
+        assert {name: defaults[name] for name in tool.call_args.kwargs if name != "symbol"} == {
+            name: value for name, value in tool.call_args.kwargs.items() if name != "symbol"
+        }
+
+    def test_zone_that_contains_the_price_is_an_answer(self):
+        tool = MagicMock(return_value={"success": True, "supports": [], "resistances": [], "ranges": [{"value": 1.1}]})
+        with patch("mtdata.core.web_api._call_tool_raw", return_value=tool):
+            response = _client.get("/api/support-resistance", params={"symbol": "EURUSD"})
+        assert response.status_code == 200
 
     def test_canonical_tool_error_is_mapped_to_http(self):
         tool = MagicMock(

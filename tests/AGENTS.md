@@ -55,6 +55,7 @@ Large modules use subdirectories for organization:
 | `tests/forecast/volatility/` | 10 focused volatility test files on simulated markets of known volatility | `test_volatility_coverage.py` (2,643 lines) |
 | `tests/forecast/backtests/` | 9 focused forecast backtest files on made-up markets (`_market.py`) | `test_backtest_extended.py` and seven more |
 | `tests/forecast/tuning/` | 3 focused files on the search for better settings, with a method whose best setting is known (`_growth.py`) | `test_tune_business_logic.py` and two more |
+| `tests/levels/` | Tests of pivots, support/resistance, confluence and volume profiles on a made-up terminal behind the real loader (`_terminal.py`) | `test_support_resistance_pure.py`, `test_confluence_levels_tool.py` and four more |
 | `tests/analytics/strategies/` | 9 focused strategy test files on a made-up broker (`_broker.py`) that serves bars, quotes and deals | `test_strategy_backtest_business_logic.py` and six more |
 
 ## CONFTEST FIXTURES

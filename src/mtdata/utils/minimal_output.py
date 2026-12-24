@@ -2206,21 +2206,6 @@ def _normalize_library_models_payload(  # noqa: C901
     return out
 
 
-def _compact_support_resistance_level(
-    value: Any,
-    *,
-    preferred_keys: List[str],
-) -> Optional[Dict[str, Any]]:
-    if not isinstance(value, dict):
-        return None
-    out = {
-        key: value.get(key)
-        for key in preferred_keys
-        if key in value and not _is_empty_value(value.get(key))
-    }
-    return out or None
-
-
 def _normalize_market_status_payload(
     payload: Dict[str, Any],
     *,
@@ -2235,157 +2220,6 @@ def _normalize_market_status_payload(
     from ..shared.market_status_output import normalize_market_status_output
 
     return normalize_market_status_output(payload, detail="compact")
-
-
-def _normalize_support_resistance_payload(  # noqa: C901
-    payload: Dict[str, Any],
-    *,
-    verbose: bool,
-    tool_name: str,
-) -> Optional[Dict[str, Any]]:
-    if tool_name != "support_resistance_levels" or verbose:
-        return None
-
-    if "error" in payload and not _is_empty_value(payload.get("error")):
-        return _compact_error_envelope(payload)
-
-    detail_value = str(payload.get("detail") or "compact").strip().lower()
-    if detail_value in {"standard", "full"}:
-        return None
-
-    out: Dict[str, Any] = {}
-    for key in (
-        "success",
-        "symbol",
-        "timeframe",
-        "mode",
-        "method",
-        "current_price",
-        "current_price_source",
-        "current_price_as_of",
-        "timezone",
-        "source",
-        "data_as_of",
-        "structure_as_of",
-        "level_counts",
-        "lookback_bars",
-        "role_note",
-        "level_scan_note",
-        "units",
-    ):
-        value = payload.get(key)
-        if not _is_empty_value(value):
-            out[key] = value
-
-    nearest_in = payload.get("nearest")
-    if isinstance(nearest_in, dict):
-        nearest_out: Dict[str, Any] = {}
-        for side in ("support", "resistance"):
-            compact = _compact_support_resistance_level(
-                nearest_in.get(side),
-                preferred_keys=["value", "distance_pct", "touches", "score", "status"],
-            )
-            if compact:
-                nearest_out[side] = compact
-        if nearest_out:
-            out["nearest"] = nearest_out
-
-    for side_key in ("supports", "resistances", "ranges"):
-        side_levels_in = payload.get(side_key)
-        if isinstance(side_levels_in, list):
-            side_levels = [
-                compact
-                for compact in (
-                    _compact_support_resistance_level(
-                        row,
-                        preferred_keys=[
-                            "type",
-                            "value",
-                            "distance_pct",
-                            "touches",
-                            "score",
-                            "status",
-                            "strength_rank",
-                            "source_timeframes",
-                            "dominant_source",
-                            "role_transition",
-                        ],
-                    )
-                    for row in side_levels_in
-                )
-                if compact
-            ]
-            out[side_key] = side_levels
-
-    levels_in = payload.get("levels")
-    if isinstance(levels_in, list):
-        compact_levels = [
-            compact
-            for compact in (
-                _compact_support_resistance_level(
-                    row,
-                    preferred_keys=[
-                        "type",
-                        "value",
-                        "distance_pct",
-                        "touches",
-                        "score",
-                        "status",
-                    ],
-                )
-                for row in levels_in
-            )
-            if compact
-        ]
-        if compact_levels:
-            out["levels"] = compact_levels
-
-    fibonacci_in = payload.get("fibonacci")
-    if isinstance(fibonacci_in, dict):
-        fibonacci_out: Dict[str, Any] = {}
-        fib_timeframe = fibonacci_in.get("selected_timeframe")
-        if _is_empty_value(fib_timeframe):
-            fib_timeframe = fibonacci_in.get("timeframe")
-        if not _is_empty_value(fib_timeframe):
-            fibonacci_out["timeframe"] = fib_timeframe
-
-        fib_nearest_in = fibonacci_in.get("nearest")
-        if isinstance(fib_nearest_in, dict):
-            fib_nearest_out: Dict[str, Any] = {}
-            for side in ("support", "resistance"):
-                compact = _compact_support_resistance_level(
-                    fib_nearest_in.get(side),
-                    preferred_keys=["label", "value", "distance_pct"],
-                )
-                if compact:
-                    fib_nearest_out[side] = compact
-            if fib_nearest_out:
-                fibonacci_out["nearest"] = fib_nearest_out
-
-        fib_levels_in = fibonacci_in.get("levels")
-        if isinstance(fib_levels_in, list):
-            fib_levels = [
-                compact
-                for compact in (
-                    _compact_support_resistance_level(
-                        row,
-                        preferred_keys=["label", "type", "value", "distance_pct"],
-                    )
-                    for row in fib_levels_in
-                )
-                if compact
-            ]
-            if fib_levels:
-                fibonacci_out["levels"] = fib_levels
-
-        if fibonacci_out:
-            out["fibonacci"] = fibonacci_out
-
-    warnings_out = payload.get("warnings")
-    if isinstance(warnings_out, list) and warnings_out:
-        out["warnings"] = warnings_out
-
-    return out
 
 
 def _compact_forecast_ci(
@@ -2750,14 +2584,6 @@ def format_result_minimal(  # noqa: C901
             )
             if library_models_norm is not None:
                 normalized = library_models_norm
-
-            support_resistance_norm = _normalize_support_resistance_payload(
-                normalized,
-                verbose=verbose,
-                tool_name=resolved_tool_name,
-            )
-            if support_resistance_norm is not None:
-                normalized = support_resistance_norm
 
             market_status_norm = _normalize_market_status_payload(
                 normalized,

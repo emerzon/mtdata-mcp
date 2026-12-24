@@ -19,9 +19,9 @@ DAY = 86_400
 
 @pytest.fixture
 def terminal(mt5_module, monkeypatch):
-    """Twenty days of hourly prices around 1000 that move by about 10 a day."""
-    walk = np.random.default_rng(5).normal(0, 2, 480).cumsum()
-    return Terminal(1_000 + walk).plug_in(mt5_module, monkeypatch)
+    """Twenty days of prices around 1000 that move by about 10 a day."""
+    walk = np.random.default_rng(5).normal(0, 1, 1_920).cumsum()
+    return Terminal(1_000 + walk, step=900).plug_in(mt5_module, monkeypatch)
 
 
 def _pivots(**settings):

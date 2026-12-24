@@ -700,34 +700,25 @@ def get_support_resistance_response(
     *,
     symbol: str,
     timeframe: str,
-    lookback: Optional[int],
-    tolerance_pct: float,
+    lookback: int,
+    tolerance_pct: Optional[float],
     min_touches: int,
     max_levels: int,
     max_distance_pct: Optional[float],
-    volume_weighting: str,
-    reaction_bars: int,
-    adx_period: int,
-    decay_half_life_bars: Optional[int],
     detail: str,
     support_resistance_tool: Any,
     call_tool_raw: Callable[[Any], Any],
 ) -> Dict[str, Any]:
-    effective_lookback = int(lookback if lookback is not None else 200)
     tool = call_tool_raw(support_resistance_tool)
     try:
         result = resolve_sync_tool_result(tool(
             symbol=symbol,
             timeframe=timeframe,
-            lookback=effective_lookback,
-            tolerance_pct=float(tolerance_pct),
-            min_touches=int(min_touches),
-            max_levels=int(max_levels),
-            max_distance_pct=None if max_distance_pct is None else float(max_distance_pct),
-            volume_weighting=str(volume_weighting),
-            reaction_bars=int(reaction_bars),
-            adx_period=int(adx_period),
-            decay_half_life_bars=None if decay_half_life_bars is None else int(decay_half_life_bars),
+            lookback=lookback,
+            tolerance_pct=tolerance_pct,
+            min_touches=min_touches,
+            max_levels=max_levels,
+            max_distance_pct=max_distance_pct,
             detail=detail,
         ))
     except Exception as exc:
@@ -757,19 +748,7 @@ def get_support_resistance_response(
 
 
 def _support_resistance_has_levels(result: Any) -> bool:
-    if not isinstance(result, dict):
-        return False
-    for key in ("supports", "resistances", "levels"):
-        value = result.get(key)
-        if isinstance(value, list) and value:
-            return True
-    counts = result.get("level_counts")
-    if isinstance(counts, dict):
-        try:
-            return int(counts.get("total") or 0) > 0
-        except (TypeError, ValueError):
-            return False
-    return False
+    return isinstance(result, dict) and any(result.get(key) for key in ("supports", "resistances", "ranges"))
 
 
 def get_tick_response(
