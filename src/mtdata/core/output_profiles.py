@@ -1219,34 +1219,25 @@ def _compact_symbol_description(payload: MutableMapping[str, Any]) -> None:
     details = payload.get("details")
     if not isinstance(details, Mapping):
         return
-    warning_text = str(details.get("warning") or "").strip()
-    warning_code = None
-    if details.get("data_stale") is True:
-        warning_code = "data_stale"
-    elif isinstance(details.get("quote_source_conflict"), Mapping):
-        warning_code = "quote_source_conflict"
-    elif details.get("spread_valid") is False:
-        warning_code = "invalid_spread"
-    elif details.get("usable_for_live_trading") is False:
-        warning_code = "quote_not_live"
-    if warning_code is not None:
-        warning = {
-            "code": warning_code,
-            "scope": "symbols_describe",
-            "message": warning_text
-            or "The current quote is not suitable for live execution.",
-        }
-        for source_key, target_key in (
-            ("time", "data_as_of"),
-            ("data_age_seconds", "age_seconds"),
-        ):
-            if details.get(source_key) not in (None, ""):
-                warning[target_key] = details[source_key]
-        warnings = payload.get("warnings")
-        if not isinstance(warnings, list):
-            warnings = [warnings] if warnings not in (None, "") else []
-            payload["warnings"] = warnings
-        warnings.append(warning)
+    freshness = FreshnessObservation.from_payload(details, scope="symbols_describe")
+    warning = freshness.to_warning() if freshness else None
+    code = warning.code if warning else None
+    if details.get("data_stale") is not True:
+        if isinstance(details.get("quote_source_conflict"), Mapping):
+            code = "quote_source_conflict"
+        elif details.get("spread_valid") is False:
+            code = "invalid_spread"
+    if code:
+        append_output_warning(
+            payload,
+            OutputWarning(
+                code=code,
+                scope="symbols_describe",
+                message=str(details.get("warning") or "").strip()
+                or (warning.message if warning else "The current quote is not suitable for live execution."),
+                context={"data_as_of": details.get("time"), "age_seconds": details.get("data_age_seconds")},
+            ),
+        )
     keep = {
         "ask",
         "bid",
@@ -2222,6 +2213,11 @@ def _shape_market(
 ) -> Dict[str, Any]:
     if detail == "full":
         return _full_observable_payload(payload, scope=tool_name)
+    if tool_name == "market_snapshot":
+        # The root and the section with the quote describe the same quote. The section has the exact words.
+        section = payload.get("snapshot") or payload.get("quote")
+        if isinstance(section, Mapping) and section.get("warning"):
+            payload = {**payload, "warning": section["warning"]}
     out = _compact_market_mapping(payload, scope=tool_name, root=True)
     if tool_name == "market_status":
         _compact_market_status_payload(out)
@@ -2326,6 +2322,11 @@ def _compact_trade_session_context(payload: MutableMapping[str, Any]) -> None:
             "usable_for_live_trading"
         ) == quote.get("usable_for_live_trading"):
             compact_quote_quality.pop("usable_for_live_trading", None)
+        said = {warning.get("message") for warning in (quote or {}).get("warnings") or ()}
+        compact_quote_quality["warnings"] = [
+            warning for warning in compact_quote_quality.get("warnings") or () if warning.get("message") not in said
+        ]
+        _drop_empty_warnings(compact_quote_quality)
         payload["quote_quality"] = compact_quote_quality
 
 
@@ -2652,10 +2653,11 @@ def _full_observable_payload(
     _normalize_warnings(out)
     warning_text = str(out.pop("warning", "") or "").strip()
     if warning_text:
+        freshness_warning = freshness.to_warning() if freshness else None
         append_output_warning(
             out,
             OutputWarning(
-                code="market_warning",
+                code=freshness_warning.code if freshness_warning else "market_warning",
                 scope=scope,
                 message=warning_text,
             ),

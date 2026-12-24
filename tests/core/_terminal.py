@@ -80,7 +80,7 @@ def _epoch(moment: Any) -> float:
 
 
 class Terminal(ModuleType):
-    """Stands in for the MetaTrader5 module. Quotes are always fresh, and bars end when it was opened."""
+    """Stands in for the MetaTrader5 module. Quotes are ``quote_age`` seconds old, and bars end when it was opened."""
 
     def __init__(self) -> None:
         super().__init__("MetaTrader5")
@@ -91,6 +91,7 @@ class Terminal(ModuleType):
         """Start again with two open positions, two pending orders and twelve closed trades."""
         self.opened = time.time()
         self.connected = True
+        self.quote_age = 0.0
         self.reply = None
         self.sent: list[dict[str, Any]] = []
         self._bars: dict[tuple[str, int], np.ndarray] = {}
@@ -175,7 +176,7 @@ class Terminal(ModuleType):
     def symbol_select(self, symbol, _visible=True): return symbol in MARKETS
 
     def symbol_info_tick(self, symbol):
-        info, now = self.symbol_info(symbol), time.time()
+        info, now = self.symbol_info(symbol), time.time() - self.quote_age
         return info and Tick(int(now), info.bid, info.ask, 0.0, 0, int(now * 1000), 6, 0.0)
 
     def _rates(self, symbol, timeframe):
@@ -230,7 +231,8 @@ class Terminal(ModuleType):
         ticks["bid"] = (bars["open"][row] * (1.0 - share) + bars["close"][row] * share).round(digits)
         ticks["ask"] = (ticks["bid"] + (8 + at // 5 % 4) * 10.0 ** -digits).round(digits)
         ticks["time"], ticks["time_msc"], ticks["flags"] = at, at * 1000 + 137, 6
-        return ticks[(ticks["time_msc"] >= start * 1000) & (ticks["time_msc"] <= min(end, time.time()) * 1000)]
+        newest = min(end, time.time() - self.quote_age)
+        return ticks[(ticks["time_msc"] >= start * 1000) & (ticks["time_msc"] <= newest * 1000)]
 
     def copy_ticks_range(self, symbol, start, end, _flags):
         return self._ticks(symbol, _epoch(start), _epoch(end)) if symbol in MARKETS else None

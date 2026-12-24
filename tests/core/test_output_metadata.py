@@ -1,3 +1,5 @@
+import pytest
+
 from mtdata.core.output_metadata import (
     FreshnessObservation,
     OutputMetadata,
@@ -77,6 +79,18 @@ def test_freshness_observation_live_unusable_is_execution_not_ready() -> None:
     assert warning is not None
     assert warning.code == "execution_not_ready"
     assert warning.code != "quote_not_live"
+
+
+@pytest.mark.parametrize("state_name", ["freshness_state", "tick_freshness"])
+def test_a_quote_that_is_too_old_to_trade_is_not_called_live(state_name) -> None:
+    old = {state_name: "recent", "data_age_seconds": 25, "data_stale": False}
+
+    warning = FreshnessObservation.from_payload({**old, "usable_for_live_trading": False}, scope="quote").to_warning()
+
+    assert (warning.code, warning.message) == (
+        "quote_not_live", "The last quote is 25 s old; live trading needs one younger than 10 s."
+    )
+    assert FreshnessObservation.from_payload(old, scope="quote").to_warning() is None
 
 
 def test_freshness_observation_omits_nominal_warning() -> None:

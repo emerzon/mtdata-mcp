@@ -12,6 +12,8 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Dict, Mapping, MutableMapping, Optional
 
+from ..utils.freshness import QUOTE_LIVE_SECONDS
+
 LEGACY_FRESHNESS_FIELDS = frozenset(
     {
         "data_age_seconds",
@@ -265,7 +267,7 @@ class FreshnessObservation:
             return None
 
         reason = _clean_text(payload.get("freshness_reason"))
-        state = _clean_text(payload.get("freshness_state"))
+        state = _clean_text(payload.get("freshness_state", payload.get("tick_freshness")))
         freshness_label = _clean_text(payload.get("freshness"))
         market_status = _clean_text(payload.get("market_status"))
         stale = payload.get("data_stale")
@@ -349,7 +351,7 @@ class FreshnessObservation:
     def to_warning(self) -> Optional[OutputWarning]:
         if self.nominal:
             return None
-        quote_live = self.status in {"fresh", "live", "recent"}
+        quote_live = self.status in {"fresh", "live"}
         if quote_live and self.usable_for_live_trading is False:
             code = "execution_not_ready"
         else:
@@ -360,7 +362,13 @@ class FreshnessObservation:
                 "stale": "data_stale",
                 "unknown": "freshness_unverified",
             }.get(self.status, "quote_not_live")
-        message = self.message or {
+        message = self.message
+        if message is None and self.status == "recent" and self.age_seconds is not None:
+            message = (
+                f"The last quote is {self.age_seconds:g} s old; "
+                f"live trading needs one younger than {self.live_max_age_seconds or QUOTE_LIVE_SECONDS} s."
+            )
+        message = message or {
             "clock_skew": "The source timestamp is ahead of the wall clock.",
             "data_delayed": "The latest data is delayed.",
             "market_closed": "The market is closed; the latest completed data is shown.",

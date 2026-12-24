@@ -133,6 +133,27 @@ def test_text_shows_how_much_an_event_matters_and_where_a_headline_leads(monkeyp
     assert "https://example.org/a" in rows["Euro slips"]
 
 
+@pytest.mark.parametrize("age, code", [(25, "quote_not_live"), (120, "data_delayed"), (700, "data_stale")])
+@pytest.mark.parametrize("name", ["market_ticker", "market_status", "market_snapshot", "symbols_describe"])
+def test_an_old_quote_has_one_warning_and_the_same_code_in_every_tool(terminal, name, age, code):
+    terminal.quote_age = age
+    only = {"sections": "quote,status"} if name == "market_snapshot" else {}
+
+    warnings = json_answer(name, symbol=SYMBOL, **only)["warnings"]
+
+    assert [warning["code"] for warning in warnings] == [code]
+    assert "is live" not in warnings[0]["message"]
+
+
+def test_a_session_warns_once_about_an_old_quote(terminal):
+    terminal.quote_age = 120
+
+    answer = json_answer("trade_session_context", symbol=SYMBOL)
+
+    assert [warning["code"] for warning in answer["quote"]["warnings"]] == ["data_delayed"]
+    assert "warnings" not in answer["quote_quality"]
+
+
 def test_zeros_that_explain_an_empty_result_are_shown(monkeypatch, terminal):
     monkeypatch.setattr("mtdata.services.data_service.ticks.FETCH_RETRY_DELAY", 0.0)
     for request in ("copy_ticks_from", "copy_ticks_range"):  # a broker that keeps no old quotes

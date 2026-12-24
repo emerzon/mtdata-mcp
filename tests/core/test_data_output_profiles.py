@@ -314,7 +314,7 @@ def test_compact_symbol_description_uses_general_code_for_unknown_live_blocker()
         detail="compact",
     )
 
-    assert result["warnings"][0]["code"] == "quote_not_live"
+    assert result["warnings"][0]["code"] == "execution_not_ready"
 
 
 def test_compact_symbol_description_keeps_broker_lot_units() -> None:
