@@ -189,7 +189,6 @@ class NeuralForecastMethod(ForecastMethod):
 
         Y_df, _, _ = _create_training_dataframes(x, int(horizon), exog_used, exog_future_arr)
 
-
         accel = _nf_resolve_accelerator()
         model_kwargs = nf_build_model_kwargs(
             model_class=model_class,
@@ -216,7 +215,6 @@ class NeuralForecastMethod(ForecastMethod):
                     seed=seed,
                     deterministic=True,
                 )
-
 
         artifact_bytes = self.serialize_artifact(nf)
         params_used = {
