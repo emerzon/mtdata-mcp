@@ -216,6 +216,14 @@ def test_two_highs_at_the_same_price_can_still_be_no_double_top(points):
     assert "Double Top" not in [pattern.name for pattern in patterns_in(points)]
 
 
+def test_a_high_of_long_ago_takes_no_partner_from_a_double_top():
+    """Grouped by their price alone, every seventh open double top was missing in a history of 1,500 bars."""
+    long_ago = [(0, 95.0), (30, 105.18), (60, 93.0), *turns(100, 101.0, 91.0, 101.0, 91.0, 101.0, 90.0, step=40)]
+    tops = [(340, 105.0), (360, 100.0), (380, 105.1), (400, 101.0)]
+
+    assert (340, 380) in [(pattern.start_index, pattern.end_index) for pattern in patterns_in([*long_ago, *tops])]
+
+
 def test_tops_of_which_each_is_a_little_higher_are_not_one_level():
     """Neighbours were once compared in pairs, so that a rising row of highs became a triple top."""
     rising = [(0, 90.0), (20, 105.0), (40, 100.0), (60, 105.1), (80, 100.5), (100, 105.2), (120, 101.0)]

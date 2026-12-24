@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Iterator, List, Sequence, Tuple
+from itertools import combinations
+from typing import List, Sequence, Tuple
 
 import numpy as np
 from scipy.cluster.hierarchy import fcluster, linkage
@@ -19,32 +20,29 @@ MAX_NECKLINE_DRIFT = 0.5
 MAX_TIME_RATIO = 2.0  # one side may last this much longer than the other
 
 
-def _equal_extremes(chart: Chart, points: Sequence[Swing]) -> Iterator[Tuple[Swing, ...]]:
-    """Groups of highs, or of lows, at the same level that the price did not leave behind in between."""
+def _equal_extremes(chart: Chart, points: Sequence[Swing]) -> List[Tuple[Swing, ...]]:
+    """Groups of highs, or of lows, at the same price that no bar in between has passed."""
     if len(points) < 2:
-        return
-    cfg = chart.cfg
-    levels = np.log([[point.price] for point in points])
-    # Complete linkage keeps the widest distance within a group below the tolerance
-    labels = fcluster(linkage(levels, "complete"), cfg.tolerance_atr * chart.unit, "distance")
+        return []
     side = side_of(points[0])
-    extremes = chart.extremes(side)
-    for label in np.unique(labels):
-        group: List[Swing] = []
-        for point in (point for point, own in zip(points, labels) if own == label):
-            if group:
-                level = side * max(side * swing.price for swing in (*group, point))
-                between = side * chart.atr(extremes[group[-1].index : point.index], level)
-                too_long = point.index - group[0].index >= cfg.max_pattern_span_bars
-                if too_long or (between > cfg.tolerance_atr).any():
-                    if len(group) > 1:
-                        yield tuple(group)
-                    group = []
-                elif point.index - group[-1].index < 2 * MIN_LEG_BARS:
-                    continue
-            group.append(point)
-        if len(group) > 1:
-            yield tuple(group)
+    heights = side * np.log(chart.extremes(side)) / chart.unit
+    tolerance, longest = chart.cfg.tolerance_atr, chart.cfg.max_pattern_span_bars
+
+    def bars_apart(first: Swing, second: Swing) -> int:
+        """Bars between two points, or the longest span if they make no pair."""
+        bars = second.index - first.index
+        if 2 * MIN_LEG_BARS <= bars < longest:
+            lower, upper = sorted((heights[first.index], heights[second.index]))
+            if upper - lower <= tolerance and heights[first.index : second.index].max() <= upper + tolerance:
+                return bars
+        return longest
+
+    # Complete linkage joins the nearest points first, and only those of which every two make a pair. Joined by price,
+    # highs of long ago would take away the partners of the latest ones.
+    apart = [bars_apart(*pair) for pair in combinations(points, 2)]
+    labels = fcluster(linkage(apart, "complete"), longest - 1, "distance")
+    groups = (tuple(point for point, own in zip(points, labels) if own == label) for label in np.unique(labels))
+    return [group for group in groups if len(group) > 1]
 
 
 def detect_tops_bottoms(chart: Chart) -> List[ClassicPatternResult]:
