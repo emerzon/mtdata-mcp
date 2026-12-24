@@ -23,7 +23,8 @@ unresolvable or where a dependent framework has not migrated yet.
 | MCP SDK | 1.28.1 | 1.29.0 (`<2`) | Server and Web API import smoke; MCP 2 dropped `mcp.server.fastmcp` |
 | Unused direct pins | Prefect FastMCP, PyYAML, h5py | Removed | No remaining imports; Prefect FastMCP is distinct from MCP SDK FastMCP |
 | Pattern search | stumpy, hnswlib (`[pattern-search-hnsw]`) | Removed | `analog` forecasts search with NumPy and SciPy in about a millisecond; no compiler needed |
-| Dynamic time warping | tslearn | Removed | Its only use, a check of head-and-shoulders patterns, compared the wrong bars. It had brought numba, which is a direct dependency now: it speeds up the LMS and RLS denoising filters |
+| Dynamic time warping | tslearn | Removed | Its only use, a check of head-and-shoulders patterns, compared the wrong bars |
+| Compiled Python | numba, tsfresh | Removed | 150 MB less to install. numba compiled the `lms` and `rls` filters, which need a few milliseconds without it, even for 2,000 bars. No code path reached tsfresh. pandas-ta-classic uses numba if it finds it: the values of all 208 indicators are the same either way, and at 1,000 bars all candlestick patterns take 0.1 s instead of 1.3 s, or 10 s at the first use. Install numba yourself if a server scans tens of thousands of bars per symbol |
 | Stock exchange hours | Own tables and name rules | exchange_calendars 4.13.4 | Agrees with 1,360 weekdays of stored TSLA bars; pure Python, needs no `pandas<3` |
 | Over-declared pins | matplotlib, TA-Lib, torchvision, extra hmmlearn | Demoted | matplotlib unused; TA-Lib is pandas-ta's optional oracle; torchvision unused; hmmlearn already core |
 | Patch floors | dotenv 1.2.2, holidays 0.102, SciPy 1.18.0, Uvicorn 0.52.1, Transformers 5.15.0, Hub 1.27, numba 0.66 | 1.2.3 / 0.103 / 1.18.1 / 0.52.4 / 5.15.1 / 1.28 / 0.67 | PyPI latest within existing upper bounds; numba 0.67 has a Windows cp314 wheel |
@@ -49,7 +50,7 @@ ranges.
 | Library | Latest checked | Blocker / decision | Revisit when |
 |---------|----------------|--------------------|--------------|
 | pandas | 3.1.2 | StatsForecast 2.1.1 and MLForecast 1.1.0 require `pandas<3`. If it is installed anyway, all tests pass and answers from stored bars keep their numbers. Leave out 3.0.3 to 3.0.6: they cannot read times on the clock of most brokers, `America/New_York+7` | Both publish a release that accepts pandas 3. StatsForecast has it on its main branch since October 2026 |
-| NumPy | 2.6.0rc1 | numba 0.68.1 and sktime 1.3.0 require `numpy<2.6` | Both raise their ceilings |
+| NumPy | 2.6.0rc1 | sktime 1.3.0 requires `numpy<2.6` | sktime raises its ceiling |
 | scikit-learn | 1.10.0 | sktime 1.3.0 requires `scikit-learn<1.10`. With 1.10, its theta forecaster, pipelines and forecast metrics cannot be loaded, because `stable_cumsum` is gone | sktime publishes a release that accepts 1.10. Its main branch does since December 2026 |
 | statsmodels 0.16 | not released | `adfuller` and `kpss` will return objects, of which `stationarity_test` reads positions that they do not have. 0.15 announces it on every call | 0.16 is out, or 0.15 is the lowest version: then pass `result_object=True` and read the names |
 | ruptures | 1.1.10 | Stable release declares `Requires-Python <3.14` and has no cp314 wheel | A stable release accepts real Python 3.14 patch versions |
@@ -86,7 +87,6 @@ Upstream package metadata used for the compatibility boundaries:
 [TimesFM](https://pypi.org/project/timesfm/),
 [Chronos](https://pypi.org/project/chronos-forecasting/),
 [Timestral](https://github.com/mistralai/timestral),
-[numba](https://pypi.org/project/numba/),
 [ruptures](https://pypi.org/project/ruptures/),
 [NeuralForecast](https://pypi.org/project/neuralforecast/),
 [Ray](https://pypi.org/project/ray/), and the
