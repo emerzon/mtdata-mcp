@@ -54,14 +54,27 @@ def observed_volume(values: pd.Series) -> pd.Series:
     return numeric.where(numeric >= 0)
 
 
+# MT5 can hold the traded volume of a few old bars only. In 13 of 104 stored series, 1 to 17% of the bars have it, all from
+# before 2018 or on a single day, and 0 stands for "unknown" on the others. Within such a stretch, nearly every bar has it.
+_BARS_WITH_REAL_VOLUME = 0.95
+
+
+def _knows_real_volume(frame: pd.DataFrame, traded: pd.Series) -> bool:
+    quoted = observed_volume(frame["tick_volume"]) > 0
+    return not quoted.any() or (traded[quoted] > 0).mean() >= _BARS_WITH_REAL_VOLUME
+
+
 def select_bar_volume(
     frame: pd.DataFrame, sources: tuple[str, ...], *, allow_flat_ticks: bool = False,
 ) -> tuple[str | None, pd.Series | None]:
-    """Choose one volume series; all-zero real volume is an MT5 placeholder."""
+    """Choose one volume for all bars, never a mixture. Real volume counts only if nearly all quoted bars have it."""
     for source in sources:
         if source not in frame:
             continue
         volumes = observed_volume(frame[source])
+        if source == "real_volume" and "tick_volume" in sources and "tick_volume" in frame:
+            if not _knows_real_volume(frame, volumes):
+                continue
         if (volumes > 0).any() or (allow_flat_ticks and source == "tick_volume" and volumes.notna().any()):
             return source, volumes
     return None, None

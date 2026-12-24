@@ -109,7 +109,7 @@ from ...utils.mt5 import (
 from ...utils.mt5 import (
     symbol_price_point as _symbol_price_point,
 )
-from ...utils.ohlcv import validate_and_clean_ohlcv_frame
+from ...utils.ohlcv import select_bar_volume, validate_and_clean_ohlcv_frame
 from ...utils.quote import tick_epoch
 from ...utils.simplify import _normalize_simplify_spec, _simplify_dataframe_rows_ext
 from ...utils.time import (
@@ -995,11 +995,9 @@ def _build_candle_headers(rates: pd.DataFrame, ohlcv: Optional[str], *, include_
     """Name the columns of the answer before indicators and filters add theirs."""
     requested = _normalize_ohlcv_arg(ohlcv)
     if requested is None:
-        volumes = [
-            name for name in ("tick_volume", "real_volume")
-            if name in rates and pd.to_numeric(rates[name], errors="coerce").fillna(0).ne(0).any()
-        ]
-        headers = ["time", "open", "high", "low", "close", *volumes]
+        ticks, _ = select_bar_volume(rates, ("tick_volume",))
+        traded, _ = select_bar_volume(rates, ("real_volume", "tick_volume"))
+        headers = ["time", "open", "high", "low", "close", *dict.fromkeys(name for name in (ticks, traded) if name)]
     else:
         names = {"O": "open", "H": "high", "L": "low", "C": "close", "V": "tick_volume"}
         headers = ["time", *(name for letter, name in names.items() if letter in requested)]
@@ -2454,6 +2452,8 @@ def fetch_candles(  # noqa: C901
             payload["meta"]["diagnostics"]["mt5_time_alignment"] = (
                 dict(broker_time_check_result)
             )
+        if indicator_volume_source:
+            payload["indicator_volume_source"] = indicator_volume_source
         if ti_added_cols:
             payload["indicator_columns"] = list(ti_added_cols)
             spec_text = _normalize_indicator_spec_for_display(ti_spec)

@@ -1043,7 +1043,7 @@ def temporal_analyze(  # noqa: C901
       the concatenation; dimension_pagination is the per-dimension cursor;
       groups_analyzed is the unpaged total. Does not change the analysis
       window or overall statistics.
-    - volume: uses real_volume when available and non-zero, else tick_volume
+    - volume: uses real_volume if nearly all bars have it, else tick_volume
 
     Returns grouped averages for returns and volatility plus simple extras.
     Group keys are numeric for dow/hour/month; session uses DST-aware market

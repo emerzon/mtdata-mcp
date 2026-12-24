@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 from .coercion import finite_real
+from .ohlcv import select_bar_volume
 from .tick_flags import mt5_trade_event_mask
 
 VolumeProfilePriceSourceLiteral = Literal["mid", "last", "bid", "ask"]
@@ -57,12 +58,13 @@ def tick_observations(ticks: pd.DataFrame, price_source: str, volume_source: str
 def bar_observations(bars: pd.DataFrame, volume_source: str) -> Observations:
     """Low, close and high of each bar with a third of its volume each, and what the volume counts."""
     prices = bars[["low", "close", "high"]].to_numpy(dtype=float)
-    for name in ("real_volume", "tick_volume"):
-        volumes = bars[name].to_numpy(dtype=float)
-        counted = volumes > 0
-        if volume_source in ("auto", name) and counted.any():
-            return prices[counted].ravel(), np.repeat(volumes[counted] / 3, 3), name
-    return prices[:0].ravel(), prices[:0].ravel(), volume_source
+    sources = tuple(name for name in ("real_volume", "tick_volume") if volume_source in ("auto", name))
+    name, chosen = select_bar_volume(bars, sources)
+    if name is None:
+        return prices[:0].ravel(), prices[:0].ravel(), volume_source
+    volumes = chosen.to_numpy(dtype=float)
+    counted = volumes > 0
+    return prices[counted].ravel(), np.repeat(volumes[counted] / 3, 3), name
 
 
 def _bucket_width(

@@ -158,6 +158,9 @@ Analyze trading activity and participation.
 
 **Note:** Volume indicators are most useful for instruments with reliable volume data (equities, futures). Forex volume is typically indicative only.
 
+`indicator_volume_source` says what was counted: `real_volume` is the traded volume, `tick_volume` the number of
+price changes. mtdata uses the traded volume if at least 95% of the bars have it, and never mixes the two.
+
 `obv`, `ad`, `aobv`, `pvt`, `nvi`, `pvi`, and `wad` are running totals. They start at the first bar that mtdata
 loads, so their level depends on how many candles you ask for. Only their changes mean something: is `obv` rising
 or falling, and does it follow the price?

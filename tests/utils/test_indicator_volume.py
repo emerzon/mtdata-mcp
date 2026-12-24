@@ -3,6 +3,8 @@ import pandas as pd
 import pytest
 
 from mtdata.utils.indicators import _apply_ta_indicators
+from mtdata.utils.ohlcv import select_bar_volume, select_ohlcv_volume
+from mtdata.utils.volume_profile import bar_observations
 
 
 def _bars(volume):
@@ -20,10 +22,36 @@ def test_invalid_sizes_cannot_select_or_distort_indicator_weights(invalid):
     assert fallback.attrs["indicator_volume_source"] == "tick_volume"
     assert fallback["VWAP_D"].iloc[-1] == pytest.approx(20)
 
-    traded = _bars([1, invalid, 3])
+    # One bad size among many good ones does not make the traded volume unknown.
+    traded = pd.concat([_bars([1, 1, 1])] * 9 + [_bars([1, invalid, 3])], ignore_index=True)
+    traded.index = pd.date_range("2024-01-02 12:00", periods=len(traded), freq="min", tz="UTC")
     _apply_ta_indicators(traded, "vwap")
     assert traded.attrs["indicator_volume_source"] == "real_volume"
-    assert traded["VWAP_D"].iloc[-1] == pytest.approx(25)
+    assert traded["VWAP_D"].iloc[-1] == pytest.approx((9 * 60 + 10 + 90) / 31)
+
+
+@pytest.mark.parametrize(("bars_with_real_volume", "chosen"), [
+    (0, "tick_volume"), (1, "tick_volume"), (15, "tick_volume"), (94, "tick_volume"), (95, "real_volume"), (100, "real_volume"),
+])
+def test_real_volume_counts_only_if_nearly_all_bars_have_it(bars_with_real_volume, chosen):
+    """Brokers can leave it on some old bars, and 0 stands for "unknown" on the others."""
+    number = np.arange(100)
+    bars = pd.DataFrame({
+        "low": 1.0, "close": 2.0, "high": 3.0,
+        "real_volume": np.where(number < bars_with_real_volume, 1000, 0), "tick_volume": 7,
+    }, index=number)
+    assert select_ohlcv_volume(bars)[0] == chosen
+    assert select_bar_volume(bars, ("real_volume", "tick_volume"), allow_flat_ticks=True)[0] == chosen
+    assert bar_observations(bars, "auto")[2] == chosen
+    # Whoever asks for one of them gets it.
+    assert bar_observations(bars, "tick_volume")[2] == "tick_volume"
+    assert len(bar_observations(bars, "real_volume")[0]) == 3 * bars_with_real_volume
+
+
+def test_a_bar_without_quotes_does_not_make_the_traded_volume_unknown():
+    bars = pd.DataFrame({"real_volume": [5] * 10 + [0] * 5, "tick_volume": [7] * 10 + [0] * 5})
+    assert select_ohlcv_volume(bars)[0] == "real_volume"
+    assert select_ohlcv_volume(bars[["real_volume"]])[0] == "real_volume"
 
 
 @pytest.mark.parametrize("bad_price", [np.nan, np.inf, -np.inf])

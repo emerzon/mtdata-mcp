@@ -105,3 +105,20 @@ def test_a_period_without_bars_is_empty_although_bars_come_before_it(market, sel
     )
     assert answer["data"] == []
     assert answer["empty_reason"] == "market_closed_weekend"
+
+
+@pytest.mark.parametrize("old_bars", [1, 60])
+def test_old_bars_with_traded_volume_do_not_decide_for_the_new_ones(market, old_bars):
+    """The newest candles used to vanish, or mfi was 0 or 100, as soon as one old bar with traded volume was loaded."""
+    market = market()
+    bars = market.load("BTCUSD", "D1", 400)
+    without = market.ask("BTCUSD", "D1", limit=350, indicators="mfi(14),obv,cmf(20),vwma(20)")
+    bars["real_volume"][:old_bars] = 5000
+
+    answer = market.ask("BTCUSD", "D1", limit=350, indicators="mfi(14),obv,cmf(20),vwma(20)")
+
+    assert answer["data"] == without["data"]
+    assert answer["indicator_volume_source"] == "tick_volume"
+    bars["real_volume"] = 5000
+    assert market.ask("BTCUSD", "D1", limit=5, indicators="mfi(14)")["indicator_volume_source"] == "real_volume"
+    assert "indicator_volume_source" not in market.ask("BTCUSD", "D1", limit=5, indicators="rsi(14)")
