@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import sys
-import types
-
 import numpy as np
 import pandas as pd
 import pytest
@@ -16,36 +13,17 @@ def test_extract_rolling_features_rejects_invalid_window_size(window_size):
         extract_rolling_features(np.array([1.0, 2.0, 3.0]), window_size=window_size)
 
 
-def test_extract_rolling_features_returns_empty_for_short_series(monkeypatch):
-    tsfresh = types.ModuleType("tsfresh")
-    tsfresh.__path__ = []
-    tsfresh.extract_features = lambda *args, **kwargs: pd.DataFrame()
-
-    feature_extraction = types.ModuleType("tsfresh.feature_extraction")
-    feature_extraction.EfficientFCParameters = lambda: {"eff": None}
-    feature_extraction.MinimalFCParameters = lambda: {"min": None}
-
-    utilities = types.ModuleType("tsfresh.utilities")
-    utilities.__path__ = []
-
-    dataframe_functions = types.ModuleType("tsfresh.utilities.dataframe_functions")
-    dataframe_functions.roll_time_series = lambda *args, **kwargs: pd.DataFrame()
-
-    monkeypatch.setitem(sys.modules, "tsfresh", tsfresh)
-    monkeypatch.setitem(sys.modules, "tsfresh.feature_extraction", feature_extraction)
-    monkeypatch.setitem(sys.modules, "tsfresh.utilities", utilities)
-    monkeypatch.setitem(sys.modules, "tsfresh.utilities.dataframe_functions", dataframe_functions)
-
+def test_extract_rolling_features_returns_empty_for_short_series():
     out = extract_rolling_features(np.array([1.0, 2.0, 3.0]), window_size=5)
 
     assert isinstance(out, pd.DataFrame)
     assert out.empty
 
 
-def test_minimal_rolling_features_match_tsfresh_reference_values():
+def test_rolling_features_match_tsfresh_reference_values():
     series = np.arange(30, dtype=float) + np.sin(np.arange(30, dtype=float))
 
-    out = extract_rolling_features(series, window_size=10, minimal=True)
+    out = extract_rolling_features(series, window_size=10)
 
     assert out.shape == (30, 9)
     assert out.iloc[:9].isna().all(axis=None)
@@ -62,20 +40,3 @@ def test_minimal_rolling_features_match_tsfresh_reference_values():
     }
     for column, value in expected.items():
         assert out.loc[9, column] == pytest.approx(value, rel=1e-10, abs=1e-12)
-
-
-def test_minimal_rolling_features_do_not_require_tsfresh(monkeypatch):
-    import builtins
-
-    original_import = builtins.__import__
-
-    def guarded_import(name, *args, **kwargs):
-        if name == "tsfresh" or name.startswith("tsfresh."):
-            raise AssertionError("minimal feature extraction imported tsfresh")
-        return original_import(name, *args, **kwargs)
-
-    monkeypatch.setattr(builtins, "__import__", guarded_import)
-
-    out = extract_rolling_features(np.arange(25, dtype=float), window_size=5)
-
-    assert out.shape == (25, 9)

@@ -310,7 +310,7 @@ def regime_detect(  # noqa: C901
       latest closed bar. An explicit `fetch_limit` or `lookback` takes its last bars.
     - method: Default is 'rule_based' (fast trend/ranging/transition classification).
       Other options: 'bocpd' (Bayesian online change-point; Gaussian), 'pelt' (offline penalized change-point segmentation), 'hmm' (Gaussian hidden Markov model), 'gmm' (i.i.d. Gaussian mixture),
-      'ms_ar' (Markov-switching AR), 'clustering' (rolling-feature clustering via tsfresh + KMeans/Spectral),
+      'ms_ar' (Markov-switching AR), 'clustering' (KMeans/Spectral clusters of rolling features),
       'garch' (GARCH conditional-volatility tiers),
       'wavelet' (multi-resolution wavelet energy regime detection via PyWavelets),
       'ensemble' (consensus across multiple methods), 'all' (runs all methods for comparison, may be slow).
