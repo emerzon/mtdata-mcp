@@ -13,7 +13,6 @@ from .freshness import (
     format_freshness_label,
     round_age_seconds,
 )
-from .time import pc_clock_warning
 
 TICK_VOLUME_UNIT = "bid_update_count"
 TICK_VOLUME_SEMANTICS = "tick_volume_is_bid_update_count_not_lots"
@@ -150,8 +149,6 @@ def build_tick_freshness_context(
         out["timestamp_skew_tolerance_seconds"] = int(
             TICK_FUTURE_TOLERANCE_SECONDS
         )
-    if (clock_warning := pc_clock_warning()) is not None:
-        out["timestamp_warning"] = clock_warning
     if timestamp_in_future:
         out["timestamp_in_future"] = True
         out["timestamp_warning"] = (

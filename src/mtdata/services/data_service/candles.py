@@ -97,7 +97,6 @@ from ...utils.mt5 import (
     get_symbol_info_cached,
     mt5,
     resolve_broker_symbol_name,
-    terminal_clock_warning,
 )
 from ...utils.mt5 import (
     symbol_candle_price_basis as _symbol_candle_price_basis,
@@ -126,7 +125,6 @@ from ...utils.time import (
     bar_close_epoch,
     display_timezone_label,
     format_epoch_utc,
-    pc_clock_warning,
     timeframe_bar_open_epoch,
 )
 from ...utils.utils import (
@@ -483,8 +481,6 @@ def _build_candle_freshness_diagnostics(
         "data_freshness_seconds": data_freshness_seconds,
         "last_bar_within_policy_window": last_bar_within_policy_window,
     }
-    if (clock_warning := pc_clock_warning()) is not None:
-        diagnostics["timestamp_warning"] = clock_warning
     if last_epoch is not None and timestamp_reference is not None:
         _attach_candle_timestamp_skew(
             diagnostics,
@@ -2339,8 +2335,6 @@ def fetch_history_frame(  # noqa: C901
     rows_before_quality = int(len(df))
     df, history_warnings = validate_and_clean_ohlcv_frame(df, epoch_col="time")
     rows_after_quality = int(len(df))
-    if (clock_warning := terminal_clock_warning()) is not None:
-        history_warnings.append(clock_warning)
     newer_quote, last_open = diagnostics.get("newer_quote_epoch"), float(rates[-1]["time"])
     if _many_bars_are_missing(newer_quote, last_open, timeframe):
         history_warnings.append(_late_bars_text(resolved_symbol, timeframe, newer_quote, last_open))

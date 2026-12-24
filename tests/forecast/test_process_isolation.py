@@ -11,6 +11,8 @@ import pytest
 from mtdata.core import forecast as core_forecast
 from mtdata.forecast import gpu_runtime
 from mtdata.forecast.exceptions import StoredModelError
+from mtdata.utils import mt5
+from tests._terminal import Terminal
 
 
 class _DummyQueue:
@@ -196,14 +198,28 @@ def test_child_entry_returns_ok_message(monkeypatch):
     )
     queue = _DummyQueue()
 
-    core_forecast._forecast_process_entry("forecast_generate", {}, queue)
+    core_forecast._forecast_process_entry("forecast_list_methods", {}, queue)
 
     assert queue.messages == [
         {
             "status": "ok",
-            "result": {"success": True, "operation": "forecast_generate"},
+            "result": {"success": True, "operation": "forecast_list_methods"},
         }
     ]
+
+
+def test_a_child_says_what_is_wrong_with_its_own_terminal(monkeypatch):
+    """The calling process has another connection and cannot know it."""
+    terminal = Terminal("2026-12-08 14:00").add("EURUSD").install(monkeypatch, server_tz="America/New_York+7")
+    terminal.connected = False
+    mt5.ensure_mt5_connection_or_raise()
+    monkeypatch.setattr(core_forecast, "_run_forecast_payload_direct", lambda *_: {"success": True})
+    queue = _DummyQueue()
+
+    core_forecast._forecast_process_entry("forecast_generate", {}, queue)
+
+    warning, = queue.messages[0]["result"]["warnings"]
+    assert "no connection to the broker" in warning
 
 
 def test_child_entry_returns_exception_message(monkeypatch):

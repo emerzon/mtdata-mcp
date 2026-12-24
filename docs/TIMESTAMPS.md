@@ -79,8 +79,8 @@ therefore checks the clock against the quotes, at most once a minute:
    quotes still arrive.
 3. From then on ages, unfinished bars, the end of deal and tick queries and the
    start of `wait_event` use the corrected time. If the error is larger than two
-   seconds, answers that rate freshness say so in `timestamp_warning`, for
-   example "The PC clock is 45 s slow. Turn on Windows time synchronisation."
+   seconds, every answer says so in `warnings`, for example "The PC clock is 45 s
+   slow. Turn on Windows time synchronisation."
 
 If no quote arrives, nothing shows whether the clock or the feed is wrong. Then
 the PC clock counts: a quote that is 10 seconds or more ahead of it sets

@@ -7,11 +7,12 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pytest
 
-from mtdata.core.trading import account, positions
+from mtdata.core.trading import account, context, positions
 from mtdata.core.trading.requests import (
     TradeGetOpenRequest,
     TradeGetPendingRequest,
     TradeHistoryRequest,
+    TradeSessionContextRequest,
 )
 from mtdata.services.data_service import candles
 from mtdata.utils import mt5
@@ -128,3 +129,5 @@ def test_trade_lists_show_the_mark(monkeypatch):
 
     for answer in lists:
         assert [row["time_ambiguous"] for row in answer["items"]] == [True]
+    session = unwrap(context.trade_session_context)(TradeSessionContextRequest(symbol="BTCUSD"))
+    assert [session[rows][0]["time_ambiguous"] for rows in ("open_positions", "pending_orders")] == [True, True]

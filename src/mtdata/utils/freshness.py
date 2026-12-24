@@ -20,7 +20,6 @@ from .time import (
     bar_close_epoch,
     format_datetime_utc,
     format_epoch_utc,
-    pc_clock_warning,
 )
 
 QUOTE_LIVE_SECONDS = 10
@@ -544,8 +543,6 @@ def completed_bar_freshness_fields(
             TIMESTAMP_FUTURE_TOLERANCE_SECONDS
         )
         out["timestamp_skew_basis"] = "latest_completed_bar_close"
-    if (clock_warning := pc_clock_warning()) is not None:
-        out["timestamp_warning"] = clock_warning
     if timestamp_in_future:
         out["timestamp_in_future"] = True
         out["timestamp_warning"] = (

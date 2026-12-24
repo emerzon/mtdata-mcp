@@ -294,6 +294,8 @@ def _forecast_process_entry(operation: str, payload: Dict[str, Any], result_chan
     with _suppress_forecast_child_side_output() as (stdout_buffer, stderr_buffer):
         try:
             result = _run_forecast_payload_direct(operation, payload)
+            if operation in _FORECAST_CONNECTION_REQUIRED_OPERATIONS:
+                result = attach_mt5_source(result)  # Only this process knows what is wrong with its terminal.
         except StoredModelError as exc:
             _send_forecast_process_message(
                 result_channel, {"status": "stored_model_error", "message": str(exc), "fields": exc.fields},

@@ -6,12 +6,17 @@ import numpy as np
 import pytest
 
 from mtdata.core import market_depth, market_status
+from mtdata.core.data import data_fetch_ticks
 from mtdata.core.data import use_cases as data_use_cases
-from mtdata.core.data.requests import DataFetchCandlesRequest, WaitEventRequest
+from mtdata.core.data.requests import (
+    DataFetchCandlesRequest,
+    DataFetchTicksRequest,
+    WaitEventRequest,
+)
 from mtdata.core.mt5_gateway import create_mt5_gateway
 from mtdata.core.trading import account, execution, validation
 from mtdata.core.trading.requests import TradeHistoryRequest
-from mtdata.services.data_service import candles, ticks
+from mtdata.services.data_service import candles
 from mtdata.utils.mt5 import MT5Adapter
 from tests._terminal import DAY, HOUR, Terminal, utc
 
@@ -72,7 +77,7 @@ def test_the_candle_tool_names_the_wrong_clock(terminal, pc_error):
 
 
 def test_the_newest_ticks_are_there(terminal, pc_error):
-    answer = ticks.fetch_ticks("EURUSD", limit=3, format="rows", time_as_epoch=True)
+    answer = unwrap(data_fetch_ticks)(DataFetchTicksRequest(symbol="EURUSD", limit=3, timestamp_format="epoch"))
 
     assert answer["data"][-1]["time"] == pytest.approx(terminal.now, abs=1.5)
     assert _names_the_error(answer, pc_error)

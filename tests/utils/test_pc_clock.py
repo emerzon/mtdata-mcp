@@ -129,7 +129,7 @@ def test_a_fixed_offset_that_summer_time_makes_wrong_is_noticed_while_running(mo
         adapter.copy_rates_from_pos("EURUSD", 16385, 0, 1)
 
 
-def test_ratings_of_quotes_name_the_wrong_pc_clock(monkeypatch):
+def test_a_wrong_pc_clock_does_not_change_the_rating_of_a_quote(monkeypatch):
     terminal = _terminal(monkeypatch, pc_error=-45)
     now = broker_now_epoch()
     quote = mt5.MT5Adapter().symbol_info_tick("EURUSD")
@@ -138,5 +138,6 @@ def test_ratings_of_quotes_name_the_wrong_pc_clock(monkeypatch):
 
     assert context["usable_for_live_trading"] is True
     assert context["data_age_seconds"] < 1.5
-    assert "45 s slow" in context["timestamp_warning"]
+    assert "timestamp_warning" not in context
+    assert mt5.terminal_warnings() == ["The PC clock is 45 s slow. Turn on Windows time synchronisation."]
     assert terminal.connected

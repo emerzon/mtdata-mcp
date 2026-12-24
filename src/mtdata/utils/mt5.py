@@ -41,6 +41,7 @@ from .symbol import symbol_suggestions_from_gateway
 from .time import (
     _broker_calendar_timezone,
     pc_clock_error,
+    pc_clock_warning,
     set_pc_clock_error,
 )
 
@@ -832,8 +833,8 @@ def terminal_clock_warning() -> Optional[str]:
 
 
 def terminal_warnings() -> list[str]:
-    """Say what is wrong with the terminal at present: no broker, or an assumed clock."""
-    return [warning for warning in (broker_connection_warning(), terminal_clock_warning()) if warning]
+    """Say what is wrong at present: no broker, an assumed clock of the terminal, or a wrong PC clock."""
+    return list(filter(None, (broker_connection_warning(), terminal_clock_warning(), pc_clock_warning())))
 
 
 def describe_mt5_time_normalization() -> Dict[str, Any]:
@@ -858,9 +859,8 @@ def describe_mt5_time_normalization() -> Dict[str, Any]:
         metadata["session_utc_offset_seconds"] = mt5_config.time_offset_minutes * 60
     if server_clock_mode:
         metadata["broker_utc_offset_seconds"] = _configured_server_offset_seconds(time.time())
-        metadata["timezone_note"] = terminal_clock_warning() or (
-            f"MT5 keeps broker time ({_configured_clock()}). All times are converted to UTC."
-        )
+        keeps = "is assumed to keep" if metadata.get("clock_basis") == "assumed" else "keeps"
+        metadata["timezone_note"] = f"MT5 {keeps} broker time ({_configured_clock()}). All times are converted to UTC."
     else:
         metadata["timezone_note"] = (
             f"MT5 keeps UTC. Trading days and sessions follow {_configured_clock()}."
