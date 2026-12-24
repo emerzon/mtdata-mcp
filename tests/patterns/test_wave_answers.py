@@ -170,6 +170,7 @@ def test_a_history_that_is_too_short_is_named_with_and_without_a_timeframe(ask, 
 
     assert answer["recommended_min_bars"] == 150
     assert answer["data_quality"]["status"] == "insufficient_history"
+    assert "short history misses many" in answer["data_quality"]["note"]
 
 
 def test_an_empty_answer_names_the_bars_that_were_searched(ask):

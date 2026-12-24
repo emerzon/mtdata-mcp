@@ -158,7 +158,7 @@ invalidation price in 42% of the cases. If the price moved like a coin toss, it 
 
 | Pattern | Points | What it looks like |
 |---------|--------|--------------------|
-| **ABCD** | A, B, C, D | Two legs of about the same length with a smaller one between them. Four of five patterns found are of this kind. |
+| **ABCD** | A, B, C, D | Two legs of about the same length with a smaller one between them. Five of six patterns found are of this kind. |
 | **Gartley**, **Bat**, **Alternate Bat** | X, A, B, C, D | D takes back 79%, 89% or 113% of the leg from X to A |
 | **Butterfly**, **Crab**, **Deep Crab** | X, A, B, C, D | D lies well beyond X |
 | **Cypher** | X, A, B, C, D | C passes A, and D takes back 79% of the way from X to C |
@@ -197,7 +197,7 @@ Impulse,down,confirmed,"2026-11-04T12:00Z",1.12729,"2026-12-04T12:00Z",1.07898,6
 | Word | Meaning |
 |------|---------|
 | **Impulse** | Five waves. Wave 2 takes back only part of wave 1, wave 3 is not the shortest, wave 4 stays out of the range of wave 1, and wave 5 makes a new extreme. Expect one in about 2,000 bars. |
-| **Correction** | Three waves A, B and C: B takes back only part of A, and C ends beyond A. Expect one in about 100 bars. |
+| **Correction** | Three waves A, B and C: B takes back only part of A, and C ends beyond A. Expect one in about 130 bars. |
 | `direction` | Where the waves run (`up` or `down`), not where the price goes next |
 | `developing` | The last wave is still running, so its end can move |
 | `confirmed` | The price has turned by at least one swing since the last point |
@@ -215,9 +215,10 @@ them, as if by a coin. Use the start and end prices as reference levels, not as 
 The mode counts waves of one size. It does not look for waves inside waves, and it names no
 current wave and no next target.
 
-**For backtests:** the swing size comes from all bars of the window. If you cut the history at
-the bar that confirmed a count, you find the same count in about 70% of the cases. So ask again
-with `--end` for every point in time instead of using `confirmation_date`.
+**For backtests:** the swing size comes from all bars of the window, so later bars can change an
+older count. A request that ends at the bar that confirmed a count finds the same one in about
+three of four cases. So ask again with `--end` for every point in time instead of using
+`confirmation_date`.
 
 ### Fractal Levels
 

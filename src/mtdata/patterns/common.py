@@ -44,8 +44,8 @@ def compute_atr_sma(
         return tr.astype(float)
 
 
-# Smallest swing, in median ATR(14) of the bars. 3 ATR give 6.0 to 6.9 swings per 100 bars and legs of 5 ATR on every
-# timeframe from M5 to D1 (second half of 13 markets, chosen on the first half); 1.5 ATR give 22 to 23 wiggles.
+# Smallest swing, in median ATR(14) of the bars. 3 ATR give 6 to 7 swings per 100 bars and legs of 5 ATR on every
+# timeframe from M5 to D1 (second half of 13 markets, chosen on the first half); 1.5 ATR give 22 to 24 wiggles.
 DEFAULT_SWING_ATR = 3.0
 # In shorter legs the wave rules and Fibonacci ratios would compare single bars.
 MIN_LEG_BARS = 5
