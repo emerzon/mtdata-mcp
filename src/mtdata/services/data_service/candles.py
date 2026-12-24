@@ -89,11 +89,13 @@ from ...utils.mt5 import (
     _mt5_copy_rates_range,
     _rates_to_df,
     _symbol_info_from_source,
+    attach_clock_warning,
     describe_mt5_time_normalization,
     get_cached_mt5_time_alignment,
     get_symbol_info_cached,
     mt5,
     resolve_broker_symbol_name,
+    terminal_clock_warning,
 )
 from ...utils.mt5 import (
     symbol_candle_price_basis as _symbol_candle_price_basis,
@@ -2507,6 +2509,8 @@ def fetch_history_frame(  # noqa: C901
     rows_before_quality = int(len(df))
     df, history_warnings = validate_and_clean_ohlcv_frame(df, epoch_col="time")
     rows_after_quality = int(len(df))
+    if (clock_warning := terminal_clock_warning()) is not None:
+        history_warnings.append(clock_warning)
     newer_quote, last_open = diagnostics.get("newer_quote_epoch"), float(rates[-1]["time"])
     # A few missing bars are normal for a symbol that is quoted but rarely changes, a missing day is not.
     tolerated_bars = SANITY_BARS_TOLERANCE if TIMEFRAME_SECONDS[timeframe] < 86_400 else 1
@@ -2715,7 +2719,7 @@ def fetch_candles(  # noqa: C901
                 symbol_info=_info or _info_before,
             )
             freshness_diagnostics = rate_fetch_diagnostics.get("freshness")
-            time_normalization = describe_mt5_time_normalization(symbol=symbol)
+            time_normalization = describe_mt5_time_normalization()
             if rates_error:
                 if isinstance(rates_error, dict):
                     return rates_error
@@ -3287,6 +3291,7 @@ def fetch_candles(  # noqa: C901
                 },
             },
         })
+        attach_clock_warning(payload)
         if spacing_quality is not None:
             payload["bar_spacing"] = spacing_quality
             simplified_rows_reduced = simplify_meta is not None and len(df) < original_rows

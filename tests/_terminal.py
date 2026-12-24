@@ -104,8 +104,8 @@ class Terminal(ModuleType):
     @staticmethod
     def row(kind: str = "Deal", **fields) -> tuple:
         """A deal, order or position with times in UTC."""
-        for field in [name for name in fields if name.startswith("time") and f"{name}_msc" not in fields]:
-            fields[f"{field}_msc"] = int(fields[field] * 1000)
+        for field in [name for name in fields if name.startswith("time") and not name.endswith("_msc")]:
+            fields.setdefault(f"{field}_msc", int(fields[field] * 1000))
         return namedtuple(kind, fields)(**fields)
 
     def wait(self, seconds: float) -> None:

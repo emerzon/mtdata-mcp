@@ -26,6 +26,7 @@ from ...utils.market_metadata import build_tick_freshness_context
 from ...utils.mt5 import (
     _mt5_copy_ticks_range,
     _symbol_info_from_source,
+    attach_clock_warning,
     describe_mt5_time_normalization,
     get_symbol_info_cached,
     mt5,
@@ -955,7 +956,7 @@ def fetch_ticks(  # noqa: C901
                 if price_point is not None
                 else None
             )
-            time_normalization = describe_mt5_time_normalization(symbol=symbol)
+            time_normalization = describe_mt5_time_normalization()
 
             # Normalized params only. This is an output shape selector, not the
             # shared compact/full detail enum.
@@ -1530,6 +1531,7 @@ def fetch_ticks(  # noqa: C901
                 if spread_pct is not None:
                     last_quote["spread_pct"] = spread_pct
             payload.update(time_normalization)
+            attach_clock_warning(payload)
             if start or end or not _epochs:
                 return
             latest_tick_epoch = float(_epochs[-1])

@@ -438,11 +438,13 @@ def test_fetch_candles_exposes_time_normalization_metadata() -> None:
             include_incomplete=True,
         )
 
+    # No quote shows which clock this terminal keeps, so the setting counts and the answer says so.
     assert result["time_basis"] == "utc"
-    assert result["raw_time_basis"] == "mt5_utc_epoch"
-    assert result["time_normalization"] == "mt5_utc_native"
+    assert result["raw_time_basis"] == "mt5_server_clock_epoch"
+    assert result["time_normalization"] == "server_clock_to_utc"
+    assert result["clock_basis"] == "assumed"
     assert result["broker_server_tz"] == "Europe/Nicosia"
-    assert "request bounds and returned epochs use native UTC" in result["timezone_note"]
+    assert result["timezone_note"] in result["warnings"]
     assert (
         result["meta"]["diagnostics"]["time_normalization"]["broker_server_tz"]
         == "Europe/Nicosia"

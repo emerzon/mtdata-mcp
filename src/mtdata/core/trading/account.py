@@ -24,6 +24,7 @@ from ...utils.journal_costs import EntryCostPool
 from ...utils.mt5 import (
     MT5ConnectionError,
     account_currency_from_gateway,
+    attach_clock_warning,
     describe_mt5_time_normalization,
     ensure_mt5_connection_or_raise,
     mt5_adapter,
@@ -149,7 +150,7 @@ def _run_trade_history_request(request: TradeHistoryRequest) -> Any:
         account_currency=account_currency_from_gateway(gateway),
     )
     if isinstance(out, dict) and out.get("success") is True:
-        time_metadata = describe_mt5_time_normalization(symbol=request.symbol)
+        time_metadata = describe_mt5_time_normalization()
         for key in (
             "raw_time_basis",
             "time_basis",
@@ -161,6 +162,7 @@ def _run_trade_history_request(request: TradeHistoryRequest) -> Any:
             if value not in (None, "", [], {}):
                 out[key] = value
         out["raw_timestamp_mode"] = time_metadata.get("timestamp_mode")
+        attach_clock_warning(out)
     if (
         isinstance(out, dict)
         and out.get("success") is not False

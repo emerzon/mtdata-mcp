@@ -13,17 +13,23 @@ import tempfile
 import threading
 import time
 from contextlib import contextmanager, suppress
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache, partial
 from types import SimpleNamespace
-from typing import Any, Dict, Iterator, Optional, Tuple
+from typing import Any, Dict, Iterable, Iterator, Optional, Tuple
 from uuid import uuid4
 
 from ..bootstrap.settings import mt5_config
 from ..shared.constants import DATA_POLL_INTERVAL, DATA_READY_TIMEOUT
-from ..shared.symbols import _alnum_upper
+from ..shared.symbols import (
+    _alnum_upper,
+    is_probably_crypto_symbol,
+    is_probably_forex_symbol,
+)
 from .coercion import exact_integer
-from .quote import tick_epoch
+from .freshness import forex_closure_window
+from .quote import positive_quote_value, tick_epoch
 from .symbol import symbol_suggestions_from_gateway
 
 logger = logging.getLogger(__name__)
@@ -33,14 +39,11 @@ _SYMBOL_INFO_TTL_MAX_SECONDS = 3600.0
 _MT5_CONNECTION_FAILURE_MESSAGE = "Failed to connect to MetaTrader5. Ensure MT5 terminal is running."
 _MT5_TIMESTAMP_MODE_NATIVE = "native_utc"
 _MT5_TIMESTAMP_MODE_SERVER = "server_clock"
-_MT5_TIMESTAMP_MODE_TTL_SECONDS = 60.0
-_MT5_TIMESTAMP_MODE_FRESH_TOLERANCE_SECONDS = 15 * 60.0
-_MT5_TIMESTAMP_MODE_CLOSED_MARKET_MAX_AGE_SECONDS = 4 * 24 * 60 * 60.0
-_MT5_TIMESTAMP_MODE_PROBE_LIMIT = 64
-_MT5_TIMESTAMP_WHOLE_HOUR_TOLERANCE_SECONDS = 90.0
-_MT5_TIMESTAMP_MAX_PLAUSIBLE_OFFSET_HOURS = 14
-_mt5_timestamp_mode_cache: Dict[str, Tuple[str, float, int]] = {}
-_mt5_terminal_timestamp_mode: Optional[Tuple[str, float, int]] = None
+# A PC clock may be off by up to this much. Larger differences come from the clock settings.
+_CLOCK_TOLERANCE_SECONDS = 15 * 60.0
+_CLOCK_RECHECK_SECONDS = 60.0
+_QUOTE_WATCH_SECONDS = 3.0
+_QUOTE_WATCH_POLL_SECONDS = 0.1
 _SYMBOL_VISIBILITY_LOCK_ENV = "MTDATA_SYMBOL_VISIBILITY_LOCK"
 _symbol_visibility_thread_lock = threading.RLock()
 _symbol_visibility_lock_state = threading.local()
@@ -182,79 +185,64 @@ class MT5Adapter:
             return self._module().last_error()
 
     def symbol_info(self, symbol):
+        module = self._module()
+        mode = _terminal_mode(module, symbol)
         with _mt5_lock:
-            module = self._module()
-            raw_info = module.symbol_info(symbol)
-            mode = _timestamp_mode_for_symbol(module, symbol)
-            return _normalize_object_times(raw_info, mode=mode)
+            info = module.symbol_info(symbol)
+        return _normalize_object_times(info, mode=mode)
 
     def symbol_select(self, symbol, visible=True):
         with _mt5_lock:
             return self._module().symbol_select(symbol, visible)
 
     def symbol_info_tick(self, symbol):
+        module = self._module()
+        mode = _terminal_mode(module, symbol)
         with _mt5_lock:
-            module = self._module()
-            raw_tick = module.symbol_info_tick(symbol)
-            mode = _timestamp_mode_for_symbol(module, symbol)
-            return _normalize_object_times(raw_tick, mode=mode)
+            tick = module.symbol_info_tick(symbol)
+        return _normalize_object_times(tick, mode=mode)
 
     def order_send(self, request):
+        module = self._module()
+        expiration = request.get("expiration")
+        if expiration:
+            mode = _terminal_mode(module, request.get("symbol"))
+            request = {**request, "expiration": int(_to_server_query_dt(expiration, mode=mode))}
         with _mt5_lock:
-            module = self._module()
-            expiration = request.get("expiration")
-            if expiration:
-                mode = _timestamp_mode_for_symbol(module, request.get("symbol"))
-                request = {**request, "expiration": int(_to_server_query_dt(expiration, mode=mode))}
             return module.order_send(request)
 
     def positions_get(self, **kwargs):
+        module = self._module()
+        # A wrong time must never keep anybody from seeing and closing a position.
+        mode = _terminal_mode(module, strict=False)
         with _mt5_lock:
-            module = self._module()
             rows = module.positions_get(**kwargs)
-            return _normalize_object_time_rows(
-                rows,
-                mode=_timestamp_mode_for_object_rows(
-                    module,
-                    rows,
-                    symbol=kwargs.get("symbol"),
-                ),
-            )
+        return _normalize_object_time_rows(rows, mode=mode)
 
     def orders_get(self, **kwargs):
+        module = self._module()
+        mode = _terminal_mode(module, strict=False)
         with _mt5_lock:
-            module = self._module()
             rows = module.orders_get(**kwargs)
-            return _normalize_object_time_rows(
-                rows,
-                mode=_timestamp_mode_for_object_rows(
-                    module,
-                    rows,
-                    symbol=kwargs.get("symbol"),
-                ),
+        return _normalize_object_time_rows(rows, mode=mode)
+
+    def _history_get(self, method_name, dt_from, dt_to, kwargs):
+        """Query past deals or orders. No rows means that nothing happened in the window."""
+        module = self._module()
+        mode = _terminal_mode(module)
+        with _mt5_lock:
+            rows = getattr(module, method_name)(
+                _to_server_query_dt(dt_from, mode=mode),
+                _to_server_query_dt(dt_to, mode=mode),
+                **kwargs,
             )
+        return _normalize_object_time_rows(rows, mode=mode)
 
     def history_orders_get(self, dt_from, dt_to, **kwargs):
-        with _mt5_lock:
-            module = self._module()
-            return _history_get_normalized(
-                module,
-                "history_orders_get",
-                dt_from,
-                dt_to,
-                kwargs,
-            )
+        return self._history_get("history_orders_get", dt_from, dt_to, kwargs)
 
     def history_deals_get(self, dt_from, dt_to, **kwargs):
-        with _mt5_lock:
-            module = self._module()
-            return _history_get_normalized(
-                module,
-                "history_deals_get",
-                dt_from,
-                dt_to,
-                kwargs,
-            )
+        return self._history_get("history_deals_get", dt_from, dt_to, kwargs)
 
     def account_info(self):
         with _mt5_lock:
@@ -264,60 +252,28 @@ class MT5Adapter:
         with _mt5_lock:
             return self._module().terminal_info()
 
-    def copy_rates_from(self, symbol, timeframe, dt_from, count):
+    def _copy(self, method_name, symbol, arguments):
+        """Read bars or ticks. ``arguments`` gets a function that puts UTC times on the terminal's clock."""
+        module = self._module()
+        mode = _terminal_mode(module, symbol)
         with _mt5_lock:
-            module = self._module()
-            mode = _timestamp_mode_for_symbol(module, symbol)
-            rows = module.copy_rates_from(
-                symbol,
-                timeframe,
-                _to_server_query_dt(dt_from, mode=mode),
-                count,
-            )
-            return _normalize_times_in_struct(rows, mode=mode)
+            rows = getattr(module, method_name)(symbol, *arguments(partial(_to_server_query_dt, mode=mode)))
+        return _normalize_times_in_struct(rows, mode=mode)
+
+    def copy_rates_from(self, symbol, timeframe, dt_from, count):
+        return self._copy("copy_rates_from", symbol, lambda raw: (timeframe, raw(dt_from), count))
 
     def copy_rates_range(self, symbol, timeframe, dt_from, dt_to):
-        with _mt5_lock:
-            module = self._module()
-            mode = _timestamp_mode_for_symbol(module, symbol)
-            rows = module.copy_rates_range(
-                symbol,
-                timeframe,
-                _to_server_query_dt(dt_from, mode=mode),
-                _to_server_query_dt(dt_to, mode=mode),
-            )
-            return _normalize_times_in_struct(rows, mode=mode)
+        return self._copy("copy_rates_range", symbol, lambda raw: (timeframe, raw(dt_from), raw(dt_to)))
 
     def copy_rates_from_pos(self, symbol, timeframe, start_pos, count):
-        with _mt5_lock:
-            module = self._module()
-            mode = _timestamp_mode_for_symbol(module, symbol)
-            rows = module.copy_rates_from_pos(symbol, timeframe, start_pos, count)
-            return _normalize_times_in_struct(rows, mode=mode)
+        return self._copy("copy_rates_from_pos", symbol, lambda _raw: (timeframe, start_pos, count))
 
     def copy_ticks_from(self, symbol, dt_from, count, flags):
-        with _mt5_lock:
-            module = self._module()
-            mode = _timestamp_mode_for_symbol(module, symbol)
-            rows = module.copy_ticks_from(
-                symbol,
-                _to_server_query_dt(dt_from, mode=mode),
-                count,
-                flags,
-            )
-            return _normalize_times_in_struct(rows, mode=mode)
+        return self._copy("copy_ticks_from", symbol, lambda raw: (raw(dt_from), count, flags))
 
     def copy_ticks_range(self, symbol, dt_from, dt_to, flags):
-        with _mt5_lock:
-            module = self._module()
-            mode = _timestamp_mode_for_symbol(module, symbol)
-            rows = module.copy_ticks_range(
-                symbol,
-                _to_server_query_dt(dt_from, mode=mode),
-                _to_server_query_dt(dt_to, mode=mode),
-                flags,
-            )
-            return _normalize_times_in_struct(rows, mode=mode)
+        return self._copy("copy_ticks_range", symbol, lambda raw: (raw(dt_from), raw(dt_to), flags))
 
     def market_book_add(self, symbol):
         with _mt5_lock:
@@ -519,11 +475,24 @@ def symbol_candle_price_basis_for(symbol: Any) -> str:
     return symbol_candle_price_basis(info)
 
 
+@dataclass(frozen=True)
+class _TerminalClock:
+    """The clock that the terminal keeps, and what shows it."""
+
+    mode: str
+    basis: str  # quotes, last_forex_quote or assumed
+    contradiction: Optional[str] = None
+    settled: bool = False
+    checked_at: float = 0.0
+
+
+_terminal_clock: Optional[_TerminalClock] = None
+
+
 def clear_mt5_timestamp_mode_cache() -> None:
-    """Forget auto-detected MT5 timestamp modes after reconnect/config changes."""
-    global _mt5_terminal_timestamp_mode
-    _mt5_timestamp_mode_cache.clear()
-    _mt5_terminal_timestamp_mode = None
+    """Forget which clock the terminal keeps, because the terminal, server or setting has changed."""
+    global _terminal_clock
+    _terminal_clock = None
 
 
 def _configured_server_offset_seconds(at_epoch: float) -> int:
@@ -534,327 +503,130 @@ def _configured_server_offset_seconds(at_epoch: float) -> int:
         return 0
 
 
-def _aligned_future_whole_hour_offset_seconds(
-    tick_time: float,
-    *,
-    now_epoch: float,
-) -> Optional[int]:
-    """Return a likely future broker-clock offset when minute/seconds align."""
-    try:
-        delta_seconds = float(tick_time) - float(now_epoch)
-    except (TypeError, ValueError, OverflowError):
-        return None
-    if not math.isfinite(delta_seconds):
-        return None
-    nearest_hours = int(round(delta_seconds / 3600.0))
-    if nearest_hours <= 0 or nearest_hours > _MT5_TIMESTAMP_MAX_PLAUSIBLE_OFFSET_HOURS:
-        return None
-    candidate_seconds = nearest_hours * 3600
-    if (
-        abs(delta_seconds - float(candidate_seconds))
-        > _MT5_TIMESTAMP_WHOLE_HOUR_TOLERANCE_SECONDS
-    ):
-        return None
-    return candidate_seconds
-
-
-def _raise_on_timestamp_configuration_mismatch(
-    *,
-    symbol: str,
-    tick_time: float,
-    now_epoch: float,
-    configured_offset_seconds: int,
-) -> None:
-    observed_offset_seconds = _aligned_future_whole_hour_offset_seconds(
-        tick_time,
-        now_epoch=now_epoch,
-    )
-    if observed_offset_seconds is None:
-        return
-    if (
-        abs(float(observed_offset_seconds) - float(configured_offset_seconds))
-        <= _MT5_TIMESTAMP_WHOLE_HOUR_TOLERANCE_SECONDS
-    ):
-        return
-    observed_hours = float(observed_offset_seconds) / 3600.0
-    configured_hours = float(configured_offset_seconds) / 3600.0
-    raise MT5TimestampConfigurationError(
-        f"MT5 live quote timestamp for {str(symbol or '').upper() or 'the probed symbol'} "
-        f"tracks the current minute but is shifted by approximately {observed_hours:+g} "
-        "hours. "
-        f"The configured broker offset is {configured_hours:+g} hours, so "
-        "MT5_SERVER_TZ or MT5_TIME_OFFSET_MINUTES is missing, incorrect, or was "
-        "not loaded from .env. Load the environment before importing mtdata, set "
-        "MT5_SERVER_TZ to the broker's IANA timezone (preferred), and restart the "
-        "mtdata process. Timestamp normalization stopped before querying history."
-    )
-
-
-def _cache_timestamp_mode(symbol: str, mode: str, *, offset_seconds: int) -> str:
-    global _mt5_terminal_timestamp_mode
-    expires_at = time.monotonic() + _MT5_TIMESTAMP_MODE_TTL_SECONDS
-    cached = (str(mode), expires_at, int(offset_seconds))
-    _mt5_timestamp_mode_cache[str(symbol or "").upper()] = cached
-    _mt5_terminal_timestamp_mode = cached
-    return str(mode)
-
-
-def _valid_cached_timestamp_mode(symbol: Optional[str] = None) -> Optional[str]:
-    now_monotonic = time.monotonic()
-    cache_key = str(symbol or "").upper()
-    # A mode inferred from one symbol is not evidence for another symbol.
-    # Terminal-wide callers may use the latest confident mode only when no
-    # symbol identity is available at all.
-    candidates = (
-        [_mt5_timestamp_mode_cache.get(cache_key)]
-        if cache_key
-        else [_mt5_terminal_timestamp_mode]
-    )
-    for cached in candidates:
-        if cached is None:
-            continue
-        mode, expires_at, offset_seconds = cached
-        if float(expires_at) < now_monotonic:
-            continue
-        current_offset = _configured_server_offset_seconds(time.time())
-        if int(offset_seconds) != int(current_offset):
-            continue
-        return str(mode)
+def _raw_quote_time(module: Any, symbol: str) -> Optional[float]:
+    with suppress(Exception), _mt5_lock:
+        return tick_epoch(module.symbol_info_tick(symbol))
     return None
 
 
-def _timestamp_mode_from_tick(
-    tick: Any,
-    *,
-    symbol: str,
-    now_epoch: Optional[float] = None,
-) -> str:
-    """Detect whether an MT5 terminal exposes UTC or server-clock epochs.
+def _visible_quotes(module: Any) -> Dict[str, float]:
+    """Return when visible symbols were last quoted, on the terminal's clock. One list holds them all."""
+    quotes: Dict[str, float] = {}
+    with suppress(Exception), _mt5_lock:
+        for row in module.symbols_get() or ():
+            quoted = positive_quote_value(getattr(row, "time", None))
+            if quoted is not None and getattr(row, "visible", False):
+                quotes[str(row.name)] = quoted
+    return quotes
 
-    Some terminals encode the broker's local wall clock into Unix-shaped
-    numeric fields. A live tick then appears almost exactly one configured
-    broker offset in the future. Detection is deliberately conservative and
-    falls back to the last confident mode (or native UTC) for stale markets.
+
+def _quotes_are_due(names: Iterable[str], forex_is_open: bool) -> bool:
+    """Crypto is quoted at any time and forex outside its closures. Other symbols may pause."""
+    return any(
+        is_probably_crypto_symbol(name) or (forex_is_open and is_probably_forex_symbol(name))
+        for name in names
+    )
+
+
+def _wait_for_quote(module: Any, quotes: Dict[str, float]) -> Optional[float]:
+    """Wait for the next quote and return how far its time is ahead of the PC clock.
+
+    Unlike the time of an older quote, that of a quote that has just arrived is the terminal's present.
     """
-    observed_now = float(time.time() if now_epoch is None else now_epoch)
-    offset_seconds = _configured_server_offset_seconds(observed_now)
-    tick_time = tick_epoch(tick)
-    if tick_time is None:
-        return (
-            _valid_cached_timestamp_mode(symbol)
-            or _valid_cached_timestamp_mode()
-            or _MT5_TIMESTAMP_MODE_NATIVE
-        )
-    if offset_seconds == 0:
-        _raise_on_timestamp_configuration_mismatch(
-            symbol=symbol,
-            tick_time=float(tick_time),
-            now_epoch=observed_now,
-            configured_offset_seconds=offset_seconds,
-        )
-        return _cache_timestamp_mode(
-            symbol,
-            _MT5_TIMESTAMP_MODE_NATIVE,
-            offset_seconds=offset_seconds,
-        )
+    newest = max(quotes.values())
+    deadline = time.monotonic() + _QUOTE_WATCH_SECONDS
+    while time.monotonic() < deadline:
+        time.sleep(_QUOTE_WATCH_POLL_SECONDS)
+        seen = _visible_quotes(module)
+        name = max(seen, key=seen.__getitem__, default="")
+        if name and seen[name] > newest:
+            return (_raw_quote_time(module, name) or seen[name]) - time.time()
+    return None
 
-    native_distance = abs(float(tick_time) - observed_now)
-    server_distance = abs((float(tick_time) - float(offset_seconds)) - observed_now)
-    tolerance = _MT5_TIMESTAMP_MODE_FRESH_TOLERANCE_SECONDS
-    _raise_on_timestamp_configuration_mismatch(
-        symbol=symbol,
-        tick_time=float(tick_time),
-        now_epoch=observed_now,
-        configured_offset_seconds=offset_seconds,
-    )
-    if (
-        server_distance <= tolerance
-        and native_distance >= max(tolerance, abs(float(offset_seconds)) * 0.5)
-    ):
-        return _cache_timestamp_mode(
-            symbol,
-            _MT5_TIMESTAMP_MODE_SERVER,
-            offset_seconds=offset_seconds,
-        )
-    if native_distance <= tolerance:
-        return _cache_timestamp_mode(
-            symbol,
-            _MT5_TIMESTAMP_MODE_NATIVE,
-            offset_seconds=offset_seconds,
-        )
-    normalized_tick_epoch = float(tick_time) - float(offset_seconds)
-    if (
-        float(tick_time) > observed_now + tolerance
-        and normalized_tick_epoch <= observed_now + tolerance
-        and server_distance <= _MT5_TIMESTAMP_MODE_CLOSED_MARKET_MAX_AGE_SECONDS
-    ):
-        return _cache_timestamp_mode(
-            symbol,
-            _MT5_TIMESTAMP_MODE_SERVER,
-            offset_seconds=offset_seconds,
-        )
+
+def _clock_contradiction(lead_seconds: float, offset_seconds: int) -> str:
     return (
-        _valid_cached_timestamp_mode(symbol)
-        or _valid_cached_timestamp_mode()
-        or _MT5_TIMESTAMP_MODE_NATIVE
+        f"The newest MT5 quote is {round(lead_seconds / 60)} minutes ahead of the PC clock, but the "
+        f"configured broker offset is {offset_seconds / 3600:+g} hours. Either MT5_SERVER_TZ (or "
+        "MT5_TIME_OFFSET_MINUTES) is missing or wrong, or the PC clock is. Set the broker's timezone in "
+        ".env and restart mtdata, or correct the PC clock."
     )
 
 
-def _terminal_timestamp_probe_symbols(
-    module: Any,
-    *,
-    preferred_symbols: tuple[str, ...] = (),
-) -> list[str]:
-    """Return a bounded, deterministic set of symbols for terminal-clock probing."""
-    candidates: list[str] = []
+def _detect_terminal_clock(module: Any, symbol: str = "") -> _TerminalClock:
+    """Find out which clock the terminal keeps and what shows it.
 
-    def _add(value: Any) -> None:
-        text = str(value or "").strip()
-        if text and text.upper() not in {item.upper() for item in candidates}:
-            candidates.append(text)
+    No quote comes from the future. So a quote that is ahead of UTC proves a broker clock, but one that
+    is not proves nothing: on a broker clock it may be as old as the offset.
+    """
+    now = time.time()
+    offset = _configured_server_offset_seconds(now)
+    clocks = {_MT5_TIMESTAMP_MODE_SERVER: offset} if offset else {}
+    clocks[_MT5_TIMESTAMP_MODE_NATIVE] = 0
+    assumed = _TerminalClock(next(iter(clocks)), "assumed")
+    quotes = _visible_quotes(module)
+    own_quote = _raw_quote_time(module, symbol) if symbol else None
+    if own_quote is not None:
+        quotes[symbol] = own_quote
+    if not quotes:
+        return assumed
 
-    for symbol in preferred_symbols:
-        _add(symbol)
-    try:
-        positions = module.positions_get()
-    except Exception:
-        positions = None
-    for row in list(positions or []):
-        _add(row.get("symbol") if isinstance(row, dict) else getattr(row, "symbol", None))
+    def _clock_at(lead: float) -> Optional[str]:
+        return next((mode for mode, ahead in clocks.items() if abs(lead - ahead) <= _CLOCK_TOLERANCE_SECONDS), None)
 
-    try:
-        symbol_rows = list(module.symbols_get() or [])
-    except Exception:
-        symbol_rows = []
-    symbol_rows.sort(
-        key=lambda row: (
-            not bool(row.get("visible") if isinstance(row, dict) else getattr(row, "visible", False)),
-            str(row.get("name") if isinstance(row, dict) else getattr(row, "name", "")),
-        )
-    )
-    for row in symbol_rows:
-        _add(row.get("name") if isinstance(row, dict) else getattr(row, "name", None))
-        if len(candidates) >= _MT5_TIMESTAMP_MODE_PROBE_LIMIT:
-            break
-    return candidates[:_MT5_TIMESTAMP_MODE_PROBE_LIMIT]
+    lead = max(quotes.values()) - now
+    possible = [mode for mode, ahead in clocks.items() if lead <= ahead + _CLOCK_TOLERANCE_SECONDS]
+    if not possible:
+        return replace(assumed, contradiction=_clock_contradiction(lead, offset))
+    # Without a setting, a quote that fits UTC may still come from a broker clock and be hours old.
+    proven = _TerminalClock(possible[0], "quotes", settled=bool(offset))
+    if offset and possible == [_clock_at(lead)]:
+        return proven
 
-
-def _probe_terminal_timestamp_mode(
-    module: Any,
-    *,
-    preferred_symbols: tuple[str, ...] = (),
-) -> str:
-    """Detect the terminal-wide epoch mode from any symbol with a usable tick."""
-    cached = _valid_cached_timestamp_mode()
-    if cached is not None:
-        return cached
-    for symbol in _terminal_timestamp_probe_symbols(
-        module,
-        preferred_symbols=preferred_symbols,
-    ):
-        try:
-            tick = module.symbol_info_tick(symbol)
-        except Exception:
-            tick = None
-        _timestamp_mode_from_tick(tick, symbol=symbol)
-        confident = _valid_cached_timestamp_mode(symbol)
-        if confident is not None:
-            return confident
-    return _MT5_TIMESTAMP_MODE_NATIVE
+    closure = forex_closure_window(datetime.fromtimestamp(now, tz=timezone.utc))
+    if closure is not None:
+        # The last forex quotes came right before the close, on whatever clock.
+        last = max((quoted for name, quoted in quotes.items() if is_probably_forex_symbol(name)), default=None)
+        mode = _clock_at(last - closure[0].timestamp()) if last is not None else None
+        if mode is not None:
+            return replace(proven, mode=mode, basis="last_forex_quote")
+    if _quotes_are_due(quotes, closure is None) and (offset or not _clock_at(lead)):
+        arrived = _wait_for_quote(module, quotes)
+        if arrived is not None:
+            mode = _clock_at(arrived)
+            if mode is None:
+                return replace(assumed, contradiction=_clock_contradiction(arrived, offset))
+            return replace(proven, mode=mode)
+    if len(possible) < len(clocks) or (not offset and _clock_at(lead)):
+        return proven
+    return assumed
 
 
-def _timestamp_mode_for_symbol(module: Any, symbol: str) -> str:
-    try:
-        tick = module.symbol_info_tick(symbol)
-    except Exception:
-        tick = None
-    detected = _timestamp_mode_from_tick(tick, symbol=symbol)
-    confident = _valid_cached_timestamp_mode(symbol) or _valid_cached_timestamp_mode()
-    if confident is not None:
-        return confident
-    return _probe_terminal_timestamp_mode(
-        module,
-        preferred_symbols=(str(symbol or ""),),
-    ) or detected
+def _terminal_mode(module: Any, symbol: str = "", *, strict: bool = True) -> str:
+    """Return the clock that the terminal keeps. Once it is proven, it stays until the terminal changes.
 
-
-def _timestamp_mode_for_object_rows(
-    module: Any,
-    rows: Any,
-    *,
-    symbol: Optional[str] = None,
-) -> str:
-    """Detect the terminal clock before normalizing position/order rows."""
-    probe_symbol = str(symbol or "").strip()
-    if not probe_symbol and rows:
-        try:
-            probe_symbol = str(getattr(rows[0], "symbol", "") or "").strip()
-        except Exception:
-            probe_symbol = ""
-    if probe_symbol:
-        return _timestamp_mode_for_symbol(module, probe_symbol)
-    return _probe_terminal_timestamp_mode(module)
-
-
-def _timestamp_mode_for_history_query(
-    module: Any,
-    kwargs: Dict[str, Any],
-) -> str:
-    """Reuse a fresh clock mode or probe before converting history bounds."""
-    cached_mode = _valid_cached_timestamp_mode()
-    if cached_mode is not None:
-        return cached_mode
-
-    probe_symbol = str(kwargs.get("symbol") or "").strip()
-    if not probe_symbol:
-        try:
-            positions = module.positions_get()
-        except Exception:
-            positions = None
-        if positions:
-            try:
-                probe_symbol = str(
-                    getattr(positions[0], "symbol", "") or ""
-                ).strip()
-            except Exception:
-                probe_symbol = ""
-    return _probe_terminal_timestamp_mode(
-        module,
-        preferred_symbols=(probe_symbol,) if probe_symbol else (),
-    )
-
-
-def _history_get_normalized(
-    module: Any,
-    method_name: str,
-    dt_from: Any,
-    dt_to: Any,
-    kwargs: Dict[str, Any],
-) -> Any:
-    """Query MT5 history on the terminal's clock. No rows means that nothing happened in the window."""
-    mode = _timestamp_mode_for_history_query(module, kwargs)
-    rows = getattr(module, method_name)(
-        _to_server_query_dt(dt_from, mode=mode),
-        _to_server_query_dt(dt_to, mode=mode),
-        **kwargs,
-    )
-    return _normalize_object_time_rows(rows, mode=mode)
+    Raises MT5TimestampConfigurationError if the quotes contradict the setting, unless ``strict`` is off.
+    """
+    global _terminal_clock
+    clock = _terminal_clock
+    if clock is None or not clock.settled and time.monotonic() - clock.checked_at >= _CLOCK_RECHECK_SECONDS:
+        clock = replace(_detect_terminal_clock(module, symbol), checked_at=time.monotonic())
+        _terminal_clock = clock
+    if clock.contradiction and strict:
+        raise MT5TimestampConfigurationError(clock.contradiction)
+    return clock.mode
 
 
 def broker_now() -> datetime:
     """Return the present time in UTC. The look at the quotes shows which clock the terminal keeps."""
     with suppress(Exception), _mt5_lock:
-        _probe_terminal_timestamp_mode(_raw_mt5_module())
+        _terminal_mode(_raw_mt5_module(), strict=False)
     return datetime.now(timezone.utc)
 
 
-def get_mt5_timestamp_mode(symbol: Optional[str] = None) -> str:
-    """Return the currently detected terminal timestamp mode."""
-    return (
-        _valid_cached_timestamp_mode(symbol)
-        or _valid_cached_timestamp_mode()
-        or _MT5_TIMESTAMP_MODE_NATIVE
-    )
+def get_mt5_timestamp_mode() -> str:
+    """Return the clock that times from the terminal are read with at present."""
+    return _terminal_clock.mode if _terminal_clock is not None else _MT5_TIMESTAMP_MODE_NATIVE
 
 
 def _server_epoch_to_utc(epoch_seconds: float) -> float:
@@ -900,32 +672,42 @@ def _mt5_epoch_to_utc(
     mode: Optional[str] = None,
 ) -> float:
     """Convert an MT5 epoch to UTC according to the detected terminal mode."""
-    resolved = mode or _valid_cached_timestamp_mode() or _MT5_TIMESTAMP_MODE_NATIVE
+    resolved = mode or get_mt5_timestamp_mode()
     if str(resolved) != _MT5_TIMESTAMP_MODE_SERVER:
         return float(epoch_seconds)
     return _server_epoch_to_utc(float(epoch_seconds))
 
 
-def _broker_timezone_note(
-    *,
-    server_tz_name: Optional[str],
-    offset_seconds: Optional[int] = None,
-) -> str:
-    session_config = server_tz_name or (
-        f"UTC offset {offset_seconds} seconds" if offset_seconds is not None else "UTC"
-    )
+def _configured_clock() -> str:
+    """Name the configured broker clock, for texts."""
+    if mt5_config.time_offset_minutes:
+        return f"UTC{mt5_config.time_offset_minutes / 60:+g} h"
+    return str(mt5_config.server_tz_name or "UTC")
+
+
+def terminal_clock_warning() -> Optional[str]:
+    """Say so if the times rest on an assumption, or if the quotes even contradict it."""
+    clock = _terminal_clock
+    if clock is not None and clock.contradiction:
+        return clock.contradiction
+    if clock is None or clock.basis != "assumed" or _configured_clock() == "UTC":
+        return None
     return (
-        "MT5 request bounds and returned epochs use native UTC; broker session/calendar "
-        f"calculations use {session_config}."
+        f"No quote shows at present which clock MT5 keeps. All times assume broker time ({_configured_clock()}); "
+        "they are wrong by that offset if this terminal keeps UTC."
     )
 
 
-def describe_mt5_time_normalization(
-    *,
-    symbol: Optional[str] = None,
-) -> Dict[str, Any]:
-    """Describe the detected MT5 timestamp contract and UTC normalization."""
-    timestamp_mode = get_mt5_timestamp_mode(symbol)
+def attach_clock_warning(payload: Dict[str, Any]) -> None:
+    """Add a warning to an answer if its times rest on an assumed clock."""
+    warning = terminal_clock_warning()
+    if warning is not None:
+        payload["warnings"] = [*(payload.get("warnings") or []), warning]
+
+
+def describe_mt5_time_normalization() -> Dict[str, Any]:
+    """Describe the clock that the last times from the terminal were read with."""
+    timestamp_mode = get_mt5_timestamp_mode()
     server_clock_mode = timestamp_mode == _MT5_TIMESTAMP_MODE_SERVER
     metadata: Dict[str, Any] = {
         "raw_time_basis": (
@@ -937,30 +719,20 @@ def describe_mt5_time_normalization(
         ),
         "timestamp_mode": timestamp_mode,
     }
-    server_tz_name = str(getattr(mt5_config, "server_tz_name", "") or "").strip() or None
-    try:
-        static_offset_minutes = int(getattr(mt5_config, "time_offset_minutes", 0) or 0)
-    except Exception:
-        static_offset_minutes = 0
-
-    if server_tz_name:
-        metadata["broker_server_tz"] = server_tz_name
-    elif static_offset_minutes:
-        metadata["session_utc_offset_seconds"] = static_offset_minutes * 60
+    if _terminal_clock is not None:
+        metadata["clock_basis"] = _terminal_clock.basis
+    if mt5_config.server_tz_name:
+        metadata["broker_server_tz"] = mt5_config.server_tz_name
+    elif mt5_config.time_offset_minutes:
+        metadata["session_utc_offset_seconds"] = mt5_config.time_offset_minutes * 60
     if server_clock_mode:
-        metadata["broker_utc_offset_seconds"] = _configured_server_offset_seconds(
-            time.time()
-        )
-        metadata["timezone_note"] = (
-            "MT5 history bounds are converted from UTC to the detected broker "
-            "server-clock axis and returned epochs are normalized back to UTC."
+        metadata["broker_utc_offset_seconds"] = _configured_server_offset_seconds(time.time())
+        metadata["timezone_note"] = terminal_clock_warning() or (
+            f"MT5 keeps broker time ({_configured_clock()}). All times are converted to UTC."
         )
     else:
-        metadata["timezone_note"] = _broker_timezone_note(
-            server_tz_name=server_tz_name,
-            offset_seconds=(
-                static_offset_minutes * 60 if static_offset_minutes else None
-            ),
+        metadata["timezone_note"] = (
+            f"MT5 keeps UTC. Trading days and sessions follow {_configured_clock()}."
         )
     return metadata
 
@@ -1372,6 +1144,13 @@ def _mt5_copy_ticks_range(symbol: str, from_dt_utc: datetime, to_dt_utc: datetim
     return _normalize_times_in_struct(data)
 
 
+def _forget_terminal() -> None:
+    """Drop everything that was learned about a terminal, because another one may answer now."""
+    clear_symbol_info_cache()
+    clear_mt5_time_alignment_cache()
+    clear_mt5_timestamp_mode_cache()
+
+
 class MT5Connection:
     _failures = 0
 
@@ -1395,8 +1174,7 @@ class MT5Connection:
         self.connected = False
         self._connection_identity = None
         self.last_error = public_error
-        clear_symbol_info_cache()
-        clear_mt5_time_alignment_cache()
+        _forget_terminal()
         return False
 
     def _read_connection_identity(self) -> tuple[Optional[int], Optional[str]]:
@@ -1436,8 +1214,7 @@ class MT5Connection:
     def _refresh_connection_identity(self) -> None:
         current_identity = self._read_connection_identity()
         if self._connection_identity != current_identity:
-            clear_symbol_info_cache()
-            clear_mt5_time_alignment_cache()
+            _forget_terminal()
             self._connection_identity = current_identity
 
     def _ensure_connection(self) -> bool:
@@ -1564,8 +1341,7 @@ class MT5Connection:
                 self.connected = False
                 self._connection_identity = None
                 self.last_error = None
-                clear_symbol_info_cache()
-                clear_mt5_time_alignment_cache()
+                _forget_terminal()
                 logger.debug("Disconnected from MetaTrader5")
 
     def is_connected(self) -> bool:
@@ -1815,7 +1591,7 @@ def inspect_mt5_time_alignment(
     - fetch the latest bars for ``probe_timeframe`` and verify the bar open
       is not in the future relative to UTC and is not implausibly stale
     """
-    from .time import format_epoch_utc
+    from .time import format_epoch_utc, timeframe_bar_open_epoch
 
     out: Dict[str, Any] = {
         "symbol": str(symbol),
@@ -1864,27 +1640,18 @@ def inspect_mt5_time_alignment(
     raw_tick_epoch: Optional[float] = None
     timestamp_mode = _MT5_TIMESTAMP_MODE_NATIVE
     try:
-        tick = _raw_symbol_info_tick(symbol)
-        timestamp_mode = _timestamp_mode_from_tick(
-            tick,
-            symbol=symbol,
-            now_epoch=now_utc_epoch,
-        )
-        raw_tick_epoch = tick_epoch(tick)
+        timestamp_mode = _terminal_mode(_raw_mt5_module(), symbol)
+        raw_tick_epoch = tick_epoch(_raw_symbol_info_tick(symbol))
     except MT5TimestampConfigurationError as exc:
         out["status"] = "misaligned"
         out["reason"] = "broker_timezone_configuration_error"
         out["error"] = str(exc)
         out["warning"] = str(exc)
-        out["remediation"] = (
-            "Load .env, set MT5_SERVER_TZ to the broker's IANA timezone "
-            "(preferred) or set MT5_TIME_OFFSET_MINUTES, then restart mtdata."
-        )
         return out
     except Exception:
         raw_tick_epoch = None
 
-    out.update(describe_mt5_time_normalization(symbol=symbol))
+    out.update(describe_mt5_time_normalization())
     if timestamp_mode == _MT5_TIMESTAMP_MODE_SERVER:
         out["timestamp_contract"] = "mt5_server_clock_normalized"
 
@@ -1925,52 +1692,8 @@ def inspect_mt5_time_alignment(
         out["error"] = str(exc)
         return out
 
-    server_offset_seconds = _configured_server_offset_seconds(now_utc_epoch)
-    shifted_now_epoch = now_utc_epoch + float(server_offset_seconds)
-    if tf_name == "W1":
-        shifted_now = datetime.fromtimestamp(shifted_now_epoch, tz=timezone.utc)
-        shifted_open = shifted_now.replace(
-            hour=0,
-            minute=0,
-            second=0,
-            microsecond=0,
-        ) - timedelta(days=shifted_now.weekday())
-        expected_current_bar_open_epoch = (
-            shifted_open.timestamp() - float(server_offset_seconds)
-        )
-        expected_last_closed_bar_open_epoch = (
-            expected_current_bar_open_epoch - 7 * 24 * 60 * 60
-        )
-    elif tf_name == "MN1":
-        shifted_now = datetime.fromtimestamp(shifted_now_epoch, tz=timezone.utc)
-        shifted_open = shifted_now.replace(
-            day=1,
-            hour=0,
-            minute=0,
-            second=0,
-            microsecond=0,
-        )
-        if shifted_open.month == 1:
-            previous_open = shifted_open.replace(
-                year=shifted_open.year - 1,
-                month=12,
-            )
-        else:
-            previous_open = shifted_open.replace(month=shifted_open.month - 1)
-        expected_current_bar_open_epoch = (
-            shifted_open.timestamp() - float(server_offset_seconds)
-        )
-        expected_last_closed_bar_open_epoch = (
-            previous_open.timestamp() - float(server_offset_seconds)
-        )
-    else:
-        expected_current_bar_open_epoch = (
-            math.floor(shifted_now_epoch / float(tf_secs)) * float(tf_secs)
-            - float(server_offset_seconds)
-        )
-        expected_last_closed_bar_open_epoch = (
-            expected_current_bar_open_epoch - float(tf_secs)
-        )
+    expected_current_bar_open_epoch = timeframe_bar_open_epoch(now_utc_epoch, tf_name)
+    expected_last_closed_bar_open_epoch = timeframe_bar_open_epoch(expected_current_bar_open_epoch - 1.0, tf_name)
     current_bar_delta_seconds = float(current_bar_open_epoch - expected_current_bar_open_epoch)
     last_closed_bar_delta_seconds = float(last_closed_bar_open_epoch - expected_last_closed_bar_open_epoch)
 
@@ -1986,7 +1709,7 @@ def inspect_mt5_time_alignment(
             "expected_last_closed_bar_open_utc_epoch": expected_last_closed_bar_open_epoch,
             "expected_last_closed_bar_open_utc_time": format_epoch_utc(expected_last_closed_bar_open_epoch),
             "last_closed_bar_delta_seconds": last_closed_bar_delta_seconds,
-            "bar_boundary_server_utc_offset_seconds": server_offset_seconds,
+            "bar_boundary_server_utc_offset_seconds": _configured_server_offset_seconds(now_utc_epoch),
         }
     )
 

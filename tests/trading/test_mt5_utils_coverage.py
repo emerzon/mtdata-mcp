@@ -383,7 +383,7 @@ class TestCopyWrappers:
     def test_copy_ticks_from(self):
         _mt5_mock.copy_ticks_from.return_value = None
         with patch.dict(sys.modules, {"MetaTrader5": _mt5_mock}):
-            with patch("mtdata.utils.mt5._timestamp_mode_for_symbol", return_value="native"):
+            with patch("mtdata.utils.mt5._terminal_mode", return_value="native_utc"):
                 with patch("mtdata.utils.mt5._to_server_query_dt", return_value=datetime(2024, 1, 1)):
                     with patch("mtdata.utils.mt5._normalize_times_in_struct", return_value=None):
                         result = MT5Adapter().copy_ticks_from("EURUSD", datetime(2024, 1, 1), 100, 0)
@@ -905,8 +905,8 @@ class TestInspectMt5TimeAlignment:
 
         assert result["status"] == "misaligned"
         assert result["reason"] == "broker_timezone_configuration_error"
-        assert "current minute" in result["warning"]
-        assert "MT5_SERVER_TZ" in result["remediation"]
+        assert "60 minutes ahead" in result["warning"]
+        assert "MT5_SERVER_TZ" in result["warning"]
 
     def test_h4_boundary_uses_configured_server_offset(self, monkeypatch):
         now = datetime(2026, 1, 5, 6, 30, tzinfo=timezone.utc).timestamp()
@@ -918,15 +918,11 @@ class TestInspectMt5TimeAlignment:
         )
         monkeypatch.setattr(_mt5_mod, "_ensure_symbol_ready", lambda symbol: None)
         monkeypatch.setattr(_mt5_mod.time, "time", lambda: now)
-        monkeypatch.setattr(
-            _mt5_mod,
-            "_configured_server_offset_seconds",
-            lambda _epoch: 2 * 60 * 60,
-        )
+        monkeypatch.setattr(_mt5_mod.mt5_config, "time_offset_minutes", 120)
         monkeypatch.setattr(
             _mt5_mod.mt5,
             "symbol_info_tick",
-            lambda symbol: MagicMock(time=now - 1.0),
+            lambda symbol: MagicMock(time=now - 1.0 + 7200.0),
         )
         monkeypatch.setattr(
             _mt5_mod,
