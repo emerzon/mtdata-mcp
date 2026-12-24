@@ -52,9 +52,10 @@ next research step runs on a *completed* hour rather than returning early for
 a market or account event.
 
 A timeframe wait with no symbol and no extra watch list is a pure clock wait
-(no candle payload), including on weekends. It returns `clock_boundary` and
-does not infer a market session. Passing the symbol includes a best-effort closed-candle
-snapshot when the boundary hits. Omitting `--watch-for` waits only for that
+(no candle payload), including on weekends. It returns `clock_boundary`, goes by
+the clock of your PC, and does not infer a market session. With a symbol, the wait
+goes by the broker's time, even if the PC clock is wrong, and includes a
+best-effort closed-candle snapshot when the boundary hits. Omitting `--watch-for` waits only for that
 candle boundary. If the market of the symbol is closed, for example on a weekend,
 the wait ends at once with `market_closed` and the time when it opens again. A
 symbol that was quoted within the last minute counts as open, whatever the usual

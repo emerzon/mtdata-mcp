@@ -7,6 +7,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, Optional, TypeVar, cast
 from zoneinfo import ZoneInfo
 
+from ..utils.time import present
+
 
 def _clean_mt5_source_text(value: Any) -> Optional[str]:
     if not isinstance(value, str):
@@ -146,7 +148,7 @@ def _safe_now_iso(tzinfo: Any) -> Optional[str]:
     if tzinfo is None:
         return None
     try:
-        return datetime.now(tzinfo).isoformat()
+        return present().astimezone(tzinfo).isoformat()
     except Exception:
         return None
 
