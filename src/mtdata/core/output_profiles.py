@@ -950,9 +950,11 @@ def _compact_trading_error_payload(payload: Mapping[str, Any]) -> Dict[str, Any]
     if isinstance(quote, Mapping) and not (
         quote.get("usable_for_live_trading") is True and quote.get("send_path_tick_fresh") is not False
     ):
-        said = [payload.get("error"), *(item.get("message") for item in payload.get("warnings") or ())]
+        warnings = [item.get("message") for item in payload.get("warnings") or () if isinstance(item, Mapping)]
         out["quote_context"] = {
-            key: value for key, value in _omit(quote, _ERROR_QUOTE_OMIT).items() if value not in said
+            key: value
+            for key, value in _omit(quote, _ERROR_QUOTE_OMIT).items()
+            if value not in (payload.get("error"), *warnings)  # Say each reason once.
         }
     return _compact_error_payload(out)
 
