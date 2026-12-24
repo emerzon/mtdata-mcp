@@ -23,53 +23,6 @@ from ..utils.mt5 import (
 
 logger = logging.getLogger(__name__)
 
-_MT5_CONSTANT_NAMES = frozenset(
-    {
-        "ORDER_TIME_GTC",
-        "ORDER_TIME_SPECIFIED",
-        "ORDER_FILLING_FOK",
-        "ORDER_FILLING_IOC",
-        "ORDER_FILLING_RETURN",
-        "ORDER_TYPE_BUY",
-        "ORDER_TYPE_BUY_LIMIT",
-        "ORDER_TYPE_BUY_STOP",
-        "ORDER_TYPE_BUY_STOP_LIMIT",
-        "ORDER_TYPE_SELL",
-        "ORDER_TYPE_SELL_LIMIT",
-        "ORDER_TYPE_SELL_STOP",
-        "ORDER_TYPE_SELL_STOP_LIMIT",
-        "POSITION_TYPE_BUY",
-        "POSITION_TYPE_SELL",
-        "DEAL_ENTRY_IN",
-        "DEAL_ENTRY_INOUT",
-        "DEAL_ENTRY_OUT",
-        "DEAL_ENTRY_OUT_BY",
-        "DEAL_REASON_CLIENT",
-        "DEAL_REASON_SL",
-        "DEAL_REASON_TP",
-        "DEAL_TYPE_BUY",
-        "DEAL_TYPE_SELL",
-        "COPY_TICKS_ALL",
-        "COPY_TICKS_INFO",
-        "SYMBOL_FILLING_FOK",
-        "SYMBOL_FILLING_IOC",
-        "SYMBOL_FILLING_RETURN",
-        "SYMBOL_TRADE_MODE_CLOSEONLY",
-        "SYMBOL_TRADE_MODE_DISABLED",
-        "SYMBOL_TRADE_MODE_FULL",
-        "SYMBOL_TRADE_MODE_LONGONLY",
-        "SYMBOL_TRADE_MODE_SHORTONLY",
-        "TIMEFRAME_M1",
-        "TRADE_ACTION_DEAL",
-        "TRADE_ACTION_MODIFY",
-        "TRADE_ACTION_PENDING",
-        "TRADE_ACTION_REMOVE",
-        "TRADE_ACTION_SLTP",
-        "TRADE_RETCODE_DONE",
-        "TRADE_RETCODE_PRICE_CHANGED",
-    }
-)
-
 
 @dataclass
 class MT5Gateway:
@@ -105,12 +58,9 @@ class MT5Gateway:
             adapter_type=adapter_type,
         )
 
-    def _adapter_attr(self, name: str) -> Any:
-        return getattr(self.adapter, name)
-
     def __getattr__(self, name: str) -> Any:
-        if name in _MT5_CONSTANT_NAMES:
-            return self._adapter_attr(name)
+        if name.isupper():  # one of MetaTrader's constants
+            return getattr(self.adapter, name)
         raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
 
     def account_info(self) -> Any:

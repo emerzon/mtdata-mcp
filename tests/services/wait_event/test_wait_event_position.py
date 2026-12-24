@@ -11,6 +11,7 @@ from mtdata.core import data as core_data
 from mtdata.core.data.requests import WaitEventRequest
 from mtdata.core.data.use_cases import _wait_event_needs_gateway, run_wait_event
 from mtdata.core.data.wait_events import account as wait_event_account
+from tests._terminal import MT5Constants
 
 
 class FakeClock:
@@ -38,22 +39,7 @@ class OversleepClock(FakeClock):
         super().sleep(float(seconds) + self.extra_sleep_seconds)
 
 
-class SequenceGateway:
-    COPY_TICKS_ALL = 0
-    POSITION_TYPE_BUY = 0
-    POSITION_TYPE_SELL = 1
-    ORDER_TYPE_BUY = 0
-    ORDER_TYPE_SELL = 1
-    DEAL_TYPE_BUY = 0
-    DEAL_TYPE_SELL = 1
-    DEAL_ENTRY_IN = 0
-    DEAL_ENTRY_OUT = 1
-    DEAL_ENTRY_INOUT = 2
-    DEAL_ENTRY_OUT_BY = 3
-    DEAL_REASON_TP = 5
-    DEAL_REASON_SL = 6
-    ORDER_STATE_CANCELED = 4
-
+class SequenceGateway(MT5Constants):
     def __init__(
         self,
         *,
@@ -462,7 +448,7 @@ def test_run_wait_event_ignores_closed_position_opened_history_replay() -> None:
                     "entry": 0,
                     "type": "sell",
                     "magic": 234000,
-                    "reason": 3,
+                    "reason": MT5Constants.DEAL_REASON_EXPERT,
                     "comment": "fade 2nd failed high",
                     "time": started.timestamp() + 0.88,
                 }

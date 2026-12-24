@@ -1,10 +1,15 @@
+import ast
+import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+import mtdata
 from mtdata.core.mt5_gateway import create_mt5_gateway, mt5_connection_error
 from mtdata.core.trading.gateway import create_trading_gateway, trading_connection_error
 from mtdata.utils.mt5 import MT5ConnectionError
+from tests._terminal import mt5_constants
 
 
 def test_mt5_gateway_ensure_connection_logs_finish_event(caplog):
@@ -127,3 +132,27 @@ def test_mt5_gateway_exposes_explicit_adapter_methods():
         ("symbol_info", "EURUSD"),
         ("positions_get", {"symbol": "EURUSD"}),
     ]
+
+
+def test_the_gateway_passes_on_every_constant():
+    gateway = create_mt5_gateway(adapter=SimpleNamespace(**mt5_constants(), secret=1), ensure_connection_impl=lambda: None)
+
+    assert gateway.ORDER_STATE_CANCELED == 2
+    for name in ("ORDER_STATE_CANCELLED", "secret"):
+        with pytest.raises(AttributeError):
+            getattr(gateway, name)
+
+
+def test_every_constant_in_the_source_exists_in_metatrader():
+    """Callers use getattr with a default, so nobody would notice a wrong name."""
+    known = mt5_constants()
+    groups = "|".join({name.split("_")[0] for name in known if "_" in name})
+    used = set()
+    for path in Path(mtdata.__file__).parent.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            name = node.attr if isinstance(node, ast.Attribute) else getattr(node, "value", None)
+            if isinstance(name, str) and re.fullmatch(rf"(?:{groups})_[A-Z0-9_]*[A-Z0-9]", name):
+                used.add(name)
+
+    # The British spelling is only compared with texts.
+    assert len(used) > 50 and used - set(known) == {"ORDER_STATE_CANCELLED"}

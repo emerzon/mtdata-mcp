@@ -14,6 +14,7 @@ from mtdata.core.data.wait_events import compile as wait_event_compile
 from mtdata.core.data.wait_events import loop as wait_event_loop
 from mtdata.core.data.wait_events import ticks as wait_event_ticks
 from mtdata.shared.runtime_metadata import build_mt5_source_provenance
+from tests._terminal import MT5Constants
 
 
 class FakeClock:
@@ -127,22 +128,7 @@ def test_zero_wait_budget_returns_before_gateway_bootstrap() -> None:
     assert result["polls"] == 0
 
 
-class SequenceGateway:
-    COPY_TICKS_ALL = 0
-    POSITION_TYPE_BUY = 0
-    POSITION_TYPE_SELL = 1
-    ORDER_TYPE_BUY = 0
-    ORDER_TYPE_SELL = 1
-    DEAL_TYPE_BUY = 0
-    DEAL_TYPE_SELL = 1
-    DEAL_ENTRY_IN = 0
-    DEAL_ENTRY_OUT = 1
-    DEAL_ENTRY_INOUT = 2
-    DEAL_ENTRY_OUT_BY = 3
-    DEAL_REASON_TP = 5
-    DEAL_REASON_SL = 6
-    ORDER_STATE_CANCELED = 4
-
+class SequenceGateway(MT5Constants):
     def __init__(
         self,
         *,

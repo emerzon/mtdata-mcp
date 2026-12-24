@@ -4,11 +4,9 @@ from types import SimpleNamespace
 import pytest
 
 from mtdata.core.data.wait_events import account, loop
+from tests._terminal import MT5Constants
 
-GATEWAY = SimpleNamespace(
-    DEAL_ENTRY_IN=0, DEAL_ENTRY_OUT=1, DEAL_ENTRY_INOUT=2, DEAL_ENTRY_OUT_BY=3,
-    ORDER_STATE_CANCELED=4, DEAL_REASON_SL=6, ORDER_TYPE_BUY_LIMIT=2,
-)
+GATEWAY = MT5Constants()
 
 
 @pytest.mark.parametrize("entry", ["DEAL_ENTRY_INOUT", "entry_inout", "inout", 2])
@@ -26,10 +24,10 @@ def test_malformed_deal_entries_do_not_trigger_events(entry):
 
 
 def test_state_reason_and_side_use_complete_broker_enum_values():
-    for state in ("not cancelled", "uncanceled", 4.5):
+    for state in ("not cancelled", "uncanceled", 2.5, GATEWAY.ORDER_STATE_FILLED):
         assert not account._is_order_cancelled({"state": state}, gateway=GATEWAY)
     assert account._is_order_cancelled({"state": "ORDER_STATE_CANCELLED"}, gateway=GATEWAY)
-    assert not account._is_exit_trigger({"reason": 6.2}, gateway=GATEWAY, trigger="sl")
+    assert not account._is_exit_trigger({"reason": 4.2}, gateway=GATEWAY, trigger="sl")
     assert account._row_side({"type": "ORDER_TYPE_BUY_STOP_LIMIT"}, gateway=GATEWAY) == "buy"
     assert account._row_side({"type": 2}, gateway=GATEWAY) == "buy"
     for value in (2, False, 1.1, "not_buy", "DEAL_TYPE_SELL_CANCELED"):
@@ -114,7 +112,7 @@ def test_coarse_rows_are_compared_to_the_startup_watermark_as_a_batch():
 
 @pytest.mark.parametrize("setup,existing", [(99, False), (None, False), (100, True)])
 def test_order_completion_cannot_replay_a_placement(setup, existing):
-    row = {"ticket": 5, "time_setup": setup, "time_done": 101, "state": 4}
+    row = {"ticket": 5, "time_setup": setup, "time_done": 101, "state": GATEWAY.ORDER_STATE_CANCELED}
     snapshot = {
         "started_at_utc": datetime.fromtimestamp(100, tz=timezone.utc),
         "observed_at_utc": datetime.fromtimestamp(101, tz=timezone.utc),

@@ -14,6 +14,7 @@ from mtdata.core.data.wait_events import account as wait_event_account
 from mtdata.core.data.wait_events import loop as wait_event_loop
 from mtdata.core.data.wait_events import market as wait_event_market
 from mtdata.core.data.wait_events import ticks as wait_event_ticks
+from tests._terminal import MT5Constants
 
 
 class FakeClock:
@@ -163,22 +164,7 @@ class OversleepClock(FakeClock):
         super().sleep(float(seconds) + self.extra_sleep_seconds)
 
 
-class SequenceGateway:
-    COPY_TICKS_ALL = 0
-    POSITION_TYPE_BUY = 0
-    POSITION_TYPE_SELL = 1
-    ORDER_TYPE_BUY = 0
-    ORDER_TYPE_SELL = 1
-    DEAL_TYPE_BUY = 0
-    DEAL_TYPE_SELL = 1
-    DEAL_ENTRY_IN = 0
-    DEAL_ENTRY_OUT = 1
-    DEAL_ENTRY_INOUT = 2
-    DEAL_ENTRY_OUT_BY = 3
-    DEAL_REASON_TP = 5
-    DEAL_REASON_SL = 6
-    ORDER_STATE_CANCELED = 4
-
+class SequenceGateway(MT5Constants):
     def __init__(
         self,
         *,
@@ -1185,7 +1171,7 @@ def test_collect_new_account_history_rows_keeps_same_second_coarse_rows() -> Non
             {
                 "ticket": 7001,
                 "symbol": "EURUSD",
-                "state": 4,
+                "state": MT5Constants.ORDER_STATE_CANCELED,
                 "type": "buy_limit",
                 "time_setup": int(started.timestamp()),
             }

@@ -12,6 +12,7 @@ from mtdata.core.data.requests import WaitEventRequest
 from mtdata.core.data.use_cases import _wait_event_needs_gateway, run_wait_event
 from mtdata.core.data.wait_events import account as wait_event_account
 from mtdata.core.data.wait_events import ticks as wait_event_ticks
+from tests._terminal import MT5Constants
 
 
 def test_filled_volume_accumulation_requantizes_to_symbol_step() -> None:
@@ -49,22 +50,7 @@ class OversleepClock(FakeClock):
         super().sleep(float(seconds) + self.extra_sleep_seconds)
 
 
-class SequenceGateway:
-    COPY_TICKS_ALL = 0
-    POSITION_TYPE_BUY = 0
-    POSITION_TYPE_SELL = 1
-    ORDER_TYPE_BUY = 0
-    ORDER_TYPE_SELL = 1
-    DEAL_TYPE_BUY = 0
-    DEAL_TYPE_SELL = 1
-    DEAL_ENTRY_IN = 0
-    DEAL_ENTRY_OUT = 1
-    DEAL_ENTRY_INOUT = 2
-    DEAL_ENTRY_OUT_BY = 3
-    DEAL_REASON_TP = 5
-    DEAL_REASON_SL = 6
-    ORDER_STATE_CANCELED = 4
-
+class SequenceGateway(MT5Constants):
     def __init__(
         self,
         *,
@@ -255,7 +241,7 @@ def test_run_wait_event_matches_short_lived_order_from_history() -> None:
                     "ticket": 7001,
                     "symbol": "EURUSD",
                     "type": "buy_limit",
-                    "state": 4,
+                    "state": MT5Constants.ORDER_STATE_CANCELED,
                     "time_setup": int(started.timestamp()) + 1,
                 }
             ],
@@ -624,7 +610,7 @@ def test_run_wait_event_ignores_replayed_preexisting_order_history() -> None:
             {
                 "ticket": 7001,
                 "symbol": "EURUSD",
-                "state": 4,
+                "state": MT5Constants.ORDER_STATE_CANCELED,
                 "type": "buy",
                 "time_setup": int(clock.now_utc().timestamp()),
             }
@@ -700,7 +686,7 @@ def test_run_wait_event_ignores_same_second_order_history_at_startup_watermark()
                 {
                     "ticket": 7002,
                     "symbol": "EURUSD",
-                    "state": 4,
+                    "state": MT5Constants.ORDER_STATE_CANCELED,
                     "type": "buy",
                     "time_setup": int(clock.now_utc().timestamp()),
                 }
@@ -709,7 +695,7 @@ def test_run_wait_event_ignores_same_second_order_history_at_startup_watermark()
                 {
                     "ticket": 7001,
                     "symbol": "EURUSD",
-                    "state": 4,
+                    "state": MT5Constants.ORDER_STATE_CANCELED,
                     "type": "buy",
                     "time_setup": int(clock.now_utc().timestamp()),
                 }

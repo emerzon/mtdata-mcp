@@ -55,6 +55,14 @@ def mt5_constants() -> dict[str, int]:
     }
 
 
+class MT5Constants:
+    """Base of made-up gateways, so that they have MetaTrader's own numbers."""
+
+
+for _name, _value in mt5_constants().items():
+    setattr(MT5Constants, _name, _value)
+
+
 def _epoch(value) -> float:
     return value.timestamp() if hasattr(value, "timestamp") else float(value)
 
