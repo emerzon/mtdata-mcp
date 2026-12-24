@@ -116,6 +116,7 @@ from .web_api_runtime import (
     ApiRoute,
     SafeJSONResponse,
     create_web_api_app,
+    is_local_client,
     mount_webui,
     run_webapi,
 )
@@ -169,13 +170,6 @@ def _raise_auth_error(
         payload["error"],
     )
     raise HTTPException(status_code=status_code, detail=payload, headers=headers)
-
-
-def _is_local_api_client(request: Request) -> bool:
-    """Tell whether the request comes from this computer and not through a proxy."""
-    if any(request.headers.get(name) for name in ("x-forwarded-for", "forwarded", "x-real-ip")):
-        return False
-    return request.client is not None and is_loopback_host(request.client.host)
 
 
 def _foreign_site(request: Request, own_origins: Sequence[str]) -> Optional[str]:
@@ -241,7 +235,7 @@ async def _require_api_access(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    if not _is_local_api_client(request):
+    if not is_local_client(request):
         _raise_auth_error(
             403,
             "Remote API access requires WEBAPI_AUTH_TOKEN.",

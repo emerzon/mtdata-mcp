@@ -146,7 +146,7 @@ class TestWebApiSecurity:
         monkeypatch.delenv("WEBAPI_AUTH_TOKEN", raising=False)
         web_api._clear_api_access_runtime_settings_cache()
         try:
-            with patch("mtdata.core.web_api._is_local_api_client", return_value=False):
+            with patch("mtdata.core.web_api.is_local_client", return_value=False):
                 resp = _client.get("/api/timeframes")
         finally:
             web_api._clear_api_access_runtime_settings_cache()

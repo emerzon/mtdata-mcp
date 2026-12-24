@@ -36,6 +36,7 @@ from mtdata.shared.request_context import (
 from ..bootstrap.runtime import (
     WebApiRuntimeSettings,
     _validate_cors_origins,
+    is_loopback_host,
     load_web_api_runtime_settings,
 )
 from .output_serialization import dumps_json
@@ -285,19 +286,15 @@ def resolve_webui_dist(directory: str | Path) -> Path | None:
     return None
 
 
-def missing_webui_payload(directory: str) -> dict[str, Any]:
-    """Structured payload describing how to enable the bundled Web UI."""
-    configured = Path(directory)
-    try:
-        cwd = str(Path.cwd())
-    except OSError:
-        cwd = ""
-    try:
-        attempted = str(
-            configured if configured.is_absolute() else Path.cwd() / configured
-        )
-    except OSError:
-        attempted = directory
+def is_local_client(request: Request) -> bool:
+    """Tell whether the request comes from this computer and not through a proxy."""
+    if any(request.headers.get(name) for name in ("x-forwarded-for", "forwarded", "x-real-ip")):
+        return False
+    return request.client is not None and is_loopback_host(request.client.host)
+
+
+def missing_webui_payload(request: Request, directory: str) -> dict[str, Any]:
+    """Describe how to enable the bundled Web UI. Only this computer learns where the server looked for it."""
     return {
         "service": "mtdata-webui",
         "status": "ui_not_built",
@@ -308,26 +305,25 @@ def missing_webui_payload(directory: str) -> dict[str, Any]:
             "and open /app/. If you launched the server from another directory, "
             "run it from the repo root or set WEBUI_DIST_DIR to an absolute path."
         ),
-        "directory": directory,
-        "cwd": cwd,
-        "attempted_path": attempted,
+        **({"attempted_path": str(Path(directory).absolute())} if is_local_client(request) else {}),
         "enable": {
             "commands": [
                 "cd webui",
                 "npm install",
                 "npm run build",
             ],
-            "open": "http://127.0.0.1:8000/app/",
+            "open": f"{request.base_url}app/",
             "override_env": "WEBUI_DIST_DIR",
             "docs": "docs/WEB_API.md",
         },
     }
 
 
-def missing_webui_html(directory: str) -> str:
+def missing_webui_html(payload: dict[str, Any]) -> str:
     """Professional HTML guidance page when the SPA dist is missing."""
-    payload = missing_webui_payload(directory)
     commands = "\n".join(payload["enable"]["commands"])
+    folder = html.escape(payload.get("attempted_path", ""), quote=True)
+    looked_in = f' at\n        <span class="path"><code>{folder}</code></span>' if folder else ""
     return f"""<!doctype html>
 <html lang="en">
   <head>
@@ -412,10 +408,7 @@ def missing_webui_html(directory: str) -> str:
       <div class="brand">MTData · Chart Workspace</div>
       <h1>Web UI is not built yet</h1>
       <p>
-        The API is running, but the production SPA was not found at
-        <span class="path"><code>{html.escape(str(payload.get("attempted_path") or directory), quote=True)}</code></span>.
-        Current working directory:
-        <span class="path"><code>{html.escape(str(payload.get("cwd") or ""), quote=True)}</code></span>.
+        The API is running, but the production SPA was not found{looked_in}.
         Build the frontend once from the repository root, restart the server, then open
         <code>{html.escape(payload["enable"]["open"], quote=True)}</code>.
       </p>
@@ -431,16 +424,14 @@ def missing_webui_html(directory: str) -> str:
 """
 
 
-def build_missing_webui_response(request: Request | None, directory: str) -> Response:
+def build_missing_webui_response(request: Request, directory: str) -> Response:
     """Return HTML or JSON guidance when the production UI is not available."""
-    payload = missing_webui_payload(directory)
-    accept = ""
-    if request is not None:
-        accept = (request.headers.get("accept") or "").lower()
+    payload = missing_webui_payload(request, directory)
+    accept = (request.headers.get("accept") or "").lower()
     prefers_json = "application/json" in accept and "text/html" not in accept
     if prefers_json:
         return JSONResponse(payload, status_code=_MISSING_UI_STATUS)
-    return HTMLResponse(missing_webui_html(directory), status_code=_MISSING_UI_STATUS)
+    return HTMLResponse(missing_webui_html(payload), status_code=_MISSING_UI_STATUS)
 
 
 def mount_webui(

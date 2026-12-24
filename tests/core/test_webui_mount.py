@@ -13,7 +13,6 @@ from mtdata.bootstrap.runtime import WebApiRuntimeSettings
 from mtdata.core.web_api_runtime import (
     _package_version,
     create_web_api_app,
-    missing_webui_payload,
     mount_webui,
     resolve_webui_dist,
 )
@@ -49,19 +48,6 @@ def test_resolve_webui_dist_requires_index_html(tmp_path: Path):
     assert resolved == dist.resolve()
 
 
-def test_missing_webui_payload_explains_build_steps():
-    payload = missing_webui_payload("webui/dist")
-    assert payload["status"] == "ui_not_built"
-    assert payload["error_code"] == "webui_dist_missing"
-    assert "webui" in " ".join(payload["enable"]["commands"]).lower()
-    assert "npm run build" in payload["enable"]["commands"]
-    assert payload["enable"]["open"].endswith("/app/")
-    assert "WEBUI_DIST_DIR" in payload["enable"]["override_env"]
-    assert payload["cwd"]
-    assert payload["attempted_path"]
-    assert "repository root" in payload["message"]
-
-
 def test_resolve_webui_dist_walks_up_from_cwd(tmp_path: Path, monkeypatch):
     dist = tmp_path / "webui" / "dist"
     dist.mkdir(parents=True)
@@ -86,7 +72,7 @@ def test_mount_webui_missing_serves_html_and_json(tmp_path: Path, caplog):
     assert result.reason == "dist_missing"
     assert any("Web UI dist not found" in record.message for record in caplog.records)
 
-    client = TestClient(app)
+    client = TestClient(app, base_url="http://127.0.0.1:8001", client=("127.0.0.1", 50_000))
 
     html = client.get("/app")
     assert html.status_code == 503
@@ -95,6 +81,7 @@ def test_mount_webui_missing_serves_html_and_json(tmp_path: Path, caplog):
     assert "Web UI is not built yet" in body
     assert "npm run build" in body
     assert str(missing) in body
+    assert "http://127.0.0.1:8001/app/" in body
 
     html_slash = client.get("/app/")
     assert html_slash.status_code == 503
@@ -107,9 +94,22 @@ def test_mount_webui_missing_serves_html_and_json(tmp_path: Path, caplog):
     json_resp = client.get("/app/", headers={"Accept": "application/json"})
     assert json_resp.status_code == 503
     data = json_resp.json()
-    assert data["error_code"] == "webui_dist_missing"
-    assert data["directory"] == str(missing)
+    assert (data["status"], data["error_code"]) == ("ui_not_built", "webui_dist_missing")
+    assert data["attempted_path"] == str(missing)
     assert "npm run build" in data["enable"]["commands"]
+    assert data["enable"]["open"] == "http://127.0.0.1:8001/app/"
+    assert data["enable"]["override_env"] == "WEBUI_DIST_DIR" and "repository root" in data["message"]
+
+
+def test_others_do_not_learn_the_folders_of_the_server(tmp_path: Path):
+    """The page showed them to anybody, and it always named port 8000."""
+    settings = WebApiRuntimeSettings(webui_directory=str(tmp_path / "no-dist"))
+    app = create_web_api_app(settings=settings)
+    mount_webui(app, settings=settings)
+    remote = TestClient(app, base_url="http://trading-pc:9000", client=("203.0.113.9", 50_000))
+    page = remote.get("/app/").text
+    assert "http://trading-pc:9000/app/" in page and "no-dist" not in page and str(tmp_path) not in page
+    assert "attempted_path" not in remote.get("/app/", headers={"Accept": "application/json"}).json()
 
 
 def test_mount_webui_serves_built_spa(tmp_path: Path):
