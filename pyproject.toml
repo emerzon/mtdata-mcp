@@ -31,7 +31,7 @@ dependencies = [
     "holidays>=0.111",
     # Trading hours, holidays and half days of the stock exchanges.
     "exchange_calendars>=4.13.4",
-    # Lets one mtdata process at a time switch hidden symbols on.
+    # Lets one program at a time switch hidden symbols on, or change stored models.
     "filelock>=3.24.3",
     "scipy>=1.18.1",
     # sktime 1.1.x still requires scikit-learn<1.8.
@@ -59,8 +59,6 @@ dependencies = [
     "packaging>=24.0",
     # Tells whether the program that owns a training still runs.
     "psutil>=7.0",
-    # Keeps programs from changing the same stored model at the same time.
-    "filelock>=3.24",
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",
