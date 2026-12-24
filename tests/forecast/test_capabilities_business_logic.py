@@ -94,6 +94,16 @@ def test_pretrained_capabilities_include_registry_backed_read_surface_metadata()
     assert "research only" in by_method["timesfm3"]["notes"]
 
 
+def test_capabilities_pass_on_why_an_installation_is_broken(monkeypatch):
+    row = {"method": "chronos3", "category": "pretrained", "available": False, "unavailable_reason": "Run: pip install x"}
+    monkeypatch.setattr(caps, "get_forecast_methods_data", lambda: {"methods": [row, {**row, "method": "timesfm", "unavailable_reason": None}]})
+
+    chronos, timesfm = caps.get_library_capabilities("pretrained")
+
+    assert chronos["unavailable_reason"] == "Run: pip install x"
+    assert "unavailable_reason" not in timesfm
+
+
 def test_explicit_library_rejects_foreign_method_aliases():
     with pytest.raises(ForecastError, match="belongs to library 'statsforecast'"):
         caps.resolve_capability_request(library="native", method="sf_theta")

@@ -227,7 +227,10 @@ def get_registered_capabilities() -> List[Dict[str, Any]]:
         if not method_name:
             continue
         category = str(row.get("category") or categories.get(method_name) or "other")
-        descriptors.append(_registered_descriptor(method_name, row, category).to_record())
+        record = _registered_descriptor(method_name, row, category).to_record()
+        if row.get("unavailable_reason"):
+            record["unavailable_reason"] = row["unavailable_reason"]
+        descriptors.append(record)
     return descriptors
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from mtdata.core import forecast as core_forecast
 from mtdata.core.forecast_tasks import ForecastTrainRequest, forecast_train
 from mtdata.forecast.forecast_validation import (
     canonicalize_forecast_methods,
@@ -68,6 +69,28 @@ def test_install_hint_names_this_project_and_not_its_namesake_on_pypi(monkeypatc
         'pip install "mtdata-mcp[forecast-timesfm]"',
         'pip install "mtdata-mcp[forecast-classical]"',
     ]
+
+
+def test_broken_installation_is_answered_with_its_repair_and_no_other_command(monkeypatch):
+    reason = 'torchvision 0.26.0 was built for torch 2.11.0. Run: python -m pip install --upgrade torchvision "torch==2.13.0"'
+    row = {"method": "chronos3", "available": False, "requires": ["chronos-forecasting>=3.0.0"], "unavailable_reason": reason}
+    monkeypatch.setattr("mtdata.forecast.forecast_validation.get_forecast_methods_snapshot", lambda: {"methods": [row]})
+
+    error = forecast_method_resolution_error("chronos3")
+
+    assert error["error"] == f"Method 'chronos3' is unavailable: {reason}"
+    assert error["error_code"] == "method_dependency_missing"
+
+
+def test_both_catalogs_name_the_command_that_repairs_an_installation():
+    reason = 'chronos-forecasting 2.3.1 is installed. Run: python -m pip install --upgrade "chronos-forecasting>=3.0.0"'
+    row = {"method": "chronos3", "available": False, "requires": ["chronos-forecasting>=3.0.0"], "unavailable_reason": reason}
+
+    assert core_forecast._catalog_unavailable_reason(row) == reason
+    assert core_forecast._catalog_unavailable_reason({**row, "unavailable_reason": None}) == "Requires: chronos-forecasting>=3.0.0"
+    assert core_forecast._catalog_unavailable_reason({**row, "available": True}) is None
+    models = core_forecast._forecast_library_model_rows([row])
+    assert core_forecast._compact_forecast_library_model_rows(models, library="pretrained")[0]["unavailable_reason"] == reason
 
 
 def test_canonicalize_rejects_unavailable_registered_method(monkeypatch):

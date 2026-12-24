@@ -78,6 +78,79 @@ def test_check_requirements_strips_versions_and_maps_python_dotenv(monkeypatch):
     assert "numpy" in checked_names
 
 
+@pytest.fixture
+def installed(monkeypatch):
+    """Pretend that these packages are installed: versions, and what torchvision asks for."""
+    versions = {"chronos-forecasting": "3.0.0", "timesfm": "3.0.2", "torch": "2.13.0+cpu", "torchvision": "0.28.0"}
+    pins = ["numpy", "torch (==2.13.0)", "scipy ; extra == 'scipy'"]
+
+    def version(name):
+        if name not in versions:
+            raise fr._importlib_metadata.PackageNotFoundError(name)
+        return versions[name]
+
+    monkeypatch.setattr(fr._importlib_util, "find_spec", lambda _name: object())
+    monkeypatch.setattr(fr._importlib_metadata, "version", version)
+    monkeypatch.setattr(fr._importlib_metadata, "requires", lambda _name: pins)
+    fr._cached_forecast_methods_snapshot.cache_clear()
+    yield versions, pins
+    fr._cached_forecast_methods_snapshot.cache_clear()
+
+
+def _row(method):
+    return next(row for row in fr.get_forecast_methods_data()["methods"] if row["method"] == method)
+
+
+def test_pretrained_methods_are_checked_without_loading_them(installed, monkeypatch):
+    fr.ForecastRegistry.get_all_method_names()  # loads the adapters
+
+    def fail(name):
+        raise AssertionError(f"unexpected import: {name}")
+
+    monkeypatch.setattr(fr._importlib, "import_module", fail)
+
+    for method in fr.PRETRAINED_METHODS:
+        assert _row(method)["available"] is True
+        assert "unavailable_reason" not in _row(method)
+
+
+def test_broken_installation_is_reported_with_one_command_that_repairs_all_of_it(installed):
+    versions, pins = installed
+    versions.update({"chronos-forecasting": "2.3.1", "torchvision": "0.26.0+cu128"})
+    pins[1] = "torch (==2.11.0)"
+
+    assert _row("chronos3")["available"] is False
+    assert _row("chronos3")["unavailable_reason"] == (
+        "chronos-forecasting 2.3.1 is installed, but chronos-forecasting>=3.0.0 is needed. "
+        "torchvision 0.26.0+cu128 was built for torch 2.11.0, but torch 2.13.0+cpu is installed. "
+        'Run: python -m pip install --upgrade "chronos-forecasting>=3.0.0" torchvision "torch==2.13.0"'
+    )
+    # The older models work with this version of Chronos, and TimesFM does not load torchvision.
+    assert _row("chronos2")["unavailable_reason"].startswith("torchvision 0.26.0+cu128 was built")
+    assert _row("timesfm")["available"] is True
+
+
+@pytest.mark.parametrize("torch, pin", [
+    ("2.13.1", "torch (==2.13.0)"),
+    ("2.13.0+cu130", "torch (==2.13.0)"),
+    ("2.14.0", "torch (>=2.13)"),
+    ("2.14.0", "numpy"),
+    ("unknown", "torch (==2.13.0)"),
+])
+def test_torchvision_that_fits_or_cannot_be_judged_is_no_problem(installed, torch, pin):
+    versions, pins = installed
+    versions["torch"], pins[1] = torch, pin
+
+    assert _row("chronos3")["available"] is True
+
+
+def test_torchvision_is_not_needed(installed):
+    versions, _ = installed
+    del versions["torchvision"]
+
+    assert _row("chronos3")["available"] is True
+
+
 @pytest.mark.parametrize("method, slow", [
     ("theta", False), ("mlf_lightgbm", False), ("mlf_rf", False), ("sf_autoets", False), ("ensemble", False),
     ("sarima", True), ("sf_autoarima", True), ("skt_autoets", True), ("chronos2", True),

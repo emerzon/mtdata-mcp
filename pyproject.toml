@@ -41,6 +41,8 @@ dependencies = [
     "tslearn>=0.9.0",
     "finvizfinance>=1.3.0",
     "requests>=2.32.0",
+    # Compares installed versions with the needed ones.
+    "packaging>=24.0",
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",

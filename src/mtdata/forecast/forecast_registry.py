@@ -9,7 +9,10 @@ import importlib.metadata as _importlib_metadata
 import importlib.util as _importlib_util
 from copy import deepcopy
 from functools import lru_cache
-from typing import Any, Dict, List, Tuple, Type
+from typing import Any, Dict, List, Optional, Tuple, Type
+
+from packaging.requirements import Requirement
+from packaging.version import Version
 
 from .interface import ForecastMethod
 
@@ -170,12 +173,13 @@ def _build_forecast_methods_snapshot() -> Tuple[List[Dict[str, Any]], Dict[str, 
             params = []
         desc = _extract_description(cls, method)
         available, reqs = _check_requirements(method, requires)
+        problem = _installation_problem(reqs) if available else None
         cat = str(getattr(inst, "category", "unknown") or "unknown").lower()
 
         entry = {
             "method": method,
             "category": cat,
-            "available": bool(available),
+            "available": bool(available) and problem is None,
             "requires": sorted(set(reqs)),
             "description": desc,
             "params": params,
@@ -189,6 +193,8 @@ def _build_forecast_methods_snapshot() -> Tuple[List[Dict[str, Any]], Dict[str, 
             "supports_training": bool(getattr(inst, "supports_training", False)),
             "training_category": str(getattr(inst, "training_category", "instant") or "instant"),
         }
+        if problem:
+            entry["unavailable_reason"] = problem
         methods.append(entry)
         categories.setdefault(cat, []).append(method)
 
@@ -246,6 +252,44 @@ def _extract_description(cls: Any, fallback: str) -> str:
             return line[0].strip()
     fallback_text = str(fallback)
     return METHOD_DESCRIPTIONS.get(fallback_text, fallback_text)
+
+
+def _installation_problem(requires: List[str]) -> Optional[str]:
+    """Why installed packages do not work, and the command that repairs them.
+
+    Read from their metadata, because loading them takes seconds and can reserve memory on a GPU.
+    """
+    problems: List[str] = []
+    repair: List[str] = []
+    for text in requires:
+        try:
+            needed = Requirement(text)
+            installed = _importlib_metadata.version(needed.name)
+        except (ValueError, _importlib_metadata.PackageNotFoundError):
+            continue
+        if not needed.specifier.contains(installed, prereleases=True):
+            problems.append(f"{needed.name} {installed} is installed, but {needed} is needed.")
+            repair.append(f'"{needed}"')
+        if needed.name == "chronos-forecasting" and (mismatch := _torchvision_mismatch()):
+            problems.append(mismatch[0])
+            repair.append(mismatch[1])
+    return f"{' '.join(problems)} Run: python -m pip install --upgrade {' '.join(repair)}" if problems else None
+
+
+def _torchvision_mismatch() -> Optional[Tuple[str, str]]:
+    """Chronos loads torchvision if it is there, and fails if it was built for another torch."""
+    try:
+        torch, torchvision = (Version(_importlib_metadata.version(name)) for name in ("torch", "torchvision"))
+        pins = [Requirement(text) for text in _importlib_metadata.requires("torchvision") or []]
+    except (ValueError, _importlib_metadata.PackageNotFoundError):
+        return None
+    built_for = next((str(pin.specifier) for pin in pins if pin.name == "torch"), "")
+    if not built_for.startswith("==") or built_for.startswith(f"=={torch.major}.{torch.minor}."):
+        return None
+    return (
+        f"torchvision {torchvision} was built for torch {built_for[2:]}, but torch {torch} is installed.",
+        f'torchvision "torch=={torch.public}"',
+    )
 
 
 @lru_cache(maxsize=1)

@@ -1554,6 +1554,8 @@ def _forecast_library_model_rows(capabilities: Any) -> List[Dict[str, Any]]:
         notes = str(capability.get("notes") or "").strip()
         if notes:
             row["notes"] = notes
+        if capability.get("unavailable_reason"):
+            row["unavailable_reason"] = str(capability["unavailable_reason"])
         rows.append(row)
     return rows
 
@@ -1638,12 +1640,9 @@ def _catalog_supports_ci(item: Dict[str, Any]) -> Optional[bool]:
 def _catalog_unavailable_reason(item: Dict[str, Any]) -> Optional[str]:
     if bool(item.get("available")):
         return None
-    requires = item.get("requires")
-    if isinstance(requires, list) and requires:
-        req_text = ", ".join(str(req) for req in requires if str(req).strip())
-        if req_text:
-            return "Requires: " + req_text
-    return "Unavailable in the current environment."
+    from ..forecast.forecast_validation import unavailable_reason_from_row
+
+    return unavailable_reason_from_row(item)
 
 
 def _forecast_list_full_row(

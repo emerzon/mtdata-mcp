@@ -13,8 +13,6 @@ from mtdata.forecast.forecast_validation import (
     unavailable_reason_from_row,
 )
 
-pytest.importorskip("chronos", reason="needs a working chronos-forecasting")
-
 # In a process of its own, because PyTorch stays loaded and other tests replace it.
 _SCRIPT = textwrap.dedent(
     """

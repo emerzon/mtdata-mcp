@@ -543,6 +543,9 @@ def _install_hint_from_requires(requires: Any) -> Optional[str]:
 def format_unavailable_method_error(method: Any, row: Dict[str, Any]) -> str:
     name = str(row.get("method") or method)
     reason = unavailable_reason_from_row(row)
+    if row.get("unavailable_reason"):
+        # A broken installation, with the command that repairs it.
+        return f"Method {name!r} is unavailable: {reason}"
     message = f"Method {name!r} is unavailable: {reason}."
     hint = _install_hint_from_requires(row.get("requires"))
     if hint:
