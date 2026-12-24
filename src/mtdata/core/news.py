@@ -232,10 +232,12 @@ def _cut_news_page(
     if limit is None and limit_per_bucket is not None:
         size, scope = limit_per_bucket, "per_bucket"
         page |= {key: rows[offset : offset + size] for key, rows in buckets.items() if rows[offset:]}
-        returned = sum(map(len, page.values()))
+        # The longest bucket says how many pages there are.
+        longest = max(buckets.values(), key=len, default=[])
+        taken = len(longest[offset : offset + size])
+        pagination = build_pagination_meta(total=len(longest), returned=taken, offset=offset, limit=size)
         waiting = sum(len(rows[offset + size :]) for rows in buckets.values())
-        pagination = build_pagination_meta(total=total, returned=returned, offset=offset, limit=size)
-        pagination |= {"has_more": waiting > 0, "more_available": waiting}
+        pagination |= {"total": total, "returned": sum(map(len, page.values())), "more_available": waiting}
         if waiting:
             pagination["next_offset"] = offset + size
     else:

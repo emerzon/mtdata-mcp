@@ -120,6 +120,12 @@ def test_with_a_limit_per_bucket_the_offset_counts_in_each_bucket(busy):
         seen += rows(answer)
         offset = answer["pagination"].get("next_offset")
     assert sorted(seen) == sorted(rows(busy.news("EURUSD", detail="full")))
+    # The longest bucket has 13 rows, all buckets have 28.
+    for beyond in (14, 100):
+        answer = busy.news("EURUSD", limit_per_bucket=2, offset=beyond)
+        answer = shape_public_tool_output(answer, tool_name="news", detail="compact")
+        assert (answer["empty_reason"], answer["pagination"]["suggested_offset"]) == ("page_beyond_total", 12)
+        assert "status" not in answer
 
 
 def test_an_answer_says_nothing_twice_and_has_no_empty_fields(feed):
