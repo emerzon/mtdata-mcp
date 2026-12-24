@@ -282,6 +282,16 @@ def test_a_warning_without_a_code_of_its_own_gets_none():
     assert all("code" not in warning for warning in answer["warnings"])
 
 
+@pytest.mark.parametrize("detail", ["compact", "full"])
+def test_equal_warnings_about_two_positions_are_both_shown(terminal, detail):
+    terminal.positions = [position._replace(type=7) for position in terminal.positions]
+
+    warnings = json_answer("trade_stress_test", shock_pct=-2, detail=detail)["warnings"]
+
+    assert [warning["ticket"] for warning in warnings] == [70_001, 70_002]
+    assert {warning["message"] for warning in warnings} == {"Unable to determine position side."}
+
+
 def test_text_shows_the_verdict_and_the_levels_of_a_risk_check():
     text = text_answer("trade_risk_analyze", **CANDIDATE, direction="long", entry=1.07, sizing=SIZING)
 

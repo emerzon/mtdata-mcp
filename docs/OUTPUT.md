@@ -164,7 +164,8 @@ and `data_stale` after five minutes.
 
 Identical warning messages are emitted once, even when nested components
 discovered the same condition under different scopes; the most specific code and
-available context are retained. Candle rows do not repeat `bar_state` or
+available context are retained. Warnings about different positions, symbols, or
+timeframes stay separate. Candle rows do not repeat `bar_state` or
 `gap_before`: a forming row is identified once by `forming_candle_index`, and
 session gaps produce one `session_gap` warning. Full output retains the
 complete gap and forming-bar diagnostics under `meta.quality`.

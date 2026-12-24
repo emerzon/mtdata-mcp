@@ -3233,7 +3233,7 @@ def run_trade_stress_test(
         if symbol_info is None:
             warnings_out.append({
                 "ticket": getattr(position, "ticket", None),
-                "symbol": symbol, "warning": "Symbol info unavailable.",
+                "symbol": symbol, "message": "Symbol info unavailable.",
             })
             continue
         current_price = validation._safe_float_attr(position, "price_current", 0.0)
@@ -3250,7 +3250,7 @@ def run_trade_stress_test(
                 {
                     "ticket": getattr(position, "ticket", None),
                     "symbol": symbol,
-                    "warning": "Invalid position price, volume, or symbol tick size.",
+                    "message": "Invalid position price, volume, or symbol tick size.",
                 }
             )
             continue
@@ -3262,7 +3262,7 @@ def run_trade_stress_test(
                 {
                     "ticket": getattr(position, "ticket", None),
                     "symbol": symbol,
-                    "warning": "Unable to determine position side.",
+                    "message": "Unable to determine position side.",
                 }
             )
             continue
@@ -3277,7 +3277,7 @@ def run_trade_stress_test(
                 {
                     "ticket": getattr(position, "ticket", None),
                     "symbol": symbol,
-                    "warning": "Symbol tick value is unavailable; stress P&L cannot be calculated.",
+                    "message": "Symbol tick value is unavailable; stress P&L cannot be calculated.",
                 }
             )
             continue
@@ -3285,7 +3285,7 @@ def run_trade_stress_test(
             warnings_out.append({
                 "ticket": getattr(position, "ticket", None),
                 "symbol": symbol,
-                "warning": "The price shock is outside the representable valuation range.",
+                "message": "The price shock is outside the representable valuation range.",
             })
             continue
         if shock is not None:

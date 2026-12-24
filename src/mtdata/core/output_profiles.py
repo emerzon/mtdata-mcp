@@ -2980,11 +2980,11 @@ def _candle_gaps(payload: Mapping[str, Any]) -> list[Dict[str, Any]]:
 
 
 def _normalize_warnings(payload: MutableMapping[str, Any]) -> None:
-    """Give every warning as an object, and equal messages once with the details of all."""
+    """Give every warning as an object, and equal messages about the same thing once, with the details of all."""
     warnings = payload.get("warnings")
     if not isinstance(warnings, list):
         return
-    found: Dict[Any, Dict[str, Any]] = {}
+    found: list[Dict[str, Any]] = []
     for warning in warnings:
         row = dict(warning) if isinstance(warning, Mapping) else {"message": str(warning)}
         message = " ".join(str(row.get("message") or "").split())
@@ -2992,12 +2992,23 @@ def _normalize_warnings(payload: MutableMapping[str, Any]) -> None:
             row["message"] = message
         elif not isinstance(warning, Mapping):
             continue
-        same = message.lower() or (row.get("code"), row.get("scope"))
-        first = found.get(same, {})
+        at = next((number for number, other in enumerate(found) if _is_same_warning(other, row)), None)
+        if at is None:
+            found.append(row)
+            continue
+        first = found[at]
         best, other = (row, first) if _details_of_warning(row) > _details_of_warning(first) else (first, row)
         more = _without_empty(other, keep_false=True)
-        found[same] = {**best, **{key: more[key] for key in more if key not in best}}
-    payload["warnings"] = list(found.values())
+        found[at] = {**best, **{key: more[key] for key in more if key not in best}}
+    payload["warnings"] = found
+
+
+def _is_same_warning(first: Mapping[str, Any], second: Mapping[str, Any]) -> bool:
+    """Equal messages, unless they name different positions, symbols or timeframes."""
+    if str(first.get("message", "")).lower() != str(second.get("message", "")).lower():
+        return False
+    names = ("ticket", "symbol", "timeframe") if first.get("message") else first.keys() | second.keys()
+    return all(first[name] == second[name] for name in names if name in first and name in second)
 
 
 def _details_of_warning(warning: Mapping[str, Any]) -> int:

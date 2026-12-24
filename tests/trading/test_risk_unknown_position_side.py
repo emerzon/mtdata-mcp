@@ -114,7 +114,7 @@ def test_trade_stress_test_does_not_value_unknown_side_as_sell() -> None:
         {
             "ticket": 99,
             "symbol": "EURUSD",
-            "warning": "Unable to determine position side.",
+            "message": "Unable to determine position side.",
         }
     ]
 
