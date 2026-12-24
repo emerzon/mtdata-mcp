@@ -17,7 +17,7 @@ from ..interface import (
     ProgressReporter,
     TrainResult,
 )
-from ..series_traits import season_in_use
+from ..series_traits import LONGEST_FITTED_SEASON, season_in_use
 
 logger = logging.getLogger(__name__)
 
@@ -31,9 +31,8 @@ _DEFAULTS: Dict[str, Dict[str, Any]] = {
     "TBATS": {"use_boxcox": False, "use_trend": False},
 }
 
-# Models that estimate one value for every bar of the season. For a day in bars of a few
-# minutes, that takes long and mostly learns noise, so they need to be asked for it.
-_LONGEST_AUTOMATIC_SEASON = dict.fromkeys(("AutoARIMA", "AutoETS", "HoltWinters", "MSTL"), 24)
+# Models that estimate one value for every bar of the season.
+_FITS_EVERY_SEASON_BAR = frozenset({"AutoARIMA", "AutoETS", "HoltWinters", "MSTL"})
 
 # Models that repeat a season, even if the history shows none.
 _ALWAYS_SEASONAL = frozenset({
@@ -432,8 +431,8 @@ class GenericStatsForecastMethod(StatsForecastMethod):
         model = _model_class(self._model_name(params)).__name__
         if model in _ALWAYS_SEASONAL:
             return max(1, int(seasonality))
-        season = super()._season(values, seasonality, params)
-        return season if season <= _LONGEST_AUTOMATIC_SEASON.get(model, season) else 1
+        longest = LONGEST_FITTED_SEASON if model in _FITS_EVERY_SEASON_BAR else None
+        return season_in_use(params, values, seasonality, longest=longest)
 
     def _get_model(self, seasonality: int, params: Dict[str, Any]):
         model_cls = _model_class(self._model_name(params))

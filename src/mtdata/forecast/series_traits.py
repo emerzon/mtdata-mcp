@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Mapping
+from typing import Any, Mapping, Optional
 
 import numpy as np
 import pandas as pd
@@ -69,7 +69,17 @@ def shows_season(values: Any, period: int) -> bool:
     return period > 1 and any(_repeats(data, period) for data in (history, np.diff(history)))
 
 
-def season_in_use(params: Mapping[str, Any], values: Any, period: Any) -> int:
-    """The season to forecast with: ``period`` if the user gave it or the history shows it, otherwise 1."""
+# Some models estimate one value for every bar of the season. For a day in bars of a few
+# minutes, that takes long and mostly learns noise, so they need to be asked for it.
+LONGEST_FITTED_SEASON = 24
+
+
+def season_in_use(params: Mapping[str, Any], values: Any, period: Any, *, longest: Optional[int] = None) -> int:
+    """The season to forecast with: ``period`` if the user gave it or the history shows it, otherwise 1.
+
+    One that nobody gave is not used either if it has more than ``longest`` bars.
+    """
     season = max(1, int(period or 0))
-    return season if params.get("seasonality") is not None or shows_season(values, season) else 1
+    if params.get("seasonality") is not None:
+        return season
+    return season if (longest is None or season <= longest) and shows_season(values, season) else 1

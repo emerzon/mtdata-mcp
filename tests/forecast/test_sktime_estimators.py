@@ -16,9 +16,9 @@ def walk(bars=200):
     return pd.Series(100 * np.exp(np.cumsum(np.random.default_rng(2).normal(0, 1e-3, bars))))
 
 
-def daily(bars=200):
-    """Prices that are higher in the first half of every season of 24 bars."""
-    return walk(bars) * (1 + 0.01 * (np.arange(bars) % 24 < 12))
+def daily(bars=200, day=24):
+    """Prices that are higher in the first half of every day."""
+    return walk(bars) * (1 + 0.01 * (np.arange(bars) % day < day / 2))
 
 
 def estimator(method="sktime", season=1, **params):
@@ -60,3 +60,11 @@ def test_a_season_is_used_if_it_was_asked_for_or_shows(prices, period, given, se
     answer = ForecastRegistry.get("skt_theta").forecast(prices, 5, period, given)
     assert answer.params_used["seasonality"] == season
     assert np.isfinite(answer.forecast).all()
+
+
+def test_auto_ets_fits_a_long_season_only_if_asked():
+    # With a day of 15-minute bars, one forecast took up to 53 seconds.
+    prices = daily(200, day=48)
+    assert ForecastRegistry.get("skt_theta").forecast(prices, 5, 48, {}).params_used["seasonality"] == 48
+    assert ForecastRegistry.get("skt_autoets").forecast(prices, 5, 48, {}).params_used["seasonality"] == 0
+    assert ForecastRegistry.get("skt_autoets").forecast(daily(), 5, 24, {}).params_used["seasonality"] == 24

@@ -19,7 +19,7 @@ from ..interface import (
     ProgressReporter,
     TrainResult,
 )
-from ..series_traits import season_in_use
+from ..series_traits import LONGEST_FITTED_SEASON, season_in_use
 
 try:
     import importlib.util as _importlib_util
@@ -37,6 +37,11 @@ _DEFAULTS: Dict[str, Dict[str, Any]] = {
     # With a season, it repeats old prices from the same time of day.
     "NaiveForecaster": {"sp": 1},
 }
+
+# Estimators that fit one value for every bar of the season.
+_FITS_EVERY_SEASON_BAR = frozenset({
+    "AutoARIMA", "AutoETS", "ExponentialSmoothing", "StatsForecastAutoARIMA", "StatsForecastAutoETS",
+})
 
 
 def _validated_estimator_path(value: Any) -> str:
@@ -205,7 +210,9 @@ class SktimeMethod(ForecastMethod):
         if not isinstance(y.index, pd.RangeIndex) and getattr(y.index, "freq", None) is None:
             y = y.reset_index(drop=True)
 
-        estimator = self._get_estimator(season_in_use(params, y.to_numpy(), seasonality), params)
+        chosen = str(params.get("estimator") or getattr(self, "CAPABILITY_SELECTOR_VALUE", None) or "")
+        longest = LONGEST_FITTED_SEASON if chosen.rsplit(".", 1)[-1] in _FITS_EVERY_SEASON_BAR else None
+        estimator = self._get_estimator(season_in_use(params, y.to_numpy(), seasonality, longest=longest), params)
         reporter.stage(1, "Fitting sktime estimator", force=True)
         if cancel_token is not None:
             cancel_token.raise_if_cancelled()

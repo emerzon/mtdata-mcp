@@ -12,7 +12,7 @@ from ...utils.coercion import UNPARSED_BOOL, parse_bool_like
 from ..common import build_ci_diagnostics as _build_ci_diagnostics
 from ..forecast_registry import ForecastRegistry
 from ..interface import ForecastMethod, ForecastResult
-from ..series_traits import season_in_use
+from ..series_traits import LONGEST_FITTED_SEASON, season_in_use
 
 try:
     from statsmodels.tsa.holtwinters import ExponentialSmoothing as _ETS
@@ -62,10 +62,6 @@ _SEASONALITY = {
 
 # Trend, whether it fades out, and seasonal pattern.
 _Parts = Tuple[Optional[str], bool, Optional[str]]
-
-# The time that a seasonal ARIMA needs grows with the square of the season or faster.
-# With a day of short bars, a fit would take minutes, so it is only used if asked for.
-_LONGEST_AUTOMATIC_SEASON = 24
 
 
 def _reads_damped(params: Mapping[str, Any]) -> bool:
@@ -278,14 +274,13 @@ def _seasonal_order(values: np.ndarray, seasonality: Any, params: Dict[str, Any]
     given = [params.get(name) for name in "PDQ"]
     orders = tuple(int(value or 0) for value in given)
     asked = any(orders) or params.get("seasonality") is not None
-    season = int(seasonality or 0) if asked else season_in_use(params, values, seasonality)
-    if season > _LONGEST_AUTOMATIC_SEASON and params.get("seasonality") is None:
-        if asked:
-            raise ValueError(
-                f"A seasonal ARIMA with a season of {season} bars takes minutes to fit. "
-                "Give a shorter seasonality, for example 4 or 24, or use arima."
-            )
-        season = 0
+    season = int(seasonality or 0) if asked else season_in_use(params, values, seasonality, longest=LONGEST_FITTED_SEASON)
+    # The time that a seasonal ARIMA needs grows with the square of the season or faster.
+    if any(orders) and season > LONGEST_FITTED_SEASON and params.get("seasonality") is None:
+        raise ValueError(
+            f"A seasonal ARIMA with a season of {season} bars takes minutes to fit. "
+            "Give a shorter seasonality, for example 4 or 24, or use arima."
+        )
     if all(value is None for value in given):
         orders = (0, 1, 1)
     # A season of one bar is no season, which statsmodels only accepts as zero.
