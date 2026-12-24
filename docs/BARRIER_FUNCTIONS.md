@@ -372,7 +372,7 @@ One setting for each question:
 
 `statistical_robustness=true` turns on the first three. If the pairs chosen at past closes lost money on average, the recommendation becomes `avoid`. A handful of past trades rarely proves anything, which `realized_ev_se` shows.
 
-Robust objectives need one of `mc_gbm_bb`, `mc_gbm` and `bootstrap`. They score each pair with the usual assumptions, twice the costs, 25% more volatility, shorter stretches of history (`calibration_windows`) and no trend. `robust_ev` is the average of these cases minus `robust_penalty` times their spread. `worst_case_ev` is the lowest of them, without the case of no trend, which always loses the costs. `--search-profile robust` ranks by `robust_ev` and runs all checks.
+Robust objectives need one of `mc_gbm_bb`, `mc_gbm` and `bootstrap`. They score each pair with the usual assumptions, twice the costs, 25% more volatility, shorter stretches of history (`calibration_windows`) and no trend. `robust_ev` is the average of these cases minus `robust_penalty` times their spread. `worst_case_ev` is the lowest of them, without the case of no trend, which always loses the costs. `stability_adjusted_ev` is `robust_ev`, marked down if neighboring pairs do worse. `ev_lower_bound` is `ev` minus 1.96 standard errors, which only differs for simulated methods. `--search-profile robust` ranks by `robust_ev` and runs all checks.
 
 ```bash
 mtdata-cli forecast_barrier_optimize EURUSD --timeframe H1 --horizon 12 --search-profile robust
