@@ -195,7 +195,7 @@ class MethodRun:
 
 def _change(values: np.ndarray, last_close: float, returns: bool) -> float:
     """Change of the price over the whole path, as a fraction."""
-    return math.expm1(min(float(values.sum()), 700.0)) if returns else float(values[-1]) / last_close - 1.0
+    return math.expm1(min(float(values.sum()), 700.0)) if returns else float(values[-1] / last_close) - 1.0
 
 
 def _reported_failure(result: Any) -> Optional[str]:

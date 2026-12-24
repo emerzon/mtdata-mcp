@@ -122,6 +122,7 @@ from .web_api_radar import (
     get_session_strip_response as _get_session_strip_response,
 )
 from .web_api_runtime import (
+    ApiRoute,
     SafeJSONResponse,
     create_web_api_app,
     mount_webui,
@@ -296,7 +297,7 @@ def _require_mutating_tool_access(
 
 load_environment()
 app = create_web_api_app()
-api_router = APIRouter(dependencies=[Depends(_require_api_access)])
+api_router = APIRouter(dependencies=[Depends(_require_api_access)], route_class=ApiRoute)
 
 
 def _call_tool_raw(func: Any) -> Any:
@@ -624,7 +625,7 @@ def get_tick(
     )
 
 
-@api_router.post("/forecast/price", response_model=None)
+@api_router.post("/forecast/price")
 def post_forecast_price(body: ForecastGenerateRequest) -> Dict[str, Any] | SafeJSONResponse:
     result = _post_forecast_price_response(
         body=body,

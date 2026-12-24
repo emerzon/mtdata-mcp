@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 import html
+import inspect
 import logging
 from dataclasses import dataclass
+from functools import wraps
 from http import HTTPStatus
 from importlib import metadata as importlib_metadata
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
+from fastapi.routing import APIRoute
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import JSONResponse, Response
 from starlette.staticfiles import StaticFiles
@@ -60,6 +63,22 @@ class SafeJSONResponse(JSONResponse):
             indent=None,
             separators=(",", ":"),
         ).encode("utf-8")
+
+
+class ApiRoute(APIRoute):
+    """Renders each answer as SafeJSONResponse, in the worker thread that computed it.
+
+    FastAPI would do it on the event loop, which holds up all other requests, and fails for numpy values.
+    """
+
+    def __init__(self, path: str, endpoint: Callable[..., Any], **settings: Any) -> None:
+        @wraps(endpoint)
+        def rendered(*args: Any, **kwargs: Any) -> Response:
+            answer = endpoint(*args, **kwargs)
+            return answer if isinstance(answer, Response) else SafeJSONResponse(answer)
+
+        settings["response_model"] = None
+        super().__init__(path, endpoint if inspect.iscoroutinefunction(endpoint) else rendered, **settings)
 
 
 @dataclass(frozen=True)

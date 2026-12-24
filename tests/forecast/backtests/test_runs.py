@@ -41,7 +41,7 @@ def test_a_failed_forecast_keeps_its_message_and_code():
 def _score(run, path, actual, *, anchor=0, last_close=100.0, returns=False, **named):
     run.add_path(
         anchor, {"anchor": f"a{anchor}", **named}, np.asarray(path, dtype=float), np.asarray(actual, dtype=float),
-        TIMES[:len(actual)], last_close=last_close, returns=returns,
+        TIMES[:len(actual)], last_close=np.float64(last_close), returns=returns,
     )
     return run.rows[anchor]
 
