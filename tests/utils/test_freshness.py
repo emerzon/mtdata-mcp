@@ -411,19 +411,33 @@ def test_small_future_clock_skew_is_disclosed_without_zero_age() -> None:
     assert result["freshness_reason"] == "clock_skew_within_tolerance"
 
 
-def test_quote_at_shared_execution_threshold_is_live() -> None:
-    result = build_tick_freshness_context(
-        "EURUSD",
-        tick_epoch=990.0,
-        now_epoch=1_000.0,
+def test_an_order_may_use_a_quote_for_a_minute_but_live_means_ten_seconds() -> None:
+    tuesday = 5 * 86_400.0
+    ages = (10, 11, 60, 61)
+    results = [
+        build_tick_freshness_context("EURUSD", tick_epoch=tuesday - age, now_epoch=tuesday) for age in ages
+    ]
+
+    assert [result["freshness_state"] for result in results] == ["live", "recent", "recent", "delayed"]
+    assert [result["usable_for_live_trading"] for result in results] == [True, True, True, False]
+    assert [result["freshness_reason"] for result in results] == [
+        "live_quote", "recent_quote", "recent_quote", "quote_age_exceeds_live_threshold",
+    ]
+    assert {result["live_max_age_seconds"] for result in results} == {60}
+    assert results[0]["freshness"] == "fresh, tick 10s ago"
+    assert results[0]["usable_for_live_trading_basis"] == "quote_age_and_market_session"
+
+
+def test_only_a_quote_that_has_just_arrived_beats_the_calendar() -> None:
+    saturday = datetime(2026, 6, 6, 12, tzinfo=timezone.utc).timestamp()
+    fresh, recent = (
+        build_tick_freshness_context("EURUSD", tick_epoch=saturday - age, now_epoch=saturday) for age in (5, 30)
     )
 
-    assert result["data_stale"] is False
-    assert result["freshness_state"] == "live"
-    assert result["freshness"] == "fresh, tick 10s ago"
-    assert result["live_max_age_seconds"] == 10
-    assert result["usable_for_live_trading"] is True
-    assert result["usable_for_live_trading_basis"] == "quote_age_and_market_session"
+    assert fresh["usable_for_live_trading"] is True
+    assert "market_status" not in fresh
+    assert recent["usable_for_live_trading"] is False
+    assert recent["market_status_reason"] == "weekend"
 
 
 def test_live_tick_is_usable_for_execution() -> None:

@@ -1332,12 +1332,12 @@ def test_open_position_quote_context_discloses_basis_and_staleness() -> None:
     assert payload["quote_freshness_summary"]["totals_include_stale_quotes"] is True
 
 
-def test_open_position_quote_summary_does_not_count_recent_quote_as_live() -> None:
+def test_open_position_quote_summary_does_not_count_a_delayed_quote_as_live() -> None:
     now_epoch = datetime(2026, 7, 14, 20, tzinfo=timezone.utc).timestamp()
     payload = {"items": [{"symbol": "EURUSD", "side": "BUY"}]}
     gateway = SimpleNamespace(
         symbol_info_tick=lambda symbol: SimpleNamespace(
-            time=now_epoch - 45,
+            time=now_epoch - 75,
             time_msc=0,
             bid=1.14139,
             ask=1.14155,

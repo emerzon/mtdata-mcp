@@ -32,7 +32,8 @@ from ..utils.time import format_epoch_utc, format_observation_utc
 _OLD_QUOTE = {
     "market_closed": "the market is closed",
     "stale_age": "it is too old",
-    "quote_age_exceeds_live_threshold": "it is a few seconds too old",
+    "quote_age_exceeds_live_threshold": "it is more than a minute old",
+    "no_broker_connection": "the terminal has lost its broker",
 }
 
 
@@ -78,7 +79,7 @@ def newest_quote(gateway: Any, symbol: str, info: Any) -> Dict[str, Any]:
     found in these bars are prices of the same kind.
     """
     now_epoch = broker_now_epoch()
-    # A live quote is good enough for a map. Checking it against the ticks would load 15 minutes of them.
+    # A live quote is good enough for a map, so it is not checked against the ticks.
     tick, _ = resolve_quote_tick(gateway, symbol, now_epoch=now_epoch, refresh_policy="if_needed")
     epoch = quote_tick_epoch(tick)
     if epoch is None:

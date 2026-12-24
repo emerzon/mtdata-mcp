@@ -1000,7 +1000,7 @@ def test_market_status_symbol_mode_allows_crypto_on_weekend(monkeypatch) -> None
 
         def symbol_info_tick(self, symbol: str):
             assert symbol == "BTCUSD"
-            return SimpleNamespace(time=now_epoch - 60, bid=65000.0, ask=65001.0)
+            return SimpleNamespace(time=now_epoch - 90, bid=65000.0, ask=65001.0)
 
     monkeypatch.setattr(market_status_mod, "datetime", FixedDateTime)
     monkeypatch.setattr(market_status_mod, "broker_now", lambda: FixedDateTime.now(timezone.utc))
@@ -1012,7 +1012,7 @@ def test_market_status_symbol_mode_allows_crypto_on_weekend(monkeypatch) -> None
     assert result["usable_for_live_trading"] is False
     assert "trade_mode_allows_opening" not in result
     assert "can_open_new_positions" not in result
-    assert result["tick_freshness"] == "recent"
+    assert result["tick_freshness"] == "delayed"
     assert "FX weekly sessions" not in result["heuristic_note"]
 
 
@@ -1039,7 +1039,7 @@ def test_market_status_symbol_mode_allows_fx_after_sunday_open(monkeypatch) -> N
             return SimpleNamespace(name=symbol, visible=True, trade_mode=4)
 
         def symbol_info_tick(self, symbol):
-            return SimpleNamespace(time=fixed_now.timestamp() - 60, bid=1.1, ask=1.2)
+            return SimpleNamespace(time=fixed_now.timestamp() - 90, bid=1.1, ask=1.2)
 
     monkeypatch.setattr(market_status_mod, "datetime", FixedDateTime)
     monkeypatch.setattr(market_status_mod, "broker_now", lambda: FixedDateTime.now(timezone.utc))

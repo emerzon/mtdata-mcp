@@ -1147,7 +1147,7 @@ def _market_scan_quote_exclusion_reason(row: Dict[str, Any]) -> str:
     if isinstance(row.get("quote_source_conflict"), dict):
         return "quote_source_conflict"
     freshness_reason = str(row.get("quote_freshness_reason") or "").strip().lower()
-    if freshness_reason and freshness_reason != "live_quote":
+    if freshness_reason and freshness_reason not in {"live_quote", "recent_quote"}:
         return freshness_reason
     spread_quality = str(row.get("spread_quality") or "").strip().lower()
     if spread_quality and spread_quality != "two_sided":

@@ -680,7 +680,7 @@ def test_market_snapshot_compact_defaults_to_lean_snapshot(monkeypatch):
         "data_age_seconds": 4.0,
         "execution": {
             "usable_for_live_trading": True,
-            "live_max_age_seconds": 10,
+            "live_max_age_seconds": 60,
             "freshness_reason": "live_quote",
             "usable_for_live_trading_basis": "quote_age_market_session_and_positive_spread",
             "status": "open",
@@ -947,11 +947,11 @@ def test_market_snapshot_revalidates_quote_at_assembly_time() -> None:
     warning = snapshot_mod._revalidate_snapshot_quote(
         sections,
         symbol="BTCUSD",
-        assembled_at_epoch=1_700_000_011.0,
+        assembled_at_epoch=1_700_000_061.0,
     )
 
     quote = sections["quote"]
-    assert quote["data_age_seconds"] == 11.0
+    assert quote["data_age_seconds"] == 61.0
     assert quote["usable_for_live_trading"] is False
     assert quote["usable_for_live_trading_basis"] == (
         "quote_age_market_session_and_positive_spread"
@@ -963,8 +963,8 @@ def test_market_snapshot_revalidates_quote_at_assembly_time() -> None:
             "The quote crossed its live-readiness threshold while the snapshot "
             "was being assembled."
         ),
-        "quote_age_seconds": 11.0,
-        "live_max_age_seconds": 10,
+        "quote_age_seconds": 61.0,
+        "live_max_age_seconds": 60,
     }
 
 

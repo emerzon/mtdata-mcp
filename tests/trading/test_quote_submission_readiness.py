@@ -6,7 +6,7 @@ from mtdata.core.trading import common, validation
 from mtdata.utils import quote
 
 
-@pytest.mark.parametrize("age", [43.65, -60, None, 0, 15, 30])
+@pytest.mark.parametrize("age", [43.65, -75, None, 0, 15, 30])
 def test_reconciled_quote_readiness_includes_raw_submission_policy(monkeypatch, age):
     now = 1788512400.0
     raw = SimpleNamespace(time_msc=(now + age) * 1000 if age is not None else 0, bid=100., ask=101.)

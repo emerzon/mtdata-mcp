@@ -10,12 +10,22 @@ from mtdata.utils.quote import (
     canonical_quote_midpoint,
     compute_spread_metrics,
     enforce_quote_execution_readiness,
+    quote_age_warning,
     quote_spread_bps,
     resolve_quote_tick,
     symbol_info_spread_bps,
+    tick_age_error,
     tick_epoch,
     tick_value,
 )
+
+
+def test_an_old_quote_stops_an_order_but_only_warns_before_a_close() -> None:
+    assert tick_age_error(60.0, symbol="EURUSD") is None
+    assert "61.0s old, threshold 60s" in tick_age_error(61.0, symbol="EURUSD")["error"]
+    assert quote_age_warning(10.0, symbol="EURUSD") is None
+    assert "EURUSD is 14 s old" in quote_age_warning(14.0, symbol="EURUSD")
+    assert "unknown" in quote_age_warning(None, symbol="EURUSD")
 
 
 def test_quote_spread_bps_rejects_locked_and_invalid_quotes() -> None:

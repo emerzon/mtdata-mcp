@@ -719,7 +719,7 @@ def test_market_ticker_price_field_returns_simple_price() -> None:
     assert out["freshness_state"] == "stale"
     assert out["freshness_reason"] == "stale_age"
     assert out["usable_for_live_trading"] is False
-    assert out["live_max_age_seconds"] == 10
+    assert out["live_max_age_seconds"] == 60
     assert "bid" not in out
     assert "spread_pips" not in out
     assert out["meta"]["tool"] == "market_ticker"

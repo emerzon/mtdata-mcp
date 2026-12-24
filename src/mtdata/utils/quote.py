@@ -7,7 +7,12 @@ from numbers import Real
 from typing import Any, Dict, Literal, Optional
 
 from .coercion import exact_integer
-from .freshness import QUOTE_LIVE_SECONDS, QUOTE_STALE_SECONDS, forex_closure_window
+from .freshness import (
+    QUOTE_LIVE_SECONDS,
+    QUOTE_ORDER_MAX_AGE_SECONDS,
+    QUOTE_STALE_SECONDS,
+    forex_closure_window,
+)
 from .market_metadata import (
     TICK_FUTURE_TOLERANCE_SECONDS,
     build_tick_freshness_context,
@@ -61,8 +66,20 @@ def tick_clock_reference(
         )
     return out
 
-def tick_age_error(age: Optional[float], *, symbol: str, threshold: float = QUOTE_LIVE_SECONDS) -> Optional[Dict[str, Any]]:
-    """Apply the submission freshness policy to an age on the chosen clock."""
+
+def quote_age_warning(age: Optional[float], *, symbol: str) -> Optional[str]:
+    """Say how old a quote is, for actions that its age must not stop, such as a close."""
+    if age is None:
+        return f"The last quote of {symbol} has no time, so its age is unknown."
+    if age <= QUOTE_LIVE_SECONDS:
+        return None
+    return f"The last quote of {symbol} is {age:.0f} s old. The broker fills at its own current price."
+
+
+def tick_age_error(
+    age: Optional[float], *, symbol: str, threshold: float = QUOTE_ORDER_MAX_AGE_SECONDS
+) -> Optional[Dict[str, Any]]:
+    """Refuse a quote that is too old for an order. See ``quote_age_warning`` for closes."""
     if age is None:
         return {
             "error": f"Tick for {symbol} has no usable timestamp; freshness cannot be verified.",
@@ -606,7 +623,7 @@ def resolve_quote_tick(
     if (
         refresh_policy == "if_needed"
         and send_error is None
-        and raw_live_ready
+        and raw_freshness.get("freshness_state") == "live"
         and _quote_pair_quality(raw_tick) == "two_sided"
     ):
         return raw_tick, {

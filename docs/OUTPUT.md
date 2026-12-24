@@ -453,8 +453,10 @@ non-nominal. `detail=full` places the basis and measured ages under
 
 - `quote_age_market_session_and_positive_spread` is the executable-quote
   check used by ticker, symbol status, symbol description, snapshots, and
-  trading previews. Its default age threshold is 10 seconds and it also
-  requires a positive two-sided bid/ask. `quote_age_and_market_session` is the
+  trading previews. The quote may be up to 60 seconds old, because a price that
+  did not change is still the current price, and it needs a positive two-sided
+  bid/ask. `freshness_state` says more: `live` up to 10 seconds, `recent` up to
+  60, then `delayed` and `stale`. `quote_age_and_market_session` is the
   lower-level freshness result before quote quality is applied; do not treat it
   as sufficient execution evidence.
 - Historical bars, forecasts, volatility estimates, and research backtests do

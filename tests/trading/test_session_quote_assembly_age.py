@@ -15,7 +15,7 @@ def test_delayed_positions_age_quote_before_session_readiness(monkeypatch, detai
     quote["time"] = datetime.fromtimestamp(now[0], timezone.utc).isoformat()
 
     def positions(**kwargs):
-        now[0] += 10
+        now[0] += 40
         return {"success": True, "count": 0, "items": []}
 
     monkeypatch.setattr(context, "broker_now", lambda: datetime.fromtimestamp(now[0], timezone.utc))
@@ -26,10 +26,10 @@ def test_delayed_positions_age_quote_before_session_readiness(monkeypatch, detai
     monkeypatch.setattr(context, "trade_get_pending", lambda **kwargs: {"success": True, "count": 0, "items": []})
     monkeypatch.setattr(context, "_trade_session_tradability", lambda symbol: {"now_tradable": True})
     result = context.trade_session_context.__wrapped__(TradeSessionContextRequest(symbol="BTCUSD", detail=detail, include_account=False))
-    assert result["quote"]["data_age_seconds"] == 20
+    assert result["quote"]["data_age_seconds"] == 80
     assert result["quote"]["usable_for_live_trading"] is False
     assert result["quote"]["data_age_as_of"] == result["assembled_at"]
-    assert result["snapshot_span_seconds"] == 20
+    assert result["snapshot_span_seconds"] == 80
     assert result["quote_quality"]["freshness_is_live"] is False
     assert quote["data_age_seconds"] == 0
 

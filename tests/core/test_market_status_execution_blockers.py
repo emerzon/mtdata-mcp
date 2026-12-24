@@ -126,7 +126,7 @@ def test_symbol_status_preserves_submission_quote_blocker(monkeypatch, detail, o
         ensure_connection=lambda: None,
         symbol_info=lambda symbol: SimpleNamespace(name=symbol, visible=True, trade_mode=4),
         symbol_info_tick=lambda _symbol: SimpleNamespace(
-            time=epoch - 45 if old_cached_quote else epoch - 1,
+            time=epoch - 75 if old_cached_quote else epoch - 1,
             bid=100.1, ask=100.2,
         ),
         copy_ticks_range=lambda *_args: [{"time": epoch - 1, "bid": 100.1, "ask": 100.2}],
@@ -142,10 +142,10 @@ def test_symbol_status_preserves_submission_quote_blocker(monkeypatch, detail, o
     assert quote["usable_for_live_trading"] is (not old_cached_quote)
     if old_cached_quote:
         assert result["reason"] == "submission_tick_not_fresh"
-        assert "stale (45.0s old" in quote["send_path_freshness_error"]
+        assert "stale (75.0s old" in quote["send_path_freshness_error"]
         assert quote["send_path_freshness_error"] in quote["warning"]
         assert quote["quote_source"] == "mt5.copy_ticks_range"
-        assert quote["symbol_info_tick_time_epoch"] == epoch - 45
+        assert quote["symbol_info_tick_time_epoch"] == epoch - 75
         assert quote["usable_for_live_trading_basis"] == "submission_tick_freshness_required"
     else:
         assert "send_path_freshness_error" not in quote
@@ -154,5 +154,5 @@ def test_symbol_status_preserves_submission_quote_blocker(monkeypatch, detail, o
         assert public["send_path_tick_fresh"] is False
         assert public["send_path_freshness_error"] == quote["send_path_freshness_error"]
         assert public["quote_source"] == "mt5.copy_ticks_range"
-        assert public["symbol_info_tick_time_epoch"] == epoch - 45
-        assert any("stale (45.0s old" in warning["message"] for warning in public["warnings"])
+        assert public["symbol_info_tick_time_epoch"] == epoch - 75
+        assert any("stale (75.0s old" in warning["message"] for warning in public["warnings"])

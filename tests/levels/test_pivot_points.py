@@ -97,13 +97,13 @@ def test_without_a_usable_quote_the_last_close_is_the_price(terminal, quote, pro
 
 
 def test_old_quote_is_better_than_the_close_of_last_week(terminal):
-    """The position used to be that of last week's close as soon as the quote was ten seconds old."""
+    """The position used to be that of last week's close as soon as the quote was a little too old."""
     terminal.quote_age = 90
     result = _pivots(timeframe="w1")
     assert result["timeframe"] == "W1"
     assert (result["current_price"], result["current_price_source"]) == (terminal.bid, "last_tick_bid")
     (warning,) = result["warnings"]
-    assert warning["code"] == "reference_price_not_live" and "too old" in warning["message"]
+    assert warning["code"] == "reference_price_not_live" and "more than a minute old" in warning["message"]
 
 
 @pytest.mark.parametrize(("problem", "quoted_at", "source"), [

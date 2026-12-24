@@ -1043,7 +1043,7 @@ def _check_symbol_market_status(
                 if str(tick_status.get("spread_quality") or "") not in {"", "two_sided"}
                 else str(tick_status.get("freshness_reason") or "quote_not_live_ready")
             )
-    elif can_open is True and tick_freshness == "live":
+    elif can_open is True and tick_freshness in {"live", "recent"}:
         open_state = "probably_open"
     elif can_open is True:
         open_state = "trade_mode_allows_opening"

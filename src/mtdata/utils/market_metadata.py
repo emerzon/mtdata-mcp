@@ -5,7 +5,7 @@ from typing import Any, Dict
 
 from .freshness import (
     QUOTE_LIVE_SECONDS,
-    QUOTE_RECENT_SECONDS,
+    QUOTE_ORDER_MAX_AGE_SECONDS,
     QUOTE_STALE_SECONDS,
     TIMESTAMP_FUTURE_TOLERANCE_SECONDS,
     closed_session_context,
@@ -84,7 +84,7 @@ def tick_freshness_state(
         return "unknown"
     if age <= float(QUOTE_LIVE_SECONDS):
         return "live"
-    if age <= float(QUOTE_RECENT_SECONDS):
+    if age <= float(QUOTE_ORDER_MAX_AGE_SECONDS):
         return "recent"
     return "delayed"
 
@@ -119,9 +119,9 @@ def build_tick_freshness_context(
         threshold = float(QUOTE_STALE_SECONDS)
 
     data_stale = age_seconds > threshold or timestamp_in_future
-    execution_fresh = age_seconds <= float(QUOTE_LIVE_SECONDS) and not data_stale
+    just_quoted = age_seconds <= float(QUOTE_LIVE_SECONDS) and not data_stale
     # A quote that has just arrived proves that the market is open, whatever a calendar says.
-    closed_session = None if execution_fresh else closed_session_context(
+    closed_session = None if just_quoted else closed_session_context(
         symbol,
         now_epoch=current_epoch,
         item=item,
@@ -141,7 +141,7 @@ def build_tick_freshness_context(
         "data_age_metric": FRESHNESS_METRIC_LAST_TICK_AGE,
         "stale_after_seconds": stale_after,
         "data_stale": data_stale,
-        "live_max_age_seconds": QUOTE_LIVE_SECONDS,
+        "live_max_age_seconds": QUOTE_ORDER_MAX_AGE_SECONDS,
     }
     if timestamp_ahead_of_wall_clock:
         out["timestamp_ahead_of_wall_clock"] = True
@@ -160,7 +160,8 @@ def build_tick_freshness_context(
     if closed_session:
         out.update(closed_session)
     out["freshness_basis"] = f"absolute_{stale_after}s"
-    out["usable_for_live_trading"] = execution_fresh
+    execution_fresh = age_seconds <= float(QUOTE_ORDER_MAX_AGE_SECONDS) and not data_stale
+    out["usable_for_live_trading"] = execution_fresh and closed_session is None
     out["usable_for_live_trading_basis"] = "quote_age_and_market_session"
     if timestamp_in_future:
         out["freshness_reason"] = "future_timestamp"
@@ -173,7 +174,7 @@ def build_tick_freshness_context(
     elif not execution_fresh:
         out["freshness_reason"] = "quote_age_exceeds_live_threshold"
     else:
-        out["freshness_reason"] = "live_quote"
+        out["freshness_reason"] = "live_quote" if just_quoted else "recent_quote"
 
     freshness = None
     if timestamp_in_future:

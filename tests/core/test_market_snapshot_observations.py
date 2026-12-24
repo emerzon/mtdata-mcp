@@ -41,10 +41,10 @@ def test_compact_snapshot_revalidates_canonical_clock_instead_of_client_display(
         "usable_for_live_trading": True, "data_age_seconds": 1, "bid": 1, "ask": 1.01,
     }
     monkeypatch.setattr(snapshot, "call_tool_sync_structured", lambda *a, **kw: quote)
-    with patch.object(snapshot, "broker_now", return_value=datetime.fromtimestamp(1700000011.125, timezone.utc)):
+    with patch.object(snapshot, "broker_now", return_value=datetime.fromtimestamp(1700000071.125, timezone.utc)):
         result = _raw_market_snapshot(symbol="EURUSD", sections="quote", detail="compact")
     assert result["usable_for_live_trading"] is False
-    assert result["data_age_seconds"] == 11
+    assert result["data_age_seconds"] == 71
     assert result["warnings"][0]["code"] == "quote_expired_during_snapshot_assembly"
     assert result["snapshot"]["execution"]["can_open_new_positions"] is False
 

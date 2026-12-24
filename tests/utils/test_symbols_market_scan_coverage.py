@@ -774,7 +774,7 @@ def test_market_scan_spread_row_reconciles_newer_stream_quote() -> None:
     gateway = SimpleNamespace(
         COPY_TICKS_ALL=0,
         symbol_info_tick=lambda _symbol: SimpleNamespace(
-            bid=1.1000, ask=1.1002, time=1_700_000_000.0
+            bid=1.1000, ask=1.1002, time=1_699_999_940.0
         ),
         copy_ticks_range=lambda *_args: [
             {"bid": 1.1010, "ask": 1.1012, "time": 1_700_000_010.0}
