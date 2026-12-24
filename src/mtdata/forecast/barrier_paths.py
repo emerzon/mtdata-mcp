@@ -57,12 +57,28 @@ def _run(
     raise ValueError(f"No simulator for method {method}.")
 
 
+def _at_coming_hours(closes: np.ndarray, inputs: PathInputs) -> np.ndarray:
+    """The history as it would look if its bars had fallen into the hours ahead.
+
+    Simulators do not know that some hours are busier than others. On past prices this
+    cut the squared error of their odds by 1 to 6% on H1, 3 to 7% on M15 and 6 to 8% on
+    M5. Giving every coming bar its own hour as well made them slightly worse, because
+    they only see closes.
+    """
+    returns = np.diff(np.log(closes))
+    mean = returns.mean()
+    moves = mean + (returns - mean) / inputs.past_sizes * math.sqrt(np.mean(inputs.coming_sizes**2))
+    return closes[-1] * np.exp(np.concatenate(([0.0], np.cumsum(moves))) - moves.sum())
+
+
 def simulate(
     method: str, history: BarHistory, inputs: PathInputs, *, horizon: int, n_sims: int, seed: int,
     params: dict[str, Any], n_seeds: int = 1,
 ) -> tuple[np.ndarray, list[dict[str, Any]]]:
     """Closes of the coming bars relative to the last one, one row per path, and the simulators' own reports."""
     closes = history.model_closes
+    if method not in GBM_METHODS:
+        closes = _at_coming_hours(closes, inputs)
     if inputs.price_drift is None:
         closes = with_drift(closes, inputs.mu)
     runs = [

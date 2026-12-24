@@ -14,6 +14,7 @@ from mtdata.forecast.barrier_calibration import (
     with_drift,
 )
 from mtdata.forecast.barrier_model import learn
+from mtdata.forecast.barrier_paths import _at_coming_hours
 
 from ._helpers import START
 
@@ -58,6 +59,19 @@ def test_default_volatility_anticipates_the_time_of_day(last_hour, expected):
     assert abs(_average_sigma(scale) / expected - 1) > 0.35
 
 
+def test_every_coming_bar_gets_the_variance_of_its_hour():
+    times = START + 3600.0 * np.arange(24 * 60 + 9)  # the last bar opens at 08:00
+    scale = np.where((times[1:] % 86_400) // 3600 >= 12, 0.004, 0.001)
+    model = learn("mc_gbm_bb", {}, _history(np.random.default_rng(2).normal(0, scale), times), 6)
+    shares = model.inputs.shares
+    assert shares.mean() == pytest.approx(1)
+    assert shares[3:].min() > 5 * shares[:3].max()
+    # So a level is mostly reached in the busy hours, not evenly over the horizon.
+    outcome = model.score(100.6, 99.4, anchor=100.0, entry=100.0)
+    by_bar = outcome.tp_by_bar[0] + outcome.sl_by_bar[0]
+    assert by_bar[2] < 0.05 * by_bar[-1]
+
+
 def test_volatility_sees_more_bars_than_the_trend():
     assert bars_to_load("H1") == MODEL_BARS and bars_to_load("M1") == 40_320
     returns = np.r_[np.full(3000, 0.001), np.random.default_rng(1).normal(-0.001, 0.002, 1999)]
@@ -82,6 +96,32 @@ def test_every_simulator_keeps_a_quarter_of_the_trend(method):
     model = learn(method, {"drift_mode": "historical"}, history, 12, n_sims=2000, seed=3)
     assert model.inputs.mu == pytest.approx(returns.mean())
     assert np.log(model.sample.closes[:, -1]).mean() / 12 == pytest.approx(returns.mean(), rel=0.1)
+
+
+@pytest.mark.parametrize("method", SIMULATORS[1:])
+def test_other_simulators_expect_the_volatility_of_the_coming_hours(method):
+    if method == "garch":
+        pytest.importorskip("arch")
+    ratios = []
+    for last_hour in (11, 23):
+        times = START + 3600.0 * np.arange(24 * 50 + last_hour + 1)
+        scale = np.where((times[1:] % 86_400) // 3600 >= 12, 0.004, 0.001)
+        history = _history(np.random.default_rng(4).normal(0, scale), times)
+        closes = learn(method, {}, history, 12, n_sims=2000, seed=3).sample.closes
+        ratios.append(np.log(closes[:, -1]).std() / math.sqrt(12))
+    assert ratios[0] > 2.5 * ratios[1]
+
+
+def test_adjusting_for_hours_keeps_the_last_price():
+    times = START + 3600.0 * np.arange(24 * 50)
+    scale = np.where((times[1:] % 86_400) // 3600 >= 12, 0.004, 0.001)
+    history = _history(np.random.default_rng(4).normal(1e-4, scale), times)
+    inputs = path_inputs("bootstrap", {}, history, horizon=12)
+    adjusted = _at_coming_hours(history.model_closes, inputs)
+    assert adjusted[-1] == history.closes[-1]
+    # Bars of a day have no hours, so nothing changes.
+    daily = path_inputs("bootstrap", {}, replace(history, timeframe="D1"), horizon=12)
+    np.testing.assert_allclose(_at_coming_hours(history.closes, daily), history.closes)
 
 
 def test_estimators_distinguish_recent_shock_from_normal_noise():

@@ -160,7 +160,7 @@ class PathInputs:
     @property
     def shares(self) -> np.ndarray:
         """Variance of each coming bar relative to the average one."""
-        return np.ones_like(self.coming_sizes)
+        return self.coming_sizes**2 / np.mean(self.coming_sizes**2)
 
     def with_trend(self, price_drift: float) -> "PathInputs":
         mu = None if self.sigma is None else price_drift - self.sigma**2 / 2
