@@ -1147,7 +1147,7 @@ class MT5Connection:
             _forget_terminal()
             self._connection_identity = current_identity
 
-    def _login_failed(self) -> bool:
+    def _initialize_failed(self) -> bool:
         """Go on with what the terminal has stored if it answers and only its broker cannot be reached."""
         self.is_connected()
         if self.broker_lost_at is None:
@@ -1235,7 +1235,7 @@ class MT5Connection:
                             "(error_code=%s)",
                             _mt5_error_code(mt5.last_error()),
                         )
-                        return self._login_failed()
+                        return self._initialize_failed()
                     connected_login, connected_server = self._read_connection_identity()
                     if (
                         connected_login is None
@@ -1256,7 +1256,7 @@ class MT5Connection:
                             "Failed to initialize MT5 (error_code=%s)",
                             _mt5_error_code(mt5.last_error()),
                         )
-                        return self._login_failed()
+                        return self._initialize_failed()
                     else:
                         logger.debug("Connected to MT5 using terminal's current login")
                 self.connected = True
