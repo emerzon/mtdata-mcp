@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, Mapping, Optional
 
+from ..utils.time import bar_close_epoch, format_epoch_utc
+
 _WINDOW_FIELDS = ("lookback", "as_of", "start", "end")
 
 
@@ -71,10 +73,15 @@ def build_model_reuse_metadata(
 
 
 def _settings(fingerprint: Mapping[str, Any]) -> Dict[str, Any]:
-    """All parts of an identity on one level."""
+    """All parts of an identity on one level, with the bars of a model of the past in plain words."""
     values = json_safe(dict(fingerprint))
     params = values.pop("params", None) or {}
-    return {**values, **(params.pop("_training_context", None) or {}), **params}
+    context = params.pop("_training_context", None) or {}
+    count, first, last = (context.pop(name, None) for name in ("target_points", "history_start_epoch", "training_end_epoch"))
+    if last is not None:
+        end = format_epoch_utc(bar_close_epoch(last, values["timeframe"]))
+        context["period"] = f"{count} bars from {format_epoch_utc(first)} to {end}"
+    return {**values, **context, **params}
 
 
 def fingerprint_mismatches(

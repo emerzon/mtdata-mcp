@@ -67,6 +67,22 @@ def test_model_id_with_other_settings_names_the_difference(forecast):
     assert answer["details"]["mismatches"]["horizon"] == {"stored": 5, "requested": 6}
 
 
+def test_model_id_with_another_period_names_both_in_plain_words(forecast, market):
+    since = "2024-01-10T00:00:00Z"
+    model_id = forecast(start=since)["model_info"]["model_id"]
+    market.next_bar()
+    answer = forecast(start=since, model_id=model_id)
+    assert answer["error"].endswith("trained with other settings: period.")
+    assert answer["details"]["mismatches"] == {"period": {
+        "stored": f"124 bars from {since} to {_closed_at(market, 1)}",
+        "requested": f"125 bars from {since} to {_closed_at(market)}",
+    }}
+    # The same bars, but one request names them by as_of and the other one by their end.
+    end = _closed_at(market)
+    model_id = forecast(as_of=end, lookback=50)["model_info"]["model_id"]
+    assert set(forecast(end=end, lookback=50, model_id=model_id)["details"]["mismatches"]) == {"training_window_mode"}
+
+
 @pytest.mark.parametrize("by_id", [True, False])
 def test_model_for_one_bar_says_so_after_the_next(forecast, market, by_id):
     model_id, trained_until = forecast()["model_info"]["model_id"], _closed_at(market)
