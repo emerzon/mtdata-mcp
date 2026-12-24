@@ -1,4 +1,4 @@
-"""The same failure gets the same answer on every route."""
+"""All routes with the real tools behind them: a good request, and the same answer for the same failure."""
 
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -38,6 +38,30 @@ def _ask(client, path, symbol="BTCUSD", **more):
     if path in POST:
         return client.post(f"/api/v1{path}", json={"symbol": symbol, **more})
     return client.get(f"/api/v1{path}", params={"symbols" if path == "/radar" else "symbol": symbol, **more})
+
+
+CATALOGS = (
+    "/timeframes", "/instruments", "/methods", "/models", "/volatility/methods", "/denoise/methods",
+    "/denoise/wavelets", "/dimred/methods", "/tools", "/tools/market_status", "/ready",
+)
+
+
+# The profile needs one-minute bars (test_levels.py), and a backtest takes a second (test_answers.py).
+@pytest.mark.parametrize("path", sorted({*GET, *POST, *TOOLS} - {"/volume-profile", "/backtest", "forecast_backtest_run"}))
+def test_a_good_request_is_answered(broker, client, path):
+    broker.open(1, "BUY", 1_020.0, sl=1_000.0, tp=1_100.0)
+    details = [{}] if path in {"/confluence", "/exposure", "/radar"} else [{"detail": "compact"}, {"detail": "full"}]
+    for detail in details:
+        response = _ask(client, path, **detail)
+        assert response.status_code == 200, response.text
+        assert response.json().get("success", True) is True
+
+
+@pytest.mark.parametrize("path", CATALOGS)
+def test_a_catalog_is_answered(broker, client, path):
+    response = client.get(f"/api/v1{path}")
+    assert response.status_code == 200, response.text
+    assert response.json()
 
 
 @pytest.mark.parametrize("path", [*GET, *POST, *TOOLS])

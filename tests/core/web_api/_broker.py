@@ -34,7 +34,7 @@ class Broker(Terminal):
     """Lists positions and orders from old to new. ``up`` tells whether the terminal answers at all."""
 
     def __init__(self, closes: Any, **settings: Any):
-        super().__init__(closes, **settings)
+        super().__init__(closes, **{"description": "Bitcoin", **settings})
         self.up = True
         self.positions: list = []
         self.orders: list = []
@@ -53,6 +53,9 @@ class Broker(Terminal):
             self.info.name, "",
         ))
 
+    def copy_rates_from_pos(self, _symbol: str, code: Any, start: int, count: int) -> Any:
+        return self._answer(code, lambda bars: bars.iloc[::-1].iloc[start:start + count].iloc[::-1])
+
     def _if_up(self, answer: Any) -> Any:
         return lambda *_args, **_kwargs: answer() if self.up else None
 
@@ -63,7 +66,9 @@ class Broker(Terminal):
         super().plug_in(module, monkeypatch)
         for tool in ("pivot", "volume_profile"):
             monkeypatch.setattr(f"mtdata.core.{tool}.ensure_mt5_connection_or_raise", mt5.ensure_mt5_connection_or_raise)
-        for name in ("copy_rates_from", "copy_rates_range", "copy_ticks_range", "symbol_info_tick"):
+        for name in (
+            "copy_rates_from", "copy_rates_from_pos", "copy_rates_range", "copy_ticks_range", "symbol_info_tick",
+        ):
             getattr(module, name).side_effect = self._if_known(getattr(self, name))
         module.symbol_info.side_effect = self._if_known(lambda _name: self.info)
         module.symbol_select.side_effect = lambda name, *_: self.up and name == self.info.name

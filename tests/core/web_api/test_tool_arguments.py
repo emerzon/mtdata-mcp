@@ -1,12 +1,15 @@
 """POST /tools/{name}/invoke checks what the tool declares, as the MCP server does."""
 
+import asyncio
 import math
 
 import pytest
+from mcp.server.fastmcp.exceptions import ToolError
 
 from mtdata.bootstrap.runtime import WebApiRuntimeSettings
 from mtdata.bootstrap.tools import bootstrap_tools
 from mtdata.core import web_api, web_api_tools
+from mtdata.core._mcp_instance import mcp
 from mtdata.core._mcp_tools import get_tool_functions
 from mtdata.core.schema_attach import get_public_tool_schema
 from mtdata.forecast.requests import ForecastOptimizeHintsRequest
@@ -29,6 +32,8 @@ def test_a_wrong_choice_or_number_is_refused(broker, client, name, wrong):
     response = _call(client, name, **symbol, **wrong)
     assert (response.status_code, response.json()["error_code"]) == (422, "tool_param_error"), response.text
     assert next(iter(wrong)) in response.json()["error"]
+    with pytest.raises(ToolError, match=next(iter(wrong))):
+        asyncio.run(mcp.call_tool(name, {**symbol, **wrong}))
 
 
 @pytest.mark.parametrize(("name", "arguments"), [
