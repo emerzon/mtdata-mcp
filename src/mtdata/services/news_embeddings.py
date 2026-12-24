@@ -13,7 +13,8 @@ from ..bootstrap.settings import news_embeddings_config
 from .news_text import normalize_news_text
 
 if TYPE_CHECKING:
-    from .unified_news import InstrumentContext, NewsItem
+    from .news_markets import InstrumentContext
+    from .unified_news import NewsItem
 
 logger = logging.getLogger(__name__)
 
@@ -72,12 +73,10 @@ def format_query_text(context: "InstrumentContext") -> str:
         parts.append(f"base asset: {context.base_asset}")
     if context.quote_asset:
         parts.append(f"quote asset: {context.quote_asset}")
-    if context.aliases:
-        parts.append(f"aliases: {', '.join(alias for alias in context.aliases if alias)}")
     if context.description:
         parts.append(f"description: {context.description}")
-    if context.terms:
-        parts.append(f"terms: {', '.join(term for term in context.terms if term)}")
+    if context.names or context.market_names:
+        parts.append(f"names: {', '.join((*context.names, *context.market_names))}")
     return " | ".join(parts)
 
 

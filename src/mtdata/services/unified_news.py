@@ -6,6 +6,7 @@ import logging
 import math
 import re
 from collections import Counter
+from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -14,7 +15,6 @@ from time import monotonic
 from typing import (
     Any,
     Callable,
-    Collection,
     Dict,
     Iterable,
     List,
@@ -25,11 +25,13 @@ from typing import (
 from urllib.parse import urljoin, urlparse
 from zoneinfo import ZoneInfo
 
-from ..shared.symbols import (
-    FIAT_CURRENCY_CODES as _CURRENCY_CODES,
-)
 from ..shared.symbols import normalize_equity_provider_symbol
-from ..utils.mt5 import ensure_mt5_connection_or_raise, get_symbol_info_cached, mt5
+from ..utils.mt5 import (
+    ensure_mt5_connection_or_raise,
+    get_symbol_info_cached,
+    mt5,
+    resolve_broker_symbol_name,
+)
 from ..utils.time import parse_relative_time
 from .finviz import (
     get_crypto_performance,
@@ -45,10 +47,17 @@ from .finviz.dates import (
     parse_finviz_datetime,
     parse_finviz_publication_date,
 )
-from .finviz.utils import finviz_calendar_impact, finviz_percent_value
+from .finviz.utils import (
+    RELEASE_REGIONS,
+    economic_release_country,
+    finviz_calendar_impact,
+    finviz_percent_value,
+)
 from .news_embeddings import get_news_embedding_service
+from .news_markets import InstrumentContext, describe_instrument
 from .news_service import get_mt5_news
-from .news_text import LEGAL_SUFFIXES, normalize_news_text
+from .news_text import headline_evidence, normalize_news_text
+from .news_words import SHOCK, headline_importance, related_words
 
 logger = logging.getLogger(__name__)
 
@@ -57,9 +66,8 @@ _DEFAULT_IMPACT_BUCKET_SIZE = 3
 _DEFAULT_UPCOMING_BUCKET_SIZE = 20
 _DEFAULT_RECENT_EVENTS_SIZE = 5
 _CANDIDATE_MULTIPLIER = 5
-_DIRECT_SYMBOL_RECENCY_RESERVE = 5
-_MAX_SNAPSHOT_ROWS = 8
-_MIN_SNAPSHOT_RELEVANCE = 1.0
+# How old a headline without a date counts as.
+_UNDATED_HOURS = 24.0
 _YCNBC_GENERAL_CACHE_TTL_SECONDS = 180.0
 _NEWS_SOURCE_ORIGINS = {
     "cnbc": "https://www.cnbc.com",
@@ -68,263 +76,7 @@ _NEWS_SOURCE_ORIGINS = {
     "yahoo": "https://finance.yahoo.com",
     "zacks": "https://www.zacks.com",
 }
-_CURRENCY_TERMS = {
-    "USD": ["usd", "dollar", "us dollar", "fed", "fomc", "treasury", "cpi", "pce", "payrolls", "nfp"],
-    "EUR": ["eur", "euro", "ecb", "lagarde", "eurozone"],
-    "GBP": ["gbp", "pound", "sterling", "boe", "bank of england", "uk"],
-    "JPY": ["jpy", "yen", "boj", "bank of japan", "japan", "ueda"],
-    "AUD": ["aud", "aussie", "rba", "australia", "iron ore", "china"],
-    "CAD": ["cad", "loonie", "boc", "canada", "crude", "oil"],
-    "CHF": ["chf", "franc", "snb", "swiss", "switzerland"],
-    "NZD": ["nzd", "kiwi", "rbnz", "new zealand"],
-}
-_FOREX_HARD_EVIDENCE_TERMS = {
-    "USD": ["usd", "dollar", "us dollar", "fed", "fomc", "treasury"],
-    "EUR": ["eur", "euro", "ecb", "lagarde", "eurozone"],
-    "GBP": ["gbp", "pound", "sterling", "boe", "bank of england", "britain"],
-    "JPY": ["jpy", "yen", "boj", "bank of japan", "japan", "ueda"],
-    "AUD": ["aud", "aussie", "rba", "australia"],
-    "CAD": ["cad", "loonie", "boc", "canada"],
-    "CHF": ["chf", "franc", "snb", "swiss", "switzerland"],
-    "NZD": ["nzd", "kiwi", "rbnz", "new zealand"],
-}
-_CRYPTO_TERMS = {
-    "BTC": ["btc", "bitcoin", "crypto", "etf", "stablecoin", "halving", "miner"],
-    "ETH": ["eth", "ethereum", "crypto", "staking", "layer 2", "defi"],
-    "SOL": ["sol", "solana", "crypto"],
-    "XRP": ["xrp", "ripple", "crypto", "sec"],
-    "DOGE": ["doge", "dogecoin", "crypto"],
-    "BNB": ["bnb", "binance", "crypto"],
-}
-_CRYPTO_MARKET_TERMS = ("crypto market", "digital asset", "market cap")
-_COMMODITY_TERMS = {
-    "XAU": ["xau", "gold", "bullion", "real yields", "safe haven"],
-    "XAG": ["xag", "silver", "bullion", "industrial metals"],
-    "WTI": ["wti", "oil", "crude", "inventory", "opec", "energy"],
-    "BRENT": ["brent", "oil", "crude", "inventory", "opec", "energy"],
-    "NG": ["natgas", "natural gas", "lng", "storage"],
-}
-_INDEX_TERMS = {
-    "SPX": ["spx", "s&p 500", "us stocks", "earnings", "fed", "risk sentiment"],
-    "NAS": ["nasdaq", "tech", "yields", "ai", "earnings"],
-    "DJI": ["dow", "industrials", "us stocks", "fed"],
-    "DAX": ["dax", "germany", "europe", "ecb"],
-    "FTSE": ["ftse", "uk stocks", "london", "boe", "britain", "sterling"],
-    "NIKKEI": ["nikkei", "japan stocks", "tokyo", "boj", "yen", "japan"],
-}
-_INDEX_HARD_EVIDENCE_TERMS = {
-    "SPX": ["spx", "s&p 500", "es"],
-    "NAS": ["nasdaq", "nasdaq 100", "ndx", "nq"],
-    "DJI": ["dow", "dow jones", "dji", "ym"],
-    "DAX": ["dax", "germany", "german", "fdax"],
-    "FTSE": ["ftse", "london", "britain", "british"],
-    "NIKKEI": ["nikkei", "tokyo", "japan", "japanese"],
-}
-_CRYPTO_QUOTES = {"USD", "USDT", "USDC", "BTC", "ETH"}
-_COMMODITY_BASES = {"XAU", "XAG", "WTI", "BRENT", "XBR", "NG", "NGAS", "NATGAS", "GOLD", "SILVER", "USOIL", "UKOIL"}
-_KNOWN_CRYPTO_BASES = set(_CRYPTO_TERMS)
-_KNOWN_INDEX_HINTS = {
-    "SPX500": "SPX",
-    "US500": "SPX",
-    "NAS100": "NAS",
-    "USTEC": "NAS",
-    "US30": "DJI",
-    "DJ30": "DJI",
-    "GER40": "DAX",
-    "DE40": "DAX",
-    "UK100": "FTSE",
-    "FTSE100": "FTSE",
-    "JP225": "NIKKEI",
-    "JPN225": "NIKKEI",
-    "NIKKEI225": "NIKKEI",
-}
-_CRYPTO_BASE_PREFIXES = {
-    "DOGE": "DOGE",
-    "BTC": "BTC",
-    "ETH": "ETH",
-    "SOL": "SOL",
-    "XRP": "XRP",
-    "BNB": "BNB",
-}
-_COMMODITY_BASE_PREFIXES = {
-    "SILVER": "XAG",
-    "USOIL": "WTI",
-    "UKOIL": "BRENT",
-    "GOLD": "XAU",
-    "NATGAS": "NG",
-    "BRENT": "BRENT",
-    "NGAS": "NG",
-    "XBR": "BRENT",
-    "XAU": "XAU",
-    "XAG": "XAG",
-    "WTI": "WTI",
-}
-_INDEX_ALIASES = {
-    "SPX": ["SPX500", "US500", "SP500", "ES"],
-    "NAS": ["NAS100", "USTEC", "NDX", "NQ"],
-    "DJI": ["US30", "DJ30", "YM", "DOW"],
-    "DAX": ["GER40", "DE40", "DAX40", "FDAX"],
-    "FTSE": ["UK100", "FTSE100"],
-    "NIKKEI": ["JP225", "JPN225", "NIKKEI225", "N225"],
-}
-_INDEX_EXPOSURE_CURRENCIES = {
-    "SPX": "USD",
-    "NAS": "USD",
-    "DJI": "USD",
-    "DAX": "EUR",
-    "FTSE": "GBP",
-    "NIKKEI": "JPY",
-}
-_EQUITY_DESCRIPTION_STOPWORDS = {
-    "class",
-    "company",
-    "corp",
-    "corporation",
-    "group",
-    "holdings",
-    "inc",
-    "limited",
-    "ltd",
-    "ordinary",
-    "plc",
-    "shares",
-}
-# First token is the common/company name; remaining tokens are distinctive products.
-_EQUITY_SYMBOL_HINTS = {
-    "AAPL": "apple iphone mac ipad ios",
-    "MSFT": "microsoft windows azure office xbox",
-    "NVDA": "nvidia chips gpu ai datacenter",
-    "AMZN": "amazon aws ecommerce cloud retail",
-    "GOOGL": "google alphabet search youtube cloud android",
-    "GOOG": "google alphabet search youtube cloud android",
-    "META": "meta facebook instagram whatsapp ads",
-    "TSLA": "tesla electric vehicles ev autonomous energy",
-    "NFLX": "netflix streaming subscriber entertainment",
-    "AMD": "amd semiconductor chips gpu cpu",
-}
-_MACRO_EVENT_TERMS = (
-    "cpi",
-    "pce",
-    "payroll",
-    "nfp",
-    "fomc",
-    "fed",
-    "ecb",
-    "boe",
-    "boj",
-    "inflation",
-    "interest rate",
-    "rate decision",
-    "rate cut",
-    "rate hike",
-    "gdp",
-    "pmi",
-    "jobs",
-    "jobless",
-    "unemployment",
-    "retail sales",
-    "ism",
-)
-_EVENT_FOR_HINTS = {
-    "USD": ("USD", "USA", "UNITEDSTA", "US DOLLAR", "FEDERAL", "FED"),
-    "EUR": ("EUR", "EURO", "EUROZONE", "ECB", "GERMANY", "FRANCE", "ITALY", "SPAIN"),
-    "GBP": ("GBP", "UK", "BRITAIN", "BRITISH", "ENGLAND", "STERLING", "BOE"),
-    "JPY": ("JPY", "JPN", "JAPAN", "JAPANESE", "YEN", "BOJ"),
-    "AUD": ("AUD", "AUS", "AUSTRALIA", "AUSSIE", "RBA"),
-    "CAD": ("CAD", "CANADA", "CANADIAN", "LOONIE", "BOC"),
-    "CHF": ("CHF", "SWITZERLAND", "SWISS", "FRANC", "SNB"),
-    "NZD": ("NZD", "NEWZEALAND", "NEW ZEALAND", "KIWI", "RBNZ"),
-}
-_GENERAL_IMPORTANCE_TERMS = {
-    "fed": 1.8,
-    "fomc": 1.8,
-    "ecb": 1.4,
-    "boe": 1.4,
-    "boj": 1.4,
-    "cpi": 1.8,
-    "inflation": 1.6,
-    "payroll": 1.5,
-    "nfp": 1.5,
-    "pce": 1.4,
-    "gdp": 1.2,
-    "recession": 1.2,
-    "tariff": 1.2,
-    "war": 1.0,
-    "sanction": 1.0,
-    "earnings": 1.3,
-    "guidance": 1.2,
-    "etf": 1.2,
-    "opec": 1.4,
-    "rate cut": 1.5,
-    "rate hike": 1.5,
-    "decision": 0.8,
-}
-_SYSTEMIC_IMPACT_TERMS = {
-    "war": 1.8,
-    "military": 1.5,
-    "missile": 1.3,
-    "attack": 1.2,
-    "strike": 1.1,
-    "sanction": 1.3,
-    "tariff": 1.2,
-    "oil": 1.1,
-    "crude": 1.1,
-    "energy": 1.0,
-    "inflation": 1.0,
-    "rate cut": 1.0,
-    "rate hike": 1.0,
-    "fed": 0.9,
-    "ecb": 0.9,
-    "boj": 0.9,
-    "boe": 0.9,
-    "risk-off": 1.2,
-    "safe haven": 1.0,
-}
-_ASSET_CLASS_IMPACT_TERMS = {
-    "equity": {"war": 1.0, "tariff": 0.9, "sanction": 0.9, "rates": 0.8, "yield": 0.7},
-    "index": {"war": 1.1, "tariff": 0.9, "sanction": 0.9, "inflation": 0.8, "yield": 0.8, "risk": 0.7},
-    "crypto": {"war": 0.9, "liquidity": 0.8, "risk": 0.7, "fed": 0.8, "inflation": 0.7},
-    "forex": {"war": 0.8, "oil": 0.8, "rates": 0.8, "yield": 0.8, "inflation": 0.7},
-    "commodity": {"war": 1.0, "oil": 1.0, "energy": 0.9, "sanction": 0.8, "supply": 0.8},
-}
 _YCNBC_GENERAL_CATEGORIES = ("latest", "world_economy", "central_banks", "energy")
-_YCNBC_INDEX_SYMBOLS = {
-    "SPX": ".SPX",
-    "NAS": ".NDX",
-    "DJI": ".DJI",
-    "DAX": ".GDAXI",
-    "FTSE": ".FTSE",
-    "NIKKEI": ".N225",
-}
-_YCNBC_COMMODITY_SYMBOLS = {
-    "XAU": "@GC.1",
-    "XAG": "@SI.1",
-    "WTI": "@CL.1",
-    "BRENT": "@LCO.1",
-    "NG": "@NG.1",
-}
-_YCNBC_CRYPTO_SYMBOLS = {
-    "BTC": "BTC.CM=",
-    "ETH": "ETH.CM=",
-    "SOL": "SOL.CM=",
-    "XRP": "XRP.CM=",
-    "DOGE": "DOGE.CM=",
-    "BNB": "BNB.CM=",
-}
-_YCNBC_FOREX_SYMBOLS = {
-    "EURUSD": "EUR=",
-    "USDJPY": "JPY=",
-    "GBPUSD": "GBP=",
-    "USDCAD": "CAD=",
-    "USDCHF": "CHF=",
-    "AUDUSD": "AUD=",
-    "NZDUSD": "NZD=",
-    "EURJPY": "EURJPY=",
-    "EURGBP": "EURGBP=",
-    "EURCHF": "EURCHF=",
-    "EURCAD": "EURCAD=",
-    "AUDJPY": "AUDJPY=",
-}
 
 
 class NewsPriority(IntEnum):
@@ -470,32 +222,6 @@ class NewsItem:
         return payload
 
 
-@dataclass(frozen=True)
-class InstrumentContext:
-    """Normalized instrument identity and exposure hints."""
-
-    symbol: str
-    asset_class: str
-    base_asset: Optional[str]
-    quote_asset: Optional[str]
-    aliases: tuple[str, ...]
-    terms: tuple[str, ...]
-    description: Optional[str] = None
-    metadata_hints: Dict[str, str] = field(default_factory=dict)
-
-    def to_dict(self) -> Dict[str, Any]:
-        return {
-            "symbol": self.symbol,
-            "asset_class": self.asset_class,
-            "base_asset": self.base_asset,
-            "quote_asset": self.quote_asset,
-            "aliases": list(self.aliases),
-            "terms": list(self.terms),
-            "description": self.description,
-            "metadata_hints": self.metadata_hints,
-        }
-
-
 class NewsSymbolUnavailableError(ValueError):
     """Raised when an authoritative provider rejects an unknown symbol."""
 
@@ -526,136 +252,6 @@ def _safe_text(value: Any) -> str:
 def _normalize_symbol(symbol: Optional[str]) -> Optional[str]:
     text = _safe_text(symbol).upper()
     return text or None
-
-
-def _symbol_root(symbol: str) -> str:
-    match = re.match(r"[A-Z0-9/]+", symbol.upper())
-    return match.group(0) if match else symbol.upper()
-
-
-def _compact_token(value: str) -> str:
-    return re.sub(r"[^A-Z0-9]+", "", value.upper())
-
-
-def _tokenize(value: str) -> List[str]:
-    return re.findall(r"[a-z0-9]+", value.lower())
-
-
-def _equity_common_name_and_products(
-    context: "InstrumentContext",
-) -> tuple[Optional[str], set[str]]:
-    ticker = _compact_token(context.symbol)
-    hint_tokens = _tokenize(_EQUITY_SYMBOL_HINTS.get(ticker, ""))
-    desc_tokens = [
-        token
-        for token in _tokenize(context.description or "")
-        if token not in _EQUITY_DESCRIPTION_STOPWORDS
-    ]
-    common_name = desc_tokens[0] if desc_tokens else (hint_tokens[0] if hint_tokens else None)
-    products: set[str] = set()
-    for token in (*hint_tokens, *desc_tokens):
-        if common_name and token == common_name:
-            continue
-        if token in _EQUITY_DESCRIPTION_STOPWORDS or len(token) < 3:
-            continue
-        products.add(token)
-    return common_name, products
-
-
-def _equity_has_legal_name(text: str, common_name: Optional[str]) -> bool:
-    if not common_name:
-        return False
-    return any(f"{common_name} {suffix}" in text for suffix in LEGAL_SUFFIXES)
-
-
-def _equity_alias_is_entity(alias: str, context: "InstrumentContext") -> bool:
-    alias_tokens = _tokenize(alias)
-    alias_compact = _compact_token(alias)
-    if alias_compact and alias_compact == _compact_token(context.symbol):
-        return True
-    common_name, products = _equity_common_name_and_products(context)
-    if common_name and common_name in alias_tokens and any(
-        suffix in alias_tokens for suffix in LEGAL_SUFFIXES
-    ):
-        return True
-    if products & set(alias_tokens):
-        return True
-    if len(alias_tokens) > 1:
-        return True
-    return False
-
-
-def _looks_like_person_surname(title: str, common_name: Optional[str]) -> bool:
-    if not common_name or not title:
-        return False
-    pattern = re.compile(
-        rf"\b([A-Z][a-z]{{1,20}})\s+{re.escape(common_name.title())}\b"
-    )
-    for match in pattern.finditer(title):
-        following = _tokenize(title[match.end():])
-        if following and following[0] in LEGAL_SUFFIXES:
-            continue
-        return True
-    return False
-
-
-def _has_equity_entity_evidence(item: "NewsItem", context: "InstrumentContext") -> bool:
-    text = item.search_text().lower()
-    tokens = set(_tokenize(text))
-    for alias in context.aliases:
-        ticker = str(alias or "").lower()
-        compact_ticker = _compact_token(alias)
-        if ticker and ticker in tokens:
-            return True
-        if compact_ticker and any(
-            compact_ticker == _compact_token(token) for token in tokens
-        ):
-            return True
-    common_name, products = _equity_common_name_and_products(context)
-    if _equity_has_legal_name(text, common_name):
-        return True
-    if products & tokens:
-        return True
-    if common_name and _looks_like_person_surname(item.title, common_name):
-        return False
-    return False
-
-
-def _alias_matches_text(alias: str, text: str, compact_text: str, tokens: Collection[str]) -> bool:
-    alias_text = alias.lower().strip()
-    if not alias_text:
-        return False
-
-    if alias_text == text or alias_text in tokens:
-        return True
-
-    if " " in alias_text or "/" in alias_text or "-" in alias_text:
-        if alias_text in text:
-            return True
-        alias_tokens = _tokenize(alias_text)
-        text_tokens = _tokenize(text)
-        width = len(alias_tokens)
-        return bool(alias_tokens) and any(
-            text_tokens[index : index + width] == alias_tokens
-            for index in range(max(0, len(text_tokens) - width + 1))
-        )
-
-    return False
-
-
-def _unique_preserve_order(items: Iterable[str]) -> List[str]:
-    seen: set[str] = set()
-    out: List[str] = []
-    for item in items:
-        text = item.strip()
-        if not text:
-            continue
-        key = text.lower()
-        if key in seen:
-            continue
-        seen.add(key)
-        out.append(text)
-    return out
 
 
 def _maybe_parse_datetime(value: Any) -> Optional[datetime]:
@@ -717,21 +313,6 @@ def _economic_reference_date(
     ).isoformat()
 
 
-def _normalize_event_for(value: Any) -> str:
-    text = _safe_text(value).upper()
-    if not text:
-        return ""
-    compact = _compact_token(text)
-    if compact in {"FDTR", "FOMC", "FEDFUNDS", "USGG20Y"}:
-        return "USD"
-    if compact in _CURRENCY_CODES:
-        return compact
-    for currency, hints in _EVENT_FOR_HINTS.items():
-        if any(_compact_token(hint) in compact for hint in hints):
-            return currency
-    return text
-
-
 def _parse_published_text(value: str) -> Optional[datetime]:
     parsed = parse_relative_time(value)
     if parsed is not None:
@@ -739,83 +320,17 @@ def _parse_published_text(value: str) -> Optional[datetime]:
     return _maybe_parse_datetime(value)
 
 
-def _safe_symbol_metadata(symbol: str) -> Dict[str, str]:
-    try:
+def _classify_instrument(symbol: str) -> InstrumentContext:
+    """Tell what a symbol stands for, with the broker's spelling and details if a terminal is there."""
+    info = None
+    with suppress(Exception):
         info = get_symbol_info_cached(symbol)
         if info is None:
-            # A one-shot news process may not have initialized MT5 yet. Resolve
-            # broker metadata directly after initialization rather than making
-            # classification depend on a cache warmed by an earlier command.
+            # A command starts without a connection. MT5 names are case-sensitive: EURUSDm.
             ensure_mt5_connection_or_raise()
+            symbol = resolve_broker_symbol_name(symbol)
             info = mt5.symbol_info(symbol)
-    except Exception:
-        return {}
-    if info is None:
-        return {}
-    metadata: Dict[str, str] = {}
-    for attr in ("path", "description", "currency_base", "currency_profit", "currency_margin", "basis"):
-        value = getattr(info, attr, "")
-        if isinstance(value, str) and value.strip():
-            metadata[attr] = value.strip()
-    return metadata
-
-
-def _match_prefixed_base(compact: str, prefixes: Dict[str, str]) -> tuple[Optional[str], Optional[str]]:
-    for prefix in sorted(prefixes, key=len, reverse=True):
-        if compact.startswith(prefix):
-            return prefixes[prefix], compact[len(prefix):] or None
-    return None, None
-
-
-def _split_known_quote_suffix(compact: str) -> tuple[Optional[str], Optional[str], Optional[str]]:
-    for quote in sorted(_CRYPTO_QUOTES | _CURRENCY_CODES, key=len, reverse=True):
-        if not compact.endswith(quote):
-            continue
-        base = compact[:-len(quote)]
-        if not base or not base.isalpha():
-            continue
-        if base in _CURRENCY_CODES and quote in _CURRENCY_CODES:
-            return base, quote, "forex"
-        if base in _COMMODITY_BASES or base in _COMMODITY_BASE_PREFIXES:
-            return _COMMODITY_BASE_PREFIXES.get(base, base), quote, "commodity"
-        if base in _KNOWN_CRYPTO_BASES or quote in _CRYPTO_QUOTES or len(base) >= 4:
-            return base, quote, "crypto"
-    return None, None, None
-
-
-def _extract_compact_symbol_parts(compact: str) -> tuple[Optional[str], Optional[str], Optional[str]]:
-    if compact in _KNOWN_INDEX_HINTS:
-        return _KNOWN_INDEX_HINTS[compact], None, "index"
-
-    crypto_base, crypto_quote = _match_prefixed_base(compact, _CRYPTO_BASE_PREFIXES)
-    if crypto_base:
-        return crypto_base, crypto_quote, "crypto"
-
-    commodity_base, commodity_quote = _match_prefixed_base(compact, _COMMODITY_BASE_PREFIXES)
-    if commodity_base:
-        return commodity_base, commodity_quote, "commodity"
-
-    split_base, split_quote, split_asset_class = _split_known_quote_suffix(compact)
-    if split_base:
-        return split_base, split_quote, split_asset_class
-
-    if len(compact) == 6 and compact[:3].isalpha() and compact[3:6].isalpha():
-        return compact[:3], compact[3:6], None
-
-    return None, None, None
-
-
-def _first_present(row: Dict[str, Any], *keys: str) -> str:
-    lower_lookup = {str(key).lower(): value for key, value in row.items()}
-    for key in keys:
-        if key in row:
-            value = _safe_text(row.get(key))
-            if value:
-                return value
-        value = _safe_text(lower_lookup.get(key.lower()))
-        if value:
-            return value
-    return ""
+    return describe_instrument(symbol, info)
 
 
 def _import_ycnbc() -> tuple[Any, Optional[Any]]:
@@ -836,232 +351,6 @@ def _import_ycnbc() -> tuple[Any, Optional[Any]]:
     return YCNBCNews, stocks_util
 
 
-def _classify_instrument(symbol: str) -> InstrumentContext:  # noqa: C901
-    symbol_norm = _normalize_symbol(symbol)
-    if not symbol_norm:
-        raise ValueError("symbol is required")
-
-    symbol_metadata = _safe_symbol_metadata(symbol_norm)
-    path_text = _safe_text(symbol_metadata.get("path")).lower()
-    desc_text = _safe_text(symbol_metadata.get("description")).lower()
-    symbol_root = _symbol_root(symbol_norm)
-    compact = _compact_token(symbol_root)
-    base_asset: Optional[str] = None
-    quote_asset: Optional[str] = None
-    asset_class = "equity"
-    detected_asset_class: Optional[str] = None
-    explicit_equity = any(
-        term in path_text or term in desc_text
-        for term in ("stock", "equity", "shares", "share cfd")
-    )
-
-    if "/" in symbol_root:
-        parts = [part for part in symbol_root.split("/") if part]
-        if len(parts) == 2:
-            base_asset, quote_asset = parts[0], parts[1]
-    else:
-        base_asset, quote_asset, detected_asset_class = _extract_compact_symbol_parts(compact)
-
-    metadata_base = _safe_text(symbol_metadata.get("currency_base") or symbol_metadata.get("basis")).upper()
-    metadata_quote = _safe_text(symbol_metadata.get("currency_profit") or symbol_metadata.get("currency_margin")).upper()
-    if metadata_base and not base_asset:
-        base_asset = metadata_base
-    if metadata_quote and not quote_asset:
-        quote_asset = metadata_quote
-    if explicit_equity:
-        asset_class = "equity"
-        base_asset = None
-        quote_asset = None
-    elif detected_asset_class == "index":
-        quote_asset = None
-
-    if detected_asset_class == "index":
-        asset_class = "index"
-    elif detected_asset_class == "crypto":
-        asset_class = "crypto"
-    elif detected_asset_class == "commodity":
-        asset_class = "commodity"
-    elif any(term in path_text or term in desc_text for term in ("crypto", "bitcoin", "ethereum")):
-        asset_class = "crypto"
-    elif any(term in path_text or term in desc_text for term in ("forex", "fx")):
-        asset_class = "forex"
-    elif any(term in path_text or term in desc_text for term in ("index", "indices")):
-        asset_class = "index"
-    elif any(term in path_text or term in desc_text for term in ("metal", "commodity", "energy", "oil", "gold")):
-        asset_class = "commodity"
-    elif base_asset in _COMMODITY_BASES:
-        asset_class = "commodity"
-        base_asset = _COMMODITY_BASE_PREFIXES.get(base_asset, base_asset)
-    elif base_asset in _KNOWN_CRYPTO_BASES or (
-        bool(base_asset)
-        and
-        quote_asset in _CRYPTO_QUOTES
-        and base_asset not in _CURRENCY_CODES
-        and base_asset not in _COMMODITY_BASES
-    ):
-        asset_class = "crypto"
-    elif base_asset in _CURRENCY_CODES and quote_asset in _CURRENCY_CODES:
-        asset_class = "forex"
-
-    if asset_class == "index":
-        # MT5 currency fields describe settlement/exposure for an index; they are
-        # not the two legs of a synthetic FX pair.
-        if detected_asset_class != "index" or base_asset in _CURRENCY_CODES:
-            base_asset = compact or None
-        quote_asset = None
-
-    aliases = [symbol_norm]
-    if symbol_root and symbol_root != symbol_norm:
-        aliases.append(symbol_root)
-    aliases.append(compact)
-    if base_asset and base_asset in _INDEX_ALIASES:
-        aliases.extend(_INDEX_ALIASES[base_asset])
-    if base_asset and quote_asset:
-        aliases.append(f"{base_asset}/{quote_asset}")
-    if asset_class == "crypto" and base_asset:
-        aliases.append(base_asset)
-    if asset_class == "commodity" and base_asset == "BRENT":
-        aliases.append("XBR")
-    if asset_class == "commodity" and base_asset == "NG":
-        aliases.extend(["NGAS", "NATGAS"])
-
-    terms: List[str] = [alias.lower() for alias in aliases]
-    if base_asset in _CURRENCY_TERMS:
-        terms.extend(_CURRENCY_TERMS[base_asset])
-    if asset_class == "forex" and quote_asset in _CURRENCY_TERMS:
-        terms.extend(_CURRENCY_TERMS[quote_asset])
-    if base_asset in _CRYPTO_TERMS:
-        terms.extend(_CRYPTO_TERMS[base_asset])
-    if base_asset in _COMMODITY_TERMS:
-        terms.extend(_COMMODITY_TERMS[base_asset])
-    if base_asset in _INDEX_TERMS:
-        terms.extend(_INDEX_TERMS[base_asset])
-    if asset_class == "crypto":
-        terms.extend(["crypto", "token"])
-    if asset_class == "equity":
-        terms.extend(["earnings", "guidance", "analyst"])
-    if asset_class == "forex":
-        terms.extend(["forex", "fx", "rates", "central bank"])
-    if asset_class == "commodity":
-        terms.extend(["commodity", "inventory", "supply", "demand"])
-    if asset_class == "index":
-        terms.extend(["futures"])
-
-    if asset_class == "equity" and not desc_text and compact in _EQUITY_SYMBOL_HINTS:
-        desc_text = _EQUITY_SYMBOL_HINTS[compact]
-
-    if desc_text:
-        desc_terms = [token for token in _tokenize(desc_text) if len(token) > 3][:6]
-        terms.extend(desc_terms)
-
-    return InstrumentContext(
-        symbol=symbol_norm,
-        asset_class=asset_class,
-        base_asset=base_asset,
-        quote_asset=quote_asset,
-        aliases=tuple(_unique_preserve_order(aliases)),
-        terms=tuple(_unique_preserve_order(terms)),
-        description=desc_text or None,
-        metadata_hints={key: value for key, value in symbol_metadata.items() if value},
-    )
-
-
-def _is_macro_sensitive_event(item: NewsItem) -> bool:
-    if item.kind != "economic_event":
-        return False
-    text = item.search_text().lower()
-    return any(term in text for term in _MACRO_EVENT_TERMS)
-
-
-def _has_textual_context_evidence(item: NewsItem, context: InstrumentContext) -> bool:
-    snapshot_ticker = _safe_text(item.metadata.get("ticker")).upper()
-    if snapshot_ticker:
-        compact_ticker = _compact_token(snapshot_ticker)
-        if compact_ticker and any(compact_ticker == _compact_token(alias) for alias in context.aliases):
-            return True
-
-    text = item.search_text().lower()
-    compact_text = _compact_token(text)
-    tokens = set(_tokenize(text))
-    for alias in context.aliases:
-        if context.asset_class == "equity" and not _equity_alias_is_entity(alias, context):
-            continue
-        if _alias_matches_text(alias, text, compact_text, tokens):
-            return True
-
-    if context.asset_class == "equity":
-        return _has_equity_entity_evidence(item, context)
-
-    return False
-
-
-def _has_asset_specific_evidence(item: NewsItem, context: InstrumentContext) -> bool:
-    if _has_textual_context_evidence(item, context):
-        return True
-
-    text = item.search_text().lower()
-    token_set = set(_tokenize(text))
-
-    if context.asset_class == "crypto" and context.base_asset in _CRYPTO_TERMS:
-        strong_terms = [term for term in _CRYPTO_TERMS[context.base_asset] if term not in {"crypto"}]
-        if any(term in text or term in token_set for term in strong_terms):
-            return True
-        return item.priority >= NewsPriority.MEDIUM and any(term in text for term in _CRYPTO_MARKET_TERMS)
-
-    if context.asset_class == "commodity" and context.base_asset in _COMMODITY_TERMS:
-        strong_terms = [term for term in _COMMODITY_TERMS[context.base_asset] if term not in {"energy"}]
-        return any(term in text or term in token_set for term in strong_terms)
-
-    if context.asset_class == "index" and context.base_asset in _INDEX_TERMS:
-        strong_terms = _INDEX_HARD_EVIDENCE_TERMS.get(context.base_asset, [])
-        if any(term in text or term in token_set for term in strong_terms):
-            return True
-
-    if context.asset_class == "forex":
-        if any(alias.lower() in text for alias in context.aliases if "/" in alias):
-            return True
-        base_terms = _FOREX_HARD_EVIDENCE_TERMS.get(context.base_asset or "", [])
-        quote_terms = _FOREX_HARD_EVIDENCE_TERMS.get(context.quote_asset or "", [])
-        base_match = any(term in text or term in token_set for term in base_terms)
-        quote_match = any(term in text or term in token_set for term in quote_terms)
-        if "USD" in {context.base_asset or "", context.quote_asset or ""}:
-            return quote_match if context.base_asset == "USD" else base_match
-        return base_match or quote_match
-
-    if context.asset_class == "equity":
-        return _has_equity_entity_evidence(item, context)
-
-    return False
-
-
-def _passes_related_gate(item: NewsItem, context: InstrumentContext) -> bool:
-    if item.kind == "direct_symbol":
-        if context.asset_class == "equity":
-            return _has_asset_specific_evidence(item, context)
-        return True
-
-    if _has_asset_specific_evidence(item, context):
-        return True
-
-    if item.kind != "economic_event" or not _is_macro_sensitive_event(item):
-        return False
-
-    event_for = _safe_text(item.metadata.get("event_for")).upper()
-    if not event_for:
-        return False
-
-    if context.asset_class == "forex":
-        return event_for in {context.base_asset or "", context.quote_asset or ""}
-
-    if context.asset_class == "index":
-        return event_for == _INDEX_EXPOSURE_CURRENCIES.get(context.base_asset or "")
-
-    if context.asset_class in {"crypto", "commodity"}:
-        return event_for == (context.quote_asset or "") and item.priority >= NewsPriority.HIGH
-
-    return False
-
-
 def _event_is_upcoming(item: NewsItem, now: datetime) -> Optional[bool]:
     if item.kind != "economic_event" or item.scheduled_at is None:
         return None
@@ -1073,23 +362,7 @@ def _event_is_upcoming(item: NewsItem, now: datetime) -> Optional[bool]:
 
 
 def _matches_event_exposure(item: NewsItem, context: InstrumentContext) -> bool:
-    event_for = _safe_text(item.metadata.get("event_for")).upper()
-    if not event_for:
-        return False
-
-    if context.asset_class == "forex":
-        return event_for in {context.base_asset or "", context.quote_asset or ""}
-
-    if context.asset_class == "index":
-        return event_for == _INDEX_EXPOSURE_CURRENCIES.get(context.base_asset or "")
-
-    if context.asset_class in {"crypto", "commodity"}:
-        return event_for == (context.quote_asset or "")
-
-    if context.asset_class == "equity":
-        return event_for in _equity_calendar_currencies(context)
-
-    return False
+    return item.metadata.get("event_for") in context.currencies
 
 
 def _split_calendar_events(
@@ -1108,104 +381,10 @@ def _split_calendar_events(
     )
 
 
-def _equity_calendar_currencies(context: InstrumentContext) -> set[str]:
-    currencies = {
-        _safe_text(context.metadata_hints.get("currency_profit")).upper(),
-        _safe_text(context.metadata_hints.get("currency_margin")).upper(),
-        _safe_text(context.quote_asset).upper(),
-    }
-    currencies.discard("")
-    if not currencies:
-        currencies.add("USD")
-    return currencies
-
-
-def _should_promote_general_item_to_related(item: NewsItem, context: InstrumentContext) -> bool:
-    if _has_asset_specific_evidence(item, context):
-        return True
-    return _passes_related_gate(item, context)
-
-
-def _has_snapshot_context_evidence(ticker: str, label: str, context: InstrumentContext) -> bool:
-    snapshot_text = " ".join(part for part in (ticker, label) if part).lower()
-    snapshot_compact = _compact_token(snapshot_text)
-    snapshot_tokens = set(_tokenize(snapshot_text))
-    for alias in context.aliases:
-        alias_compact = _compact_token(alias)
-        if alias_compact and alias_compact == _compact_token(ticker):
-            return True
-        if _alias_matches_text(alias, snapshot_text, snapshot_compact, snapshot_tokens):
-            return True
-
-    if context.asset_class == "index" and context.base_asset in _INDEX_HARD_EVIDENCE_TERMS:
-        return any(term in snapshot_text for term in _INDEX_HARD_EVIDENCE_TERMS[context.base_asset])
-
-    if context.asset_class == "commodity" and context.base_asset in _COMMODITY_TERMS:
-        strong_terms = [term for term in _COMMODITY_TERMS[context.base_asset] if term not in {"energy"}]
-        return any(term in snapshot_text for term in strong_terms)
-
-    return False
-
-
-def _token_cosine_similarity(lhs_tokens: Iterable[str], rhs_tokens: Iterable[str]) -> float:
-    lhs = Counter(lhs_tokens)
-    rhs = Counter(rhs_tokens)
-    if not lhs or not rhs:
-        return 0.0
-    dot = sum(lhs[token] * rhs.get(token, 0) for token in lhs)
-    if dot <= 0:
-        return 0.0
-    lhs_norm = math.sqrt(sum(value * value for value in lhs.values()))
-    rhs_norm = math.sqrt(sum(value * value for value in rhs.values()))
-    if lhs_norm <= 0 or rhs_norm <= 0:
-        return 0.0
-    return dot / (lhs_norm * rhs_norm)
-
-
-def _score_importance(item: NewsItem) -> float:
-    score = float(item.priority)
-    text = item.search_text().lower()
-    for term, weight in _GENERAL_IMPORTANCE_TERMS.items():
-        if term in text:
-            score += weight
-    if item.kind == "economic_event":
-        impact = _safe_text(item.metadata.get("impact")).lower()
-        if impact == "high":
-            score += 1.5
-        elif impact == "medium":
-            score += 0.75
-    if item.kind == "direct_symbol":
-        score += 1.0
-    if item.kind == "market_snapshot":
-        score += 0.6
-    item_time = item.event_time()
-    if item_time is not None:
-        age_hours = max(0.0, (datetime.now(timezone.utc) - item_time).total_seconds() / 3600.0)
-        score += max(0.0, 1.25 - min(age_hours, 48.0) / 48.0)
-    return score
-
-
-def _general_news_recency_boost(published_at: Optional[datetime]) -> float:
-    if published_at is None:
-        return 0.0
-    age_hours = (datetime.now(timezone.utc) - published_at).total_seconds() / 3600.0
-    if age_hours <= 0:
-        return 2.5
-    if age_hours <= 1:
-        return 2.3
-    if age_hours <= 6:
-        return 2.0
-    if age_hours <= 12:
-        return 1.7
-    if age_hours <= 24:
-        return 1.3
-    if age_hours <= 72:
-        return 0.7
-    if age_hours <= 168:
-        return 0.2
-    if age_hours <= 336:
-        return -0.35
-    return -0.85
+def _points(item: NewsItem, now: datetime) -> float:
+    """Rank a headline: points for relevance and importance, less one after 3 hours, two after 9 and three after 21."""
+    hours = max(0.0, (now - item.published_at).total_seconds() / 3600) if item.published_at else _UNDATED_HOURS
+    return item.relevance_score + item.importance_score - math.log2(1 + hours / 3)
 
 
 _EVENT_IMPACT_RANK = {"high": 0, "medium": 1, "low": 2}
@@ -1242,111 +421,26 @@ def _sort_events_by_impact_then_time(
     return sorted(items, key=_key)
 
 
-def _score_relevance(item: NewsItem, context: InstrumentContext) -> tuple[float, List[str]]:
-    text = item.search_text().lower()
-    compact_text = _compact_token(text)
-    tokens = _tokenize(text)
-    token_set = set(tokens)
-    matched_terms: List[str] = []
-    score = 0.0
-    macro_sensitive_event = _is_macro_sensitive_event(item)
+def _score_relevance(item: NewsItem, context: InstrumentContext) -> tuple[float, Optional[Dict[str, Any]]]:
+    """Rate how close a headline is to the instrument, and say what shows it. 0 means not at all.
 
-    direct_symbol = _safe_text(item.metadata.get("direct_symbol")).upper()
-    if direct_symbol and any(
-        _compact_token(direct_symbol) == _compact_token(alias)
-        for alias in context.aliases
-    ):
-        score += 4.0 if context.asset_class != "equity" or _has_asset_specific_evidence(item, context) else 1.0
-        matched_terms.append(context.symbol)
-
-    snapshot_ticker = _safe_text(item.metadata.get("ticker")).upper()
-    if snapshot_ticker:
-        compact_ticker = _compact_token(snapshot_ticker)
-        if compact_ticker and any(compact_ticker == _compact_token(alias) for alias in context.aliases):
-            score += 3.0
-            matched_terms.append(snapshot_ticker)
-
-    event_for = _safe_text(item.metadata.get("event_for")).upper()
-    if event_for and event_for in {context.base_asset or "", context.quote_asset or ""}:
-        score += 2.0
-        matched_terms.append(event_for)
-    elif (
-        item.kind == "economic_event"
-        and macro_sensitive_event
-        and event_for
-        and event_for == _INDEX_EXPOSURE_CURRENCIES.get(context.base_asset or "")
-    ):
-        score += 1.4
-        matched_terms.append(event_for)
-
-    for alias in context.aliases:
-        if _alias_matches_text(alias, text, compact_text, token_set):
-            score += 1.4
-            matched_terms.append(alias)
-
-    for term in context.terms:
-        term_norm = term.lower().strip()
-        if not term_norm:
-            continue
-        if " " in term_norm:
-            if term_norm in text:
-                score += 0.9
-                matched_terms.append(term_norm)
-        elif term_norm in token_set:
-            score += 0.5
-            matched_terms.append(term_norm)
-
-    similarity = _token_cosine_similarity(_tokenize(" ".join(context.terms)), tokens)
-    score += similarity * 2.0
-
-    matched_terms = _unique_preserve_order(matched_terms)
-    return score, matched_terms
-
-
-def _score_systemic_impact(
-    item: NewsItem, context: InstrumentContext, *, now: Optional[datetime] = None,
-) -> tuple[float, List[str]]:
-    text = item.search_text().lower()
-    matched_terms: List[str] = []
-    score = 0.0
-
-    def _matches_term(term: str) -> bool:
-        normalized = str(term or "").strip().lower()
-        if not normalized:
-            return False
-        return bool(
-            re.search(
-                rf"(?<![a-z0-9]){re.escape(normalized)}(?:s|es)?(?![a-z0-9])",
-                text,
-            )
+    Its own name counts 2 and its market 1, for example the euro and the Fed for EURUSD. On a page of its own, headlines
+    without a name are likely to be about it, too, but come last.
+    """
+    if context.asset_class == "equity":
+        ticker = (context.tickers or [context.symbol])[0]
+        evidence = item.metadata.get("evidence") or headline_evidence(
+            item.title, ticker=ticker, company=context.description or ""
         )
-
-    for term, weight in _SYSTEMIC_IMPACT_TERMS.items():
-        if _matches_term(term):
-            score += weight
-            matched_terms.append(term)
-
-    for term, weight in _ASSET_CLASS_IMPACT_TERMS.get(context.asset_class, {}).items():
-        if _matches_term(term):
-            score += weight
-            matched_terms.append(term)
-
-    if item.kind == "economic_event":
-        impact = _safe_text(item.metadata.get("impact")).lower()
-        if impact == "high":
-            score += 0.8
-        elif impact == "medium":
-            score += 0.4
-
-    if item.published_at is not None:
-        age_hours = max(0.0, ((now or datetime.now(timezone.utc)) - item.published_at).total_seconds() / 3600.0)
-        score += max(0.0, 0.75 - min(age_hours, 24.0) / 24.0)
-
-    if item.importance_score >= 5.0:
-        score += 0.5
-
-    matched_terms = _unique_preserve_order(matched_terms)
-    return score, matched_terms
+        if evidence:
+            return 3.0, {"basis": evidence}
+    else:
+        own, market = related_words(item.title, context)
+        if own or market:
+            return 2.0 * bool(own) + bool(market), {"basis": "matched_terms", "terms": own + market}
+    if item.kind == "provider_associated":
+        return 0.5, {"basis": "own_provider_page"}
+    return 0.0, None
 
 
 def _apply_embedding_rerank(items: List[NewsItem], context: InstrumentContext) -> bool:
@@ -1469,62 +563,12 @@ def _score_then_dedupe_items(
 ) -> List[NewsItem]:
     scored = list(items)
     for item in scored:
-        item.importance_score = _score_importance(item)
+        item.importance_score = headline_importance(item.title)
         if context is not None:
-            item.relevance_score, matched_terms = _score_relevance(item, context)
-            if matched_terms:
-                item.metadata["matched_terms"] = matched_terms
+            item.relevance_score, reason = _score_relevance(item, context)
+            if reason:
+                item.metadata["match_reason"] = reason
     return _dedupe_items(scored)
-
-
-def _build_equity_symbol_candidates(context: InstrumentContext) -> List[str]:
-    if context.asset_class != "equity":
-        return []
-
-    candidates: List[str] = []
-    provider_symbol = normalize_equity_provider_symbol(context.symbol)
-    if provider_symbol:
-        candidates.append(provider_symbol)
-        compact_provider = _compact_token(provider_symbol)
-        if compact_provider and compact_provider != provider_symbol:
-            candidates.append(compact_provider)
-
-    for alias in context.aliases:
-        alias_text = _safe_text(alias).upper()
-        if not alias_text or "/" in alias_text:
-            continue
-        candidates.append(alias_text)
-        compact_alias = _compact_token(alias_text)
-        if compact_alias and compact_alias != alias_text:
-            candidates.append(compact_alias)
-
-    return _unique_preserve_order(candidates)
-
-
-def _build_ycnbc_symbol_candidates(context: InstrumentContext) -> List[str]:
-    compact_symbol = _compact_token(context.symbol)
-    mapped: List[str] = []
-
-    if context.asset_class == "equity":
-        mapped.extend(_build_equity_symbol_candidates(context))
-    elif context.asset_class == "index" and context.base_asset:
-        mapped_symbol = _YCNBC_INDEX_SYMBOLS.get(context.base_asset)
-        if mapped_symbol:
-            mapped.append(mapped_symbol)
-    elif context.asset_class == "commodity" and context.base_asset:
-        mapped_symbol = _YCNBC_COMMODITY_SYMBOLS.get(context.base_asset)
-        if mapped_symbol:
-            mapped.append(mapped_symbol)
-    elif context.asset_class == "crypto" and context.base_asset:
-        mapped_symbol = _YCNBC_CRYPTO_SYMBOLS.get(context.base_asset)
-        if mapped_symbol:
-            mapped.append(mapped_symbol)
-    elif context.asset_class == "forex":
-        mapped_symbol = _YCNBC_FOREX_SYMBOLS.get(compact_symbol)
-        if mapped_symbol:
-            mapped.append(mapped_symbol)
-
-    return _unique_preserve_order(mapped)
 
 
 def _provider_failure_is_retryable(error_code: Any, error: Any) -> bool:
@@ -1720,7 +764,7 @@ class YCNBCNewsSource(_EndpointErrorTrackingSource):
     def fetch_related_candidates(self, context: InstrumentContext, limit: int) -> List[NewsItem]:
         if not self.is_available():
             return []
-        symbol_candidates = _build_ycnbc_symbol_candidates(context)
+        symbol_candidates = context.cnbc_symbols
         if not symbol_candidates:
             return []
         try:
@@ -1747,7 +791,7 @@ class YCNBCNewsSource(_EndpointErrorTrackingSource):
                             title=title,
                             provider=self.name,
                             source="CNBC Quote News",
-                            kind="headline",
+                            kind="provider_associated",
                             published_at=published_at,
                             url=url,
                             category="quote_news",
@@ -1755,16 +799,6 @@ class YCNBCNewsSource(_EndpointErrorTrackingSource):
                             metadata={
                                 "source_rank": rank,
                                 "cnbc_symbol": mapped_symbol,
-                                "search_text": " ".join(
-                                    token
-                                    for token in (
-                                        mapped_symbol,
-                                        context.symbol,
-                                        context.base_asset or "",
-                                        context.description or "",
-                                    )
-                                    if token
-                                ),
                             },
                         )
                     )
@@ -1846,19 +880,19 @@ class FinvizNewsSource(_EndpointErrorTrackingSource):
             "commodity": (get_futures_performance, "futures", "futures"),
             "index": (get_futures_performance, "futures", "futures"),
         }
-        if context.asset_class in markets:
+        if context.asset_class in markets and context.finviz_row:
             fetch, rows_key, market = markets[context.asset_class]
             try:
                 payload = fetch()
                 self._record_endpoint_error("market_context", payload)
-                items.extend(self._fetch_market_snapshots(payload, context, rows_key=rows_key, market=market))
+                items.extend(self._market_row(payload, context, rows_key=rows_key, market=market))
             except Exception as exc:
                 self._record_endpoint_exception("market_context", exc)
         items.extend(self.fetch_calendar_candidates(limit))
         return items
 
     def _fetch_direct_equity_news(self, context: InstrumentContext, limit: int) -> List[NewsItem]:
-        candidates = _build_equity_symbol_candidates(context)
+        candidates = context.tickers
         if not candidates:
             return []
 
@@ -1889,12 +923,17 @@ class FinvizNewsSource(_EndpointErrorTrackingSource):
                 }
                 if candidate != context.symbol:
                     metadata["source_symbol"] = candidate
+                title = _safe_text(item.get("Title"))
+                company = result.get("company") or context.description or ""
+                evidence = headline_evidence(title, ticker=candidate, company=company)
+                if evidence:
+                    metadata["evidence"] = evidence
                 out.append(
                     NewsItem(
-                        title=_safe_text(item.get("Title")),
+                        title=title,
                         provider=self.name,
                         source=_safe_text(item.get("Source")) or "Finviz",
-                        kind="direct_symbol",
+                        kind="direct_symbol" if evidence else "provider_associated",
                         **_finviz_publication_fields(item.get("Date")),
                         url=_safe_text(item.get("Link")) or None,
                         category="symbol_news",
@@ -1913,110 +952,41 @@ class FinvizNewsSource(_EndpointErrorTrackingSource):
             )
         return []
 
-    def _fetch_market_snapshots(
-        self,
-        payload: Dict[str, Any],
-        context: InstrumentContext,
-        *,
-        rows_key: str,
-        market: str,
+    def _market_row(
+        self, payload: Dict[str, Any], context: InstrumentContext, *, rows_key: str, market: str
     ) -> List[NewsItem]:
-        if not payload.get("success"):
-            return []
+        """Return the instrument's own row of a performance table."""
         rows = payload.get(rows_key) or []
-        scored_rows: List[tuple[float, Dict[str, Any]]] = []
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            ticker = _first_present(row, "Ticker", "ticker", "Pair", "pair", "Symbol", "symbol", "Name", "name")
-            label = _first_present(row, "Label", "label", "Group", "group")
-            search_text = " ".join(_safe_text(value) for value in row.values())
-            row_item = NewsItem(
-                title=ticker or label or market,
+        row = next((row for row in rows if row.get("Ticker") == context.finviz_row), None)
+        if row is None:
+            return []
+        changes = {"Perf Day": "perf_day_pct", "Perf Week": "perf_week_pct"}
+        percents = {column: finviz_percent_value(row.get(column)) for column in changes}
+        known = {column: percent for column, percent in percents.items() if percent is not None}
+        price = row.get("Price")
+        summary = [f"Price: {price:.10g}"] if isinstance(price, (int, float)) else []
+        summary += [f"{column}: {percent:.4g}%" for column, percent in known.items()]
+        name = row.get("Pair") or row.get("Label") or row.get("Name") or row["Ticker"]
+        return [
+            NewsItem(
+                title=f"{name} market snapshot",
                 provider=self.name,
                 source=f"Finviz {market.title()}",
                 kind="market_snapshot",
+                published_at=datetime.now(timezone.utc),
+                summary=", ".join(summary) or None,
                 category=market,
+                priority=NewsPriority.HIGH,
                 metadata={
-                    "ticker": ticker,
-                    "label": label,
-                    "search_text": search_text,
+                    "ticker": row["Ticker"],
                     "market": market,
+                    "source_type": "quote_snapshot",
+                    "snapshot_time_inferred": True,
+                    **{changes[column]: percent for column, percent in known.items()},
+                    "units": {changes[column]: "percent (1.0 = 1%)" for column in known},
                 },
             )
-            row_score, _matched = _score_relevance(row_item, context)
-            if row_score >= _MIN_SNAPSHOT_RELEVANCE and _has_snapshot_context_evidence(ticker, label, context):
-                scored_rows.append((row_score, row))
-        scored_rows.sort(key=lambda item: item[0], reverse=True)
-
-        out: List[NewsItem] = []
-        for row_score, row in scored_rows[:_MAX_SNAPSHOT_ROWS]:
-            ticker = _first_present(row, "Ticker", "ticker", "Pair", "pair", "Symbol", "symbol", "Name", "name")
-            label = _first_present(row, "Label", "label", "Group", "group")
-            display_name = ticker or label or market.upper()
-            if context.asset_class in {"index", "commodity"} and label:
-                display_name = label
-            def _format_snapshot_value(display_key: str, value: Any) -> str:
-                text = _safe_text(value).strip()
-                if display_key == "Price":
-                    try:
-                        return f"{float(text):.4f}"
-                    except (TypeError, ValueError):
-                        return text
-                return text
-
-            summary_parts = []
-            performance_fields: Dict[str, float] = {}
-            for display_key, canonical_key in (
-                ("Label", None),
-                ("Group", None),
-                ("Price", None),
-                ("Perf Day", "perf_day_pct"),
-                ("Perf Week", "perf_week_pct"),
-            ):
-                value = row.get(display_key)
-                if value in (None, ""):
-                    continue
-                if canonical_key is not None:
-                    pct_value = finviz_percent_value(value)
-                    if pct_value is not None:
-                        performance_fields[canonical_key] = pct_value
-                        display_value = f"{pct_value:.4f}".rstrip("0").rstrip(".")
-                        summary_parts.append(f"{display_key}: {display_value}%")
-                        continue
-                summary_parts.append(
-                    f"{display_key}: {_format_snapshot_value(display_key, value)}"
-                )
-            observed_at = datetime.now(timezone.utc)
-            metadata: Dict[str, Any] = {
-                "ticker": ticker,
-                "label": label,
-                "market": market,
-                "search_text": " ".join(_safe_text(value) for value in row.values()),
-                "source_type": "quote_snapshot",
-                "snapshot_time_inferred": True,
-                "snapshot_score": round(row_score, 4),
-            }
-            if performance_fields:
-                metadata.update(performance_fields)
-                metadata["performance_format"] = "percent"
-                metadata["units"] = {
-                    key: "percent (1.0 = 1%)" for key in performance_fields
-                }
-            out.append(
-                NewsItem(
-                    title=f"{display_name} market snapshot",
-                    provider=self.name,
-                    source=f"Finviz {market.title()}",
-                    kind="market_snapshot",
-                    published_at=observed_at,
-                    summary=", ".join(summary_parts) or None,
-                    category=market,
-                    priority=NewsPriority.HIGH,
-                    metadata=metadata,
-                )
-            )
-        return out
+        ]
 
     def _fetch_economic_candidates(self) -> List[NewsItem]:
         try:
@@ -2028,7 +998,7 @@ class FinvizNewsSource(_EndpointErrorTrackingSource):
             for rank, item in enumerate(result.get("items", [])):
                 release = _safe_text(item.get("event")) or "Economic event"
                 raw_event_for = _safe_text(item.get("ticker"))
-                event_for = _normalize_event_for(raw_event_for)
+                _country, event_for = RELEASE_REGIONS[economic_release_country(raw_event_for)]
                 impact = finviz_calendar_impact(item.get("importance")) or ""
                 day = parse_finviz_date_only_token(item.get("date"))
                 if day is not None:
@@ -2438,143 +1408,27 @@ class NewsAggregator:
             related_candidates = list(filter(candidate_filter, related_candidates))
             calendar_candidates = list(filter(candidate_filter, calendar_candidates))
             market_context_candidates = list(filter(candidate_filter, market_context_candidates))
-        general_pool = _score_then_dedupe_items(general_candidates)
-        general_pool.sort(
-            key=lambda item: (
-                item.importance_score + _general_news_recency_boost(item.published_at),
-                item.published_at or datetime.min.replace(tzinfo=timezone.utc),
-                -int(item.metadata.get("source_rank", 0)),
-            ),
-            reverse=True,
+        now = datetime.now(timezone.utc)
+        # Each story goes into one bucket: news about the instrument, else shocks, else the rest.
+        headlines = _score_then_dedupe_items(
+            [item for item in related_candidates if item.kind != "economic_event"] + general_candidates, context
         )
+        headlines.sort(key=lambda item: _points(item, now), reverse=True)
+        related = [item for item in headlines if item.relevance_score > 0]
+        # Headlines of a company's page that do not name it come behind those that do.
+        related.sort(key=lambda item: item.kind == "provider_associated")
+        if context is not None and _apply_embedding_rerank(related, context):
+            related.sort(key=lambda item: (item.kind == "provider_associated", -_points(item, now)))
+        others = [item for item in headlines if item.relevance_score <= 0]
+        shocks = [item for item in others if context is not None and item.importance_score == SHOCK]
+        impact_news = shocks[:_DEFAULT_IMPACT_BUCKET_SIZE]
+        general_news = [item for item in others if item not in impact_news][:general_bucket_size]
+        events = [item for item in related_candidates if item.kind == "economic_event"] + calendar_candidates
+        upcoming_events, recent_events = _split_calendar_events(_dedupe_items(events), context)
 
-        related_news: List[NewsItem] = []
-        market_context: List[NewsItem] = []
-        impact_news: List[NewsItem] = []
-        upcoming_events: List[NewsItem] = []
-        recent_events: List[NewsItem] = []
-        related_selection: Optional[Dict[str, Any]] = None
-        if context is not None:
-            market_context_pool = _score_then_dedupe_items(
-                market_context_candidates,
-                context,
-            )
-            market_context_pool.sort(
-                key=lambda item: (
-                    item.relevance_score,
-                    item.importance_score,
-                    item.published_at or datetime.min.replace(tzinfo=timezone.utc),
-                ),
-                reverse=True,
-            )
-            market_context = market_context_pool[:_MAX_SNAPSHOT_ROWS]
-
-            promoted_general_candidates = [
-                item for item in general_pool
-                if _should_promote_general_item_to_related(item, context)
-            ]
-            related_pool = _score_then_dedupe_items(
-                # Reranking mutates both scores and source metadata. Keep these
-                # independent of the general and systemic-impact selections.
-                deepcopy(related_candidates + promoted_general_candidates),
-                context,
-            )
-            upcoming_events, recent_events = _split_calendar_events(related_pool, context)
-            filtered_related: List[NewsItem] = []
-            for item in related_pool:
-                if item.kind == "economic_event":
-                    continue
-                if not _passes_related_gate(item, context):
-                    continue
-                threshold = 0.55 if item.kind != "direct_symbol" else 0.2
-                if item.relevance_score >= threshold:
-                    filtered_related.append(item)
-            filtered_related.sort(
-                key=lambda item: (
-                    item.relevance_score,
-                    item.importance_score,
-                    item.published_at or datetime.min.replace(tzinfo=timezone.utc),
-                ),
-                reverse=True,
-            )
-            embeddings_used = _apply_embedding_rerank(filtered_related, context)
-            if embeddings_used:
-                filtered_related.sort(
-                    key=lambda item: (
-                        item.relevance_score,
-                        item.importance_score,
-                        item.published_at or datetime.min.replace(tzinfo=timezone.utc),
-                    ),
-                    reverse=True,
-                )
-            eligible_related = filtered_related
-            direct_recent = sorted(
-                (item for item in eligible_related if item.kind == "direct_symbol"),
-                key=lambda item: (
-                    item.published_at or datetime.min.replace(tzinfo=timezone.utc),
-                    item.importance_score,
-                    item.relevance_score,
-                ),
-                reverse=True,
-            )[: min(bucket_size, _DIRECT_SYMBOL_RECENCY_RESERVE)]
-            direct_keys = {item.dedupe_key() for item in direct_recent}
-            relevance_fill = [
-                item for item in eligible_related if item.dedupe_key() not in direct_keys
-            ]
-            related_news = (direct_recent + relevance_fill)[:bucket_size]
-            related_selection = {
-                "method": "direct_symbol_recency_reserve_then_relevance",
-                "candidate_count": len(eligible_related),
-                "selection_limit": bucket_size,
-                "direct_symbol_candidate_count": sum(
-                    item.kind == "direct_symbol" for item in eligible_related
-                ),
-                "direct_symbol_recency_reserve": _DIRECT_SYMBOL_RECENCY_RESERVE,
-                "direct_symbol_selected": len(direct_recent),
-                "preselection_truncated": len(eligible_related) > len(related_news),
-            }
-            if (
-                related_selection["preselection_truncated"]
-                and context.asset_class == "equity"
-            ):
-                related_selection["raw_continuation_tool"] = "news"
-
-            impact_pool = _score_then_dedupe_items(
-                deepcopy([item for item in related_candidates + general_pool if item.kind != "economic_event"]),
-                context,
-            )
-            impact_candidates: List[tuple[float, NewsItem]] = []
-            impact_clock = datetime.now(timezone.utc)
-            for item in impact_pool:
-                systemic_score, impact_terms = _score_systemic_impact(item, context, now=impact_clock)
-                if systemic_score < 2.4 or item.importance_score < 3.0:
-                    continue
-                if impact_terms:
-                    item.metadata["impact_terms"] = impact_terms
-                impact_candidates.append((systemic_score, item))
-            impact_candidates.sort(
-                key=lambda pair: (
-                    pair[0],
-                    pair[1].importance_score,
-                    pair[1].published_at or datetime.min.replace(tzinfo=timezone.utc),
-                ),
-                reverse=True,
-            )
-            for score, item in impact_candidates[:_DEFAULT_IMPACT_BUCKET_SIZE]:
-                item.metadata["systemic_impact_score"] = round(score, 4)
-                impact_news.append(item)
-            impact_keys = {item.dedupe_key() for item in impact_news}
-            general_pool = [
-                item for item in general_pool
-                if item.dedupe_key() not in impact_keys
-            ]
-        else:
-            global_calendar = _score_then_dedupe_items(calendar_candidates)
-            upcoming_events, recent_events = _split_calendar_events(global_calendar)
-
-        general_news = _sort_news_for_display(general_pool[:general_bucket_size])
-        related_news = _sort_news_for_display(related_news)
-        market_context = _sort_news_for_display(market_context)
+        general_news = _sort_news_for_display(general_news)
+        related_news = _sort_news_for_display(related[:bucket_size])
+        market_context = market_context_candidates
         impact_news = _sort_news_for_display(impact_news)
         selected_general_counts = Counter(item.provider for item in general_news)
         selected_related_counts = Counter(item.provider for item in related_news)
@@ -2636,8 +1490,8 @@ class NewsAggregator:
             "upcoming_count": len(upcoming_events),
             "recent_count": len(recent_events),
         }
-        if related_selection is not None:
-            payload["related_selection"] = related_selection
+        if context is not None:
+            payload["related_candidates"] = len(related)
         if endpoint_failures:
             payload["provider_failures"] = endpoint_failures
             warnings_out: List[str] = []

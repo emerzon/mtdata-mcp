@@ -308,16 +308,9 @@ def _strip_news_compact_item_fields(  # noqa: C901
     if include_relevance and value.get("relevance_score") is not None:
         out["relevance_score"] = value["relevance_score"]
         metadata = value.get("metadata")
-        matched_terms = metadata.get("matched_terms") if isinstance(metadata, dict) else None
-        if isinstance(matched_terms, list) and matched_terms:
-            out["match_reason"] = {
-                "basis": "matched_terms",
-                "terms": [str(term) for term in matched_terms],
-            }
-        elif str(value.get("kind") or "").strip().lower() == "direct_symbol":
-            out["match_reason"] = {"basis": "direct_symbol_provider"}
-        else:
-            out["match_reason"] = {"basis": "symbol_relevance_gate"}
+        reason = metadata.get("match_reason") if isinstance(metadata, dict) else None
+        if reason:
+            out["match_reason"] = reason
     for key, subvalue in value.items():
         key_text = str(key)
         if key_text in {

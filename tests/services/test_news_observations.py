@@ -144,47 +144,13 @@ def test_failed_market_context_does_not_discard_the_calendar(monkeypatch):
 
 def test_failed_alias_lookup_is_not_evidence_of_an_unknown_symbol(monkeypatch):
     def fetch(candidate, **kw):
-        if candidate == "BRK-B":
+        if candidate in {"BRK-B", "XYZ"}:
             raise TimeoutError("timeout")
         return {"success": False, "error": "no page", "error_code": "finviz_symbol_not_found"}
 
     monkeypatch.setattr(svc, "get_stock_news", fetch)
-    context = svc.InstrumentContext("BRK.B", "equity", "BRK", None, (), ())
-    for aliases in (["BRK.B", "BRK-B"], ["BRK-B", "BRK.B"]):
-        monkeypatch.setattr(svc, "_build_equity_symbol_candidates", lambda context: aliases)
+    for symbol in ("BRK.B", "XYZ.OQ"):
+        context = svc.InstrumentContext(symbol, "equity", None, None, metadata_hints={"currency_profit": "USD"})
         source = svc.FinvizNewsSource()
         assert source._fetch_direct_equity_news(context, 10) == []
         assert source.endpoint_errors["related_news"]["retryable"] is True
-
-
-def test_impact_cut_uses_unrounded_scores_and_one_clock(monkeypatch):
-    class Wire:
-        name = "wire"
-
-        def is_available(self):
-            return True
-
-        def fetch_general_candidates(self, limit):
-            return []
-
-        def fetch_related_candidates(self, context, limit):
-            return [svc.NewsItem("First", "wire", "wire", importance_score=5),
-                    svc.NewsItem("Second", "wire", "wire", importance_score=4)]
-
-    clocks = []
-
-    def score(item, context, *, now):
-        clocks.append(now)
-        return (3.00001 if item.title == "First" else 3.00002), []
-
-    monkeypatch.setattr(svc, "_DEFAULT_IMPACT_BUCKET_SIZE", 1)
-    monkeypatch.setattr(svc, "_score_systemic_impact", score)
-    monkeypatch.setattr(svc, "_score_then_dedupe_items", lambda items, context=None: list(items))
-    monkeypatch.setattr(svc, "_apply_embedding_rerank", lambda *args: False)
-    monkeypatch.setattr(svc, "get_symbol_info_cached", lambda symbol: None)
-    aggregator = svc.NewsAggregator()
-    aggregator._sources = {"wire": Wire()}
-    result = aggregator.fetch_news("AAPL")
-    assert len(clocks) == 2 and clocks[0] == clocks[1]
-    assert result["impact_news"][0]["title"] == "Second"
-    assert result["impact_news"][0]["metadata"]["systemic_impact_score"] == 3

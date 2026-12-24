@@ -822,7 +822,6 @@ def test_news_output_uses_relative_time_for_future_events() -> None:
     assert item["source"] == "Finviz Economic Calendar"
     assert item["kind"] == "economic_event"
     assert item["relevance_score"] == 9.1
-    assert item["match_reason"] == {"basis": "symbol_relevance_gate"}
 
 
 def test_news_date_only_events_use_calendar_relative_labels() -> None:
@@ -868,7 +867,7 @@ def test_news_compact_related_items_explain_term_matches() -> None:
                 "source": "Reuters",
                 "kind": "headline",
                 "relevance_score": 2.4,
-                "metadata": {"matched_terms": ["EUR", "ECB"]},
+                "metadata": {"match_reason": {"basis": "matched_terms", "terms": ["EUR", "ECB"]}},
             }
         ],
     }

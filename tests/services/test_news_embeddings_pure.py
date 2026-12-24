@@ -18,20 +18,19 @@ def _sample_context() -> InstrumentContext:
         asset_class="index",
         base_asset="NAS",
         quote_asset=None,
-        aliases=("NAS100", "NQ"),
-        terms=("nasdaq", "tech", "earnings"),
+        names=("Nasdaq", "tech stocks"),
+        market_names=("Wall Street", "Fed"),
         description="Nasdaq 100 index",
         metadata_hints={},
     )
 
 
-def test_format_query_text_includes_symbol_aliases_and_terms() -> None:
+def test_format_query_text_includes_symbol_and_names() -> None:
     text = format_query_text(_sample_context())
 
     assert "symbol: NAS100" in text
     assert "asset class: index" in text
-    assert "aliases: NAS100, NQ" in text
-    assert "terms: nasdaq, tech, earnings" in text
+    assert "names: Nasdaq, tech stocks, Wall Street, Fed" in text
 
 
 def test_format_document_text_uses_title_and_selected_metadata() -> None:

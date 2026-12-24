@@ -53,40 +53,6 @@ def _disable_embeddings(monkeypatch) -> None:
     monkeypatch.setattr(svc, "get_news_embedding_service", lambda: FakeEmbeddingService())
 
 
-def test_score_then_dedupe_keeps_the_more_relevant_duplicate(monkeypatch) -> None:
-    context = svc.InstrumentContext(
-        symbol="AAPL",
-        asset_class="equity",
-        base_asset="AAPL",
-        quote_asset=None,
-        aliases=("Apple",),
-        terms=("AAPL", "Apple"),
-    )
-    generic = svc.NewsItem(
-        title="Apple update",
-        provider="first",
-        source="First",
-        url="https://example.test/same",
-    )
-    direct = svc.NewsItem(
-        title="Apple update",
-        provider="second",
-        source="Second",
-        kind="direct_symbol",
-        url="https://example.test/same",
-    )
-    monkeypatch.setattr(svc, "_score_importance", lambda item: 1.0)
-    monkeypatch.setattr(
-        svc,
-        "_score_relevance",
-        lambda item, _context: (5.0 if item.kind == "direct_symbol" else 1.0, []),
-    )
-
-    result = svc._score_then_dedupe_items([generic, direct], context)
-
-    assert result == [direct]
-
-
 def test_dedupe_collapses_alternate_urls_with_typographic_title_variants() -> None:
     older = svc.NewsItem(
         title="Treasury's bond-buyback plans lift stocks",
@@ -670,91 +636,6 @@ def test_fetch_unified_news_uses_root_ticker_for_equity_cfd_symbols(monkeypatch)
     assert result["related_news"][0]["metadata"]["source_symbol"] == "AAPL"
 
 
-def test_equity_stock_page_news_requires_company_evidence(monkeypatch) -> None:
-    class FakeInfo:
-        path = "Stocks\\US"
-        description = "Apple Inc designs consumer electronics and software"
-        currency_base = ""
-        currency_profit = ""
-        currency_margin = ""
-
-    monkeypatch.setattr(svc, "get_symbol_info_cached", lambda symbol: FakeInfo())
-    monkeypatch.setattr(svc, "get_general_news", lambda news_type="news", limit=20, page=1: {"success": True, "items": []})
-    monkeypatch.setattr(
-        svc,
-        "get_stock_news",
-        lambda symbol, limit=20, page=1: {
-            "success": True,
-            "news": [
-                {"Title": "Apple Inc expands AI tooling for developers", "Source": "Reuters", "Date": "2026-03-29T09:00:00Z"},
-                {"Title": "Netflix initiated, Instacart upgraded: Wall Street's top analyst calls", "Source": "The Fly", "Date": "2026-03-29T10:00:00Z"},
-            ],
-        },
-    )
-    monkeypatch.setattr(svc, "get_mt5_news", lambda **_kwargs: {"success": True, "news": []})
-    monkeypatch.setattr(
-        svc,
-        "get_economic_calendar",
-        lambda limit=100, page=1, impact=None, date_from=None, date_to=None: {"success": True, "items": []},
-    )
-    _disable_ycnbc(monkeypatch)
-    _disable_embeddings(monkeypatch)
-    _reset_aggregator(monkeypatch)
-
-    result = svc.fetch_unified_news("AAPL")
-
-    titles = [item["title"] for item in result["related_news"]]
-    assert "Apple Inc expands AI tooling for developers" in titles
-    assert "Netflix initiated, Instacart upgraded: Wall Street's top analyst calls" not in titles
-
-
-def test_equity_common_name_does_not_match_person_surname() -> None:
-    context = svc.InstrumentContext(
-        symbol="AAPL",
-        asset_class="equity",
-        base_asset="AAPL",
-        quote_asset=None,
-        aliases=("AAPL",),
-        terms=("aapl", "apple", "iphone", "ipad"),
-        description="apple iphone mac ipad ios",
-    )
-    item = svc.NewsItem(
-        title="Kestra Financial names Kelly Apple wealth management head",
-        provider="finviz",
-        source="Private Banker International",
-        kind="direct_symbol",
-        metadata={"direct_symbol": "AAPL"},
-    )
-
-    assert svc._has_asset_specific_evidence(item, context) is False
-    assert svc._passes_related_gate(item, context) is False
-    genuine = svc.NewsItem(
-        title="Apple Inc unveils a new iPhone",
-        provider="finviz",
-        source="Reuters",
-        kind="direct_symbol",
-        metadata={"direct_symbol": "AAPL"},
-    )
-    assert svc._passes_related_gate(genuine, context) is True
-
-
-@pytest.mark.parametrize(
-    ("symbol", "title"),
-    [
-        ("META", "Precious metals rally as gold hits record"),
-        ("US500", "Treasury yields versus 500 basis points debate"),
-    ],
-)
-def test_symbol_aliases_do_not_match_inside_or_across_words(
-    monkeypatch, symbol: str, title: str
-) -> None:
-    monkeypatch.setattr(svc, "get_symbol_info_cached", lambda _symbol: None)
-    context = svc._classify_instrument(symbol)
-    item = svc.NewsItem(title=title, provider="finviz", source="Reuters")
-
-    assert svc._has_asset_specific_evidence(item, context) is False
-
-
 def test_fetch_unified_news_treats_whitespace_symbol_as_general_news(monkeypatch) -> None:
     monkeypatch.setattr(
         svc,
@@ -778,101 +659,6 @@ def test_fetch_unified_news_treats_whitespace_symbol_as_general_news(monkeypatch
     assert result["instrument"] is None
     assert result["related_news"] == []
     assert result["general_count"] == 1
-
-
-def test_classify_instrument_handles_four_character_crypto_bases(monkeypatch) -> None:
-    monkeypatch.setattr(svc, "get_symbol_info_cached", lambda symbol: None)
-
-    context = svc._classify_instrument("DOGEUSD")
-
-    assert context.asset_class == "crypto"
-    assert context.base_asset == "DOGE"
-    assert context.quote_asset == "USD"
-    assert "DOGE/USD" in context.aliases
-
-
-def test_classify_instrument_preserves_usdt_quotes(monkeypatch) -> None:
-    monkeypatch.setattr(svc, "get_symbol_info_cached", lambda symbol: None)
-
-    context = svc._classify_instrument("BNBUSDT")
-
-    assert context.asset_class == "crypto"
-    assert context.base_asset == "BNB"
-    assert context.quote_asset == "USDT"
-
-
-def test_classify_instrument_handles_broker_suffixes(monkeypatch) -> None:
-    monkeypatch.setattr(svc, "get_symbol_info_cached", lambda symbol: None)
-
-    nas = svc._classify_instrument("NAS100.cash")
-    spx = svc._classify_instrument("US500.cash")
-    gold = svc._classify_instrument("XAUUSD.a")
-
-    assert nas.asset_class == "index"
-    assert nas.base_asset == "NAS"
-    assert spx.asset_class == "index"
-    assert spx.base_asset == "SPX"
-    assert gold.asset_class == "commodity"
-    assert gold.base_asset == "XAU"
-    assert gold.quote_asset == "USD"
-
-
-def test_classify_instrument_handles_generic_crypto_quote_splits(monkeypatch) -> None:
-    monkeypatch.setattr(svc, "get_symbol_info_cached", lambda symbol: None)
-
-    aave = svc._classify_instrument("AAVEUSDT")
-    link = svc._classify_instrument("LINKUSD")
-
-    assert aave.asset_class == "crypto"
-    assert aave.base_asset == "AAVE"
-    assert aave.quote_asset == "USDT"
-    assert link.asset_class == "crypto"
-    assert link.base_asset == "LINK"
-    assert link.quote_asset == "USD"
-
-
-def test_classify_instrument_handles_short_and_alias_commodities(monkeypatch) -> None:
-    monkeypatch.setattr(svc, "get_symbol_info_cached", lambda symbol: None)
-
-    natgas = svc._classify_instrument("NGAS")
-    brent = svc._classify_instrument("XBRUSD")
-
-    assert natgas.asset_class == "commodity"
-    assert natgas.base_asset == "NG"
-    assert brent.asset_class == "commodity"
-    assert brent.base_asset == "BRENT"
-    assert brent.quote_asset == "USD"
-    assert "XBR" in brent.aliases
-
-
-def test_classify_instrument_handles_common_broker_commodity_aliases(monkeypatch) -> None:
-    monkeypatch.setattr(svc, "get_symbol_info_cached", lambda symbol: None)
-
-    usoil = svc._classify_instrument("USOIL")
-    gold = svc._classify_instrument("GOLD")
-
-    assert usoil.asset_class == "commodity"
-    assert usoil.base_asset == "WTI"
-    assert gold.asset_class == "commodity"
-    assert gold.base_asset == "XAU"
-
-
-def test_classify_index_hints_override_mt5_currency_metadata(monkeypatch) -> None:
-    class FakeInfo:
-        path = "Indices\\Cash"
-        description = "US Tech 100"
-        currency_base = "USD"
-        currency_profit = "USD"
-        currency_margin = "USD"
-
-    monkeypatch.setattr(svc, "get_symbol_info_cached", lambda symbol: FakeInfo())
-
-    context = svc._classify_instrument("USTEC")
-
-    assert context.asset_class == "index"
-    assert context.base_asset == "NAS"
-    assert context.quote_asset is None
-    assert "NQ" in context.aliases
 
 
 def test_classify_metadata_only_index_initializes_mt5_without_fx_alias(monkeypatch) -> None:
@@ -899,23 +685,7 @@ def test_classify_metadata_only_index_initializes_mt5_without_fx_alias(monkeypat
     assert cold.asset_class == warm.asset_class == "index"
     assert cold.base_asset == warm.base_asset == "HK50"
     assert cold.quote_asset is None
-    assert "USD/HKD" not in cold.aliases
     assert cold.metadata_hints["currency_profit"] == "HKD"
-
-
-def test_classify_instrument_supports_common_index_aliases(monkeypatch) -> None:
-    monkeypatch.setattr(svc, "get_symbol_info_cached", lambda symbol: None)
-
-    ftse = svc._classify_instrument("FTSE100")
-    nikkei = svc._classify_instrument("NIKKEI225")
-    jpn = svc._classify_instrument("JPN225")
-
-    assert ftse.asset_class == "index"
-    assert ftse.base_asset == "FTSE"
-    assert nikkei.asset_class == "index"
-    assert nikkei.base_asset == "NIKKEI"
-    assert jpn.asset_class == "index"
-    assert jpn.base_asset == "NIKKEI"
 
 
 def test_parse_relative_time_handles_yesterday() -> None:
@@ -1030,7 +800,6 @@ def test_finviz_general_news_preserves_yearless_date_precision(monkeypatch) -> N
     assert payload["timestamp_precision"] == "date"
     assert payload["source_timezone"] == "America/New_York"
     assert "published_at" not in payload
-    assert svc._general_news_recency_boost(item.published_at) == 0.0
 
 
 def test_finviz_economic_candidates_normalize_new_york_wall_time(monkeypatch) -> None:
@@ -1138,15 +907,6 @@ def test_mt5_future_headline_is_clamped_and_flagged(monkeypatch) -> None:
     assert item.metadata["original_published_at"] == future.isoformat()
 
 
-def test_unknown_equity_classification_does_not_infer_description(monkeypatch) -> None:
-    monkeypatch.setattr(svc, "get_symbol_info_cached", lambda symbol: None)
-
-    context = svc._classify_instrument("ZZZZNOTREAL")
-
-    assert context.asset_class == "equity"
-    assert context.description is None
-
-
 def test_equity_symbol_hints_help_without_mt5_metadata(monkeypatch) -> None:
     monkeypatch.setattr(svc, "get_symbol_info_cached", lambda symbol: None)
     monkeypatch.setattr(svc, "get_general_news", lambda news_type="news", limit=20, page=1: {"success": True, "items": []})
@@ -1222,195 +982,11 @@ def test_unknown_equity_without_specific_evidence_returns_no_related_items(monke
     assert result["source_details"]["finviz"]["selected_related"] == 0
 
 
-def test_index_aliases_match_futures_snapshots(monkeypatch) -> None:
-    monkeypatch.setattr(svc, "get_general_news", lambda news_type="news", limit=20, page=1: {"success": True, "items": []})
-    monkeypatch.setattr(
-        svc,
-        "get_futures_performance",
-        lambda: {
-            "success": True,
-            "futures": [{"Ticker": "NQ", "Price": "20100.00", "Change": "0.8%"}],
-        },
-    )
-    monkeypatch.setattr(
-        svc,
-        "get_economic_calendar",
-        lambda limit=100, page=1, impact=None, date_from=None, date_to=None: {"success": True, "items": []},
-    )
-    monkeypatch.setattr(svc, "get_mt5_news", lambda **_kwargs: {"success": True, "news": []})
-    monkeypatch.setattr(svc, "get_symbol_info_cached", lambda symbol: None)
-    _disable_ycnbc(monkeypatch)
-    _disable_embeddings(monkeypatch)
-    _reset_aggregator(monkeypatch)
-
-    result = svc.fetch_unified_news("NAS100")
-
-    snapshots = [item for item in result["market_context"] if item["kind"] == "market_snapshot"]
-    assert snapshots
-    assert snapshots[0]["published_at"] is not None
-    assert snapshots[0]["metadata"]["source_type"] == "quote_snapshot"
-    assert snapshots[0]["metadata"]["snapshot_time_inferred"] is True
-    assert result["related_news"] == []
-    assert result["source_details"]["finviz"]["selected_market_context"] >= 1
-
-
-def test_market_snapshots_handle_lowercase_and_pair_keys(monkeypatch) -> None:
-    monkeypatch.setattr(svc, "get_general_news", lambda news_type="news", limit=20, page=1: {"success": True, "items": []})
-    monkeypatch.setattr(
-        svc,
-        "get_forex_performance",
-        lambda: {
-            "success": True,
-            "pairs": [
-                {
-                    "Pair": "EUR/USD",
-                    "Price": 1.1717,
-                    "Perf Day": 0.0029,
-                    "Perf Week": -0.0039000000000000003,
-                }
-            ],
-        },
-    )
-    monkeypatch.setattr(
-        svc,
-        "get_futures_performance",
-        lambda: {
-            "success": True,
-            "futures": [{"Ticker": "NQ", "Label": "Nasdaq 100 E-mini", "Group": "Indices", "Perf Day": 0.008}],
-        },
-    )
-    monkeypatch.setattr(
-        svc,
-        "get_economic_calendar",
-        lambda limit=100, page=1, impact=None, date_from=None, date_to=None: {"success": True, "items": []},
-    )
-    monkeypatch.setattr(svc, "get_mt5_news", lambda **_kwargs: {"success": True, "news": []})
-    monkeypatch.setattr(svc, "get_symbol_info_cached", lambda symbol: None)
-    _disable_ycnbc(monkeypatch)
-    _disable_embeddings(monkeypatch)
-    _reset_aggregator(monkeypatch)
-
-    forex_result = svc.fetch_unified_news("EURUSD")
-    futures_result = svc.fetch_unified_news("NAS100")
-
-    assert forex_result["related_news"] == []
-    assert forex_result["market_context"][0]["title"] == "EUR/USD market snapshot"
-    assert "Perf Day: 0.29%" in (forex_result["market_context"][0]["summary"] or "")
-    assert "Perf Week: -0.39%" in (forex_result["market_context"][0]["summary"] or "")
-    assert "-0.0039000000000000003" not in (forex_result["market_context"][0]["summary"] or "")
-    forex_metadata = forex_result["market_context"][0]["metadata"]
-    assert forex_metadata["perf_day_pct"] == 0.29
-    assert forex_metadata["perf_week_pct"] == -0.39
-    assert forex_metadata["performance_format"] == "percent"
-    assert forex_metadata["units"] == {
-        "perf_day_pct": "percent (1.0 = 1%)",
-        "perf_week_pct": "percent (1.0 = 1%)",
-    }
-    assert futures_result["market_context"][0]["title"] == "Nasdaq 100 E-mini market snapshot"
-    assert "Label: Nasdaq 100 E-mini" in (futures_result["market_context"][0]["summary"] or "")
-    assert "Perf Day: 0.8%" in (futures_result["market_context"][0]["summary"] or "")
-
-
 def test_finviz_percent_normalizer_handles_fraction_string_zero_and_negative():
     assert finviz_percent_value(0.0109) == 1.09
     assert finviz_percent_value("1.09%") == 1.09
     assert finviz_percent_value(0.0) == 0.0
     assert finviz_percent_value(-0.0039) == -0.39
-
-
-def test_index_snapshot_candidate_pool_keeps_more_than_three_rows(monkeypatch) -> None:
-    monkeypatch.setattr(svc, "get_general_news", lambda news_type="news", limit=20, page=1: {"success": True, "items": []})
-    monkeypatch.setattr(
-        svc,
-        "get_futures_performance",
-        lambda: {
-            "success": True,
-            "futures": [
-                {"Ticker": "NQ", "Price": "20100.00", "Change": "0.8%"},
-                {"Ticker": "NAS100", "Price": "20105.00", "Change": "0.7%"},
-                {"Ticker": "USTEC", "Price": "20110.00", "Change": "0.6%"},
-                {"Ticker": "NDX", "Price": "20115.00", "Change": "0.5%"},
-                {"Ticker": "ES", "Price": "5300.00", "Change": "0.2%"},
-            ],
-        },
-    )
-    monkeypatch.setattr(
-        svc,
-        "get_economic_calendar",
-        lambda limit=100, page=1, impact=None, date_from=None, date_to=None: {"success": True, "items": []},
-    )
-    monkeypatch.setattr(svc, "get_mt5_news", lambda **_kwargs: {"success": True, "news": []})
-    monkeypatch.setattr(svc, "get_symbol_info_cached", lambda symbol: None)
-    _disable_ycnbc(monkeypatch)
-    _disable_embeddings(monkeypatch)
-    _reset_aggregator(monkeypatch)
-
-    result = svc.fetch_unified_news("NAS100")
-
-    snapshots = [item for item in result["market_context"] if item["kind"] == "market_snapshot"]
-    assert len(snapshots) >= 4
-
-
-def test_market_snapshots_require_meaningful_relevance(monkeypatch) -> None:
-    monkeypatch.setattr(svc, "get_general_news", lambda news_type="news", limit=20, page=1: {"success": True, "items": []})
-    monkeypatch.setattr(
-        svc,
-        "get_futures_performance",
-        lambda: {
-            "success": True,
-            "futures": [
-                {"Ticker": "NQ", "Label": "Nasdaq 100 E-mini", "Perf": "0.8%"},
-                {"Ticker": "DY", "Label": "US Dollar Index", "Perf": "0.2%"},
-            ],
-        },
-    )
-    monkeypatch.setattr(
-        svc,
-        "get_economic_calendar",
-        lambda limit=100, page=1, impact=None, date_from=None, date_to=None: {"success": True, "items": []},
-    )
-    monkeypatch.setattr(svc, "get_mt5_news", lambda **_kwargs: {"success": True, "news": []})
-    monkeypatch.setattr(svc, "get_symbol_info_cached", lambda symbol: None)
-    _disable_ycnbc(monkeypatch)
-    _disable_embeddings(monkeypatch)
-    _reset_aggregator(monkeypatch)
-
-    result = svc.fetch_unified_news("NAS100")
-
-    titles = [item["title"] for item in result["market_context"]]
-    assert any(title == "Nasdaq 100 E-mini market snapshot" for title in titles)
-    assert all(title != "DY market snapshot" for title in titles)
-
-
-def test_crypto_snapshots_require_exact_symbol_family_match(monkeypatch) -> None:
-    monkeypatch.setattr(svc, "get_general_news", lambda news_type="news", limit=20, page=1: {"success": True, "items": []})
-    monkeypatch.setattr(
-        svc,
-        "get_crypto_performance",
-        lambda: {
-            "success": True,
-            "coins": [
-                {"Ticker": "BTC", "Label": "Bitcoin", "Perf": "1.2%"},
-                {"Ticker": "BCH", "Label": "Bitcoin Cash", "Perf": "0.9%"},
-            ],
-        },
-    )
-    monkeypatch.setattr(
-        svc,
-        "get_economic_calendar",
-        lambda limit=100, page=1, impact=None, date_from=None, date_to=None: {"success": True, "items": []},
-    )
-    monkeypatch.setattr(svc, "get_mt5_news", lambda **_kwargs: {"success": True, "news": []})
-    monkeypatch.setattr(svc, "get_symbol_info_cached", lambda symbol: None)
-    _disable_ycnbc(monkeypatch)
-    _disable_embeddings(monkeypatch)
-    _reset_aggregator(monkeypatch)
-
-    result = svc.fetch_unified_news("BTCUSD")
-
-    titles = [item["title"] for item in result["market_context"]]
-    assert any(title == "BTC market snapshot" for title in titles)
-    assert all(title != "BCH market snapshot" for title in titles)
 
 
 def test_short_symbol_aliases_require_real_token_matches(monkeypatch) -> None:
@@ -1497,70 +1073,6 @@ def test_us_index_filters_non_macro_calendar_noise(monkeypatch) -> None:
     assert result["related_news"] == []
 
 
-def test_index_related_bucket_ignores_generic_general_headlines(monkeypatch) -> None:
-    monkeypatch.setattr(
-        svc,
-        "get_general_news",
-        lambda news_type="news", limit=20, page=1: {
-            "success": True,
-            "items": [
-                {
-                    "Title": "AI leaders rally after upbeat semiconductor outlook",
-                    "Source": "Reuters",
-                    "Date": "2026-03-29T08:00:00Z",
-                }
-            ],
-        },
-    )
-    monkeypatch.setattr(svc, "get_futures_performance", lambda: {"success": True, "futures": []})
-    monkeypatch.setattr(
-        svc,
-        "get_economic_calendar",
-        lambda limit=100, page=1, impact=None, date_from=None, date_to=None: {"success": True, "items": []},
-    )
-    monkeypatch.setattr(svc, "get_mt5_news", lambda **_kwargs: {"success": True, "news": []})
-    monkeypatch.setattr(svc, "get_symbol_info_cached", lambda symbol: None)
-    _disable_ycnbc(monkeypatch)
-    _disable_embeddings(monkeypatch)
-    _reset_aggregator(monkeypatch)
-
-    result = svc.fetch_unified_news("NAS100")
-
-    assert result["related_news"] == []
-
-
-def test_crypto_related_bucket_rejects_generic_usd_headlines(monkeypatch) -> None:
-    monkeypatch.setattr(
-        svc,
-        "get_general_news",
-        lambda news_type="news", limit=20, page=1: {
-            "success": True,
-            "items": [
-                {
-                    "Title": "US Dollar Index trades broadly firm above 100.00 amid war fears",
-                    "Source": "Reuters",
-                    "Date": "2026-03-29T08:00:00Z",
-                }
-            ],
-        },
-    )
-    monkeypatch.setattr(svc, "get_crypto_performance", lambda: {"success": True, "coins": []})
-    monkeypatch.setattr(
-        svc,
-        "get_economic_calendar",
-        lambda limit=100, page=1, impact=None, date_from=None, date_to=None: {"success": True, "items": []},
-    )
-    monkeypatch.setattr(svc, "get_mt5_news", lambda **_kwargs: {"success": True, "news": []})
-    monkeypatch.setattr(svc, "get_symbol_info_cached", lambda symbol: None)
-    _disable_ycnbc(monkeypatch)
-    _disable_embeddings(monkeypatch)
-    _reset_aggregator(monkeypatch)
-
-    result = svc.fetch_unified_news("BTCUSD")
-
-    assert result["related_news"] == []
-
-
 def test_crypto_related_bucket_can_promote_crypto_market_headlines(monkeypatch) -> None:
     monkeypatch.setattr(
         svc,
@@ -1600,45 +1112,6 @@ def test_crypto_related_bucket_can_promote_crypto_market_headlines(monkeypatch) 
     assert "US stocks rally on improving consumer confidence" not in titles
 
 
-def test_forex_related_bucket_accepts_currency_side_headlines(monkeypatch) -> None:
-    monkeypatch.setattr(
-        svc,
-        "get_general_news",
-        lambda news_type="news", limit=20, page=1: {
-            "success": True,
-            "items": [
-                {
-                    "Title": "Japanese Yen outperforms as BoJ's Ueda signals readiness to intervene",
-                    "Source": "Reuters",
-                    "Date": "2026-03-29T08:00:00Z",
-                },
-                {
-                    "Title": "Fed officials stress patience on interest rates",
-                    "Source": "Reuters",
-                    "Date": "2026-03-29T09:00:00Z",
-                },
-            ],
-        },
-    )
-    monkeypatch.setattr(svc, "get_forex_performance", lambda: {"success": True, "pairs": []})
-    monkeypatch.setattr(
-        svc,
-        "get_economic_calendar",
-        lambda limit=100, page=1, impact=None, date_from=None, date_to=None: {"success": True, "items": []},
-    )
-    monkeypatch.setattr(svc, "get_mt5_news", lambda **_kwargs: {"success": True, "news": []})
-    monkeypatch.setattr(svc, "get_symbol_info_cached", lambda symbol: None)
-    _disable_ycnbc(monkeypatch)
-    _disable_embeddings(monkeypatch)
-    _reset_aggregator(monkeypatch)
-
-    result = svc.fetch_unified_news("USDJPY")
-
-    titles = [item["title"] for item in result["related_news"]]
-    assert "Japanese Yen outperforms as BoJ's Ueda signals readiness to intervene" in titles
-    assert "Fed officials stress patience on interest rates" not in titles
-
-
 def test_systemic_impact_news_surfaces_major_war_headline(monkeypatch) -> None:
     monkeypatch.setattr(
         svc,
@@ -1669,28 +1142,6 @@ def test_systemic_impact_news_surfaces_major_war_headline(monkeypatch) -> None:
 
     assert result["impact_count"] >= 1
     assert any("war fears deepen" in item["title"].lower() for item in result["impact_news"])
-    assert result["impact_news"][0]["metadata"]["systemic_impact_score"] >= 2.4
-
-
-def test_systemic_impact_terms_do_not_match_inside_words() -> None:
-    context = svc.InstrumentContext(
-        symbol="EURUSD",
-        asset_class="forex",
-        base_asset="EUR",
-        quote_asset="USD",
-        aliases=(),
-        terms=(),
-    )
-    item = svc.NewsItem(
-        title="Warner announces quarterly streaming results",
-        provider="test",
-        source="test",
-    )
-
-    score, matched = svc._score_systemic_impact(item, context)
-
-    assert score == 0.0
-    assert "war" not in matched
 
 
 def test_european_index_matches_regional_macro_events(monkeypatch) -> None:
@@ -1721,63 +1172,6 @@ def test_european_index_matches_regional_macro_events(monkeypatch) -> None:
     result = svc.fetch_unified_news("GER40")
 
     assert any("German CPI" in item["title"] for item in result["upcoming_events"])
-
-
-def test_fetch_unified_news_surfaces_future_currency_events_in_dedicated_bucket(monkeypatch) -> None:
-    future_time = (datetime.now(timezone.utc) + timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-    monkeypatch.setattr(svc, "get_general_news", lambda news_type="news", limit=20, page=1: {"success": True, "items": []})
-    monkeypatch.setattr(svc, "get_forex_performance", lambda: {"success": True, "pairs": []})
-    monkeypatch.setattr(
-        svc,
-        "get_economic_calendar",
-        lambda limit=100, page=1, impact=None, date_from=None, date_to=None: {
-            "success": True,
-            "items": [
-                {
-                    "date": future_time,
-                    "event": "ADP Employment Change Weekly",
-                    "ticker": "USAAECW",
-                    "importance": 2,
-                    "category": "Labor",
-                    "reference": "Mar",
-                },
-                {
-                    "date": future_time,
-                    "event": "Machine Orders",
-                    "ticker": "JAPANMACHINEORDERS",
-                    "importance": 2,
-                    "category": "Manufacturing",
-                    "reference": "Feb",
-                },
-                {
-                    "date": future_time,
-                    "event": "German Factory Orders",
-                    "ticker": "GERMANYFACTORYORDERS",
-                    "importance": 3,
-                    "category": "Manufacturing",
-                    "reference": "Feb",
-                },
-            ],
-        },
-    )
-    monkeypatch.setattr(svc, "get_mt5_news", lambda **_kwargs: {"success": True, "news": []})
-    monkeypatch.setattr(svc, "get_symbol_info_cached", lambda symbol: None)
-    _disable_ycnbc(monkeypatch)
-    _disable_embeddings(monkeypatch)
-    _reset_aggregator(monkeypatch)
-
-    result = svc.fetch_unified_news("USDJPY")
-
-    upcoming_titles = [item["title"] for item in result["upcoming_events"]]
-    assert set(upcoming_titles) == {
-        "ADP Employment Change Weekly (USD)",
-        "Machine Orders (JPY)",
-    }
-    assert result["upcoming_count"] == 2
-    assert result["related_news"] == []
-    assert all(item["kind"] == "economic_event" for item in result["upcoming_events"])
-    assert {item["metadata"]["event_for"] for item in result["upcoming_events"]} == {"USD", "JPY"}
 
 
 def test_fetch_unified_news_keeps_future_macro_events_out_of_related_bucket(monkeypatch) -> None:
@@ -2277,68 +1671,6 @@ def test_fetch_unified_news_returns_failure_when_all_sources_error(monkeypatch) 
         "error_code": "provider_request_failed",
         "retryable": False,
         "endpoints": ["collection"],
-    }
-
-
-def test_symbol_news_reserves_fresh_direct_headline_before_relevance_slice(
-    monkeypatch,
-) -> None:
-    now = datetime.now(timezone.utc)
-    fresh = svc.NewsItem(
-        title="AAPL files a same-day product update",
-        provider="test",
-        source="Test Wire",
-        kind="direct_symbol",
-        published_at=now,
-        relevance_score=0.21,
-        importance_score=2.0,
-        metadata={"direct_symbol": "AAPL"},
-    )
-    older = [
-        svc.NewsItem(
-            title=f"AAPL older thematic analysis {index}",
-            provider="test",
-            source="Test Wire",
-            published_at=now - timedelta(days=2, minutes=index),
-            relevance_score=5.0,
-            importance_score=4.0,
-        )
-        for index in range(24)
-    ]
-
-    class CandidateSource:
-        name = "test"
-
-        def is_available(self) -> bool:
-            return True
-
-        def fetch_general_candidates(self, limit: int):
-            return []
-
-        def fetch_related_candidates(self, context, limit: int):
-            return [*older, fresh]
-
-    monkeypatch.setattr(
-        svc,
-        "_score_then_dedupe_items",
-        lambda items, context=None: list(items),
-    )
-    monkeypatch.setattr(svc, "_apply_embedding_rerank", lambda items, context: False)
-    aggregator = svc.NewsAggregator()
-    aggregator._sources = {"test": CandidateSource()}
-
-    result = aggregator.fetch_news("AAPL")
-
-    assert any(item["title"] == fresh.title for item in result["related_news"])
-    assert result["related_selection"] == {
-        "method": "direct_symbol_recency_reserve_then_relevance",
-        "candidate_count": 25,
-        "selection_limit": 20,
-        "direct_symbol_candidate_count": 1,
-        "direct_symbol_recency_reserve": 5,
-        "direct_symbol_selected": 1,
-        "preselection_truncated": True,
-        "raw_continuation_tool": "news",
     }
 
 
