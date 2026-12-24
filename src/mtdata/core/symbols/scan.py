@@ -22,7 +22,6 @@ from pydantic import Field
 from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.execution_logging import run_logged_operation
 from mtdata.shared.output_contract import (
-    attach_collection_contract,
     build_pagination_meta,
     normalize_output_verbosity_detail,
 )
@@ -655,20 +654,8 @@ def _build_market_scan_bar_row(
         rates[-2],
     )
 
-def _market_scan_table(
-    headers: List[str],
-    rows: List[Dict[str, Any]],
-    *,
-    include_contract_meta: bool = True,
-) -> Dict[str, Any]:
-    ordered_rows = [[row.get(header) for header in headers] for row in rows]
-    result = _table_from_rows(headers, ordered_rows)
-    return attach_collection_contract(
-        result,
-        collection_kind="table",
-        rows=result.get("data"),
-        include_contract_meta=include_contract_meta,
-    )
+def _market_scan_table(headers: List[str], rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    return _table_from_rows(headers, [[row.get(header) for header in headers] for row in rows])
 
 def _market_scan_contract_table(
     headers: List[str],
@@ -2557,7 +2544,6 @@ def symbols_top_markets(  # noqa: C901
                 out = _market_scan_table(
                     spread_headers,
                     spread_rows,
-                    include_contract_meta=detail_mode == "full",
                 )
                 out.update(scan_meta)
                 out["ranking"] = "lowest_spread"
@@ -2580,7 +2566,6 @@ def symbols_top_markets(  # noqa: C901
                 out = _market_scan_table(
                     volume_headers,
                     volume_rows,
-                    include_contract_meta=detail_mode == "full",
                 )
                 out.update(scan_meta)
                 out["ranking"] = "highest_tick_volume"
@@ -2612,7 +2597,6 @@ def symbols_top_markets(  # noqa: C901
                 out = _market_scan_table(
                     price_change_headers,
                     price_change_rows,
-                    include_contract_meta=detail_mode == "full",
                 )
                 out.update(scan_meta)
                 out["ranking"] = (
@@ -2650,12 +2634,7 @@ def symbols_top_markets(  # noqa: C901
                     out["evaluated_symbols"] = evaluated_counts["price_change"]
                     out["skipped_symbols"] = metric_skips["price_change"]
                     out["skipped_examples"] = metric_issues["price_change"]
-                return attach_collection_contract(
-                    out,
-                    collection_kind="table",
-                    rows=out.get("data"),
-                    include_contract_meta=detail_mode == "full",
-                )
+                return out
 
             all_rows = [
                 *_ranked_top_market_rows("lowest_spread", spread_rows),
@@ -2670,7 +2649,6 @@ def symbols_top_markets(  # noqa: C901
             out = _market_scan_table(
                 all_headers,
                 all_rows,
-                include_contract_meta=detail_mode == "full",
             )
             out.update(scan_meta)
             out["ranking"] = "all"
@@ -3656,6 +3634,7 @@ def market_scan(  # noqa: C901
                 "status": "ok" if total_matches > 0 else "no_matches",
                 "message": message,
                 "data": table_payload["rows"],
+                "row_key": "data",
                 "count": table_payload["row_count"],
                 "rank_by": rank_by_value,
                 "rank_order": effective_rank_order,
@@ -3805,15 +3784,7 @@ def market_scan(  # noqa: C901
                 if not out["success"]:
                     out["error_code"] = "market_scan_incomplete"
                     out["error"] = out["message"]
-            return _attach_market_scan_source(
-                attach_collection_contract(
-                    out,
-                    collection_kind="table",
-                    rows=output_rows,
-                    include_contract_meta=detail_mode == "full",
-                ),
-                mt5_gateway,
-            )
+            return _attach_market_scan_source(out, mt5_gateway)
         except MT5ConnectionError as exc:
             return _attach_market_scan_source(
                 _market_scan_error(

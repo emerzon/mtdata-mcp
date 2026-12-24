@@ -17,7 +17,6 @@ from pydantic import Field
 from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.execution_logging import run_logged_operation
 from mtdata.shared.output_contract import (
-    attach_collection_contract,
     build_pagination_meta,
     normalize_output_detail,
     resolve_output_contract,
@@ -818,12 +817,7 @@ def symbols_list(  # noqa: C901
                 anomalies=currency_anomalies,
             )
             result["source"] = source
-            return attach_collection_contract(
-                result,
-                collection_kind="table",
-                rows=result.get("data"),
-                include_contract_meta=False,
-            )
+            return result
         except MT5ConnectionError as exc:
             return {"error": str(exc)}
         except Exception as exc:
@@ -1015,12 +1009,7 @@ def _list_symbol_groups(
         )
         if group_search_note:
             result["note"] = group_search_note
-        return attach_collection_contract(
-            result,
-            collection_kind="table",
-            rows=result.get("data"),
-            include_contract_meta=False,
-        )
+        return result
     except Exception as e:
         return {"error": f"Error getting symbol groups: {str(e)}"}
 

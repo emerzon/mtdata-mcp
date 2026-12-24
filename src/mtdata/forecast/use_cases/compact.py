@@ -22,7 +22,6 @@ from mtdata.forecast.observations import (
 )
 from mtdata.forecast.requests import ForecastGenerateRequest
 from mtdata.shared.error_envelope import build_error_payload
-from mtdata.shared.output_contract import attach_collection_contract
 from mtdata.utils.coercion import finite_real
 from mtdata.utils.freshness import format_age_seconds as _format_age_seconds
 from mtdata.utils.freshness import format_freshness_label
@@ -685,12 +684,7 @@ def _apply_forecast_generate_detail(
     answer = {key: payload[key] for key in [*order, "warnings"] if payload.get(key) not in (None, "", [], {})}
     detail = _requested_detail_label(getattr(request, "detail", "compact"))
     if detail == "full":
-        return attach_collection_contract(
-            {**answer, "detail": detail},
-            collection_kind="time_series",
-            series=_forecast_generate_series_rows(payload, forecast_rows) or answer.get("forecast", []),
-            include_contract_meta=True,
-        )
+        return {**answer, "detail": detail, "row_key": "forecast"}
     answer = {key: value for key, value in answer.items() if key not in _FORECAST_FULL_ONLY}
     if detail == "standard":
         return {**answer, "detail": detail}
@@ -699,23 +693,6 @@ def _apply_forecast_generate_detail(
         endpoints = _forecast_endpoints(answer.pop("forecast", None))
         return {**answer, "detail": detail, **({"forecast_endpoints": endpoints} if endpoints else {})}
     return answer
-
-
-def _forecast_generate_series_rows(
-    payload: Dict[str, Any], rows: Optional[List[Dict[str, Any]]] = None,
-) -> List[Dict[str, Any]]:
-    """Project the same observations under the full series field names."""
-    quantity = str(payload.get("quantity") or "price")
-    if quantity not in FORECAST_PATH_FIELDS:
-        return []
-    primary, field = FORECAST_PATH_FIELDS[quantity]
-    names = {
-        "price": "forecast_price", "return": "forecast_return", "value": primary,
-        "lower": f"lower_{field}", "upper": f"upper_{field}",
-    }
-    if rows is None:
-        rows = _forecast_generate_compact_rows(payload)
-    return [{names.get(k, k): v for k, v in row.items()} for row in rows]
 
 
 def _specific_forecast_method_name(

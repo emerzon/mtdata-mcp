@@ -59,8 +59,6 @@ _VERBOSE_ONLY_KEYS = frozenset(
         "diagnostics",
         "debug",
         "debug_info",
-        "collection_kind",
-        "collection_contract_version",
     }
 )
 
@@ -318,76 +316,6 @@ def attach_completed_bar_input_policy(result: Any) -> Any:
     out.setdefault("input_bar_policy", "closed_bars_only")
     out.setdefault("latest_bar_complete", True)
     out.setdefault("forming_candle_status", "excluded")
-    return out
-
-
-def attach_collection_contract(
-    result: Any,
-    *,
-    collection_kind: str,
-    rows: Any = None,
-    series: Any = None,
-    groups: Any = None,
-    include_contract_meta: bool = True,
-) -> Any:
-    """Add normalized collection fields while preserving legacy payload shape."""
-    if not isinstance(result, dict) or result.get("error"):
-        return result
-
-    def _existing_row_source(collection: Any) -> Optional[str]:
-        if collection is None:
-            return None
-        data = out.get("data")
-        if data is collection or data == collection:
-            return "data"
-        if isinstance(data, dict):
-            table = data.get("table")
-            if isinstance(table, dict):
-                table_rows = table.get("rows")
-                if table_rows is collection or table_rows == collection:
-                    return "data.table.rows"
-            items = data.get("items")
-            if items is collection or items == collection:
-                return "data.items"
-        return None
-
-    def _existing_group_source(collection: Any) -> Optional[str]:
-        if collection is None:
-            return None
-        results = out.get("results")
-        if results is collection or results == collection:
-            return "results"
-        return None
-
-    def _already_present(collection: Any) -> bool:
-        return _existing_row_source(collection) is not None
-
-    out = dict(result)
-    canonical_source = None
-    if include_contract_meta:
-        out.setdefault("collection_kind", str(collection_kind))
-        out.setdefault("collection_contract_version", "collection.v1")
-    if rows is not None:
-        existing_source = _existing_row_source(rows)
-        if existing_source is not None:
-            canonical_source = canonical_source or existing_source
-        else:
-            out.setdefault("rows", rows)
-            canonical_source = canonical_source or "rows"
-    if series is not None and (include_contract_meta or not _already_present(series)):
-        out.setdefault("series", series)
-        canonical_source = canonical_source or "series"
-    if groups is not None:
-        existing_source = _existing_group_source(groups)
-        if existing_source is not None:
-            canonical_source = canonical_source or existing_source
-        else:
-            out.setdefault("groups", groups)
-            canonical_source = canonical_source or "groups"
-    if canonical_source:
-        out.setdefault("row_key", canonical_source)
-        if include_contract_meta:
-            out.setdefault("canonical_source", canonical_source)
     return out
 
 

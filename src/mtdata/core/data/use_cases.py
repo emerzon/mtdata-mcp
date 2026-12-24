@@ -10,7 +10,6 @@ import numpy as np
 
 from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.execution_logging import run_logged_operation
-from mtdata.shared.output_contract import attach_collection_contract
 from mtdata.shared.runtime_metadata import attach_mt5_source
 
 from ...services.data_service.errors import attach_empty_range_weekend_context
@@ -412,17 +411,6 @@ def _run_data_fetch_candles_impl(
         _attach_candle_data_as_of(result, timeframe=request.timeframe)
         _reconcile_returned_query_end_gap(result)
         result = attach_mt5_source(result, gateway=gateway)
-    if isinstance(result, dict) and isinstance(result.get("data"), list):
-        out = attach_collection_contract(
-            result,
-            collection_kind="time_series",
-            series=result["data"],
-            include_contract_meta=detail_mode == "full",
-        )
-        if detail_mode == "full" and isinstance(out, dict):
-            out.pop("series", None)
-            out.pop("canonical_source", None)
-        return out
     return result
 
 

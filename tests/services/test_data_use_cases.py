@@ -637,22 +637,6 @@ def test_data_fetch_candles_schema_documents_inclusive_date_bounds():
     assert "23:59:59.999999 UTC" in schema["properties"]["end"]["description"]
 
 
-def test_run_data_fetch_candles_omits_contract_metadata_in_compact_detail():
-    rows = [{"time": 1.0, "close": 1.1}]
-    request = DataFetchCandlesRequest(symbol="EURUSD", timeframe="H1", limit=10)
-
-    result = run_data_fetch_candles(
-        request,
-        gateway=SimpleNamespace(ensure_connection=lambda: None),
-        fetch_candles_impl=lambda **kwargs: {"success": True, "data": rows},
-    )
-
-    assert result["data"] == rows
-    assert "series" not in result
-    assert "collection_kind" not in result
-    assert "collection_contract_version" not in result
-
-
 def test_run_data_fetch_candles_compact_omits_default_metadata():
     request = DataFetchCandlesRequest(symbol="EURUSD", timeframe="H1", limit=5)
 
@@ -2632,10 +2616,6 @@ def test_run_data_fetch_candles_adds_contract_metadata_in_full_detail():
     assert result["candles_requested"] == 10
     assert "last_candle_open" not in result
     assert result["has_forming_candle"] is False
-    assert "series" not in result
-    assert result["collection_kind"] == "time_series"
-    assert result["collection_contract_version"] == "collection.v1"
-    assert "canonical_source" not in result
 
 
 def test_run_data_fetch_candles_full_keeps_forming_metadata_without_row_flag():

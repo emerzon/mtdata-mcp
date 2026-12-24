@@ -6,7 +6,6 @@ from mtdata.shared.output_contract import (
     _coerce_json_flag,
     _coerce_optional_verbose_flag,
     apply_output_verbosity,
-    attach_collection_contract,
     ensure_common_meta,
     normalize_output_detail,
     normalize_output_verbosity_detail,
@@ -123,40 +122,6 @@ def test_ensure_common_meta_preserves_existing_tool_and_timezone() -> None:
     assert out["meta"]["runtime"]["timezone"] == existing_timezone
 
 
-def test_attach_collection_contract_avoids_duplicate_rows_for_legacy_data() -> None:
-    rows = [{"symbol": "EURUSD"}]
-
-    out = attach_collection_contract(
-        {"success": True, "data": rows},
-        collection_kind="table",
-        rows=rows,
-    )
-
-    assert out["data"] == rows
-    assert out["collection_kind"] == "table"
-    assert out["collection_contract_version"] == "collection.v1"
-    assert out["canonical_source"] == "data"
-    assert out["row_key"] == "data"
-    assert "rows" not in out
-
-
-def test_attach_collection_contract_short_circuits_identical_collection_equality() -> None:
-    class IdentityOnlyRows(list):
-        def __eq__(self, other):
-            raise AssertionError("identity match should not invoke collection equality")
-
-    rows = IdentityOnlyRows([{"symbol": "EURUSD"}])
-
-    out = attach_collection_contract(
-        {"success": True, "data": rows},
-        collection_kind="table",
-        rows=rows,
-    )
-
-    assert out["canonical_source"] == "data"
-    assert "rows" not in out
-
-
 def test_compact_output_reuses_unchanged_collection_branches() -> None:
     rows = [{"time": 1, "close": 1.25}]
     payload = {
@@ -185,55 +150,3 @@ def test_compact_output_copies_only_nested_branches_that_change() -> None:
     assert out["data"][1] is not changed_row
     assert "debug" not in out["data"][1]
     assert "debug" in changed_row
-
-
-def test_attach_collection_contract_can_omit_contract_metadata() -> None:
-    rows = [{"symbol": "EURUSD"}]
-
-    out = attach_collection_contract(
-        {"success": True, "data": rows},
-        collection_kind="table",
-        rows=rows,
-        include_contract_meta=False,
-    )
-
-    assert out["data"] == rows
-    assert out["row_key"] == "data"
-    assert "rows" not in out
-    assert "collection_kind" not in out
-    assert "collection_contract_version" not in out
-
-
-def test_attach_collection_contract_keeps_compact_alias_when_no_legacy_collection() -> None:
-    rows = [{"symbol": "EURUSD"}]
-
-    out = attach_collection_contract(
-        {"success": True, "data": {"table": {"columns": ["symbol"]}}},
-        collection_kind="table",
-        rows=rows,
-        include_contract_meta=False,
-    )
-
-    assert out["rows"] == rows
-
-
-def test_attach_collection_contract_avoids_duplicate_groups_for_results() -> None:
-    groups = {"lowest_spread": {"data": [["EURUSD"]]}}
-
-    out = attach_collection_contract(
-        {"success": True, "results": groups},
-        collection_kind="groups",
-        groups=groups,
-    )
-
-    assert out["results"] == groups
-    assert out["collection_kind"] == "groups"
-    assert out["collection_contract_version"] == "collection.v1"
-    assert out["canonical_source"] == "results"
-    assert "groups" not in out
-
-
-def test_attach_collection_contract_preserves_error_payloads() -> None:
-    payload = {"error": "failed"}
-
-    assert attach_collection_contract(payload, collection_kind="table", rows=[]) == payload

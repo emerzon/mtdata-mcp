@@ -73,14 +73,13 @@ def test_standard_detail_says_how_the_forecast_was_made():
     assert not {"forecast_price", "forecast_epoch", "diagnostics", "series"} & set(answer)
 
 
-def test_full_detail_adds_the_raw_series():
+def test_full_detail_adds_the_same_values_as_lists():
     answer = _answer(detail="full")
     assert answer["forecast_price"] == [1.05, 1.0501, 1.0502]
     assert answer["forecast_epoch"] == ENGINE["forecast_epoch"]
-    assert answer["series"][2] == {
-        "time": "2026-06-02T22:00Z", "bar_state": "future", "forecast_price": 1.0502, "lower_price": 1.0485, "upper_price": 1.0519,
-    }
-    assert answer["collection_kind"] == "time_series"
+    assert answer["forecast"] == _answer()["forecast"]
+    assert answer["row_key"] == "forecast"
+    assert "series" not in answer
 
 
 def test_the_summary_has_the_two_ends_instead_of_all_bars():

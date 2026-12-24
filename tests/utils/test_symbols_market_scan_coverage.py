@@ -1692,8 +1692,7 @@ class TestSymbolsTopMarkets:
         assert top_by_category["highest_tick_volume"]["symbol"] == "EURUSD"
         assert top_by_category["highest_price_change_pct"]["symbol"] == "GBPUSD"
         assert top_by_category["largest_abs_price_change_pct"]["symbol"] == "USDJPY"
-        assert result["collection_kind"] == "table"
-        assert result["canonical_source"] == "data"
+        assert result["row_key"] == "data"
         assert result["ranking"] == "all"
         assert result["rank_categories"] == [
             "lowest_spread",
@@ -1779,8 +1778,6 @@ class TestSymbolsTopMarkets:
         assert "tick_volume" not in result["data"][0]
         assert "description" not in result["data"][0]
         assert "pricing_basis" not in result["data"][0]
-        assert "collection_kind" not in result
-        assert "collection_contract_version" not in result
 
     @patch("mtdata.core.symbols.scan._extract_group_path_util", side_effect=lambda s: s.path)
     @patch("mtdata.core.symbols.scan._mt5_copy_rates_from_pos")
@@ -1853,8 +1850,6 @@ class TestSymbolsTopMarkets:
         assert result["volume_type"] == "tick_volume"
         assert result["volume_semantics"] == "tick_volume_is_bid_update_count_not_lots"
         assert "data_sources" not in result
-        assert "collection_kind" not in result
-        assert "collection_contract_version" not in result
 
     def test_invalid_rank_by_returns_error(self):
         fn = _get_symbols_top_markets()
@@ -2184,8 +2179,7 @@ class TestMarketScan:
         assert result["data"][0]["symbol"] == "EURUSD"
         assert result["data"][0]["rsi"] == 100.0
         assert result["data"][0]["sma_value"] == 5.0
-        assert result["collection_kind"] == "table"
-        assert result["canonical_source"] == "data"
+        assert result["row_key"] == "data"
         assert "rows" not in result
         assert result["meta"]["request"]["timeframe"] == "H1"
         assert result["meta"]["request"]["rank_by"] == "abs_price_change_pct"
@@ -2262,8 +2256,6 @@ class TestMarketScan:
         assert "real_volume" not in row
         assert "rows" not in result
         assert result["meta"]["request"]["detail"] == "compact"
-        assert "collection_kind" not in result
-        assert "collection_contract_version" not in result
 
     @patch("mtdata.core.symbols.scan._extract_group_path_util", side_effect=lambda s: s.path)
     @patch("mtdata.core.symbols.scan._mt5_copy_rates_from_pos")

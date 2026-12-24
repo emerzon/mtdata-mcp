@@ -214,7 +214,7 @@ def test_no_detail_can_hide_disputed_or_missing_forecast_steps(override, detail)
 
 
 @pytest.mark.parametrize("quantity,field", [("return", "return"), ("custom", "target")])
-def test_full_series_reconciles_with_canonical_rows_in_target_units(quantity, field):
+def test_the_rows_of_a_full_answer_are_read_back_in_target_units(quantity, field):
     from mtdata.forecast.observations import (
         forecast_observation_bounds,
         forecast_observation_path,
@@ -229,13 +229,11 @@ def test_full_series_reconciles_with_canonical_rows_in_target_units(quantity, fi
     if quantity == "return":
         payload.update(forecast_price=[90, 110], lower_price=[80, 100], upper_price=[100, 120])
     result = _apply_forecast_generate_detail(payload, ForecastGenerateRequest(symbol="TEST", horizon=2, detail="full"))
-    assert result["series"][0][f"forecast_{field}"] == -0.1
-    assert result["series"][1][f"lower_{field}"] == 0.1
     points = forecast_observation_path(result, quantity=quantity)
     assert points == [-0.1, 0.2]
     assert forecast_observation_bounds(result, points, quantity=quantity) == ([-0.2, 0.1], [0, 0.3])
     if quantity == "return":
-        assert result["forecast"][1]["lower_price"] == result["series"][1]["lower_price"] == 100
+        assert result["forecast"][1]["lower_price"] == 100
 
 
 @pytest.mark.parametrize("lower, upper", [
@@ -310,7 +308,6 @@ def test_scalar_volatility_survives_every_detail_and_report_projection(detail):
     assert result["volatility_horizon"] == 2e-9
     assert extract_report_forecast_values(result) == [1e-9]
     if detail == "full":
-        assert result["forecast"] == result["series"]
         assert result["forecast"][0]["end_time"] == "1970-01-01T00:00:02Z"
         result["series"] = [{"horizon_steps": 2, "volatility_per_bar": 1e-8}]
         assert not extract_report_forecast_values(result)
