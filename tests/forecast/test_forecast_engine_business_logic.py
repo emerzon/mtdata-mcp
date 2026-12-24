@@ -72,7 +72,7 @@ def test_explicit_range_is_capped_to_requested_lookback_for_prefetched_history()
         prefetched_base_col="close",
         prefetched_denoise_spec=None,
         denoise=None,
-        cap_explicit_range=True,
+        newest_only=True,
     )
 
     assert len(resolved) == 10

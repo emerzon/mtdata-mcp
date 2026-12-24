@@ -81,12 +81,14 @@ def test_damaged_file_and_unknown_method_are_marked(tools, train, store):
 
 @pytest.mark.parametrize("settings, use", [
     ({}, "for the same settings, at least until 2024-01-15T05:00:00Z. Newer bars can outdate it then."),
+    ({"start": "2024-01-02T00:00:00Z"}, "at least until 2024-01-15T05:00:00Z. Newer bars can outdate it then."),
     ({"as_of": "2024-01-10T00:00:00Z"}, "for the same settings and the same part of the history."),
+    ({"start": "2024-01-02T00:00:00Z", "end": "2024-01-10T00:00:00Z"}, "and the same part of the history."),
 ])
 def test_finished_training_says_what_the_model_is_good_for(tools, settings, use):
     answer = tools.wait(task_id=tools.train(method="made_up", **settings)["task_id"])
     assert answer["message"].endswith(use)
-    assert ("usable_until" in answer) == (not settings)
+    assert ("usable_until" in answer) == ("until" in use)
 
 
 @pytest.mark.parametrize("status, message", [("missing", "is gone"), ("expired", "has expired"), ("unknown", "could not be read")])

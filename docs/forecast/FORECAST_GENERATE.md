@@ -92,9 +92,9 @@ non-empty `--params` mapping.
 |-----------|---------|-------------|
 | `--timeframe` | `H1` | Candle timeframe |
 | `--horizon` | 12 | Available bars to forecast; closed equity-session intervals do not count |
-| `--lookback` | auto | Historical bars to learn from: [1,000 for most methods](METHODS.md#how-much-history-a-forecast-learns-from). |
+| `--lookback` | auto | Historical bars to learn from, always the newest ones: [1,000 for most methods](METHODS.md#how-much-history-a-forecast-learns-from), and at most 100,000 |
 | `--as-of` | now | Reference time (for backtesting) |
-| `--start` / `--end` | — | Bounded training range; use this range style instead of `--as-of` |
+| `--start` / `--end` | — | Learn from all bars of this period. Without an end, it runs to the latest closed bar. With `--lookback`, only the last bars of the period count. Not together with `--as-of` |
 
 When an explicit historical range contains fewer bars than `--lookback`, the
 forecast remains available but reports `lookback_satisfied=false`, the exact

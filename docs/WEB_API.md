@@ -337,8 +337,9 @@ Generate price forecasts.
   `native`, `statsforecast`, `sktime`, `mlforecast`, and `pretrained`.
 - `ci_alpha` is the chance that a price ends outside the [range](forecast/UNCERTAINTY.md).
   Without it, prices and returns get a 90% range; `0` turns it off.
-- Use `as_of` for a point-in-time cutoff or `start` / `end` for a bounded
-  training range; do not combine those window styles.
+- Use `as_of` for a point-in-time cutoff, or `start` / `end` for the period to
+  learn from, but not both. Without an `end`, the period runs to the latest
+  closed bar.
 - `async_mode=true` trains the model in the background and answers at once with
   HTTP 202 and a `task_id`. The tool `forecast_task_wait` then returns the
   forecast as `forecast_answer`. If the same model is being trained already,

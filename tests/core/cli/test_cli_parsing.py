@@ -2212,7 +2212,7 @@ class TestResolveParamKwargs:
     @pytest.mark.parametrize(
         ("param_name", "expected"),
         [
-            ("lookback", "after applying the requested time window"),
+            ("lookback", "the last ones of the time window"),
             ("as_of", "Cannot be combined with start/end"),
             ("start", "Cannot be combined with as_of"),
             ("end", "Cannot be combined with as_of"),

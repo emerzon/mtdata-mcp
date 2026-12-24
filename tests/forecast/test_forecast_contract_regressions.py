@@ -188,7 +188,7 @@ def test_engine_and_training_refuse_ambiguous_budgets_before_retrieval(monkeypat
 @pytest.mark.parametrize("as_of", [None, "2024-01-01T00:00:00Z"])
 def test_lookback_caps_the_same_sample_for_training_and_inference(monkeypatch, prefetched, as_of):
     history = _history_frame()
-    monkeypatch.setattr(fe, "_fetch_history", lambda *a, **kw: history.copy())
+    monkeypatch.setattr(fe, "_fetch_history", lambda symbol, timeframe, need, *a: history.tail(need).reset_index(drop=True))
     monkeypatch.setattr(fe, "get_symbol_info_cached", lambda symbol: None)
     args = dict(symbol="EURUSD", method="naive", horizon=2, lookback=10, as_of=as_of,
                 prefetched_df=history if prefetched else None)

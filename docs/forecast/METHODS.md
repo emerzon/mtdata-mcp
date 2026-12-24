@@ -84,8 +84,8 @@ The `sf_*` and `skt_*` families are convenience aliases that pin a specific mode
 
 ## How much history a forecast learns from
 
-Without `--lookback`, a forecast learns from the latest **1,000 bars**. There are four
-exceptions:
+Without `--lookback` or `--start`, a forecast learns from the latest **1,000 bars**. There are
+four exceptions:
 
 - Weekly and monthly charts use five years, because 1,000 of their bars would be decades.
 - `analog` searches the latest 5,000 bars, but not more than ten years.

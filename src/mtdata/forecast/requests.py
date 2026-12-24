@@ -18,6 +18,7 @@ from ..shared.constants import (
     DEFAULT_FORECAST_METHOD,
     DEFAULT_SLIPPAGE_BPS,
     DEFAULT_SLOW_PERIOD,
+    MAX_HISTORY_BARS,
 )
 from ..shared.schema import (
     BarrierPairSpec,
@@ -307,7 +308,7 @@ class ForecastGenerateRequest(_PublicForecastRequest):
             "versus future targets."
         ),
     )
-    lookback: Optional[int] = Field(None, ge=1)
+    lookback: Optional[int] = Field(None, ge=1, le=MAX_HISTORY_BARS)
     as_of: Optional[str] = None
     start: Optional[str] = None
     end: Optional[str] = None

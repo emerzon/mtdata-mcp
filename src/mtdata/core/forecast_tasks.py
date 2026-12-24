@@ -31,6 +31,7 @@ from mtdata.shared.execution_logging import run_logged_operation
 from mtdata.shared.output_contract import build_pagination_meta
 
 from ..forecast.requests import MAX_FORECAST_HORIZON
+from ..shared.constants import MAX_HISTORY_BARS
 from ..shared.schema import (
     DetailLiteral,
     TimeframeLiteral,
@@ -107,12 +108,7 @@ class ForecastTrainRequest(BaseModel):
     method: str = Field(..., description="Forecast method name (e.g. mlf_rf, sf_autoarima, skt_theta).")
     horizon: int = Field(12, ge=1, le=MAX_FORECAST_HORIZON)
     lookback: Optional[int] = Field(
-        None,
-        ge=1,
-        description=(
-            "Maximum historical bars to use for training after applying the "
-            "requested time window."
-        ),
+        None, ge=1, le=MAX_HISTORY_BARS, description="Bars to learn from: the newest ones, or the last ones of the time window.",
     )
     as_of: Optional[str] = Field(
         None,
@@ -124,8 +120,7 @@ class ForecastTrainRequest(BaseModel):
     start: Optional[str] = Field(
         None,
         description=(
-            "Optional start of the historical training range. Cannot be combined "
-            "with as_of."
+            "Learn from all bars since this time, up to end or the latest closed bar. Cannot be combined with as_of."
         ),
     )
     end: Optional[str] = Field(

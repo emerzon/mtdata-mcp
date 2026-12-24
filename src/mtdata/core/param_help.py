@@ -339,12 +339,16 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "unless --as-of or a historical range is set."
     ),
     ("forecast_generate", "lookback"): (
-        "Historical bars to learn from. "
-        "By default 1,000 bars, 4,000 for pretrained models, or five years of weekly or monthly bars."
+        "Historical bars to learn from, the newest ones. By default all since --start, or else "
+        "1,000 bars, 4,000 for pretrained models, or five years of weekly or monthly bars."
+    ),
+    ("forecast_generate", "start"): (
+        "Learn from all bars since this time, up to --end or the latest closed bar. A date-only value "
+        "starts at 00:00 UTC, except for D1/W1/MN1, which use the broker calendar."
     ),
     ("forecast_train", "lookback"): (
-        "Historical bars to learn from. "
-        "By default 1,000 bars, or five years of weekly or monthly bars."
+        "Historical bars to learn from, the newest ones. By default all since --start, or else "
+        "1,000 bars, or five years of weekly or monthly bars."
     ),
     ("forecast_conformal_intervals", "lookback"): (
         "Historical bars that each forecast learns from. "

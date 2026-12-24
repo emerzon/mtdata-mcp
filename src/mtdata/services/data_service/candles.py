@@ -2313,9 +2313,9 @@ class NoHistory(ValueError):
 
 
 def too_many_bars(what: str) -> RuntimeError:
-    """Refuse a request for more bars than one test may load."""
+    """Refuse a request for more bars than it may load."""
     return RuntimeError(
-        f"{what} more than {MAX_HISTORY_BARS:,} bars, the most that one test may load. "
+        f"{what} more than {MAX_HISTORY_BARS:,} bars, the most that one request may load. "
         "Use a shorter period or a longer timeframe."
     )
 
@@ -2364,7 +2364,7 @@ def history_with_warmup(
         return frame, 0
     first = float(frame["time"].iloc[0])
     try:
-        earlier = fetch(warmup, end=format_epoch_utc(first))
+        earlier = fetch(warmup, end=format_epoch_utc(first)) if warmup else frame.iloc[:0]
     except NoHistory:
         return frame, 0
     if earlier.empty:

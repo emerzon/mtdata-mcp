@@ -177,9 +177,10 @@ def usable_until(model: TrainedModelHandle) -> Optional[str]:
     While the market is closed, no new bars come and the model lasts longer.
     """
     context, timeframe = model.metadata.get("training_context"), model.timeframe
-    if not context or context.get("training_window_mode") != "latest":
+    window = model.metadata.get("training_window") or {}
+    if not context or {"as_of", "end"} & set(window):
         return None
-    goes_on = ForecastRegistry.get(model.method).supports_live_model_update
+    goes_on = "start" not in window and ForecastRegistry.get(model.method).supports_live_model_update
     more_bars = bars_until_outdated(model.metadata["compatibility_fingerprint"]["seasonality"]) if goes_on else 0
     next_bar_opens = bar_close_epoch(context["training_end_epoch"], timeframe)
     return format_epoch_utc(bar_close_epoch(next_bar_opens, timeframe) + more_bars * TIMEFRAME_SECONDS[timeframe])

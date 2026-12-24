@@ -1,6 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
+from mtdata.core.forecast_tasks import ForecastTrainRequest
 from mtdata.forecast.requests import (
     ForecastBacktestRequest,
     ForecastBarrierOptimizeRequest,
@@ -32,6 +33,13 @@ from mtdata.forecast.requests import (
 def test_forecast_requests_reject_extreme_horizons(model) -> None:
     with pytest.raises(ValidationError):
         model(symbol="EURUSD", horizon=501)
+
+
+@pytest.mark.parametrize("model", [ForecastGenerateRequest, ForecastTrainRequest])
+def test_history_that_would_block_the_shared_terminal_is_refused(model) -> None:
+    assert model(symbol="EURUSD", method="mlf_rf", lookback=100_000).lookback == 100_000
+    with pytest.raises(ValidationError, match="less than or equal to 100000"):
+        model(symbol="EURUSD", method="mlf_rf", lookback=100_001)
 
 
 @pytest.mark.parametrize(

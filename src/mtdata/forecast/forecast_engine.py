@@ -5,6 +5,7 @@ Forecast engine core logic and orchestration.
 import logging
 from contextlib import suppress
 from datetime import datetime, timezone
+from functools import partial
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -21,6 +22,7 @@ import numpy as np
 import pandas as pd
 
 from ..bootstrap.settings import mt5_config
+from ..services.data_service import history_with_warmup
 from ..shared.constants import (
     CALENDAR_TIMEFRAMES,
     DEFAULT_FORECAST_METHOD,
@@ -384,12 +386,16 @@ def _resolve_history_context(
     prefetched_base_col: Optional[str],
     prefetched_denoise_spec: Optional[Any],
     denoise: Optional[DenoiseSpec],
-    cap_explicit_range: bool = False,
+    newest_only: bool = False,
 ) -> Tuple[pd.DataFrame, str, Optional[Any]]:
-    """Return the source DataFrame, active base column, and denoise spec used."""
+    """Return the source DataFrame, active base column, and denoise spec used.
+
+    A range without an end runs to the latest closed bar. ``newest_only`` takes the last
+    ``need`` bars of a range instead of all.
+    """
     if prefetched_df is not None:
         df = prefetched_df.copy()
-        if cap_explicit_range and len(df) > need:
+        if newest_only and len(df) > need:
             df = df.iloc[-int(need):].reset_index(drop=True)
         dn_spec_used = None
         if prefetched_denoise_spec:
@@ -411,12 +417,13 @@ def _resolve_history_context(
                 base_col = 'close_dn'
         return df, base_col, dn_spec_used
 
-    history_kwargs: Dict[str, Any] = {}
-    if start or end:
-        history_kwargs.update({"start": start, "end": end})
-    df = _fetch_history(symbol, timeframe, int(need), as_of, **history_kwargs)
-    if cap_explicit_range and len(df) > need:
-        df = df.iloc[-int(need):].reset_index(drop=True)
+    load = partial(_fetch_history, symbol, timeframe)
+    if not start:
+        df = load(int(need), as_of, **({"end": end} if end else {}))
+    elif newest_only:
+        df = load(int(need), start=start, end=end, range_selection="last_n")
+    else:
+        df, _ = history_with_warmup(load, int(need), 0, timeframe=timeframe, start=start, end=end)
     if len(df) < 3:
         raise ValueError("Not enough closed bars to compute forecast")
 
@@ -666,7 +673,7 @@ def build_training_spec(
         prefetched_base_col=prefetched_base_col,
         prefetched_denoise_spec=prefetched_denoise_spec,
         denoise=denoise,
-        cap_explicit_range=lookback is not None,
+        newest_only=lookback is not None,
     )
     if p.get("seasonality") is None and "time" in df.columns:
         seasonality = default_seasonality(timeframe, df["time"])
@@ -1750,7 +1757,7 @@ def forecast_engine(  # noqa: C901
                 prefetched_base_col=prefetched_base_col,
                 prefetched_denoise_spec=prefetched_denoise_spec,
                 denoise=denoise,
-                cap_explicit_range=lookback is not None,
+                newest_only=lookback is not None,
             )
         except ValueError as ex:
             return {"error": str(ex)}

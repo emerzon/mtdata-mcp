@@ -112,13 +112,17 @@ class Market:
     def next_bar(self, count: int = 1) -> None:
         self.closed += count
 
-    def __call__(self, symbol, timeframe, need, as_of=None, *, start=None, end=None, **_: Any) -> pd.DataFrame:
+    def __call__(
+        self, symbol, timeframe, need, as_of=None, *, start=None, end=None, range_selection=None, **_: Any,
+    ) -> pd.DataFrame:
         bars = self.bars.iloc[:self.closed]
         if as_of or end:
             bars = bars[bars["time"] + HOUR <= pd.Timestamp(as_of or end).timestamp()]
         if start:
-            return bars[bars["time"] >= pd.Timestamp(start).timestamp()].reset_index(drop=True)
-        return bars.iloc[-need:].reset_index(drop=True)
+            bars = bars[bars["time"] >= pd.Timestamp(start).timestamp()]
+        if not start or range_selection == "last_n":
+            bars = bars.iloc[-need:]
+        return bars.reset_index(drop=True)
 
 
 def training(method: str = "made_up", symbol: str = "EURUSD", **params: Any) -> TrainingSpec:
