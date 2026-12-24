@@ -278,23 +278,23 @@ mtdata-cli <command> [options]
 Three transports for AI clients and custom hosts:
 
 ```bash
-# SSE transport (default) — for browser/HTTP-based MCP clients
-mtdata-sse
-
 # stdio transport — for IDE integrations (Claude Desktop, VS Code, etc.)
 mtdata-stdio
 
-# Streamable HTTP transport
+# Streamable HTTP transport — for clients that connect to http://127.0.0.1:8000/mcp
 mtdata-streamable-http
+
+# SSE transport — for older clients, at http://127.0.0.1:8000/sse
+mtdata-sse
 ```
 
 After editable install, these entry points are available:
 
 | Entry Point | Transport | Usage |
 |-------------|-----------|-------|
-| `mtdata-sse` | SSE (default) | `mtdata-sse` |
 | `mtdata-stdio` | stdio | `mtdata-stdio` |
 | `mtdata-streamable-http` | Streamable HTTP | `mtdata-streamable-http` |
+| `mtdata-sse` | SSE, for older clients | `mtdata-sse` |
 | `mtdata-webapi` | Web API (FastAPI) | `mtdata-webapi` |
 | `mtdata-cli` | CLI | `mtdata-cli <command>` |
 
@@ -302,21 +302,8 @@ The published distribution name is **`mtdata-mcp`**. Use **`mtdata-cli`** (not
 `mtdata`) so this project does not collide with the unrelated
 [mtdata](https://pypi.org/project/mtdata/) CLI. The import remains `mtdata`.
 
-**MCP server environment variables:**
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `MCP_TRANSPORT` | `sse` | Transport mode: `sse`, `stdio`, `streamable-http` |
-| `FASTMCP_HOST` | `127.0.0.1` | Bind address |
-| `FASTMCP_ALLOW_REMOTE` | `0` | Set to `1` to allow non-loopback binds such as `0.0.0.0` |
-| `MCP_AUTH_TOKEN` | — | Bearer/API-key token for SSE and streamable HTTP. Required for non-loopback binds; recommended for every HTTP deployment. Not used by `stdio`. |
-| `MCP_ALLOWED_HOSTS` | — | External host patterns; required when using a wildcard remote bind |
-| `MCP_ALLOWED_ORIGINS` | — | Allowed HTTP Origin patterns for remote MCP clients |
-| `FASTMCP_PORT` | `8000` | Listen port |
-| `FASTMCP_MOUNT_PATH` | `/` | SSE base mount path or streamable-HTTP endpoint path |
-| `FASTMCP_SSE_PATH` | `/sse` | SSE event stream path |
-| `FASTMCP_MESSAGE_PATH` | `/message` | Message endpoint path |
-| `FASTMCP_LOG_LEVEL` | (default) | Logging level |
+Host, port, path and token of the two HTTP servers are
+[settings](ENV_VARS.md#mcp-server).
 
 **Claude Desktop configuration example** (`claude_desktop_config.json`):
 ```json

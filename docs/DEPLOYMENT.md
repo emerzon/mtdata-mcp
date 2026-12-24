@@ -28,12 +28,12 @@ Keep MT5 set to start on logon and log in automatically (or store credentials vi
 
 | Run this | Transport / interface | Use when |
 |----------|----------------------|----------|
-| `mtdata-sse` | MCP over SSE (HTTP) | Remote or browser-based MCP clients connect over the network (default MCP mode) |
-| `mtdata-streamable-http` | MCP over streamable HTTP | MCP clients that prefer streamable-HTTP |
+| `mtdata-streamable-http` | MCP over streamable HTTP | MCP clients connect by address, here `http://127.0.0.1:8000/mcp` |
+| `mtdata-sse` | MCP over SSE (HTTP) | The same for older clients that only know SSE, at `http://127.0.0.1:8000/sse` |
 | `mtdata-stdio` | MCP over stdio | An IDE/desktop client **spawns** the process itself (Claude Desktop, VS Code). **Not** a network service — do not daemonize it; see [SETUP.md](SETUP.md#mcp-server) |
 | `mtdata-webapi` | FastAPI REST + optional built Web UI | Apps, scripts, or the React UI call REST endpoints |
 
-`mtdata-stdio` is launched on demand by its client, so the rest of this guide targets the long-lived network services: **`mtdata-sse`**, **`mtdata-streamable-http`**, and **`mtdata-webapi`**.
+`mtdata-stdio` is launched on demand by its client, so the rest of this guide targets the long-lived network services: **`mtdata-streamable-http`**, **`mtdata-sse`**, and **`mtdata-webapi`**. The examples use the first one.
 
 ---
 
@@ -48,19 +48,19 @@ MT5_PASSWORD=your_password
 MT5_SERVER=YourBroker-Demo
 MT5_SERVER_TZ=America/New_York+7   # clock of the broker's server; fits most forex brokers
 
-# MCP server (SSE / streamable-HTTP)
-MCP_TRANSPORT=sse
-FASTMCP_HOST=127.0.0.1             # loopback only by default
+# MCP server
 FASTMCP_PORT=8000
-MCP_AUTH_TOKEN=change-me           # required for non-loopback binds; recommended always
-MCP_ALLOWED_HOSTS=mt5.example.com:* # required with a wildcard bind
-MCP_ALLOWED_ORIGINS=https://client.example.com:*
+MCP_AUTH_TOKEN=replace-with-a-long-random-secret
 
 # Web API (only if you run mtdata-webapi)
-WEBAPI_HOST=127.0.0.1
 WEBAPI_PORT=8001                   # use a different port if MCP already uses 8000
-WEBAPI_AUTH_TOKEN=change-me
-CORS_ORIGINS=http://127.0.0.1:5173,http://localhost:5173
+WEBAPI_AUTH_TOKEN=replace-with-another-long-random-secret
+```
+
+This command prints a token. Make one for each server:
+
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
 See [ENV_VARS.md](ENV_VARS.md#mcp-server) for every variable and its default. If you run the MCP server **and** the Web API at the same time, give them **different ports** (both default to `8000`).
@@ -73,8 +73,10 @@ Confirm it works interactively before turning it into a service:
 
 ```powershell
 # In your activated environment, with MT5 running and logged in:
-mtdata-sse                 # or: mtdata-streamable-http / mtdata-webapi
+mtdata-streamable-http     # or: mtdata-sse / mtdata-webapi
 ```
+
+The log names the settings file, the address for clients, and the host names under which they may ask.
 
 Then, from another terminal:
 
@@ -85,15 +87,17 @@ curl http://127.0.0.1:8001/health
 # The Web API reaches MetaTrader (HTTP 200, or 503 if not)
 curl http://127.0.0.1:8001/ready
 
-# MCP SSE endpoint is reachable (streams events; Ctrl+C to stop)
-$env:MCP_AUTH_TOKEN = "change-me"
-curl -N -H "Authorization: Bearer $env:MCP_AUTH_TOKEN" http://127.0.0.1:8000/sse
+# The MCP server runs, and it reaches MetaTrader
+curl http://127.0.0.1:8000/live
+curl http://127.0.0.1:8000/ready
+
+# It asks for the token (HTTP 401)
+curl -i http://127.0.0.1:8000/mcp
 ```
 
-Stop it with `Ctrl+C` once you've confirmed the endpoints respond. Clients may
-send the same token as `X-API-Key` instead of a bearer token. A `401` response
-without either header confirms that authentication is being enforced; it is not
-an SSE health failure.
+Then enter the address in your client, with the header
+`Authorization: Bearer <token>` or `X-API-Key: <token>`. Stop the server with
+`Ctrl+C`.
 
 ---
 
@@ -105,14 +109,14 @@ Task Scheduler and NSSM need an absolute command. If you installed into a conda 
 
 ```powershell
 # Resolve the absolute path to the entry point in the active environment
-(Get-Command mtdata-sse).Source
-# e.g. C:\Users\you\miniconda3\envs\mtdata\Scripts\mtdata-sse.exe
+(Get-Command mtdata-streamable-http).Source
+# e.g. C:\Users\you\miniconda3\envs\mtdata\Scripts\mtdata-streamable-http.exe
 ```
 
 You can also invoke through conda without activating first:
 
 ```powershell
-conda run -n mtdata mtdata-sse
+conda run -n mtdata mtdata-streamable-http
 ```
 
 ### Option A: Task Scheduler (recommended)
@@ -120,20 +124,20 @@ conda run -n mtdata mtdata-sse
 Task Scheduler can start mtdata **at logon in your desktop session**, which satisfies the [MT5 desktop-session caveat](#the-mt5-desktop-session-caveat-read-first). Create the task from an elevated PowerShell prompt:
 
 ```powershell
-$exe = (Get-Command mtdata-sse).Source
+$exe = (Get-Command mtdata-streamable-http).Source
 $action  = New-ScheduledTaskAction -Execute $exe -WorkingDirectory 'C:\Users\you\Documents\Code\mtdata'
 $trigger = New-ScheduledTaskTrigger -AtLogOn
 # Restart if it exits, and keep it running:
 $settings = New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
     -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
-Register-ScheduledTask -TaskName 'mtdata-sse' -Action $action -Trigger $trigger -Settings $settings `
-    -RunLevel Limited -Description 'mtdata MCP SSE server'
+Register-ScheduledTask -TaskName 'mtdata-mcp' -Action $action -Trigger $trigger -Settings $settings `
+    -RunLevel Limited -Description 'mtdata MCP server'
 ```
 
 Notes:
 - Use **"Run only when user is logged on"** (the default for an interactive trigger) so the task shares the desktop session with MT5.
 - A source checkout finds its `.env` from any working directory. For an installed package, set `WorkingDirectory` to the folder with your `.env`, or name the file in `MTDATA_ENV_FILE`. The server logs which file it read.
-- To start it immediately without logging off: `Start-ScheduledTask -TaskName 'mtdata-sse'`.
+- To start it immediately without logging off: `Start-ScheduledTask -TaskName 'mtdata-mcp'`.
 - Repeat with `mtdata-webapi` (and a different port) if you also need the REST API.
 
 ### Option B: NSSM (true Windows service)
@@ -142,20 +146,20 @@ Notes:
 
 ```powershell
 # Install (adjust the path to the resolved entry point)
-nssm install mtdata-sse "C:\Users\you\miniconda3\envs\mtdata\Scripts\mtdata-sse.exe"
-nssm set mtdata-sse AppDirectory "C:\Users\you\Documents\Code\mtdata"
+nssm install mtdata-mcp "C:\Users\you\miniconda3\envs\mtdata\Scripts\mtdata-streamable-http.exe"
+nssm set mtdata-mcp AppDirectory "C:\Users\you\Documents\Code\mtdata"
 
 # CRITICAL: run as the interactive user that owns the MT5 terminal (not LocalSystem)
-nssm set mtdata-sse ObjectName ".\your-windows-user" "your-windows-password"
+nssm set mtdata-mcp ObjectName ".\your-windows-user" "your-windows-password"
 
 # Log stdout/stderr to files
-nssm set mtdata-sse AppStdout "C:\Users\you\Documents\Code\mtdata\logs\mtdata-sse.out.log"
-nssm set mtdata-sse AppStderr "C:\Users\you\Documents\Code\mtdata\logs\mtdata-sse.err.log"
+nssm set mtdata-mcp AppStdout "C:\Users\you\Documents\Code\mtdata\logs\mtdata-mcp.out.log"
+nssm set mtdata-mcp AppStderr "C:\Users\you\Documents\Code\mtdata\logs\mtdata-mcp.err.log"
 
-nssm start mtdata-sse
+nssm start mtdata-mcp
 ```
 
-Remove later with `nssm stop mtdata-sse` then `nssm remove mtdata-sse confirm`.
+Remove later with `nssm stop mtdata-mcp` then `nssm remove mtdata-mcp confirm`.
 
 ---
 
@@ -165,10 +169,8 @@ Remove later with `nssm stop mtdata-sse` then `nssm remove mtdata-sse confirm`.
 |---------|-------|------------------|
 | `mtdata-webapi` | `GET http://<host>:<port>/health` | `{"service":"mtdata-webui","status":"ok"}` |
 | `mtdata-webapi` | `GET http://<host>:<port>/ready` | `200` when the terminal runs and is connected to the broker; `503` otherwise |
-| `mtdata-sse` | `GET http://<host>:<port>/live` | `200` while the MCP process can serve HTTP requests |
-| `mtdata-sse` | `GET http://<host>:<port>/ready` | `200` when the terminal runs and is connected to the broker; `503` otherwise |
-| `mtdata-streamable-http` | `GET http://<host>:<port>/live` | `200` while the MCP process can serve HTTP requests |
-| `mtdata-streamable-http` | `GET http://<host>:<port>/ready` | `200` when the terminal runs and is connected to the broker; `503` otherwise |
+| MCP server | `GET http://<host>:<port>/live` | `200` while the MCP process can serve HTTP requests |
+| MCP server | `GET http://<host>:<port>/ready` | `200` when the terminal runs and is connected to the broker; `503` otherwise |
 
 The Web API's `/health` and `/ready` routes are also served under `/api` and
 `/api/v1`. Use `/ready` when a probe should fail because the MT5 terminal is
@@ -179,9 +181,39 @@ protocol endpoint.
 
 ---
 
+## Clients on other computers
+
+The servers speak plain HTTP, so the token and your orders would cross the
+network in clear text. Leave them on `127.0.0.1` and use one of these ways:
+
+- **SSH tunnel**, for yourself. Run this on the other computer, and enter
+  `http://127.0.0.1:8000/mcp` there. No setting of mtdata changes.
+
+  ```bash
+  ssh -N -L 8000:127.0.0.1:8000 you@mt5-computer
+  ```
+
+- **A proxy with TLS** on the MetaTrader computer, such as Caddy. Clients enter
+  `https://mt5.example.com/mcp`. Set `MCP_AUTH_TOKEN`, and
+  `MCP_ALLOWED_HOSTS=mt5.example.com:*` so that the server accepts the name.
+
+  ```text
+  mt5.example.com {
+      reverse_proxy 127.0.0.1:8000
+  }
+  ```
+
+In a network that you trust, the server can also listen itself. It then needs
+`FASTMCP_HOST=0.0.0.0`, `FASTMCP_ALLOW_REMOTE=1`, `MCP_ALLOWED_HOSTS` with the
+name or IP address of this computer (`192.168.1.10:*`), and a token of at least
+24 characters.
+
+---
+
 ## Security hardening
 
 - **Stay on loopback** (`127.0.0.1`) unless you truly need remote access. Non-loopback binds require `FASTMCP_ALLOW_REMOTE=1` / `WEBAPI_ALLOW_REMOTE=1` **and** an auth token.
+- **Know who gets in** — without `MCP_AUTH_TOKEN`, every program on the computer can send real orders over MCP. [This table](MCP.md#which-entry-point) compares the ways in.
 - **Always set a token** — `MCP_AUTH_TOKEN` (SSE/streamable-HTTP) and `WEBAPI_AUTH_TOKEN` (Web API). Clients then send `Authorization: Bearer <token>` or `X-API-Key: <token>`. Web API calls that can change something, such as orders and trainings, accept the Bearer form only. A few addresses stay [open without a token](WEB_API.md#open-without-a-token).
 - For the bundled Web UI, enter `WEBAPI_AUTH_TOKEN` through the toolbar's **Auth** control. The value remains in memory for that tab only and is not persisted.
 - **Pin CORS** — set `CORS_ORIGINS` to explicit origins. A wildcard `*` is rejected when credentials are enabled.
@@ -192,7 +224,7 @@ protocol endpoint.
 
 ## Logging
 
-- The servers log to stdout/stderr; capture it via the scheduler action, NSSM (`AppStdout`/`AppStderr`), or a redirect wrapper (`mtdata-sse *> logs\mtdata-sse.log`).
+- The servers log to stdout/stderr; capture it via the scheduler action, NSSM (`AppStdout`/`AppStderr`), or a redirect wrapper (`mtdata-streamable-http *> logs\mtdata-mcp.log`).
 - Control MCP verbosity with `FASTMCP_LOG_LEVEL` (e.g. `DEBUG`, `INFO`).
 - Stored forecast models and the list of trainings are under `~/.mtdata/` (see [ENV_VARS.md](ENV_VARS.md#async-training--model-store)) and survive a restart. A training that is still running ends with its server, so start it again afterwards.
 

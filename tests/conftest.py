@@ -40,6 +40,9 @@ for _name, _file in {
     "XDG_CACHE_HOME": "cache",
 }.items():
     os.environ[_name] = str(_PRIVATE / _file)
+# Nor do tests depend on the servers that the user of this computer has set up.
+for _name in [name for name in os.environ if name.startswith(("FASTMCP_", "MCP_", "WEBAPI_"))]:
+    del os.environ[_name]
 
 
 _send_request = HTTPAdapter.send

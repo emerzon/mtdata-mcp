@@ -10,7 +10,9 @@ If you only skim one trading doc, make it this one. The `trade_*` tools send **r
 > requires a configured `WEBAPI_AUTH_TOKEN` and matching Bearer header for
 > every mutation-capable tool call, including previews. It additionally
 > requires `"confirm": true` when `arguments` set `"dry_run": false` (an
-> omitted `dry_run` is still a preview and does not need confirm). Use a
+> omitted `dry_run` is still a preview and does not need confirm).
+> [MCP asks for neither](MCP.md#which-entry-point), over HTTP only for
+> `MCP_AUTH_TOKEN` if you set one. Use a
 > **demo account** until you trust your setup — mtdata
 > has no separate paper-trading mode. `trade_idea_compose` is stricter: it is
 > preview-only and has no live-send flag.

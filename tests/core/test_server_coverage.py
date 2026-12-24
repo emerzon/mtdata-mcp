@@ -23,47 +23,6 @@ from pydantic import BaseModel
 # ── bootstrap.runtime ─────────────────────────────────────────────────────
 
 class TestMcpRuntimeSettings:
-    def test_load_defaults(self, monkeypatch):
-        from mtdata.bootstrap.runtime import load_mcp_runtime_settings
-
-        monkeypatch.delenv("MCP_TRANSPORT", raising=False)
-        monkeypatch.delenv("FASTMCP_HOST", raising=False)
-        monkeypatch.delenv("FASTMCP_ALLOW_REMOTE", raising=False)
-        monkeypatch.delenv("FASTMCP_PORT", raising=False)
-        settings = load_mcp_runtime_settings()
-
-        assert settings.transport == "sse"
-        assert settings.host == "127.0.0.1"
-        assert settings.port == 8000
-
-    def test_load_from_env(self, monkeypatch):
-        from mtdata.bootstrap.runtime import load_mcp_runtime_settings
-
-        monkeypatch.setenv("MCP_TRANSPORT", "streamable-http")
-        monkeypatch.setenv("FASTMCP_HOST", "1.2.3.4")
-        monkeypatch.setenv("FASTMCP_ALLOW_REMOTE", "1")
-        monkeypatch.setenv("MCP_AUTH_TOKEN", "secret-token")
-        monkeypatch.setenv("FASTMCP_PORT", "9999")
-        monkeypatch.setenv("FASTMCP_LOG_LEVEL", "DEBUG")
-        monkeypatch.setenv("FASTMCP_MOUNT_PATH", "/api")
-        settings = load_mcp_runtime_settings()
-
-        assert settings.transport == "streamable-http"
-        assert settings.host == "1.2.3.4"
-        assert settings.port == 9999
-        assert settings.log_level == "DEBUG"
-        assert settings.mount_path == "/api"
-        assert settings.auth_token == "secret-token"
-
-    def test_invalid_transport_falls_back(self, monkeypatch):
-        from mtdata.bootstrap.runtime import load_mcp_runtime_settings
-
-        monkeypatch.setenv("MCP_TRANSPORT", "grpc")
-        monkeypatch.delenv("FASTMCP_HOST", raising=False)
-        monkeypatch.delenv("FASTMCP_ALLOW_REMOTE", raising=False)
-        settings = load_mcp_runtime_settings()
-        assert settings.transport == "sse"
-
     def test_non_loopback_host_requires_auth_token(self, monkeypatch):
         from mtdata.bootstrap.runtime import load_mcp_runtime_settings
 
@@ -87,115 +46,18 @@ class TestMcpRuntimeSettings:
 
         monkeypatch.setenv("FASTMCP_HOST", "0.0.0.0")
         monkeypatch.delenv("FASTMCP_ALLOW_REMOTE", raising=False)
-        settings = load_mcp_runtime_settings(transport_override="stdio")
-
-        assert settings.transport == "stdio"
-        assert settings.host == "0.0.0.0"
+        assert load_mcp_runtime_settings("stdio").transport == "stdio"
 
     def test_wildcard_remote_bind_requires_allowed_hosts(self, monkeypatch):
         from mtdata.bootstrap.runtime import load_mcp_runtime_settings
 
         monkeypatch.setenv("FASTMCP_HOST", "0.0.0.0")
         monkeypatch.setenv("FASTMCP_ALLOW_REMOTE", "1")
-        monkeypatch.setenv("MCP_AUTH_TOKEN", "remote-secret")
+        monkeypatch.setenv("MCP_AUTH_TOKEN", "remote-secret-of-this-test")
         monkeypatch.delenv("MCP_ALLOWED_HOSTS", raising=False)
 
         with pytest.raises(ValueError, match="MCP_ALLOWED_HOSTS"):
             load_mcp_runtime_settings()
-
-    def test_remote_transport_security_uses_operator_allowlists(self, monkeypatch):
-        from mtdata.bootstrap.runtime import (
-            apply_mcp_runtime_settings,
-            load_mcp_runtime_settings,
-        )
-
-        monkeypatch.setenv("FASTMCP_HOST", "0.0.0.0")
-        monkeypatch.setenv("FASTMCP_ALLOW_REMOTE", "1")
-        monkeypatch.setenv("MCP_AUTH_TOKEN", "remote-secret")
-        monkeypatch.setenv("MCP_ALLOWED_HOSTS", "mt5.example.test:*,192.0.2.10:*")
-        monkeypatch.setenv("MCP_ALLOWED_ORIGINS", "https://client.example.test")
-        settings = load_mcp_runtime_settings()
-        mcp = MagicMock()
-        mcp.settings = MagicMock()
-
-        apply_mcp_runtime_settings(mcp, settings)
-
-        security = mcp.settings.transport_security
-        assert security.enable_dns_rebinding_protection is True
-        assert security.allowed_hosts == ["mt5.example.test:*", "192.0.2.10:*"]
-        assert security.allowed_origins == ["https://client.example.test"]
-
-    def test_apply_to_mcp_settings(self):
-        from mtdata.bootstrap.runtime import (
-            McpRuntimeSettings,
-            apply_mcp_runtime_settings,
-        )
-
-        mcp = MagicMock()
-        mcp.settings = MagicMock()
-        apply_mcp_runtime_settings(
-            mcp,
-            McpRuntimeSettings(
-                transport="stdio",
-                host="127.0.0.1",
-                port=9000,
-                log_level="WARNING",
-                mount_path="/x",
-                sse_path="/events",
-                message_path="/message",
-            ),
-        )
-
-        assert mcp.settings.host == "127.0.0.1"
-        assert mcp.settings.port == 9000
-        assert mcp.settings.log_level == "WARNING"
-        assert mcp.settings.mount_path == "/x"
-        assert mcp.settings.sse_path == "/events"
-        assert mcp.settings.message_path == "/message"
-
-    def test_apply_mount_path_to_streamable_http_endpoint(self):
-        from mtdata.bootstrap.runtime import (
-            McpRuntimeSettings,
-            apply_mcp_runtime_settings,
-        )
-
-        mcp = MagicMock()
-        mcp.settings = MagicMock()
-        apply_mcp_runtime_settings(
-            mcp,
-            McpRuntimeSettings(
-                transport="streamable-http",
-                mount_path="/mtdata",
-            ),
-        )
-
-        assert mcp.settings.streamable_http_path == "/mtdata"
-
-    def test_mcp_auth_factory_fails_closed_when_middleware_attach_fails(self):
-        from mtdata.bootstrap.runtime import _install_mcp_bearer_auth
-
-        app = MagicMock()
-        app.add_middleware.side_effect = TypeError("unsupported app")
-        mcp = MagicMock()
-        mcp._mtdata_auth_installed = False
-        mcp.sse_app = MagicMock(return_value=app)
-        mcp.streamable_http_app = None
-
-        _install_mcp_bearer_auth(mcp, "secret-token")
-
-        with pytest.raises(RuntimeError, match="required MCP authentication"):
-            mcp.sse_app()
-
-    def test_mcp_auth_install_requires_http_app_factory(self):
-        from mtdata.bootstrap.runtime import _install_mcp_bearer_auth
-
-        mcp = MagicMock()
-        mcp._mtdata_auth_installed = False
-        mcp.sse_app = None
-        mcp.streamable_http_app = None
-
-        with pytest.raises(RuntimeError, match="no HTTP app factory"):
-            _install_mcp_bearer_auth(mcp, "secret-token")
 
 
 class TestWebApiRuntimeSettings:
@@ -213,11 +75,11 @@ class TestWebApiRuntimeSettings:
 
         monkeypatch.setenv("WEBAPI_HOST", "0.0.0.0")
         monkeypatch.setenv("WEBAPI_ALLOW_REMOTE", "1")
-        monkeypatch.setenv("WEBAPI_AUTH_TOKEN", "secret")
+        monkeypatch.setenv("WEBAPI_AUTH_TOKEN", "remote-secret-of-this-test")
         settings = load_web_api_runtime_settings()
 
         assert settings.host == "0.0.0.0"
-        assert settings.auth_token == "secret"
+        assert settings.auth_token == "remote-secret-of-this-test"
 
     def test_cors_wildcard_is_rejected(self, monkeypatch):
         from mtdata.bootstrap.runtime import load_web_api_runtime_settings
@@ -688,67 +550,6 @@ class TestRuntimeHelpers:
         fn.__annotations__ = None  # type: ignore
         ann = get_runtime_annotations(fn)
         assert ann == {} or ann is None or isinstance(ann, dict)
-
-
-# ── _resolve_transport ────────────────────────────────────────────────────
-
-class TestResolveTransport:
-
-    def _call(self, default="sse"):
-        from mtdata.core.server import load_mcp_runtime_settings
-        runtime = load_mcp_runtime_settings(default_transport=default)
-        mount_path = runtime.mount_path if runtime.transport == "sse" and runtime.mount_path not in ("", "/") else None
-        return runtime.transport, mount_path
-
-    def test_default_sse(self, monkeypatch):
-        monkeypatch.delenv("MCP_TRANSPORT", raising=False)
-        monkeypatch.delenv("FASTMCP_HOST", raising=False)
-        monkeypatch.delenv("FASTMCP_ALLOW_REMOTE", raising=False)
-        monkeypatch.delenv("FASTMCP_MOUNT_PATH", raising=False)
-        t, mp = self._call()
-        assert t == "sse"
-        assert mp is None
-
-    def test_env_stdio(self, monkeypatch):
-        monkeypatch.setenv("MCP_TRANSPORT", "stdio")
-        monkeypatch.delenv("FASTMCP_HOST", raising=False)
-        monkeypatch.delenv("FASTMCP_ALLOW_REMOTE", raising=False)
-        monkeypatch.delenv("FASTMCP_MOUNT_PATH", raising=False)
-        t, mp = self._call()
-        assert t == "stdio"
-
-    def test_env_stdio_ignores_remote_bind_guard(self, monkeypatch):
-        monkeypatch.setenv("MCP_TRANSPORT", "stdio")
-        monkeypatch.setenv("FASTMCP_HOST", "0.0.0.0")
-        monkeypatch.delenv("FASTMCP_ALLOW_REMOTE", raising=False)
-        monkeypatch.delenv("FASTMCP_MOUNT_PATH", raising=False)
-        t, mp = self._call()
-        assert t == "stdio"
-        assert mp is None
-
-    def test_env_streamable_http(self, monkeypatch):
-        monkeypatch.setenv("MCP_TRANSPORT", "streamable-http")
-        monkeypatch.delenv("FASTMCP_HOST", raising=False)
-        monkeypatch.delenv("FASTMCP_ALLOW_REMOTE", raising=False)
-        monkeypatch.delenv("FASTMCP_MOUNT_PATH", raising=False)
-        t, _ = self._call()
-        assert t == "streamable-http"
-
-    def test_invalid_falls_back_to_default(self, monkeypatch):
-        monkeypatch.setenv("MCP_TRANSPORT", "grpc")
-        monkeypatch.delenv("FASTMCP_HOST", raising=False)
-        monkeypatch.delenv("FASTMCP_ALLOW_REMOTE", raising=False)
-        monkeypatch.delenv("FASTMCP_MOUNT_PATH", raising=False)
-        t, _ = self._call()
-        assert t == "sse"
-
-    def test_mount_path_returned(self, monkeypatch):
-        monkeypatch.setenv("MCP_TRANSPORT", "sse")
-        monkeypatch.delenv("FASTMCP_HOST", raising=False)
-        monkeypatch.delenv("FASTMCP_ALLOW_REMOTE", raising=False)
-        monkeypatch.setenv("FASTMCP_MOUNT_PATH", "/mcp")
-        _, mp = self._call()
-        assert mp == "/mcp"
 
 
 # ── get_tool_registry / get_tool_functions ────────────────────────────────
@@ -1535,54 +1336,6 @@ class TestJoblibCpuCacheWarmup:
 
 class TestMainEntryPoints:
 
-    @pytest.fixture(autouse=True)
-    def _mock_joblib_cpu_cache_warmup(self):
-        with patch(
-            "mtdata.core.server._warm_windows_joblib_cpu_cache"
-        ) as mock_warmup:
-            self.mock_joblib_cpu_cache_warmup = mock_warmup
-            yield
-
-    @patch("mtdata.core.server.bootstrap_tools")
-    @patch("mtdata.core.server.mcp")
-    def test_main_invokes_run(self, mock_mcp, mock_bootstrap, monkeypatch):
-        monkeypatch.delenv("MCP_TRANSPORT", raising=False)
-        monkeypatch.delenv("FASTMCP_HOST", raising=False)
-        monkeypatch.delenv("FASTMCP_ALLOW_REMOTE", raising=False)
-        mock_mcp.settings = MagicMock()
-        mock_mcp.settings.host = "0.0.0.0"
-        mock_mcp.settings.log_level = "INFO"
-        mock_mcp.settings.mount_path = "/"
-        mock_mcp.settings.port = 8000
-        mock_mcp.settings.sse_path = "/sse"
-        mock_mcp.settings.message_path = "/message"
-        mock_mcp.run = MagicMock()
-        from mtdata.core.server import main
-        main()
-        self.mock_joblib_cpu_cache_warmup.assert_called_once_with()
-        mock_mcp.run.assert_called_once()
-
-    @patch("mtdata.core.server._run_prefixed_sse")
-    @patch("mtdata.core.server.bootstrap_tools")
-    @patch("mtdata.core.server.mcp")
-    def test_main_mounts_prefixed_sse_app(
-        self,
-        mock_mcp,
-        mock_bootstrap,
-        mock_run_prefixed_sse,
-    ):
-        from mtdata.bootstrap.runtime import McpRuntimeSettings
-        from mtdata.core.server import main
-
-        runtime = McpRuntimeSettings(transport="sse", mount_path="/mtdata")
-        mock_mcp.settings = MagicMock()
-        mock_mcp.run = MagicMock()
-
-        main(runtime_settings=runtime)
-
-        mock_run_prefixed_sse.assert_called_once_with(runtime)
-        mock_mcp.run.assert_not_called()
-
     @patch("mtdata.core.server.main")
     def test_main_stdio_forces_transport(self, mock_main, monkeypatch):
         from mtdata.core.server import main_stdio
@@ -1602,81 +1355,21 @@ class TestMainEntryPoints:
         mock_main.assert_called_once_with(transport="streamable-http")
 
     @patch("mtdata.core.server.bootstrap_tools")
-    @patch("mtdata.core.server.mcp")
-    def test_main_no_settings(self, mock_mcp, mock_bootstrap, monkeypatch):
-        monkeypatch.delenv("MCP_TRANSPORT", raising=False)
-        monkeypatch.delenv("FASTMCP_HOST", raising=False)
-        monkeypatch.delenv("FASTMCP_ALLOW_REMOTE", raising=False)
-        mock_mcp.settings = None
-        mock_mcp.run = MagicMock()
-        from mtdata.core.server import main
-        main()
-        mock_mcp.run.assert_called_once()
-        mock_bootstrap.assert_called_once()
-        mock_bootstrap.assert_called_once()
-
-    @patch("mtdata.core.server.bootstrap_tools")
-    @patch("mtdata.core.server.mcp")
-    def test_main_no_run_fn(self, mock_mcp, mock_bootstrap, monkeypatch):
-        monkeypatch.delenv("MCP_TRANSPORT", raising=False)
-        monkeypatch.delenv("FASTMCP_HOST", raising=False)
-        monkeypatch.delenv("FASTMCP_ALLOW_REMOTE", raising=False)
-        mock_mcp.settings = None
-        mock_mcp.run = None
-        from mtdata.core.server import main
-        main()  # should not raise
-        mock_bootstrap.assert_called_once()
-
-    @patch("mtdata.core.server.bootstrap_tools")
-    @patch("mtdata.core.server.mcp")
-    def test_main_remote_bind_requires_explicit_opt_in(self, mock_mcp, mock_bootstrap, monkeypatch):
-        monkeypatch.delenv("MCP_TRANSPORT", raising=False)
+    @patch("uvicorn.run")
+    def test_main_remote_bind_requires_explicit_opt_in(self, mock_run, mock_bootstrap, monkeypatch):
         monkeypatch.setenv("FASTMCP_HOST", "0.0.0.0")
         monkeypatch.setenv("MCP_AUTH_TOKEN", "remote-secret")
         monkeypatch.delenv("FASTMCP_ALLOW_REMOTE", raising=False)
-        mock_mcp.settings = None
-        mock_mcp.run = MagicMock()
         from mtdata.core.server import main
 
         with pytest.raises(SystemExit, match="FASTMCP_ALLOW_REMOTE"):
             main()
 
         mock_bootstrap.assert_not_called()
-        mock_mcp.run.assert_not_called()
+        mock_run.assert_not_called()
 
 
 class TestMcpHttpProbes:
-    def test_fastmcp_http_apps_include_probe_routes(self):
-        from mtdata.core import server
-
-        for app in (server.mcp.sse_app(), server.mcp.streamable_http_app()):
-            paths = {getattr(route, "path", None) for route in app.routes}
-            assert {"/live", "/ready"} <= paths
-
-    def test_http_auth_keeps_root_probes_open(self):
-        from starlette.testclient import TestClient
-
-        from mtdata.bootstrap.runtime import _install_mcp_bearer_auth
-        from mtdata.core import server
-
-        class AppFactory:
-            _mtdata_auth_installed = False
-
-            @staticmethod
-            def sse_app():
-                return server.mcp.sse_app()
-
-        factory = AppFactory()
-        _install_mcp_bearer_auth(factory, "secret-token")
-
-        with (
-            patch.object(server, "mt5_connection_error", return_value=None),
-            TestClient(factory.sse_app()) as client,
-        ):
-            assert client.get("/live").status_code == 200
-            assert client.get("/ready").status_code == 200
-            assert client.get("/sse").status_code == 401
-
     def test_readiness_payload_reports_connected(self):
         from mtdata.core import server
 
@@ -1712,33 +1405,6 @@ class TestMcpHttpProbes:
             "error_code": "mt5_connection_error",
         }
 
-    def test_prefixed_sse_keeps_probes_at_server_root(self):
-        from starlette.testclient import TestClient
-
-        from mtdata.bootstrap.runtime import McpRuntimeSettings
-        from mtdata.core import server
-
-        captured = {}
-
-        def capture_app(app, **_kwargs):
-            captured["app"] = app
-
-        runtime = McpRuntimeSettings(transport="sse", mount_path="/mtdata")
-        with (
-            patch.object(server.mcp, "sse_app", return_value=MagicMock()),
-            patch("uvicorn.run", side_effect=capture_app),
-        ):
-            server._run_prefixed_sse(runtime)
-
-        with (
-            patch.object(server, "mt5_connection_error", return_value=None),
-            TestClient(captured["app"]) as client,
-        ):
-            assert client.get("/live").status_code == 200
-            ready = client.get("/ready")
-
-        assert ready.status_code == 200
-        assert ready.json()["ready"] is True
 
 # ── mcp instance ──────────────────────────────────────────────────────────
 

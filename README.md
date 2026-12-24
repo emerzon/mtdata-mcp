@@ -103,7 +103,7 @@ For method-level detail, see [docs/FORECAST.md](docs/FORECAST.md) and [docs/fore
 | Surface | Entry point | Good for |
 |---------|-------------|----------|
 | **CLI** | `mtdata-cli` | Scripts, exploration, copy-paste workflows |
-| **MCP** | `mtdata-stdio` / `mtdata-sse` / `mtdata-streamable-http` | Agent tool use (Claude, Cursor, custom clients) |
+| **MCP** | `mtdata-stdio` / `mtdata-streamable-http` / `mtdata-sse` | Agent tool use (Claude, Cursor, custom clients) |
 | **Web UI + API** | `mtdata-webapi` | Chart workspace at `/app`, REST for apps and notebooks |
 
 All three are first-class delivery surfaces. Pick CLI, MCP, or Web UI for the same research stack.

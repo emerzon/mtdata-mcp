@@ -14,7 +14,6 @@ from mtdata.core import server
 
 server.mcp = FastMCP("test")
 server.bootstrap_tools = server._warm_windows_joblib_cpu_cache = lambda: None
-server.apply_mcp_runtime_settings = lambda *_: None
 
 @server.mcp.tool()
 def noisy() -> str:

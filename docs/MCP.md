@@ -35,13 +35,22 @@ A good first prompt:
 
 ## Which entry point?
 
-| You want… | Run | Typical client |
-|-----------|-----|----------------|
-| The assistant **starts** mtdata itself (IDE / desktop app) | `mtdata-stdio` | Claude Desktop, Cursor, VS Code |
-| A long-lived server the client connects to over HTTP | `mtdata-sse` (default) or `mtdata-streamable-http` | Remote or browser MCP clients |
+| You want… | Run | Address to enter |
+|-----------|-----|------------------|
+| The assistant **starts** mtdata itself (Claude Desktop, Cursor, VS Code) | `mtdata-stdio` | none, only the command |
+| A long-lived server the client connects to over HTTP | `mtdata-streamable-http` | `http://127.0.0.1:8000/mcp` |
+| The same for older clients that only know SSE | `mtdata-sse` | `http://127.0.0.1:8000/sse` |
 
 `mtdata-stdio` should **not** be installed as a Windows service. The client
 spawns it. For a background HTTP server, see [DEPLOYMENT.md](DEPLOYMENT.md).
+
+They differ in who can use the tools, and in what a real order needs:
+
+| Way in | Who gets in | Previews | Real orders |
+|--------|-------------|----------|-------------|
+| `mtdata-stdio` | Only the program that started it | Always possible | `dry_run=false` |
+| MCP over HTTP | Every program on the computer. With `MCP_AUTH_TOKEN`, only those that send the token | Always possible | `dry_run=false` |
+| [Web API](WEB_API.md) | Every program on the computer, but orders and previews need `WEBAPI_AUTH_TOKEN` | Token | Token, `dry_run=false` and `confirm=true` |
 
 ---
 
@@ -77,10 +86,11 @@ See [where the settings come from](ENV_VARS.md#where-the-settings-come-from).
 
 ## Other MCP clients
 
-Point the client at `mtdata-stdio` the same way, or start `mtdata-sse` and use
-the host/port from your `.env` (`FASTMCP_HOST`, `FASTMCP_PORT`). Bind to
-`127.0.0.1` unless you have set an auth token and understand
-[remote bind rules](ENV_VARS.md#mcp-server).
+Point the client at `mtdata-stdio` the same way, or start
+`mtdata-streamable-http` and enter its address. The server prints the address
+when it starts; port and path can be changed [in the settings](ENV_VARS.md#mcp-server).
+Clients on other computers need a token and
+[some preparation](DEPLOYMENT.md#clients-on-other-computers).
 
 ---
 

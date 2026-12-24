@@ -53,6 +53,15 @@ User tour: [WEBUI.md](WEBUI.md).
 
 ## Connection Issues
 
+### The MCP server refuses clients over HTTP
+
+| Answer | What to do |
+|--------|------------|
+| 401 | Send the token of `MCP_AUTH_TOKEN` as `Authorization: Bearer <token>`. |
+| 404 | The address ends in `/mcp` for `mtdata-streamable-http` and in `/sse` for `mtdata-sse`. |
+| 421 `Invalid Host header` | Add the name that the client uses to [`MCP_ALLOWED_HOSTS`](ENV_VARS.md#mcp-server). |
+| 403 `Invalid Origin header` | Add the address of the web page to `MCP_ALLOWED_ORIGINS`. |
+
 ### "Could not connect to MT5" or Empty Data
 
 **Checklist:**

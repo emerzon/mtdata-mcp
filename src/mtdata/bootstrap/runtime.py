@@ -4,18 +4,11 @@ import hmac
 import os
 from dataclasses import dataclass
 from ipaddress import ip_address
-from typing import Any, Literal, Optional
+from typing import Literal, Optional
 
 from .env import get_bool_env, get_csv_env, get_int_env
 
 TransportLiteral = Literal["stdio", "sse", "streamable-http"]
-
-
-def _normalize_transport(value: Optional[str], *, default: TransportLiteral = "sse") -> TransportLiteral:
-    candidate = str(value or default).strip().lower()
-    if candidate not in ("stdio", "sse", "streamable-http"):
-        return default
-    return candidate  # type: ignore[return-value]
 
 
 def is_loopback_host(value: Optional[str]) -> bool:
@@ -41,11 +34,21 @@ def _require_explicit_remote_bind(host: str, *, allow_remote: bool, host_env: st
     )
 
 
-def _token_from_env(name: str) -> Optional[str]:
+def easy_to_guess(token: Optional[str]) -> bool:
+    """Tell whether there is no token, a short one, or an example from the documentation."""
+    return not token or len(token) < 24 or token.startswith("replace-with-")
+
+
+def _token_from_env(name: str, *, host: str) -> Optional[str]:
     token = str(os.getenv(name) or "").strip()
     if not token.isascii():
         raise ValueError(
             f"{name} may only have ASCII letters, digits and signs. HTTP headers do not carry others reliably."
+        )
+    if easy_to_guess(token) and not is_loopback_host(host):
+        raise ValueError(
+            f"{name} must be a secret of at least 24 characters, because other computers can connect to {host}. "
+            'Create one with: python -c "import secrets; print(secrets.token_urlsafe(32))"'
         )
     return token or None
 
@@ -65,14 +68,12 @@ def _validate_cors_origins(origins: tuple[str, ...]) -> tuple[str, ...]:
 
 @dataclass(frozen=True)
 class McpRuntimeSettings:
-    transport: TransportLiteral = "sse"
+    transport: TransportLiteral
+    log_level: str = "INFO"
     host: str = "127.0.0.1"
     port: int = 8000
-    log_level: str = "INFO"
-    mount_path: str = "/"
-    sse_path: str = "/sse"
-    message_path: str = "/message"
-    allow_remote: bool = False
+    path: str = "/mcp"  # The address that a client is given, after host and port.
+    message_path: str = "/message/"  # Only for SSE. The server tells it to the client.
     auth_token: Optional[str] = None
     allowed_hosts: tuple[str, ...] = ()
     allowed_origins: tuple[str, ...] = ()
@@ -88,53 +89,52 @@ class WebApiRuntimeSettings:
     allow_remote: bool = False
 
 
-def load_mcp_runtime_settings(
-    *,
-    transport_override: Optional[str] = None,
-    default_transport: TransportLiteral = "sse",
-) -> McpRuntimeSettings:
-    transport = _normalize_transport(transport_override or os.getenv("MCP_TRANSPORT"), default=default_transport)
-    allow_remote = get_bool_env("FASTMCP_ALLOW_REMOTE", False)
-    host = (os.getenv("FASTMCP_HOST", "127.0.0.1").strip() or "127.0.0.1")
-    if transport != "stdio":
-        host = _require_explicit_remote_bind(
-            host,
-            allow_remote=allow_remote,
-            host_env="FASTMCP_HOST",
-            allow_remote_env="FASTMCP_ALLOW_REMOTE",
-        )
-    # Over stdio nobody sends a token, so a wrong one does not stop the server.
-    auth_token = _token_from_env("MCP_AUTH_TOKEN") if transport != "stdio" else None
-    if transport != "stdio" and not is_loopback_host(host) and not auth_token:
-        raise ValueError(
-            "MCP_AUTH_TOKEN is required for non-loopback FASTMCP_HOST values "
-            "(SSE/streamable-HTTP expose trading tools)."
-        )
+def _path_from_env(name: str, default: str) -> str:
+    """Read a path, which may be written without the slash at its start or with one at its end."""
+    return "/" + (os.getenv(name, "").strip() or default).strip("/")
+
+
+def load_mcp_runtime_settings(transport: TransportLiteral = "streamable-http") -> McpRuntimeSettings:
+    log_level = os.getenv("FASTMCP_LOG_LEVEL", "").strip() or "INFO"
+    if transport == "stdio":  # Nobody connects to it, so wrong settings for HTTP do not stop it.
+        return McpRuntimeSettings(transport, log_level)
+    host = _require_explicit_remote_bind(
+        os.getenv("FASTMCP_HOST", ""),
+        allow_remote=get_bool_env("FASTMCP_ALLOW_REMOTE", False),
+        host_env="FASTMCP_HOST",
+        allow_remote_env="FASTMCP_ALLOW_REMOTE",
+    )
+    auth_token = _token_from_env("MCP_AUTH_TOKEN", host=host)
+    names = ["127.0.0.1", "localhost", "[::1]"]
     allowed_hosts = get_csv_env("MCP_ALLOWED_HOSTS", ())
-    allowed_origins = get_csv_env("MCP_ALLOWED_ORIGINS", ())
-    if transport != "stdio" and not is_loopback_host(host):
-        if host in {"0.0.0.0", "::"} and not allowed_hosts:
-            raise ValueError(
-                "MCP_ALLOWED_HOSTS must list the externally used hostnames or "
-                "IP addresses when FASTMCP_HOST is a wildcard bind."
-            )
-        if not allowed_hosts:
-            allowed_hosts = (f"{host}:*",)
-        if not allowed_origins and host not in {"0.0.0.0", "::"}:
-            allowed_origins = (f"http://{host}:*", f"https://{host}:*")
+    if host not in {"0.0.0.0", "::"}:
+        names.append(f"[{host}]" if ":" in host else host)
+    elif not allowed_hosts:
+        raise ValueError(
+            f"MCP_ALLOWED_HOSTS must name the hosts or IP addresses that clients use, because FASTMCP_HOST={host} "
+            "does not tell them."
+        )
+    prefix = _path_from_env("FASTMCP_MOUNT_PATH", "/").rstrip("/")
+    sse = transport == "sse"
     return McpRuntimeSettings(
-        transport=transport,
+        transport,
+        log_level,
         host=host,
         port=get_int_env("FASTMCP_PORT", 8000),
-        log_level=(os.getenv("FASTMCP_LOG_LEVEL", "INFO").strip() or "INFO"),
-        mount_path=(os.getenv("FASTMCP_MOUNT_PATH", "/").strip() or "/"),
-        sse_path=(os.getenv("FASTMCP_SSE_PATH", "/sse").strip() or "/sse"),
-        message_path=(os.getenv("FASTMCP_MESSAGE_PATH", "/message").strip() or "/message"),
-        allow_remote=allow_remote,
+        path=prefix + _path_from_env("FASTMCP_SSE_PATH", "/sse") if sse else prefix or "/mcp",
+        message_path=(prefix + _path_from_env("FASTMCP_MESSAGE_PATH", "/message")).rstrip("/") + "/",
         auth_token=auth_token,
-        allowed_hosts=allowed_hosts,
-        allowed_origins=allowed_origins,
+        allowed_hosts=_with_any_port(*(f"{name}:*" for name in names), *allowed_hosts),
+        allowed_origins=_with_any_port(
+            *(f"{scheme}://{name}:*" for name in names for scheme in ("http", "https")),
+            *get_csv_env("MCP_ALLOWED_ORIGINS", ()),
+        ),
     )
+
+
+def _with_any_port(*names: str) -> tuple[str, ...]:
+    """Let ``name:*`` stand for the name without a port as well. Clients leave out the usual ports, 80 and 443."""
+    return tuple(dict.fromkeys([*names, *(name.removesuffix(":*") for name in names)]))
 
 
 def load_web_api_runtime_settings() -> WebApiRuntimeSettings:
@@ -145,9 +145,7 @@ def load_web_api_runtime_settings() -> WebApiRuntimeSettings:
         host_env="WEBAPI_HOST",
         allow_remote_env="WEBAPI_ALLOW_REMOTE",
     )
-    auth_token = _token_from_env("WEBAPI_AUTH_TOKEN")
-    if not is_loopback_host(host) and not auth_token:
-        raise ValueError("WEBAPI_AUTH_TOKEN is required for non-loopback WEBAPI_HOST values.")
+    auth_token = _token_from_env("WEBAPI_AUTH_TOKEN", host=host)
     cors_origins = _validate_cors_origins(
         get_csv_env(
             "CORS_ORIGINS",
@@ -162,101 +160,3 @@ def load_web_api_runtime_settings() -> WebApiRuntimeSettings:
         auth_token=auth_token,
         allow_remote=allow_remote,
     )
-
-
-def apply_mcp_runtime_settings(mcp: Any, settings: McpRuntimeSettings) -> None:
-    runtime = getattr(mcp, "settings", None)
-    if runtime is None:
-        return
-    runtime.host = settings.host
-    runtime.port = settings.port
-    runtime.log_level = settings.log_level
-    runtime.mount_path = settings.mount_path
-    if settings.transport == "streamable-http":
-        runtime.streamable_http_path = settings.mount_path
-    runtime.sse_path = settings.sse_path
-    runtime.message_path = settings.message_path
-    if settings.allow_remote and settings.transport != "stdio":
-        from mcp.server.transport_security import TransportSecuritySettings
-
-        runtime.transport_security = TransportSecuritySettings(
-            enable_dns_rebinding_protection=True,
-            allowed_hosts=list(settings.allowed_hosts),
-            allowed_origins=list(settings.allowed_origins),
-        )
-    if settings.auth_token and settings.transport != "stdio":
-        _install_mcp_bearer_auth(mcp, settings.auth_token)
-
-
-def _install_mcp_bearer_auth(mcp: Any, token: str) -> None:
-    """Wrap FastMCP HTTP apps so requests require Bearer / X-API-Key auth."""
-    expected = str(token).strip()
-    if not expected:
-        return
-    if getattr(mcp, "_mtdata_auth_installed", False):
-        return
-
-    def _authorized(headers: Any) -> bool:
-        try:
-            auth = str(headers.get("authorization") or headers.get("Authorization") or "")
-        except Exception:
-            auth = ""
-        if auth.lower().startswith("bearer "):
-            provided = auth[7:].strip()
-            if provided and token_matches(provided, expected):
-                return True
-        try:
-            api_key = str(headers.get("x-api-key") or headers.get("X-API-Key") or "")
-        except Exception:
-            api_key = ""
-        return bool(api_key) and token_matches(api_key, expected)
-
-    def _wrap_app_factory(original: Any) -> Any:
-        def factory(*args: Any, **kwargs: Any) -> Any:
-            app = original(*args, **kwargs)
-            try:
-                from starlette.middleware.base import BaseHTTPMiddleware
-                from starlette.responses import JSONResponse
-            except Exception as exc:
-                raise RuntimeError(
-                    "MCP authentication middleware dependencies are unavailable."
-                ) from exc
-
-            class _BearerAuthMiddleware(BaseHTTPMiddleware):
-                async def dispatch(self, request, call_next):  # type: ignore[no-untyped-def]
-                    if request.url.path in {"/live", "/ready"} or _authorized(
-                        request.headers
-                    ):
-                        return await call_next(request)
-                    return JSONResponse(
-                        {
-                            "error": "Unauthorized",
-                            "error_code": "mcp_auth_required",
-                            "message": (
-                                "MCP HTTP transport requires Authorization: Bearer "
-                                "<MCP_AUTH_TOKEN> or X-API-Key."
-                            ),
-                        },
-                        status_code=401,
-                        headers={"WWW-Authenticate": "Bearer"},
-                    )
-
-            try:
-                app.add_middleware(_BearerAuthMiddleware)
-            except Exception as exc:
-                raise RuntimeError(
-                    "Failed to attach required MCP authentication middleware."
-                ) from exc
-            return app
-
-        return factory
-
-    wrapped = 0
-    for attr in ("sse_app", "streamable_http_app"):
-        original = getattr(mcp, attr, None)
-        if callable(original):
-            setattr(mcp, attr, _wrap_app_factory(original))
-            wrapped += 1
-    if wrapped == 0:
-        raise RuntimeError("FastMCP exposes no HTTP app factory to protect.")
-    mcp._mtdata_auth_installed = True

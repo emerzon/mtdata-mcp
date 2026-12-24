@@ -983,7 +983,7 @@ Optional environment limits: allowed symbols, max volume, max risk % of equity, 
 **In mtdata:** `MTDATA_TRADE_*` variables in [ENV_VARS.md](ENV_VARS.md#trade-guardrails); behavior in [TRADING_SAFETY.md](TRADING_SAFETY.md).
 
 ### MCP (Model Context Protocol)
-A standard way for AI assistants (and other clients) to call tools on a server. mtdata exposes its research/trading tools over MCP transports (`mtdata-stdio`, `mtdata-sse`, …).
+A standard way for AI assistants (and other clients) to call tools on a server. mtdata exposes its research/trading tools over MCP transports (`mtdata-stdio`, `mtdata-streamable-http`, …).
 
 **In mtdata:** [SETUP.md](SETUP.md#mcp-server) · [DEPLOYMENT.md](DEPLOYMENT.md).
 

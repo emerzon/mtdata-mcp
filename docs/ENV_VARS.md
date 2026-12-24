@@ -105,21 +105,21 @@ Optional runtime check for stale tick/bar data and implausible future UTC timest
 
 ## MCP Server
 
-Control how the MCP server binds and exposes endpoints.
+Control how the MCP server binds and exposes endpoints. These settings count
+only for `mtdata-streamable-http` and `mtdata-sse`.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `MCP_TRANSPORT` | `sse` | Transport mode: `sse`, `stdio`, or `streamable-http` |
 | `FASTMCP_HOST` | `127.0.0.1` | Bind address |
 | `FASTMCP_PORT` | `8000` | Listen port |
 | `FASTMCP_ALLOW_REMOTE` | `false` | Set to `1` to allow non-loopback binds (e.g. `0.0.0.0`) |
-| `MCP_AUTH_TOKEN` | — | Bearer / API-key token for SSE and streamable-HTTP. **Required** when binding to a non-loopback address. Optional on loopback; when set, clients must send `Authorization: Bearer <token>` or `X-API-Key: <token>`. ASCII characters only. Not used for `stdio`. |
-| `MCP_ALLOWED_HOSTS` | — | Comma-separated externally used host patterns (for example `mt5.example.com:*`). Required for wildcard remote binds such as `0.0.0.0`. |
-| `MCP_ALLOWED_ORIGINS` | — | Comma-separated allowed HTTP Origin patterns for remote MCP clients. |
+| `MCP_AUTH_TOKEN` | — | Token that clients must send as `Authorization: Bearer <token>` or `X-API-Key: <token>`. Optional on loopback. **Required** when binding to a non-loopback address, and then with at least 24 characters. ASCII characters only. Create one with `python -c "import secrets; print(secrets.token_urlsafe(32))"`. |
+| `MCP_ALLOWED_HOSTS` | — | Comma-separated host names under which clients may ask, besides `localhost` and the bind address. `mt5.example.com:*` means this name with any port or none. Needed behind a proxy and **required** for wildcard binds such as `0.0.0.0`. Other names are refused with HTTP 421. |
+| `MCP_ALLOWED_ORIGINS` | — | The same for web pages that call the server, for example `https://app.example.com:*`. Pages from elsewhere get HTTP 403. |
 | `FASTMCP_LOG_LEVEL` | `INFO` | Logging level |
-| `FASTMCP_MOUNT_PATH` | `/` | SSE base mount path or streamable-HTTP endpoint path |
-| `FASTMCP_SSE_PATH` | `/sse` | SSE event-stream path |
-| `FASTMCP_MESSAGE_PATH` | `/message` | Message endpoint path |
+| `FASTMCP_MOUNT_PATH` | — | Path of streamable HTTP instead of `/mcp`. For SSE, a prefix of both paths below. |
+| `FASTMCP_SSE_PATH` | `/sse` | Path that SSE clients connect to |
+| `FASTMCP_MESSAGE_PATH` | `/message` | Path for the messages of SSE clients, which the server tells them |
 
 ---
 
@@ -132,7 +132,7 @@ Settings for the FastAPI server that powers the React Web UI.
 | `WEBAPI_HOST` | `127.0.0.1` | Bind address |
 | `WEBAPI_PORT` | `8000` | Listen port |
 | `WEBAPI_ALLOW_REMOTE` | `false` | Set to `1` to allow non-loopback binds |
-| `WEBAPI_AUTH_TOKEN` | — | API authentication token. **Required** for every mutation-capable Tools invocation (including dry-run previews) and when binding to a non-loopback address. Mutating calls must send `Authorization: Bearer <token>`; read-only calls may also use `X-API-Key`. ASCII characters only. |
+| `WEBAPI_AUTH_TOKEN` | — | API authentication token. **Required** for every mutation-capable Tools invocation (including dry-run previews) and when binding to a non-loopback address, then with at least 24 characters. Mutating calls must send `Authorization: Bearer <token>`; read-only calls may also use `X-API-Key`. ASCII characters only. |
 | `CORS_ORIGINS` | `http://127.0.0.1:5173,http://localhost:5173` | Comma-separated addresses of web pages that may call the API. Without a token, pages of this computer may do so on any port. Wildcard `*` is rejected when credentials are enabled. |
 | `WEBUI_DIST_DIR` | `webui/dist` | Path to the built Web UI static files (`index.html` required). Relative defaults are resolved from the process working directory, then parent directories. Run `mtdata-webapi` from the repository root, or set an absolute path. When missing, `/app` returns enablement guidance instead of a silent skip. |
 

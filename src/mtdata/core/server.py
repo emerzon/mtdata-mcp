@@ -4,7 +4,7 @@ import atexit
 import logging
 import os
 import sys
-from typing import Any, Literal, Optional, TextIO, cast
+from typing import Any, TextIO
 
 import anyio
 from mcp.server.stdio import stdio_server
@@ -12,7 +12,8 @@ from mcp.server.stdio import stdio_server
 from ..bootstrap.env import find_env_file
 from ..bootstrap.runtime import (
     McpRuntimeSettings,
-    apply_mcp_runtime_settings,
+    TransportLiteral,
+    easy_to_guess,
     load_mcp_runtime_settings,
 )
 from ..bootstrap.settings import load_environment
@@ -21,6 +22,8 @@ from ..shared.constants import SERVICE_NAME
 from ..utils.mt5 import mt5_connection
 from ._mcp_instance import mcp
 from .mt5_gateway import mt5_connection_error
+
+logger = logging.getLogger(__name__)
 
 
 def _mcp_readiness_payload() -> tuple[dict[str, Any], int]:
@@ -70,29 +73,28 @@ async def _mcp_ready(_request: Any):
     return JSONResponse(payload, status_code=status_code)
 
 
-def _run_prefixed_sse(runtime: McpRuntimeSettings) -> None:
-    """Mount the SSE app so advertised and routed message URLs agree."""
+def _serve_http(runtime: McpRuntimeSettings) -> None:
     import uvicorn
-    from starlette.applications import Starlette
-    from starlette.routing import Mount, Route
 
-    prefix = "/" + runtime.mount_path.strip("/")
-    inner = mcp.sse_app(mount_path=prefix)
-    # Custom FastMCP routes live inside ``inner``. Keep standard probe paths at
-    # the server root even when the MCP protocol itself has a mount prefix.
-    app = Starlette(
-        routes=[
-            Route("/live", endpoint=_mcp_live, methods=["GET"]),
-            Route("/ready", endpoint=_mcp_ready, methods=["GET"]),
-            Mount(prefix, app=inner),
-        ]
-    )
-    uvicorn.run(
-        app,
-        host=runtime.host,
-        port=runtime.port,
-        log_level=runtime.log_level.lower(),
-    )
+    from ._mcp_http import http_app
+
+    address = f"http://{f'[{runtime.host}]' if ':' in runtime.host else runtime.host}:{runtime.port}"
+    logger.info("Address for clients: %s%s", address, runtime.path)
+    logger.info("Address for monitors: %s/live and %s/ready", address, address)
+    logger.info("Accepted host names: %s. MCP_ALLOWED_HOSTS adds others.", ", ".join(runtime.allowed_hosts))
+    if easy_to_guess(runtime.auth_token):
+        logger.warning(
+            "MCP_AUTH_TOKEN is missing or easy to guess. Every program on this computer can use all tools, "
+            "also for live orders."
+        )
+    try:
+        uvicorn.run(http_app(mcp, runtime), host=runtime.host, port=runtime.port, log_level=runtime.log_level.lower())
+    except SystemExit:
+        logger.error(
+            "The server could not start. If port %s is in use, for example by mtdata-webapi, set FASTMCP_PORT to "
+            "another one.", runtime.port,
+        )
+        raise
 
 
 def _take_protocol_streams() -> tuple[TextIO, TextIO]:
@@ -131,78 +133,29 @@ def _warm_windows_joblib_cpu_cache() -> None:
 
         joblib.cpu_count(only_physical_cores=True)
     except Exception:
-        logging.getLogger(__name__).warning(
-            "Could not warm joblib CPU topology cache.",
-            exc_info=True,
-        )
+        logger.warning("Could not warm joblib CPU topology cache.", exc_info=True)
 
 
-def main(
-    *,
-    transport: Optional[Literal["stdio", "sse", "streamable-http"]] = None,
-    runtime_settings: Optional[McpRuntimeSettings] = None,
-):
-    """Main entry point for the MCP server"""
+def main(transport: TransportLiteral = "streamable-http") -> None:
+    """Run the MCP server until it is stopped."""
     try:
         load_environment()
-        runtime = runtime_settings or load_mcp_runtime_settings(transport_override=transport)
+        runtime = load_mcp_runtime_settings(transport)
     except ValueError as exc:
         raise SystemExit(f"{SERVICE_NAME} cannot start. {exc}") from None
-    protocol = _take_protocol_streams() if runtime.transport == "stdio" else None
+    protocol = _take_protocol_streams() if transport == "stdio" else None
+    logging.basicConfig(level=getattr(logging, runtime.log_level.upper(), logging.INFO))
+    logger.info("Starting %s with transport %s", SERVICE_NAME, transport)
+    logger.info("Settings file: %s", find_env_file() or "none found, only process variables count")
     # sklearn asks joblib for the physical CPU count before every first
     # KMeans fit. On Windows, resolving that count from an asyncio worker can
     # leave joblib waiting indefinitely on its PowerShell topology probe.
     _warm_windows_joblib_cpu_cache()
     bootstrap_tools()
-    apply_mcp_runtime_settings(mcp, runtime)
-    settings = getattr(mcp, 'settings', None)
-    if settings is not None:
-        log_level = getattr(logging, str(getattr(settings, 'log_level', 'INFO')).upper(), logging.INFO)
-    else:
-        log_level = logging.INFO
-
-    logging.basicConfig(level=log_level)
-    logger = logging.getLogger(__name__)
-    transport_name = runtime.transport
-    mount_path = runtime.mount_path if runtime.transport == "sse" and runtime.mount_path not in ("", "/") else None
-    logger.info(f"Starting {SERVICE_NAME} server... transport={transport_name}")
-    logger.info("Settings file: %s", find_env_file() or "none found, only process variables count")
-
-    if transport_name == "sse" and settings is not None:
-        base_path = str(getattr(settings, 'mount_path', '') or '').rstrip("/") or "/"
-        logger.info(
-            "SSE listening at http://%s:%s%s (event path %s, message path %s)",
-            getattr(settings, 'host', '127.0.0.1'),
-            getattr(settings, 'port', 8000),
-            base_path,
-            getattr(settings, 'sse_path', '/sse'),
-            getattr(settings, 'message_path', '/message'),
-        )
-    elif transport_name == "streamable-http" and settings is not None:
-        logger.info(
-            "Streamable HTTP listening at http://%s:%s%s",
-            getattr(settings, 'host', '127.0.0.1'),
-            getattr(settings, 'port', 8000),
-            getattr(settings, 'streamable_http_path', runtime.mount_path),
-        )
-
-    if transport_name in {"sse", "streamable-http"} and settings is not None:
-        logger.info(
-            "MCP probes available at http://%s:%s/live and /ready",
-            getattr(settings, 'host', '127.0.0.1'),
-            getattr(settings, 'port', 8000),
-        )
-
     if protocol is not None:
         anyio.run(_serve_stdio, *protocol)
-        return
-    run_fn = getattr(mcp, 'run', None)
-    if run_fn is not None:
-        if transport_name == "sse" and mount_path:
-            _run_prefixed_sse(runtime)
-            return
-        transport_literal = cast(Literal['stdio', 'sse', 'streamable-http'], transport_name)
-        run_fn(transport=transport_literal, mount_path=mount_path if transport_name == "sse" else None)
+    else:
+        _serve_http(runtime)
 
 
 def main_stdio():
