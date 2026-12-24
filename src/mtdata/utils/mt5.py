@@ -43,6 +43,7 @@ from .time import (
     _broker_calendar_timezone,
     pc_clock_error,
     pc_clock_warning,
+    present,
     set_pc_clock_error,
 )
 
@@ -53,9 +54,9 @@ _SYMBOL_INFO_TTL_MAX_SECONDS = 3600.0
 _MT5_CONNECTION_FAILURE_MESSAGE = "Failed to connect to MetaTrader5. Ensure MT5 terminal is running."
 _MT5_TIMESTAMP_MODE_NATIVE = "native_utc"
 _MT5_TIMESTAMP_MODE_SERVER = "server_clock"
-# The clocks that brokers use. The first one that fits the bars counts, because Athens differs from it only
-# in the few weeks of a year in which New York has changed its clocks and Europe has not, or the other way round.
-_BROKER_ZONES = (NEW_YORK_PLUS_7, "Europe/Athens", "UTC")
+# The clocks that brokers use. The first one that fits the bars counts: if the bars of some weeks are missing,
+# Athens looks like New York + 7, and London like UTC.
+_BROKER_ZONES = (NEW_YORK_PLUS_7, "Europe/Athens", "UTC", "Europe/London")
 _CLOCK_RECHECK_SECONDS = 60.0
 _QUOTE_WATCH_SECONDS = 3.0
 _QUOTE_WATCH_POLL_SECONDS = 0.1
@@ -586,20 +587,24 @@ def _wait_for_quote(module: Any, quotes: Dict[str, float]) -> Optional[float]:
 
 
 def _week_openings(module: Any, symbol: str) -> list[int]:
-    """Return when some weeks of a forex pair opened, on the terminal's clock."""
+    """Return when some weeks of a forex pair opened, on the terminal's clock.
+
+    They are the newest ones in winter, in summer, and between the days on which New York and Europe change their
+    clocks. Only together do they tell New York + 7, Athens, London and clocks without summer time apart.
+    """
+    new_york, athens = (load_timezone(zone) for zone in _BROKER_ZONES[:2])
+    now = present().replace(hour=22, minute=0, second=0, microsecond=0)
+    sunday = now - timedelta(days=(now.weekday() + 1) % 7 or 7)
+    weeks: Dict[Any, datetime] = {}
+    for weeks_ago in range(53):
+        opening = sunday - timedelta(weeks=weeks_ago)
+        weeks.setdefault(tuple(opening.astimezone(zone).utcoffset() for zone in (new_york, athens)), opening)
     openings: list[int] = []
-    with suppress(Exception), _mt5_lock:
-        opens = [int(row["time"]) for row in module.copy_rates_from_pos(symbol, module.TIMEFRAME_H1, 0, 200)]
-        openings = [later for earlier, later in zip(opens, opens[1:]) if later - earlier > 30 * 3600]
-        # New York and Europe change their clocks on different days. A week between them tells the two apart.
-        sunday = datetime.now(timezone.utc).replace(hour=22, minute=0, second=0, microsecond=0)
-        sunday -= timedelta(days=(sunday.weekday() + 1) % 7 or 7)
-        new_york, athens = (load_timezone(zone) for zone in _BROKER_ZONES[:2])
-        while sunday.astimezone(new_york).utcoffset() == sunday.astimezone(athens).utcoffset():
-            sunday -= timedelta(days=7)
-        half_a_day = timedelta(hours=12)
-        for row in module.copy_rates_range(symbol, module.TIMEFRAME_H1, sunday - half_a_day, sunday + half_a_day)[:1]:
-            openings.append(int(row["time"]))
+    half_a_day = timedelta(hours=12)
+    for opening in weeks.values():
+        with suppress(Exception), _mt5_lock:
+            bars = module.copy_rates_range(symbol, module.TIMEFRAME_H1, opening - half_a_day, opening + half_a_day)
+            openings += [int(bar["time"]) for bar in bars[:1]]
     return openings
 
 
@@ -625,11 +630,20 @@ def _zone_in_bars(module: Any, names: Iterable[str]) -> Optional[str]:
 
 
 def _clock_contradiction(evidence: str, zone_in_bars: Optional[str]) -> str:
+    """Say what is wrong with the clocks, and what to do. The stored bars can acquit the setting."""
+    if zone_in_bars is not None and zone_in_bars == _configured_clock():
+        return (
+            f"{evidence}, but it should be {_configured_server_offset_seconds(time.time()) // 60} minutes ahead: the "
+            f"stored bars show that MT5 keeps {zone_in_bars}. So the PC clock is wrong. Correct it. (Right after New York "
+            "has changed its clocks, wait some minutes until the broker has done so, too.)"
+        )
     fitting = (
         f"MT5_SERVER_TZ={zone_in_bars}, which fits the stored bars"
         if zone_in_bars
         else f"for most forex brokers MT5_SERVER_TZ={NEW_YORK_PLUS_7}"
     )
+    if mt5_config.time_offset_minutes:
+        fitting += "; remove MT5_TIME_OFFSET_MINUTES, which overrides it"
     return (
         f"{evidence}, so it cannot be right that MT5 keeps {_configured_clock()}. Either the broker's clock is not set "
         f"or wrong, or the PC clock is wrong. Set the broker's clock in .env ({fitting}) and restart mtdata, or "
@@ -697,12 +711,15 @@ def _look_at_quotes(module: Any, symbol: str, known: Optional[_TerminalClock]) -
     due = _quotes_are_due(quotes, closure is None)
     if early > QUOTE_LIVE_SECONDS or due and (early < -QUOTE_LIVE_SECONDS or clock.basis == "assumed"):
         arrived = _wait_for_quote(module, quotes)
+        mode = None
         if arrived is not None:
-            mode = _clock_at(arrived, {clock.mode: clocks.get(clock.mode, 0), **clocks})
-            if mode is not None:
-                set_pc_clock_error(arrived - clocks.get(mode, 0))
-                return _TerminalClock(mode, "quotes", settled=True)
             lead = arrived
+            mode = _clock_at(arrived, {clock.mode: clocks.get(clock.mode, 0), **clocks})
+        if mode == _MT5_TIMESTAMP_MODE_NATIVE and len(clocks) > 1 and _zone_in_bars(module, quotes) == _configured_clock():
+            mode = None  # The terminal does keep broker time. It looks like UTC because the PC clock is hours fast.
+        if mode is not None:
+            set_pc_clock_error(arrived - clocks.get(mode, 0))
+            return _TerminalClock(mode, "quotes", settled=True)
         if arrived is not None or early > PC_CLOCK_TOLERANCE_SECONDS:
             evidence = f"The newest MT5 quote is {round(abs(lead) / 60)} minutes {'ahead of' if lead > 0 else 'behind'}"
             return _TerminalClock(

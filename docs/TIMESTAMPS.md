@@ -44,13 +44,16 @@ too, but is an hour off for about four weeks in spring and autumn.
 
 A setting always counts. Without one, mtdata looks at the stored bars: forex
 weeks open on Sunday at 17:00 in New York, so the first bar of a week shows the
-offset. If two pairs fit the same clock, it is used at once, and every answer
-says which line to put into `.env`.
+offset. It compares a week in winter, one in summer, and one between the American
+and the European clock change. If two pairs fit the same clock (New York + 7,
+Athens, London, or UTC), it is used at once, and every answer says which line to
+put into `.env`.
 
 The quotes are the cross-check, once a minute. No quote can come from the
 future. So a quote that is hours ahead of UTC proves a broker clock, and one that
 is ahead even of that shows that a setting or the PC clock is wrong. Then
-mtdata refuses to read bars, ticks, and deals, and says what to correct. Current
+mtdata refuses to read bars, ticks, and deals, and says what to correct. If the
+stored bars show which of the two is right, only the other one is named. Current
 quotes and open positions stay readable, because a quote that has just arrived
 shows the present, whatever the setting says. So you can always close a position.
 

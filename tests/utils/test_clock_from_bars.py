@@ -18,22 +18,23 @@ H1 = 16385
 
 
 @lru_cache
-def _forex_hours() -> list[float]:
-    """Every hour from October to December 2026 in which forex trades."""
-    return [
-        hour for hour in np.arange(utc("2026-10-01"), utc("2026-12-31"), HOUR)
-        if (datetime.fromtimestamp(hour, NEW_YORK) + timedelta(hours=7)).weekday() < 5
-    ]
+def _forex_hours(year: str = "2026") -> list[float]:
+    """Every hour of a year in which forex trades."""
+    days = (
+        (hour, datetime.fromtimestamp(hour, NEW_YORK) + timedelta(hours=7))
+        for hour in np.arange(utc(f"{year}-01-01"), utc(f"{year}-12-31"), HOUR)
+    )
+    return [hour for hour, day in days if day.weekday() < 5 and (day.month, day.day) not in {(1, 1), (12, 25)}]
 
 
-def _athens(epoch: float) -> float:
-    return datetime.fromtimestamp(epoch, ZoneInfo("Europe/Athens")).utcoffset().total_seconds()
+def _in(zone: str):
+    return lambda epoch: datetime.fromtimestamp(epoch, ZoneInfo(zone)).utcoffset().total_seconds()
 
 
 def _terminal(now: str, *pairs: str, offset=new_york_plus_7, pc_error: float = 0.0, **quotes) -> Terminal:
     terminal = Terminal(now, offset=offset, pc_error=pc_error)
     for name in pairs:
-        terminal.add(name, **quotes).add_bars(name, H1, _forex_hours())
+        terminal.add(name, **quotes).add_bars(name, H1, _forex_hours(now[:4]))
     return terminal
 
 
@@ -58,26 +59,39 @@ def test_the_bars_show_the_clock_at_any_moment(monkeypatch, now, last_quote, pc_
     assert "stored bars show" in warning and "MT5_SERVER_TZ=America/New_York+7" in warning
 
 
+@pytest.mark.parametrize("now", ["2026-07-15 12:20", "2026-12-22 13:20"])
 @pytest.mark.parametrize(("offset", "zone", "mode"), [
     (new_york_plus_7, "America/New_York+7", "server_clock"),
-    (_athens, "Europe/Athens", "server_clock"),
+    (_in("Europe/Athens"), "Europe/Athens", "server_clock"),
+    (_in("Europe/London"), "Europe/London", "server_clock"),
     (lambda _epoch: 0.0, None, "native_utc"),
 ])
-def test_brokers_with_other_clocks(monkeypatch, offset, zone, mode):
-    """The clocks of New York and Athens differed only from 25 October to 1 November."""
-    _terminal("2026-12-22 13:20", "EURUSD", "GBPUSD", offset=offset).install(monkeypatch)
+def test_brokers_with_other_clocks(monkeypatch, now, offset, zone, mode):
+    """In December London has the same time as UTC, and Athens the same as New York + 7. Their bars of the year differ."""
+    terminal = _terminal(now, "EURUSD", "GBPUSD", offset=offset).install(monkeypatch)
 
-    assert mt5.MT5Adapter().copy_rates_from_pos("EURUSD", H1, 1, 1)["time"][0] == utc("2026-12-22 12:00")
+    times = mt5.MT5Adapter().copy_rates_from_pos("EURUSD", H1, 0, 9000)["time"]
+
+    assert list(times) == [hour for hour in _forex_hours() if hour <= terminal.now]
     assert (mt5.get_mt5_timestamp_mode(), mt5_config.server_tz_name) == (mode, zone)
     assert (mt5.terminal_clock_warning() is None) is (zone is None)
 
 
-@pytest.mark.parametrize("terminal", [
-    _terminal("2026-12-22 13:20", "EURUSD"),  # two pairs have to agree
-    _terminal("2026-12-22 13:20", "EURUSD", "GBPUSD", offset=lambda _epoch: 3 * HOUR),
-], ids=["one pair", "unknown clock"])
-def test_without_a_clear_answer_bars_are_refused_while_quotes_arrive(monkeypatch, terminal):
-    terminal.install(monkeypatch)
+def test_the_clock_is_found_in_the_week_after_a_holiday_on_monday(monkeypatch):
+    """Christmas 2028 is a Monday, so that week opened a day late."""
+    _terminal("2028-12-27 12:20", "EURUSD", "GBPUSD").install(monkeypatch)
+
+    assert mt5.MT5Adapter().copy_rates_from_pos("EURUSD", H1, 1, 1)["time"][0] == utc("2028-12-27 11:00")
+    assert mt5_config.server_tz_name == "America/New_York+7"
+
+
+@pytest.mark.parametrize(("now", "pairs", "offset"), [
+    ("2026-12-22 13:20", ["EURUSD"], new_york_plus_7),
+    ("2026-07-15 12:20", ["EURUSD", "GBPUSD"], lambda _epoch: 3 * HOUR),
+    ("2026-12-22 13:20", ["EURUSD", "GBPUSD"], lambda _epoch: 2 * HOUR),
+], ids=["two pairs have to agree", "New York + 7 in summer only", "New York + 7 in winter only"])
+def test_without_a_clear_answer_bars_are_refused_while_quotes_arrive(monkeypatch, now, pairs, offset):
+    _terminal(now, *pairs, offset=offset).install(monkeypatch)
     with pytest.raises(mt5.MT5TimestampConfigurationError, match=r"minutes ahead of the PC clock.*MT5_SERVER_TZ=America"):
         mt5.MT5Adapter().copy_rates_from_pos("EURUSD", H1, 0, 1)
     assert mt5_config.server_tz_name is None
@@ -96,6 +110,28 @@ def test_a_setting_always_wins_but_the_error_names_the_clock_that_fits(monkeypat
         mt5.MT5Adapter().copy_rates_from_pos("EURUSD", H1, 0, 1)
     assert mt5_config.server_tz_name == "Europe/London"
     assert terminal.sent == []
+
+
+def test_a_fixed_offset_has_to_go_before_another_clock_counts(monkeypatch):
+    _terminal("2026-07-15 12:20", "EURUSD", "GBPUSD").install(monkeypatch, offset_minutes=120)
+    with pytest.raises(mt5.MT5TimestampConfigurationError, match="New_York.7, which fits.*remove MT5_TIME_OFFSET_MINUTES"):
+        mt5.MT5Adapter().copy_rates_from_pos("EURUSD", H1, 0, 1)
+
+
+@pytest.mark.parametrize(("pc_error", "seen"), [
+    (HOUR, "60 minutes ahead of"), (-HOUR, "180 minutes ahead of"), (2 * HOUR, "0 minutes behind"),
+])
+@pytest.mark.parametrize("server_tz", ["America/New_York+7", None])
+def test_the_bars_acquit_the_setting_if_the_pc_clock_is_wrong_by_hours(monkeypatch, pc_error, seen, server_tz):
+    """With a PC clock that is two hours fast, broker time looks like UTC."""
+    _terminal("2026-12-22 13:20", "EURUSD", "GBPUSD", pc_error=pc_error).install(monkeypatch, server_tz=server_tz)
+
+    with pytest.raises(mt5.MT5TimestampConfigurationError) as refusal:
+        mt5.MT5Adapter().copy_rates_from_pos("EURUSD", H1, 0, 1)
+
+    assert f"{seen} the PC clock, but it should be 120 minutes ahead" in str(refusal.value)
+    assert "the PC clock is wrong" in str(refusal.value)
+    assert "MT5_SERVER_TZ=" not in str(refusal.value)
 
 
 def test_another_terminal_has_to_show_its_clock_again(monkeypatch):

@@ -263,8 +263,10 @@ the same request with `--detail full` and look at `clock_basis` and
 **Cause:** No quote comes from the future, so one of two clocks is wrong: the
 broker's clock in `.env`, or the clock of your PC.
 
-**Solution:** Set `MT5_SERVER_TZ` to the value that the message names and
-restart mtdata. If it is set already, correct the PC clock as described below.
+**Solution:** If the message names a value for `MT5_SERVER_TZ`, set it and restart
+mtdata. If it says that the PC clock is wrong, correct that as described below.
+Some brokers change their clock a few minutes after New York. If you see the
+message on such a Sunday morning, just wait.
 
 ### All Quotes Look Old or Come From the Future
 
