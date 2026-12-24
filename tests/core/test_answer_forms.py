@@ -82,6 +82,9 @@ CALLS = {
     "outliers_detect": ONE,
     "patterns_detect": ONE,
     "patterns_detect:all": {**ONE, "mode": "all"},
+    "patterns_detect:classic": {
+        **ONE, "mode": "classic", "lookback": 500, "top_k": 10, "include_completed": True, "config": {"scan_historical": True},
+    },
     "pivot_compute_points": ONE,
     "portfolio_risk_decompose": {"lookback": 300, "simulations": 500},
     "regime_detect": ONE,
