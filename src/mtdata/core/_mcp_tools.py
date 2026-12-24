@@ -614,6 +614,8 @@ _FIELD_SELECTION_META_KEYS = frozenset(
         "would_send_orders",
         "would_cancel_pending_order",
         "order_sent",
+        "duplicate",
+        "sent_by_this_call",
         "preview_ok",
         "validation_passed",
         "actionability",

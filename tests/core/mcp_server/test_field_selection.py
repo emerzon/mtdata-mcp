@@ -43,6 +43,17 @@ def test_a_live_order_stays_a_success_whatever_fields_are_asked_for(terminal, fi
     assert len(terminal.sent) == 1
 
 
+def test_a_repeated_order_says_that_it_was_not_sent_again_whatever_fields_are_asked_for(terminal):
+    """The price of the first order looked like a second fill, with order_sent=true."""
+    first, again = (
+        text_of(call("trade_place", **ORDER, idempotency_key="only the price", output_fields="price")) for _ in range(2)
+    )
+
+    assert "price: 1.07006" in first and "sent_by_this_call" not in first
+    assert "price: 1.07006" in again and "duplicate: true" in again and "sent_by_this_call: false" in again
+    assert len(terminal.sent) == 1
+
+
 def test_the_web_api_does_not_answer_an_executed_order_with_an_error_status(terminal):
     answer = invoke_tool_for_webapi("trade_place", arguments={**ORDER, "output_fields": "order_id"}, confirm=True)
 
