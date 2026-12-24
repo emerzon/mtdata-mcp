@@ -812,19 +812,22 @@ def _server_times_to_utc(seconds: Any, *, in_order: bool) -> Tuple[Any, Any]:
     import numpy as np
     import pandas as pd
 
-    zone = _broker_calendar_timezone(datetime.now(timezone.utc))
-    local, hour = pd.to_datetime(seconds.astype(np.int64), unit="s"), pd.Timedelta(hours=1)
+    zone, hour = _broker_calendar_timezone(present()), pd.Timedelta(hours=1)
 
-    def _read(ambiguous: Any, nonexistent: Any) -> Any:
-        times = local.tz_localize(zone, ambiguous=ambiguous, nonexistent=nonexistent)
-        return times.as_unit("s").asi8.astype(float)
+    def _read(local: Any, ambiguous: Any, nonexistent: Any) -> Any:
+        times = pd.to_datetime(local.astype(np.int64), unit="s")
+        return times.tz_localize(zone, ambiguous=ambiguous, nonexistent=nonexistent).as_unit("s").asi8.astype(float)
 
-    standard = _read(np.zeros(len(local), dtype=bool), hour)
-    summer = _read(np.ones(len(local), dtype=bool), -hour)
+    # Looking up 100,000 times takes 0.2 s. Clocks change on quarter hours, so one time in each is enough.
+    quarters, places = np.unique(seconds // 900 * 900, return_inverse=True)
+    standard, summer = (
+        seconds + (_read(quarters, np.full(len(quarters), is_summer), shift) - quarters)[places]
+        for is_summer, shift in ((False, hour), (True, -hour))
+    )
     uncertain = standard != summer
     if in_order and uncertain.any() and not (np.diff(seconds) > 0).all():
         with suppress(Exception):
-            return _read("infer", hour), uncertain
+            return _read(seconds, "infer", hour), uncertain
     latest = present().timestamp() + QUOTE_LIVE_SECONDS
     return np.where((summer <= latest) & (standard > latest), summer, standard), uncertain
 

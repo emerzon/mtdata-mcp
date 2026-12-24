@@ -84,6 +84,18 @@ def test_in_the_late_minutes_the_error_does_not_blame_the_setting(monkeypatch):
     mt5.MT5Adapter().copy_rates_from_pos("BTCUSD", H1, 0, 1)
 
 
+@pytest.mark.parametrize("server_tz", ["America/New_York+7", "Europe/Athens", "Europe/London", "UTC"])
+def test_a_thousand_ticks_and_a_single_time_are_converted_alike(monkeypatch, server_tz):
+    monkeypatch.setattr(mt5.mt5_config, "server_tz_name", server_tz)
+    changes = [utc(day) for day in ("2026-03-08", "2026-03-29", "2026-10-25", "2026-11-01", "2026-07-01")]
+    raw = np.concatenate([change + np.arange(0, DAY, 97) for change in changes])
+
+    converted, uncertain = mt5._server_times_to_utc(raw, in_order=False)
+
+    assert [(time, bool(doubt)) for time, doubt in zip(converted, uncertain)] == [mt5._server_epoch_to_utc(time) for time in raw]
+    assert uncertain.any() is np.bool_(server_tz != "UTC")
+
+
 def test_bars_from_the_late_minutes_get_their_exact_times(monkeypatch):
     terminal = _crypto(monkeypatch, "2026-03-08 08:00", offset=_ten_minutes_late)
     opens = list(np.arange(utc("2026-03-08 06:30"), utc("2026-03-08 07:30"), 300))
