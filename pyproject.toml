@@ -13,8 +13,9 @@ readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
     "MetaTrader5>=5.0.6090",
-    # MCP 2 removed mcp.server.fastmcp (renamed to MCPServer).
-    "mcp>=1.29.0,<2",
+    # MCP 2 removed mcp.server.fastmcp (renamed to MCPServer). Before 1.30, the Streamable HTTP server never forgets a
+    # session (CVE-2026-59951).
+    "mcp>=1.30.0,<2",
     "typing-extensions>=4.16.0",
     "python-dotenv>=1.2.3",
     # Before 1.5, it does not know quarters such as "Q3 2026", and keeps the settings of every text that it reads.
@@ -31,15 +32,17 @@ dependencies = [
     "holidays>=0.111",
     # Trading hours, holidays and half days of the stock exchanges.
     "exchange_calendars>=4.13.4",
-    # Lets one program at a time switch hidden symbols on, or change stored models.
-    "filelock>=3.24.3",
+    # Lets one program at a time switch hidden symbols on, or change stored models. Older versions have security
+    # notices, though for other kinds of locks.
+    "filelock>=4.3.0",
     "scipy>=1.18.1",
     # sktime 1.1.x still requires scikit-learn<1.8.
     "scikit-learn>=1.7.2,<1.8",
     "hmmlearn>=0.3.3",
     "scikit-image>=0.26.0",
     "PyWavelets>=1.9.0",
-    "EMD-signal>=1.10.0",
+    # Before 1.10.5, all trials of eemd draw the same noise, which then stays in the result.
+    "EMD-signal>=1.10.5",
     "vmdpy>=0.2",
     # Compiles the LMS and RLS denoising filters.
     "numba>=0.67.0",
@@ -52,7 +55,8 @@ dependencies = [
     # Reads the pages that Finviz has served since October 2026. Its minor versions change what callers get, and
     # services/finviz/pages.py overrides two of its private methods, so raise the limit only after a test.
     "finvizfinance>=1.7.1,<1.8",
-    "requests>=2.32.0",
+    # The first version without known security notices.
+    "requests>=2.33.0",
     # Keeps pages of Finviz for a minute.
     "cachetools>=7.0.1",
     # Compares installed versions with the needed ones. Before 26.0 it fails if a package has an odd version.
@@ -75,7 +79,8 @@ include = ["mtdata*"]
 
 [project.optional-dependencies]
 forecast-classical = [
-    "arch>=8.0.0",
+    # Before 9.0, forecasts of gjr_garch with dist=skewt are up to 14% off after 12 bars.
+    "arch>=9.0.0",
     # Used by sampler=cmaes of forecast_barrier_optimize.
     "cmaes>=0.13.1",
     "QuantLib>=1.43",
@@ -115,7 +120,8 @@ dimred-ext = [
     "umap-learn>=0.5.12",
 ]
 all = [
-    "arch>=8.0.0",
+    # Before 9.0, forecasts of gjr_garch with dist=skewt are up to 14% off after 12 bars.
+    "arch>=9.0.0",
     "cmaes>=0.13.1",
     "QuantLib>=1.43",
     "statsforecast>=2.1.1,<3",
