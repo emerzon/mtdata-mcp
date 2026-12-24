@@ -7,9 +7,18 @@ from mtdata.services.finviz import get_general_news, get_insider_activity
 from tests.services.finviz._site import performance_page
 
 asset_performance = performance_tool.__wrapped__
-AUDUSD = {"ticker": "AUDUSD", "label": "AUD/USD", "last": 0.68729, "perfDayPct": -0.76, "perfWeekPct": 0.18, "perfMtdPct": -2.24, "perfHalfYearPct": -5.1}
-YIELD = {"ticker": "10Y", "label": "10 Year Yield", "group": "RATES", "last": 4.941, "perf5minPct": 0.1, "perfDayPct": 1.48, "perfWeekPct": -0.16, "perfYearPct": 20.83}
-AUD = {"ticker": "6A", "label": "AUD", "group": "CURRENCIES", "last": 0.6867, "perf5minPct": 0, "perfDayPct": -0.77, "perfWeekPct": -1.32, "perfYearPct": 5.48}
+AUDUSD = {
+    "ticker": "AUDUSD", "label": "AUD/USD", "last": 0.68729, "perfDayPct": -0.76, "perfWeekPct": 0.18, "perfMtdPct": -2.24,
+    "perfHalfYearPct": -5.1,
+}  # fmt: skip
+YIELD = {
+    "ticker": "10Y", "label": "10 Year Yield", "group": "RATES", "last": 4.941, "perf5minPct": 0.1, "perfDayPct": 1.48,
+    "perfWeekPct": -0.16, "perfYearPct": 20.83,
+}  # fmt: skip
+AUD = {
+    "ticker": "6A", "label": "AUD", "group": "CURRENCIES", "last": 0.6867, "perf5minPct": 0, "perfDayPct": -0.77,
+    "perfWeekPct": -1.32, "perfYearPct": 5.48,
+}  # fmt: skip
 
 
 def test_forex_shows_price_and_changes_in_percent(site):
@@ -117,9 +126,8 @@ def test_general_headlines_and_blogs(site):
             f'<table><tr><td>1</td><td>10:00AM</td><td><a href="https://www.reuters.com/x">\n {title} </a></td></tr></table>'
         )
 
-    site.pages["/news.ashx"] = (
-        f'<div id="news"><table><tr><td>header</td></tr><tr><td>{table("Market rallies")}{table("Why I like it")}</td></tr></table></div>'
-    )
+    both = table("Market rallies") + table("Why I like it")
+    site.pages["/news.ashx"] = f'<div id="news"><table><tr><td>header</td></tr><tr><td>{both}</td></tr></table></div>'
     (headline,) = get_general_news("news")["items"]
     assert (headline["Title"], headline["Source"], headline["Date"]) == ("Market rallies", "www.reuters.com", "10:00AM")
     assert get_general_news("blogs")["items"][0]["Title"] == "Why I like it"

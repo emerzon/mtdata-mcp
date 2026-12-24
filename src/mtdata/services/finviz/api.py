@@ -61,7 +61,8 @@ def _answer(endpoint: str, *, company: bool = False) -> Callable[..., Any]:
             try:
                 with download_times() as times:
                     out = fetch(*args, **kwargs)
-                return {"success": True, **out, "data_fetched_at": format_datetime_utc(min(times, default=dates.finviz_now()))}
+                oldest = min(times, default=dates.finviz_now())
+                return {"success": True, **out, "data_fetched_at": format_datetime_utc(oldest)}
             except Exception as exc:
                 symbol = kwargs.get("symbol", args[0] if args else None) if company else None
                 ticker = normalize_equity_provider_symbol(symbol) if company else None

@@ -68,7 +68,8 @@ def test_an_unreadable_page_is_not_kept(site):
 
 
 def test_what_a_caller_does_with_an_answer_does_not_change_the_kept_page(site):
-    site.pages["/crypto_performance.ashx"] = performance_page("crypto", [{"ticker": "BTCUSD", "label": "Bitcoin", "last": 73711.3, "perfDayPct": -1.27}])
+    coin = {"ticker": "BTCUSD", "label": "Bitcoin", "last": 73711.3, "perfDayPct": -1.27}
+    site.pages["/crypto_performance.ashx"] = performance_page("crypto", [coin])
     get_crypto_performance()["coins"][0].clear()
     assert call(asset_performance, universe="crypto")["items"][0]["price"] == 73711.3
     assert len(site.requests) == 1

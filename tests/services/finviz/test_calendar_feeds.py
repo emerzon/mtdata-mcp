@@ -57,7 +57,10 @@ def test_a_day_is_that_of_new_york_and_the_order_that_of_the_moments(site):
     assert result["items"][-1]["date"] is None
 
 
-@pytest.mark.parametrize(("limit", "page", "loaded", "rows"), [(3, 2, [1], range(3, 6)), (20, 3, [1, 2], range(40, 60)), (50, 3, [3], range(100, 120))])
+@pytest.mark.parametrize(
+    ("limit", "page", "loaded", "rows"),
+    [(3, 2, [1], range(3, 6)), (20, 3, [1, 2], range(40, 60)), (50, 3, [3], range(100, 120))],
+)
 def test_only_the_feed_pages_that_hold_the_rows_are_loaded(site, limit, page, loaded, rows):
     reports = [{"ticker": f"SYM{i}", "earningsDate": "2026-01-05T08:30:00", "boxoverData": "x"} for i in range(120)]
     site.pages["/api/calendar/earnings"] = calendar_feed(reports)

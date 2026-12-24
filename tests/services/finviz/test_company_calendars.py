@@ -94,7 +94,8 @@ def test_the_default_range_is_the_next_thirty_days(feed, new_york):
 
 
 def earnings_row(site, detail="compact", **fields):
-    site.pages["/api/calendar/earnings"] = calendar_feed([{"symbol": "ABBV", "earningsdate": "2026-04-29T08:30:00", **fields}], date_field="earningsdate")
+    row = {"symbol": "ABBV", "earningsdate": "2026-04-29T08:30:00", **fields}
+    site.pages["/api/calendar/earnings"] = calendar_feed([row], date_field="earningsdate")
     result = calendar("earnings", start="2026-04-28", end="2026-04-30", detail=detail)
     return result, result["items"][0]
 

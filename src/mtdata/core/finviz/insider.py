@@ -307,7 +307,8 @@ def finviz_insider(symbol: str, limit: int = 5, offset: int = 0, detail: DetailL
 
     def show(result: Dict[str, Any]) -> Dict[str, Any]:
         trades = _read_insider_trades(result.pop("insider_trades"))
-        out = {**result, "summary": _summarize_company_insider_trades(trades), **_page_of(trades, limit=limit, offset=offset)}
+        summary = _summarize_company_insider_trades(trades)
+        out = {**result, "summary": summary, **_page_of(trades, limit=limit, offset=offset)}
         out["items"] = _show_insider_trades(out["items"], detail=detail)
         out["hint"] = "For the insider trades of the whole market use asset_performance --universe insider."
         return out

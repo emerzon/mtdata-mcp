@@ -49,7 +49,10 @@ def week(site, new_york):
 
 @pytest.mark.parametrize(
     "filters",
-    [{}, {"currency": "USD"}, {"country": "US"}, {"country": "United States"}, {"country": "USD"}, {"country": "USA", "currency": "usd"}],
+    [
+        {}, {"currency": "USD"}, {"country": "US"}, {"country": "United States"}, {"country": "USD"},
+        {"country": "USA", "currency": "usd"},
+    ],  # fmt: skip
 )
 def test_a_us_filter_keeps_every_us_release_in_order_of_time(week, filters):
     result = releases(**week, **filters)
@@ -98,7 +101,10 @@ def test_unknown_or_contradicting_regions_are_refused(site, filters, message):
 
 @pytest.mark.parametrize(
     ("ticker", "country"),
-    [("USURTOT", "US"), ("CPI YOY", "US"), ("NFP TCH", "US"), ("UNITEDKINGDOMCPI", "GB"), ("UKRPCJYR", "GB"), ("EUR CALENDAR", "EU"), (None, "US")],
+    [
+        ("USURTOT", "US"), ("CPI YOY", "US"), ("NFP TCH", "US"), (None, "US"), ("UNITEDKINGDOMCPI", "GB"), ("UKRPCJYR", "GB"),
+        ("EUR CALENDAR", "EU"),
+    ],  # fmt: skip
 )
 def test_the_country_rule_that_news_uses_as_well(ticker, country):
     assert economic_release_country(ticker) == country
