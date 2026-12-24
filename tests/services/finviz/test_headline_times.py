@@ -15,12 +15,12 @@ def headlines(symbol="AAPL"):
     ("now", "cell", "published", "age"),
     [
         # Just after midnight, in the morning and in the afternoon: 12:40AM is never 12:40 at noon.
-        ("2026-12-23 00:55", "Today 12:40AM", "2026-12-23T05:40:00+00:00", "15 minutes ago"),
-        ("2026-12-23 10:00", "Today 12:40AM", "2026-12-23T05:40:00+00:00", "9 hours ago"),
-        ("2026-12-23 17:00", "Today 12:40AM", "2026-12-23T05:40:00+00:00", "16 hours ago"),
-        ("2026-12-23 20:00", "Today 04:10PM", "2026-12-23T21:10:00+00:00", "3 hours ago"),
-        ("2026-12-24 00:30", "Dec-23-26 04:10PM", "2026-12-23T21:10:00+00:00", "8 hours ago"),
-        ("2026-07-01 09:40", "Today 09:35AM", "2026-07-01T13:35:00+00:00", "5 minutes ago"),
+        ("2026-12-23 00:55", "Today 12:40AM", "2026-12-23T05:40:00Z", "15 minutes ago"),
+        ("2026-12-23 10:00", "Today 12:40AM", "2026-12-23T05:40:00Z", "9 hours ago"),
+        ("2026-12-23 17:00", "Today 12:40AM", "2026-12-23T05:40:00Z", "16 hours ago"),
+        ("2026-12-23 20:00", "Today 04:10PM", "2026-12-23T21:10:00Z", "3 hours ago"),
+        ("2026-12-24 00:30", "Dec-23-26 04:10PM", "2026-12-23T21:10:00Z", "8 hours ago"),
+        ("2026-07-01 09:40", "Today 09:35AM", "2026-07-01T13:35:00Z", "5 minutes ago"),
     ],
 )
 def test_today_is_the_day_in_new_york_wherever_the_computer_is(site, new_york, now, cell, published, age):

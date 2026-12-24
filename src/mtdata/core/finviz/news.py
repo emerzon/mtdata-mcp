@@ -12,7 +12,6 @@ from typing import (
 from pydantic import Field
 
 from mtdata.core.finviz.common import (
-    _FINVIZ_CALENDAR_LOCAL_TZ,
     _apply_finviz_pagination_contract,
     _attach_finviz_symbol_identity,
     _require_equity_symbol,
@@ -33,7 +32,7 @@ from mtdata.services.news_text import headline_evidence, normalize_news_text
 from mtdata.services.unified_news import article_url, future_marks
 from mtdata.shared.output_contract import normalize_output_detail
 from mtdata.shared.schema import DetailLiteral
-from mtdata.utils.time import format_relative_time
+from mtdata.utils.time import format_datetime_utc, format_relative_time
 
 
 def _clean_finviz_text_value(value: Any) -> Any:
@@ -43,23 +42,11 @@ def _clean_finviz_text_value(value: Any) -> Any:
 
 
 def _normalize_finviz_published_at(value: Any, *, now: Optional[datetime] = None) -> Any:
-    if isinstance(value, datetime):
-        dt = (
-            value
-            if value.tzinfo is not None
-            else value.replace(tzinfo=_FINVIZ_CALENDAR_LOCAL_TZ)
-        )
-        return dt.astimezone(timezone.utc).isoformat()
-    if not isinstance(value, str):
-        return value
-    text = value.strip()
-    if not text:
-        return text
-
-    parsed = parse_finviz_datetime(text, now=now)
-    if parsed is not None:
-        return parsed.isoformat()
-    return text
+    """Write a time of Finviz in UTC. A text that is no time stays as it is."""
+    published_at = parse_finviz_datetime(value, now=now)
+    if published_at is not None:
+        return format_datetime_utc(published_at)
+    return value.strip() if isinstance(value, str) else value
 
 
 def _normalize_finviz_news_item(

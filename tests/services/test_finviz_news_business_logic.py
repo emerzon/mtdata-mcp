@@ -219,7 +219,7 @@ def test_finviz_market_news_normalizes_items(monkeypatch, month, day, utc_hour) 
     assert out["items"][0]["title"] == "Stocks rise"
     assert out["items"][0]["source"] == "AP"
     assert out["items"][0]["content_type"] == "news"
-    assert out["items"][0]["published_at"] == f"2026-{month:02d}-{day:02d}T{utc_hour}:00:00+00:00"
+    assert out["items"][0]["published_at"] == f"2026-{month:02d}-{day:02d}T{utc_hour}:00:00Z"
     assert out["row_key"] == "items"
     assert "preferred_tool" not in out
     assert "tool_scope" not in out

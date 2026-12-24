@@ -54,9 +54,7 @@ def test_finviz_intraday_news_time_is_localized_from_new_york() -> None:
     from mtdata.core.finviz.news import _normalize_finviz_published_at
 
     now = datetime.datetime(2026, 8, 1, 12, 0, tzinfo=datetime.timezone.utc)
-    assert _normalize_finviz_published_at("05:30AM", now=now) == (
-        "2026-08-01T09:30:00+00:00"
-    )
+    assert _normalize_finviz_published_at("05:30AM", now=now) == "2026-08-01T09:30:00Z"
 
 
 class TestFinvizTools:

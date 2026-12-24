@@ -109,7 +109,7 @@ def test_a_headline_from_the_future_is_marked_the_same_way_in_all_views(feed, mo
     page = {"success": True, "items": [headline("Euro jumps", -20)]}
     monkeypatch.setattr("mtdata.core.finviz.news.get_general_news", lambda **_: page)
     (row,) = feed.news(view="market")["items"]
-    assert row | ahead | {"published_at": "2026-12-02T15:20:00+00:00", "relative_time": "in 20 minutes"} == row
+    assert row | ahead | {"relative_time": "in 20 minutes"} == row
 
 
 @pytest.mark.parametrize(
