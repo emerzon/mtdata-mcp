@@ -142,7 +142,7 @@ If yours gives up anyway:
   `forecast_task_status`.
 
 Up to 16 waits run at a time. A wait that its client has forgotten counts until it
-ends, at the latest 25 hours after the last request of that client over streamable
+ends, at the latest eight days after the last request of that client over streamable
 HTTP. [Trading safety](TRADING_SAFETY.md#trade_place) says what becomes of an order
 whose client has given up.
 

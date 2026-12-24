@@ -58,7 +58,7 @@ User tour: [WEBUI.md](WEBUI.md).
 | Answer | What to do |
 |--------|------------|
 | 401 | Send the token of `MCP_AUTH_TOKEN` as `Authorization: Bearer <token>`. |
-| 404 | The address ends in `/mcp` for `mtdata-streamable-http` and in `/sse` for `mtdata-sse`. |
+| 404 | The address ends in `/mcp` for `mtdata-streamable-http` and in `/sse` for `mtdata-sse`. If it worked before, the session has ended, for example because the server was restarted: connect again. |
 | 421 `Invalid Host header` | Add the name that the client uses to [`MCP_ALLOWED_HOSTS`](ENV_VARS.md#mcp-server). |
 | 403 `Invalid Origin header` | Add the address of the web page to `MCP_ALLOWED_ORIGINS`. |
 

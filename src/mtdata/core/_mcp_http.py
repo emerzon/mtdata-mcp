@@ -18,9 +18,9 @@ from ..bootstrap.runtime import McpRuntimeSettings, token_matches
 
 _LOGGER = logging.getLogger(__name__)
 
-# Clients that vanish never close their session. The timeout also ends calls that still run, so it is longer than a wait
-# for the close of a D1 bar.
-_SESSION_IDLE_SECONDS = 25 * 3600
+# Clients that vanish never close their session. The timeout is longer than a weekend, because some clients that come
+# back do not connect anew, and longer than a wait for the close of a W1 bar, because it also ends calls that still run.
+_SESSION_IDLE_SECONDS = 8 * 24 * 3600
 
 
 def http_app(server: FastMCP, runtime: McpRuntimeSettings) -> ASGIApp:
