@@ -21,8 +21,8 @@ def _attach_tool_schema(monkeypatch, tool_name: str, base_schema: dict, *, share
     monkeypatch.setattr(schema_attach_mod, "_PUBLIC_TOOL_SCHEMAS", {})
     monkeypatch.setattr(schema_attach_mod, "get_mcp_registry", lambda _mcp: {tool_name: tool_obj})
     monkeypatch.setattr(schema_attach_mod, "_get_function_info", lambda func: {"name": tool_name, "parameters": []})
-    monkeypatch.setattr(schema_attach_mod, "_build_minimal_schema", lambda info: deepcopy(base_schema))
-    monkeypatch.setattr(schema_attach_mod, "_enrich_schema_with_shared_defs", lambda schema, info: schema)
+    from_the_library = SimpleNamespace(parameters=deepcopy(schema_attach_mod._schema_obj(base_schema)), description="")
+    monkeypatch.setattr(schema_attach_mod, "_iter_manager_tools", lambda _mcp: [(tool_name, from_the_library)])
     monkeypatch.setattr(
         schema_attach_mod,
         "_complex_defs",

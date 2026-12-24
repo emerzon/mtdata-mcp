@@ -184,7 +184,7 @@ class TestGetFunctionInfo:
 class TestApplySchemaOverrides:
     @patch(
         "mtdata.core.cli.parsing.discovery.enrich_schema_with_shared_defs",
-        side_effect=lambda s, fi: s,
+        side_effect=lambda s: s,
     )
     def test_basic_override(self, mock_enrich):
         tool = {
@@ -201,7 +201,7 @@ class TestApplySchemaOverrides:
 
     @patch(
         "mtdata.core.cli.parsing.discovery.enrich_schema_with_shared_defs",
-        side_effect=lambda s, fi: s,
+        side_effect=lambda s: s,
     )
     def test_no_schema(self, mock_enrich):
         tool = {"meta": {}}
@@ -213,7 +213,7 @@ class TestApplySchemaOverrides:
 
     @patch(
         "mtdata.core.cli.parsing.discovery.enrich_schema_with_shared_defs",
-        side_effect=lambda s, fi: s,
+        side_effect=lambda s: s,
     )
     def test_schema_with_parameters_key(self, mock_enrich):
         tool = {

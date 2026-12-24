@@ -97,86 +97,6 @@ class TestUnwrapOptionalAnnotation:
         from mtdata.core._mcp_tools import _unwrap_optional_annotation
         return _unwrap_optional_annotation(ann)
 
-    # --- string annotations ---
-    def test_string_bool(self):
-        base, opt = self._call("bool")
-        assert base is bool and not opt
-
-    def test_string_int(self):
-        base, opt = self._call("int")
-        assert base is int and not opt
-
-    def test_string_float(self):
-        base, opt = self._call("float")
-        assert base is float and not opt
-
-    def test_string_builtins_bool(self):
-        base, opt = self._call("builtins.bool")
-        assert base is bool and not opt
-
-    def test_string_builtins_int(self):
-        base, opt = self._call("builtins.int")
-        assert base is int and not opt
-
-    def test_string_builtins_float(self):
-        base, opt = self._call("builtins.float")
-        assert base is float and not opt
-
-    def test_string_unknown(self):
-        base, opt = self._call("str")
-        assert base == "str" and not opt
-
-    # PEP-604 unions
-    def test_pep604_int_none(self):
-        base, opt = self._call("int | None")
-        assert base is int and opt
-
-    def test_pep604_float_none(self):
-        base, opt = self._call("float | None")
-        assert base is float and opt
-
-    def test_pep604_bool_none(self):
-        base, opt = self._call("bool | None")
-        assert base is bool and opt
-
-    def test_pep604_unknown_none(self):
-        base, opt = self._call("str | None")
-        assert base == "str | None" and not opt
-
-    def test_pep604_multi_parts(self):
-        base, opt = self._call("int | float | None")
-        assert not opt  # multiple non-None parts → not unwrapped
-
-    # Optional[...] string form
-    def test_optional_int_string(self):
-        base, opt = self._call("Optional[int]")
-        assert base is int and opt
-
-    def test_optional_float_string(self):
-        base, opt = self._call("Optional[float]")
-        assert base is float and opt
-
-    def test_optional_bool_string(self):
-        base, opt = self._call("Optional[bool]")
-        assert base is bool and opt
-
-    def test_typing_optional_int_string(self):
-        base, opt = self._call("typing.Optional[int]")
-        assert base is int and opt
-
-    # Union[..., None] string form
-    def test_union_int_none_string(self):
-        base, opt = self._call("Union[int, None]")
-        assert base is int and opt
-
-    def test_typing_union_float_none_string(self):
-        base, opt = self._call("typing.Union[float, None]")
-        assert base is float and opt
-
-    def test_union_multi_string(self):
-        base, opt = self._call("Union[int, float, None]")
-        assert not opt  # multiple non-None
-
     # runtime type annotations
     def test_runtime_optional_int(self):
         base, opt = self._call(Optional[int])
@@ -976,7 +896,8 @@ class TestRecordingToolDecorator:
         finally:
             tools._ORIG_TOOL_DECORATOR = original
             if previous is None:
-                tools.unregister_tool("forecast_optimize_hints")
+                tools._TOOL_METADATA_REGISTRY.pop("forecast_optimize_hints")
+                tools._sync_tool_registry_views()
             else:
                 tools._upsert_tool_registration(
                     "forecast_optimize_hints",

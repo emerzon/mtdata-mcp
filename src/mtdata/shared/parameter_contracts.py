@@ -17,8 +17,6 @@ PARAMETER_HELP: Final[dict[str, str]] = {
     "ewma_decay": "Exponential decay for EWMA tail weighting; must be between zero and one.",
     "normalize": "Normalize input price series before analysis.",
     "trend": "Cointegration trend term to include in the test model.",
-    "tp_ticks": "Take-profit barrier distance in ticks.",
-    "sl_ticks": "Stop-loss barrier distance in ticks.",
     "rsi_length": "RSI lookback period in bars.",
     "sma_period": "Simple moving-average lookback period in bars.",
     "min_price_change_pct": "Minimum price-change filter in percent.",
@@ -47,5 +45,4 @@ PARAMETER_HELP: Final[dict[str, str]] = {
     "country": "Country filter or code, such as US, UK, DE, or JP.",
     "currency": "Currency filter or account currency code, such as USD, EUR, or GBP.",
     "detail": "Output detail level when supported by the tool.",
-    "format": "Domain-specific shape selector when supported; TOON/JSON selection uses json.",
 }

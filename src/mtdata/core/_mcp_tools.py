@@ -357,49 +357,6 @@ def registered_tool_catalog(*, detail: str = "compact") -> Dict[str, Any]:
 
 
 def _unwrap_optional_annotation(annotation: Any) -> tuple[Any, bool]:
-    if isinstance(annotation, str):
-        cleaned = annotation.strip()
-        scalar_map: dict[str, type] = {
-            "bool": bool,
-            "builtins.bool": bool,
-            "int": int,
-            "builtins.int": int,
-            "float": float,
-            "builtins.float": float,
-        }
-
-        if "|" in cleaned:
-            parts = [p.strip() for p in cleaned.split("|") if p.strip()]
-            if any(p in ("None", "NoneType") for p in parts):
-                non_none = [p for p in parts if p not in ("None", "NoneType")]
-                if len(non_none) == 1:
-                    mapped = scalar_map.get(non_none[0])
-                    if mapped is not None:
-                        return mapped, True
-
-        for prefix in ("Optional[", "typing.Optional["):
-            if cleaned.startswith(prefix) and cleaned.endswith("]"):
-                inner = cleaned[len(prefix) : -1].strip()
-                mapped = scalar_map.get(inner)
-                if mapped is not None:
-                    return mapped, True
-
-        for prefix in ("Union[", "typing.Union["):
-            if cleaned.startswith(prefix) and cleaned.endswith("]"):
-                inner = cleaned[len(prefix) : -1]
-                parts = [p.strip() for p in inner.split(",") if p.strip()]
-                if any(p in ("None", "NoneType") for p in parts):
-                    non_none = [p for p in parts if p not in ("None", "NoneType")]
-                    if len(non_none) == 1:
-                        mapped = scalar_map.get(non_none[0])
-                        if mapped is not None:
-                            return mapped, True
-
-        mapped = scalar_map.get(cleaned)
-        if mapped is not None:
-            return mapped, False
-        return annotation, False
-
     origin = get_origin(annotation)
     if origin in (Union, getattr(types, "UnionType", None)):
         args = get_args(annotation)
@@ -1659,28 +1616,6 @@ def install_tool_registry(mcp_obj: Any) -> None:
         mcp_obj.registry = _TOOL_REGISTRY
         mcp_obj._tools = _TOOL_REGISTRY
         mcp_obj._tool_registry = _TOOL_REGISTRY
-    except Exception:
-        pass
-
-
-def unregister_tool(name: str, *, mcp_obj: Any = None) -> None:
-    """Remove a tool from mtdata and FastMCP registries when a feature gate is off."""
-    _remove_tool_registration_field(name, "function", default=None)
-    _remove_tool_registration_field(name, "tool_object", default=None)
-    if mcp_obj is None:
-        return
-    try:
-        remove_tool = getattr(mcp_obj, "remove_tool", None)
-        if callable(remove_tool):
-            remove_tool(name)
-            return
-    except Exception:
-        pass
-    try:
-        manager = getattr(mcp_obj, "_tool_manager", None)
-        remove_tool = getattr(manager, "remove_tool", None)
-        if callable(remove_tool):
-            remove_tool(name)
     except Exception:
         pass
 

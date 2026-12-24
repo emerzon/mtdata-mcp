@@ -445,9 +445,7 @@ def apply_schema_overrides(
 ) -> Dict[str, Any]:
     """Apply JSON schema defaults and required flags to CLI parameter metadata."""
     meta = tool.setdefault("meta", {})
-    schema = meta.get("schema") or {}
-    schema = enrich_schema_with_shared_defs(schema, func_info)
-    meta["schema"] = schema
+    meta["schema"] = schema = enrich_schema_with_shared_defs(meta.get("schema") or {})
     params_obj = schema.get("parameters") if isinstance(schema.get("parameters"), dict) else schema
     schema_props = params_obj.get("properties") if isinstance(params_obj, dict) else {}
     schema_required = set(params_obj.get("required", [])) if isinstance(params_obj, dict) else set()

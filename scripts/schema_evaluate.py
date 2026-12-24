@@ -20,14 +20,9 @@ def main() -> int:
         action="store_true",
         help="Print a deterministic JSON report instead of the human-readable report.",
     )
-    parser.add_argument(
-        "--include-gated",
-        action="store_true",
-        help="Enable and include the gated market_depth_fetch tool (fresh process required).",
-    )
     args = parser.parse_args()
 
-    report = evaluate_public_tool_schemas(include_gated=args.include_gated)
+    report = evaluate_public_tool_schemas()
     if args.json:
         print(json.dumps(report.to_dict(), indent=2, sort_keys=True))
     else:

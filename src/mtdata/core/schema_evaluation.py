@@ -8,7 +8,6 @@ dynamic CLI, and the generic Web API catalog.
 from __future__ import annotations
 
 import inspect
-import os
 import re
 from dataclasses import asdict, dataclass
 from typing import Any, Iterator, Mapping
@@ -16,7 +15,6 @@ from typing import Any, Iterator, Mapping
 from pydantic import BaseModel
 
 from ..shared.annotations import get_runtime_signature
-from ..shared.feature_flags import MARKET_DEPTH_FETCH_ENV
 from .tool_texts import MOST_CHARACTERS, words_of_other_tools
 
 
@@ -67,8 +65,7 @@ class SchemaEvaluationReport:
 
 # market_depth_fetch stays registered while gated so CLI help and schema
 # evaluation still see it; tools_list keeps it out of the enabled catalog.
-_EXPECTED_DEFAULT_TOOL_COUNT = 84
-_EXPECTED_GATED_TOOL_COUNT = 84
+_EXPECTED_TOOL_COUNT = 84
 _OUTPUT_CONTROLS = frozenset({"json", "output_fields"})
 _FINVIZ_DOMAIN_FIELDS = frozenset({"equity_profile"})
 # Forms that only the command line understands. Its own texts are in param_help.COMMAND_LINE_FORMS.
@@ -656,15 +653,8 @@ def _evaluate_tool(  # noqa: C901
             )
 
 
-def evaluate_public_tool_schemas(*, include_gated: bool = False) -> SchemaEvaluationReport:
-    """Bootstrap and evaluate all public tool schemas.
-
-    Set ``include_gated`` only in a fresh process; gated tool registration occurs
-    when its module is first imported.
-    """
-
-    if include_gated:
-        os.environ[MARKET_DEPTH_FETCH_ENV] = "1"
+def evaluate_public_tool_schemas() -> SchemaEvaluationReport:
+    """Bootstrap and evaluate all public tool schemas."""
 
     from ..bootstrap.tools import bootstrap_tools
     from ._mcp_tools import get_tool_functions
@@ -674,18 +664,15 @@ def evaluate_public_tool_schemas(*, include_gated: bool = False) -> SchemaEvalua
     schemas = get_public_tool_schemas()
     functions = get_tool_functions()
     findings: list[SchemaFinding] = []
-    expected_count = (
-        _EXPECTED_GATED_TOOL_COUNT if include_gated else _EXPECTED_DEFAULT_TOOL_COUNT
-    )
 
-    if len(schemas) != expected_count:
+    if len(schemas) != _EXPECTED_TOOL_COUNT:
         _finding(
             findings,
             "error",
             "tool_count_mismatch",
             "*",
             "",
-            f"Expected {expected_count} public tools but found {len(schemas)}.",
+            f"Expected {_EXPECTED_TOOL_COUNT} public tools but found {len(schemas)}.",
         )
     for name in sorted(schemas.keys() - functions.keys()):
         _finding(
@@ -711,7 +698,7 @@ def evaluate_public_tool_schemas(*, include_gated: bool = False) -> SchemaEvalua
 
     return SchemaEvaluationReport(
         tool_count=len(schemas),
-        expected_tool_count=expected_count,
+        expected_tool_count=_EXPECTED_TOOL_COUNT,
         findings=tuple(sorted(findings)),
     )
 

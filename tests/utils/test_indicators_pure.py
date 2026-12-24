@@ -22,14 +22,11 @@ from mtdata.shared.schema import (
     _SIMPLIFY_METHODS,
     _SIMPLIFY_MODES,
     PARAM_HINTS,
-    _allow_null,
     _ensure_defs,
     _is_typed_dict_type,
     _parameters_obj,
-    _type_hint_to_schema,
     apply_param_hints,
     apply_timeframe_ref,
-    build_minimal_schema,
     complex_defs,
     enrich_schema_with_shared_defs,
     get_function_info,
@@ -975,88 +972,6 @@ class TestApplyTimeframeRef:
         assert schema["parameters"]["properties"]["symbol"] == {"type": "string"}
 
 
-class TestAllowNull:
-    def test_simple_type(self):
-        result = _allow_null({"type": "string"})
-        assert result["type"] == ["string", "null"]
-
-    def test_already_null(self):
-        result = _allow_null({"type": "null"})
-        assert result["type"] == "null"
-
-    def test_list_type(self):
-        result = _allow_null({"type": ["string", "integer"]})
-        assert "null" in result["type"]
-
-    def test_list_type_already_has_null(self):
-        result = _allow_null({"type": ["string", "null"]})
-        assert result["type"].count("null") == 1
-
-    def test_no_type_key(self):
-        result = _allow_null({"enum": ["a", "b"]})
-        assert "type" not in result
-
-
-class TestTypeHintToSchema:
-    def test_none(self):
-        assert _type_hint_to_schema(None) == {"type": "string"}
-
-    def test_any(self):
-        assert _type_hint_to_schema(Any) == {}
-
-    def test_str(self):
-        assert _type_hint_to_schema(str) == {"type": "string"}
-
-    def test_int(self):
-        assert _type_hint_to_schema(int) == {"type": "integer"}
-
-    def test_float(self):
-        assert _type_hint_to_schema(float) == {"type": "number"}
-
-    def test_bool(self):
-        assert _type_hint_to_schema(bool) == {"type": "boolean"}
-
-    def test_bare_dict(self):
-        result = _type_hint_to_schema(dict)
-        assert result["type"] == "object"
-
-    def test_bare_list(self):
-        result = _type_hint_to_schema(list)
-        assert result["type"] == "array"
-
-    def test_list_of_str(self):
-        result = _type_hint_to_schema(List[str])
-        assert result["type"] == "array"
-        assert result["items"] == {"type": "string"}
-
-    def test_dict_str_int(self):
-        result = _type_hint_to_schema(Dict[str, int])
-        assert result["type"] == "object"
-        assert result["additionalProperties"] == {"type": "integer"}
-
-    def test_optional_str(self):
-        result = _type_hint_to_schema(Optional[str])
-        assert "null" in str(result.get("type", ""))
-
-    def test_literal_strings(self):
-        result = _type_hint_to_schema(Literal["a", "b"])
-        assert result["type"] == "string"
-        assert set(result["enum"]) == {"a", "b"}
-
-    def test_literal_ints(self):
-        result = _type_hint_to_schema(Literal[1, 2, 3])
-        assert result["type"] == "integer"
-        assert result["enum"] == [1, 2, 3]
-
-    def test_literal_bools(self):
-        result = _type_hint_to_schema(Literal[True, False])
-        assert result["type"] == "boolean"
-
-    def test_union_type(self):
-        result = _type_hint_to_schema(Union[str, int])
-        assert "oneOf" in result
-
-
 class TestIsTypedDictType:
     def test_regular_class_false(self):
         class Foo:
@@ -1069,37 +984,10 @@ class TestIsTypedDictType:
         assert _is_typed_dict_type(Bar) is True
 
 
-class TestBuildMinimalSchema:
-    def test_basic(self):
-        func_info = {
-            "params": [
-                {"name": "symbol", "required": True, "type": str, "default": None},
-                {"name": "limit", "required": False, "type": int, "default": 25},
-            ]
-        }
-        schema = build_minimal_schema(func_info)
-        props = schema["parameters"]["properties"]
-        assert "symbol" in props
-        assert "limit" in props
-        assert props["limit"].get("default") == 25
-        assert "symbol" in schema["parameters"]["required"]
-        assert "$defs" in schema
-
-    def test_empty_params(self):
-        schema = build_minimal_schema({"params": []})
-        assert schema["parameters"]["properties"] == {}
-
-
 class TestEnrichSchemaWithSharedDefs:
-    def test_empty_schema_builds_from_func_info(self):
-        func_info = {"params": [{"name": "x", "required": True, "type": str, "default": None}]}
-        schema = enrich_schema_with_shared_defs({}, func_info)
-        assert "$defs" in schema
-        assert "x" in schema["parameters"]["properties"]
-
     def test_existing_schema_gets_defs(self):
         schema = {"parameters": {"type": "object", "properties": {"timeframe": {"type": "string"}}}}
-        enriched = enrich_schema_with_shared_defs(schema, {"params": []})
+        enriched = enrich_schema_with_shared_defs(schema)
         assert "$defs" in enriched
         tf_prop = enriched["parameters"]["properties"]["timeframe"]
         assert tf_prop["$ref"] == "#/$defs/TimeframeSpec"

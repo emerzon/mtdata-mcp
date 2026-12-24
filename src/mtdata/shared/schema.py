@@ -6,7 +6,6 @@ to per-tool parameter schemas.
 """
 import inspect
 import re
-import types
 from typing import (
     Annotated,
     Any,
@@ -16,8 +15,6 @@ from typing import (
     Optional,
     Tuple,
     Union,
-    get_args,
-    get_origin,
     is_typeddict,
 )
 
@@ -260,7 +257,6 @@ PARAM_HINTS = {
     "spacing": "Bars from one test point to the next.",
     "methods": "Names of methods, as a list or separated by commas.",
     "timeframes": "One or more MT5 timeframes to evaluate.",
-    "alpha": "Alpha parameter for the selected method.",
     "params": (
         "Settings of the method by name, such as {\"alpha\":0.3,\"beta\":0.1} for holt. "
         "forecast_list_methods with detail=full lists them."
@@ -274,20 +270,8 @@ PARAM_HINTS = {
     ),
     "dimred": "Dimensionality-reduction method and its method-specific parameters.",
     "quantity": "Quantity to model (price/return/volatility).",
-    "points": "Target point count.",
-    "ratio": "Target compression ratio.",
-    "epsilon": "Tolerance value (e.g. RDP).",
-    "max_error": "Max approximation error.",
-    "segments": "Segment count.",
     "bucket_seconds": "Resample bucket size in seconds.",
-    "buffer_seconds": "Extra seconds to wait after the candle close before returning.",
-    "schema": "Encoding schema (e.g. delta).",
-    "bits": "Bits per symbol for encoding schemas.",
-    "paa": "PAA segments for symbolic representation.",
-    "znorm": "Apply z-normalization before processing.",
-    "threshold_pct": "Segmentation change threshold (percent).",
     "threshold": "Change-point probability threshold (0-1).",
-    "value_col": "Column name to use for value-based operations.",
     "lookback": "Historical bars to use.",
     "horizon_bars": (
         "Holding period in bars of the requested timeframe. Default 1 is one-bar "
@@ -295,7 +279,6 @@ PARAM_HINTS = {
     ),
     "min_bars": "Exclude grouped rows with fewer than this many bars.",
     "last_n_bars": "Restrict pattern checks to the most recent N bars.",
-    "spacing_pct": "Spacing as percent of duration.",
     "history_kind": "History type (deals or orders).",
     "list_mode": "List mode (symbols or groups).",
     "search_mode": "Symbol search mode: auto, name, description, group, exact, or all.",
@@ -328,7 +311,6 @@ PARAM_HINTS = {
     ),
     "stop_limit_price": "Limit price activated after a stop-limit order's trigger price.",
     "require_sl_tp": "Require both stop_loss and take_profit for market and pending orders and fail if protection cannot be attached. Defaults to true.",
-    "auto_close_on_sl_tp_fail": "Always-on policy: if a filled market order cannot attach TP/SL, immediately try to close the unprotected position. Not configurable.",
     "idempotency_key": "Optional durable SQLite dedupe key for retrying the same live request. Dry-run previews are not stored; completed live outcomes persist across processes and restarts for the configured TTL (24 hours by default).",
     "ticket": "Ticket/order ID.",
     "expiration": (
@@ -388,22 +370,13 @@ PARAM_HINTS = {
     ),
     "top_k": "Return top-K results.",
     "top_n": "Return the top N rows or candidates.",
-    "tp_abs": "Take-profit absolute price level.",
-    "sl_abs": "Stop-loss absolute price level.",
-    "tp_pct": "Take-profit distance in percent (e.g. 0.5 means 0.5%, not 50%).",
-    "sl_pct": "Stop-loss distance in percent (e.g. 0.5 means 0.5%, not 50%).",
-    "tp_ticks": "Take-profit barrier distance in ticks.",
-    "sl_ticks": "Stop-loss barrier distance in ticks.",
     "label_on": "Barrier evaluation basis: close or high_low.",
     "barrier": "Single-price or take-profit/stop-loss barrier specification.",
     "min_ev": "Lowest average result of a TP/SL pair after costs, in the unit of mode.",
     "min_edge": "Lowest win rate minus break-even rate of a TP/SL pair, among trades that reach a level.",
     "min_kelly": "Lowest Kelly leverage of a TP/SL pair: position value per unit of equity, such as 1.",
     "n_trials": "Optuna trial count.",
-    "timeout": "Optimization timeout in seconds.",
-    "n_jobs": "Parallel worker count for optimization.",
     "sampler": "Optuna sampler strategy.",
-    "pruner": "Optuna pruner strategy.",
     "model_id": "Trained model-store identifier.",
     "task_id": "Forecast background task identifier.",
     "data_scope": "Task data-scope filter.",
@@ -473,7 +446,6 @@ PARAM_HINTS = {
     "value_area_pct": (
         "Value area in percent for VAH/VAL; 70 means 70%."
     ),
-    "reference_price": "Reference price used for nearest-level context; defaults to current quote when available.",
     "max_tick_window_days": "Maximum raw-tick lookback window in days for volume profile.",
     "max_ticks": "Maximum raw ticks fetched for volume profile.",
     "max_m1_bars": "Maximum M1 bars fetched when using M1-bar volume-profile approximation.",
@@ -856,31 +828,6 @@ def apply_timeframe_ref(schema: Dict[str, Any]) -> Dict[str, Any]:
 
 
 
-def _allow_null(schema: Dict[str, Any]) -> Dict[str, Any]:
-    """Return a copy of schema that also accepts null."""
-    updated = dict(schema)
-    schema_type = updated.get("type")
-    if schema_type is None:
-        # Avoid explicit {"type": "null"} in anyOf/oneOf constructs as it triggers
-        # "Cannot apply filter 'string' to type: NullValue" in some MCP clients (Jinja).
-        # For optional parameters, relying on "required": False is sufficient.
-        return updated
-
-    if isinstance(schema_type, list):
-        if "null" not in schema_type:
-            updated["type"] = schema_type + ["null"]
-    else:
-        if schema_type != "null":
-            updated["type"] = [schema_type, "null"]
-    return updated
-
-
-_TYPED_DICT_REFS = {
-    "IndicatorSpec": "#/$defs/IndicatorSpec",
-    "DenoiseSpec": "#/$defs/DenoiseSpec",
-    "SimplifySpec": "#/$defs/SimplifySpec",
-}
-
 def _is_typed_dict_type(type_hint: Any) -> bool:
     try:
         if is_typeddict(type_hint):
@@ -894,115 +841,8 @@ def _is_typed_dict_type(type_hint: Any) -> bool:
     )
 
 
-def _type_hint_to_schema(type_hint: Any) -> Dict[str, Any]:  # noqa: C901
-    """Convert a Python type hint to a minimal JSON Schema fragment."""
-    if type_hint is None:
-        return {"type": "string"}
-    if type_hint is Any:  # allow arbitrary content
-        return {}
-    origin = get_origin(type_hint)
-    if origin is Literal:
-        literals = [lit for lit in get_args(type_hint) if lit is not None]
-        if not literals:
-            return {"type": "string"}
-        literal_types = {type(lit) for lit in literals}
-        if literal_types == {bool}:
-            return {"type": "boolean"}
-        if literal_types == {int}:
-            return {"type": "integer", "enum": literals}
-        if literal_types == {float}:
-            return {"type": "number", "enum": literals}
-        return {"type": "string", "enum": [str(lit) for lit in literals]}
-    if origin in (Union, types.UnionType):
-        args = list(get_args(type_hint))
-        allow_null = False
-        non_null_args = []
-        for arg in args:
-            if arg is type(None):
-                allow_null = True
-            else:
-                non_null_args.append(arg)
-        if not non_null_args:
-            return {"type": "null"}
-        if len(non_null_args) == 1:
-            schema = _type_hint_to_schema(non_null_args[0])
-        else:
-            schema = {"oneOf": [_type_hint_to_schema(arg) for arg in non_null_args]}
-        if allow_null:
-            schema = _allow_null(schema)
-        return schema
-    if origin in (list, List, tuple, Tuple, set, frozenset):
-        args = get_args(type_hint)
-        item_type = args[0] if args else Any
-        item_schema = _type_hint_to_schema(item_type)
-        if not item_schema:
-            item_schema = {}
-        return {"type": "array", "items": item_schema}
-    if origin in (dict, Dict):
-        args = get_args(type_hint)
-        value_type = args[1] if len(args) > 1 else Any
-        value_schema = _type_hint_to_schema(value_type)
-        if not value_schema:
-            value_schema = {}
-        return {"type": "object", "additionalProperties": value_schema or True}
-    if type_hint in (str, bytes):
-        return {"type": "string"}
-    if type_hint is int:
-        return {"type": "integer"}
-    if type_hint is float:
-        return {"type": "number"}
-    if type_hint is bool:
-        return {"type": "boolean"}
-    if type_hint is dict:
-        return {"type": "object", "additionalProperties": True}
-    if type_hint is list or type_hint is tuple:
-        return {"type": "array"}
-    ref_name = getattr(type_hint, "__name__", "")
-    if ref_name in _TYPED_DICT_REFS:
-        return {"$ref": _TYPED_DICT_REFS[ref_name]}
-    if _is_typed_dict_type(type_hint) and ref_name:
-        ref = _TYPED_DICT_REFS.get(ref_name)
-        if ref:
-            return {"$ref": ref}
-    return {"type": "string"}
-
-def build_minimal_schema(func_info: Dict[str, Any]) -> Dict[str, Any]:
-    """Build a minimal parameters schema from a discovered function description.
-
-    - Only includes parameter names and required flags.
-    - Applies TimeframeSpec $ref to known timeframe param names.
-    """
-    schema: Dict[str, Any] = {"parameters": {"type": "object", "properties": {}, "required": []}}
-    props = schema["parameters"]["properties"]
-    req = schema["parameters"]["required"]
-    for p in func_info.get("params", []):
-        name = p.get("name")
-        if not name:
-            continue
-        prop_schema = _type_hint_to_schema(p.get("type"))
-        if not prop_schema:
-            prop_schema = {"type": "string"}
-        props[name] = prop_schema
-        default_val = p.get("default")
-        if default_val is not None:
-            if isinstance(default_val, (str, int, float, bool, list, dict)):
-                try:
-                    props[name]["default"] = default_val
-                except Exception:
-                    pass
-        if p.get("required"):
-            req.append(name)
-    _ensure_defs(schema)
-    apply_timeframe_ref(schema)
-    apply_param_hints(schema)
-    return schema
-
-
-def enrich_schema_with_shared_defs(schema: Dict[str, Any], func_info: Dict[str, Any]) -> Dict[str, Any]:
-    """Ensure schema has $defs and timeframe refs. If empty, build minimal one."""
-    if not isinstance(schema, dict) or not schema:
-        schema = build_minimal_schema(func_info)
-        return schema
+def enrich_schema_with_shared_defs(schema: Dict[str, Any]) -> Dict[str, Any]:
+    """Ensure schema has $defs and timeframe refs."""
     _ensure_defs(schema)
     apply_timeframe_ref(schema)
     apply_param_hints(schema)

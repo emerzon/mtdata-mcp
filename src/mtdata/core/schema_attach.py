@@ -15,13 +15,7 @@ from ..shared.schema import (
     apply_param_hints as _apply_param_hints,
 )
 from ..shared.schema import (
-    build_minimal_schema as _build_minimal_schema,
-)
-from ..shared.schema import (
     complex_defs as _complex_defs,
-)
-from ..shared.schema import (
-    enrich_schema_with_shared_defs as _enrich_schema_with_shared_defs,
 )
 from ..shared.schema import (
     get_function_info as _get_function_info,
@@ -1719,17 +1713,10 @@ def _attach_schema_to_tool(
     shared_defs: Dict[str, Any],
 ) -> bool:
     func = _extract_callable(obj) or _extract_callable(manager_tool)
-    if not callable(func):
+    if not callable(func) or manager_tool is None:
         return False
     info = _get_function_info(func)
-    public_schema = getattr(manager_tool, "parameters", None)
-    if not isinstance(public_schema, dict) or not public_schema:
-        public_schema = _build_minimal_schema(info)
-        public_schema = _enrich_schema_with_shared_defs(public_schema, info)
-        public_schema = copy.deepcopy(_schema_obj(public_schema))
-    else:
-        public_schema = copy.deepcopy(public_schema)
-
+    public_schema = copy.deepcopy(manager_tool.parameters)
     _merge_shared_defs(public_schema, shared_defs)
     for patcher in _TOOL_SCHEMA_PATCHERS.get(name, ()):
         patcher(public_schema)
@@ -1740,12 +1727,11 @@ def _attach_schema_to_tool(
     _validate_local_def_refs(public_schema)
     _PUBLIC_TOOL_SCHEMAS[name] = copy.deepcopy(public_schema)
     internal_schema = _build_internal_schema(public_schema)
-    concise_description = as_arguments(summary(str(info.get("doc") or getattr(manager_tool, "description", None) or "")))
+    concise_description = as_arguments(summary(str(info.get("doc") or manager_tool.description or "")))
 
-    if manager_tool is not None:
-        manager_tool.parameters = copy.deepcopy(public_schema)
-        if concise_description:
-            manager_tool.description = concise_description
+    manager_tool.parameters = copy.deepcopy(public_schema)
+    if concise_description:
+        manager_tool.description = concise_description
     if obj is not None:
         obj.schema = copy.deepcopy(internal_schema)
         if concise_description:

@@ -2602,16 +2602,6 @@ class TestResolveParamKwargs:
         assert close_dry_run_kwargs["default"] is True
         assert "dedupe key" in modify_key_kwargs["help"]
 
-    def test_report_generate_format_help_is_removed_output_help(self):
-        param = {
-            "name": "format",
-            "type": str,
-            "required": False,
-            "default": "legacy",
-        }
-        kwargs, _ = _resolve_param_kwargs(param, None, cmd_name="report_generate")
-        assert kwargs["help"] == "Domain-specific shape selector when supported; TOON/JSON selection uses json."
-
     def test_screener_filters_help_is_command_specific(self):
         param = {
             "name": "filters",

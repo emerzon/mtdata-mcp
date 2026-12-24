@@ -194,7 +194,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("trade_get_open", "magic"): "MT5 magic number filter for positions from one strategy or EA. Omit for all magic numbers.",
     ("trade_get_pending", "magic"): "MT5 magic number filter for pending orders from one strategy or EA. Omit for all magic numbers.",
     ("trade_close", "magic"): "Standalone strategy scope for matching objects in the selected target class. Omit for all magic numbers.",
-    ("wait_event", "magic"): "MT5 magic number filter for account events from one strategy or EA. Omit for all magic numbers.",
     ("screener", "filters"): "Filter key=value pairs, operator aliases like beta_under=1, Finviz shorthand, or JSON object. Examples: 'country=USA,marketcap=mega', 'pe_under=15,beta_under=1', 'cap_largeover,exch_nyse', '{\"Exchange\":\"NASDAQ\",\"Sector\":\"Technology\"}'. Common keys include Exchange, Index, Sector, Industry, Country, Market Cap., P/E, Dividend Yield, RSI (14), Average Volume, and Price.",
     ("screener", "limit"): "Max screener results to return on this page.",
     ("screener", "signal"): (
@@ -749,10 +748,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "{\"method\":\"fixed_fraction\",\"risk_pct\":1} risks 1% of equity. {\"method\":\"kelly\",\"win_rate\":0.55,"
         "\"avg_win\":1.5,\"avg_loss\":1} derives the risk from past results, in multiples of the risk per trade and "
         "not in money; fraction_multiplier (0.5) and max_risk_pct (2) limit it."
-    ),
-    ("trade_risk_analyze", "sizing_params"): (
-        "Extra sizing keys as key=value pairs. Prefer putting method and "
-        "risk_pct in --sizing; --sizing-params only adds leftover keys."
     ),
     ("trade_risk_analyze", "stop_loss"): (
         "Stop-loss price required to compute risk-based position size when "
