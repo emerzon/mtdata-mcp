@@ -169,8 +169,9 @@ pip install -e ".[forecast-timesfm]"   # For TimesFM 2.5 and 3
 
 ### "torchvision was built for torch 2.11.0, but torch 2.13.0 is installed"
 
-**Cause:** Chronos loads `torchvision` if it is there, although it does not need it. A `torchvision`
-that was built for another version of `torch` keeps every Chronos model from loading.
+**Cause:** Chronos and the [news embeddings](ENV_VARS.md#news-embeddings) load `torchvision` if it is
+there, although they do not need it. A `torchvision` that was built for another version of `torch` keeps
+all of their models from loading.
 
 **Solution:** Run the command from the message. It installs the `torchvision` that fits your `torch`:
 ```bash
@@ -178,6 +179,21 @@ python -m pip install --upgrade torchvision "torch==2.13.0"
 ```
 
 `timesfm` and `timestral` do not load `torchvision` and work in the meantime.
+
+### "torchvision 0.29.2+cu132 needs a torch with CUDA, but torch 2.16.0 is installed for the CPU only"
+
+**Cause:** `pip` has updated `torch` from PyPI, which on Windows only offers builds for the processor
+(CPU). The build that used your graphics card is gone, and `torchvision` no longer fits.
+`python -m pip check` does not notice this.
+
+**Solution:** To use the graphics card again, install both from PyTorch's own address. Here, `cu132`
+stands for CUDA 13.2; [PyTorch's page](https://pytorch.org/get-started/locally/) names the others:
+```bash
+python -m pip install --upgrade torch torchvision --index-url https://download.pytorch.org/whl/cu132
+```
+
+If you do not need the graphics card, run the command from the message instead. Without one, a
+forecast takes a few seconds.
 
 ### "Import error" or "Module not found"
 

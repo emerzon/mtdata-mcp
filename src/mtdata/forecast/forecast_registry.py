@@ -276,19 +276,27 @@ def _installation_problem(requires: List[str]) -> Optional[str]:
 
 
 def _torchvision_mismatch() -> Optional[Tuple[str, str]]:
-    """Chronos loads torchvision if it is there, and fails if it was built for another torch."""
+    """Chronos loads torchvision if it is there, and fails if its compiled part does not fit the installed torch."""
+    from .gpu_runtime import _pytorch_is_built_for_a_gpu
+
     try:
         torch, torchvision = (Version(_importlib_metadata.version(name)) for name in ("torch", "torchvision"))
         pins = [Requirement(text) for text in _importlib_metadata.requires("torchvision") or []]
     except (ValueError, _importlib_metadata.PackageNotFoundError):
         return None
     built_for = next((str(pin.specifier) for pin in pins if pin.name == "torch"), "")
-    if not built_for.startswith("==") or built_for.startswith(f"=={torch.major}.{torch.minor}."):
-        return None
-    return (
-        f"torchvision {torchvision} was built for torch {built_for[2:]}, but torch {torch} is installed.",
-        f'torchvision "torch=={torch.public}"',
-    )
+    if built_for.startswith("==") and not built_for.startswith(f"=={torch.major}.{torch.minor}."):
+        return (
+            f"torchvision {torchvision} was built for torch {built_for[2:]}, but torch {torch} is installed.",
+            f'torchvision "torch=={torch.public}"',
+        )
+    if (torchvision.local or "").startswith("cu") and not _pytorch_is_built_for_a_gpu():
+        # Comes from an update of torch alone, because PyPI only has builds for the CPU on Windows. pip check does not see it.
+        return (
+            f"torchvision {torchvision} needs a torch with CUDA, but torch {torch} is installed for the CPU only.",
+            f'"torchvision==={torchvision.public}"',
+        )
+    return None
 
 
 def _check_requirements(requires: List[str]) -> Tuple[bool, List[str]]:

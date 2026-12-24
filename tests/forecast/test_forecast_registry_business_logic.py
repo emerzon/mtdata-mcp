@@ -5,6 +5,7 @@ import sys
 import pytest
 
 from mtdata.forecast import forecast_registry as fr
+from mtdata.forecast import gpu_runtime
 from mtdata.forecast.forecast_validation import forecast_method_resolution_error
 
 
@@ -139,6 +140,21 @@ def test_torchvision_that_fits_or_cannot_be_judged_is_no_problem(installed, torc
     versions["torch"], pins[1] = torch, pin
 
     assert _row("chronos3")["available"] is True
+
+
+@pytest.mark.parametrize("torch_uses_cuda", [False, True])
+def test_torchvision_with_cuda_needs_a_torch_with_cuda(installed, monkeypatch, torch_uses_cuda):
+    versions, pins = installed
+    # Since 0.29.1, any later torch satisfies the requirement, also the one from PyPI, which cannot use a GPU on Windows.
+    versions.update({"torch": "2.16.0", "torchvision": "0.29.2+cu132"})
+    pins[1] = "torch (>=2.14.0)"
+    monkeypatch.setattr(gpu_runtime, "_pytorch_is_built_for_a_gpu", lambda: torch_uses_cuda)
+
+    assert _row("chronos3")["available"] is torch_uses_cuda
+    assert _row("chronos3").get("unavailable_reason") == (None if torch_uses_cuda else (
+        "torchvision 0.29.2+cu132 needs a torch with CUDA, but torch 2.16.0 is installed for the CPU only. "
+        'Run: python -m pip install --upgrade "torchvision===0.29.2"'
+    ))
 
 
 def test_torchvision_is_not_needed(installed):
