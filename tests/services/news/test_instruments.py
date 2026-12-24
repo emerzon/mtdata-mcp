@@ -46,6 +46,7 @@ def test_the_brokers_group_makes_a_share_a_share(symbol, group, description, ass
         ("XNGUSD", "Commodities", "Natural Gas", "USD", "USD", ("commodity", "NG", "USD")),
         ("XPTUSD", "Metals", "Platinum vs US Dollar", "XPT", "USD", ("commodity", "XPT", "USD")),
         ("XAUUSDm", "Forex\\Metals", "Gold vs US Dollar", "XAU", "USD", ("commodity", "XAU", "USD")),
+        ("XAGUSD", "Metals", "Silver, moves with gold", "XAG", "USD", ("commodity", "XAG", "USD")),
         ("USOILm", "Energies", "WTI Crude Oil", "USD", "USD", ("commodity", "WTI", "USD")),
         ("OILB", "Energies", "Brent Crude Oil", "USD", "USD", ("commodity", "BRENT", "USD")),
         ("COCOA", "Softs", "US Cocoa Cash", "USD", "USD", ("commodity", "COCOA", "USD")),

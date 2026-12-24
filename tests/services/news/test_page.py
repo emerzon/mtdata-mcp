@@ -116,7 +116,7 @@ def test_with_a_limit_per_bucket_the_offset_counts_in_each_bucket(busy):
     while offset is not None:
         answer = busy.news("EURUSD", limit_per_bucket=2, offset=offset)
         answer = shape_public_tool_output(answer, tool_name="news", detail="compact")
-        assert all(len(answer.get(key, [])) <= 2 for key in BUCKETS)
+        assert rows(answer) and all(len(answer.get(key, [])) <= 2 for key in BUCKETS)
         seen += rows(answer)
         offset = answer["pagination"].get("next_offset")
     assert sorted(seen) == sorted(rows(busy.news("EURUSD", detail="full")))
