@@ -14,10 +14,11 @@ def test_ichimoku_returns_observed_components_without_future_rows():
     frame = _frame()
     original = frame.copy()
     added = indicators._apply_ta_indicators(frame, "ichimoku,rsi(14)")
-    expected, projected = indicators.pta.ichimoku(original.high, original.low, original.close, include_chikou=False)
+    expected = indicators.pta.ichimoku(original.high, original.low, original.close, include_chikou=False)
+    if isinstance(expected, tuple):  # before version 0.9, with the rows of the future in a second table
+        expected = expected[0]
     assert set(expected.columns).issubset(added)
     assert "RSI_14" in added
-    assert len(projected) > 0
     assert len(frame) == len(original)
     assert not any(name.startswith("ICS_") for name in added)
     for name in expected:

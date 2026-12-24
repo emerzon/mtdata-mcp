@@ -32,9 +32,9 @@ def found(frame, *names, first=WARMUP_BARS):
 
 
 def test_every_pattern_of_the_library_has_its_number_of_bars():
-    import pandas_ta_classic as ta
+    from pandas_ta_classic.candles.cdl_pattern import ALL_PATTERNS
 
-    assert set(PATTERN_BARS) == set(ta.CDL_PATTERN_NAMES)
+    assert set(PATTERN_BARS) == set(ALL_PATTERNS)
 
 
 def test_only_existing_patterns_are_curated():

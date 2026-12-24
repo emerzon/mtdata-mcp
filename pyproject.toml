@@ -24,7 +24,9 @@ dependencies = [
     "pandas>=2.3.3,<3",
     # numpy 2.5+ still blocked by sktime 1.1.x (numba 0.67 allows numpy<2.6).
     "numpy>=2.4.6,<2.5",
-    "pandas-ta-classic>=0.6.52",
+    # Its minor versions change numbers and names of columns. 0.6 is wrong for natr, kst, stc, trima, sarext, ebsw
+    # and vfi, and with a leak of later bars in ranges of zero.
+    "pandas-ta-classic>=0.9.0,<0.10",
     # The first version with the holidays of 2027 in China, from which the hours of Shanghai follow.
     "holidays>=0.111",
     # Trading hours, holidays and half days of the stock exchanges.

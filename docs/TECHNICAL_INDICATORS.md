@@ -134,7 +134,7 @@ Measure price movement magnitude.
 | Indicator | Description | Example |
 |-----------|-------------|---------|
 | `atr` | Average True Range (default: 14) | `atr(14)` |
-| `natr` | Normalized ATR (runtime default can vary; specify the period) | `natr(14)` |
+| `natr` | Normalized ATR: the ATR in percent of the close (default: 14) | `natr(14)` |
 | `bbands` | Bollinger Bands width | `bbands(20,2)` |
 | `kc` | Keltner Channels | `kc(20,2)` |
 | `donchian` | Donchian Channels | `donchian(20)` |

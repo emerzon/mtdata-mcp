@@ -59,7 +59,6 @@ _CANDLE_DEFAULT_LENGTHS = {
 _CANDLE_PARAMETER_DEFAULTS = {
     "adosc": {"fast": 3, "slow": 10},
     "cdl_doji": {"factor": 10},
-    "cksp": {"x": 3, "q": 20, "tvmode": None},
 }
 _NONCAUSAL_OPTIONS = {"ichimoku": "include_chikou", "dpo": "centered", "cdl_z": "full"}
 _CANDLE_INDICATOR_LIMITS = {
@@ -237,7 +236,9 @@ def _list_ta_indicators_cached(detailed: bool) -> Tuple[Dict[str, Any], ...]:
 
     for category, names in category_map.items():
         category_name = str(category or "").strip().lower()
-        if not category_name:
+        # Since 0.9 the library lists its arithmetic, too. The sine of a price is no indicator, and a sum needs two
+        # series.
+        if category_name in ("", "math"):
             continue
         declared = names if isinstance(names, (list, tuple, set)) else ()
         for func_name in declared:
@@ -879,6 +880,9 @@ def _apply_ta_indicators(df: pd.DataFrame, ti_spec: str) -> List[str]:  # noqa: 
                 # name avoids binding collisions for multi-series indicators
                 # such as supertrend(high, low, close, ...).
                 call_kwargs = dict(explicit)
+                if lname in {"rsi", "roc"} and explicit.get("talib") is True:
+                    # TA-Lib has no scale. Some versions of the library ignore it, others then do without TA-Lib.
+                    call_kwargs.pop("scalar", None)
                 for series_name, series_value in series_inputs.items():
                     if series_name not in call_kwargs:
                         call_kwargs[series_name] = series_value
@@ -908,7 +912,6 @@ def _apply_ta_indicators(df: pd.DataFrame, ti_spec: str) -> List[str]:  # noqa: 
                         "talib" if uses_talib else "pandas-ta-classic"
                     )
                     if uses_talib and scalar != 100:
-                        # TA-Lib always returns a 100-based series and ignores scalar.
                         out = out * (scalar / 100)
                     if lname == "rsi":
                         df.attrs.setdefault("rsi_scales", {})[column] = scalar
