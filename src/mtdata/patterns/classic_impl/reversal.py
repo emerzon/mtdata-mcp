@@ -31,7 +31,7 @@ def _equal_extremes(chart: Chart, points: Sequence[Swing]) -> List[Tuple[Swing, 
     def bars_apart(first: Swing, second: Swing) -> int:
         """Bars between two points, or the longest span if they make no pair."""
         bars = second.index - first.index
-        if 2 * MIN_LEG_BARS <= bars < longest:
+        if bars >= 2 * MIN_LEG_BARS:
             lower, upper = sorted((heights[first.index], heights[second.index]))
             if upper - lower <= tolerance and heights[first.index : second.index].max() <= upper + tolerance:
                 return bars

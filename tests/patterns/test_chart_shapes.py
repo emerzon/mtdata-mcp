@@ -234,11 +234,12 @@ def test_tops_of_which_each_is_a_little_higher_are_not_one_level():
 @pytest.mark.parametrize(
     "points",
     [
-        [(0, 90.0), (40, 101.0), (52, 100.0), (66, 107.0), (80, 100.0), (92, 106.0), (100, 102.0)],
-        [(0, 90.0), (40, 104.0), (52, 98.0), (66, 107.0), (80, 103.0), (92, 105.0), (110, 104.0)],
+        [(0, 90.0), (40, 101.5), (52, 100.0), (66, 107.0), (80, 100.0), (92, 105.0), (100, 102.0)],
+        [(0, 90.0), (40, 105.8), (52, 100.0), (66, 107.0), (80, 100.0), (92, 105.6), (100, 102.0)],
+        [(0, 90.0), (40, 104.0), (52, 98.5), (66, 107.0), (80, 102.0), (92, 105.0), (104, 103.0)],
         [(0, 90.0), (30, 104.0), (40, 100.0), (50, 107.0), (80, 100.0), (110, 104.0), (118, 102.0)],
     ],
-    ids=["unequal shoulders", "steep neckline", "one side three times as long"],
+    ids=["unequal shoulders", "a head hardly above them", "steep neckline", "one side three times as long"],
 )
 def test_a_head_and_shoulders_out_of_proportion_is_none(points):
     """Every third one once had shoulders or a neckline that nobody would draw."""
@@ -283,12 +284,13 @@ def test_a_flag_that_breaks_against_its_pole_is_none():
         [*FLAG[:5], (88, 103.0), (94, 107.0), (100, 102.0), (106, 106.0), (112, 101.0), (117, 104.0)],
         [(0, 100.0), (30, 99.0), *[(bar, price) for bar, price in FLAG if bar > 70]],
         [*FLAG[:5], (88, 109.5), (94, 111.0), (100, 108.3), (106, 111.0), (112, 107.1), (117, 109.0)],
+        [*FLAG[:5], (88, 105.5), (94, 108.0), (100, 106.6), (106, 109.1), (112, 107.7), (118, 110.2), (122, 109.0)],
         [*FLAG[:5], (88, 108.0), (104, 110.0), (110, 107.0), (117, 109.0)],
         [*FLAG[:4], (77, 119.0), (80, 108.0), *FLAG[4:]],
         [*FLAG[:5], (85, 109.0), (90, 115.0), (96, 105.5), (102, 112.0), (108, 105.7), (114, 109.0), (117, 107.0)],
     ],
-    ids=["gives back most of the pole", "a slow rise in place of a pole", "widens", "two points on each side",
-         "a rebound from far beyond the tip", "a move that went on after the tip"],
+    ids=["gives back most of the pole", "a slow rise in place of a pole", "widens", "rises again",
+         "two points on each side", "a rebound from far beyond the tip", "a move that went on after the tip"],
 )
 def test_other_pauses_are_no_flags(points):
     """The last two were three of four flags: the tip was any high, so that the pause gave back far more than half."""

@@ -87,6 +87,15 @@ def test_a_shape_within_another_is_the_same_one(wide, tight, count):
     assert len(others) == 2
 
 
+@pytest.mark.parametrize("bars, count", [((10, 20, 30), 1), ((10, 20, 40), 1), ((10, 40, 50), 2)])
+def test_rows_with_turning_points_are_one_shape_if_most_of_them_agree(bars, count):
+    """The time that they share says little: two double tops can lie within each other."""
+    first, second = (
+        _shape(0, 60, points=[{"index": bar, "price": 1.0} for bar in own]) for own in ((10, 20, 30), bars)
+    )
+    assert len(merge_classic_ensemble({"0.8": [first], "1": [second]})) == count
+
+
 def test_a_merged_pattern_that_is_completed_has_its_break():
     """The state once came from one version of the pattern and the rest from another that was still forming."""
     broken = _shape(0, 118, "completed", direction="bearish", breakout_date="2026-01-05T04:00Z")
