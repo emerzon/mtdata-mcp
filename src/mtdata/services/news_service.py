@@ -2,6 +2,7 @@
 
 import logging
 import mmap
+import re
 import struct
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,6 +15,10 @@ from ..utils.time import _resolve_client_tz, _use_client_tz, format_relative_tim
 from .news_text import normalize_news_text
 
 logger = logging.getLogger(__name__)
+
+# How a headline begins: 12 zero bytes, the length of its subject (below 2048) and the type of that field, 3. More zero
+# bytes can stand in front.
+_RECORD_START = re.compile(rb"\x00{12}(?=.[\x00-\x07]\x00\x00\x03\x00)", re.DOTALL)
 
 
 def _finalize_news_payload(payload: Dict[str, Any], use_client_tz: bool) -> Dict[str, Any]:
@@ -168,42 +173,22 @@ class MT5NewsParser:
     
     def _parse_records(self, data: Any) -> List[MT5NewsRecord]:
         """Parse all news records from the binary data."""
-        records: List[MT5NewsRecord] = []
-        seen_keys = set()
-        prefix = b"\x00" * 12
-        max_offset = len(data) - 80
-        offset = self.HEADER_SIZE
-        candidates = 0
-        duplicates = 0
-        failures = 0
-
-        while offset < max_offset:
-            offset = data.find(prefix, offset, max_offset)
-            if offset < 0:
-                break
-
-            candidates += 1
-            record = self._parse_inline_record(data, offset)
-            if not record:
+        records: Dict[tuple[datetime, str, str], MT5NewsRecord] = {}
+        found = failures = 0
+        for match in _RECORD_START.finditer(data, self.HEADER_SIZE):
+            found += 1
+            record = self._parse_inline_record(data, match.start())
+            if record is None:
                 failures += 1
-                offset += len(prefix)
-                continue
-
-            record_key = (record.timestamp, record.subject, record.source)
-            if record_key in seen_keys:
-                duplicates += 1
-                offset += len(prefix)
-                continue
-
-            seen_keys.add(record_key)
-            records.append(record)
-            offset += len(prefix)
-
-        self.parse_stats["candidates_scanned"] = candidates
-        self.parse_stats["records_parsed"] = len(records)
-        self.parse_stats["duplicates_skipped"] = duplicates
-        self.parse_stats["validation_failures"] = failures
-        return records
+            else:
+                records.setdefault((record.timestamp, record.subject, record.source), record)
+        self.parse_stats = {
+            "candidates_scanned": found,
+            "records_parsed": len(records),
+            "duplicates_skipped": found - failures - len(records),
+            "validation_failures": failures,
+        }
+        return list(records.values())
 
     def _parse_inline_record(self, data: bytes, offset: int) -> Optional[MT5NewsRecord]:
         """Parse one inline headline record and its paired compact index record."""

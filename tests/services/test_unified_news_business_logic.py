@@ -1899,8 +1899,12 @@ def test_fetch_unified_news_caps_upcoming_events_bucket_at_twenty(monkeypatch) -
 
 
 def test_fetch_unified_news_surfaces_recent_events_bucket_with_latest_five(monkeypatch) -> None:
-    recent_base = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0) - timedelta(hours=1)
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 2, 16, tzinfo=ZoneInfo("America/New_York")).astimezone(tz)
 
+    monkeypatch.setattr(svc, "datetime", Clock)
     monkeypatch.setattr(svc, "get_general_news", lambda news_type="news", limit=20, page=1: {"success": True, "items": []})
     monkeypatch.setattr(svc, "get_forex_performance", lambda: {"success": True, "pairs": []})
     monkeypatch.setattr(
@@ -1910,7 +1914,7 @@ def test_fetch_unified_news_surfaces_recent_events_bucket_with_latest_five(monke
             "success": True,
             "items": [
                 {
-                    "date": (recent_base - timedelta(hours=idx)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "date": f"2026-12-02T{15 - idx}:00:00",
                     "event": f"CPI {idx}",
                     "ticker": "USD",
                     "importance": 3,

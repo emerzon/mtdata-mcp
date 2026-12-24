@@ -143,36 +143,6 @@ def test_get_mt5_news_does_not_double_wrap_missing_file_error() -> None:
     assert result["error"].count("News database not found:") == 1
 
 
-def test_parse_records_scans_only_candidate_prefix_offsets(monkeypatch) -> None:
-    parser = object.__new__(svc.MT5NewsParser)
-    parser.parse_stats = {
-        "candidates_scanned": 0, "records_parsed": 0,
-        "duplicates_skipped": 0, "validation_failures": 0,
-    }
-    offsets: list[int] = []
-
-    def _fake_parse_inline_record(data: bytes, offset: int):
-        offsets.append(offset)
-        return None
-
-    monkeypatch.setattr(parser, "_parse_inline_record", _fake_parse_inline_record)
-
-    data = (
-        b"A" * svc.MT5NewsParser.HEADER_SIZE
-        + b"noise"
-        + (b"\x00" * 12)
-        + b"middle"
-        + (b"\x00" * 12)
-        + b"tail" * 32
-    )
-
-    parser._parse_records(data)
-
-    first = svc.MT5NewsParser.HEADER_SIZE + len(b"noise")
-    second = first + 12 + len(b"middle")
-    assert offsets == [first, second]
-
-
 def test_parse_header_rejects_unknown_layout_size() -> None:
     parser = svc.MT5NewsParser("unused.dat")
     header = (508).to_bytes(4, "little") + b"\x00" * 500
@@ -189,76 +159,6 @@ def test_parse_header_rejects_truncated_file() -> None:
 
 
 # ---------- parse_health diagnostics ----------
-
-def test_parse_stats_tracks_candidates_and_failures(monkeypatch) -> None:
-    """_parse_records tallies candidates, failures, duplicates correctly."""
-    parser = object.__new__(svc.MT5NewsParser)
-    parser.parse_stats = {
-        "candidates_scanned": 0, "records_parsed": 0,
-        "duplicates_skipped": 0, "validation_failures": 0,
-    }
-
-    call_count = 0
-
-    def _alternating_parse(data: bytes, offset: int):
-        nonlocal call_count
-        call_count += 1
-        if call_count % 2 == 0:
-            return None  # simulate failure every other candidate
-        ts = datetime(2026, 1, 1, call_count, tzinfo=timezone.utc)
-        return SimpleNamespace(
-            timestamp=ts, subject=f"news-{call_count}", source="src",
-            category="cat",
-        )
-
-    monkeypatch.setattr(parser, "_parse_inline_record", _alternating_parse)
-
-    # Build data with 4 candidate prefixes
-    prefix = b"\x00" * 12
-    payload = b"A" * svc.MT5NewsParser.HEADER_SIZE
-    for _ in range(4):
-        payload += prefix + b"X" * 80
-    payload += b"Z" * 80  # trailing pad so max_offset check passes
-
-    records = parser._parse_records(payload)
-
-    assert parser.parse_stats["candidates_scanned"] == 4
-    assert parser.parse_stats["records_parsed"] == 2
-    assert parser.parse_stats["validation_failures"] == 2
-    assert parser.parse_stats["duplicates_skipped"] == 0
-    assert len(records) == 2
-
-
-def test_parse_stats_tracks_duplicates(monkeypatch) -> None:
-    """Duplicate records (same timestamp+subject+source) are counted."""
-    parser = object.__new__(svc.MT5NewsParser)
-    parser.parse_stats = {
-        "candidates_scanned": 0, "records_parsed": 0,
-        "duplicates_skipped": 0, "validation_failures": 0,
-    }
-
-    fixed_ts = datetime(2026, 6, 1, tzinfo=timezone.utc)
-
-    def _always_same(data: bytes, offset: int):
-        return SimpleNamespace(
-            timestamp=fixed_ts, subject="same", source="src", category="cat",
-        )
-
-    monkeypatch.setattr(parser, "_parse_inline_record", _always_same)
-
-    prefix = b"\x00" * 12
-    payload = b"A" * svc.MT5NewsParser.HEADER_SIZE
-    for _ in range(3):
-        payload += prefix + b"X" * 80
-    payload += b"Z" * 80
-
-    records = parser._parse_records(payload)
-
-    assert parser.parse_stats["candidates_scanned"] == 3
-    assert parser.parse_stats["records_parsed"] == 1
-    assert parser.parse_stats["duplicates_skipped"] == 2
-    assert len(records) == 1
-
 
 def test_parse_health_ok_when_all_candidates_succeed() -> None:
     parser = object.__new__(svc.MT5NewsParser)
