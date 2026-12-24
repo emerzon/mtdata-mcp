@@ -56,6 +56,13 @@ mutation-capable tool requires a configured `WEBAPI_AUTH_TOKEN` and a matching
 Loopback location, `X-API-Key`, and `"confirm": true` do not replace that
 credential.
 
+Without a token, the API answers only requests that name this computer:
+`localhost`, `127.0.0.1`, or `[::1]`, on any port. A website that you open
+could otherwise point its own name at your computer and read your account.
+Such a request gets HTTP 403 with `error_code=web_api_foreign_site`. If your
+own page runs elsewhere, list its address in `CORS_ORIGINS`. To call the API by
+another name, such as that of your PC, set a token.
+
 If you want remote access, set `WEBAPI_ALLOW_REMOTE=1`, use a non-loopback `WEBAPI_HOST`, and provide `WEBAPI_AUTH_TOKEN`. When a token is configured, read-only clients may send either:
 
 - `Authorization: Bearer <token>`

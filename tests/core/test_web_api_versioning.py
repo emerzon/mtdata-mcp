@@ -3,11 +3,9 @@ from __future__ import annotations
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
-from fastapi.testclient import TestClient
+from .web_api._broker import local_client
 
-from mtdata.core.web_api import app
-
-client = TestClient(app)
+client = local_client()
 
 
 def test_timeframes_available_on_legacy_and_versioned_routes() -> None:

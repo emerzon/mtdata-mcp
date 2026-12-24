@@ -3,7 +3,6 @@ from __future__ import annotations
 from typing import Any, Dict
 
 import pytest
-from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from mtdata.core.radar import (
@@ -13,10 +12,11 @@ from mtdata.core.radar import (
     parse_radar_symbols,
     run_market_radar,
 )
-from mtdata.core.web_api import app
 from mtdata.core.web_api_radar import compact_session_strip, get_session_strip_response
 
-_client = TestClient(app)
+from .web_api._broker import local_client
+
+_client = local_client()
 
 
 def test_parse_radar_symbols_caps_and_dedupes() -> None:

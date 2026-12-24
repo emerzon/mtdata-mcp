@@ -7,7 +7,6 @@ from unittest.mock import patch
 
 import pytest
 from fastapi import HTTPException
-from fastapi.testclient import TestClient
 
 from mtdata.bootstrap.runtime import WebApiRuntimeSettings
 from mtdata.core import web_api
@@ -31,6 +30,8 @@ from mtdata.core.web_api_tools import (
 from mtdata.forecast.exceptions import ForecastError
 from mtdata.utils.denoise import DenoiseCausalityError
 from mtdata.utils.mt5 import MT5ConnectionError
+
+from .web_api._broker import local_client
 
 _TRADE_PLACE_ARGS = {
     "symbol": "EURUSD",
@@ -429,7 +430,7 @@ class TestListAndInvoke:
 
 class TestWebApiRoutes:
     def setup_method(self):
-        self.client = TestClient(web_api.app)
+        self.client = local_client()
 
     def test_get_tools_route(self):
         res = self.client.get("/api/v1/tools", params={"search": "tools_list"})

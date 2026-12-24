@@ -3,15 +3,15 @@ from __future__ import annotations
 from unittest.mock import patch
 
 import pytest
-from fastapi.testclient import TestClient
 
-from mtdata.core.web_api import app
 from mtdata.core.web_api_geometry import (
     compact_confluence_payload,
     compact_volume_profile_payload,
 )
 
-_client = TestClient(app)
+from .web_api._broker import local_client
+
+_client = local_client()
 
 
 def test_compact_confluence_payload_keeps_zones() -> None:

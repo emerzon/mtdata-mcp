@@ -5,7 +5,8 @@ from __future__ import annotations
 import hmac
 import logging
 from functools import lru_cache
-from typing import Annotated, Any, Dict, Literal, Optional
+from typing import Annotated, Any, Dict, Literal, Optional, Sequence
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -180,22 +181,29 @@ def _raise_auth_error(
 
 
 def _is_local_api_client(request: Request) -> bool:
-    headers = getattr(request, "headers", None)
-    forwarded = None
-    if headers is not None:
-        try:
-            forwarded = (
-                headers.get("x-forwarded-for")
-                or headers.get("forwarded")
-                or headers.get("x-real-ip")
-            )
-        except Exception:
-            forwarded = None
-    if isinstance(forwarded, str) and forwarded.strip():
+    """Tell whether the request comes from this computer and not through a proxy."""
+    if any(request.headers.get(name) for name in ("x-forwarded-for", "forwarded", "x-real-ip")):
         return False
-    client_host = getattr(getattr(request, "client", None), "host", None)
-    client_text = str(client_host or "").strip().lower()
-    return client_text == "testclient" or is_loopback_host(client_text)
+    return request.client is not None and is_loopback_host(request.client.host)
+
+
+def _foreign_site(request: Request, own_origins: Sequence[str]) -> Optional[str]:
+    """Return the address of a website that is behind a request from this computer.
+
+    A website can point its own name at 127.0.0.1. The browser then takes the API for a part of that site and lets it
+    read every answer. Only the address in the request tells.
+    """
+    origin = request.headers.get("origin")
+    for address in (f"http://{request.headers.get('host', '')}", origin):
+        if address is None or address in own_origins:
+            continue
+        try:
+            local = is_loopback_host(urlsplit(address).hostname)
+        except ValueError:
+            local = False
+        if not local:
+            return address
+    return None
 
 
 @lru_cache(maxsize=1)
@@ -240,14 +248,22 @@ def _require_api_access(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    if _is_local_api_client(request):
-        return
-
-    _raise_auth_error(
-        403,
-        "Remote API access requires WEBAPI_AUTH_TOKEN.",
-        code="web_api_remote_forbidden",
-    )
+    if not _is_local_api_client(request):
+        _raise_auth_error(
+            403,
+            "Remote API access requires WEBAPI_AUTH_TOKEN.",
+            code="web_api_remote_forbidden",
+        )
+    if site := _foreign_site(request, runtime.cors_origins):
+        _raise_auth_error(
+            403,
+            f"Without a token, the API answers this computer only. This request names another address: {site[:200]}",
+            code="web_api_foreign_site",
+            remediation=(
+                "Call the API as http://127.0.0.1 or http://localhost, and list the address of your own web page in "
+                "CORS_ORIGINS. To use another name for the API, set WEBAPI_AUTH_TOKEN and send it."
+            ),
+        )
 
 
 def _require_mutating_tool_access(

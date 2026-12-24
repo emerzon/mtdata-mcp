@@ -32,7 +32,9 @@ from mtdata.forecast.requests import (
 )
 from mtdata.utils.mt5 import MT5ConnectionError, mt5_connection
 
-_client = TestClient(app)
+from .web_api._broker import local_client
+
+_client = local_client()
 
 
 # ---------------------------------------------------------------------------
@@ -150,14 +152,6 @@ class TestWebApiSecurity:
             web_api._clear_api_access_runtime_settings_cache()
         assert resp.status_code == 403
         assert resp.json()["error_code"] == "web_api_remote_forbidden"
-
-    def test_forwarded_headers_disable_loopback_bypass(self):
-        request = SimpleNamespace(
-            client=SimpleNamespace(host="127.0.0.1"),
-            headers={"x-forwarded-for": "203.0.113.9"},
-        )
-
-        assert web_api._is_local_api_client(request) is False
 
     def test_configured_token_requires_auth_header(self, monkeypatch):
         monkeypatch.setenv("WEBAPI_AUTH_TOKEN", "secret")

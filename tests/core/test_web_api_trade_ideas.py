@@ -2,12 +2,11 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
-from fastapi.testclient import TestClient
-
 from mtdata.core.trading.ideas_requests import TradeIdeaComposeRequest
-from mtdata.core.web_api import app
 
-_client = TestClient(app)
+from .web_api._broker import local_client
+
+_client = local_client()
 
 
 def test_trade_idea_request_normalizes_domain_input() -> None:

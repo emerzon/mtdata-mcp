@@ -5,10 +5,11 @@ import os
 from unittest.mock import MagicMock, patch
 
 import pytest
-from fastapi.testclient import TestClient
 
 from mtdata.core import web_api
 from mtdata.utils.mt5 import mt5_connection
+
+from .web_api._broker import local_client
 
 
 def test_history_timestamp_format_defaults_to_iso_utc() -> None:
@@ -39,7 +40,7 @@ def test_history_returns_filter_configuration_errors_before_connecting(method, p
         patch.object(mt5_connection, "_ensure_connection") as connect,
         patch.object(web_api, "_fetch_candles_impl") as fetch,
     ):
-        response = TestClient(web_api.app).get("/api/history", params={
+        response = local_client().get("/api/history", params={
             "symbol": "TEST", "denoise_method": method, "denoise_params": params,
         })
     assert response.status_code == 400
