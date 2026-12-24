@@ -117,6 +117,36 @@ def test_a_position_that_turned_round_without_its_stop_is_closed_as_a_whole(brok
     assert answer["protection_status"] == "auto_closed_after_sl_tp_fail" and not broker.book
 
 
+def meanwhile(broker, volume, **changes):
+    """Another program trades the symbol at the same moment."""
+    def reply(request):
+        done = broker.execute(request)
+        broker.positions = [row._replace(volume=volume, **changes) for row in broker.positions]
+        return done
+    return reply
+
+
+def test_another_program_that_trades_the_symbol_too_raises_no_false_alarm(broker):
+    """The answer said that the position had lost its stop, only because its volume was not the expected one."""
+    broker.replies = [meanwhile(broker, 0.8)]
+    answer = place()
+    assert (answer["success"], answer["protection_status"], answer["position_volume"]) == (True, "protected", 0.8), answer
+    assert "position_volume_differs" in codes(answer) and len(broker.sent) == 1
+
+
+def test_a_position_that_others_have_changed_gets_its_stop_but_is_never_closed(monkeypatch):
+    for second, sent, stop in ((None, 2, 1.095), ("INVALID_STOPS", 2, 0.0)):
+        broker = Broker(netting=True).add().install(monkeypatch)
+        broker.replies = [meanwhile(broker, 0.3, sl=0.0, tp=0.0)]
+        if second:
+            broker.replies.append(getattr(broker, f"TRADE_RETCODE_{second}"))
+        answer = place(stop_loss=1.095)
+        assert broker.book == [("BUY", 0.3, stop, 0.0)] and len(broker.sent) == sent
+        assert answer["success"] is (second is None)
+    assert "trade_modify --ticket 1001 --stop-loss 1.095" in answer["remediation"]
+    assert "not certain which volume belongs to this order" in answer["error"]
+
+
 def test_a_partial_fill_names_the_position_as_it_is_now(broker):
     broker.replies = [lambda request: broker.execute(request, volume=0.04, retcode=broker.TRADE_RETCODE_DONE_PARTIAL)]
     answer = place()

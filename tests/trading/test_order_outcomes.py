@@ -2,6 +2,7 @@
 
 import pytest
 
+from mtdata.shared.request_context import request_id_scope
 from tests.trading._broker import BUY, Broker, place
 
 LEVELS = {"stop_loss": 1.095, "take_profit": 1.11}
@@ -37,7 +38,7 @@ def test_a_comment_of_the_user_stays_as_it_is(broker):
     broker.replies = [broker.lose_reply]
     answer = place(**LEVELS, comment="my strategy")
     assert broker.sent[0]["comment"] == "my strategy"
-    assert answer["success"] is True and "magic number, comment and time" in messages(answer, "reply_missing")[0]
+    assert answer["success"] is True and "magic number and comment" in messages(answer, "reply_missing")[0]
 
 
 def test_the_mark_fits_into_the_longest_comment_of_mtdata(broker):
@@ -50,6 +51,52 @@ def test_a_waiting_order_without_a_reply_is_looked_up_too(broker):
     broker.replies = [broker.lose_reply]
     answer = place(**WAITING)
     assert (answer["success"], answer["order"]) == (True, broker.orders[0].ticket)
+
+
+def test_a_waiting_order_that_was_filled_at_once_is_not_called_waiting(broker):
+    """The look-up found the deal, and the answer said order_status=working and fill_status=not_filled."""
+    def filled(request):
+        broker.open(BUY, 0.1, 1.09, sl=1.085, comment=request["comment"], ticket=77)
+        broker._record_deal(77, 78, BUY, 0, 77, 0.1, 1.09, request["magic"], "EURUSD", request["comment"])
+
+    broker.replies = [filled]
+    answer = place(**WAITING)
+    assert (answer["success"], answer["order_status"], answer["fill_status"]) == (True, "filled", "filled")
+    assert (answer["order"], answer["deal"], answer["price"]) == (77, 78, 1.09)
+
+
+def test_a_fill_that_comes_in_two_deals_is_waited_for(broker, monkeypatch):
+    """After the first deal the answer said that the rest was cancelled, while it was filled half a second later."""
+    def first_part(request):
+        done = broker.execute(request, volume=0.04)
+        broker.rest = (broker.now + 0.5, done.order, request)
+        return broker.reply(broker.TRADE_RETCODE_PLACED, request, order=done.order)
+
+    def deals(*args, **filters):
+        if broker.rest and broker.now >= broker.rest[0]:
+            (_at, order, request), broker.rest = broker.rest, None
+            broker._change(order, volume=0.1)
+            broker._record_deal(order, order + 50, BUY, 0, order, 0.06, 1.1001, request["magic"], "EURUSD", request["comment"])
+        return known(*args, **filters)
+
+    broker.rest, known = None, broker.history_deals_get
+    monkeypatch.setattr(broker, "history_deals_get", deals)
+    broker.replies = [first_part]
+    answer = place(**LEVELS)
+    assert (answer["success"], answer["filled_volume"], answer["protection_status"]) == (True, 0.1, "protected"), answer
+
+
+@pytest.mark.parametrize("fills, rest", [(["IOC"], "was cancelled"), (["RETURN"], "is still waiting")])
+def test_what_became_of_the_rest_depends_on_the_way_to_fill(broker, fills, rest):
+    """In MetaTrader, only an order of the type RETURN goes on after a partial fill."""
+    broker.strict = False
+    refused = [broker.TRADE_RETCODE_INVALID_FILL] * (2 if fills == ["RETURN"] else 0)
+    broker.replies = [
+        *refused, lambda request: broker.execute(request, volume=0.04, retcode=broker.TRADE_RETCODE_DONE_PARTIAL),
+    ]
+    answer = place(**LEVELS)
+    assert broker.sent[-1]["type_filling"] == getattr(broker, f"ORDER_FILLING_{fills[0]}")
+    assert f"0.04 of 0.1 lots were filled, and the rest {rest}" in answer["error"]
 
 
 @pytest.mark.parametrize("replies", [[ConnectionError("pipe closed")], ["INVALID_FILL", ConnectionError("pipe closed")]])
@@ -90,11 +137,33 @@ def test_another_position_is_not_taken_for_the_order(broker, other):
     assert place(**LEVELS, comment="mine")["error_code"] == "order_send_ambiguous"
 
 
-def test_an_older_order_with_the_same_comment_is_not_taken_for_the_new_one(broker):
-    place(**LEVELS, comment="mine")
-    broker.wait(60)
+@pytest.mark.parametrize("pause", [0, 60])
+@pytest.mark.parametrize("netting", [False, True])
+def test_an_older_order_with_the_same_comment_is_not_taken_for_the_new_one(monkeypatch, netting, pause):
+    """If the first order was less than two seconds old, the second was reported as filled, with the ticket of the first."""
+    broker = Broker(netting=netting).add().install(monkeypatch)
+    order = {"comment": "mine", "require_stop_loss": False}
+    place(**order)
+    broker.wait(pause)
     broker.replies = [broker.TRADE_RETCODE_TIMEOUT]
-    assert place(**LEVELS, comment="mine")["error_code"] == "order_send_ambiguous"
+    assert place(**order)["error_code"] == "order_send_ambiguous"
+
+
+def test_a_client_that_repeats_its_request_id_does_not_mix_up_two_orders(broker):
+    """The mark in the comment was the start of X-Request-ID. A lost order was then reported as filled, found by its mark."""
+    with request_id_scope("order-2026-12-22"):
+        place(**LEVELS)
+        broker.replies = [broker.TRADE_RETCODE_TIMEOUT]
+        assert place(**LEVELS)["error_code"] == "order_send_ambiguous"
+    marks = [request["comment"].removeprefix("mtdata order ") for request in broker.sent]
+    assert len(set(marks)) == 2 and all(len(mark) == 8 for mark in marks)
+
+
+@pytest.mark.parametrize("pc_error", [-9.0, 9.0])
+def test_a_clock_that_is_a_few_seconds_off_does_not_hide_the_order(monkeypatch, pc_error):
+    broker = Broker(pc_error=pc_error).add().install(monkeypatch)
+    broker.replies = [broker.lose_reply]
+    assert place(**LEVELS, comment="mine")["position_ticket"] == 1001
 
 
 @pytest.mark.parametrize("reply", ["done", "lost", "TIMEOUT", "PLACED"])

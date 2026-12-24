@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+import uuid
 from typing import Any, Dict, List, Optional
 
 from mtdata.core.trading import comments, validation
@@ -59,7 +60,7 @@ def _place(
         "magic", "deviation", "require_stop_loss",
     )}
     if not request.dry_run:
-        order["tag"] = correlation_id
+        order["tag"] = uuid.uuid4().hex[:8]  # Not the correlation id: HTTP clients choose it, maybe the same one twice.
     problems = _contradictions(request, pending)
     if problems:
         answer = refusal(problems)
@@ -213,7 +214,7 @@ def _close_fill(answer: Dict[str, Any], request: TradePlaceRequest, close_positi
     found = answer.get("position_ticket_resolution")
     ticket = validation._safe_int_ticket(answer.get("position_ticket"))
     if ticket is None or not isinstance(found, dict) or found.get("matched") is not True:
-        return {"error": "Auto-close skipped: position_ticket unavailable."}
+        return {"error": "Auto-close skipped: it is not certain which volume belongs to this order."}
     if answer.get("execution_status") not in {"complete", "partial"} or answer.get("ambiguous") is True:
         return {"error": "Auto-close skipped: execution unverified."}
     volume = positive_quote_value(answer.get("filled_volume"))

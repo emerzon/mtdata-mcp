@@ -721,7 +721,7 @@ def _build_request(
     if tag and not comments._sanitize_trade_comment_text(comment):
         # The mark tells the order from all others if the broker's reply gets lost. A comment of the user stays as it
         # is, because programs look up their positions by it.
-        text, plan.tagged = f"{text} {tag[:8]}", True
+        text, plan.tagged = f"{text} {tag}", True
     allowed = symbol_filling_modes(validation._safe_int_attr(plan.info, "filling_mode", 0))
     fills_at_once = ("ORDER_FILLING_FOK", 0) if "FOK" in allowed and "IOC" not in allowed else ("ORDER_FILLING_IOC", 1)
     request = {

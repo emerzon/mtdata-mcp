@@ -46,16 +46,14 @@ def find_fill(
 def _netting_position(mt5: Any, symbol: str, side: str, volume: float) -> tuple[Any, Optional[int], Dict[str, Any]]:
     """Symbol and side identify the position, because a netting account has only one per symbol.
 
-    A list that still shows another volume is from before the fill.
+    It matches if it has the volume that the fill leaves. Otherwise the list is from before the fill, or somebody else has
+    traded the symbol, too.
     """
     for row in mt5.positions_get(symbol=symbol) or ():
-        if (
-            getattr(row, "symbol", None) == symbol
-            and validation._resolve_position_side(row, mt5) == side
-            and math.isclose(validation._safe_float_attr(row, "volume"), volume, abs_tol=1e-8)
-        ):
-            ticket = validation._safe_int_ticket(row.ticket)
-            return row, ticket, {"method": "netting_position", "position_volume": volume, "matched": ticket is not None}
+        if getattr(row, "symbol", None) == symbol and validation._resolve_position_side(row, mt5) == side:
+            ticket, held = validation._safe_int_ticket(row.ticket), validation._safe_float_attr(row, "volume")
+            matched = ticket is not None and math.isclose(held, volume, abs_tol=1e-8)
+            return row, ticket, {"method": "netting_position", "position_volume": held, "matched": matched}
     return None, None, {"method": "netting_position", "matched": False}
 
 
@@ -105,7 +103,7 @@ def protect_fill(
             _stdlib_time.sleep(wait)
         position, out["position_ticket"], how = find_fill(mt5, order=order, deal=deal, symbol=symbol, since=since, **fill)
         out["position_ticket_resolution"] = {**how, "attempts": attempt}
-        if position is not None or how.get("rejected_reason"):
+        if how["matched"] or how.get("rejected_reason"):
             break
         if _note_exit(mt5, out, order, deal, since):
             return out

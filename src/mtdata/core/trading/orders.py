@@ -15,7 +15,7 @@ from .gateway import (
     send_order_once,
     trading_connection_error,
 )
-from .outcome import look_up_order, recent_deals
+from .outcome import look_up_order, order_numbers, recent_deals
 from .prepare import OrderPlan, prepare_order, refusal
 from .protection import find_fill, protect_fill
 from .refusals import explain_refusal
@@ -153,10 +153,18 @@ def _send_market_order(mt5: Any, plan: OrderPlan, wanted: Dict[str, Any]) -> Dic
     )
     if plan.netting:
         out.update(position_effect=plan.effect, position_volume=position_now)
+        shown = found.get("position_ticket_resolution", {})
+        if levels and shown.get("matched") is False and shown.get("position_volume"):
+            out["position_volume"] = shown["position_volume"]
+            plan.warn("position_volume_differs", (
+                f"The position has {shown['position_volume']:g} lots instead of {position_now:g}, so somebody else has traded "
+                f"{plan.symbol} on this account at the same time."
+            ))
     if status == "partial":
         ticket = f" (ticket {out['position_ticket']})" if out.get("position_ticket") else ""
+        stays = sent.request["type_filling"] == validation._safe_int_attr(mt5, "ORDER_FILLING_RETURN", 2)
         out.update(error_code="partially_filled", error=(
-            f"Only {filled:g} of {plan.volume:g} lots were filled, and the rest was cancelled. "
+            f"Only {filled:g} of {plan.volume:g} lots were filled, and the rest {'is still waiting' if stays else 'was cancelled'}. "
             f"{'The position now has' if plan.netting else 'A position is open with'} {position_now:g} lots{ticket}. "
             "Do not send the full volume again."
         ))
@@ -199,13 +207,14 @@ def _send_pending_order(mt5: Any, plan: OrderPlan, wanted: Dict[str, Any]) -> Di
     reply = sent.reply
     retcode = _value(reply, "retcode")
     status = validation._trade_execution_status(mt5, retcode)
-    created = status in {"complete", "queued"}
+    filled = getattr(reply, "filled", None) is True  # It was looked up, and does not wait any more.
+    created = filled or status in {"complete", "queued"}
     out: Dict[str, Any] = {
         "success": created,
         "execution_status": "accepted" if created else status,
         "submission_status": status,
-        "fill_status": "not_filled" if created else None,
-        "order_status": "working" if created else None,
+        "fill_status": ("filled" if filled else "not_filled") if created else None,
+        "order_status": ("filled" if filled else "working") if created else None,
         "retcode": retcode,
         "retcode_name": mt5.retcode_name(retcode),
         "deal": _value(reply, "deal"),
@@ -234,6 +243,7 @@ def _submit(
     mt5: Any, plan: OrderPlan, refresh_price: Optional[Callable[[Dict[str, Any]], bool]] = None,
 ) -> tuple[Optional[_Sent], Optional[Dict[str, Any]]]:
     """Send the order, and find out what became of it if the reply does not say so."""
+    known = None if plan.tagged else order_numbers(mt5, plan.symbol)
     sent_at = broker_now_epoch()
     reply, last_error, attempts, request = _send_order_with_fill_mode_retry(
         mt5, plan.request, symbol_info=plan.info, price_refresh=refresh_price,
@@ -256,7 +266,7 @@ def _submit(
     queued = not plan.pending and validation._trade_execution_status(mt5, retcode) == "queued"
     if unclear or queued:
         number = validation._safe_int_ticket(_value(reply, "order"))
-        found, found_by = look_up_order(mt5, request, sent_at=sent_at, order=number, tagged=plan.tagged)
+        found, found_by = look_up_order(mt5, request, sent_at=sent_at, order=number, known=known)
         if found is not None:
             return _Sent(found, request, attempts, sent_at, found_by), None
     if unclear:
