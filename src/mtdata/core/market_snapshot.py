@@ -684,8 +684,7 @@ def _embedded_section_payload(name: str, payload: Any) -> Any:
     for key in ("symbol", "timeframe", "detail"):
         out.pop(key, None)
     if name == "patterns":
-        for key in ("mode", "calibration"):
-            out.pop(key, None)
+        out.pop("mode", None)
     return out
 
 
