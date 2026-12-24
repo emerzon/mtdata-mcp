@@ -1,12 +1,14 @@
 import ast
 import json
 import logging
+import re
 import sys
 from typing import Any, Callable, Dict, List, Literal, Optional, Tuple, get_args
 
 from pydantic import ValidationError
 
 from mtdata.shared.error_envelope import build_error_payload
+from mtdata.shared.validators import validation_problems
 
 from ....shared.tool_policy import (
     LIVE_TRADE_MUTATION_TOOLS,
@@ -216,6 +218,92 @@ def merge_dict(dst: Optional[Dict[str, Any]], src: Optional[Dict[str, Any]]) -> 
     return merged
 
 
+# A word names the method of these options. All others need settings.
+_NAMED_BY_METHOD = frozenset({"denoise", "dimred", "sizing"})
+# Special texts for values that cannot be read or do not fit.
+_SHOCKS_TEXT = (
+    "shocks must be a mapping of symbols to percentage shocks (JSON object or KV like EURUSD=-2). "
+    "Examples: '{\"*\":-2}', '{\"EURUSD\":-1,\"XAUUSD\":-3}', 'EURUSD=-2%', '*=-2', or --shock-pct -2."
+)
+_LABELS_BARRIER_TEXT = (
+    "barrier must be a JSON object with optional kind='tp_sl', plus "
+    "unit, take_profit, and stop_loss TP/SL fields. Example: "
+    "'{\"kind\":\"tp_sl\",\"unit\":\"pct\",\"take_profit\":0.5,"
+    "\"stop_loss\":0.5}'. unit must be price, pct, ticks, or pips; "
+    "price values are absolute levels and pct/ticks/pips are distances. "
+    "ticks is the broker trade tick/point, not FX pips."
+)
+_SPECIAL_TEXTS = {
+    ("trade_stress_test", "shocks"): _SHOCKS_TEXT,
+    ("labels_triple_barrier", "barrier"): _LABELS_BARRIER_TEXT,
+}
+
+
+def _read_mapping(text: str, option: str) -> Dict[str, Any]:
+    """Read key=value pairs, JSON, or the same with single quotes. A ValueError says what is wrong."""
+    from ....utils.utils import parse_kv_or_json
+
+    try:
+        return parse_kv_or_json(text)
+    except ValueError as exc:
+        if not isinstance(exc.__cause__, json.JSONDecodeError):
+            raise ValueError(f"Invalid --{option} value. {exc}") from None
+    try:
+        value = ast.literal_eval(text)
+    except (SyntaxError, ValueError):
+        value = None
+    if isinstance(value, dict):
+        return value
+    raise ValueError(
+        f"{option.replace('-', '_')} must be valid JSON structured input; use double-quoted object keys "
+        "and string values, or key=value pairs without braces."
+    )
+
+
+def read_settings(param_name: str, value: Any, companion: Optional[str], overrides: Optional[Dict[str, Any]]) -> Any:
+    """Read an option that takes settings, together with its --x-params and --set. A ValueError says what is wrong."""
+    option = param_name.replace("_", "-")
+    companion = str(companion or "").strip()
+    text = value.strip() if isinstance(value, str) else ""
+    if value == "__PRESENT__":
+        if param_name != "simplify" and not companion and not overrides:
+            raise ValueError(f"--{option} expects a value.")
+        value = {}
+    elif text and re.fullmatch(r"[\w.-]+", text) and param_name in _NAMED_BY_METHOD:
+        value = {"method": text}
+    elif text and re.fullmatch(r"\w+", text) and param_name == "simplify":
+        from ...data.requests import normalize_simplify_input
+
+        value = normalize_simplify_input(text)
+    elif isinstance(value, str):
+        value = _read_mapping(text, option) if text else None
+
+    if companion:
+        extra = _read_mapping(companion, f"{option}-params")
+        given = dict(value or {})
+        # The settings of these two have a place of their own beside the method.
+        own = {**given, **(given.get("params") or {})} if param_name in {"denoise", "dimred"} else given
+        if repeated := [key for key in extra if key in own]:
+            raise ValueError(f"--{option}-params repeats {', '.join(repeated)} of --{option}. Give it once.")
+        if param_name == "denoise":
+            from mtdata.utils.denoise.api import apply_denoise_companion_params
+
+            value = apply_denoise_companion_params(
+                given,
+                extra,
+                coerce_scalar=coerce_cli_scalar,
+                normalize_columns=normalize_cli_list_value,
+                merge=merge_dict,
+            )
+        else:
+            value = merge_dict(given, {"params": extra} if param_name == "dimred" else extra)
+    if overrides:
+        value = merge_dict(value, overrides)
+    if param_name == "denoise" and value and not value.get("method"):
+        raise ValueError("--denoise needs a method as well, such as --denoise ema.")
+    return value
+
+
 _SIMPLIFY_METHOD_DESCRIPTIONS = {
     "lttb": "fast bucket-based selection",
     "rdp": "Douglas-Peucker line simplification",
@@ -315,12 +403,7 @@ def _wait_event_example_for_error(item: Dict[str, Any]) -> str:
 
 def friendly_validation_error(exc: ValidationError, *, cmd_name: str) -> str:
     """Render Pydantic validation failures without framework internals."""
-    try:
-        errors = exc.errors()
-    except Exception:
-        return str(exc)
-    messages: List[str] = []
-    for item in errors:
+    for item in exc.errors():
         loc = ".".join(str(part) for part in item.get("loc", ()))
         msg = str(item.get("msg") or "Invalid value.")
         if msg.lower().startswith("value error, "):
@@ -341,21 +424,7 @@ def friendly_validation_error(exc: ValidationError, *, cmd_name: str) -> str:
                 f"{example}"
             )
         if cmd_name == "trade_stress_test" and loc.split(".", 1)[0] == "shocks":
-            cleaned = msg
-            if cleaned.lower().startswith("value error, "):
-                cleaned = cleaned.split(",", 1)[1].strip()
-            lowered = cleaned.lower()
-            if "greater than -100" in lowered or (
-                "finite" in lowered and "-100" in lowered
-            ):
-                return cleaned
-            if "invalid shock value" in lowered:
-                return cleaned
-            return (
-                "shocks must be a mapping of symbols to percentage shocks "
-                "(JSON object or KV like EURUSD=-2). "
-                "Examples: '{\"*\":-2}', '{\"EURUSD\":-1,\"XAUUSD\":-3}', or 'EURUSD=-2%'."
-            )
+            return msg if "-100" in msg or "invalid shock value" in msg.lower() else _SHOCKS_TEXT
         if cmd_name == "strategy_validate" and (
             loc == "candidates"
             or (
@@ -375,14 +444,7 @@ def friendly_validation_error(exc: ValidationError, *, cmd_name: str) -> str:
             or "valid dictionary" in msg.lower()
             or "barrierpairspec" in msg.lower()
         ):
-            return (
-                "barrier must be a JSON object with optional kind='tp_sl', plus "
-                "unit, take_profit, and stop_loss TP/SL fields. Example: "
-                "'{\"kind\":\"tp_sl\",\"unit\":\"pct\",\"take_profit\":0.5,"
-                "\"stop_loss\":0.5}'. unit must be price, pct, ticks, or pips; "
-                "price values are absolute levels and pct/ticks/pips are distances. "
-                "ticks is the broker trade tick/point, not FX pips."
-            )
+            return _LABELS_BARRIER_TEXT
         if "indicators" in loc and "params" in loc and any(
             marker in msg.lower()
             for marker in ("list", "dict", "dictionary", "mapping", "valid")
@@ -399,8 +461,7 @@ def friendly_validation_error(exc: ValidationError, *, cmd_name: str) -> str:
                 for name, description in _SIMPLIFY_METHOD_DESCRIPTIONS.items()
             )
             return f"simplify.method must be one of: {choices}."
-        messages.append(f"{loc}: {msg}" if loc else msg)
-    return "; ".join(messages) or str(exc)
+    return validation_problems(exc)
 
 
 def create_command_function(  # noqa: C901
@@ -559,6 +620,8 @@ def create_command_function(  # noqa: C901
     def _friendly_validation_error(exc: ValidationError) -> str:
         return friendly_validation_error(exc, cmd_name=cmd_name)
 
+    request_model = func_info.get("request_model")
+
     def command_func(args: Any) -> int:  # noqa: C901
         kwargs: Dict[str, Any] = {}
         missing_required: List[str] = []
@@ -657,8 +720,6 @@ def create_command_function(  # noqa: C901
                 if parsed_bool is not UNPARSED_BOOL and parsed_bool is not None:
                     arg_value = bool(parsed_bool)
 
-            if is_mapping and arg_value == "__PRESENT__":
-                arg_value = {}
             if is_list_like:
                 if param_name == "indicators":
                     try:
@@ -679,117 +740,19 @@ def create_command_function(  # noqa: C901
                 else:
                     arg_value = normalize_cli_list_value(arg_value)
             if is_mapping:
-                if isinstance(arg_value, str) and arg_value.strip():
-                    structured_text = arg_value.strip()
-                    if structured_text.startswith(("{", "[")):
-                        parsed_structured: Any = None
-                        parse_error: Optional[Exception] = None
-                        for parser in (json.loads, ast.literal_eval):
-                            try:
-                                parsed_structured = parser(structured_text)
-                                parse_error = None
-                                break
-                            except Exception as exc:
-                                parse_error = exc
-                        if parse_error is not None:
-                            render_cli_result(
-                                _build_cli_error(
-                                    f"{param_name} must be valid JSON structured input; "
-                                    "use double-quoted object keys and string values."
-                                ),
-                                args=args,
-                                cmd_name=cmd_name,
-                            )
-                            return 2
-                        arg_value = parsed_structured
-                    if isinstance(arg_value, str):
-                        parsed = parse_kv_string(arg_value, debug=debug)
-                        if parsed is not None:
-                            arg_value = parsed
-                        elif (
-                            param_name == "simplify"
-                            and arg_value.strip().lower()
-                            in {"on", "auto", "off", "none", "null", "true", "false"}
-                        ):
-                            # Preserve request-model shortcuts for its BeforeValidator.
-                            arg_value = arg_value.strip()
-                        elif param_name == "shocks":
-                            render_cli_result(
-                                _build_cli_error(
-                                    "shocks must be a mapping of symbols to percentage shocks "
-                                    "(JSON object or KV like EURUSD=-2). "
-                                    "Examples: '{\"*\":-2}', 'EURUSD=-2%', '*=-2', "
-                                    "or --shock-pct -2."
-                                ),
-                                args=args,
-                                cmd_name=cmd_name,
-                            )
-                            return 2
-                        else:
-                            arg_value = {"method": arg_value.strip()}
-
-                extra_param_name = f"{param_name}_params"
-                extra_val = getattr(args, extra_param_name, None)
-                if isinstance(extra_val, str) and extra_val.strip():
-                    extra = parse_kv_string(extra_val, debug=debug)
-                    if extra is None:
-                        render_cli_result(
-                            _build_cli_error(
-                                f"Invalid --{extra_param_name.replace('_', '-')} "
-                                "value. Use JSON object syntax or key=value pairs."
-                            ),
-                            args=args,
-                            cmd_name=cmd_name,
-                        )
-                        return 2
-                    if isinstance(arg_value, dict):
-                        given = {*arg_value, *(arg_value.get("params") or ())} if param_name == "denoise" else arg_value
-                        if repeated := [key for key in extra if key in given]:
-                            option = f"--{param_name.replace('_', '-')}"
-                            render_cli_result(
-                                _build_cli_error(
-                                    f"{option}-params repeats {', '.join(repeated)} of {option}. Give it once."
-                                ),
-                                args=args,
-                                cmd_name=cmd_name,
-                            )
-                            return 2
-                    if extra:
-                        if param_name == "denoise" and isinstance(arg_value, dict):
-                            from mtdata.utils.denoise.api import (
-                                apply_denoise_companion_params,
-                            )
-
-                            try:
-                                apply_denoise_companion_params(
-                                    arg_value,
-                                    extra,
-                                    coerce_scalar=coerce_cli_scalar,
-                                    normalize_columns=normalize_cli_list_value,
-                                    merge=merge_dict,
-                                )
-                            except ValueError as exc:
-                                render_cli_result(
-                                    _build_cli_error(str(exc)),
-                                    args=args,
-                                    cmd_name=cmd_name,
-                                )
-                                return 2
-                        elif arg_value is None or arg_value == {}:
-                            arg_value = extra
-                        elif isinstance(arg_value, dict):
-                            arg_value = {**arg_value, **extra}
-                        else:
-                            arg_value = extra
-                if param_name in set_overrides:
-                    if arg_value is None or arg_value in ("", "__PRESENT__"):
-                        arg_value = {}
-                    if isinstance(arg_value, dict):
-                        arg_value = merge_dict(arg_value, set_overrides.get(param_name))
-                    else:
-                        arg_value = set_overrides.get(param_name)
-
-                if _is_model_type(base_type) and arg_value is not None:
+                try:
+                    arg_value = read_settings(param_name, arg_value, extra_val, set_overrides.get(param_name))
+                except ValueError as exc:
+                    special = _SPECIAL_TEXTS.get((cmd_name, param_name))
+                    problem = special if special and "Malformed mapping" in str(exc) else str(exc)
+                    render_cli_result(
+                        _build_cli_error(problem, remediation=None if problem is special else param.get("help")),
+                        args=args,
+                        cmd_name=cmd_name,
+                    )
+                    return 2
+                # A request model checks its fields itself.
+                if request_model is None and _is_model_type(base_type) and arg_value is not None:
                     try:
                         arg_value = base_type.model_validate(arg_value)
                     except ValidationError as exc:
@@ -847,7 +810,6 @@ def create_command_function(  # noqa: C901
             )
             return 2
 
-        request_model = func_info.get("request_model")
         request_param_name = func_info.get("request_param_name")
         if request_model is not None and request_param_name:
             try:

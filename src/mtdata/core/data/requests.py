@@ -20,6 +20,8 @@ from mtdata.shared.output_contract import normalize_output_detail
 
 from ...shared.constants import MAX_HISTORY_BARS, TIMEFRAME_SECONDS
 from ...shared.schema import (
+    _SIMPLIFY_METHODS,
+    _SIMPLIFY_MODES,
     DenoiseSpecInput,
     DetailLiteral,
     IndicatorSpec,
@@ -344,7 +346,7 @@ IndicatorSpecsInput = Annotated[
 ]
 
 
-def _normalize_simplify_input(value: Any) -> Any:
+def normalize_simplify_input(value: Any) -> Any:
     if value is None or isinstance(value, dict):
         return value
     if isinstance(value, bool):
@@ -355,10 +357,14 @@ def _normalize_simplify_input(value: Any) -> Any:
             return None
         if normalized in {"on", "auto", "true", "default"}:
             return {}
+        if normalized in _SIMPLIFY_MODES:
+            return {"mode": normalized}
+        if normalized in _SIMPLIFY_METHODS:
+            return {"method": normalized}
         raise ValueError(
-            "simplify must be a dict such as {'method': 'lttb', 'points': 100}, "
-            "a boolean, or use true/on/auto/default to enable defaults and "
-            "false/off to disable."
+            f"simplify must be a method ({', '.join(_SIMPLIFY_METHODS)}), a mode ({', '.join(_SIMPLIFY_MODES)}), "
+            "or a dict such as {'method': 'lttb', 'points': 100}. "
+            "true/on/auto turns it on with defaults, and false/off turns it off."
         )
     return value
 
@@ -366,7 +372,7 @@ def _normalize_simplify_input(value: Any) -> Any:
 SimplifySpecInput = Annotated[
     Optional[SimplifySpec],
     BeforeValidator(
-        _normalize_simplify_input,
+        normalize_simplify_input,
         json_schema_input_type=Optional[Union[bool, str, SimplifySpec]],
     ),
 ]

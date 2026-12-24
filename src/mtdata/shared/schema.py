@@ -221,9 +221,6 @@ PARAM_HINTS = {
         "Smooth the prices first: a method of denoise_list_methods such as kalman, or "
         "{\"method\":\"ema\",\"params\":{\"span\":10}}."
     ),
-    "simplify": (
-        "Return fewer rows: a mode such as select, or {\"mode\":\"select\",\"method\":\"lttb\",\"ratio\":0.2}."
-    ),
     "include_spread": (
         "Add the lowest spread inside each bar as spread_low and spread_low_points. The usual "
         "spread is higher, so do not take it for the cost of a trade."
@@ -269,7 +266,10 @@ PARAM_HINTS = {
         "Further inputs of the method, such as {\"future_covariates\":[\"hour\",\"dow\"]} or "
         "{\"indicators\":\"rsi(14),roc(12)\",\"observed_future_policy\":\"carry_forward\"}."
     ),
-    "dimred": "Dimensionality-reduction method and its method-specific parameters.",
+    "dimred": (
+        "Reduce many features to a few, with a method such as pca or "
+        "{\"method\":\"pca\",\"params\":{\"n_components\":4}}. Needs features."
+    ),
     "quantity": "Quantity to model (price/return/volatility).",
     "bucket_seconds": "Resample bucket size in seconds.",
     "threshold": "Change-point probability threshold (0-1).",

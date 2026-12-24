@@ -160,8 +160,6 @@ def parse_kv_or_json(obj: Any) -> Dict[str, Any]:
                 raise ValueError(f"Malformed JSON mapping: {exc.msg}.") from exc
         # Parse k=v / k:v assignments. Commas split assignments only when a new key follows.
         import re
-        if re.fullmatch(r"[A-Za-z]:[\\/].*", s):
-            return {}
         if s.startswith(",") or s.endswith(",") or ",," in s:
             raise ValueError("Malformed mapping delimiter; remove stray commas.")
         out: Dict[str, Any] = {}
@@ -184,7 +182,7 @@ def parse_kv_or_json(obj: Any) -> Dict[str, Any]:
                 )
             k = str(m.group(1) or '').strip()
             v = str(m.group(3) or '').strip().strip(',')
-            # Avoid Windows drive paths like "C:\foo".
+            # A path such as C:\foo.json is no mapping.
             if len(k) == 1 and v.startswith(("\\", "/")):
                 raise ValueError(f"Malformed mapping fragment: {m.group(0).strip()!r}.")
             if not v or v.startswith(("=", ":")):

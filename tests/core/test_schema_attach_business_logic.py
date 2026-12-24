@@ -174,7 +174,8 @@ def test_attach_schemas_to_tools_patches_indicator_and_data_refs(monkeypatch) ->
     simplify_any_of = simplify_schema["anyOf"]
     assert {"$ref": "#/$defs/SimplifySpec"} in simplify_any_of
     assert {"type": "boolean"} in simplify_any_of
-    assert {"type": "string", "enum": ["on", "off", "auto"]} in simplify_any_of
+    words = next(option["enum"] for option in simplify_any_of if option.get("type") == "string")
+    assert {"on", "off", "auto", "lttb", "select"} <= set(words)
     assert {"method": "lttb", "points": 100} in simplify_schema["examples"]
 
     indicator_obj, _indicator_func, _apply_calls = _attach_tool_schema(

@@ -956,8 +956,9 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Used only by method=filtered_historical; omit it for bootstrap_historical."
     ),
     ("portfolio_risk_decompose", "proposed_trade"): (
-        "Optional JSON trade object with symbol, buy/sell (or long/short) side, "
-        "and volume in lots for incremental-risk analysis. Output side is buy/sell."
+        "Trade whose additional risk is wanted, such as "
+        "{\"symbol\":\"EURUSD\",\"side\":\"buy\",\"volume\":0.1}, with the volume in lots. "
+        "side is buy or sell, or long or short."
     ),
     ("portfolio_risk_decompose", "allow_partial"): (
         "Omit positions without safe marks or sufficient history and report them; "
@@ -1037,10 +1038,6 @@ COMMAND_LINE_FORMS: Dict[tuple[str, str], str] = {
     ("", "params"): "Examples: --params alpha=0.3,beta=0.1 or --params '{\"alpha\":0.3,\"beta\":0.1}'.",
     ("", "features"): (
         "Examples: --features future_covariates=hour or --features '{\"future_covariates\":[\"hour\",\"dow\"]}'."
-    ),
-    ("", "simplify"): (
-        "Examples: --simplify select, --simplify '{\"mode\":\"select\",\"method\":\"lttb\",\"ratio\":0.2}', or "
-        "--simplify select --simplify-params \"ratio=0.2\"."
     ),
     ("data_fetch_candles", "indicators"): (
         "Catalog names come from indicators_list / indicators_describe (rsi, not rsi_14). On PowerShell, quote "

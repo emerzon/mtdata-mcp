@@ -313,8 +313,9 @@ and objects become native values. Quote a numeric-looking value, such as
 `code="001"`, when it must remain a string.
 
 Companion mappings such as `--denoise-params` and `--config-params` use the same
-formats. A nonempty malformed mapping is a usage error (exit `2`); it is never
-silently replaced with defaults.
+formats. A mapping that cannot be read is a usage error (exit `2`); it is never
+silently replaced with defaults. So is an option without its value, except for
+`--simplify`, and the path of a file: write the settings themselves.
 
 ### Reduce Large Outputs (Simplify)
 Use `--simplify` to downsample returned rows for charting or large exports.

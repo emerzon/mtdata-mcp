@@ -473,7 +473,7 @@ class ForecastBacktestRequest(_RollingWindowForecastRequest):
     quantity: Literal["price", "return", "volatility"] = "price"
     denoise: DenoiseSpecInput = None
     params: Optional[Dict[str, Any]] = Field(
-        None, description="Settings that every tested method knows, by name."
+        None, description="Settings that every tested method knows, by name, such as {\"seasonality\":24}."
     )
     features: Optional[Dict[str, Any]] = None
     dimred: Optional[DimensionalityReductionSpec] = None
@@ -686,7 +686,9 @@ class ForecastTuneGeneticRequest(_TuningRequest):
 class ForecastBarrierBacktestRequest(_PublicForecastRequest):
     symbol: str
     timeframe: TimeframeLiteral = "H1"
-    barrier: BarrierPairSpec = Field(description="TP/SL levels or distances replayed at each historical close.")
+    barrier: BarrierPairSpec = Field(description=(
+        "TP/SL pair to replay at each historical close, such as {\"unit\":\"pct\",\"take_profit\":0.5,\"stop_loss\":0.5}."
+    ))
     direction: Literal["long", "short"] = "long"
     same_bar_policy: Literal["sl_first", "tp_first", "neutral"] = Field(
         "sl_first",
@@ -696,7 +698,9 @@ class ForecastBarrierBacktestRequest(_PublicForecastRequest):
         ),
     )
     method: Literal["mc_gbm", "mc_gbm_bb", "bootstrap", "garch", "hmm_mc", "heston", "jump_diffusion"] = "mc_gbm_bb"
-    params: Dict[str, Any] = Field(default_factory=dict, description="Method-specific parameters only.")
+    params: Dict[str, Any] = Field(
+        default_factory=dict, description="Settings of the method by name, such as {\"n_states\":2} for hmm_mc.",
+    )
     horizon: int = Field(12, ge=1, le=MAX_FORECAST_HORIZON, description="Outcome bars after each historical close.")
     lookback: Optional[int] = Field(
         None, ge=10, le=MAX_HISTORY_BARS,
@@ -752,6 +756,10 @@ class BarrierEntry(BaseModel):
         return self
 
 
+_ENTRY = (
+    "Assumed fill, such as {\"price\":1.1,\"spread\":0.0001}, or pending order, such as "
+    "{\"type\":\"buy_limit\",\"price\":1.1,\"expiry_bars\":3}."
+)
 # Said about the denoise setting that the barrier tools once had.
 _REAL_PRICES = "real prices. Smoothed ones move less, so TP and SL would look harder to reach than they are"
 _SAME_BAR_POLICY = (
@@ -773,7 +781,7 @@ class ForecastBarrierProbRequest(_PublicForecastRequest):
     direction: Literal["long", "short"] = "long"
     same_bar_policy: Literal["sl_first", "tp_first", "neutral"] = Field("sl_first", description=_SAME_BAR_POLICY)
     barrier: ForecastBarrierSpec
-    entry: Optional[BarrierEntry] = Field(None, description="Assumed fill or pending order with price, spread and expiry_bars.")
+    entry: Optional[BarrierEntry] = Field(None, description=_ENTRY)
     params: Optional[Dict[str, Any]] = Field(None, description=(
         "Settings of the model, e.g. drift_mode (default shrunk, or zero for no trend), volatility_mode, "
         "calibration_windows, n_sims for simulated methods, or selection_mode=walk_forward for auto."
@@ -878,7 +886,7 @@ class ForecastBarrierOptimizeRequest(_PublicForecastRequest):
     model_config = {"populate_by_name": True, "extra": "forbid"}
 
     symbol: str
-    entry: Optional[BarrierEntry] = Field(None, description="Assumed fill or pending order with price, spread and expiry_bars.")
+    entry: Optional[BarrierEntry] = Field(None, description=_ENTRY)
     timeframe: TimeframeLiteral = "H1"
     horizon: int = Field(12, ge=1, le=MAX_FORECAST_HORIZON)
     as_of: Optional[str] = None

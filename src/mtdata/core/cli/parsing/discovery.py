@@ -725,7 +725,7 @@ def resolve_param_kwargs(  # noqa: C901
     if not param["required"]:
         # Only what was typed reaches the tool, which knows its own defaults and may ask what was given.
         kwargs["default"] = argparse.SUPPRESS
-        if param["default"] is not None and "default" not in kwargs["help"].lower():
+        if param["default"] not in (None, {}, []) and "default" not in kwargs["help"].lower():
             kwargs["help"] += _escape_argparse_help(f" (default: {format_cli_literal(param['default'])})")
 
     choice_override_key = (str(cmd_name or ""), str(param["name"]))
@@ -856,6 +856,7 @@ def add_dynamic_arguments(  # noqa: C901
             param_hints=param_hints,
             debug=debug,
         )
+        param["help"] = kwargs["help"].replace("%%", "%")
         is_required_option = (
             param["required"] and param != param_info["params"][0]
         ) or (str(cmd_name or ""), str(param["name"])) in _COMMAND_REQUIRED_OPTIONS

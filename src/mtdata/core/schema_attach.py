@@ -12,6 +12,10 @@ from typing import Any, Callable, Dict, Iterable
 from ..forecast.barrier_constants import BARRIER_MONTE_CARLO_METHODS
 from ..forecast.requests import VOLATILITY_METHODS
 from ..shared.schema import (
+    _SIMPLIFY_METHODS,
+    _SIMPLIFY_MODES,
+)
+from ..shared.schema import (
     apply_param_hints as _apply_param_hints,
 )
 from ..shared.schema import (
@@ -138,18 +142,17 @@ def _set_simplify_param(params: Dict[str, Any], required_params: set[str]) -> No
     options = [
         {"$ref": "#/$defs/SimplifySpec"},
         {"type": "boolean"},
-        {"type": "string", "enum": ["on", "off", "auto"]},
+        {"type": "string", "enum": ["on", "off", "auto", *_SIMPLIFY_METHODS, *_SIMPLIFY_MODES]},
     ]
     if "simplify" not in required_params:
         options.append({"type": "null"})
     params["simplify"] = {
         "description": (
-            "Optional data reduction spec. Use a dict such as "
-            "{'method': 'lttb', 'points': 100}; true, on, or auto enables "
-            "default simplification; false or off disables it."
+            "Return fewer rows: a method such as lttb, or {\"method\":\"lttb\",\"points\":100}. "
+            "true picks the method itself, false switches this off."
         ),
         "anyOf": options,
-        "examples": [{"method": "lttb", "points": 100}, True, "off"],
+        "examples": ["lttb", {"method": "lttb", "points": 100}, True],
     }
 
 

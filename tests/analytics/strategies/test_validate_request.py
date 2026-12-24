@@ -58,6 +58,8 @@ def test_forecasts_look_as_far_ahead_as_the_barrier_unless_told_otherwise():
     ({"embargo_bars": 5}, "embargo_bars was removed"),
     ({"bootstrap_samples": 500}, "bootstrap_samples was removed: .*t distribution"),
     ({"seed": 7}, "seed was removed"),
+    ({"barrier": {"horizn": 48}}, "horizn"),
+    ({"barrier": {"take_profit": 0.5, "stop_loss": 0.3}}, "take_profit as tp_pct and stop_loss as sl_pct"),
 ])
 def test_removed_settings_explain_themselves(fields, match):
     with pytest.raises(ValidationError, match=match):

@@ -78,9 +78,10 @@ class TestParseKvOrJson(unittest.TestCase):
 
         self.assertEqual(out, {"bad": "NaN", "methods": "theta,naive"})
 
-    def test_windows_path_token_is_not_key_value(self):
-        out = parse_kv_or_json(r"C:\Users\Admin")
-        self.assertEqual(out, {})
+    def test_the_path_of_a_file_is_no_mapping(self):
+        for path in (r"C:\Users\Admin", "C:/settings.json", "/tmp/settings.json", "settings.json"):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "Malformed mapping"):
+                parse_kv_or_json(path)
 
     def test_rejects_partially_consumed_mapping(self):
         for value in (

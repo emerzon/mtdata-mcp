@@ -288,6 +288,7 @@ class StrategyCandidate(BaseModel):
 
 
 class BarrierSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     horizon: _Count = Field(12, ge=1, le=200)
     tp_pct: Optional[_PositiveReal] = Field(
         None,
@@ -306,6 +307,13 @@ class BarrierSpec(BaseModel):
         ),
     )
     same_bar_policy: Literal["sl_first", "tp_first", "neutral"] = "sl_first"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _names_of_other_tools(cls, values: Any) -> Any:
+        if isinstance(values, dict) and values.keys() & {"take_profit", "stop_loss", "unit"}:
+            raise ValueError("Write take_profit as tp_pct and stop_loss as sl_pct. Both are percent of the entry price")
+        return values
 
 
 _REMOVED_VALIDATION_FIELDS = {
@@ -438,6 +446,7 @@ class StrategyValidateRequest(BaseModel):
 
 
 class ProposedTrade(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     symbol: str
     side: Literal["buy", "sell"] = Field(
         description=(

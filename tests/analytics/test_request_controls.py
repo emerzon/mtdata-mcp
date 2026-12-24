@@ -25,6 +25,7 @@ from mtdata.analytics.requests import (
     (PortfolioRiskDecomposeRequest, {"ewma_half_life": float("inf")}),
     (PortfolioRiskDecomposeRequest, {"seed": False}),
     (PortfolioRiskDecomposeRequest, {"proposed_trade": {"symbol": "TEST", "side": "buy", "volume": True}}),
+    (PortfolioRiskDecomposeRequest, {"proposed_trade": {"symbol": "TEST", "side": "buy", "volume": 1, "stop_loss": 1}}),
 ])
 def test_numeric_controls_reject_flags_nonfinite_values_and_inexact_counts(model, fields):
     with pytest.raises(ValidationError):
