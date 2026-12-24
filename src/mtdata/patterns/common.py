@@ -7,9 +7,9 @@ import pandas as pd
 from scipy.signal import find_peaks
 
 from ..shared.symbols import is_probably_crypto_symbol
-from ..utils.bar_completion import _is_last_bar_forming
+from ..utils.bar_completion import _is_last_bar_forming, closed_bar_count
 from ..utils.freshness import freshness_hole_explained_by_session
-from ..utils.time import bar_close_epoch, format_epoch_utc
+from ..utils.time import format_epoch_utc
 from ..utils.utils import _utc_epoch_seconds
 
 
@@ -295,8 +295,4 @@ def keep_bars_closed_at_or_before(
     """Keep bars whose close is knowable at *cutoff_epoch*."""
     if df.empty or "time" not in df.columns:
         return df
-    return df.loc[
-        df["time"].map(
-            lambda value: bar_close_epoch(value, timeframe) <= cutoff_epoch
-        )
-    ].copy()
+    return df.iloc[:closed_bar_count(df["time"], timeframe, cutoff_epoch)].copy()

@@ -26,6 +26,7 @@ from ..services.data_service.query import (
 from ..shared.constants import MAX_HISTORY_BARS, TIMEFRAME_MAP, TIMEFRAME_SECONDS
 from ..shared.schema import DetailLiteral, TimeframeLiteral
 from ..shared.symbols import is_probably_crypto_symbol, is_probably_forex_symbol
+from ..utils.bar_completion import closed_bar_count
 from ..utils.coercion import exact_integer, finite_real
 from ..utils.mt5 import (
     _mt5_copy_rates_from,
@@ -125,14 +126,12 @@ def _fetch_diagnostic_bars(
     frame["time"] = observed_real(frame["time"])
     frame = frame.loc[frame["time"].between(0, anchor.timestamp())]
     frame = frame.sort_values("time", kind="stable").drop_duplicates("time", keep="last")
-    close_epochs = frame["time"].map(lambda value: bar_close_epoch(value, str(timeframe)))
-    forming = bool((close_epochs > completion_epoch).any())
+    closed = closed_bar_count(frame["time"], str(timeframe), completion_epoch)
+    forming = closed < len(frame)
     forming_status = "none_detected"
     if forming:
         forming_status = "included" if include_incomplete else "excluded"
-        if include_incomplete and as_of and bool(
-            ((close_epochs > completion_epoch) & (close_epochs <= now.timestamp())).any()
-        ):
+        if include_incomplete and as_of and closed_bar_count(frame["time"], str(timeframe), now.timestamp()) > closed:
             return pd.DataFrame(), build_error_payload(
                 "Historical partial-candle values cannot be recovered from completed bars.",
                 code="historical_partial_candle_unavailable",
@@ -140,7 +139,7 @@ def _fetch_diagnostic_bars(
                 remediation="Use include_incomplete=false for historical analysis.",
             )
     if not include_incomplete:
-        frame = frame[close_epochs <= completion_epoch]
+        frame = frame.iloc[:closed]
     if frame.empty:
         return frame, build_error_payload(
             "No usable bars are available at the requested cutoff.",

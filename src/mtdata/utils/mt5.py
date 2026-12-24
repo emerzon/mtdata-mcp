@@ -971,7 +971,9 @@ def _normalize_object_time_rows(rows: Any, *, mode: str) -> Any:
 
 
 _READ_RETRY_DELAY = 0.5
-_MT5_READ_MIN_SPACING = 0.05    # minimum seconds between consecutive reads
+# Seconds between two reads of bars. The terminal also serves live programs, but no limit of it is documented, and
+# 0.05 s let a scan see only 600 symbols in 30 s.
+_MT5_READ_MIN_SPACING = 0.01
 _mt5_last_read_ts: float = 0.0  # monotonic timestamp of last read call
 
 

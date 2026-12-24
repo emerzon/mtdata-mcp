@@ -33,6 +33,7 @@ from ...shared.validators import invalid_timeframe_error
 from ...utils.bar_completion import (
     _drop_incomplete_tail,
     _is_last_bar_forming,
+    closed_bar_count,
 )
 from ...utils.bar_completion import (
     _drop_incomplete_tail_frame as _drop_incomplete_tail_df,
@@ -1172,14 +1173,8 @@ def _trim_df_to_target(
             return out.copy() if copy_rows else out
         target_from = _utc_epoch_seconds(from_dt)
         target_to = _utc_epoch_seconds(to_dt)
-        end_epochs = df["__epoch"]
-        if timeframe and not _is_calendar_query_bound(end_datetime):
-            end_epochs = df["__epoch"].map(
-                lambda value: bar_close_epoch(float(value), str(timeframe))
-            )
-        out = df.loc[
-            (df["__epoch"] >= target_from) & (end_epochs <= target_to)
-        ]
+        out = _bars_until(df, target_to, timeframe, end_datetime)
+        out = out.loc[out["__epoch"] >= target_from]
     elif start_datetime:
         from_dt = _parse_start_datetime(start_datetime)
         if not from_dt:
@@ -1195,17 +1190,19 @@ def _trim_df_to_target(
             out = df.iloc[0:0]
             return out.copy() if copy_rows else out
         target_to = _utc_epoch_seconds(to_dt)
-        end_epochs = df["__epoch"]
-        if timeframe and not _is_calendar_query_bound(end_datetime):
-            end_epochs = df["__epoch"].map(
-                lambda value: bar_close_epoch(float(value), str(timeframe))
-            )
-        out = df.loc[end_epochs <= target_to]
+        out = _bars_until(df, target_to, timeframe, end_datetime)
         if len(out) > candles:
             out = out.iloc[-candles:]
     else:
         out = df.iloc[-candles:] if len(df) > candles else df
     return out.copy() if copy_rows else out
+
+
+def _bars_until(df: pd.DataFrame, end_epoch: float, timeframe: Optional[str], end: Optional[str]) -> pd.DataFrame:
+    """Keep the bars that closed by an instant. A date as the end includes every bar that opened on it."""
+    if timeframe and not _is_calendar_query_bound(end):
+        return df.iloc[:closed_bar_count(df["__epoch"], str(timeframe), end_epoch)]
+    return df.loc[df["__epoch"] <= end_epoch]
 
 
 def _eligible_range_count(
@@ -1312,10 +1309,7 @@ def _trim_calendar_bars_to_session_dates(
             if parsed_end is None:
                 return df.iloc[0:0]
             target_end = _utc_epoch_seconds(parsed_end)
-            close_epochs = df[epoch_column].map(
-                lambda value: bar_close_epoch(float(value), timeframe)
-            )
-            mask &= close_epochs <= target_end
+            mask &= np.arange(len(df)) < closed_bar_count(df[epoch_column], timeframe, target_end)
     return df.loc[mask]
 
 
@@ -2358,7 +2352,7 @@ def fetch_history_frame(  # noqa: C901
         if include_incomplete:
             df = df.loc[df["time"] <= cutoff]
         else:
-            df = df.loc[df["time"].map(lambda value: bar_close_epoch(value, timeframe) <= cutoff)]
+            df = df.iloc[:closed_bar_count(df["time"], timeframe, cutoff)]
 
     if not include_incomplete and not resolved_end:
         df, _trimmed = _drop_incomplete_tail_df(df, timeframe)
