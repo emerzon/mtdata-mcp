@@ -2190,7 +2190,7 @@ def run_report_generate(  # noqa: C901
                     market_summary["trend_basis"] = "last_completed_close_vs_ema20_ema50"
                     market_summary["trend_window"] = "completed_bar"
                 if rsi is not None:
-                    summ.append(f"RSI={format_number(rsi)}")
+                    summ.append(f"RSI={format_number(round_significant(float(rsi), 3))}")
                     market_summary["rsi"] = rsi
                 if market_summary:
                     summary_structured["market"] = market_summary
@@ -2304,7 +2304,7 @@ def run_report_generate(  # noqa: C901
                                             break
                                 break
                     if hs is not None:
-                        summ.append(f"h{eff_horizon} sigma={format_number(hs)}")
+                        summ.append(f"h{eff_horizon} sigma={format_number(round_significant(hs, 3))}")
                         summary_structured["volatility"] = {
                             "horizon": eff_horizon,
                             "sigma": hs,

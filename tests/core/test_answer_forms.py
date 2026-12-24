@@ -377,6 +377,16 @@ def test_the_sentences_of_a_report_show_its_prices_exactly():
     assert f"PP={pivot['PP']} (R1={pivot['R1']}, S1={pivot['S1']})" in sentence
 
 
+def test_the_sentences_of_a_report_round_what_is_only_an_estimate():
+    report = json_answer(
+        "report_generate", symbol=SYMBOL, template="basic", include_sections="context,volatility", detail="standard",
+    )
+
+    estimates = {line.split("=")[0]: line.split("=")[1] for line in report["summary"] if "RSI=" in line or "sigma=" in line}
+    assert estimates.keys() == {"RSI", "h12 sigma"}
+    assert all(len(number.replace(".", "").lstrip("0")) <= 3 for number in estimates.values())
+
+
 @pytest.mark.parametrize("name, arguments, fields", [
     ("market_ticker", {"symbol": SYMBOL}, "bid,ask"),
     ("market_status", {}, "markets"),
