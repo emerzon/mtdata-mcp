@@ -381,9 +381,10 @@ the date.
 
 The period view lists companies in the order of their reports, with price and
 volume. Finviz gives the day and whether the report comes before the open or
-after the close, but no time. So reports before the open leave the list of the
-current week at 09:30 New York, and reports after the close at 20:00. From
-16:00 on, the latter carry `report_status="may already have reported"`.
+after the close, but no time. So reports before the open (or without either
+mark) leave the list of the current week at 09:30 New York, and reports after the
+close at 20:00. From 16:00 on, the latter carry
+`report_status="may already have reported"`.
 `pagination.total` counts the reports still to come, `reports_in_period` all of
 them. Rows with a day outside the period are left out with a warning
 (`period_rows_rejected`, `partial`).

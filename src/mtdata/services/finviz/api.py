@@ -328,12 +328,14 @@ def get_earnings_calendar(
     def session_of(row: Dict[str, Any]) -> tuple[Optional[datetime.date], Optional[str], datetime.time]:
         cell = str(row.get("Earnings") or "")
         day = parse_finviz_earnings_date(cell, reference_date=now.date(), period_window=(first_day, last_day))
-        return day, *_REPORT_SESSIONS.get(cell[-2:].lower(), (None, datetime.time.max))
+        # Finviz sorts by time. A report without one stands first on its day, and counts like those before the open.
+        return day, *_REPORT_SESSIONS.get(cell[-2:].lower(), (None, datetime.time(9, 30)))
 
     def is_to_come(position: int) -> bool:
         number, index = divmod(position, SCREEN_PAGE_ROWS)
         day, _timing, out_at = session_of(load(number + 1).rows[index])
-        return day is not None and (day, out_at) > (now.date(), now.time())
+        # A row that cannot be read must not look like the end of the reports to come.
+        return day is None or (day, out_at) > (now.date(), now.time())
 
     rows, matches = load(1)
     if rows and all(session_of(row)[0] is None for row in rows):

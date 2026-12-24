@@ -70,6 +70,16 @@ def test_reports_after_the_close_stay_until_the_evening_is_over(site, new_york, 
         assert "--period next-week" in result["hint"]
 
 
+@pytest.mark.parametrize(("clock", "first"), [("09:29", "X"), ("09:30", "CTOR")])
+def test_a_report_without_a_session_counts_like_one_before_the_open(site, new_york, clock, first):
+    # Its time is 0:00 for Finviz, so it stands at the beginning of its day.
+    week = [*WEEK[:6], ("X", "Dec 23"), *WEEK[6:], ("Y", "Dec 24/b"), ("Z", "Dec 24/a")]
+    site.pages["/screener.ashx"] = screener(reports(week))
+    new_york(f"2026-12-23 {clock}")
+    tickers = [ticker for ticker, _day in week]
+    assert symbols(earnings()) == tickers[tickers.index(first) :]
+
+
 BUSY_WEEK = [
     (f"D{day}{session}{number:03d}", f"Dec {21 + day}/{session}")
     for day, count in enumerate((300, 420, 460, 620, 100))
@@ -115,6 +125,14 @@ def test_rows_outside_the_period_are_left_out_with_a_warning(site, new_york):
     assert result["period_rows_rejected"] == 2
     assert result["partial"] is True
     assert "Left out 2 rows" in result["warnings"][0]
+
+
+def test_a_row_that_cannot_be_read_does_not_hide_the_reports_to_come(site, new_york):
+    site.pages["/screener.ashx"] = screener(reports([*WEEK[:3], ("DUE", "Dec 24/a"), ("BAD", "soon")]))
+    new_york("2026-12-24 10:00")
+    result = earnings()
+    assert symbols(result) == ["DUE"]
+    assert "Left out 1 rows" in result["warnings"][0]
 
 
 def test_an_answer_for_other_days_is_no_empty_week(site, new_york):
