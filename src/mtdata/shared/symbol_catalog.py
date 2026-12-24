@@ -347,6 +347,14 @@ _CATEGORY_WORDS = {
 }  # fmt: skip
 _STOCK_EXCHANGES = {"nyse", "nasdaq", "amex", "arca", "bats", "lse", "xetra", "euronext"}
 _INDEX_NAMES = {"nasdaq", "dow", "dax", "ftse", "nikkei", "stoxx"}
+_METAL_CODES = {"XAU", "XAG", "XPT", "XPD", "XCU"}
+
+
+def _group_words(group: str) -> set[str]:
+    """Return the words of a group in small letters, also those of names such as StockCFDs, SharesUS or USShares."""
+    inner_starts = (r"(?<=[a-z])(?=[A-Z])", r"(?<=[A-Z])(?=[A-Z][a-z])")
+    spaced = " ".join([group, *(re.sub(start, " ", group) for start in inner_starts)])
+    return set(re.findall(r"[a-z0-9]+", spaced.casefold()))
 
 
 def _category_of_words(words: set[str]) -> Optional[str]:
@@ -356,8 +364,8 @@ def _category_of_words(words: set[str]) -> Optional[str]:
 def _symbol_category(symbol: Any) -> str:
     """Tell the kind of an instrument from the broker's group, else from its name, else from its description."""
     name = str(getattr(symbol, "name", "") or "")
-    texts = _extract_group_path(symbol), f"{name} {getattr(symbol, 'description', '') or ''}"
-    group, about = (set(re.findall(r"[a-z0-9]+", text.casefold())) for text in texts)
+    group = _group_words(_extract_group_path(symbol))
+    about = set(re.findall(r"[a-z0-9]+", f"{name} {getattr(symbol, 'description', '') or ''}".casefold()))
     category = _category_of_words(group) or ("stocks" if group & _STOCK_EXCHANGES else None)
     if category == "stocks" and about & _CATEGORY_WORDS["etfs"]:
         return "etfs"
@@ -367,6 +375,8 @@ def _symbol_category(symbol: Any) -> str:
         return "forex"
     if is_probably_crypto_symbol(name):
         return "crypto"
+    if _symbol_name_letters(symbol)[:3] in _METAL_CODES:
+        return "commodities"
     return _category_of_words(about) or ("indices" if about & _INDEX_NAMES else "other")
 
 

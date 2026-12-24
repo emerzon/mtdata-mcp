@@ -36,6 +36,18 @@ def test_the_brokers_group_comes_first(name, group, description, expected):
     assert category(name, group, description) == expected
 
 
+@pytest.mark.parametrize(
+    ("group", "expected"),
+    [
+        ("StockCFDs", "stocks"), ("USShares", "stocks"), ("SharesUS", "stocks"), ("CFDStocks", "stocks"),
+        ("IndicesCFD", "indices"), ("SpotMetals", "commodities"), ("FXMajors", "forex"), ("ForexExotics", "forex"),
+        ("ETFsUS", "etfs"), ("BondETFs", "etfs"), ("CryptoCFD", "crypto"), ("Vagabonds", "other"),
+    ],
+)  # fmt: skip
+def test_the_words_of_a_group_can_be_written_as_one(group, expected):
+    assert category("ABC", group) == expected
+
+
 def test_a_fund_in_a_group_of_shares_is_an_etf():
     assert category("FXI.NYSE", "Stock CFD's\\NYSE", "iShares China Large-Cap ETF") == "etfs"
 
@@ -53,6 +65,8 @@ def test_a_fund_in_a_group_of_shares_is_an_etf():
         ("LTCUSD", "Majors", "Litecoin vs US Dollar", "crypto"),
         ("XCUUSD", "Markets\\Spot", "Copper spot", "commodities"),
         ("GOLD", "Spot", "", "commodities"),
+        ("XAUUSD.r", "Raw", "", "commodities"),
+        ("XAGUSD", "Majors", "", "commodities"),
         ("US10Y", "CFD", "US 10-Year Treasury", "bonds"),
         ("US100", "CFD", "Nasdaq 100", "indices"),
         ("DE40", "CFD", "Germany 40 Index", "indices"),
