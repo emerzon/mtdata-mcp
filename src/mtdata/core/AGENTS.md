@@ -17,7 +17,7 @@ All 82 MCP tools (+1 conditional), CLI commands, web API endpoints, and server t
 | `trading/` | — | Trading tool entry points |
 | `patterns.py` | 1587 | Pattern detection tools |
 | `regime/` | — | Regime detection: `api.py` (MCP entry), `detect.py` (method bodies), `ensemble.py`, `summarize.py`, `payload.py`, `smoothing.py` |
-| `temporal.py` | 1909 | Temporal/seasonal analysis tools |
+| `temporal.py` | 1914 | Temporal/seasonal analysis tools |
 | `causal/` | — | Causal analysis tools (discover, correlation, cross, cointegration) |
 | `calendar.py` | — | Provider-agnostic economic/earnings calendar |
 | `equity_profile.py` | — | US-issuer dossier |
@@ -30,7 +30,7 @@ All 82 MCP tools (+1 conditional), CLI commands, web API endpoints, and server t
 | `market_status.py` | — | Market/session status tools |
 | `options.py`, `options_use_cases.py` | — | Options tools and checks of their input; which contracts to show and how good the quotes are |
 | `symbols/` | — | Symbol listing/search/scan tools |
-| `labels.py` | 1437 | Labeling tools |
+| `labels.py` | 1438 | Labeling tools |
 | `pivot.py` | 655 | Pivot, support/resistance and confluence tools |
 | `volume_profile.py` | — | Volume profile tools |
 | `level_inputs.py` | — | What the level tools share: live price, bars, checks and errors |
@@ -48,12 +48,12 @@ All 82 MCP tools (+1 conditional), CLI commands, web API endpoints, and server t
 | `trading/positions.py` | 1729 | Position queries |
 | `trading/risk.py` | 110 | Risk calculations |
 | `trading/validation.py` | 1430 | Input validation |
-| `trading/gateway.py` | 120 | MT5 trade API wrapper |
+| `trading/gateway.py` | 149 | MT5 trade API wrapper |
 | `trading/account.py` | 1405 | Account info queries |
 | `trading/common.py` | 354 | Shared trading types |
 | `trading/comments.py` | 298 | Order comment encoding |
 | `trading/time.py` | 581 | Trading time helpers |
-| `trading/requests.py` | 958 | Request models |
+| `trading/requests.py` | 959 | Request models |
 | `trading/ideas.py` | — | Preview-only trade-idea composer |
 | `trading/ideas_requests.py` | — | Trade-idea request model |
 
