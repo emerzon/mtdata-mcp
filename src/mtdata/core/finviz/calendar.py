@@ -44,6 +44,8 @@ from mtdata.services.finviz.dates import (
     parse_finviz_date_only_token,
 )
 from mtdata.services.finviz.utils import (
+    RELEASE_REGIONS,
+    economic_release_country,
     finviz_calendar_impact,
     finviz_percent_value,
     to_float_or_none,
@@ -541,135 +543,27 @@ def _attach_economic_release_values(item: Dict[str, Any]) -> Dict[str, Any]:
     return normalized
 
 
-_FINVIZ_CALENDAR_COUNTRY_PREFIXES = (
-    ("HOLIDAYSUNITED", "United States", "US"),
-    ("UNITEDSTA", "United States", "US"),
-    ("USA", "United States", "US"),
-    ("USD", "United States", "US"),
-    ("US", "United States", "US"),
-    ("CANADA", "Canada", "CA"),
-    ("CAD", "Canada", "CA"),
-    ("GERMANY", "Germany", "DE"),
-    ("DEU", "Germany", "DE"),
-    ("EUROZONE", "Eurozone", "EU"),
-    ("EUR", "Eurozone", "EU"),
-    ("JAPAN", "Japan", "JP"),
-    ("JPY", "Japan", "JP"),
-    ("UNITEDKINGDOM", "United Kingdom", "GB"),
-    ("UK", "United Kingdom", "GB"),
-    ("GBP", "United Kingdom", "GB"),
-    ("AUSTRALIA", "Australia", "AU"),
-    ("AUD", "Australia", "AU"),
-    ("NEWZEALAND", "New Zealand", "NZ"),
-    ("NZD", "New Zealand", "NZ"),
-    ("SWITZERLAND", "Switzerland", "CH"),
-    ("CHF", "Switzerland", "CH"),
-    ("CHINA", "China", "CN"),
-    ("CNY", "China", "CN"),
-)
-_FINVIZ_CALENDAR_EVENT_COUNTRY_KEYWORDS = (
-    ("FEDERAL RESERVE", "United States", "US"),
-    ("FOMC", "United States", "US"),
-    ("FED ", "United States", "US"),
-    ("INITIAL JOBLESS CLAIMS", "United States", "US"),
-    ("UNEMPLOYMENT RATE", "United States", "US"),
-    ("NON FARM", "United States", "US"),
-    ("NONFARM", "United States", "US"),
-    ("ISM MANUFACTURING", "United States", "US"),
-    ("ISM SERVICES", "United States", "US"),
-    ("JOLTS", "United States", "US"),
-    ("PCE PRICE", "United States", "US"),
-    ("CORE PCE", "United States", "US"),
-    ("API CRUDE OIL", "United States", "US"),
-    ("BAKER HUGHES", "United States", "US"),
-    ("WEEK BILL AUCTION", "United States", "US"),
-    ("YEAR BOND AUCTION", "United States", "US"),
-)
-_FINVIZ_CALENDAR_SOURCE_ID_COUNTRIES = {
-    # Finviz uses indicator identifiers rather than ISO/currency prefixes for
-    # several US releases. Keep these exact mappings auditable and conservative.
-    "USURTOT": ("United States", "US"),
-    "CPIYOY": ("United States", "US"),
-    "RSTAMOM": ("United States", "US"),
-    "CONCCONF": ("United States", "US"),
-    "FDTR": ("United States", "US"),
-    "GDPCQOQ": ("United States", "US"),
-    "NFPTCH": ("United States", "US"),
-    "NFP": ("United States", "US"),
-    "NAPMPMI": ("United States", "US"),
-    "NAPMNMI": ("United States", "US"),
-    "NAPM": ("United States", "US"),
-    "JOLTSJOL": ("United States", "US"),
-    "JOLTS": ("United States", "US"),
-    "PCEPI": ("United States", "US"),
-    "PCEPILFE": ("United States", "US"),
-    "PCE": ("United States", "US"),
-    "TBIMTOT": ("United States", "US"),
-    "TBEXTOT": ("United States", "US"),
-}
-_FINVIZ_CALENDAR_CURRENCY_TO_COUNTRY_CODE = {
-    "USD": "US",
-    "EUR": "EU",
-    "GBP": "GB",
-    "JPY": "JP",
-    "CAD": "CA",
-    "AUD": "AU",
-    "NZD": "NZ",
-    "CHF": "CH",
-    "CNY": "CN",
-}
-
-
-def _resolve_finviz_calendar_country_filter(
-    *,
-    country: Optional[str],
-    currency: Optional[str],
-) -> tuple[Optional[str], Optional[str]]:
-    country_text = str(country or "").strip()
-    currency_text = str(currency or "").strip().upper()
-    resolved_code: Optional[str] = None
-    if currency_text:
-        resolved_code = _FINVIZ_CALENDAR_CURRENCY_TO_COUNTRY_CODE.get(currency_text)
-        if resolved_code is None:
-            return None, f"Unsupported currency filter '{currency}'."
-    if country_text:
-        compact_country = re.sub(r"[^A-Za-z]", "", country_text).upper()
-        country_code = None
-        for prefix, country_name, code in _FINVIZ_CALENDAR_COUNTRY_PREFIXES:
-            compact_name = re.sub(r"[^A-Za-z]", "", country_name).upper()
-            if compact_country in {prefix, compact_name, code}:
-                country_code = code
-                break
-        if country_code is None:
-            return None, f"Unsupported country filter '{country}'."
-        if resolved_code is not None and country_code != resolved_code:
-            return None, "country and currency filters refer to different regions."
-        resolved_code = country_code
-    return resolved_code, None
-
-
-def _infer_finviz_calendar_country(item: Dict[str, Any]) -> tuple[Any, Any]:
-    existing_country = item.get("country")
-    existing_code = item.get("country_code")
-    if existing_country not in (None, "") or existing_code not in (None, ""):
-        return existing_country, existing_code
-
-    source_id = str(item.get("symbol") or item.get("source_id") or "").strip()
-    compact_source = re.sub(r"[^A-Za-z]", "", source_id).upper()
-    exact_country = _FINVIZ_CALENDAR_SOURCE_ID_COUNTRIES.get(compact_source)
-    if exact_country is not None:
-        return exact_country
-    for prefix, country, code in _FINVIZ_CALENDAR_COUNTRY_PREFIXES:
-        if compact_source.startswith(prefix):
-            return country, code
-    event_text = " ".join(
-        str(item.get(field) or "").upper()
-        for field in ("event", "title", "category")
-    )
-    for keyword, country, code in _FINVIZ_CALENDAR_EVENT_COUNTRY_KEYWORDS:
-        if keyword in event_text:
-            return country, code
-    return None, None
+def _resolve_release_regions(
+    country: Optional[str], currency: Optional[str]
+) -> tuple[Optional[set[str]], Optional[str]]:
+    """Return the country codes that both filters let through (None without a filter), or an error text."""
+    if not country and not currency:
+        return None, None
+    names = {"USA": "US", "UK": "GB"}
+    for code, (name, _money) in RELEASE_REGIONS.items():
+        names |= {code: code, name.replace(" ", "").upper(): code}
+    wanted_code = names.get(re.sub(r"[^A-Z]", "", str(country or "").upper()))
+    wanted_money = str(currency or "").strip().upper()
+    if country and wanted_code is None:
+        return None, f"Unsupported country filter '{country}'."
+    if currency and wanted_money not in {money for _name, money in RELEASE_REGIONS.values()}:
+        return None, f"Unsupported currency filter '{currency}'."
+    codes = {
+        code
+        for code, (_name, money) in RELEASE_REGIONS.items()
+        if (not country or code == wanted_code) and (not currency or money == wanted_money)
+    }
+    return (codes, None) if codes else (None, "country and currency filters refer to different regions.")
 
 
 def _compact_finviz_calendar_item(
@@ -685,11 +579,6 @@ def _compact_finviz_calendar_item(
     if source_id_only and source_id not in (None, ""):
         normalized["source_id"] = source_id
         normalized.pop("symbol", None)
-    country, country_code = _infer_finviz_calendar_country(normalized)
-    if country not in (None, ""):
-        normalized["country"] = country
-    if country_code not in (None, ""):
-        normalized["country_code"] = country_code
     if normalized.get("scheduled_at") in (None, "") and normalized.get("date") not in (
         None,
         "",
@@ -770,25 +659,14 @@ def _normalize_finviz_earnings_amounts(item: Any) -> Any:
     return normalized
 
 
-def _enrich_finviz_calendar_country(item: Dict[str, Any]) -> Dict[str, Any]:
-    normalized = dict(item)
-    had_country = normalized.get("country") not in (None, "")
-    had_country_code = normalized.get("country_code") not in (None, "")
-    country, country_code = _infer_finviz_calendar_country(normalized)
-    if country not in (None, ""):
-        normalized["country"] = country
-    if country_code not in (None, ""):
-        normalized["country_code"] = country_code
-    if (country not in (None, "") or country_code not in (None, "")) and not (
-        had_country or had_country_code
-    ):
-        normalized["country_inferred"] = True
-        normalized["country_attribution"] = "inferred"
-    elif had_country or had_country_code:
-        normalized["country_attribution"] = "provider"
-    else:
-        normalized["country_attribution"] = "unknown"
-    return normalized
+def _add_release_country(item: Dict[str, Any]) -> Dict[str, Any]:
+    code = economic_release_country(item.get("symbol"))
+    return {
+        **item,
+        "country": RELEASE_REGIONS[code][0],
+        "country_code": code,
+        "country_attribution": "provider_coverage" if code == "US" else "inferred",
+    }
 
 
 def _normalize_finviz_earnings_percentages(item: Any) -> Any:
@@ -892,20 +770,6 @@ def _annotate_finviz_earnings_eps_bases(item: Any) -> Any:
     return normalized
 
 
-def _finviz_calendar_excluded_event(item: Dict[str, Any]) -> Dict[str, Any]:
-    source_id = item.get("source_id") or item.get("symbol")
-    return {
-        key: value
-        for key, value in {
-            "event": item.get("event") or item.get("title"),
-            "date": item.get("date") or item.get("earnings_date"),
-            "source_id": source_id,
-            "reason": "unknown_country_attribution",
-        }.items()
-        if value not in (None, "")
-    }
-
-
 def _has_economic_actual(item: Dict[str, Any]) -> bool:
     return parse_economic_release_value(item.get("actual"))["parse_status"] != "missing"
 
@@ -980,7 +844,7 @@ def _apply_finviz_calendar_empty_hint(
             out["message"] = "No dividend calendar rows matched the date range."
         return
     out["message"] = "No economic calendar events matched the filters."
-    if upcoming_only:
+    if upcoming_only and "US" in out.get("country_filter", "US"):
         out["hint"] = (
             "upcoming_only filtered "
             f"{filtered_released_count} released event(s); "
@@ -988,14 +852,8 @@ def _apply_finviz_calendar_empty_hint(
         )
         out["filtered_released_count"] = int(filtered_released_count)
         return
-    if str(out.get("country_filter") or "").strip().upper() not in {"", "US"}:
-        out["hint"] = (
-            "Finviz economic calendar is US-centric; an empty result for a "
-            "non-US country/currency filter does not mean that region has no "
-            "releases. Relax the country/currency filter or use a US/USD filter."
-        )
-        return
-    out["hint"] = "Relax impact, country, currency, start, or end filters."
+    if "US" in out.get("country_filter", "US"):
+        out["hint"] = "Relax impact, country, currency, start, or end filters."
 
 
 def _calendar_item_instant_utc(item: Any) -> Optional[datetime]:
@@ -1160,7 +1018,7 @@ def _normalize_finviz_calendar_payload(
     *,
     detail: str = "compact",
     calendar_type: str = "economic",
-    country_code_filter: Optional[str] = None,
+    regions: Optional[set[str]] = None,
     upcoming_only: bool = False,
     source_is_unpaged: bool = False,
     limit: int = 20,
@@ -1188,7 +1046,7 @@ def _normalize_finviz_calendar_payload(
         normalized_items = _normalize_finviz_output_rows(out["items"])
         if calendar_mode == "economic":
             normalized_items = [
-                _enrich_finviz_calendar_country(item)
+                _add_release_country(item)
                 for item in normalized_items
             ]
         if calendar_mode == "dividends":
@@ -1231,74 +1089,20 @@ def _normalize_finviz_calendar_payload(
             start_instant=start_instant,
             end_instant=end_instant,
         )
-        if country_code_filter:
-            out["country_filter"] = str(country_code_filter).upper()
-            unclassified_items = [
-                item
-                for item in normalized_items
-                if isinstance(item, dict)
-                and not str(item.get("country_code") or "").strip()
-            ]
-            high_impact_unclassified = [
-                item
-                for item in unclassified_items
-                if str(item.get("impact") or "").strip().lower() == "high"
-            ]
-            excluded_unclassified = [
-                item
-                for item in unclassified_items
-                if item not in high_impact_unclassified
-            ]
-            matched_items = [
-                item
-                for item in normalized_items
-                if isinstance(item, dict)
-                and str(item.get("country_code") or "").upper()
-                == str(country_code_filter).upper()
-            ]
-            if (
-                str(country_code_filter).strip().upper() != "US"
-                and not matched_items
-            ):
+        if regions is not None:
+            out["country_filter"] = ",".join(sorted(regions))
+            normalized_items = [item for item in normalized_items if item["country_code"] in regions]
+            if not normalized_items and "US" not in regions:
                 _append_finviz_warning(
                     out,
-                    "Finviz economic calendar currently covers US releases. "
-                    f"No events were attributed to country_filter="
-                    f"{str(country_code_filter).upper()}; an empty match does "
-                    "not mean that region has no scheduled releases.",
+                    "Finviz's economic calendar covers US releases only. That it lists none for "
+                    f"{out['country_filter']} does not mean that none are due there.",
                 )
-            retained_high_impact = []
-            for item in high_impact_unclassified:
-                retained = dict(item)
-                retained.setdefault("country_attribution", "unknown")
-                retained_high_impact.append(retained)
-            normalized_items = matched_items + retained_high_impact
-            if excluded_unclassified:
-                out["unclassified_events_count"] = int(len(excluded_unclassified))
-                out["excluded_events"] = [
-                    _finviz_calendar_excluded_event(item)
-                    for item in excluded_unclassified
-                ]
-                warnings_out = list(out.get("warnings") or [])
-                warnings_out.append(
-                    f"{len(excluded_unclassified)} event(s) had unknown country "
-                    "attribution and were excluded by the country/currency filter; "
-                    "see excluded_events for names and times."
-                )
-                out["warnings"] = warnings_out
-            if retained_high_impact:
-                out["high_impact_unattributed_count"] = int(len(retained_high_impact))
-                warnings_out = list(out.get("warnings") or [])
-                warnings_out.append(
-                    f"{len(retained_high_impact)} high-impact event(s) had unknown "
-                    "country attribution and were retained; see "
-                    "high_impact_unattributed_count."
-                )
-                out["warnings"] = warnings_out
+        if calendar_mode == "economic":
+            normalized_items.sort(key=lambda item: str(item.get("scheduled_at") or item.get("date")))
         filtered_released_count = 0
         if upcoming_only and calendar_mode == "economic":
             normalized_items, filtered_released_count = _upcoming_releases(normalized_items)
-            normalized_items.sort(key=lambda item: str(item.get("scheduled_at") or item.get("date")))
         filtered_total = len(normalized_items)
         if source_is_unpaged:
             page_value = max(1, int(page or 1))
@@ -1407,10 +1211,7 @@ def run_finviz_calendar(
         else cal == "economic" and start_value is None and end_value is None
     )
 
-    country_filter, filter_error = _resolve_finviz_calendar_country_filter(
-        country=country,
-        currency=currency,
-    )
+    regions, filter_error = _resolve_release_regions(country, currency)
     if filter_error:
         return build_error_payload(
             str(filter_error),
@@ -1441,7 +1242,7 @@ def run_finviz_calendar(
             details={"start": start_value, "end": end_value},
             remediation="Set end to a date on or after start.",
         )
-    if cal != "economic" and country_filter:
+    if cal != "economic" and regions is not None:
         return build_error_payload(
             "country/currency filters are only supported for economic calendar.",
             code="incompatible_parameters",
@@ -1480,7 +1281,7 @@ def run_finviz_calendar(
             ),
             detail=detail,
             calendar_type=cal,
-            country_code_filter=country_filter,
+            regions=regions,
             upcoming_only=upcoming_only,
             source_is_unpaged=True,
             limit=limit,

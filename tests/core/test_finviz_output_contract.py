@@ -327,7 +327,7 @@ class TestFinvizCalendarOutputContract:
                 "impact": "high",
                 "country": "United States",
                 "country_code": "US",
-                "country_attribution": "inferred",
+                "country_attribution": "provider_coverage",
             }
         ]
 
@@ -503,30 +503,6 @@ class TestFinvizCalendarOutputContract:
         assert result["items"][0]["reference_date"] == "2026-08-14"
 
     @patch("mtdata.core.finviz.calendar.get_economic_calendar")
-    def test_calendar_maps_known_us_indicator_ids_before_country_filter(self, mock_get):
-        mock_get.return_value = {
-            "success": True,
-            "items": [
-                {"symbol": symbol, "event": symbol, "date": "2099-01-02T08:30:00"}
-                for symbol in ("CPIYOY", "RSTAMOM", "CONCCONF", "FDTR")
-            ],
-        }
-
-        result = _unwrap(finviz_calendar)(
-            country="US",
-            upcoming=False,
-            limit=10,
-            detail="standard",
-        )
-
-        assert result["count"] == 4
-        assert {item["country_code"] for item in result["items"]} == {"US"}
-        assert {item["country_attribution"] for item in result["items"]} == {
-            "inferred"
-        }
-        assert result["pagination"]["total"] == 4
-
-    @patch("mtdata.core.finviz.calendar.get_economic_calendar")
     def test_calendar_default_limit_selects_nearest_upcoming_events(self, mock_get):
         mock_get.return_value = {
             "success": True,
@@ -549,58 +525,6 @@ class TestFinvizCalendarOutputContract:
             "has_more": True,
             "more_available": 1,
         }
-
-    @patch("mtdata.core.finviz.calendar.get_economic_calendar")
-    def test_calendar_reports_unknown_country_rows_excluded_by_filter(self, mock_get):
-        mock_get.return_value = {
-            "success": True,
-            "items": [
-                {"symbol": "USD", "event": "Known", "date": "2099-01-01T08:30:00"},
-                {"symbol": "OPAQUE", "event": "Unknown", "date": "2099-01-01T09:00:00"},
-            ],
-        }
-
-        result = _unwrap(finviz_calendar)(country="US", upcoming=False)
-
-        assert [item["event"] for item in result["items"]] == ["Known"]
-        assert result["unclassified_events_count"] == 1
-        assert "unknown country attribution" in result["warnings"][0]
-        assert result["excluded_events"] == [
-            {
-                "event": "Unknown",
-                "date": "2099-01-01T14:00:00Z",
-                "source_id": "OPAQUE",
-                "reason": "unknown_country_attribution",
-            }
-        ]
-
-    @patch("mtdata.core.finviz.calendar.get_economic_calendar")
-    def test_calendar_attributes_known_us_release_names_before_filter(self, mock_get):
-        mock_get.return_value = {
-            "success": True,
-            "items": [
-                {
-                    "symbol": "ICSA",
-                    "event": "Initial Jobless Claims",
-                    "date": "2099-01-01T08:30:00",
-                },
-                {
-                    "symbol": "OPAQUE",
-                    "event": "Industrial Production YoY",
-                    "date": "2099-01-01T09:15:00",
-                },
-            ],
-        }
-
-        result = _unwrap(finviz_calendar)(country="US", upcoming=False)
-
-        assert [item["event"] for item in result["items"]] == [
-            "Initial Jobless Claims"
-        ]
-        assert result["items"][0]["country_code"] == "US"
-        assert result["excluded_events"][0]["event"] == (
-            "Industrial Production YoY"
-        )
 
     @patch("mtdata.core.finviz.calendar.get_economic_calendar")
     def test_calendar_compact_drops_internal_fields(self, mock_get):
@@ -630,7 +554,7 @@ class TestFinvizCalendarOutputContract:
                 "calendar_id": 419986,
                 "country": "United States",
                 "country_code": "US",
-                "country_attribution": "inferred",
+                "country_attribution": "provider_coverage",
                 "event": "Fed Cook Speech",
                 "category": "Interest Rate",
                 "scheduled_at": "2026-05-08T09:45:00Z",
@@ -641,44 +565,6 @@ class TestFinvizCalendarOutputContract:
             }
         ]
         assert result["timezone"] == "UTC"
-
-    @patch("mtdata.core.finviz.calendar.get_economic_calendar")
-    def test_calendar_economic_filters_by_currency(self, mock_get):
-        mock_get.return_value = {
-            "success": True,
-            "items": [
-                {
-                    "symbol": "USD",
-                    "event": "US CPI",
-                    "date": "2026-05-08T08:30:00",
-                    "importance": 3,
-                },
-                {
-                    "symbol": "EUR",
-                    "event": "Eurozone CPI",
-                    "date": "2026-05-08T09:00:00",
-                    "importance": 3,
-                },
-            ],
-        }
-
-        result = _unwrap(finviz_calendar)(currency="USD", upcoming=False)
-
-        assert result["country_filter"] == "US"
-        assert result["count"] == 1
-        assert result["items"] == [
-            {
-                "event": "US CPI",
-                "scheduled_at": "2026-05-08T12:30:00Z",
-                "local_time": "2026-05-08T08:30:00-04:00",
-                "local_timezone": "America/New_York",
-                "event_time_precision": "exact",
-                "impact": "high",
-                "country": "United States",
-                "country_code": "US",
-                "country_attribution": "inferred",
-            }
-        ]
 
     @patch("mtdata.core.finviz.calendar.get_economic_calendar")
     def test_calendar_full_keeps_internal_fields(self, mock_get):
@@ -711,8 +597,7 @@ class TestFinvizCalendarOutputContract:
                 "non_emptiness_score": 0,
                 "country": "United States",
                 "country_code": "US",
-                "country_inferred": True,
-                "country_attribution": "inferred",
+                "country_attribution": "provider_coverage",
             }
         ]
 

@@ -1006,7 +1006,7 @@ class TestFinvizTools:
             {
                 "country": "United States",
                 "country_code": "US",
-                "country_attribution": "inferred",
+                "country_attribution": "provider_coverage",
                 "event": "Nonfarm Payrolls",
                 "category": "Employment",
                 "scheduled_at": "2026-01-04T13:30:00Z",

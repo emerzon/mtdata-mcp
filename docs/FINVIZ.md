@@ -327,8 +327,10 @@ UTC clock. A real New York timestamp such as `19:00` in winter remains
 `exact` even though it converts to `00:00Z` on the next UTC date. An explicit
 date-only token remains `date_only` and keeps its provider calendar date.
 
-`country_attribution` is `provider`, `inferred`, or `unknown`. Country
-filters warn when unknown rows were dropped.
+Finviz names no country, and its calendar covers US releases. So every release
+counts as a US one (`country_attribution=provider_coverage`), unless its ticker
+begins like that of another region (`inferred`). `--currency EUR` is therefore
+usually empty, with a warning: this does not mean that nothing is due there.
 
 Earnings rows distinguish exact times from session buckets. Provider `08:30`
 and `16:30` New York markers become a calendar date with

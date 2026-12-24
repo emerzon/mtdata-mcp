@@ -10,6 +10,51 @@ def finviz_calendar_impact(value: Any) -> Optional[str]:
     return {"1": "low", "2": "medium", "3": "high"}[match[1]] if match else None
 
 
+# Country code: (name, currency) of the regions that a release can belong to.
+RELEASE_REGIONS = {
+    "US": ("United States", "USD"),
+    "CA": ("Canada", "CAD"),
+    "DE": ("Germany", "EUR"),
+    "EU": ("Eurozone", "EUR"),
+    "GB": ("United Kingdom", "GBP"),
+    "JP": ("Japan", "JPY"),
+    "AU": ("Australia", "AUD"),
+    "NZ": ("New Zealand", "NZD"),
+    "CH": ("Switzerland", "CHF"),
+    "CN": ("China", "CNY"),
+}
+_FOREIGN_TICKER_STARTS = {
+    "CANADA": "CA",
+    "CAD": "CA",
+    "GERMANY": "DE",
+    "DEU": "DE",
+    "EUROZONE": "EU",
+    "EUR": "EU",
+    "UNITEDKIN": "GB",
+    "GBP": "GB",
+    "JAPAN": "JP",
+    "JPY": "JP",
+    "AUSTRALIA": "AU",
+    "AUD": "AU",
+    "NEWZEALAND": "NZ",
+    "NZD": "NZ",
+    "SWITZERLAND": "CH",
+    "CHF": "CH",
+    "CHINA": "CN",
+    "CNY": "CN",
+}
+
+
+def economic_release_country(ticker: Any) -> str:
+    """Return the country code of a release from its Finviz ticker, a key of RELEASE_REGIONS.
+
+    Finviz names no country. Its calendar covers the US, with tickers such as UNITEDSTANONFAR, CPI YOY or FDTR, so a
+    release is a US one unless its ticker begins like that of another region.
+    """
+    letters = re.sub(r"[^A-Z]", "", str(ticker or "").upper())
+    return next((code for start, code in _FOREIGN_TICKER_STARTS.items() if letters.startswith(start)), "US")
+
+
 def to_float_or_none(value: Any) -> Optional[float]:
     """Convert a value to float, returning None if conversion fails.
 
