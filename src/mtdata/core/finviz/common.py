@@ -7,10 +7,12 @@ from datetime import (
     timedelta,
     timezone,
 )
+from decimal import Decimal
 from typing import (
     Any,
     Callable,
     Dict,
+    Iterable,
     List,
     Optional,
 )
@@ -459,7 +461,6 @@ _FINVIZ_SCREEN_COMPACT_FIELDS_BY_VIEW = {
         "gross_margin",
         "return_on_assets",
         "return_on_equity",
-        "return_on_investment",
         "return_on_invested_capital",
         "current_ratio",
         "debt_to_equity",
@@ -497,59 +498,6 @@ _FINVIZ_SCREEN_COMPACT_FIELDS_BY_VIEW = {
         "beta",
     ),
 }
-_FINVIZ_SCREEN_FRACTION_PERCENT_FIELDS = frozenset(
-    {
-        "profit_margin",
-        "operating_margin",
-        "gross_margin",
-        "return_on_assets",
-        "return_on_equity",
-        "return_on_investment",
-        "return_on_invested_capital",
-        "insider_own",
-        "insider_trans",
-        "inst_own",
-        "inst_trans",
-        "performance_week",
-        "performance_month",
-        "performance_quarter",
-        "performance_half_year",
-        "performance_year",
-        "performance_ytd",
-        "performance_3y",
-        "performance_5y",
-        "performance_10y",
-        "high_52w_distance_pct",
-        "low_52w_distance_pct",
-        "sma20_distance_pct",
-        "sma50_distance_pct",
-        "sma200_distance_pct",
-        "volatility_w_pct",
-        "volatility_m_pct",
-        "change_from_open_pct",
-        "gap_pct",
-        "short_float",
-        "dividend_yield",
-        "payout",
-        "eps_this_year_growth_pct",
-        "eps_next_5y_growth_pct",
-    }
-)
-_FINVIZ_SCREEN_PERCENT_FIELDS = _FINVIZ_SCREEN_FRACTION_PERCENT_FIELDS | frozenset(
-    {
-        "change_pct",
-        "price_change_pct",
-        "perf_day_pct",
-        "perf_week_pct",
-        "perf_month_pct",
-        "perf_quarter_pct",
-        "perf_year_pct",
-        "perf_5min_pct",
-        "perf_hour_pct",
-        "perf_half_year_pct",
-        "perf_ytd_pct",
-    }
-)
 _FINVIZ_DETAIL_ERROR = (
     "detail must be one of: compact, standard, summary, full. "
     "Finviz standard/summary output uses the compact shape."
@@ -668,36 +616,10 @@ def _append_finviz_warning(payload: Dict[str, Any], warning: str) -> None:
     payload["warnings"] = warnings
 
 
-def _normalize_finviz_market_performance_fields(row: Dict[str, Any]) -> Dict[str, Any]:
-    """Use percentage-point performance fields for every market detail level."""
-    out = dict(row)
-    for field, value in tuple(out.items()):
-        if not field.startswith("perf_") or field.endswith("_pct"):
-            continue
-        pct_value = finviz_percent_value(value, decimals=None)
-        if pct_value is not None:
-            out.setdefault(f"{field}_pct", pct_value)
-        out.pop(field, None)
-    return out
-
-
 def _compact_finviz_market_row(row: Dict[str, Any], *, rows_key: str) -> Dict[str, Any]:
-    compact = _normalize_finviz_market_performance_fields(row)
-    if rows_key == "pairs" and not compact.get("name"):
-        derived_name = _derive_forex_pair_name(compact.get("symbol"))
-        if derived_name is not None:
-            compact["name"] = derived_name
-    fields = _FINVIZ_MARKET_COMPACT_FIELDS
-    out = {
-        field: compact[field]
-        for field in fields
-        if field in compact and compact[field] not in (None, "")
-    }
-    if rows_key == "futures":
-        for field in ("contract_identity_status", "series_basis"):
-            if compact.get(field) not in (None, ""):
-                out[field] = compact[field]
-    return out
+    if rows_key == "pairs" and not row.get("name"):
+        row = {**row, "name": _derive_forex_pair_name(row.get("symbol"))}
+    return {field: row[field] for field in _FINVIZ_MARKET_COMPACT_FIELDS if row.get(field) not in (None, "")}
 
 
 def _is_known_forex_pair_row(row: Any) -> bool:
@@ -867,6 +789,18 @@ def _finviz_screen_compact_fields(view: Any) -> tuple[str, ...]:
     )
 
 
+def _read_finviz_screen_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Name the cells of a screener row and turn their texts into numbers."""
+    # These cells hold a distance from the level in percent, not the level as on a company page.
+    names = {"change": "change_pct", "high_52w": "high_52w_distance_pct", "low_52w": "low_52w_distance_pct"}
+    out: Dict[str, Any] = {}
+    for label, text in row.items():
+        key = _normalize_finviz_output_key(label)
+        key = names.get(key, key)
+        out[key] = _normalize_finviz_fundamental_value(key, text)
+    return out
+
+
 def _compact_finviz_screen_row(
     row: Dict[str, Any],
     *,
@@ -875,31 +809,11 @@ def _compact_finviz_screen_row(
     out = {
         field: row[field]
         for field in _finviz_screen_compact_fields(view)
-        if field in row
-        and (
-            row[field] not in (None, "")
-            or field in _FINVIZ_FUNDAMENTAL_NUMERIC_KEYS
-        )
+        if field in row and (row[field] not in (None, "") or _is_finviz_number(field))
     }
-    if "market_cap" in out and "market_cap_formatted" not in out:
-        formatted = _format_finviz_large_number(out.get("market_cap"))
-        if formatted is not None:
-            out["market_cap_formatted"] = formatted
-    return out
-
-
-def _mark_finviz_delayed_price(row: Dict[str, Any]) -> Dict[str, Any]:
-    out = dict(row)
-    price = _parse_finviz_numeric_value(out.get("price"))
-    if price is None:
-        if "price" in out:
-            out["price"] = None
-        return out
-    out["price"] = price
-    out["price_source"] = _FINVIZ_DELAYED_FRESHNESS
-    out["data_delayed"] = True
-    out["nominal_provider_delay_minutes_min"] = _FINVIZ_DELAY_MINUTES_MIN
-    out["nominal_provider_delay_minutes_max"] = _FINVIZ_DELAY_MINUTES_MAX
+    formatted = _format_finviz_large_number(out.get("market_cap"))
+    if formatted is not None:
+        out["market_cap_formatted"] = formatted
     return out
 
 
@@ -917,37 +831,21 @@ def _attach_finviz_delayed_root_metadata(out: Dict[str, Any]) -> None:
     )
 
 
-def _finviz_screen_units_for_rows(
-    rows: Any,
-    *,
-    rows_key: Optional[str] = None,
-) -> Dict[str, str]:
-    if not isinstance(rows, list):
-        return {}
-    seen_fields = {
-        key
-        for row in rows
-        if isinstance(row, dict)
-        for key, value in row.items()
-        if value not in (None, "")
+def _finviz_units(names: Iterable[str]) -> Dict[str, str]:
+    """Units of the named metrics, for those whose name does not say it."""
+    return {
+        name: "percent (1.0 = 1%)" if _is_finviz_percent(name) else _FINVIZ_UNITS[name]
+        for name in names
+        if _is_finviz_percent(name) or name in _FINVIZ_UNITS
     }
-    units = {
-        key: "percent (1.0 = 1%)"
-        for key in seen_fields
-        if key in _FINVIZ_SCREEN_PERCENT_FIELDS or key.endswith("_pct")
-    }
-    if "short_ratio" in seen_fields:
-        units["short_ratio"] = "days_to_cover"
-    if "recom" in seen_fields:
-        units["recom"] = "analyst_consensus_1_strong_buy_to_5_sell"
-    if rows_key == "stocks":
-        if "price" in seen_fields:
-            units["price"] = "USD_per_share"
-        if "market_cap" in seen_fields:
-            units["market_cap"] = "USD"
-        if "volume" in seen_fields:
-            units["volume"] = "shares (provider delayed snapshot)"
-    return units
+
+
+def _finviz_units_of_rows(rows: List[Any]) -> Dict[str, str]:
+    return _finviz_units(
+        dict.fromkeys(
+            key for row in rows if isinstance(row, dict) for key, value in row.items() if value not in (None, "")
+        )
+    )
 
 
 def _resolve_finviz_performance_rank(
@@ -1035,323 +933,141 @@ def _normalize_finviz_market_payload(  # noqa: C901
     request: Dict[str, Any],
     symbol_filter: Optional[str] = None,
 ) -> Dict[str, Any]:
+    """Shape a table of forex pairs, coins or futures: filter by symbol, rank, then page."""
     if not isinstance(result, dict) or "error" in result:
         return result
     detail_mode = normalize_output_verbosity_detail(detail, default="compact")
-    rows = result.get(rows_key, [])
-    key_normalizer = (
-        _normalize_finviz_output_key
-        if rows_key == "stocks"
-        else _snake_finviz_market_key
-    )
-    normalized_rows = []
-    for row in rows if isinstance(rows, list) else []:
-        if not isinstance(row, dict):
-            normalized_rows.append(row)
-            continue
-        keyed = {key_normalizer(key): value for key, value in row.items()}
-        normalized_row = _canonicalize_finviz_market_row(keyed)
-        if rows_key == "stocks":
-            normalized_row = _normalize_finviz_screen_numeric_fields(
-                normalized_row
-            )
-        if rows_key in {"pairs", "coins", "futures"}:
-            normalized_row = _normalize_finviz_market_performance_fields(normalized_row)
-        normalized_rows.append(normalized_row)
-    upstream_count = len(normalized_rows)
+    rows = [_read_finviz_performance_row(row) for row in result.get(rows_key) or []]
+    upstream_count = len(rows)
     filtered_non_forex = 0
     symbol_filter_norm: Optional[str] = None
     if rows_key == "pairs":
-        normalized_rows = [
-            row for row in normalized_rows if _is_known_forex_pair_row(row)
-        ]
-        filtered_non_forex = upstream_count - len(normalized_rows)
+        rows = [row for row in rows if _is_known_forex_pair_row(row)]
+        filtered_non_forex = upstream_count - len(rows)
         if symbol_filter not in (None, ""):
             symbol_filter_norm = finviz_forex_symbol_to_mt5(symbol_filter)
             if symbol_filter_norm is not None:
-                normalized_rows = [
-                    row
-                    for row in normalized_rows
-                    if str(row.get("symbol") or "").upper() == symbol_filter_norm
-                ]
-    elif rows_key == "coins" and symbol_filter not in (None, ""):
-        quote_error = _validate_finviz_crypto_symbol_filter(
-            symbol_filter,
-            operation=tool,
-        )
-        if quote_error is not None:
-            return quote_error
+                rows = [row for row in rows if str(row.get("symbol") or "").upper() == symbol_filter_norm]
+    elif symbol_filter not in (None, ""):
         symbol_filter_norm = str(symbol_filter).strip() or None
         if symbol_filter_norm is not None:
-            normalized_rows = [
-                row
-                for row in normalized_rows
-                if _finviz_crypto_row_matches_symbol(row, symbol_filter_norm)
-            ]
-    elif rows_key == "futures" and symbol_filter not in (None, ""):
-        symbol_filter_norm = str(symbol_filter).strip() or None
-        if symbol_filter_norm is not None:
-            normalized_rows = [
-                row
-                for row in normalized_rows
-                if _finviz_market_row_matches_symbol(row, symbol_filter_norm)
-            ]
-    rank_by_value: Optional[str] = None
-    rank_order_value = "desc"
-    rank_field: Optional[str] = None
+            matches = (
+                _finviz_crypto_row_matches_symbol if rows_key == "coins" else _finviz_market_row_matches_symbol
+            )
+            rows = [row for row in rows if matches(row, symbol_filter_norm)]
     unranked_count = 0
-    if rows_key in {"pairs", "coins", "futures"}:
-        rank_by_value, rank_order_value, rank_field, rank_error = (
-            _resolve_finviz_performance_rank(
-                request.get("rank_by"),
-                request.get("order"),
-                operation=tool,
-            )
-        )
-        if rank_error is not None:
-            return rank_error
-        if rank_field is not None and (normalized_rows or symbol_filter_norm is None):
-            available_rank_by = _available_finviz_rank_by(normalized_rows)
-            if rank_by_value not in available_rank_by:
-                return _finviz_error_payload(
-                    (
-                        f"rank_by={rank_by_value!r} is not present in this "
-                        "provider snapshot."
-                    ),
-                    code=f"{tool}_rank_by_unavailable",
-                    operation=tool,
-                    details={
-                        "rank_by": rank_by_value,
-                        "available": available_rank_by,
-                    },
-                )
-            matched_count = len(normalized_rows)
-            normalized_rows = _sort_finviz_performance_rows(
-                normalized_rows,
-                field=rank_field,
-                descending=rank_order_value == "desc",
-            )
-            unranked_count = matched_count - len(normalized_rows)
-    requested_limit = _coerce_finviz_limit(limit, default=len(normalized_rows))
-    effective_limit = _coerce_finviz_limit(
-        result.get("limit"),
-        default=requested_limit,
+    rank_by_value, rank_order_value, rank_field, rank_error = _resolve_finviz_performance_rank(
+        request.get("rank_by"),
+        request.get("order"),
+        operation=tool,
     )
-    limit_value = min(requested_limit, effective_limit)
+    if rank_error is not None:
+        return rank_error
+    if rank_field is not None and (rows or symbol_filter_norm is None):
+        available_rank_by = _available_finviz_rank_by(rows)
+        if rank_by_value not in available_rank_by:
+            return _finviz_error_payload(
+                f"rank_by={rank_by_value!r} is not present in this provider snapshot.",
+                code=f"{tool}_rank_by_unavailable",
+                operation=tool,
+                details={"rank_by": rank_by_value, "available": available_rank_by},
+            )
+        matched_count = len(rows)
+        rows = _sort_finviz_performance_rows(rows, field=rank_field, descending=rank_order_value == "desc")
+        unranked_count = matched_count - len(rows)
+    limit_value = _coerce_finviz_limit(limit, default=len(rows))
     offset_value = _coerce_finviz_offset(offset)
-    limited_rows = normalized_rows[offset_value : offset_value + limit_value]
-    if rows_key in {"pairs", "coins", "futures"}:
-        for row in limited_rows:
-            if isinstance(row, dict):
-                for field in _FINVIZ_PERFORMANCE_RANK_BY.values():
-                    if field in row:
-                        row[field] = round(row[field], 6)
-    if detail_mode != "full" and rows_key in {"pairs", "coins", "futures"}:
-        output_rows = [
-            _compact_finviz_market_row(row, rows_key=rows_key)
-            if isinstance(row, dict)
-            else row
-            for row in limited_rows
-        ]
-    elif detail_mode != "full" and rows_key == "stocks":
-        view = str(request.get("view") or result.get("view") or "overview")
-        output_rows = [
-            _compact_finviz_screen_row(row, view=view)
-            if isinstance(row, dict)
-            else row
-            for row in limited_rows
-        ]
-    else:
-        output_rows = limited_rows
+    output_rows = [
+        {key: round(value, 6) if key in _FINVIZ_PERFORMANCE_RANK_BY.values() else value for key, value in row.items()}
+        for row in rows[offset_value : offset_value + limit_value]
+    ]
+    if detail_mode != "full":
+        output_rows = [_compact_finviz_market_row(row, rows_key=rows_key) for row in output_rows]
     out = {key: value for key, value in result.items() if key != rows_key}
     if rows_key == "coins" and symbol_filter_norm is not None:
-        scoped_warnings = _scope_finviz_row_warnings(
-            out.get("warnings"),
-            normalized_rows,
-        )
+        scoped_warnings = _scope_finviz_row_warnings(out.pop("warnings", None), rows)
         if scoped_warnings:
             out["warnings"] = scoped_warnings
-        else:
-            out.pop("warnings", None)
     out["items"] = output_rows
     out["row_key"] = "items"
     out["count"] = len(output_rows)
     if symbol_filter_norm is not None:
         out["symbol"] = symbol_filter_norm
-    if effective_limit != requested_limit:
-        out["requested_limit"] = requested_limit
-        _append_finviz_warning(
-            out,
-            f"limit was capped from {requested_limit} to {effective_limit} by the Finviz provider adapter.",
-        )
-    available = len(normalized_rows)
-    pagination_total = out.get("total") if rows_key == "stocks" else available
-    pagination_lower_bound = (
-        (out.get("total_lower_bound") or available)
-        if rows_key == "stocks"
-        else None
-    )
-    pagination_has_more = bool(
-        out.get("has_more") or available > offset_value + len(limited_rows)
-    )
-    out.pop("omitted_item_count", None)
     _apply_finviz_pagination_contract(
-        out,
-        returned=len(output_rows),
-        limit=limit_value,
-        page=int(out.get("page") or request.get("page") or 1),
-        offset=offset_value if offset is not None else None,
-        total=pagination_total,
-        total_lower_bound=pagination_lower_bound,
-        has_more=pagination_has_more,
+        out, returned=len(output_rows), limit=limit_value, offset=offset_value, total=len(rows)
     )
     out["detail"] = detail_mode
-    has_price = any(
-        isinstance(row, dict) and row.get("price") not in (None, "")
-        for row in normalized_rows
-    )
-    if has_price and rows_key in {"stocks", "coins"}:
+    has_price = any(row.get("price") is not None for row in rows)
+    if has_price and rows_key == "coins":
         out["price_currency"] = _FINVIZ_USD_PRICE_CURRENCY
     if has_price and rows_key == "pairs":
         out["price_currency_basis"] = "quote_currency"
-    if has_price and rows_key in {"stocks", "pairs", "coins"}:
-        out["price_source"] = _FINVIZ_DELAYED_FRESHNESS
-        out["freshness"] = _FINVIZ_DELAYED_FRESHNESS
-    if has_price and rows_key in {"pairs", "coins"}:
-        _attach_finviz_delayed_root_metadata(out)
-    if has_price and rows_key == "pairs":
         _append_finviz_warning(out, _FINVIZ_FOREX_DELAYED_PRICE_WARNING)
-    if rows_key == "pairs" and symbol_filter_norm is not None and not normalized_rows:
-        _append_finviz_warning(
-            out,
-            f"No Finviz forex row matched symbol {symbol_filter_norm}.",
-        )
-    if rows_key in {"coins", "futures"} and symbol_filter_norm is not None:
+    if has_price or rows_key == "futures":
+        _attach_finviz_delayed_root_metadata(out)
+    if symbol_filter_norm is not None and not rows:
+        market = {"pairs": "forex", "coins": "crypto", "futures": "futures"}[rows_key]
+        _append_finviz_warning(out, f"No Finviz {market} row matched symbol {symbol_filter_norm}.")
+    if symbol_filter_norm is not None and rows_key != "pairs":
         out["requested_symbol"] = symbol_filter_norm
-        provider_symbol = None
-        for row in output_rows or normalized_rows:
-            if isinstance(row, dict) and row.get("symbol") not in (None, ""):
-                provider_symbol = str(row.get("symbol"))
-                break
-        if provider_symbol:
-            out["provider_symbol"] = provider_symbol
-            out["symbol"] = provider_symbol
-        elif not normalized_rows:
-            _append_finviz_warning(
-                out,
-                (
-                    "No Finviz "
-                    + ("crypto" if rows_key == "coins" else "futures")
-                    + f" row matched symbol {symbol_filter_norm}."
-                ),
-            )
+        if rows and rows[0].get("symbol") not in (None, ""):
+            out["provider_symbol"] = out["symbol"] = str(rows[0]["symbol"])
     if rows_key == "futures":
         for row in output_rows:
-            if isinstance(row, dict):
-                row.setdefault("contract_identity_status", "unavailable")
-                row.setdefault("series_basis", "provider_generic_root_unknown")
-        _attach_finviz_delayed_root_metadata(out)
+            row["contract_identity_status"] = "unavailable"
+            row["series_basis"] = "provider_generic_root_unknown"
         _append_finviz_warning(out, _FINVIZ_FUTURES_DELAYED_WARNING)
-    if rows_key in {"pairs", "coins", "futures"}:
-        out["performance_format"] = "percent"
-        if rank_field is not None:
-            if unranked_count:
-                out["unranked_count"] = unranked_count
-                _append_finviz_warning(
-                    out, f"Excluded {unranked_count} rows without a finite {rank_field} from ranking.",
-                )
-            out["rank_by"] = rank_by_value
-            out["order"] = rank_order_value
-            out["selection_order"] = (
-                f"{rank_field}_descending"
-                if rank_order_value == "desc"
-                else f"{rank_field}_ascending"
+    out["performance_format"] = "percent"
+    if rank_field is not None:
+        if unranked_count:
+            out["unranked_count"] = unranked_count
+            _append_finviz_warning(
+                out, f"Excluded {unranked_count} rows without a finite {rank_field} from ranking.",
             )
-        else:
-            out["selection_order"] = "provider_table_order"
-    units = _finviz_screen_units_for_rows(output_rows, rows_key=rows_key)
+        out["rank_by"] = rank_by_value
+        out["order"] = rank_order_value
+        out["selection_order"] = f"{rank_field}_{rank_order_value}ending"
+    else:
+        out["selection_order"] = "provider_table_order"
+    units = _finviz_units_of_rows(output_rows)
     if units:
         out["units"] = units
-    if rows_key == "stocks" and any(
-        isinstance(row, dict) and row.get("change_pct") not in (None, "")
-        for row in output_rows
-    ):
-        out["change_pct_basis"] = "delayed_price_vs_previous_close"
-    if rows_key in {"pairs", "coins", "futures"}:
-        limitations: Dict[str, Any] = {}
-        periods = _finviz_market_performance_periods(output_rows)
-        if periods:
-            limitations["performance_periods"] = periods
-        if rows_key == "pairs" and has_price:
-            limitations["price"] = "delayed_web_quote_not_executable"
-        if rows_key == "futures":
-            limitations["contract_identity"] = (
-                "expiry_exchange_and_roll_basis_unavailable"
-            )
-        if limitations:
-            out["data_limitations"] = limitations
+    limitations: Dict[str, Any] = {}
+    periods = _finviz_market_performance_periods(output_rows)
+    if periods:
+        limitations["performance_periods"] = periods
+    if rows_key == "pairs" and has_price:
+        limitations["price"] = "delayed_web_quote_not_executable"
+    if rows_key == "futures":
+        limitations["contract_identity"] = "expiry_exchange_and_roll_basis_unavailable"
+    if limitations:
+        out["data_limitations"] = limitations
     if detail_mode == "full":
         out["meta"] = _build_tool_contract_meta(
             tool=tool,
             request=request,
             stats={
-                "available": available,
-                "returned": len(limited_rows),
+                "available": len(rows),
+                "returned": len(output_rows),
                 "filtered_non_forex": filtered_non_forex if rows_key == "pairs" else None,
             },
         )
     return out
 
 
-def _canonicalize_finviz_symbol_key(row: Dict[str, Any]) -> Dict[str, Any]:
-    out = dict(row)
-    if "symbol" not in out:
-        for source_key in ("ticker", "pair"):
-            if source_key in out:
-                out["symbol"] = out.pop(source_key)
-                break
-    return out
-
-
-def _canonicalize_finviz_market_row(row: Dict[str, Any]) -> Dict[str, Any]:
-    out = _canonicalize_finviz_symbol_key(row)
-    if "name" not in out and "label" in out:
-        out["name"] = out.pop("label")
-    if "p_e" in out and "pe_ratio" not in out:
-        out["pe_ratio"] = out.pop("p_e")
-    if "change" in out and "change_pct" not in out:
-        out["change_pct"] = out.pop("change")
-    for source_key, distance_key in (
-        ("high_52w", "high_52w_distance_pct"),
-        ("low_52w", "low_52w_distance_pct"),
-    ):
-        if source_key not in out:
-            continue
-        if distance_key not in out:
-            out[distance_key] = out[source_key]
-        del out[source_key]
-    change_pct = finviz_percent_value(out.get("change_pct"))
-    if change_pct is not None:
-        out["change_pct"] = change_pct
-    percent_fields = _FINVIZ_SCREEN_PERCENT_FIELDS | {
-        field for field in out if field.endswith("_pct")
-    }
-    for field in percent_fields:
-        if field not in out:
-            continue
-        pct_value = finviz_percent_value(
-            out.get(field),
-            fraction_input=field in _FINVIZ_SCREEN_FRACTION_PERCENT_FIELDS,
-            decimals=None if field.startswith("perf_") else 6,
-        )
-        if pct_value is not None:
-            out[field] = pct_value
-        elif field.startswith("perf_"):
-            out.pop(field)
-    out = _mark_finviz_delayed_price(out)
-    if _is_known_forex_pair_row(out):
-        out = _normalize_finviz_forex_symbol(out)
-    return out
+def _read_finviz_performance_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    """Name the cells of a performance table. Changes arrive as fractions and leave in percent."""
+    out = {_snake_finviz_market_key(key): value for key, value in row.items()}
+    for source, name in (("ticker", "symbol"), ("pair", "symbol"), ("label", "name")):
+        if name not in out and source in out:
+            out[name] = out.pop(source)
+    for field in [field for field in out if field.startswith("perf_")]:
+        change = finviz_percent_value(out.pop(field), decimals=None)
+        if change is not None:
+            out[f"{field}_pct"] = change
+    if "price" in out:
+        out["price"] = _parse_finviz_numeric_value(out["price"])
+    return _normalize_finviz_forex_symbol(out) if _is_known_forex_pair_row(out) else out
 
 
 def _coerce_finviz_limit(limit: Optional[int], *, default: int) -> int:
@@ -1471,19 +1187,6 @@ def _build_tool_contract_meta(
     return out
 
 
-def _normalize_finviz_screen_numeric_fields(
-    row: Dict[str, Any],
-) -> Dict[str, Any]:
-    out = dict(row)
-    for field in _FINVIZ_FUNDAMENTAL_NUMERIC_KEYS:
-        if field in out:
-            out[field] = _normalize_finviz_fundamental_value(
-                field,
-                out.get(field),
-            )
-    return out
-
-
 _FINVIZ_OUTPUT_KEY_MAP = {
     "#Shares": "shares",
     "#Shares Total": "shares_total",
@@ -1523,6 +1226,7 @@ _FINVIZ_OUTPUT_KEY_MAP = {
     "MarketCap": "market_cap",
     "P/E": "pe_ratio",
     "Forward P/E": "forward_pe",
+    "Fwd P/E": "forward_pe",
     "P/S": "price_to_sales",
     "P/B": "price_to_book",
     "P/C": "price_to_cash",
@@ -1543,13 +1247,14 @@ _FINVIZ_OUTPUT_KEY_MAP = {
     "52W High": "high_52w",
     "52W Low": "low_52w",
     "RSI (14)": "rsi_14",
+    "RSI": "rsi_14",
     "SMA20": "sma20_distance_pct",
     "SMA50": "sma50_distance_pct",
     "SMA200": "sma200_distance_pct",
     "ATR (14)": "atr_14",
+    "ATR": "atr_14",
     "ROA": "return_on_assets",
     "ROE": "return_on_equity",
-    "ROI": "return_on_investment",
     "ROIC": "return_on_invested_capital",
     "Curr R": "current_ratio",
     "Quick R": "quick_ratio",
@@ -1564,7 +1269,9 @@ _FINVIZ_OUTPUT_KEY_MAP = {
     "Profit M": "profit_margin",
     "Book/sh": "book_value_per_share",
     "Shs Outstand": "shares_outstanding",
+    "Outstanding": "shares_outstanding",
     "Shs Float": "shares_float",
+    "Float": "shares_float",
     "Perf Week": "performance_week",
     "Perf Month": "performance_month",
     "Perf Quarter": "performance_quarter",
@@ -1626,60 +1333,15 @@ _FINVIZ_OUTPUT_KEY_ALIASES = {
     "cash_per_sh": "cash_per_share",
     "eps_sales_surprise": "eps_sales_surpr",
 }
-_FINVIZ_FUNDAMENTAL_NUMERIC_KEYS = frozenset(
+# Percentages whose names do not end in "_pct".
+_FINVIZ_PERCENT_KEYS = frozenset(
     {
-        "market_cap",
-        "price",
-        "change_pct",
-        "change_from_open_pct",
-        "gap_pct",
-        "change_price",
-        "enterprise_value",
-        "income",
-        "sales",
-        "pe_ratio",
-        "forward_pe",
-        "peg",
-        "price_to_sales",
-        "price_to_book",
-        "price_to_cash",
-        "price_to_free_cash_flow",
-        "eps_ttm",
-        "eps_this_year_growth_pct",
-        "eps_next_year_growth_pct",
-        "eps_next_q",
-        "eps_next_5y_growth_pct",
-        "eps_past_5y_cagr_pct",
-        "eps_qoq_growth_pct",
-        "eps_yoy_ttm_growth_pct",
-        "sales_past_5y_cagr_pct",
-        "sales_qoq_growth_pct",
-        "sales_yoy_ttm_growth_pct",
-        "rsi_14",
-        "sma20_distance_pct",
-        "sma50_distance_pct",
-        "sma200_distance_pct",
-        "atr_14",
-        "beta",
-        "volatility_w_pct",
-        "volatility_m_pct",
-        "volume",
-        "avg_volume",
-        "rel_volume",
         "return_on_assets",
         "return_on_equity",
-        "return_on_investment",
         "return_on_invested_capital",
-        "current_ratio",
-        "quick_ratio",
-        "long_term_debt_to_equity",
-        "debt_to_equity",
         "gross_margin",
         "operating_margin",
         "profit_margin",
-        "book_value_per_share",
-        "shares_outstanding",
-        "shares_float",
         "performance_week",
         "performance_month",
         "performance_quarter",
@@ -1690,35 +1352,78 @@ _FINVIZ_FUNDAMENTAL_NUMERIC_KEYS = frozenset(
         "performance_5y",
         "performance_10y",
         "dividend_yield",
-        "dividend_est",
-        "dividend_ttm",
-        "eps_past_3y_cagr_pct",
-        "sales_past_3y_cagr_pct",
-        "dividend_growth_3y_cagr_pct",
-        "dividend_growth_5y_cagr_pct",
         "payout",
         "insider_own",
         "insider_trans",
         "inst_own",
         "inst_trans",
         "short_float",
-        "short_ratio",
-        "employees",
-        "cash_per_share",
-        "ev_ebitda",
-        "ev_sales",
-        "recom",
-        "target_price",
-        "prev_close",
-        "short_interest",
     }
 )
-_FINVIZ_NUMERIC_SUFFIX_MULTIPLIERS = {
-    "K": 1_000.0,
-    "M": 1_000_000.0,
-    "B": 1_000_000_000.0,
-    "T": 1_000_000_000_000.0,
+_FINVIZ_NUMBER_KEYS = frozenset(
+    {
+        "market_cap",
+        "enterprise_value",
+        "income",
+        "sales",
+        "price",
+        "prev_close",
+        "target_price",
+        "volume",
+        "avg_volume",
+        "rel_volume",
+        "pe_ratio",
+        "forward_pe",
+        "peg",
+        "price_to_sales",
+        "price_to_book",
+        "price_to_cash",
+        "price_to_free_cash_flow",
+        "ev_ebitda",
+        "ev_sales",
+        "eps_ttm",
+        "eps_next_q",
+        "eps_next_year_estimate",
+        "rsi_14",
+        "atr_14",
+        "beta",
+        "current_ratio",
+        "quick_ratio",
+        "long_term_debt_to_equity",
+        "debt_to_equity",
+        "book_value_per_share",
+        "cash_per_share",
+        "dividend_est",
+        "dividend_ttm",
+        "shares_outstanding",
+        "shares_float",
+        "short_interest",
+        "short_ratio",
+        "employees",
+        "recom",
+    }
+)
+_FINVIZ_UNITS = {
+    **dict.fromkeys(
+        (
+            "eps_ttm",
+            "eps_next_q",
+            "eps_next_year_estimate",
+            "cash_per_share",
+            "target_price",
+            "prev_close",
+            "book_value_per_share",
+            "dividend_est",
+            "dividend_ttm",
+        ),
+        "listing_currency_per_share",
+    ),
+    "employees": "count",
+    "short_interest": "shares",
+    "short_ratio": "days_to_cover",
+    "recom": "analyst_consensus_1_strong_buy_to_5_sell",
 }
+_FINVIZ_NUMERIC_SUFFIX_MULTIPLIERS = {"K": 10**3, "M": 10**6, "B": 10**9, "T": 10**12}
 _FINVIZ_INTEGER_NUMERIC_KEYS = frozenset(
     {
         "market_cap",
@@ -1729,9 +1434,18 @@ _FINVIZ_INTEGER_NUMERIC_KEYS = frozenset(
         "avg_volume",
         "shares_outstanding",
         "shares_float",
+        "short_interest",
         "employees",
     }
 )
+
+
+def _is_finviz_percent(name: str) -> bool:
+    return name.endswith("_pct") or name in _FINVIZ_PERCENT_KEYS
+
+
+def _is_finviz_number(name: str) -> bool:
+    return name in _FINVIZ_NUMBER_KEYS or _is_finviz_percent(name)
 
 
 def _normalize_finviz_output_key(key: Any) -> str:
@@ -1757,35 +1471,22 @@ def _parse_finviz_numeric_value(value: Any) -> Optional[float]:
         return None
     if text.endswith("%"):
         text = text[:-1].strip()
-    multiplier = 1.0
+    multiplier = 1
     if text and text[-1].upper() in _FINVIZ_NUMERIC_SUFFIX_MULTIPLIERS:
         multiplier = _FINVIZ_NUMERIC_SUFFIX_MULTIPLIERS[text[-1].upper()]
         text = text[:-1].strip()
     if not re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", text):
         return None
-    return to_float_or_none(float(text) * multiplier)
-
-
-def _parse_finviz_numeric_tokens(value: Any) -> list[float]:
-    tokens = re.findall(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)%?", str(value or ""))
-    parsed: list[float] = []
-    for token in tokens:
-        number = _parse_finviz_numeric_value(token)
-        if number is not None:
-            parsed.append(number)
-    return parsed
+    # As floats, 8.28 times a billion is 8279999999.999999.
+    return to_float_or_none(float(Decimal(text) * multiplier))
 
 
 def _normalize_finviz_fundamental_value(key: str, value: Any) -> Any:
-    if key not in _FINVIZ_FUNDAMENTAL_NUMERIC_KEYS and not key.endswith("_pct"):
+    if not _is_finviz_number(key):
         return value
     parsed = _parse_finviz_numeric_value(value)
-    if parsed is None:
-        return None
-    if key in _FINVIZ_INTEGER_NUMERIC_KEYS:
-        rounded = round(float(parsed))
-        if abs(float(parsed) - float(rounded)) <= 1e-6 * max(1.0, abs(float(parsed))):
-            return int(rounded)
+    if parsed is not None and key in _FINVIZ_INTEGER_NUMERIC_KEYS and parsed.is_integer():
+        return int(parsed)
     return parsed
 
 
@@ -1804,10 +1505,6 @@ def _format_finviz_large_number(value: Any) -> Optional[str]:
             text = f"{float(number) / threshold:.2f}".rstrip("0").rstrip(".")
             return f"{text}{suffix}"
     return f"{float(number):.0f}"
-
-
-def _finite_finviz_float(value: Any) -> Optional[float]:
-    return _parse_finviz_numeric_value(value)
 
 
 def _normalize_finviz_output_row(row: Any) -> Any:

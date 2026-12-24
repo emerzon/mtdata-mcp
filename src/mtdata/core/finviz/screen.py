@@ -15,9 +15,16 @@ from typing import (
 from pydantic import Field
 
 from mtdata.core.finviz.common import (
+    _FINVIZ_DELAYED_FRESHNESS,
+    _FINVIZ_USD_PRICE_CURRENCY,
+    _append_finviz_warning,
+    _apply_finviz_pagination_contract,
+    _build_tool_contract_meta,
     _coerce_finviz_offset,
+    _compact_finviz_screen_row,
     _finviz_error_payload,
-    _normalize_finviz_market_payload,
+    _finviz_units_of_rows,
+    _read_finviz_screen_row,
     _run_logged_tool,
 )
 from mtdata.services.finviz import screen_stocks
@@ -26,6 +33,12 @@ from mtdata.shared.output_contract import (
     normalize_output_verbosity_detail,
 )
 from mtdata.shared.schema import DetailLiteral
+
+_SCREEN_UNITS = {
+    "price": "USD_per_share",
+    "market_cap": "USD",
+    "volume": "shares (provider delayed snapshot)",
+}
 
 
 def _invalid_finviz_screen_filters_error(
@@ -456,6 +469,42 @@ def finviz_filters_list(
     return out
 
 
+def _screen_payload(result: Dict[str, Any], *, limit: int, detail: str) -> Dict[str, Any]:
+    """Name the cells of the stocks and keep those that matter in the chosen view."""
+    detail_mode = normalize_output_verbosity_detail(detail, default="compact")
+    rows = [_read_finviz_screen_row(row) for row in result["stocks"]]
+    has_price = any(row.get("price") is not None for row in rows)
+    if detail_mode != "full":
+        rows = [_compact_finviz_screen_row(row, view=result["view"]) for row in rows]
+    out = {key: value for key, value in result.items() if key != "stocks"}
+    out |= {"items": rows, "row_key": "items", "count": len(rows)}
+    if result["limit"] != limit:
+        out["requested_limit"] = limit
+        _append_finviz_warning(
+            out, f"limit was capped from {limit} to {result['limit']} by the Finviz provider adapter."
+        )
+    _apply_finviz_pagination_contract(
+        out, returned=len(rows), limit=result["limit"], page=result["page"], total=result["total"]
+    )
+    out["detail"] = detail_mode
+    if has_price:
+        out["price_currency"] = _FINVIZ_USD_PRICE_CURRENCY
+        out["price_source"] = _FINVIZ_DELAYED_FRESHNESS
+        out["freshness"] = _FINVIZ_DELAYED_FRESHNESS
+    units = _finviz_units_of_rows(rows)
+    shown = {key for row in rows for key, value in row.items() if value is not None}
+    for key, unit in _SCREEN_UNITS.items():
+        if key in shown:
+            units[key] = unit
+    if units:
+        out["units"] = units
+    if "change_pct" in shown:
+        out["change_pct_basis"] = "delayed_price_vs_previous_close"
+    if detail_mode == "full":
+        out["meta"] = _build_tool_contract_meta(tool="finviz_screen", request={})
+    return out
+
+
 def finviz_screen(
     filters: Optional[Union[str, Dict[str, Any]]] = None,
     order: Optional[str] = None,
@@ -542,22 +591,9 @@ def finviz_screen(
             return filter_error
 
         result = screen_stocks(filters=filters_dict, order=order, limit=limit, page=page, view=view)
-        if result.get("success") and isinstance(result.get("stocks"), list):
-            return _normalize_finviz_market_payload(
-                result,
-                rows_key="stocks",
-                limit=limit,
-                detail=detail,
-                tool="finviz_screen",
-                request={
-                    "filters": filters_dict,
-                    "order": order,
-                    "limit": limit,
-                    "page": page,
-                    "view": view,
-                },
-            )
-        return result
+        if not result.get("success"):
+            return result
+        return _screen_payload(result, limit=limit, detail=detail)
 
     return _run_logged_tool(
         "finviz_screen",

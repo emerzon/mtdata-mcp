@@ -92,29 +92,9 @@ def crypto_day_week_identical(
     return matched > 0
 
 
-def crypto_price_display(value: Any) -> Optional[str]:
-    """Format a crypto price value for compact display."""
-    num = to_float_or_none(value)
-    if num is None:
-        return None
-    abs_num = abs(num)
-    if abs_num >= 1.0:
-        decimals = 2
-    elif abs_num >= 0.01:
-        decimals = 4
-    elif abs_num >= 0.0001:
-        decimals = 6
-    elif abs_num > 0.0 and abs_num < 0.00000001:
-        return f"{num:.8g}"
-    else:
-        decimals = 8
-    return f"{num:.{decimals}f}"
-
-
 __all__ = [
     "to_float_or_none",
     "finviz_percent_value",
     "values_equivalent",
     "crypto_day_week_identical",
-    "crypto_price_display",
 ]

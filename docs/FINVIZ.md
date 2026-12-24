@@ -104,18 +104,24 @@ mtdata-cli equity_profile AAPL --sections valuation,ownership --json
 | `--page` | `1` | Insider page (one-based). |
 | `--source` | `auto` | Adapter pin. |
 
-`--sections` and `--detail` are independent: `sections=all` still returns
-every selected metric in compact (numbers only). `detail=full` adds
-diagnostics inside the slices you asked for. Several fundamental slices
+`--sections` and `--detail` are independent: `sections=all` returns every
+metric of the page in compact, too. Several fundamental slices
 (`valuation,ownership`) return the **union** of those field groups, not the
 full `category=all` dump. One slice returns that payload plus
 `providers_used`. Extra slices nest under `fundamentals`, `description`,
 `ratings`, `peers`, and `insider`.
 
 Percentage metrics are JSON numbers on the `1.0 = 1%` scale and carry
-`units`. Growth fields use names such as `eps_next_year_growth_pct`. A mixed
-`--fields` request keeps resolved metrics, sets `partial_failure=true`, and
-lists `missing_fields`.
+`units`. Finviz gives next year's earnings per share (EPS) twice: what
+analysts expect in dollars is `eps_next_year_estimate`, and the growth over
+this year is `eps_next_year_growth_pct`. Dividend amounts come with their
+yield, for example `dividend_ttm` and `dividend_ttm_yield_pct`. Dates are
+`YYYY-MM-DD`. A cell that mtdata cannot read stays as text under
+`raw_<field>`.
+
+`--fields` takes the names from an answer, or Finviz's own labels such as
+`P/E`. If some are unknown, the others are returned with
+`partial_failure=true` and a list of `missing_fields`.
 
 Ratings targets are USD per share; `price_target_change_pct` is percentage
 points. Insider rows include owner, role, buy/sell, shares, value, and dates.
@@ -165,9 +171,9 @@ mtdata-cli screener --list-filters true --filter-name "Market Cap." --json
 `Analyst Recom.`, `RSI (14)`, `50-Day Simple Moving Average`,
 `Average Volume`, `Price`, `Beta`.
 
-Screener percentages are numeric points (`1.0 = 1%`), including performance,
-volatility, gap, and change-from-open. Growth columns use the same
-`*_growth_pct` / `*_cagr_pct` names as `equity_profile`.
+Screener percentages are numeric points (`1.0 = 1%`), just as Finviz prints
+them. Metrics have the same names as in `equity_profile`. Compact shows the
+main columns of the chosen view, `--detail full` all of them.
 
 ---
 
@@ -281,9 +287,11 @@ does not bound quote age. Rapid calls can return
 
 ### Company percentages and fields
 
-`equity_profile` percentage metrics are JSON numbers on `1.0 = 1%` and carry
-`units`. Growth names look like `eps_next_year_growth_pct`,
-`eps_next_5y_growth_pct`, and `sales_yoy_ttm_growth_pct`.
+Growth is always per year. `*_cagr_pct` is the average over the past three or
+five years (compound annual growth rate), and `eps_next_5y_growth_pct` what
+analysts expect for the next five. `ttm` stands for the last twelve months.
+`eps_qoq_growth_pct` and `sales_qoq_growth_pct` compare the last quarter with
+the same quarter a year before.
 
 ### Screener filter formats
 

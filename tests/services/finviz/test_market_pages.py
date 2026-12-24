@@ -28,6 +28,16 @@ def test_futures_have_prices_and_all_periods(site):
     assert "price" not in result.get("data_limitations", {})
 
 
+def test_coin_prices_keep_their_digits_and_a_rounded_zero_is_no_price(site):
+    coins = [("XRPUSD", 1.0349), ("ADAUSD", 0.176149), ("TINYUSD", 1.5e-09), ("SHIBUSD", 0)]
+    rows = [{"ticker": ticker, "label": ticker, "last": price, "perfDayPct": 1.5, "perfWeekPct": 2.5} for ticker, price in coins]
+    site.pages["/crypto_performance.ashx"] = performance_page("crypto", rows)
+    result = asset_performance(universe="crypto")
+    assert [row.get("price") for row in result["items"]] == [1.0349, 0.176149, 1.5e-09, None]
+    assert result["items"][3]["price_status"] == "unavailable_provider_rounded_zero"
+    assert "SHIBUSD" in result["warnings"][0]
+
+
 @pytest.mark.parametrize("universe", ["forex", "crypto", "futures"])
 def test_a_table_that_cannot_be_read_is_an_error_that_a_retry_does_not_cure(site, universe):
     site.pages[f"/{universe}_performance.ashx"] = "<html><body>A new layout</body></html>"

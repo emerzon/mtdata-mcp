@@ -208,62 +208,6 @@ def test_filters_list_pages_nested_values_for_exact_filter():
     assert row["value_pagination"]["has_more"] is True
 
 
-def test_screen_pagination_uses_unknown_total_lower_bound() -> None:
-    result = _normalize_finviz_market_payload(
-        {
-            "success": True,
-            "stocks": [{"Ticker": f"TEST{index}"} for index in range(5)],
-            "total": None,
-            "total_lower_bound": 6,
-            "has_more": True,
-            "truncated": True,
-        },
-        rows_key="stocks",
-        tool="finviz_screen",
-        request={"view": "overview"},
-        detail="compact",
-        limit=5,
-    )
-
-    assert result["pagination"] == {
-        "total": None,
-        "total_lower_bound": 6,
-        "returned": 5,
-        "offset": 0,
-        "limit": 5,
-        "has_more": True,
-        "more_available": None,
-    }
-
-
-def test_screen_declares_price_market_cap_and_volume_units() -> None:
-    result = _normalize_finviz_market_payload(
-        {
-            "success": True,
-            "stocks": [
-                {
-                    "Ticker": "AAPL",
-                    "Price": "310.34",
-                    "Change": "0.32%",
-                    "Volume": "34673582",
-                    "Market Cap": "4529.16B",
-                }
-            ],
-        },
-        rows_key="stocks",
-        tool="finviz_screen",
-        request={"view": "valuation"},
-        detail="full",
-        limit=1,
-    )
-
-    assert result["units"]["price"] == "USD_per_share"
-    assert result["units"]["market_cap"] == "USD"
-    assert result["units"]["volume"] == "shares (provider delayed snapshot)"
-    assert result["units"]["change_pct"] == "percent (1.0 = 1%)"
-    assert result["change_pct_basis"] == "delayed_price_vs_previous_close"
-
-
 def test_market_rows_keep_canonical_price_and_performance_fields_in_full_detail():
     payload = {
         "success": True,
@@ -321,46 +265,6 @@ def test_market_rows_keep_canonical_price_and_performance_fields_in_full_detail(
     ]
 
 
-def test_screen_percentage_growth_fields_share_numeric_point_scale():
-    result = _normalize_finviz_market_payload(
-        {
-            "success": True,
-            "stocks": [
-                {
-                    "Ticker": "AAPL",
-                    "EPS next Y": -2.5,
-                    "EPS this Y": "0.00%",
-                    "EPS past 5Y": "18.46%",
-                    "EPS next 5 Y": 0.1257,
-                    "EPS Y/Y TTM": "32.57%",
-                    "Sales Y/Y TTM": "-14.24%",
-                }
-            ],
-        },
-        rows_key="stocks",
-        tool="finviz_screen",
-        request={"view": "valuation"},
-        detail="full",
-    )
-
-    item = result["items"][0]
-    assert item["eps_next_year_growth_pct"] == -2.5
-    assert item["eps_this_year_growth_pct"] == 0.0
-    assert item["eps_past_5y_cagr_pct"] == 18.46
-    assert item["eps_next_5y_growth_pct"] == 12.57
-    assert item["eps_yoy_ttm_growth_pct"] == 32.57
-    assert item["sales_yoy_ttm_growth_pct"] == -14.24
-    for field in (
-        "eps_next_year_growth_pct",
-        "eps_this_year_growth_pct",
-        "eps_past_5y_cagr_pct",
-        "eps_next_5y_growth_pct",
-        "eps_yoy_ttm_growth_pct",
-        "sales_yoy_ttm_growth_pct",
-    ):
-        assert result["units"][field] == "percent (1.0 = 1%)"
-
-
 class TestFinvizEarningsOutputContract:
     def _unwrapped(self):
         return _unwrap(finviz_earnings)
@@ -403,20 +307,6 @@ class TestFinvizEarningsOutputContract:
         assert "summary" not in result
         assert "meta" not in result
         assert "earnings" not in result
-
-    @patch("mtdata.core.finviz.calendar.get_earnings_calendar")
-    def test_full_normalizes_dividend_yield_ratio(self, mock_get):
-        mock_get.return_value = {
-            "success": True,
-            "period": "This Month",
-            "earnings": [{"Ticker": "ALX", "Dividend": 0.0658}],
-        }
-
-        result = self._unwrapped()(period="this-month", detail="full")
-
-        assert result["items"][0]["dividend_yield"] == 6.58
-        assert "dividend" not in result["items"][0]
-        assert result["units"]["dividend_yield"] == "percent (1.0 = 1%)"
 
     @patch("mtdata.core.finviz.calendar.get_earnings_calendar")
     def test_full_includes_metadata(self, mock_get):

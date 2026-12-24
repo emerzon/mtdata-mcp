@@ -241,6 +241,12 @@ def test_economic_release_value_parses_leading_sign_before_currency() -> None:
     }
 
 
+def test_large_amounts_carry_no_rounding_noise() -> None:
+    from mtdata.core.finviz.calendar import parse_economic_release_value
+
+    assert parse_economic_release_value("$8.28B")["value"] == 8_280_000_000
+
+
 def test_economic_release_value_unparseable_does_not_invent_count_unit() -> None:
     from mtdata.core.finviz.calendar import parse_economic_release_value
 

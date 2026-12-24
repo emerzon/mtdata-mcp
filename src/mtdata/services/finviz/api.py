@@ -38,7 +38,6 @@ from .pagination import _sanitize_row, paginate_finviz_records, sanitize_paginat
 from .symbols import looks_like_non_equity_symbol
 from .utils import (
     crypto_day_week_identical,
-    crypto_price_display,
     finviz_calendar_impact,
 )
 
@@ -452,20 +451,17 @@ def get_forex_performance() -> Dict[str, Any]:
 def get_crypto_performance() -> Dict[str, Any]:
     """Get prices and changes of cryptocurrencies."""
     rows = performance_page("crypto")
-    rounded_zero_symbols: List[str] = []
+    without_price = []
     for row in rows:
-        price_display = crypto_price_display(row.get("Price"))
-        if price_display is not None and float(price_display) == 0.0:
+        if row.get("Price") == 0:
             row["Price"] = None
             row["Price Status"] = "unavailable_provider_rounded_zero"
-            rounded_zero_symbols.append(str(row.get("Ticker") or row.get("Name") or "unknown"))
-        elif price_display is not None:
-            row["Price"] = price_display
+            without_price.append(str(row.get("Ticker") or row.get("Name") or "unknown"))
     warnings_out = []
-    if rounded_zero_symbols:
+    if without_price:
         warnings_out.append(
             "Finviz returned zero for crypto prices that its feed cannot represent at sub-penny precision; "
-            f"omitted those prices for: {', '.join(rounded_zero_symbols)}."
+            f"omitted those prices for: {', '.join(without_price)}."
         )
     return _performance("crypto", "coins", rows, warnings_out)
 

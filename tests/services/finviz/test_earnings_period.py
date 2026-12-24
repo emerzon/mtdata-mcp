@@ -63,3 +63,44 @@ def test_each_period_has_its_own_filter(site, new_york, period, token):
     new_york("2026-12-22 10:00")
     assert earnings(period=period)["success"] is True
     assert site.requests[0].params["f"] == f"earningsdate_{token}"
+
+
+def test_a_row_shows_day_session_and_the_delayed_price(site, new_york):
+    cells = {
+        "Ticker": "PAYX", "Earnings": "Dec 22/b", "Market Cap": "39.44B", "Price": "110.80", "Change %": "1.19%",
+        "Volume": "2,298,437", "Profit M": "27.16%", "Dividend Yield": "4.37%", "Curr R": "1.27",
+    }  # fmt: skip
+    site.pages["/screener.ashx"] = screener([cells])
+    new_york("2026-12-21 12:00")
+    result = earnings()
+    assert result["items"] == [
+        {
+            "symbol": "PAYX",
+            "earnings_date": "2026-12-22",
+            "earnings": "Dec 22/b",
+            "earnings_timing": "before_market",
+            "market_cap": "39.44B",
+            "price": 110.8,
+            "price_change_pct": 1.19,
+            "price_change_basis": "daily_market_move",
+            "volume": 2_298_437,
+        }
+    ]
+    assert result["price_source"] == "finviz_delayed" and result["data_delayed"] is True
+    assert result["units"] == {"price_change_pct": "percent (1.0 = 1%)"}
+    assert "--start 2026-12-21 --end 2026-12-27" in result["hint"]
+    full = earnings(detail="full")
+    assert full["items"][0]["profit_margin"] == 27.16
+    assert full["items"][0]["dividend_yield"] == 4.37
+    assert full["items"][0]["current_ratio"] == 1.27
+    assert full["units"]["profit_margin"] == "percent (1.0 = 1%)"
+
+
+@pytest.mark.parametrize(
+    ("now", "period", "cell", "day"),
+    [("2026-12-21 12:00", "next-week", "Jan 02/a", "2027-01-02"), ("2027-01-04 12:00", "previous-week", "Dec 30/b", "2026-12-30")],
+)
+def test_the_year_of_a_date_follows_from_the_period(site, new_york, now, period, cell, day):
+    site.pages["/screener.ashx"] = screener(reports([("X", cell)]))
+    new_york(now)
+    assert earnings(period=period)["items"][0]["earnings_date"] == day

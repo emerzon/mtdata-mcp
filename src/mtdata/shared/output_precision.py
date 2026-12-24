@@ -20,6 +20,7 @@ _FULL_BY_DEFAULT_PREFIXES = ("trade_", "forecast_")
 _FULL_BY_DEFAULT_TOOLS = {
     "asset_performance",
     "calendar",
+    "equity_profile",
     "forecast_barrier_optimize",
     "forecast_barrier_prob",
     "forecast_generate",

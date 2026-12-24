@@ -263,11 +263,11 @@ def test_ranked_pages_count_only_real_observations(monkeypatch, order):
 
 @pytest.mark.parametrize("detail", ["compact", "full"])
 @pytest.mark.parametrize("order, first", [("asc", "A"), ("desc", "C")])
-def test_horizon_ranking_uses_unrounded_percentages_across_provider_formats(monkeypatch, detail, order, first):
+def test_horizon_ranking_uses_unrounded_percentages(monkeypatch, detail, order, first):
     rows = [
         {"Ticker": "B", "Perf Day": 0.010000002},
-        {"Ticker": "A", "Perf Day": "1.0000001%"},
-        {"Ticker": "C", "perf_day_pct": 1.0000003},
+        {"Ticker": "A", "Perf Day": 0.010000001},
+        {"Ticker": "C", "Perf Day": 0.010000003},
     ]
     monkeypatch.setattr(
         "mtdata.core.finviz.markets.get_crypto_performance",

@@ -30,7 +30,7 @@ def test_screener_keeps_distinct_decimal_thresholds(monkeypatch):
         lambda: {"Beta": {"option": {"Under 1.5": "u1.5", "Under 15": "u15"}}},
     )
     monkeypatch.setattr(
-        "mtdata.core.finviz.screen.screen_stocks", lambda **kw: {"success": True, **kw},
+        "mtdata.core.finviz.screen.screen_stocks", lambda **kw: {"success": True, "stocks": [], "total": 0, **kw},
     )
     assert _unwrap(screener)(filters="beta_under=1.5")["filters"] == {"Beta": "Under 1.5"}
 

@@ -44,14 +44,14 @@ def parse_iso_date_input(value: Any, *, field_name: str) -> datetime.date:
 
 
 def normalize_finviz_date_string(value: Any) -> Any:
-    """Normalize Finviz short dates like `Nov 07 '25` to ISO 8601."""
+    """Normalize dates like `Nov 07 '25` and `Nov 12, 2026` to ISO 8601."""
     if not isinstance(value, str):
         return value
     text = value.strip()
     if not text:
         return value
     text = text.replace("’", "'")
-    for fmt in ("%b %d '%y", "%b %d %Y"):
+    for fmt in ("%b %d '%y", "%b %d, %Y", "%b %d %Y"):
         try:
             return datetime.datetime.strptime(text, fmt).date().isoformat()
         except Exception:

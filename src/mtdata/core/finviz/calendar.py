@@ -2,6 +2,7 @@
 
 import re
 from datetime import (
+    date,
     datetime,
     timezone,
 )
@@ -25,14 +26,12 @@ from mtdata.core.finviz.common import (
     _apply_finviz_pagination_contract,
     _attach_finviz_delayed_root_metadata,
     _build_tool_contract_meta,
-    _canonicalize_finviz_market_row,
-    _finviz_screen_units_for_rows,
+    _finviz_units_of_rows,
     _format_finviz_large_number,
-    _mark_finviz_delayed_price,
-    _normalize_finviz_fundamental_value,
     _normalize_finviz_output_key,
     _normalize_finviz_output_rows,
     _parse_finviz_numeric_value,
+    _read_finviz_screen_row,
     _run_logged_tool,
     _validate_finviz_detail,
 )
@@ -119,10 +118,6 @@ _FINVIZ_EARNINGS_COMPACT_FIELDS = (
     "price_change_pct",
     "price_change_basis",
     "volume",
-    "price_source",
-    "data_delayed",
-    "nominal_provider_delay_minutes_min",
-    "nominal_provider_delay_minutes_max",
 )
 _FINVIZ_EARNINGS_TIMING_SUFFIXES = {
     "/b": "before_market",
@@ -230,78 +225,28 @@ _FINVIZ_CALENDAR_STANDARD_FIELDS = (
 
 
 def _normalize_finviz_earnings_rows(
-    rows: Any,
-    *,
-    period_key: str = "this-week",
-    reference_date: Any = None,
-) -> List[Any]:
-    normalized = _normalize_finviz_output_rows(rows)
-    if not isinstance(normalized, list):
-        return []
-    reference = reference_date or datetime.now(timezone.utc).astimezone(
-        ZoneInfo("America/New_York")
-    ).date()
-    period_window = finviz_earnings_period_window(period_key, reference)
-    for index, row in enumerate(normalized):
-        if not isinstance(row, dict):
-            continue
-        row = _canonicalize_finviz_market_row(row)
-        normalized[index] = row
-        if row.get("dividend") not in (None, ""):
-            dividend_yield = finviz_percent_value(
-                row.get("dividend"),
-                fraction_input=True,
-            )
-            if dividend_yield is not None:
-                row["dividend_yield"] = dividend_yield
-            row.pop("dividend", None)
-        if row.get("change_pct") not in (None, ""):
+    rows: List[Dict[str, Any]], *, period_key: str, reference_date: date
+) -> List[Dict[str, Any]]:
+    """Name the cells of the screener and add the day and the session of the report."""
+    window = finviz_earnings_period_window(period_key, reference_date)
+    out = []
+    for source in rows:
+        row = _read_finviz_screen_row(source)
+        token = str(row.get("earnings") or "")
+        timing = _FINVIZ_EARNINGS_TIMING_SUFFIXES.get(token[-2:].lower())
+        if timing:
+            row["earnings_timing"] = timing
+        day = parse_finviz_earnings_date(token, reference_date=reference_date, period_window=window)
+        if day is not None:
+            row["earnings_date"] = day.isoformat()
+        if row.get("change_pct") is not None:
             row["price_change_pct"] = row.pop("change_pct")
             row["price_change_basis"] = "daily_market_move"
-        if row.get("price") not in (None, ""):
-            row.update(_mark_finviz_delayed_price(row))
-        earnings_text = str(row.get("earnings") or "").strip().lower()
-        for suffix, timing in _FINVIZ_EARNINGS_TIMING_SUFFIXES.items():
-            if earnings_text.endswith(suffix):
-                row["earnings_timing"] = timing
-                break
-        earnings_date = _finviz_earnings_date_from_token(
-            row.get("earnings"),
-            reference_date=reference,
-            period_window=period_window,
-        )
-        if earnings_date:
-            row["earnings_date"] = earnings_date
-            date_part = str(row.get("earnings") or "").split("/", 1)[0].strip()
-            if len(date_part) < 10 or date_part[4:5] != "-":
-                row["earnings_date_year_inferred"] = True
-        if "market_cap" not in row:
-            continue
-        market_cap_source = row.get("market_cap")
-        market_cap = _normalize_finviz_fundamental_value(
-            "market_cap",
-            market_cap_source,
-        )
-        market_cap_formatted = _format_finviz_large_number(market_cap_source)
-        if market_cap is not None:
-            row["market_cap"] = market_cap
-        if market_cap_formatted:
-            row["market_cap_formatted"] = market_cap_formatted
-    return normalized
-
-
-def _finviz_earnings_date_from_token(
-    value: Any,
-    *,
-    reference_date: Any = None,
-    period_window: Optional[tuple[Any, Any]] = None,
-) -> Optional[str]:
-    parsed = parse_finviz_earnings_date(
-        value,
-        reference_date=reference_date,
-        period_window=period_window,
-    )
-    return parsed.isoformat() if parsed is not None else None
+        formatted = _format_finviz_large_number(row.get("market_cap"))
+        if formatted:
+            row["market_cap_formatted"] = formatted
+        out.append(row)
+    return out
 
 
 def _calendar_input_has_clock_time(value: str) -> bool:
@@ -1930,13 +1875,10 @@ def finviz_earnings(
             out["elapsed_cutoff_date"] = reference_date.isoformat()
             if result.get("calendar_reference_at") not in (None, ""):
                 out["elapsed_cutoff_at"] = result["calendar_reference_at"]
-        units = _finviz_screen_units_for_rows(output_items)
+        units = _finviz_units_of_rows(output_items)
         if units:
             out["units"] = units
-        if any(
-            isinstance(item, dict) and item.get("data_delayed") is True
-            for item in output_items
-        ):
+        if any(item.get("price") is not None for item in output_items):
             _attach_finviz_delayed_root_metadata(out)
         if out["count"] == 0 and not include_elapsed:
             out["message"] = (
