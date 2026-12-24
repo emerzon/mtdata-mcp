@@ -1174,8 +1174,8 @@ def forecast_models_list(
                 )
             else:
                 out["message"] = (
-                    "No stored forecast models found. Trainable methods persist "
-                    "artifacts here after forecast_train or async forecast_generate."
+                    "No stored forecast models found. forecast_train stores them, and so does "
+                    "forecast_generate with model_cache=reuse or async_mode=true."
                 )
             if total_count == 0:
                 out["hint"] = (
