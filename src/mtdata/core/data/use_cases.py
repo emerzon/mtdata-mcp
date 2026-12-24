@@ -1264,7 +1264,9 @@ def _compact_candles_payload(
         # Compact responses omit the detailed exclusion breakdown, but a
         # caller must still be able to distinguish a complete response
         # from one shortened by the source, filters, or a forming bar.
-        compact["limit_satisfied"] = compact.get("count", 0) >= result["candles_requested"]
+        # Fewer rows after simplify are no shortfall.
+        found = (result.get("candle_counts") or {}).get("source_rows_returned", compact.get("count", 0))
+        compact["limit_satisfied"] = found >= result["candles_requested"]
     for key in (
         "candles_requested",
         "candle_counts",

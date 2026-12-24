@@ -2057,8 +2057,11 @@ def fetch_candles(  # noqa: C901
         indicator_volume_source = df.attrs.get("indicator_volume_source")
         indicator_inputs_denoised = df.attrs.get("indicator_inputs_denoised") is True
         original_rows = len(df)
+        tail_is_forming = _is_last_bar_forming(df, timeframe, current_time_epoch=completion_reference_epoch)
         df, simplify_meta = _simplify_dataframe_rows_ext(df, headers, _normalize_simplify_spec(simplify))
-        if simplify_meta is not None and len(df) < original_rows:
+        # The modes encode and symbolic return a text instead of candles.
+        thinned = simplify_meta is not None and len(df) < original_rows and "__epoch" in df
+        if thinned:
             source_spacing_quality = spacing_quality
             spacing_quality = _bar_spacing(df["__epoch"], timeframe)
             spacing_quality["spacing_complete"] = spacing_quality["spacing_matches_timeframe"] is True
@@ -2070,11 +2073,6 @@ def fetch_candles(  # noqa: C901
             headers = [h for h in simplify_meta['headers'] if isinstance(h, str)]
 
         # Assemble rows from (possibly reduced) DataFrame for selected headers
-        tail_is_forming = _is_last_bar_forming(
-            df,
-            timeframe,
-            current_time_epoch=completion_reference_epoch,
-        )
         ti_added_cols = [str(c) for c in ti_cols if isinstance(c, str)]
         smoothed = [column for application in denoise_apps for column in application["added_columns"]]
         added_prices, measures = _split_added_columns(
@@ -2129,7 +2127,7 @@ def fetch_candles(  # noqa: C901
                     forming_candle_included and index == len(data_rows) - 1
                 )
                 row["bar_state"] = "forming" if is_forming_row else "closed"
-            if gap_before:
+            if gap_before and "__epoch" in df:
                 for row, opened in zip(data_rows, df["__epoch"].tolist()):
                     if pause := gap_before.get(opened):
                         row["gap_before"] = {name: value for name, value in pause.items() if name not in ("from", "to")}
@@ -2246,7 +2244,7 @@ def fetch_candles(  # noqa: C901
             },
         })
         payload["bar_spacing"] = spacing_quality
-        if simplify_meta is not None and len(df) < original_rows:
+        if thinned:
             payload["source_bar_spacing"] = source_spacing_quality
             if spacing_quality["spacing_matches_timeframe"] is False:
                 payload["returned_spacing_irregular"] = True
