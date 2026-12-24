@@ -68,6 +68,21 @@ def test_exact_results_match_a_large_simulation_with_uneven_bars():
     np.testing.assert_allclose(exact.tp_by_bar, paths.tp_by_bar[:, 3::4], atol=0.008)
 
 
+def test_costs_move_every_result_by_the_same_amount():
+    trade = {"anchor": 100.0, "entry": 100.0, "tp": TP, "sl": SL, "mu": 2e-4, "sigma": 0.0025, "shares": np.ones(6)}
+    free, paid = (score_exactly(cost=cost, **trade) for cost in (0.0, 0.003))
+    np.testing.assert_allclose(paid.ev, free.ev - 0.003, atol=1e-12)
+    np.testing.assert_allclose(paid.square, free.square - 2 * 0.003 * free.ev + 0.003**2, atol=1e-12)
+
+
+def test_growth_of_an_account_counts_the_risk_of_trades_that_stay_open():
+    # Hardly any trade reaches a level this far away, so the account follows the price.
+    outcome = score_exactly(
+        anchor=100.0, entry=100.0, tp=np.array([300.0]), sl=np.array([30.0]), mu=0.001, sigma=0.03, shares=np.ones(10),
+    )
+    assert outcome.growth[0] == pytest.approx(0.01, abs=2e-4) and outcome.ev[0] == pytest.approx(0.0146, abs=2e-4)
+
+
 @pytest.mark.parametrize(("timeframe", "sigma"), [("M5", 0.0003), ("H1", 0.0011), ("D1", 0.0055)])
 @pytest.mark.parametrize("horizon", [1, 12, 60])
 def test_without_a_trend_every_pair_loses_exactly_its_costs(timeframe, sigma, horizon):

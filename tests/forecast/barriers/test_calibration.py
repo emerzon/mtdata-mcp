@@ -98,6 +98,16 @@ def test_every_simulator_keeps_a_quarter_of_the_trend(method):
     assert np.log(model.sample.closes[:, -1]).mean() / 12 == pytest.approx(returns.mean(), rel=0.1)
 
 
+def test_a_volatile_price_gains_on_average_even_if_its_log_return_is_zero():
+    """drift_mode=historical keeps the average log return. The average price then grows by half the variance."""
+    returns = np.random.default_rng(1).normal(0, 0.03, 500)
+    history = _history(returns - returns.mean())
+    model = learn("bootstrap", {"drift_mode": "historical"}, history, 12, n_sims=4000, seed=3)
+    changes = np.log(model.sample.closes[:, -1])
+    assert changes.mean() / 12 == pytest.approx(0, abs=5e-5)
+    assert model.price_drift == pytest.approx(changes.var() / 24, rel=0.05) and model.price_drift > 2e-4
+
+
 @pytest.mark.parametrize("method", SIMULATORS[1:])
 def test_other_simulators_expect_the_volatility_of_the_coming_hours(method):
     if method == "garch":
@@ -131,12 +141,20 @@ def test_estimators_distinguish_recent_shock_from_normal_noise():
     assert robust.sigma < returns.std() < recent.sigma
     trend = math.log(np.exp(returns).mean())
     assert robust.price_drift == pytest.approx(trend / 4)
-    assert 0 < _calibrate(returns, drift_mode="adaptive").price_drift < trend
     fair = _calibrate(returns, drift_mode="zero")
     assert (fair.price_drift, fair.trend_basis) == (0, "none")
     assert fair.mu == pytest.approx(-fair.sigma**2 / 2)
     with pytest.raises(ValueError, match="manual"):
         _calibrate(returns, drift_mode="zero", mu=0.5)
+
+
+def test_an_adaptive_trend_keeps_more_of_a_clear_one():
+    noise = np.random.default_rng(5).normal(0, 0.001, 1000)
+    noise -= noise.mean()
+    for t_value, share in ((1, 1 / 2), (3, 9 / 10)):
+        returns = noise + t_value * noise.std(ddof=1) / math.sqrt(1000)
+        kept = _calibrate(returns, drift_mode="adaptive").price_drift / math.log(np.exp(returns).mean())
+        assert kept == pytest.approx(share, abs=0.02)
 
 
 def test_a_trend_of_the_last_bars_only_is_no_longer_offered():

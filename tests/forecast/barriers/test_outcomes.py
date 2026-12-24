@@ -77,6 +77,13 @@ def test_time_in_trade_counts_trades_that_reach_no_level():
     assert np.isnan(result["t_hit_sl_median"])
 
 
+def test_the_median_hit_is_the_bar_by_which_half_of_them_happened():
+    rises, falls, rests = [101.0] * 4, [99.0] * 4, [100.1] * 4
+    late = [100.1, 100.1, 101.0, 101.0]
+    result = _metrics([rises, late, late, falls, rests])
+    assert (result["t_hit_tp_median"], result["t_hit_sl_median"], result["t_hit_resolve_median"]) == (3, 1, 1)
+
+
 def test_an_ensemble_averages_the_same_trade():
     good, bad = _paths([[101.0]] * 3 + [[99.0]]), _paths([[101.0]] + [[99.0]] * 3)
     middle = combine_outcomes([good, bad])

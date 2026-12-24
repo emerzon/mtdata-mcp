@@ -6,7 +6,7 @@ from mtdata.forecast.barrier_verdict import judge
 from mtdata.forecast.barriers_optimization import forecast_barrier_optimize
 from mtdata.forecast.barriers_probabilities import forecast_barrier_hit_probabilities
 
-from ._helpers import FREE, walk
+from ._helpers import FREE, SHARED, walk
 
 
 def _judge(ev=0.05, **changes):
@@ -49,6 +49,19 @@ def test_the_reason_names_what_speaks_against_a_pair(changes, words):
     assert verdict.recommendation == "avoid" and not verdict.viable
     for part in words:
         assert part in verdict.reason
+
+
+def test_old_bars_block_every_recommendation(market, monkeypatch):
+    """A live quote alone is not enough: the model has to know the last hours as well."""
+    market(walk(1500), bid=100.0, ask=100.0)
+    monkeypatch.setattr(f"{SHARED}._history_freshness_context", lambda frame, timeframe, **_: {"history_policy_ok": False})
+    given = {"mu": 2.0}
+    for result in (
+        forecast_barrier_hit_probabilities("BTCUSD", tp_pct=0.8, sl_pct=0.6, params=given),
+        forecast_barrier_optimize("BTCUSD", params={**FREE, **given}),
+    ):
+        assert result["recommendation"] == "avoid" and result["execution_blockers"] == ["model_history_outside_policy"]
+        assert result["warnings"] == ["The last bars are too old for a live trade."]
 
 
 def test_without_costs_the_reason_does_not_mention_any():

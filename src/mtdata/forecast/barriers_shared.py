@@ -412,7 +412,7 @@ class Market:
             answer["recommendation"] = "avoid"
         answer |= {
             "usable_for_live_trading": not blockers, "execution_blockers": blockers,
-            "warnings": list(dict.fromkeys(warnings)) or None, "price_precision": _symbol_price_precision(self.symbol),
+            "warnings": warnings or None, "price_precision": _symbol_price_precision(self.symbol),
         }
         return {key: value for key, value in answer.items() if value is not None}
 

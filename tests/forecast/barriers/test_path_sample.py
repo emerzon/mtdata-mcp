@@ -43,6 +43,17 @@ def test_paths_with_touches_between_closes_fill_at_the_level():
     assert (outcome.prob_tp[0], outcome.ev[0]) == (1, pytest.approx(0.01))
 
 
+def test_a_bar_that_reaches_both_levels_counts_as_a_loss():
+    outcome = _trade([[100.0]], 103.5, 96.5, sigma=np.array([0.01]), draws=np.zeros((1, 1)))
+    assert (outcome.prob_tp[0], outcome.prob_sl[0]) == (0, 1)
+
+
+def test_more_seeds_add_paths():
+    history = BarHistory.from_frame(walk(), "BTCUSD", "H1")
+    paths = learn("bootstrap", {}, history, 4, n_sims=50, seed=1, n_seeds=3).sample.closes
+    assert len(paths) == 150 and not np.array_equal(paths[:50], paths[50:100])
+
+
 def test_gap_aware_stops_fill_beyond_the_stop_but_targets_at_their_level():
     fixed, careful = (
         _trade([[95.0]], 101, 99, sigma=np.array([0.01]), draws=np.zeros((1, 1)), gap_aware_stops=gaps)

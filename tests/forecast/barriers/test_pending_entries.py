@@ -81,6 +81,25 @@ def test_cancellation_expiry_and_post_fill_sequencing():
     assert steps.tolist() == [[2, 3]] and stats["median_fill_bars"] == 2
 
 
+@pytest.mark.parametrize(("kind", "price", "filled"), [
+    ("sell_limit", 101, "rises"), ("buy_stop", 101, "rises"), ("buy_limit", 99, "falls"), ("sell_stop", 99, "falls"),
+])
+def test_every_kind_of_order_waits_for_its_side_of_the_market(kind, price, filled):
+    paths = np.array([[1.005, 1.015, 1.02], [0.995, 0.985, 0.98]])  # one rises, the other falls
+    after, steps, stats = pending_paths(paths, BarrierEntry(type=kind, price=price, expiry_bars=2), bid=100, horizon=1)
+    row = 0 if filled == "rises" else 1
+    assert stats["prob_fill"] == 0.5 and steps.tolist() == [[2]]
+    np.testing.assert_allclose(after, [[paths[row, 2] / paths[row, 1]]])
+
+
+def test_a_buy_order_fills_when_the_ask_gets_there():
+    # The bid falls to 98.9 at once, but the ask is 0.2 above it.
+    paths = np.array([[0.989, 0.987, 0.98]])
+    order = {"type": "buy_limit", "price": 99, "expiry_bars": 2}
+    fills = [pending_paths(paths, BarrierEntry(spread=spread, **order), bid=100, horizon=1)[2]["median_fill_bars"] for spread in (0, 0.2)]
+    assert fills == [1, 2]
+
+
 def test_a_waiting_order_excludes_what_needs_a_filled_one(market):
     market(walk())
     order = {"type": "buy_limit", "price": 99.8, "expiry_bars": 4}
