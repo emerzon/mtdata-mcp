@@ -106,9 +106,10 @@ def test_a_page_that_fails_costs_only_that_page(feed, cnbc):
     assert {failure["error"]} <= {"403 Client Error", "page changed"} and failure["retryable"] is True
 
 
-def test_the_general_pages_are_kept_for_some_minutes_but_not_failures(feed, cnbc):
-    cnbc.pages = {"latest": [row("Oil slips")], "energy": TimeoutError("timed out")}
-    feed.news(source="ycnbc")
-    feed.news(source="ycnbc")
+@pytest.mark.parametrize("failure", [TimeoutError("timed out"), {"error": "503 Server Error"}])
+def test_the_general_pages_are_kept_for_some_minutes_but_not_failures(feed, cnbc, failure):
+    cnbc.pages = {"latest": [row("Oil slips")], "energy": failure}
+    for _ in range(2):
+        assert feed.news(source="ycnbc")["provider_failures"]["ycnbc"]["endpoints"][0] == "energy"
     assert cnbc.asked.count("latest") == 1
     assert cnbc.asked.count("energy") == 2

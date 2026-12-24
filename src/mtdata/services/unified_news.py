@@ -519,14 +519,12 @@ class YCNBCNewsSource:
 
     def _quote_news(self, symbol: str, now: datetime) -> List[NewsItem]:
         _news_cls, stocks_cls = _import_ycnbc()
-        rows = stocks_cls().news(symbol) if stocks_cls else []
+        rows = _cnbc_rows(stocks_cls().news(symbol)) if stocks_cls else []
         return self._items(rows, now, category="quote_news", kind="provider_associated", metadata={"cnbc_symbol": symbol})
 
-    def _items(self, rows: Any, now: datetime, **fields: Any) -> List[NewsItem]:
-        if isinstance(rows, dict):  # what the package returns after an HTTP error
-            raise ProviderError({"error": _safe_text(rows.get("error")), "retryable": True})
+    def _items(self, rows: List[Dict[str, Any]], now: datetime, **fields: Any) -> List[NewsItem]:
         items = []
-        for row in rows or []:
+        for row in rows:
             title = _safe_text(row.get("headline") or row.get("title"))
             if title:
                 when = _cnbc_publication_fields(_safe_text(row.get("time") or row.get("posttime")), now)
@@ -537,11 +535,18 @@ class YCNBCNewsSource:
         return items
 
 
+def _cnbc_rows(answer: Any) -> List[Dict[str, Any]]:
+    """Return the rows of a page. After an HTTP error, the package gives a dictionary instead of them."""
+    if isinstance(answer, dict):
+        raise ProviderError({"error": _safe_text(answer.get("error")), "retryable": True})
+    return answer or []
+
+
 @cached(TTLCache(maxsize=len(_CNBC_PAGES), ttl=180), lock=threading.Lock())
-def _cnbc_page(page: str) -> Any:
-    """Load one of the general pages of CNBC. They are kept for three minutes."""
+def _cnbc_page(page: str) -> List[Dict[str, Any]]:
+    """Load one of the general pages of CNBC. They are kept for three minutes, but failures are not."""
     news_cls, _stocks_cls = _import_ycnbc()
-    return getattr(news_cls(), page)()
+    return _cnbc_rows(getattr(news_cls(), page)())
 
 
 def _cnbc_publication_fields(text: str, now: datetime) -> Dict[str, Any]:
