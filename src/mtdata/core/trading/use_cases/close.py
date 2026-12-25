@@ -308,7 +308,9 @@ def _one(mt5: Any, target: Target, kind: str, full: bool) -> Dict[str, Any]:
     row = _result(mt5, target, kind, full)
     answer = {"success": target.done, "order_sent": target.sent_at is not None, **row}
     if target.result in ("already_closed", "already_gone"):
-        text = f"The {_WORDS[kind][0]} {target.row.ticket} was gone already."
+        text = f"The {_WORDS[kind][0]} {target.row.ticket} was gone already." if not target.closed else (
+            f"Something else has closed the rest of position {target.row.ticket}, for example its stop loss."
+        )
         answer.update({"message": text} if target.done else {"error": text, "error_code": "position_closed"})
         if target.done and not answer["order_sent"]:
             answer["no_action"] = True

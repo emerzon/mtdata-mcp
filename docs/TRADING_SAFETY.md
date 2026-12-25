@@ -416,7 +416,7 @@ says it for each position or order:
 | `result` | What happened |
 |----------|---------------|
 | `closed`, `cancelled` | Done. `closed_volume` is how much, `position_volume_left` what is still open. |
-| `already_closed`, `already_gone` | It was gone before mtdata did anything, for example at its stop loss. |
+| `already_closed`, `already_gone` | Something else has closed or cancelled it, for example its stop loss. |
 | `partly_closed` | The market, or the broker, took only a part, or an order added to the position meanwhile. `unfilled_volume` is what is missing. |
 | `not_closed`, `not_cancelled` | `error` names the reason, for example that the market is closed. |
 | `filled` | The order became a position before it could be cancelled. |

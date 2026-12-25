@@ -123,6 +123,15 @@ def test_a_position_above_the_largest_order_is_closed_in_parts(monkeypatch, held
     assert sum(lots for _side, lots, _sl, _tp in broker.book) == pytest.approx(held - sum(parts))
 
 
+def test_a_stop_that_closes_the_last_part_is_told_apart_from_the_parts_before(monkeypatch):
+    broker = Broker(equity=1e6).add(volume_max=5.0).install(monkeypatch)
+    ticket = broker.open(BUY, 12.0, sl=1.09)
+    broker.replies = [lambda request: (broker.execute(request), broker.hit_stop(ticket))[0]]
+    answer = close(ticket=ticket)
+    assert (answer["success"], answer["closed_volume"], answer["position_volume_left"]) == (True, 5.0, 0)
+    assert "closed the rest" in answer["message"] and not broker.book
+
+
 @pytest.mark.parametrize("limits", [
     {"volume_max": 0.005, "volume_min": 0.01}, {"volume_max": 0.5, "volume_min": 2.0}, {"volume_max": None, "volume_min": None},
 ])
