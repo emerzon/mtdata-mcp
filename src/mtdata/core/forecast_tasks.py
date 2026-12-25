@@ -177,10 +177,7 @@ class ForecastTrainRequest(BaseModel):
 
 class ForecastTaskStatusRequest(BaseModel):
     task_id: str = Field(..., description="Task ID returned by forecast_train or auto-training.")
-    detail: DetailLevel = Field(
-        "compact",
-        description="Response detail level: 'compact' for summary fields or 'full' for expanded task details.",
-    )
+    detail: DetailLevel = "compact"
 
 
 class ForecastTaskCancelRequest(BaseModel):
@@ -213,10 +210,7 @@ class ForecastTaskWaitRequest(BaseModel):
             "poll, not a training budget; the maximum is 86400 (24 hours)."
         ),
     )
-    detail: DetailLevel = Field(
-        "compact",
-        description="Response detail level: 'compact' for summary fields or 'full' for expanded task details.",
-    )
+    detail: DetailLevel = "compact"
 
 
 class ForecastModelsDeleteRequest(BaseModel):
@@ -247,10 +241,7 @@ class ForecastModelsCleanupRequest(BaseModel):
         description="Optional adapter-family filter such as statsforecast or sktime.",
     )
     dry_run: bool = Field(True, description="Preview matching models without deleting them.")
-    detail: DetailLevel = Field(
-        "compact",
-        description="Response detail level: compact returns model IDs; full includes age and size fields.",
-    )
+    detail: DetailLevel = "compact"
     limit: Annotated[int, BeforeValidator(exact_integer)] = Field(
         500, ge=1, le=500, description="Most models to preview or delete at once.",
     )

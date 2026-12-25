@@ -26,22 +26,20 @@ def text(answer, detail):
 
 @pytest.mark.parametrize("method", [*METHODS, "all"])
 def test_each_level_says_more_than_the_one_before(market, method):
-    """detail=summary was longer than compact for bocpd, and the compact answer of garch had 94 lines."""
-    summary, compact, full = (market.ask(method, detail=detail) for detail in ("summary", "compact", "full"))
-    lengths = [len(text(answer, detail)) for answer, detail in ((summary, "summary"), (compact, "compact"), (full, "full"))]
-    assert lengths == sorted(lengths)
+    """The compact answer of garch had 94 lines."""
+    compact, full = (market.ask(method, detail=detail) for detail in ("compact", "full"))
+    assert len(text(compact, "compact")) < len(text(full, "full"))
     assert len(text(compact, "compact").splitlines()) <= 24
-    assert market.ask(method, detail="standard") == compact
-    said = {key: value for key, value in summary.items() if key not in ("data_as_of", "source")}  # below meta in the full one
-    for answer in (compact, full):
-        assert said == {key: answer.get(key) for key in said}
+    assert market.ask(method, detail="standard") == market.ask(method, detail="summary") == compact
+    not_the_same = {"bars_analyzed", "data_as_of", "previous_regimes", "source"}  # The full one has them below meta, or all.
+    assert {key: compact[key] for key in compact.keys() - not_the_same}.items() <= full.items()
     json.dumps(full, allow_nan=False)
 
 
 @pytest.mark.parametrize("method", METHODS)
 def test_the_present_comes_first_and_has_a_name(market, method):
     """The summary of the state methods had a number for the present state, and nothing said what it meant."""
-    for detail in ("summary", "compact", "full"):
+    for detail in ("compact", "full"):
         answer = market.ask(method, detail=detail)
         keys = list(answer)
         assert keys[:5] == ["success", "symbol", "timeframe", "method", "current_regime"]

@@ -89,10 +89,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "How many rows to show, with mode=all of each mode, and for fractals on each side of the price. "
         "Full detail returns every row."
     ),
-    ("patterns_detect", "detail"): (
-        "compact and standard list the first top_k patterns, summary only counts them, and full lists all of "
-        "them with their turning points."
-    ),
     ("patterns_detect", "ensemble"): (
         "Search chart patterns with all engines. source_engines names those that found a pattern, and what "
         "most of them found comes first."
@@ -511,14 +507,9 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Yearly dividend yield as a decimal fraction; 0.01 = 1%. Omit it to read the forward price from the quotes."
     ),
     ("options_heston_calibrate", "max_contracts"): "Most contracts to fit. They are spread evenly over the strikes.",
-    ("indicators_list", "detail"): "Output detail: compact table or full rows with aliases and descriptions.",
     ("market_snapshot", "sections"): (
         "Analysis modules to include: quote, status, levels, patterns, regime, "
         "forecast, or all. Defaults to quote,status,levels,patterns."
-    ),
-    ("market_snapshot", "detail"): (
-        "Field verbosity inside selected sections; full does not add sections. "
-        "Use --sections=all for every snapshot module."
     ),
     ("market_scan", "symbols"): (
         "MT5 symbols to scan, as a list or separated by commas. Optional with --group."
@@ -555,9 +546,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ),
     ("outliers_detect", "threshold"): (
         "How far a bar must lie from the ordinary ones, in standard deviations. A higher number lists fewer bars."
-    ),
-    ("labels_triple_barrier", "detail"): (
-        "How many labels to list: the newest 10 with compact, 50 with standard, 200 with full, none with summary."
     ),
     ("labels_triple_barrier", "limit"): (
         "Most labels to list, the newest ones. summary always covers all of them."

@@ -398,7 +398,7 @@ def confluence_levels(  # noqa: C901
     volume_profile_max_tick_window_days: Annotated[int, Field(ge=1)] = 1,
     volume_profile_max_ticks: Annotated[int, Field(ge=1)] = 50_000,
     volume_profile_max_m1_bars: Annotated[int, Field(ge=1)] = 20_000,
-    detail: Literal["compact", "standard", "full"] = "compact",
+    detail: DetailLiteral = "compact",
 ) -> Dict[str, Any]:
     """Show where levels of different kinds lie close together near the price.
 
@@ -572,7 +572,7 @@ def support_resistance_levels(
     min_touches: Annotated[int, Field(ge=1)] = 2,
     max_levels: Annotated[int, Field(ge=1)] = 4,
     max_distance_pct: Annotated[Optional[float], Field(ge=0.0)] = None,
-    detail: Literal["compact", "standard", "full"] = "compact",
+    detail: DetailLiteral = "compact",
 ) -> Dict[str, Any]:
     """Map the prices nearest to the current one at which price turned before.
 

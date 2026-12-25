@@ -29,6 +29,7 @@ from ..shared.schema import (
 )
 from ..utils.time import MAX_TRADING_MINUTES_BACK
 from ._mcp_tools import _is_public_tool_name, get_mcp_registry
+from .detail_levels import publish_detail_levels
 from .param_help import COMMAND_PARAM_HELP_OVERRIDES
 from .tool_texts import as_arguments, learn_parameters, summary
 
@@ -1632,6 +1633,7 @@ def _attach_schema_to_tool(
         _compact_schema_shape(public_schema, command_name=name)
     )
     _validate_local_def_refs(public_schema)
+    publish_detail_levels(name, public_schema)
     _PUBLIC_TOOL_SCHEMAS[name] = copy.deepcopy(public_schema)
     internal_schema = _build_internal_schema(public_schema)
     concise_description = as_arguments(summary(str(info.get("doc") or manager_tool.description or "")))

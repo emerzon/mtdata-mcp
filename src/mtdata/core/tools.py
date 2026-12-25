@@ -20,6 +20,7 @@ from ._mcp_tools import (
     TOOLS_SETTING,
     registered_tool_catalog_entry,
 )
+from .detail_levels import meant_detail
 from .tool_search import find_tools
 
 logger = logging.getLogger(__name__)
@@ -73,7 +74,7 @@ def tools_list(
                 "operation": "tools_list",
                 "valid_categories": sorted(TOOL_CATEGORY_IDS),
             }
-        detail_mode = "compact" if detail == "summary" else detail
+        detail_mode = meant_detail("tools_list", detail)
         question = (search or "").strip()
         found = find_tools(category=category or "", search=question)
         switched_off = [name for name in found if registered_tool_catalog_entry(name).get("enabled") is False]

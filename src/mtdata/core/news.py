@@ -21,6 +21,7 @@ from mtdata.shared.output_contract import (
 from ..services.research.capabilities import UnifiedNewsSourcePin
 from ..services.research.payload import stamp_provider
 from ..services.unified_news import NewsItem, fetch_unified_news, new_york_day
+from ..shared.schema import DetailLiteral
 from ..utils.time import (
     format_datetime_utc,
     format_relative_date,
@@ -541,7 +542,7 @@ def _news_incompatible_controls(
 @mcp.tool()
 def news(
     symbol: Optional[str] = None,
-    detail: Literal["compact", "full"] = "compact",
+    detail: DetailLiteral = "compact",
     limit: Annotated[
         Optional[int],
         Field(

@@ -47,18 +47,18 @@ def test_compact_shows_what_a_trader_needs(show):
     assert (full["symbol"], full["importance"], full["non_emptiness_score"]) == ("FDTR", 3, 0)
 
 
-def test_numbers_are_read_and_the_texts_kept_in_standard_detail(show):
+def test_numbers_are_read_and_the_texts_kept_in_full_detail(show):
     result = show(
         {"actual": "3.790%", "previous": "3.780%", "forecast": "3.800%", "category": "CPI YoY"},
         {"event": "Crude Oil Inventories", "previous": "1.374M", "forecast": "1.443M"},
         {"event": "GDP", "actual": "$23.15T"},
-        detail="standard",
+        detail="full",
     )
     cpi, inventories, gdp = result["items"]
     assert (cpi["actual"], cpi["actual_value"], cpi["previous_value"], cpi["forecast_value"]) == ("3.790%", 3.79, 3.78, 3.8)
     assert (cpi["unit"], cpi["scale"], cpi["value_parse_status"]) == ("percent", 1.0, "ok")
     assert (inventories["previous"], inventories["previous_value"], inventories["unit"]) == ("1.374M", 1_374_000, "count")
-    assert "currency" not in inventories and "actual_value" not in inventories
+    assert inventories.get("currency") is None and inventories.get("actual_value") is None
     assert (gdp["actual_value"], gdp["unit"], gdp["currency"]) == (23.15e12, "currency", "USD")
 
 
@@ -100,7 +100,7 @@ def test_the_unit_of_a_column_claims_no_more_than_its_rows(show, rows, label):
 
 
 def test_the_week_that_a_figure_refers_to_is_a_date_and_not_a_moment(show):
-    (row,) = show({"reference": "08/14", "referenceDate": "2026-08-13"}, detail="standard")["items"]
+    (row,) = show({"reference": "08/14", "referenceDate": "2026-08-13"}, detail="full")["items"]
     assert (row["reference"], row["reference_date"]) == ("08/14", "2026-08-14")
 
 

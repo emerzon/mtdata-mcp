@@ -242,13 +242,7 @@ class TradePlaceRequest(BaseModel):
             "Accepts only true or false."
         ),
     )
-    detail: Literal["compact", "standard", "full"] = Field(
-        default="compact",
-        description=(
-            "compact shows what decides the order, and what became of a live one. standard and full add the quote, the "
-            "account and the limits behind a preview, and full also how a live order was sent and checked."
-        ),
-    )
+    detail: DetailLiteral = "compact"
     require_stop_loss: StrictTradeBool = Field(
         default=True,
         description=(
@@ -283,10 +277,7 @@ class TradeModifyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
     ticket: MT5Ticket
-    detail: DetailLiteral = Field(
-        default="compact",
-        description="Response detail level for modify previews and result payloads.",
-    )
+    detail: DetailLiteral = "compact"
     price: Optional[TradePrice] = None
     stop_limit_price: Optional[TradePrice] = Field(
         default=None,
@@ -352,10 +343,7 @@ class TradeCloseRequest(_SideNormalizedRequest):
             "closes the positions, and then checks that nothing is left."
         ),
     )
-    detail: DetailLiteral = Field(
-        default="compact",
-        description="Response detail level for close previews and result payloads.",
-    )
+    detail: DetailLiteral = "compact"
     close_all: StrictTradeBool = Field(
         default=False,
         description=(
@@ -452,13 +440,7 @@ class TradeHistoryRequest(_SideNormalizedRequest):
             "orders = order lifecycle events for audit/reconciliation."
         ),
     )
-    detail: DetailLiteral = Field(
-        default="compact",
-        description=(
-            "Response detail level. Compact returns a page of rows; "
-            "summary returns period aggregates without rows; full adds the raw MT5 attributes."
-        ),
-    )
+    detail: DetailLiteral = "compact"
     start: Optional[str] = Field(default=None, description=HISTORY_START_DESCRIPTION)
     end: Optional[str] = None
     symbol: Optional[str] = None
@@ -522,13 +504,7 @@ class TradeHistoryRequest(_SideNormalizedRequest):
 class TradeJournalAnalyzeRequest(_SideNormalizedRequest):
     symbol_as_written: ClassVar[bool] = True
 
-    detail: DetailLiteral = Field(
-        default="compact",
-        description=(
-            "compact shows the result of the whole period. standard adds a table by symbol, summary also one by side. "
-            "full adds the reasons of closing, the best and worst positions, and the closing deals."
-        ),
-    )
+    detail: DetailLiteral = "compact"
     start: Optional[str] = Field(default=None, description=HISTORY_START_DESCRIPTION)
     end: Optional[str] = None
     symbol: Optional[str] = None
@@ -575,10 +551,7 @@ class TradeRiskAnalyzeRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True, extra="forbid")
 
     symbol: Optional[str] = None
-    detail: DetailLiteral = Field(
-        default="compact",
-        description="Full adds units, more columns for each position, and the steps of the calculation.",
-    )
+    detail: DetailLiteral = "compact"
     sizing: Optional[RiskSizing] = Field(
         default=None,
         description=(
@@ -707,13 +680,7 @@ class TradeVarCvarRequest(BaseModel):
             "lie in the tail for the requested confidence."
         ),
     )
-    detail: DetailLiteral = Field(
-        default="compact",
-        description=(
-            "compact returns the risk summary. full adds the settings, the checks of the sample, and tables of positions, "
-            "symbols, and worst observations."
-        ),
-    )
+    detail: DetailLiteral = "compact"
 
     @field_validator("horizon_bars", "confidence", mode="before")
     @classmethod
@@ -859,13 +826,7 @@ class TradeGetOpenRequest(_SideNormalizedRequest):
             "Reuse it with the same filters."
         ),
     )
-    detail: DetailLiteral = Field(
-        default="compact",
-        description=(
-            "Response detail level. Use full to include echoed request metadata "
-            "while preserving the standard read envelope."
-        ),
-    )
+    detail: DetailLiteral = "compact"
 
     @property
     def profit_only(self) -> bool:
@@ -918,13 +879,7 @@ class TradeGetPendingRequest(_SideNormalizedRequest):
             "Reuse it with the same filters."
         ),
     )
-    detail: DetailLiteral = Field(
-        default="compact",
-        description=(
-            "Response detail level. Use full to include echoed request metadata "
-            "while preserving the standard read envelope."
-        ),
-    )
+    detail: DetailLiteral = "compact"
 
     @field_validator("order_type", mode="before")
     @classmethod

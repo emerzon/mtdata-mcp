@@ -102,6 +102,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `_mcp_http.py` | The server over HTTP: addresses, token, accepted hosts, idle sessions |
 | `_mcp_tools.py` | Tool registration decorator, type coercion, `shape_public_tool_output` for all transports |
 | `output_profiles.py` | What the short and the full answer of each tool leave out or move to `meta` |
+| `detail_levels.py` | Which levels of `detail` each tool has, and what they add. The others mean compact |
 | `output_serialization.py` | Turns answers into plain JSON values, once for CLI, MCP and Web API |
 | `../utils/minimal_output.py` | The same answer as text, with the same fields |
 | `../bootstrap/settings.py` | Environment/MT5 config loading |
@@ -145,8 +146,9 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 - **Error codes decide the exit status of a command**: 2 if the request is wrong and would fail again, 1 for anything
   else, by the rule in `../shared/error_envelope.py`. The Web API answers 422 by the same rule. A test asks about each new
   code that sounds like a wrong request. A wrong name or value is `invalid_input` everywhere.
-- **A new tool** needs a category in `../shared/tool_categories.py`, and a place in `../shared/tool_policy.py` if it
-  changes anything.
+- **A new tool** needs a category in `../shared/tool_categories.py`, a line in `detail_levels.py` if it takes `detail`,
+  and a place in `../shared/tool_policy.py` if it changes anything. A test asks every published level whether it changes
+  the answer.
 
 ## ANTI-PATTERNS
 

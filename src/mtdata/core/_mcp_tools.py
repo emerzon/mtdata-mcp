@@ -10,7 +10,7 @@ import time
 import types
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from functools import wraps as _wraps
 from typing import (
@@ -60,6 +60,7 @@ from ..shared.tool_categories import tool_catalog_category
 from ..shared.tool_policy import MUTATING_TOOLS, WAITING_TOOLS
 from ..utils.coercion import UNPARSED_BOOL, coerce_scalar, parse_bool_like
 from ..utils.minimal_output import format_result_minimal
+from .detail_levels import meant_detail
 from .output_profiles import apply_public_output_profile
 from .output_serialization import dumps_json, sanitize_json
 from .tool_texts import advice_as_arguments
@@ -1229,7 +1230,11 @@ def _prepare_public_tool_call(
     contract_kwargs: Dict[str, Any] = {"json": json_output}
     if explicit_detail is not _REGISTRY_UNSET:
         contract_kwargs["detail"] = explicit_detail
-    return resolve_output_contract(contract_source, **contract_kwargs)
+    contract = resolve_output_contract(contract_source, **contract_kwargs)
+    detail = meant_detail(func.__name__, contract.detail)
+    if detail != contract.detail and not _update_supplied_request_model_field(func, kwargs, "detail", detail):
+        kwargs["detail"] = detail
+    return replace(contract, detail=detail)
 
 
 def _normalize_public_symbol_inputs(kwargs: Dict[str, Any]) -> None:
@@ -1266,8 +1271,10 @@ def shape_public_tool_output(
         return sanitize_json(result)
     if contract_state is None:
         contract_state = resolve_output_contract({}, detail=detail)
+    tool_name = str(tool_name or "").strip()
+    contract_state = replace(contract_state, detail=meant_detail(tool_name, contract_state.detail))
     try:
-        return _shape_answer(result, str(tool_name or "").strip(), contract_state, output_fields)
+        return _shape_answer(result, tool_name, contract_state, output_fields)
     except Exception:
         # An executed order must not look like a failure because something is wrong with its presentation.
         logger.exception("operation=%s The answer could not be shaped and is shown as it is", tool_name)

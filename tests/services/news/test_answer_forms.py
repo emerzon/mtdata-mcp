@@ -2,7 +2,10 @@
 
 import pytest
 
+from mtdata.bootstrap.tools import bootstrap_tools
+from mtdata.core.detail_levels import DETAIL_LEVELS
 from mtdata.core.output_serialization import sanitize_json
+from tests.core._levels import levels_that_count
 from tests.core.test_answer_forms import assert_all_say_the_same, forms, names_lost
 from tests.services.news._feed import headline, mt5_headline, release
 
@@ -49,6 +52,11 @@ def test_json_and_both_texts_say_the_same(full_feed, monkeypatch, capsys, call, 
     assert_all_say_the_same(answer)
     if detail == "full":
         assert names_lost(sanitize_json(raw), answer.mcp_json) == set()
+
+
+def test_every_published_level_changes_the_answer(full_feed):
+    bootstrap_tools()
+    assert levels_that_count("news") == DETAIL_LEVELS["news"].keys()
 
 
 def test_a_failed_part_is_named_in_every_form(full_feed, monkeypatch, capsys):

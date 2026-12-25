@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from ..shared.schema import (
     DenoiseSpecInput,
+    DetailLiteral,
     TimeframeLiteral,
     WordsText,
     reject_removed_field,
@@ -15,7 +16,6 @@ from ..utils.utils import validate_historical_range
 
 DEFAULT_LOOKBACK = 150
 MAX_LOOKBACK = 20_000
-PatternsDetailLiteral = Literal["compact", "standard", "summary", "full"]
 PatternModeLiteral = Literal["candlestick", "classic", "harmonic", "fractal", "elliott", "all"]
 
 
@@ -25,7 +25,7 @@ class PatternsDetectRequest(BaseModel):
     symbol: str
     timeframe: Optional[TimeframeLiteral] = None
     mode: PatternModeLiteral = "candlestick"
-    detail: PatternsDetailLiteral = "compact"
+    detail: DetailLiteral = "compact"
     lookback: Optional[int] = Field(
         None,
         ge=1,

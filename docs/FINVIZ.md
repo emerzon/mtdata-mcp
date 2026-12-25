@@ -234,7 +234,7 @@ the events themselves are in the zone `timezone`. Successful snapshots
 include UTC `data_fetched_at` and `is_realtime=false`. Compact rows keep
 canonical scheduled time, event, country/currency, impact, and parsed
 actual/forecast/previous values; raw provider text and parse diagnostics
-are in `--detail standard` or `--detail full`.
+are in `--detail full`.
 
 ---
 

@@ -31,5 +31,4 @@ PARAMETER_HELP: Final[dict[str, str]] = {
     "json": "Return structured JSON instead of default TOON text.",
     "output_fields": "Output fields to keep, as names or dotted paths, in a list or separated by commas.",
     "currency": "Currency filter or account currency code, such as USD, EUR, or GBP.",
-    "detail": "Output detail level when supported by the tool.",
 }

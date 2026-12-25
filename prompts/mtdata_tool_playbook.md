@@ -25,8 +25,8 @@ new or removed interfaces.
   agreed.
 - Use raw completed candles for structure and a fresh bid/ask for execution.
   Buy entries use ask-side geometry; sell entries use bid-side geometry.
-- Default to `detail="compact"`. Request `standard` or `full` only when the
-  extra fields can change the current decision.
+- Default to `detail="compact"`. The schema of each tool says what its other
+  levels add. Request one only when that can change the current decision.
 - Do not run optimizers, model training, broad scans, or large reports in a hot
   execution loop. Cache their conclusions and invalidate them on a new regime,
   material event, or broker-day boundary.
