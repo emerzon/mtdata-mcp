@@ -54,6 +54,19 @@ def test_better_settings_are_found_although_the_default_ones_fail_once(monkeypat
     assert "% smaller at 9 later test points than with the default settings" in choice["explanation"]
 
 
+def test_the_answer_counts_only_the_test_points_at_which_the_default_settings_worked(monkeypatch):
+    usual = Growth.forecast
+
+    def grows_by_default(self, series, horizon, seasonality, params, exog_future=None, **kwargs):
+        return usual(self, series, horizon, seasonality, {"rate": 0.001, **params}, exog_future, **kwargs)
+
+    monkeypatch.setattr(Growth, "forecast", grows_by_default)
+    _fails_at(monkeypatch, rising(monkeypatch), IN_THE_CHECK[3], only_default=True)
+    choice = tune(search_space={"rate": [0.002]})["recommendation"]
+    assert (choice["settings"], choice["beats_benchmark"]) == ("default", True)
+    assert choice["explanation"].startswith("At the same 9 test points, the errors of growth were 9")
+
+
 def test_a_test_point_at_which_all_settings_fail_does_not_end_the_search(monkeypatch):
     _fails_at(monkeypatch, rising(monkeypatch), IN_THE_CHECK[3])
     answer = tune(search_space=RATES, detail="full")

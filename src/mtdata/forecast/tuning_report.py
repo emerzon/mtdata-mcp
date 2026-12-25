@@ -263,7 +263,7 @@ def _recommendation(ranked: Sequence[Choice]) -> Dict[str, Any]:
     """Name a method only if it beats the benchmark, as a backtest does, and say which settings to use."""
     best, study = _leader(ranked)
     row = {"method": best.method, **best.versus_benchmark}
-    found = recommend(study.setup.quantity, [row], study.check_points)
+    found = recommend(study.setup.quantity, [row], len(best.check.losses))  # The default settings can miss some.
     beats = found["beats_benchmark"]
     on_settings = _against_default(study, best) if beats or len(ranked) == 1 else _settings_to_keep(ranked)
     return {
