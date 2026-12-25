@@ -112,10 +112,10 @@ def drift(monkeypatch, broker: Broker, gain: float, *, starts: float = 0.0):
     return synchronise
 
 
-@pytest.mark.parametrize("gain", [2e-4, 5e-5, -5e-5, -2e-4])
+@pytest.mark.parametrize("gain", [2.5e-4, 5e-5, -5e-5, -2.5e-4])
 @pytest.mark.parametrize("hours", [6, 1_000])
 def test_the_present_stays_right_for_days(monkeypatch, gain, hours):
-    """Servers run for weeks. A PC gains or loses 4 to 17 s a day here, and Windows corrects it every few hours or never.
+    """Servers run for weeks. A PC gains or loses 4 to 22 s a day here, and Windows corrects it every few hours or never.
     With a clock that gains time, the present was up to 10 s ahead of the broker.
     """
     broker = quoted(monkeypatch)

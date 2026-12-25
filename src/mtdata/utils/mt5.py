@@ -63,8 +63,8 @@ _CLOCK_RECHECK_SECONDS = 60.0
 _QUOTE_WATCH_SECONDS = 3.0
 _QUOTE_WATCH_POLL_SECONDS = 0.1
 _FOLLOWED_SYMBOLS = 5  # So many symbols show the present, those that were quoted last.
-# A PC clock gains or loses less than this per second, which is 26 s a day. The worst one seen lost 17.
-_PC_CLOCK_DRIFT = 0.0003
+# A PC clock gains or loses less than this per second, which is 43 s a day. The worst one seen lost 21.
+_PC_CLOCK_DRIFT = 0.0005
 # The terminal reconnects to its broker by itself, which every call notices. A new login may help if it was logged out,
 # but can block for MT5_TIMEOUT.
 _BROKER_RETRY_SECONDS = 60.0

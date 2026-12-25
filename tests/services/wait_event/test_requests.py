@@ -124,7 +124,7 @@ def test_without_a_real_watcher_a_timeframe_waits_for_the_candle_only(broker, wa
 
     answer = broker.ask(timeframe="M5", watch_for=watchers)
 
-    assert (answer["status"], broker.passed) == ("boundary_reached", pytest.approx(301.0, abs=0.1))
+    assert (answer["status"], broker.passed) == ("boundary_reached", pytest.approx(301.0, abs=0.2))
     assert "matched" not in answer
     assert not broker.reads["positions_get"]
 
