@@ -739,7 +739,7 @@ def _fetch_rates_with_warmup(  # noqa: C901
                     return None, None
                 newest = float(rates["time"].iloc[-1]) if len(rates) else None
                 ends_now = live and snapshot is None and newest is not None
-                if retry and not ends_now and not page_filled and not _reaches_the_end(newest):
+                if not ends_now and not page_filled and not _reaches_the_end(newest) and (retry or newest is not None):
                     newest = _newest_bar()  # One after the period shows that the terminal has loaded everything before it.
         except _RateDataShapeError as exc:
             return None, exc.payload

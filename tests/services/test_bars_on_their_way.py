@@ -64,12 +64,15 @@ def test_every_period_with_missing_bars_waits_for_them(terminal, period, last):
     ("2026-12-16T05:00:00Z", 1),  # The local history reaches that far.
     ("2026-12-13T12:00:00Z", 2),  # It has no bar on a weekend, but later ones.
 ])
-def test_an_older_period_does_not_wait(terminal, as_of, reads):
+@pytest.mark.parametrize("retry", [True, False])
+def test_an_older_period_does_not_wait(terminal, as_of, reads, retry):
+    """Without retry, the days off before the end once passed for bars that are missing now."""
     rows = terminal.bars["EURUSD", H1]
     clock = rows["time"] - terminal.offset(terminal.now)
     terminal.bars["EURUSD", H1] = rows[(clock < utc("2026-12-11 22:00")) | (clock >= utc("2026-12-13 22:00"))]
     began = terminal.now
-    fetch_history_frame("EURUSD", "H1", 50, as_of=as_of)
+    frame = fetch_history_frame("EURUSD", "H1", 50, as_of=as_of, retry=retry)
+    assert (frame.attrs["newest_bars_missing"], frame.attrs["warnings"]) == (None, [])
     assert terminal.now - began < 0.05
     assert len(terminal.reads) == reads
 

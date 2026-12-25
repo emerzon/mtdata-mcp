@@ -563,11 +563,13 @@ class TestFetchRatesWithWarmup(unittest.TestCase):
         )
         self.assertIsNone(err)
         self.assertEqual(result.to_dict('records'), rates)
-        requested_end = mock_from.call_args.args[2]
+        _symbol, _timeframe, requested_end, count = mock_from.call_args_list[0].args
         self.assertEqual(requested_end.date(), t2.date())
         self.assertEqual(requested_end.hour, 23)
         # Inclusive cutoff and continuation lookahead each need one extra row.
-        self.assertEqual(mock_from.call_args.args[3], 7)
+        self.assertEqual(count, 7)
+        # The bars end before the period. One more read shows whether the terminal has newer ones.
+        self.assertEqual([call.args[3] for call in mock_from.call_args_list[1:]], [1])
 
     def test_end_only_invalid(self):
         """end_datetime fails to parse (no start)."""
