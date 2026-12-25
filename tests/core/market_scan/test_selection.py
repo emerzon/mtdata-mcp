@@ -5,7 +5,7 @@ import pytest
 from mtdata.analytics import market_scan as engine
 from mtdata.core.symbols.scan import _market_scan_group_matches_query
 
-from ._market import ALL, names, rows
+from ._market import ALL, codes, names, rows
 
 
 @pytest.fixture
@@ -43,7 +43,7 @@ def test_known_symbols_are_ranked_although_others_are_unknown(broker):
     assert (answer["success"], answer["status"], answer["partial_failure"]) == (True, "partial", True)
     assert answer["missing_symbols"] == ["NOPE"] and answer["ranking_complete"] is False
     assert answer["failed_symbols"] == [{"reason": "Requested symbol not found.", "count": 1, "symbols": ["NOPE"]}]
-    assert "Requested symbol(s) not found and excluded from the scan: NOPE." in answer["warnings"]
+    assert codes(answer) == ["symbols_not_found", "ranking_incomplete"]
     strict = broker.scan(symbols="EURUSD,NOPE", allow_partial=False)
     assert (strict["success"], strict["error_code"], strict["details"]["missing_symbols"]) == (False, "missing_symbols", ["NOPE"])
     nothing = broker.scan(symbols="NOPE,NEITHER")

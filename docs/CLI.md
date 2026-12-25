@@ -665,7 +665,7 @@ mtdata-cli market_scan EURUSD,GBPUSD,USDJPY --rsi-below 35 --max-spread-pct 0.03
 
 `market_scan` and `symbols_top_markets` keep completed-bar values such as
 `close` separate from the current executable quote. When a quote is available,
-rows expose `bid`, `ask`, `mid`, and `quote_as_of`; use those fields for a live
+rows expose `bid`, `ask`, and `quote_as_of`; use those fields for a live
 mark and the bar fields for ranking and indicator context. Price-change rows
 also have `live_price_change_pct`, the change of the running bar: from the last
 completed close to the current bid. Use
@@ -676,23 +676,21 @@ market is closed, or whose last quote is older than 5 minutes, one-sided, or
 crossed; `quote_eligibility` counts them by reason. Pass
 `--quote-usable-only false` to rank them by their last quotes.
 Other rankings keep such rows by default because their scores use completed
-bars; compact rows therefore include `spread_quality` and
-`quote_usable_for_live_trading` so a crossed or otherwise unsafe live quote
-cannot look executable. A quote can be good enough for a ranking and too old for
-an order.
+bars. `quote_usable_for_live_trading` tells whether an order could use the quote:
+for all rows at once if they agree, otherwise in each row. A quote can be good
+enough for a ranking and too old for an order.
 
 Price-change rankings compare the previous completed close with the latest
-completed close over exactly one requested `timeframe` bar. Responses expose
-that window in `price_change_period`, and compact rows include the per-symbol
-completed-bar `time` and `usual_change_pct`, the mean absolute change of the 100
-bars before. `--rank-by move_vs_usual` sorts by the change in units of that mean,
-which makes calm and volatile symbols comparable. `--rank-by gap_pct` and the gap
-presets always use daily bars, including the running one: `gap_pct`, `gap_date`,
-and `gap_vs_usual`. When returned symbols do not share that timestamp, the
-response omits a single `data_as_of`, reports `data_as_of_range`, and sets
-`bar_time_alignment.comparable` and `price_change_comparable` to `false`.
-Treat those rows as separate session windows rather than one clock-aligned
-leaderboard. `price_change_pct` in `symbols_describe` is another change: from the
+completed close over exactly one requested `timeframe` bar, which opened at
+`bar_as_of`. If the bars of the ranked symbols opened at different times, each row
+has its `time` instead, `bar_rank_comparable` is `false`, and the full response has
+`bar_as_of_range` and `bar_time_alignment`. Treat those rows as separate session
+windows rather than one clock-aligned leaderboard. `usual_change_pct` is the mean
+absolute change of the 100 bars before. `--rank-by move_vs_usual` sorts by the
+change in units of that mean, which makes calm and volatile symbols comparable.
+`--rank-by gap_pct` and the gap presets always use daily bars, including the running
+one: `gap_pct`, `gap_date`, and `gap_vs_usual`.
+`price_change_pct` in `symbols_describe` is another change: from the
 broker's `session_close` to the current quote. If the broker sends no
 `session_close`, it is the broker's own `price_change`. `price_change_basis` says
 which of the two it is. Describe responses also include the live `bid`, `ask`,
@@ -707,8 +705,7 @@ reason in `failed_symbols` (`evaluation_failures` by leaderboard in
 `symbols_top_markets`), with their number and up to ten names.
 
 `symbols_list` rejects non-positive limits. `symbols_top_markets` manages large
-filtered universes itself: a partial result has `ranking_scope=partial_global` and
-`candidate_progress`. Set
+filtered universes itself: a partial result has `ranking_scope=partial_global`. Set
 `--scan-budget-seconds 0` to wait for an exact one-command global leaderboard;
 large stock catalogs can take many minutes because MT5 must activate hidden
 quotes serially. Candidate offset/limit controls remain available as advanced

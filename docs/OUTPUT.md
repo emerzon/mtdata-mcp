@@ -123,9 +123,11 @@ if it cannot be loaded. `detail=standard` adds what it learned from.
 Empty task or trading collections return the collection without a second prose
 explanation.
 
-Repeated row constants may be lifted to the response root. For example,
-`symbols_top_markets` reports a shared timeframe and data source once, while
-each row keeps its symbol, measurements, observation times, and stale flags.
+Repeated row constants may be lifted to the response root. `market_scan`,
+`symbols_top_markets`, and `market_radar` do so with the kind of the symbols and the
+state of their bars and quotes. A field is only lifted if it is equal in all rows, so
+`quote_usable_for_live_trading: true` at the root means that every quote is usable.
+Normal states, such as `bar_stale: false`, are left out.
 Compact risk, confluence, outlier, and microstructure results likewise keep the
 computed result and non-nominal quality state while omitting derivable windows,
 healthy-status legends, and duplicate aggregate values. Use `detail=full` when

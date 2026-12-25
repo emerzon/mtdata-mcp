@@ -56,6 +56,7 @@ from ...shared.schema import (
     TimeframeLiteral,
 )
 from ...shared.symbols import _alnum_upper
+from ...utils.coercion import round_significant
 from ...utils.freshness import QUOTE_STALE_SECONDS, closed_session_context
 from ...utils.market_metadata import TICK_VOLUME_SEMANTICS, TICK_VOLUME_UNIT
 from ...utils.mt5 import (
@@ -410,6 +411,10 @@ def _shown_rows(rows: Iterable[Mapping[str, Any]], *, detail: str, first: Iterab
         })
     if detail == "full":
         return shown
+    for row in shown:
+        for name in _PERCENTAGES:
+            if (value := row.get(name)) is not None:  # The spread of a coin can be 0.000125%.
+                row[name] = round(value, 4) if abs(value) >= 0.01 else round_significant(value, 3)
     names = dict.fromkeys(["symbol", *first, *_SHORT_COLUMNS])
     used = [name for name in names if any(row.get(name) is not None for row in shown)]
     return [{name: row.get(name) for name in used} for row in shown]
@@ -1136,9 +1141,7 @@ def market_scan(  # noqa: C901
             if selection.get(name):
                 out[name] = selection[name]
         if missing:
-            out.setdefault("warnings", []).append(
-                f"Requested symbol(s) not found and excluded from the scan: {', '.join(missing)}."
-            )
+            _warn(out, "symbols_not_found", f"The broker does not have these symbols: {', '.join(missing)}.")
         out.update(_market_scan_freshness_summary(
             page, include_stale_symbols=detail_mode == "full", ranked_bars=board.rows,
         ))
@@ -1202,9 +1205,10 @@ def _describe_failures(out: Dict[str, Any], board: Board, success: bool) -> None
             f"Evaluated {board.judged} symbol(s); {len(board.failures)} symbol(s) could not be evaluated. "
             "Ranking is incomplete."
         )
+        wrong_names = sum(len(out.get(name, ())) for name in ("missing_symbols", "ambiguous_symbols", "ineligible_symbols"))
         out["remediation"] = (
-            "Inspect failed_symbols and correct the symbol or history errors. "
-            "Relaxing scan filters does not repair evaluation failures."
+            "See failed_symbols for the reasons." if len(board.failures) > wrong_names
+            else "Correct the names of these symbols, or leave them out."
         )
         _warn(out, "ranking_incomplete", out["message"])
     out["success"], out["status"] = success, "partial" if success else "failed"

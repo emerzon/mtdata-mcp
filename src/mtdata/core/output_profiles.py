@@ -1250,79 +1250,80 @@ def _compact_symbol_description(payload: MutableMapping[str, Any]) -> None:
     }
 
 
-def _compact_symbols_top_markets(payload: MutableMapping[str, Any]) -> None:
-    warnings = payload.get("warnings")
-    warning_messages = {
-        " ".join(str(item.get("message") or "").lower().split())
-        for item in (warnings if isinstance(warnings, list) else [])
-        if isinstance(item, Mapping)
+# Fields of the scan tools that tell the kind or the state of a symbol, and which of their values need no mention.
+_SCAN_ROW_STATES: Dict[str, frozenset[Any]] = {
+    "group": frozenset(),
+    "asset_class": frozenset(),
+    "gap_date": frozenset(),
+    "allowed_direction": frozenset(),
+    "bar_stale": frozenset({False}),
+    "spread_quality": frozenset({"two_sided"}),
+    "quote_source_state": frozenset({"current", "unverified_stale"}),  # The freshness tells how old a quote is.
+    "quote_freshness_reason": frozenset({"live_quote", "recent_quote"}),
+    "quote_usable_for_live_trading": frozenset(),
+}
+_ONLY_IN_FULL_SCANS = frozenset({
+    "available_counts", "bar_as_of_range", "bar_time_alignment", "broker_symbol_count", "broker_symbols", "candidate_progress",
+    "count", "data_as_of_range", "gap_basis", "live_price_change_basis", "page_bar_time_alignment", "page_freshness",
+    "price_change_basis", "price_change_comparable", "price_change_period", "quote_as_of_range", "quote_rank_comparable",
+    "quote_time_alignment", "quote_usable_only", "rank_categories", "rank_order_requested", "ranking_asset_classes",
+    "ranking_basis", "ranking_policy", "requested_limit", "returned_counts", "row_key", "sampling_window", "stale_rows",
+    "summary", "tradable_symbol_count", "units", "usual_change_basis", "visible_symbols", "volume_semantics", "volume_type",
+})
+
+
+def _compact_scan(payload: MutableMapping[str, Any], *, tool_name: str) -> None:
+    """Say once what holds for all rows, and leave out what is normal, what is zero, and texts that never change."""
+    is_radar = tool_name == "market_radar"
+    rows_key = "rows" if is_radar else "data"
+    rows = [dict(row) for row in payload.get(rows_key) or ()]
+    dropped = {"quote_age_seconds", "quote_stale", "quote_usable_for_live_trading_basis"}
+    if payload.get("bar_as_of"):
+        dropped.add("time")  # It is the same for all.
+    for_all_rows = {}
+    for name, normal in _SCAN_ROW_STATES.items():
+        values = {row.get(name) for row in rows}
+        if values <= normal or values == {None}:
+            dropped.add(name)
+        # A single row that differs keeps the field in all rows. The Web UI reads the last one from each row.
+        elif len(values) == 1 < len(rows) and not (is_radar and name == "quote_usable_for_live_trading"):
+            for_all_rows[name] = values.pop()
+            dropped.add(name)
+    for row in rows:
+        _drop_keys(row, dropped)
+
+    omitted = set(_ONLY_IN_FULL_SCANS)
+    if "ranking" in payload:
+        omitted |= {"rank_by", "rank_order"}  # Its name says both.
+    elif payload.get("rank_by") == "watchlist":
+        omitted |= {"rank_order", "ranking_complete", "comparison_warning"}
+    nothing = {
+        "bar_rank_comparable": True, "rank_comparable": True, "ranking_complete": True, "stale_bar_rows": 0,
+        "unsafe_quote_rows": 0, "available_count": payload.get("universe_size"), "visible_count": payload.get("universe_size"),
     }
-    comparison_warning = " ".join(
-        str(payload.get("comparison_warning") or "").lower().split()
-    )
-    if comparison_warning and comparison_warning in warning_messages:
-        payload.pop("comparison_warning", None)
-    _drop_keys(
-        payload,
-        {
-            "bar_as_of_range",
-            "bar_time_alignment",
-            "broker_symbol_count",
-            "candidate_progress",
-            "count",
-            "data_as_of_range",
-            "live_price_change_basis",
-            "price_change_basis",
-            "quote_as_of_range",
-            "quote_time_alignment",
-            "requested_limit",
-            "row_key",
-            "sampling_window",
-            "tradable_symbol_count",
-            "units",
-            "volume_semantics",
-            "volume_type",
-        },
-    )
-    rows = payload.get("data")
-    if not isinstance(rows, list):
-        return
-    mappings = [row for row in rows if isinstance(row, Mapping)]
-    if payload.get("available_count") == payload.get("universe_size"):
-        payload.pop("available_count", None)
-    if payload.get("visible_count") == payload.get("universe_size"):
-        payload.pop("visible_count", None)
-    if payload.get("ranking_complete") is True:
-        payload.pop("ranking_complete", None)
-        payload.pop("note", None)
+    told = {warning.get("message") for warning in payload.get("warnings") or () if isinstance(warning, Mapping)}
+    if payload.get("status") == "ok" or payload.get("message") in told:
+        omitted |= {"message"}
     if payload.get("ranking_scope") == "global":
-        payload.pop("ranking_scope", None)
-    period = payload.get("price_change_period")
-    if isinstance(period, Mapping):
-        compact_period = dict(period)
-        if compact_period.get("timeframe") == payload.get("timeframe"):
-            compact_period.pop("timeframe", None)
-        if compact_period.get("bar_state") in {"closed", "completed"}:
-            compact_period.pop("bar_state", None)
-        if compact_period:
-            payload["price_change_period"] = compact_period
-        else:
-            payload.pop("price_change_period", None)
-    inferred_counts = {
-        "stale_rows": sum(bool(row.get("quote_stale") or row.get("bar_stale")) for row in mappings),
-        "stale_bar_rows": sum(row.get("bar_stale") is True for row in mappings),
-        "unsafe_quote_rows": sum(
-            row.get("quote_usable_for_live_trading") is False for row in mappings
-        ),
+        omitted |= {"ranking_scope", "note"}
+    kept = {
+        name: value for name, value in payload.items()
+        if name not in omitted and (name not in nothing or value != nothing[name])
     }
-    for key, inferred in inferred_counts.items():
-        if payload.get(key) == inferred:
-            payload.pop(key, None)
-    payload["data"] = [
-        {key: value for key, value in row.items() if (key, value) != ("spread_quality", "two_sided")}
-        if isinstance(row, Mapping) else row
-        for row in rows
-    ]
+    if not kept.keys() & {"stale_bar_rows", "unsafe_quote_rows"}:
+        kept.pop("freshness_scope", None)
+    eligibility = kept.pop("quote_eligibility", None) or {}
+    if eligibility.get("excluded_symbols"):
+        kept["quote_eligibility"] = {name: eligibility[name] for name in ("excluded_reasons", "excluded_examples")}
+    named = {name for key in ("missing_symbols", "ambiguous_symbols", "ineligible_symbols") for name in kept.get(key) or ()}
+    if failed := [group for group in kept.pop("failed_symbols", ()) if not named.issuperset(group["symbols"])]:
+        kept["failed_symbols"] = failed
+    payload.clear()
+    for name, value in kept.items():
+        if name == rows_key:
+            payload.update(for_all_rows)
+            value = rows
+        payload[name] = value
 
 
 def _compact_symbols_list(payload: MutableMapping[str, Any]) -> None:
@@ -1746,8 +1747,8 @@ def _compact_analysis_token_payload(
         _compact_temporal_payload(payload)
     elif tool_name == "symbols_describe":
         _compact_symbol_description(payload)
-    elif tool_name == "symbols_top_markets":
-        _compact_symbols_top_markets(payload)
+    elif tool_name in {"market_scan", "market_radar", "symbols_top_markets"}:
+        _compact_scan(payload, tool_name=tool_name)
     elif tool_name == "symbols_list":
         _compact_symbols_list(payload)
     elif tool_name == "outliers_detect":

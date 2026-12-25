@@ -89,15 +89,19 @@ these changes:
 
 | Field | Meaning |
 |-------|---------|
-| `price_change_pct` | The last completed bar: its close compared with the close before. `time` is when that bar opened |
+| `price_change_pct` | The last completed bar: its close compared with the close before. `bar_as_of` is when that bar opened |
 | `usual_change_pct` | The average size of the 100 changes before that one. It tells you what is much for this symbol; `--rank-by move_vs_usual` ranks by the change in relation to it |
 | `live_price_change_pct` | The running bar so far: the current bid compared with the last completed close. On `D1` that is the change of today |
 | `gap_pct` | How far the current trading day (`gap_date`) opened from the close of the day before, whatever the timeframe. Only in scans for gaps |
 
 After a break, the last completed bar can be old although nothing is missing: on a
 Monday, the last daily bar of a stock is the one of Friday. Symbols whose bars have
-different times are not strictly comparable. Then the result has no single
-`data_as_of`, but `data_as_of_range` and `bar_time_alignment.comparable=false`.
+different times are not strictly comparable. Then each row has its own `time`
+instead of one `bar_as_of`, and `bar_rank_comparable` is false.
+
+What is the same for all rows stands once above them, for example `asset_class` or
+`quote_usable_for_live_trading`. What is normal, such as fresh bars and live quotes,
+is not mentioned. `--detail full` has everything.
 
 To rank by the running bar, use `--rank-by live_price_change_pct` for gainers or
 `--rank-by abs_live_price_change_pct` for moves in both directions. Right after a
@@ -108,8 +112,8 @@ the last trade.
 Rankings by spread or live change need a quote. They leave out symbols whose market
 is closed, or whose last quote is older than 5 minutes or lacks a bid or an ask;
 `quote_eligibility` says how many and why. A scan by completed bars keeps them.
-`quote_usable_for_live_trading` in each row is stricter: it says whether an order
-could use the quote.
+`quote_usable_for_live_trading` is stricter: it says whether an order could use the
+quote.
 
 The presets `gap-up` and `gap-down` find gaps of at least the distance that the
 symbol usually moves in a day (`gap_vs_usual`). Use `--rank-by gap_pct` to see
@@ -125,12 +129,10 @@ a symbol that you never opened only when somebody asks for them. If they don't
 arrive during the scan, the symbol is in `failed_symbols`, or has `bar_stale: true`
 and ranks last; try again after a few seconds.
 
-Every response of `symbols_top_markets` includes a sequential `sampling_window`;
-multi-symbol scans use `atomic=false` and `comparable=false` to disclose that
-quotes were not captured at one instant. Completed-bar rankings separately
-report whether their bar times align. Temporary hidden-symbol activation is
-coordinated across local MTData processes, so it does not leak into concurrent
-visible-universe listings.
+The symbols are read one after another, so their quotes are not from the same
+moment. `sampling_window` in the full result of `symbols_top_markets` says when the
+scan began and ended. Temporary hidden-symbol activation is coordinated across local
+MTData processes, so it does not leak into concurrent visible-universe listings.
 
 For candidate partitions or a scan that stops at its time budget, continue with
 `--candidate-offset` set to the returned `candidate_page.next_offset`. This

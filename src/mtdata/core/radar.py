@@ -410,15 +410,8 @@ def assemble_radar_payload(
         ))
     elif missing and ordered:
         payload["partial_failure"] = True
-        warnings = list(payload.get("warnings") or [])
-        warning = (
-            "Requested symbol(s) not found and excluded from the radar: "
-            + ", ".join(missing)
-            + "."
-        )
-        if warning not in warnings:
-            warnings.append(warning)
-        payload["warnings"] = warnings
+        if not scan.get("missing_symbols"):  # Otherwise the scan has warned already.
+            payload.setdefault("warnings", []).append(f"The broker does not have these symbols: {', '.join(missing)}.")
     elif not ordered:
         payload["success"] = False
         payload["error"] = "No radar rows were available for the requested symbols."

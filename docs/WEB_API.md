@@ -279,6 +279,9 @@ Batched watchlist rows for the chart workspace. Cap is 20 symbols.
   `live_price_change_pct` and `abs_live_price_change_pct` rank by the running
   bar: from the last complete close to the current bid), `limit` (1–20).
 - A row has `bid`, `ask`, and `mid`; `last` only if the bars consist of trades.
+- What is equal in all rows stands once beside `rows`, for example
+  `quote_freshness_reason: market_closed` on weekends.
+  `quote_not_live_ready` and `quote_usable_for_live_trading` are always in the rows.
 - Unusable quotes stay in ordinary watchlists and are marked
   `quote_not_live_ready`; live-change rankings exclude them.
 
