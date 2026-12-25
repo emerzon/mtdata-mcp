@@ -10,9 +10,6 @@ export type Control = {
   'aria-describedby'?: string
 }
 
-const CONTROL_CLASS =
-  'w-full rounded border border-slate-700 bg-slate-800 px-2 py-1.5 text-sm text-slate-200 disabled:opacity-50 aria-invalid:border-amber-500'
-
 export function Field({
   label,
   note,
@@ -33,7 +30,7 @@ export function Field({
       </label>
       {children({
         id,
-        className: CONTROL_CLASS,
+        className: 'input',
         'aria-invalid': error ? true : undefined,
         'aria-describedby': noteId,
       })}

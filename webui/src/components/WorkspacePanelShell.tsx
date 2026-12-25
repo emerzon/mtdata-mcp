@@ -61,7 +61,7 @@ export function WorkspacePanelShell({
         />
       )}
       <div
-        className={`${panelClass} animate-slide-in-right`}
+        className={`${panelClass} animate-slide-in`}
         role="dialog"
         aria-modal="true"
         aria-label={label}

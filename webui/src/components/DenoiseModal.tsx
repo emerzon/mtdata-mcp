@@ -132,9 +132,9 @@ export function DenoiseModal({ open, title = 'Configure Denoising', value, onClo
 
         <div className="space-y-3">
           <label className="flex flex-col gap-1">
-            <span className="label">Method</span>
+            <span className="text-xs text-slate-400">Method</span>
             <select
-              className="select"
+              className="input"
               value={method}
               onChange={e => {
                 const next = e.target.value
@@ -173,7 +173,7 @@ export function DenoiseModal({ open, title = 'Configure Denoising', value, onClo
                 {(showAdvanced || incompatibleMode) && (
                   <div className="grid grid-cols-2 gap-3 px-3 pb-3">
                     <label className="flex flex-col gap-1">
-                      <span className="label">Columns</span>
+                      <span className="text-xs text-slate-400">Columns</span>
                       <input
                         className="input"
                         value={columns}
@@ -183,15 +183,15 @@ export function DenoiseModal({ open, title = 'Configure Denoising', value, onClo
                       <span className="text-xs text-slate-400">Comma separated (default: close)</span>
                     </label>
                     <label className="flex flex-col gap-1">
-                      <span className="label">When</span>
-                      <select className="select" value={when} onChange={e => setWhen(e.target.value as 'pre_ti' | 'post_ti')}>
+                      <span className="text-xs text-slate-400">When</span>
+                      <select className="input" value={when} onChange={e => setWhen(e.target.value as 'pre_ti' | 'post_ti')}>
                         <option value="pre_ti">pre_ti</option>
                         <option value="post_ti">post_ti</option>
                       </select>
                     </label>
                     <label className="flex flex-col gap-1">
-                      <span className="label">Causality</span>
-                      <select className="select" value={incompatibleMode ? '' : causality ?? ''} onChange={e => setExplicitMode(e.target.value as 'zero_phase' | 'causal')}>
+                      <span className="text-xs text-slate-400">Causality</span>
+                      <select className="input" value={incompatibleMode ? '' : causality ?? ''} onChange={e => setExplicitMode(e.target.value as 'zero_phase' | 'causal')}>
                         {(!causality || incompatibleMode) && <option value="" disabled>Choose causality</option>}
                         {modes.map(mode => <option key={mode} value={mode}>{mode}</option>)}
                       </select>
@@ -199,11 +199,11 @@ export function DenoiseModal({ open, title = 'Configure Denoising', value, onClo
                     </label>
                     <label className="flex items-center gap-2">
                       <input type="checkbox" checked={keepOriginal} onChange={e => setKeepOriginal(e.target.checked)} />
-                      <span className="label">Keep original columns</span>
+                      <span className="text-xs text-slate-400">Keep original columns</span>
                     </label>
                     {keepOriginal && (
                       <label className="flex flex-col gap-1">
-                        <span className="label">Filtered column suffix</span>
+                        <span className="text-xs text-slate-400">Filtered column suffix</span>
                         <input className="input" value={suffix} onChange={e => setSuffix(e.target.value)} placeholder="_dn" />
                       </label>
                     )}
