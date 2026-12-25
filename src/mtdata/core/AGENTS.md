@@ -98,7 +98,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | File | Purpose |
 |------|---------|
 | `_mcp_instance.py` | Singleton MCP server instance |
-| `_mcp_server.py` | The server class: hands a tool the arguments that the client sent, and refuses unknown names |
+| `_mcp_server.py` | The server class: hands a tool the arguments that the client sent, refuses unknown names, and starts no call that was cancelled before it began |
 | `_mcp_http.py` | The server over HTTP: addresses, token, accepted hosts, idle sessions |
 | `_mcp_tools.py` | Tool registration decorator, type coercion, `shape_public_tool_output` for all transports |
 | `output_profiles.py` | What the short and the full answer of each tool leave out or move to `meta` |
@@ -116,7 +116,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `../shared/execution_logging.py` | Execution/query logging |
 | `../shared/output_contract.py` | Transport-independent output detail and pagination |
 | `../shared/runtime_metadata.py` | Source provenance and runtime timezone metadata |
-| `../shared/request_context.py` | The identifier of a request, and whether its client still waits for the answer |
+| `../shared/request_context.py` | The identifier of a request, how long it has waited, and whether its client still waits for the answer |
 | `../shared/symbol_catalog.py` | Pure symbol classification, matching, and ranking |
 | `../shared/market_sessions.py` | Hours, holidays, and half days of the stock exchanges, from `exchange_calendars` |
 | `../analytics/requests.py` | Validated analytics inputs |
@@ -146,7 +146,10 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
   else, by the rule in `../shared/error_envelope.py`. The Web API answers 422 by the same rule. A test asks about each new
   code that sounds like a wrong request. A wrong name or value is `invalid_input` everywhere.
 - **A new tool** needs a category in `../shared/tool_categories.py`, and a place in `../shared/tool_policy.py` if it
-  changes anything.
+  changes anything, or if it has to answer while analyses occupy all threads.
+- **MetaTrader's package stops the whole process** while it waits: the event loop, all other threads, and all time
+  limits. Tests of what happens meanwhile let the made-up terminal wait with `ctypes.PyDLL("kernel32").Sleep`, which does
+  the same. `time.sleep` and events let others run, so such tests pass although the real case fails.
 
 ## ANTI-PATTERNS
 

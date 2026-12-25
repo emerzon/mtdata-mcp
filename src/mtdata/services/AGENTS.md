@@ -27,5 +27,6 @@ Thin service layer for external data sources. No business logic — data retriev
 ## ANTI-PATTERNS
 
 - **Never** add business logic (forecasting, pattern detection, etc.) to service files — they are pure data access.
+- **Never** hand out texts of others, such as headlines, without `utils/security.py`, which drops what nobody can see.
 - **Never** call MT5 API functions outside `data_service/` or `utils/mt5.py` — centralize connection management.
 - `data_service/` is the MT5 history gateway — when modifying, ensure MT5 connection guards are preserved.
