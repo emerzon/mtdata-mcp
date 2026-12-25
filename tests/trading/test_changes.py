@@ -139,6 +139,9 @@ def test_a_new_stop_inside_the_spread_is_named(broker):
     ticket = position(broker)
     assert "stop_within_spread" in codes(modify(ticket, stop_loss=1.09995))
     assert "stop_within_spread" not in codes(modify(ticket, take_profit=1.13))
+    waiting = order(broker)
+    for price, warned in ((1.0852, False), (1.0851, True)):  # The stop stays, and the entry comes close to it.
+        assert ("stop_within_spread" in codes(modify(waiting, price=price))) is warned
 
 
 def test_a_price_that_is_rounded_is_shown(monkeypatch):

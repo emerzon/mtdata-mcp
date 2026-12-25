@@ -215,10 +215,18 @@ def _what_became_of_it(
 ) -> Dict[str, Any]:
     """Say why there is nothing to change: closed, cancelled, filled, or never known."""
     sent = {name: answer[name] for name in ("order_sent", *_REPLY_FIELDS) if name in answer}
-    try:
-        found = explain_missing(kind) if explain_missing else answer
-    except EndCall as end:
-        found = end.answer
+
+    def look(kind: str) -> Dict[str, Any]:
+        try:
+            return explain_missing(kind) if explain_missing else answer
+        except EndCall as end:
+            return end.answer
+
+    found = look(kind)
+    if kind == "orders" and found.get("error_code") == "order_already_filled":
+        ended = look("positions")
+        if ended.get("result") == "already_closed":  # The position that it has opened is gone by now, too.
+            found = {**ended, "message": f"{found['error']} {ended['message']}"}
     if found.get("success") is True:  # It ended, which is fine for a close, but not for a change.
         text = found["message"]
         found = {

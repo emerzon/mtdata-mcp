@@ -115,6 +115,26 @@ def test_a_change_that_comes_too_late_is_not_blamed_on_the_order(broker, change,
     assert words in answer["error"] and broker.now == start
 
 
+def test_an_order_whose_position_is_closed_by_now_is_not_called_a_position(broker):
+    """'Of a position, only stop_loss and take_profit can be changed.', for one that its stop had closed already."""
+    ticket = order(broker)
+    broker.meanwhile(lambda: (broker.fill(ticket), broker.hit_stop(ticket)))
+    for request, sent in (({"stop_loss": 1.08}, True), ({"price": 1.08}, False)):
+        answer = modify(ticket, **request)
+        assert (answer["success"], answer["error_code"], answer["order_sent"]) == (False, "position_closed", sent)
+        assert f"Order {ticket} (BUY_LIMIT EURUSD) was filled at" in answer["error"]
+        assert f"Position {ticket} (long EURUSD) was closed at" in answer["error"]
+
+
+def test_the_risk_is_that_of_what_others_have_left_of_the_position(broker):
+    ticket = position(broker)
+    broker.on_send = lambda _request: (setattr(broker, "on_send", None), broker.execute({
+        "action": broker.TRADE_ACTION_DEAL, "symbol": "EURUSD", "volume": 0.06, "type": SELL, "type_filling": 1, "position": ticket,
+    }))
+    answer = modify(ticket, stop_loss=1.097)
+    assert (answer["volume"], answer["risk_to_stop"]["after"]) == (0.04, 12.0) and broker.book[0][1] == 0.04
+
+
 def test_a_position_that_is_stopped_out_during_the_change_is_named(broker):
     ticket = position(broker)
     broker.on_send = lambda _request: broker.hit_stop(ticket)

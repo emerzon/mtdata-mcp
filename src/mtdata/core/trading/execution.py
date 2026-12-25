@@ -447,6 +447,8 @@ def _outcome(mt5: Any, change: _Change, reply: Any, last_error: Any) -> Dict[str
     if readable and row is None:  # trade_modify says what has become of it.
         scope = "positions" if change.kind == "positions" else "pending_orders"
         return {**validation.ticket_not_found_error(ticket, checked_scopes=[scope]), **tail}
+    if row is not None and change.kind == "positions":
+        change.volume = validation._safe_float_attr(row, "volume")  # Others can have closed a part.
     if row is not None and change.kind == "orders" and row.type != change.row.type:
         limit = change.after["stop_limit_price"]
         problem: Dict[str, Any] = {"success": False, "error": _as_limit_order(row), "error_code": "order_changed"}

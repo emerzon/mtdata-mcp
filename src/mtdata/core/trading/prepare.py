@@ -613,7 +613,8 @@ def check_stop_and_target(
     elif sl is not None:
         _check_distance(plan, "invalid_stop_loss", "stop_loss", sl, closes_at, name, -sign)
         distance = sign * (closes_at - sl)
-        if spread is not None and plan.is_new("stop_loss") and 0 < distance <= spread + _tolerance(plan):
+        # The entry of a waiting order can come close to a stop that stays, too.
+        if spread is not None and (plan.pending or plan.is_new("stop_loss")) and 0 < distance <= spread + _tolerance(plan):
             digits = validation._safe_int_attr(plan.info, "digits", 5)
             plan.warn("stop_within_spread", (
                 f"The stop lies {distance:.{digits}f} from the {name}, and the spread is {spread:.{digits}f}, so "
