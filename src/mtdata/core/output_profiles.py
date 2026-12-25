@@ -685,8 +685,7 @@ def _compact_catalog_payload(
         item = {
             key: value
             for key, value in row.items()
-            if value not in (None, "", [], {})
-            and key not in {"requires_causality_opt_in", "unavailable_reason"}
+            if key != "unavailable_reason" and value not in (None, "", [], {})
         }
         available = item.pop("available", row.get("available"))
         if available is False:

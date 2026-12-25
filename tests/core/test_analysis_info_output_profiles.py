@@ -146,27 +146,15 @@ def test_catalog_compact_keeps_core_pagination_when_complete() -> None:
     }
 
 
-def test_denoise_catalog_omits_default_filters_and_derived_flags() -> None:
+def test_denoise_catalog_omits_default_filters() -> None:
     payload = {
         "success": True,
         "detail": "compact",
         "available_only": False,
         "causality": None,
         "core_only": False,
-        "columns": [
-            "method",
-            "available",
-            "causality",
-            "requires_causality_opt_in",
-        ],
-        "methods": [
-            {
-                "method": "kalman",
-                "available": True,
-                "causality": ["causal", "zero_phase"],
-                "requires_causality_opt_in": False,
-            }
-        ],
+        "columns": ["method", "available", "causality"],
+        "methods": [{"method": "kalman", "available": True, "causality": ["causal", "zero_phase"]}],
         "describe_hint": "Use denoise_describe(method) for defaults.",
         "list_all_hint": "Pass limit=20 to list every method.",
     }
