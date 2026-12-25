@@ -29,7 +29,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `market_snapshot.py` | — | Unified market snapshot tools |
 | `market_status.py` | — | Market/session status tools |
 | `options.py`, `options_use_cases.py` | — | Options tools and checks of their input; which contracts to show and how good the quotes are |
-| `symbols/` | — | Symbol listing/search/scan tools |
+| `symbols/` | — | Symbol listing/search/scan tools; `analytics/market_scan.py` reads and ranks the symbols |
 | `labels.py` | 1438 | Labeling tools |
 | `pivot.py` | 655 | Pivot, support/resistance and confluence tools |
 | `volume_profile.py` | — | Volume profile tools |

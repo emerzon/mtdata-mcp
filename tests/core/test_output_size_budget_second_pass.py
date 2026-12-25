@@ -21,26 +21,21 @@ def test_compact_top_markets_hoists_constants_and_keeps_safety_state() -> None:
             {
                 "symbol": symbol,
                 "rank": index + 1,
-                "timeframe": "H1",
-                "data_source": "mt5",
                 "bid": 1.10 + index,
                 "ask": 1.12 + index,
-                "mid": 1.11 + index,
                 "spread_pips": 2.0,
-                "spread_valid": True,
                 "spread_quality": "two_sided",
                 "quote_as_of": f"2026-08-29T12:0{index}:00Z",
-                "freshness": "fresh quote within the accepted threshold",
-                "data_stale": index == 2,
+                "quote_stale": index == 2,
                 "time": f"2026-08-29T11:0{index}:00Z",
-                "bar_freshness": "latest completed bar",
                 "bar_stale": False,
                 "price_change_pct": 0.5 - index,
-                "volume": 1_000 + index,
+                "tick_volume": 1_000 + index,
             }
         )
     raw = {
         "success": True,
+        "timeframe": "H1",
         "universe_size": 3,
         "data": rows,
         "available_count": 3,
@@ -80,16 +75,11 @@ def test_compact_top_markets_hoists_constants_and_keeps_safety_state() -> None:
         raw, tool_name="symbols_top_markets", detail="compact"
     )
 
-    assert compact["timeframe"] == "H1"
-    assert compact["data_source"] == "mt5"
     assert compact["warnings"] == [warning]
-    assert compact["data"][2]["data_stale"] is True
+    assert compact["data"][2]["quote_stale"] is True
     assert compact["data"][2]["quote_as_of"] == "2026-08-29T12:02:00Z"
     assert compact["data"][0]["bar_stale"] is False
-    assert all(
-        "timeframe" not in row and "data_source" not in row for row in compact["data"]
-    )
-    assert all("mid" not in row and "freshness" not in row for row in compact["data"])
+    assert all("spread_quality" not in row for row in compact["data"])
     assert "comparison_warning" not in compact
     assert compact["price_change_period"] == {"bars": 1}
     assert {

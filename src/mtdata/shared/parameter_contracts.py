@@ -21,7 +21,7 @@ PARAMETER_HELP: Final[dict[str, str]] = {
     "min_tick_volume": "Minimum tick-volume filter.",
     "rsi_below": "Filter to symbols with RSI below this threshold.",
     "rsi_above": "Filter to symbols with RSI above this threshold.",
-    "price_vs_sma": "Filter by price position versus SMA: above, below, or any.",
+    "price_vs_sma": "Keep symbols whose last complete close is above or below the average of sma_period bars.",
     "strategy": "Backtest strategy to run.",
     "position_mode": "Trade direction mode for generated strategy positions.",
     "status_filter": "Task status filter: pending, running, completed, failed, or cancelled.",

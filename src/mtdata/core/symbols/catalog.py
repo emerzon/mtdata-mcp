@@ -51,13 +51,15 @@ from mtdata.shared.symbol_catalog import (
     market_watch_visibility,
 )
 from mtdata.shared.symbol_catalog import _extract_group_path as _extract_group_path_util
-from mtdata.utils.coercion import coerce_optional_bool, exact_integer
+from mtdata.utils.coercion import coerce_optional_bool, exact_integer, finite_real
 from mtdata.utils.symbol import symbol_suggestions_from_gateway
 
+from ...analytics.market_scan import quote_age_fields, return_pct
 from ...shared.constants import (
     BROKER_VOLUME_UNIT,
     DEFAULT_ROW_LIMIT,
 )
+from ...shared.market_units import forex_points_per_pip
 from ...shared.schema import (
     DetailLiteral,
 )
@@ -70,6 +72,7 @@ from ...utils.mt5 import (
     ensure_mt5_connection_or_raise,
     mt5,
     resolve_broker_symbol_name,
+    symbol_path,
     symbol_price_digits_optional,
 )
 from ...utils.mt5_enums import (
@@ -94,16 +97,12 @@ from ...utils.time import (
 from ...utils.utils import _table_from_rows
 from .._mcp_instance import mcp
 from ..mt5_gateway import create_mt5_gateway
-from .scan import (
-    _MARKET_SCAN_STALE_QUOTE_SECONDS,
-    _market_scan_float,
-    _market_scan_points_per_pip,
-    _market_scan_round,
-    _quote_staleness_fields,
-    _scan_return_pct,
-)
 
 logger = logging.getLogger("mtdata.core.symbols")
+
+def _rounded(value: Any, digits: Optional[int]) -> Any:
+    return value if value is None or digits is None else round(float(value), digits)
+
 
 def _nonempty_symbol_string(value: Any) -> Optional[str]:
     if value is None:
@@ -1106,7 +1105,7 @@ def symbols_describe(  # noqa: C901
                 if isinstance(value, str):
                     value = _clean_broker_text(value)
                 if attr in _SYMBOL_DESCRIBE_PRICE_FIELDS:
-                    value = _market_scan_float(value)
+                    value = finite_real(value)
                 symbol_data[attr] = value
 
                 if attr == "filling_mode":
@@ -1154,7 +1153,6 @@ def symbols_describe(  # noqa: C901
                 mt5_gateway,
                 resolved_symbol,
                 now_epoch=tick_query_epoch,
-                stale_after_seconds=_MARKET_SCAN_STALE_QUOTE_SECONDS,
             )
             resolved_tick_epoch = tick_epoch(resolved_tick)
             digits = symbol_price_digits_optional(symbol_info)
@@ -1169,7 +1167,7 @@ def symbols_describe(  # noqa: C901
                     symbol_data["time_epoch"] = quote_epoch
                 symbol_data["time"] = time_formatter(quote_epoch)
                 symbol_data.update(
-                    _quote_staleness_fields(
+                    quote_age_fields(
                         quote_epoch,
                         symbol=resolved_symbol,
                         symbol_info=symbol_info,
@@ -1188,8 +1186,8 @@ def symbols_describe(  # noqa: C901
             else:
                 symbol_data["quote_status"] = "available"
                 symbol_data.update(quote_source)
-                point = _market_scan_float(getattr(symbol_info, "point", None))
-                tick_size = _market_scan_float(
+                point = finite_real(getattr(symbol_info, "point", None))
+                tick_size = finite_real(
                     getattr(symbol_info, "trade_tick_size", None)
                 )
                 bid = positive_quote_value(tick_value(resolved_tick, "bid"))
@@ -1201,10 +1199,8 @@ def symbols_describe(  # noqa: C901
                     refreshed_price, refreshed_price_field = bid, "bid"
                 elif last is not None:
                     refreshed_price, refreshed_price_field = last, "last"
-                points_per_pip = _market_scan_points_per_pip(
-                    symbol_info,
-                    point=point or 0.0,
-                    digits=digits or 0,
+                points_per_pip = forex_points_per_pip(
+                    resolved_symbol, path=symbol_path(symbol_info), point=point or 0.0, digits=digits or 0,
                 )
                 spread_metrics = compute_spread_metrics(
                     bid,
@@ -1214,11 +1210,11 @@ def symbols_describe(  # noqa: C901
                     tick_size=tick_size,
                 )
                 if bid is not None and bid > 0:
-                    symbol_data["bid"] = _market_scan_round(bid, digits=digits)
+                    symbol_data["bid"] = _rounded(bid, digits)
                 if ask is not None and ask > 0:
-                    symbol_data["ask"] = _market_scan_round(ask, digits=digits)
+                    symbol_data["ask"] = _rounded(ask, digits)
                 if last is not None and last > 0:
-                    symbol_data["last"] = _market_scan_round(last, digits=digits)
+                    symbol_data["last"] = _rounded(last, digits)
                 for field, precision in (
                     ("mid", digits + 1 if digits is not None else None),
                     ("spread", digits),
@@ -1228,7 +1224,7 @@ def symbols_describe(  # noqa: C901
                 ):
                     value = spread_metrics.get(field)
                     if value is not None:
-                        symbol_data[field] = _market_scan_round(value, digits=precision)
+                        symbol_data[field] = _rounded(value, precision)
                 symbol_data["spread_valid"] = bool(spread_metrics["spread_valid"])
                 symbol_data["spread_quality"] = spread_metrics["spread_quality"]
                 enforce_quote_execution_readiness(
@@ -1238,19 +1234,19 @@ def symbols_describe(  # noqa: C901
                     quote_source_conflict=symbol_data.get("quote_source_conflict"),
                 )
 
-            price_change_value = _market_scan_float(symbol_data.pop("price_change", None))
-            reported_pct = _market_scan_float(symbol_data.pop("price_change_pct", None))
+            price_change_value = finite_real(symbol_data.pop("price_change", None))
+            reported_pct = finite_real(symbol_data.pop("price_change_pct", None))
             if price_change_value is None:
                 price_change_value = reported_pct
             # session_close is the prior close. Pairing it with this session's
             # open would give a backwards return, not a current price change.
             previous_close = positive_quote_value(symbol_data.get("session_close"))
             refreshed_pct = (
-                _scan_return_pct(refreshed_price, previous_close)
+                return_pct(refreshed_price, previous_close)
                 if refreshed_price is not None and previous_close is not None else None
             )
             if refreshed_pct is not None:
-                symbol_data["price_change_pct"] = _market_scan_round(refreshed_pct, digits=6)
+                symbol_data["price_change_pct"] = _rounded(refreshed_pct, 6)
                 symbol_data["price_change_pct_unit"] = "percent (1.0 = 1%)"
                 symbol_data["price_change_basis"] = (
                     "previous_trading_day_close_to_refreshed_quote"
@@ -1267,10 +1263,7 @@ def symbols_describe(  # noqa: C901
                     "end": "current_quote",
                 }
             elif price_change_value is not None:
-                symbol_data["price_change_pct"] = _market_scan_round(
-                    price_change_value,
-                    digits=6,
-                )
+                symbol_data["price_change_pct"] = _rounded(price_change_value, 6)
                 symbol_data["price_change_pct_unit"] = "percent (1.0 = 1%)"
                 symbol_data["price_change_basis"] = "broker_reported_price_change"
                 if previous_close is not None:
@@ -1284,7 +1277,7 @@ def symbols_describe(  # noqa: C901
                 }
             for field in _SYMBOL_DESCRIBE_PRICE_FIELDS:
                 if field in symbol_data:
-                    symbol_data[field] = _market_scan_round(symbol_data[field], digits=digits)
+                    symbol_data[field] = _rounded(symbol_data[field], digits)
 
             spread_is_floating = coerce_optional_bool(symbol_data.pop("spread_float", None))
             if spread_is_floating is not None:

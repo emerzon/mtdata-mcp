@@ -555,7 +555,7 @@ def test_tools_catalog_publishes_enforced_numeric_lower_bounds():
         ("cointegration_test", "min_overlap"): 2,
         ("indicators_list", "offset"): 0,
         ("labels_triple_barrier", "horizon"): 1,
-        ("market_scan", "lookback"): 2,
+        ("market_scan", "rsi_length"): 1,
         ("outliers_detect", "lookback"): 20,
         ("seasonality_detect", "lookback"): 31,
         ("stationarity_test", "lookback"): 20,

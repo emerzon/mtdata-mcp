@@ -65,35 +65,65 @@ in `price_currency`.
 # Rank the current watchlist by spread, volume, and recent change
 mtdata-cli symbols_top_markets --rank-by all --limit 5 --timeframe H1 --json
 
+# Unusual moves: a calm pair that moves far more than usual comes before a coin that always moves a lot
+mtdata-cli symbols_top_markets --rank-by move_vs_usual --json
+
 # Exact global stock top-N; this can take many minutes on a large broker catalog
 mtdata-cli symbols_top_markets --rank-by spread --universe all --category stocks --limit 5 --scan-budget-seconds 0 --json
 
 # Scan visible majors: strong RSI and price above its average
-mtdata-cli market_scan --group "Forex\\Majors" --rsi-above 60 --price-vs-sma above --sma-period 20 --timeframe H1 --lookback 120 --json
+mtdata-cli market_scan --group "Forex\\Majors" --rsi-above 60 --price-vs-sma above --sma-period 20 --timeframe H1 --json
+
+# Symbols that opened today far above yesterday's close
+mtdata-cli market_scan --preset gap-up --json
 
 # Compact watchlist (max 20 names; unusable quotes stay visible)
 mtdata-cli market_radar --symbols EURUSD,GBPUSD,XAUUSD --timeframe H1 --json
 ```
 
-`symbols_top_markets` ranks. `market_scan` **filters** (spread caps, RSI
-bands, and similar). Price-change ranks compare the previous completed close
-with the latest completed close over exactly one requested timeframe bar.
-Each compact row includes that bar's `time` and `live_price_change_pct`: how far
-the running bar has come since, from the last completed close to the current bid.
-On `D1` that is the change of today. Most brokers build bars from bid prices, so a
-wide spread doesn't look like a rise; bars built from trades are compared with the
-last trade. To rank by the running bar, use `--rank-by live_price_change_pct` for
-gainers or `--rank-by abs_live_price_change_pct` for moves in both directions. Right
-after a new bar has begun, these changes are small. Those live modes
-exclude quotes that are not usable for live trading by default. A mixed-session
-result omits a single `data_as_of` and exposes `data_as_of_range` plus
-`bar_time_alignment.comparable=false`.
+`symbols_top_markets` ranks. `market_scan` also **filters** (spread caps, RSI
+bands, and similar). Both rank by the size of `price_change_pct` unless you choose
+another ranking. The rows show these changes:
 
-Large `symbols_top_markets --universe all` requests use a 30-second sampling
-budget by default. A budget-limited response is successful but explicitly
-partial: check `ranking_complete`, `ranking_scope`, and `candidate_progress`
-before acting on it. Pass `--scan-budget-seconds 0` for an exact global result
-in one invocation. Every response includes a sequential `sampling_window`;
+| Field | Meaning |
+|-------|---------|
+| `price_change_pct` | The last completed bar: its close compared with the close before. `time` is when that bar opened |
+| `usual_change_pct` | The average size of the 100 changes before that one. It tells you what is much for this symbol; `--rank-by move_vs_usual` ranks by the change in relation to it |
+| `live_price_change_pct` | The running bar so far: the current bid compared with the last completed close. On `D1` that is the change of today |
+| `gap_pct` | How far the current trading day (`gap_date`) opened from the close of the day before, whatever the timeframe. Only in scans for gaps |
+
+After a break, the last completed bar can be old although nothing is missing: on a
+Monday, the last daily bar of a stock is the one of Friday. Symbols whose bars have
+different times are not strictly comparable. Then the result has no single
+`data_as_of`, but `data_as_of_range` and `bar_time_alignment.comparable=false`.
+
+To rank by the running bar, use `--rank-by live_price_change_pct` for gainers or
+`--rank-by abs_live_price_change_pct` for moves in both directions. Right after a
+new bar has begun, these changes are small. Most brokers build bars from bid prices,
+so a wide spread doesn't look like a rise; bars built from trades are compared with
+the last trade.
+
+Rankings by spread or live change need a quote. They leave out symbols whose market
+is closed, or whose last quote is older than 5 minutes or lacks a bid or an ask;
+`quote_eligibility` says how many and why. A scan by completed bars keeps them.
+`quote_usable_for_live_trading` in each row is stricter: it says whether an order
+could use the quote.
+
+The presets `gap-up` and `gap-down` find gaps of at least the distance that the
+symbol usually moves in a day (`gap_vs_usual`). Use `--rank-by gap_pct` to see
+smaller ones. No preset has a limit for `tick_volume`. The rows show it, so that you
+can judge whether a symbol is too quiet, or set `--min-tick-volume`.
+
+Both tools stop after 30 seconds. A result that was cut off is successful but
+partial: check `ranking_complete` and `scan_status` before acting on it.
+`market_scan` lists the symbols that it didn't reach in `unscanned_symbols`,
+`symbols_top_markets` says where to go on in `candidate_page`. Pass
+`--scan-budget-seconds 0` to wait for all symbols. MetaTrader downloads the bars of
+a symbol that you never opened only when somebody asks for them. If they don't
+arrive during the scan, the symbol is in `failed_symbols`, or has `bar_stale: true`
+and ranks last; try again after a few seconds.
+
+Every response of `symbols_top_markets` includes a sequential `sampling_window`;
 multi-symbol scans use `atomic=false` and `comparable=false` to disclose that
 quotes were not captured at one instant. Completed-bar rankings separately
 report whether their bar times align. Temporary hidden-symbol activation is
@@ -204,8 +234,8 @@ pre-trade gate must fail if any requested name is omitted. `market_scan` also
 tracks history and analysis failures in `failed_symbols`, sets
 `ranking_complete=false`, and reports `partial_failure=true`. With
 `allow_partial=false`, any such failure fails the scan. If no symbols can be
-evaluated, the scan fails regardless of this setting; ordinary filter exclusions
-remain successful no-match results. Statistical tools
+evaluated, the scan fails regardless of this setting. A symbol that a filter stops,
+or that has no usable quote for a ranking by quotes, is no failure. Statistical tools
 such as `correlation_matrix` remain fail-closed unless you opt in.
 
 ---

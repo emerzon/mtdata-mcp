@@ -570,19 +570,22 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "gap-up, or gap-down. Explicit filter flags override preset defaults."
     ),
     ("market_scan", "rank_by"): (
-        "Ranking metric. Default abs_price_change_pct is the change of the last complete bar. "
-        "Use abs_live_price_change_pct for the running bar: the bid against the last complete close. "
-        "market_scan is the filtered screener; symbols_top_markets is the unfiltered "
-        "leaderboard; market_radar is a named-watchlist quote board."
+        "Ranking metric. Default abs_price_change_pct is the change of the last complete bar. move_vs_usual compares its "
+        "size with the 100 bars before, so that calm and volatile symbols can be compared. "
+        "abs_live_price_change_pct is the change of the running bar: the bid against the last complete close."
     ),
     ("market_scan", "rank_order"): (
         "Sort direction for ranked rows: auto, asc/ascending, or desc/descending. "
         "Auto keeps tight spreads and oversold RSI ascending; most other ranks descending."
     ),
     ("market_scan", "quote_usable_only"): (
-        "Exclude quotes that are stale, future-dated, inverted, or one-sided. "
-        "Defaults to true for spread rankings and the tight-spread preset."
+        "Leave out symbols whose market is closed, or whose last quote is older than 5 minutes, ahead of the clock, "
+        "or without a bid or an ask. Defaults to true for rankings by spread or live change and the tight-spread preset."
     ),
+    ("market_scan", "scan_budget_seconds"): (
+        "Most seconds to scan. After that, the answer names the symbols that were not reached. 0 waits for all."
+    ),
+    ("market_scan", "rsi_length"): "Bars of the RSI. Each symbol needs 25 times as many to settle.",
     ("outliers_detect", "score_fields"): (
         "Comma-separated candle features to score: return, volume, and/or range."
     ),
@@ -690,12 +693,9 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ),
     ("symbols_list", "limit"): "Max symbols or groups to return.",
     ("symbols_top_markets", "rank_by"): (
-        "Leaderboard to compute: abs_price_change_pct (default), all, "
-        "spread/spread_pct, tick_volume, price_change/price_change_pct, "
-        "or abs_price_change/abs_price_change_pct. Row time follows data_source: "
-        "live_tick (quote time) for spread rankings, otherwise the selected "
-        "timeframe's completed-bar time. Use market_scan to filter the universe; "
-        "use market_radar for a named watchlist."
+        "Leaderboard: abs_price_change_pct (default), price_change_pct, move_vs_usual (size of the change compared with "
+        "the 100 bars before), live_price_change_pct or abs_live_price_change_pct (the running bar), tick_volume, "
+        "spread_pct, or all for four of them."
     ),
     ("symbols_top_markets", "limit"): (
         "Max symbols for the selected ranking; per leaderboard when rank_by=all."
@@ -728,8 +728,7 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "timeouts can stop before candidate_limit. Keep the same universe and filters."
     ),
     ("symbols_top_markets", "scan_budget_seconds"): (
-        "Wall-clock budget for global candidate sampling (default 30 seconds). "
-        "Use 0 to wait for the exact full-universe leaderboard."
+        "Most seconds to scan. After that, the answer is marked as partial. 0 waits for all symbols."
     ),
     ("trade_modify", "stop_loss"): (
         "New stop-loss price. Omit to leave the existing stop unchanged; use "

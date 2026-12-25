@@ -54,7 +54,7 @@ def test_every_page_has_a_short_usage_line_and_one_spelling_of_each_option(comma
 
 @pytest.mark.parametrize(("command", "usage", "first"), [
     ("forecast_backtest_run", "(SYMBOL | --symbol SYMBOL)", ["symbol", "timeframe", "methods", "horizon", "lookback"]),
-    ("market_scan", "[SYMBOL ...]", ["symbols", "group", "timeframe", "lookback"]),
+    ("market_scan", "[SYMBOL ...]", ["symbols", "group", "timeframe", "preset"]),
     ("trade_place", "(SYMBOL | --symbol SYMBOL) --volume VOLUME --order-type ORDER_TYPE", ["symbol", "volume", "order-type"]),
     ("trade_modify", "--ticket TICKET", ["ticket"]),
 ])

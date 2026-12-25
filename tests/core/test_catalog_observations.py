@@ -3,7 +3,7 @@ from inspect import unwrap
 import pytest
 
 from mtdata.core import denoise, forecast, indicators, tools
-from mtdata.core.symbols import catalog, scan
+from mtdata.core.symbols import catalog
 
 
 @pytest.mark.parametrize("field, value", [
@@ -73,24 +73,10 @@ def test_denoise_catalog_outage_is_distinct_from_an_empty_catalog(monkeypatch):
     assert unwrap(denoise.denoise_describe)("ema")["error_code"] == "denoise_catalog_error"
 
 
-@pytest.mark.parametrize("tool, field", [
-    (catalog.symbols_list, "limit"), (catalog.symbols_list, "offset"),
-    (scan.symbols_top_markets, "candidate_offset"), (scan.symbols_top_markets, "candidate_limit"),
-    (scan.symbols_top_markets, "limit"), (scan.market_scan, "limit"), (scan.market_scan, "offset"),
-])
-def test_invalid_symbol_pages_fail_before_broker_access(monkeypatch, tool, field):
-    for module in (catalog, scan):
-        monkeypatch.setattr(module, "create_mt5_gateway", lambda **kw: pytest.fail("unexpected terminal call"))
-    assert field in unwrap(tool)(**{field: 1.5})["error"]
-
-
-@pytest.mark.parametrize("field, value", [
-    ("min_tick_volume", 9.9), ("rsi_length", True), ("sma_period", 2.4),
-    ("lookback", 50.5), ("rsi_above", False), ("min_price_change_pct", True),
-])
-def test_market_scans_reject_ambiguous_filters_before_loading_prices(monkeypatch, field, value):
-    monkeypatch.setattr(scan, "create_mt5_gateway", lambda **kw: pytest.fail("unexpected terminal call"))
-    assert field in unwrap(scan.market_scan)(**{field: value})["error"]
+@pytest.mark.parametrize("field", ["limit", "offset"])
+def test_invalid_symbol_pages_fail_before_broker_access(monkeypatch, field):
+    monkeypatch.setattr(catalog, "create_mt5_gateway", lambda **kw: pytest.fail("unexpected terminal call"))
+    assert field in unwrap(catalog.symbols_list)(**{field: 1.5})["error"]
 
 
 def test_library_continuation_refers_to_rows_after_the_global_page(monkeypatch):

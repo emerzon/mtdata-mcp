@@ -221,7 +221,7 @@ def _scan_quote_benchmark(
     ticks_per_range: int,
     samples: int,
 ) -> dict[str, Any]:
-    from mtdata.core.symbols import scan
+    from mtdata.analytics import market_scan
 
     now_epoch = 1_789_052_400.0  # 2026-09-10T15:00:00Z, an open weekday.
     tape = [
@@ -277,21 +277,20 @@ def _scan_quote_benchmark(
 
     def evaluate() -> dict[str, Any]:
         gateway = Gateway()
-        original_time = scan.time.time
-        scan.time.time = lambda: now_epoch
+        original_clock = market_scan.broker_now_epoch
+        market_scan.broker_now_epoch = lambda: now_epoch
         try:
-            results = [
-                scan._build_market_scan_spread_row(symbol, gateway)
+            readings = [
+                market_scan.read_symbol(symbol, market_scan.ScanPlan(), gateway)
                 for symbol in symbol_rows
             ]
         finally:
-            scan.time.time = original_time
-        if any(error is not None for _row, error in results):
+            market_scan.broker_now_epoch = original_clock
+        if any(reading.missing for reading in readings):
             raise RuntimeError("Synthetic scan unexpectedly failed.")
-        rows_out = [row for row, _error in results]
         return {
             "range_calls": gateway.range_calls,
-            "rows": rows_out,
+            "rows": [reading.row for reading in readings],
         }
 
     observations, payload = _timed_samples(evaluate, samples=samples)

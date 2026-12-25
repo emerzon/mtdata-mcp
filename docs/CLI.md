@@ -655,7 +655,7 @@ mtdata-cli symbols_top_markets --rank-by spread --limit 10 --universe all --cate
 mtdata-cli symbols_top_markets --rank-by spread --limit 10 --universe all --category stocks --scan-budget-seconds 0 --json
 
 # Scan visible majors for strong RSI and price above SMA
-mtdata-cli market_scan --group "Forex\\Majors" --rsi-above 60 --price-vs-sma above --sma-period 20 --timeframe H1 --lookback 120 --json
+mtdata-cli market_scan --group "Forex\\Majors" --rsi-above 60 --price-vs-sma above --sma-period 20 --timeframe H1 --json
 
 # Scan an explicit symbol basket for oversold names with tight spreads
 mtdata-cli market_scan EURUSD,GBPUSD,USDJPY --rsi-below 35 --max-spread-pct 0.03 --json
@@ -671,18 +671,24 @@ also have `live_price_change_pct`, the change of the running bar: from the last
 completed close to the current bid. Use
 `--rank-by live_price_change_pct` for gainers or
 `--rank-by abs_live_price_change_pct` for two-sided live movers. Spread-ranked
-and live-ranked scans plus the `tight_spread` preset exclude quotes that are not
-usable for live trading before pagination; pass `--quote-usable-only false`
-only when inspecting stale or otherwise non-executable snapshots intentionally.
+and live-ranked scans plus the `tight_spread` preset leave out symbols whose
+market is closed, or whose last quote is older than 5 minutes, one-sided, or
+crossed; `quote_eligibility` counts them by reason. Pass
+`--quote-usable-only false` to rank them by their last quotes.
 Other rankings keep such rows by default because their scores use completed
 bars; compact rows therefore include `spread_quality` and
 `quote_usable_for_live_trading` so a crossed or otherwise unsafe live quote
-cannot look executable.
+cannot look executable. A quote can be good enough for a ranking and too old for
+an order.
 
 Price-change rankings compare the previous completed close with the latest
 completed close over exactly one requested `timeframe` bar. Responses expose
 that window in `price_change_period`, and compact rows include the per-symbol
-completed-bar `time`. When returned symbols do not share that timestamp, the
+completed-bar `time` and `usual_change_pct`, the mean absolute change of the 100
+bars before. `--rank-by move_vs_usual` sorts by the change in units of that mean,
+which makes calm and volatile symbols comparable. `--rank-by gap_pct` and the gap
+presets always use daily bars, including the running one: `gap_pct`, `gap_date`,
+and `gap_vs_usual`. When returned symbols do not share that timestamp, the
 response omits a single `data_as_of`, reports `data_as_of_range`, and sets
 `bar_time_alignment.comparable` and `price_change_comparable` to `false`.
 Treat those rows as separate session windows rather than one clock-aligned
@@ -693,10 +699,17 @@ distinct live window in `price_change_basis` and `price_change_period`.
 Describe responses also include the live `bid`, `ask`, `mid`, and spread metrics
 used by their freshness and execution-readiness fields.
 
+`market_scan` and `symbols_top_markets` stop after 30 seconds
+(`--scan-budget-seconds`). Then the result has the rows so far,
+`scan_status=time_budget_exhausted`, and `ranking_complete=false`. `market_scan`
+names the rest in `unscanned_symbols`. Bars that MetaTrader still has to download are
+asked for again at the end of the scan. Symbols that cannot be judged are grouped by
+reason in `failed_symbols` (`evaluation_failures` by leaderboard in
+`symbols_top_markets`), with their number and up to ten names.
+
 `symbols_list` rejects non-positive limits. `symbols_top_markets` manages large
-filtered universes itself. Its default 30-second sampling budget returns useful
-rows with `ranking_scope=partial_global`, `ranking_complete=false`, and
-`candidate_progress` if the scan does not finish. Set
+filtered universes itself: a partial result has `ranking_scope=partial_global` and
+`candidate_progress`. Set
 `--scan-budget-seconds 0` to wait for an exact one-command global leaderboard;
 large stock catalogs can take many minutes because MT5 must activate hidden
 quotes serially. Candidate offset/limit controls remain available as advanced

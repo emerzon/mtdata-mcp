@@ -1297,20 +1297,6 @@ def _compact_symbols_top_markets(payload: MutableMapping[str, Any]) -> None:
         payload.pop("note", None)
     if payload.get("ranking_scope") == "global":
         payload.pop("ranking_scope", None)
-    timeframes = {
-        row.get("timeframe")
-        for row in mappings
-        if row.get("timeframe") not in (None, "")
-    }
-    data_sources = {
-        row.get("data_source")
-        for row in mappings
-        if row.get("data_source") not in (None, "")
-    }
-    if len(timeframes) == 1:
-        payload["timeframe"] = next(iter(timeframes))
-    if len(data_sources) == 1:
-        payload["data_source"] = next(iter(data_sources))
     period = payload.get("price_change_period")
     if isinstance(period, Mapping):
         compact_period = dict(period)
@@ -1323,45 +1309,20 @@ def _compact_symbols_top_markets(payload: MutableMapping[str, Any]) -> None:
         else:
             payload.pop("price_change_period", None)
     inferred_counts = {
-        "stale_rows": sum(row.get("data_stale") is True for row in mappings),
+        "stale_rows": sum(bool(row.get("quote_stale") or row.get("bar_stale")) for row in mappings),
         "stale_bar_rows": sum(row.get("bar_stale") is True for row in mappings),
         "unsafe_quote_rows": sum(
-            row.get("usable_for_live_trading") is False for row in mappings
+            row.get("quote_usable_for_live_trading") is False for row in mappings
         ),
     }
     for key, inferred in inferred_counts.items():
         if payload.get(key) == inferred:
             payload.pop(key, None)
-    compact_rows: list[Any] = []
-    for row in rows:
-        if not isinstance(row, Mapping):
-            compact_rows.append(row)
-            continue
-        item = dict(row)
-        if len(timeframes) == 1:
-            item.pop("timeframe", None)
-        if len(data_sources) == 1:
-            item.pop("data_source", None)
-        if item.get("data_stale") in {True, False} and item.get("quote_as_of"):
-            item.pop("freshness", None)
-        if item.get("bar_stale") in {True, False} and item.get("time"):
-            item.pop("bar_freshness", None)
-        if item.get("spread_valid") is True:
-            item.pop("spread_valid", None)
-        if str(item.get("spread_quality") or "").lower() in {
-            "ok",
-            "two_sided",
-            "valid",
-        }:
-            item.pop("spread_quality", None)
-        try:
-            expected_mid = (float(item["bid"]) + float(item["ask"])) / 2.0
-            if abs(float(item.get("mid")) - expected_mid) <= 1e-12:
-                item.pop("mid", None)
-        except (KeyError, TypeError, ValueError):
-            pass
-        compact_rows.append(item)
-    payload["data"] = compact_rows
+    payload["data"] = [
+        {key: value for key, value in row.items() if (key, value) != ("spread_quality", "two_sided")}
+        if isinstance(row, Mapping) else row
+        for row in rows
+    ]
 
 
 def _compact_symbols_list(payload: MutableMapping[str, Any]) -> None:

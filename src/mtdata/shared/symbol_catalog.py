@@ -568,32 +568,14 @@ def _symbol_search_context_for_request(
         context["normalized_from"] = normalized_from
     return context
 
-def _symbol_search_suggestions(
-    all_symbols: List[Any],
-    search_term: str,
-    *,
-    limit: int = 5,
-) -> List[Dict[str, Any]]:
-    query = str(search_term or "").strip().casefold()
-    if not query:
-        return []
-    scored: List[tuple[float, str, Any]] = []
-    for symbol in all_symbols:
-        name = str(getattr(symbol, "name", "") or "")
-        if not name:
-            continue
-        name_folded = name.casefold()
-        if query in name_folded:
-            score = 1.0
-        else:
-            score = SequenceMatcher(None, query, name_folded).ratio()
-        if score >= 0.55:
-            scored.append((score, name, symbol))
-    scored.sort(key=lambda item: (-item[0], *_case_insensitive_sort_key(item[1])))
-    return [
-        _symbol_suggestion_from_info(symbol)
-        for _, _, symbol in scored[: max(1, int(limit))]
-    ]
+def symbol_suggestions(symbols: Sequence[Any], query: str, *, limit: int = 5) -> List[Dict[str, Any]]:
+    """Suggest symbols for a name that the broker does not have: a typo, a part of it, or an everyday name."""
+    similar = match_symbol_infos(
+        symbols, query, limit=limit, group_of=_extract_group_path,
+        sort_key=lambda info: _symbol_search_sort_key(info, query, "auto"),
+    )
+    return [_symbol_suggestion_from_info(info) for info in similar]
+
 
 def _symbols_empty_search_context(
     all_symbols: List[Any],
@@ -607,7 +589,7 @@ def _symbols_empty_search_context(
         ),
         "universe_size": len(all_symbols),
     }
-    suggestions = _symbol_search_suggestions(all_symbols, search_term)
+    suggestions = symbol_suggestions(all_symbols, search_term)
     if suggestions:
         context["suggestions"] = suggestions
     if search_mode == "all":

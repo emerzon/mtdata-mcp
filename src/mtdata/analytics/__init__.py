@@ -10,6 +10,7 @@ Implementation is split by engine:
 - ``strategy_signals``, ``trade_costs``, ``trade_performance`` — shared by both
 - ``portfolio_risk`` — ``decompose_portfolio_risk``
 - ``relative_strength`` — ``rank_relative_strength``
+- ``market_scan`` — ``scan_symbols`` and ``rank_symbols``, for all tools that scan the market
 
 ``engines`` re-exports the public functions and the helpers tests import.
 """

@@ -16,12 +16,15 @@ from tests.services.candles._market import CODES, SYMBOLS, Market
 
 __all__ = ["CODES", "SYMBOLS", "ScanMarket"]
 
+ALL = ",".join(SYMBOLS)
+DAYS = {"M1": 3, "M5": 5, "M15": 12, "H1": 40, "H4": 90, "D1": 400, "W1": 2_000}
+
 
 class ScanMarket(Market):
-    def __init__(self, now: str, timeframe: str = "H1", days: float = 40):
+    def __init__(self, now: str, timeframe: str = "H1", days: float | None = None):
         super().__init__(now)
         for name in SYMBOLS:
-            self.load(name, timeframe, days)
+            self.load(name, timeframe, days or DAYS[timeframe])
             self.quote(name, float(self.known(name, timeframe)["close"][-1]))
 
     def install(self, monkeypatch, **settings) -> "ScanMarket":
@@ -62,5 +65,13 @@ class ScanMarket(Market):
         return call_tool_sync_structured(market_radar, **arguments)
 
 
+def rows(answer: dict) -> list[dict]:
+    return answer.get("data", answer.get("rows"))
+
+
 def names(answer: dict) -> list[str]:
-    return [row["symbol"] for row in answer.get("data", answer.get("rows"))]
+    return [row["symbol"] for row in rows(answer)]
+
+
+def codes(answer: dict) -> list[str]:
+    return [warning["code"] for warning in answer.get("warnings", []) if isinstance(warning, dict)]

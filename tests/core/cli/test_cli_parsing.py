@@ -20,6 +20,7 @@ from pydantic import Field, ValidationError
 
 from mtdata.core.data.requests import DataFetchCandlesRequest
 from mtdata.core.patterns_requests import PatternsDetectRequest
+from mtdata.core.symbols import scan as symbols_scan
 from mtdata.core.trading.requests import (
     TradeCloseRequest,
     TradeGetOpenRequest,
@@ -2154,8 +2155,8 @@ class TestResolveParamKwargs:
             "default": "abs_price_change_pct",
         }
         kwargs, _ = _resolve_param_kwargs(param, None, cmd_name="market_scan")
-        assert "completed-bar" in kwargs["help"]
-        assert "abs_live_price_change_pct" in kwargs["help"]
+        assert "change of the last complete bar" in kwargs["help"]
+        assert "abs_live_price_change_pct is the change of the running bar" in kwargs["help"]
 
     def test_symbols_top_markets_limit_help_is_command_specific(self):
         param = {
@@ -2178,11 +2179,8 @@ class TestResolveParamKwargs:
         }
         kwargs, _ = _resolve_param_kwargs(param, None, cmd_name="symbols_top_markets")
         assert "abs_price_change_pct (default)" in kwargs["help"]
-        assert "all, spread/spread_pct" in kwargs["help"]
-        assert "tick_volume" in kwargs["help"]
-        assert "volume/tick_volume" not in kwargs["help"]
-        assert "price_change/price_change_pct" in kwargs["help"]
-        assert "abs_price_change/abs_price_change_pct" in kwargs["help"]
+        for ranking in (*symbols_scan._ALL_BOARDS, "move_vs_usual", "live_price_change_pct", "abs_live_price_change_pct"):
+            assert re.search(rf"\b{ranking}\b", kwargs["help"])
         assert "rsi" not in kwargs["help"]
 
     def test_news_limit_help_is_command_specific(self):

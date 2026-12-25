@@ -136,7 +136,7 @@ def test_invalid_filling_mask_does_not_claim_capabilities_or_hide_specs(mode):
 
 
 @pytest.mark.parametrize("digits", [None, True, -1, 2.5, float("nan"), 99999, "bad"])
-def test_unknown_price_precision_cannot_round_quotes_or_candles_to_integers(digits):
+def test_unknown_price_precision_cannot_round_quotes_to_integers(digits):
     info = _symbol("GBPUSD", digits=digits, point=.00001)
     quote = {"time": 1700000000, "bid": 1.23214, "ask": 1.23217}
     details = _describe(info, tick=quote)
@@ -144,9 +144,6 @@ def test_unknown_price_precision_cannot_round_quotes_or_candles_to_integers(digi
     assert details["mid"] == 1.232155 and details["spread_pips"] == .3
     assert _list([info], detail="full")["data"][0].get("digits") is None
     assert mt5.symbol_price_digits(info, _symbol("other", digits=5)) == 5
-    bar = {"time": 1700000000, "open": 1.21, "close": 1.22222}
-    row, error = scan._project_market_scan_completed_bars(info, "H1", bar, {"close": 1.23})
-    assert not error and scan._display_scan_row(row)["close"] == bar["close"]
 
 
 @pytest.mark.parametrize("invalid", [None, True, "invalid", 1e30, float("nan"), 0])
@@ -181,47 +178,6 @@ def test_fresh_symbol_metadata_does_not_establish_a_tradable_quote(detail):
     details = _describe(info, detail=detail)
     assert details["time"] and details["quote_source"] == "mt5.symbol_info"
     assert details["quote_status"] == "unavailable" and details["usable_for_live_trading"] is False
-
-
-def test_scan_recovers_stream_quote_when_cached_tick_read_raises(monkeypatch):
-    now = 1700000000.
-    monkeypatch.setattr(scan.time, "time", lambda: now)
-
-    def fail(_):
-        raise RuntimeError("cached tick unavailable")
-
-    gateway = SimpleNamespace(
-        COPY_TICKS_ALL=-1,
-        symbol_info_tick=fail,
-        copy_ticks_range=lambda *_: [{"time": now - 1, "bid": 1.1, "ask": 1.2}],
-    )
-    row, error = scan._build_market_scan_spread_row(_symbol("EURUSD"), gateway)
-    assert error is None and row["bid"] == 1.1
-    assert row["quote_source"] == "mt5.copy_ticks_range"
-    assert row["send_path_tick_fresh"] is row["usable_for_live_trading"] is False
-    scan._namespace_market_scan_quote_freshness(row)
-    assert scan._market_scan_quote_exclusion_reason(row) == "submission_tick_not_fresh"
-
-
-def test_scan_quote_alignment_keeps_subsecond_order_and_requires_every_clock(monkeypatch):
-    monkeypatch.setattr(scan.time, "time", lambda: 1700000001.)
-    rows = []
-    for ms, name in [(1, "A"), (0, "B")]:
-        quote = {"time_msc": 1700000000000 + ms, "bid": 1.2, "ask": 1.21}
-        gateway = SimpleNamespace(symbol_info_tick=lambda _, tick=quote: tick)
-        row, error = scan._build_market_scan_spread_row(_symbol(name), gateway)
-        assert not error
-        rows.append(row)
-    summary = scan._market_scan_freshness_summary(scan._top_market_rows_with_data_context(
-        "spread", rows, timeframe="H1",
-    ))
-    assert summary["quote_rank_comparable"] is False
-    assert summary["data_as_of"] == summary["quote_as_of"] == "2023-11-14T22:13:20.001Z"
-    assert summary["quote_as_of_range"]["oldest"] == "2023-11-14T22:13:20Z"
-    rows[0].pop("quote_as_of")
-    summary = scan._market_scan_freshness_summary(rows)
-    assert summary["quote_time_alignment"]["status"] == "incomplete"
-    assert summary["quote_rank_comparable"] is False
 
 
 def test_describe_restores_originally_hidden_symbol():

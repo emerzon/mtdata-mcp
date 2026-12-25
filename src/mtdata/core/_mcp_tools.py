@@ -664,13 +664,13 @@ _DECLARED_OUTPUT_PATHS = {
     ),
     "market_scan": frozenset(
         f"data.{field}" for field in (
-            "symbol", "group", "description", "asset_class", "time", "timeframe", "bar_close",
-            "bar_stale", "bar_age_seconds", "bar_age_hours", "bar_freshness", "bar_market_status",
-            "bid", "ask", "mid", "close", "previous_close", "price_basis", "price_currency",
-            "rsi", "tick_volume", "gap_pct", "price_change_pct", "live_price_change_pct",
+            "symbol", "group", "description", "asset_class", "allowed_direction", "time", "timeframe", "bar_close",
+            "bar_stale", "bar_age_seconds", "bid", "ask", "mid", "last", "close", "previous_close", "price_currency",
+            "rsi", "tick_volume", "gap_pct", "gap_vs_usual", "gap_date", "price_change_pct", "usual_change_pct",
+            "move_vs_usual", "live_price_change_pct",
             "sma_value", "sma_distance_pct", "spread_pips", "spread_pct", "spread_quality",
             "spread_valid", "quote_as_of", "quote_usable_for_live_trading", "quote_stale",
-            "quote_age_seconds", "quote_time", "quote_freshness_reason", "quote_source_state",
+            "quote_age_seconds", "quote_freshness_reason", "quote_source_state",
             "quote_timestamp_in_future", "quote_timestamp_skew_seconds", "quote_timestamp_warning",
             "quote_timestamp_ahead_of_wall_clock",
         )

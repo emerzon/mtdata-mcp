@@ -2,7 +2,7 @@
 
 import pytest
 
-from ._market import SYMBOLS, names
+from ._market import SYMBOLS, codes, names
 
 
 @pytest.mark.parametrize("timeframe", ["H1", "D1"])
@@ -63,6 +63,4 @@ def test_a_ranking_of_complete_bars_tells_that_prices_have_moved_since(market, b
     here.closes("EURUSD", "H1", 1.0, 1.1)
     here.quote("EURUSD", bid, points=900)
 
-    warnings = here.scan(symbols="EURUSD").get("warnings", [])
-
-    assert any("0.15% or more since then" in warning for warning in warnings) is warned
+    assert ("prices_moved_since_ranking" in codes(here.scan(symbols="EURUSD"))) is warned
