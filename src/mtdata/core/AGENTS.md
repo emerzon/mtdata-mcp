@@ -45,7 +45,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `trading/use_cases/` | — | Orchestration layer (place, modify, close, history, query, risk) |
 | `trading/use_cases/keys.py` | — | Idempotency keys: runs a live request once per key |
 | `trading/prepare.py` | — | Every check of a new order and the request for it, the same for preview and live; levels of changed orders |
-| `trading/orders.py` | 496 | Sends new orders and describes what became of them |
+| `trading/orders.py` | 497 | Sends new orders and describes what became of them |
 | `trading/refusals.py` | — | What the broker's return codes mean, and what to do |
 | `trading/outcome.py` | — | Looks for an order whose reply got lost |
 | `trading/protection.py` | — | Finds a new position and makes sure that it has its stop and target |
