@@ -159,7 +159,7 @@ _ERROR_GUIDANCE: Dict[str, Dict[str, Any]] = {
             "another detector family."
         ),
         "documentation": canonical_documentation_url(
-            "docs/forecast/PATTERN_SEARCH.md#filtering-patterns"
+            "docs/forecast/PATTERN_SEARCH.md#candlestick-patterns"
         ),
     },
     "ticket_not_found": {

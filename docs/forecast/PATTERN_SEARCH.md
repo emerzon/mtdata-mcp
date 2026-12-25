@@ -2,12 +2,13 @@
 
 **Audience:** User
 
-Two related ideas:
+Two ways to compare the chart with something you know:
 
-1. **Pattern detection** — flag known candlestick and chart shapes
-2. **Analog / similarity search** — find historical windows that look like *now*, then study what happened next
+1. **Pattern detection** names the shapes that traders look for, from single candles to Elliott waves
+2. **Analog search** finds past stretches that look like *now*, and shows what happened next
 
-Use patterns as **context**, not automatic entry rules. Confirm with regime, volatility, and risk tools.
+Patterns describe a chart, they do not predict it: in our tests, no kind of pattern told the next move better than a
+coin. Use them to find prices worth watching, together with regime, volatility and risk tools.
 
 **Related:** [Forecasting](../FORECAST.md) · [Indicators](../TECHNICAL_INDICATORS.md) · [Glossary](../GLOSSARY.md) · [Levels](../LEVELS.md)
 
@@ -15,15 +16,104 @@ Use patterns as **context**, not automatic entry rules. Confirm with regime, vol
 
 ## Pattern detection (`patterns_detect`)
 
-Identifies visual patterns traders often watch for structure and timing context.
+```bash
+mtdata-cli patterns_detect EURUSD --mode classic
+```
 
-`mode=all` runs five detector families for each selected timeframe. If only
-some detector/timeframe pairs fail, the response sets `partial_failure: true`
-and includes requested, succeeded, and failed counts plus `failed_items`.
-Partial findings remain usable by default; pass `--allow-partial false` for a
-strict scan that returns `success: false` on any omission. Each mode has a
-section of its own with the number of patterns and the first rows, newest first
-or, for fractal levels, nearest first.
+`--mode` chooses the kind of pattern:
+
+| Mode | What it finds |
+|------|---------------|
+| `candlestick` | Names for one to five candles in a row, such as a hammer. This is the default. |
+| `classic` | Chart patterns: double tops, triangles, flags, trend lines and the like |
+| `harmonic` | Zigzags with Fibonacci ratios, such as ABCD and Gartley |
+| `elliott` | Impulses of five waves and corrections of three |
+| `fractal` | The nearest highs and lows that top their neighbours, as resistance and support |
+| `all` | All of these, on five timeframes |
+
+### Read the table
+
+Every mode answers with the same kind of table, the latest pattern first:
+
+```
+last_close: 1.12256
+n_patterns: 3
+patterns[3]{name,direction,status,start_date,end_date,age_bars,trigger_price,support,distance_atr,target_price,invalidation_price}:
+  Ascending Support Line,bearish,broke down 2 bars ago,"2026-10-14T15:00Z","2026-10-19T07:00Z",29,null,1.12175,0.7,null,null
+  Double Bottom,bullish,forming,"2026-10-18T21:00Z","2026-10-19T07:00Z",29,1.12347,null,0.8,1.12887,1.11748
+  Head and Shoulders,bearish,forming,"2026-10-15T02:00Z","2026-10-19T04:00Z",32,1.11714,null,4.5,1.10853,1.12407
+first_bar: "2026-10-12T07:00Z"
+last_bar: "2026-10-20T12:00Z"
+searched_bars: 150
+atr: 0.00119
+```
+
+| Field | Meaning |
+|-------|---------|
+| `last_close` | The newest price. All distances run from it. |
+| `n_patterns` | How many patterns there are. If the table shows fewer, `patterns_shown` tells how many. |
+| `hidden_patterns` | How many more broke a while ago or are far from the price. `--include-completed true` lists them. |
+| `direction` | What textbooks expect: `bullish` is up, `bearish` is down, `neutral` is neither. After a break it is the direction of the break. |
+| `status` | What became of the pattern so far. The section of each mode explains the words. |
+| `start_date`, `end_date` | When the first and the last bar of the pattern opened. All times are UTC. |
+| `age_bars` | Bars since the last one. 0 is the latest closed bar. |
+| `distance_atr` | How far the price is from the one that matters, in average bar ranges ([ATR](../GLOSSARY.md#atr-average-true-range)). 1 is as far as an average bar reaches from its low to its high. |
+| `first_bar`, `last_bar`, `searched_bars` | The bars whose patterns are listed |
+| `atr` | The average bar range as a price, from the latest 300 bars |
+
+`null` means that a column has nothing to say about this pattern. The answer counts closed bars only, and all prices
+are real ones.
+
+A break is news for five bars. Then the pattern is hidden, so that you do not take an old break for a fresh one. A
+single trend line is hidden, too, while the price is more than 2 ATR away from it.
+
+### Choose what you see
+
+| You want | Add |
+|----------|-----|
+| Another timeframe than H1 | `--timeframe M15` |
+| More rows than three | `--top-k 10` |
+| Only the last few bars | `--lookback 5` |
+| The patterns since a date | `--start 2026-12-01` |
+| The chart as it was at some time | `--end "2026-10-20 13:00"` |
+| Old breaks and distant lines, too | `--include-completed true` |
+| Every pattern with its turning points | `--detail full` |
+
+`--lookback` says how many bars ago a pattern may have ended or broken, 150 by default. It changes nothing else. The
+search always sees 300 bars more, so the same chart has the same patterns whatever the number.
+
+### All modes at once
+
+```bash
+mtdata-cli patterns_detect EURUSD --mode all
+```
+
+This searches M30, H1, H4, D1 and W1 with every mode. The table then names mode and timeframe of each pattern, and
+shows the first three of each mode, so the answer stays on one page. Four of its rows:
+
+```
+patterns[19]{mode,timeframe,name,direction,status,start_date,end_date,age_bars,start_price,end_price,level_price,trigger_price,distance_atr,target_price,invalidation_price}:
+  candlestick,H1,HARAMI,bullish,null,"2026-12-22T12:00Z","2026-12-22T13:00Z",0,null,1.06953,null,null,null,null,null
+  fractal,H1,resistance,null,active,null,"2026-12-22T10:00Z",3,null,null,1.07196,null,1.7,null,null
+  classic,M30,Double Top,bearish,forming,"2026-12-21T14:30Z","2026-12-22T10:00Z",8,null,null,null,1.06748,3.3,1.063,1.07234
+  elliott,M30,Correction,up,confirmed,"2026-12-18T21:30Z","2026-12-22T10:00Z",8,1.06638,1.07196,null,null,null,null,null
+```
+
+A second table counts the patterns of each timeframe:
+
+```
+timeframes[5]{timeframe,candlestick,classic,harmonic,elliott,fractal,first_bar,last_bar,searched_bars,atr}:
+  M30,158,3,0,1,9,"2026-12-17T11:30Z","2026-12-22T14:00Z",150,0.000762
+  H1,156,1,2,2,11,"2026-12-14T08:00Z","2026-12-22T13:00Z",150,0.00114
+  ...
+```
+
+`--detail summary` leaves out the patterns and keeps the counts. With `--timeframe H4` you get all modes of one
+timeframe.
+
+If a part of the scan fails, for example because the broker has no weekly bars, you still get the others. The answer
+then has `partial_failure: true`, and `failed_items` names the timeframe and the reason, and the mode if only this one
+failed. Add `--allow-partial false` if you would rather have an error.
 
 ### Candlestick Patterns
 
@@ -31,35 +121,30 @@ Names for the shape of one to five candles in a row. The names come from the lib
 pandas-ta-classic, which finds the same patterns as TA-Lib.
 
 ```bash
-mtdata-cli patterns_detect EURUSD --timeframe H1 --mode candlestick
+mtdata-cli patterns_detect EURUSD --mode candlestick
 ```
 
-The newest pattern comes first. `n_patterns` counts all of them in the bars searched, here 157 in
-150 bars, and `--top-k` decides how many rows you see:
-
 ```
-name,direction,start_date,end_date,end_price,age_bars
-SPINNINGTOP,neutral,"2026-12-22T13:00Z","2026-12-22T13:00Z",1.06987,0
-ENGULFING,bearish,"2026-12-22T11:00Z","2026-12-22T12:00Z",1.07001,1
-EVENINGSTAR,bearish,"2026-12-22T10:00Z","2026-12-22T12:00Z",1.07001,1
+n_patterns: 156
+patterns_shown: 3
+patterns[3]{name,direction,start_date,end_date,age_bars,end_price}:
+  HARAMI,bullish,"2026-12-22T12:00Z","2026-12-22T13:00Z",0,1.06953
+  CLOSINGMARUBOZU,neutral,"2026-12-22T12:00Z","2026-12-22T12:00Z",1,1.06904
+  SPINNINGTOP,neutral,"2026-12-22T11:00Z","2026-12-22T11:00Z",2,1.06987
 ```
 
-| Field | Meaning |
-|-------|---------|
-| `direction` | What textbooks expect next: `bullish` is up, `bearish` is down. `neutral` patterns point nowhere. |
-| `start_date`, `end_date` | Opening times of the first and the last candle of the pattern |
-| `end_price` | Close of the last candle |
-| `age_bars` | Bars since then. 0 is the latest closed bar. |
-
-Most of the time you want the last few candles only, or only the well-known patterns:
+`end_price` is the close of the last candle. Most of the time you want the last few candles only, or only certain
+names:
 
 ```bash
-mtdata-cli patterns_detect EURUSD --mode candlestick --lookback 5
-mtdata-cli patterns_detect EURUSD --mode candlestick --robust-only true
+mtdata-cli patterns_detect EURUSD --mode candlestick --lookback 5 --robust-only true
+mtdata-cli patterns_detect EURUSD --mode candlestick --whitelist "ENGULFING,HAMMER,DOJI"
 ```
 
-`--robust-only` searches ENGULFING, HARAMI, 3INSIDE, 3OUTSIDE, MORNINGSTAR, EVENINGSTAR, PIERCING,
-DARKCLOUDCOVER, INSIDE and HIKKAKE.
+`--robust-only` searches the well-known patterns of two candles or more: ENGULFING, HARAMI, 3INSIDE, 3OUTSIDE,
+MORNINGSTAR, EVENINGSTAR, PIERCING, DARKCLOUDCOVER, INSIDE and HIKKAKE. In `--whitelist`, upper or lower case,
+blanks and a direction in front do not matter. Unknown names are skipped with a warning. If none is known, you get an
+error with all valid names.
 
 **Common patterns:**
 | Pattern | Meaning |
@@ -89,38 +174,31 @@ swings are the larger moves of the chart, of at least three average bar ranges
 ([ATR](../GLOSSARY.md#atr-average-true-range)).
 
 ```bash
-mtdata-cli patterns_detect EURUSD --timeframe H1 --mode classic --lookback 500
+mtdata-cli patterns_detect EURUSD --mode classic
 ```
 
-You see the patterns that are still forming, the latest one first:
-
-```
-name,direction,status,start_date,end_date,distance_atr,invalidation_price,resistance,target_price,trigger_price
-Double Top,bearish,forming,"2026-12-21T16:00Z","2026-12-22T12:00Z",0.4,1.0725,null,1.063,1.06748
-Descending Resistance Line,bearish,forming,"2026-12-15T20:00Z","2026-12-22T12:00Z",2.6,null,1.07071,null,null
-Double Bottom,bullish,forming,"2026-12-16T20:00Z","2026-12-18T23:00Z",6.2,1.06575,null,1.08287,1.07458
-```
+The example under [Read the table](#read-the-table) comes from this mode. A support line gave way two bars ago. The
+price is 0.8 ATR below 1.12347, where a double bottom would be complete, and 4.5 ATR above 1.11714, where a head and
+shoulders would be.
 
 | Field | Meaning |
 |-------|---------|
-| `direction` | What textbooks expect. After a break it is the direction of the break. |
-| `start_date`, `end_date` | Opening times of the bars with the first and the last turning point |
+| `end_date` | The last turning point. The pattern itself goes on until it breaks. |
 | `trigger_price` | The price that has to give way. Of a double top it is the low between the two tops. A close more than half an ATR beyond it completes the pattern. |
 | `support`, `resistance` | Channels, rectangles and single lines can break either way, so they have the prices of their lines instead, at the latest bar |
-| `distance_atr` | How far the last close (`current_price`) is from the trigger or from the nearest line, in ATR |
+| `distance_atr` | From the last close to the trigger or to the nearest line |
 | `target_price` | As far beyond the trigger as the pattern is high, or as the first move of a flag is long. Chart books call it the measured move. |
 | `invalidation_price` | Here the shape is void. That is half an ATR beyond the tops, the right shoulder, the turn of a rounding or the line on the other side. The handle of a cup may give back half of the cup. |
 
 | Status | Meaning |
 |--------|---------|
 | `forming` | No close has broken the pattern yet |
-| `completed` | A close has broken it. `breakout_date` is when that bar closed. |
-| `target_reached` | After the break the price has touched the target |
-| `invalidated` | The price came back first: it touched the invalidation price, or closed on the old side of the line that had broken |
+| `broke up 2 bars ago` | A close has broken it, here on the upper side. `breakout_date` (with `--detail full`) is when that bar closed. |
+| `..., target reached` | After the break the price has touched the target |
+| `..., invalidated` | The price came back first: it touched the invalidation price, or closed on the old side of the line that had broken |
 
-Patterns that broke are only counted, in `completed_patterns_hidden`. Add
-`--include-completed true` to see them. Lines and the shapes made of lines stay for 8 bars after
-the break, the others as long as `--lookback` reaches.
+With `--include-completed true` you also see breaks that are older than five bars: lines and the shapes made of lines
+for 8 bars after the break, the others as far back as `--lookback` reaches.
 
 | Pattern | What it looks like |
 |---------|--------------------|
@@ -141,27 +219,28 @@ have been 52% for the same distances, before any costs.
 
 | Pattern | Requests that show it | Further on 20 bars after the break | Target came first | The same by chance |
 |---------|-----------------------|------------------------------------|-------------------|--------------------|
-| Single lines | 47% | 51% | — | — |
-| Double tops and bottoms | 14% | 49% | 63% | 63% |
-| Triple tops and bottoms | 2% | 49% | 65% | 62% |
+| Double tops and bottoms | 20% | 49% | 63% | 63% |
+| Single lines | 17% | 51% | — | — |
+| Triangles and wedges | 4% | 50% | 37% | 37% |
+| Triple tops and bottoms | 3% | 49% | 65% | 62% |
+| Channels and rectangles | 3% | 53% | 58% | 58% |
 | Flags and pennants | 2% | 51% | 29% | 27% |
-| Channels and rectangles | 2% | 53% | 58% | 58% |
-| Triangles and wedges | 2% | 50% | 37% | 37% |
-| Cups and roundings | 1% | 46% | 60% | 57% |
-| Heads and shoulders | 1% | 49% | 47% | 45% |
-| Broadening formations | 0.6% | 49% | 62% | 58% |
+| Cups and roundings | 2% | 46% | 60% | 57% |
+| Heads and shoulders | 2% | 49% | 47% | 45% |
+| Broadening formations | 2% | 49% | 62% | 58% |
 
 The rarer patterns broke only 100 to 600 times each, so a difference of 3 points there is luck. The
 row of the flags is about 2,597 breaks from a larger sample.
 
-Three of five requests with the default of 150 bars show a pattern. Chance makes such shapes, too:
-the same bars in random order showed nearly as many, 0.80 per request instead of 0.84.
+Do not wonder about an empty table: 45% of the requests show a pattern. Chance makes such shapes, too. The same bars
+in random order showed one in 44% of the requests.
 
 **Settings** go into `--config`:
 
 - `swing_atr` is the size of the smallest swing (3). A larger number finds larger shapes.
   `native_multiscale=true` searches with several sizes at once and names in
   `native_scale_factors` which of them found the pattern.
+- `max_pattern_span_bars` is how many bars a pattern may be long (250).
 - `scan_historical=true` also lists the patterns of the past. Each has the state that it reached in
   the end, or `expired` if it never broke. Add `--include-completed true`. It can search 1,500 bars
   at once and needs about ten seconds for 1,000.
@@ -169,12 +248,18 @@ the same bars in random order showed nearly as many, 0.80 per request instead of
 **For backtests:** a scan of the past looks at every bar with nothing but the bars before it.
 `confirmation_date` (with `--detail full`) is the close of the bar that first showed the pattern,
 and `breakout_date` the close of the bar that showed its break. Act at the later one of both: the
-average bar range changes a little with every bar, so one of twelve patterns that break shows up
+average bar range changes a little with every bar, so one of seven patterns that break shows up
 only afterwards. All points of a row were known when the pattern broke.
 
 ```bash
 mtdata-cli patterns_detect EURUSD --timeframe H1 --mode classic --lookback 1000 --config '{"scan_historical":true}' --include-completed true --detail full
 ```
+
+**A second engine.** If you have installed the library
+[stock-pattern](../SETUP.md#5-manual-stock-pattern-installation), `--engine stock_pattern` searches with it, and
+`--ensemble true` with both. `source_engines` then names who found a pattern, and those that both found come first.
+Do not expect much more: in 176 searches the library found 72 trend lines and seven other shapes. Its rows have no
+prices. `--detail full` shows what it reports, under `details`.
 
 ### Harmonic Patterns
 
@@ -184,32 +269,32 @@ legs are the larger swings of the chart: moves of at least three average bar ran
 ([ATR](../GLOSSARY.md#atr-average-true-range)) that last five bars or more.
 
 ```bash
-mtdata-cli patterns_detect EURUSD --timeframe H1 --mode harmonic --lookback 500
+mtdata-cli patterns_detect EURUSD --mode harmonic
 ```
 
-A row reads like this. Open patterns come first, then the finished ones, each newest first.
+Open patterns come first, then the finished ones, each latest first:
 
 ```
-name,direction,status,start_date,end_date,completion_price,target_price,invalidation_price,age_bars,target_distance_atr,invalidation_distance_atr
-ABCD,bullish,unconfirmed,"2026-11-09T22:00Z","2026-11-12T17:00Z",0.6798,0.68314,0.67935,6,2.6,1.7
+patterns[2]{name,direction,status,start_date,end_date,age_bars,end_price,target_price,target_distance_atr,invalidation_price,invalidation_distance_atr}:
+  ABCD,bearish,unconfirmed,"2026-10-29T13:00Z","2026-11-02T09:00Z",1,1.1237,1.11986,0.4,1.12428,3.5
+  Shark,bearish,target reached,"2026-10-26T02:00Z","2026-10-30T01:00Z",32,1.12147,1.11727,null,1.12324,null
 ```
 
 | Field | Meaning |
 |-------|---------|
 | `direction` | The turn that textbooks expect at the last point. `bullish` is a turn upwards. |
-| `completion_price` | Price of the last point. Only later bars prove that it was the extreme, so nobody can trade there. |
+| `end_price` | Price of the last point. Only later bars prove that it was the extreme, so nobody can trade there. |
 | `target_price` | Here the price has taken back 38.2% of the last leg |
 | `invalidation_price` | Half an ATR beyond the pattern. Here the shape is void. |
-| `target_distance_atr`, `invalidation_distance_atr` | How far both prices are from the last close (`current_price`), in ATR |
-| `age_bars` | Bars since the last point |
+| `target_distance_atr`, `invalidation_distance_atr` | How far both prices are from the last close, in ATR |
 
 | Status | Meaning |
 |--------|---------|
 | `unconfirmed` | The last point is the latest extreme, so it can still move |
 | `completed` | The price has turned by at least one swing since, and has touched neither price |
-| `target_reached`, `invalidated` | The price that was touched first |
+| `target reached`, `invalidated` | The price that was touched first |
 
-`target_reached` does not mean that a trade would have worked. The first target is so close to
+`target reached` does not mean that a trade would have worked. The first target is so close to
 the last point that the price has usually touched it before anyone can be sure of that point.
 
 **What to expect.** We looked at 9,249 patterns at the moment they first appeared with both
@@ -244,30 +329,30 @@ for both shapes among the same swings as harmonic mode and tells you where each 
 ended.
 
 ```bash
-mtdata-cli patterns_detect EURUSD --timeframe H4 --mode elliott --lookback 300
+mtdata-cli patterns_detect EURUSD --mode elliott
 ```
 
-Without `--timeframe` it scans H1, H4 and D1 and shows the newest count of each. A row reads
-like this:
+Without `--timeframe` it scans H1, H4 and D1 and shows the newest count of each:
 
 ```
-name,direction,status,start_date,start_price,end_date,end_price,bars_since_confirmation
-Impulse,down,confirmed,"2026-11-04T12:00Z",1.12729,"2026-12-04T12:00Z",1.07898,75
+patterns[3]{timeframe,name,direction,status,start_date,end_date,age_bars,start_price,end_price}:
+  D1,Correction,down,developing,"2026-04-16T21:00Z","2026-12-15T22:00Z",3,1.18491,1.06629
+  H1,Correction,down,confirmed,"2026-12-11T10:00Z","2026-12-16T18:00Z",91,1.08498,1.06629
+  H4,Impulse,down,confirmed,"2026-11-04T10:00Z","2026-12-04T10:00Z",72,1.12729,1.07898
 ```
 
 | Word | Meaning |
 |------|---------|
-| **Impulse** | Five waves. Wave 2 takes back only part of wave 1, wave 3 is not the shortest, wave 4 stays out of the range of wave 1, and wave 5 makes a new extreme. Expect one in about 2,000 bars. |
-| **Correction** | Three waves A, B and C: B takes back only part of A, and C ends beyond A. Expect one in about 130 bars. |
-| `direction` | Where the waves run (`up` or `down`), not where the price goes next |
+| **Impulse** | Five waves. Wave 2 takes back only part of wave 1, wave 3 is not the shortest, wave 4 stays out of the range of wave 1, and wave 5 makes a new extreme. Expect one in about 1,400 bars. |
+| **Correction** | Three waves A, B and C: B takes back only part of A, and C ends beyond A. Expect one in about 100 bars. |
+| `direction` | Where the waves ran (`up` or `down`), not where the price goes next |
 | `developing` | The last wave is still running, so its end can move |
 | `confirmed` | The price has turned by at least one swing since the last point |
-| `bars_since_confirmation` | How many bars ago that happened |
 
 The smallest wave is three ATR long. The size is a percentage, so that the waves of a market that
-has doubled stay comparable; `atr` and `swing_size` give both sizes at the last price. To count
-larger or smaller waves, change it: `--config '{"swing_atr": 5}'`. Every wave lasts at least 5
-bars and a whole count at most 250 (`max_pattern_span_bars`).
+has doubled stay comparable. To count larger or smaller waves, change it:
+`--config '{"swing_atr": 5}'`. Every wave lasts at least 5 bars and a whole count at most 250
+(`max_pattern_span_bars`). `scan_timeframes` names other timeframes to scan, such as `["H4","D1","W1"]`.
 `--detail full` adds each turning point with its price and the time at which it was confirmed:
 0 to 5 for an impulse, S (the start), A, B and C for a correction.
 
@@ -279,8 +364,8 @@ The mode counts waves of one size. It does not look for waves inside waves, and 
 current wave and no next target.
 
 **For backtests:** the swing size comes from the newest 300 bars, so later bars can change an
-older count. So ask again with `--end` for every point in time instead of using
-`confirmation_date`.
+older count. One of four confirmed counts was not there yet at its `confirmation_date`, and the same
+goes for harmonic patterns. So ask again with `--end` for every point in time.
 
 ### Fractal Levels
 
@@ -290,28 +375,30 @@ finds the same points as the Fractals indicator of MetaTrader and shows the near
 the price has not closed beyond.
 
 ```bash
-mtdata-cli patterns_detect EURUSD --timeframe H1 --mode fractal --lookback 300
+mtdata-cli patterns_detect EURUSD --mode fractal
 ```
 
-The rows show the levels above the price and then those below it, nearest first:
+The rows show the levels above the price and then those below it, nearest first, and at the end
+those that broke within the last five bars:
 
 ```
-name,status,level_price,distance_atr,date,bars_since_confirmation
-resistance,active,1.07035,2.2,"2026-12-23T01:00Z",3
-support,active,1.06748,0.4,"2026-12-22T08:00Z",20
+patterns[6]{name,status,end_date,age_bars,level_price,distance_atr}:
+  resistance,active,"2026-12-21T14:00Z",23,1.07184,2
+  resistance,active,"2026-12-22T10:00Z",3,1.07196,2.1
+  resistance,active,"2026-12-18T10:00Z",51,1.0728,2.9
+  support,active,"2026-12-22T06:00Z",7,1.06748,1.8
+  support,active,"2026-12-21T08:00Z",29,1.0669,2.3
+  support,active,"2026-12-18T21:00Z",40,1.06638,2.8
 ```
 
 | Field | Meaning |
 |-------|---------|
 | `name` | `resistance` is a high above the price, `support` a low below it |
-| `distance_atr` | Distance from the last close (`current_price`) in average bar ranges ([ATR](../GLOSSARY.md#atr-average-true-range)) |
-| `date` | The bar that made the high or low |
-| `bars_since_confirmation` | Bars since the two bars to its right had closed. Nobody could know the level before that. |
-| `status` | `active` until a bar closes beyond the level, then `broken` |
+| `status` | `active` until a bar closes beyond the level, then for example `broke up 2 bars ago` |
+| `end_date` | The bar that made the high or low. Nobody could know the level before two more bars had closed. |
+| `level_price`, `distance_atr` | The level, and how far it is from the last close |
 
-`--top-k` is the number of levels on each side, 3 by default. `broken_levels_hidden` counts the
-levels that are already broken. `--include-completed true` adds the latest of them with
-`breakout_date`, the close of the bar that broke them.
+`--top-k` is the number of levels on each side of the price, and of recent breaks.
 
 **What to expect.** A fractal holds no better than any other price. We followed 168,920 levels
 on 13 markets from M5 to D1. Only the distance mattered, and a price at the same distance on the
@@ -328,36 +415,17 @@ other side, where nothing had happened, was crossed just as often:
 
 Settings: `left_bars` and `right_bars` set how many neighbours a high or low has to top.
 `breakout_basis=high_low` counts a level as broken as soon as the price passes it, without
-waiting for a close. `volume_profile=true` compares the levels with a
-[volume profile](../LEVELS.md) and names the volume level next to each of them.
+waiting for a close.
 
 ```bash
 mtdata-cli patterns_detect EURUSD --timeframe H1 --mode fractal --config '{"left_bars":3,"right_bars":3}'
 ```
 
-### Parameters
+`volume_profile=true` compares the levels with a [volume profile](../LEVELS.md#volume_profile_levels) of the last four
+hours, or of the time since `--start`. `volume_profile_level` names the volume level within 25 points of a fractal
+(`volume_profile_tolerance_points`).
 
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `--mode` | `candlestick` | Pattern type: all, candlestick, classic, harmonic, fractal, elliott |
-| `--lookback` | 150, or all bars since `--start` | How many bars ago a listed pattern may have ended or broken. It changes nothing else: 300 earlier bars are always searched, too, so that long patterns are found, and the same chart has the same patterns whatever the number. |
-| `--robust-only` | false | Search only well-known candlestick patterns of two bars or more. Candlestick and all modes only. |
-| `--whitelist` | — | Comma-separated list of specific patterns |
-| `--top-k` | `3` | How many rows summary, compact and standard show. `--detail full` returns all of them. In fractal mode it counts the levels on each side of the price. |
-| `--start`, `--end` | — | List only the patterns of this period, at most 20,000 bars. `effective_start` and `effective_end` name its first and last bar. |
-| `--include-completed` | false | Also show chart patterns that broke out and fractal levels that are broken |
-| `--config` | — | Settings of the detector, see the section of each mode |
-
-Detector config is strict: a key that a mode does not know is an error. Candlestick mode has no
-settings, so every key returns `unknown_config_key`.
-
-In `mode=all`, un-namespaced config keys apply to every detector that has the
-field. Nest under a section name to retune one detector, for example
-`--config '{"harmonic": {"swing_atr": 4}}'`. An unknown key inside a
-section is reported as `section.key` against that section alone; an unknown
-top-level key is reported against every detector that could have owned it.
-
-### Denoising
+### Smooth the prices first
 
 `--denoise` smooths the prices before the search, for example with `--denoise ema`. It decides only
 which shapes are found: small wiggles disappear, so there are fewer swings and other candles. All
@@ -369,22 +437,31 @@ fails, you get an error instead of patterns of other prices. Zero-phase filters 
 bars, too, so older patterns can change with every new bar. The answer warns about that. See
 [DENOISING.md](../DENOISING.md) for the filters.
 
-`--detail` decides how many rows and fields you see. `warnings` are always there.
+### All parameters
 
-### Filtering Patterns
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `--mode` | `candlestick` | What to search: candlestick, classic, harmonic, elliott, fractal or all |
+| `--timeframe` | H1 | Elliott mode scans H1, H4 and D1 if you leave it out, and all modes M30, H1, H4, D1 and W1 |
+| `--detail` | `compact` | `compact` and `standard` show the first rows, `summary` only counts, `full` shows every pattern with its turning points |
+| `--top-k` | 3 | Rows to show, with `--mode all` of each mode. In fractal mode it counts the levels on each side of the price. |
+| `--lookback` | 150, or all bars since `--start` | How many bars ago a listed pattern may have ended or broken, at most 20,000 |
+| `--start`, `--end` | — | List only the patterns of this period (UTC) |
+| `--include-completed` | false | Also list breaks older than five bars and lines far from the price |
+| `--robust-only` | false | Search only well-known candlestick patterns. For the modes candlestick and all. |
+| `--whitelist` | — | Names of candlestick patterns, with commas. For candlestick mode. |
+| `--denoise` | — | Smooth the prices before the search |
+| `--config` | — | Settings of the search, see the section of each mode |
+| `--engine` | `native` | `native`, `stock_pattern` or both with a comma. For classic mode. |
+| `--ensemble` | false | Search with all engines. For classic mode. |
+| `--include-series` | false | Add the closes and times of all analysed bars, for a chart of your own |
+| `--series-time` | `string` | Times of this series: `string` or `epoch` (seconds since 1970) |
+| `--allow-partial` | true | Keep what was found if a part of a scan fails |
 
-**By age and length:** `--lookback` says how many bars ago the break or the last point of a pattern
-may be. Chart patterns and wave counts may be 250 bars long at most (`max_pattern_span_bars` in
-`--config`).
-
-**By name:**
-```bash
-mtdata-cli patterns_detect EURUSD --mode candlestick --whitelist "ENGULFING,HAMMER,DOJI"
-```
-
-Upper or lower case, blanks and a direction in front do not matter. Unknown names are skipped with
-a warning. If none is known, the tool returns `error_code=unsupported_detector` and lists all names
-in `valid_values.whitelist`.
+Wrong settings are errors that name the valid ones, never silently replaced. Candlestick mode has no settings. With
+`--mode all`, a setting counts for every mode that knows it. Put it below the name of a mode to reach only that one:
+`--config '{"harmonic": {"swing_atr": 4}}'`. The volume profile, `scan_timeframes` and the settings of stock-pattern
+work only in their own mode.
 
 ---
 
@@ -412,6 +489,7 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method analog 
 - `similarity` goes from -1 (mirror image) over 0 (nothing in common) to 1 (same shape).
   Matches over 32 bars usually reach 0.3 to 0.6.
 - `matches` tells how many past stretches the forecast is based on.
+- A wide range means that similar stretches ended very differently, which is the usual case.
 
 ### Settings
 
@@ -449,27 +527,13 @@ how likely it is that a target is reached at all.
 
 ---
 
-## Interpreting Results
-
-### Pattern Detection
-
-A pattern names what the last candles or swings look like. It is a way to describe a chart, not a
-reason to expect a move: see "What to expect" in the section of each mode. Use it together with
-levels, volatility and your own plan.
-
-### Analog Forecast
-
-See [Read the answer](#read-the-answer). A wide range means that similar stretches ended
-very differently, which is the usual case.
-
----
-
 ## Quick Reference
 
 | Task | Command |
 |------|---------|
+| Everything on five timeframes | `mtdata-cli patterns_detect EURUSD --mode all` |
 | Candlestick patterns | `mtdata-cli patterns_detect EURUSD --mode candlestick` |
-| Curated candlestick subset | `mtdata-cli patterns_detect EURUSD --mode candlestick --robust-only true` |
+| Only the well-known ones | `mtdata-cli patterns_detect EURUSD --mode candlestick --robust-only true` |
 | Chart patterns | `mtdata-cli patterns_detect EURUSD --mode classic` |
 | Harmonic patterns | `mtdata-cli patterns_detect EURUSD --mode harmonic` |
 | Elliott waves | `mtdata-cli patterns_detect EURUSD --mode elliott` |

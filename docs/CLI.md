@@ -965,7 +965,7 @@ Shock values are percentage price moves. `*` is a fallback for any open-position
 mtdata-cli patterns_detect EURUSD --mode candlestick --robust-only true
 
 # Harmonic Fibonacci-ratio patterns
-mtdata-cli patterns_detect EURUSD --mode harmonic --lookback 800
+mtdata-cli patterns_detect EURUSD --mode harmonic
 
 # Regime detection
 mtdata-cli regime_detect EURUSD --method hmm --params "n_states=2"

@@ -184,28 +184,31 @@ mtdata-cli forecast_backtest_run EURUSD --timeframe H1 --horizon 12 --methods "t
 
 ## 9) Pattern detection (optional context)
 
-Candlestick patterns:
+Patterns name what the chart looks like. They do not tell the next move, but some of them name prices worth watching.
+[PATTERN_SEARCH.md](forecast/PATTERN_SEARCH.md) explains each kind and its answer.
+
+All kinds of patterns on five timeframes:
 
 ```bash
-mtdata-cli patterns_detect EURUSD --timeframe H1 --mode candlestick --lookback 500 --robust-only true --json
+mtdata-cli patterns_detect EURUSD --mode all --json
 ```
 
-Classic chart patterns:
+Well-known candlestick patterns of the last five hours:
 
 ```bash
-mtdata-cli patterns_detect EURUSD --timeframe H1 --mode classic --lookback 800 --json
+mtdata-cli patterns_detect EURUSD --timeframe H1 --mode candlestick --lookback 5 --robust-only true --json
 ```
 
-Harmonic Fibonacci-ratio patterns:
+Chart patterns, with the price at which each one would break:
 
 ```bash
-mtdata-cli patterns_detect EURUSD --timeframe H1 --mode harmonic --lookback 800 --json
+mtdata-cli patterns_detect EURUSD --timeframe H1 --mode classic --json
 ```
 
-Bill Williams fractal price-structure levels:
+The nearest highs and lows that stand out from their neighbours (Bill Williams fractals):
 
 ```bash
-mtdata-cli patterns_detect EURUSD --timeframe H1 --mode fractal --lookback 300 --json
+mtdata-cli patterns_detect EURUSD --timeframe H1 --mode fractal --json
 ```
 
 The prices at which most of the volume traded on one day:
@@ -223,7 +226,7 @@ mtdata-cli volume_profile_levels EURUSD --timeframe H1 --lookback 168 --bucket-p
 Combine the two by opting fractal detection into volume-profile confluence:
 
 ```bash
-mtdata-cli patterns_detect EURUSD --timeframe H1 --mode fractal --lookback 300 --config '{"volume_profile":true,"volume_profile_tolerance_points":25}' --json
+mtdata-cli patterns_detect EURUSD --timeframe H1 --mode fractal --config '{"volume_profile":true,"volume_profile_tolerance_points":25}' --json
 ```
 
 `volume_profile_levels` returns the price with the most volume (`poc`) and the

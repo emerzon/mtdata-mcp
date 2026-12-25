@@ -178,7 +178,7 @@ def test_unsupported_detector_error_has_canonical_pattern_guidance():
     assert "valid_values.whitelist" in out["remediation"]
     assert out["valid_values"] == {"whitelist": ["doji", "engulfing"]}
     assert out["documentation"].endswith(
-        "/docs/forecast/PATTERN_SEARCH.md#filtering-patterns"
+        "/docs/forecast/PATTERN_SEARCH.md#candlestick-patterns"
     )
 
 
