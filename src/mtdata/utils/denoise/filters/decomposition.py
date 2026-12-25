@@ -11,10 +11,13 @@ from ..parameters import validate_ssa_workspace
 
 
 def _ssa(x: np.ndarray, window: int, components: Union[int, float]) -> np.ndarray:
-    """Rebuild the prices from the strongest patterns of ``window`` bars: so many, or those with a share of the energy."""
+    """Rebuild the prices from the strongest patterns of ``window`` bars: so many, or those that explain a share."""
     if window >= len(x) or np.ptp(x) == 0:
         return x
     validate_ssa_workspace(len(x), window)
+    # The level of a price is nearly all of its energy: with it, a share of 0.999 kept one pattern in 82 of 84 windows.
+    level = float(x.mean()) if isinstance(components, float) else 0.0
+    x = x - level
     # Powers of two change no digit, and keep the squares of tiny and huge prices within the range of numbers.
     exponent = math.frexp(float(np.max(np.abs(x))))[1]
     patterns = np.lib.stride_tricks.sliding_window_view(np.ldexp(x, -exponent), window).T
@@ -27,7 +30,7 @@ def _ssa(x: np.ndarray, window: int, components: Union[int, float]) -> np.ndarra
             components = int(np.searchsorted(energy, components * energy[-1])) + 1
         left, strength, right = left[:, :components], strength[:components], right[:components]
     total = sum(np.convolve(a * size, b) for a, size, b in zip(left.T, strength, right))
-    return np.ldexp(total / np.convolve(np.ones(window), np.ones(len(x) - window + 1)), exponent)
+    return level + np.ldexp(total / np.convolve(np.ones(window), np.ones(len(x) - window + 1)), exponent)
 
 
 @register_filter('ssa')

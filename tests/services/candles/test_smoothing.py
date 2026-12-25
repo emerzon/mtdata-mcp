@@ -93,6 +93,19 @@ def test_an_atr_of_smoothed_prices_uses_no_raw_highs_and_lows(market):
     assert market.ask(indicators="rsi(14)", denoise="ema")["denoise_columns"] == ["close"]
 
 
+@pytest.mark.parametrize("detail", ["compact", "standard"])
+def test_answers_name_the_settings_that_were_used(market, detail):
+    """Only the full answer had them, so nobody saw how long the average was."""
+    market = market()
+    market.load("EURUSD", "H1", 90)
+    answer = market.ask(denoise={"method": "ema", "suffix": "_slow"}, detail=detail)
+    assert "close_slow" in answer["data"][0]
+    assert (answer["denoise_method"], answer["denoise_params"], answer["denoise_columns"]) == ("ema", {"span": 10}, ["close"])
+    answer = market.ask(denoise={"method": "kalman", "params": {"process_var": 0.1}, "keep_original": False}, detail=detail)
+    assert answer["denoise_params"] == {"process_var": 0.1, "measurement_var": 1.0}
+    assert "close" in answer["denoise_overwrote_columns"] and answer["price_is_synthetic"]
+
+
 def test_mixed_prices_are_named(market):
     market = market()
     market.load("EURUSD", "H1", 90)

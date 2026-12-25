@@ -16,60 +16,26 @@ def _raw_list_methods():
     return raw
 
 
-def test_denoise_list_methods_compact_lists_small_catalog_by_default(monkeypatch):
-    rows = [
-        {
-            "method": f"m{idx}",
-            "available": idx % 2 == 0,
-            "requires": "pkg",
-            "params": ["window", "alpha"],
-            "supports": {"causality": ["causal"]},
-            "description": "verbose method description",
-        }
-        for idx in range(12)
-    ]
-    monkeypatch.setattr(denoise_core, "_denoise_methods", lambda available_only=False: rows)
+def test_the_list_shows_more_with_more_detail():
+    answers = {detail: _raw_list_methods()(detail=detail) for detail in ("compact", "standard", "full")}
+    rows = {detail: {row["method"]: row for row in answer["methods"]} for detail, answer in answers.items()}
+    for answer in answers.values():
+        assert answer["row_key"] == "methods" and answer["count"] == len(answer["methods"]) == answer["pagination"]["total"]
+        assert all(list(row) == answer["columns"] for row in answer["methods"])
+    assert rows["compact"]["ema"] == {"method": "ema", "available": True, "causality": ["causal", "zero_phase"]}
+    assert rows["standard"]["ema"]["params"] == [{"name": "span", "default": 10}, {"name": "alpha", "default": None}]
+    assert rows["standard"]["tv"]["requires"] == "scikit-image"
+    assert rows["full"]["ema"]["params"][0]["description"].startswith("Length in bars.")
 
-    result = _raw_list_methods()()
 
-    assert result["count"] == 12
-    assert result["row_key"] == "methods"
-    assert not {"total", "limit", "has_more", "methods_hidden"} & result.keys()
-    assert result["pagination"] == {
-        "total": 12,
-        "returned": 12,
-        "offset": 0,
-        "limit": 30,
-        "has_more": False,
-        "more_available": 0,
-    }
-    assert result["columns"] == [
-        "method",
-        "available",
-        "causality",
-        "requires_causality_opt_in",
-    ]
-    assert set(result["methods"][0]) == {
-        "method",
-        "available",
-        "causality",
-        "requires_causality_opt_in",
-    }
-    assert result["methods"][0]["causality"] == ["causal"]
-    assert "list_all_hint" not in result
-
-    standard = _raw_list_methods()(detail="standard")
-    assert standard["detail"] == "standard"
-    assert standard["columns"] == [
-        "method",
-        "available",
-        "causality",
-        "requires_causality_opt_in",
-        "requires",
-        "params",
-    ]
-    assert standard["methods"][0]["requires"] == "pkg"
-    assert standard["methods"][0]["params"] == ["window", "alpha"]
+def test_an_answer_about_one_filter_says_everything_once():
+    """The way it treats later bars was there five times, and no setting had a meaning."""
+    ema = denoise_core.denoise_describe(method="ema", json=True)["method"]
+    assert list(ema) == ["method", "description", "causality", "causality_note", "params"]
+    assert ema["causality"] == ["causal", "zero_phase"] and "causal uses only earlier bars" in ema["causality_note"]
+    wavelet = denoise_core.denoise_describe(method="wavelet", json=True)["method"]
+    assert wavelet["causality"] == ["zero_phase"] and "Not for live signals" in wavelet["causality_note"]
+    assert wavelet["requires"] == "PyWavelets"
 
 
 def test_denoise_list_methods_compact_reports_hidden_catalog_hint(monkeypatch):
@@ -123,56 +89,25 @@ def test_denoise_list_methods_consumes_reported_next_offset(monkeypatch):
     ]
 
 
-def test_denoise_list_methods_full_respects_limit(monkeypatch):
-    rows = [
-        {
-            "method": "kalman",
-            "available": True,
-            "requires": "",
-            "params": ["process_var"],
-            "supports": {"causality": ["causal"]},
-            "description": "Kalman smoothing",
-        }
-    ]
-    monkeypatch.setattr(denoise_core, "_denoise_methods", lambda available_only=False: rows)
-
-    result = _raw_list_methods()(detail="full", limit=1)
-
-    assert result["count"] == 1
-    assert result["pagination"] == {
-        "total": 1,
-        "returned": 1,
-        "offset": 0,
-        "limit": 1,
-        "has_more": False,
-        "more_available": 0,
-    }
-    assert result["methods"] == rows
-    assert "has_more" not in result
-
-
 def test_denoise_list_methods_filters_for_causal_available_core_only(monkeypatch):
     rows = [
         {
             "method": "ema",
             "available": True,
             "requires": "",
-            "params": ["span"],
-            "supports": {"causality": ["causal", "zero_phase"]},
+            "causality": ["causal", "zero_phase"],
         },
         {
             "method": "wavelet",
             "available": True,
             "requires": "PyWavelets",
-            "params": ["wavelet"],
-            "supports": {"causality": ["zero_phase"]},
+            "causality": ["zero_phase"],
         },
         {
             "method": "emd",
             "available": False,
             "requires": "EMD-signal",
-            "params": ["drop_imfs"],
-            "supports": {"causality": ["zero_phase"]},
+            "causality": ["zero_phase"],
         },
     ]
     monkeypatch.setattr(

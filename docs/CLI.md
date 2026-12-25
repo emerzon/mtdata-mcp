@@ -562,8 +562,8 @@ See [LEVELS.md](LEVELS.md) for the full pivots, support/resistance, confluence, 
 ### Denoising
 | Command | Description |
 |---------|-------------|
-| `denoise_list_methods` | List denoise methods with their dependencies, causality support, and auto parameters |
-| `denoise_describe` | Describe one denoise method and its supported options and defaults |
+| `denoise_list_methods` | List the filters, and whether each can do without later bars |
+| `denoise_describe` | Explain one filter and its settings |
 
 Denoising is applied to data via the `--denoise`/`--denoise-params` flags (see [Reduce Large Outputs](#reduce-large-outputs-simplify) and the examples below). Use `denoise_list_methods`/`denoise_describe` to discover method names and parameters first. See [DENOISING.md](DENOISING.md) for the full reference.
 

@@ -23,14 +23,30 @@ def test_every_filter_says_what_it_does_and_which_bars_it_needs():
         assert row["defaults"]["causality"] == modes[0]
 
 
-def test_settings_have_types_that_a_form_can_use():
-    methods = _methods()
-    settings = {name: {p["name"]: p for p in row["params"]} for name, row in methods.items()}
-    assert settings["ema"]["span"]["type"] == "integer"
-    assert settings["butterworth"]["cutoff"]["accepted_types"] == ["number", "array"]
-    assert settings["ssa"]["components"]["accepted_types"] == ["integer", "number"]
-    assert settings["wavelet"]["threshold"]["allowed_special_values"] == ["auto"]
+def test_every_setting_has_a_type_and_a_meaning():
+    """sigma_r=0.5 without a unit left everybody guessing whether it meant pips, percent or deviations."""
+    kinds = {
+        "integer", "number", "string", "boolean", "array", "number_or_auto", "integer_or_auto", "number_or_pair",
+        "integer_or_fraction",
+    }
+    for name, row in _methods().items():
+        for setting in row["params"]:
+            assert setting["type"] in kinds, (name, setting)
+            assert 10 < len(setting["description"]) <= 130 and setting["description"].endswith("."), (name, setting)
+
+
+def test_settings_have_the_types_and_limits_that_a_form_needs():
+    settings = {name: {p["name"]: p for p in row["params"]} for name, row in _methods().items()}
+    assert settings["ema"]["alpha"]["type"] == "number"
+    assert settings["butterworth"]["cutoff"]["type"] == "number_or_pair"
     assert settings["wavelet"]["threshold"]["type"] == "number_or_auto"
     assert settings["emd"]["max_imfs"]["type"] == "integer_or_auto"
     assert settings["stl"]["period"]["required"] and settings["stl"]["period"]["minimum"] == 2
-    assert {name for name, row in methods.items() if row["requires"]} == {"emd", "tv", "wavelet", "wavelet_packet"}
+    assert (settings["savgol"]["window"]["minimum"], settings["savgol"]["window"]["maximum"]) == (3, 4095)
+    assert "minimum" not in settings["ssa"]["components"]  # A share below 1 is fine, too.
+
+
+def test_the_libraries_of_filters_are_named():
+    assert {name: row["requires"] for name, row in _methods().items() if row["requires"]} == {
+        "emd": "EMD-signal", "tv": "scikit-image", "wavelet": "PyWavelets", "wavelet_packet": "PyWavelets",
+    }

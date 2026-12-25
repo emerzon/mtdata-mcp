@@ -36,14 +36,13 @@ mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 200 --denoise ema --
 mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 200 --denoise median --denoise-params "window=5"
 ```
 
-## Dependencies
+**See all filters, and what the settings of one mean:**
+```bash
+mtdata-cli denoise_list_methods
+mtdata-cli denoise_describe kalman
+```
 
-The default package declares the denoising libraries used by the method catalog:
-
-- `statsmodels`: used by LOESS and STL
-- `PyWavelets`, `EMD-signal`: used by the wavelet methods and EMD
-
-Tip: `GET /api/denoise/methods` (see [WEB_API.md](WEB_API.md)) reports availability and required packages for the current environment.
+All libraries that the filters need are installed with mtdata.
 
 ---
 
@@ -63,7 +62,8 @@ mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 200 --indicators "rs
 
 If an indicator reads more than the close, as `atr` does, all four prices are
 smoothed. A smoothed close trails behind, and between raw highs and lows it would
-make an ATR 40% too large. `denoise_columns` in the answer names what was smoothed.
+make an ATR 40% too large. In the answer, `denoise_columns` names what was smoothed, and
+`denoise_params` the settings that were used.
 
 ### Post-Indicator (`when=post_ti`)
 Calculate indicators from real prices, then smooth the indicators.
@@ -118,9 +118,12 @@ Separate high-frequency noise from low-frequency trend.
 
 | Method | Description | Parameters |
 |--------|-------------|------------|
-| `lowpass_fft` | FFT low-pass filter | `cutoff_ratio` |
-| `butterworth` | Butterworth filter | `order`, `cutoff` |
-| `supersmoother` | Ehlers two-pole SuperSmoother | `period` (default 10) |
+| `lowpass_fft` | FFT low-pass filter | `cutoff_ratio` (default 0.1) |
+| `butterworth` | Butterworth filter | `cutoff` (default 0.1), `order` (default 4) |
+| `supersmoother` | Ehlers two-pole SuperSmoother | `period`: waves of fewer bars are damped (default 10) |
+
+A cutoff is a share of the fastest wave there is, which lasts 2 bars. So 0.1 keeps waves of more than 20 bars, and 0.05
+those of more than 40.
 
 **Example:**
 ```bash
@@ -133,7 +136,7 @@ Isolate the slow-moving trend component.
 
 | Method | Description | Parameters |
 |--------|-------------|------------|
-| `hp` | Hodrick-Prescott filter | `lamb` |
+| `hp` | Hodrick-Prescott filter | `lamb`: 100 keeps waves of more than 20 bars, and 16 times as much doubles that (default 100) |
 | `l1_trend` | Straight lines with few bends | `lamb`: how much a bend costs, in usual one-bar changes (default 100, a bend every 19 bars or so) |
 | `tv` | Steps: joins neighbouring prices and keeps jumps | `weight`: how much a change costs, in usual one-bar changes (default 1.5) |
 
@@ -182,7 +185,7 @@ Split into components and reconstruct smoother parts.
 | Method | Description | Parameters |
 |--------|-------------|------------|
 | `stl` | Seasonal-Trend decomposition | required `period` (at least 2 and shorter than the series), `component` (default `trend`) |
-| `ssa` | Singular Spectrum Analysis | `window` |
+| `ssa` | Singular Spectrum Analysis | `window` in bars (default 10), `components`: how many patterns to keep (default 2), or the share of the movement that they should explain, such as 0.99 |
 | `wavelet` | Wavelet denoising | `wavelet`, `level` |
 | `wavelet_packet` | Wavelet packet denoising | `wavelet`, `level` |
 | `emd` | Empirical Mode Decomposition | `drop_imfs` |
@@ -229,9 +232,9 @@ Split into components and reconstruct smoother parts.
 Causal-capable filters and the public `denoise_series` helper default to causal
 operation. Non-causal-only presets are rejected unless the request explicitly
 sets `causality=zero_phase`. For a causal-capable filter such as Butterworth,
-request `causality=zero_phase` explicitly. `denoise_list_methods` marks methods
-that cannot run causally with `requires_causality_opt_in=true`; on the CLI, opt
-in with `--denoise-params causality=zero_phase`. Use zero-phase methods only for
+request `causality=zero_phase` explicitly. `denoise_list_methods` lists the modes
+of each filter under `causality`; on the CLI, opt in with
+`--denoise-params causality=zero_phase`. Use zero-phase methods only for
 retrospective analysis, not backtesting or live trading.
 
 ---
@@ -294,18 +297,6 @@ mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 500 --denoise kalman
 | Kalman filter | `--denoise kalman` |
 | Overwrite the source column explicitly | `--denoise-params "keep_original=false"` |
 | Smooth the indicators | `--denoise-params "when=post_ti"` |
-
----
-
-## Discovering Methods
-
-Two read-only helpers describe the available denoise filters and their parameters:
-
-```bash
-mtdata-cli denoise_list_methods --json                 # all methods, dependencies, causality support
-mtdata-cli denoise_list_methods --available-only --json # only methods whose dependencies are installed
-mtdata-cli denoise_describe kalman --json               # parameters and defaults for one method
-```
 
 ---
 

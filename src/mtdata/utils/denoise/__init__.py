@@ -14,12 +14,12 @@ from .api import (
     denoise_series,
     effective_denoise_base_col,
     filtered_closes,
-    get_denoise_methods_data,
     normalize_denoise_pipeline_values,
     normalize_denoise_spec,
     split_denoise_companion_params,
 )
 from .base import get_filter, list_filters, register_filter
+from .catalog import get_denoise_methods_data
 
 __all__ = [
     "DenoiseCausalityError",

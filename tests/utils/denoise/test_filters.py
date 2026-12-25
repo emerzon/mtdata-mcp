@@ -81,15 +81,20 @@ def test_emd_refuses_waves_that_do_not_exist(keep):
 
 
 def test_ssa_rebuilds_the_price_from_its_strongest_patterns():
-    prices, window = walk(6, 200), 30
-    patterns = np.lib.stride_tricks.sliding_window_view(prices, window).T
-    left, strength, right = np.linalg.svd(patterns, full_matrices=False)
-    for components, kept in ((2, 2), (window, window), (0.999999, None), (1.0, window)):
-        kept = kept or int(np.argmax(np.cumsum(strength**2) >= components * np.sum(strength**2))) + 1
+    """The level of a price is nearly all of its energy, so every share up to 0.999 used to mean one pattern."""
+    prices, window, sizes = walk(6, 200), 30, []
+    for components in (0.8, 0.95, 0.99, 0.999, 1.0, 2, window):
+        level = prices.mean() if isinstance(components, float) else 0.0
+        patterns = np.lib.stride_tricks.sliding_window_view(prices - level, window).T
+        left, strength, right = np.linalg.svd(patterns, full_matrices=False)
+        explained = np.cumsum(strength**2) / np.sum(strength**2)
+        kept = components if isinstance(components, int) else min(int(np.sum(explained < components)) + 1, window)
+        sizes.append(kept)
         rebuilt = (left[:, :kept] * strength[:kept]) @ right[:kept]
         # Each price is the mean of the diagonal on which it stands.
-        expected = [np.diag(rebuilt[::-1], at - window + 1).mean() for at in range(200)]
+        expected = [level + np.diag(rebuilt[::-1], at - window + 1).mean() for at in range(200)]
         np.testing.assert_allclose(ask(prices, "ssa", "zero_phase", window=window, components=components), expected)
+    assert sizes[0] < sizes[1] < sizes[2] < sizes[3] < sizes[4]
 
 
 def test_ssa_works_with_tiny_and_huge_numbers():

@@ -56,6 +56,14 @@ PARAMETER_CHOICES = {
 }
 
 
+def count_range(method: str, name: str) -> tuple[int, int] | None:
+    """The smallest and the largest value of a setting that counts something."""
+    if name not in _INTEGER_MINIMUMS:
+        return None
+    minimum = _WINDOW_MINIMUMS.get(method, 1) if name == "window" else _INTEGER_MINIMUMS[name]
+    return minimum, COUNT_LIMITS.get((method, name), 2**31 - 1)
+
+
 def require_filter_inputs(method: str, params: dict[str, Any]) -> None:
     """Check mandatory inputs at execution boundaries; allow incomplete presets."""
     if method == "stl" and params.get("period") is None:
@@ -145,10 +153,7 @@ def validate_counts(method: str, params: dict[str, Any]) -> None:
             if fraction is not None and (0 < fraction < 1 or (isinstance(raw, float) and fraction == 1)):
                 params[name] = fraction
                 continue
-        minimum = _INTEGER_MINIMUMS[name]
-        if name == "window":
-            minimum = _WINDOW_MINIMUMS.get(method, minimum)
-        maximum = COUNT_LIMITS.get((method, name), 2**31 - 1)
+        minimum, maximum = count_range(method, name)
         try:
             value = exact_integer(raw)
         except ValueError:

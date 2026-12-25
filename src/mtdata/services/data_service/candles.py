@@ -1203,7 +1203,8 @@ def _apply_stage_denoise(
     shown = added if named or when == "post_ti" else [name for name in added if name == f"close{spec['suffix']}"]
     _extend_unique_headers(headers, shown)
     if added or overwritten:
-        application = {key: spec[key] for key in ("method", "when", "causality", "keep_original", "columns", "params")}
+        keys = ("method", "when", "causality", "keep_original", "suffix", "columns", "params")
+        application = {key: spec[key] for key in keys}
         application.update(added_columns=added, overwrote_columns=overwritten)
         if done.get("ohlc_geometry_repaired"):
             application["ohlc_geometry_repaired"] = done["ohlc_geometry_repaired"]

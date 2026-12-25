@@ -1436,74 +1436,29 @@ def _normalize_public_candle_timestamp_mode(
 
 
 def _attach_denoise_disclosure(payload: Dict[str, Any]) -> None:
-    denoise_info = payload.get("denoise")
-    applications = denoise_info.get("applications") if isinstance(denoise_info, dict) else None
-    if not isinstance(applications, list) or not applications:
+    """Say in a few flat fields which filter ran with which settings, and what it smoothed."""
+    applications = (payload.pop("denoise", None) or {}).get("applications") or [{}]
+    used = applications[0]  # A request has one filter, and it runs once.
+    added, overwritten = used.get("added_columns"), used.get("overwrote_columns")
+    if not added and not overwritten:
         return
-
-    methods: List[str] = []
-    overwritten: List[str] = []
-    causalities: List[str] = []
-    for app in applications:
-        if not isinstance(app, dict):
-            continue
-        added_columns = app.get("added_columns")
-        overwritten_columns = app.get("overwrote_columns")
-        added = added_columns if isinstance(added_columns, list) else []
-        overwritten_for_app = (
-            overwritten_columns if isinstance(overwritten_columns, list) else []
-        )
-        if not added and not overwritten_for_app:
-            continue
-        method = str(app.get("method") or "").strip().lower()
-        if method and method != "none" and method not in methods:
-            methods.append(method)
-        causality = str(app.get("causality") or "").strip().lower()
-        if causality and causality not in causalities:
-            causalities.append(causality)
-        if bool(app.get("keep_original")):
-            continue
-        for column in overwritten_for_app:
-            column = str(column).strip()
-            if column and column not in overwritten:
-                overwritten.append(column)
-
-    if not methods and not overwritten:
-        return
-    payload["denoise_applied"] = True
-    payload["denoise_status"] = "applied"
-    denoise_columns: List[str] = []
-    for app in applications:
-        if not isinstance(app, dict):
-            continue
-        added_columns = app.get("added_columns")
-        if not isinstance(added_columns, list):
-            continue
-        suffix = str(app.get("suffix") or "_dn")
-        for column in added_columns:
-            name = str(column or "").strip()
-            if not name:
-                continue
-            base = name[: -len(suffix)] if suffix and name.endswith(suffix) else name
-            if base and base not in denoise_columns:
-                denoise_columns.append(base)
-    if denoise_columns:
-        payload["denoise_columns"] = denoise_columns
-    if methods:
-        payload["denoise_method"] = methods[0] if len(methods) == 1 else methods
+    payload.update(denoise_applied=True, denoise_status="applied")
+    if added:
+        suffix = str(used.get("suffix") or "_dn")
+        payload["denoise_columns"] = [name.removesuffix(suffix) for name in added]
+    payload["denoise_method"] = used["method"]
+    if settings := {name: value for name, value in (used.get("params") or {}).items() if value is not None}:
+        payload["denoise_params"] = settings
     if overwritten:
         payload["denoise_overwrote_columns"] = overwritten
-        if "close" in overwritten and methods:
-            payload["price_column"] = f"close ({methods[0]}-smoothed)"
+        if "close" in overwritten:
+            payload["price_column"] = f"close ({used['method']}-smoothed)"
             payload["price_is_synthetic"] = True
-    if "zero_phase" in causalities:
-        payload["denoise_live_safe"] = False
+    payload["denoise_live_safe"] = used.get("causality") != "zero_phase"
+    if not payload["denoise_live_safe"]:
         payload.setdefault("warnings", []).append(
             "Zero-phase denoise uses future observations and is not usable for live trading."
         )
-    elif causalities:
-        payload["denoise_live_safe"] = True
-    payload.pop("denoise", None)
 
 
 def _slim_projected_candles_payload(payload: Dict[str, Any]) -> None:

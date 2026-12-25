@@ -62,7 +62,7 @@ def test_denoise_pages_require_declared_causality_and_availability(monkeypatch, 
     assert row["method"] == "ema" and row["causality"] == ["causal"]
     assert set(result["columns"]) <= row.keys()
     described = unwrap(denoise.denoise_describe)("EMA")["method"]
-    assert described["supports"]["causality"] == row["causality"]
+    assert described["causality"] == row["causality"]
     assert "causality_note" not in unwrap(denoise.denoise_describe)("second")["method"]
     assert unwrap(denoise.denoise_describe)("")["success"] is False
 

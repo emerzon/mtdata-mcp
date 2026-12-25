@@ -11,9 +11,8 @@ from ...shared.schema import removed_filter_text
 from ..ohlcv import observed_real, select_ohlcv_volume
 from . import filters
 from .base import DenoiseExecutionError, DenoiseParameterError, get_filter, list_filters
+from .catalog import FILTERS
 from .parameters import (
-    COUNT_LIMITS,
-    PARAMETER_CHOICES,
     require_filter_inputs,
     validate_choices,
     validate_counts,
@@ -137,98 +136,6 @@ _COLUMN_ALIASES = (
     | _COLUMN_ALIASES_OHLCV
     | _COLUMN_ALIASES_ALL
 )
-
-_DENOISE_METHOD_DEFAULT_PARAMS: Dict[str, Dict[str, Any]] = {
-    "ema": {"span": 10, "alpha": None},
-    "sma": {"window": 10},
-    "median": {"window": 7},
-    "lowpass_fft": {"cutoff_ratio": 0.1},
-    "butterworth": {"cutoff": 0.1, "order": 4, "btype": "low", "padlen": None},
-    "hp": {"lamb": 100.0},
-    "savgol": {"window": 11, "polyorder": 2, "mode": "interp"},
-    "supersmoother": {"period": 10},
-    "kama": {"window": 10, "fast": 2, "slow": 30},
-    "tv": {"weight": 1.5, "n_iter": 50, "tol": 1e-4},
-    "kalman": {"process_var": 0.01, "measurement_var": 1.0},
-    "kalman_robust": {"process_var": 0.01, "measurement_var": 1.0, "nu": 4.0},
-    "hampel": {"window": 7, "n_sigmas": 5.0},
-    "bilateral": {"sigma_s": 2.0, "sigma_r": 2.0, "truncate": 3.0},
-    "wavelet_packet": {"wavelet": "db4", "level": None, "threshold": "auto", "mode": "soft", "threshold_scale": "auto"},
-    "ssa": {"window": 10, "components": 2},
-    "l1_trend": {"lamb": 100.0, "n_iter": 1000, "rho": "auto"},
-    "beta": {"window": 9, "beta": 1.3, "n_iter": 20, "eps": 1e-6},
-    "loess": {"window": 30, "it": 0, "delta": 0.0},
-    "stl": {"period": None, "seasonal": None, "trend": None, "low_pass": None, "robust": False, "component": "trend"},
-    "whittaker": {"lamb": 1000.0, "order": 2},
-    "gaussian": {"sigma": 2.0, "truncate": 4.0, "mode": "nearest"},
-    "wavelet": {"wavelet": "db4", "level": None, "threshold": "auto", "mode": "soft"},
-    "emd": {"drop_imfs": [0], "keep_imfs": None, "max_imfs": "auto"},
-}
-
-_DENOISE_METHOD_DESCRIPTIONS: Dict[str, str] = {
-    "none": "Do not modify the input series.",
-    "ema": "Exponential moving average smoothing.",
-    "sma": "Simple moving average smoothing.",
-    "median": "Rolling median smoothing.",
-    "lowpass_fft": "Low-pass filtering in the frequency domain.",
-    "butterworth": "Butterworth filter. A cutoff pair defaults to bandpass; use a single cutoff for low or high.",
-    "hp": "Hodrick-Prescott trend extraction.",
-    "savgol": "Savitzky-Golay polynomial smoothing.",
-    "supersmoother": "Ehlers two-pole SuperSmoother.",
-    "kama": "Kaufman adaptive moving average.",
-    "tv": "Total variation denoising.",
-    "kalman": "1D Kalman filter smoothing.",
-    "kalman_robust": "Student-t robust 1D Kalman filter.",
-    "hampel": "Hampel outlier suppression filter.",
-    "bilateral": "Edge-preserving bilateral smoothing.",
-    "wavelet_packet": "Wavelet packet threshold denoising.",
-    "ssa": "Singular spectrum analysis denoising.",
-    "l1_trend": "L1 trend filtering.",
-    "beta": "Robust beta smoother.",
-    "loess": "Local polynomial regression smoothing.",
-    "stl": "Seasonal-trend decomposition with LOESS.",
-    "whittaker": "Whittaker smoother.",
-    "gaussian": "Gaussian kernel smoothing.",
-    "wavelet": "Wavelet threshold denoising.",
-    "emd": "Empirical mode decomposition denoising.",
-}
-
-_FILTER_LIBRARIES = {
-    "emd": "EMD-signal", "tv": "scikit-image", "wavelet": "PyWavelets", "wavelet_packet": "PyWavelets",
-}
-
-_DENOISE_METHOD_SUPPORTS = {
-    "causality": ["causal", "zero_phase"],
-}
-
-_DENOISE_METHOD_CAUSALITY_SUPPORT = {
-    "none": ("causal", "zero_phase"),
-    "ema": ("causal", "zero_phase"),
-    "sma": ("causal", "zero_phase"),
-    "median": ("causal", "zero_phase"),
-    "butterworth": ("causal", "zero_phase"),
-    "kalman": ("causal", "zero_phase"),
-    "hampel": ("causal", "zero_phase"),
-    "bilateral": ("causal", "zero_phase"),
-    "beta": ("causal", "zero_phase"),
-    "savgol": ("causal", "zero_phase"),
-    "supersmoother": ("causal", "zero_phase"),
-    "kama": ("causal", "zero_phase"),
-    "kalman_robust": ("causal", "zero_phase"),
-    "lowpass_fft": ("zero_phase",),
-    "wavelet": ("zero_phase",),
-    "wavelet_packet": ("zero_phase",),
-    "hp": ("zero_phase",),
-    "whittaker": ("zero_phase",),
-    "l1_trend": ("zero_phase",),
-    "gaussian": ("zero_phase",),
-    "loess": ("zero_phase",),
-    "stl": ("zero_phase",),
-    "tv": ("zero_phase",),
-    "ssa": ("zero_phase",),
-    "emd": ("zero_phase",),
-}
-
 
 def _as_column_selection(cols: Any, *, method: str = "filter") -> Any:
     """Return a known alias string or a list of concrete column names."""
@@ -383,11 +290,8 @@ def _resolve_denoise_handler(method: str):
 
 
 def _supported_denoise_causality(method: str) -> List[str]:
-    method_name = str(method or "none").strip().lower() or "none"
-    supported = _DENOISE_METHOD_CAUSALITY_SUPPORT.get(method_name)
-    if supported is None:
-        return list(_DENOISE_METHOD_SUPPORTS["causality"])
-    return list(supported)
+    known = FILTERS.get(str(method or "none").strip().lower() or "none")
+    return known.causality if known else ["causal", "zero_phase"]
 
 
 def _normalize_denoise_causality(method: str, causality: str) -> str:
@@ -653,8 +557,8 @@ def _default_denoise_causality(method: str) -> str:
 def _validated_denoise_params(method: str, params: Any) -> Dict[str, Any]:
     if not isinstance(params, dict):
         raise DenoiseParameterError(method, "params", params, "a parameter object")
-    allowed = _DENOISE_METHOD_DEFAULT_PARAMS.get(method, {})
-    normalized = deepcopy(allowed)
+    allowed = FILTERS[method].defaults if method in FILTERS else {}
+    normalized = dict(allowed)
     normalized.update(_normalize_denoise_param_aliases(method, params))
     if params.get("keep_imfs") is not None and "drop_imfs" not in params:
         normalized["drop_imfs"] = None
@@ -738,105 +642,6 @@ def normalize_denoise_spec(spec: Any, default_when: str = 'pre_ti') -> Optional[
     return out
 
 
-def get_denoise_methods_data() -> Dict[str, Any]:
-    """Get metadata about all available denoise methods."""
-    def _param_type(value: Any) -> str:
-        if isinstance(value, bool):
-            return "boolean"
-        if isinstance(value, int):
-            return "integer"
-        if isinstance(value, float):
-            return "number"
-        if isinstance(value, str):
-            return "string"
-        if isinstance(value, (list, tuple)):
-            return "array"
-        return "any"
-
-    def _param_defs(method: str, defaults: Dict[str, Any]) -> List[Dict[str, Any]]:
-        definitions: List[Dict[str, Any]] = []
-        for name, default in defaults.items():
-            definition = {
-                "name": name,
-                "type": _param_type(default),
-                "default": deepcopy(default),
-            }
-            if choices := PARAMETER_CHOICES.get((method, name)):
-                definition["choices"] = list(choices)
-            if maximum := COUNT_LIMITS.get((method, name)):
-                definition["maximum"] = maximum
-            if name == "level":
-                definition.update(type="integer", minimum=1, description="Limited by wavelet length and available samples.")
-            if method == "butterworth" and name == "cutoff":
-                definition.update(type="number_or_pair", accepted_types=["number", "array"])
-            if method == "stl" and name == "period":
-                definition.update(type="integer", required=True, minimum=2)
-            if method == "ssa" and name == "components":
-                definition.update(type="integer_or_fraction", accepted_types=["integer", "number"])
-            if isinstance(default, str) and default.strip().lower() == "auto":
-                definition["type"] = (
-                    "integer_or_auto" if name == "max_imfs" else "number_or_auto"
-                )
-                definition["accepted_types"] = [
-                    "integer" if name == "max_imfs" else "number",
-                    "string",
-                ]
-                definition["allowed_special_values"] = ["auto"]
-            definitions.append(definition)
-        return definitions
-
-    def _has_auto_param(value: Any) -> bool:
-        if isinstance(value, str):
-            return value.strip().lower() == "auto"
-        if isinstance(value, dict):
-            return any(_has_auto_param(item) for item in value.values())
-        if isinstance(value, (list, tuple, set)):
-            return any(_has_auto_param(item) for item in value)
-        return False
-
-    base_defaults = _denoise_base_defaults("pre_ti")
-    methods: List[Dict[str, Any]] = [
-        {
-            "method": "none",
-            "available": True,
-            "description": _DENOISE_METHOD_DESCRIPTIONS["none"],
-            "requires": "",
-            "params": [],
-            "supports": {"causality": _supported_denoise_causality("none")},
-            "supports_causal": True,
-            "requires_causality_opt_in": False,
-            "has_auto_params": False,
-            "defaults": base_defaults,
-        }
-    ]
-
-    registry = list_filters()
-    for method_name in sorted(registry.keys()):
-        default_params = _DENOISE_METHOD_DEFAULT_PARAMS.get(method_name, {})
-        method_defaults = deepcopy(base_defaults)
-        supported_causality = _supported_denoise_causality(method_name)
-        method_defaults["causality"] = (
-            "causal" if "causal" in supported_causality else supported_causality[0]
-        )
-        methods.append({
-            "method": method_name,
-            "available": True,
-            "description": _DENOISE_METHOD_DESCRIPTIONS.get(
-                method_name,
-                method_name.replace("_", " ").capitalize(),
-            ),
-            "requires": _FILTER_LIBRARIES.get(method_name, ""),
-            "params": _param_defs(method_name, default_params),
-            "supports": {"causality": supported_causality},
-            "supports_causal": "causal" in supported_causality,
-            "requires_causality_opt_in": "causal" not in supported_causality,
-            "has_auto_params": any(_has_auto_param(value) for value in default_params.values()),
-            "defaults": method_defaults,
-        })
-
-    return {"success": True, "schema_version": 2, "methods": methods}
-
-
 __all__ = [
     "DenoiseCausalityError",
     "DenoiseColumnError",
@@ -845,5 +650,4 @@ __all__ = [
     "consume_denoise_warnings",
     "effective_denoise_base_col",
     "normalize_denoise_spec",
-    "get_denoise_methods_data",
 ]

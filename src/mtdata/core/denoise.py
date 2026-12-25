@@ -22,12 +22,13 @@ logger = logging.getLogger(__name__)
 _DENOISE_METHOD_DEFAULT_LIMIT = 30
 
 
-def _causality_modes(row: Dict[str, Any]) -> List[str]:
-    supports = row.get("supports")
-    modes = supports.get("causality") if isinstance(supports, dict) else None
-    if not isinstance(modes, list):
-        return []
-    return list(dict.fromkeys(mode for mode in modes if mode in ("causal", "zero_phase")))
+_CAUSALITY_NOTES = {
+    True: (
+        "causal uses only earlier bars, as live signals need. zero_phase uses later bars, too: it has no delay, but "
+        "past values know the future, so it is for looking back only."
+    ),
+    False: "Uses later bars, so past values know the future. Not for live signals or backtests.",
+}
 
 
 def _denoise_methods(*, available_only: bool = False) -> List[Dict[str, Any]]:
@@ -45,17 +46,14 @@ def _denoise_methods(*, available_only: bool = False) -> List[Dict[str, Any]]:
         available = row.get("available") is True
         if available_only and not available:
             continue
-        modes = _causality_modes(row)
-        supports = row.get("supports") if isinstance(row.get("supports"), dict) else {}
+        supports = row.get("supports")
+        modes = supports.get("causality") if isinstance(supports, dict) else None
         methods.append({
-            **row,
             "method": name.strip(),
+            "description": row.get("description"),
             "available": available,
-            "causality": modes,
-            "supports": {**supports, "causality": list(modes)},
-            "supports_causal": "causal" in modes,
-            "requires_causality_opt_in": "causal" not in modes or row.get("requires_causality_opt_in") is True,
-            "requires": row.get("requires"),
+            "causality": [mode for mode in ("causal", "zero_phase") if isinstance(modes, list) and mode in modes],
+            "requires": row.get("requires") or None,
             "params": row.get("params") if isinstance(row.get("params"), list) else [],
         })
     return methods
@@ -74,7 +72,7 @@ def _filter_denoise_methods(
     if causality_value:
         if causality_value not in {"causal", "zero_phase"}:
             raise ValueError("Invalid causality filter. Use 'causal' or 'zero_phase'.")
-        filtered = [row for row in filtered if causality_value in _causality_modes(row)]
+        filtered = [row for row in filtered if causality_value in row["causality"]]
     return filtered
 
 
@@ -90,7 +88,7 @@ def denoise_list_methods(
         Field(ge=0, description="Zero-based method offset for pagination."),
     ] = 0,
 ) -> Dict[str, Any]:
-    """List denoise methods, optional dependencies, causality support, and auto params."""
+    """List the filters for candles, whether each can do without later bars, and their settings."""
 
     def _run() -> Dict[str, Any]:
         detail_mode = normalize_output_detail(detail)
@@ -124,29 +122,15 @@ def denoise_list_methods(
             )
         visible = methods[offset_value : offset_value + limit_value]
         hidden = max(0, len(methods) - offset_value - len(visible))
-        compact_mode = detail_mode == "compact"
-        method_rows = []
-        for row in visible:
-            if detail_mode == "full":
-                method_rows.append(row)
-                continue
-            projected = {
-                "method": row.get("method"),
-                "available": row.get("available") is True,
-                "causality": _causality_modes(row),
-                "requires_causality_opt_in": row.get("requires_causality_opt_in") is True,
-            }
-            if not compact_mode:
-                projected.update(requires=row.get("requires") or None, params=row.get("params") or [])
-            method_rows.append(projected)
-        columns = [
-            "method",
-            "available",
-            "causality",
-            "requires_causality_opt_in",
-        ]
-        if not compact_mode:
-            columns.extend(["requires", "params"])
+        columns = {
+            "compact": ["method", "available", "causality"],
+            "full": ["method", "description", "available", "causality", "requires", "params"],
+        }.get(detail_mode, ["method", "available", "causality", "requires", "params"])
+        rows = [{name: row.get(name) for name in columns} for row in visible]
+        if detail_mode != "full":
+            for row in rows:
+                if "params" in row:
+                    row["params"] = [{key: param.get(key) for key in ("name", "default")} for param in row["params"]]
         out = {
             "success": True,
             "detail": detail_mode,
@@ -161,9 +145,9 @@ def denoise_list_methods(
             "columns": columns,
             "causality": str(causality).strip().lower() if causality else None,
             "core_only": bool(core_only),
-            "methods": method_rows,
+            "methods": rows,
             "row_key": "methods",
-            "describe_hint": "Use denoise_describe(method) for descriptions and defaults.",
+            "describe_hint": "Use denoise_describe(method) for the meaning of the settings.",
         }
         if hidden > 0:
             out["list_all_hint"] = (
@@ -186,9 +170,9 @@ def denoise_list_methods(
 
 @mcp.tool()
 def denoise_describe(method: str) -> Dict[str, Any]:
-    """Describe one denoise method and its supported options.
+    """Describe one filter: what it does, whether it uses later bars, and what its settings mean.
 
-    Use ``denoise_list_methods`` to browse method names available in this install.
+    ``denoise_list_methods`` has the names.
     """
 
     def _run() -> Dict[str, Any]:
@@ -199,26 +183,12 @@ def denoise_describe(method: str) -> Dict[str, Any]:
             return build_error_payload(str(exc), code="denoise_catalog_error", operation="denoise_describe")
         for row in methods:
             if str(row.get("method") or "").strip().lower() == wanted:
-                described = dict(row)
-                supports = described.get("supports")
-                causality = supports.get("causality") if isinstance(supports, dict) else None
-                if isinstance(causality, list):
-                    has_causal = "causal" in causality
-                    has_zero_phase = "zero_phase" in causality
-                    if has_zero_phase and not has_causal:
-                        described["causality_note"] = (
-                            "Zero-phase (non-causal) only: uses future bars, so it introduces "
-                            "look-ahead bias. Do not use for live signals or forward testing."
-                        )
-                    elif has_zero_phase and has_causal:
-                        described["causality_note"] = (
-                            "Supports causal and zero-phase modes. Use causal for live signals; "
-                            "zero-phase uses future bars (look-ahead) and is analysis-only."
-                        )
-                    elif has_causal:
-                        described["causality_note"] = (
-                            "Causal: uses only past/current bars; safe for live signals."
-                        )
+                note = _CAUSALITY_NOTES.get("causal" in row["causality"]) if row["causality"] else None
+                described = {
+                    "method": row["method"], "description": row["description"], "causality": row["causality"],
+                    "causality_note": note, "requires": row["requires"], "params": row["params"],
+                }
+                described = {name: value for name, value in described.items() if value is not None}
                 return {"success": True, "method": described}
         return build_error_payload(
             removed_filter_text(method) or f"Unknown denoise method {method!r}.",
