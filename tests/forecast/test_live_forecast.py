@@ -152,6 +152,13 @@ def test_features_are_those_of_the_bars_in_the_answer(market, monkeypatch):
     np.testing.assert_allclose(np.arctan2(sine, cosine) * 12 / np.pi % 24, [15, 16, 17, 18])
 
 
+@pytest.mark.parametrize("method, params, reads", [("naive", {}, 2), ("mc_gbm", {"sigma": 0.001}, 1)])
+def test_older_bars_are_loaded_only_for_a_range_that_needs_them(market, method, params, reads):
+    terminal = market()
+    assert "forecast" in _ask(method=method, params=params, lookback=200)
+    assert len(terminal.reads) == reads
+
+
 def test_a_running_bar_that_has_not_moved_yet_changes_nothing_about_the_moves_ahead():
     closes = 100 * np.exp(np.cumsum(np.random.default_rng(4).normal(0, 0.001, 500)))
     times = np.arange(500) * 86_400.0

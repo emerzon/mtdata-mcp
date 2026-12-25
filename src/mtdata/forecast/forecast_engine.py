@@ -1862,7 +1862,6 @@ def forecast_engine(  # noqa: C901
 
         # Get last timestamp and values
         last_epoch = float(df['time'].iloc[-1])
-        for_range = df if ci_alpha is None or target_spec else _bars_for_range(df, symbol, timeframe, prefetched_df)
 
         # Core run diagnostics to make model context explicit for users.
         engine_diagnostics = _build_engine_diagnostics(
@@ -1926,13 +1925,11 @@ def forecast_engine(  # noqa: C901
             pass
 
         of_returns = quantity_l == "return" and not custom_target
-        times, traded = for_range["time"].to_numpy(dtype=float), _traded_closes(for_range, base_col)
         closes, left = _traded_closes(df, base_col), None
         present_price = closes[-1]
         if running_bar is not None:
             present_price, closing = running_bar.price, bar_close_epoch(running_bar.opened, timeframe)
             left = (closing - running_bar.seen) / (closing - running_bar.opened)
-            times, traded = np.append(times, running_bar.opened), np.append(traded, present_price)
         # Recent volatility gives better ranges than the models do, but only for prices and returns.
         own_range = custom_target or _has_own_range(method_l, p, smoothed=dn_spec_used is not None)
 
@@ -2001,6 +1998,10 @@ def forecast_engine(  # noqa: C901
                 range_source = "recent_volatility"
                 if not own_range and _has_own_range(method_l, p):
                     metadata["ci_unavailable_reason"] = f"The range of {method_l} would describe smoothed prices."
+                known = _bars_for_range(df, symbol, timeframe, prefetched_df)
+                times, traded = known["time"].to_numpy(dtype=float), _traded_closes(known, base_col)
+                if running_bar is not None:
+                    times, traded = np.append(times, running_bar.opened), np.append(traded, present_price)
                 ci_values, price_bounds = _range_from_volatility(
                     traded, times, prices, returns, int(tf_secs), ci_alpha, metadata, left,
                 )
