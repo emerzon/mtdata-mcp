@@ -21,7 +21,9 @@ from mtdata.core.data.wait_events.market import (
     DISTANCE_EVENTS,
     LEVEL_EVENTS,
     LevelWatcher,
+    NoTrades,
     WindowWatcher,
+    check_source,
     near_events,
     needed_history,
 )
@@ -256,6 +258,8 @@ class _Wait:
                 events, status = self._look(now)
             except TooManyTicks as exc:
                 return self._answer("error", error=str(exc), error_code="wait_event_tick_retention_cap")
+            except NoTrades as exc:
+                return self._answer("error", error=str(exc), error_code="wait_event_invalid_watch_spec")
             except Exception as exc:
                 failing_since = failing_since or time.monotonic()
                 if time.monotonic() - failing_since >= _GIVE_UP_SECONDS:
@@ -329,6 +333,9 @@ class _Wait:
                 now=now.timestamp(), until=self.ends, seconds=max(seconds for seconds, _ in needed),
                 count=max(count for _, count in needed),
             )
+        for spec in self.specs:
+            if spec.symbol in ticks:
+                check_source(spec, ticks[spec.symbol])
         self.watchers = [
             LevelWatcher(spec, _chart_basis(self.gateway.symbol_info(spec.symbol))) if spec.type in LEVEL_EVENTS
             else WindowWatcher(spec)

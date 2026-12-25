@@ -323,3 +323,39 @@ def test_prices_that_swing_around_a_level_give_the_first_crossing(broker, watche
             found += 1
             assert 0 <= broker.passed - expected <= 0.5
     assert 3 <= found < 15
+
+
+@pytest.mark.parametrize("watcher", [
+    touch(price_source="last"), zone(price_source="last"),
+    {"type": "price_change", "threshold_mode": "fixed_pct", "threshold_value": 1.0, "price_source": "last"},
+    {"type": "stop_threat", "distance": 0.1, "price_source": "last"},
+])
+@pytest.mark.parametrize("accept", [True, False])
+def test_a_price_that_the_market_does_not_have_is_refused(broker, watcher, accept):
+    """Most brokers have no last prices. The wait ran to its end, although the bid was at the level."""
+    broker.path("EURUSD", {0: 1.0850})
+    broker.position(600, sl=1.0849)
+
+    answer = broker.watch(watcher, accept_preexisting=accept)
+
+    assert (answer["error_code"], broker.passed) == ("wait_event_invalid_watch_spec", 0.0)
+    assert answer["error"] == "EURUSD has no last prices. Use bid, ask, mid or auto as price_source."
+
+
+@pytest.mark.parametrize("source", ["volume", "volume_real"])
+def test_a_volume_that_the_market_does_not_have_is_refused(broker, source):
+    broker.path("EURUSD", {0: 1.0850})
+
+    answer = broker.watch({"type": "volume_spike", "source": source, "threshold_value": 2})
+
+    assert (answer["error_code"], broker.passed) == ("wait_event_invalid_watch_spec", 0.0)
+    assert answer["error"] == "EURUSD has no traded volume. Use tick_count or auto as source."
+
+
+def test_a_market_that_has_only_no_trades_at_present_is_not_refused(broker):
+    """Quotes repeat the last trade of an exchange."""
+    broker.path("EURUSD", {0: 1.0850}, last=60.0)
+    broker.tapes["EURUSD"]["last"] = 1.0849
+
+    for watcher in (touch(level=1.2, price_source="last"), {"type": "volume_spike", "source": "volume", "threshold_value": 2}):
+        assert broker.watch(watcher, seconds=5)["error_code"] == "wait_event_timeout"

@@ -24,6 +24,21 @@ _LABELS = {  # what was measured in the last window, and the usual value
 }
 
 
+class NoTrades(ValueError):
+    """A watcher asks for last prices or traded volume, and the market has neither."""
+
+
+def check_source(spec: Any, ticks: SymbolTicks) -> None:
+    """Refuse a price or volume that the broker does not report, because it could never end the wait."""
+    known = np.concatenate([ticks.rows, ticks.live])
+    if not len(known) or any((known[name] > 0).any() for name in ("last", "volume", "volume_real")):
+        return
+    if getattr(spec, "price_source", None) == "last":
+        raise NoTrades(f"{spec.symbol} has no last prices. Use bid, ask, mid or auto as price_source.")
+    if getattr(spec, "source", None) in ("volume", "volume_real"):
+        raise NoTrades(f"{spec.symbol} has no traded volume. Use tick_count or auto as source.")
+
+
 def _price(value: float) -> float:
     """Clean a price that was computed: 1.1 - 0.0003 is 1.0997000000000001. Small coins have more than eight decimals."""
     return round_significant(value, 12)

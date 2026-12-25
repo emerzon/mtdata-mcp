@@ -171,6 +171,8 @@ last trade for symbols of an exchange. Levels from charts, pivots, and support t
 such prices. Use `ask` to learn when a buy order at this price would be filled. The
 answer names the price that was used (`price_source`). For `pending_near_fill` and
 `stop_threat`, `auto` is the side at which the order or the stop would be filled.
+`last` is the price of the last trade. Forex and crypto brokers usually do not report
+trades, and then `last` is refused, and so is `volume_spike` with `source=volume`.
 
 - A level is touched when the price reaches it or jumps over it, or comes within
   `tolerance` of it.
