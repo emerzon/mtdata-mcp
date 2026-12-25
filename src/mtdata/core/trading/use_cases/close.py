@@ -200,10 +200,12 @@ def _position_row(
 
 
 def _order_row(row: Any) -> Dict[str, Any]:
+    kind = validation.order_type_name(row.type)
+    has_limit = kind in validation._STOP_LIMIT_ORDER_TYPES  # Others can have such a price left from before their trigger.
     return {
-        "ticket": row.ticket, "symbol": row.symbol, "order_type": validation.order_type_name(row.type),
+        "ticket": row.ticket, "symbol": row.symbol, "order_type": kind,
         "volume": row.volume_current, "trigger_price": row.price_open,
-        "stop_limit_price": positive_quote_value(getattr(row, "price_stoplimit", None)),
+        "stop_limit_price": positive_quote_value(getattr(row, "price_stoplimit", None)) if has_limit else None,
         "sl": positive_quote_value(row.sl), "tp": positive_quote_value(row.tp),
         "magic": row.magic, "comment": row.comment,
     }

@@ -5,7 +5,8 @@ The terminal serves one program at a time, but others can act between any two ca
 
 import pytest
 
-from tests.trading._broker import BUY, SELL, codes, modify, place
+from tests.core._terminal import json_answer
+from tests.trading._broker import BUY, SELL, close, codes, modify, place
 
 WAITING = {
     "BUY_LIMIT": {"price": 1.09, "stop_loss": 1.085}, "SELL_LIMIT": {"price": 1.11, "stop_loss": 1.115},
@@ -244,6 +245,23 @@ def test_a_limit_that_a_change_has_moved_to_the_trigger_is_named_with_the_way_ba
     answer = modify(ticket, stop_loss=1.1)
     assert "stop_limit_price" not in answer and answer["risk_to_stop"]["after"] == 100.0
     assert modify(ticket, price=1.105)["success"] is True
+
+
+def test_the_lists_show_no_second_price_once_the_trigger_was_reached(broker):
+    """A BUY_LIMIT at 1.11 'with a stop_limit_price of 1.105' looked as if it still bought at 1.105, as it was ordered."""
+    ticket = order(broker, **STOP_LIMIT)
+
+    def shown():
+        (listed,), (known,) = json_answer("trade_get_pending")["items"], json_answer(
+            "trade_session_context", symbol="EURUSD",
+        )["pending_orders"]
+        rows = listed, known, close(ticket=ticket, target="pending", dry_run=True)
+        return {(row["order_type"], row["trigger_price"], row.get("stop_limit_price")) for row in rows}
+
+    assert shown() == {("BUY_STOP_LIMIT", 1.11, 1.105)}
+    broker.meanwhile(lambda: broker.trigger(ticket))
+    modify(ticket, stop_loss=1.09)
+    assert broker.orders[0].price_stoplimit == 1.105 and shown() == {("BUY_LIMIT", 1.11, None)}
 
 
 def test_a_change_that_the_broker_refuses_because_of_the_trigger_can_be_sent_again(broker):

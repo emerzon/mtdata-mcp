@@ -547,10 +547,9 @@ def _build_trade_get_pending_output(
                 "volume_initial",
             ),
             "trigger_price": _pick_trade_series(pending_df, pd_module, "price_open"),
-            "stop_limit_price": _pick_trade_series(
-                pending_df,
-                pd_module,
-                "price_stoplimit",
+            # A change that meets the trigger can leave this price behind in what is a plain limit order then.
+            "stop_limit_price": _pick_trade_series(pending_df, pd_module, "price_stoplimit").where(
+                pending_df["order_type"].isin(validation._STOP_LIMIT_ORDER_TYPES)
             ),
             "sl": _pick_trade_series(pending_df, pd_module, "sl"),
             "tp": _pick_trade_series(pending_df, pd_module, "tp"),
