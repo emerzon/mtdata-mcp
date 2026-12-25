@@ -88,4 +88,5 @@ def test_lists_say_when_the_clock_is_only_assumed(monkeypatch):
 
     assert history["items"][0]["fill_time"] == "2026-12-18T08:05:00Z"
     for answer in (history, positions):
-        assert any("Europe/Athens" in warning for warning in answer["warnings"])
+        warning, = answer["warnings"]
+        assert warning["code"] == "mt5_clock_assumed" and "Europe/Athens" in warning["message"]
