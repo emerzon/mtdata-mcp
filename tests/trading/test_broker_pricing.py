@@ -31,6 +31,7 @@ from mtdata.core.trading.use_cases import (
     run_trade_stress_test,
     run_trade_var_cvar_calculate,
 )
+from tests._terminal import calculated_profit
 
 _HOUR = 3600
 
@@ -145,6 +146,22 @@ def test_priced_position_stays_where_the_calculator_still_answers():
     )
     assert pnl == pytest.approx(-250.0, abs=1e-6)
     assert max(asked) <= 1.01e11
+
+
+@pytest.mark.parametrize("price", [0.6, 0.54, 0.12, 0.01, 0.00001])
+@pytest.mark.parametrize("side, sign", [("BUY", -1), ("SELL", 1)])
+def test_coins_that_cost_next_to_nothing_are_priced_right(price, side, sign):
+    """The volume that gives enough decimal places was more than MT5 can count, so losses looked up to 200 times too small."""
+    calculator = SimpleNamespace(order_calc_profit=lambda action, _symbol, volume, opened, closed: calculated_profit(
+        action, volume, opened, closed, 1.0,
+    ))
+    info = SimpleNamespace(trade_contract_size=1.0)
+
+    for volume in (1.0, 1_000.0):
+        result = broker_pnl(
+            calculator, "XLMUSD", info, side=side, volume=volume, opened=price, closed=price * 0.95,
+        )
+        assert result == pytest.approx(sign * 0.05 * price * volume, rel=1e-4)
 
 
 def test_terminal_that_refuses_large_volumes_prices_the_volume_held():

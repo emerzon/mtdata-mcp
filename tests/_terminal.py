@@ -63,6 +63,12 @@ for _name, _value in mt5_constants().items():
     setattr(MT5Constants, _name, _value)
 
 
+def calculated_profit(action: int, volume: float, opened: float, closed: float, contract_size: float) -> float:
+    """Profit from MT5's calculator: in cents, and with volumes that start from zero again above 2^64 units of 1e-8 lots."""
+    lots = round(volume * 1e8) % 2**64 / 1e8
+    return round((closed - opened) * (1 if action % 2 == 0 else -1) * lots * contract_size, 2)
+
+
 def _epoch(value) -> float:
     return value.timestamp() if hasattr(value, "timestamp") else float(value)
 

@@ -20,6 +20,7 @@ from mtdata.core._mcp_instance import mcp
 from mtdata.core._mcp_tools import get_tool_functions
 from mtdata.shared.constants import TIMEFRAME_MAP, TIMEFRAME_SECONDS
 from mtdata.utils import mt5
+from tests._terminal import calculated_profit
 
 BARS = 2_500
 # Last price, digits and contract size.
@@ -295,7 +296,7 @@ class Terminal(ModuleType):
         return self._past(self.past_orders, "time_setup", start, end, ticket, position)
 
     def order_calc_profit(self, side, symbol, volume, opened, closed):
-        return round((1 if side % 2 == 0 else -1) * (closed - opened) * MARKETS[symbol][2] * volume, 2)
+        return calculated_profit(side, volume, opened, closed, MARKETS[symbol][2])
 
     def order_calc_margin(self, _side, symbol, volume, price):
         return round(volume * MARKETS[symbol][2] * price / 30.0, 2)

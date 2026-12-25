@@ -12,10 +12,12 @@ from ...utils.coercion import finite_real
 DEFAULT_KELLY_FRACTION_MULTIPLIER = 0.5
 DEFAULT_KELLY_MAX_RISK_PCT = 2.0
 MAX_KELLY_R_MULTIPLE = 10.0
-# Worth, in the profit currency, of the position that is priced in place of a smaller
-# one. MT5 rounds profit to cents, which distorts small positions, and answers zero
-# for positions worth about 1e13.
-_PRICING_NOTIONAL = 1e11
+# Worth, in the profit currency, and most lots of the position that is priced in place of a
+# smaller one. MT5 rounds profit to cents, which distorts small positions. It answers zero for
+# positions worth about 1e13, and from 2^64 / 1e8 = 1.8e11 lots on, which coins of a few cents
+# would need, it starts to count from zero again.
+_PRICING_NOTIONAL = 1e9
+_PRICING_LOTS = 9e10
 _SENSITIVITY_SHOCK = 0.0001
 
 
@@ -115,7 +117,7 @@ def broker_pnl(
     priced = held = float(volume)
     contract_size = finite_real(getattr(symbol_info, "trade_contract_size", None))
     if contract_size is not None and contract_size > 0:
-        priced = max(held, float(round(_PRICING_NOTIONAL / (contract_size * max(opened, closed)))))
+        priced = max(held, min(_PRICING_LOTS, float(round(_PRICING_NOTIONAL / (contract_size * max(opened, closed))))))
     action = getattr(gateway, f"ORDER_TYPE_{side}", 0 if side == "BUY" else 1)
     expected_sign = (1 if closed > opened else -1) * (1 if side == "BUY" else -1)
     # The volume held is the fallback for a terminal that refuses the large one.

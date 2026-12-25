@@ -11,7 +11,7 @@ import time
 from types import SimpleNamespace
 from typing import Any, Callable, Optional
 
-from tests._terminal import Terminal
+from tests._terminal import Terminal, calculated_profit
 
 BUY, SELL = 0, 1
 LOST = None  # The request may have been carried out, but no reply comes back.
@@ -169,7 +169,7 @@ class Broker(Terminal):
         return volume * self.symbols[name].trade_contract_size * price / self.leverage
 
     def order_calc_profit(self, action, name, volume, opened, closed):
-        return (closed - opened) * (1 if action == BUY else -1) * volume * self.symbols[name].trade_contract_size
+        return calculated_profit(action, volume, opened, closed, self.symbols[name].trade_contract_size)
 
     def order_send(self, request):
         self.error = (1, "Success")
