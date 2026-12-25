@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { MethodInfo } from '../types'
 import {
   DEFAULT_FORECAST_SETTINGS,
+  changedForecastSettings,
   forecastRequest,
   normalizeForecastSettings,
   scopedBacktestParams,
@@ -78,10 +79,6 @@ describe('forecast request', () => {
     expect(Object.keys(forecastRequest(typed, catalog[0].params).errors)).toEqual(['horizon', 'p'])
   })
 
-  it('reads the numbers that earlier versions stored', () => {
-    const saved = normalizeForecastSettings({ method: 'arima', horizon: 24, lookback: 300, ci_alpha: 0.2 })
-    expect(saved).toMatchObject({ horizon: '24', lookback: '300', ci_alpha: '0.2' })
-  })
 })
 
 describe('backtest advanced parameter contracts', () => {
@@ -112,5 +109,30 @@ describe('backtest advanced parameter contracts', () => {
       },
       errors: {},
     })
+  })
+})
+
+describe('stored forecast settings', () => {
+  const opened = { method: 'theta', horizon: 12, lookback: '', quantity: 'price', ci_alpha: 0.1, paramsByMethod: {} }
+
+  it('follow a new default if an earlier version had stored the old one just by opening the panel', () => {
+    expect(normalizeForecastSettings(opened)).toEqual(DEFAULT_FORECAST_SETTINGS)
+    expect(normalizeForecastSettings({ ...opened, version: 2 }).method).toBe('theta')
+  })
+
+  it('keep what an earlier version had stored as a choice', () => {
+    expect(normalizeForecastSettings({ ...opened, method: 'arima', horizon: 24, lookback: 300, ci_alpha: 0.2 }))
+      .toMatchObject({ method: 'arima', horizon: '24', lookback: '300', ci_alpha: '0.2' })
+  })
+
+  it.each([[{ horizon: 0 }], [{ horizon: 'soon' }], [{ ci_alpha: 5 }], [{ paramsByMethod: [1] }], ['text'], [null], [undefined]])(
+    'fall back to the defaults for %j', (saved) => expect(normalizeForecastSettings(saved)).toEqual(DEFAULT_FORECAST_SETTINGS)
+  )
+
+  it('hold only what differs from the defaults', () => {
+    expect(changedForecastSettings(DEFAULT_FORECAST_SETTINGS)).toEqual({ version: 2 })
+    const changed = { ...DEFAULT_FORECAST_SETTINGS, method: 'theta', horizon: '24' }
+    expect(changedForecastSettings(changed)).toEqual({ version: 2, method: 'theta', horizon: '24' })
+    expect(normalizeForecastSettings(changedForecastSettings(changed))).toEqual(changed)
   })
 })

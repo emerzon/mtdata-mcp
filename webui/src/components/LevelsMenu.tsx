@@ -1,6 +1,14 @@
 import { useState } from 'react'
 import type { ChartWorkspace } from '../features/chart-workspace/useChartWorkspace'
-import { PIVOT_METHODS, SR_FIELDS, readSrControls } from '../lib/overlayParams'
+import type { LevelName } from '../hooks/useChartSettings'
+import {
+  PIVOT_METHODS,
+  PIVOT_PERIODS,
+  SR_FIELDS,
+  readSrControls,
+  type PivotMethod,
+  type PivotPeriod,
+} from '../lib/overlayParams'
 import { Field, NumberField } from './fields'
 import { ToolbarMenu } from './ToolbarMenu'
 
@@ -11,84 +19,90 @@ const SR_LABELS = [
   ['tolerance_pct', 'Tolerance %'],
 ] as const
 
-function LevelSwitch({ name, on, loading, onToggle }: {
-  name: string
-  on: boolean
-  loading?: boolean
-  onToggle: () => void
-}) {
-  return (
-    <div className="flex items-center justify-between text-xs font-medium text-slate-200">
-      {name}
-      <button
-        type="button"
-        role="switch"
-        aria-checked={on}
-        aria-label={name}
-        className={`min-w-11 rounded border px-2 py-1 ${
-          on ? 'border-sky-600 bg-sky-950 text-sky-200' : 'border-slate-700 text-slate-300 hover:bg-slate-800'
-        }`}
-        onClick={onToggle}
-      >
-        {loading ? '…' : on ? 'On' : 'Off'}
-      </button>
-    </div>
-  )
-}
+const PERIOD_NAMES: Record<string, string> = { D1: 'day', W1: 'week', MN1: 'month' }
 
 /** Price levels, positions and orders on the chart. */
 export function LevelsMenu({ workspace }: { workspace: ChartWorkspace }) {
-  const { srControls, srTolerance, exposureUpdatedAt } = workspace
+  const { levels, pivotMethod, pivotPeriod, srControls, dayClock, change, toggleLevel } = workspace
   // The levels are requested once a value is complete, not at every key.
   const [draft, setDraft] = useState(srControls)
   const commit = () => {
-    const changed = SR_LABELS.some(([name]) => draft[name].trim() !== srControls[name].trim())
-    if (changed && !Object.keys(readSrControls(draft).errors).length) workspace.handleSrControlsChange(draft)
+    const isChanged = SR_LABELS.some(([name]) => draft[name].trim() !== srControls[name].trim())
+    if (isChanged && !Object.keys(readSrControls(draft).errors).length) change({ srControls: draft })
   }
-  const isOn = {
-    pivots: Boolean(workspace.pivotLevels),
-    sr: Boolean(workspace.srLevels),
-    confluence: Boolean(workspace.confluenceLevels?.length),
-    volumeProfile: Boolean(workspace.volumeProfile),
-    exposure: Boolean(workspace.exposure),
+  const { period } = levels.pivots.data ?? {}
+  const { tolerance } = levels.supportResistance.data ?? {}
+
+  const levelSwitch = (name: LevelName, label: string) => {
+    const { on, isLoading, updatedAt } = levels[name]
+    return (
+      <div className="flex items-center gap-2 text-xs font-medium text-slate-200">
+        <span className="flex-1">{label}</span>
+        {updatedAt !== undefined && (
+          <span className="font-normal text-slate-400" title="When these levels were read">
+            {new Date(updatedAt).toLocaleTimeString('en-GB')}
+          </span>
+        )}
+        <button
+          type="button"
+          role="switch"
+          aria-checked={on}
+          aria-label={label}
+          className={`min-w-11 rounded border px-2 py-1 ${
+            on ? 'border-sky-600 bg-sky-950 text-sky-200' : 'border-slate-700 text-slate-300 hover:bg-slate-800'
+          }`}
+          onClick={() => toggleLevel(name)}
+        >
+          {isLoading ? '…' : on ? 'On' : 'Off'}
+        </button>
+      </div>
+    )
   }
 
   return (
     <ToolbarMenu
       name="Levels"
-      active={Object.values(isOn).some(Boolean)}
+      active={Object.values(levels).some((level) => level.on)}
       disabled={!workspace.symbol}
-      width="w-72"
+      width="w-80"
       onClose={commit}
     >
       <div className="space-y-3 p-3">
         <div className="space-y-2">
-          <LevelSwitch
-            name="Pivots"
-            on={isOn.pivots}
-            loading={workspace.pivotsLoading}
-            onToggle={workspace.handlePivotToggle}
-          />
-          <Field label="Method">
-            {(control) => (
-              <select
-                {...control}
-                value={workspace.pivotMethod}
-                onChange={(event) => void workspace.handlePivotMethodChange(event.target.value)}
-              >
-                {PIVOT_METHODS.map((method) => <option key={method}>{method}</option>)}
-              </select>
-            )}
-          </Field>
+          {levelSwitch('pivots', 'Pivots')}
+          <div className="grid grid-cols-2 gap-2">
+            <Field label="Period">
+              {(control) => (
+                <select
+                  {...control}
+                  value={pivotPeriod}
+                  onChange={(event) => change({ pivotPeriod: event.target.value as PivotPeriod })}
+                >
+                  {Object.entries(PIVOT_PERIODS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+              )}
+            </Field>
+            <Field label="Method">
+              {(control) => (
+                <select
+                  {...control}
+                  value={pivotMethod}
+                  onChange={(event) => change({ pivotMethod: event.target.value as PivotMethod })}
+                >
+                  {PIVOT_METHODS.map((method) => <option key={method}>{method}</option>)}
+                </select>
+              )}
+            </Field>
+          </div>
+          {period?.start && (
+            <p className="text-[11px] text-slate-400">
+              From the {PERIOD_NAMES[levels.pivots.data!.timeframe] ?? 'bar'} that began on {dayClock(Date.parse(period.start) / 1000)}.
+            </p>
+          )}
         </div>
 
         <div className="space-y-2 border-t border-slate-800 pt-3">
-          <LevelSwitch
-            name="Support / Resistance"
-            on={isOn.sr}
-            loading={workspace.srLoading}
-            onToggle={workspace.handleSRToggle}
-          />
+          {levelSwitch('supportResistance', 'Support / Resistance')}
           <div className="grid grid-cols-2 gap-2">
             {SR_LABELS.map(([name, label]) => (
               <NumberField
@@ -102,36 +116,18 @@ export function LevelsMenu({ workspace }: { workspace: ChartWorkspace }) {
               />
             ))}
           </div>
-          {srTolerance && (
+          {tolerance && (
             <p className="text-[11px] text-slate-400">
-              Touches within {srTolerance.price} form one level ({srTolerance.basis}).
+              Touches within {tolerance.price} form one level ({tolerance.basis}).
             </p>
           )}
         </div>
 
         <div className="space-y-2 border-t border-slate-800 pt-3">
-          <LevelSwitch
-            name="Confluence"
-            on={isOn.confluence}
-            loading={workspace.confluenceLoading}
-            onToggle={workspace.handleConfluenceToggle}
-          />
-          <LevelSwitch
-            name="Volume profile"
-            on={isOn.volumeProfile}
-            loading={workspace.volumeProfileLoading}
-            onToggle={workspace.handleVolumeProfileToggle}
-          />
-          <LevelSwitch
-            name="Open exposure"
-            on={isOn.exposure}
-            loading={workspace.exposureLoading}
-            onToggle={workspace.handleExposureToggle}
-          />
-          <p className="text-[11px] text-slate-400">
-            Exposure lines are read-only.
-            {isOn.exposure && exposureUpdatedAt != null && ` Updated ${new Date(exposureUpdatedAt).toLocaleTimeString()}.`}
-          </p>
+          {levelSwitch('confluence', 'Confluence')}
+          {levelSwitch('volumeProfile', 'Volume profile')}
+          {levelSwitch('exposure', 'Open exposure')}
+          <p className="text-[11px] text-slate-400">Exposure lines are read-only.</p>
         </div>
       </div>
     </ToolbarMenu>

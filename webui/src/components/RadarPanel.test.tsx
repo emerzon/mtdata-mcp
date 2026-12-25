@@ -9,7 +9,7 @@ import type { RadarRow } from '../types'
 import { RadarPanel } from './RadarPanel'
 
 const row = (symbol: string, change = 0.3): RadarRow => ({ ...answers.radar.rows![0], symbol, live_price_change_pct: change })
-const stored = () => loadJSON<string[]>(WATCHLIST_STORAGE_KEY)
+const stored = () => loadJSON(WATCHLIST_STORAGE_KEY)
 
 function openWatchlist(list: string[] | null, radar: unknown = (request: SentRequest) => ({
   rows: String(request.params.symbols ?? 'EURUSD,USDJPY').split(',').map((name) => row(name)),

@@ -8,10 +8,14 @@ export type PivotMethod = (typeof PIVOT_METHODS)[number]
 
 export const DEFAULT_PIVOT_METHOD: PivotMethod = 'classic'
 
-export function normalizePivotMethod(value: string | undefined | null): PivotMethod {
-  const v = (value ?? '').trim().toLowerCase()
-  if ((PIVOT_METHODS as readonly string[]).includes(v)) return v as PivotMethod
-  return DEFAULT_PIVOT_METHOD
+/** The bar that the pivots come from. `auto` takes the one that traders of the timeframe look at. */
+export const PIVOT_PERIODS = { auto: 'Auto', D1: 'Day', W1: 'Week', MN1: 'Month' } as const
+export type PivotPeriod = keyof typeof PIVOT_PERIODS
+
+/** Pivots of the last hour leave the price within a few bars, those of the last day hold for a day. */
+export function pivotTimeframe(period: PivotPeriod, timeframe: string): string {
+  if (period !== 'auto') return period
+  return { D1: 'W1', W1: 'MN1', MN1: 'MN1' }[timeframe] ?? 'D1'
 }
 
 export const SR_FIELDS = {

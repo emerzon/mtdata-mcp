@@ -88,9 +88,15 @@ def _open_market(broker: Broker, ask: Any) -> dict[str, Any]:
         "session_strip": ask("session-strip", symbol="EURUSD"),
         "forecast": ask("forecast/price", body={"symbol": "EURUSD", "horizon": 12, "method": "ensemble"}),
         "volatility": ask("forecast/volatility", body={"symbol": "EURUSD", "horizon": 12}),
+        "volatility_methods": {"methods": [
+            row for row in ask("volatility/methods")["methods"] if row["method"] in ("adaptive", "theta")
+        ]},
         "backtest": ask("backtest", body={"symbol": "EURUSD", "horizon": 3, "steps": 10, "methods": ["theta", "ses"]}),
         "idea_auto": ask("trade-ideas", body={"symbol": "EURUSD"}),
         "idea_long": ask("trade-ideas", body={"symbol": "EURUSD", "direction": "long"}),
+        "idea_refused": ask("trade-ideas", body={
+            "symbol": "EURUSD", "direction": "long", "stop_loss_pct": 0.01, "take_profit_pct": 0.01,  # The spread is as wide.
+        }),
         "methods": {**methods, "methods": [row for row in methods["methods"] if row["method"] in ("ensemble", "holt", "theta")]},
         "trade_place": ask("tools/trade_place"),
         "invalid": ask("forecast/price", body={"symbol": "EURUSD", "horizon": 501}, status=422),

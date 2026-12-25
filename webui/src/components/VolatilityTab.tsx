@@ -1,90 +1,47 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { getVolatilityMethods, forecastVolatility, getErrorMessage } from '../api/client'
-import type { VolatilityPayload } from '../types'
-import {
-  buildVolatilityRequest,
-  volatilityProxyForMethod,
-  volatilityResultMetrics,
-} from '../lib/volatilityContracts'
+import { getErrorMessage, type forecastVolatility } from '../api/client'
+import { volatilityMethodsQuery } from '../api/queries'
+import type { ChartWorkspace } from '../features/chart-workspace/useChartWorkspace'
+import type { useRun } from '../hooks/useRun'
 import { HORIZON } from '../lib/forecastContracts'
-import { formatDateTime } from '../lib/time'
-import { createToolRunGate } from '../lib/toolRunState'
+import { formatDateTime, toUtcSec } from '../lib/time'
 import { readText } from '../lib/typedText'
+import { buildVolatilityRequest, volatilityProxyForMethod, volatilityResultMetrics } from '../lib/volatilityContracts'
+import type { ForecastVolBody, VolatilityPayload } from '../types'
 import { Field, NumberField } from './fields'
+import { ErrorBox, ResultHeading } from './ResultFeedbackPanel'
 
-export function VolatilityTab({ symbol, timeframe, anchor }: { symbol: string; timeframe: string; anchor?: number }) {
-  const { data: methods, error: methodsQueryError } = useQuery({
-    queryKey: ['vol_methods'],
-    queryFn: getVolatilityMethods,
-  })
+export const VOLATILITY_FORM = { method: 'adaptive', horizon: '12', proxy: '' }
 
-  const [method, setMethod] = useState('adaptive')
-  const [horizonText, setHorizonText] = useState('12')
-  const horizon = readText<number>(horizonText, HORIZON).value
-  const [proxy, setProxy] = useState('')
-  const [isLoading, setIsLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [result, setResult] = useState<VolatilityPayload | null>(null)
-  const runGateRef = useRef(createToolRunGate())
-  const selectedMethod = useMemo(
-    () => methods?.methods?.find((item) => item.method === method),
-    [method, methods?.methods]
-  )
-  const effectiveProxy = volatilityProxyForMethod(selectedMethod, proxy)
-  const requestBody = buildVolatilityRequest({
+export function VolatilityTab({ workspace, form, onForm, run }: {
+  workspace: ChartWorkspace
+  form: typeof VOLATILITY_FORM
+  onForm: (form: typeof VOLATILITY_FORM) => void
+  run: ReturnType<typeof useRun<ForecastVolBody, VolatilityPayload>>
+}) {
+  const { symbol, timeframe, anchor, clock } = workspace
+  const { data: catalog, error: catalogError } = useQuery(volatilityMethodsQuery)
+  const selected = catalog?.methods.find((item) => item.method === form.method)
+  const proxy = volatilityProxyForMethod(selected, form.proxy)
+  const horizon = readText<number>(form.horizon, HORIZON).value
+  const canRun = Boolean(symbol && selected?.available) && horizon !== undefined && !run.isRunning
+  const start = (asOf?: number) => run.start(buildVolatilityRequest({
     symbol,
     timeframe,
-    method,
+    method: form.method,
     horizon,
-    proxy,
-    asOf: anchor ? formatDateTime(anchor) : undefined,
-    methodInfo: selectedMethod,
-  })
-  const requestContract = JSON.stringify(requestBody)
-  const requestContractRef = useRef(requestContract)
-  requestContractRef.current = requestContract
-  const resultMetrics = useMemo(
-    () => result ? volatilityResultMetrics(result) : [],
-    [result]
-  )
-
-  useEffect(() => {
-    runGateRef.current.invalidate()
-    setIsLoading(false)
-    setError(null)
-    setResult(null)
-    return () => runGateRef.current.invalidate()
-  }, [requestContract])
-
-  const run = async () => {
-    if (!symbol) return
-    const runIdentity = runGateRef.current.begin(requestContract)
-    setIsLoading(true)
-    setError(null)
-    setResult(null)
-    try {
-      const response = await forecastVolatility(requestBody)
-      if (runGateRef.current.isCurrent(runIdentity, requestContractRef.current)) {
-        setResult(response)
-      }
-    } catch (err) {
-      if (runGateRef.current.isCurrent(runIdentity, requestContractRef.current)) {
-        setError(getErrorMessage(err))
-      }
-    } finally {
-      if (runGateRef.current.isCurrent(runIdentity, requestContractRef.current)) {
-        setIsLoading(false)
-      }
-    }
-  }
+    proxy: form.proxy,
+    asOf: asOf === undefined ? undefined : formatDateTime(asOf),
+    methodInfo: selected,
+  }))
+  const metrics = run.shown ? volatilityResultMetrics(run.shown.answer) : []
 
   return (
     <div className="space-y-4">
-      <Field label="Method">
+      <Field label="Method" note={selected?.description}>
         {(control) => (
-          <select {...control} value={method} onChange={(event) => setMethod(event.target.value)}>
-            {methods?.methods?.map((item) => (
+          <select {...control} value={form.method} onChange={(event) => onForm({ ...form, method: event.target.value })}>
+            {catalog?.methods.map((item) => (
               <option key={item.method} value={item.method} disabled={!item.available}>
                 {item.method}
                 {!item.available ? ' (unavailable)' : ''}
@@ -94,13 +51,18 @@ export function VolatilityTab({ symbol, timeframe, anchor }: { symbol: string; t
         )}
       </Field>
 
-      <div className={`grid gap-3 ${effectiveProxy ? 'grid-cols-2' : 'grid-cols-1'}`}>
-        <NumberField label="Horizon" text={horizonText} rule={HORIZON} onText={setHorizonText} />
-        {effectiveProxy && (
+      <div className={`grid gap-3 ${proxy ? 'grid-cols-2' : 'grid-cols-1'}`}>
+        <NumberField
+          label="Horizon"
+          text={form.horizon}
+          rule={HORIZON}
+          onText={(text) => onForm({ ...form, horizon: text })}
+        />
+        {proxy && (
           <Field label="Proxy">
             {(control) => (
-              <select {...control} value={effectiveProxy} onChange={(event) => setProxy(event.target.value)}>
-                {(selectedMethod?.valid_proxies ?? []).map((value) => (
+              <select {...control} value={proxy} onChange={(event) => onForm({ ...form, proxy: event.target.value })}>
+                {(selected?.valid_proxies ?? []).map((value) => (
                   <option key={value} value={value}>{value.replace(/_/g, ' ')}</option>
                 ))}
               </select>
@@ -109,39 +71,45 @@ export function VolatilityTab({ symbol, timeframe, anchor }: { symbol: string; t
         )}
       </div>
 
-      {error && (
-        <div className="text-sm text-rose-400 bg-rose-950/50 border border-rose-800 rounded-lg px-3 py-2">
-          {error}
-        </div>
-      )}
+      {catalogError && <ErrorBox>Volatility methods: {getErrorMessage(catalogError)}</ErrorBox>}
 
-      {methodsQueryError && (
-        <div className="text-sm text-rose-400 bg-rose-950/50 border border-rose-800 rounded-lg px-3 py-2">
-          Volatility methods: {getErrorMessage(methodsQueryError)}
-        </div>
-      )}
+      <div className="flex gap-2">
+        <button type="button" className="btn flex-1" onClick={() => start()} disabled={!canRun}>
+          {run.isRunning ? 'Running...' : 'From Now'}
+        </button>
+        <button
+          type="button"
+          className="btn flex-1 bg-slate-700 hover:bg-slate-600"
+          title={anchor === undefined ? 'Click a candle first' : `From ${clock.label(anchor)}`}
+          onClick={() => start(anchor)}
+          disabled={!canRun || anchor === undefined}
+        >
+          From Anchor
+        </button>
+      </div>
 
-      <button
-        className="w-full bg-sky-600 hover:bg-sky-500 text-white text-sm font-medium py-2 rounded-lg disabled:opacity-50"
-        onClick={run}
-        disabled={!symbol || !selectedMethod?.available || isLoading || horizon === undefined}
-      >
-        {isLoading ? 'Running...' : 'Run Volatility Forecast'}
-      </button>
-
-      {result && (
-        <div className="bg-slate-800/50 rounded-lg p-3 text-sm space-y-2">
-          <div className="text-slate-400 text-xs mb-2">Result</div>
-          {resultMetrics.map((metric) => (
-            <div key={metric.label} className={metric.primary ? 'text-slate-100' : 'text-slate-400 text-xs'}>
+      {run.error && <ErrorBox>{run.error}</ErrorBox>}
+      {run.shown && (
+        <div className="space-y-2 rounded-lg bg-slate-800/50 p-3 text-sm">
+          <ResultHeading
+            at={run.shown.at}
+            settings={[
+              run.shown.answer.method,
+              run.shown.body.as_of ? `as of ${clock.label(toUtcSec(run.shown.body.as_of))}` : 'as of now',
+            ].join(' · ')}
+          />
+          {metrics.map((metric) => (
+            <div key={metric.label} className={metric.primary ? 'text-slate-100' : 'text-xs text-slate-400'}>
               {metric.label}:{' '}
-              <span className={`font-mono ${metric.primary ? 'text-sky-300 text-base' : 'text-slate-300'}`}>
+              <span className={`font-mono ${metric.primary ? 'text-base text-sky-300' : 'text-slate-300'}`}>
                 {metric.percent.toFixed(2)}%
               </span>
               {metric.move !== undefined && ` (${metric.move} in price)`}
             </div>
           ))}
-          {!resultMetrics.length && <div className="text-slate-400">Volatility unavailable</div>}
+          {metrics.length > 0
+            ? <p className="text-xs text-slate-400">About two of three times, the price ends within this distance.</p>
+            : <p className="text-slate-300">Volatility unavailable</p>}
         </div>
       )}
     </div>

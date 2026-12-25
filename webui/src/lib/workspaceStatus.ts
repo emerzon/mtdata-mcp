@@ -20,10 +20,8 @@ export type ChartWorkspaceStatus = {
 
 export type ChartWorkspaceStatusInput = {
   symbol: string
-  /** True while the primary history query is in flight (including background refetch). */
-  isLoading: boolean
-  /** True when React Query has not yet settled the first history fetch. */
-  isInitialLoading?: boolean
+  /** The first window of bars has neither arrived nor failed yet. */
+  isInitialLoading: boolean
   barsCount: number
   /** Primary history failure message, if any. */
   historyError: string | null
@@ -53,8 +51,7 @@ export function resolveChartWorkspaceStatus(
     }
   }
 
-  const initial = input.isInitialLoading ?? input.isLoading
-  if (initial && input.barsCount === 0) {
+  if (input.isInitialLoading && input.barsCount === 0) {
     return {
       kind: 'loading',
       message: `Loading ${symbol} history…`,

@@ -24,6 +24,8 @@ export const API: Parameters<typeof serve>[0] = {
   'session-strip': answers.session_strip,
   news: { items: [] },
   methods: answers.methods,
+  'volatility/methods': answers.volatility_methods,
+  'forecast/volatility': answers.volatility,
   models: { models: [] },
   'forecast/price': answers.forecast,
   backtest: answers.backtest,
@@ -41,5 +43,21 @@ export async function openWorkspace(changes: Parameters<typeof serve>[0] = {}) {
   // While a menu is open, the rest of the page is hidden from screen readers.
   const shown = (name: string) =>
     within(screen.getByRole('list', { name, hidden: true })).queryAllByRole('listitem', { hidden: true }).map((row) => row.textContent)
-  return { ...page, sent, bars, priceLines: () => shown('price lines'), curves: () => shown('curves') }
+  const press = (name: string | RegExp) => page.user.click(screen.getByRole('button', { name }))
+  const fill = async (label: string, text: string) => {
+    await page.user.clear(screen.getByLabelText(label))
+    await page.user.type(screen.getByLabelText(label), text)
+  }
+  const choose = (label: string, value: string) => page.user.selectOptions(screen.getByLabelText(label), value)
+  /** Switch price levels on or off in their menu. */
+  const toggleLevel = async (name: string) => {
+    await press('Levels')
+    await page.user.click(screen.getByRole('switch', { name }))
+    await page.user.keyboard('{Escape}')
+  }
+  return {
+    ...page, sent, bars, press, fill, choose, toggleLevel,
+    priceLines: () => shown('price lines'),
+    curves: () => shown('curves').filter((name) => name !== 'filtered close'),
+  }
 }

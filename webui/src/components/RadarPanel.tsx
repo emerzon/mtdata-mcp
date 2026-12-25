@@ -41,7 +41,7 @@ export function RadarPanel({
 }: Props) {
   // Until the first answer there is no list, which is something else than an empty one.
   const [watchlist, setWatchlist] = useState<string[] | null>(() => {
-    const stored = loadJSON<unknown>(WATCHLIST_STORAGE_KEY)
+    const stored = loadJSON(WATCHLIST_STORAGE_KEY)
     return stored === undefined ? null : normalizeWatchlist(stored)
   })
   const [draft, setDraft] = useState('')

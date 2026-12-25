@@ -6,11 +6,12 @@
 import { formatSignedPercent, inWords } from './format'
 import { toUtcSec } from './time'
 import type {
-  AnchorMetrics,
   BacktestMethodRow,
   BacktestResult,
+  ChartOverlay,
   CompactForecastRow,
   ForecastPayload,
+  HistoryBar,
   OutputWarningLike,
 } from '../types'
 
@@ -71,38 +72,57 @@ export function mapCompactForecastToSeries(rows: CompactForecastRow[]): CompactF
   return hasBounds ? { times, values, lower, upper } : { times, values }
 }
 
-/** Match the backend price metric: errors over the overlap, direction at the terminal horizon. */
-export function computeAnchorForecastMetrics(
-  predictions: number[],
-  actuals: number[],
-  baselinePrice: number
-): AnchorMetrics | null {
-  if (!Number.isFinite(baselinePrice)) return null
-  const width = Math.min(predictions.length, actuals.length)
-  const pairs: Array<{ prediction: number; actual: number }> = []
-  for (let index = 0; index < width; index += 1) {
-    const prediction = predictions[index]
-    const actual = actuals[index]
-    if (Number.isFinite(prediction) && Number.isFinite(actual)) pairs.push({ prediction, actual })
+/** The path of a forecast, or null if the answer has no prices to draw. */
+function forecastSeries(forecast: ForecastPayload): CompactForecastSeries | null {
+  try {
+    const series = mapCompactForecastToSeries(forecast.forecast ?? [])
+    return series.values.length ? series : null
+  } catch {
+    return null
   }
-  if (!pairs.length) return null
+}
 
-  const diffs = pairs.map(({ prediction, actual }) => prediction - actual)
-  const overlap = pairs.length
-  const mae = diffs.reduce((total, diff) => total + Math.abs(diff), 0) / overlap
-  const mape =
-    (pairs.reduce((total, { prediction, actual }) => {
-      const denominator = Math.abs(actual) || 1
-      return total + Math.abs((prediction - actual) / denominator)
-    }, 0) /
-      overlap) *
-    100
-  const rmse = Math.sqrt(diffs.reduce((total, diff) => total + diff * diff, 0) / overlap)
-  const terminal = pairs[pairs.length - 1]
-  const forecastDirection = Math.sign(terminal.prediction - baselinePrice)
-  const actualDirection = Math.sign(terminal.actual - baselinePrice)
-  const dirAcc = forecastDirection === 0 ? null : forecastDirection === actualDirection ? 100 : 0
-  return { overlap, mae, mape, rmse, dirAcc }
+/** The forecast and its range as curves of the chart. */
+export function forecastCurves(forecast: ForecastPayload | undefined): ChartOverlay[] {
+  const series = forecast && forecastSeries(forecast)
+  if (!series) return []
+  const curve = (name: string, values: number[] | undefined, look: Pick<ChartOverlay, 'color' | 'lineStyle'>) =>
+    values ? [{ name, points: values.map((value, index) => ({ time: series.times[index], value })), ...look }] : []
+  return [
+    ...curve('forecast', series.values, { color: '#60a5fa' }),
+    ...curve('lower', series.lower, { color: '#64748b', lineStyle: 'dashed' }),
+    ...curve('upper', series.upper, { color: '#64748b', lineStyle: 'dashed' }),
+  ]
+}
+
+const twoDigits = (value: number) => String(Number(value.toPrecision(2)))
+
+/** How a forecast from the past fits the finished bars since then, in words. Null if none has finished yet. */
+export function forecastCheck(forecast: ForecastPayload, finished: HistoryBar[]): string | null {
+  const series = forecastSeries(forecast)
+  const start = forecast.last_price
+  if (!series || start === undefined) return null
+  const closes = new Map(finished.map((bar) => [Math.floor(bar.time), bar.close]))
+  const seen = series.values.flatMap((value, index) => {
+    const close = closes.get(series.times[index])
+    return close === undefined ? [] : [{ value, close, lower: series.lower?.[index], upper: series.upper?.[index] }]
+  })
+  const last = seen.at(-1)
+  if (!last) return null
+
+  const { value, close, lower, upper } = last
+  const price = (number: number) => number.toFixed(forecast.digits ?? 5)
+  const range = lower === undefined || upper === undefined ? '' : close >= lower && close <= upper ? ', inside the range' : ', outside the range'
+  const context = forecast.forecast_vs_last_price
+  const direction = !context?.direction_actionable
+    ? ''
+    : ` Direction ${Math.sign(value - start) === Math.sign(close - start) ? 'right' : 'wrong'}.`
+  const meanError = (guess: (bar: (typeof seen)[number]) => number) =>
+    twoDigits(seen.reduce((total, bar) => total + Math.abs(guess(bar) - bar.close), 0) / seen.length)
+  return (
+    `After ${seen.length} of ${series.values.length} bars: forecast ${price(value)}, price ${price(close)}${range}.${direction}` +
+    ` Mean error ${meanError((bar) => bar.value)}, and ${meanError(() => start)} if the price had stayed the same.`
+  )
 }
 
 export function outputWarningMessage(warning: OutputWarningLike): string {
@@ -118,11 +138,17 @@ export type ResultFeedback = {
 /** What a forecast says, and what speaks against trusting it. */
 export function forecastResultFeedback(result: ForecastPayload): ResultFeedback {
   const context = result.forecast_vs_last_price
-  const range = result.ci_status === 'available' && result.ci_alpha
+  const end = result.forecast?.at(-1)
+  const price = (value: number) => value.toFixed(result.digits ?? 5)
+  const level = end && chartPriceFromCompactRow(end)
+  const bounds = end && rowIntervalBounds(end)
+  const change = context?.horizon_delta_pct
   const statuses = [
-    context?.horizon_delta_pct == null ? null : `${formatSignedPercent(context.horizon_delta_pct, 2)} at the end`,
+    level === undefined ? null : `${price(level)} at the end${change == null ? '' : ` (${formatSignedPercent(change, 2)})`}`,
     context?.direction_actionable ? `Direction: ${context.direction}` : 'No clear direction',
-    range ? `${Number((100 * (1 - range)).toFixed(1))}% range` : 'No range',
+    bounds && result.ci_alpha
+      ? `${Number((100 * (1 - result.ci_alpha)).toFixed(1))}% range ${price(bounds.lower)} to ${price(bounds.upper)}`
+      : 'No range',
   ]
   const details = [
     ...(result.warnings ?? []).map(outputWarningMessage),

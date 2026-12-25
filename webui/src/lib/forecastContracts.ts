@@ -1,5 +1,6 @@
 import type { DenoiseSpecUI, ForecastPriceBody, MethodInfo, ParamDef } from '../types'
-import { readValues, valueText } from './typedText'
+import { isRecord } from './storage'
+import { readText, readValues, valueText } from './typedText'
 
 export const HORIZON: ParamDef = { name: 'horizon', type: 'integer', required: true, minimum: 1, maximum: 500 }
 export const LOOKBACK: ParamDef = { name: 'lookback', type: 'integer', minimum: 1, maximum: 100_000 }
@@ -18,12 +19,6 @@ export type ForecastSettings = {
   denoise?: DenoiseSpecUI
 }
 
-export type StoredForecastSettings = Partial<Record<keyof ForecastSettings, unknown>> & {
-  /** Pre-method-scoping storage fields retained only for one-time migration. */
-  params?: Record<string, unknown>
-  methodParams?: Record<string, unknown>
-}
-
 export const DEFAULT_FORECAST_SETTINGS: ForecastSettings = {
   method: 'ensemble',
   horizon: '12',
@@ -33,9 +28,8 @@ export const DEFAULT_FORECAST_SETTINGS: ForecastSettings = {
   paramsByMethod: {},
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
+/** Before version 2, everything was stored as soon as the panel opened. */
+const STORED_VERSION = 2
 
 function normalizeParamsByMethod(value: unknown): Record<string, Record<string, unknown>> {
   if (!isRecord(value)) return {}
@@ -46,29 +40,36 @@ function normalizeParamsByMethod(value: unknown): Record<string, Record<string, 
   return normalized
 }
 
-/** Load the current settings shape and scope legacy flat parameters to their saved method. */
-export function normalizeForecastSettings(saved?: StoredForecastSettings): ForecastSettings {
-  if (!saved) return { ...DEFAULT_FORECAST_SETTINGS, paramsByMethod: {} }
-  const method = typeof saved.method === 'string' ? saved.method : DEFAULT_FORECAST_SETTINGS.method
-  const paramsByMethod = normalizeParamsByMethod(saved.paramsByMethod)
-  const legacyParams = isRecord(saved.params)
-    ? saved.params
-    : isRecord(saved.methodParams)
-      ? saved.methodParams
-      : undefined
-  if (legacyParams && Object.keys(legacyParams).length && !paramsByMethod[method]) {
-    paramsByMethod[method] = { ...legacyParams }
+/** Read stored settings. What does not fit falls back to its default. */
+export function normalizeForecastSettings(saved?: unknown): ForecastSettings {
+  const stored = isRecord(saved) ? saved : {}
+  // Theta was the default then, so nobody can tell who had chosen it.
+  const wasDefault = stored.version !== STORED_VERSION && stored.method === 'theta'
+  const text = (rule: ParamDef, preset: string) => {
+    const typed = valueText(stored[rule.name])
+    return typed && !readText(typed, rule).error ? typed : preset
   }
+  const { method, horizon, lookback, ci_alpha } = DEFAULT_FORECAST_SETTINGS
+  const paramsByMethod = normalizeParamsByMethod(stored.paramsByMethod)
+  // Once, parameters were not stored by method.
+  const flat = isRecord(stored.params) ? stored.params : isRecord(stored.methodParams) ? stored.methodParams : {}
+  if (typeof stored.method === 'string' && Object.keys(flat).length) paramsByMethod[stored.method] ??= { ...flat }
   return {
-    ...DEFAULT_FORECAST_SETTINGS,
-    method,
-    horizon: valueText(saved.horizon ?? DEFAULT_FORECAST_SETTINGS.horizon),
-    lookback: valueText(saved.lookback),
-    quantity: saved.quantity === 'return' ? 'return' : 'price',
-    ci_alpha: valueText(saved.ci_alpha ?? DEFAULT_FORECAST_SETTINGS.ci_alpha),
+    method: typeof stored.method === 'string' && !wasDefault ? stored.method : method,
+    horizon: text(HORIZON, horizon),
+    lookback: text(LOOKBACK, lookback),
+    quantity: stored.quantity === 'return' ? 'return' : 'price',
+    ci_alpha: text(CI_ALPHA, ci_alpha),
     paramsByMethod,
-    denoise: isRecord(saved.denoise) ? (saved.denoise as DenoiseSpecUI) : undefined,
+    denoise: isRecord(stored.denoise) ? (stored.denoise as DenoiseSpecUI) : undefined,
   }
+}
+
+/** What to store: only the user's own choices, so that a better default reaches everyone else. */
+export function changedForecastSettings(settings: ForecastSettings): Record<string, unknown> {
+  const isDefault = (name: string, value: unknown) =>
+    JSON.stringify(value) === JSON.stringify(DEFAULT_FORECAST_SETTINGS[name as keyof ForecastSettings])
+  return { version: STORED_VERSION, ...Object.fromEntries(Object.entries(settings).filter(([name, value]) => !isDefault(name, value))) }
 }
 
 /** The request that the settings describe, or which fields have to be corrected first. */

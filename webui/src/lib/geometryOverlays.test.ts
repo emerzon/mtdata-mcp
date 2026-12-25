@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { LineStyle } from 'lightweight-charts'
+import { answers } from '../test/answers'
 import {
   confluencePriceLines,
   exposurePriceLines,
@@ -11,21 +12,22 @@ import {
 } from './geometryOverlays'
 
 describe('geometryOverlays', () => {
-  it('maps pivot and support/resistance levels to native price lines', () => {
-    const pivots = pivotPriceLines([
-      { level: 'R1', value: 1.2 },
-      { level: 'PP', value: 1.1 },
-    ])
-    expect(pivots).toEqual([
-      expect.objectContaining({ title: 'R1', lineStyle: LineStyle.Dashed, lineWidth: 1 }),
-      expect.objectContaining({ title: 'PP', color: '#facc15' }),
-    ])
-    const sr = supportResistancePriceLines([
-      { type: 'resistance', value: 1.25, touches: 3 },
-      { type: 'support', value: 1.05, touches: 2 },
-    ])
-    expect(sr.map((row) => row.title)).toEqual(['Res (3)', 'Sup (2)'])
-    expect(sr[0].lineStyle).toBe(LineStyle.Dotted)
+  it('names the period that pivots come from', () => {
+    const lines = pivotPriceLines(answers.pivots)
+    expect(lines.map((row) => row.title)).toEqual(['R3', 'R2', 'R1', 'PP', 'S1', 'S2', 'S3'].map((level) => `Day ${level}`))
+    expect(lines[0]).toMatchObject({ color: '#f97316', lineStyle: LineStyle.Dashed })
+    expect(pivotPriceLines({ ...answers.pivots, timeframe: 'MN1' })[0].title).toBe('Month R3')
+    expect(pivotPriceLines(undefined)).toEqual([])
+  })
+
+  it('draws supports, resistances, and the edges of a zone around the price in a neutral colour', () => {
+    const [level] = answers.support_resistance.supports
+    const range = { ...level, type: 'range' as const, zone_low: 1.0995, zone_high: 1.1005, touches: 4 }
+    const lines = supportResistancePriceLines({ ...answers.support_resistance, supports: [level], ranges: [range] })
+    expect(lines[0]).toMatchObject({ title: `Sup (${level.touches})`, price: level.value, lineStyle: LineStyle.Dotted })
+    expect(lines.filter((row) => row.title === 'Range (4)').map((row) => [row.price, row.color]))
+      .toEqual([[1.0995, '#94a3b8'], [1.1005, '#94a3b8']])
+    expect(lines.filter((row) => row.title.startsWith('Res'))).toHaveLength(answers.support_resistance.resistances.length)
   })
 
   it('maps confluence types to colored lines', () => {
@@ -54,7 +56,7 @@ describe('geometryOverlays', () => {
 
   it('draws the levels of an order that is ready', () => {
     const order = { symbol: 'EURUSD', order_type: 'BUY' as const, volume: 0.1, stop_loss: 1.09, take_profit: 1.11 }
-    const lines = ideaPriceLines(ideaPlans({ direction: 'long', entry: 1.1, order }))
+    const lines = ideaPriceLines({ direction: 'long', entry: 1.1, order })
     expect(lines.map((row) => [row.title, row.price])).toEqual([
       ['Idea entry', 1.1],
       ['Idea TP', 1.11],
@@ -67,15 +69,15 @@ describe('geometryOverlays', () => {
       { direction: 'long', entry: 1.1001, stop_loss: 1.09, take_profit: 1.11 },
       { direction: 'short', entry: 1.1, stop_loss: 1.11, take_profit: 1.09 },
     ]
-    const titles = ideaPriceLines(ideaPlans({ plans })).map((row) => row.title)
+    const titles = ideaPriceLines({ plans }).map((row) => row.title)
     expect(titles).toEqual([
       'Idea long entry', 'Idea long TP', 'Idea long SL', 'Idea short entry', 'Idea short TP', 'Idea short SL',
     ])
   })
 
   it('draws nothing for an idea without prices', () => {
-    expect(ideaPriceLines(ideaPlans({ decision: 'Stand down: the market is closed.' }))).toEqual([])
-    expect(ideaPriceLines(ideaPlans({ entry: 1.1, stop_loss: 0 })).map((row) => row.title)).toEqual(['Idea entry'])
+    expect(ideaPriceLines({ decision: 'Stand down: the market is closed.' })).toEqual([])
+    expect(ideaPriceLines({ entry: 1.1, stop_loss: 0 }).map((row) => row.title)).toEqual(['Idea entry'])
     expect(ideaPlans(null)).toEqual([])
   })
 

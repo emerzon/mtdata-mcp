@@ -1,74 +1,61 @@
 import { useState } from 'react'
-import type { ForecastPayload } from '../types'
+import { Tabs } from 'radix-ui'
+import { forecastVolatility, runBacktest } from '../api/client'
+import type { ChartWorkspace } from '../features/chart-workspace/useChartWorkspace'
+import { useRun } from '../hooks/useRun'
 import type { LayoutBreakpoint } from '../lib/layout'
-import { BacktestTab } from './BacktestTab'
+import { BACKTEST_FORM, BacktestTab } from './BacktestTab'
 import { PriceForecastTab } from './PriceForecastTab'
-import { VolatilityTab } from './VolatilityTab'
+import { VOLATILITY_FORM, VolatilityTab } from './VolatilityTab'
 import { WorkspacePanelShell } from './WorkspacePanelShell'
 
+const TABS = [['price', 'Price'], ['volatility', 'Volatility'], ['backtest', 'Backtest']] as const
 
-type Props = {
+export function ForecastPanel({ open, onClose, workspace, layoutBreakpoint }: {
   open: boolean
   onClose: () => void
-  symbol: string
-  timeframe: string
-  anchor?: number
-  onResult: (res: ForecastPayload | null) => void
+  workspace: ChartWorkspace
   layoutBreakpoint?: LayoutBreakpoint
-}
-
-type Tab = 'forecast' | 'volatility' | 'backtest'
-
-export function ForecastPanel({
-  open,
-  onClose,
-  symbol,
-  timeframe,
-  anchor,
-  onResult,
-  layoutBreakpoint = 'desktop',
-}: Props) {
-  const [tab, setTab] = useState<Tab>('forecast')
+}) {
+  // Forms and results stay here while the panel is closed or shows another tab.
+  const [volatilityForm, setVolatilityForm] = useState(VOLATILITY_FORM)
+  const [backtestForm, setBacktestForm] = useState(BACKTEST_FORM)
+  const [tab, setTab] = useState('price')
+  const volatility = useRun('volatility', forecastVolatility, workspace)
+  const backtest = useRun('backtest', runBacktest, workspace)
 
   return (
-    <WorkspacePanelShell
-      open={open}
-      onClose={onClose}
-      layoutBreakpoint={layoutBreakpoint}
-      label="Forecast panel"
-      closeLabel="Close forecast panel"
-      header={
-        <div className="flex gap-1 flex-wrap">
-          {(['forecast', 'volatility', 'backtest'] as Tab[]).map((item) => (
-            <button
-              key={item}
-              className={`px-3 py-1.5 min-h-9 text-xs font-medium rounded ${
-                tab === item ? 'bg-sky-600 text-white' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
-              }`}
-              onClick={() => setTab(item)}
-            >
-              {item === 'forecast' ? 'Price' : item === 'volatility' ? 'Volatility' : 'Backtest'}
-            </button>
-          ))}
-        </div>
-      }
-    >
-      {tab === 'forecast' && (
-        <PriceForecastTab
-          key={`${symbol}:${timeframe}`}
-          symbol={symbol}
-          timeframe={timeframe}
-          anchor={anchor}
-          onResult={onResult}
-        />
-      )}
-      {tab === 'volatility' && <VolatilityTab symbol={symbol} timeframe={timeframe} anchor={anchor} />}
-      {tab === 'backtest' && (
-        <BacktestTab
-          symbol={symbol}
-          timeframe={timeframe}
-        />
-      )}
-    </WorkspacePanelShell>
+    <Tabs.Root className="contents" value={tab} onValueChange={setTab}>
+      <WorkspacePanelShell
+        open={open}
+        onClose={onClose}
+        layoutBreakpoint={layoutBreakpoint}
+        label="Forecast panel"
+        closeLabel="Close forecast panel"
+        header={
+          <Tabs.List className="flex flex-wrap gap-1" aria-label="Kind of forecast">
+            {TABS.map(([value, label]) => (
+              <Tabs.Trigger
+                key={value}
+                value={value}
+                className="min-h-9 rounded px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 data-[state=active]:bg-sky-600 data-[state=active]:text-white"
+              >
+                {label}
+              </Tabs.Trigger>
+            ))}
+          </Tabs.List>
+        }
+      >
+        <Tabs.Content value="price">
+          <PriceForecastTab key={`${workspace.symbol} ${workspace.timeframe}`} workspace={workspace} />
+        </Tabs.Content>
+        <Tabs.Content value="volatility">
+          <VolatilityTab workspace={workspace} form={volatilityForm} onForm={setVolatilityForm} run={volatility} />
+        </Tabs.Content>
+        <Tabs.Content value="backtest">
+          <BacktestTab workspace={workspace} form={backtestForm} onForm={setBacktestForm} run={backtest} />
+        </Tabs.Content>
+      </WorkspacePanelShell>
+    </Tabs.Root>
   )
 }

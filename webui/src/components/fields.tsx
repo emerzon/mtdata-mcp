@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import type { ParamDef } from '../types'
 import { readText, valueText, type ValueRule } from '../lib/typedText'
 
@@ -138,6 +138,26 @@ export function ParameterInputs({
           </Field>
         )
       })}
+    </div>
+  )
+}
+
+/** What most users leave alone. It opens by itself if something in it has to be corrected. */
+export function AdvancedOptions({ hasErrors = false, children }: { hasErrors?: boolean; children: ReactNode }) {
+  const [isOpen, setIsOpen] = useState(false)
+  const isShown = isOpen || hasErrors
+  return (
+    <div className="space-y-3 border-y border-slate-800 py-2">
+      <button
+        type="button"
+        className="flex w-full items-center justify-between text-xs text-slate-300 hover:text-slate-100"
+        aria-expanded={isShown}
+        onClick={() => setIsOpen(!isShown)}
+      >
+        <span>Advanced Options</span>
+        <span aria-hidden>{isShown ? '−' : '+'}</span>
+      </button>
+      {isShown && children}
     </div>
   )
 }

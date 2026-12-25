@@ -5,7 +5,7 @@ describe('resolveChartWorkspaceStatus', () => {
   it('prompts for a symbol when none is selected', () => {
     const status = resolveChartWorkspaceStatus({
       symbol: '  ',
-      isLoading: false,
+      isInitialLoading: false,
       barsCount: 0,
       historyError: null,
     })
@@ -17,7 +17,7 @@ describe('resolveChartWorkspaceStatus', () => {
   it('surfaces primary history errors with a recovery hint', () => {
     const status = resolveChartWorkspaceStatus({
       symbol: 'EURUSD',
-      isLoading: false,
+      isInitialLoading: false,
       barsCount: 0,
       historyError: 'Symbol not found',
     })
@@ -31,7 +31,6 @@ describe('resolveChartWorkspaceStatus', () => {
   it('shows loading while the first history fetch is in flight', () => {
     const status = resolveChartWorkspaceStatus({
       symbol: 'XAUUSD',
-      isLoading: true,
       isInitialLoading: true,
       barsCount: 0,
       historyError: null,
@@ -43,7 +42,6 @@ describe('resolveChartWorkspaceStatus', () => {
   it('shows empty when history settled with zero bars', () => {
     const status = resolveChartWorkspaceStatus({
       symbol: 'EURUSD',
-      isLoading: false,
       isInitialLoading: false,
       barsCount: 0,
       historyError: null,
@@ -56,7 +54,7 @@ describe('resolveChartWorkspaceStatus', () => {
   it('is ready when bars are present', () => {
     const status = resolveChartWorkspaceStatus({
       symbol: 'EURUSD',
-      isLoading: true,
+      isInitialLoading: true,
       barsCount: 120,
       historyError: null,
     })
@@ -66,7 +64,7 @@ describe('resolveChartWorkspaceStatus', () => {
   it('keeps loaded bars on the page when an update fails', () => {
     const status = resolveChartWorkspaceStatus({
       symbol: 'EURUSD',
-      isLoading: false,
+      isInitialLoading: false,
       barsCount: 120,
       historyError: 'MT5 terminal is not connected.',
     })

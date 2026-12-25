@@ -157,8 +157,14 @@ export type CompactForecastRow = {
 export type ForecastPayload = {
   forecast?: CompactForecastRow[]
   quantity?: 'price' | 'return' | 'volatility'
+  method?: string
+  horizon?: number
+  /** Decimals of a price. */
+  digits?: number
   /** Close of the last bar that the forecast learned from. */
   last_price?: number
+  /** Where a forecast of the present starts. */
+  current_price?: number
   forecast_vs_last_price?: {
     direction?: string
     point_estimate_direction?: string
@@ -166,16 +172,12 @@ export type ForecastPayload = {
     direction_suppressed_reason?: string
     horizon_delta_pct?: number
   }
-  trust_level?: string
   trust_blockers?: string[]
   ci_status?: string
   /** Chance that a price ends outside the range. */
   ci_alpha?: number
   interval_method?: string
   warnings?: OutputWarningLike[]
-  // client-only context
-  __anchor?: number
-  __kind?: 'full' | 'partial' | 'backtest'
 }
 
 export type VolatilityPayload = {
@@ -399,6 +401,20 @@ export type TradePlan = {
   volume?: number
   /** What spread, commission and slippage take of the loss at the stop. */
   cost_pct_of_risk?: number
+  /** Chance that the price reaches the target before the stop within the horizon, and so on. */
+  prob_tp_first?: number
+  prob_sl_first?: number
+  prob_no_hit?: number
+}
+
+export type TradeIdeaBody = {
+  symbol: string
+  timeframe?: string
+  horizon?: number
+  direction?: 'auto' | 'long' | 'short'
+  take_profit_pct?: number
+  stop_loss_pct?: number
+  risk_pct?: number
 }
 
 export type TradeIdeaPayload = TradePlan & {
@@ -567,14 +583,6 @@ export type ChartOverlay = {
   pane?: ChartOverlayPane
   kind?: 'line' | 'histogram'
   referenceLines?: Array<{ price: number; color: string; title: string }>
-}
-
-export type AnchorMetrics = {
-  overlap: number
-  mae: number
-  mape: number
-  rmse: number
-  dirAcc: number | null
 }
 
 export type Tick = {

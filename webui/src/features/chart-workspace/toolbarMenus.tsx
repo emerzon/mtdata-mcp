@@ -4,6 +4,7 @@ import { getErrorMessage, searchInstruments } from '../../api/client'
 import { timeframeCatalogQuery } from '../../api/queries'
 import { DenoiseModal } from '../../components/DenoiseModal'
 import { MenuCheckbox, ToolbarMenu } from '../../components/ToolbarMenu'
+import type { TimezoneMode } from '../../hooks/useChartSettings'
 import type { ChartDenoiseFeedback } from '../../lib/historyFeedback'
 import {
   CHART_INDICATOR_IDS,
@@ -13,10 +14,9 @@ import {
   type ChartIndicatorId,
   type ChartIndicatorSelection,
 } from '../../lib/indicatorSpec'
-import { loadJSON } from '../../lib/storage'
+import { loadTexts } from '../../lib/storage'
 import type { DenoiseSpecUI } from '../../types'
 import { ChevronDown, IndicatorIcon } from './toolbarIcons'
-import type { TimezoneMode } from './useChartWorkspace'
 
 export function SymbolSelector({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   return (
@@ -57,7 +57,7 @@ function SymbolSearch({ value, onSelect }: { value: string; onSelect: (value: st
     enabled: Boolean(search),
     placeholderData: keepPreviousData,
   })
-  const recent = (loadJSON<string[]>('recent_symbols') ?? []).map((symbol) => ({ symbol, description: 'Recent' }))
+  const recent = loadTexts('recent_symbols').map((symbol) => ({ symbol, description: 'Recent' }))
   const items = search ? data ?? [] : recent
   const isCurrent = search === text.trim() && (!search || (data !== undefined && !isPlaceholderData))
   const wanted = items.find((item) => item.symbol.toLowerCase() === search.toLowerCase()) ?? items[0]
@@ -93,8 +93,8 @@ function SymbolSearch({ value, onSelect }: { value: string; onSelect: (value: st
             }`}
             onClick={() => onSelect(item.symbol)}
           >
-            <span className="font-medium">{item.symbol}</span>
-            {item.description && <span className="ml-2 text-xs text-slate-400">{item.description}</span>}
+            <span className="font-medium">{item.symbol}</span>{' '}
+            {item.description && <span className="ml-1 text-xs text-slate-400">{item.description}</span>}
           </button>
         ))}
         {error && <p className="px-3 py-4 text-sm text-rose-400">Instrument search failed: {getErrorMessage(error)}</p>}

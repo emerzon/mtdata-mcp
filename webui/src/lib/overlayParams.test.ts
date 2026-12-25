@@ -1,15 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_PIVOT_METHOD, DEFAULT_SR_CONTROLS, normalizePivotMethod, readSrControls } from './overlayParams'
+import { DEFAULT_SR_CONTROLS, pivotTimeframe, readSrControls } from './overlayParams'
 
-describe('normalizePivotMethod', () => {
-  it('defaults unknown methods to classic', () => {
-    expect(normalizePivotMethod(undefined)).toBe(DEFAULT_PIVOT_METHOD)
-    expect(normalizePivotMethod('nope')).toBe('classic')
-  })
-
-  it('accepts known methods case-insensitively', () => {
-    expect(normalizePivotMethod('Fibonacci')).toBe('fibonacci')
-    expect(normalizePivotMethod('demark')).toBe('demark')
+describe('pivotTimeframe', () => {
+  it.each([
+    ['auto', 'M5', 'D1'], ['auto', 'H1', 'D1'], ['auto', 'H12', 'D1'], ['auto', 'D1', 'W1'], ['auto', 'W1', 'MN1'],
+    ['auto', 'MN1', 'MN1'], ['W1', 'M5', 'W1'], ['MN1', 'H1', 'MN1'],
+  ] as const)('takes for %s on a chart of %s the last %s bar', (period, timeframe, expected) => {
+    expect(pivotTimeframe(period, timeframe)).toBe(expected)
   })
 })
 

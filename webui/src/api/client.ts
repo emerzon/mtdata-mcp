@@ -24,6 +24,7 @@ import type {
   NewsResponse,
   RadarResponse,
   SessionStripResponse,
+  TradeIdeaBody,
   TradeIdeaPayload,
   VolumeProfileResponse,
   TimeframeCatalog,
@@ -218,18 +219,18 @@ export async function getModels(method?: string, signal?: AbortSignal): Promise<
   }
 }
 
-export async function forecastPrice(body: ForecastPriceBody): Promise<ForecastPayload> {
-  const { data } = await api.post<ForecastPayload>('forecast/price', body)
+export async function forecastPrice(body: ForecastPriceBody, signal?: AbortSignal): Promise<ForecastPayload> {
+  const { data } = await api.post<ForecastPayload>('forecast/price', body, { signal })
   return data
 }
 
-export async function forecastVolatility(body: ForecastVolBody): Promise<VolatilityPayload> {
-  const { data } = await api.post<VolatilityPayload>('forecast/volatility', body)
+export async function forecastVolatility(body: ForecastVolBody, signal?: AbortSignal): Promise<VolatilityPayload> {
+  const { data } = await api.post<VolatilityPayload>('forecast/volatility', body, { signal })
   return data
 }
 
-export async function runBacktest(body: BacktestBody): Promise<BacktestResult> {
-  const { data } = await api.post<BacktestResult>('backtest', body)
+export async function runBacktest(body: BacktestBody, signal?: AbortSignal): Promise<BacktestResult> {
+  const { data } = await api.post<BacktestResult>('backtest', body, { signal })
   return data
 }
 
@@ -303,18 +304,8 @@ export async function getNews(symbol?: string): Promise<NewsResponse> {
   return data
 }
 
-export async function composeTradeIdea(body: {
-  symbol: string
-  timeframe?: string
-  horizon?: number
-  direction?: 'auto' | 'long' | 'short'
-  take_profit_pct?: number
-  stop_loss_pct?: number
-  risk_pct?: number
-  as_of?: string
-  detail?: string
-}): Promise<TradeIdeaPayload> {
-  const { data } = await api.post<TradeIdeaPayload>('trade-ideas', body)
+export async function composeTradeIdea(body: TradeIdeaBody, signal?: AbortSignal): Promise<TradeIdeaPayload> {
+  const { data } = await api.post<TradeIdeaPayload>('trade-ideas', body, { signal })
   return data
 }
 

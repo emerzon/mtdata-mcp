@@ -1,96 +1,28 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { composeTradeIdea, getErrorMessage } from '../api/client'
+import type { ChartWorkspace } from '../features/chart-workspace/useChartWorkspace'
+import { IDEA_FIELDS } from '../hooks/useIdea'
 import { outputWarningMessage } from '../lib/compactForecast'
-import { ideaPlans } from '../lib/geometryOverlays'
+import { ideaPlans, isRefused } from '../lib/geometryOverlays'
 import type { LayoutBreakpoint } from '../lib/layout'
-import { HORIZON } from '../lib/forecastContracts'
-import { createToolRunGate } from '../lib/toolRunState'
-import { readValues } from '../lib/typedText'
-import type { ParamDef, TradeIdeaPayload } from '../types'
+import type { TradeIdeaPayload, TradePlan } from '../types'
 import { Field, NumberField } from './fields'
+import { ErrorBox, ResultHeading } from './ResultFeedbackPanel'
 import { WorkspacePanelShell } from './WorkspacePanelShell'
 
-const RISK_PCT: ParamDef = { name: 'risk_pct', type: 'number', required: true, exclusiveMinimum: 0, maximum: 100 }
+const NUMBERS = [
+  ['horizon', 'Horizon', undefined],
+  ['risk_pct', 'Risk %', undefined],
+  ['stop_loss_pct', 'Stop distance %', 'Auto'],
+  ['take_profit_pct', 'Target distance %', 'Auto'],
+] as const
 
-type Props = {
+export function IdeaPanel({ open, onClose, workspace, layoutBreakpoint }: {
   open: boolean
   onClose: () => void
-  symbol: string
-  timeframe: string
-  onIdea: (idea: TradeIdeaPayload | null) => void
+  workspace: ChartWorkspace
   layoutBreakpoint?: LayoutBreakpoint
-  autoComposeKey?: number
-}
-
-export function IdeaPanel({
-  open,
-  onClose,
-  symbol,
-  timeframe,
-  onIdea,
-  layoutBreakpoint = 'desktop',
-  autoComposeKey,
-}: Props) {
-  const [direction, setDirection] = useState<'auto' | 'long' | 'short'>('auto')
-  const [numbers, setNumbers] = useState({ horizon: '12', risk_pct: '0.5' })
-  const { values, errors } = readValues(numbers, [HORIZON, RISK_PCT])
-  const invalid = Object.keys(errors).length > 0
-  const [idea, setIdea] = useState<TradeIdeaPayload | null>(null)
-  const [isLoading, setIsLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  const onIdeaRef = useRef(onIdea)
-  const requestBody = { symbol, timeframe, direction, ...values }
-  const requestKey = JSON.stringify(requestBody)
-  const requestKeyRef = useRef(requestKey)
-  requestKeyRef.current = requestKey
-  const runGateRef = useRef(createToolRunGate())
-
-  useEffect(() => {
-    onIdeaRef.current = onIdea
-  }, [onIdea])
-
-  useEffect(() => {
-    runGateRef.current.invalidate()
-    setIsLoading(false)
-    setError(null)
-    setIdea(null)
-    onIdeaRef.current(null)
-    return () => runGateRef.current.invalidate()
-  }, [requestKey])
-
-  const run = useCallback(async () => {
-    if (!symbol || invalid) return
-
-    const runIdentity = runGateRef.current.begin(requestKey)
-    setIsLoading(true)
-    setError(null)
-    setIdea(null)
-    onIdeaRef.current(null)
-
-    try {
-      const result = await composeTradeIdea(JSON.parse(requestKey) as typeof requestBody)
-      if (!runGateRef.current.isCurrent(runIdentity, requestKeyRef.current)) return
-      setIdea(result)
-      onIdeaRef.current(result)
-    } catch (err) {
-      if (runGateRef.current.isCurrent(runIdentity, requestKeyRef.current)) {
-        setIdea(null)
-        onIdeaRef.current(null)
-        setError(getErrorMessage(err))
-      }
-    } finally {
-      if (runGateRef.current.isCurrent(runIdentity, requestKeyRef.current)) {
-        setIsLoading(false)
-      }
-    }
-  }, [invalid, requestKey, symbol])
-
-  useEffect(() => {
-    if (!open || !autoComposeKey) return
-    void run()
-  }, [autoComposeKey, open, run])
-
+}) {
+  const { symbol, decimals, idea } = workspace
+  const { form, change, shown } = idea
   return (
     <WorkspacePanelShell
       open={open}
@@ -101,76 +33,105 @@ export function IdeaPanel({
       header={
         <div>
           <h2 className="text-sm font-medium text-slate-100">Idea</h2>
-          <p className="text-[11px] text-slate-500">Preview-only research. Cannot place an order.</p>
+          <p className="text-[11px] text-slate-400">Preview-only research. Cannot place an order.</p>
         </div>
       }
       bodyClassName="flex-1 overflow-y-auto overscroll-contain p-4 min-h-0 space-y-3"
     >
-          <Field label="Direction">
-            {(control) => (
-              <select
-                {...control}
-                value={direction}
-                onChange={(event) => setDirection(event.target.value as 'auto' | 'long' | 'short')}
-              >
-                <option value="auto">auto</option>
-                <option value="long">long</option>
-                <option value="short">short</option>
-              </select>
-            )}
-          </Field>
-          <div className="grid grid-cols-2 gap-2">
-            <NumberField
-              label="Horizon"
-              text={numbers.horizon}
-              rule={HORIZON}
-              onText={(horizon) => setNumbers({ ...numbers, horizon })}
-            />
-            <NumberField
-              label="Risk %"
-              text={numbers.risk_pct}
-              rule={RISK_PCT}
-              onText={(risk_pct) => setNumbers({ ...numbers, risk_pct })}
-            />
-          </div>
-
-          <button
-            type="button"
-            className="w-full bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white text-sm font-medium py-2 rounded-lg"
-            disabled={!symbol || isLoading || invalid}
-            onClick={() => void run()}
+      <Field
+        label="Direction"
+        note={form.direction === 'auto' ? 'Plans both sides. Forecasts cannot choose one reliably.' : 'Checks the order, too.'}
+      >
+        {(control) => (
+          <select
+            {...control}
+            value={form.direction}
+            onChange={(event) => change({ direction: event.target.value as typeof form.direction })}
           >
-            {isLoading ? 'Composing…' : 'Compose idea'}
+            <option value="auto">Both sides</option>
+            <option value="long">Long</option>
+            <option value="short">Short</option>
+          </select>
+        )}
+      </Field>
+      <div className="grid grid-cols-2 gap-2">
+        {NUMBERS.map(([name, label, placeholder]) => (
+          <NumberField
+            key={name}
+            label={label}
+            text={form[name]}
+            rule={IDEA_FIELDS[name]}
+            placeholder={placeholder}
+            onText={(text) => change({ [name]: text })}
+          />
+        ))}
+      </div>
+
+      <button
+        type="button"
+        className="btn w-full"
+        disabled={!symbol || !idea.isValid || idea.isRunning}
+        onClick={() => idea.compose()}
+      >
+        {idea.isRunning ? 'Composing…' : 'Compose idea'}
+      </button>
+
+      {idea.error && <ErrorBox>{idea.error}</ErrorBox>}
+      {shown && (
+        <div className="space-y-3">
+          <ResultHeading at={shown.at} settings={`${shown.body.horizon} bars · risk ${shown.body.risk_pct}%`} />
+          <IdeaResult idea={shown.answer} decimals={decimals} />
+          <button type="button" className="text-xs text-sky-400 hover:text-sky-300" onClick={idea.clear}>
+            Remove from the chart
           </button>
-
-          {error && <div className="text-xs text-rose-300">{error}</div>}
-
-          {idea && (
-            <div className="space-y-2 text-xs text-slate-300">
-              <div className="flex flex-wrap gap-2">
-                <span className="rounded border border-slate-700 px-2 py-0.5">{idea.direction ?? 'n/a'}</span>
-                <span className="rounded border border-slate-700 px-2 py-0.5">
-                  {idea.order_ready ? 'order ready' : 'no order'}
-                </span>
-              </div>
-              {idea.decision && <p className="text-slate-400 leading-relaxed">{idea.decision}</p>}
-              {ideaPlans(idea).map((plan) => (
-                <div key={plan.direction} className="grid grid-cols-3 gap-2 text-[11px]">
-                  <div>Entry {plan.entry ?? '—'}</div>
-                  <div>TP {plan.take_profit ?? '—'}</div>
-                  <div>SL {plan.stop_loss ?? '—'}</div>
-                  <div className="capitalize">{plan.direction}</div>
-                  <div>Volume {plan.volume ?? '—'}</div>
-                  <div>Costs {plan.cost_pct_of_risk ?? '—'}% of risk</div>
-                </div>
-              ))}
-              {(idea.warnings ?? []).map((warning) => (
-                <p key={outputWarningMessage(warning)} className="text-[11px] text-amber-200">
-                  {outputWarningMessage(warning)}
-                </p>
-              ))}
-            </div>
-          )}
+        </div>
+      )}
     </WorkspacePanelShell>
+  )
+}
+
+function IdeaResult({ idea, decimals }: { idea: TradeIdeaPayload; decimals: number }) {
+  const refused = isRefused(idea)
+  const heading = refused ? 'Refused' : idea.order_ready ? 'Order ready' : 'Both sides'
+  return (
+    <div className="space-y-3 text-xs text-slate-300">
+      <div className={`rounded-lg border px-3 py-2 ${refused ? 'border-rose-800 bg-rose-950/50' : 'border-slate-700 bg-slate-800/50'}`}>
+        <div className="text-sm font-medium text-slate-100">{heading}</div>
+        {idea.decision && <p className="mt-1 leading-relaxed">{idea.decision}</p>}
+      </div>
+      {ideaPlans(idea).map((plan) => <PlanTable key={plan.direction} plan={plan} decimals={decimals} />)}
+      {(idea.warnings ?? []).map(outputWarningMessage).map((message) => (
+        <p key={message} className="text-amber-200">{message}</p>
+      ))}
+    </div>
+  )
+}
+
+const percent = (share: number | undefined) => (share === undefined ? undefined : `${Number((share * 100).toPrecision(2))}%`)
+
+function PlanTable({ plan, decimals }: { plan: TradePlan; decimals: number }) {
+  const price = (value: number | undefined) => value?.toFixed(decimals)
+  const rows: [string, string | number | undefined][] = [
+    ['Entry', price(plan.entry)],
+    ['Target', price(plan.take_profit)],
+    ['Stop', price(plan.stop_loss)],
+    ['Volume', plan.volume],
+    ['Costs', plan.cost_pct_of_risk === undefined ? undefined : `${plan.cost_pct_of_risk}% of the risk`],
+    ['Target first', percent(plan.prob_tp_first)],
+    ['Stop first', percent(plan.prob_sl_first)],
+    ['Neither', percent(plan.prob_no_hit)],
+  ]
+  return (
+    <div>
+      <div className="mb-1 font-medium capitalize text-slate-100">{plan.direction}</div>
+      <dl className="grid grid-cols-[auto_1fr_auto_1fr] gap-x-3 gap-y-1">
+        {rows.filter(([, value]) => value !== undefined).map(([name, value]) => (
+          <div key={name} className="contents">
+            <dt className="text-slate-400">{name}</dt>
+            <dd className="font-mono">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
   )
 }

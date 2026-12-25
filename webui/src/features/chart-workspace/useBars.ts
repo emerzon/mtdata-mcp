@@ -101,8 +101,18 @@ export function useBars(request: ChartRequest, { enabled, live, pollMs }: { enab
     if (bars.length && !complete && !isLoadingOlder) mutate({ chart, end: bars[0].time })
   }, [chart, isLoadingOlder, mutate])
 
+  const bars = known.bars.length ? known.bars : newestAnswer?.data ?? NO_BARS
+  // The last bar can still be forming, unless the newest window has it.
+  const lastFinished = newestAnswer?.data.at(-1)?.time ?? -Infinity
+  const formingAt = latestAnswer?.data[latestAnswer.forming_candle_index ?? -1]?.time
+  const finished = useMemo(
+    () => (formingAt !== undefined && formingAt > lastFinished ? bars.filter((bar) => bar.time !== formingAt) : bars),
+    [bars, formingAt, lastFinished]
+  )
+
   return {
-    bars: known.bars.length ? known.bars : newestAnswer?.data ?? NO_BARS,
+    bars,
+    finished,
     isComplete: known.complete,
     newest,
     latest,

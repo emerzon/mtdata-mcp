@@ -23,23 +23,22 @@ const PANELS: { name: PanelName; label: string; title: string; needsSymbol?: boo
   { name: 'forecast', label: 'Forecast', title: 'Forecast prices and volatility, and test methods', needsSymbol: true },
 ]
 
-export function ChartToolbar({ workspace, isLoading, layoutBreakpoint, openPanel, onOpen }: {
+export function ChartToolbar({ workspace, layoutBreakpoint, openPanel, onOpen }: {
   workspace: ChartWorkspace
-  isLoading: boolean
   layoutBreakpoint: LayoutBreakpoint
   openPanel: PanelName | null
   onOpen: (panel: PanelName) => void
 }) {
-  const { symbol, anchor } = workspace
+  const { symbol, anchor, isLoading, change } = workspace
   const isPhone = layoutBreakpoint === 'mobile'
   const isDesktop = layoutBreakpoint === 'desktop'
   const [moreOpen, setMoreOpen] = useState(false)
-  const timezone = <TimezoneSelector value={workspace.timezoneMode} onChange={workspace.setTimezoneMode} />
+  const timezone = <TimezoneSelector value={workspace.timezoneMode} onChange={(timezoneMode) => change({ timezoneMode })} />
 
   return (
     <header className="flex shrink-0 flex-wrap items-center gap-x-1 gap-y-1 border-b border-slate-800 bg-slate-900 px-2 py-1.5">
-      <SymbolSelector value={symbol} onChange={workspace.handleSymbolChange} />
-      <TimeframeSelector value={workspace.timeframe} onChange={workspace.handleTimeframeChange} />
+      <SymbolSelector value={symbol} onChange={workspace.openSymbol} />
+      <TimeframeSelector value={workspace.timeframe} onChange={workspace.openTimeframe} />
       {!isPhone && timezone}
       <button
         type="button"
@@ -64,7 +63,7 @@ export function ChartToolbar({ workspace, isLoading, layoutBreakpoint, openPanel
             type="button"
             className="ml-1 px-1.5 py-1 text-slate-300 hover:text-slate-100"
             aria-label="Clear anchor"
-            onClick={workspace.clearAnchor}
+            onClick={() => workspace.setAnchor(undefined)}
           >
             ×
           </button>
@@ -88,15 +87,15 @@ export function ChartToolbar({ workspace, isLoading, layoutBreakpoint, openPanel
             <LevelsMenu workspace={workspace} />
             <LinesMenu workspace={workspace} />
             <IndicatorSelector
-              value={workspace.chartIndicators}
+              value={workspace.indicators}
               disabled={!symbol}
-              onChange={workspace.handleIndicatorsChange}
+              onChange={workspace.setIndicators}
             />
             <DenoiseSelector
-              value={workspace.chartDenoise}
+              value={workspace.filter}
               feedback={workspace.denoiseFeedback}
               disabled={!symbol}
-              onChange={workspace.handleDenoiseChange}
+              onChange={workspace.setFilter}
             />
             <ApiAuthControl />
           </div>
@@ -105,9 +104,7 @@ export function ChartToolbar({ workspace, isLoading, layoutBreakpoint, openPanel
           <button
             key={name}
             type="button"
-            className={`btn min-h-9 border ${
-              name === 'forecast' ? 'border-transparent' : 'border-slate-700 bg-slate-800 hover:bg-slate-700'
-            }`}
+            className="btn min-h-9 border border-slate-700 bg-slate-800 hover:bg-slate-700 aria-pressed:border-transparent aria-pressed:bg-sky-600"
             aria-pressed={openPanel === name}
             title={title}
             disabled={needsSymbol && !symbol}
@@ -122,18 +119,18 @@ export function ChartToolbar({ workspace, isLoading, layoutBreakpoint, openPanel
 }
 
 function LinesMenu({ workspace }: { workspace: ChartWorkspace }) {
-  const { showBid, showAsk, showLast, hasLast, isLive } = workspace
+  const { showBid, showAsk, showLast, hasLast, isLive, change } = workspace
   return (
     <ToolbarMenu name="Lines" active={showBid || showAsk || showLast} disabled={!workspace.symbol} width="w-48">
       <div className="p-1">
-        <MenuCheckbox label="Live" checked={isLive} onChange={workspace.toggleLive} />
+        <MenuCheckbox label="Live" checked={isLive} onChange={() => change({ isLive: !isLive })} />
         <div className="my-1 h-px bg-slate-700" />
-        <MenuCheckbox label="Bid" checked={showBid} onChange={workspace.toggleBid} />
-        <MenuCheckbox label="Ask" checked={showAsk} onChange={workspace.toggleAsk} />
+        <MenuCheckbox label="Bid" checked={showBid} onChange={() => change({ showBid: !showBid })} />
+        <MenuCheckbox label="Ask" checked={showAsk} onChange={() => change({ showAsk: !showAsk })} />
         <MenuCheckbox
           label={hasLast ? 'Last trade' : 'Last trade (not sent by the broker)'}
           checked={showLast}
-          onChange={workspace.toggleLast}
+          onChange={() => change({ showLast: !showLast })}
         />
       </div>
     </ToolbarMenu>
