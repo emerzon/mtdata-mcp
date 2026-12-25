@@ -145,9 +145,9 @@ Give a season yourself with `seasonality` (or `season_length` for StatsForecast)
 `terms` of `fourier_ols` and `P`, `D` and `Q` of `sarima` ask for a season, too: a day of bars, if you name
 no other. For volume, `gamma` only counts together with a season. Most methods need to see the season at
 least twice in the history. Those that choose their own parts, such as `ets`, `skt_autoets`, `sf_autoets` and
-`sf_autoarima`, still leave it out if it explains too little; `seasonal=add` makes `ets` keep it. `sf_arima` and
-`sf_holt` accept a `season_length`, but have no use for it. `seasonality` in `params_used` is the season that the
-method really used, and 0 stands for none.
+`sf_autoarima`, still leave it out if it explains too little; `seasonal=add` makes `ets` keep it. `sf_arima` uses
+a `season_length` only together with a `seasonal_order`, and `sf_holt` not at all. `seasonality` in `params_used`
+is the season that the method really used, and 0 stands for none.
 
 ---
 
