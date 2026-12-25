@@ -157,23 +157,22 @@ class _Key:
         if conflict := self._conflict(used, first, since, story):
             return conflict
         order: Dict[str, Any] = {}
-        if used.get("in_progress") or first.get("ambiguous") or first.get("execution_status") == "queued":
+        if used.get("in_progress") or _is_undecided(first):
             order = self._look_for_the_order(used)
         if found := order.pop("outcome", None):
             with suppress(*_STORE_ERRORS):  # The next request with this key looks for the order again then.
                 self._store(found, used.get("mark"), for_others=True)
             return self._answer_again(found, f"{story} got no clear answer, but it {_in_words(found)}", {})
-        not_found = " mtdata does not find its order." if order else ""
         if used.get("in_progress"):
             return {
                 "error": (
                     f"The first request with this idempotency_key{f' started at {since} and' if since else ''} has not ended: it "
-                    f"is still running, or was interrupted.{not_found} Nothing was sent now.{self._state(first)}"
+                    f"is still running, or was interrupted. Nothing was sent now.{self._state(first, order)}"
                 ),
                 "error_code": "idempotency_request_in_progress",
                 "remediation": f"Ask again in a moment. If this stays so: {_look_yourself(order)}", **order,
             }
-        return self._answer_again(first, f"{story} {_in_words(first)}{not_found}", order)
+        return self._answer_again(first, f"{story} {_in_words(first)}", order)
 
     def _conflict(
         self, used: Dict[str, Any], first: Dict[str, Any], since: Optional[str], story: str,
@@ -205,12 +204,12 @@ class _Key:
         success = infer_result_success(first)
         answer = {
             "success": success, "duplicate": True, "sent_by_this_call": False,
-            "message" if success else "error": f"Not sent again. {story}{self._state(first)}",
+            "message" if success else "error": f"Not sent again. {story}{self._state(first, order)}",
             **{name: first[name] for name in _LASTING_FIELDS if first.get(name) is not None}, **order,
         }
         if answer.get("ticket"):
             answer.pop("order", None)
-        if first.get("ambiguous"):
+        if _is_undecided(first):
             answer["remediation"] = _look_yourself(order)
         elif not success:
             left = {name: self._still_there(first.get(name), kind) for name, kind in (
@@ -243,11 +242,15 @@ class _Key:
             logger.exception("event=order_not_looked_up key=%s", self.name)
             return {}
 
-    def _state(self, first: Dict[str, Any]) -> str:
-        """What has become of the ticket by now, in a sentence that follows another one. Empty if nobody knows."""
+    def _state(self, first: Dict[str, Any], order: Dict[str, Any]) -> str:
+        """What has become of the ticket by now, in a sentence that follows another one. Empty if nobody knows.
+
+        ``order`` is what tells the order from others if mtdata has looked for it, and did not find it.
+        """
+        unknown = " mtdata does not find its order." if order else ""
         ticket = _ticket(first) or getattr(self.request, "ticket", None)
         if self.gateway is None or not ticket:
-            return ""
+            return unknown
         try:
             purpose = f"tell what has become of {ticket}"
             position = find_open(self.gateway, "positions", ticket, purpose=purpose, by_identifier=True)
@@ -269,7 +272,7 @@ class _Key:
             pass
         except Exception:  # Whatever fails here, the user has to know that nothing was sent again.
             logger.exception("event=ticket_not_looked_up ticket=%s", ticket)
-        return ""
+        return unknown
 
     def _still_there(self, tickets: Any, kind: str) -> List[int]:
         """Those of the tickets that are open or waiting now. All of them if the terminal does not say."""
@@ -350,6 +353,11 @@ def _differences(first: Optional[str], now: Optional[str]) -> tuple[Optional[str
         return before["operation"], {}
     names = sorted((before.keys() | after.keys()) - {"detail", "operation"})
     return None, {name: (before.get(name), after.get(name)) for name in names if before.get(name) != after.get(name)}
+
+
+def _is_undecided(first: Dict[str, Any]) -> bool:
+    """Whether the broker could still carry out the first request when its answer came."""
+    return bool(first.get("ambiguous")) or first.get("execution_status") == "queued"
 
 
 def _ticket(first: Dict[str, Any]) -> Any:

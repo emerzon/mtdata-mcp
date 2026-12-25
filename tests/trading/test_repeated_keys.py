@@ -116,6 +116,22 @@ def test_an_order_that_was_never_carried_out_needs_a_new_key(broker, pause, look
     assert broker.now - start == looks
 
 
+def test_an_order_that_the_broker_has_not_filled_yet_is_not_denied(broker):
+    """'mtdata does not find its order. Pending order 1001 is still waiting. A new try needs a new idempotency_key.'"""
+    def accept(request):
+        number = broker._next()
+        broker.orders.append(broker._order(
+            number, BUY, "EURUSD", 0.1, type_filling=1, magic=request["magic"], comment=request["comment"],
+        ))
+        return broker.reply(broker.TRADE_RETCODE_PLACED, request, order=number)
+
+    broker.replies = [accept]
+    assert place(**ORDER)["error_code"] == "order_queued"
+    answer = repeated(broker, place, **ORDER)
+    assert answer["error_code"] == "order_queued" and "Pending order 1001 (BUY 0.1 EURUSD" in answer["error"]
+    assert "does not find" not in answer["error"] and "If the first request was not carried out" in answer["remediation"]
+
+
 def test_an_earlier_order_with_the_same_comment_is_not_taken_for_the_lost_one(broker):
     order = {**ORDER, "comment": "grid bot"}
     place(**{**order, "idempotency_key": "first"})
