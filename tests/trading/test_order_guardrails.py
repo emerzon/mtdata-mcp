@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from mtdata.core.trading import trade_account_info
 from tests.trading._broker import BUY, Broker, modify, place, preview
 
 
@@ -213,3 +214,16 @@ def test_without_the_margin_of_the_order_the_present_level_counts(broker, limits
     answer = preview(stop_loss=1.095, detail="full")
     assert answer["preview_ok"] is True and "guardrails_incomplete" in _codes_of(answer)
     assert answer["guardrails_preview"]["checks_not_performed"] == ["margin_level_after"]
+
+
+def test_blocked_symbols_that_do_not_exist_are_named(broker, limits):
+    """US500 on the list let an order for US500.cash pass, and nobody said so."""
+    broker.add("US500.cash").add("XAUUSD")
+    limits(BLOCKED_SYMBOLS="US500,XAUUSD,US500.CASH,EUR/USD")
+    answer = trade_account_info(__cli_raw=True)
+    assert [(row["code"], row["message"].split(",")[0]) for row in answer["warnings"]] == [
+        ("blocked_symbol_not_listed", f"MTDATA_TRADE_BLOCKED_SYMBOLS has {name}") for name in ("US500", "EUR/USD")
+    ]
+    assert "US500.cash" in answer["warnings"][0]["message"]
+    limits(BLOCKED_SYMBOLS="US500.cash,xauusd")
+    assert "warnings" not in trade_account_info(__cli_raw=True)

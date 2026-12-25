@@ -268,6 +268,15 @@ def active_rules(config: Optional[Any], *, account_info: Any = None) -> List[str
 _RULES_OF_THE_ORDER = ("allowed_symbols", "blocked_symbols", "max_volume", "max_volume_by_symbol")
 
 
+def unlisted_blocked_symbols(config: Any, gateway: Any) -> List[str]:
+    """Blocked symbols that the broker does not list. With US500 on the list, an order for its US500.cash passes."""
+    blocked = _guardrail_snapshot(config).blocked_symbols
+    if all(getattr(gateway.symbol_info(name), "name", None) == name for name in blocked):
+        return []
+    listed = {_normalize_symbol(info.name) for info in gateway.symbols_get() or ()}
+    return [name for name in blocked if name not in listed] if listed else []
+
+
 def _guardrails_active(config: Optional[Any]) -> bool:
     return bool(active_rules(config))
 

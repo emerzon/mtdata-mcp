@@ -60,6 +60,8 @@ def test_a_program_does_not_start_with_a_wrong_account_or_clock(env_file, monkey
 
 @pytest.mark.parametrize("line", [
     "MTDATA_TRADE_MAX_VOLUME=0,5", "MTDATA_TRADE_GUARDRAILS_ENABLED=maybe", "MTDATA_TRADING_ENABLED=",
+    # A negative minimum of the margin level switched the rule off.
+    "MTDATA_TRADE_MIN_MARGIN_LEVEL_PCT=-200", "MTDATA_TRADE_MAX_FLOATING_LOSS=-0.01", "MTDATA_TRADE_SAFETY_MAX_DEVIATION=-1",
 ])
 def test_a_limit_that_cannot_be_read_blocks_orders_and_is_named(env_file, monkeypatch, line):
     terminal = connect(monkeypatch, _mt5_stub)

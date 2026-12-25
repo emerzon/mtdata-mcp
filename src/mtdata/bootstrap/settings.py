@@ -224,6 +224,8 @@ def _env_optional_float(name: str) -> Optional[float]:
         ) from None
     if not math.isfinite(value):
         raise ValueError(f"Invalid {name}={raw!r}; value must be finite.")
+    if value < 0:
+        raise ValueError(f"Invalid {name}={raw!r}; a limit cannot be negative.")
     return value
 
 
@@ -496,6 +498,8 @@ class TradeGuardrailsRuntimeConfig(_GuardrailSection):
         policy.safety_policy.max_deviation = _env_strict_optional_int(
             "MTDATA_TRADE_SAFETY_MAX_DEVIATION"
         )
+        if (policy.safety_policy.max_deviation or 0) < 0:
+            raise ValueError("Invalid MTDATA_TRADE_SAFETY_MAX_DEVIATION; a limit cannot be negative.")
         policy.safety_policy.reduce_only = _env_strict_bool(
             "MTDATA_TRADE_SAFETY_REDUCE_ONLY",
             default=False,

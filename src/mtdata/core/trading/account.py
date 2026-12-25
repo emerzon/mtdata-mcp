@@ -21,6 +21,7 @@ from ...shared.schema import DetailLiteral
 from ...utils.coercion import coerce_finite_float, coerce_optional_bool
 from ...utils.freshness import forex_closure_window
 from ...utils.mt5 import (
+    _symbol_suggestion_suffix,
     account_currency_from_gateway,
     account_money_digits,
     describe_mt5_time_normalization,
@@ -345,6 +346,11 @@ def trade_account_info(
             payload["warnings"].append({
                 "code": "unknown_guardrail_setting", "message": " ".join(trade_guardrails_config.unknown_settings),
             })
+        for name in safety.unlisted_blocked_symbols(trade_guardrails_config, mt5):
+            payload["warnings"].append({"code": "blocked_symbol_not_listed", "message": (
+                f"MTDATA_TRADE_BLOCKED_SYMBOLS has {name}, but the broker lists no symbol of this name, so it blocks nothing."
+                + _symbol_suggestion_suffix(name, gateway=mt5)
+            )})
         if not payload["warnings"]:
             del payload["warnings"]
         return attach_mt5_source(
