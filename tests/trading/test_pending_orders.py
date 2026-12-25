@@ -126,7 +126,8 @@ def test_an_end_lies_at_the_next_full_minute_that_the_broker_takes(broker, expir
     assert shown["expiration"] == answer["expiration"] == (
         f"{datetime.fromtimestamp(ends, timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
     )
-    assert ends % 60 == 0 and least <= ends - broker.now <= least + 61
+    # The quotes show mtdata the present, and those of the made-up terminal have whole seconds.
+    assert ends % 60 == 0 and least - 1 < ends - broker.now <= least + 61
 
 
 @pytest.mark.parametrize("expiration", ["10 s", "30 seconds", "2026-12-22T14:01:00Z", 1797948060, "today"])
