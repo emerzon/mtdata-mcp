@@ -172,8 +172,25 @@ def test_what_goes_in_and_out_is_checked_as_well(setting):
         normalize_denoise_spec({"method": "ema", **setting})
 
 
+@pytest.mark.parametrize("given", [{"params": {"order": 5}}, {"order": 5}, {}])
+def test_a_removed_filter_names_its_replacement_whatever_its_settings_were(given):
+    """With settings, the answer was that rls takes none."""
+    with pytest.raises(ValueError, match="The filter rls was removed; use kalman."):
+        normalize_denoise_spec({"method": "rls", **given})
+
+
+@pytest.mark.parametrize(("method", "wrong", "most"), [
+    ("hp", {"lamb": 1e12}, "lamb <= 6.25e.11"), ("l1_trend", {"lamb": 1e12}, "lamb <= 6.25e.11"),
+    ("whittaker", {"lamb": 1e4, "order": 16}, "lamb <= 2.33e.03 at order 16"),
+])
+def test_curves_that_are_too_stiff_for_exact_numbers_are_refused(method, wrong, most):
+    """whittaker answered up to 1e18 with success."""
+    with pytest.raises(DenoiseParameterError, match=most):
+        normalize_denoise_spec({"method": method, **wrong, **LATER_BARS})
+
+
 def test_stl_needs_a_period():
-    with pytest.raises(DenoiseParameterError, match="requires a 'period' parameter"):
+    with pytest.raises(DenoiseParameterError, match="a whole number of at least 2, the length of the repeating pattern"):
         denoise_series(pd.Series(np.arange(60.0)), "stl", {}, "zero_phase")
 
 

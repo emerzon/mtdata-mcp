@@ -76,7 +76,7 @@ def test_emd_drops_and_keeps_waves_but_never_the_trend():
 
 @pytest.mark.parametrize("keep", [[0, -2], [2], [-3]])
 def test_emd_refuses_waves_that_do_not_exist(keep):
-    with pytest.raises(DenoiseExecutionError, match="has 2 waves"):
+    with pytest.raises(DenoiseExecutionError, match="has 2 waves, numbered from 0. .* does not exist, or the same one twice"):
         ask(walk(5), "emd", "zero_phase", max_imfs=2, keep_imfs=keep)
 
 
@@ -281,6 +281,14 @@ def test_whittaker_weighs_closeness_against_bends(name, params, order):
     np.testing.assert_allclose(ask(prices, name, "zero_phase", **params), expected, rtol=1e-9)
 
 
+def test_a_nearly_straight_curve_is_the_line_through_the_price():
+    """The level of the price took digits away from the curve, so it lay 0.02 usual moves beside the line."""
+    prices = walk(24, 60)
+    bars = np.arange(60)
+    line = np.polyval(np.polyfit(bars, prices, 1), bars)
+    np.testing.assert_allclose(ask(prices, "hp", "zero_phase", lamb=6e11), line, atol=0.001 * usual_move(prices))
+
+
 def _bends(curve):
     return np.abs(np.diff(curve, 2))
 
@@ -298,6 +306,7 @@ def test_l1_trend_consists_of_straight_lines():
     assert np.sum(_bends(exact) > 0.01 * unit) < 40
     assert np.mean(_bends(result) < 0.03 * unit) > 0.8
     assert result[-1] == pytest.approx(exact[-1], abs=0.01 * unit)
+    np.testing.assert_array_equal(ask(prices, "l1_trend", "zero_phase", lamb=0), prices)  # a division by zero
 
 
 def test_tv_joins_neighbouring_prices_to_steps():

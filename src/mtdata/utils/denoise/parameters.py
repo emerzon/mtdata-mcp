@@ -32,6 +32,8 @@ COUNT_LIMITS = {
     ("wavelet_packet", "level"): 16,  # 65,536 terminal nodes
 }
 _WORKSPACE_BYTES = 256 * 1024**2
+# Up to this, 2,000 closes are within 0.1 usual one-bar moves of the exact curve. Beyond it, whittaker returned up to 1e18.
+_STIFFEST_CURVE = 1e13
 
 _POSITIVE = {
     "alpha", "sigma", "sigma_r", "sigma_s", "truncate", "n_sigmas", "eps", "weight", "rho",
@@ -67,7 +69,10 @@ def count_range(method: str, name: str) -> tuple[int, int] | None:
 def require_filter_inputs(method: str, params: dict[str, Any]) -> None:
     """Check mandatory inputs at execution boundaries; allow incomplete presets."""
     if method == "stl" and params.get("period") is None:
-        raise DenoiseParameterError(method, "period", None, "STL requires a 'period' parameter of at least 2")
+        raise DenoiseParameterError(
+            method, "period", None,
+            "a whole number of at least 2, the length of the repeating pattern in bars, such as 24 for the day on H1",
+        )
 
 
 def validate_choices(method: str, params: dict[str, Any]) -> None:
@@ -129,6 +134,9 @@ def validate_scalars(method: str, params: dict[str, Any], defaults: dict[str, An
             raise DenoiseParameterError(method, name, raw, "nu >= 1")
         params[name] = value
 
+    if "lamb" in params and params["lamb"] > (most := _STIFFEST_CURVE / 4 ** params.get("order", 2)):
+        at = f" at order {params['order']}" if "order" in params else ""
+        raise DenoiseParameterError(method, "lamb", params["lamb"], f"lamb <= {most:.3g}{at}")
     if method in {"bilateral", "gaussian"}:
         name = "sigma_s" if method == "bilateral" else "sigma"
         if params[name] * params["truncate"] > _MAX_HISTORY:

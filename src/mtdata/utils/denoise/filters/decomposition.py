@@ -46,7 +46,10 @@ def _denoise_ssa_series(
 def _positions(requested: List[int], count: int) -> List[int]:
     positions = [i + count if i < 0 else i for i in requested]
     if len(set(positions)) != len(positions) or not all(0 <= i < count for i in positions):
-        raise DenoiseExecutionError(f"The price has {count} waves, so {requested} does not name distinct ones.")
+        raise DenoiseExecutionError(
+            f"The price has {count} wave{'s' * (count > 1)}, numbered from 0. {requested} names one that does not exist, "
+            "or the same one twice."
+        )
     return positions
 
 

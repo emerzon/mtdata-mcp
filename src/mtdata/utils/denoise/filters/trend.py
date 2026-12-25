@@ -30,7 +30,8 @@ def _denoise_whittaker_series(
     if len(x) <= order:
         return s
     bends = _differences(len(x), order)
-    return _series_like(s, spsolve(sparse.eye(len(x), format="csc") + params['lamb'] * (bends.T @ bends), x))
+    curve = spsolve(sparse.eye(len(x), format="csc") + params['lamb'] * (bends.T @ bends), x - x[0])
+    return _series_like(s, x[0] + curve)
 
 
 @register_filter('l1_trend')
@@ -41,10 +42,10 @@ def _denoise_l1_trend_series(
     causality: str,
 ) -> pd.Series:
     """Straight lines through the price with few bends (Kim and others, 2009), found by alternating directions."""
-    unit = np.abs(np.diff(x)).mean()
-    if len(x) < 4 or unit == 0:
+    unit, limit = np.abs(np.diff(x)).mean(), params['lamb']
+    if len(x) < 4 or unit == 0 or limit == 0:
         return s
-    prices, limit = (x - x[0]) / unit, params['lamb']
+    prices = (x - x[0]) / unit
     # On 4 markets with 200 to 5,000 bars, 1,000 steps with this weight come within 0.01% of the best result, and the
     # newest value within 0.004 usual moves. 50 steps with a weight of 1 left a bend at nearly every bar.
     weight = 3 * limit if params['rho'] == 'auto' else params['rho']

@@ -11,7 +11,7 @@ from ...shared.schema import removed_filter_text
 from ..ohlcv import observed_real, select_ohlcv_volume
 from . import filters
 from .base import DenoiseExecutionError, DenoiseParameterError, get_filter, list_filters
-from .catalog import FILTERS
+from .catalog import FILTERS, Filter
 from .parameters import (
     require_filter_inputs,
     validate_choices,
@@ -280,23 +280,17 @@ def consume_denoise_warnings(df: pd.DataFrame) -> List[str]:
     return cleaned
 
 
-def _resolve_denoise_handler(method: str):
-    handler = get_filter(method)
-    if handler is None:
+def _known_filter(method: str) -> Filter:
+    if method not in FILTERS:
         raise ValueError(removed_filter_text(method) or (
             f"Unknown denoise method '{method}'. Available methods: {', '.join(sorted(list_filters()))}."
         ))
-    return handler
-
-
-def _supported_denoise_causality(method: str) -> List[str]:
-    known = FILTERS.get(str(method or "none").strip().lower() or "none")
-    return known.causality if known else ["causal", "zero_phase"]
+    return FILTERS[method]
 
 
 def _normalize_denoise_causality(method: str, causality: str) -> str:
     normalized = str(causality or "causal").strip().lower() or "causal"
-    supported = _supported_denoise_causality(method)
+    supported = _known_filter(method).causality
     if normalized not in supported:
         supported_txt = ", ".join(supported)
         raise ValueError(
@@ -357,9 +351,8 @@ def denoise_series(
     if method == 'none':
         return s
     require_filter_inputs(method, params)
-    handler = _resolve_denoise_handler(method)
     causality = _normalize_denoise_causality(method, causality)
-    return _run_denoise_handler(s, handler, params, causality)
+    return _run_denoise_handler(s, get_filter(method), params, causality)
 
 
 def _repair_denoised_ohlc_geometry(
@@ -447,7 +440,7 @@ def apply_denoise(
     )
     suffix = str(spec.get('suffix') or '_dn')
     causality = _normalize_denoise_causality(method, causality)
-    handler = _resolve_denoise_handler(method)
+    handler = get_filter(method)
 
     _validate_denoise_columns(df, cols, suffix, keep_original)
     # Replace entire columns on a shallow copy. A later failure must not
@@ -548,8 +541,7 @@ def _normalize_denoise_param_aliases(
 
 
 def _default_denoise_causality(method: str) -> str:
-    supported = _supported_denoise_causality(method)
-    if "causal" in supported:
+    if _known_filter(method).causal:
         return "causal"
     raise DenoiseCausalityError(method)
 
@@ -557,7 +549,7 @@ def _default_denoise_causality(method: str) -> str:
 def _validated_denoise_params(method: str, params: Any) -> Dict[str, Any]:
     if not isinstance(params, dict):
         raise DenoiseParameterError(method, "params", params, "a parameter object")
-    allowed = FILTERS[method].defaults if method in FILTERS else {}
+    allowed = _known_filter(method).defaults
     normalized = dict(allowed)
     normalized.update(_normalize_denoise_param_aliases(method, params))
     if params.get("keep_imfs") is not None and "drop_imfs" not in params:
