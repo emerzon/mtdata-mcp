@@ -90,7 +90,9 @@ def run_forecast_tuning(request: TuningRequest) -> Dict[str, Any]:
     except BacktestRefused as refused:
         return refused.payload
     _judge([study])
-    return tuning_answer(study, plan, automatic=_automatic(request), detail=request.detail)
+    return tuning_answer(
+        study, plan, automatic=_automatic(request), warnings=_left_out(request, spaces), detail=request.detail,
+    )
 
 
 def _tune_timeframes(request: ForecastOptimizeHintsRequest) -> Dict[str, Any]:
@@ -113,7 +115,8 @@ def _tune_timeframes(request: ForecastOptimizeHintsRequest) -> Dict[str, Any]:
         return next(iter(refused.values()))
     _judge(studies)
     return hints_answer(
-        studies, plan, refused, automatic=_automatic(request), detail=request.detail, top_n=request.top_n,
+        studies, plan, refused, automatic=_automatic(request), warnings=_left_out(request, spaces),
+        detail=request.detail, top_n=request.top_n,
     )
 
 
@@ -136,7 +139,13 @@ def _read_search(request: TuningRequest) -> Tuple[str, Dict[str, Space]]:
             "error_code": "unsupported_metric",
         })
     methods = read_methods(request.methods or DEFAULT_METHODS[request.quantity], request.quantity)
-    return metric, read_search_space(request.search_space, methods, request.quantity)
+    return metric, read_search_space(request.search_space, methods, request.quantity, automatic=not request.methods)
+
+
+def _left_out(request: TuningRequest, spaces: Dict[str, Space]) -> List[str]:
+    """Name the default methods that are not tuned."""
+    names = [] if request.methods else [method for method in DEFAULT_METHODS[request.quantity] if method not in spaces]
+    return [f"Not tuned, because they do not have every setting of search_space: {', '.join(names)}."] if names else []
 
 
 def _automatic(request: TuningRequest) -> List[str]:

@@ -90,6 +90,33 @@ def test_methods_that_are_not_named_keep_their_default_space():
     assert read_search_space({"ewma": {"lambda_": [0.9]}}, ["ewma"], "volatility") == {"ewma": {"lambda_": Choices((0.9,))}}
 
 
+@pytest.mark.parametrize("quantity, given, methods, left", [
+    ("price", {"seasonality": [12, 24]}, ["fourier_ols", "holt", "ses", "theta"], ["fourier_ols", "theta"]),
+    ("price", {"alpha": [0.2], "beta": [0.1]}, ["fourier_ols", "holt", "ses", "theta"], ["holt"]),
+    ("volatility", {"window": [50, 100]}, ["ewma", "yang_zhang", "garch"], ["yang_zhang"]),
+    # Settings of a certain method do not concern the others.
+    ("price", {"ses": {"alpha": [0.2]}}, ["ses", "theta"], ["ses", "theta"]),
+])
+def test_settings_that_only_some_default_methods_have_choose_among_them(quantity, given, methods, left):
+    assert list(read_search_space(given, methods, quantity, automatic=True)) == left
+    # Methods that somebody has named stay, and the settings that they do not have are refused later.
+    assert list(read_search_space(given, methods, quantity)) == methods
+
+
+@pytest.mark.parametrize("given, error, remediation", [
+    ({"window_size": [16]}, r"None of the default methods \(ses, theta\) has all of these settings: window_size\.", "such as analog"),
+    ({"alpha": [0.2], "seasonality": [24]}, r"settings: alpha, seasonality\.", "such as ets, holt_winters_add, holt_winters_mul"),
+    ({"seasonalty": [24]}, "seasonalty: seasonality", "only keys listed in valid_keys"),
+    ({"alpha": [0.2], "top_k": [50]}, "Unknown search_space key\\(s\\): top_k", "only keys listed in valid_keys"),
+])
+def test_settings_that_no_default_method_has_are_refused_with_advice(given, error, remediation):
+    with pytest.raises(BacktestRefused) as refused:
+        read_search_space(given, ["ses", "theta"], "price", automatic=True)
+    assert refused.value.payload["error_code"] == "unknown_parameter"
+    assert re.search(error, refused.value.payload["error"])
+    assert remediation in refused.value.payload["remediation"]
+
+
 @pytest.mark.parametrize(("given", "message"), [
     ([1, 2], "search_space must be an object"),
     ({"theta": {}, "ses": {}}, "search_space names theta, which is not among the methods"),

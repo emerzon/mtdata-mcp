@@ -5,7 +5,11 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from mtdata.forecast.requests import ForecastTuneGeneticRequest
+from mtdata.forecast.requests import (
+    ForecastOptimizeHintsRequest,
+    ForecastTuneGeneticRequest,
+    ForecastTuneOptunaRequest,
+)
 from tests.forecast.backtests._market import (
     Market,
     at,
@@ -122,6 +126,7 @@ def test_prices_are_loaded_once_for_all_methods_and_settings(monkeypatch):
     ({"methods": ["groth"]}, "unsupported_method"),
     ({"methods": ["growth"], "search_space": {"speed": [1]}}, "unknown_parameter"),
     ({"methods": ["growth"], "search_space": {"rate": []}}, "invalid_search_space"),
+    ({"methods": None, "search_space": {"rate": [1]}}, "unknown_parameter"),
 ])
 def test_mistakes_are_refused_before_prices_are_loaded(monkeypatch, settings, code):
     market = rising(monkeypatch)
@@ -158,3 +163,11 @@ def test_methods_are_chosen_automatically(monkeypatch):
     assert set(answer["params_per_method"]) == {"fourier_ols", "holt", "ses", "theta"}
     assert answer["tuning_plan"]["settings_tried"] == {"fourier_ols": 2, "holt": 1, "ses": 2, "theta": 0}
     assert answer["tuning_plan"]["chosen_automatically"][:2] == ["methods", "search_space"]
+
+
+@pytest.mark.parametrize("request_type", [ForecastTuneOptunaRequest, ForecastOptimizeHintsRequest])
+def test_own_values_are_tried_with_the_default_methods_that_have_the_setting(monkeypatch, request_type):
+    rising(monkeypatch)
+    answer = tune(request_type=request_type, methods=None, search_space={"seasonality": [12, 24]}, steps=4)
+    assert answer["tuning_plan"]["settings_tried"] == {"fourier_ols": 2, "theta": 2}
+    assert answer["warnings"][0] == "Not tuned, because they do not have every setting of search_space: holt, ses."

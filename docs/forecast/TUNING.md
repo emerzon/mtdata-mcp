@@ -135,7 +135,7 @@ tuned method was reliably better than `adaptive`.
 | You want to | Add |
 |-------------|-----|
 | forecast further ahead | `--horizon 24` |
-| try your own values | `--search-space '{"seasonality": [12, 24, 48]}'` |
+| try your own values | `--methods "theta fourier_ols" --search-space '{"seasonality": [12, 24, 48]}'` |
 | get a clearer result | `--steps 200` (half of them for the check) |
 | use a certain period | `--start 2026-01-01 --end 2026-06-30` |
 | stop the search in time | `--max-search-time-seconds 60` (the check follows) |
@@ -186,6 +186,8 @@ mtdata-cli forecast_tune_optuna EURUSD --methods "ses fourier_ols" \
 
 - With several methods, write the settings below the name of each method. Methods that you leave
   out keep the ranges above. Without method names, the settings apply to all methods.
+- Without `--methods`, only those default methods are tuned that have all of these settings.
+  A warning names the others.
 - Limits that are whole numbers give whole numbers. Add `"type": "float"` for values in between.
 - `"log": true` tries small and large values equally often, which suits learning rates.
 - A single value, such as `"terms": 2`, stays fixed.

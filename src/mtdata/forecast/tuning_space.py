@@ -11,13 +11,19 @@ import json
 import math
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from typing import Any, Dict, List, Literal, Optional, Tuple, Union
+from typing import Any, Dict, List, Literal, Optional, Set, Tuple, Union
 
+from ..shared.validators import unknown_mapping_keys_error
 from ..utils.coercion import UNPARSED_BOOL, finite_real, parse_bool_like
 from .exceptions import BacktestRefused
 from .forecast_methods import get_forecast_method_names, get_method_param_names
-from .forecast_registry import PRETRAINED_METHODS
-from .volatility_catalog import GARCH_METHODS, VOLATILITY_METHODS, WINDOW_METHODS
+from .forecast_registry import PRETRAINED_METHODS, get_available_forecast_methods
+from .volatility_catalog import (
+    GARCH_METHODS,
+    VOLATILITY_METHODS,
+    WINDOW_METHODS,
+    method_params,
+)
 
 Params = Dict[str, Any]
 
@@ -129,15 +135,40 @@ def default_space(method: str, quantity: str) -> Space:
         return dict(_VOLATILITY_SPACES.get(method, {}))
     if method in _PRICE_SPACES:
         return dict(_PRICE_SPACES[method])
-    known = get_method_param_names(method)
-    return {name: _SEASONS for name in ("season_length", "seasonality") if name in known}
+    return {name: _SEASONS for name in ("season_length", "seasonality") if name in _settings_of(method, quantity)}
 
 
-def read_search_space(raw: Any, methods: List[str], quantity: str) -> Dict[str, Space]:
+def _settings_of(method: str, quantity: str) -> Set[str]:
+    if quantity == "volatility":
+        return {param["name"] for param in method_params(method)}
+    return set(get_method_param_names(method))
+
+
+def _methods_with(settings: Mapping[str, Any], methods: List[str], quantity: str) -> List[str]:
+    """Those of the default methods that have all of these settings."""
+    if found := [method for method in methods if settings.keys() <= _settings_of(method, quantity)]:
+        return found
+    every = VOLATILITY_METHODS if quantity == "volatility" else get_available_forecast_methods()
+    if others := [method for method in every if settings.keys() <= _settings_of(method, quantity)]:
+        remediation = f"Name methods that have them, such as {', '.join(others[:3])}."
+    else:
+        known = set().union(*(_settings_of(method, quantity) for method in methods))
+        if error := unknown_mapping_keys_error(settings, known, subject="search_space"):
+            raise BacktestRefused(error)
+        remediation = "Write the settings below the name of each method, such as {\"ses\": {\"alpha\": [0.2, 0.5]}}."
+    raise BacktestRefused({
+        "error": f"None of the default methods ({', '.join(methods)}) has all of these settings: {', '.join(settings)}.",
+        "error_code": "unknown_parameter",
+        "remediation": remediation,
+    })
+
+
+def read_search_space(raw: Any, methods: List[str], quantity: str, *, automatic: bool = False) -> Dict[str, Space]:
     """Return what to try for each method.
 
     ``raw`` maps setting names to what to try, for all methods, or the names of
-    methods to such a map. Methods without an entry keep their default.
+    methods to such a map. Methods without an entry keep their default. If the
+    methods are ``automatic``, those that do not have a wanted setting are left out.
     """
     spaces = {method: default_space(method, quantity) for method in methods}
     if not raw:
@@ -150,7 +181,8 @@ def read_search_space(raw: Any, methods: List[str], quantity: str) -> Dict[str, 
             raise _invalid(f"search_space names {', '.join(strangers)}, which is not among the methods to tune.")
         given = {name: raw[key] for name, key in by_name.items()}
     else:
-        given = dict.fromkeys(methods, raw)
+        given = dict.fromkeys(_methods_with(raw, methods, quantity) if automatic else methods, raw)
+        spaces = {}
     for method, settings in given.items():
         if not isinstance(settings, Mapping):
             raise _invalid(f"search_space for {method} must be an object of settings.")

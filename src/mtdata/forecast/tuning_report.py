@@ -98,7 +98,9 @@ def _choice(finalists: List[Candidate]) -> Optional[Candidate]:
     return _best([one for one in others if one.versus_default.get("verdict") == "better"]) or default
 
 
-def tuning_answer(study: Study, plan: SearchPlan, *, automatic: List[str], detail: Any) -> Dict[str, Any]:
+def tuning_answer(
+    study: Study, plan: SearchPlan, *, automatic: List[str], warnings: List[str], detail: Any,
+) -> Dict[str, Any]:
     """Answer a search on one timeframe."""
     setup, metric = study.setup, study.metric
     full = normalize_output_verbosity_detail(detail, default="compact") == "full"
@@ -149,7 +151,7 @@ def tuning_answer(study: Study, plan: SearchPlan, *, automatic: List[str], detai
         ])
         if study.history_quality:
             answer["history_quality"] = study.history_quality
-    return _finish(answer, study, study.warnings, full)
+    return _finish(answer, study, [*warnings, *study.warnings], full)
 
 
 def hints_answer(
@@ -158,6 +160,7 @@ def hints_answer(
     refused: Mapping[str, Mapping[str, Any]],
     *,
     automatic: List[str],
+    warnings: List[str],
     detail: Any,
     top_n: int,
 ) -> Dict[str, Any]:
@@ -208,8 +211,11 @@ def hints_answer(
         {"timeframe": study.setup.timeframe, **_points(study), **{key: study.window[key] for key in ("tuning_start", "check_start", "check_end")}}
         for study in studies
     ]
-    warnings = [f"{study.setup.timeframe}: {text}" for study in studies for text in study.warnings]
-    warnings += [f"{timeframe} was left out: {problem['error']}" for timeframe, problem in refused.items()]
+    warnings = [
+        *warnings,
+        *(f"{study.setup.timeframe}: {text}" for study in studies for text in study.warnings),
+        *(f"{timeframe} was left out: {problem['error']}" for timeframe, problem in refused.items()),
+    ]
     full = normalize_output_verbosity_detail(detail, default="compact") == "full"
     if full:
         answer["tried_settings"] = _table([
