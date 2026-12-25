@@ -52,14 +52,14 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `trading/execution.py` | 703 | Changes positions and pending orders |
 | `trading/closing.py` | — | Closes positions and cancels orders: which ones, the requests, and what became of them |
 | `trading/book.py` | — | Reads what is open and waiting, and explains what has become of a ticket |
-| `trading/positions.py` | 1140 | Answers of trade_get_open and trade_get_pending, rows of trade_history |
+| `trading/positions.py` | 1121 | Answers of trade_get_open and trade_get_pending, rows of trade_history |
 | `trading/journal.py` | — | trade_journal_analyze: follows positions through their deals and adds up what they brought |
 | `trading/risk.py` | 110 | Risk calculations |
 | `trading/validation.py` | 825 | Input validation |
 | `trading/gateway.py` | 160 | MT5 trade API wrapper |
-| `trading/account.py` | 423 | Account info queries |
+| `trading/account.py` | 443 | Account info queries |
 | `trading/common.py` | 359 | Shared trading types |
-| `trading/comments.py` | 155 | Comments of orders and closes: cut to what MetaTrader takes, and what to say if one changes |
+| `trading/comments.py` | 33 | Comments of orders and closes: cut to what MetaTrader takes, and what to say if one changes |
 | `trading/time.py` | 267 | Trading time helpers |
 | `trading/requests.py` | 980 | Request models |
 | `trading/ideas.py` | — | Preview-only trade-idea composer |
