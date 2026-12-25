@@ -9,10 +9,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from mtdata.forecast import backtest_engine
+from mtdata.forecast import backtest_engine, forecast_registry
 from mtdata.forecast.forecast_registry import PRETRAINED_METHODS, ForecastRegistry
 from mtdata.forecast.gpu_runtime import GPU_BACKED_FORECAST_METHODS
-from mtdata.forecast.methods import ensemble, pretrained
+from mtdata.forecast.methods import pretrained
 from mtdata.forecast.model_cache import model_cache
 from mtdata.forecast.tuning_space import default_space
 from mtdata.shared.schema import _FORECAST_METHODS
@@ -226,7 +226,7 @@ def test_noncommercial_weights_are_named_in_the_answer():
 
 
 def test_noncommercial_weights_are_named_by_what_uses_them(monkeypatch):
-    monkeypatch.setattr(ensemble, "get_available_forecast_methods", lambda: ("naive", "timesfm3", "chronos3"))
+    monkeypatch.setattr(forecast_registry, "get_available_forecast_methods", lambda: ("naive", "timesfm3", "chronos3"))
     monkeypatch.setattr(backtest_engine, "read_methods", lambda methods, quantity: methods)
     monkeypatch.setattr(backtest_engine, "resolve_forecast_symbol", lambda symbol: (symbol, None))
     note = [pretrained.TimesFM3Method.LICENSE_NOTE]

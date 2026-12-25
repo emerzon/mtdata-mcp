@@ -636,8 +636,9 @@ def test_forecast_engine_rejects_unbuilt_requested_features(
     message,
 ):
     from mtdata.forecast import forecast_engine as engine_module
+    from mtdata.forecast.methods.classical import NaiveMethod
 
-    class FeatureAdapter:
+    class FeatureAdapter(NaiveMethod):
         supports_historical_exog = True
         supports_future_exog = True
 
