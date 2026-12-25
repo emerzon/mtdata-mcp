@@ -61,8 +61,9 @@ _BARS_WITH_REAL_VOLUME = 0.95
 
 
 def _knows_real_volume(frame: pd.DataFrame, traded: pd.Series) -> bool:
-    quoted = observed_volume(frame["tick_volume"]) > 0
-    return not quoted.any() or (traded[quoted] > 0).mean() >= _BARS_WITH_REAL_VOLUME
+    known = traded[observed_volume(frame["tick_volume"]) > 0] > 0
+    # Brokers can stop to report it. Then the newest bars would count as bars without any volume.
+    return known.empty or bool(known.mean() >= _BARS_WITH_REAL_VOLUME and known.tail(10).any())
 
 
 def select_bar_volume(

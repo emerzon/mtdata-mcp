@@ -48,6 +48,13 @@ def test_real_volume_counts_only_if_nearly_all_bars_have_it(bars_with_real_volum
     assert len(bar_observations(bars, "real_volume")[0]) == 3 * bars_with_real_volume
 
 
+@pytest.mark.parametrize(("newest_without", "chosen"), [(9, "real_volume"), (10, "tick_volume"), (20, "tick_volume")])
+def test_real_volume_that_has_ended_is_not_used(newest_without, chosen):
+    """obv stood still on the newest bars, because 96% of all bars had a traded volume."""
+    bars = pd.DataFrame({"real_volume": np.r_[np.full(500, 1000), np.zeros(newest_without)], "tick_volume": 7})
+    assert select_ohlcv_volume(bars)[0] == chosen
+
+
 def test_a_bar_without_quotes_does_not_make_the_traded_volume_unknown():
     bars = pd.DataFrame({"real_volume": [5] * 10 + [0] * 5, "tick_volume": [7] * 10 + [0] * 5})
     assert select_ohlcv_volume(bars)[0] == "real_volume"
