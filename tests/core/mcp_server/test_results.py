@@ -92,10 +92,14 @@ def test_numbers_and_booleans_of_numpy_stay_what_they_are(monkeypatch):
     assert (answer["success"], answer["open"], answer["count"], answer["rates"]) == (True, False, 5, [0, 1, 2])
 
 
-@pytest.mark.parametrize("tool, arguments", [("trade_place", ORDER), ("trade_modify", {"ticket": 70_001, "stop_loss": 1.06})])
-def test_a_preview_that_is_fine_says_how_to_send_it(terminal, tool, arguments):
+@pytest.mark.parametrize("tool, arguments, also", [
+    ("trade_place", ORDER, ""), ("trade_modify", {"ticket": 70_001, "stop_loss": 1.06}, ""),
+    ("trade_close", {"ticket": 70_001}, ""), ("trade_close", {"symbol": "XRPUSD"}, " and confirm_close_all=true"),
+    ("trade_close", {"symbol": "XRPUSD", "confirm_close_all": True}, ""),
+])
+def test_a_preview_that_is_fine_says_how_to_send_it(terminal, tool, arguments, also):
     """'success: true' and 'Nothing was sent.', without a word about the switch."""
-    assert "Repeat the call with dry_run=false to send it." in text_of(call(tool, **arguments))
+    assert f"Repeat the call with dry_run=false{also} to send it." in text_of(call(tool, **arguments))
     assert terminal.sent == []
 
 

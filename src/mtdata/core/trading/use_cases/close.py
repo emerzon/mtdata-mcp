@@ -143,7 +143,10 @@ def _preview(
     _warn_of_others(notes, request, everything)
     _note_comment(notes, request, found.get("positions", []), full)
     if everything:
-        said = {"blockers": [], "message": "Nothing was sent."}
+        confirm = f" and {_CONFIRM}" if "required_confirmation" in answer else ""
+        said = {
+            "blockers": [], "message": f"Nothing was sent. Repeat the call with --dry-run false{confirm} to send it.",
+        }
     else:
         said = {"blockers": [], "message": _nothing_matches(kinds), "no_action": True}
     return {"success": not problems, **(refusal(problems) if problems else said), **answer, **notes}
