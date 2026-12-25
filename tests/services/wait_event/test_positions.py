@@ -142,12 +142,12 @@ def test_other_exits_are_no_stop_loss(broker, reason):
 
 
 def test_a_position_is_closed_by_an_opposite_one(broker):
-    def close_by():
-        broker.positions.clear()
-        broker.deal(5, 703, side="sell", entry="OUT_BY", volume=1.0, position=600)
+    broker.position(601, side="sell", price_open=1.2)
+    broker.close_by(600, 601, profit=100.0)
 
-    broker.happen(5, close_by)
-    assert broker.watch("position_closed")["position_ticket"] == 600
+    event = broker.watch("position_closed", detail="full")
+
+    assert [(row["position_ticket"], row["price"], row["profit"]) for row in event["events"]] == [(600, 1.2, 100.0), (601, 1.1, 0.0)]
 
 
 def test_a_new_position_ends_the_wait(broker):

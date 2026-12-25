@@ -26,13 +26,16 @@ READS = (
 class Broker(Terminal):
     """``delay`` is the time that news of orders and positions take to the terminal, ``bars_lag`` that of new bars.
 
-    A busy computer sleeps ``oversleep`` seconds longer than it was told to.
+    The broker needs ``carries_out`` seconds for a market order, also for that of a stop. A busy computer sleeps
+    ``oversleep`` seconds longer than it was told to.
     """
 
     def __init__(self, now: str = "2026-03-18 12:00:00", **settings):  # a Wednesday
         super().__init__(now, **settings)
         self.start = self.now
         self.delay = self.bars_lag = self.oversleep = 0.0
+        self.carries_out = 0.3
+        self.error = (self.RES_S_OK, "Success")
         self.tapes: dict[str, np.ndarray] = {}
         self.plans: list[tuple[float, Callable[[], None]]] = []
         self.reads: Counter[str] = Counter()
@@ -48,6 +51,7 @@ class Broker(Terminal):
     def _counted(self, name: str, read: Callable[..., Any]) -> Callable[..., Any]:
         def counted(*args, **kwargs):
             self.reads[name] += 1
+            self.error = (self.RES_S_OK, "Success")
             return read(*args, **kwargs)
         return counted
 
@@ -137,6 +141,8 @@ class Broker(Terminal):
         row = next(row for row in self.orders if row.ticket == ticket)
         self.orders.remove(row)
         done = self.start + at
+        if state == "EXPIRED":
+            row = row._replace(comment=f"expired [{datetime.fromtimestamp(self.raw(done), timezone.utc):%Y.%m.%d %H:%M}]")
         self.old_orders.append(row._replace(
             time_done=done, time_done_msc=int(done * 1000), state=getattr(self, f"ORDER_STATE_{state}"),
         ))
@@ -149,29 +155,69 @@ class Broker(Terminal):
             side = "sell" if row.type % 2 else "buy"
             self.deal(
                 after, ticket, side=side, entry=entry, volume=filled, position=position or ticket, symbol=row.symbol,
-                price=row.price_open, magic=row.magic,
+                price=row.price_open or 1.1, magic=row.magic,
             )
             left = round(row.volume_current - filled, 8)
             self.orders[self.orders.index(row)] = row._replace(volume_current=left)
             if not left:
                 self._end(ticket, after, "FILLED")
             if entry == "IN" and not any(held.identifier == ticket for held in self.positions):
-                levels = {name: getattr(row, name) for name in ("price_open", "sl", "tp", "magic")}
-                self.position(ticket, side=side, volume=filled, symbol=row.symbol, opened=after, **levels)
+                levels = {name: getattr(row, name) for name in ("sl", "tp", "magic")}
+                self.position(
+                    ticket, side=side, volume=filled, symbol=row.symbol, opened=after, price_open=row.price_open or 1.1, **levels,
+                )
         self.happen(after, change)
 
+    def trade(self, ticket=700, after=5.0, *, side="BUY", **fields) -> None:
+        """Open a position with a market order. The terminal lists it until the broker has carried it out."""
+        given = {"price": 0.0, "placed": after - self.carries_out, "state": self.ORDER_STATE_STARTED, **fields}
+        self.happen(given["placed"], lambda: self.order(ticket, side, **given))
+        self.fill(ticket, after)
+
     def close(self, ticket=600, after=5.0, volume=None, *, reason="CLIENT", **deal) -> None:
-        """Close a position, or a part of it."""
+        """Close a position, or a part of it, with a market order. Stop and target do the same."""
+        number, given = next(self.tickets), after - self.carries_out
+
+        def held():
+            return next(row for row in self.positions if row.ticket == ticket)
+
+        def begin():
+            row, level = held(), {"SL": "sl", "TP": "tp"}.get(reason)
+            price = getattr(row, level) if level else 0.0
+            self.order(
+                number, "BUY" if row.type else "SELL", volume=volume or row.volume, price=price, symbol=row.symbol, placed=given,
+                state=self.ORDER_STATE_STARTED, reason=getattr(self, f"ORDER_REASON_{reason}"), position_id=row.identifier,
+                magic=row.magic, comment=f"[{level} {price:.5f}]" if level else "",
+            )
+
         def change():
-            row = next(row for row in self.positions if row.ticket == ticket)
+            row = held()
             closed = row.volume if volume is None else volume
             self.deal(
-                after, next(self.tickets), side="buy" if row.type else "sell", entry="OUT", volume=closed,
-                position=row.identifier, symbol=row.symbol, reason=reason, magic=row.magic, **deal,
+                after, number, side="buy" if row.type else "sell", entry="OUT", volume=closed, position=row.identifier,
+                symbol=row.symbol, reason=reason, magic=row.magic, **deal,
             )
+            self._end(number, after, "FILLED")
             left = round(row.volume - closed, 8)
             place = self.positions.index(row)
             self.positions[place:place + 1] = [row._replace(volume=left)] if left else []
+
+        self.happen(given, begin)
+        self.happen(after, change)
+
+    def close_by(self, ticket, other, after=5.0, *, profit=0.0) -> None:
+        """Close two opposite positions of the same size with each other. All of the profit goes to the first."""
+        def change():
+            rows = [next(row for row in self.positions if row.ticket == number) for number in (ticket, other)]
+            number = next(self.tickets)
+            for row, against, gain in ((*rows, profit), (*rows[::-1], 0.0)):
+                self.deal(
+                    after, number, side="buy" if row.type else "sell", entry="OUT_BY", volume=row.volume,
+                    position=row.identifier, price=against.price_open, profit=gain, comment=f"#{ticket} by #{other}",
+                )
+                self.positions.remove(row)
+            self.order(number, "CLOSE_BY", volume=rows[0].volume, price=0.0, placed=after, position_id=ticket, position_by_id=other)
+            self._end(number, after, "FILLED")
         self.happen(after, change)
 
     # --- what tests ask for
@@ -253,5 +299,23 @@ class Broker(Terminal):
             bars["spread"] = np.round(spreads / self.symbols[name].point)
         return bars
 
-    def history_orders_get(self, start, end, **_filters):
-        return tuple(row for row in self._served(self.old_orders) if _epoch(start) <= row.time_done <= _epoch(end))
+    def _found(self, rows):
+        """An unknown number is an error for MetaTrader, but not an unknown position."""
+        if not rows:
+            self.error = (self.RES_E_INVALID_PARAMS, "Terminal: Invalid params")
+        return rows or None
+
+    def history_deals_get(self, *window, position=None, ticket=None):
+        rows = super().history_deals_get(*window, position=position, ticket=ticket)
+        return rows if ticket is None else self._found(rows)
+
+    def history_orders_get(self, *window, position=None, ticket=None):
+        """A period selects orders by their end."""
+        if window:
+            start, end = map(_epoch, window)
+            return tuple(row for row in self._served(self.old_orders) if start <= row.time_done <= end)
+        rows = super().history_orders_get(position=position, ticket=ticket)
+        return rows if ticket is None else self._found(rows)
+
+    def last_error(self):
+        return self.error
