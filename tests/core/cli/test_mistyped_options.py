@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
+from mtdata.core.cli import api
 from tests.core._terminal import Terminal, connect
 from tests.core.cli._program import run
 
@@ -29,6 +32,17 @@ def test_an_unknown_option_leads_to_the_one_that_was_meant(command, advice) -> N
     ended = run(*command.split(), "--json")
 
     assert (ended.status, ended.answer["remediation"]) == (2, advice)
+
+
+def test_special_advice_names_options_that_exist() -> None:
+    tools = api.discover_tools()
+    known = {name: api._command_parser("mtdata-cli", name, tool)[0]._option_string_actions for name, tool in tools.items()}
+
+    for (command, option), advice in api._CLI_NEAR_MISS_REMEDIATIONS.items():
+        named_commands = {command, *(name for name in tools if name in advice)}
+        assert option not in known[command]
+        for other in set(re.findall(r"--[a-z][a-z-]*", advice)) - {option}:
+            assert any(other in known[name] for name in named_commands), (command, other)
 
 
 def test_all_unknown_options_are_named_beside_the_missing_ones() -> None:

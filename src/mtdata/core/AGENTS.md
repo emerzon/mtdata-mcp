@@ -80,7 +80,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | File | Purpose |
 |------|---------|
 | `server.py` | Start of the MCP server (stdio, streamable HTTP, SSE) |
-| `cli/` | The command line. `__init__.py` answers at once what needs no tools; `api.py` loads the tools and builds the parser of one command, and runs the shell |
+| `cli/` | The command line. `__init__.py` answers at once what needs no tools; `api.py` loads the tools and builds the parser of one command, and runs the shell; `help.py` has the examples, which a test runs, and finds commands in plain words |
 | `web_api.py` | Web API entry point |
 | `web_api_runtime.py` | FastAPI app creation, CORS, uvicorn |
 | `web_api_errors.py` | The one mapping from failures and exceptions to HTTP answers, for all routes |

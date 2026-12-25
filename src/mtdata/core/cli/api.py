@@ -1,7 +1,4 @@
-"""
-Dynamic CLI wrapper for testing MetaTrader5 MCP server functions
-Automatically discovers function parameters and creates CLI arguments
-"""
+"""The commands of mtdata-cli, one for each tool with options made from its parameters, and the shell."""
 
 import argparse
 import codecs
@@ -74,9 +71,7 @@ from .output_format import (
     resolve_cli_output_format_env,
 )
 from .parsing import discovery as cli_discovery
-from .parsing.discovery import (
-    _case_insensitive_choice_parser,
-)
+from .parsing.discovery import _case_insensitive_choice_parser
 from .runtime import (
     _argparse_color_enabled,
     _caught_exceptions,
@@ -257,9 +252,6 @@ _CLI_NEAR_MISS_REMEDIATIONS: Dict[tuple[str, str], str] = {
     ),
     ("indicators_describe", "--indicator"): (
         "indicators_describe takes the catalog name positionally or with --name."
-    ),
-    ("denoise_describe", "--method"): (
-        "denoise_describe takes the method name positionally or with --name."
     ),
     **{
         (tool, flag): (
