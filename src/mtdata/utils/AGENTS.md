@@ -9,6 +9,7 @@ Shared numerical and formatting helpers imported by `core/`, `forecast/`, `patte
 | `indicators.py` | — | 193 technical indicators (pandas-ta; optional TA-Lib oracle backend) |
 | `denoise/` | package | 24 filters, from moving averages to wavelets and EMD. `history.py` says how many earlier bars each one needs |
 | `simplify.py` | 951 | Price series simplification/compression |
+| `swings.py` | — | The one search for turning points, for patterns and simplification, and the size of a usual bar |
 | `dimred.py` | 445 | Dimension reduction (PCA, t-SNE, UMAP wrappers) |
 | `minimal_output.py` | 109 | Compact output formatting for CLI/MCP responses |
 | `formatting.py` | — | String/number formatting utilities |

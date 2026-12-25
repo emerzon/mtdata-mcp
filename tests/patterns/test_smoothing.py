@@ -10,10 +10,10 @@ import pytest
 from mtdata.patterns.common import (
     SMOOTHED,
     Swing,
-    _real_turns,
     find_swings,
     ohlc_arrays,
 )
+from mtdata.utils.swings import _real_turns
 from tests._terminal import HOUR
 from tests.patterns._bars import bars_through
 

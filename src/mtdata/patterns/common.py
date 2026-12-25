@@ -1,51 +1,19 @@
-from dataclasses import dataclass
-from typing import Any, Iterator, List, Literal, Optional, Sequence, Tuple
+from typing import Any, Iterator, List, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
-from scipy.signal import find_peaks
 
 from ..utils.freshness import find_holes
+from ..utils.swings import (  # noqa: F401 (the detectors take them from here)
+    DEFAULT_SWING_ATR,
+    WINDOW_BARS,
+    Prices,
+    Swing,
+    find_swings,
+    median_atr_share,
+)
 from ..utils.time import format_epoch_utc
 
-
-def compute_atr_sma(
-    high: np.ndarray,
-    low: np.ndarray,
-    close: np.ndarray,
-    period: int,
-) -> np.ndarray:
-    """SMA of true range over ``period`` (min_periods = max(2, period//2))."""
-    h = np.asarray(high, dtype=float)
-    l = np.asarray(low, dtype=float)
-    c = np.asarray(close, dtype=float)
-    n = min(h.size, l.size, c.size)
-    if n <= 0:
-        return np.asarray([], dtype=float)
-    h = h[:n]
-    l = l[:n]
-    c = c[:n]
-    prev_c = np.concatenate(([c[0]], c[:-1]))
-    tr = np.maximum(h - l, np.maximum(np.abs(h - prev_c), np.abs(l - prev_c)))
-    win = max(2, int(period))
-    try:
-        return (
-            pd.Series(tr)
-            .rolling(win, min_periods=max(2, win // 2))
-            .mean()
-            .to_numpy(dtype=float)
-        )
-    except (TypeError, ValueError):
-        return tr.astype(float)
-
-
-# The size of a usual bar comes from the newest bars, so many of them, and the tool gives the detectors so many bars
-# before the period whose patterns it lists. So a pattern does not depend on the look-back: of 855 recent chart
-# patterns on 15 markets, 23% were the same with 150 and 300 bars before, and 99% are now.
-WINDOW_BARS = 300
-# Smallest swing, in median ATR(14) of the bars. 3 ATR give 6 to 7 swings per 100 bars and legs of 5 ATR on every
-# timeframe from M5 to D1 (second half of 13 markets, chosen on the first half); 1.5 ATR give 22 to 24 wiggles.
-DEFAULT_SWING_ATR = 3.0
 # In shorter legs the wave rules and Fibonacci ratios would compare single bars.
 MIN_LEG_BARS = 5
 
@@ -56,17 +24,6 @@ def bar_count_problems(settings: Any, *names: str) -> List[str]:
     return [f"{name} must be between 1 and 1,500, got {count:,}" for name, count in counts.items() if not 1 <= count <= 1500]
 
 
-@dataclass(frozen=True)
-class Swing:
-    """A turning point of the price."""
-
-    index: int
-    kind: Literal["high", "low"]
-    price: float
-    confirmed_at: Optional[int] = None  # bar that proved the turn; None while the point can still move
-
-
-Prices = Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
 # Columns such as close_smooth decide which shapes there are. All prices, breaks and distances come from the real ones.
 SMOOTHED = "_smooth"
 
@@ -83,75 +40,6 @@ def ohlc_arrays(df: pd.DataFrame, suffix: str = "") -> Prices:
         raise ValueError("Some bars have no price above zero. Choose a time range without them.")
     open_, high, low, close = prices.T
     return open_, high, low, close
-
-
-def median_atr_share(high: np.ndarray, low: np.ndarray, close: np.ndarray) -> float:
-    """Median ATR(14) of the newest bars as a share of the price: the unit for swing sizes and distances. 0 with too
-    few bars. Measured in price, it would be too small for the latest bars of a market that has doubled."""
-    atr = compute_atr_sma(*(np.log(prices[-WINDOW_BARS:]) for prices in (high, low, close)), 14)
-    atr = atr[np.isfinite(atr)]
-    return float(np.median(atr)) if atr.size else 0.0
-
-
-def find_swings(
-    open_: np.ndarray,
-    high: np.ndarray,
-    low: np.ndarray,
-    close: np.ndarray,
-    min_move: float,
-    smoothed: Optional[Prices] = None,
-) -> List[Swing]:
-    """Turning points with a move of at least ``min_move``, a share of the price, on both sides. Highs and lows
-    follow each other in turn. ``smoothed`` prices can decide which legs there are; the turning points stay real.
-
-    A bar counts as two prices, its low first if it closed up, else its high first. The last swing is the
-    extreme of the leg that is still running, so nothing has confirmed it yet.
-    """
-    if not min_move > 0:
-        return []
-    if smoothed is not None:
-        return _real_turns(find_swings(*smoothed, min_move), high, low)
-    rising = close >= open_
-    path = np.empty(2 * close.size)
-    path[0::2] = np.where(rising, low, high)
-    path[1::2] = np.where(rising, high, low)
-    logs = np.log(path)
-    found = sorted(
-        [(int(at), "high") for at in find_peaks(logs, prominence=min_move)[0]]
-        + [(int(at), "low") for at in find_peaks(-logs, prominence=min_move)[0]]
-    )
-    # Two highs or two lows in a row are the same price twice: keep the first.
-    turns = [turn for before, turn in zip([(0, "")] + found, found) if turn[1] != before[1]]
-    if not turns:
-        return []
-
-    swings: List[Swing] = []
-    for (at, kind), (until, _) in zip(turns, turns[1:] + [(path.size - 1, "")]):
-        away = np.abs(logs[at : until + 1] - logs[at])
-        confirmed = at + int(np.argmax(away >= min_move))
-        swings.append(Swing(at // 2, kind, float(path[at]), confirmed // 2))
-    at, kind = turns[-1]
-    rest = path[at:]
-    at += int(np.argmin(rest) if kind == "high" else np.argmax(rest))
-    swings.append(Swing(at // 2, "low" if kind == "high" else "high", float(path[at])))
-    return swings
-
-
-def _real_turns(swings: Sequence[Swing], high: np.ndarray, low: np.ndarray) -> List[Swing]:
-    """Swings of smoothed prices, moved to the highest or lowest real price between their neighbours. A filter lags
-    behind it, and its own prices were never traded."""
-    real: List[Swing] = []
-    for swing, following in zip(swings, [*swings[1:], None]):
-        # A bar can hold a high and a low, but not two highs
-        begin = max([other.index + step for step, other in enumerate(reversed(real[-2:]))], default=0)
-        end = high.size if following is None else following.index + 1
-        if begin >= end:
-            break  # the last leg has no bar of its own
-        prices, find = (high, np.argmax) if swing.kind == "high" else (low, np.argmin)
-        index = begin + int(find(prices[begin:end]))
-        confirmed_at = None if swing.confirmed_at is None else max(index, swing.confirmed_at)
-        real.append(Swing(index, swing.kind, float(prices[index]), confirmed_at))
-    return real
 
 
 def swing_runs(swings: Sequence[Swing], count: int) -> Iterator[Tuple[Swing, ...]]:
