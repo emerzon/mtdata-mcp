@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import logging
 import os
 import platform
 import sys
@@ -25,6 +26,11 @@ def _python_that_keeps_listening() -> Optional[str]:
     version = sys.version_info[:3]
     corrected = (3, 14, 11) if version < (3, 15) else (3, 15, 3)
     return ".".join(map(str, corrected)) if sys.platform == "win32" and version < corrected else None
+
+
+def start_log(level: str = "INFO") -> None:
+    """Write a line with a time for each event. This replaces the handler of the MCP library, which breaks long lines."""
+    logging.basicConfig(level=level, format="%(asctime)s %(levelname)s %(name)s: %(message)s", force=True)
 
 
 def server_loop() -> str:

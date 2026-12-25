@@ -1487,7 +1487,7 @@ class TestReadiness:
 class TestMainWebapi:
     def test_main_calls_uvicorn(self):
         mock_uvicorn = MagicMock()
-        with patch.dict(sys.modules, {"uvicorn": mock_uvicorn}):
+        with patch.dict(sys.modules, {"uvicorn": mock_uvicorn}), patch.object(web_api, "start_log"):  # pytest has its own.
             web_api.main_webapi()
         mock_uvicorn.run.assert_called_once_with(app, host="127.0.0.1", port=8000, loop=server_loop())
 
