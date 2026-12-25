@@ -74,7 +74,7 @@ class Refusals(Terminal):
             price = request["price"]
             limit = request.get("stoplimit", 0.0) if kind in (6, 7) else price
             passed = sign * (price - opens_at) * (1 if kind in (2, 3) else -1)  # Exactly at the market is fine.
-            if passed > TINY or sign * (limit - price) > TINY:
+            if not limit or passed > TINY or sign * (limit - price) > TINY:
                 return self.TRADE_RETCODE_INVALID_PRICE
             price = limit
         least = info.trade_stops_level * info.point - TINY  # A stop may lie exactly at the price, a target may not.

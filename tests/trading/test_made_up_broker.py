@@ -95,6 +95,7 @@ REPLIES = {
     "waiting order on the wrong side": (wait_for(1.1002), None, 10015, 0, ()),
     "waiting order that the price overtakes": (wait_for(1.0999), falls, 10015, 0.06, ()),
     "waiting order with a limit above its trigger": (wait_for(1.11, 6, stoplimit=1.111), None, 10015, 0, ()),
+    "waiting order without its limit": (wait_for(1.11, 6), None, 10015, 0, ()),
     "waiting order with its stop above the limit": (wait_for(1.11, 6, stoplimit=1.105, sl=1.107), None, 10016, 0, ()),
     "waiting order that ends too soon": (wait_for(**SOON), None, 10022, 0.06, ()),
     "change": (change(), None, 10009, 0.31, ("order",)),
@@ -347,6 +348,16 @@ def test_on_a_netting_account_a_close_of_too_much_turns_the_position_round(monke
     ticket = broker.open(BUY, 0.2)
     assert broker.order_send(deal(SELL, 0.3, position=ticket)).retcode == 10009
     assert broker.book == [("SELL", 0.1, 0.0, 0.0)]
+
+
+@pytest.mark.parametrize("order, volumes", [(deal(BUY, 0.1), [0.1, 0.3]), (deal(SELL, 0.2), [0.2])])
+def test_on_a_netting_account_a_stop_closes_what_is_open_by_then(monkeypatch, order, volumes):
+    """Orders name no position there, so they can change or close it while its stop is being carried out."""
+    broker = Broker(netting=True).add().install(monkeypatch)
+    broker.hit_stop(broker.open(BUY, 0.2, sl=1.09), takes=0.3)
+    broker.order_send(order)
+    broker.wait(0.3)
+    assert not broker.book and not broker.orders and [row.volume for row in broker.deals] == volumes
 
 
 # --- several programs

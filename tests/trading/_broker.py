@@ -147,9 +147,11 @@ class Broker(Refusals):
         self.orders.append(order)
 
         def closed() -> None:
-            self._end_order(order, self.ORDER_STATE_FILLED, volume_current=0.0)
-            self._record_deal(order.ticket, self._next(), side, 1, held.identifier, held.volume, price, held.magic,
-                              held.symbol, order.comment, reason, **self._reduce(held, held.volume, price))
+            row = next((row for row in self.positions if row.ticket == ticket), None)  # Others can have changed it.
+            self._end_order(order, self.ORDER_STATE_FILLED if row else self.ORDER_STATE_CANCELED, volume_current=0.0)
+            if row:
+                self._record_deal(order.ticket, self._next(), side, 1, row.identifier, row.volume, price, row.magic,
+                                  row.symbol, order.comment, reason, **self._reduce(row, row.volume, price))
         self.later(takes, closed, ticket)
 
     def _move(self, name: str, side: int, price: float) -> None:
