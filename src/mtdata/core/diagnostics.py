@@ -672,7 +672,7 @@ def outliers_detect(
         gateway.ensure_connection()
         seconds = TIMEFRAME_SECONDS[timeframe]
         # The move of the first bar begins at the bar before it.
-        learned_from = min(max(bars + 1, history_bars(seconds) if seconds < 86_400 else 0), MAX_HISTORY_BARS)
+        learned_from = max(bars + int(bars < MAX_HISTORY_BARS), history_bars(seconds) if seconds < 86_400 else 0)
         history, fetch_error = _fetch_diagnostic_bars(
             symbol,
             timeframe,
