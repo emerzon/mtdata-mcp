@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import timedelta
-from decimal import Decimal
 from typing import Any, Dict, List
 
 import numpy as np
@@ -31,7 +30,6 @@ from ..utils.quote import (
     tick_epoch,
     tick_value,
 )
-from ..utils.statistics import decimal_weighted_mean
 from ..utils.tick_flags import TRADE_FLAGS
 from ..utils.time import format_datetime_utc, format_epoch_utc
 from ..utils.utils import (
@@ -117,24 +115,6 @@ def _time_buckets(millis: pd.Series, quotes: pd.DataFrame, seconds: int) -> List
         }
         for number, row in zip(table.index, table.itertuples(index=False))
     ]
-
-
-def _volume_impact(signed: pd.Series, returns: pd.Series) -> Dict[str, Any]:
-    """Estimate the through-origin slope and mean impact in actual volume units."""
-    valid = signed.notna() & signed.ne(0) & returns.notna()
-    count = int(valid.sum())
-    result = {"volume_impact_observations": count}
-    if count < 20:
-        return result
-    cross = squares = absolute = Decimal(0)
-    for volume, change in zip(signed[valid], returns[valid], strict=True):
-        x, y = Decimal(str(volume)), Decimal(str(change))
-        cross += x * y
-        squares += x * x
-        absolute += abs(y / x)
-    result["broker_tick_signed_volume_impact_slope"] = finite_real(cross / squares)
-    result["broker_tick_abs_return_per_real_volume"] = finite_real(absolute / count)
-    return result
 
 
 def _microstructure_latest_quote(
@@ -414,7 +394,6 @@ def analyze_microstructure(  # noqa: C901
     applicability = {
         "quote_metrics": bool(len(q) >= 20),
         "trade_direction_metrics": tier in {"trade_ticks", "trade_volume"},
-        "volume_impact_metrics": False,
     }
     if trade_count:
         trades = df.loc[trade_mask].copy()
@@ -424,30 +403,13 @@ def analyze_microstructure(  # noqa: C901
         summary["trade_count_imbalance"] = float(trades["side"].sum() / max(1, trade_count))
         if tier == "trade_volume":
             sized = trades.loc[trades["volume_real"] > 0]
-            weights = sized["volume_real"]
-            summary["signed_volume_imbalance"] = float(decimal_weighted_mean(sized["side"], weights))
-            summary["vwap"] = float(decimal_weighted_mean(sized["last"], weights))
-            # An unsized trade still supplies the preceding price for the next return.
-            returns = _log_price_returns(trades["last"])
-            impact = _volume_impact(weights * sized["side"], returns.loc[sized.index])
-            summary.update(impact)
-            applicability["volume_impact_metrics"] = (
-                impact.get("broker_tick_signed_volume_impact_slope") is not None
-                and impact.get("broker_tick_abs_return_per_real_volume") is not None
-            )
+            for name, column in (("signed_volume_imbalance", "side"), ("vwap", "last")):
+                summary[name] = float(np.average(sized[column], weights=sized["volume_real"]))
     warnings = []
     if completed_session_context is not None:
         warnings.append(
             "Market is closed; metrics use the latest completed-session tick window."
         )
-    if tier != "trade_volume":
-        warnings.append("Real trade volume is insufficient; volume-impact metrics were omitted.")
-    elif summary["volume_impact_observations"] < 20:
-        warnings.append(
-            "Volume-impact metrics require at least 20 trade returns with nonzero signed real volume."
-        )
-    elif not applicability["volume_impact_metrics"]:
-        warnings.append("Some volume-impact estimates exceeded the numeric reporting range.")
     if truncated:
         warnings.append(
             "Only the newest ticks of the window were read, so all numbers cover the time since "
@@ -661,8 +623,6 @@ def analyze_microstructure(  # noqa: C901
                 "decimal_log_return_stddev_per_quote_update"
             ),
             "broker_quote_revision_imbalance": "signed_fraction",
-            "broker_tick_signed_volume_impact_slope": "log_return_per_broker_real_volume",
-            "broker_tick_abs_return_per_real_volume": "absolute_log_return_per_broker_real_volume",
         },
         "warnings": warnings,
     }

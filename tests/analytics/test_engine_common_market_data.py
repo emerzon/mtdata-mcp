@@ -16,12 +16,9 @@ from mtdata.analytics.engine_common import (
 )
 
 
-def test_execution_statistics_interpolate_across_extreme_signed_observations():
-    stats = _percentiles([-1.6e308, 1.6e308])
-    assert stats["mean"] == stats["median"] == 0
-    assert stats["p90"] == pytest.approx(1.28e308)
-    assert stats["p95"] == pytest.approx(1.44e308)
-    assert stats["p99"] == pytest.approx(1.568e308)
+def test_percentiles_leave_out_what_is_no_number():
+    stats = _percentiles([float("nan"), *range(101), float("inf")])
+    assert stats == {"mean": 50, "median": 50, "p90": 90, "p95": 95, "p99": 99, "max": 100}
 
 
 def test_broker_statistics_retain_representable_results_when_sums_overflow():

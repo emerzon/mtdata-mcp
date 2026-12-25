@@ -133,29 +133,12 @@ def _finite(series: pd.Series) -> pd.Series:
 
 
 
-def _linear_quantiles(observed: np.ndarray, probabilities: Sequence[float]) -> List[float]:
-    """Interpolate finite samples without subtracting opposite extreme values."""
-    ordered = np.sort(observed)
-    result = []
-    for probability in probabilities:
-        position = probability * (len(ordered) - 1)
-        left, right = float(ordered[int(position)]), float(ordered[math.ceil(position)])
-        weight = position - int(position)
-        if left < 0 < right:
-            result.append((1 - weight) * left + weight * right)
-        elif weight < 0.5:
-            result.append(left + weight * (right - left))
-        else:
-            result.append(right - (1 - weight) * (right - left))
-    return result
-
-
 def _percentiles(values: Iterable[float]) -> Dict[str, Optional[float]]:
     arr = np.asarray(list(values), dtype=float)
     arr = arr[np.isfinite(arr)]
     if not len(arr):
         return {key: None for key in ("mean", "median", "p90", "p95", "p99", "max")}
-    p90, p95, p99 = _linear_quantiles(arr, (0.90, 0.95, 0.99))
+    p90, p95, p99 = np.quantile(arr, (0.90, 0.95, 0.99)).tolist()
     return {
         "mean": sample_mean(arr),
         "median": sample_median(arr),
@@ -194,7 +177,7 @@ def _bootstrap_mean_ci(values: Sequence[float], samples: int, seed: int = 42) ->
     means = _circular_block_bootstrap_means(values, samples, seed)
     if means is None:
         return None
-    return _linear_quantiles(means, (0.025, 0.975))
+    return np.quantile(means, (0.025, 0.975)).tolist()
 
 
 def _log_price_returns(prices: pd.Series) -> pd.Series:

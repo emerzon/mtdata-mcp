@@ -213,10 +213,7 @@ def test_microstructure_distinguishes_trade_volume_from_quote_proxy() -> None:
     assert result["summary"]["feed_tier"] == "trade_volume"
     assert result["summary"]["tick_rate_basis"] == "broker_tick_updates_per_second"
     assert result["units"]["ticks_per_second"] == "broker_tick_updates_per_second"
-    assert result["method_applicability"]["volume_impact_metrics"] is True
     assert "signed_volume_imbalance" in result["summary"]
-    assert "kyle_lambda" not in result["summary"]
-    assert "amihud_impact" not in result["summary"]
     assert result["estimator_scope"]["market_scope"] == "connected_broker_tick_feed"
     assert result["timezone"] == "UTC"
     assert result["summary"]["spread_points"]["median"] == pytest.approx(10.0)

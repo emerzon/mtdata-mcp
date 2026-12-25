@@ -1,4 +1,3 @@
-from math import log
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -50,36 +49,15 @@ def test_trade_only_stream_does_not_imply_balanced_quote_revisions():
     assert result["summary"]["trade_count"] == 20
 
 
-@pytest.mark.parametrize("ticks, available", [(20, False), (21, True)])
-def test_impact_requires_twenty_signed_returns_not_twenty_ticks(ticks, available):
-    result = _analyze(range(ticks), trade=True)
+def test_a_trade_without_a_size_has_no_weight():
+    sizes = [2.0] * 22
+    sizes[10] = 0
+    result = _analyze(range(22), trade=True, sizes=sizes)
     summary = result["summary"]
     assert summary["feed_tier"] == "trade_volume"
-    assert summary["volume_impact_observations"] == ticks - 1
-    assert result["method_applicability"]["volume_impact_metrics"] is available
-    assert ("broker_tick_signed_volume_impact_slope" in summary) is available
-
-
-@pytest.mark.parametrize("size", [1e-250, 1e308])
-def test_impact_and_vwap_scale_with_actual_broker_volume(size):
-    result = _analyze(range(21), trade=True, sizes=[size] * 21)
-    summary = result["summary"]
-    assert result["method_applicability"]["volume_impact_metrics"]
-    assert summary["vwap"] == 111
-    assert summary["signed_volume_imbalance"] == pytest.approx(20 / 21)
-    for key in ("broker_tick_signed_volume_impact_slope", "broker_tick_abs_return_per_real_volume"):
-        assert summary[key] * size == pytest.approx(log(121 / 101) / 20)
-
-
-def test_unsized_trade_contributes_price_but_no_impact_weight():
-    sizes = [1.] * 22
-    sizes[10] = 0
-    summary = _analyze(range(22), trade=True, sizes=sizes)["summary"]
-    assert summary["volume_impact_observations"] == 20
     assert summary["vwap"] == pytest.approx((sum(range(101, 123)) - 111) / 21)
-    assert summary["broker_tick_signed_volume_impact_slope"] == pytest.approx(
-        (log(122 / 101) - log(111 / 110)) / 20
-    )
+    assert summary["signed_volume_imbalance"] == pytest.approx(20 / 21)
+    assert not any("volume" in warning for warning in result["warnings"])
 
 
 @pytest.mark.parametrize("detail", ["full", "compact"])
