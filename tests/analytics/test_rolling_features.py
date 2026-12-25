@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from mtdata.core.features import extract_rolling_features
+from mtdata.analytics.rolling_features import extract_rolling_features
 
 
 @pytest.mark.parametrize("window_size", [0, -1, 2.5, True])

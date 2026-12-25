@@ -1332,7 +1332,7 @@ class TestRegimeDetectClustering:
     def test_clustering_import_error(self, mock_fetch, mock_denoise, mock_fmt):
         df = _make_df(50)
         mock_fetch.return_value = df
-        with patch.dict("sys.modules", {"mtdata.core.features": None}):
+        with patch.dict("sys.modules", {"mtdata.analytics.rolling_features": None}):
             fn = _get_regime_detect()
             res = fn("EURUSD", fetch_limit=50, method="clustering")
         assert isinstance(res, dict)
@@ -1429,7 +1429,7 @@ class TestRegimeDetectClustering:
         mock_fetch.return_value = df
         empty_features = pd.DataFrame({"f1": [float("nan")] * 49})
         with patch(
-            "mtdata.core.features.extract_rolling_features", return_value=empty_features
+            "mtdata.analytics.rolling_features.extract_rolling_features", return_value=empty_features
         ):
             fn = _get_regime_detect()
             res = fn("EURUSD", fetch_limit=50, method="clustering")

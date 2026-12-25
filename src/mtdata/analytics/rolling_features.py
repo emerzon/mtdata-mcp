@@ -1,4 +1,4 @@
-"""Internal rolling-window feature extraction utilities; not an MCP tool module."""
+"""Features of the last returns before each bar, by which clustering tells kinds of markets apart."""
 
 import numbers
 import warnings

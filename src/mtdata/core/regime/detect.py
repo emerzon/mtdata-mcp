@@ -7,10 +7,10 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 
+from ...analytics import rolling_features as _features_module
+from ...analytics.rolling_features import extract_rolling_features
 from ...utils.regime_heuristics import infer_market_regime
 from ...utils.time import _format_time_minimal
-from .. import features as _features_module
-from ..features import extract_rolling_features
 from . import answers
 from .methods.bocpd import (
     _auto_calibrate_bocpd_params,

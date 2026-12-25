@@ -120,7 +120,6 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `../shared/market_sessions.py` | Hours, holidays, and half days of the stock exchanges, from `exchange_calendars` |
 | `../analytics/requests.py` | Validated analytics inputs |
 | `unified_params.py` | Options that every command has: how to write the answer |
-| `features.py` | Internal rolling feature extraction helper used by forecast/regime code |
 | `patterns_requests.py` | Pattern request models |
 | `patterns_settings.py` | Reads the settings of all pattern modes before anything is loaded, and refuses unknown ones |
 | `patterns_use_cases.py` | Pattern detection: loads the bars, runs the modes, builds the one answer of all modes |
