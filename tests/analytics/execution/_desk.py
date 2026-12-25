@@ -58,10 +58,6 @@ class Desk(Broker):
             ))
         return position or order
 
-    def history_deals_get(self, *window, group=None, **selector):
-        """The package takes a group of symbols, too. The code checks the symbol of each deal again."""
-        return super().history_deals_get(*window, **selector)
-
     def copy_ticks_range(self, name, start, end, _flags):
         first, last = (_epoch(bound) - self.offset(self.now) for bound in (start, end))
         self.tick_requests.append((name, first, last))
