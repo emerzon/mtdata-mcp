@@ -53,7 +53,7 @@ class _Idea:
     blockers: List[str] = field(default_factory=list)  # Codes of what speaks against an order, ...
     reasons: List[str] = field(default_factory=list)  # ... and the same in sentences.
     warnings: List[Any] = field(default_factory=list)
-    risk_left: Optional[float] = None  # Percent of the equity, without what the symbol risks already.
+    risk_left: float = 0.0  # Percent of the equity that a new trade may risk. Without any, there is no volume.
     shown: Dict[str, Any] = field(default_factory=dict)
     details: Dict[str, Any] = field(default_factory=dict)  # Only detail=full shows them.
 
@@ -121,7 +121,7 @@ def run_trade_idea_compose(request: TradeIdeaComposeRequest) -> Dict[str, Any]:
             remediation="Give a time in the past, such as 2026-08-12T14:30:00Z.",
         )
     mt5 = create_trading_gateway()
-    if failed := mt5_connection_error(mt5, operation="trade_idea_compose"):
+    if failed := mt5_connection_error(mt5, operation="trade_idea_compose", needs_broker=not request.as_of):
         return failed
     try:
         request, written = resolve_trading_symbol_request(request, mt5)
@@ -183,7 +183,7 @@ def _plan_now(idea: _Idea) -> None:
     if abs(moved) > outlook.usual_range:
         idea.refuse("price_moved_too_far", (
             f"The price has {'risen' if moved > 0 else 'fallen'} {_short(100 * abs(moved))}% since the last complete bar "
-            f"closed at {outlook.close:g}. Up to {_short(100 * outlook.usual_range)}% is usual for the whole horizon, so the "
+            f"closed at {outlook.close:.10g}. Up to {_short(100 * outlook.usual_range)}% is usual for the whole horizon, so the "
             "distances learned from past bars are out of date. Wait until the bar closes."
         ))
         return
@@ -260,8 +260,8 @@ def _plan_sides(
         )
         if target is None or stop is None:
             idea.refuse("exits_unusable", (
-                f"A target {_short(target_pct)}% and a stop {_short(stop_pct)}% away from {entry:g} are no usable prices. "
-                "Set take_profit_pct and stop_loss_pct."
+                f"A target {_short(target_pct)}% and a stop {_short(stop_pct)}% away from {entry:.10g} are no usable prices. "
+                "Set other distances with take_profit_pct and stop_loss_pct."
             ))
             return {}
         costs = quoted_costs(entry, closing, spread_source)
@@ -288,24 +288,22 @@ def _judge_costs(idea: _Idea, plan: "SidePlan") -> None:
         f"{_short(parts[largest])} of {_short(100 * plan.costs.total)} basis points."
     )
     if plan.cost_share > _TOO_HIGH_COSTS:
-        idea.refuse("costs_too_high", (
-            f"{text} Above a third, hardly any trade can pay them. A longer horizon or timeframe, or wider exits, make them "
-            "matter less."
-        ))
+        way_out = "wider stop" if idea.request.stop_loss_pct else "longer horizon or timeframe"
+        idea.refuse(
+            "costs_too_high", f"{text} Above a third, hardly any trade can pay them. A {way_out} makes them matter less.",
+        )
     else:
         idea.warn("high_costs", text)
 
 
 def _size(idea: _Idea, side: str, plan: "SidePlan") -> Dict[str, Any]:
-    """The volume that loses at most risk_pct at the stop, together with what the symbol risks already."""
-    allowed, first = idea.request.risk_pct, idea.risk_left is None
-    answer = _analyze_risk(idea, side, plan, allowed if first else idea.risk_left)
-    if first:
-        _count_open_risk(idea, answer)
-        if 0 < idea.risk_left < allowed:
-            answer = _analyze_risk(idea, side, plan, idea.risk_left)
-    if idea.risk_left <= 0:
-        return {}
+    """The volume that loses at most what is left of risk_pct at the stop."""
+    from .requests import FixedFractionSizing
+
+    answer = _analyze_risk(
+        idea, direction=side, entry=plan.costs.entry_price, stop_loss=plan.stop_loss, take_profit=plan.take_profit,
+        sizing=FixedFractionSizing(risk_pct=idea.risk_left),
+    )
     sizing = answer.get("position_sizing") or {}
     if answer.get("sizing_eligible") and sizing.get("suggested_volume"):
         idea.details.setdefault("sizing", {})[side] = sizing
@@ -323,41 +321,47 @@ def _size(idea: _Idea, side: str, plan: "SidePlan") -> Dict[str, Any]:
     return {}
 
 
-def _analyze_risk(idea: _Idea, side: str, plan: "SidePlan", risk_pct: float) -> Dict[str, Any]:
-    from .requests import FixedFractionSizing, TradeRiskAnalyzeRequest
+def _analyze_risk(idea: _Idea, **trade: Any) -> Dict[str, Any]:
+    from .requests import TradeRiskAnalyzeRequest
     from .risk import trade_risk_analyze
 
-    return _ask(trade_risk_analyze, TradeRiskAnalyzeRequest(
-        symbol=idea.request.symbol, direction=side, entry=plan.costs.entry_price, stop_loss=plan.stop_loss,
-        take_profit=plan.take_profit, sizing=FixedFractionSizing(risk_pct=risk_pct), detail="full",
-    ))
+    return _ask(trade_risk_analyze, TradeRiskAnalyzeRequest(symbol=idea.request.symbol, detail="full", **trade))
 
 
 def _money(amount: float, answer: Dict[str, Any]) -> str:
     return f"{amount:,.2f} {answer['account'].get('currency') or ''}".rstrip()
 
 
-def _count_open_risk(idea: _Idea, answer: Dict[str, Any]) -> None:
+def _count_open_risk(idea: _Idea) -> None:
     """Take what the positions and orders of the symbol can lose at their stops off what the user allows."""
     symbol, allowed = idea.request.symbol, idea.request.risk_pct
-    idea.risk_left = allowed
-    held = answer.get("scoped_risk") or {}
-    if not held.get("risk_items_total"):
+    answer = _analyze_risk(idea)
+    if answer.get("error"):
+        idea.refuse(answer.get("error_code") or "open_risk_unclear", answer["error"])
+        return
+    held, equity = answer["scoped_risk"], answer["account"]["equity"]
+    if not held["risk_items_total"] or equity <= 0:  # Without equity, trade_risk_analyze proposes no volume anyway.
+        idea.risk_left = allowed
         return
     has = f"{symbol} already has " + " and ".join(
         f"{round(sum(row['volume'] for row in rows), 8):g} lots {state}"
         for rows, state in ((answer.get("positions"), "open"), (answer.get("pending_orders"), "waiting")) if rows
     )
-    if not held.get("risk_total_complete"):
-        idea.risk_left = 0.0
+    if held["positions_without_sl"] or held["pending_orders_without_sl"]:
         idea.refuse("open_risk_unlimited", (
             f"{has}, and not all of these trades have a stop loss. So nothing limits what they can lose. Set one with "
             "trade_modify first."
         ))
         return
-    risked = 100.0 * held["total_risk_currency"] / answer["account"]["equity"]
+    if not held["risk_total_complete"]:
+        idea.refuse("open_risk_unclear", (
+            f"It is unclear how much the trades that {symbol} already has can lose, for example because the price has passed "
+            "the stop loss of one. trade_risk_analyze shows them."
+        ))
+        return
+    risked = 100.0 * held["total_risk_currency"] / equity
     text = f"{has}, which can lose {_money(held['total_risk_currency'], answer)} at their stops, {_short(risked)}% of the equity."
-    idea.risk_left = max(0.0, allowed - risked)
+    idea.risk_left = allowed - risked
     if idea.risk_left > 0:
         idea.warn("open_risk_counted", f"{text} The plan uses the rest of the {allowed:g}% that you allow.")
     else:
@@ -370,13 +374,20 @@ def _count_open_risk(idea: _Idea, answer: Dict[str, Any]) -> None:
 def _show(idea: _Idea, plans: Dict[str, "SidePlan"]) -> None:
     """One row per side: exits, volume, costs and odds."""
     request = idea.request
+    if not request.as_of and not idea.blockers:
+        _count_open_risk(idea)
     rows = {}
     for side, plan in plans.items():
-        size = {} if request.as_of or idea.blockers else _size(idea, side, plan)
         rows[side] = {
-            "entry": plan.costs.entry_price, "stop_loss": plan.stop_loss, "take_profit": plan.take_profit, **size,
+            "entry": plan.costs.entry_price, "stop_loss": plan.stop_loss, "take_profit": plan.take_profit,
+            **(_size(idea, side, plan) if idea.risk_left > 0 else {}),
             "cost_pct_of_risk": round_significant(100 * plan.cost_share, 2), **plan.odds(),
         }
+    if any("volume" in row for row in rows.values()):
+        # What speaks against the other side alone is no reason to stand down.
+        for problem in zip(idea.blockers, idea.reasons, strict=True):
+            idea.warn(*problem)
+        idea.blockers, idea.reasons = [], []
     if request.direction == "auto":
         if rows:
             idea.shown["plans"] = [{"direction": side, **row} for side, row in rows.items()]

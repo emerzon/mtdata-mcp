@@ -54,6 +54,14 @@ def test_costs_above_a_third_of_the_risk_speak_against_an_order(market, side):
     assert "volume" not in row and "order" not in answer
 
 
+@pytest.mark.parametrize("request_, way_out", [({}, "A longer horizon or timeframe"), ({"stop_loss_pct": 0.3}, "A wider stop")])
+def test_the_advice_on_costs_fits_the_request(market, request_, way_out):
+    """A longer horizon does not move a stop whose distance was given."""
+    market.quote(1.1, 1.1016)
+
+    assert compose(**request_)["decision"].endswith(f"{way_out} makes them matter less.")
+
+
 def test_costs_above_a_tenth_only_warn(market):
     answer = compose(direction="long", commission_bps_per_side=2.5)
 
@@ -167,6 +175,34 @@ def test_nothing_is_added_to_a_position_without_a_stop(market):
     assert "0.01 lots open, and not all of these trades have a stop loss" in answer["decision"]
 
 
+def test_a_stop_that_the_price_has_passed_is_not_called_a_missing_one(market):
+    market.open(BUY, 0.01, 1.105, sl=1.101)
+
+    answer = compose(direction="long")
+
+    assert answer["blockers"] == ["open_risk_unclear"]
+    assert "the price has passed the stop loss" in answer["decision"] and "trade_modify" not in answer["decision"]
+    assert "volume" not in answer
+
+
+def test_without_equity_there_is_no_volume(market):
+    market.open(BUY, 0.01, sl=1.09)
+    market.equity = 0.0
+
+    assert compose(direction="long")["blockers"] == ["invalid_account_equity"]
+
+
+def test_open_trades_that_cannot_be_read_are_not_taken_for_none(market, monkeypatch):
+    market.open(BUY, 0.04, sl=1.0975)
+    read, failures = market.orders_get, [None]
+    monkeypatch.setattr(market, "orders_get", lambda **filters: failures.pop() if failures else read(**filters))
+
+    answer = compose()
+
+    assert answer["blockers"] == ["orders_snapshot_unavailable"]
+    assert all("volume" not in plan for plan in answer["plans"])
+
+
 def test_trades_in_other_symbols_do_not_count(market):
     alone = compose(direction="long")["order"]["volume"]
     market.add("GBPUSD", price=1.25)
@@ -184,6 +220,19 @@ def test_a_side_that_the_broker_does_not_allow(market):
     assert "The broker allows only BUY orders for EURUSD." in refused["decision"]
     assert [plan["direction"] for plan in both["plans"]] == ["long"]
     assert any("only BUY orders" in warning["message"] for warning in both["warnings"])
+
+
+def test_a_limit_that_only_one_side_has_reached_does_not_stop_the_other(market):
+    market.symbols["EURUSD"].volume_limit = 0.05  # in one direction
+    market.open(BUY, 0.05, sl=1.0995)
+
+    refused, both = compose(direction="long"), compose()
+
+    assert refused["blockers"] == ["volume_limit_exceeded"]
+    long, short = both["plans"]
+    assert "volume" not in long and short["volume"] == 0.05
+    assert "blockers" not in both and both["decision"].startswith("No side is chosen")
+    assert any("0.05 lots of EURUSD in one direction" in warning["message"] for warning in both["warnings"])
 
 
 def test_a_refused_preview_gives_its_reasons_and_exit_status_1(market, limits):
@@ -235,6 +284,16 @@ def test_without_a_terminal_there_is_an_error_and_no_judgement(market, monkeypat
     assert (answer["success"], answer["error_code"]) == (False, "mt5_connection_error")
     assert "decision" not in answer
     assert market.calls.count("initialize") <= 2
+
+
+def test_a_terminal_without_its_broker_can_only_look_back(market):
+    """The answer said that the last quote is 0 s old, and that orders need one of the last 60 s."""
+    market.connected = False
+
+    now, then = compose(direction="long"), compose(direction="long", as_of="2026-12-01")
+
+    assert (now["success"], now["error_code"]) == (False, "mt5_broker_connection_error")
+    assert then["success"] is True and then["entry"] > 0
 
 
 def test_a_connection_that_breaks_during_the_plan_is_an_error_too(market, monkeypatch):

@@ -110,17 +110,18 @@ stop or its target. If neither has happened by then, closing it is up to you.
 |------------|---------------|-----------------|
 | `market_closed_weekend`, `quote_stale` and others about the quote | There is no current price to plan with | Ask again when the market is open |
 | `price_moved_too_far` | Since the last complete bar, the price has moved further than is usual for the whole horizon, after news for example. Everything learned from past bars is out of date | Wait until the bar closes |
-| `bars_out_of_date` | The last complete bar is too old, for example right after a weekend | Wait for the next one |
+| `bars_out_of_date` | Prices arrive, but the last complete bar is too old. Perhaps MetaTrader is still loading newer ones | Wait for the next one |
 | `volatility_unavailable` | There are too few bars to know how far the price usually moves | Use another timeframe |
-| `costs_too_high` | Costs take more than a third of the amount at risk. `decision` names the largest part | Use a longer horizon or timeframe, or wider exits |
+| `costs_too_high` | Costs take more than a third of the amount at risk. `decision` names the largest part | Use a longer horizon or timeframe, or a wider stop |
 | `risk_too_small_for_min_lot` | Even the smallest lot would risk more than you allow. `decision` says how much | Accept that risk with `--risk-pct`, or leave the trade |
 | `risk_used_up` | Your trades in the symbol risk as much as you allow already | |
 | `open_risk_unlimited` | One of them has no stop loss, so nothing limits what it can lose | Set a stop with `trade_modify` |
+| `open_risk_unclear` | Nobody can tell what one of them may lose, for example because the price has passed its stop already | Look at them with `trade_risk_analyze` |
 
-Everything else comes from the preview of `trade_place`, such as missing margin, a side that the
-broker does not allow, or a limit that you have set
-([Trading safety](TRADING_SAFETY.md)). Only then does the command end with exit status 1, like any
-[refused preview](CLI.md#exit-codes).
+Other reasons are missing margin, a side that the broker does not allow, or a limit that you have
+set ([Trading safety](TRADING_SAFETY.md)). Some of them only show up in the preview of the order.
+Then the command ends with exit status 1, like any [refused preview](CLI.md#exit-codes). Every other
+stand-down is a normal answer, with status 0.
 
 ---
 
