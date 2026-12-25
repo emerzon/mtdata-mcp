@@ -7,7 +7,7 @@ import pytest
 
 from mtdata.forecast import backtest, backtest_engine
 from mtdata.forecast.forecast import forecast
-from mtdata.forecast.forecast_engine import default_training_bars
+from mtdata.forecast.lookback import default_training_bars
 from mtdata.forecast.requests import ForecastBacktestRequest
 
 from ._market import HOUR, MONDAY, Market, at, bars_from, hourly, random_walk, rising

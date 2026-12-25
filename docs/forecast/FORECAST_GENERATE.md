@@ -365,6 +365,7 @@ settings, these are `naive`, `theta` and `fourier_ols`.
 | `weights` | Your own weights, one per method, with `mode=average` |
 | `cv_points` | Past forecasts per method that decide the weights of `rmse_weighted` |
 | `method_params` | Settings per method |
+| `seasonality` | Bars after which the pattern repeats, for every method that knows patterns. One in `method_params` comes first |
 | `expose_components` | Show what each method forecast, with `--detail standard` (default: true) |
 
 ```bash

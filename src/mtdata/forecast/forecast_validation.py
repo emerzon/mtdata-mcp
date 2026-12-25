@@ -42,6 +42,39 @@ def ensemble_members(params: Dict[str, Any]) -> List[str]:
     return list(dict.fromkeys(members))
 
 
+def ensemble_member_params(params: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """The methods that an ensemble combines, each with its settings. Raises ValueError if one of them does not exist.
+
+    A seasonality of the ensemble holds for every method that knows seasons and has no other one in method_params.
+    """
+    from .forecast_registry import ForecastRegistry, get_available_forecast_methods
+
+    members, given = ensemble_members(params), params.get("method_params") or {}
+    available = set(get_available_forecast_methods()) - {"ensemble"}
+    if unknown := [name for name in members if name not in available]:
+        raise ValueError(f"Ensemble methods are unavailable or unknown: {', '.join(unknown)}")
+    if not isinstance(given, dict) or not all(isinstance(value, dict) for value in given.values()):
+        raise ValueError('Ensemble method_params must name settings per method, for example {"theta": {"seasonality": 24}}.')
+    own = {str(name).strip().lower(): dict(value) for name, value in given.items()}
+    if others := sorted(set(own) - set(members)):
+        raise ValueError(f"Ensemble method_params has settings for methods that are not combined: {', '.join(others)}.")
+    for name, settings in own.items():
+        if (error := forecast_parameter_error(name, settings)) is not None:
+            raise ValueError(error["error"])
+    settings_of = {name: own.get(name, {}) for name in members}
+    if params.get("seasonality") is not None:
+        season = forecast_count("seasonality", params["seasonality"], minimum=0)
+        for name, settings in settings_of.items():
+            known = {setting["name"] for setting in ForecastRegistry.get(name).settings_for(settings)}
+            if not settings.keys() & {"seasonality", "season_length"}:
+                # StatsForecast has another name for it, and calls no season one bar long.
+                if "season_length" in known:
+                    settings["season_length"] = max(1, season)
+                elif "seasonality" in known:
+                    settings["seasonality"] = season
+    return settings_of
+
+
 def ensemble_mode(params: Dict[str, Any]) -> str:
     """How an ensemble weights its methods."""
     mode = str(params.get("mode") or "average").strip().lower()

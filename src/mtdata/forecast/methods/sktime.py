@@ -4,12 +4,12 @@ import importlib
 import inspect
 import logging
 import warnings
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
 
-from ...utils.coercion import finite_real
+from ...utils.coercion import finite_real, whole_numbers
 from ..forecast_registry import ForecastRegistry
 from ..interface import (
     ForecastMethod,
@@ -101,6 +101,13 @@ def _sktime_bounds(
     return paths[0], paths[1]
 
 
+def _estimator_params(params: Dict[str, Any]) -> Dict[str, Any]:
+    given = params.get("estimator_params") or {}
+    if not isinstance(given, dict):
+        raise ValueError("estimator_params must be an object of settings.")
+    return given
+
+
 def _suited_to(y: pd.Series, estimator: Any, params: Dict[str, Any], quantity: Any) -> Any:
     """The estimator, or what can learn from this history in its place."""
     if np.ptp(y) == 0:
@@ -112,7 +119,7 @@ def _suited_to(y: pd.Series, estimator: Any, params: Dict[str, Any], quantity: A
             raise ValueError("sktime's NaiveForecaster would repeat the last return for every bar. Use method naive.")
     if getattr(estimator, "deseasonalize_model", None) == "multiplicative" and y.min() <= 0:
         # A season that grows with the value made 2 to 4% smaller errors on volume, but it needs values above zero.
-        if "deseasonalize_model" not in {**params, **(params.get("estimator_params") or {})}:
+        if "deseasonalize_model" not in {**params, **_estimator_params(params)}:
             estimator.set_params(deseasonalize_model="additive")
     return estimator
 
@@ -325,6 +332,10 @@ class GenericSktimeMethod(SktimeMethod):
             return self.PARAMS  # needs no import of the library
         return [*self.PARAMS, *({"name": name} for name in inspect.signature(self._estimator_class(params)).parameters)]
 
+    def asked_season(self, params: Dict[str, Any], seasonality: int) -> Optional[int]:
+        season = {**params, **_estimator_params(params)}.get("sp")
+        return super().asked_season(params, seasonality) if season is None else max(whole_numbers("sp", season, [24]))
+
     def _estimator_class(self, params: Dict[str, Any]) -> type:
         estimator_path = _validated_estimator_path(
             params.get('estimator') or getattr(self, "CAPABILITY_SELECTOR_VALUE", None)
@@ -376,9 +387,7 @@ class GenericSktimeMethod(SktimeMethod):
         estimator_cls = self._estimator_class(params)
         class_name = estimator_cls.__name__
         accepted = inspect.signature(estimator_cls).parameters
-        given = params.get("estimator_params") or {}
-        if not isinstance(given, dict):
-            raise ValueError("estimator_params must be an object of settings.")
+        given = _estimator_params(params)
         if unknown := sorted(set(given) - set(accepted)):
             raise ValueError(
                 f"{class_name} has no setting {', '.join(unknown)}. It has {', '.join(sorted(accepted))}."

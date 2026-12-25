@@ -70,7 +70,7 @@ def _forecast_params(candidate: StrategyCandidate) -> Dict[str, Any]:
 
 def _training_bars(candidate: StrategyCandidate, timeframe: str) -> Any:
     """History behind each forecast: the given one or that of a live forecast."""
-    from ..forecast.forecast_engine import default_training_bars
+    from ..forecast.lookback import default_training_bars
 
     if "lookback" in candidate.params:
         return candidate.params["lookback"]
@@ -116,9 +116,9 @@ def _forecast_signal(  # noqa: C901
 ) -> pd.Series:
     """Compare the forecast at evenly spaced closes with the entry thresholds."""
     from ..forecast.forecast import execute_forecast
-    from ..forecast.forecast_engine import FEWEST_TRAINING_BARS
     from ..forecast.forecast_registry import QUICK_METHODS, ForecastRegistry
     from ..forecast.forecast_validation import forecast_parameter_error
+    from ..forecast.lookback import FEWEST_TRAINING_BARS
 
     signal = pd.Series(np.nan, index=df.index, dtype=float)
     params = _forecast_params(candidate)

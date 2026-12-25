@@ -40,11 +40,7 @@ from .common import fetch_history as _fetch_history
 from .common import log_returns_from_prices, resolve_forecast_symbol
 from .exceptions import BacktestRefused
 from .forecast import forecast
-from .forecast_engine import (
-    FEWEST_TRAINING_BARS,
-    default_training_bars,
-    feature_capability_error,
-)
+from .forecast_engine import feature_capability_error
 from .forecast_registry import is_slow_method, license_notes
 from .forecast_validation import (
     canonicalize_forecast_methods,
@@ -52,6 +48,7 @@ from .forecast_validation import (
     remap_params_per_method,
 )
 from .gpu_runtime import cleanup_forecast_gpu_runtime, forecast_methods_may_use_gpu
+from .lookback import FEWEST_TRAINING_BARS, default_training_bars
 from .price_range import bars_for_range
 from .requests import validate_backtest_spacing
 from .volatility import (

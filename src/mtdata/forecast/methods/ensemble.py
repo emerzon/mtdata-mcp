@@ -10,49 +10,37 @@ import pandas as pd
 
 from ...utils.coercion import UNPARSED_BOOL, parse_bool_like
 from ..common import _normalize_weights
-from ..forecast_registry import (
-    ForecastRegistry,
-    get_available_forecast_methods,
-    license_notes,
-)
+from ..forecast_registry import ForecastRegistry, license_notes
 from ..forecast_validation import (
     ensemble_cv_window,
-    ensemble_members,
+    ensemble_member_params,
     ensemble_mode,
     finite_forecast_array,
     forecast_count,
-    forecast_parameter_error,
 )
 from ..interface import ForecastCallContext, ForecastMethod, ForecastResult
+from ..lookback import default_training_bars
 
 
-def _member_params(members: List[str], given: Any) -> Dict[str, Dict[str, Any]]:
-    """The settings of each member, refused if a method or one of its settings does not exist."""
-    given = {} if given is None else given
-    if not isinstance(given, dict) or not all(isinstance(value, dict) for value in given.values()):
-        raise ValueError('Ensemble method_params must name settings per method, for example {"theta": {"seasonality": 24}}.')
-    params = {str(name).strip().lower(): dict(value) for name, value in given.items()}
-    if others := sorted(set(params) - set(members)):
-        raise ValueError(f"Ensemble method_params has settings for methods that are not combined: {', '.join(others)}.")
-    for name, settings in params.items():
-        if (error := forecast_parameter_error(name, settings)) is not None:
-            raise ValueError(error["error"])
-    return {name: params.get(name, {}) for name in members}
+def _member_season(params: Dict[str, Any], seasonality: int) -> int:
+    given = params.get("seasonality")
+    return seasonality if given is None else forecast_count("seasonality", given, minimum=0)
 
 
 def _member_forecast(
     name: str, series: pd.Series, horizon: int, seasonality: int, params: Dict[str, Any],
-    settings: Dict[str, Any], context: Optional[ForecastCallContext], unseen: int = 0,
+    settings: Dict[str, Any], context: Optional[ForecastCallContext],
 ) -> np.ndarray:
-    """The forecast of one method, without the last ``unseen`` bars that ``context`` knows."""
+    """The forecast of one method. If the request names no history, it is the one that the method has alone."""
     member, params, settings = ForecastRegistry.get(name), dict(params), dict(settings)
-    if params.get("seasonality") is not None:
-        seasonality = forecast_count("seasonality", params["seasonality"], minimum=0)
+    seasonality = _member_season(params, seasonality)
     try:
         if context is not None:
-            history = context.history_df.iloc[:len(context.history_df) - unseen]
+            if not {"lookback", "start"} & set(context.window):
+                series = series.iloc[-default_training_bars(name, horizon, context.timeframe, params):]
             params, settings = member.prepare_forecast_call(params, settings, replace(
-                context, method=name, seasonality=seasonality, history_df=history, target_series=series,
+                context, method=name, seasonality=seasonality, target_series=series,
+                history_df=context.history_df.loc[series.index],
             ))
         path = finite_forecast_array(
             member.forecast(series, horizon, seasonality, params, **settings).forecast, (horizon,),
@@ -88,6 +76,10 @@ class EnsembleMethod(ForecastMethod):
             "description": "average, or rmse_weighted to give methods with smaller recent errors more weight (default: average).",
         },
         {"name": "weights", "type": "list", "description": "Your own weights, one per method, with mode=average."},
+        {
+            "name": "seasonality", "type": "int",
+            "description": "Bars after which the pattern repeats, for all methods that know patterns, or 0 for none.",
+        },
         {"name": "method_params", "type": "dict", "description": 'Settings per method, for example {"theta": {"seasonality": 24}}.'},
         {
             "name": "cv_points", "type": "int",
@@ -112,6 +104,14 @@ class EnsembleMethod(ForecastMethod):
     def supports_features(self) -> Dict[str, bool]:
         return {"price": True, "return": True, "volatility": True, "ci": False}
 
+    def asked_season(self, params: Dict[str, Any], seasonality: int) -> Optional[int]:
+        """The longest one that its methods insist on."""
+        asked = [
+            ForecastRegistry.get(name).asked_season(own, _member_season(own, seasonality))
+            for name, own in ensemble_member_params(params).items()
+        ]
+        return max((season for season in asked if season is not None), default=super().asked_season(params, seasonality))
+
     def prepare_forecast_call(
         self, params: Dict[str, Any], call_kwargs: Dict[str, Any], context: ForecastCallContext,
     ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
@@ -128,14 +128,11 @@ class EnsembleMethod(ForecastMethod):
         context: Optional[ForecastCallContext] = None,
         **kwargs: Any,
     ) -> ForecastResult:
-        members, mode = ensemble_members(params), ensemble_mode(params)
+        member_params, mode = ensemble_member_params(params), ensemble_mode(params)
+        members = list(member_params)
         show = parse_bool_like(params.get("expose_components", True))
         if show is UNPARSED_BOOL:
             raise ValueError("Ensemble expose_components must be true or false.")
-        available = set(get_available_forecast_methods()) - {"ensemble"}
-        if unknown := [name for name in members if name not in available]:
-            raise ValueError(f"Ensemble methods are unavailable or unknown: {', '.join(unknown)}")
-        member_params = _member_params(members, params.get("method_params"))
         settings = {key: kwargs[key] for key in ("quantity", "timeframe", "as_of") if key in kwargs}
         used: Dict[str, Any] = {"methods": members, "mode": mode, "expose_components": show}
         if any(member_params.values()):
@@ -145,8 +142,8 @@ class EnsembleMethod(ForecastMethod):
         def members_forecast(unseen: int = 0) -> np.ndarray:
             history = series.iloc[:len(series) - unseen]
             return np.array([
-                _member_forecast(name, history, horizon, seasonality, member_params[name], settings, context, unseen)
-                for name in members
+                _member_forecast(name, history, horizon, seasonality, own, settings, context)
+                for name, own in member_params.items()
             ])
 
         given = params.get("weights")

@@ -175,6 +175,10 @@ def _coerce_params(params: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def _season_lengths(given: Any) -> List[int]:
+    return whole_numbers("season_length", given, [24, 120], minimum=1)
+
+
 def _settings_used(fitted: Any, params: Dict[str, Any]) -> Dict[str, Any]:
     """The given settings, and the season that the model really has, or 0 for none."""
     internal_keys = {'symbol', 'timeframe', 'as_of', 'exog_used', 'exog_future', 'seasonality'}
@@ -258,6 +262,13 @@ class StatsForecastMethod(ForecastMethod):
         model = self._get_model(self._season(series.values, seasonality, clean_params), clean_params)
         if kwargs.get("quantity") == "return" and (meant := _FOR_RETURNS.get(type(model).__name__)):
             model = _model_class(meant)()
+        if type(model).__name__ in _ALWAYS_SEASONAL:
+            seasons = getattr(model, "window_size", 1)
+            if len(series) < seasons * model.season_length:
+                raise ValueError(
+                    f"{type(model).__name__} needs {seasons * model.season_length:,} bars, because it repeats a pattern of "
+                    f"{model.season_length:,}; {len(series):,} are available. Use more history or a shorter season_length."
+                )
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -365,6 +376,13 @@ class GenericStatsForecastMethod(StatsForecastMethod):
     def _model_name(self, params: Dict[str, Any]) -> str:
         return str(params.get("model_name") or "AutoARIMA")
 
+    def asked_season(self, params: Dict[str, Any], seasonality: int) -> Optional[int]:
+        if params.get("season_length") is not None:
+            return max(_season_lengths(params["season_length"]))
+        if self._model_name(params).strip().lower() in map(str.lower, _ALWAYS_SEASONAL):
+            return seasonality
+        return super().asked_season(params, seasonality)
+
     def _season(self, values: Any, seasonality: int, params: Dict[str, Any]) -> int:
         model = _model_class(self._model_name(params)).__name__
         if model in _ALWAYS_SEASONAL:
@@ -381,7 +399,7 @@ class GenericStatsForecastMethod(StatsForecastMethod):
             if settings.get(name) is not None:
                 settings[name] = tuple(whole_numbers(name, settings[name], [1, 1, 1], exactly=True))
         if settings.get("season_length") is not None:
-            lengths = whole_numbers("season_length", settings["season_length"], [24, 120], minimum=1)
+            lengths = _season_lengths(settings["season_length"])
             settings["season_length"] = lengths if len(lengths) > 1 else lengths[0]
         elif "season_length" in accepted:
             settings["season_length"] = max(1, int(seasonality))

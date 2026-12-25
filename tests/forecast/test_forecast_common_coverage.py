@@ -29,7 +29,6 @@ from mtdata.forecast.common import (
     bars_per_year as _bars_per_year,
 )
 from mtdata.forecast.forecast_engine import (
-    _calculate_lookback_bars,
     _format_forecast_output,
 )
 from mtdata.forecast.forecast_preprocessing import (
@@ -463,26 +462,6 @@ class TestNormalizeWeights:
         result = _normalize_weights("3, 1", 2)
         assert result is not None
         np.testing.assert_allclose(result, [0.75, 0.25])
-
-
-# ===================================================================
-# 10. _calculate_lookback_bars
-# ===================================================================
-class TestCalculateLookbackBars:
-    def test_explicit_lookback(self):
-        assert _calculate_lookback_bars("theta", 12, 500, 24, "H1") == 500
-
-    def test_analog(self):
-        result = _calculate_lookback_bars("analog", 12, None, 24, "H1")
-        assert result >= 100
-
-    def test_analog_respects_window_size_param(self):
-        result = _calculate_lookback_bars("analog", 12, None, 24, "H1", params={"window_size": 256})
-        assert result >= 258
-
-    def test_lookback_zero_not_used(self):
-        # lookback=0 is falsy, so should fall through to auto
-        assert _calculate_lookback_bars("naive", 12, 0, 24, "H1") == 1000
 
 
 # ===================================================================

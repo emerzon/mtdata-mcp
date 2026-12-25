@@ -32,28 +32,6 @@ def _df(n: int = 20) -> pd.DataFrame:
     )
 
 
-def test_ensemble_adaptive_lookback_covers_requested_cv_window():
-    assert fe._calculate_lookback_bars(
-        "ensemble",
-        horizon=12,
-        lookback=None,
-        seasonality=24,
-        timeframe="H1",
-        params={
-            "mode": "rmse_weighted",
-            "methods": ["naive", "theta", "fourier_ols"],
-            "min_train_size": 1_300,
-            "cv_points": 50,
-        },
-    ) == 1_364
-
-    assert fe._calculate_lookback_bars("theta", horizon=4, lookback=10, seasonality=24, timeframe="H1") == 10
-    assert fe._calculate_lookback_bars("analog", horizon=4, lookback=None, seasonality=24, timeframe="H1") == 5_000
-    assert fe._calculate_lookback_bars(
-        "analog", horizon=4, lookback=200, seasonality=24, timeframe="H1", params={"window_size": 256}
-    ) == 200
-
-
 def test_explicit_range_is_capped_to_requested_lookback_for_prefetched_history():
     frame = pd.DataFrame(
         {
@@ -78,43 +56,6 @@ def test_explicit_range_is_capped_to_requested_lookback_for_prefetched_history()
 
     assert len(resolved) == 10
     assert resolved["close"].tolist() == list(np.arange(10, 20) + 100.0)
-
-
-@pytest.mark.parametrize("method", ["naive", "theta", "holt", "arima", "seasonal_naive", "mc_gbm", "ensemble"])
-def test_forecasts_learn_from_a_thousand_bars_by_default(method):
-    assert fe.default_training_bars(method, 12, "H1") == 1_000
-    assert fe.default_training_bars(method, 12, "D1") == 1_000
-
-
-@pytest.mark.parametrize("method", ["chronos3", "timesfm", "timestral"])
-def test_pretrained_models_see_four_thousand_bars_by_default(method):
-    assert fe.default_training_bars(method, 12, "H1") == 4_000
-    # Five years at most.
-    assert fe.default_training_bars(method, 12, "D1") == 1_826
-    assert fe.default_training_bars(method, 12, "W1") == 260
-
-
-def test_weekly_and_monthly_forecasts_do_not_ask_for_decades_of_prices():
-    # Five years, or what a method needs.
-    assert fe.default_training_bars("holt", 12, "W1") == 260
-    assert fe.default_training_bars("theta", 12, "W1") == 300
-    assert fe.default_training_bars("holt", 12, "MN1") == 100
-
-
-def test_a_season_that_is_needed_or_asked_for_gets_three_of_them():
-    assert fe.default_training_bars("seasonal_naive", 12, "M1") == 3 * 1_440
-    assert fe.default_training_bars("sf_seasonalnaive", 12, "M1") == 3 * 1_440
-    assert fe.default_training_bars("holt_winters_add", 12, "H1", {"seasonality": 500}) == 1_500
-    assert fe.default_training_bars("sf_mstl", 12, "H1", {"season_length": "500"}) == 1_500
-    assert fe.default_training_bars("sf_mstl", 12, "H1", {"season_length": [24, 500]}) == 1_500
-    # A day of short bars is only tried, and left out if the history does not show it.
-    for method in ("fourier_ols", "holt_winters_add", "theta", "sf_mstl"):
-        assert fe.default_training_bars(method, 12, "M1") == 1_000
-
-
-def test_holt_winters_with_less_than_two_seasons_is_marked_as_short_of_history():
-    assert fe._fewest_bars("holt_winters_add", 12, 96, {"seasonality": 96}) == 2 * 96 + 12
-    assert fe._fewest_bars("holt_winters_add", 12, 96, {}) == 100
 
 
 def test_forecast_history_sample_quality_flags_short_windows():

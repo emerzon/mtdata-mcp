@@ -5,6 +5,7 @@ import pandas as pd
 import pytest
 
 from mtdata.forecast import forecast_engine as engine
+from mtdata.forecast.lookback import default_training_bars
 from mtdata.forecast.methods.analog import AnalogMethod
 
 SHAPE = np.array([3.0, -1.0, 2.0, -4.0, 1.0, 5.0, -2.0, -1.0]) / 1000
@@ -162,4 +163,4 @@ def test_the_engine_explains_settings_and_history_that_do_not_fit():
     ("H1", {}, 5_000), ("D1", {}, 3_652), ("W1", {}, 521), ("MN1", {}, 300), ("MN1", {"window_size": 64}, 588),
 ])
 def test_the_history_is_long_but_not_decades_of_bars(timeframe, params, bars):
-    assert engine.default_training_bars("analog", 12, timeframe, params) == bars
+    assert default_training_bars("analog", 12, timeframe, params) == bars

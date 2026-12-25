@@ -34,7 +34,6 @@ from ..shared.validators import (
     invalid_timeframe_error,
     unsupported_timeframe_seconds_error,
 )
-from ..utils.coercion import finite_real
 from ..utils.denoise import (
     apply_denoise,
     consume_denoise_warnings,
@@ -84,11 +83,7 @@ from .common import (
 )
 from .exceptions import StoredModelError, UnknownFeatureColumnError
 from .forecast_validation import (
-    ANALOG_WINDOW,
     attach_denoise_causality_disclosure,
-    ensemble_cv_window,
-    ensemble_members,
-    ensemble_mode,
     finite_forecast_array,
     forecast_count,
     forecast_interval_paths,
@@ -101,6 +96,7 @@ from .interface import (
     ForecastCallContext,
     ForecastResult,
 )
+from .lookback import fewest_bars, forecast_seasonality, training_bars
 from .model_compatibility import fingerprint_mismatches
 from .observations import FORECAST_PATH_FIELDS, FORECAST_ROW_KEYS
 from .price_range import (
@@ -126,13 +122,8 @@ class _AsyncTrainingStarted(Exception):
         super().__init__("async training started")
 
 
-from .forecast_registry import (
-    PRETRAINED_METHODS,
-    ForecastRegistry,
-)
-from .forecast_registry import (
-    get_available_forecast_methods as _get_available_methods,
-)
+from .forecast_registry import ForecastRegistry
+from .forecast_registry import get_available_forecast_methods as _get_available_methods
 from .target_builder import (
     build_target_series,
     series_quantity,
@@ -278,90 +269,6 @@ def _forecast_window(horizon: Any, lookback: Any) -> tuple[int, Optional[int]]:
     return (
         forecast_count("horizon", horizon, maximum=MAX_FORECAST_HORIZON),
         forecast_count("lookback", lookback) if lookback is not None else None,
-    )
-
-
-def _forecast_seasonality(params: Dict[str, Any], timeframe: str) -> int:
-    if params.get("seasonality") is None:
-        return default_seasonality(timeframe)
-    return forecast_count("seasonality", params["seasonality"], minimum=0)
-
-
-# Trends measured on fewer bars are mostly noise: forecasts from 100 bars are several
-# percent worse than forecasts from 1,000 (docs/forecast/METHODS.md). A thousand weekly
-# or monthly bars, however, would be decades of prices.
-_HISTORY_BARS = 1000
-_HISTORY_YEARS = 5
-_HISTORY_SEASONS = 3
-# The more past stretches there are to choose from, the more similar the best ones are.
-_ANALOG_BARS = 5000
-_ANALOG_YEARS = 10
-# Pretrained models recognize the pattern of a week in more bars. With 4,000 instead of 1,000,
-# Chronos-3 and Timestral made 4 to 6% smaller errors on volume 48 bars ahead.
-_PRETRAINED_BARS = 4000
-# Least history of a forecast of the past, if no lookback says otherwise.
-FEWEST_TRAINING_BARS = 50
-# Methods that repeat the last season, even if the history shows no pattern.
-_SEASONAL_METHODS = frozenset({"seasonal_naive", "sf_seasonalnaive"})
-
-
-def _season_to_show(method_l: str, seasonality: int, params: Dict[str, Any]) -> int:
-    """The season that the history has to contain several times, or 0.
-
-    One that nobody asked for makes no history longer. If the bars are too few to show it,
-    the forecast does without.
-    """
-    if params.get("seasonality") is not None:
-        return seasonality
-    given = params.get("season_length")
-    lengths = [finite_real(value) for value in (given if isinstance(given, (list, tuple)) else [given])]
-    longest = max((int(length) for length in lengths if length is not None), default=0)
-    return longest or (seasonality if method_l in _SEASONAL_METHODS else 0)
-
-
-def _fewest_bars(method_l: str, horizon: int, seasonality: int, params: Dict[str, Any]) -> int:
-    """History below which a forecast is marked as unreliable."""
-    season = _season_to_show(method_l, seasonality, params)
-    if method_l == 'analog':
-        window = forecast_count("window_size", params.get("window_size", ANALOG_WINDOW), minimum=5)
-        return max(300, int(horizon) + 9 * window)
-    if method_l == 'ensemble':
-        if ensemble_mode(params) == 'rmse_weighted':
-            cv_points, min_train = ensemble_cv_window(params, len(ensemble_members(params)), horizon)
-            return max(100, min_train + int(horizon) + cv_points + 2)
-        return max(100, int(horizon) + 10)
-    if method_l == 'seasonal_naive':
-        return max(3 * season, int(horizon) + season + 2)
-    if method_l in ('theta', 'fourier_ols'):
-        return max(300, int(horizon) + (2 * season if season else 50))
-    return max(100, int(horizon) + (2 * season if season else 10))
-
-
-def _calculate_lookback_bars(method_l: str, horizon: int, lookback: Optional[int],
-                             seasonality: int, timeframe: str,
-                             params: Optional[Dict[str, Any]] = None) -> int:
-    """History that a forecast learns from: the given lookback, or the default."""
-    if lookback is not None and lookback > 0:
-        return int(lookback)
-    params = params or {}
-    fewest = _fewest_bars(method_l, horizon, seasonality, params)
-    bars, years = _HISTORY_BARS, _HISTORY_YEARS
-    if method_l == 'analog':
-        bars, years = _ANALOG_BARS, _ANALOG_YEARS
-    elif method_l in PRETRAINED_METHODS:
-        bars = _PRETRAINED_BARS
-    recent = min(bars, int(years * 365.25 * 86400 / TIMEFRAME_SECONDS[timeframe]))
-    return max(fewest, recent, _HISTORY_SEASONS * _season_to_show(method_l, seasonality, params))
-
-
-def default_training_bars(
-    method: str, horizon: int, timeframe: str, params: Optional[Dict[str, Any]] = None
-) -> int:
-    """History that a live forecast fits when no lookback is given."""
-    params = params or {}
-    return _calculate_lookback_bars(
-        str(method).strip().lower(), int(horizon), None,
-        _forecast_seasonality(params, timeframe), timeframe, params=params,
     )
 
 
@@ -715,8 +622,8 @@ def build_training_spec(
         raise ValueError(str(feature_error["error"]))
 
     p = _parse_kv_or_json(params)
-    seasonality = _forecast_seasonality(p, timeframe)
-    need = _calculate_lookback_bars(method_l, int(horizon), lookback, seasonality, timeframe, params=p)
+    seasonality = forecast_seasonality(p, timeframe)
+    need = training_bars(method_l, int(horizon), lookback, seasonality, timeframe, p)
     df, base_col, denoise_used = _resolve_history_context(
         symbol=symbol,
         timeframe=timeframe,
@@ -1126,6 +1033,7 @@ def _run_registered_forecast_method(
         exog_used=X,
         future_exog=future_exog,
         target_info=target_info,
+        window=window or training_window(as_of=as_of),
         features=dict(features) if isinstance(features, dict) else None,
         feature_info=dict(feature_info) if isinstance(feature_info, dict) else None,
     )
@@ -1765,8 +1673,8 @@ def forecast_engine(  # noqa: C901
         if model_id and lookback is None:
             lookback = _lookback_of_model(model_id)
         try:
-            seasonality = _forecast_seasonality(p, timeframe)
-            need = _calculate_lookback_bars(method_l, horizon, lookback, seasonality, timeframe, params=p)
+            seasonality = forecast_seasonality(p, timeframe)
+            need = training_bars(method_l, horizon, lookback, seasonality, timeframe, p)
         except ValueError as exc:
             return {"error": str(exc), "error_code": "invalid_forecast_window"}
 
@@ -1794,7 +1702,7 @@ def forecast_engine(  # noqa: C901
             return {"error": str(ex)}
         if p.get("seasonality") is None and "time" in df.columns:
             seasonality = default_seasonality(timeframe, df["time"])
-        method_minimum_history_bars = _fewest_bars(method_l, horizon, seasonality, p)
+        method_minimum_history_bars = fewest_bars(method_l, horizon, seasonality, p)
         history_warnings = df.attrs.get("warnings")
         if not isinstance(history_warnings, list):
             history_warnings = []

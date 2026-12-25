@@ -261,6 +261,9 @@ _ARIMA_TREND = {
 }
 
 
+_SEASONAL_ORDER = [0, 1, 1, 24]  # an example for error messages
+
+
 def _typical_size(values: np.ndarray) -> float:
     size = float(np.std(values))
     return size if np.isfinite(size) and size > 0 else 1.0
@@ -269,7 +272,7 @@ def _typical_size(values: np.ndarray) -> float:
 def _seasonal_order(values: np.ndarray, seasonality: Any, params: Dict[str, Any]) -> Tuple[int, ...]:
     """The seasonal part of the model, if the user asks for one or the history shows a season."""
     if params.get("seasonal_order") is not None:
-        return tuple(whole_numbers("seasonal_order", params["seasonal_order"], [0, 1, 1, 24], exactly=True))
+        return tuple(whole_numbers("seasonal_order", params["seasonal_order"], _SEASONAL_ORDER, exactly=True))
     given = [params.get(name) for name in "PDQ"]
     orders = tuple(int(value or 0) for value in given)
     asked = any(orders) or params.get("seasonality") is not None
@@ -438,6 +441,11 @@ class SARIMAMethod(ARIMAMethod):
     @property
     def name(self) -> str:
         return "sarima"
+
+    def asked_season(self, params: Dict[str, Any], seasonality: int) -> Optional[int]:
+        if params.get("seasonal_order") is not None:
+            return whole_numbers("seasonal_order", params["seasonal_order"], _SEASONAL_ORDER, exactly=True)[3]
+        return seasonality if any(params.get(name) for name in "PDQ") else super().asked_season(params, seasonality)
 
     def forecast(
         self, 

@@ -85,15 +85,16 @@ The `sf_*` and `skt_*` families are convenience aliases that pin a specific mode
 ## How much history a forecast learns from
 
 Without `--lookback` or `--start`, a forecast learns from the latest **1,000 bars**. There are
-four exceptions:
+five exceptions:
 
 - Weekly and monthly charts use five years, because 1,000 of their bars would be decades.
 - `analog` searches the latest 5,000 bars, but not more than ten years.
 - [Foundation models](#foundation-models-pretrained) see the latest 4,000 bars, but not more than
   five years, because they recognize the pattern of a whole week. On volume, that made the errors
   of `chronos3` and `timestral` 4 to 6% smaller 48 bars ahead, and 0 to 3% smaller 12 bars ahead.
-- If you ask for a season with `seasonality` or `season_length`, there are at least three of
-  them, which matters below M5.
+- If you ask for a season with `seasonality` or `season_length`, or if a method always repeats one,
+  there are at least three of them, which matters below M5.
+- An `ensemble` loads what its methods need, and each of them learns from as much as it does alone.
 
 The [range](UNCERTAINTY.md#where-the-range-comes-from) around the forecast looks at four weeks of
 bars or more (two on M1), whatever the method learns from.

@@ -13,6 +13,7 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 | `range_check.py` | 64 | Tests that range on past forecasts and corrects its width (`forecast_conformal_intervals`) |
 | `forecast_preprocessing.py` | 879 | Data cleaning, normalization, feature extraction |
 | `forecast_validation.py` | 578 | Input validation and sanity checks |
+| `lookback.py` | — | How much history a method learns from, unless the request says so |
 | `forecast_methods.py` | 208 | Method dispatch helpers |
 | `forecast.py` | 190 | High-level forecast convenience functions |
 | `use_cases/` | — | Forecast use-case orchestration (`compact`, `generate`, `barriers`, `barrier_answers`, `sktime_index`) |

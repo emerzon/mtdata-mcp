@@ -267,6 +267,8 @@ class ForecastCallContext:
     exog_used: Optional[np.ndarray]
     future_exog: Optional[np.ndarray]
     target_info: Optional[Dict[str, Any]] = None
+    # The history that the request asks for, see training.training_window.
+    window: Dict[str, Any] = field(default_factory=dict)
     features: Optional[Dict[str, Any]] = None
     feature_info: Optional[Dict[str, Any]] = None
 
@@ -309,6 +311,14 @@ class ForecastMethod(ABC):
         Raises ValueError if there is no such model.
         """
         return list(getattr(self, "PARAMS", None) or [])
+
+    def asked_season(self, params: Dict[str, Any], seasonality: int) -> Optional[int]:
+        """The season that a request or the method itself insists on, 0 or 1 for none, or None if the history decides.
+
+        ``seasonality`` is the one of the request, or a day of bars. The history has to contain a season that somebody
+        insists on several times. Any other one is used only if the history shows it.
+        """
+        return seasonality if params.get("seasonality") is not None else None
 
     @property
     def supports_historical_exog(self) -> bool:

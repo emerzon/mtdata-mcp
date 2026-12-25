@@ -104,6 +104,9 @@ class SeasonalNaiveMethod(ClassicalMethod):
     def name(self) -> str:
         return "seasonal_naive"
 
+    def asked_season(self, params: Dict[str, Any], seasonality: int) -> Optional[int]:
+        return seasonality
+
     def forecast(
         self, 
         series: pd.Series, 

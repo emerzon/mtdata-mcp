@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 from mtdata.forecast import forecast_engine as fe
 from mtdata.forecast import forecast_preprocessing as fp
+from mtdata.forecast.interface import ForecastMethod
 from mtdata.forecast.requests import ForecastGenerateRequest
 from mtdata.utils.time import _format_time_minimal, bar_close_epoch
 
@@ -62,7 +63,8 @@ def test_feature_forecast_requires_matching_runtime_attestation(
     monkeypatch: pytest.MonkeyPatch,
     attested: str,
 ) -> None:
-    class FeatureAdapter:
+    class FeatureAdapter(ForecastMethod):
+        name = "feature_model"
         supports_historical_exog = True
         supports_future_exog = True
 

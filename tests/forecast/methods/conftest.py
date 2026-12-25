@@ -11,11 +11,11 @@ from mtdata.forecast.use_cases.generate import run_forecast_generate
 
 @pytest.fixture
 def ask(monkeypatch):
-    """Answers a request for these bars, of which only as many are loaded as the forecast asks for."""
+    """Answers a request for these bars. As many are loaded as the forecast asks for, or all if there is a start."""
 
     def ask(bars: pd.DataFrame, **settings) -> dict:
-        def load(symbol, timeframe, need, *_, **__):
-            return bars.tail(need).reset_index(drop=True)
+        def load(symbol, timeframe, need, *_, start=None, **__):
+            return bars.tail(len(bars) if start else need).reset_index(drop=True)
 
         monkeypatch.setattr(forecast_engine, "_fetch_history", load)
         monkeypatch.setattr(forecast_engine, "resolve_forecast_symbol", lambda symbol: (symbol, None))
