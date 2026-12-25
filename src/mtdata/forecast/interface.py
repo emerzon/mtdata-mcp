@@ -1,3 +1,4 @@
+import hashlib
 import json
 import struct
 import sys
@@ -12,9 +13,7 @@ import numpy as np
 import pandas as pd
 
 _ARTIFACT_ENVELOPE_MAGIC = b"MTDATA-ARTIFACT\x00"
-# Raise it when older models cannot be used any more, also if only the way changed in which they are identified.
-_ARTIFACT_FORMAT_VERSION = 3
-_OLDER_MODEL = "The stored model was made by an older version of mtdata. Train it again."
+_OTHER_CODE = "The stored model was made by another version of mtdata. Train it again."
 _ARTIFACT_HEADER_LIMIT = 64 * 1024
 _ARTIFACT_DEPENDENCY_DISTRIBUTIONS = {
     "lightgbm": "lightgbm",
@@ -30,11 +29,27 @@ _ARTIFACT_DEPENDENCY_DISTRIBUTIONS = {
     "torch": "torch",
     "transformers": "transformers",
 }
-_APPLICATION_DISTRIBUTION = "mtdata-mcp"
 
 
 class ArtifactCompatibilityError(ValueError):
     """Raised before deserialization when a stored artifact is incompatible."""
+
+
+def _code_version(package: Path) -> str:
+    """Changes with any code that decides what a model learns.
+
+    The identity of a model has the settings of the request, but not the defaults, nor the rules that choose a season
+    or the lags. A model must not outlive a change of those.
+    """
+    digest = hashlib.sha256()
+    for folder in ("forecast", "utils"):
+        for path in sorted((package / folder).rglob("*.py")):
+            digest.update(path.read_bytes())
+    return digest.hexdigest()[:16]
+
+
+# Read at once, because the files can change while a program goes on with the code that it has loaded.
+_CODE_VERSION = _code_version(Path(__file__).parents[1])
 
 
 def _python_runtime_version() -> str:
@@ -85,24 +100,19 @@ def _artifact_runtime_header(artifact: Any) -> Dict[str, Any]:
         if version is not None:
             dependencies[distribution] = version
     return {
-        "format_version": _ARTIFACT_FORMAT_VERSION,
+        "code": _CODE_VERSION,
         "python": _python_runtime_version(),
-        "application": _distribution_version(_APPLICATION_DISTRIBUTION),
         "dependencies": dependencies,
     }
 
 
 def _validate_artifact_runtime_header(header: Dict[str, Any]) -> None:
-    dependencies = header.get("dependencies")
-    if header.get("format_version") != _ARTIFACT_FORMAT_VERSION or not isinstance(dependencies, dict):
-        raise ArtifactCompatibilityError(_OLDER_MODEL)
-    trained_with = {
-        "python": header.get("python"), _APPLICATION_DISTRIBUTION: header.get("application"), **dependencies,
-    }
+    if header.get("code") != _CODE_VERSION:
+        raise ArtifactCompatibilityError(_OTHER_CODE)
     changed = []
-    for name, version in sorted(trained_with.items()):
+    for name, version in sorted({"python": header["python"], **header["dependencies"]}.items()):
         installed = _python_runtime_version() if name == "python" else _distribution_version(name)
-        if version and str(version) != installed and (installed or name != _APPLICATION_DISTRIBUTION):
+        if version != installed:
             changed.append(f"{name} {version} (now {installed or 'missing'})")
     if changed:
         raise ArtifactCompatibilityError(
@@ -131,7 +141,7 @@ def _check_artifact_envelope(data: bytes) -> int:
     """
     start = len(_ARTIFACT_ENVELOPE_MAGIC) + 4
     if not data.startswith(_ARTIFACT_ENVELOPE_MAGIC) or len(data) < start:
-        raise ArtifactCompatibilityError(_OLDER_MODEL)
+        raise ArtifactCompatibilityError(_OTHER_CODE)
     end = start + struct.unpack(">I", data[start - 4:start])[0]
     try:
         header = json.loads(data[start:end].decode("utf-8"))

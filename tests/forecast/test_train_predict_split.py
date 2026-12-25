@@ -179,7 +179,7 @@ class TestTrainPredictLifecycle(unittest.TestCase):
             patch.object(pickle, "loads") as pickle_loads,
             self.assertRaisesRegex(
                 ArtifactCompatibilityError,
-                "older version of mtdata",
+                "another version of mtdata",
             ),
         ):
             method.deserialize_artifact(legacy)
@@ -217,7 +217,7 @@ class TestTrainPredictLifecycle(unittest.TestCase):
             for _ in range(3):
                 method.deserialize_artifact(method.serialize_artifact({"weights": np.zeros(2)}))
         interface._distribution_version.cache_clear()
-        assert sorted(call.args[0] for call in read.call_args_list) == ["mtdata-mcp", "numpy"]
+        assert [call.args[0] for call in read.call_args_list] == ["numpy"]
 
     def test_predict_with_model_uses_model(self):
         m = _TrainableDummy()

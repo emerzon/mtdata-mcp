@@ -215,11 +215,29 @@ def test_forecast_survives_a_store_that_cannot_be_read(forecast, store, monkeypa
 
 def test_model_of_another_library_version_is_trained_again(forecast, monkeypatch):
     first = forecast()
-    versions = interface._distribution_version
-    monkeypatch.setattr(interface, "_distribution_version", lambda name: "9.9" if name == "mtdata-mcp" else versions(name))
+    monkeypatch.setattr(interface, "_python_runtime_version", lambda: "9.9")
     answer = forecast(model_cache="require_existing")
-    assert "trained with other versions: mtdata-mcp" in answer["error"] and "(now 9.9)" in answer["error"]
+    assert "trained with other versions: python 3" in answer["error"] and "(now 9.9)" in answer["error"]
     assert forecast()["forecast"] == first["forecast"]
+
+
+def test_model_does_not_outlive_a_change_of_the_code(forecast, monkeypatch, tmp_path):
+    # A change of a default, such as the number of lags, left the identity as it was. Models trained before it were
+    # used for up to a day of bars.
+    first = forecast()
+    monkeypatch.setattr(interface, "_CODE_VERSION", "newer")
+    assert "made by another version of mtdata" in forecast(model_cache="require_existing")["error"]
+    again = forecast()["model_info"]
+    assert (again["source"], again["model_id"]) == ("synchronous_training", first["model_info"]["model_id"])
+    assert forecast()["model_info"]["source"] == "model_store"
+
+    method = tmp_path / "forecast" / "methods" / "trees.py"
+    method.parent.mkdir(parents=True)
+    method.write_text("LAGS = 24")
+    before = interface._code_version(tmp_path)
+    assert interface._code_version(tmp_path) == before
+    method.write_text("LAGS = 10")
+    assert interface._code_version(tmp_path) != before
 
 
 @pytest.mark.parametrize("symbol", ["EURUSD+", "BTCUSD#", "US500.cash", "Volatility 75 Index"])

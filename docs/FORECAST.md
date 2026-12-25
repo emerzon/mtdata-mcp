@@ -409,8 +409,9 @@ the answer names it. `forecast_models_list --detail full` shows the request that
 `reuse_request`. A model that was trained with `--as-of`, or with `--start` and `--end`, belongs to
 exactly these bars, so a test in the past never uses a model that knows later prices.
 
-**After an update** of mtdata, Python or a library, older models cannot be loaded any more.
-`forecast_models_list` then shows the reason as `problem`, and `forecast_generate` trains a new model.
+**After an update** of mtdata, Python or a library, older models are not used any more, because defaults
+may have changed. `forecast_models_list` then shows the reason as `problem`, and `forecast_generate` trains
+a new model.
 
 **Methods of a library** such as `sf_naive` keep their own name in tasks, models and lists. Use
 `--adapter statsforecast` or `--adapter sktime` to see all methods of a library.

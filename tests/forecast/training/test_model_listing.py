@@ -65,19 +65,18 @@ def test_reuse_request_of_the_listing_gives_the_same_forecast(tools, settings):
 
 def test_model_that_cannot_be_loaded_is_marked(tools, train, monkeypatch):
     train()
-    versions = interface._distribution_version
-    monkeypatch.setattr(interface, "_distribution_version", lambda name: "9.9" if name == "mtdata-mcp" else versions(name))
+    monkeypatch.setattr(interface, "_python_runtime_version", lambda: "9.9")
     (row,) = tools.models()
-    assert "trained with other versions: mtdata-mcp" in row["problem"]
+    assert "trained with other versions: python 3" in row["problem"]
     assert "usable_until" not in row
 
 
-def test_model_of_the_former_version_is_marked_because_it_fits_no_request(tools, train):
+def test_model_of_another_version_is_marked_because_it_fits_no_request(tools, train):
     with pytest.MonkeyPatch.context() as former:
-        former.setattr(interface, "_ARTIFACT_FORMAT_VERSION", 2)
+        former.setattr(interface, "_CODE_VERSION", "former")
         former.setattr(ForecastMethod, "hash_fingerprint", staticmethod(lambda fingerprint: "former"))
         model_id = train()
-    problem = "The stored model was made by an older version of mtdata. Train it again."
+    problem = "The stored model was made by another version of mtdata. Train it again."
     assert tools.models()[0]["problem"] == problem
     refused = tools.generate(method="made_up", model_id=model_id)
     assert (refused["error"], refused["error_code"]) == (problem, "forecast_model_unusable")
