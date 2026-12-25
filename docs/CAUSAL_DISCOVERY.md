@@ -198,7 +198,7 @@ spread by the `spread_formula` of `cointegration_test`.
 ## How it is judged
 
 - **Volatility comes in waves that markets share.** Simple tests take them for relations. The errors used here allow for
-  changing volatility. In 200 calls with unrelated markets, 2 to 3% named a leader.
+  changing volatility. In 600 calls with unrelated markets, 3% named a leader.
 - **Whoever tests much finds something by luck.** So intervals and p-values are corrected for all pairs and lags of a
   call. The more you test at once, the stronger a relation has to be.
 - **Some leads are echoes.** Two markets that move together, and give back a part of each move in the next bar, seem to
