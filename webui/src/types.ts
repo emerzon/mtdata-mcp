@@ -380,7 +380,7 @@ export type BacktestResult = {
   symbol: string
   timeframe: string
   quantity?: 'price' | 'return' | 'volatility'
-  recommendation?: { method: string | null; beats_benchmark: boolean | null; explanation: string }
+  recommendation?: { method: string; beats_benchmark: boolean; explanation: string }
   benchmark?: { method?: string; meaning: string }
   ranked_methods?: BacktestMethodRow[]
   backtest_plan?: { steps: number; horizon_bars: number; spacing_bars?: number }
