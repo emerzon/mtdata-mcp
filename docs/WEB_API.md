@@ -134,7 +134,7 @@ status follows from `error_code`, in the same way on every route:
 
 | Status | Meaning |
 |--------|---------|
-| 400 | The tool could not do it, for example because there is too little history or it does not know the method. |
+| 400 | The tool could not do it, for example because there is too little history or the period lies in the future. |
 | 401, 403 | The token or the address of the caller is missing or wrong, see [Authentication](#authentication). |
 | 404 | No such symbol, ticket, model, or tool, or no levels found. |
 | 409 | An order with the same `Idempotency-Key` is still running. |
