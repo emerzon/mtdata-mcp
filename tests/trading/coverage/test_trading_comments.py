@@ -100,6 +100,7 @@ class TestNormalizeCloseTradeComment:
         assert len(result) == 24
 
     def test_comment_row_metadata_marks_only_limit_length_as_truncated(self):
+        # place-6: MetaTrader stores comments as they were sent, so nobody can tell by the length that something is missing.
         short_meta = _comment_row_metadata("audit short")
         exact_limit_meta = _comment_row_metadata("x" * 31)
 

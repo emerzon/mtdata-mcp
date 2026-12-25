@@ -34,7 +34,7 @@ def test_a_bulk_close_lists_every_position_and_the_sum(broker):
 
 def test_a_partly_failed_bulk_close_names_the_ticket_and_the_reason(broker, three):
     """There was no error at the top, and the text of MCP showed an empty retcode_name."""
-    broker.replies = [broker.execute, broker.TRADE_RETCODE_FROZEN]
+    broker.refuses = lambda request: broker.TRADE_RETCODE_FROZEN if request["position"] == three[1] else 0
     text = text_answer("trade_close", dry_run=False, **EVERYTHING)
     assert f"2 of 3 positions are closed, but not {three[1]}. The broker refused to close position {three[1]}:" in text
     for part in ("success: false", "error_code: order_frozen", "partial_failure: true", "closed_count: 2",
@@ -249,7 +249,7 @@ def test_an_order_that_was_filled_is_not_just_missing(monkeypatch, netting, mome
 
 
 def test_a_refused_cancel_says_why(broker, waiting):
-    broker.replies = [broker.TRADE_RETCODE_FROZEN]
+    broker.refuses = lambda request: broker.TRADE_RETCODE_FROZEN if request["order"] == waiting[0] else 0
     answer = close(target="pending", **EVERYTHING)
     assert (answer["success"], answer["error_code"], answer["pending_orders_left"]) == (False, "order_frozen", waiting[:1])
     assert f"1 of 2 pending orders are cancelled, but not {waiting[0]}. The broker refused to cancel" in answer["error"]

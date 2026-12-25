@@ -330,13 +330,14 @@ def test_a_position_that_is_stopped_out_during_the_change_is_named(broker):
     assert (answer["success"], answer["error_code"], answer["order_sent"]) == (False, "position_closed", True)
 
 
-@pytest.mark.parametrize("change, code, reply", [
-    ({"price": 1.091}, "order_gone", "INVALID_ORDER"), ({"stop_loss": 1.097}, "position_closed", "INVALID"),
+@pytest.mark.parametrize("change, code", [
+    ({"price": 1.091}, "order_gone"),  # pending-2: its position is open, so it has to be order_already_filled.
+    ({"stop_loss": 1.097}, "position_closed"),
 ])
-def test_a_change_that_comes_too_late_is_not_blamed_on_the_order(broker, change, code, reply):
+def test_a_change_that_comes_too_late_is_not_blamed_on_the_order(broker, change, code):
     """'It does not take this type of order. Use another order type.', for an order that had just been filled."""
     ticket, happens = (order(broker), broker.fill) if "price" in change else (position(broker), broker.hit_stop)
-    broker.replies = [lambda request: (happens(ticket), broker.reply(getattr(broker, f"TRADE_RETCODE_{reply}"), request))[1]]
+    broker.before_send = lambda _request: happens(ticket)
     start, answer = broker.now, modify(ticket, **change)
     assert (answer["success"], answer["error_code"], answer["order_sent"]) == (False, code, True)
     assert "is gone" in answer["error"] and broker.now == start

@@ -96,6 +96,7 @@ def test_a_volume_that_does_not_fit_is_refused_in_the_preview_too(broker, volume
 
 
 def test_what_would_stay_open_has_to_be_a_volume_that_the_broker_allows(monkeypatch):
+    # close-1: real brokers take any rest, and so does the made-up one. Only mtdata refuses it.
     broker = Broker().add(volume_min=0.1).install(monkeypatch)
     ticket = broker.open(BUY, 1.0)
     for dry_run in (True, False):
