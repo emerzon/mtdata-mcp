@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from mtdata.core.forecast import forecast_generate
+from mtdata.core.forecast import forecast_backtest_run, forecast_generate
 from mtdata.forecast import forecast_engine
 from mtdata.forecast.methods.classical import NaiveMethod
 from mtdata.forecast.price_range import expected_moves, rest_of_range
@@ -133,7 +133,17 @@ def test_a_large_move_of_the_running_bar_widens_the_range(market):
     market()
     calm = _widths(_ask(method="naive"))
     market(0.01)
-    assert (_widths(_ask(method="naive")) > 1.3 * calm).all()
+    wild = _widths(_ask(method="naive"))
+    assert (wild > 1.3 * calm).all()
+    # The move is over. As a claim of the forecast, it would make the range wider than 3%.
+    assert wild[0] < 0.02
+
+
+def test_a_backtest_does_not_know_the_present_price(market):
+    """Its bars come from the same loader. Seen from the present price, each past forecast would be 2% off."""
+    market(0.02)
+    tested = forecast_backtest_run(symbol="EURUSD", timeframe="H1", horizon=4, steps=5, methods=["naive"], json=True)
+    assert tested["ranked_methods"][0]["verdict"] == "same_as_benchmark"
 
 
 def test_the_first_row_is_the_running_bar_even_after_a_hole(market):
