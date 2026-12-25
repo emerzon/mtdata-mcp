@@ -746,6 +746,10 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("trade_close", "confirm_close_all"): (
         "Confirm any live ticketless bulk operation, including symbol and magic scopes."
     ),
+    ("trade_close", "comment"): (
+        "Comment of the closing deals, at most 29 characters. If you close a part, the rest of the position gets it, too. "
+        "Without one, the rest keeps its own."
+    ),
     ("trade_close", "dry_run"): (
         "Preview the close request without sending it to the broker."
     ),
