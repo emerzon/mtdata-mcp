@@ -1,6 +1,6 @@
 """How much price usually moves at each hour, after nights and weekends, and on weekends."""
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import numpy as np
 import pandas as pd
@@ -10,11 +10,13 @@ from mtdata.analytics.return_scenarios import filter_history
 from mtdata.bootstrap.settings import NEW_YORK_PLUS_7, load_timezone, mt5_config
 from mtdata.forecast.barrier_calibration import BarHistory
 from mtdata.forecast.price_range import expected_moves
+from mtdata.utils import time_of_day
 from mtdata.utils.time_of_day import (
     bar_slots,
     broker_clock,
     full_week,
     limit_extremes,
+    next_openings,
     usual_sizes,
 )
 
@@ -85,10 +87,27 @@ def test_a_break_of_minutes_is_not_a_night(until, first):
     np.testing.assert_allclose(_expected(times, sizes, seconds=MINUTE), [first, 1, 1], rtol=0.2)
 
 
+@pytest.mark.parametrize("weekends", [1, 4, 12])
+def test_few_weekends_leave_doubt_about_the_next_one(monkeypatch, weekends):
+    """After weekends, the 90% range held for only 80% of the first bars, because four of them hardly show how large they get."""
+    times = _bars(weekends + 1, _index, until=weekends * WEEK + 5 * DAY)
+    sizes = _sizes(times)
+
+    def expected():
+        plain = usual_sizes(sizes, times[:-1], times[1:], 3, HOUR)[1]
+        return plain, usual_sizes(sizes**2, times[:-1], times[1:], 3, HOUR, squared=True)[1]
+
+    cautious = expected()
+    monkeypatch.setattr(time_of_day, "_DOUBT_ABOUT_WEEKENDS", 0)
+    for power, wide, average in zip((0.5, 1), cautious, expected()):
+        # Nights and all other hours have shown often enough what they do.
+        np.testing.assert_allclose(wide / average, [(1 + 3 / (weekends + 1)) ** power, 1, 1])
+
+
 def test_the_first_weekend_leans_on_the_nights():
     """One weekend is little evidence, and the nights at that hour say something about it, too."""
     times = _bars(2, _index, until=WEEK + 5 * DAY)
-    first = _expected(times, _sizes(times))[0]
+    first = _expected(times, _sizes(times))[0] / np.sqrt(2.5)  # What is added for the doubt about a single weekend.
     assert 3 < first < 7
 
 
@@ -121,9 +140,79 @@ def test_a_week_after_a_holiday_the_night_is_a_night_again():
     assert _expected(monday, _sizes(monday))[0] == pytest.approx(2, rel=0.25)
 
 
+def _opened(text):
+    return datetime.fromisoformat(text).timestamp()
+
+
+def _said(opens):
+    return [datetime.fromtimestamp(moment, timezone.utc).strftime("%m-%d %H:%M") for moment in opens]
+
+
+def _index_hours(until):
+    """A forex market that also rests from 17:00 to 18:00 in New York, like an index or gold."""
+    times = _forex("2026-11-03T00:00Z", until)
+    return times[times % DAY != 22 * HOUR]
+
+
+@pytest.mark.parametrize(("until", "said"), [
+    ("2026-12-22T22:00Z", ["12-22 23:00", "12-23 00:00", "12-23 01:00"]),  # The rows of a forecast began at 22:00.
+    ("2026-12-18T22:00Z", ["12-20 23:00", "12-21 00:00", "12-21 01:00"]),
+    ("2026-12-24T21:00Z", ["12-24 21:00", "12-27 23:00", "12-28 00:00"]),  # Christmas is a Friday.
+])
+def test_the_coming_bars_open_when_the_market_does(monkeypatch, until, said):
+    monkeypatch.setattr(mt5_config, "server_tz_name", NEW_YORK_PLUS_7)
+    assert _said(next_openings(_index_hours(until), 3, HOUR)) == said
+
+
+def test_after_an_early_close_nothing_opens_before_the_market_does(monkeypatch):
+    """On Christmas Day, a forecast of gold began with three hours of Christmas Eve in which nobody had traded."""
+    monkeypatch.setattr(mt5_config, "server_tz_name", NEW_YORK_PLUS_7)
+    times, now = _index_hours("2026-12-24T19:00Z"), _opened("2026-12-25T14:00Z")
+    assert _said(next_openings(times, 2, HOUR, now=now)) == ["12-27 23:00", "12-28 00:00"]
+    assert _said(next_openings(times, 2, HOUR)) == ["12-24 19:00", "12-24 20:00"]
+    # If the history ends long before the closure, bars are missing, and the next one is still the next one.
+    assert _said(next_openings(times[times < _opened("2026-12-22T10:00Z")], 1, HOUR, now=now)) == ["12-22 10:00"]
+
+
+def test_the_market_opens_at_the_same_time_after_the_clocks_have_changed(monkeypatch):
+    monkeypatch.setattr(mt5_config, "server_tz_name", NEW_YORK_PLUS_7)
+    zone = load_timezone(NEW_YORK_PLUS_7)
+    days = [datetime(2026, 9, 28) + timedelta(days=day) for day in range(33)]
+    times = [
+        (day + timedelta(hours=hour)).replace(tzinfo=zone).timestamp()
+        for day in days if day.weekday() < 5 for hour in range(1, 24)
+    ]
+    assert _said(times[-1:]) == ["10-30 20:00"]
+    assert _said(next_openings(times, 2, HOUR)) == ["11-01 23:00", "11-02 00:00"]
+
+
+def test_a_minute_without_a_quote_is_no_pause():
+    """Quiet symbols have no bar for some minutes. Brokers that stop trading do so for longer."""
+    minutes = MONDAY + MINUTE * np.arange(3 * WEEK // MINUTE, dtype=float)
+    of_day = minutes % DAY // MINUTE
+    times = minutes[~np.isin(of_day, [3, 4]) & ~((of_day >= 10) & (of_day < 20))]
+    opens = next_openings(times, 15, MINUTE)
+    assert (opens % DAY // MINUTE).tolist() == [*range(10), *range(20, 25)]
+
+
+def test_shorter_bars_show_the_hours_of_longer_ones(monkeypatch):
+    monkeypatch.setattr(mt5_config, "server_tz_name", NEW_YORK_PLUS_7)
+    hours = _index_hours("2026-12-22T22:00Z")
+    quarters = np.sort(np.concatenate([hours + part for part in (0, 900, 1_800, 2_700)]))
+    np.testing.assert_array_equal(next_openings(quarters, 9, HOUR, last=hours[-1]), next_openings(hours, 9, HOUR))
+
+
+def test_openings_need_a_week_of_history():
+    hours = MONDAY + HOUR * np.arange(24.0 * 21)
+    assert next_openings(hours[-24 * 7:], 3, HOUR) is None and next_openings(hours[-24 * 8:], 3, HOUR) is not None
+    assert next_openings(hours, 3, HOUR, last=hours[-1] + 2 * WEEK) is None
+    assert next_openings(MONDAY + WEEK * np.arange(100.0), 3, WEEK) is None
+
+
 def test_coins_know_no_holiday():
     times = np.arange(*(datetime.fromisoformat(text).timestamp() for text in ("2026-11-03T00:00Z", "2026-12-24T22:00Z")), HOUR)
     np.testing.assert_allclose(_expected(times, np.ones(len(times) - 1), 5), 1, rtol=0.01)
+    np.testing.assert_array_equal(next_openings(times, 5, HOUR, now=times[-1] + 9 * HOUR), times[-1] + HOUR * np.arange(1, 6))
 
 
 THURSDAY = 11 * WEEK + 3 * DAY

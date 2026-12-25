@@ -8,8 +8,8 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 
 | File | Lines | Purpose |
 |------|-------|---------|
-| `forecast_engine.py` | 2042 | Main orchestrator: prep → run → post-process |
-| `price_range.py` | 67 | Range around price and return forecasts, from recent volatility |
+| `forecast_engine.py` | 2060 | Main orchestrator: prep → run → post-process |
+| `price_range.py` | 71 | Range around price and return forecasts, from recent volatility |
 | `range_check.py` | 64 | Tests that range on past forecasts and corrects its width (`forecast_conformal_intervals`) |
 | `forecast_preprocessing.py` | 601 | Data cleaning, normalization, feature extraction |
 | `forecast_validation.py` | 611 | Input validation and sanity checks |
@@ -49,7 +49,7 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 | File | Lines | Purpose |
 |------|-------|---------|
 | `volatility.py` | 1627 | Volatility forecasts: requests, history, answers, ensembles |
-| `volatility_models.py` | 267 | Volatility estimators without data access (weights, ranges, HAR, GARCH fits) |
+| `volatility_models.py` | 269 | Volatility estimators without data access (weights, ranges, HAR, GARCH fits) |
 | `volatility_catalog.py` | 310 | Volatility methods, their parameters and the defaults in use |
 | `volatility_evidence.py` | 519 | Fingerprints of the numbers behind a volatility forecast, GARCH fit checks |
 | `monte_carlo.py` | 892 | Monte Carlo price simulation |

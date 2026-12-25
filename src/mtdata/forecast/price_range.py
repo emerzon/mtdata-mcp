@@ -32,20 +32,24 @@ def bars_for_range(seconds: int) -> int:
 
 def expected_moves(
     closes: np.ndarray, times: np.ndarray, horizon: int, seconds: int, *, left: Optional[float] = None,
+    opens: Optional[np.ndarray] = None,
 ) -> tuple[np.ndarray, np.ndarray, Optional[str]]:
     """Typical log move from the last close to each coming bar, and of each coming bar alone.
 
     The third part is a warning if one past move would have dominated both. ``times`` are the opening times of the past
     bars, and ``seconds`` is their length. If the last bar still runs, ``left`` is the share of its time that is to come.
-    Its close is the present price then, and its rest is the first of the coming bars.
+    Its close is the present price then, and its rest is the first of the coming bars. ``opens`` says when these open, if
+    that is known already.
     """
     returns = np.diff(np.log(closes))
-    usual = usual_variances(returns, times, horizon, seconds)
+    if left is not None and opens is not None:
+        opens = opens[1:] if len(opens) > 1 else None  # The first one is the last bar.
+    usual = usual_variances(returns, times, horizon, seconds, opens=opens)
     typical, passed, ahead = returns**2 / usual.scale, np.ones(len(returns)), usual.ahead
     if left is not None:
         # The move of the running bar counts by the time that it took. Without it, the 90% range held in only 78% of
         # 765 cases in which the price had just moved far, and with it in 85%.
-        passed[-1], ahead = 1 - left, np.append(left * usual.past[-1], ahead[:-1])
+        passed[-1], ahead = 1 - left, np.append(left * usual.past[-1], ahead)[:horizon]
     weights = (recency_weights(len(typical), bars) for bars in range(1, horizon + 1))
     level = np.array([weight @ typical / (weight @ passed) for weight in weights])
     return np.sqrt(level * np.cumsum(ahead)), np.sqrt(level * ahead), usual.warning

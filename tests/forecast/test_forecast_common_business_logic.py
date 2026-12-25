@@ -100,6 +100,19 @@ def test_other_markets_rest_on_weekends(seconds):
     times = _trading_times(seconds, weekends=seconds > 86_400, weeks=400 if seconds > 86_400 else 4)
     assert not fc.trades_on_weekends("EURUSD", times)
     assert not fc.trades_on_weekends("US500") and not fc.trades_on_weekends("US500", times[:1])
+    if seconds < 86_400:
+        label = fc.describe_forecast_calendar_treatment("US500", seconds, calendar_timeframe=False, observed_times=times)
+        assert label == "standard_weekend_skipped_session_hours_of_last_weeks"
+
+
+def test_daily_bars_begin_with_the_day_of_the_broker():
+    """With a broker that keeps UTC, the bar after Friday was named after Sunday evening, when forex opens."""
+    days = MONDAY + 86_400 * np.arange(33.0)
+    days = days[(days - MONDAY) // 86_400 % 7 < 5]
+    assert pd.Timestamp(days[-1], unit="s").day_name() == "Friday"
+    assert fc.next_times_from_last(
+        days[-1], 86_400, 2, skip_weekends=True, timeframe="D1", symbol="EURUSD", observed_times=days,
+    ) == [days[-1] + 3 * 86_400, days[-1] + 4 * 86_400]
 
 
 def test_daily_bars_that_open_on_sunday_evening_are_those_of_monday():

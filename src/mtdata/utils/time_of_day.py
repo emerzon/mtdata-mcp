@@ -4,14 +4,13 @@ Hours, days and weeks are those of the broker's clock. Most sessions never move 
 move by an hour twice a year.
 """
 
-from datetime import datetime, timezone
 from functools import lru_cache
 from typing import Any, Optional
 
 import numpy as np
 import pandas as pd
 
-from .freshness import forex_closure_window
+from .freshness import forex_is_closed, forex_opens_again
 from .time import _broker_calendar_timezone, _broker_offset_seconds, present
 
 _DAY = 86_400
@@ -21,12 +20,21 @@ _HOURS = 24
 # pause. So the kinds are: ordinary bars, bars after a break of up to 30 minutes, after a night, and after 36 hours or
 # more, such as a weekend. Ordinary bars on Saturday and Sunday come last.
 _KINDS = 5
-_WEEKEND = 4 * _HOURS
+_AFTER_WEEKEND, _WEEKEND = 3, 4 * _HOURS
 # Bars' worth of the average mixed into each hour, which keeps a rarely seen one close to normal.
 _PRIOR_BARS = 10
 # Four weeks have only four weekends. So nights and weekends share some evidence: this many bars' worth of all pauses
 # at that hour. Between 1 and 8 made no difference on past prices of an index and two stocks.
 _PRIOR_PAUSES = 2
+# The hours of a market show in so many weeks. A holiday or a hole in one of them hides nothing then.
+_WEEKS_WITH_HOURS = 4
+# If a minute has no bar in any of these weeks, but others within five minutes do, it had no quote. Brokers pause longer.
+_QUIET_MINUTES = 300
+# Four weeks also say little about how large the gap over the next weekend is, so it varies more than their average tells.
+# After n of them, its variance counts 1 + 3 / (n + 1) times. Of 2,500 first bars after a weekend in 12 markets from M5 to
+# H1, 81 to 83% ended inside their 90% range without that, and 84 to 87% with it. The errors of volatility forecasts for
+# them (QLIKE) are 9 to 16% smaller, and after only one or two weekends about half as large.
+_DOUBT_ABOUT_WEEKENDS = 3
 # A squared return counts at most this many times the average of the smaller 99% of its kind. Shares are split while the
 # market is closed, so bars that contain a gap have the lower limit. Inside a session, news really move prices by that
 # much: with 80, forecasts for the time after such moves had 18 to 39% larger errors (QLIKE) on M1 and 3 to 13% on M5
@@ -94,32 +102,61 @@ def full_week(times: np.ndarray, start: float) -> Optional[slice]:
     return slice(first[week + 1], first[week])
 
 
-def week_ahead(times: np.ndarray, seconds: int) -> Optional[slice]:
-    """The past bars that stand for the coming ones, or None with less than a week of history.
+def next_openings(
+    times: Any, horizon: int, seconds: int, *, last: Optional[float] = None, now: Optional[float] = None,
+) -> Optional[np.ndarray]:
+    """When the bars after ``last``, by default the newest one, will open.
 
-    If the market closes after the last bar, they begin when it opens again. This matters for Christmas and New Year's
-    Day, which last week does not show: the first bar after them stood for an ordinary one. In the middle of a week, only
+    That is at each time of the week at which one of the last four weeks had a bar. So it finds the daily pause of an
+    index or of gold, which no list here knows: all of the next 12 openings of US500 on H1 were right at 96% of 150
+    moments, and at 50% of them if only weekends were left out.
+
+    Markets that rest on weekends also rest on 25 December and 1 January. If they do ``now``, nothing opens before the
+    end of that, although the market may have closed early. The result is None with less than a week of history up to
+    ``last``, and for bars that are longer than a day.
+    """
+    times = np.asarray(times, dtype=float)
+    last = float(times[-1] if last is None else last)
+    weeks_ago = ((last - times[times <= last]) // _WEEK).astype(int)
+    if seconds > _DAY or not len(weeks_ago) or weeks_ago[-1] > 0 or last - times[0] < _WEEK:
+        return None
+    shown = np.isin(weeks_ago, np.unique(weeks_ago)[:_WEEKS_WITH_HOURS])  # The history can have a hole of months.
+    clock, recent = float(broker_clock([last])[0]), broker_clock(times[:len(shown)][shown])
+    recent = (recent - clock) // seconds * seconds + clock  # Shorter bars show the hours, too.
+    open_at = np.unique(recent % _WEEK)
+    quiet = [
+        np.arange(first + seconds, second, seconds)
+        for first, second in zip(open_at[:-1], open_at[1:]) if seconds < second - first <= _QUIET_MINUTES
+    ] if seconds < _QUIET_MINUTES else []
+    open_at = np.sort(np.concatenate([open_at, *quiet]))
+
+    weeks_ahead = np.arange(horizon // len(open_at) + 3)
+    coming = (clock // _WEEK * _WEEK + _WEEK * weeks_ahead[:, None] + open_at).ravel()
+    coming = coming[coming > clock][:horizon + 5 * _DAY // seconds]  # A holiday with a weekend takes three days.
+    opens = last + coming - clock
+    opens += (clock - last) - (broker_clock(opens) - opens)  # The broker may change its clock on the way.
+    if np.mean((recent // _DAY + 3) % 7 >= 5) < 0.05:  # Others trade on weekends, too.
+        opens = opens[~forex_is_closed(opens) & (opens >= (forex_opens_again(last, now) or last))]
+    return opens[:horizon]
+
+
+def slots_ahead(times: Any, horizon: int, seconds: int, opens: Optional[np.ndarray] = None) -> Optional[np.ndarray]:
+    """Slots of the coming bars, or None with less than a week of history. ``opens`` says when they open, if known.
+
+    The first bar after Christmas or New Year's Day once had the slot of an ordinary one. In the middle of a week, only
     74% of these ended inside their 90% range that way, and now 89% do.
     """
-    start = times[-1] + 1
-    recent = times[np.searchsorted(times, start - _WEEK):]
-    if seconds <= _DAY and np.mean((broker_clock(recent) // _DAY + 3) % 7 >= 5) < 0.05:  # Others trade on weekends, too.
-        closure = forex_closure_window(datetime.fromtimestamp(times[-1] + seconds, timezone.utc))
-        start = start if closure is None else closure[1].timestamp()
-    return full_week(times, start)
-
-
-def slots_ahead(slots: np.ndarray, times: Any, horizon: int, seconds: int) -> Optional[np.ndarray]:
-    """Slots of the coming bars, or None with less than a week of history."""
-    times = np.asarray(times, dtype=float)
-    week = week_ahead(times, seconds)
-    if week is None:
+    if opens is None:
+        opens = next_openings(times, horizon, seconds)
+    if opens is None or times[-1] - times[0] < _WEEK:
         return None
-    coming = np.resize(slots[week], horizon)
-    # The pause before the first one can be another than a week ago, if there was a holiday then or if there is one now.
-    pause = np.diff(broker_clock([times[-1], times[week][0]])) % _WEEK
-    coming[0] = bar_slots(times[-1:], times[-1] + pause, seconds)[0]
-    return coming
+    return bar_slots(np.append(times[-1], opens[:-1]), opens, seconds)
+
+
+def weekend_doubt(slots: np.ndarray, coming: np.ndarray) -> np.ndarray:
+    """How much larger than on average the variance of each coming bar can be, because few weekends show its size."""
+    weekends = np.count_nonzero(slots // _HOURS == _AFTER_WEEKEND)
+    return np.where(coming // _HOURS == _AFTER_WEEKEND, 1 + _DOUBT_ABOUT_WEEKENDS / (1 + weekends), 1.0)
 
 
 def slot_profile(sizes: np.ndarray, slots: np.ndarray, *, prior: float = _PRIOR_BARS) -> np.ndarray:
@@ -139,22 +176,24 @@ def slot_profile(sizes: np.ndarray, slots: np.ndarray, *, prior: float = _PRIOR_
 
 
 def usual_sizes(
-    sizes: np.ndarray, previous: Any, times: Any, horizon: int, seconds: int,
+    sizes: np.ndarray, previous: Any, times: Any, horizon: int, seconds: int, opens: Optional[np.ndarray] = None,
+    *, squared: bool = False,
 ) -> Optional[tuple[np.ndarray, np.ndarray]]:
     """Usual size of the move in each past and each coming bar, relative to the average bar.
 
-    ``previous`` and ``times`` say when the bar before each past bar and that bar itself opened. The result is None if
-    nothing can be said: with less than a week of history, for bars longer than a day, and for daily bars of markets
-    that rest on weekends. (Slots for their Mondays made volatility forecasts no better.)
+    ``previous`` and ``times`` say when the bar before each past bar and that bar itself opened, and ``opens`` when the
+    coming ones will, if that is known. ``squared`` says that the sizes are squared returns. The result is None if nothing
+    can be said: with less than a week of history, for bars longer than a day, and for daily bars of markets that rest on
+    weekends. (Slots for their Mondays made volatility forecasts no better.)
     """
     if seconds > _DAY:
         return None
     slots = bar_slots(previous, times, seconds)
-    coming = slots_ahead(slots, times, horizon, seconds)
+    coming = slots_ahead(times, horizon, seconds, opens)
     if coming is None or (seconds == _DAY and slots.max() < _WEEKEND):
         return None
     profile = slot_profile(sizes, slots)
-    return profile[slots], profile[coming]
+    return profile[slots], profile[coming] * weekend_doubt(slots, coming) ** (1 if squared else 0.5)
 
 
 def usual_at_that_hour(sizes: pd.Series, times: pd.Series, seconds: int) -> Optional[pd.Series]:

@@ -55,7 +55,8 @@ def test_a_market_on_holiday_still_counts(broker):
     ("2026-12-16 10:20", "H1", 1, "1 H1 bar, 1h 0m until 2026-12-16T11:00Z"),
     ("2026-12-18 22:20", "H1", 1, "1 H1 bar, 2d 1h until 2026-12-20T23:00Z"),
     ("2026-12-18 22:20", "D1", 1, "1 D1 bar, 3d 0h until 2026-12-21T22:00Z"),
-    ("2026-12-18 22:20", "D1", 5, "5 D1 bars, 7d 0h until 2026-12-25T22:00Z"),
+    ("2026-12-11 22:20", "D1", 5, "5 D1 bars, 7d 0h until 2026-12-18T22:00Z"),
+    ("2026-12-18 22:20", "D1", 5, "5 D1 bars, 10d 0h until 2026-12-28T22:00Z"),  # Christmas is a Friday.
 ])
 def test_the_holding_period_contains_the_weekend(broker, now, timeframe, horizon, said):
     """One bar of EURUSD on a Friday evening once was "1 H1 bar", like at any other time."""

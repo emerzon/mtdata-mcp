@@ -51,15 +51,17 @@ class UsualVariances(NamedTuple):
 
 def usual_variances(
     returns: np.ndarray, times: np.ndarray, horizon: int, seconds: int, *, time_of_day: bool = True,
+    opens: Optional[np.ndarray] = None,
 ) -> UsualVariances:
     """Learn how much the price usually moves in each bar. ``times`` starts with the bar before the first return.
 
+    ``opens`` says when the coming bars open. Without it, they open at the usual times.
     An extreme return, such as a stock split, has an ``excess``, so that it counts only in part. ``warning`` names it if
     it would otherwise raise the default forecast noticeably.
     """
     squares, previous, opened = returns**2, times[:-1], times[1:]
     limited = limit_extremes(squares, previous, opened, seconds)
-    usual = usual_sizes(limited, previous, opened, horizon, seconds) if time_of_day else None
+    usual = usual_sizes(limited, previous, opened, horizon, seconds, opens, squared=True) if time_of_day else None
     past, ahead = usual or (np.ones(len(returns)), np.ones(horizon))
     excess = np.divide(squares, limited, out=np.ones(len(returns)), where=squares > limited)
     warning = None

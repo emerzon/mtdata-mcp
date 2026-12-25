@@ -7,6 +7,7 @@ from mtdata.core.forecast import forecast_backtest_run, forecast_generate
 from mtdata.forecast import forecast_engine
 from mtdata.forecast.methods.classical import NaiveMethod
 from mtdata.forecast.price_range import expected_moves, rest_of_range
+from tests._terminal import utc
 from tests.services.candles._market import CODES, NOW, Market
 
 
@@ -78,6 +79,29 @@ def test_after_a_pause_the_first_row_is_the_bar_that_runs(monkeypatch, target):
     assert [(row["time"], row["bar_state"]) for row in answer["forecast"][:2]] == [
         ("2026-12-22T23:00Z", "forming"), ("2026-12-23T00:00Z", "future"),
     ]
+
+
+@pytest.mark.parametrize(("timeframe", "horizon"), [("H1", 4), ("M5", 30)])
+def test_the_rows_leave_out_the_daily_pause(monkeypatch, timeframe, horizon):
+    """All rows after the pause of an index were labelled an hour early. On M5, the last 1,000 bars are only four days."""
+    Market("2026-12-22 20:20").install(monkeypatch, server_tz="America/New_York+7").load("US500", timeframe, 60)
+    answer = _ask(symbol="US500", timeframe=timeframe, horizon=horizon, method="naive")
+    hours = [row["time"][11:13] for row in answer["forecast"]]
+    assert list(dict.fromkeys(hours)) == (["20", "21", "23", "00"] if timeframe == "H1" else ["20", "21", "23"])
+    assert "horizon_note" not in answer  # That happens every day.
+
+
+def test_on_a_holiday_the_rows_begin_when_the_market_opens(monkeypatch):
+    """After the early close on Christmas Eve, the first three rows were hours that had passed without a bar."""
+    market = Market("2026-12-25 14:00").install(monkeypatch, server_tz="America/New_York+7")
+    rows = market.load("US500", "H1", 60)
+    market.bars["US500", CODES["H1"]] = rows[rows["time"] <= market.raw(utc("2026-12-24 18:00"))]
+    market.symbols["US500"].last_quote = utc("2026-12-24 18:14")
+    answer = _ask(symbol="US500", method="naive")
+    assert [(row["time"], row["bar_state"]) for row in answer["forecast"][:2]] == [
+        ("2026-12-27T23:00Z", "future"), ("2026-12-28T00:00Z", "future"),
+    ]
+    assert "(holiday)" in answer["horizon_note"]
 
 
 def test_a_slow_forecast_says_when_its_price_was_read(market, monkeypatch):

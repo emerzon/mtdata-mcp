@@ -22,10 +22,10 @@ from ..utils.ohlcv import observed_real, paired_returns
 from ..utils.time import bar_close_epoch, format_epoch_utc
 from ..utils.time_of_day import (
     bar_slots,
-    broker_clock,
+    next_openings,
     slot_profile,
     slots_ahead,
-    week_ahead,
+    weekend_doubt,
 )
 
 MAX_LOOKBACK = 20_000
@@ -139,29 +139,24 @@ def holding_period(
 ) -> tuple[str, list[str]]:
     """How long the next shared bars are likely to last, and what to know about them.
 
-    They open at the same times as the bars that followed the same moment last week, so a night or weekend can be a part
-    of them, and one that begins with a holiday, too. With less than a week of history, trading is assumed to go on.
+    They open at the times of the week at which all symbols had bars, so a night or weekend can be a part of them. With
+    less than a week of history, trading is assumed to go on.
     """
-    starts, ends = (returns.index.get_level_values(level).to_numpy(dtype=float) for level in ("start", "end"))
-    clock, seconds = broker_clock(ends), TIMEFRAME_SECONDS[timeframe]  # On the clock, no session moves twice a year.
-    last, now = ends[-1], clock[-1]
+    ends, seconds = returns.index.get_level_values("end").to_numpy(dtype=float), TIMEFRAME_SECONDS[timeframe]
+    last, opens = ends[-1], next_openings(ends, horizon, seconds)
     begins = closes = bar_close_epoch(last, timeframe)
-    week = week_ahead(ends, seconds) if seconds < _WEEK else None
     busy = {symbol for symbol, bars in histories.items() if float(bars["time"].iloc[-1]) > last + _DAY}
-    if week is None:
+    if opens is None:
         for _ in range(horizon):
             closes = bar_close_epoch(closes, timeframe)
     else:
-        past, steps = clock[week], np.arange(horizon)
-        coming = past[steps % len(past)] + _WEEK * ((now - past[0]) // _WEEK + 1 + steps // len(past))
-        pauses = np.diff(coming, prepend=now)
-        opens = last + coming[-1] - now
-        closes = bar_close_epoch(opens + float((now - last) - (broker_clock(opens) - opens)), timeframe)
-        # Those that trade on had more bars last week, from the same moment until as many shared ones had followed.
-        seen, since = min(horizon, len(past)), max(starts[week][0], ends[week][0] - pauses[0])
+        closes = bar_close_epoch(float(opens[-1]), timeframe)
+        # Those that trade on had more bars than the shared ones in the same hours of last week.
+        since, until = last - _WEEK, min(last, opens[-1] - _WEEK)
+        shared = int(((ends > since) & (ends <= until)).sum())
         busy |= {
             symbol for symbol, bars in histories.items()
-            if bars["time"].between(since, ends[week][seen - 1], inclusive="right").sum() > seen
+            if bars["time"].between(since, until, inclusive="right").sum() > shared
         }
     until = format_epoch_utc(closes, timespec="minutes")
     text = f"{horizon} {timeframe} bar{'s' if horizon > 1 else ''}, {format_age_seconds(closes - begins)} until {until}"
@@ -173,10 +168,10 @@ def holding_period(
             f"share are used: the last one closed at {format_epoch_utc(begins, timespec='minutes')}, and the "
             f"next {f'{horizon} close by' if horizon > 1 else 'one closes at'} {until}."
         )
-    weekends = int((np.diff(clock) > 1.5 * _DAY).sum())
-    if week is None and seconds < _WEEK:
+    weekends = int((np.diff(ends) > 1.5 * _DAY).sum())
+    if opens is None and seconds < _WEEK:
         notes.append("The history is shorter than a week, so this does not know whether a night or weekend is ahead.")
-    elif week is not None and weekends < _FEWEST_WEEKENDS and (pauses > 1.5 * _DAY).any():
+    elif opens is not None and weekends < _FEWEST_WEEKENDS and (np.diff(opens, prepend=last) > 1.5 * _DAY).any():
         notes.append(
             f"Only {weekends} weekends are in the history, so little is known about the price gap of the next one."
         )
@@ -265,7 +260,7 @@ def filter_history(
     values = returns.to_numpy(dtype=float)
     starts, times = (returns.index.get_level_values(level).to_numpy() for level in ("start", "end"))
     slots = bar_slots(starts, times, seconds)
-    coming = slots_ahead(slots, times, horizon, seconds)
+    coming = slots_ahead(times, horizon, seconds)
     if coming is None:
         # Too little history to know the sessions, so assume that trading continues.
         opens = times[-1] + seconds * np.arange(horizon + 1)
@@ -285,6 +280,6 @@ def filter_history(
         shocks=shocks - shocks.mean(axis=0) if len(shocks) else shocks,
         times=times[usable],
         volatility=level[-1],
-        ahead=profile[coming],
+        ahead=profile[coming] * np.sqrt(weekend_doubt(slots, coming))[:, None],
         decay=decay,
     )

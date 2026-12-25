@@ -103,12 +103,13 @@ mtdata-cli forecast_backtest_run EURUSD --timeframe H1 --horizon 12 --methods th
 
 ### Reproducibility notes
 
-Extended broker equity sessions use weekday-specific observed clock slots with
-a standard 24/5 weekend boundary. Friday closing slots and Sunday reopening
-are retained; partial history edge dates do not establish recurring closures.
-Cash-exchange holidays and early closes apply only to regular equity schedules.
-Extended-session broker holidays are unknown, so their projected calendar is
-an estimate and the horizon note identifies that limitation.
+The rows of a forecast are the bars that will really come. They are read off the
+last four weeks: a time of the week at which there was a bar has one again. So the
+daily pause of an index or of gold is left out, and so are weekends, 25 December,
+and 1 January. Stocks of the New York exchanges also skip its holidays and close
+early on its half days. Other holidays are unknown, for example those of a stock
+that your broker trades around the clock, so its rows can be too early then. With
+less than a week of history, only weekends and these two holidays are known.
 
 Defaults vary by method and can change over time. For any result you want to compare later, make the run **self-describing**:
 

@@ -45,6 +45,7 @@ from ..utils.denoise import (
 from ..utils.freshness import (
     completed_bar_freshness_fields,
     forex_holiday,
+    forex_is_closed,
     format_age_seconds,
 )
 from ..utils.mt5 import (
@@ -176,11 +177,13 @@ def _forecast_calendar_gap_rows(
     total_skipped = 0
     for previous_epoch, current_epoch in zip(future_epochs, future_epochs[1:]):
         delta = float(current_epoch) - float(previous_epoch)
-        if delta <= step * 1.5:
-            continue
+        hours = np.arange(previous_epoch + step, current_epoch, 3_600)
+        closed = hours[forex_is_closed(hours)] if delta > step * 1.5 else []
+        if not len(closed):
+            continue  # The daily pause of an index is no news.
         skipped_bars = max(1, int(round(delta / step)) - 1)
         total_skipped += skipped_bars
-        holiday = forex_holiday(datetime.fromtimestamp(float(previous_epoch) + step, tz=timezone.utc))
+        holiday = any(forex_holiday(datetime.fromtimestamp(hour, tz=timezone.utc)) for hour in closed)
         gaps.append(
             {
                 "from": fmt_time(float(previous_epoch) + step),
@@ -442,11 +445,12 @@ def _rest_of_own_range(point: np.ndarray, bounds: np.ndarray, left: float, *, re
 
 def _range_from_volatility(
     closes: np.ndarray, times: np.ndarray, prices: np.ndarray, returns: Optional[np.ndarray],
-    seconds: int, alpha: float, metadata: Dict[str, Any], left: Optional[float],
+    seconds: int, alpha: float, metadata: Dict[str, Any], left: Optional[float], coming: List[float],
 ) -> Tuple[Optional[Tuple[np.ndarray, np.ndarray]], Optional[Tuple[np.ndarray, np.ndarray]]]:
     """Range of the forecast and of its prices, or two times None and the reason in ``metadata``.
 
     If the last bar still runs, its close is the present price, and ``left`` the share of its time that is to come.
+    ``coming`` says when the bars of the forecast open.
     """
     known = np.isfinite(closes)
     closes, times = closes[known], times[known]
@@ -460,7 +464,9 @@ def _range_from_volatility(
             f"The price did not move in the last {len(closes)} bars, so its usual moves are unknown."
         )
         return None, None
-    until, single, warning = expected_moves(closes, times, len(prices), seconds, left=left)
+    until, single, warning = expected_moves(
+        closes, times, len(prices), seconds, left=left, opens=np.asarray(coming, dtype=float),
+    )
     if warning:
         _warn(metadata, warning)
     if seconds < 86_400 and full_week(times, times[-1] + 1) is None:
@@ -480,9 +486,12 @@ def _has_own_range(method: str, params: Dict[str, Any], *, smoothed: bool = Fals
 
 def _coming_bars(
     symbol: Optional[str], timeframe: Optional[str], seconds: int, horizon: int,
-    *, last_epoch: float, times: Any, running_bar: Optional[RunningBar],
+    *, last_epoch: float, times: Any, running_bar: Optional[RunningBar], now: Optional[float],
 ) -> List[float]:
-    """When the bars to forecast open. The first is the running bar if there is one, whatever pause came before it."""
+    """When the bars to forecast open. The first is the running bar if there is one, whatever pause came before it.
+
+    ``now`` is the moment of the request, or None if the bars are from any time.
+    """
     begun = [] if running_bar is None else [running_bar.opened]
     return begun + next_times_from_last(
         begun[0] if begun else last_epoch,
@@ -492,6 +501,7 @@ def _coming_bars(
         timeframe=timeframe,
         symbol=symbol,
         observed_times=times,
+        now=now,
     )
 
 
@@ -618,6 +628,7 @@ def build_training_spec(
         target_series, _ = without_broken_values(target_series)
     coming = _coming_bars(
         symbol, timeframe, int(tf_secs), horizon, last_epoch=float(df["time"].iloc[-1]), times=df["time"], running_bar=None,
+        now=None,
     )
     X, _, feature_info = _prepare_feature_context(
         df=df,
@@ -1334,8 +1345,9 @@ def _format_forecast_output(
     last_target_value: Optional[float] = None,
     now_epoch: Optional[float] = None,
     running_bar: Optional[RunningBar] = None,
+    coming: Optional[List[float]] = None,
 ) -> Dict[str, Any]:
-    """Format forecast output with proper structure."""
+    """Format forecast output with proper structure. ``coming`` says when the bars of the forecast open."""
     custom_target = str((target_info or {}).get("mode") or "") == "custom"
     starts_now = running_bar is not None and not custom_target
     observed_times = df.get("time")
@@ -1345,8 +1357,9 @@ def _format_forecast_output(
         observed_times=observed_times,
     )
     weekend_projection = not trades_on_weekends(symbol, observed_times)
-    future_epochs = _coming_bars(
+    future_epochs = coming or _coming_bars(
         symbol, timeframe, tf_secs, horizon, last_epoch=last_epoch, times=observed_times, running_bar=running_bar,
+        now=now_epoch,
     )
     use_client_tz = _use_client_tz()
     client_tz = _resolve_client_tz() if use_client_tz else None
@@ -1703,8 +1716,12 @@ def forecast_engine(  # noqa: C901
         last_epoch = float(df["time"].iloc[-1])
         # Bars that the caller has loaded are from any time.
         open_bar = None if prefetched_df is not None else df.attrs.get("running_bar")
+        historical_cutoff_epoch = bar_close_epoch(last_epoch, timeframe) if end is not None else None
+        asked = None if prefetched_df is not None else _forecast_bar_state_reference_epoch(
+            as_of, timeframe=timeframe, historical_cutoff_epoch=historical_cutoff_epoch,
+        )
         coming = _coming_bars(
-            symbol, timeframe, tf_secs, horizon, last_epoch=last_epoch, times=df["time"], running_bar=open_bar,
+            symbol, timeframe, tf_secs, horizon, last_epoch=last_epoch, times=df["time"], running_bar=open_bar, now=asked,
         )
         # Only a price has a present value.
         running_bar = None if custom_target else open_bar
@@ -1875,7 +1892,7 @@ def forecast_engine(  # noqa: C901
                         "error_code": "invalid_forecast_path",
                     }
             returns = forecast_values if of_returns else None
-            range_source = "method"
+            rows_open, range_source = coming, "method"
             if ci_values is not None:
                 if left is not None:
                     ci_values = _rest_of_own_range(forecast_values, ci_values, left, returns=of_returns)
@@ -1886,20 +1903,20 @@ def forecast_engine(  # noqa: C901
                 if not own_range and _has_own_range(method_l, p):
                     metadata["ci_unavailable_reason"] = f"The range of {method_l} would describe smoothed prices."
                 known = _bars_for_range(df, symbol, timeframe, prefetched_df)
+                if len(known) > len(df):  # They show the hours of the market better.
+                    rows_open = _coming_bars(
+                        symbol, timeframe, tf_secs, horizon, last_epoch=last_epoch, times=known["time"],
+                        running_bar=open_bar, now=asked,
+                    )
                 times, traded = known["time"].to_numpy(dtype=float), _traded_closes(known, base_col)
                 if running_bar is not None:
                     times, traded = np.append(times, running_bar.opened), np.append(traded, present_price)
                 ci_values, price_bounds = _range_from_volatility(
-                    traded, times, prices, returns, int(tf_secs), ci_alpha, metadata, left,
+                    traded, times, prices, returns, int(tf_secs), ci_alpha, metadata, left, rows_open,
                 )
 
             # Format and return output
             denoise_used = dn_spec_used is not None
-            historical_cutoff_epoch = (
-                bar_close_epoch(last_epoch, timeframe)
-                if end is not None
-                else None
-            )
             bar_state_reference_epoch = _forecast_bar_state_reference_epoch(
                 as_of,
                 timeframe=timeframe,
@@ -1930,6 +1947,7 @@ def forecast_engine(  # noqa: C901
                 ),
                 now_epoch=bar_state_reference_epoch,
                 running_bar=open_bar,
+                coming=rows_open,
             )
             if result.get("ci_status") == "available":
                 result["interval_method"] = range_source

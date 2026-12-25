@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 
 from ..shared.constants import TIMEFRAME_SECONDS
-from ..utils.time_of_day import bar_slots, broker_clock, full_week, slot_profile
+from ..utils.time_of_day import bar_slots, broker_clock, slot_profile
 from .forecast_registry import PRETRAINED_METHODS
 from .interface import ForecastResult
 from .lookback import asked_season
@@ -134,17 +134,16 @@ def usual_by_hour(
     around = pd.Series(values).rolling(season, center=True, min_periods=1).mean().to_numpy()
     shares = np.divide(values, around, out=np.ones(len(values)), where=around > 0)
     days = (broker_clock(times) // _DAY).astype(int)
-    slots = (days + 3) % 7 if seconds == _DAY else bar_slots(np.append(times[0] - seconds, times[:-1]), times, seconds)
+    weekdays = (days + 3) % 7, (broker_clock(coming) // _DAY + 3).astype(int) % 7
+    slots, ahead = weekdays if seconds == _DAY else (
+        bar_slots(np.append(times[0] - seconds, times[:-1]), times, seconds),
+        bar_slots(np.append(times[-1], coming[:-1]), coming, seconds),
+    )
     average = _average_on_other_days(shares, days, np.zeros_like(days))
     at_that_hour = _average_on_other_days(shares, days, slots)
     at_that_hour = np.where(np.isnan(at_that_hour), average, at_that_hour)
     if not np.sum((shares - at_that_hour) ** 2) < (1 - _LEAST_GAIN) * np.sum((shares - average) ** 2):
         return None
-    week = full_week(times, coming[0])
-    if week is None:  # less than a week of history
-        ahead = bar_slots(np.append(times[-1], coming[:-1]), coming, seconds)
-    else:
-        ahead = np.resize(slots[week], len(coming))
     profile = slot_profile(shares, slots, prior=_PRIOR_BARS)
     return profile[slots], profile[ahead]
 

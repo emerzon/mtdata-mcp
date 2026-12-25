@@ -38,13 +38,14 @@ from ..shared.symbols import (
     is_probably_forex_symbol,
 )
 from ..utils.coercion import exact_integer, finite_real
-from ..utils.freshness import forex_closure_window
+from ..utils.freshness import forex_closure_window, forex_opens_again
 from ..utils.ohlcv import paired_returns
 from ..utils.time import (
     bar_close_epoch,
     coerce_time_epoch_seconds,
     lies_in_the_future,
 )
+from ..utils.time_of_day import next_openings
 from ..utils.utils import _parse_end_datetime, _parse_start_datetime
 
 _FORECAST_RESERVED_COLUMNS = {"unique_id", "ds", "y"}
@@ -649,6 +650,9 @@ def describe_forecast_calendar_treatment(
             currency_codes=FOREX_CURRENCY_CODES,
         ):
             return "forex_weekend_skipped"
+        times = coerce_time_epoch_seconds([] if observed_times is None else observed_times)
+        if len(times) and times[-1] - times[0] >= 7 * 86_400:
+            return "standard_weekend_skipped_session_hours_of_last_weeks"
         return "standard_weekend_skipped_session_hours_unknown"
     return "continuous_no_weekend_skip"
 
@@ -670,10 +674,24 @@ def next_times_from_last(
     timeframe: Optional[str] = None,
     symbol: Optional[str] = None,
     observed_times: Any = None,
+    now: Optional[float] = None,
 ) -> List[float]:
+    """When the bars after ``last_epoch`` open. Past bars show the hours of a market best, if there is a week of them.
+
+    If the market is closed ``now``, nothing opens before it does again, although it may have closed early.
+    """
     base = float(last_epoch)
     step = float(tf_secs)
     normalized_timeframe = str(timeframe or "").upper()
+    exchange_schedule = _exchange_intraday_schedule(symbol, tf_secs, observed_times)
+    exchange_days = normalized_timeframe == "D1" and _forecast_exchange_calendar(symbol) is not None
+    # The holidays of an exchange are known. A stock that trades around the clock has the hours of its broker.
+    if exchange_schedule[1] == "observed_broker_weekday_slots" if exchange_schedule else not exchange_days:
+        known = coerce_time_epoch_seconds([] if observed_times is None else observed_times)
+        known = known[np.isfinite(known)]
+        opens = next_openings(known, horizon, tf_secs, last=base, now=now) if len(known) and horizon > 0 else None
+        if opens is not None:
+            return opens.tolist()
     if normalized_timeframe in CALENDAR_TIMEFRAMES:
         out: List[float] = []
         current = base
@@ -695,11 +713,6 @@ def next_times_from_last(
                 break
             out.append(current)
         return out
-    exchange_schedule = _exchange_intraday_schedule(
-        symbol,
-        tf_secs,
-        observed_times,
-    )
     if exchange_schedule is not None:
         slots, schedule_source, calendar = exchange_schedule
         return _next_exchange_intraday_times(
@@ -712,7 +725,7 @@ def next_times_from_last(
     if not skip_weekends:
         return [base + step * (i + 1) for i in range(int(horizon))]
     out: List[float] = []
-    current = base
+    current = max(base, (forex_opens_again(base, now) or 0) - step)
     for _ in range(int(horizon)):
         current += step
         guard = 0

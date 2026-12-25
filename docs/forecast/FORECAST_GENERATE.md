@@ -58,12 +58,13 @@ markets, the errors were a third smaller at the first bar than those of forecast
 close, 10 to 17% smaller at the second bar, and 1 to 4% at the twelfth. In a closed market and in
 forecasts of the past there is no `current_price`, and the forecast starts at `last_price`.
 
-For intraday symbols with an unambiguous NYSE/Nasdaq suffix, the horizon counts
-available exchange-session bars rather than elapsed wall-clock intervals. The
-projector learns recurring broker bar-open slots from the fetched history and
-applies New York holidays, early closes, and daylight-saving transitions. If
-the history is too short to learn those slots, it uses the regular 09:30–16:00
-exchange grid and identifies that fallback in `calendar_treatment`.
+The horizon counts bars that will really come, not hours that pass. When they open is
+read off the last four weeks, so nights, weekends, and the daily pause of an index or of
+gold have no rows. On 25 December and 1 January, only markets that never close have some.
+
+For stocks with an unambiguous NYSE or Nasdaq suffix, the holidays, half days, and clock
+changes of New York are known as well. If the history is too short to show their hours,
+the regular ones from 09:30 to 16:00 are used, and `calendar_treatment` says so.
 
 `last_price` is the close of the last completed bar, and `last_observation_time` is when it
 closed. Like all prices of bars, both prices are mostly bids, so you could not buy at them.

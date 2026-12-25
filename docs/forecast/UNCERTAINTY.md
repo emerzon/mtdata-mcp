@@ -73,6 +73,9 @@ These are past prices of 15 markets from M1 to D1, up to 12 bars ahead. The 90% 
 100 bars ahead, in 88 to 91% of the cases, and on weekly and monthly bars in 89 and 90%. With only
 100 bars of history it was 88%, and with 20 bars 86%. Below that, there is no range.
 
+The first bar after a weekend is the hardest one. On charts from M5 to H1, 85 to 88% of them
+ended inside the 90% range, because a few past weekends hardly show how large a gap can get.
+
 This is about the price at the **close** of a bar. On the way there, the price touches the end of
 the range about twice as often: over 12 bars, 6% of the last closes lay below a 90% range, but the
 price had been there before in 12% of the cases.

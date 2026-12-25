@@ -235,9 +235,9 @@ that Friday. After the close on Friday evening, it covers the weekend and all of
 because the price gap over a weekend is a part of the next bar.
 
 `holding_period` says how long the coming bars are likely to last, for example
-`1 D1 bar, 3d 0h until 2026-12-21T22:00Z`. The tool expects the coming bars at the same
-times of the week as the last ones. If the market has just closed for 25 December or
-1 January, it knows that the next bar comes later. It knows no other holiday that is ahead.
+`1 D1 bar, 3d 0h until 2026-12-21T22:00Z`. The tool expects bars at all times of the week
+at which there were some in the last four weeks. For forex, metals, and indices, it leaves
+out 25 December and 1 January. It knows no other holiday that is ahead.
 
 If your symbols trade at different hours, only bars that all of them share are used.
 With bitcoin next to a US stock, "one H1 bar" can then last a whole night, and a warning
@@ -267,8 +267,8 @@ We compared the default with the earlier one (`historical` over 500 bars) on mix
 portfolios of forex, index, stock, and crypto symbols from one broker, for the next
 bar on H1, H4, and D1. A 95% VaR should be exceeded 5% of the time. The new default
 was exceeded in 4.5–6.0% of cases and the earlier one in 5.3–9.3%. At 99%, the figures
-were 0.8–1.6% and 0.8–3.3%. In the first H1 or M15 bar after a night or weekend, losses
-exceed the 95% VaR about 5–6% of the time.
+were 0.8–1.6% and 0.8–3.3%. In the first H1 or M15 bar after a weekend, losses exceed the
+95% VaR 4–5% of the time, and the 99% VaR 1–2% of the time.
 
 ### Reading the sample checks
 

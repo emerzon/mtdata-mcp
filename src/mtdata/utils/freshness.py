@@ -4,6 +4,7 @@ import math
 import re
 from contextlib import suppress
 from datetime import date, datetime, time, timedelta, timezone
+from functools import lru_cache
 from typing import Any, NamedTuple, Optional
 from zoneinfo import ZoneInfo
 
@@ -129,6 +130,27 @@ def forex_closure_window(now_utc: datetime) -> Optional[tuple[datetime, datetime
     if _forex_trades_on(day):
         return None
     return _closure_at(moment, _forex_hours(day - timedelta(days=4), day + timedelta(days=4)))
+
+
+def forex_opens_again(last: float, now: Optional[float]) -> Optional[float]:
+    """When forex opens again, if it is closed ``now`` and has closed within a day after the last bar opened.
+
+    A market can close some hours before that, as gold does on 24 December. If the last bar is older, bars are missing.
+    """
+    closure = None if now is None else forex_closure_window(datetime.fromtimestamp(now, timezone.utc))
+    return closure[1].timestamp() if closure and closure[0].timestamp() - last <= 86_400 else None
+
+
+@lru_cache(maxsize=50_000)
+def _forex_closed_in(hour: float) -> bool:
+    """Whether forex rests in an hour since 1970. Its days begin and end with full hours."""
+    return not _forex_trades_on(_forex_day(datetime.fromtimestamp(3600 * hour, timezone.utc)))
+
+
+def forex_is_closed(epochs: np.ndarray) -> np.ndarray:
+    """Which of these moments lie in a weekend, or on 25 December or 1 January, of the forex calendar."""
+    hours, places = np.unique(np.asarray(epochs, dtype=float) // 3600, return_inverse=True)
+    return np.array([_forex_closed_in(hour) for hour in hours.tolist()], dtype=bool)[places]
 
 
 def forex_holiday(now_utc: datetime) -> Optional[str]:

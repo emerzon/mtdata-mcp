@@ -221,10 +221,12 @@ pause contains the price gap, so it is only compared with bars after a similar p
 break of minutes, a night, or a weekend. Hours are those of your broker's clock, on which
 most sessions stay where they are when New York changes its clocks.
 
-What lies ahead is taken from last week, so breaks and weekends are where the symbol has
-them. After a week with a holiday or missing bars, the newest full week before it serves.
-If the market has just closed for 25 December or 1 January, the next bar contains the price
-gap over the holiday.
+What lies ahead is read off the last four weeks, so breaks and weekends are where the symbol
+has them. Forex, metals, and indices also rest on 25 December and 1 January, and the bar after
+that contains the price gap over the holiday.
+
+A few weekends hardly show how large the next gap can get. So it counts for more than their
+average: 1.6 times the variance after four weekends, and 1.2 times after sixteen.
 
 This adjustment needs at least a week of history. On D1 bars it only allows for the calm
 weekends of markets that never close, and on longer bars it has no effect.
