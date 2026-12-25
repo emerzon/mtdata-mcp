@@ -9,6 +9,7 @@ import mtdata
 from mtdata.core.mt5_gateway import create_mt5_gateway, mt5_connection_error
 from mtdata.core.trading.gateway import create_trading_gateway, trading_connection_error
 from mtdata.utils.mt5 import MT5ConnectionError
+from mtdata.utils.tick_flags import TickFlag
 from tests._terminal import mt5_constants
 
 
@@ -155,4 +156,9 @@ def test_every_constant_in_the_source_exists_in_metatrader():
                 used.add(name)
 
     # The British spelling is only compared with texts.
-    assert len(used) > 50 and used - set(known) == {"ORDER_STATE_CANCELLED"}
+    assert len(used) > 40 and used - set(known) == {"ORDER_STATE_CANCELLED"}
+
+
+def test_the_flags_of_ticks_have_the_numbers_of_metatrader():
+    known = {name: value for name, value in mt5_constants().items() if name.startswith("TICK_FLAG_")}
+    assert {f"TICK_FLAG_{flag.name}": int(flag) for flag in TickFlag} == known

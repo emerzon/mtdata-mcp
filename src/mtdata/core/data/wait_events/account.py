@@ -37,8 +37,9 @@ _CLOCKS = {"deals": "time", "past_orders": "time_done", "orders": "time_setup", 
 ACCOUNT_EVENT_TYPES = frozenset(_READS) - {"pending_near_fill", "stop_threat"}  # Those two also need a price.
 
 _FINAL_STATES = {
-    "CANCELED": "cancelled", "CANCELLED": "cancelled", "EXPIRED": "expired", "REJECTED": "rejected", "FILLED": "filled",
-    "PARTIAL": "partly_filled",  # The rest found no price at once and was cancelled.
+    "ORDER_STATE_CANCELED": "cancelled", "ORDER_STATE_CANCELLED": "cancelled", "ORDER_STATE_EXPIRED": "expired",
+    "ORDER_STATE_REJECTED": "rejected", "ORDER_STATE_FILLED": "filled",
+    "ORDER_STATE_PARTIAL": "partly_filled",  # The rest found no price at once and was cancelled.
 }
 _REASONS = {"SL": "stop_loss", "TP": "take_profit", "SO": "stop_out"}
 _LEVEL_EVENTS = {"stop_loss": "sl_hit", "take_profit": "tp_hit"}
@@ -232,7 +233,6 @@ class AccountNews:
         if not _moment(row, "time_done"):
             return None  # An open order can be partly filled, too.
         for name, state in _FINAL_STATES.items():
-            name = f"ORDER_STATE_{name}"
             if row.state in (name, getattr(self._gateway, name, name)):
                 return state
         return None
