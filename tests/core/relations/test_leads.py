@@ -148,7 +148,24 @@ def test_a_market_that_repeats_only_itself_is_no_follower(market):
     market().draw({"A": returning(both[0], 0.15), "B": returning(0.9 * both[0] + 0.4 * both[1], 0.15)})
     answer = lead("A", "B", window_bars=5_000, max_lag=5)
     assert answer["best_nonzero"]["significant"] is True and answer["leader"] is None
-    assert "only repeats the last moves of" in answer["verdict"]
+    follower = "B" if answer["best_nonzero"]["lag"] > 0 else "A"
+    assert f"does not stand out any more once the last moves of {follower} itself are" in answer["verdict"]
+
+
+@pytest.mark.parametrize("names", [("A", "B"), ("B", "A")])
+def test_an_echo_does_not_hide_a_lead_at_another_lag(market, names):
+    """The clearest correlation was only an echo, so the answer said that nobody leads."""
+    both = np.random.default_rng(6).normal(size=(2, 5_010))
+    first = returning(both[0], -0.2)
+    market().draw({"A": first, "B": returning(0.8 * both[0] + 0.6 * both[1], -0.2) + 0.12 * np.r_[[0] * 3, first[:-3]]})
+    answer = lead(*names, window_bars=5_000, max_lag=5, detail="full")
+    clearest = min(
+        (row for row in answer["items"] if row["lag"]),
+        key=lambda row: -max(row["ci_familywise_low"], -row["ci_familywise_high"]),
+    )
+    assert abs(clearest["lag"]) == 1
+    assert (answer["leader"], answer["follower"], abs(answer["best_nonzero"]["lag"])) == ("A", "B", 3)
+    assert answer["verdict"].startswith("A moved before B, by 3 bars.")
 
 
 def test_without_lags_only_the_same_bar_is_compared(market, pair):

@@ -66,33 +66,38 @@ def _find_lead(request: CrossCorrelationRequest, basket: Basket) -> Dict[str, An
         )
     tested = request.transform not in LEVELS
     same_bar = next((row for row in rows if row.lag == 0), None)
-    others = [row for row in rows if row.lag]
-    best = min(others, key=lambda row: (row.found.p_value, -abs(row.found.value)), default=None)
-    warnings, leader, follower = [], None, None
-    significant = best is not None and tested and (best.found.low > 0 or best.found.high < 0)
-    if significant:
-        cause = 0 if best.lag > 0 else 1
-        if beside_own_past(grid, cause, abs(best.lag), only_this=True)[0] * len(rows) < 1 - CONFIDENCE:
-            leader, follower = names[cause], names[1 - cause]
-        else:
-            follower = names[1 - cause]
+    others = sorted((row for row in rows if row.lag), key=lambda row: (row.found.p_value, -abs(row.found.value)))
+    clear = [row for row in others if tested and (row.found.low > 0 or row.found.high < 0)]
+
+    def is_lead(row: LaggedCorrelation) -> bool:
+        p_value, _samples = beside_own_past(grid, 0 if row.lag > 0 else 1, abs(row.lag), only_this=True)
+        return p_value * len(rows) < 1 - CONFIDENCE
+
+    # The clearest lag can be an echo, while another one is a lead.
+    lead = next(filter(is_lead, clear), None)
+    best = lead or next(iter(others), None)
+    first, second = names if best is None or best.lag > 0 else names[::-1]
+    warnings = []
     if not tested:
         verdict = (
             "Nothing was tested, because prices of unrelated markets often look related. transform=log_return compares "
             "the moves instead."
         )
-    elif leader:
+    elif lead:
         verdict = (
-            f"{leader} moved before {follower}, by {_bars(best.lag)}. Chance hardly explains that. But few such leads "
+            f"{first} moved before {second}, by {_bars(lead.lag)}. Chance hardly explains that. But few such leads "
             "last, so look for it in later bars, too."
         )
-        if abs(best.lag) == max(row.lag for row in rows):
+        if abs(lead.lag) == max(row.lag for row in rows):
             warnings.append(
                 "The lead is as long as the longest lag that was tested. Raise max_lag to see whether it is longer."
             )
-    elif significant:
-        verdict = f"No lead: the correlation at lag {best.lag} only repeats the last moves of {follower} itself."
-    elif best is not None:
+    elif clear:
+        verdict = (
+            f"No lead: the correlation at lag {best.lag} does not stand out any more once the last moves of {second} "
+            "itself are considered."
+        )
+    elif best:
         smallest = detectable_correlation(best.samples, len(rows))
         verdict = (
             f"No lead found. In {best.samples:,} samples, only a lagged correlation of about {smallest:.2g} or more "
@@ -115,11 +120,11 @@ def _find_lead(request: CrossCorrelationRequest, basket: Basket) -> Dict[str, An
         "success": True,
         "symbols": list(names),
         "verdict": verdict,
-        "leader": leader,
-        "follower": follower if leader else None,
+        "leader": first if lead else None,
+        "follower": second if lead else None,
         "best_lag": strongest.lag,
         "zero_lag": same_bar and _shown(same_bar, tested=tested),
-        "best_nonzero": best and {**_shown(best, tested=tested), **({"significant": significant} if tested else {})},
+        "best_nonzero": best and {**_shown(best, tested=tested), **({"significant": bool(clear)} if tested else {})},
         "lag_convention": f"With a positive lag, {names[0]} moves first.",
         **({"items": [_shown(row, tested=tested) for row in rows]} if request.is_full else {}),
         **surroundings(request, basket, pair.times[[0, -1]], context, warnings=warnings),
@@ -130,8 +135,9 @@ def _find_lead(request: CrossCorrelationRequest, basket: Basket) -> Dict[str, An
 def cross_correlation(request: CrossCorrelationRequest) -> Dict[str, Any]:
     """Look for a market that moves before another. verdict says whether there is a lead that chance hardly explains.
 
-    zero_lag has the correlation in the same bar, and best_nonzero the clearest one at another lag. With a positive lag,
-    the first symbol moves first. A lead also has to tell more than the follower's own last moves do.
+    zero_lag has the correlation in the same bar, and best_nonzero that of the lead, or else the clearest one at another
+    lag. With a positive lag, the first symbol moves first. A lead also has to tell more than the follower's own last
+    moves do.
 
     Only bars that are really so many bars apart are compared, not the last one of a day with the first one of the next.
     detail=full lists all lags.

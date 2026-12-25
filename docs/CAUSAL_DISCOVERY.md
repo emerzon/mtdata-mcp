@@ -182,7 +182,7 @@ markets often look related, because both wander. So these tools test nothing the
 |-------|---------|
 | `samples` | How many bars or moves were compared |
 | `gap_moves`, `gap_variance_pct` | How many moves went over a night, a weekend or a missing bar, and which share of the movement they held, in the market where it was larger. Shown above 30% |
-| `zero_lag`, `best_nonzero` | The correlation in the same bar, and the clearest one at another lag. It is `significant` if its interval leaves out 0 |
+| `zero_lag`, `best_nonzero` | The correlation in the same bar, and that of the lead. If nobody leads, it is the clearest one at another lag. It is `significant` if its interval leaves out 0 |
 | `best_lag` | The lag of the stronger one of these two. With a positive lag, the first symbol moves first |
 | `cause`, `effect`, `lag` | The past `lag` moves of the cause help to predict the next one of the effect |
 | `p_value` | How likely chance alone gives such a result. It is corrected for everything that the call has tested |
@@ -198,7 +198,9 @@ spread by the `spread_formula` of `cointegration_test`.
 ## How it is judged
 
 - **Volatility comes in waves that markets share.** Simple tests take them for relations. The errors used here allow for
-  changing volatility. In 600 calls with unrelated markets, 3% named a leader.
+  changing volatility. In 600 calls with unrelated markets, 21 named a leader, which is less than the 5% that are allowed.
+- **One wild price proves nothing.** If a price jumps and is back a bar later, those errors look too small. So
+  `causal_discover_signals` calculates the simple ones, too, and the weaker result counts.
 - **Whoever tests much finds something by luck.** So intervals and p-values are corrected for all pairs and lags of a
   call. The more you test at once, the stronger a relation has to be.
 - **Some leads are echoes.** Two markets that move together, and give back a part of each move in the next bar, seem to

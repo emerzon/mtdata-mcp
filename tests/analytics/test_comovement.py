@@ -42,6 +42,8 @@ def test_a_price_of_zero_gives_no_infinite_move(transform, values):
     ([0, 4, 9, 13], 4 * HOUR, [1, 1, 1]),  # Clocks have changed.
     ([0, 24, 96, 120], DAY, [1, 1, 1]),  # From a day on, Monday follows Friday.
     ([0, 24, 48, 72], 8 * HOUR, [1, 1, 1]),  # A stock has one H8 bar a day.
+    ([0, 4, 24, 28, 48, 52, 72, 76], 4 * HOUR, [1] * 7),  # And two H4 bars, whether the first day is whole or not.
+    ([4, 24, 28, 48, 52, 72, 76], 4 * HOUR, [1] * 6),
     ([0, 4, 24, 28], 4 * HOUR, [1, 5, 1]),
 ])
 def test_moves_over_gaps_span_several_bars_if_most_do_not(hours, seconds, spans):
@@ -98,6 +100,7 @@ def test_a_link_needs_moves_in_a_row():
     assert predictive_link(grid, 0, 4).lags_tested == 1
     grid[::2] = np.nan
     assert predictive_link(grid, 0, 4) is None
+    assert predictive_link(np.random.default_rng(4).normal(size=(4, 2)), 0, 8) is None  # The library refused so few.
 
 
 def test_the_cause_counts_only_for_what_the_past_of_the_effect_does_not_say():
@@ -118,6 +121,25 @@ def test_a_price_that_moved_only_once_predicts_nothing(bar):
     grid[:, 0] = 0.0
     grid[bar, 0] = 3.0
     assert [beside_own_past(grid, cause, lag)[0] for cause in (0, 1) for lag in (1, 2)] == [1.0] * 4
+
+
+def test_a_wild_price_that_is_gone_after_a_bar_predicts_nothing():
+    """HC3 errors take two extreme moves for proof. They found links in 32 of these 60 cases."""
+    found = 0
+    for seed in range(60):
+        grid = np.random.default_rng(seed).standard_t(4, (300, 2))
+        grid[100:102, 0] += [1_000, -1_000]
+        found += predictive_link(grid, 0, 5).p_value < 0.05
+    assert found <= 3
+
+
+@pytest.mark.parametrize("transform", ["log_return", "diff"])
+@pytest.mark.parametrize("factor", [1.0, 0.1, 3.0])
+def test_a_price_and_a_multiple_of_it_do_not_predict_each_other(factor, transform):
+    """Their moves differ by rounding only, and the regression took that for a link with p=0."""
+    price = 100 * np.exp(1e-3 * np.cumsum(np.random.default_rng(7).normal(size=501)))
+    grid = on_grid(compare(np.arange(501.0) * HOUR, _prices(price, factor * price), transform, HOUR))
+    assert [predictive_link(grid, cause, 5).p_value for cause in (0, 1)] == [1.0, 1.0]
 
 
 def test_ranks_keep_unknown_moves_unknown():

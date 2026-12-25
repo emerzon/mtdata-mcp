@@ -38,10 +38,11 @@ def compare(times: np.ndarray, prices: np.ndarray, transform: str, seconds: int)
     """Match prices before taking their changes, so that both changes of a row cover the same time.
 
     A move over a night, a weekend or a missing bar spans more than one bar. From a day on, every move contains a night,
-    so all of them count as one bar. So they do if most are longer than a bar, like those of a stock on H8.
+    so all of them count as one bar. So they do if about half of them or more are longer than a bar, like those of a
+    stock on H4, which has two bars a day, or on H8.
     """
     spans = np.maximum(1, np.rint(np.diff(times) / seconds)).astype(int)
-    if seconds >= _DAY or np.mean(spans == 1) <= 0.5:
+    if seconds >= _DAY or np.mean(spans == 1) < 0.6:
         spans = np.ones_like(spans)
     if transform in LEVELS:
         logs = transform == "log_level"
@@ -129,6 +130,8 @@ def beside_own_past(grid: np.ndarray, cause: int, lag: int, *, only_this: bool =
     from statsmodels.tools.tools import add_constant
     from statsmodels.tsa.tsatools import lagmat
 
+    if len(grid) <= lag:
+        return 1.0, 0
     causes = lagmat(grid[:, cause], lag, trim="both")[:, lag - 1 if only_this else 0:]
     own = lagmat(grid[:, 1 - cause], lag, trim="both", original="in")
     if only_this:
@@ -140,14 +143,22 @@ def beside_own_past(grid: np.ndarray, cause: int, lag: int, *, only_this: bool =
     if len(rows) < fewest_samples(lag):
         return 1.0, 0
     past = add_constant(rows[:, 1:], prepend=False, has_constant="add")
+    sizes = np.abs(past).max(axis=0)
+    # Of two equal markets, nobody can tell which one says something about the next move, also if one price is a tenth of
+    # the other.
+    if not sizes.all() or np.linalg.cond(past / sizes) > 1e6:
+        return 1.0, len(rows)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # What they are about is checked below.
-        fit = OLS(rows[:, 0], past).fit(cov_type="HC3", use_t=True)
-        # Of two equal markets, nobody can tell which one says something about the next move. And if a price moved only once,
-        # the regression explains what followed perfectly, whatever it was.
-        if fit.model.rank < past.shape[1] or fit.get_influence().hat_matrix_diag.max() > 1 - 1e-9:
+        plain = OLS(rows[:, 0], past).fit()
+        # If a price moved only once, the regression explains what followed perfectly, whatever it was.
+        if plain.get_influence().hat_matrix_diag.max() > 1 - 1e-9:
             return 1.0, len(rows)
-        return float(fit.f_test(np.eye(causes.shape[1], past.shape[1])).pvalue), len(rows)
+        robust = plain.get_robustcov_results("HC3", use_t=True)
+        # The plain errors take waves of volatility for links. The robust ones do so with a wild price that is gone after
+        # a bar: one of 100 usual moves gave links to unrelated markets in 19% of 200 cases, with the larger p-value 1%.
+        tested = np.eye(causes.shape[1], past.shape[1])
+        return max(float(errors.f_test(tested).pvalue) for errors in (plain, robust)), len(rows)
 
 
 class PredictiveLink(NamedTuple):

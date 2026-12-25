@@ -78,7 +78,7 @@ def test_two_markets_with_an_echo_of_their_own_moves_do_not_lead_each_other(mark
         assert links("A", "B", window_bars=5_000)["result"] == "no_links_found"
     assert seen == 10 and named <= 1
     assert answer["verdict"].startswith("No lead: the correlation at lag")
-    assert "only repeats the last moves of" in answer["verdict"]
+    assert answer["verdict"].endswith(" itself are considered.")
 
 
 def test_a_market_that_really_moves_first_is_found_by_both_tools(market):

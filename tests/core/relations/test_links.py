@@ -112,6 +112,15 @@ def test_a_price_that_moved_only_once_does_not_spoil_the_answer(market, moves):
     assert [(row["cause"], row["effect"]) for row in answer["items"]] == [("FIRST", "LATER")]
 
 
+@pytest.mark.parametrize("count", [3, 5, 8])
+def test_a_symbol_with_a_handful_of_moves_does_not_spoil_the_answer(market, moves, count):
+    """The library refused to test it, and the whole call failed."""
+    market().draw({**moves, "NEW": moves["OTHER"][:count]})
+    answer = links("FIRST", "LATER", "NEW", window_bars=2_000, max_lag=8)
+    assert [(row["cause"], row["effect"]) for row in answer["items"]] == [("FIRST", "LATER")]
+    assert ("Not compared: FIRST-NEW, LATER-NEW." in messages(answer)) == (count < 8)
+
+
 def test_too_few_moves_in_a_row_are_an_error_with_advice(market, moves):
     market().draw({name: moves[name][-7:] for name in ("FIRST", "LATER")}, "D1")
     answer = links("FIRST", "LATER", timeframe="D1")
