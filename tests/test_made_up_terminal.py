@@ -40,7 +40,14 @@ def test_the_number_of_an_order_that_has_not_ended_is_an_error_and_that_of_a_pos
             assert (read(ticket=ticket), terminal.last_error()) == (None, UNKNOWN_ORDER)
         assert (read(position=4711), terminal.last_error()) == ((), SUCCESS)
     assert terminal.history_orders_get(ticket=5)[0].ticket == 5
-    assert (terminal.history_deals_get(ticket=5), terminal.last_error()) == ((), SUCCESS)  # It ended without a deal.
+    assert (terminal.history_deals_get(ticket=5), terminal.last_error()) == (None, UNKNOWN_ORDER)
+
+
+def test_a_deal_is_found_by_its_own_number_and_not_by_that_of_its_order(terminal, ended):
+    """The documentation of the package says the opposite."""
+    terminal.deals = [terminal.row(ticket=7, order=5, position_id=5, time=utc("2026-12-22 13:00"))]
+    assert [deal.order for deal in terminal.history_deals_get(ticket=7)] == [5]
+    assert (terminal.history_deals_get(ticket=5), terminal.last_error()) == (None, UNKNOWN_ORDER)
 
 
 def test_a_hidden_symbol_has_no_quote_and_right_after_it_is_shown_only_zeros(terminal):

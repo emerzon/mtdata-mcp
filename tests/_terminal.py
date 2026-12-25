@@ -295,8 +295,11 @@ class Terminal(ModuleType):
             row for row in rows if all(getattr(row, field) == value for field, value in filters.items())
         ))
 
-    def _past(self, name, window, position, ticket, order_field, time_field):
-        """MetaTrader looks up a position, or an order by its ticket, without dates. In a period, an order's end counts."""
+    def _past(self, name, window, position, ticket, time_field):
+        """MetaTrader looks up a position or a ticket without dates. In a period, an order's end counts.
+
+        For deals, ``ticket`` is the number of the deal, although the documentation of the package says that of the order.
+        """
         if not self.answers:
             return None
         self.lookups.append(position or ticket)
@@ -304,19 +307,19 @@ class Terminal(ModuleType):
         if position is not None:
             rows = tuple(row for row in rows if row.position_id == position)
         elif ticket is not None:
-            rows = tuple(row for row in rows if getattr(row, order_field) == ticket)
-            if not rows and all(order.ticket != ticket for order in self._listed("old_orders")):
-                return self._hand_out(None, (-2, "Terminal: Invalid params"))  # No order of this number has ended.
+            rows = tuple(row for row in rows if row.ticket == ticket)
+            if not rows:
+                return self._hand_out(None, (-2, "Terminal: Invalid params"))
         else:
             start, end = map(_epoch, window)
             rows = tuple(row for row in rows if start <= getattr(row, time_field) <= end)
         return self._hand_out(rows)
 
     def history_deals_get(self, *window, position=None, ticket=None):
-        return self._past("deals", window, position, ticket, "order", "time")
+        return self._past("deals", window, position, ticket, "time")
 
     def history_orders_get(self, *window, position=None, ticket=None):
-        return self._past("old_orders", window, position, ticket, "ticket", "time_done")
+        return self._past("old_orders", window, position, ticket, "time_done")
 
     def order_send(self, request):
         self.sent.append(dict(request))

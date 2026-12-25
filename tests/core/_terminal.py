@@ -286,7 +286,7 @@ class Terminal(ModuleType):
         if position is not None:
             return tuple(row for row in rows if row.position_id == position)
         if ticket is not None:
-            return tuple(row for row in rows if ticket in (row.ticket, getattr(row, "order", None)))
+            return tuple(row for row in rows if row.ticket == ticket)
         return tuple(row for row in rows if _epoch(start) <= getattr(row, time_name) <= _epoch(end))
 
     def history_deals_get(self, start=None, end=None, group=None, ticket=None, position=None):

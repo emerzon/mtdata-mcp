@@ -11,7 +11,7 @@ from tests.trading._broker import history
 
 @pytest.fixture
 def broker(monkeypatch):
-    """Unlike that of the other trading tests, it answers questions for a number like the real terminal."""
+    """Unlike that of the other trading tests, it can fill a part of a waiting order."""
     return Broker().add("EURUSD").install(monkeypatch)
 
 

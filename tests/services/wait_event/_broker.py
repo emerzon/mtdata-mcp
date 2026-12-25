@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from collections import Counter
 from datetime import datetime, timezone
-from types import SimpleNamespace
 from typing import Any, Callable
 
 import numpy as np
@@ -35,7 +34,6 @@ class Broker(Terminal):
         self.start = self.now
         self.delay = self.bars_lag = self.oversleep = 0.0
         self.carries_out = 0.3
-        self.error = (self.RES_S_OK, "Success")
         self.tapes: dict[str, np.ndarray] = {}
         self.plans: list[tuple[float, Callable[[], None]]] = []
         self.reads: Counter[str] = Counter()
@@ -51,7 +49,6 @@ class Broker(Terminal):
     def _counted(self, name: str, read: Callable[..., Any]) -> Callable[..., Any]:
         def counted(*args, **kwargs):
             self.reads[name] += 1
-            self.error = (self.RES_S_OK, "Success")
             return read(*args, **kwargs)
         return counted
 
@@ -62,7 +59,7 @@ class Broker(Terminal):
         def failing(*args, **kwargs):
             if left[0] and self.now >= self.start + after:
                 left[0] -= 1
-                return None
+                return self._hand_out(None, (self.RES_E_FAIL, "Terminal: Call failed"))
             return read(*args, **kwargs)
 
         setattr(self, name, failing)
@@ -256,15 +253,8 @@ class Broker(Terminal):
         rows["time_msc"] += ahead * 1000
         return rows
 
-    def _info(self, name):
-        if self.symbols[name].visible:
-            return super()._info(name)
-        return SimpleNamespace(**{**vars(self.symbols[name]), "time": 0, "bid": 0.0, "ask": 0.0})
-
     def symbol_info_tick(self, name):
-        if name in self.symbols and not self.symbols[name].visible:
-            return None  # MetaTrader has quotes of the symbols in Market Watch only.
-        if name not in self.tapes or not self.answers:
+        if name not in self.tapes or not self.answers or not self.symbols[name].visible:
             return super().symbol_info_tick(name)
         rows = self._told(name, self.now)
         return self.row("Tick", **dict(zip(TICKS.names, (rows[-1] if len(rows) else np.zeros(1, TICKS)[0]).tolist())))
@@ -298,26 +288,3 @@ class Broker(Terminal):
             spreads = np.minimum.reduceat(ticks["ask"] - ticks["bid"], starts)
             bars["spread"] = np.round(spreads / self.symbols[name].point)
         return bars
-
-    def _found(self, rows):
-        """An unknown number is an error for MetaTrader, but not an unknown position."""
-        if not rows:
-            self.error = (self.RES_E_INVALID_PARAMS, "Terminal: Invalid params")
-        return rows or None
-
-    def history_deals_get(self, *window, position=None, ticket=None):
-        """The documentation of the package says that ``ticket`` is that of an order, but it is that of the deal."""
-        if ticket is None:
-            return super().history_deals_get(*window, position=position)
-        return self._found(tuple(row for row in self._served(self.deals) if row.ticket == ticket))
-
-    def history_orders_get(self, *window, position=None, ticket=None):
-        """A period selects orders by their end."""
-        if window:
-            start, end = map(_epoch, window)
-            return tuple(row for row in self._served(self.old_orders) if start <= row.time_done <= end)
-        rows = super().history_orders_get(position=position, ticket=ticket)
-        return rows if ticket is None else self._found(rows)
-
-    def last_error(self):
-        return self.error
