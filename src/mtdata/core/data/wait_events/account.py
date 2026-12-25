@@ -98,7 +98,8 @@ def _average_price(deals: List[Any]) -> Optional[float]:
 class AccountNews:
     """Follows orders and positions, and tells what has changed since the last look."""
 
-    def __init__(self, gateway: Any, specs: List[Any], started: datetime) -> None:
+    def __init__(self, gateway: Any, specs: List[Any], started: datetime, *, late: bool = False) -> None:
+        """Note what there is when the wait starts. If this answer comes ``late``, what has happened since then is new."""
         self._gateway = gateway
         self._started = started
         self._reads = {name for spec in specs for name in _READS.get(spec.type, ())}
@@ -119,9 +120,8 @@ class AccountNews:
 
         self.read(started)
         self.open_orders, self.open_positions = self._answer.orders, self._answer.positions
-        # The first answer can come seconds after the start. What has happened in between is new.
         first = SimpleNamespace(**{
-            name: [row for row in rows if (_moment(row, _CLOCKS[name]) or 0.0) <= started.timestamp()]
+            name: [row for row in rows if not late or (_moment(row, _CLOCKS[name]) or 0.0) <= started.timestamp()]
             for name, rows in vars(self._answer).items()
         })
         self._orders = {row.ticket: row for row in (*first.past_orders, *first.orders)}

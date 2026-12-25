@@ -28,9 +28,10 @@ class SymbolTicks:
     """Follows the ticks of a symbol until the wait ends, and keeps as many as the watchers need."""
 
     def __init__(
-        self, gateway: Any, symbol: str, *, seconds: float, count: int, started: float, now: float,
+        self, gateway: Any, symbol: str, *, seconds: float, count: int, started: float, now: float, ago: float = 0.0,
         until: Optional[float] = None,
     ) -> None:
+        """The wait began ``ago`` seconds before this first look, at the time ``started`` if the clocks are right."""
         self.symbol, self.seconds, self.count = symbol, max(seconds, HISTORY_SECONDS), count
         self._gateway, self._until = gateway, math.inf if until is None else until
         self._first = _millis(now - self.seconds)
@@ -47,9 +48,10 @@ class SymbolTicks:
         quote = self._quote(now)
         self.rows = without_repeated_quotes(np.concatenate([older, rows])) if len(older) or len(rows) else quote
         self.live = self._unless_known(quote)
-        # The first answer can come seconds after the start. What has happened in between is new. A PC clock that is some
-        # seconds fast looks right, but the last quote is not later than the present of the broker.
-        self.started = min([_millis(started), *self.last()["time_msc"].tolist()])
+        # What has come since the start is new. The last quote corrects the clocks: it is not later than the present.
+        self.started = _millis(started)
+        for quoted in self.last()["time_msc"].tolist():
+            self.started = min(max(self.started, quoted - _millis(ago)), quoted)
         self._seen = int(np.searchsorted(self.rows["time_msc"], self.started, side="right"))
         self._check()
 

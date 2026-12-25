@@ -68,7 +68,7 @@ def test_a_ticket_says_which_symbol_is_meant(broker, watcher, ticket):
 def test_a_failed_search_for_a_ticket_does_not_say_that_it_is_gone(broker, watcher, read):
     broker.position(600, sl=1.0999)
     broker.order(700, price=1.0999)
-    broker.fail(f"{read}_get")
+    broker.fail(f"{read}_get", 2)
 
     assert broker.watch({**watcher, "distance": 0.001}, symbol=None)["error_code"] == f"{read}_snapshot_unavailable"
 

@@ -76,6 +76,9 @@ class _Wait:
         self.needs_terminal = bool(request.watch_for or request.symbol or request.symbols)
         self.began = time.monotonic()
         self.started = self.now()  # connects first, which can take seconds
+        self.watches_since = time.monotonic()
+        self.account: Optional[AccountNews] = None
+        self.ticks: Optional[Dict[str, SymbolTicks]] = None
         self.looks = 0
         self.newest_quote: Optional[float] = None
         self.quote_arrived = -math.inf
@@ -119,7 +122,13 @@ class _Wait:
             self._sleep(lambda: self.request.max_wait_seconds - self.waited)
             return self._answer("completed")
         if self.needs_terminal:
-            problem = mt5_connection_error(self.gateway) or self._find_symbols()
+            problem = mt5_connection_error(self.gateway)
+            if problem:
+                return problem
+            with suppress(Exception):
+                # Comes first: orders and deals that MetaTrader shows now are no news, whatever the clocks say.
+                self.account = AccountNews(self.gateway, self.specs, self.started)
+            problem = self._find_symbols()
             if problem:
                 return problem
             closures = self._closures()
@@ -217,7 +226,6 @@ class _Wait:
         MetaTrader fails now and then, for example while it reconnects. The wait goes on then, and the next look covers
         the gap. Only if the failures last, nobody knows any more what has happened.
         """
-        self.account: Optional[AccountNews] = None
         failing_since = checked = None
         looked = self.started
         while True:
@@ -276,7 +284,7 @@ class _Wait:
 
     def _look(self, now: datetime) -> tuple[List[Event], str]:
         """Return what has happened since the last look. Everything is read first, so that a failed read loses nothing."""
-        if self.account is None:
+        if self.ticks is None:
             self._begin(now)
             return self._existing(now.timestamp()), "already_satisfied"
         self.account.read(now)
@@ -295,22 +303,24 @@ class _Wait:
 
     def _begin(self, now: datetime) -> None:
         """Note what is there at the start."""
-        account, ticks = AccountNews(self.gateway, self.specs, self.started), {}
-        needs: Dict[str, List[tuple[float, int]]] = {}
+        if self.account is None:  # The first read has failed. So some of what MetaTrader shows by now is news.
+            self.account = AccountNews(self.gateway, self.specs, self.started, late=True)
+        ticks, needs = {}, {}
         for spec in self.specs:
             if spec.type not in ACCOUNT_EVENT_TYPES:
                 needs.setdefault(spec.symbol, []).append(needed_history(spec))
         for symbol, needed in needs.items():
             ticks[symbol] = SymbolTicks(
-                self.gateway, symbol, started=self.started.timestamp(), now=now.timestamp(), until=self.ends,
-                seconds=max(seconds for seconds, _ in needed), count=max(count for _, count in needed),
+                self.gateway, symbol, started=self.started.timestamp(), ago=time.monotonic() - self.watches_since,
+                now=now.timestamp(), until=self.ends, seconds=max(seconds for seconds, _ in needed),
+                count=max(count for _, count in needed),
             )
         self.watchers = [
             LevelWatcher(spec, _chart_basis(self.gateway.symbol_info(spec.symbol))) if spec.type in LEVEL_EVENTS
             else WindowWatcher(spec)
             for spec in self.specs
         ]
-        self.account, self.ticks = account, ticks
+        self.ticks = ticks
 
     def _existing(self, at: float) -> List[Event]:
         """Return what is true already. Without accept_preexisting that is only a stop or an order that is close by."""
