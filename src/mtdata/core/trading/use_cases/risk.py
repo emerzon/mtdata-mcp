@@ -6,6 +6,7 @@ import math
 import time
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
+from mtdata.analytics.trade_costs import round_trip_commission
 from mtdata.bootstrap.settings import trade_guardrails_config
 from mtdata.core.trading import validation
 from mtdata.core.trading.common import account_context_id, build_trade_quote_context
@@ -1943,10 +1944,6 @@ def run_trade_risk_analyze(  # noqa: C901
                 and request.entry is not None
                 and request.stop_loss is not None
             ):
-                from mtdata.analytics.trade_costs import (  # Loading it takes a while.
-                    round_trip_commission,
-                )
-
                 commission = candidate_symbol_info and round_trip_commission(
                     account, request.symbol, candidate_symbol_info, float(request.entry), gateway,
                 )

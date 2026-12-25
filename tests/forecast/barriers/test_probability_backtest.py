@@ -107,7 +107,7 @@ def test_the_real_spread_at_each_entry_is_used_by_default(replay, flat, monkeypa
     def quotes(symbol, windows, **settings):
         return {start: (100.0, 100.03 if start < 21 * 3600 else 100.09) for start, _ in windows}
 
-    monkeypatch.setattr("mtdata.analytics.trade_costs.fetch_first_quotes", quotes)
+    monkeypatch.setattr("mtdata.services.data_service.fetch_first_quotes", quotes)
     for direction in ("long", "short"):
         result = replay(flat, spread_bps=None, direction=direction)
         assert [row["spread_bps"] for row in result["forecasts"]] == pytest.approx([3, 9])

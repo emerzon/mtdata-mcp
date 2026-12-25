@@ -18,7 +18,6 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
-from ..services.data_service import fetch_first_quotes
 from ..shared.constants import DEFAULT_SLIPPAGE_BPS
 from ..shared.market_units import account_currency_notional
 from ..utils.coercion import finite_real
@@ -210,6 +209,10 @@ class TradeCostModel:
         """Spread in basis points by the start of each trade's quote window."""
         if self.spread_bps is not None or not trades:
             return {}
+        from ..services.data_service import (  # trade_risk_analyze needs the commission only, and this takes a while.
+            fetch_first_quotes,
+        )
+
         try:
             quotes = fetch_first_quotes(
                 self.symbol, {self._quote_window(trade) for trade in trades}, gateway=self._source

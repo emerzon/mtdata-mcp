@@ -55,17 +55,19 @@ def _run(*commands: str, broken: tuple[str, ...] = ()) -> tuple[list[list], set[
 
 @pytest.mark.parametrize("broken", [(), ANALYSIS], ids=["installed", "broken"])
 def test_trading_commands_do_without_the_libraries_for_analysis(broken) -> None:
-    """An order does not wait for them, and a position can be closed if one of them is broken."""
+    """Neither an order nor its size waits for them, and a position can be closed if one of them is broken."""
     answers, loaded = _run(
         "trade_get_open",
+        'trade_risk_analyze XRPUSD --direction long --stop-loss 1.06 --sizing {"risk_pct":1}',
         "trade_modify --ticket 70002 --stop-loss 70000 --dry-run false",
         "trade_place XRPUSD --volume 0.1 --order-type BUY --stop-loss 1.0 --take-profit 1.2",
         "trade_close --ticket 70001 --dry-run false",
         broken=broken,
     )
 
-    assert [status for status, _answer, _sent in answers] == [0, 0, 0, 0]
-    assert [sent for _status, _answer, sent in answers] == [0, 1, 1, 2]
+    assert [status for status, _answer, _sent in answers] == [0, 0, 0, 0, 0]
+    assert [sent for _status, _answer, sent in answers] == [0, 0, 1, 1, 2]
+    assert answers[1][1]["trade_evaluation"]["commission_per_lot"] > 0
     assert loaded.isdisjoint(ANALYSIS)
 
 
