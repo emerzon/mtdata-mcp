@@ -160,6 +160,11 @@ its [`error_code`](TRADING_SAFETY.md#what-became-of-a-live-order). The CLI passe
 of Python libraries as `library_warning`. `scope` names the part of the answer
 that is meant, and further keys give details.
 
+If the terminal or a clock has a problem, every answer with prices, bars, or trades names
+it: `mt5_broker_connection_error` (the terminal has lost its broker, so prices are old),
+`mt5_clock_assumed` or `mt5_clock_error` (times may be some hours off), or `pc_clock_wrong`
+(mtdata allows for that). See [TIMESTAMPS.md](TIMESTAMPS.md#how-mtdata-finds-the-clock).
+
 A quote that is too old for live trading has the same code in every tool that
 shows quotes: `data_delayed` after a minute, and `data_stale` after five
 minutes. The short answer of `market_status` names it in `reason` instead.

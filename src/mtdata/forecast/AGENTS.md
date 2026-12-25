@@ -8,7 +8,7 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 
 | File | Lines | Purpose |
 |------|-------|---------|
-| `forecast_engine.py` | 2120 | Main orchestrator: prep → run → post-process |
+| `forecast_engine.py` | 2119 | Main orchestrator: prep → run → post-process |
 | `price_range.py` | 45 | Range around price and return forecasts, from recent volatility |
 | `range_check.py` | 51 | Tests that range on past forecasts and corrects its width (`forecast_conformal_intervals`) |
 | `forecast_preprocessing.py` | 879 | Data cleaning, normalization, feature extraction |
@@ -16,7 +16,7 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 | `forecast_methods.py` | 210 | Method dispatch helpers |
 | `forecast.py` | 183 | High-level forecast convenience functions |
 | `use_cases/` | — | Forecast use-case orchestration (`compact`, `generate`, `barriers`, `barrier_answers`, `sktime_index`) |
-| `requests.py` | 1045 | Forecast request models |
+| `requests.py` | 1047 | Forecast request models |
 
 ### Method Registry
 
@@ -30,9 +30,9 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 
 | File | Lines | Purpose |
 |------|-------|---------|
-| `barriers_probabilities.py` | 282 | The odds and result of one TP/SL pair, and the odds of one price level |
-| `barriers_optimization.py` | 696 | Search for a TP/SL pair, and checks of the best one |
-| `barriers_shared.py` | 458 | Bars, quotes (`load_market`), names and seeds that both share |
+| `barriers_probabilities.py` | 284 | The odds and result of one TP/SL pair, and the odds of one price level |
+| `barriers_optimization.py` | 702 | Search for a TP/SL pair, and checks of the best one |
+| `barriers_shared.py` | 470 | Bars, quotes (`load_market`), names and seeds that both share |
 | `barrier_model.py` | — | What a method learned from a history, ready to score pairs. Every tool uses it |
 | `barrier_analytic.py` | — | Exact odds and results of the default method |
 | `barrier_paths.py`, `barrier_bridge.py` | — | Simulated prices for the other methods, and touches between two closes |
