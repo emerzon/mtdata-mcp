@@ -70,11 +70,12 @@ def label_bars(
     return pd.DataFrame(rows)
 
 
-def _rate_without_direction(labels: pd.DataFrame, bars: pd.DataFrame, *, long: bool, **settings: Any) -> float:
-    """How often the target would come first if the market had no direction.
+def _without_direction(labels: pd.DataFrame, bars: pd.DataFrame, *, long: bool, **settings: Any) -> Tuple[float, float]:
+    """How often the target would come first, and what the average trade would bring, if the market had no direction.
 
-    Then the opposite trade with the same distances would do as well. So this is the average of both on the same bars. A
-    formula for constant volatility expects 43% for the default levels, where real markets have 32 to 39%.
+    Then the opposite trade with the same distances would do as well. So these are averages of both on the same bars. A
+    formula for constant volatility expects targets in 43% for the default levels, where real markets have 32 to 39%. The
+    trades cost more than the spread: stops that a price jump skips, and bars that touch both levels.
     """
     distances = zip(labels["tp_price"] / labels["entry_price"], labels["sl_price"] / labels["entry_price"])
     of_bar = dict(zip(labels["bar"], distances))
@@ -84,8 +85,11 @@ def _rate_without_direction(labels: pd.DataFrame, bars: pd.DataFrame, *, long: b
         return entry / target, entry / stop
 
     opposite = label_bars(bars, labels["bar"], mirrored, long=not long, **settings)
-    hits = [(side["outcome"] == "tp").mean() if len(side) else 0.0 for side in (labels, opposite)]
-    return float(np.mean(hits))
+    sides = [side for side in (labels, opposite) if len(side)]
+    return (
+        float(np.mean([(side["outcome"] == "tp").mean() for side in sides])),
+        float(np.mean([side["result_pct"].mean() for side in sides])),
+    )
 
 
 def _range(values: pd.Series, horizon: int) -> Optional[List[float]]:
@@ -111,6 +115,7 @@ def summarize_labels(
     entries, usual = labels["entry_price"], moves[labels["bar"]]
     held = float(labels["holding_bars"].median())
     rates = _range(hits, horizon)
+    usual_rate, usual_result = _without_direction(labels, bars, horizon=horizon, spreads=spreads, **settings)
     return {
         "labels": len(labels),
         # Labels that share their future are no separate evidence.
@@ -120,9 +125,10 @@ def summarize_labels(
         },
         "tp_rate": float(hits.mean()),
         "tp_rate_range": rates and np.clip(rates, 0, 1).tolist(),
-        "tp_rate_without_direction": _rate_without_direction(labels, bars, horizon=horizon, spreads=spreads, **settings),
+        "tp_rate_without_direction": usual_rate,
         "avg_result_pct": float(labels["result_pct"].mean()),
         "avg_result_range_pct": _range(labels["result_pct"], horizon),
+        "avg_result_without_direction_pct": usual_result,
         "median_holding_bars": held,
         "avg_take_profit_pct": float((100 * (labels["tp_price"] / entries - 1).abs()).mean()),
         "avg_stop_loss_pct": float((100 * (labels["sl_price"] / entries - 1).abs()).mean()),

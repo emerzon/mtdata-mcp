@@ -119,16 +119,16 @@ def _nothing_labeled(barrier: Optional[BarrierPairSpec], closes: np.ndarray, spr
 
 
 def _verdict(summary: Dict[str, Any]) -> str:
-    """Say what the labels brought, and whether that is more than the spread explains."""
-    average, spread = summary["avg_result_pct"], summary["avg_spread_pct"]
+    """Say what the labels brought, and whether that is more than costs and chance explain."""
+    average, expected = summary["avg_result_pct"], summary["avg_result_without_direction_pct"]
     found = f"The average trade brought {_percent(average)} after the spread"
     if summary["avg_result_range_pct"] is None:
         return f"{found}. These are too few labels to say more."
     low, high = summary["avg_result_range_pct"]
-    found += f" (95% range {_percent(low)} to {_percent(high)}). The spread alone costs {_percent(spread)}, so "
-    if low <= -spread <= high:
+    found += f" (95% range {_percent(low)} to {_percent(high)}). Without a direction, it would be {_percent(expected)}, so "
+    if low <= expected <= high:
         return found + "this shows no direction beyond chance."
-    return found + f"the price moved {'with' if average > -spread else 'against'} these trades in this period."
+    return found + f"the price moved {'with' if average > expected else 'against'} these trades in this period."
 
 
 def _cautions(summary: Dict[str, Any]) -> List[str]:

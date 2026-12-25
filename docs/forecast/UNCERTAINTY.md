@@ -154,7 +154,7 @@ mtdata-cli labels_triple_barrier EURUSD --timeframe H1
 ```
 
 ```
-verdict: "The average trade brought -0.019% after the spread (95% range -0.036% to -0.0025%). The spread alone costs 0.0006%, so the price moved against these trades in this period."
+verdict: "The average trade brought -0.019% after the spread (95% range -0.036% to -0.0025%). Without a direction, it would be -0.0013%, so the price moved against these trades in this period."
 summary:
   labels: 2000
   independent_outcomes: 285
@@ -166,6 +166,7 @@ summary:
   tp_rate_range[2]: 0.273,0.366
   tp_rate_without_direction: 0.372
   avg_result_pct: -0.0193
+  avg_result_without_direction_pct: -0.0013
   usual_move_pct: 0.239
 data[10]{entry_bar_open_time,entry_price_available_at,label,outcome,result_pct,holding_bars,...}:
   "2026-12-22T07:00Z","2026-12-22T08:00Z",1,tp,0.1918,1,...
@@ -180,7 +181,9 @@ data[10]{entry_bar_open_time,entry_price_available_at,label,outcome,result_pct,h
 - **Do not expect 50% winners.** Some trades run out of time, and the nearer level is reached more often. Compare
   `tp_rate` with `tp_rate_without_direction`, which a market without a trend would give. With a target of 0.5% and a stop
   of 0.3%, that was only 6.5% here.
-- `avg_result_pct` counts everything, also trades that ran out of time. Without a trend, it is about minus the spread.
+- `avg_result_pct` counts everything, also trades that ran out of time. Compare it with
+  `avg_result_without_direction_pct`. That is a small loss: the spread, stops that a price jump skips, and bars that touch
+  both levels, where the stop counts.
 - Labels of neighbouring bars share most of their future. These 2,000 are worth about 285 separate trades
   (`independent_outcomes`), and the ranges allow for that.
 

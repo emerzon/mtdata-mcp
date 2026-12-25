@@ -1,6 +1,7 @@
 """labels_triple_barrier on markets with a known direction, spread and volatility."""
 
 import json
+import re
 
 import numpy as np
 import pandas as pd
@@ -33,9 +34,23 @@ def test_without_a_direction_trades_bring_what_the_spread_costs(pair):
     summary = answer["summary"]
     assert summary["labels"] == sum(summary["counts"].values()) == 2_000
     low, high = summary["avg_result_range_pct"]
-    assert low < -summary["avg_spread_pct"] < high
+    assert low < summary["avg_result_without_direction_pct"] < high
+    assert summary["avg_result_without_direction_pct"] == pytest.approx(-summary["avg_spread_pct"], abs=0.002)
     low, high = summary["tp_rate_range"]
     assert low < summary["tp_rate_without_direction"] < high
+    assert "no direction beyond chance" in answer["verdict"]
+
+
+@pytest.mark.parametrize("direction", ["long", "short"])
+def test_what_trading_costs_is_no_direction(pair, direction):
+    """If a bar touches both levels, the stop counts. So trades of either direction lose more than the spread, and the price
+    was said to have moved against both."""
+    rows = pair.bars["EURUSD", 16385]
+    rows["high"][::40] *= 1.01
+    rows["low"][::40] *= 0.99
+    answer = _ask(barrier=HALF_A_PERCENT, direction=direction)
+    summary = answer["summary"]
+    assert summary["avg_result_range_pct"][1] < -0.05 < -10 * summary["avg_spread_pct"]
     assert "no direction beyond chance" in answer["verdict"]
 
 
@@ -111,7 +126,7 @@ def test_tiny_percentages_are_written_out(market):
     market = market()
     market.trade("EURUSD", "M5", days=5, size=2e-5, spread=0)
     verdict = _ask(timeframe="M5", horizon=1, spread_bps=0.0093)["verdict"]
-    assert "The spread alone costs 0.000093%, so" in verdict
+    assert re.search(r"Without a direction, it would be -0\.0000\d+%, so", verdict), verdict
     assert "e-0" not in verdict
 
 
