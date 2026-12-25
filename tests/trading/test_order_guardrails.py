@@ -65,8 +65,12 @@ def test_a_wider_stop_counts_once_against_the_limits(broker, limits, waiting):
     broker.quote(1.1001, 1.1002)
     limits(MAX_RISK_PCT_OF_EQUITY="0.9")
     assert modify(ticket, stop_loss=1.092)["success"] is True
-    answer = modify(ticket, stop_loss=1.09)
-    assert (answer["success"], answer["guardrail_rule"]) == (False, "wallet_risk")
+    for dry_run in (True, False):  # The code is that of trade_place, and the text names the limit.
+        answer = modify(ticket, stop_loss=1.09, dry_run=dry_run)
+        assert (answer["success"], answer["error_code"], answer["guardrail_rule"]) == (
+            False, "trade_guardrail_blocked", "wallet_risk",
+        )
+        assert "of equity, exceeding the configured limit of 0.90%" in answer["error"]
 
 
 @pytest.mark.parametrize("order", ORDERS)
