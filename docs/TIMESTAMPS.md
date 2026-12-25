@@ -78,8 +78,8 @@ the millisecond:
 
 1. No quote comes from the future, so the present is at least the time of the
    newest one. Whenever mtdata needs the present time, it looks at the symbols that
-   were quoted last. On a demo account, it was 0.02 seconds behind the broker right
-   after the start, 0.15 at most, and never ahead.
+   were quoted last. On a demo account, new processes were 0.03 seconds behind the
+   broker, 0.2 at most, and never ahead.
 2. One quote with a wrong time does not count: another quote, or what is known of
    the PC clock already, has to show the same time within a second. The times of
    custom symbols never count, because the program that makes such a symbol sets
