@@ -24,8 +24,8 @@ dependencies = [
     "pandas>=2.3.3,<3",
     # sktime 1.3 does not accept numpy 2.6 yet.
     "numpy>=2.4.6,<2.6",
-    # Its minor versions change numbers and names of columns, so raise the limit only after a test. In 0.6, natr, kst,
-    # stc, trima, sarext, ebsw and vfi do not follow their definitions.
+    # Its minor versions change numbers and names of columns, so raise the limit only after a test. In 0.6, natr,
+    # supertrend, kst, stc, trima, sarext, ebsw, vfi and cksp do not follow their definitions.
     "pandas-ta-classic>=0.9.0,<0.10",
     # The first version with the holidays of 2027 in China, from which the hours of Shanghai follow.
     "holidays>=0.111",
@@ -77,7 +77,7 @@ include = ["mtdata*"]
 
 [project.optional-dependencies]
 forecast-classical = [
-    # Before 9.0, forecasts of gjr_garch with dist=skewt are up to 14% off after 12 bars.
+    # Before 9.0, forecasts of gjr_garch with dist=skewt can be 17% too low after 12 bars.
     "arch>=9.0.0",
     # Used by sampler=cmaes of forecast_barrier_optimize.
     "cmaes>=0.13.1",
@@ -119,7 +119,7 @@ dimred-ext = [
     "umap-learn>=0.5.12",
 ]
 all = [
-    # Before 9.0, forecasts of gjr_garch with dist=skewt are up to 14% off after 12 bars.
+    # Before 9.0, forecasts of gjr_garch with dist=skewt can be 17% too low after 12 bars.
     "arch>=9.0.0",
     "cmaes>=0.13.1",
     "QuantLib>=1.43",
