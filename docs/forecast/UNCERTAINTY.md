@@ -253,15 +253,13 @@ between the data that you train on and those that you test on, or the model know
 
 ### Conservative Position Sizing
 
-Size a position so that you can afford the far end of the range:
+Size a position so that you can afford the far end of the range. A stop there is hit as soon as the
+price touches it, which happens about twice as often as a close beyond it.
+[`forecast_barrier_prob`](../BARRIER_FUNCTIONS.md) tells how often a stop and a target are reached.
 
 ```bash
 mtdata-cli forecast_generate EURUSD --horizon 12 --ci-alpha 0.05
 ```
-
-Do not take that chance for the chance of being stopped. A stop at the far end is hit as soon as the
-price touches it, which happens about twice as often as a close beyond it.
-[`forecast_barrier_prob`](../BARRIER_FUNCTIONS.md) tells how often a stop and a target are reached.
 
 ### Comparing Forecast Methods
 
