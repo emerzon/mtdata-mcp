@@ -75,6 +75,19 @@ def test_apply_ta_indicators_rejects_unknown_indicators_before_partial_apply() -
     assert list(df.columns) == ["close"]
 
 
+@pytest.mark.parametrize("name", ["fibonacci", "pascals_triangle", "combination", "weights", "verify_series"])
+def test_helper_functions_of_the_library_are_no_indicators(name: str) -> None:
+    """fibonacci(1000000) would have taken 36 GB of memory, and an assistant can think of Fibonacci levels."""
+    with pytest.raises(ValueError, match=rf"Unknown indicator\(s\): {name}"):
+        _apply_ta_indicators(_sample_df(), f"{name}(5)")
+
+
+def test_arithmetic_of_the_library_can_be_used() -> None:
+    df = _sample_df()
+    _apply_ta_indicators(df, "rolling_max(5)")
+    assert len(df.columns) == 2
+
+
 @pytest.mark.parametrize("spec", ["macd(26,12,9)", "macd(fast=26)", "macd(30)", "macd(slow=10)"])
 def test_apply_ta_indicators_rejects_reversed_macd_periods(spec: str) -> None:
     df = _sample_df()

@@ -178,7 +178,7 @@ A long trade is bought at the ask and closed at the bid, a short trade the other
 
 ## Models
 
-`mc_gbm_bb` is calculated, not simulated, so `n_sims` and `seed` have no effect on it. The other methods simulate `n_sims` paths (10,000 by default) and state the standard error of their results as `ev_pct_se` or `ev_se`. A gain within two of these errors counts as none. They look only at bar closes, so they miss touches inside a bar.
+`mc_gbm_bb` is calculated, not simulated, so `n_sims` and `seed` have no effect on it. The other methods simulate `n_sims` paths (10,000 by default, 1,000,000 at most) and state the standard error of their results as `ev_pct_se` or `ev_se`. A gain within two of these errors counts as none. They look only at bar closes, so they miss touches inside a bar.
 
 | `--method` | What it assumes | Its own settings in `--params` |
 |------------|-----------------|--------------------------------|
