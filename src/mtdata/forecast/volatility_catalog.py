@@ -68,10 +68,14 @@ _DIRECT_METHODS: Dict[str, tuple[str, List[Dict[str, Any]]]] = {
     "rs": ("Rogers-Satchell estimator, which allows for a trend inside the bar.", _window_params(100)),
     "yang_zhang": ("Yang-Zhang estimator, which treats opening gaps and price ranges separately.", _window_params(100)),
     "rolling_std": ("Standard deviation of the latest returns.", _window_params(100)),
-    "realized_kernel": ("Realized kernel, which corrects for returns that partly reverse in the next bars.", [
+    "realized_kernel": ("Realized kernel, which corrects in part for returns that reverse in the next bars.", [
         *_window_params(150),
         _param("kernel", "str", "tukey_hanning", "Kernel: tukey_hanning, bartlett, triangular or parzen."),
-        _param("bandwidth", "int", 1, "Number of following bars in which a return may reverse."),
+        _param(
+            "bandwidth", "int", 1,
+            "Following bars whose reversals are corrected in part, with 1 those of the next bar by half. More bars correct "
+            "more, but make the result noisier.",
+        ),
     ]),
     "har_rv": ("HAR model: mixes the realized variance of the last hour, day, week, month and all history.", [
         _param(

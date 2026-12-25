@@ -136,7 +136,7 @@ You can change these for every method:
 | `--horizon` | `12` | Number of coming bars to cover |
 | `--lookback` | 2,000 bars, and at least four weeks | Closed bars to learn from. Not for `har_rv`, which counts in days. |
 | `--as-of` | now | Forecast from a moment in the past, using only what was known then |
-| `--start`, `--end` | none | Learn from this period only. The forecast then starts after `--end`. |
+| `--start`, `--end` | none | Learn from this period only. The forecast then starts after `--end`. An early start alone changes nothing: set `--lookback` as well to learn from more than the latest 2,000 bars. |
 | `--denoise` | none | Smooth the prices first. Smoothed prices move less than real ones, so the result is too low. The answer reminds you of that. |
 | `--params "time_of_day=no"` | `yes` | Ignore the clock and treat all hours alike |
 | `--detail` | `compact` | `standard` adds percentages, `full` adds the settings used and [fingerprints of the input](#check-exactly-what-went-in) |
@@ -155,9 +155,9 @@ Settings that belong to one method go into `--params`, as in
 | `ewma` | Average that fades by a fixed percentage per bar, as in the RiskMetrics standard | `lambda_` (0.98) or `halflife` in bars |
 | `rolling_std` | Plain standard deviation of the latest bars | `window` (100) |
 | `parkinson`, `gk`, `rs`, `yang_zhang` | Estimates from the open, high, low and close of each bar, and the gap before it | `window` (100) |
-| `realized_kernel` | Like `rolling_std`, but corrects for prices that bounce between bid and ask | `window` (150), `bandwidth` (1), `kernel` |
+| `realized_kernel` | Like `rolling_std`, but corrects in part for prices that bounce between bid and ask | `window` (150), `bandwidth` (1), `kernel` |
 | `har_rv` | Mixes the volatility of the last hour, day, week, month and half-year, measured with short bars | `days` (180), `rv_timeframe`, `window_w` (5), `window_m` (22) |
-| `garch`, `egarch`, `gjr_garch`, `figarch`, and `garch_t`, `egarch_t`, `gjr_garch_t` | Statistical models in which wild and calm phases come in clusters. Need the `arch` package. | `fit_bars` (2000), `p`, `q`, `o`, `mean`, `dist` |
+| `garch`, `egarch`, `gjr_garch`, `figarch`, and `garch_t`, `egarch_t`, `gjr_garch_t` | Statistical models in which wild and calm phases come in clusters. Need the `arch` package. | `fit_bars` (2000), `p`, `q`, `o`, `mean`, `dist` (not for the `_t` variants) |
 | `arima`, `sarima`, `ets`, `theta` | General forecasters that predict the size of the coming moves | their usual ones, and `--proxy` |
 | `ensemble` | Average of several methods | `methods`, `aggregator`, `weights` |
 
@@ -245,7 +245,13 @@ to one, so the forecast always lies between the levels that it mixes. In full de
 Prices of thinly traded symbols bounce between bid and ask. This makes short bars look
 wilder than the market is. `params_used.variance_left_after_bid_ask_bounce` is the
 share of variance that remains when moves are measured over an hour (or over one bar of
-the forecast, if that is shorter). The forecast is reduced to that share.
+the forecast, if that is shorter). The forecast is multiplied by that share. It can be
+above one, for prices that tend to continue rather than to reverse.
+
+The share is the same for the whole day, but prices bounce most around the start of your
+broker's day, when spreads widen. For the first hour of it, `har_rv` is therefore too high:
+1.3 to 2.2 times `adaptive` for eight forex pairs. `ensemble` contains a third of that
+error. Use `adaptive` for that hour.
 
 `har_rv` counts its history in `days` and therefore refuses `--lookback`. An earlier
 `--start` does not add days, and a later one leaves fewer. It loads at most 100,000 short

@@ -1753,9 +1753,9 @@ def run_trade_idea_compose(  # noqa: C901
 def trade_idea_compose(request: TradeIdeaComposeRequest) -> Dict[str, Any]:
     """Compose a preview-only trade idea from existing research tools.
 
-    Combines session context, a Theta price forecast, EWMA volatility, one
-    take-profit/stop-loss barrier pair (0.40%/0.60% by default), optional
-    confluence, fixed-fraction sizing, and a forced dry-run order preview.
+    Combines session context, a Theta price forecast, forecast volatility, one
+    take-profit/stop-loss barrier pair (2 and 3 times that volatility by default),
+    optional confluence, fixed-fraction sizing, and a forced dry-run order preview.
     The composer never sends a live order. Use template=standard to add
     confluence and snap exits toward nearby structure. Historical as_of
     ideas stay research-only.
