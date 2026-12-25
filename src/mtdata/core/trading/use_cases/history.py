@@ -7,7 +7,6 @@ import re
 import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
-from functools import lru_cache, partial
 from typing import Any, Dict, List, Optional
 
 from mtdata.core.trading import comments, validation
@@ -544,8 +543,7 @@ def _decode_enum_column(frame: Any, column: str, prefix: str, gateway: Any) -> N
     codes = pd.Series([mt5_enum_code(value) for value in raw], index=raw.index, dtype="Int64")
     if codes.notna().any():
         frame[f"{column}_code"] = codes
-    name = lru_cache(maxsize=None, typed=True)(partial(decode_mt5_enum_label, gateway, prefix=prefix))  # It is slow.
-    labels = _text_column(map(name, raw), raw.index, pd)
+    labels = _text_column((decode_mt5_enum_label(gateway, value, prefix=prefix) for value in raw), raw.index, pd)
     if labels.notna().any():
         frame[f"{column}_label"] = labels
     frame[column] = labels.where(labels.notna(), raw)

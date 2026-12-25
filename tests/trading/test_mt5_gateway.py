@@ -9,6 +9,7 @@ import mtdata
 from mtdata.core.mt5_gateway import create_mt5_gateway, mt5_connection_error
 from mtdata.core.trading.gateway import create_trading_gateway, trading_connection_error
 from mtdata.utils.mt5 import MT5ConnectionError
+from mtdata.utils.mt5_enums import decode_mt5_enum_label
 from mtdata.utils.tick_flags import TickFlag
 from tests._terminal import mt5_constants
 
@@ -42,6 +43,22 @@ def test_mt5_gateway_ensure_connection_logs_exception(caplog):
         "event=error operation=mt5_ensure_connection" in record.message
         for record in caplog.records
     )
+
+
+@pytest.mark.parametrize("create", [create_mt5_gateway, create_trading_gateway])
+def test_the_names_of_constants_are_looked_up_once(create):
+    """The gateway could not be a key of the cache, so each deal of a history searched all constants again."""
+    class Adapter:
+        DEAL_TYPE_BUY, DEAL_TYPE_SELL = 0, 1
+        searches = 0
+
+        def __dir__(self):
+            Adapter.searches += 1
+            return super().__dir__()
+
+    gateway = create(adapter=Adapter(), ensure_connection_impl=lambda: None)
+    assert [decode_mt5_enum_label(gateway, code, prefix="DEAL_TYPE_") for code in (0, 1, 0, 1)] == ["Buy", "Sell"] * 2
+    assert Adapter.searches == 1
 
 
 def test_mt5_connection_error_returns_stage1_envelope():

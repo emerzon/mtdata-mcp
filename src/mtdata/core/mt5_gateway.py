@@ -24,7 +24,7 @@ from ..utils.mt5 import (
 logger = logging.getLogger(__name__)
 
 
-@dataclass
+@dataclass(eq=False)  # Two gateways are not compared, and the names of MetaTrader's constants are kept for each.
 class MT5Gateway:
     """Thin adapter boundary around MT5 access plus connection enforcement."""
 
