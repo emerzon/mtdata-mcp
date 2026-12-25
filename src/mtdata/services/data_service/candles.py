@@ -1442,8 +1442,10 @@ def _missing_bars_warning(holes: List[Tuple[int, float, float]]) -> Optional[Dic
     }
 
 
-def _bar_spacing(epochs: pd.Series, expected: int) -> Dict[str, Any]:
-    """Tell whether bars are as far apart as they should be. Of fewer than five intervals, one can be a weekend."""
+def _bar_spacing(epochs: pd.Series, timeframe: str, merged_seconds: Optional[int] = None) -> Dict[str, Any]:
+    """Tell whether bars are as far apart as their timeframe says, or as merged ones should be. Of fewer than five
+    intervals, one can be a weekend."""
+    expected = merged_seconds or TIMEFRAME_SECONDS[timeframe]
     intervals = pd.to_numeric(epochs, errors="coerce").diff()
     intervals = intervals[intervals > 0]
     median = share = matches = None
@@ -1756,7 +1758,7 @@ def fetch_history_frame(  # noqa: C901
             if lower < epoch <= upper and (include_incomplete or bar_close_epoch(epoch, timeframe) <= upper)
         )
 
-    spacing = _bar_spacing(df["time"], TIMEFRAME_SECONDS[timeframe])
+    spacing = _bar_spacing(df["time"], timeframe)
     if spacing["spacing_matches_timeframe"] is False:
         raise RuntimeError(
             "Observed candle cadence does not match the requested timeframe: "
@@ -2080,7 +2082,7 @@ def fetch_candles(  # noqa: C901
                 history_starts_later = older is None or not len(older)
                 if not history_starts_later:
                     holes += missing_first
-        spacing_quality = _bar_spacing(df["__epoch"], TIMEFRAME_SECONDS[timeframe])
+        spacing_quality = _bar_spacing(df["__epoch"], timeframe)
         gap_after_last_bar: Optional[Dict[str, Any]] = None
         if incomplete_candles_skipped and not historical_bounds_requested and len(last_opens) == 2:
             if source_epochs[-1] == last_opens[0]:
@@ -2126,9 +2128,7 @@ def fetch_candles(  # noqa: C901
         thinned = simplify_meta is not None and len(df) < original_rows and "__epoch" in df
         if thinned:
             source_spacing_quality = spacing_quality
-            spacing_quality = _bar_spacing(
-                df["__epoch"], simplify_meta.get("bucket_seconds", TIMEFRAME_SECONDS[timeframe]),
-            )
+            spacing_quality = _bar_spacing(df["__epoch"], timeframe, simplify_meta.get("bucket_seconds"))
             spacing_quality["spacing_complete"] = spacing_quality["spacing_matches_timeframe"] is True
             spacing_quality["session_gap_count"] = len(session_gaps)
             if not spacing_quality["spacing_complete"]:
