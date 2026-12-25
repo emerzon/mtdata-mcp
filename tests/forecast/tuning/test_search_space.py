@@ -16,6 +16,7 @@ from mtdata.forecast.forecast_registry import (
     get_available_forecast_methods,
     is_slow_method,
 )
+from mtdata.forecast.series_traits import default_seasonality
 from mtdata.forecast.tuning_space import (
     Choices,
     Range,
@@ -62,6 +63,13 @@ def test_every_default_search_can_change_a_forecast_of_prices():
     ]
     assert without_effect == []
     assert sum(map(bool, spaces.values())) > 15
+
+
+@pytest.mark.parametrize("timeframe", ["M15", "M30", "H1", "H2", "H3", "H4", "D1"])
+def test_waves_are_tried_that_repeat_every_day_or_every_week(timeframe):
+    # At even distances from 8 to 96 bars, 22 and 27 were tried on H1, but not 24.
+    tried = [settings["seasonality"] for settings in SettingsSearch(default_space("fourier_ols", "price"), SearchPlan(10))]
+    assert default_seasonality(timeframe) in tried
 
 
 @pytest.mark.parametrize("method", ["naive", "drift", "theta", "ensemble", "ets", "sf_ets", "sf_autoets", "skt_autoets", "sf_holt"])

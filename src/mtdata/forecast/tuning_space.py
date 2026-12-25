@@ -88,7 +88,9 @@ _CONTEXT: Space = {"context_length": _whole(250, 4000, log=True)}
 _ARMA: Space = {"p": _whole(0, 2), "d": _whole(0, 1), "q": _whole(0, 2)}
 
 _PRICE_SPACES: Dict[str, Space] = {
-    "fourier_ols": {"seasonality": _whole(8, 96)},
+    # A day of bars from M15 to H4, and a week on D1. In 126 searches on 13 markets, the best of these had errors 0.9% above
+    # those of the default setting later on. The best of 20 at even distances, which missed the day on H1, had 1.7%.
+    "fourier_ols": {"seasonality": Choices((5, 6, 8, 12, 24, 48, 96))},
     "seasonal_naive": {"seasonality": _whole(2, 96)},
     "ses": {"alpha": Range(0.05, 1.0)},
     # The default is that the trend fades out.

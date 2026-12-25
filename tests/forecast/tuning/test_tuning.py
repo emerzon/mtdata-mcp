@@ -178,9 +178,9 @@ def test_one_slow_setting_is_enough_for_fewer_test_points(monkeypatch, season, p
 
 def test_methods_are_chosen_automatically(monkeypatch):
     rising(monkeypatch)
-    answer = tune(methods=None, n_trials=2, steps=4)
+    answer = tune(methods=None, n_trials=7, steps=4)
     assert set(answer["params_per_method"]) == {"fourier_ols", "holt", "ses", "theta"}
-    assert answer["tuning_plan"]["settings_tried"] == {"fourier_ols": 2, "holt": 1, "ses": 2, "theta": 0}
+    assert answer["tuning_plan"]["settings_tried"] == {"fourier_ols": 7, "holt": 1, "ses": 7, "theta": 0}
     assert answer["tuning_plan"]["chosen_automatically"][:2] == ["methods", "search_space"]
 
 

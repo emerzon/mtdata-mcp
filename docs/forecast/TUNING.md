@@ -151,7 +151,7 @@ on 15 markets, no tuned method was reliably better than `adaptive`.
 
 | Method | Settings |
 |--------|----------|
-| `fourier_ols` | `seasonality` from 8 to 96 bars |
+| `fourier_ols` | `seasonality` of 5, 6, 8, 12, 24, 48 or 96 bars: a day on charts from 15 minutes to four hours, and a week on daily ones |
 | `seasonal_naive` | `seasonality` from 2 to 96 bars |
 | `ses` | `alpha` from 0.05 to 1 |
 | `holt` | `damped=false` |
