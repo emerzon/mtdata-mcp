@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import math
 import time as _stdlib_time
+from contextlib import suppress
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Collection, Dict, List, Optional, Union
 
 from ...bootstrap.settings import trade_guardrails_config
 from ...shared.trade_limits import TradeLimits
@@ -34,8 +35,11 @@ from .safety import (
 )
 from .time import ExpirationValue
 
-# The lists of the terminal follow the broker with a delay, so new values are looked for during one second.
+# The lists of the terminal follow the broker with a delay, so new values are looked for during one second. A fill, a stop
+# or a target takes the broker 0.25 to 0.5 s, in which it refuses every change.
 _LOOKS = (0.0, 0.05, 0.15, 0.3, 0.5)
+_GONE_OR_BUSY = {10013, 10029, 10035, 10036}  # INVALID, FROZEN, INVALID_ORDER, POSITION_CLOSED
+_WRONG_PRICE = {10015, 10016}  # INVALID_PRICE, INVALID_STOPS: the terminal compares prices that stay, too.
 _NOUNS = {"positions": "position", "orders": "pending order"}
 
 
@@ -54,6 +58,11 @@ class _Change:
     @property
     def name(self) -> str:
         return f"{_NOUNS[self.kind]} {self.row.ticket}"
+
+    @property
+    def wanted(self) -> List[str]:
+        """The names of the values that this request changes. All others go out as they were read."""
+        return [name for name in self.after if not self.same(self.before, self.after, name)]
 
     def entry(self, values: Dict[str, Any]) -> Optional[float]:
         """Where a loss up to the stop is counted from: the present price, or the entry of a pending order."""
@@ -97,27 +106,104 @@ def _modify(
     if connection_error is not None:
         return connection_error
     try:
-        change = _prepare(mt5, kind, ticket, **wanted)
+        for _attempt in range(3):
+            change = _prepare(mt5, kind, ticket, **wanted)
+            answer = _check(mt5, change, dry_run)
+            if answer is not None:
+                return answer
+            if _is_as_read(mt5, change):
+                break
+        else:
+            return {
+                "success": False, "error": f"Another program keeps changing {change.name}. Nothing was sent.",
+                "error_code": "order_changed" if kind == "orders" else "position_changed", "ticket": change.row.ticket,
+                "remediation": "Try again in a moment.", "retryable": True,
+            }
     except EndCall as end:
         return end.answer
-    plan = change.plan
-    if not plan.problems and all(change.same(change.before, change.after, name) for name in change.after):
+    reply, last_error = send_order_once(mt5, _request(mt5, change))
+    return _outcome(mt5, change, reply, last_error)
+
+
+def _check(mt5: Any, change: _Change, dry_run: bool) -> Optional[Dict[str, Any]]:
+    """The answer if the change does not go out: the preview, what speaks against it, or that there is nothing to do."""
+    plan, row = change.plan, change.row
+    if not plan.problems and not change.wanted:
         return {
-            "success": True, "no_change": True, "no_action": True, "ticket": change.row.ticket,
+            "success": True, "no_change": True, "no_action": True, "ticket": row.ticket,
             "message": f"Nothing was sent: {change.name} is like that already.",
         }
     if dry_run and (problem := common.terminal_problem(mt5)):
         plan.refuse(problem["error_code"], problem["error"], problem["remediation"])
     _check_guardrails(mt5, change)
     # The price can move while the limits are checked, so this comes last.
-    present = {"price": change.before["price"]} if kind == "orders" else change.before
-    prepare.check_change(plan, present, mt5.symbol_info_tick(change.row.symbol))
+    tick = mt5.symbol_info_tick(row.symbol)
+    if reached := _reached(change, tick, change.before.keys() - set(change.wanted)):
+        plan.refuse(*reached)
+    else:
+        prepare.check_change(plan, {"price": change.before["price"]} if change.kind == "orders" else change.before, tick)
     if plan.problems:
-        return {**prepare.refusal(plan.problems), "ticket": change.row.ticket, "symbol": plan.symbol}
+        return {**prepare.refusal(plan.problems), "ticket": row.ticket, "symbol": plan.symbol}
     if dry_run:
         return {"success": True, "blockers": [], "message": "Nothing was sent.", **_describe(mt5, change, change.after)}
-    reply, last_error = send_order_once(mt5, _request(mt5, change))
-    return _outcome(mt5, change, reply, last_error)
+    return None
+
+
+def _is_as_read(mt5: Any, change: _Change) -> bool:
+    """Look again right before the send: a request also sets what it does not change, so it could undo what others did.
+
+    A stop limit order that was triggered meanwhile ends the call, because its price is its limit then.
+    """
+    row = find_open(mt5, change.kind, change.row.ticket, purpose=f"change {change.name}")
+    if row is None:
+        return False
+    if change.kind == "orders" and row.type != change.row.type:
+        raise EndCall({
+            "success": False, "error": f"{_as_limit_order(row)} Nothing was sent.", "error_code": "order_changed",
+            "ticket": row.ticket, "symbol": row.symbol,
+            "remediation": "Its price is its limit from now on. Send the change again if you still want it.",
+        })
+    if change.kind == "orders" and _remaining_volume(row) != change.volume:
+        return False
+    now = _values(change.kind, row)
+    return row.type == change.row.type and all(change.same(now, change.before, name) for name in now)
+
+
+def _as_limit_order(row: Any) -> str:
+    kind = validation.order_type_name(row.type)
+    return f"Order {row.ticket} is a {kind} at {row.price_open} now, because its trigger was reached."
+
+
+def _reached(
+    change: _Change, tick: Any, names: Collection[str], *, refused: bool = False,
+) -> Optional[tuple[str, str, str]]:
+    """Code, text and remedy if the market has reached one of the prices that the ticket has now.
+
+    The broker is acting on it then, and takes no change. ``names`` are the prices to look at.
+    """
+    plan, sign = change.plan, 1 if change.side == "BUY" else -1
+    quote = positive_quote_value(dict(zip(("bid", "ask"), validation._tick_bid_ask(tick)))[plan.quote_side])
+    tolerance = prepare._tolerance(plan)
+    for name in ("price",) if change.kind == "orders" else ("stop_loss", "take_profit"):
+        value = change.before[name]
+        if quote is None or value is None or name not in names:
+            continue
+        rises_to_it = name == "take_profit" or name == "price" and "STOP" in plan.order_type  # for a BUY
+        beyond = sign * (quote - value) * (1 if rises_to_it else -1)
+        # An entry exactly at the market can wait for another quote. If the broker has refused the change, it does not.
+        if beyond < -tolerance or name == "price" and not refused and beyond <= tolerance:
+            continue
+        text = f"The market has reached the {name.replace('_', ' ')} {value} of {change.name}, so"
+        if change.kind == "positions":
+            return "position_being_closed", f"{text} the broker is closing it now.", "Look at trade_get_open in a moment."
+        if limit := change.before["stop_limit_price"]:
+            return "order_being_triggered", f"{text} it is becoming a {change.side}_LIMIT order at {limit} now.", (
+                "Look at trade_get_pending in a moment."
+            )
+        return "order_being_filled", f"{text} the broker is filling it now.", (
+            "Look at trade_get_open in a moment. trade_modify changes the stop and target of the position, too."
+        )
+    return None
 
 
 # --- the change
@@ -239,10 +325,8 @@ def _describe(mt5: Any, change: _Change, after: Dict[str, Any]) -> Dict[str, Any
     out["side" if change.kind == "positions" else "order_type"] = change.plan.order_type
     out["volume"] = change.volume
     for name in after:
-        old, new = before[name], after[name]
-        if name == "expiration":
-            old, new = (_end_in_words(mt5, *value) for value in (old, new))
-        if change.same(before, after, name):
+        old, new = (_in_words(mt5, name, values[name]) for values in (before, after))
+        if name not in change.wanted or change.same(before, after, name):
             out.update({name: new} if new is not None else {})
         else:
             out.update({f"previous_{name}": old, f"new_{name}": new})
@@ -274,7 +358,11 @@ def _describe(mt5: Any, change: _Change, after: Dict[str, Any]) -> Dict[str, Any
     return {**out, "warnings": warnings} if warnings else out
 
 
-def _end_in_words(mt5: Any, kind: int, ends: int) -> str:
+def _in_words(mt5: Any, name: str, value: Any) -> Any:
+    """A price as it is, and the end of an order as a time, DAY or GTC."""
+    if name != "expiration":
+        return value
+    kind, ends = value
     if ends:
         return format_epoch_utc(ends)
     return "DAY" if kind == validation._safe_int_attr(mt5, "ORDER_TIME_DAY", 1) else "GTC"
@@ -317,7 +405,7 @@ def _outcome(mt5: Any, change: _Change, reply: Any, last_error: Any) -> Dict[str
         code = exact_integer(getattr(reply, "retcode", None))
     except ValueError:
         code = None
-    text, ticket = getattr(reply, "comment", None), change.row.ticket
+    text, ticket, plan = getattr(reply, "comment", None), change.row.ticket, change.plan
     said = {name: value for name, value in {
         "retcode": code, "retcode_name": None if code is None else mt5.retcode_name(code), "broker_message": text or None,
         "mt5_request_id": getattr(reply, "request_id", None),
@@ -331,26 +419,53 @@ def _outcome(mt5: Any, change: _Change, reply: Any, last_error: Any) -> Dict[str
     unclear = reply is None or validation._ambiguous_trade_retcode(mt5, code)
     unchanged = code == validation._safe_int_attr(mt5, "TRADE_RETCODE_NO_CHANGES", 10025)
     refused = not (unclear or unchanged or validation._retcode_is_accepted(mt5, code))
-    shown = _look(mt5, change, once=refused)
-    head = {"success": True, "order_sent": True}
-    if shown == {}:
-        return {
-            "success": False, "order_sent": True, "ticket": ticket,
-            "error_code": "position_closed" if change.kind == "positions" else "order_gone",
-            "error": f"There is nothing left to change: {change.name} is gone.",
-            "remediation": "trade_get_open and trade_history show what became of it.", **said,
-        }
+    tail = {"order_sent": True, "ticket": ticket, "symbol": plan.symbol, **said}
+    reached = _reached_now(mt5, change) if refused else None
+    readable, row = _look(
+        mt5, change, until_new=not refused, once=refused and code not in _GONE_OR_BUSY and not (code in _WRONG_PRICE and reached),
+    )
+    if readable and row is None:  # trade_modify says what has become of it.
+        scope = "positions" if change.kind == "positions" else "pending_orders"
+        return {**validation.ticket_not_found_error(ticket, checked_scopes=[scope]), **tail}
+    if row is not None and change.kind == "orders" and row.type != change.row.type:
+        limit = change.after["stop_limit_price"]
+        problem: Dict[str, Any] = {"success": False, "error": _as_limit_order(row), "error_code": "order_changed"}
+        if refused:
+            return {**problem, "remediation": "Its price is its limit from now on. Look at trade_get_pending.", **tail}
+        if not change.same(_values(change.kind, row), {"price": limit}, "price"):
+            problem["error"] += f" The change came at that moment, so its limit stands at the old trigger instead of {limit}."
+            problem["remediation"] = f"Put it back with trade_modify --ticket {ticket} --price {limit} --dry-run false."
+            return {**problem, **tail}
+        plan.warn("order_triggered", _as_limit_order(row))
+        plan.order_type = validation.order_type_name(row.type)
+        for values in (change.before, change.after):
+            values.update(price=values["stop_limit_price"], stop_limit_price=None)
     if refused:
-        return {**explain_refusal(code, text, f"change {change.name}"), "ticket": ticket, "symbol": change.plan.symbol, **said}
-    if shown is not None and all(change.same(shown, change.after, name) for name in change.after):
+        reached = reached or _reached_now(mt5, change)
+        if reached and code in _GONE_OR_BUSY | _WRONG_PRICE:
+            return {
+                "success": False, "error_code": reached[0], "error": reached[1], "remediation": reached[2],
+                "order_accepted": False, **tail,
+            }
+        return {**explain_refusal(code, text, f"change {change.name}"), **tail}
+
+    head = {"success": True, "order_sent": True}
+    shown, wanted = None if row is None else _values(change.kind, row), change.wanted
+    others = {
+        name: (_in_words(mt5, name, shown[name]), _in_words(mt5, name, change.after[name])) for name in shown or ()
+        if name not in wanted and not change.same(shown, change.before, name)
+    }
+    if others:
+        plan.warn("changed_by_others", f"Another program has changed {change.name} meanwhile: " + ", ".join(
+            f"{name} is {now or 'gone'}{f', not {before}' if before else ''}" for name, (now, before) in others.items()
+        ) + ".")
+    if shown is not None and all(change.same(shown, change.after, name) for name in wanted):
         out = {**head, **_describe(mt5, change, shown), "verification_status": "verified", **said}
         return {**out, "no_change": True} if unchanged else out
-    wanted = [name for name in change.after if not change.same(change.before, change.after, name)]
-    # Somebody else can have changed what this request leaves alone. That says nothing about it.
     moved = shown is not None and any(not change.same(shown, change.before, name) for name in wanted)
     if unclear or unchanged and not moved:
         seen = "cannot be read now" if shown is None else "does not show the change"
-        problem: Dict[str, Any] = {
+        problem = {
             "error_code": "change_not_applied",
             "error": f"The broker says that there is nothing to change, but {change.name} {seen}.",
         }
@@ -362,14 +477,26 @@ def _outcome(mt5: Any, change: _Change, reply: Any, last_error: Any) -> Dict[str
             }
             if not validation._is_success_last_error(last_error):
                 problem["last_error"] = last_error
-        return {"success": False, **problem, "order_sent": True, "ticket": ticket, "symbol": change.plan.symbol, **said}
+        return {"success": False, **problem, **tail}
+    if others and not moved:
+        # Requests set all values of a ticket. The other program had read it before this change, and has undone it.
+        now = {name: _in_words(mt5, name, value) for name, value in shown.items()}
+        lost = ", ".join(f"{name} is {now[name]}, not {_in_words(mt5, name, change.after[name])}" for name in wanted)
+        return {
+            "success": False, "error_code": "change_overwritten",
+            "error": f"Another program changed {change.name} at the same moment, and this change is lost: {lost}.",
+            "remediation": "Send it again if you still want it.", **tail,
+            **{name: value for name, value in now.items() if value is not None},
+        }
     if moved:
         out = {**head, **_describe(mt5, change, shown), "verification_status": "verified", "broker_adjusted": True, **said}
         out.update({
-            f"requested_{name}": _end_in_words(mt5, *change.after[name]) if name == "expiration" else change.after[name]
-            for name in shown if not change.same(shown, change.after, name)
+            f"requested_{name}": _in_words(mt5, name, change.after[name])
+            for name in wanted if not change.same(shown, change.after, name)
         })
-        note = "broker_adjusted", "The broker has set other values than the ones that were asked for."
+        note = "broker_adjusted", (
+            "The broker has set other values than the ones that were asked for, or another program has changed them since."
+        )
     else:
         out = {**head, **_describe(mt5, change, change.after), "verification_status": "pending", **said}
         note = "change_not_visible_yet", (
@@ -379,25 +506,32 @@ def _outcome(mt5: Any, change: _Change, reply: Any, last_error: Any) -> Dict[str
     return out
 
 
-def _look(mt5: Any, change: _Change, *, once: bool) -> Optional[Dict[str, Any]]:
-    """The values that the terminal shows, as soon as they are the new ones, or after a second if not only ``once``.
+def _reached_now(mt5: Any, change: _Change) -> Optional[tuple[str, str, str]]:
+    with suppress(Exception):  # The request is out. Nothing may keep its answer from the user now.
+        return _reached(change, mt5.symbol_info_tick(change.plan.symbol), change.before, refused=True)
+    return None
 
-    Empty if the position or order is gone, None if the list cannot be read.
+
+def _look(mt5: Any, change: _Change, *, until_new: bool, once: bool) -> tuple[bool, Any]:
+    """Whether the terminal could be read, and the ticket as it shows it, or None if that is gone.
+
+    Unless it shall look only ``once``, it looks for up to a second until the ticket is gone or has another type, or
+    ``until_new`` values show up that were asked for.
     """
-    shown: Optional[Dict[str, Any]] = None
+    row = None
     for wait in _LOOKS[:1] if once else _LOOKS:
         if wait:
             _stdlib_time.sleep(wait)
         try:
             row = find_open(mt5, change.kind, change.row.ticket, purpose=f"tell what {change.name} looks like now")
         except BookUnavailable:
-            return None
-        if row is None:
-            return {}
-        shown = _values(change.kind, row)
-        if all(change.same(shown, change.after, name) for name in change.after):
+            return False, None
+        if row is None or row.type != change.row.type:
             break
-    return shown
+        shown = _values(change.kind, row)
+        if until_new and all(change.same(shown, change.after, name) for name in change.wanted):
+            break
+    return True, row
 
 
 # --- guardrails

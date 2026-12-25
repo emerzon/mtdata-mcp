@@ -348,8 +348,27 @@ mtdata looks for the new values for up to a second:
 
 If there is nothing to change any more, `error_code` says why: `position_closed` (for
 example at its stop, with the time), `order_already_filled` (the order has become a
-position), or `order_gone`. `ticket_not_found` means that the terminal knows no such ticket,
-also not from the past.
+position; the answer shows its stop), or `order_gone`. `ticket_not_found` means that the
+terminal knows no such ticket, also not from the past.
+
+**At the moment of a fill or a stop.** The broker needs a quarter to half a second to fill
+an order, or to close a position at its stop or target, and takes no change in that time.
+mtdata looks for up to a second how it ends. If the market has reached a price that you do
+not change, nothing is sent, and `error_code` says so at once: `order_being_filled`,
+`order_being_triggered` (a stop-limit order), or `position_being_closed`. Look at the
+position or order again in a moment.
+
+**When somebody else changes the same ticket.** Each request sets all values of a ticket,
+not only the one that you name. So mtdata reads the ticket again right before the request,
+and keeps what others have set by then. Three answers tell of a change that was even
+closer to yours:
+
+- The warning `changed_by_others`: yours is in place, and somebody has changed another value.
+- `error_code=change_overwritten`: the other program has put back the old value, so yours is
+  lost. The answer shows what the ticket has now. Send yours again if you still want it.
+- `error_code=order_changed`: a stop-limit order has reached its trigger, and its price is its
+  limit from then on. If your change came at just that moment, the limit can stand at the old
+  trigger; `remediation` has the command that puts it back.
 
 If MetaTrader does not hand out its positions or orders, mtdata reads them two more
 times and then answers `positions_snapshot_unavailable` or `orders_snapshot_unavailable`.

@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import time
+from contextlib import suppress
 from typing import Any, Callable, Dict, Optional
 
 from mtdata.core.trading import validation
-from mtdata.core.trading.book import EndCall
+from mtdata.core.trading.book import EndCall, find_open
 from mtdata.core.trading.idempotency import TradeIdempotencyStoreProtocol
 from mtdata.core.trading.requests import TradeModifyRequest
 from mtdata.core.trading.use_cases.common import (
@@ -21,6 +22,7 @@ from mtdata.shared.execution_logging import (
     log_operation_finish,
     log_operation_start,
 )
+from mtdata.utils.quote import positive_quote_value
 
 # What the broker has answered. After a success only detail=full shows it.
 _REPLY_FIELDS = ("retcode", "retcode_name", "broker_message", "mt5_request_id")
@@ -163,9 +165,6 @@ def _modify(
             }
         )
 
-    price_val = request.price
-    resolved_sl = 0.0 if request.clear_stop_loss else request.stop_loss
-    resolved_tp = 0.0 if request.clear_take_profit else request.take_profit
     try:
         _, expiration_specified = normalize_pending_expiration(request.expiration)
     except (TypeError, ValueError) as ex:
@@ -179,60 +178,70 @@ def _modify(
             }
         )
 
-    if (
-        price_val is not None
-        or request.stop_limit_price is not None
-        or expiration_specified
-    ):
-        result = modify_pending_order(
-            ticket=request.ticket,
-            price=price_val,
-            stop_limit_price=request.stop_limit_price,
-            stop_loss=resolved_sl,
-            take_profit=resolved_tp,
-            expiration=request.expiration,
-            dry_run=bool(request.dry_run),
+    def change(kind: str) -> Dict[str, Any]:
+        values = {
+            "ticket": request.ticket, "dry_run": bool(request.dry_run),
+            "stop_loss": 0.0 if request.clear_stop_loss else request.stop_loss,
+            "take_profit": 0.0 if request.clear_take_profit else request.take_profit,
+        }
+        if kind == "positions":
+            return modify_position(**values)
+        return modify_pending_order(
+            **values, price=request.price, stop_limit_price=request.stop_limit_price, expiration=request.expiration,
         )
-        if validation.is_ticket_not_found(result):
-            result = _what_became_of_it(result, "orders", explain_missing)
-        return _finish(result, pending=True)
 
-    position_result = modify_position(
-        ticket=request.ticket,
-        stop_loss=resolved_sl,
-        take_profit=resolved_tp,
-        dry_run=bool(request.dry_run),
-    )
-    unreadable = position_result.get("error_code") == "positions_snapshot_unavailable"
-    if unreadable or validation.is_ticket_not_found(position_result):
-        pending_result = modify_pending_order(
-            ticket=request.ticket,
-            price=None,
-            stop_limit_price=request.stop_limit_price,
-            stop_loss=resolved_sl,
-            take_profit=resolved_tp,
-            expiration=None,
-            dry_run=bool(request.dry_run),
-        )
-        if validation.is_ticket_not_found(pending_result):
-            pending_result = _what_became_of_it(position_result, "positions", explain_missing)
-        return _finish(pending_result, pending=True)
-    return _finish(position_result, pending=False)
+    only_for_orders = request.price is not None or request.stop_limit_price is not None or expiration_specified
+    kind = "orders" if only_for_orders else "positions"
+    result = change(kind)
+    unreadable = result.get("error_code") == "positions_snapshot_unavailable"
+    if kind == "positions" and (unreadable or _is_unknown(result)):
+        order = change("orders")
+        if not _is_unknown(order):
+            kind, result = "orders", order
+        elif not unreadable:
+            result = change(kind)  # The order can have become a position between the two looks.
+    if validation.is_ticket_not_found(result) or unreadable and kind == "positions":
+        result = _what_became_of_it(result, kind, explain_missing, gateway)
+    return _finish(result, pending=kind == "orders")
+
+
+def _is_unknown(result: Dict[str, Any]) -> bool:
+    """Whether there was no such ticket from the start. One that went away while the change was sent has order_sent."""
+    return validation.is_ticket_not_found(result) and not result.get("order_sent")
 
 
 def _what_became_of_it(
-    answer: Dict[str, Any], kind: str, explain_missing: Optional[Callable[[str], Dict[str, Any]]],
+    answer: Dict[str, Any], kind: str, explain_missing: Optional[Callable[[str], Dict[str, Any]]], gateway: Any,
 ) -> Dict[str, Any]:
     """Say why there is nothing to change: closed, cancelled, filled, or never known."""
+    sent = {name: answer[name] for name in ("order_sent", *_REPLY_FIELDS) if name in answer}
     try:
-        answer = explain_missing(kind) if explain_missing else answer
+        found = explain_missing(kind) if explain_missing else answer
     except EndCall as end:
-        return end.answer
-    if answer.get("success") is True:  # It ended, which is fine for a close, but not for a change.
-        return {
-            "success": False, "error": answer["message"], "ticket": answer["ticket"],
-            "error_code": "position_closed" if answer["result"] == "already_closed" else "order_gone",
+        found = end.answer
+    if found.get("success") is True:  # It ended, which is fine for a close, but not for a change.
+        text = found["message"]
+        found = {
+            "success": False, "ticket": found["ticket"],
+            "error": f"{text.removesuffix(' Nothing was sent.')} The change came too late." if sent else text,
+            "error_code": "position_closed" if found["result"] == "already_closed" else "order_gone",
         }
-    if kind == "orders" and answer.get("error_code") == "order_already_filled":
-        answer = {**answer, "remediation": "Of a position, only stop_loss and take_profit can be changed."}
-    return answer
+    elif sent and validation.is_ticket_not_found(found):  # It was there a moment ago, but the history does not have it yet.
+        name = f"{'position' if kind == 'positions' else 'pending order'} {found['ticket']}"
+        found = {
+            "success": False, "ticket": found["ticket"], "error": f"There is nothing left to change: {name} is gone.",
+            "error_code": "position_closed" if kind == "positions" else "order_gone",
+            "remediation": "trade_get_open and trade_history show what became of it.",
+        }
+    elif kind == "orders" and found.get("error_code") == "order_already_filled":
+        found = {**found, "remediation": "Of a position, only stop_loss and take_profit can be changed."}
+        with suppress(EndCall):
+            position = find_open(gateway, "positions", found["ticket"], purpose="show its levels", by_identifier=True)
+            if position is not None:
+                stop = positive_quote_value(position.sl)
+                found.update(
+                    error=f"{found['error']} {f'Its stop loss is {stop}' if stop else 'It has no stop loss'}.",
+                    stop_loss=stop, take_profit=positive_quote_value(position.tp),
+                    remediation=f"{found['remediation']} Its ticket is {position.ticket}.",
+                )
+    return {**found, **sent}

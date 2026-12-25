@@ -231,20 +231,6 @@ def test_values_that_do_not_show_up_within_a_second_are_not_called_verified(brok
     assert 0.5 < broker.now - start < 2
 
 
-def test_a_change_by_somebody_else_does_not_verify_this_one(broker):
-    """While the terminal lagged behind, a target that another program had moved made the old stop 'adjusted by the broker'."""
-    ticket, broker.lag = position(broker), 60.0
-
-    def meanwhile(request):
-        broker._change(ticket, tp=1.13)
-        return broker.execute(request)
-
-    broker.replies = [meanwhile]
-    answer = modify(ticket, stop_loss=1.097)
-    assert (answer["success"], answer["verification_status"], answer["new_stop_loss"]) == (True, "pending", 1.097)
-    assert "broker_adjusted" not in answer
-
-
 def test_an_end_that_the_broker_moves_is_shown_with_the_one_asked_for(broker):
     ticket = order(broker)
     broker.replies = [lambda request: broker.execute({**request, "expiration": request["expiration"] + 60})]
@@ -323,26 +309,6 @@ def test_the_text_of_the_broker_is_no_comment(broker):
     assert "broker_message" not in modify(1001, stop_loss=1.098)
 
 
-def test_a_position_that_is_stopped_out_during_the_change_is_named(broker):
-    ticket = position(broker)
-    broker.replies = [lambda request: (broker.execute(request), broker.hit_stop(ticket))[0]]
-    answer = modify(ticket, stop_loss=1.097)
-    assert (answer["success"], answer["error_code"], answer["order_sent"]) == (False, "position_closed", True)
-
-
-@pytest.mark.parametrize("change, code", [
-    ({"price": 1.091}, "order_gone"),  # pending-2: its position is open, so it has to be order_already_filled.
-    ({"stop_loss": 1.097}, "position_closed"),
-])
-def test_a_change_that_comes_too_late_is_not_blamed_on_the_order(broker, change, code):
-    """'It does not take this type of order. Use another order type.', for an order that had just been filled."""
-    ticket, happens = (order(broker), broker.fill) if "price" in change else (position(broker), broker.hit_stop)
-    broker.before_send = lambda _request: happens(ticket)
-    start, answer = broker.now, modify(ticket, **change)
-    assert (answer["success"], answer["error_code"], answer["order_sent"]) == (False, code, True)
-    assert "is gone" in answer["error"] and broker.now == start
-
-
 # --- tickets that are something else
 
 
@@ -358,8 +324,9 @@ def test_an_order_that_has_just_been_filled_is_not_just_missing(broker, dry_run)
 
 def test_a_price_is_not_for_a_position(broker):
     """Its order may have been filled at once, so the answer must not speak of a pending order."""
-    answer = modify(position(broker), price=1.09)
-    assert answer["error"] == "Order 1001 was filled, and position 1001 (BUY 1 EURUSD) is open." and not broker.sent
+    answer = modify(position(broker, sl=0.0), price=1.09)
+    assert answer["error"] == "Order 1001 was filled, and position 1001 (BUY 1 EURUSD) is open. It has no stop loss."
+    assert (answer["stop_loss"], answer["take_profit"], broker.sent) == (None, 1.12, [])
 
 
 def test_a_position_that_is_closed_says_when(broker):

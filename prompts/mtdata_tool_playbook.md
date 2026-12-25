@@ -216,7 +216,9 @@ is the baseline risk warning for leveraged short-horizon operation.
   warnings `stop_widened` and `stop_removed` mean that more can be lost than
   before. After a live change, `verification_status=pending` means accepted but
   not visible yet: look again, and do not send it twice. `position_closed` and
-  `order_gone` mean that there is nothing left to change.
+  `order_gone` mean that there is nothing left to change. After
+  `order_already_filled` the position still has the old stop, and after
+  `change_overwritten` another program has undone the change: send it again.
 - `trade_close` closes positions, and cancels pending orders only with
   `target=pending`. `target=all_exposure` does both and reports success only if
   nothing in the scope is left; `positions_left` and `pending_orders_left` name
