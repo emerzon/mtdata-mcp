@@ -13,6 +13,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, NamedTuple, Optional
 
+from ...shared.request_context import cancelled_after_first_order
 from ...utils.coercion import exact_integer
 from ...utils.journal_costs import DEAL_MONEY_FIELDS, deal_net_pnl
 from ...utils.mt5 import ORDER_NOT_SENT, broker_now, broker_now_epoch
@@ -328,18 +329,27 @@ class Target:
 
 
 class Run:
-    """What the requests of one call share: whether it makes sense to go on."""
+    """What the requests of one call share: whether it makes sense to go on.
 
-    def __init__(self) -> None:
-        self.hopeless: Optional[Dict[str, Any]] = None
+    With ``may_stop``, the call ends when its client cancels it, and leaves the rest as it is.
+    """
+
+    def __init__(self, *, may_stop: bool = False) -> None:
+        self.may_stop = may_stop
+        self.ended: Optional[Dict[str, Any]] = None  # what to say about each target that is not tried any more
 
     def visit(self, targets: List[Target], send: Callable[[Target], Optional[int]]) -> None:
         """Act on one target after the other. What the broker refuses only for the moment gets another turn at the end."""
         waiting, refused_in_a_row, patience = deque(targets), 0, _PATIENCE
         while waiting:
             target = waiting.popleft()
-            if self.hopeless:
-                target.problem = {**self.hopeless, "error": f"Not tried after this answer: {self.hopeless['error']}"}
+            if self.may_stop and cancelled_after_first_order():
+                self.ended = {
+                    "error": "The client cancelled the call before that.", "error_code": "cancelled_by_client",
+                    "remediation": "Send the request again if you still want the rest of it.",
+                }
+            if self.ended:
+                target.problem = dict(self.ended)
                 continue
             target.tries += 1
             target.problem = {}
@@ -356,7 +366,7 @@ class Run:
                 if any(sent):
                     target.sent_at, target.unclear = target.sent_at or broker_now_epoch(), "unknown"
             if code in _HOPELESS:
-                self.hopeless = target.problem
+                self.ended = {**target.problem, "error": f"Not tried after this answer: {target.problem['error']}"}
             if code not in _BUSY or target.tries >= _MOST_TRIES or patience <= 0:
                 refused_in_a_row = 0
                 continue

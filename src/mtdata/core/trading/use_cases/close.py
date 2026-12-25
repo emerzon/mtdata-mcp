@@ -296,9 +296,10 @@ def _sum(values: Any) -> Optional[float]:
 
 
 def _live(mt5: Any, request: TradeCloseRequest, scope: Scope, history: Optional[HistoryLookup]) -> Dict[str, Any]:
-    full, run, notes = request.detail == "full", Run(), {}
+    full, notes = request.detail == "full", {}
     if request.target == "all_exposure":
-        return _flatten(mt5, request, scope, run, full)
+        return _flatten(mt5, request, scope, full)
+    run = Run(may_stop=True)
     kind = "orders" if request.target == "pending" else "positions"
     rows = closing.select(mt5, kind, scope, ticket=request.ticket, priority=request.close_priority, history=history)
     if not rows:
@@ -466,12 +467,14 @@ def _result(mt5: Any, target: Target, kind: str, full: bool) -> Dict[str, Any]:
     return out
 
 
-def _flatten(mt5: Any, request: TradeCloseRequest, scope: Scope, run: Run, full: bool) -> Dict[str, Any]:
+def _flatten(mt5: Any, request: TradeCloseRequest, scope: Scope, full: bool) -> Dict[str, Any]:
     """Cancel the orders, close the positions, and look at both lists again. Only this last look decides about success.
 
     The orders go first: one that is filled in the meantime is a position by the time the positions are read. What turns
-    up during the first round gets a second one.
+    up during the first round gets a second one. A client that cancels the call does not end this, because the orders that
+    are gone already may have protected the positions.
     """
+    run = Run()
     acted: Dict[str, List[Target]] = {"orders": [], "positions": []}
     left: Dict[str, List[int]] = {}
     unreadable: Dict[str, Dict[str, Any]] = {}

@@ -145,8 +145,8 @@ If yours gives up anyway:
 
 Up to 16 waits run at a time. A wait that its client has forgotten counts until it
 ends, at the latest eight days after the last request of that client over streamable
-HTTP. [Trading safety](TRADING_SAFETY.md#trade_place) says what becomes of an order
-whose client has given up.
+HTTP. [Trading safety](TRADING_SAFETY.md#trade_place) says what becomes of an order,
+and of a close of several positions, whose client has given up.
 
 ---
 

@@ -54,8 +54,8 @@ def called_by_mcp_client() -> bool:
 def confirm_first_order() -> None:
     """Call this right before a request goes to the broker. It raises if the client may have given up.
 
-    Only the first request of a call can be held back. Later ones repeat one that the broker refused, set the stop of
-    a position that is open already, or close it.
+    Only the first request of a call is held back here. Later ones repeat one that the broker refused, set the stop of
+    a position that is open already, or close it. A close of several asks cancelled_after_first_order before each.
     """
     call = _CLIENT_CALL.get()
     if call is None or call.reached_broker:
@@ -69,6 +69,12 @@ def confirm_first_order() -> None:
             "and by now the price may have moved."
         )
     call.reached_broker = True
+
+
+def cancelled_after_first_order() -> bool:
+    """Whether the client has cancelled the call since its first request went to the broker."""
+    call = _CLIENT_CALL.get()
+    return call is not None and call.reached_broker and call.cancelled.is_set()
 
 
 def pause(seconds: float) -> None:

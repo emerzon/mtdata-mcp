@@ -158,6 +158,43 @@ def test_a_filled_position_gets_its_stop_although_the_client_has_given_up(termin
     assert "does not know the outcome: success: true" in caplog.text
 
 
+@pytest.mark.parametrize("target, requests, left", [
+    ("positions", 1, "positions_left[2]: 70002,70003"), ("pending", 1, "pending_orders_left[1]: 71002"), ("all_exposure", 5, None),
+])
+def test_the_stop_button_ends_a_close_of_several(terminal, caplog, target, requests, left):
+    """All of them were closed after 'Request cancelled'. With all_exposure that is right: the orders that are cancelled
+    already may have protected the positions."""
+    terminal.positions.append(terminal.positions[1]._replace(ticket=70_003, identifier=70_003))
+    sent, cancelled = threading.Event(), threading.Event()
+
+    def reply(request):
+        sent.set()
+        assert cancelled.wait(10.0)
+        for name in ("positions", "orders"):
+            ticket = request.get("position", request.get("order"))
+            setattr(terminal, name, [row for row in getattr(terminal, name) if row.ticket != ticket])
+        return Result(10009, 0, 90_001, request.get("volume", 0.0), 1.0, 0.0, 0.0, "done", 1, 0, request)
+
+    terminal.reply = reply
+
+    async def user_presses_stop():
+        async with session() as client:
+            arguments = {"target": target, "close_all": True, "confirm_close_all": True, "dry_run": False}
+            close = asyncio.create_task(client.call_tool("trade_close", arguments))
+            assert await asyncio.to_thread(sent.wait, 10.0)
+            await cancel_last_request(client)
+            with pytest.raises(McpError, match="Request cancelled"):
+                await close
+            cancelled.set()
+
+    asyncio.run(user_presses_stop())
+
+    assert len(terminal.sent) == requests
+    assert "does not know the outcome: success: " + ("false" if left else "true") in caplog.text
+    if left:
+        assert left in caplog.text and "The client cancelled the call before" in caplog.text
+
+
 @pytest.mark.parametrize("arguments", [{"max_wait_seconds": 60}, {"timeframe": "D1"}])
 def test_a_wait_ends_when_its_client_cancels_it(arguments):
     """It held a thread until its end, and the server could not stop before."""
