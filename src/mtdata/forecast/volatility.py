@@ -790,9 +790,11 @@ def _estimate_har(request: _Request, inputs: _Inputs) -> _Estimate:
         raise _short_history(
             request, needed, count, "Use more days, a shorter horizon or a longer rv_timeframe.",
         )
-    forecast = har_forecast(inputs.typical_returns**2, ahead, per_day, settings["window_w"], settings["window_m"])
-    hour = max(1, min(3_600, request.seconds) // int(TIMEFRAME_SECONDS[inputs.timeframe]))
-    left = variance_left(inputs.typical_returns, hour)
+    seconds = int(TIMEFRAME_SECONDS[inputs.timeframe])
+    forecast = har_forecast(
+        inputs.typical_returns**2, ahead, 3_600 // seconds, per_day, settings["window_w"], settings["window_m"],
+    )
+    left = variance_left(inputs.typical_returns, max(1, min(3_600, request.seconds) // seconds))
     averages = [*(f"latest_{span}_bars" for span in forecast.spans), "all_bars"]
     evidence = _describe_inputs(
         request, inputs, count, operation="non_negative_regression_of_future_on_past_average_variances",

@@ -87,6 +87,14 @@ def test_days_limit_the_history(market):
     assert found == pytest.approx(1e-3 * math.sqrt(12), rel=0.2)
 
 
+@pytest.mark.parametrize(("short", "spans"), [("M5", (12, 84, 420, 1_848)), ("M15", (4, 28, 140, 616)), ("H1", (3, 7, 35, 154))])
+def test_the_last_hour_of_a_stock_is_an_hour(short, spans):
+    """It was a 24th of the bars of a day, which are 15 minutes of a stock."""
+    history = PriceHistory(140, session=(14, 21), weekends=False)
+    used = history.forecast(horizon=3, method="har_rv", symbol="TSLA.NAS", params={"rv_timeframe": short})["params_used"]
+    assert list(used["average_weights"])[:4] == [f"latest_{span}_bars" for span in spans]
+
+
 def test_a_later_start_shortens_the_history(market):
     result = market.forecast(horizon=2, method="har_rv", start="2024-02-15", params={"days": 90})
     assert result["data_window"]["start"] == "2024-02-15T00:00Z"

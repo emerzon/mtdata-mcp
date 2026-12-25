@@ -203,10 +203,12 @@ def har_bars_needed(horizon: int, per_day: int, month: int) -> int:
     return month * per_day + horizon + (_HAR_MIN_ROWS - 1) * max(1, per_day // 8)
 
 
-def har_forecast(variances: np.ndarray, horizon: int, per_day: int, week: int, month: int) -> HarForecast:
+def har_forecast(
+    variances: np.ndarray, horizon: int, per_hour: int, per_day: int, week: int, month: int,
+) -> HarForecast:
     """Average variance of the next ``horizon`` bars, mixed from recent and long averages.
 
-    The averages cover about an hour, a day, a week, a month and the whole history. Their
+    The averages cover an hour, but at least three bars, a day, a week, a month and the whole history. Their
     weights come from a regression on past stretches of the same length. They are not
     negative and add up to one, so the forecast stays between the averages it mixes.
     """
@@ -214,7 +216,7 @@ def har_forecast(variances: np.ndarray, horizon: int, per_day: int, week: int, m
 
     count, long_run = len(variances), float(np.mean(variances))
     total = np.concatenate(([0.0], np.cumsum(variances)))
-    spans = (max(3, per_day // 24), per_day, week * per_day, month * per_day)
+    spans = (max(3, per_hour), per_day, week * per_day, month * per_day)
 
     def averages(ends: np.ndarray) -> np.ndarray:
         recent = [(total[ends] - total[ends - span]) / span for span in spans]

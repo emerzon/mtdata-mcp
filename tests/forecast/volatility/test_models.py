@@ -128,7 +128,7 @@ def test_highest_average_of_neighbours(count, expected):
 
 
 def test_har_forecasts_a_steady_variance_exactly():
-    forecast = models.har_forecast(np.full(9_000, 2e-6), 12, 288, 5, 22)
+    forecast = models.har_forecast(np.full(9_000, 2e-6), 12, 12, 288, 5, 22)
     assert forecast.variance == pytest.approx(2e-6)
     assert forecast.spans == (12, 288, 1_440, 6_336)
 
@@ -137,7 +137,7 @@ def test_har_follows_lasting_changes_and_stays_between_its_averages():
     rng = np.random.default_rng(11)
     level = np.repeat(np.exp(rng.normal(0, 1, 60)), 3 * 288)
     level[-288:] = 9 * level.mean()
-    forecast = models.har_forecast(rng.normal(0, np.sqrt(level)) ** 2, 144, 288, 5, 22)
+    forecast = models.har_forecast(rng.normal(0, np.sqrt(level)) ** 2, 144, 12, 288, 5, 22)
     assert forecast.variance > 2 * forecast.averages[-1]
     assert forecast.averages.min() <= forecast.variance <= forecast.averages.max()
     assert forecast.weights.min() >= 0
@@ -146,7 +146,7 @@ def test_har_follows_lasting_changes_and_stays_between_its_averages():
 
 def test_har_bars_needed_are_enough_for_the_regression():
     needed = models.har_bars_needed(500, 288, 22)
-    assert len(models.har_forecast(np.ones(needed), 500, 288, 5, 22).design) == 40
+    assert len(models.har_forecast(np.ones(needed), 500, 12, 288, 5, 22).design) == 40
 
 
 def test_bid_ask_bounce_is_not_mistaken_for_volatility():
