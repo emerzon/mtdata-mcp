@@ -37,6 +37,26 @@ def test_an_order_that_is_filled_while_everything_is_closed_does_not_stay_open(b
     assert not broker.book and not broker.orders
 
 
+@pytest.mark.parametrize("what", ["position", "order"])
+def test_what_another_program_opens_in_the_meantime_has_to_go_as_well(broker, what):
+    broker.open(BUY, 0.1)
+
+    def meanwhile(request):
+        done = broker.execute(request)
+        if what == "position":
+            broker.open(SELL, 0.2, magic=777)
+        else:
+            broker.orders.append(late._replace(ticket=4711))
+        return done
+
+    place(order_type="BUY_LIMIT", price=1.09, stop_loss=1.08)
+    (late,) = broker.orders
+    broker.replies = [broker.execute, meanwhile]
+    answer = close(**EVERYTHING)
+    assert answer["success"] is True and not broker.book and not broker.orders
+    assert (answer["closed_count"], answer["cancelled_count"]) == ((2, 1) if what == "position" else (1, 2))
+
+
 def test_waiting_orders_are_cancelled_first(broker):
     broker.open(BUY, 0.1)
     wait_for(broker)

@@ -47,16 +47,15 @@ def test_a_broker_that_fills_at_its_own_price_needs_none(monkeypatch, mode):
 
 def test_a_quote_that_is_crossed_for_a_moment_is_read_again(monkeypatch):
     broker = Broker().add(trade_exemode=INSTANT, ask=1.0999).install(monkeypatch)
-    ticket, known, reads = broker.open(BUY, 0.1), broker.symbol_info_tick, []
+    ticket, known, start = broker.open(BUY, 0.1), broker.symbol_info_tick, broker.now
 
-    def second_time_right(name):
-        reads.append(name)
-        if len(reads) == 2:
+    def right_a_moment_later(name):
+        if broker.now > start:
             broker.quote(1.1, 1.1001)
         return known(name)
 
-    monkeypatch.setattr(broker, "symbol_info_tick", second_time_right)
-    assert close(ticket=ticket)["success"] is True
+    monkeypatch.setattr(broker, "symbol_info_tick", right_a_moment_later)
+    assert close(ticket=ticket)["success"] is True and broker.now - start < 0.5
 
 
 @pytest.mark.parametrize("last_quote", ["2026-12-22 13:59:46", "2026-12-22 13:55"])

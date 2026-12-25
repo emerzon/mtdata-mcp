@@ -112,12 +112,15 @@ def test_a_sum_that_misses_a_deal_says_so(broker, three, monkeypatch):
     assert (answer["success"], answer["net_pnl"]) == (True, None) and "trade_history will" in answer["net_pnl_note"]
 
 
-def test_nothing_more_is_sent_once_automatic_trading_is_switched_off(broker, three):
+@pytest.mark.parametrize("who, code, remedy", [
+    ("CLIENT", "autotrading_disabled", "Algo Trading"), ("SERVER", "autotrading_disabled_by_broker", "Ask the broker"),
+])
+def test_nothing_more_is_sent_once_automatic_trading_is_switched_off(broker, three, who, code, remedy):
     """Five requests went out, although the first refusal showed that none can work."""
-    broker.refuses = lambda _request: broker.TRADE_RETCODE_CLIENT_DISABLES_AT
+    broker.refuses = lambda _request: getattr(broker, f"TRADE_RETCODE_{who}_DISABLES_AT")
     answer = close(**EVERYTHING)
-    assert (answer["success"], answer["error_code"], len(broker.sent)) == (False, "autotrading_disabled", 1)
-    assert "Algo Trading" in answer["remediation"] and answer["positions_left"] == three
+    assert (answer["success"], answer["error_code"], len(broker.sent)) == (False, code, 1)
+    assert remedy in answer["remediation"] and answer["positions_left"] == three
     assert ["Not tried" in row["error"] for row in answer["results"]] == [False, True, True]
 
 
@@ -254,6 +257,13 @@ def test_a_cancel_without_a_clear_reply_is_settled_by_the_list(broker, waiting, 
 def test_a_busy_broker_gets_the_cancel_again(broker, waiting):
     broker.replies = [broker.TRADE_RETCODE_TOO_MANY_REQUESTS]
     assert close(target="pending", **EVERYTHING)["success"] is True and len(broker.sent) == 3
+
+
+def test_an_order_that_is_gone_is_not_cancelled_a_second_time(broker, waiting):
+    """'Request locked' can mean that an earlier request for the same order is being carried out."""
+    broker.replies = [lambda request: (broker.execute(request), broker.reply(broker.TRADE_RETCODE_LOCKED, request))[1]]
+    answer = close(target="pending", ticket=waiting[0])
+    assert (answer["success"], answer["result"], len(broker.sent)) == (True, "already_gone", 1)
 
 
 # --- trades of others

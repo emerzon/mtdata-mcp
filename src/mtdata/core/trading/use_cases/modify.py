@@ -210,10 +210,8 @@ def _modify(
             expiration=None,
             dry_run=bool(request.dry_run),
         )
-        if unreadable and validation.is_ticket_not_found(pending_result):
-            return _finish(position_result)  # Nobody knows whether the position exists.
         if validation.is_ticket_not_found(pending_result):
-            pending_result = _what_became_of_it(pending_result, "positions", explain_missing)
+            pending_result = _what_became_of_it(position_result, "positions", explain_missing)
         return _finish(pending_result, pending=True)
     return _finish(position_result, pending=False)
 

@@ -334,6 +334,35 @@ def test_a_position_that_is_gone_is_not_closed_a_second_time(broker):
     assert (answer["success"], len(broker.sent)) == (True, 1)
 
 
+@pytest.mark.parametrize("busy", ["TOO_MANY_REQUESTS", "REQUOTE"])
+def test_no_try_closes_more_than_what_is_left_of_the_position(broker, busy):
+    """On a netting account, the volume of the first try would have opened a position in the other direction."""
+    ticket = broker.open(BUY, 1.0)
+
+    def somebody_closes_a_part(request):
+        broker._change(ticket, volume=0.4)
+        return broker.reply(getattr(broker, f"TRADE_RETCODE_{busy}"), request)
+
+    broker.replies = [somebody_closes_a_part]
+    answer = close(ticket=ticket)
+    if busy == "REQUOTE":
+        assert (len(broker.sent), answer["error_code"], answer["position_volume_left"]) == (1, "position_changed", 0.4)
+    else:
+        assert [request["volume"] for request in broker.sent] == [1.0, 0.4]
+
+
+def test_a_failure_inside_mtdata_after_the_send_leaves_the_outcome_open(broker, monkeypatch):
+    def fails(*_args, **_more):
+        raise RuntimeError("strange reply")
+
+    monkeypatch.setattr(closing.validation, "_market_fill_observation", fails)
+    ticket = broker.open(BUY, 0.1)
+    broker.replies = [lambda request: broker.reply(broker.TRADE_RETCODE_DONE, request)]
+    answer = close(ticket=ticket)
+    assert (answer["success"], answer["result"], answer["ambiguous"]) == (False, "unknown", True)
+    assert len(broker.sent) == 1
+
+
 def test_a_single_failed_read_right_before_the_send_does_not_stop_a_close(broker, monkeypatch):
     known, reads = broker.positions_get, []
 
