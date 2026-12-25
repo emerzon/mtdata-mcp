@@ -9,8 +9,8 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from mtdata.core.trading import validation
-from mtdata.core.trading.book import order_end
 from mtdata.core.trading.requests import TradeGetOpenRequest, TradeGetPendingRequest
+from mtdata.core.trading.time import real_end
 from mtdata.core.trading.use_cases.common import (
     _epoch_series_to_utc_and_text,
     _sort_close_positions,
@@ -487,7 +487,7 @@ def _build_trade_get_pending_output(
                     return "GTC"
                 return "DAY" if code == day or label == "DAY" else None
             if 0 < epoch < 253402300800:
-                return fmt_time(order_end(code, float(epoch)))
+                return fmt_time(float(real_end(code, epoch)))
         except (ValueError, TypeError, OverflowError, OSError):
             pass
         return None
