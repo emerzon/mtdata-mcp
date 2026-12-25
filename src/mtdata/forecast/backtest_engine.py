@@ -52,6 +52,7 @@ from .forecast_validation import (
     remap_params_per_method,
 )
 from .gpu_runtime import cleanup_forecast_gpu_runtime, forecast_methods_may_use_gpu
+from .price_range import bars_for_range
 from .requests import validate_backtest_spacing
 from .volatility import (
     forecast_volatility,
@@ -353,7 +354,7 @@ def past_forecasts(setup: BacktestSetup, wanted: Iterable[Wanted]) -> Iterator[P
                 yield _VolatilityForecasts(setup, history)
         else:
             try:
-                training = max(_training_bars(setup, method, params) for method, params in wanted)
+                training = max(_known_bars(setup, method, params) for method, params in wanted)
             except ValueError as exc:
                 raise BacktestRefused({"error": str(exc)}) from exc
             yield _PriceForecasts(setup, _load_history(setup, training))
@@ -364,6 +365,12 @@ def past_forecasts(setup: BacktestSetup, wanted: Iterable[Wanted]) -> Iterator[P
 
 def _training_bars(setup: BacktestSetup, method: str, params: Params) -> int:
     return setup.lookback or default_training_bars(method, setup.horizon, setup.timeframe, params)
+
+
+def _known_bars(setup: BacktestSetup, method: str, params: Params) -> int:
+    """Bars that a forecast gets. Its range can reach further back than the method."""
+    training = _training_bars(setup, method, params)
+    return training if setup.ci_alpha is None else max(training, bars_for_range(TIMEFRAME_SECONDS[setup.timeframe]))
 
 
 class _PriceForecasts(PastForecasts):
@@ -393,8 +400,8 @@ class _PriceForecasts(PastForecasts):
 
     def _add(self, run: MethodRun, anchor: int, named: Dict[str, Any], method: str, params: Params) -> None:
         setup, history = self.setup, self.history
-        known = history.bars.iloc[max(0, anchor + 1 - _training_bars(setup, method, params)):anchor + 1]
-        named["training_bars_used"] = len(known)
+        known = history.bars.iloc[max(0, anchor + 1 - _known_bars(setup, method, params)):anchor + 1]
+        named["training_bars_used"] = min(len(known), _training_bars(setup, method, params))
         target = self._targets[anchor]
         if isinstance(target, Exception):
             raise target

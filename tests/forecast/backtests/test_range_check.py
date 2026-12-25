@@ -5,14 +5,15 @@ from unittest.mock import Mock
 import numpy as np
 import pytest
 
-from mtdata.forecast import forecast_engine
+from mtdata.forecast import backtest_engine, forecast_engine
 from mtdata.forecast.backtest_runs import MethodRun
 from mtdata.forecast.exceptions import ForecastError
+from mtdata.forecast.forecast import forecast
 from mtdata.forecast.range_check import check_range, corrected_range
 from mtdata.forecast.requests import ForecastConformalIntervalsRequest
 from mtdata.forecast.use_cases import run_forecast_conformal_intervals
 
-from ._market import at, hourly
+from ._market import Market, at, bars_from, hourly
 
 
 def _tests(misses, *, below=0.01, above=0.01):
@@ -146,6 +147,23 @@ def test_past_forecasts_end_before_the_new_one_starts(monkeypatch, settings, spa
     past, live = market.requests
     assert past["count"] == 1_000 + 29 * spacing + 12
     assert (past.get("end"), live["as_of"]) == (end, end)
+
+
+def test_past_ranges_are_those_that_a_forecast_would_have_shown(monkeypatch):
+    # The hours differ, and the method alone sees less than a week.
+    moves = np.random.default_rng(1).normal(0, 0.0002, 9_000) * (1 + 4 * (np.arange(9_000) // 12 % 24 == 14))
+    market = Market(monkeypatch, M5=bars_from(100 * np.exp(np.cumsum(moves)), step=300))
+    past = {}
+
+    def remember(**settings):
+        return past.setdefault(settings["as_of"], forecast(**settings))
+
+    monkeypatch.setattr(backtest_engine, "forecast", remember)
+    _live(monkeypatch, market, method="naive", timeframe="M5", steps=20)
+    for moment in list(past)[::6]:
+        alone = forecast_engine.forecast_engine("TEST", "M5", "naive", 12, as_of=moment, ci_alpha=0.1)
+        assert past[moment]["diagnostics"]["history_bars_used"] == alone["diagnostics"]["history_bars_used"] == 1_000
+        assert past[moment]["upper_price"] == pytest.approx(alone["upper_price"], rel=1e-9)
 
 
 def test_a_request_without_enough_history_is_refused(monkeypatch):

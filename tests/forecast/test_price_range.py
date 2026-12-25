@@ -1,5 +1,7 @@
 """The range around price and return forecasts, built from recent volatility."""
 
+from functools import partial
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -8,6 +10,9 @@ from mtdata.forecast import forecast_engine as engine
 from mtdata.forecast.forecast_registry import ForecastRegistry
 from mtdata.forecast.interface import ForecastMethod, ForecastResult
 from mtdata.forecast.price_range import FEWEST_BARS, expected_moves, half_width
+from mtdata.services.data_service import fetch_history_frame
+from mtdata.utils.time import format_epoch_utc
+from tests.analytics.strategies._broker import Broker, bars_from
 
 HOUR = 3600
 START = 1788220800  # a Tuesday, midnight
@@ -82,6 +87,51 @@ def test_the_range_knows_the_quiet_and_busy_hours():
     night = _forecast(frame.iloc[:24 * 29 + 1].reset_index(drop=True), quantity="return", horizon=20)
     width = np.array(night["upper_return"]) - np.array(night["lower_return"])
     assert width[8:14].min() > 2 * width[:6].max()
+
+
+FIVE_MINUTES, DAY = 300, 24 * HOUR
+MONDAY = START - DAY
+
+
+@pytest.fixture
+def ask(monkeypatch):
+    """Five weeks of M5 bars that move five times as much from 14:00 to 16:00, and jump over each weekend."""
+    opened = MONDAY + np.arange(5 * 7 * 288) * float(FIVE_MINUTES)
+    opened = opened[(opened - MONDAY) // DAY % 7 < 5]
+    moves = _noise(len(opened), 0.0001) * np.where(opened // HOUR % 24 // 2 == 7, 5, 1)
+    moves[np.flatnonzero(np.diff(opened) > FIVE_MINUTES) + 1] = 0.004 * np.array([1, -1, 1, -1])
+    bars = bars_from(100 * np.exp(np.cumsum(moves)), step=FIVE_MINUTES).assign(time=opened)
+    monkeypatch.setattr(engine, "_fetch_history", partial(fetch_history_frame, gateway=Broker(bars, digits=5)))
+
+    def forecast_from(day, hour, **settings):
+        """Forecast from this hour of the last week."""
+        now = format_epoch_utc(MONDAY + (28 + day) * DAY + hour * HOUR)
+        return engine.forecast_engine("TEST", "M5", "naive", 12, end=now, **{"ci_alpha": 0.1, **settings})
+
+    return forecast_from
+
+
+def _first_half_width(answer):
+    return np.log(answer["upper_price"][0] / answer["forecast_price"][0])
+
+
+@pytest.mark.parametrize("window, learned", [
+    ({}, 1_000), ({"lookback": 50}, 50), ({"start": format_epoch_utc(MONDAY + 32 * DAY)}, 120),
+])
+def test_the_range_knows_hours_and_weekends_that_the_method_has_not_seen(ask, window, learned):
+    friday = ask(4, 10, **window)
+    assert friday["diagnostics"]["history_bars_used"] == learned
+    assert "week" not in str(friday.get("warnings"))
+    # About 1.6 times the usual move of a bar.
+    quiet = _first_half_width(friday)
+    assert quiet == pytest.approx(1.6 * 0.0001, rel=0.35)
+    assert _first_half_width(ask(4, 14, **window)) == pytest.approx(5 * quiet, rel=0.35)
+    assert _first_half_width(ask(5, 0, **window)) > 0.004
+
+
+def test_a_history_of_less_than_a_week_is_named(ask):
+    assert ask(-22, 0)["warnings"] == ["With less than a week of history, the range ignores the time of day."]
+    assert "warnings" not in ask(-22, 0, target_spec={"column": "tick_volume"}, ci_alpha=None)
 
 
 def test_a_forecast_far_from_the_last_price_is_less_certain():

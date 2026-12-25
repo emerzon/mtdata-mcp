@@ -44,7 +44,9 @@ It is built from how much the price moved lately, for every method alike:
 
 - Recent bars count most, so the range widens soon after the market gets wild.
 - On charts below D1, the time of day counts as well. A range that reaches from a quiet night
-  into a busy session widens there, and so does one that reaches over a weekend.
+  into a busy session widens there, and so does one that reaches over a weekend. To know the
+  hours, the range looks at four weeks of bars (two weeks on M1), even if the method learns from
+  fewer. If there is less than a week, a warning says that the range ignores the time of day.
 - Large moves are more frequent than in a bell curve, and the range allows for that.
 - A single extreme move, such as a stock split, counts only in part. If it matters, a warning
   names it.

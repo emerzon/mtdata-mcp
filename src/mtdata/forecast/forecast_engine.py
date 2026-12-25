@@ -22,6 +22,7 @@ import numpy as np
 import pandas as pd
 
 from ..bootstrap.settings import mt5_config
+from ..services.data_service import NoHistory
 from ..shared.constants import (
     CALENDAR_TIMEFRAMES,
     DEFAULT_FORECAST_METHOD,
@@ -65,6 +66,7 @@ from ..utils.time import (
     display_timezone_label,
     format_epoch_utc,
 )
+from ..utils.time_of_day import full_week
 from ..utils.utils import (
     parse_kv_or_json as _parse_kv_or_json,
 )
@@ -102,7 +104,7 @@ from .interface import (
 )
 from .model_compatibility import fingerprint_mismatches
 from .observations import FORECAST_PATH_FIELDS, FORECAST_ROW_KEYS
-from .price_range import FEWEST_BARS, expected_moves, half_width
+from .price_range import FEWEST_BARS, bars_for_range, expected_moves, half_width
 from .requests import MAX_FORECAST_HORIZON, ModelCacheLiteral, forecast_ci_alpha
 from .series_traits import default_seasonality
 
@@ -384,12 +386,10 @@ def _resolve_history_context(
     """Return the source DataFrame, active base column, and denoise spec used.
 
     A range without an end runs to the latest closed bar. ``newest_only`` takes the last
-    ``need`` bars of a range instead of all.
+    ``need`` bars of a range instead of all. Of prefetched bars, only the last ``need`` count.
     """
     if prefetched_df is not None:
-        df = prefetched_df.copy()
-        if newest_only and len(df) > need:
-            df = df.iloc[-int(need):].reset_index(drop=True)
+        df = prefetched_df.iloc[-int(need):].copy()
         dn_spec_used = None
         if prefetched_denoise_spec:
             dn_spec_used = _normalize_denoise_spec(
@@ -423,6 +423,18 @@ def _resolve_history_context(
     if denoise:
         return (df, *_denoise_history(df, denoise))
     return df, 'close', None
+
+
+def _bars_before(df: pd.DataFrame, symbol: str, timeframe: str, prefetched_df: Optional[pd.DataFrame]) -> pd.DataFrame:
+    """Older bars, which only the range is built from, because the method may learn from less than a week."""
+    if prefetched_df is not None:
+        return prefetched_df.iloc[:len(prefetched_df) - len(df)]
+    missing, first = bars_for_range(TIMEFRAME_SECONDS[timeframe]) - len(df), float(df["time"].iloc[0])
+    if missing > 0:
+        with suppress(NoHistory, RuntimeError):
+            older = _fetch_history(symbol, timeframe, missing, end=format_epoch_utc(first))
+            return older[older["time"] < first]
+    return df.iloc[:0]
 
 
 def _prepare_target_series_context(
@@ -505,6 +517,11 @@ def _traded_closes(df: pd.DataFrame, base_col: str) -> np.ndarray:
     return pd.to_numeric(df[column], errors="coerce").to_numpy(dtype=float)
 
 
+def _warn(metadata: Dict[str, Any], text: str) -> None:
+    given = metadata.get("warnings") or []
+    metadata["warnings"] = [*(given if isinstance(given, list) else [given]), text]
+
+
 def _range_from_volatility(
     closes: np.ndarray, times: np.ndarray, prices: np.ndarray, returns: Optional[np.ndarray],
     seconds: int, alpha: float, metadata: Dict[str, Any],
@@ -514,7 +531,7 @@ def _range_from_volatility(
     closes, times = closes[known], times[known]
     reason = metadata.pop("ci_unavailable_reason", None)
     if reason:
-        metadata["warnings"] = [*(metadata.get("warnings") or []), f"{reason} Recent volatility is used instead."]
+        _warn(metadata, f"{reason} Recent volatility is used instead.")
     if len(closes) < FEWEST_BARS or np.ptp(closes) == 0:
         metadata["ci_unavailable_reason"] = (
             f"A range needs at least {FEWEST_BARS} bars of history; there are {len(closes)}."
@@ -524,7 +541,9 @@ def _range_from_volatility(
         return None, None
     until, single, warning = expected_moves(closes, times, len(prices), seconds)
     if warning:
-        metadata["warnings"] = [*(metadata.get("warnings") or []), warning]
+        _warn(metadata, warning)
+    if seconds < 86_400 and full_week(times, times[-1] + 1) is None:
+        _warn(metadata, "With less than a week of history, the range ignores the time of day.")
     half = half_width(until, np.log(prices / closes[-1]), alpha)
     price_bounds = prices * np.exp(-half), prices * np.exp(half)
     if returns is None:
@@ -1107,7 +1126,7 @@ def _run_registered_forecast_method(
         def answer(res: ForecastResult, model: Optional["TrainedModelHandle"] = None, new_bars: Optional[int] = None):
             metadata = {**(res.metadata or {}), "params_used": res.params_used}
             if model_cache == "reuse" and not storable:
-                metadata["warnings"] = [*(metadata.get("warnings") or []), f"The model could not be stored: {_UMAP}."]
+                _warn(metadata, f"The model could not be stored: {_UMAP}.")
             if model is not None:
                 training = "background_training" if async_mode else "synchronous_training"
                 metadata["model_info"] = {
@@ -1180,8 +1199,7 @@ def _run_registered_forecast_method(
                 stored = store_model(model_store, spec, trained)
             except OSError as exc:
                 logger.warning("Model %s could not be stored: %s", spec.model_id, exc)
-                reason = f"The model could not be stored: {store_problem(exc)}."
-                res.metadata["warnings"] = [*(res.metadata.get("warnings") or []), reason]
+                _warn(res.metadata, f"The model could not be stored: {store_problem(exc)}.")
         return answer(res, stored)
 
     res = forecaster.forecast(
@@ -1826,6 +1844,7 @@ def forecast_engine(  # noqa: C901
 
         # Get last timestamp and values
         last_epoch = float(df['time'].iloc[-1])
+        older = df.iloc[:0] if ci_alpha is None or target_spec else _bars_before(df, symbol, timeframe, prefetched_df)
 
         # Core run diagnostics to make model context explicit for users.
         engine_diagnostics = _build_engine_diagnostics(
@@ -1948,7 +1967,8 @@ def forecast_engine(  # noqa: C901
             elif ci_values is None and ci_alpha is not None and not custom_target:
                 range_source = "recent_volatility"
                 ci_values, price_bounds = _range_from_volatility(
-                    closes, df["time"].to_numpy(dtype=float), prices, returns, int(tf_secs), ci_alpha, metadata,
+                    np.append(_traded_closes(older, base_col), closes), np.append(older["time"], df["time"]).astype(float),
+                    prices, returns, int(tf_secs), ci_alpha, metadata,
                 )
 
             # Format and return output

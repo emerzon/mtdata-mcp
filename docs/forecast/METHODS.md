@@ -95,6 +95,9 @@ four exceptions:
 - If you ask for a season with `seasonality` or `season_length`, there are at least three of
   them, which matters below M5.
 
+The [range](UNCERTAINTY.md#where-the-range-comes-from) around the forecast looks at four weeks of
+bars or more, whatever the method learns from.
+
 A shorter history mostly teaches a method noise. We forecast 12 bars ahead at past points
 of 15 markets, from M15 to D1, and compared the errors with those of assuming that the
 price stays where it is (median, `+0.2%` means slightly larger errors):

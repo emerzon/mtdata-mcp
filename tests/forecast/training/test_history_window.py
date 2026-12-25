@@ -79,5 +79,6 @@ def test_more_bars_than_the_limit_are_refused_without_asking_the_terminal_for_th
     for tool in (tools.generate, tools.train):
         assert "The period has more than 100 bars" in tool(method="made_up", start=at(100), end=at(380))["error"]
     assert broker.most <= 102
-    assert tools.generate(method="made_up", start=at(100), lookback=50)["success"]
+    # Without a range, which is built from four weeks of bars.
+    assert tools.generate(method="made_up", start=at(100), lookback=50, ci_alpha=0)["success"]
     assert broker.most <= 102
