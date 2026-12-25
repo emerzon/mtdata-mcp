@@ -279,11 +279,13 @@ def _unusable_names(scan: Dict[str, Any]) -> set[str]:
 
 
 def _radar_warnings(scan: Dict[str, Any], rank_by: str) -> List[Any]:
-    warnings = list(scan.get("warnings") or ())
+    superfluous = {"time_budget_exhausted"}  # Said below, with the names of the symbols.
     if rank_by == "watchlist":
         # market_scan had to rank the symbols by something, but nobody sees that order.
-        about_ranks = {"prices_moved_since_ranking", "ranking_incomplete"}
-        warnings = [item for item in warnings if not (isinstance(item, dict) and item.get("code") in about_ranks)]
+        superfluous |= {"prices_moved_since_ranking", "ranking_incomplete"}
+    warnings = [
+        item for item in scan.get("warnings") or () if not (isinstance(item, dict) and item.get("code") in superfluous)
+    ]
     if unread := scan.get("unscanned_symbols"):
         warnings.append({
             "code": "time_budget_exhausted",

@@ -488,16 +488,17 @@ def _quote_eligibility(board: Board, required: bool) -> Dict[str, Any]:
     }
 
 
-def _out_of_time(run: ScanRun, budget_seconds: float) -> Dict[str, Any]:
-    return {
-        "partial": True,
-        "scan_status": "time_budget_exhausted",
-        "warning": (
-            f"The time of {budget_seconds:g} s was up after {len(run.readings)} of {len(run.readings) + len(run.unreached)} "
-            "symbols. The others could change the ranks."
-        ),
-        "remediation": "Allow more time with --scan-budget-seconds, or 0 for as long as it takes, or scan fewer symbols.",
-    }
+def _say_time_is_up(out: Dict[str, Any], run: ScanRun, budget_seconds: float) -> None:
+    out.update(
+        partial=True,
+        scan_status="time_budget_exhausted",
+        remediation="Allow more time with --scan-budget-seconds, or 0 for as long as it takes, or scan fewer symbols.",
+    )
+    _warn(
+        out, "time_budget_exhausted",
+        f"The time of {budget_seconds:g} s was up after {len(run.readings)} of {len(run.readings) + len(run.unreached)} "
+        "symbols. The others could change the ranks.",
+    )
 
 
 def _scan_time_key(stamp: str) -> str:
@@ -833,7 +834,7 @@ def symbols_top_markets(  # noqa: C901
                 _warn_about_tick_counts(out, board, "Use --category or --group to rank symbols of one kind.")
         _warn_about_missing_bars(out, (reading.row for reading in run.readings))
         if run.unreached:
-            out.update(_out_of_time(run, scan_budget_seconds))
+            _say_time_is_up(out, run, scan_budget_seconds)
         if failures:
             out.update(partial_failure=True, evaluation_failures=failures)
             out.setdefault("scan_status", "evaluation_incomplete")
@@ -1164,7 +1165,8 @@ def market_scan(  # noqa: C901
         if not board.rows:
             _describe_empty(out, all_symbols, board)
         if run.unreached:
-            out.update(_out_of_time(run, scan_budget_seconds), status="partial", unscanned_symbols=run.unreached)
+            _say_time_is_up(out, run, scan_budget_seconds)
+            out.update(status="partial", unscanned_symbols=run.unreached)
         if board.failures or run.unreached and not allow_partial:
             _describe_failures(out, board, bool(allow_partial and board.judged))
         return out
@@ -1218,7 +1220,7 @@ def _describe_failures(out: Dict[str, Any], board: Board, success: bool) -> None
     out["success"], out["status"] = success, "partial" if success else "failed"
     if not success:
         out["error_code"] = "market_scan_incomplete"
-        out["error"] = out["message"] if board.failures else out["warning"]
+        out["error"] = out["warnings"][-1]["message"]
 
 
 def _limit_text(name: str, limit: float) -> str:

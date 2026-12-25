@@ -238,7 +238,7 @@ Field selection is authoritative across formats. JSON and TOON retain the same
 selected keys; TOON may still apply the requested numeric precision. Compact
 warnings and trading safety gates are carried automatically. Projecting
 `bid,ask,spread` therefore cannot drop `usable_for_live_trading=false` or a
-stale-quote warning.
+stale-quote warning, and a scan that ran out of time stays marked as `partial`.
 
 `json` and `output_fields` are the shared output-shaping parameters available
 across tools. A domain-specific parameter named `fields` (currently used by

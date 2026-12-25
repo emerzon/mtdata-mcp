@@ -633,6 +633,21 @@ _ERROR_FIELD_SELECTION_META_KEYS = frozenset(
     }
 )
 
+# The rows of market_scan and symbols_top_markets. Those of detail=full have them all.
+_SCAN_ROW_FIELDS = (
+    "symbol", "group", "description", "asset_class", "allowed_direction", "timeframe", "time", "bar_stale", "bar_age_seconds",
+    "open", "close", "bar_close", "previous_close", "price_currency", "price_point", "tick_volume", "real_volume",
+    "price_change_pct", "usual_change_pct", "move_vs_usual", "live_price_change_pct", "live_price_change_basis",
+    "gap_pct", "gap_vs_usual", "gap_date", "rsi", "sma_value", "sma_distance_pct",
+    "bid", "ask", "mid", "last", "spread", "spread_points", "spread_pips", "spread_pct", "spread_cost_per_lot",
+    "spread_cost_currency", "spread_quality", "spread_valid", "pricing_basis",
+    "quote_as_of", "quote_age_seconds", "quote_age_anchor", "quote_age_metric", "quote_stale", "quote_stale_after_seconds",
+    "quote_freshness", "quote_freshness_reason", "quote_usable_for_live_trading", "quote_usable_for_live_trading_basis",
+    "quote_source", "quote_source_state", "quote_refresh_attempted", "quote_timestamp_ahead_of_wall_clock",
+    "quote_timestamp_in_future", "quote_timestamp_skew_seconds", "quote_timestamp_warning", "send_path_tick_fresh",
+    "data_age", "freshness_basis", "freshness_state", "live_max_age_seconds",
+)
+
 # Empty collections cannot reveal their row shape at runtime. Keep the stable
 # public row paths here so projection can distinguish an empty result from a
 # misspelled path. Nonempty pages still resolve against the actual payload.
@@ -662,19 +677,8 @@ _DECLARED_OUTPUT_PATHS = {
     "symbols_list.groups": frozenset(
         f"data.{field}" for field in ("group", "symbol_count", "visible_count", "sample_symbols")
     ),
-    "market_scan": frozenset(
-        f"data.{field}" for field in (
-            "symbol", "group", "description", "asset_class", "allowed_direction", "time", "timeframe", "bar_close",
-            "bar_stale", "bar_age_seconds", "bid", "ask", "mid", "last", "close", "previous_close", "price_currency",
-            "rsi", "tick_volume", "gap_pct", "gap_vs_usual", "gap_date", "price_change_pct", "usual_change_pct",
-            "move_vs_usual", "live_price_change_pct",
-            "sma_value", "sma_distance_pct", "spread_pips", "spread_pct", "spread_quality",
-            "spread_valid", "quote_as_of", "quote_usable_for_live_trading", "quote_stale",
-            "quote_age_seconds", "quote_freshness_reason", "quote_source_state",
-            "quote_timestamp_in_future", "quote_timestamp_skew_seconds", "quote_timestamp_warning",
-            "quote_timestamp_ahead_of_wall_clock",
-        )
-    ),
+    "market_scan": frozenset(f"data.{field}" for field in _SCAN_ROW_FIELDS),
+    "symbols_top_markets": frozenset(f"data.{field}" for field in ("rank_category", "rank", *_SCAN_ROW_FIELDS)),
     "patterns_detect": frozenset(
         f"patterns.{field}" for field in (
             "mode", "timeframe", "name", "direction", "status", "start_date", "end_date", "age_bars", "start_price",
@@ -861,7 +865,7 @@ def _row_collection_names(value: Dict[str, Any]) -> list[str]:
                     value.get(item), list
                 ):
                     names.append(item)
-    for name in ("data", "items", "deals", "orders"):
+    for name in ("data", "items", "rows", "deals", "orders"):
         if name not in names and isinstance(value.get(name), list):
             names.append(name)
     return names
@@ -936,8 +940,8 @@ def _project_forecast_alias_field(
 def _projection_safety_fields(value: dict) -> dict:
     """Capture outcome flags before selecting payload fields."""
     out = {}
-    if any(value.get(k) for k in ("partial_failure", "failed_count", "failed_items", "missing_symbols")):
-        for key in ("partial_failure", "failed_items", "failed_symbols", "evaluation_failures",
+    if any(value.get(k) for k in ("partial", "partial_failure", "failed_count", "failed_items", "missing_symbols")):
+        for key in ("partial", "partial_failure", "failed_items", "failed_symbols", "evaluation_failures",
                     "missing_symbols", "requested_count", "succeeded_count", "failed_count",
                     "ranking_complete"):
             if key in value:
@@ -996,6 +1000,9 @@ def _select_output_fields(
         if key in preserved_keys and key not in requested_projection_roots
     }
     selected.update(_projection_safety_fields(value))
+    if any(field.rpartition(".")[2] in _QUOTE_PRICE_KEYS for field in requested):
+        # What holds for all rows stands once beside them, for example that no order could use these quotes.
+        selected.update((key, subvalue) for key, subvalue in value.items() if key in _QUOTE_CONTEXT_KEYS)
     contract = str(tool_name or "").strip().lower()
     if contract == "symbols_list" and value.get("list_mode") == "groups":
         contract = "symbols_list.groups"
