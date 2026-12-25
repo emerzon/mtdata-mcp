@@ -60,9 +60,9 @@ At boot, reconnect, broker-day change, or ownership ambiguity:
 4. Read all open and pending exposure, then read this profile's magic-filtered
    exposure. Never calculate capacity from the filtered view alone.
 5. Establish daily realized PnL with `trade_journal_analyze(start="broker day")`.
-   With `symbol` and `magic` of this profile, `consecutive_losses` counts its last
-   losing positions in a row. Without a period it covers 30 days: read
-   `assessment` there.
+   Call it again with `symbol` and `magic` of this profile, but without a period,
+   which covers 30 days: `consecutive_losses` counts its last losing positions in a
+   row, also those before midnight. Read `assessment` there, too.
 6. Call `market_status(symbol=SYMBOL)`, `news(symbol=SYMBOL)`, and the relevant
    asset-specific context route from the playbook.
 7. Fetch completed M15, M5, and M1 candles. Keep indicator packs small:

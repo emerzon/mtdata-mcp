@@ -106,7 +106,8 @@ lowers them:
 - After two consecutive losing campaigns for one profile and symbol, block new
   risk for at least 60 minutes and until a new primary-timeframe bar closes.
   `trade_journal_analyze` counts them as `consecutive_losses` if you pass the
-  `symbol` and the `magic` of the profile.
+  `symbol` and the `magic` of the profile, but no period: `start="broker day"`
+  would forget those before midnight.
 
 Magic-number coexistence assumes MT5 preserves independently ticketed
 positions, as on a hedging account. On a netting account, same-symbol orders can
