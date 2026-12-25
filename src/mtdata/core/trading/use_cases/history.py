@@ -462,7 +462,9 @@ def run_trade_history(  # noqa: C901
             if request.start and request.minutes_back not in (None, ""):
                 return {"error": "Use either start or minutes_back, not both."}
 
-            range_error = validate_historical_range(request.start, request.end)
+            # This also measures the PC clock, before "now" or "10 minutes ago" is read.
+            current_utc = broker_now()
+            range_error = validate_historical_range(request.start, request.end, now=current_utc, until_now=True)
             if range_error is not None:
                 return range_error
 
@@ -528,8 +530,6 @@ def run_trade_history(  # noqa: C901
                     reason=minutes_back_error,
                 )
 
-            # This also measures the PC clock, before "now" or "10 minutes ago" is read.
-            current_utc = broker_now()
             current_naive = current_utc.replace(tzinfo=None)
             if cursor_state is not None:
                 from_dt = cursor_state["from_dt"]
@@ -538,6 +538,7 @@ def run_trade_history(  # noqa: C901
                 to_dt = parse_end_datetime(request.end)
                 if not to_dt:
                     return {"error": "Invalid end time."}
+                to_dt = min(to_dt, current_naive)
             else:
                 to_dt = current_naive
 

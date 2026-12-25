@@ -17,7 +17,11 @@ from ...utils.quote import (
     tick_value,
 )
 from ...utils.time import _format_datetime_second_explicit, format_epoch_utc
-from ...utils.utils import _parse_end_datetime, _parse_start_datetime
+from ...utils.utils import (
+    _parse_end_datetime,
+    _parse_start_datetime,
+    validate_historical_range,
+)
 from . import validation
 
 
@@ -147,7 +151,10 @@ def resolve_trade_period_context(
     include_timezone_alias: bool = False,
     default_lookback_style: Literal["note", "defaults_applied"] = "note",
 ) -> Dict[str, Any]:
-    """Resolve start/end/minutes_back into a shared trade history period payload."""
+    """Resolve start, end and minutes_back into the period of a request for past trades, or say why that is impossible.
+
+    A period that is not over yet, such as today or this month, ends now.
+    """
 
     def _format_period_dt(value: Any) -> Optional[str]:
         if value is None:
@@ -158,9 +165,13 @@ def resolve_trade_period_context(
             value = value.astimezone(timezone.utc)
         return _format_datetime_second_explicit(value)
 
-    to_dt = _parse_end_datetime(end) if end else None
-    if to_dt is None:
-        to_dt = broker_now().replace(tzinfo=None)
+    now = broker_now()
+    range_error = validate_historical_range(start, end, now=now, until_now=True)
+    if range_error is not None:
+        return range_error
+    to_dt = now.replace(tzinfo=None)
+    if end:
+        to_dt = min(to_dt, _parse_end_datetime(end, now=now))
 
     minutes_back_value, minutes_back_error = validation._normalize_minutes_back(
         minutes_back
@@ -183,7 +194,7 @@ def resolve_trade_period_context(
     if minutes_back_value is not None:
         from_dt = to_dt - timedelta(minutes=minutes_back_value)
     elif start:
-        from_dt = _parse_start_datetime(start)
+        from_dt = _parse_start_datetime(start, now=now)
     else:
         minutes_back_value = int(default_lookback_days * 24 * 60)
         from_dt = to_dt - timedelta(minutes=minutes_back_value)

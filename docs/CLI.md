@@ -411,10 +411,12 @@ an ISO offset says which one you mean. Only candles
 that had closed by an exact end are returned. With `--end now`,
 `--include-incomplete true` adds the candle that is forming.
 
-**Periods that are not over.** Candles and ticks of `this week` or of a date
-range that ends tomorrow are read until now. Candle answers then have
-`end_clamped_to: now` and `effective_end` in `query_applied`. Other commands
-accept today as the end, but no later date. A start in the future is an error.
+**Periods that are not over.** Candles, ticks, `trade_history`, and
+`trade_journal_analyze` of `this week` or of a date range that ends tomorrow are
+read until now. Candle answers then have `end_clamped_to: now` and
+`effective_end` in `query_applied`; the two trade commands show the present time
+as `period_end`. Other commands accept today as the end, but no later date. A
+start in the future is an error.
 
 Candle responses name the resolved instants in `query_applied`, full ones also
 the bound modes.

@@ -209,7 +209,7 @@ def test_json_and_both_texts_say_the_same(monkeypatch, capsys, call):
     ("market_status", {"symbol": "NOPE", "detail": "full"}),
     ("temporal_analyze", {"symbol": SYMBOL, "offset": -1}),
     ("data_fetch_candles", {"symbol": SYMBOL, "start": "2099-01-01"}),
-    ("trade_history", {"start": "2024-01-01", "end": "2099-01-01"}),
+    ("trade_history", {"start": "2099-01-01"}),
     ("trade_place", {**CANDIDATE, "volume": 1_000.0, "order_type": "BUY"}),
     ("trade_risk_analyze", {**CANDIDATE, "stop_loss": 1.075, "direction": "long", "entry": 1.07, "sizing": SIZING}),
 ])

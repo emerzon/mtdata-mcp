@@ -11,7 +11,7 @@ import time
 from types import SimpleNamespace
 from typing import Any, Callable, Optional
 
-from tests._terminal import Terminal, calculated_profit
+from tests._terminal import Terminal, calculated_profit, utc
 
 BUY, SELL = 0, 1
 LOST = None  # The request may have been carried out, but no reply comes back.
@@ -362,6 +362,24 @@ class Broker(Terminal):
             **{"swap": 0.0, "profit": 0.0, **money}, fee=0.0, symbol=name, comment=comment, external_id="",
         ))
 
+    def traded(
+        self, closed: str, *profits: float, opened: Optional[str] = None, side: int = BUY, volume: float = 0.1,
+        magic: int = 234000, exit_magic: Optional[int] = None, reason: int = 3, symbol: str = "EURUSD", price: float = 1.1,
+        ticket: Optional[int] = None,
+    ) -> int:
+        """A position of the past, opened at a UTC time or an hour earlier, and closed in as many parts as it has profits."""
+        present, ticket = self.now, ticket or self._next()
+        self.now = utc(opened) if opened else utc(closed) - 3600
+        self._record_deal(ticket, self._next(), side, 0, ticket, volume, price, magic, symbol, "")
+        for part, profit in enumerate(profits):
+            self.now = utc(closed) + part
+            self._record_deal(
+                self._next(), self._next(), 1 - side, 1, ticket, volume / len(profits), price,
+                magic if exit_magic is None else exit_magic, symbol, "", reason=reason, profit=profit,
+            )
+        self.now = present
+        return ticket
+
     def _end_order(self, order: Any, state: int) -> None:
         """Move a pending order to the history: 2 is cancelled, 4 filled."""
         self.old_orders.append(self.row("HistoryOrder", **{
@@ -428,3 +446,17 @@ def close(**request: Any) -> dict[str, Any]:
 
 def preview(symbol: str = "EURUSD", volume: float = 0.1, order_type: str = "BUY", **request: Any) -> dict[str, Any]:
     return place(symbol, volume, order_type, dry_run=True, **request)
+
+
+def history(**request: Any) -> dict[str, Any]:
+    from mtdata.core.trading import trade_history
+    from mtdata.core.trading.requests import TradeHistoryRequest
+
+    return trade_history(request=TradeHistoryRequest(**request), __cli_raw=True)
+
+
+def journal(**request: Any) -> dict[str, Any]:
+    from mtdata.core.trading import trade_journal_analyze
+    from mtdata.core.trading.requests import TradeJournalAnalyzeRequest
+
+    return trade_journal_analyze(request=TradeJournalAnalyzeRequest(**request), __cli_raw=True)
