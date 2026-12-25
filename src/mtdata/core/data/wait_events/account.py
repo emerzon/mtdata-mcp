@@ -179,8 +179,9 @@ class AccountNews:
 
     def existing(self) -> List[Event]:
         """Tell of what was there at the start, or had happened to the named tickets, as if it had just come."""
+        waiting = filter(self._waits_for_a_price, self.open_orders)
         return [
-            *(self._order_event("order_created", row, _moment(row, "time_setup")) for row in self.open_orders),
+            *(self._order_event("order_created", row, _moment(row, "time_setup")) for row in waiting),
             *(self._opened(row) for row in self.open_positions), *self._past,
         ]
 

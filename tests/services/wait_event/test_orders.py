@@ -326,6 +326,16 @@ def test_a_market_order_on_its_way_is_no_order_that_waits(broker, change):
     assert answer["error_code"] == "wait_event_timeout"
 
 
+@pytest.mark.parametrize("accept", [True, False])
+def test_a_market_order_of_a_slow_broker_is_no_new_pending_order(broker, accept):
+    """After some seconds the list of waiting orders has it, because it can still be cancelled."""
+    broker.order(701, "BUY", placed=-60, price=0.0, state=broker.ORDER_STATE_STARTED)
+
+    answer = broker.watch("order_created", seconds=10, accept_preexisting=accept)
+
+    assert answer["error_code"] == "wait_event_timeout"
+
+
 def test_the_rest_of_a_market_order_waits_for_a_price(broker):
     broker.path("EURUSD", {0: 1.1})
     broker.order(700, "BUY", volume=1.0, volume_current=0.4, price=1.1001, state=broker.ORDER_STATE_PARTIAL)
