@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from mtdata.core.diagnostics import volatility_term_structure
+from mtdata.core.forecast import forecast_volatility_estimate
 
 
 def _ask(symbol="EURUSD", **request) -> dict:
@@ -68,17 +69,24 @@ def test_only_charts_below_a_day_are_adjusted(pair):
     assert "time_of_day_adjusted" not in _ask(lookback=100, horizons="4")  # Less than a week shows no daily rhythm.
 
 
-def test_the_expected_move_is_that_of_the_price(market):
-    """The note told readers to use the volatility of a year as the distance of a stop."""
+def test_the_recent_move_is_that_of_the_price(market):
     market = market()
     market.trade("BTCUSD", "H1", days=400, size=2e-4)  # 0.069% an hour
     answer = _ask("BTCUSD", horizons="60,240")
     for bars, row in _rows(answer).items():
-        assert row["expected_move_pct"] == pytest.approx(0.0693 * bars**0.5, rel=0.2)
-        assert row["expected_move_pct"] == pytest.approx(100 * row["per_bar_volatility"] * bars**0.5, rel=0.01)
-    assert "For stops and targets, use expected_move_pct: the usual move over 240 bars is about" in answer["unit_note"]
-    assert "Multiply" not in answer["unit_note"]
+        assert row["recent_move_pct"] == pytest.approx(0.0693 * bars**0.5, rel=0.2)
+        assert row["recent_move_pct"] == pytest.approx(100 * row["per_bar_volatility"] * bars**0.5, rel=0.01)
     assert "per bar" in _ask("BTCUSD", annualize=False)["unit_note"]
+
+
+def test_the_recent_move_is_no_distance_for_a_stop(pair):
+    """It was called expected_move_pct and recommended for stops. Before the lively hours, the price goes much further."""
+    before_the_open = {"as_of": "2026-12-17T08:00Z"}
+    answer = _ask(horizons="5", **before_the_open)
+    ahead = forecast_volatility_estimate(symbol="EURUSD", horizon=5, json=True, **before_the_open)["volatility_horizon_pct"]
+    assert _rows(answer)[5]["recent_move_pct"] < 0.5 * ahead
+    assert "for stops and targets, ask forecast_volatility_estimate" in answer["unit_note"]
+    assert "expected_move from forecast_volatility_estimate" in " ".join(volatility_term_structure.__doc__.split())
 
 
 def test_one_split_does_not_make_its_hour_a_wild_one(pair):

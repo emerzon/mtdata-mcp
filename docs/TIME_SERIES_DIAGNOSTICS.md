@@ -8,7 +8,7 @@ bars. Start with the question that you have:
 | Question | Tool |
 |----------|------|
 | Are there extreme bars, or errors in the history? | [`outliers_detect`](#which-bars-stand-out) |
-| Is the market livelier than usual, and how far does it move? | [`volatility_term_structure`](#is-the-market-livelier-than-usual) |
+| Is the market livelier than usual? | [`volatility_term_structure`](#is-the-market-livelier-than-usual) |
 | Does anything repeat every day or week? | [`seasonality_detect`](#does-anything-repeat) |
 | Does the price return to a mean, or does it wander? | [`stationarity_test`](#does-the-price-return-to-a-mean) |
 
@@ -76,15 +76,17 @@ One of its rows, for the last 20 hours:
 
 ```json
 {
-  "horizon_bars": 20, "expected_move_pct": 0.338, "current_volatility": 0.05968, "per_bar_volatility": 0.0007554,
+  "horizon_bars": 20, "recent_move_pct": 0.338, "current_volatility": 0.05968, "per_bar_volatility": 0.0007554,
   "stability": "moderate", "percentile_rank": 69.0,
   "cone": {"p10": 0.03334, "p25": 0.0409, "p50": 0.05138, "p75": 0.06352, "p90": 0.07985},
   "effective_samples": 149
 }
 ```
 
-- **`expected_move_pct`** is how far the price usually moves in 20 bars if the market stays as lively as it was: 0.34%.
-  Take this one for [stops and targets](BARRIER_FUNCTIONS.md) with `unit=pct`.
+- **`recent_move_pct`** is how far the price usually goes in 20 bars at the pace of the last 20: 0.34%. It says nothing
+  about the hours ahead. In the 10 hours after 02:00 in New York, when London wakes up, EURUSD moved almost twice as far as
+  this number said. For [stops and targets](BARRIER_FUNCTIONS.md), ask
+  [`forecast_volatility_estimate`](forecast/VOLATILITY.md), which knows the coming hours.
 - **`percentile_rank`** says that 69% of the earlier stretches were calmer. So the market is a little livelier than usual.
 - **`cone`** shows the same as volatilities: half of the stretches had less than 0.051, and one in ten more than 0.080.
 - `current_volatility` is the [volatility](GLOSSARY.md#volatility) of these bars, scaled to a year: 0.0597 means 6%. It is

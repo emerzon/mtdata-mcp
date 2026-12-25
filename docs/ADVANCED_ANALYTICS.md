@@ -181,7 +181,7 @@ number from one to the other:
 
 | Source | Example value | Meaning | Convert for `unit=pct` barriers |
 |--------|---------------|---------|----------------------------------|
-| `volatility_term_structure`, `expected_move_pct` | `0.34` | 0.34% over the horizon | already percent-points |
+| `forecast_volatility_estimate`, `volatility_horizon_pct` | `0.34` | 0.34% over the horizon | already percent-points |
 | `labels_triple_barrier` / `forecast_barrier_prob` | `0.5` | 0.5% | already percent-points |
 | `strategy_validate` barrier `tp_pct` / `sl_pct` | `0.5` | 0.5% | already percent-points |
 | `strategy_validate` forecast thresholds | `0.005` | 0.5% | `0.5` percent-points |

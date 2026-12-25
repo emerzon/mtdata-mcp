@@ -514,7 +514,7 @@ of trainings is in `~/.mtdata/forecast/jobs.sqlite`.
 | `stationarity_test` | [Does the price return to a mean?](TIME_SERIES_DIAGNOSTICS.md#does-the-price-return-to-a-mean) ADF, KPSS and Phillips-Perron tests |
 | `seasonality_detect` | [Find cycles](TIME_SERIES_DIAGNOSTICS.md#does-anything-repeat) in returns, volatility, range or volume |
 | `outliers_detect` | [Bars that stand out](TIME_SERIES_DIAGNOSTICS.md#which-bars-stand-out) by their move, range or volume |
-| `volatility_term_structure` | [Is the market livelier than usual?](TIME_SERIES_DIAGNOSTICS.md#is-the-market-livelier-than-usual) Usual move and volatility over the last bars |
+| `volatility_term_structure` | [Is the market livelier than usual?](TIME_SERIES_DIAGNOSTICS.md#is-the-market-livelier-than-usual) The volatility of the last bars compared with earlier ones |
 
 ### Indicators & Patterns
 | Command | Description |
