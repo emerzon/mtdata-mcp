@@ -359,16 +359,15 @@ top-level key is reported against every detector that could have owned it.
 
 ### Denoising
 
-Pattern detection smooths all four OHLC columns together, because pivot
-geometry is read from the open, high, low and close as a set. If you omit
-`denoise.columns` the tool substitutes `ohlc`; if you pass a column list that
-lacks any of them the request is rejected rather than analyzing a series that
-mixes smoothed and raw prices. When denoising fails, the response reports
-`denoise_applied: false` with `denoise_error` and
-`preprocessing_causality: "raw_prices"` — it never echoes the requested spec as
-if it had been applied. Zero-phase denoising sets `denoise_lookahead_bias: true`
-and adds a warning, because such results may repaint.
-See [DENOISING.md](../DENOISING.md).
+`--denoise` smooths the prices before the search, for example with `--denoise ema`. It decides only
+which shapes are found: small wiggles disappear, so there are fewer swings and other candles. All
+prices, breaks and distances in the answer come from the real bars, and `effective_denoise` names
+the filter.
+
+Patterns need all four prices of a bar, so leave out `columns`, or write `ohlc`. If a filter
+fails, you get an error instead of patterns of other prices. Zero-phase filters look at later
+bars, too, so older patterns can change with every new bar. The answer warns about that. See
+[DENOISING.md](../DENOISING.md) for the filters.
 
 `--detail` decides how many rows and fields you see. `warnings` are always there.
 

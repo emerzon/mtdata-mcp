@@ -18,7 +18,7 @@ from .classic_impl.continuation import detect_bowls, detect_flags
 from .classic_impl.reversal import detect_head_shoulders, detect_tops_bottoms
 from .classic_impl.shapes import detect_shapes, detect_trend_lines
 from .classic_impl.utils import Chart
-from .common import ohlc_arrays
+from .common import ohlc_arrays, smoothed_arrays
 
 __all__ = [
     "ClassicDetectorConfig", "ClassicPatternResult", "detect_classic_patterns", "validate_classic_detector_config",
@@ -100,7 +100,7 @@ def detect_classic_patterns(
         raise ValueError(
             f"Chart patterns need at least {MIN_BARS} bars, got {len(df)}. A shorter timeframe has more."
         )
-    chart = Chart(*ohlc_arrays(df), cfg, price)
+    chart = Chart(ohlc_arrays(df), cfg, price, smoothed=smoothed_arrays(df))
     if cfg.scan_historical:
         first = max(first, MIN_BARS)  # nobody could see a pattern before that
     found = _scan(chart, first) if cfg.scan_historical else _detect(chart)

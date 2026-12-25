@@ -14,6 +14,7 @@ from .common import (
     find_swings,
     median_atr_share,
     ohlc_arrays,
+    smoothed_arrays,
     swing_runs,
 )
 
@@ -89,8 +90,8 @@ def detect_elliott_waves(df: pd.DataFrame, config: Optional[ElliottWaveConfig] =
     belong to the impulse and are not listed again."""
     cfg = config or ElliottWaveConfig()
     cfg.validate()
-    open_, high, low, close = ohlc_arrays(df)
-    swings = find_swings(open_, high, low, close, cfg.swing_atr * median_atr_share(high, low, close))
+    prices = ohlc_arrays(df)
+    swings = find_swings(*prices, cfg.swing_atr * median_atr_share(*prices[1:]), smoothed_arrays(df))
 
     impulses = [run for run in swing_runs(swings, 6) if _is_impulse(run)]
     parts = {run[first : first + 4] for run in impulses for first in range(3)}

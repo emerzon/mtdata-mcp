@@ -133,15 +133,6 @@ def test_the_series_has_all_bars_that_a_pattern_can_have(ask, frame):
     assert answer["series_close"] == pytest.approx(frame["close"].iloc[60:].tolist())
 
 
-def test_smoothing_that_fails_is_not_claimed(ask, frame):
-    """The answer once said that smoothed prices were used."""
-    answer = ask({"H1": frame}, denoise={"method": "ema", "columns": ["close"]})
-
-    assert answer["denoise_applied"] is False and answer["preprocessing_causality"] == "raw_prices"
-    assert "requires all OHLC columns" in answer["denoise_error"]
-    assert ask({"H1": frame}, denoise={"method": "ema"})["denoise_applied"] is True
-
-
 def test_an_error_of_the_broker_is_the_answer(ask):
     assert ask({"H1": "No connection"})["error"] == "No connection"
 

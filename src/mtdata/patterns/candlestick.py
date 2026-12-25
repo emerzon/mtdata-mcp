@@ -10,6 +10,8 @@ from typing import Dict, List, Optional, Sequence, Tuple
 import numpy as np
 import pandas as pd
 
+from .common import ohlc_arrays, smoothed_arrays
+
 # The detectors compare a candle with the ten before it or more.
 _MIN_BARS = 11
 
@@ -100,7 +102,8 @@ def detect_candlestick_patterns(
     if len(df) < _MIN_BARS:
         raise ValueError(f"Candlestick patterns need at least {_MIN_BARS} bars, got {len(df)}.")
     names = list(PATTERN_BARS if names is None else names)
-    columns = ta.cdl_pattern(df["open"], df["high"], df["low"], df["close"], name=names)
+    prices = map(pd.Series, smoothed_arrays(df) or ohlc_arrays(df))
+    columns = ta.cdl_pattern(*prices, name=names)
     values = np.nan_to_num(columns.to_numpy(dtype=float))
     found = []
     for bar in range(len(df) - 1, first - 1, -1):

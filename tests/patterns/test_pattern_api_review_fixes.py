@@ -7,39 +7,7 @@ not support.
 
 from __future__ import annotations
 
-import pytest
-
-from mtdata.core.patterns import _require_full_ohlc_denoise_columns
 from mtdata.core.patterns_use_cases import _all_mode_invalid_config_keys
-
-# ── Denoise must cover the whole candle ──────────────────────────────────
-
-
-class TestDenoiseColumnPolicy:
-    def test_omitted_columns_default_to_full_ohlc(self):
-        spec = _require_full_ohlc_denoise_columns(
-            {"method": "ema", "columns": ["close"]},
-            requested={"method": "ema"},
-        )
-
-        assert spec["columns"] == "ohlc"
-
-    def test_explicitly_partial_columns_are_rejected(self):
-        with pytest.raises(ValueError, match="requires all OHLC columns"):
-            _require_full_ohlc_denoise_columns(
-                {"method": "ema", "columns": ["close"]},
-                requested={"method": "ema", "columns": ["close"]},
-            )
-
-    @pytest.mark.parametrize("columns", ["ohlc", "ohlcv", ["open", "high", "low", "close"]])
-    def test_complete_column_sets_pass_through(self, columns):
-        spec = _require_full_ohlc_denoise_columns(
-            {"method": "ema", "columns": columns},
-            requested={"method": "ema", "columns": columns},
-        )
-
-        assert spec["columns"] == columns
-
 
 # ── mode="all" namespaced config ─────────────────────────────────────────
 

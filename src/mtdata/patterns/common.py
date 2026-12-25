@@ -60,9 +60,19 @@ class Swing:
     confirmed_at: Optional[int] = None  # bar that proved the turn; None while the point can still move
 
 
-def ohlc_arrays(df: pd.DataFrame) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+Prices = Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
+# Columns such as close_smooth decide which shapes there are. All prices, breaks and distances come from the real ones.
+SMOOTHED = "_smooth"
+
+
+def smoothed_arrays(df: pd.DataFrame) -> Optional[Prices]:
+    """Smoothed open, high, low and close of the bars, if there are any."""
+    return ohlc_arrays(df, SMOOTHED) if f"close{SMOOTHED}" in df.columns else None
+
+
+def ohlc_arrays(df: pd.DataFrame, suffix: str = "") -> Prices:
     """Open, high, low and close of the bars."""
-    prices = df[["open", "high", "low", "close"]].to_numpy(dtype=float)
+    prices = df[[f"{name}{suffix}" for name in ("open", "high", "low", "close")]].to_numpy(dtype=float)
     if not (np.isfinite(prices) & (prices > 0)).all():
         raise ValueError("Some bars have no price above zero. Choose a time range without them.")
     open_, high, low, close = prices.T
@@ -78,16 +88,23 @@ def median_atr_share(high: np.ndarray, low: np.ndarray, close: np.ndarray) -> fl
 
 
 def find_swings(
-    open_: np.ndarray, high: np.ndarray, low: np.ndarray, close: np.ndarray, min_move: float
+    open_: np.ndarray,
+    high: np.ndarray,
+    low: np.ndarray,
+    close: np.ndarray,
+    min_move: float,
+    smoothed: Optional[Prices] = None,
 ) -> List[Swing]:
     """Turning points with a move of at least ``min_move``, a share of the price, on both sides. Highs and lows
-    follow each other in turn.
+    follow each other in turn. ``smoothed`` prices can decide which legs there are; the turning points stay real.
 
     A bar counts as two prices, its low first if it closed up, else its high first. The last swing is the
     extreme of the leg that is still running, so nothing has confirmed it yet.
     """
     if not min_move > 0:
         return []
+    if smoothed is not None:
+        return _real_turns(find_swings(*smoothed, min_move), high, low)
     rising = close >= open_
     path = np.empty(2 * close.size)
     path[0::2] = np.where(rising, low, high)
@@ -112,6 +129,23 @@ def find_swings(
     at += int(np.argmin(rest) if kind == "high" else np.argmax(rest))
     swings.append(Swing(at // 2, "low" if kind == "high" else "high", float(path[at])))
     return swings
+
+
+def _real_turns(swings: Sequence[Swing], high: np.ndarray, low: np.ndarray) -> List[Swing]:
+    """Swings of smoothed prices, moved to the highest or lowest real price between their neighbours. A filter lags
+    behind it, and its own prices were never traded."""
+    real: List[Swing] = []
+    for swing, following in zip(swings, [*swings[1:], None]):
+        # A bar can hold a high and a low, but not two highs
+        begin = max([other.index + step for step, other in enumerate(reversed(real[-2:]))], default=0)
+        end = high.size if following is None else following.index + 1
+        if begin >= end:
+            break  # the last leg has no bar of its own
+        prices, find = (high, np.argmax) if swing.kind == "high" else (low, np.argmin)
+        index = begin + int(find(prices[begin:end]))
+        confirmed_at = None if swing.confirmed_at is None else max(index, swing.confirmed_at)
+        real.append(Swing(index, swing.kind, float(prices[index]), confirmed_at))
+    return real
 
 
 def swing_runs(swings: Sequence[Swing], count: int) -> Iterator[Tuple[Swing, ...]]:

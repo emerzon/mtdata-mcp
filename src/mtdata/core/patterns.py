@@ -6,6 +6,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
+from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.output_contract import attach_completed_bar_input_policy
 from mtdata.shared.runtime_metadata import run_mt5_logged_operation
 
@@ -13,7 +14,7 @@ from ..patterns.classic import ClassicDetectorConfig as _ClassicCfg
 from ..patterns.classic import (
     validate_classic_detector_config as _validate_classic_detector_config,
 )
-from ..patterns.common import WINDOW_BARS, data_quality_warnings
+from ..patterns.common import SMOOTHED, WINDOW_BARS, data_quality_warnings
 from ..patterns.elliott import ElliottWaveConfig as _ElliottCfg
 from ..patterns.ensemble import merge_classic_ensemble as _merge_classic_ensemble
 from ..patterns.fractal import FractalDetectorConfig as _FractalCfg
@@ -28,8 +29,11 @@ from ..services.data_service import fetch_history_frame, history_with_warmup
 from ..services.data_service.query import _parse_fetch_datetime_arg
 from ..shared.constants import TIMEFRAME_MAP, TIMEFRAME_SECONDS
 from ..utils.coercion import UNPARSED_BOOL, exact_integer, parse_bool_like
-from ..utils.denoise import apply_denoise as apply_denoise_util
-from ..utils.denoise import normalize_denoise_spec as _normalize_denoise_spec
+from ..utils.denoise import (
+    apply_denoise,
+    consume_denoise_warnings,
+    normalize_denoise_spec,
+)
 from ..utils.freshness import completed_bar_freshness_fields
 from ..utils.mt5 import (
     ensure_mt5_connection_or_raise,
@@ -78,104 +82,24 @@ ClassicEngineRunner = Callable[
 _CLASSIC_ENGINE_REGISTRY: Dict[str, ClassicEngineRunner] = {}
 
 
-def _materialize_denoise_for_detectors(
-    df: pd.DataFrame,
-    spec: Dict[str, Any],
-) -> bool:
-    """Copy suffixed denoise columns onto canonical OHLC for pattern detectors.
-
-    Detectors read ``close``/``high``/``low``. Default keep_original only adds
-    ``close_dn``, so without this copy a denoise request is a no-op. Returns
-    True when the close series used for pivots was replaced.
-    """
-    suffix = str(spec.get("suffix") or "_dn")
-    application = df.attrs.get("denoise_last_application")
-    added = (
-        [str(name) for name in (application.get("added_columns") or [])]
-        if isinstance(application, dict)
-        else []
-    )
-    overwritten = (
-        [str(name) for name in (application.get("overwrote_columns") or [])]
-        if isinstance(application, dict)
-        else []
-    )
-    close_applied = "close" in overwritten
-    for name in ("open", "high", "low", "close", "volume", "tick_volume"):
-        candidate = f"{name}{suffix}"
-        if candidate in added and candidate in df.columns:
-            df[name] = df[candidate]
-            if name == "close":
-                close_applied = True
-    return close_applied
-
-
-def _require_full_ohlc_denoise_columns(
-    spec: Dict[str, Any],
-    *,
-    requested: Any,
-) -> Dict[str, Any]:
-    """Force OHLC-wide denoising, rejecting an explicitly partial column set.
-
-    ``normalize_denoise_spec`` defaults ``columns`` to ``["close"]``, which is
-    right for indicator inputs but wrong for candle geometry.
-    """
-    explicit_columns = isinstance(requested, dict) and "columns" in requested
-    if not explicit_columns:
-        out = dict(spec)
-        out["columns"] = "ohlc"
-        return out
-
-    selected = spec.get("columns")
-    if isinstance(selected, str):
-        complete = selected in {"ohlc", "ohlcv"}
-    else:
-        complete = {
-            str(column).strip().lower() for column in (selected or [])
-        }.issuperset({"open", "high", "low", "close"})
-    if not complete:
-        raise ValueError(
-            "Pattern denoising requires all OHLC columns; pass "
-            "denoise.columns='ohlc' or omit columns to use the pattern-safe "
-            "default. Smoothing a subset leaves the remaining prices raw, so "
-            "pivot geometry would come from bars that never existed."
-        )
-    return dict(spec)
-
-
-def _denoise_bars(
-    df: pd.DataFrame, denoise: Dict[str, Any], symbol: str, timeframe: str, warnings_out: List[str]
-) -> None:
-    """Smooth open, high, low and close together, because a shape needs all four. If that fails, the raw prices stay
-    and ``attrs`` says so, or the answer would claim smoothed prices."""
-    try:
-        dn = _normalize_denoise_spec(denoise, default_when="pre_ti")
-        if not dn:
-            return
-        dn = _require_full_ohlc_denoise_columns(dn, requested=denoise)
-        apply_denoise_util(df, dn)
-        df.attrs["pattern_denoise_applied"] = _materialize_denoise_for_detectors(df, dn)
-        df.attrs["pattern_denoise_effective_spec"] = dict(dn)
-        application = df.attrs.get("denoise_last_application")
-        repaired_rows = (
-            int(application.get("ohlc_geometry_repaired") or 0) if isinstance(application, dict) else 0
-        )
-        if repaired_rows:
-            warnings_out.append(
-                f"Repaired denoised OHLC bounds on {repaired_rows} row(s) before pattern detection."
-            )
-    except Exception as exc:
-        warning = f"Denoise failed for pattern detection on {symbol} {timeframe}; raw prices were used."
-        logger.warning(warning, exc_info=True)
-        warnings_out.append(f"{warning} {exc}")
-        df.attrs["pattern_denoise_failed"] = str(exc)
+def _smoothing(denoise: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The filter that a request asks for, for all four prices of a bar: one with a smoothed close and a raw high never
+    existed. Raises ``ValueError`` if it is not meant for all of them."""
+    spec = normalize_denoise_spec(denoise)
+    if not spec or spec["method"] == "none":
+        return None
+    columns = spec["columns"]
+    if denoise.get("columns") and columns not in ("ohlc", "ohlcv", "all"):
+        if not {"open", "high", "low", "close"} <= {name.lower() for name in columns}:
+            raise ValueError("denoise.columns must be ohlc or left out, because patterns need all four prices of a bar.")
+    return {**spec, "columns": "ohlc", "keep_original": True, "suffix": SMOOTHED}
 
 
 def _load_bars(
     symbol: str,
     timeframe: str,
     lookback: Optional[int],
-    denoise: Optional[Dict[str, Any]] = None,
+    smoothing: Optional[Dict[str, Any]] = None,
     start: Optional[str] = None,
     end: Optional[str] = None,
     before: int = WINDOW_BARS,
@@ -205,13 +129,15 @@ def _load_bars(
                 if earlier < first:
                     warnings_out.append(f"Only the last {wanted} bars since {start} are searched, because of lookback.")
                 first = max(first, earlier)
+        if first >= len(df):
+            raise ValueError(f"No closed {timeframe} bars for {symbol} in the requested time range.")
+        if smoothing:
+            apply_denoise(df, smoothing)
+            # A high below the close says nothing here, but a filter that changed nothing does
+            warnings_out += [text for text in consume_denoise_warnings(df) if "geometry" not in text]
     except (RuntimeError, ValueError) as exc:
         return None, {"error": str(exc)}
-    if first >= len(df):
-        return None, {"error": f"No closed {timeframe} bars for {symbol} in the requested time range."}
     warnings_out = list(df.attrs.get("warnings") or []) + warnings_out
-    if denoise:
-        _denoise_bars(df, denoise, symbol, timeframe, warnings_out)
     warnings_out += data_quality_warnings(df, symbol=symbol, timeframe_seconds=float(TIMEFRAME_SECONDS[timeframe]))
     df.attrs.update(
         warnings=list(dict.fromkeys(warnings_out)),
@@ -630,22 +556,11 @@ def _track_pattern_data_deps(
     request: "PatternsDetectRequest",
     deps: "PatternsDetectDeps",
     freshness_by_timeframe: Dict[str, Dict[str, Any]],
-    denoise_outcome: Optional[Dict[str, Any]] = None,
 ) -> "PatternsDetectDeps":
     def _load(symbol: str, timeframe: str, *args: Any, **kwargs: Any) -> Any:
         frame, error = deps.load_bars(symbol, timeframe, *args, **kwargs)
         if not isinstance(frame, pd.DataFrame):
             return frame, error
-        if denoise_outcome is not None:
-            # The response echoes effective_denoise from the request, which is a
-            # false claim when normalization raised and raw prices were used.
-            failure = frame.attrs.get("pattern_denoise_failed")
-            if failure:
-                denoise_outcome["failed"] = str(failure)
-            effective_spec = frame.attrs.get("pattern_denoise_effective_spec")
-            if isinstance(effective_spec, dict):
-                denoise_outcome.setdefault("spec", dict(effective_spec))
-                denoise_outcome["applied"] = True
         opens = frame["time"].iloc[frame.attrs["first"] :]
         _record_pattern_observation(
             request, freshness_by_timeframe, timeframe, opens.iloc[-1], first_bar_epoch=opens.iloc[0],
@@ -879,15 +794,13 @@ def patterns_detect(
             request.symbol,
             gateway=gateway,
         )
-        effective_request = request.model_copy(update={"symbol": resolved_symbol})
+        try:
+            smoothing = _smoothing(request.denoise)
+        except ValueError as exc:
+            return build_error_payload(str(exc), code="invalid_parameter", operation="patterns_detect")
+        effective_request = request.model_copy(update={"symbol": resolved_symbol, "denoise": smoothing})
         freshness_by_timeframe: Dict[str, Dict[str, Any]] = {}
-        denoise_outcome: Dict[str, Any] = {}
-        deps = _track_pattern_data_deps(
-            effective_request,
-            _patterns_detect_deps(),
-            freshness_by_timeframe,
-            denoise_outcome,
-        )
+        deps = _track_pattern_data_deps(effective_request, _patterns_detect_deps(), freshness_by_timeframe)
         result = run_patterns_detect(effective_request, deps)
         if isinstance(result, dict) and "error" not in result:
             result["symbol"] = resolved_symbol
@@ -898,38 +811,12 @@ def patterns_detect(
                 result, effective_request, freshness_by_timeframe
             )
             result.setdefault("timezone", "UTC")
-            if request.denoise is not None:
-                requested_denoise = (
-                    request.denoise.model_dump(exclude_none=True)
-                    if hasattr(request.denoise, "model_dump")
-                    else dict(request.denoise)
-                )
-                denoise_failure = denoise_outcome.get("failed")
-                if denoise_failure:
-                    # Raw prices were analyzed, so claiming a causal denoise was
-                    # applied would invert the truth for a machine consumer.
-                    result["effective_denoise"] = None
-                    result["requested_denoise"] = requested_denoise
-                    result["denoise_applied"] = False
-                    result["denoise_error"] = str(denoise_failure)
-                    result["preprocessing_causality"] = "raw_prices"
-                    result["denoise_lookahead_bias"] = False
-                    causality = "raw_prices"
-                else:
-                    effective_denoise = (
-                        denoise_outcome.get("spec") or requested_denoise
-                    )
-                    causality = str(effective_denoise.get("causality") or "causal")
-                    result["effective_denoise"] = effective_denoise
-                    result["denoise_applied"] = bool(
-                        denoise_outcome.get("applied", True)
-                    )
-                    result["preprocessing_causality"] = causality
-                    result["denoise_lookahead_bias"] = causality == "zero_phase"
-                if causality == "zero_phase":
+            if smoothing:
+                result["effective_denoise"] = {key: smoothing[key] for key in ("method", "params", "causality")}
+                if smoothing["causality"] == "zero_phase":
                     result.setdefault("warnings", []).append(
-                        "Zero-phase denoising uses future bars within the requested window; "
-                        "historical pattern values are retrospective and may repaint."
+                        "Zero-phase smoothing uses later bars, too, so older patterns can change or disappear with every "
+                        "new bar."
                     )
             _attach_pattern_usage_notice(result)
             result = attach_completed_bar_input_policy(result)

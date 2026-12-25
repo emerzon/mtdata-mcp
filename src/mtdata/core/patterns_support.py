@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
+from ..patterns.common import SMOOTHED
 from ..utils.coercion import UNPARSED_BOOL, exact_integer, parse_bool_like
 from ..utils.coercion import safe_float as _safe_float
 from ..utils.ohlcv import select_ohlcv_volume
@@ -185,10 +186,11 @@ def _index_pos_for_timestamp(index: pd.Index, ts: Any) -> Optional[int]:
 
 def _build_stock_pattern_frame(df: pd.DataFrame) -> pd.DataFrame:
     src = df.copy()
-    close_col = "close" if "close" in src.columns else "Close"
-    open_col = "open" if "open" in src.columns else "Open"
-    high_col = "high" if "high" in src.columns else "High"
-    low_col = "low" if "low" in src.columns else "Low"
+    suffix = SMOOTHED if f"close{SMOOTHED}" in src.columns else ""
+    close_col = f"close{suffix}" if "close" in src.columns else "Close"
+    open_col = f"open{suffix}" if "open" in src.columns else "Open"
+    high_col = f"high{suffix}" if "high" in src.columns else "High"
+    low_col = f"low{suffix}" if "low" in src.columns else "Low"
     _, volume = select_ohlcv_volume(src)
 
     out = pd.DataFrame(

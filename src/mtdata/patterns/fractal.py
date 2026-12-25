@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 from numpy.lib.stride_tricks import sliding_window_view
 
-from .common import ohlc_arrays
+from .common import ohlc_arrays, smoothed_arrays
 
 
 @dataclass
@@ -60,12 +60,18 @@ def detect_fractal_patterns(
     problems = validate_fractal_detector_config(cfg)
     if problems:
         raise ValueError(problems[0])
-    _, high, low, close = ohlc_arrays(df)
+    prices = ohlc_arrays(df)
+    smoothed = smoothed_arrays(df)
+    close = prices[3]
     levels = []
-    for kind, sign, extreme in (("high", 1.0, high), ("low", -1.0, low)):
+    for kind, sign, column in (("high", 1.0, 1), ("low", -1.0, 2)):
+        extreme = prices[column]
         judged = sign * (close if cfg.breakout_basis == "close" else extreme)
-        for index in _tops(sign * extreme, cfg.left_bars, cfg.right_bars):
+        for index in _tops(sign * (smoothed or prices)[column], cfg.left_bars, cfg.right_bars):
             confirmed_at = int(index) + cfg.right_bars
+            if smoothed is not None:  # the real extreme is next to the smoothed one
+                index -= cfg.left_bars
+                index += int(np.argmax(sign * extreme[index : confirmed_at + 1]))
             beyond = judged[confirmed_at + 1 :] > sign * extreme[index]
             broken_at = confirmed_at + 1 + int(np.argmax(beyond)) if beyond.any() else None
             levels.append(FractalPatternResult(int(index), kind, float(extreme[index]), confirmed_at, broken_at))

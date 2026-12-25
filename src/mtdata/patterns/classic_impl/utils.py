@@ -10,7 +10,7 @@ from typing import Any, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from ..common import Swing, find_swings, first_event, median_atr_share
+from ..common import Prices, Swing, find_swings, first_event, median_atr_share
 from .config import ClassicDetectorConfig, ClassicPatternResult
 
 
@@ -45,27 +45,26 @@ class Chart:
 
     def __init__(
         self,
-        open_: np.ndarray,
-        high: np.ndarray,
-        low: np.ndarray,
-        close: np.ndarray,
+        prices: Prices,
         cfg: ClassicDetectorConfig,
         price: Optional[float] = None,
         whole: Optional["Chart"] = None,
+        smoothed: Optional[Prices] = None,
     ) -> None:
-        self.open, self.high, self.low, self.close = open_, high, low, close
+        self._prices, self._smoothed = prices, smoothed
+        _, high, low, self.close = prices
         self.whole = whole or self
         # A price from after the last bar can touch a target or an end, but it breaks no line until its bar closes
         newest = [] if price is None else [price]
         self._extremes = {1: np.r_[high, newest], -1: np.r_[low, newest]}
         self.cfg = cfg
-        self.count = close.size
-        self.unit = median_atr_share(high, low, close)
+        self.count = self.close.size
+        self.unit = median_atr_share(high, low, self.close)
         self.swings = self.find_swings(cfg.swing_atr)
 
     def find_swings(self, size_atr: float) -> List[Swing]:
         """Turning points that later bars have confirmed."""
-        found = find_swings(self.open, self.high, self.low, self.close, size_atr * self.unit)
+        found = find_swings(*self._prices, size_atr * self.unit, self._smoothed)
         return [swing for swing in found if swing.confirmed_at is not None]
 
     @cached_property
@@ -78,7 +77,10 @@ class Chart:
         """The chart as it was after the first ``end`` bars."""
         if end == self.count:
             return self
-        return Chart(self.open[:end], self.high[:end], self.low[:end], self.close[:end], self.cfg, whole=self)
+        prices, smoothed = (
+            own and tuple(values[:end] for values in own) for own in (self._prices, self._smoothed)
+        )
+        return Chart(prices, self.cfg, whole=self, smoothed=smoothed)
 
     def atr(self, price: Any, reference: Any) -> Any:
         """How far prices are above a reference, in ATR."""
