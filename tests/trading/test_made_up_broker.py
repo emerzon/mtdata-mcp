@@ -125,13 +125,16 @@ def test_replies_are_those_of_the_real_broker(broker, name):
 
 
 @pytest.mark.parametrize("request_, happens, code", [
-    (deal(SELL, 0.3, position=HELD), is_stopped, 10036), (levels(1.08), is_stopped, 10036), (change(1.08), is_filled, 10013),
+    (deal(SELL, 0.3, position=HELD), is_stopped(0.0), 10036), (levels(1.08), is_stopped(0.3), 10029),
+    (change(1.08), is_filled(0.0), 10013),
 ])
 def test_a_stop_or_a_fill_can_overtake_a_request(broker, request_, happens, code):
-    """The server needs 0.25 s to carry out what it has accepted. One 10036 of the real broker came in that time."""
+    """The server needs 0.25 s to carry out what it has accepted. The real one refused new levels after that time."""
     broker.takes_time = True
-    broker.later(0.2, lambda: happens(0.0)(broker))
-    assert broker.order_send(request_).retcode == code and len(broker.deals) == 1
+    broker.later(0.2, lambda: happens(broker))
+    reply = broker.order_send(request_)
+    broker.wait(1)
+    assert reply.retcode == code and len(broker.deals) == 1
 
 
 @pytest.mark.parametrize("wrong, name", [
