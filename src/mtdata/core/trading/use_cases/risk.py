@@ -922,119 +922,50 @@ def _extract_trade_risk_kelly_inputs(
 
 
 def _historical_var_cvar_tail(
-    pnl_values: List[float], confidence: float
+    pnl_values: Any, confidence: float, weights: Any = None,
 ) -> tuple[float, float, float]:
-    import numpy as np
-
     from mtdata.analytics.tail_risk import empirical_loss_tail
 
-    if len(pnl_values) == 0:
-        return 0.0, 0.0, 0.0
-    threshold, cvar, _ = empirical_loss_tail(np.asarray(pnl_values), confidence)
+    threshold, cvar, _ = empirical_loss_tail(pnl_values, confidence, weights)
     return max(0.0, -threshold), cvar, threshold
 
 
-def _weighted_empirical_var_cvar_tail(
-    pnl_values: Any,
-    weights: Any,
-    confidence: float,
-) -> tuple[float, float, float]:
-    """Return VaR and exact lower-tail quantile-average Expected Shortfall."""
+def _gaussian_var_cvar_tail(pnl_values: Any, confidence: float) -> tuple[float, float, float]:
     import numpy as np
+    from scipy.stats import norm
 
-    values = np.asarray(pnl_values, dtype=float)
-    probabilities = np.asarray(weights, dtype=float)
-    if values.size == 0:
-        return 0.0, 0.0, 0.0
-    sort_idx = np.argsort(values, kind="stable")
-    sorted_pnl = values[sort_idx]
-    sorted_weights = probabilities[sort_idx]
-    total_weight = float(np.sum(sorted_weights))
-    if not math.isfinite(total_weight) or total_weight <= 0.0:
-        raise ValueError("Expected Shortfall weights must have positive finite mass.")
-    sorted_weights = sorted_weights / total_weight
-
-    alpha = 1.0 - float(confidence)
-    cumulative = np.cumsum(sorted_weights)
-    threshold_idx = int(np.searchsorted(cumulative, alpha, side="left"))
-    threshold_idx = max(0, min(threshold_idx, sorted_pnl.size - 1))
-    threshold = float(sorted_pnl[threshold_idx])
-
-    remaining = alpha
-    weighted_tail = 0.0
-    consumed = 0.0
-    for value, weight in zip(sorted_pnl, sorted_weights):
-        if remaining <= 0.0:
-            break
-        take = min(float(weight), remaining)
-        weighted_tail += float(value) * take
-        consumed += take
-        remaining -= take
-    tail_mean = weighted_tail / consumed if consumed > 0.0 else threshold
+    mean, spread = float(np.mean(pnl_values)), float(np.std(pnl_values, ddof=1))
+    z_score = float(norm.ppf(1.0 - confidence))
+    threshold = mean + spread * z_score
+    tail_mean = mean - spread * float(norm.pdf(z_score)) / (1.0 - confidence)
     return max(0.0, -threshold), max(0.0, -tail_mean), threshold
 
 
-def _gaussian_var_cvar_tail(
-    pnl_values: List[float], confidence: float
-) -> tuple[float, float, float]:
-    from scipy.stats import norm
-
-    ordered = [float(value) for value in pnl_values]
-    if not ordered:
-        return 0.0, 0.0, 0.0
-    mean_pnl = float(sum(ordered) / len(ordered))
-    if len(ordered) == 1:
-        threshold = mean_pnl
-        var_value = max(0.0, -threshold)
-        return var_value, var_value, threshold
-    variance = sum((value - mean_pnl) ** 2 for value in ordered) / float(
-        len(ordered) - 1
-    )
-    std_pnl = math.sqrt(max(0.0, variance))
-    if std_pnl <= 0.0:
-        threshold = mean_pnl
-        var_value = max(0.0, -threshold)
-        return var_value, var_value, threshold
-    alpha = 1.0 - confidence
-    z_score = float(norm.ppf(alpha))
-    threshold = mean_pnl + (std_pnl * z_score)
-    tail_mean = mean_pnl - (std_pnl * float(norm.pdf(z_score)) / alpha)
-    var_value = max(0.0, -threshold)
-    cvar_value = max(0.0, -tail_mean)
-    return var_value, cvar_value, threshold
-
-
 def _cornish_fisher_applies(skewness: float, excess_kurtosis: float) -> bool:
-    """Whether the expansion is a valid quantile function, one that never decreases.
+    """Whether the expansion is a valid quantile function, one that never decreases, up to 4.5 standard deviations.
 
-    Its slope is a parabola in the normal quantile, so this asks whether that parabola
-    stays at or above zero. Outside this range, the estimated losses are too small.
+    If it is not, the estimated losses are too small. Tails that are a little thinner than normal break the rule only
+    farther out, where one return in 150,000 lies.
     """
-    curvature = excess_kurtosis / 8.0 - skewness**2 / 6.0
-    tilt = skewness / 3.0
-    level = 1.0 - excess_kurtosis / 8.0 + 5.0 * skewness**2 / 36.0
-    return curvature >= 0.0 and level >= 0.0 and tilt**2 <= 4.0 * curvature * level
+    import numpy as np
+
+    z = np.linspace(-4.5, 4.5, 91)
+    slope = 1 + skewness * z / 3 + excess_kurtosis * (z**2 - 1) / 8 - skewness**2 * (6 * z**2 - 5) / 36
+    return bool((slope >= 0).all())
 
 
 def _cornish_fisher_var_cvar_tail(
-    pnl_values: List[float], confidence: float, *, warnings_out: Optional[List[str]] = None
+    pnl_values: Any, confidence: float, *, warnings_out: Optional[List[str]] = None
 ) -> tuple[float, float, float]:
     import numpy as np
     from scipy.stats import norm
 
-    ordered = np.asarray([float(value) for value in pnl_values], dtype=float)
-    if ordered.size == 0:
-        return 0.0, 0.0, 0.0
-    if ordered.size < 3:
-        return _gaussian_var_cvar_tail(pnl_values, confidence)
-
+    ordered = np.asarray(pnl_values, dtype=float)
     mean_pnl = float(np.mean(ordered))
     centered = ordered - mean_pnl
     std_pnl = float(np.std(ordered, ddof=1))
-    if not math.isfinite(std_pnl) or std_pnl <= 0.0:
-        threshold = mean_pnl
-        var_value = max(0.0, -threshold)
-        return var_value, var_value, threshold
+    if std_pnl == 0.0:
+        return _gaussian_var_cvar_tail(ordered, confidence)
 
     alpha = 1.0 - confidence
     z_score = float(norm.ppf(alpha))
@@ -1044,7 +975,7 @@ def _cornish_fisher_var_cvar_tail(
     if not _cornish_fisher_applies(skewness, excess_kurtosis):
         if warnings_out is not None:
             warnings_out.append(
-                "Returns are too skewed or fat-tailed for the Cornish-Fisher expansion. "
+                "The Cornish-Fisher expansion does not fit the skew and tails of these returns. "
                 "Using historical VaR and CVaR."
             )
         return _historical_var_cvar_tail(pnl_values, confidence)
@@ -1072,32 +1003,8 @@ def _cornish_fisher_var_cvar_tail(
     return var_value, cvar_value, float(threshold)
 
 
-def _ewma_var_cvar_tail(
-    pnl_values: List[float], confidence: float, *, decay: float
-) -> tuple[float, float, float]:
-    import numpy as np
-
-    ordered = np.asarray([float(value) for value in pnl_values], dtype=float)
-    if ordered.size == 0:
-        return 0.0, 0.0, 0.0
-    if ordered.size == 1:
-        threshold = float(ordered[0])
-        var_value = max(0.0, -threshold)
-        return var_value, var_value, threshold
-
-    lam = min(max(float(decay), 0.0), 0.999999)
-    ages = np.arange(ordered.size - 1, -1, -1, dtype=float)
-    weights = (1.0 - lam) * np.power(lam, ages)
-    total_weight = float(np.sum(weights))
-    if not math.isfinite(total_weight) or total_weight <= 0.0:
-        return _historical_var_cvar_tail(pnl_values, confidence)
-    weights = weights / total_weight
-
-    return _weighted_empirical_var_cvar_tail(ordered, weights, confidence)
-
-
 def _calculate_var_cvar_from_pnl(
-    pnl_values: List[float],
+    pnl_values: Any,
     *,
     confidence: float,
     method: str,
@@ -1111,7 +1018,9 @@ def _calculate_var_cvar_from_pnl(
     if method == "cornish_fisher":
         return _cornish_fisher_var_cvar_tail(pnl_values, confidence, warnings_out=warnings_out)
     if method == "ewma":
-        return _ewma_var_cvar_tail(pnl_values, confidence, decay=ewma_decay)
+        import numpy as np
+
+        return _historical_var_cvar_tail(pnl_values, confidence, ewma_decay ** np.arange(len(pnl_values))[::-1])
     raise ValueError(f"Unsupported VaR/CVaR method: {method}")
 
 

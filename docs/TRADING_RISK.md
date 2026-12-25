@@ -237,8 +237,8 @@ works for all of them.
 - **`parametric`** assumes a normal distribution and usually underestimates rare,
   large losses.
 - **`cornish_fisher`** adjusts the normal distribution for skew and fat tails. The
-  adjustment only works for mild deviations. Outside that range the tool uses
-  `historical` and says so in `warnings`.
+  adjustment only fits mild deviations. For all others the tool uses `historical` and
+  says so in `warnings`.
 
 We compared the default with the earlier one (`historical` over 500 bars) on mixed
 portfolios of forex, index, stock, and crypto symbols from one broker, on H1, H4,
