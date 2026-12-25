@@ -1,63 +1,25 @@
-# Time-series diagnostics
+# Health checks for price history
 
 **Audience:** User
 
-**Read-only** health checks on recent candles *before* you forecast or size risk.
+Before you forecast a market or size a trade, it helps to know what kind of market it is. These four checks only read
+bars. Start with the question that you have:
 
-Plain idea: is this series stable enough to model, does it repeat on a clock, and are there wild bars you should know about? You do not need the test names to run the first command — each section says what to do with the answer.
+| Question | Tool |
+|----------|------|
+| Are there extreme bars, or errors in the history? | [`outliers_detect`](#which-bars-stand-out) |
+| Is the market livelier than usual, and how far does it move? | [`volatility_term_structure`](#is-the-market-livelier-than-usual) |
+| Does anything repeat every day or week? | [`seasonality_detect`](#does-anything-repeat) |
+| Does the price return to a mean, or does it wander? | [`stationarity_test`](#does-the-price-return-to-a-mean) |
 
-**Dense terms:** [Stationarity](GLOSSARY.md#stationarity) · [ADF / KPSS / PP](GLOSSARY.md#stationarity-tests-adf-kpss-phillipsperron) · [Log return](GLOSSARY.md#log-return) · [Seasonality](GLOSSARY.md#autocorrelation--seasonality-periodogram) · [Outliers (MAD/IQR)](GLOSSARY.md#outlier-scores-mad-iqr-z-score) · [Volatility](GLOSSARY.md#volatility)
+**Dense terms:** [Volatility](GLOSSARY.md#volatility) · [Outlier scores](GLOSSARY.md#outlier-scores-mad-iqr-z-score) · [Autocorrelation](GLOSSARY.md#autocorrelation--seasonality-periodogram) · [Stationarity](GLOSSARY.md#stationarity) · [Log return](GLOSSARY.md#log-return)
 
-**Related:** [Forecasting](FORECAST.md) · [Temporal analysis](TEMPORAL.md) · [Volatility](forecast/VOLATILITY.md) · [CLI](CLI.md) · [Glossary](GLOSSARY.md)
+**Related:** [When does a market move?](TEMPORAL.md) · [Volatility forecasts](forecast/VOLATILITY.md) · [Forecasting](FORECAST.md) · [CLI](CLI.md) · [Glossary](GLOSSARY.md)
 
-## Stationarity
+All four use the newest closed bars. `--as-of 2026-12-01` ends the history at a past moment, and
+`--include-incomplete true` adds the bar that is still forming.
 
-`stationarity_test` runs [ADF and KPSS](GLOSSARY.md#stationarity-tests-adf-kpss-phillipsperron) from `statsmodels`; Phillips–Perron is also available when the `arch` extra is installed.
-
-```bash
-mtdata-cli stationarity_test EURUSD --timeframe H1 --lookback 500 --target log_return --tests adf,kpss,pp --json
-```
-
-ADF and PP use a unit-root null hypothesis, while KPSS uses a stationarity null. The combined `conclusion` is `stationary`, `non_stationary`, `mixed`, or `inconclusive`.
-The minimum lookback is 20 observations after preprocessing: return and
-difference targets therefore require at least 21 input bars.
-
-## Does anything repeat?
-
-`seasonality_detect` looks for cycles: do prices, the size of their moves, or the volume repeat after a fixed number of
-bars?
-
-```bash
-mtdata-cli seasonality_detect EURUSD --timeframe H1 --json
-```
-
-The `verdict` for EURUSD is typical: *Returns have no cycle beyond chance, but volatility has one of 24 bars (1 day).*
-Prices do not rise every n-th hour. But a market wakes up and falls asleep at the same hours every day, so calm and lively
-bars do repeat. [temporal_analyze](TEMPORAL.md) shows which hours these are.
-
-Without `--target`, the tool searches the returns. You can also search `volatility` (the size of a move), `range` (from
-high to low) or `volume`:
-
-```bash
-mtdata-cli seasonality_detect EURUSD --timeframe H1 --target volume --json
-```
-
-`items` lists the cycles that were found, the strongest one first:
-
-| Field | Meaning |
-|-------|---------|
-| `period_bars`, `period_duration` | Length of the cycle. An index can need only 23 hourly bars for a day, because it pauses for an hour |
-| `autocorrelation` | How alike two bars are that lie one cycle apart: 0 is unrelated, 1 is the same |
-| `p_value` | How likely bars without a cycle would show one as clear as this. Only cycles below 0.05 are listed |
-| `cycles_observed` | How many times the cycle fits into the bars |
-
-If you miss a cycle that you expect, use a longer `--lookback`. On M15, 1,000 bars are only ten days, too few to tell a
-daily rhythm from a market that happens to calm down.
-
-**How it is tested:** the tool measures how strong waves of every length are (a *periodogram*), and asks with Fisher's test
-whether one of them stands out from waves of similar length. Slow changes of volatility raise all long waves alike, so they
-are not mistaken for a cycle. For returns, bars next to the widest spread of the day are left out: the
-[bid](GLOSSARY.md#spread) falls when the spread widens and returns when it narrows, and that repeats every evening.
+---
 
 ## Which bars stand out?
 
@@ -144,14 +106,71 @@ ordinary days.
 - **Time of the data:** `data_as_of` is the close of the last bar, and `last_bar_open` says when it opened. With
   `--include-incomplete true`, `data_as_of` is the time of the answer, and `data_as_of_basis` is `forming_bar_snapshot`.
 
-## Typical Workflow
+## Does anything repeat?
 
-History defaults to bars closed by `--as-of` (or the current UTC instant).
-`--include-incomplete true` includes and labels the current forming bar.
-Historical partial-bar values cannot be recovered from completed OHLC history;
-use completed bars for historical cutoffs inside a candle.
+`seasonality_detect` looks for cycles: do prices, the size of their moves, or the volume repeat after a fixed number of
+bars?
 
-1. Run `outliers_detect` to identify data or event-driven anomalies.
-2. Run `stationarity_test` on the exact transform intended for modeling.
-3. Use `seasonality_detect` to propose candidate seasonal periods.
-4. Use `volatility_term_structure` to place current risk in historical context.
+```bash
+mtdata-cli seasonality_detect EURUSD --timeframe H1 --json
+```
+
+The `verdict` for EURUSD is typical: *Returns have no cycle beyond chance, but volatility has one of 24 bars (1 day).*
+Prices do not rise every n-th hour. But a market wakes up and falls asleep at the same hours every day, so calm and lively
+bars do repeat. [temporal_analyze](TEMPORAL.md) shows which hours these are.
+
+Without `--target`, the tool searches the returns. You can also search `volatility` (the size of a move), `range` (from
+high to low) or `volume`:
+
+```bash
+mtdata-cli seasonality_detect EURUSD --timeframe H1 --target volume --json
+```
+
+`items` lists the cycles that were found, the strongest one first:
+
+| Field | Meaning |
+|-------|---------|
+| `period_bars`, `period_duration` | Length of the cycle. An index can need only 23 hourly bars for a day, because it pauses for an hour |
+| `autocorrelation` | How alike two bars are that lie one cycle apart: 0 is unrelated, 1 is the same |
+| `p_value` | How likely bars without a cycle would show one as clear as this. Only cycles below 0.05 are listed |
+| `cycles_observed` | How many times the cycle fits into the bars |
+
+If you miss a cycle that you expect, use a longer `--lookback`. On M15, 1,000 bars are only ten days, too few to tell a
+daily rhythm from a market that happens to calm down.
+
+**How it is tested:** the tool measures how strong waves of every length are (a *periodogram*), and asks with Fisher's test
+whether one of them stands out from waves of similar length. Slow changes of volatility raise all long waves alike, so they
+are not mistaken for a cycle. For returns, bars next to the widest spread of the day are left out: the
+[bid](GLOSSARY.md#spread) falls when the spread widens and returns when it narrows, and that repeats every evening.
+
+## Does the price return to a mean?
+
+A series is [stationary](GLOSSARY.md#stationarity) if it keeps returning to the same level instead of wandering off. Every
+idea to buy low and sell high rests on that.
+
+```bash
+mtdata-cli stationarity_test EURUSD --timeframe H1 --target log_price --json
+```
+
+The `verdict` for EURUSD is the usual one: *The price behaves like a random walk. Nothing here says that it returns to a
+mean.* In our test on 14 markets, 70 of 84 price histories got it.
+
+Without `--target`, the tool tests the changes from bar to bar (`log_return`), because most models work on them. These are
+nearly always stationary. That is good for a model, but says nothing about the price: the steps of a random walk are
+stationary, too.
+
+| `conclusion` | What it means |
+|--------------|---------------|
+| `stationary` | All tests agree that the series returns to its mean. For a price, that is rare, and 2 in 100 random walks look like it by chance. Test earlier windows as well |
+| `non_stationary` | All tests agree that it does not |
+| `mixed` | The tests disagree, so this window settles nothing. For changes from bar to bar, a trend may have begun or ended |
+| `inconclusive` | No test had enough bars or a valid result |
+
+### Deeper detail
+
+- **Three tests:** ADF and Phillips-Perron (`pp`) ask whether the series could be a random walk, and KPSS asks whether it
+  could be stationary. So they check each other. `--tests adf,kpss` leaves one out. `pp` needs the Python package `arch`.
+- **`p_value_bound`:** the p-values of KPSS come from a table that ends at 0.01 and 0.1. `>0.1` means that the real value is
+  larger, so nothing speaks against a stationary series.
+- `--trend ct` allows for a straight trend around which the series may vary. `--significance 0.01` asks for clearer evidence.
+- `--lookback` takes 500 bars by default and needs at least 21. Longer histories give clearer answers.

@@ -760,7 +760,7 @@ Three classical checks for whether a series looks stationary enough to model:
 
 mtdata combines them into a short `conclusion`: `stationary`, `non_stationary`, `mixed`, or `inconclusive`.
 
-**In mtdata:** `stationarity_test`. See [TIME_SERIES_DIAGNOSTICS.md](TIME_SERIES_DIAGNOSTICS.md).
+**In mtdata:** `stationarity_test`. See [Does the price return to a mean?](TIME_SERIES_DIAGNOSTICS.md#does-the-price-return-to-a-mean)
 
 ### Log return
 `log(price_t / price_{t-1})` — a standard transform for modeling and correlation. Closer to stationary than raw prices; additive over time.

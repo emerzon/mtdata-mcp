@@ -2,7 +2,10 @@
 
 from typing import Any
 
-from .coercion import exact_integer, finite_real
+from .coercion import exact_integer, finite_real, round_significant
+
+# The p-values of KPSS come from a table. At its ends, they are only bounds.
+_KPSS_BOUNDS = {0.01: "<0.01", 0.1: ">0.1"}
 
 
 def kpss_is_stationary(
@@ -11,7 +14,6 @@ def kpss_is_stationary(
     statistic: float,
     critical_values: Any,
     alpha: float,
-    bound_warning: str | None = None,
 ) -> bool | None:
     """KPSS rejects stationarity at p <= alpha; a censored p may be inconclusive."""
     p = finite_real(p_value)
@@ -23,10 +25,9 @@ def kpss_is_stationary(
         critical = finite_real(critical_values.get(labels[alpha]))
         if critical is not None and critical > 0:
             return stat < critical
-    warning_low = str(bound_warning or "").lower()
-    if "smaller than the reported" in warning_low:
+    if p == 0.01:
         return False if p <= alpha else None
-    if "greater than the reported" in warning_low:
+    if p == 0.1:
         return True if p >= alpha else None
     return p > alpha
 
@@ -46,7 +47,7 @@ def _verified_counts(test: str, samples: Any, lags: Any, observations: int) -> t
 
 def stationarity_result(
     test: str, statistic: Any, p_value: Any, samples: int, alpha: float,
-    *, lags: int, observations: int, critical_values: Any = None, bound_warning: str | None = None,
+    *, lags: int, observations: int, critical_values: Any = None,
 ) -> dict[str, Any]:
     """Keep invalid estimates out of both the vote and numeric output."""
     stat = finite_real(statistic)
@@ -62,10 +63,7 @@ def stationarity_result(
     elif samples < 20:
         status = "insufficient_sample"
     elif test == "kpss":
-        vote = kpss_is_stationary(
-            p_value=p, statistic=stat, critical_values=critical_values,
-            alpha=alpha, bound_warning=bound_warning,
-        )
+        vote = kpss_is_stationary(p_value=p, statistic=stat, critical_values=critical_values, alpha=alpha)
         status = "ok" if vote is not None else "inconclusive_p_value_bound"
     else:
         vote = p < alpha
@@ -73,7 +71,8 @@ def stationarity_result(
     return {
         "test": test,
         "statistic": round(stat, 6) if stat is not None else None,
-        "p_value": p,
+        "p_value": round_significant(p, 3) if p is not None else None,
+        **({"p_value_bound": _KPSS_BOUNDS[p]} if test == "kpss" and p in _KPSS_BOUNDS else {}),
         "samples": samples,
         "lags": lags,
         "stationary": vote,

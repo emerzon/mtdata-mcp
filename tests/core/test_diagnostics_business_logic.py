@@ -283,10 +283,6 @@ def test_kpss_boundary_p_value_is_not_stationary():
         statistic=2.328755,
         critical_values={"1%": 0.216, "5%": 0.146},
         alpha=0.01,
-        bound_warning=(
-            "KPSS p-value is approximate: the test statistic falls outside the "
-            "lookup table, so the actual p-value is smaller than the reported value."
-        ),
     ) is False
 
 
@@ -306,59 +302,6 @@ def test_kpss_p_value_above_alpha_is_stationary():
         critical_values={"5%": 0.463},
         alpha=0.05,
     ) is True
-
-
-def test_stationarity_test_kpss_censored_bound_is_non_stationary(monkeypatch):
-    from statsmodels.tsa import stattools
-
-    frame = _bars(np.linspace(100.0, 180.0, 200))
-    monkeypatch.setattr(diagnostics, "create_mt5_gateway", lambda **kwargs: _Gateway())
-    monkeypatch.setattr(
-        diagnostics,
-        "_fetch_diagnostic_bars",
-        lambda *args, **kwargs: (frame, None),
-    )
-
-    def _kpss(*_args, **_kwargs):
-        import warnings
-
-        warnings.warn(
-            "The test statistic is outside of the range of p-values available in the "
-            "look-up table. The actual p-value is smaller than the p-value returned.",
-            UserWarning,
-            stacklevel=2,
-        )
-        return (2.328755, 0.01, 12, {"1%": 0.216, "5%": 0.146, "10%": 0.119})
-
-    monkeypatch.setattr(stattools, "kpss", _kpss)
-
-    result = _raw(diagnostics.stationarity_test)(
-        symbol="BTCUSD",
-        tests="kpss",
-        significance=0.01,
-        detail="full",
-    )
-
-    assert result["success"] is True
-    assert result["items"][0]["stationary"] is False
-    assert result["conclusion"] == "non_stationary"
-    assert any("smaller than the reported value" in warning for warning in result["warnings"])
-
-
-def test_clean_stationarity_warning_translates_kpss_lookup_warning():
-    raw = (
-        "The test statistic is outside of the range of p-values available in the "
-        "look-up table. The actual p-value is smaller than the p-value returned."
-    )
-    cleaned = diagnostics._clean_stationarity_warning(raw)
-    assert "KPSS p-value is approximate" in cleaned
-    assert "smaller than the reported value" in cleaned
-    # Raw statsmodels jargon should not leak.
-    assert "look-up table" not in cleaned
-
-
-def test_clean_stationarity_warning_passes_through_other_text():
-    assert diagnostics._clean_stationarity_warning("some other note") == "some other note"
 
 
 def test_outliers_detect_flags_price_and_volume_spike(monkeypatch):

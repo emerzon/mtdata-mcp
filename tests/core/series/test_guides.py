@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from mtdata.core.diagnostics import _stationarity_verdict
 from mtdata.core.temporal import temporal_analyze
 from tests.core.cli._program import run
 
@@ -26,6 +27,7 @@ STRENGTH = _guide("ADVANCED_ANALYTICS.md", "Relative strength")
 LABELS = _guide("forecast/UNCERTAINTY.md", "What came after each past bar")
 CYCLES = _guide("TIME_SERIES_DIAGNOSTICS.md", "Does anything repeat?")
 OUTLIERS = _guide("TIME_SERIES_DIAGNOSTICS.md", "Which bars stand out?")
+STATIONARY = _guide("TIME_SERIES_DIAGNOSTICS.md", "Does the price return to a mean?")
 LIVELIER = _guide("TIME_SERIES_DIAGNOSTICS.md", "Is the market livelier than usual?")
 
 
@@ -49,7 +51,7 @@ def pairs(market, monkeypatch):
 
 
 @pytest.mark.parametrize("line", _commands(
-    TEMPORAL, STRENGTH, LABELS, _guide("SAMPLE-TRADE-ADVANCED.md", "6) Labeling"), CYCLES, LIVELIER, OUTLIERS,
+    TEMPORAL, STRENGTH, LABELS, _guide("SAMPLE-TRADE-ADVANCED.md", "6) Labeling"), CYCLES, LIVELIER, OUTLIERS, STATIONARY,
 ))
 def test_every_command_works(pairs, line):
     ended = run(*shlex.split(line)[1:])
@@ -121,3 +123,8 @@ def test_the_rows_of_the_outlier_guide_have_the_fields_of_an_answer(pairs):
     assert {name for row in rows for name in row} == set(answer["items"][0]) - {"session_gap"}
     assert any("session_gap" in row for row in answer["items"])
     assert {"outliers_total", "outliers_pct", "time_of_day_adjusted"} <= answer.keys()
+
+
+def test_the_quoted_verdict_on_a_price_is_that_of_the_tool():
+    quoted = " ".join(re.search(r"the usual one: \*(.+?)\*", STATIONARY, re.DOTALL).group(1).split())
+    assert quoted == _stationarity_verdict("log_price", "non_stationary")

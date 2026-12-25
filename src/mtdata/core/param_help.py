@@ -126,7 +126,8 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Comma-separated stationarity tests: adf, kpss, pp."
     ),
     ("stationarity_test", "target"): (
-        "Series to test: close, log_price, return, log_return or diff (change from bar to bar)."
+        "Series to test: return, log_return or diff (changes from bar to bar), or close or log_price. The last two tell "
+        "whether prices return to a mean."
     ),
     ("stationarity_test", "trend"): (
         "ADF/KPSS/PP deterministic term: c for constant, ct for constant+trend."

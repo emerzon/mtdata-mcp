@@ -252,22 +252,26 @@ def _critical_values(values: Any) -> Dict[str, float]:
     }
 
 
-def _clean_stationarity_warning(text: Any) -> str:
-    """Translate raw statsmodels/scipy stationarity warnings into plain guidance."""
-    raw = str(getattr(text, "message", text)).strip()
-    low = raw.lower()
-    if "p-value" in low and ("look-up table" in low or "lookup table" in low or "outside of the range" in low):
-        if "smaller" in low:
-            direction = "smaller than the reported value"
-        elif "greater" in low or "larger" in low:
-            direction = "greater than the reported value"
-        else:
-            direction = "outside the reported range"
-        return (
-            "KPSS p-value is approximate: the test statistic falls outside the "
-            f"lookup table, so the actual p-value is {direction}."
-        )
-    return raw
+def _stationarity_verdict(target: str, conclusion: str) -> str:
+    """Say what the result means for a price, or for its changes from bar to bar."""
+    if conclusion == "inconclusive":
+        return "No test gave a usable result. Use a longer lookback."
+    # Shares of 2,751 random walks and of their steps, 500 bars each.
+    if target in {"close", "log_price"}:
+        return {
+            "non_stationary": "The price behaves like a random walk. Nothing here says that it returns to a mean.",
+            "mixed": "The tests disagree, so this window does not tell whether the price returns to a mean. One in twelve "
+                     "random walks looks like this.",
+            "stationary": "In this window, the price kept returning to its mean. Two in a hundred random walks look like "
+                          "this by chance, so test earlier windows before you rely on it.",
+        }[conclusion]
+    return {
+        "stationary": "Changes from bar to bar are nearly always stationary. That does not mean that the price returns to a "
+                      "mean. Test log_price for that.",
+        "mixed": "The tests disagree, which happens to 4 in 100 series of random changes. It can also mean that a trend "
+                 "began or ended in this window.",
+        "non_stationary": "Changes from bar to bar are hardly ever like that. Look for a break or for errors in this window.",
+    }[conclusion]
 
 
 @mcp.tool()
@@ -283,7 +287,11 @@ def stationarity_test(
     as_of: Optional[str] = None,
     detail: DetailLiteral = "compact",
 ) -> Dict[str, Any]:
-    """Test an MT5 time series for stationarity using ADF, KPSS, and optional PP."""
+    """Test whether a series is stationary: whether it keeps returning to the same mean, or wanders like a random walk.
+
+    Changes from bar to bar, the default, nearly always are, and prices nearly never. verdict says what the result means.
+    The tests are ADF, KPSS and Phillips-Perron.
+    """
 
     def _run() -> Dict[str, Any]:
         minimum_lookback = (
@@ -361,23 +369,20 @@ def stationarity_test(
         if "kpss" in requested:
             from statsmodels.tsa.stattools import kpss
 
-            with warnings.catch_warnings(record=True) as caught:
-                warnings.simplefilter("always")
-                # What later versions of statsmodels will change is no news for users.
-                warnings.simplefilter("ignore", FutureWarning)
+            with warnings.catch_warnings():
+                # They say that the p-value is a bound, as p_value_bound does, and what later versions will change.
+                warnings.simplefilter("ignore")
                 result = kpss(values, regression=trend, nlags="auto")
-            kpss_warnings = [_clean_stationarity_warning(item) for item in caught]
             rows.append(
                 {
                     **stationarity_result(
                         "kpss", result[0], result[1], len(series), alpha,
                         lags=result[2], observations=len(series),
-                        critical_values=result[3], bound_warning=" ".join(kpss_warnings),
+                        critical_values=result[3],
                     ),
                     **({"critical_values": _critical_values(result[3])} if detail_mode == "full" else {}),
                 }
             )
-            warnings_out.extend(kpss_warnings)
         if "pp" in requested:
             try:
                 from arch.unitroot import PhillipsPerron
@@ -427,6 +432,7 @@ def stationarity_test(
             "target": target,
             "significance": alpha,
             "conclusion": conclusion,
+            "verdict": _stationarity_verdict(target, conclusion),
             "stationary_votes": stationary_votes,
             "tests_completed": len(rows),
             "items": rows,
