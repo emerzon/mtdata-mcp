@@ -195,8 +195,8 @@ _SYMBOL_DESCRIBE_COMPACT_DIRECT_FIELDS: tuple[str, ...] = (
     "market_status_reason",
     "note",
     "warning",
-    "price_change_pct",
-    "price_change_pct_unit",
+    "day_change_pct",
+    "day_change_pct_unit",
     "price_change_basis",
     "price_change_current_price_field",
     "price_change_current_price",
@@ -268,8 +268,8 @@ _SYMBOL_DESCRIBE_SUMMARY_DIRECT_FIELDS: tuple[str, ...] = (
     "market_status_reason",
     "note",
     "warning",
-    "price_change_pct",
-    "price_change_pct_unit",
+    "day_change_pct",
+    "day_change_pct_unit",
     "price_change_basis",
     "price_change_current_price_field",
     "price_change_current_price",
@@ -1243,8 +1243,8 @@ def symbols_describe(  # noqa: C901
                 if refreshed_price is not None and previous_close is not None else None
             )
             if refreshed_pct is not None:
-                symbol_data["price_change_pct"] = _rounded(refreshed_pct, 6)
-                symbol_data["price_change_pct_unit"] = "percent (1.0 = 1%)"
+                symbol_data["day_change_pct"] = _rounded(refreshed_pct, 6)
+                symbol_data["day_change_pct_unit"] = "percent (1.0 = 1%)"
                 symbol_data["price_change_basis"] = (
                     "previous_trading_day_close_to_refreshed_quote"
                 )
@@ -1260,8 +1260,8 @@ def symbols_describe(  # noqa: C901
                     "end": "current_quote",
                 }
             elif price_change_value is not None:
-                symbol_data["price_change_pct"] = _rounded(price_change_value, 6)
-                symbol_data["price_change_pct_unit"] = "percent (1.0 = 1%)"
+                symbol_data["day_change_pct"] = _rounded(price_change_value, 6)
+                symbol_data["day_change_pct_unit"] = "percent (1.0 = 1%)"
                 symbol_data["price_change_basis"] = "broker_reported_price_change"
                 if previous_close is not None:
                     symbol_data["price_change_reference_price"] = previous_close

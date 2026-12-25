@@ -90,7 +90,7 @@ these changes:
 |-------|---------|
 | `price_change_pct` | The last completed bar: its close compared with the close before. `bar_as_of` is when that bar opened |
 | `usual_change_pct` | The average size of the 100 changes before that one. It tells you what is much for this symbol; `--rank-by move_vs_usual` ranks by the change in relation to it |
-| `live_price_change_pct` | The running bar so far: the current bid compared with the last completed close. On `D1` that is the change of today |
+| `live_price_change_pct` | The running bar so far: the current bid compared with the last completed close. On `D1` that is the change of today, which `symbols_describe` calls `day_change_pct` |
 | `gap_pct` | How far the current trading day (`gap_date`) opened from the close of the day before, whatever the timeframe. Only in scans for gaps |
 
 After a break, the last completed bar can be old although nothing is missing: on a

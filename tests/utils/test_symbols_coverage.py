@@ -1123,7 +1123,7 @@ class TestSymbolsDescribe:
         assert details["quote_status"] == "unavailable"
         assert details["data_stale"] is True
         assert "time" not in details
-        assert "price_change_pct" not in details
+        assert "day_change_pct" not in details
 
 
     @patch(f"{_MT5}.symbol_info")
@@ -1418,7 +1418,7 @@ class TestSymbolsDescribe:
         assert details["spread_pips"] == 0.9
         assert details["spread_valid"] is True
         assert details["spread_quality"] == "two_sided"
-        assert details["price_change_pct"] == -8.333333
+        assert details["day_change_pct"] == -8.333333
         assert details["price_change_basis"] == (
             "previous_trading_day_close_to_refreshed_quote"
         )
@@ -1429,7 +1429,7 @@ class TestSymbolsDescribe:
             (details["price_change_current_price"] - details["price_change_reference_price"])
             / abs(details["price_change_reference_price"])
         ) * 100.0
-        assert details["price_change_pct"] == pytest.approx(recomputed, abs=1e-6)
+        assert details["day_change_pct"] == pytest.approx(recomputed, abs=1e-6)
         assert details["price_change_period"] == {
             "start": "previous_trading_day_close",
             "end": "current_quote",
@@ -1602,8 +1602,8 @@ class TestSymbolsDescribe:
         assert sd["askhigh"] == 4778.01
         assert sd["session_open"] == 4750.13
         assert sd["session_close"] == 4760.87
-        assert sd["price_change_pct"] == -0.7924
-        assert sd["price_change_pct_unit"] == "percent (1.0 = 1%)"
+        assert sd["day_change_pct"] == -0.7924
+        assert sd["day_change_pct_unit"] == "percent (1.0 = 1%)"
         assert sd["price_change_basis"] == "broker_reported_price_change"
         assert sd["price_change_period"] == {
             "start": "previous_trading_day_close",

@@ -387,6 +387,15 @@ def test_a_quote_older_than_a_minute_has_one_warning_and_the_same_code_in_every_
     assert not any("is live" in warning["message"] for warning in warnings)
 
 
+def test_the_change_of_today_has_a_name_of_its_own():
+    """symbols_describe called it price_change_pct, the name that scans use for the last complete bar. On daily bars that
+    is yesterday, so one tool showed a rise and the other a fall."""
+    described = json_answer("symbols_describe", symbol=SYMBOL)["details"]
+
+    assert "day_change_pct" in described and "price_change_pct" not in described
+    assert "price_change_pct" in json_answer("market_scan", symbols=SYMBOL, timeframe="D1")["data"][0]
+
+
 def test_a_session_warns_once_about_an_old_quote(terminal):
     terminal.quote_age = 120
 

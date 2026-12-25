@@ -696,10 +696,9 @@ absolute change of the 100 bars before. `--rank-by move_vs_usual` sorts by the
 change in units of that mean, which makes calm and volatile symbols comparable.
 `--rank-by gap_pct` and the gap presets always use daily bars, including the running
 one: `gap_pct`, `gap_date`, and `gap_vs_usual`.
-`price_change_pct` in `symbols_describe` is another change: from the
-broker's `session_close` to the current quote. If the broker sends no
-`session_close`, it is the broker's own `price_change`. `price_change_basis` says
-which of the two it is. Describe responses also include the live `bid`, `ask`,
+The change of today is `day_change_pct` in `symbols_describe`: from the close of the
+day before to the current quote. If the broker does not send that close, it is the
+broker's own number, as `price_change_basis` then says. Describe responses also include the live `bid`, `ask`,
 `mid`, and spread metrics used by their freshness and execution-readiness fields.
 
 `market_scan` and `symbols_top_markets` stop after 30 seconds
