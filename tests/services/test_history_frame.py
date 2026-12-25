@@ -59,6 +59,13 @@ def test_fetch_history_frame_uses_canonical_fetch_and_closed_bar_policy(monkeypa
     assert [fetch_kwargs[name] for name in ("include_incomplete", "retry", "sanity_check")] == [False] * 3
 
 
+def test_a_bar_that_opens_later_than_now_is_not_the_running_one(monkeypatch):
+    """The clock must be wrong then, so nobody can tell how much of the bar is left."""
+    _install_ready_provider(monkeypatch, [_rate(index * 3600, 1.0 + index) for index in range(5)])
+    monkeypatch.setattr(candles, "broker_now_epoch", lambda: 4 * 3600 - 60.0)
+    assert candles.fetch_history_frame("EURUSD", "H1", 3).attrs["running_bar"] is None
+
+
 def test_fetch_history_frame_preserves_incomplete_tail_when_requested(monkeypatch):
     rates = [_rate(index * 3600, 1.0 + index) for index in range(3)]
     captured = _install_ready_provider(monkeypatch, rates)

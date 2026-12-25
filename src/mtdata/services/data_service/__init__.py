@@ -2,6 +2,7 @@
 
 from .candles import (
     NoHistory,
+    RunningBar,
     fetch_candles,
     fetch_history_frame,
     history_with_warmup,
@@ -21,6 +22,7 @@ from .ticks import (
 
 __all__ = [
     "NoHistory",
+    "RunningBar",
     "TicksUnavailable",
     "empty_tick_frame",
     "fetch_candles",

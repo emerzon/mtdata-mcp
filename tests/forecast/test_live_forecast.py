@@ -5,6 +5,7 @@ import pytest
 
 from mtdata.core.forecast import forecast_generate
 from mtdata.forecast import forecast_engine
+from mtdata.forecast.methods.classical import NaiveMethod
 from mtdata.forecast.price_range import expected_moves, rest_of_range
 from tests.services.candles._market import CODES, NOW, Market
 
@@ -62,9 +63,23 @@ def test_forecasts_of_the_past_and_in_closed_markets_start_at_the_last_close(mar
 
 def test_a_custom_target_ignores_the_unfinished_bar(market):
     market(0.02)
-    answer = _ask(method="naive", target_spec={"column": "close"})
+    answer = _ask(method="naive", target_spec={"column": "close"}, detail="full")
     assert not {"current_price", "last_price"} & set(answer)
     assert answer["forecast"][0]["value"] == answer["last_target"]
+    assert answer["forecast_from"]["anchor"] == "last_completed_bar_close"
+
+
+def test_a_slow_forecast_says_when_its_price_was_read(market, monkeypatch):
+    prices, repeat = market(0.0004), NaiveMethod.forecast
+
+    def forecast(*args, **kwargs):
+        prices.wait(40 * 60)
+        return repeat(*args, **kwargs)
+
+    monkeypatch.setattr(NaiveMethod, "forecast", forecast)
+    answer = _ask(method="naive", detail="full")
+    assert answer["forecast_from"] == {"time": "2026-12-22T15:30Z", "anchor": "current_price"}
+    assert answer["forecast"][0]["bar_state"] == "closed"
 
 
 @pytest.mark.parametrize("quantity", ["price", "return"])

@@ -8,7 +8,7 @@ import warnings
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 from functools import partial
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -1495,6 +1495,14 @@ class NoHistory(ValueError):
     """The broker has no bars in the requested range."""
 
 
+class RunningBar(NamedTuple):
+    """The bar after the last closed one, as it was at the moment ``seen``."""
+
+    opened: float
+    price: float
+    seen: float
+
+
 def too_many_bars(what: str) -> RuntimeError:
     """Refuse a request for more bars than it may load."""
     return RuntimeError(
@@ -1562,7 +1570,7 @@ def fetch_history_frame(  # noqa: C901
     History-quality diagnostics and any cleanup warnings are attached to the
     returned frame's ``attrs`` without changing the DataFrame return contract. ``newest_bars_missing`` is "few" or
     "many" if a quote is newer than the newest bar. A symbol that is quoted but rarely changes can lack a few.
-    If closed bars up to now were asked for, ``running_bar`` says when the bar after them opened, and its latest price.
+    If closed bars up to now were asked for, ``running_bar`` is the bar after them, unless the market is closed.
     """
     if timeframe not in TIMEFRAME_MAP:
         raise RuntimeError(f"Invalid timeframe: {timeframe}")
@@ -1683,7 +1691,7 @@ def fetch_history_frame(  # noqa: C901
     now, running_bar = broker_now_epoch(), None
     if not (as_of or end or include_incomplete) and _is_last_bar_forming(df, timeframe, current_time_epoch=now):
         opened, price = df[["time", "close"]].iloc[-1]
-        running_bar = (float(opened), float(price)) if opened <= now else None
+        running_bar = RunningBar(float(opened), float(price), now) if opened <= now else None
     if parsed_end is not None:
         cutoff = min(parsed_end.timestamp(), now)
         if include_incomplete:

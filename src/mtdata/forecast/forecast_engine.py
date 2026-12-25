@@ -22,7 +22,7 @@ import numpy as np
 import pandas as pd
 
 from ..bootstrap.settings import mt5_config
-from ..services.data_service import NoHistory
+from ..services.data_service import NoHistory, RunningBar
 from ..shared.constants import (
     CALENDAR_TIMEFRAMES,
     DEFAULT_FORECAST_METHOD,
@@ -587,10 +587,10 @@ def _has_own_range(method: str, params: Dict[str, Any], *, smoothed: bool = Fals
 
 def _coming_bars(
     symbol: Optional[str], timeframe: Optional[str], seconds: int, horizon: int,
-    *, last_epoch: float, times: Any, running_bar: Optional[Tuple[float, float]],
+    *, last_epoch: float, times: Any, running_bar: Optional[RunningBar],
 ) -> List[float]:
     """When the bars to forecast open. The first is the running bar if there is one, whatever pause came before it."""
-    begun = [] if running_bar is None else [running_bar[0]]
+    begun = [] if running_bar is None else [running_bar.opened]
     return begun + next_times_from_last(
         begun[0] if begun else last_epoch,
         seconds,
@@ -628,7 +628,7 @@ def _prepare_feature_context(
     dimred_params: Optional[Dict[str, Any]],
     timeframe: str = "",
     symbol: Optional[str] = None,
-    running_bar: Optional[Tuple[float, float]] = None,
+    running_bar: Optional[RunningBar] = None,
 ) -> Tuple[Optional[np.ndarray], Optional[np.ndarray], Dict[str, Any]]:
     """Prepare training and future exogenous features if requested."""
     X = exog_used
@@ -1451,12 +1451,9 @@ def _format_forecast_output(
     target_info: Optional[Dict[str, Any]] = None,
     last_target_value: Optional[float] = None,
     now_epoch: Optional[float] = None,
-    running_bar: Optional[Tuple[float, float]] = None,
+    running_bar: Optional[RunningBar] = None,
 ) -> Dict[str, Any]:
-    """Format forecast output with proper structure.
-
-    ``running_bar`` holds the opening time and the present price of the first bar, if that has begun.
-    """
+    """Format forecast output with proper structure."""
     # Generate future time indices
     observed_times = df.get("time")
     session_projection = uses_exchange_intraday_projection(
@@ -1532,7 +1529,7 @@ def _format_forecast_output(
         "last_bar_complete": observation_close_epoch <= current_epoch,
         "timezone": timezone_label,
         "forecast_from": {
-            "time": fmt_time(current_epoch) if running_bar else last_observation_time,
+            "time": fmt_time(running_bar.seen) if running_bar else last_observation_time,
             "anchor": "current_price" if running_bar else "last_completed_bar_close",
         },
         "forecast_start_epoch": forecast_start_epoch,
@@ -1559,7 +1556,7 @@ def _format_forecast_output(
             else "target_bar_value"
         ),
         "last_price": last_price,
-        "current_price": running_bar[1] if running_bar else None,
+        "current_price": running_bar.price if running_bar else None,
         "last_price_source": "candle_close" if last_price is not None else None,
         "price_basis": (
             symbol_candle_price_basis_for(symbol) if last_price is not None else None
@@ -1928,15 +1925,14 @@ def forecast_engine(  # noqa: C901
         except Exception:
             pass
 
-        closes, of_returns, left = _traded_closes(df, base_col), quantity_l == "return" and not custom_target, None
+        of_returns = quantity_l == "return" and not custom_target
         times, traded = for_range["time"].to_numpy(dtype=float), _traded_closes(for_range, base_col)
+        closes, left = _traded_closes(df, base_col), None
+        present_price = closes[-1]
         if running_bar is not None:
-            opened, present_price = running_bar
-            closing = bar_close_epoch(opened, timeframe)
-            left = max(0.0, (closing - broker_now_epoch()) / (closing - opened))
-            times, traded = np.append(times, opened), np.append(traded, present_price)
-        else:
-            present_price = closes[-1]
+            present_price, closing = running_bar.price, bar_close_epoch(running_bar.opened, timeframe)
+            left = (closing - running_bar.seen) / (closing - running_bar.opened)
+            times, traded = np.append(times, running_bar.opened), np.append(traded, present_price)
         # Recent volatility gives better ranges than the models do, but only for prices and returns.
         own_range = custom_target or _has_own_range(method_l, p, smoothed=dn_spec_used is not None)
 
