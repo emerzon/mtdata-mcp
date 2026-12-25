@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { getErrorMessage, getHistory, getTick } from '../../api/client'
+import { getErrorMessage, getTick } from '../../api/client'
 import { denoiseMethodsQuery, timeframeCatalogQuery } from '../../api/queries'
 import { useConfluenceLevels, useExposureOverlay, useVolumeProfileLevels } from '../../hooks/useGeometry'
 import { useChartOverlays, usePivotLevels, useSupportResistance } from '../../hooks/useForecast'
@@ -21,11 +21,10 @@ import {
   forecastResultFeedback,
   mapCompactForecastToSeries,
 } from '../../lib/compactForecast'
-import { epochFormatter, formatDateTime } from '../../lib/time'
+import { epochFormatter } from '../../lib/time'
 import { chartWorkspaceLivePollMs } from '../../lib/timeframes'
 import { priceDecimals } from '../../lib/decimals'
 import { liveQuotePriceLines } from '../../lib/chartPriceLines'
-import { chartQueryActivity, mergeHistoryBars } from '../../lib/historyBars'
 import {
   resolveChartDenoiseFeedback,
   responseWarningMessages,
@@ -39,19 +38,17 @@ import {
   supportResistancePriceLines,
   volumeProfilePriceLines,
 } from '../../lib/geometryOverlays'
+import { useBars } from './useBars'
 import type {
   AnchorMetrics,
   ChartOverlay,
   DenoiseSpecUI,
   ForecastPayload,
-  HistoryBar,
   PriceLineSpec,
   TradeIdeaPayload,
 } from '../../types'
 
 export type TimezoneMode = 'utc' | 'local' | 'server'
-
-const QUERY_LIMIT = 1000
 
 function loadChartDenoise(symbol: string, timeframe: string): DenoiseSpecUI | undefined {
   if (!symbol || !timeframe) return undefined
@@ -66,9 +63,6 @@ function loadChartIndicators(symbol: string, timeframe: string): ChartIndicatorS
 export function useChartWorkspace() {
   const [symbol, setSymbol] = useState(() => loadJSON<string>('last_symbol') || '')
   const [timeframe, setTimeframe] = useState('H1')
-  const [extraHistory, setExtraHistory] = useState<HistoryBar[]>([])
-  const [liveHistory, setLiveHistory] = useState<HistoryBar[]>([])
-  const [isLoadingMore, setIsLoadingMore] = useState(false)
   const [anchor, setAnchor] = useState<number | undefined>(undefined)
   const [showBid, setShowBid] = useState(false)
   const [showAsk, setShowAsk] = useState(false)
@@ -106,21 +100,9 @@ export function useChartWorkspace() {
     loadChartIndicators(symbol, timeframe)
   )
   const [metrics, setMetrics] = useState<AnchorMetrics | null>(null)
-  const [historyPageError, setHistoryPageError] = useState<string | null>(null)
   const [idea, setIdea] = useState<TradeIdeaPayload | null>(null)
   const indicatorsQuery = buildIndicatorsQuery(chartIndicators)
   const indicatorsOhlcv = historyOhlcvForIndicators(chartIndicators)
-  const historyContract = JSON.stringify({
-    symbol,
-    timeframe,
-    denoise: chartDenoise ?? null,
-    indicators: indicatorsQuery ?? null,
-    ohlcv: indicatorsOhlcv ?? null,
-  })
-  const historyContractRef = useRef(historyContract)
-  historyContractRef.current = historyContract
-  const queryActivity = chartQueryActivity(symbol, isLive)
-
   const pivotState = usePivotLevels(symbol, timeframe)
   const srState = useSupportResistance(symbol, timeframe)
   const confluenceState = useConfluenceLevels(symbol)
@@ -130,70 +112,20 @@ export function useChartWorkspace() {
   const livePollMs = chartWorkspaceLivePollMs(timeframe, timeframeCatalog?.seconds)
 
   const {
-    data: histDataResponse,
-    error: historyError,
-    refetch,
-    isFetching,
-    isLoading: isHistoryLoading,
-    isFetched: isHistoryFetched,
-  } = useQuery({
-    queryKey: [
-      'hist',
-      symbol,
-      timeframe,
-      QUERY_LIMIT,
-      JSON.stringify(chartDenoise || {}),
-      indicatorsQuery,
-      indicatorsOhlcv,
-    ],
-    queryFn: ({ signal }) =>
-      getHistory({
-        symbol,
-        timeframe,
-        limit: QUERY_LIMIT,
-        denoise: chartDenoise,
-        include_incomplete: false,
-        indicators: indicatorsQuery,
-        ohlcv: indicatorsOhlcv,
-      }, signal),
-    enabled: queryActivity.history && denoiseReady,
-  })
-
-  const { data: liveDataResponse, error: liveHistoryError } = useQuery({
-    queryKey: ['hist-live', symbol, timeframe, JSON.stringify(chartDenoise || {}), indicatorsQuery, indicatorsOhlcv],
-    queryFn: ({ signal }) => getHistory({
-      symbol,
-      timeframe,
-      limit: 2,
-      denoise: chartDenoise,
-      include_incomplete: true,
-      indicators: indicatorsQuery,
-      ohlcv: indicatorsOhlcv,
-    }, signal),
-    enabled: queryActivity.liveHistory && denoiseReady,
-    refetchInterval: livePollMs,
-  })
+    bars, isComplete, newest, latest, loadOlder, isLoadingOlder, olderError, reload: reloadBars,
+  } = useBars(
+    { symbol, timeframe, denoise: chartDenoise, indicators: indicatorsQuery, ohlcv: indicatorsOhlcv },
+    { enabled: Boolean(symbol) && denoiseReady, live: isLive, pollMs: livePollMs }
+  )
+  const { data: histDataResponse, error: historyError, isFetching } = newest
+  const { data: liveDataResponse, error: liveHistoryError } = latest
 
   const { data: tickData, error: tickError } = useQuery({
     queryKey: ['tick', symbol],
     queryFn: ({ signal }) => getTick(symbol, signal),
-    enabled: queryActivity.tick,
+    enabled: Boolean(symbol) && isLive,
     refetchInterval: isLive ? livePollMs : false,
   })
-
-  useEffect(() => {
-    setLiveHistory([])
-  }, [historyContract])
-
-  useEffect(() => {
-    if (!isLive || !liveDataResponse?.data?.length) return
-    setLiveHistory((previous) => mergeHistoryBars(previous, liveDataResponse.data))
-  }, [historyContract, isLive, liveDataResponse])
-
-  const bars = useMemo(() => {
-    const base = (histDataResponse?.data ?? []) as HistoryBar[]
-    return mergeHistoryBars(extraHistory, base, liveHistory)
-  }, [extraHistory, histDataResponse, liveHistory])
 
   const decimals = useMemo(
     () => priceDecimals(histDataResponse?.price_precision, bars.map((bar) => bar.close)),
@@ -228,13 +160,10 @@ export function useChartWorkspace() {
   )
 
   const resetWorkspaceView = useCallback(() => {
-    setExtraHistory([])
-    setLiveHistory([])
     setForecastOverlays([])
     setForecastWarnings([])
     setAnchor(undefined)
     setMetrics(null)
-    setHistoryPageError(null)
     pivotState.reset()
     srState.reset()
     confluenceState.reset()
@@ -270,45 +199,10 @@ export function useChartWorkspace() {
     [resetWorkspaceView, symbol]
   )
 
-  const handleNeedMoreLeft = useCallback(
-    async (earliestDisplayTime: number) => {
-      if (!symbol || !denoiseReady || isLoadingMore || isFetching) return
-      const requestedContract = historyContract
-      setIsLoadingMore(true)
-      setHistoryPageError(null)
-      try {
-        const utcTime = earliestDisplayTime
-        const before = formatDateTime(utcTime - 1)
-        const older = await getHistory({
-          symbol,
-          timeframe,
-          limit: QUERY_LIMIT,
-          end: before,
-          denoise: chartDenoise,
-          indicators: indicatorsQuery,
-          ohlcv: indicatorsOhlcv,
-        })
-        if (historyContractRef.current === requestedContract && older.data.length) {
-          setExtraHistory((previous) => [...older.data, ...previous])
-        }
-      } catch (error) {
-        if (historyContractRef.current === requestedContract) {
-          setHistoryPageError(getErrorMessage(error))
-        }
-      } finally {
-        setIsLoadingMore(false)
-      }
-    },
-    [chartDenoise, denoiseReady, historyContract, indicatorsOhlcv, indicatorsQuery, isFetching, isLoadingMore, symbol, timeframe]
-  )
-
   const handleDenoiseChange = useCallback(
     (denoise?: DenoiseSpecUI) => {
       const normalized = ensureChartDenoiseCausality(denoise, denoiseCatalog.data?.methods)
       setChartDenoise(normalized)
-      setExtraHistory([])
-      setLiveHistory([])
-      setHistoryPageError(null)
       setForecastOverlays([])
       setForecastWarnings([])
       setMetrics(null)
@@ -323,9 +217,6 @@ export function useChartWorkspace() {
     (next: ChartIndicatorSelection) => {
       const normalized = normalizeChartIndicators(next)
       setChartIndicators(normalized)
-      setExtraHistory([])
-      setLiveHistory([])
-      setHistoryPageError(null)
       if (symbol && timeframe) {
         saveJSON(`chart_ti:${symbol}:${timeframe}`, normalized)
       }
@@ -495,7 +386,6 @@ export function useChartWorkspace() {
     volumeProfileState.data,
   ])
 
-  const earliest = bars.length ? bars[0].time : undefined
   const workspaceWarnings = useMemo(() => {
     const warnings = [
       ...responseWarningMessages('History', histDataResponse),
@@ -533,7 +423,7 @@ export function useChartWorkspace() {
         ? `Live history: ${getErrorMessage(liveHistoryError)}`
         : null,
       isLive && tickError ? `Quote: ${getErrorMessage(tickError)}` : null,
-      historyPageError ? `Older history: ${historyPageError}` : null,
+      olderError ? `Older history: ${olderError}` : null,
       pivotState.error ? `Pivots: ${pivotState.error}` : null,
       srState.error ? `Support/resistance: ${srState.error}` : null,
       confluenceState.error ? `Confluence: ${confluenceState.error}` : null,
@@ -557,7 +447,7 @@ export function useChartWorkspace() {
     denoiseMetadataError,
     histDataResponse?.indicator_columns,
     historyError,
-    historyPageError,
+    olderError,
     isLive,
     liveHistoryError,
     confluenceState.error,
@@ -597,20 +487,20 @@ export function useChartWorkspace() {
     srTolerance: srState.meta?.tolerance,
     srLoading: srState.isLoading,
     isFetching,
-    isLoadingMore,
+    isLoadingMore: isLoadingOlder,
+    isComplete,
     /** True until the primary history query has settled at least once for the current key. */
     isInitialHistoryLoading: !!symbol && (
-      (!denoiseReady && !denoiseMetadataError) || isHistoryLoading || (!isHistoryFetched && isFetching)
+      (!denoiseReady && !denoiseMetadataError) || newest.isLoading || (!newest.isFetched && isFetching)
     ),
     historyErrorMessage: denoiseMetadataError ?? (historyError ? getErrorMessage(historyError) : null),
     workspaceErrors,
     workspaceWarnings,
-    earliest,
     setTimezoneMode,
     handleAnchorSelect,
     handleSymbolChange,
     handleTimeframeChange,
-    handleNeedMoreLeft,
+    loadOlder,
     handleDenoiseChange,
     handleIndicatorsChange,
     handleForecastResult,
@@ -630,9 +520,7 @@ export function useChartWorkspace() {
     exposureLoading: exposureState.isLoading,
     exposureUpdatedAt: exposureState.updatedAt,
     reload: () => {
-      setExtraHistory([])
-      setLiveHistory([])
-      if (denoiseReady) void refetch()
+      if (denoiseReady) reloadBars()
       else void denoiseCatalog.refetch()
     },
     toggleBid: () => setShowBid((value) => !value),

@@ -20,7 +20,10 @@ export type OHLCChartProps = {
   /** Decimals of a price. */
   decimals?: number
   onAnchor?: (t: number) => void
-  onNeedMoreLeft?: (earliestTime: number) => void
+  /** The first bar has come into view. */
+  onStartReached?: () => void
+  /** Stands at the first bar while it is in view. */
+  startNote?: string
   overlays?: ChartOverlay[]
   priceLines?: PriceLineSpec[]
   anchorTime?: number
@@ -78,13 +81,15 @@ export function OHLCChart({
   data,
   decimals = 2,
   onAnchor,
-  onNeedMoreLeft,
+  onStartReached,
+  startNote,
   overlays,
   priceLines,
   anchorTime,
   timeZone = 'UTC',
 }: OHLCChartProps) {
   const [hovered, setHovered] = useState<number | null>(null)
+  const [isAtStart, setIsAtStart] = useState(false)
   const ref = useRef<HTMLDivElement | null>(null)
   const apiRef = useRef<IChartApi | null>(null)
   const candleRef = useRef<ISeriesApi<'Candlestick'> | null>(null)
@@ -94,14 +99,14 @@ export function OHLCChart({
   timeZoneRef.current = timeZone
 
   const dataRef = useRef(data)
-  const onNeedMoreLeftRef = useRef(onNeedMoreLeft)
+  const onStartReachedRef = useRef(onStartReached)
   const onAnchorRef = useRef(onAnchor)
 
   useEffect(() => {
     dataRef.current = data
-    onNeedMoreLeftRef.current = onNeedMoreLeft
+    onStartReachedRef.current = onStartReached
     onAnchorRef.current = onAnchor
-  }, [data, onNeedMoreLeft, onAnchor])
+  }, [data, onStartReached, onAnchor])
 
   useEffect(() => {
     if (!ref.current) return
@@ -143,19 +148,11 @@ export function OHLCChart({
       onAnchorRef.current?.(t)
     }
 
-    const rangeHandler = (r: { from: Time; to: Time } | null) => {
-      const currentData = dataRef.current
-      const needMore = onNeedMoreLeftRef.current
-      
-      if (!r || !needMore || !currentData.length) return
-      
-      const from = r.from as number | undefined
-      if (from) {
-        const earliest = currentData[0].time
-        if (from <= earliest) {
-          needMore(earliest)
-        }
-      }
+    const rangeHandler = (range: { from: Time; to: Time } | null) => {
+      const first = dataRef.current[0]?.time
+      const showsFirst = range !== null && first !== undefined && Number(range.from) <= first
+      setIsAtStart(showsFirst)
+      if (showsFirst) onStartReachedRef.current?.()
     }
 
     chart.subscribeClick(clickHandler)
@@ -423,6 +420,11 @@ export function OHLCChart({
     <div className="relative h-full w-full">
       <div className="h-full w-full" ref={ref} />
       <BarValues data={data} at={hovered} decimals={decimals} timeZone={timeZone} />
+      {isAtStart && startNote && (
+        <div role="status" className="pointer-events-none absolute bottom-10 left-16 z-10 text-xs text-slate-300">
+          {startNote}
+        </div>
+      )}
     </div>
   )
 }

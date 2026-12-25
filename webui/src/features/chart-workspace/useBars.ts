@@ -1,0 +1,118 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { getErrorMessage, getHistory, type HistoryParams } from '../../api/client'
+import { joinBars, mergeHistoryBars } from '../../lib/historyBars'
+import { formatDateTime } from '../../lib/time'
+import type { DenoiseSpecUI, HistoryBar, HistoryResponse } from '../../types'
+
+/** Bars of one request. */
+const WINDOW = 1000
+const NO_BARS: HistoryBar[] = []
+/** By default, each request starts again, and one that takes longer than the time between two updates would never end. */
+const UNLESS_RUNNING = { cancelRefetch: false }
+
+/** What makes up a chart. With another one, everything loaded so far is void. */
+export type ChartRequest = Pick<HistoryParams, 'symbol' | 'timeframe' | 'denoise' | 'indicators' | 'ohlcv'>
+
+type Loaded = {
+  chart: string
+  bars: HistoryBar[]
+  /** There are no older bars. */
+  complete: boolean
+}
+
+/** The last finished bar and the forming one, or all if new bars also change the filtered values of old ones. */
+function liveWindow(denoise?: DenoiseSpecUI): number {
+  return denoise?.causality === 'zero_phase' ? WINDOW : 2
+}
+
+/** The bars of a chart: the newest ones, live updates, and older pages. */
+export function useBars(request: ChartRequest, { enabled, live, pollMs }: { enabled: boolean; live: boolean; pollMs: number }) {
+  const chart = JSON.stringify(request)
+  const [loaded, setLoaded] = useState<Loaded>({ chart, bars: [], complete: false })
+  const known = useMemo(() => (loaded.chart === chart ? loaded : { chart, bars: [], complete: false }), [chart, loaded])
+  const knownRef = useRef(known)
+  knownRef.current = known
+
+  const update = useCallback((change: (previous: Loaded) => Partial<Loaded>) => {
+    setLoaded((previous) => {
+      const base = previous.chart === chart ? previous : { chart, bars: [], complete: false }
+      return { ...base, ...change(base) }
+    })
+  }, [chart])
+
+  const newest = useQuery({
+    queryKey: ['history', request],
+    queryFn: ({ signal }) => getHistory({ ...request, limit: WINDOW, include_incomplete: false }, signal),
+    enabled,
+  })
+  const latest = useQuery({
+    queryKey: ['history-live', request],
+    queryFn: ({ signal }) =>
+      getHistory({ ...request, limit: liveWindow(request.denoise), include_incomplete: true }, signal),
+    enabled: enabled && live,
+    refetchInterval: pollMs,
+  })
+  const older = useMutation({
+    mutationFn: ({ end }: { chart: string; end: number }) =>
+      // The server counts a bar until it closes, which the one before does when the first one opens.
+      getHistory({ ...request, limit: WINDOW, end: formatDateTime(end) }),
+    onSuccess: (answer, { chart: asked }) => setLoaded((previous) => previous.chart !== asked ? previous : {
+      ...previous,
+      bars: mergeHistoryBars(answer.data, previous.bars),
+      complete: answer.pagination?.has_more !== true,
+    }),
+  })
+
+  const { data: newestAnswer, dataUpdatedAt: newestAt, errorUpdatedAt: failedAt, isError, refetch } = newest
+  const { data: latestAnswer, dataUpdatedAt: latestAt } = latest
+  const takenRef = useRef<HistoryResponse>(undefined)
+  useEffect(() => {
+    const window = newestAnswer !== takenRef.current ? newestAnswer?.data : undefined
+    takenRef.current = newestAnswer
+    // A live answer from before the newest window would bring back its unfinished bar.
+    const updates = live && latestAt >= newestAt ? latestAnswer?.data : undefined
+
+    const add = (bars: HistoryBar[]) => {
+      const joined = window ? joinBars(bars, window) : bars
+      const start = joined ?? window ?? bars
+      const end = updates ? joinBars(start, updates) : start
+      // After a pause that was longer than the window, older bars no longer join the new ones.
+      return { bars: end ?? start, isNewStart: joined === null, hasHole: end === null }
+    }
+    if (window || updates) {
+      update(({ bars, complete }) => {
+        const next = add(bars)
+        return { bars: next.bars, complete: complete && !next.isNewStart }
+      })
+    }
+    // Updates had stopped for a while: the bars since then come with the next window.
+    if (add(knownRef.current.bars).hasHole) void refetch(UNLESS_RUNNING)
+  }, [latestAnswer, latestAt, live, newestAnswer, newestAt, refetch, update])
+
+  useEffect(() => {
+    if (live && isError && latestAt > failedAt) void refetch(UNLESS_RUNNING) // The server is back.
+  }, [failedAt, isError, latestAt, live, refetch])
+
+  const { mutate, isPending: isLoadingOlder } = older
+  const loadOlder = useCallback(() => {
+    const { bars, complete } = knownRef.current
+    if (bars.length && !complete && !isLoadingOlder) mutate({ chart, end: bars[0].time })
+  }, [chart, isLoadingOlder, mutate])
+
+  return {
+    bars: known.bars.length ? known.bars : newestAnswer?.data ?? NO_BARS,
+    isComplete: known.complete,
+    newest,
+    latest,
+    loadOlder,
+    isLoadingOlder,
+    olderError: older.error && older.variables?.chart === chart ? getErrorMessage(older.error) : null,
+    /** Forget everything and start with the newest bars. */
+    reload: () => {
+      update(() => ({ bars: newestAnswer?.data ?? NO_BARS, complete: false }))
+      older.reset()
+      void refetch()
+    },
+  }
+}

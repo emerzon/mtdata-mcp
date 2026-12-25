@@ -29,7 +29,8 @@ React + Vite + Tailwind single-page app for chart visualization and forecast int
 | `src/components/fields.tsx` | Labelled fields for all forms: numbers as typed, and one field per parameter of a catalog |
 | `src/components/OverlayControls.tsx` | Pivot method + S/R lookback and related params |
 | **Features** | |
-| `src/features/chart-workspace/useChartWorkspace.ts` | Workspace state: history, live, overlays, errors |
+| `src/features/chart-workspace/useChartWorkspace.ts` | Workspace state: settings, overlays, messages |
+| `src/features/chart-workspace/useBars.ts` | The bars of a chart: newest window, live updates, older pages. Later answers replace earlier ones, and holes are asked for again |
 | `src/features/chart-workspace/toolbarMenus.tsx` | Symbol / TF / timezone / denoise / price-line menus |
 | `src/features/chart-workspace/toolbarIcons.tsx` | Toolbar SVG icons |
 | **Hooks** | |

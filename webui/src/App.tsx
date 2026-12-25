@@ -102,7 +102,12 @@ export default function App() {
             data={workspace.bars}
             decimals={workspace.decimals}
             onAnchor={workspace.handleAnchorSelect}
-            onNeedMoreLeft={workspace.earliest ? workspace.handleNeedMoreLeft : undefined}
+            onStartReached={workspace.loadOlder}
+            startNote={
+              workspace.isLoadingMore
+                ? 'Loading older bars…'
+                : workspace.isComplete ? 'Start of the available history' : undefined
+            }
             anchorTime={workspace.anchor}
             overlays={workspace.chartOverlays}
             priceLines={workspace.priceLines}

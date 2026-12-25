@@ -73,6 +73,8 @@ export type HistoryResponse = {
   indicators_spec?: string
   forming_candle_status?: 'included' | 'skipped' | 'detected' | 'none'
   forming_candle_index?: number
+  /** Only if the answer leaves bars out. */
+  pagination?: { has_more?: boolean }
   data_as_of?: string
   data_as_of_basis?: string
   timestamp_format?: 'iso_utc' | 'iso_offset' | 'epoch_seconds'

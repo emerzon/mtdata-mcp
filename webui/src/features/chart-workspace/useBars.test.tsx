@@ -1,0 +1,151 @@
+// @vitest-environment jsdom
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, renderHook, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it } from 'vitest'
+import { Failure, serve, sentTo, type SentRequest } from '../../test/page'
+import type { HistoryBar } from '../../types'
+import { useBars, type ChartRequest } from './useBars'
+
+const HOUR = 3600
+const POLL_MS = 15
+/** A finished bar closes at the number of its hour. While it forms, its close is 0.5 higher. */
+const bar = (hour: number, close = hour): HistoryBar => ({ time: hour * HOUR, open: hour, high: close, low: hour, close })
+const hours = (bars: HistoryBar[]) => bars.map((item) => item.time / HOUR)
+const range = (from: number, to: number) => Array.from({ length: to - from }, (_, index) => from + index)
+
+/** A market with one bar per hour since hour 0, at the hour `now`. The page gets `window` bars at a time. */
+function openChart({ now = 2000, window = 10, live = true, isUp = true, request = {} as Partial<ChartRequest> } = {}) {
+  const market = { now, isUp }
+  const sent = serve({
+    history: ({ params }: SentRequest) => {
+      if (!market.isUp) return new Failure(503, { success: false, error: 'MT5 is not connected.' })
+      const end = params.end ? Date.parse(`${String(params.end).replace(' ', 'T')}Z`) / 1000 / HOUR : market.now
+      const finished = range(Math.max(0, Math.floor(end) - (params.limit === 2 ? 1 : window)), Math.floor(end)).map((hour) => bar(hour))
+      const pagination = params.end && finished[0]?.time > 0 ? { has_more: true } : undefined
+      return { data: params.include_incomplete ? [...finished, bar(market.now, market.now + 0.5)] : finished, pagination }
+    },
+  })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const chart = (symbol: string) => ({ symbol, timeframe: 'H1', ...request })
+  const { result, rerender } = renderHook(
+    (props: { symbol: string; live: boolean }) => useBars(chart(props.symbol), { enabled: true, live: props.live, pollMs: POLL_MS }),
+    {
+      initialProps: { symbol: 'EURUSD', live },
+      wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    }
+  )
+  const bars = () => result.current.bars
+  const windows = () => sentTo(sent, 'history').filter((params) => !params.include_incomplete && !params.end)
+  /** Wait until the page shows these hours, the last of which is still forming. */
+  const shows = (from: number, forming: number) => waitFor(() => {
+    expect(hours(bars())).toEqual(range(from, forming + 1))
+    expect(bars().slice(0, -1).map((item) => item.close)).toEqual(range(from, forming))
+    expect(bars().at(-1)!.close).toBe(forming + 0.5)
+  })
+  return { market, sent, result, rerender, bars, windows, shows }
+}
+
+afterEach(() => focusManager.setFocused(undefined))
+
+describe('bars after a pause of the updates', () => {
+  it('replaces the bar that was forming when the page went to the background', async () => {
+    const { market, shows } = openChart()
+    await shows(1990, 2000)
+    act(() => focusManager.setFocused(false))
+    market.now = 2003
+    act(() => focusManager.setFocused(true))
+    await shows(1990, 2003)
+  })
+
+  it('asks for the bars that it missed while the server was away', async () => {
+    const { market, shows, windows, result } = openChart()
+    await shows(1990, 2000)
+    market.isUp = false
+    await waitFor(() => expect(result.current.latest.isError).toBe(true))
+    expect(hours(result.current.bars)).toHaveLength(11)
+    market.now = 2003
+    market.isUp = true
+    await shows(1990, 2003)
+    expect(windows()).toHaveLength(2)
+  })
+
+  it('keeps older pages that still join, and drops them after a pause that was longer than the window', async () => {
+    const { market, shows, result } = openChart()
+    await shows(1990, 2000)
+    act(() => result.current.loadOlder())
+    await shows(1980, 2000)
+    act(() => focusManager.setFocused(false))
+    market.now = 2005
+    act(() => focusManager.setFocused(true))
+    await shows(1980, 2005)
+    act(() => focusManager.setFocused(false))
+    market.now = 2100
+    act(() => focusManager.setFocused(true))
+    await shows(2090, 2100)
+  })
+
+  it('does not bring back an unfinished bar when Live is switched on again', async () => {
+    const { market, shows, rerender, bars } = openChart()
+    await shows(1990, 2000)
+    rerender({ symbol: 'EURUSD', live: false })
+    market.now = 2003
+    act(() => focusManager.setFocused(false))
+    act(() => focusManager.setFocused(true))
+    await waitFor(() => expect(hours(bars()).at(-1)).toBe(2002))
+    rerender({ symbol: 'EURUSD', live: true })
+    expect(bars().map((item) => item.close)).toEqual(range(1990, 2003))
+    await shows(1990, 2003)
+  })
+
+  it('loads the window again once the server is back after a failed start', async () => {
+    const { market, shows, result } = openChart({ isUp: false })
+    await waitFor(() => expect(result.current.newest.isError).toBe(true))
+    market.isUp = true
+    await shows(1990, 2000)
+  })
+})
+
+describe('older pages', () => {
+  it('join without a missing bar, until there are none', async () => {
+    const { shows, result, sent } = openChart({ now: 25 })
+    await shows(15, 25)
+    act(() => result.current.loadOlder())
+    await shows(5, 25)
+    expect(result.current.isComplete).toBe(false)
+    act(() => result.current.loadOlder())
+    await shows(0, 25)
+    expect(result.current.isComplete).toBe(true)
+    const pages = () => sentTo(sent, 'history').filter((params) => params.end)
+    expect(pages().map((params) => params.end)).toEqual(['1970-01-01 15:00:00', '1970-01-01 05:00:00'])
+    act(() => result.current.loadOlder())
+    expect(pages()).toHaveLength(2)
+  })
+
+  it('belong to one chart', async () => {
+    const { shows, result, rerender } = openChart()
+    await shows(1990, 2000)
+    act(() => result.current.loadOlder())
+    rerender({ symbol: 'USDJPY', live: true })
+    await shows(1990, 2000)
+    rerender({ symbol: 'EURUSD', live: true })
+    await shows(1990, 2000)
+  })
+
+  it('go when the chart is loaded anew, and the window stays', async () => {
+    const { shows, result } = openChart()
+    await shows(1990, 2000)
+    act(() => result.current.loadOlder())
+    await shows(1980, 2000)
+    act(() => result.current.reload())
+    await shows(1990, 2000)
+  })
+})
+
+describe('live updates of a filtered chart', () => {
+  it.each([['causal', 2], ['zero_phase', 1000]] as const)('take what a new bar changes with a %s filter: %i bars', async (causality, limit) => {
+    const { shows, sent } = openChart({ request: { denoise: { method: 'ema', causality } } })
+    await shows(1990, 2000)
+    const live = sentTo(sent, 'history').filter((params) => params.include_incomplete)
+    expect(new Set(live.map((params) => params.limit))).toEqual(new Set([limit]))
+  })
+})

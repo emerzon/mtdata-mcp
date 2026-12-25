@@ -20,6 +20,8 @@ export class FakeChart {
   options: Options = {}
   click: Handler = () => {}
   crosshair: Handler = () => {}
+  /** Reports which times are in view. */
+  showRange: (range: { from: number; to: number } | null) => void = () => {}
   stretch = [1]
   /** The distance of the newest bar from the right edge, in bars. Negative after scrolling back. */
   position = 0
@@ -43,7 +45,7 @@ export class FakeChart {
   subscribeCrosshairMove = (handler: Handler) => { this.crosshair = handler }
   remove = () => {}
   timeScale = () => ({
-    subscribeVisibleTimeRangeChange: () => {},
+    subscribeVisibleTimeRangeChange: (handler: FakeChart['showRange']) => { this.showRange = handler },
     unsubscribeVisibleTimeRangeChange: () => {},
     subscribeVisibleLogicalRangeChange: (handler: () => void) => { this.scrolled.push(handler) },
     scrollPosition: () => this.position,

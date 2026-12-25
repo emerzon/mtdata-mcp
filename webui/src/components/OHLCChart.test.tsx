@@ -45,3 +45,19 @@ describe('numbers on the chart', () => {
     expect(screen.getByText('high').parentElement!.textContent).toBe(`high ${bars.at(-1)!.high.toFixed(5)}`)
   })
 })
+
+describe('the first bar on the chart', () => {
+  it('asks for older ones when it comes into view, and says if there are none', () => {
+    const onStartReached = vi.fn()
+    const { rerender } = renderPage(draw({ onStartReached }))
+    const chart = charts.at(-1)!
+    act(() => chart.showRange({ from: bars[5].time, to: bars[50].time }))
+    expect(onStartReached).not.toHaveBeenCalled()
+    act(() => chart.showRange({ from: bars[0].time, to: bars[50].time }))
+    expect(onStartReached).toHaveBeenCalledTimes(1)
+    rerender(draw({ onStartReached, startNote: 'Start of the available history' }))
+    expect(screen.getByText('Start of the available history')).toBeTruthy()
+    act(() => chart.showRange({ from: bars[5].time, to: bars[50].time }))
+    expect(screen.queryByText('Start of the available history')).toBeNull()
+  })
+})
