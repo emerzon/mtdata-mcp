@@ -20,20 +20,21 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 4
 ```
 
 ```
+current_price: 1.08268
 forecast[4]{time,bar_state,value,lower_price,upper_price}:
-  "2026-12-24T01:00Z",forming,1.06752,1.06669,1.06835
-  "2026-12-24T02:00Z",future,1.06749,1.06637,1.06861
-  "2026-12-24T03:00Z",future,1.06746,1.06619,1.06874
-  "2026-12-24T04:00Z",future,1.06743,1.06603,1.06884
+  "2026-12-04T18:00Z",forming,1.08267,1.08181,1.08354
+  "2026-12-04T19:00Z",future,1.08267,1.08124,1.0841
+  "2026-12-04T20:00Z",future,1.08266,1.08103,1.08429
+  "2026-12-04T21:00Z",future,1.08265,1.08082,1.08449
 ```
 
 **How to read it**
 
-- The last hour closes between 1.0660 and 1.0688 in nine out of ten cases. It is about
+- The last hour closes between 1.0808 and 1.0845 in nine out of ten cases. It is about
   as likely to end above the range as below it.
 - The range gets wider with every bar, because more can happen until then.
-- The last price, 1.06755, is well inside. So this forecast does **not** say whether the
-  price will rise or fall, although its values go down a little. That is the normal case.
+- The present price is well inside. So this forecast does **not** say whether the price will
+  rise or fall, although its values go down a little. That is the normal case.
 
 **Choose another range** with `--ci-alpha`, the chance that a price ends outside:
 `0.05` gives a 95% range, `0.5` a 50% range, and `0` turns the range off.
@@ -50,6 +51,8 @@ It is built from how much the price moved lately, for every method alike:
 - Large moves are more frequent than in a bell curve, and the range allows for that.
 - A single extreme move, such as a stock split, counts only in part. If it matters, a warning
   names it.
+- A live forecast starts at the present price. Its first range covers the rest of the running bar, and
+  the move of that bar so far counts like the other recent moves.
 - A forecast far from the last price gets a wider range, because it claims more.
 
 Many methods come with a range of their own. We compared them on past prices of 15 markets

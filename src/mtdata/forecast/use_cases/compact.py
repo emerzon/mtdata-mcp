@@ -259,8 +259,8 @@ def _round_forecast_volatility_payload(payload: Dict[str, Any]) -> Dict[str, Any
 
 
 def _forecast_vs_last_price(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """Compare the end of the forecast with the last price, and say if it has a direction."""
-    last_price = positive_quote_value(payload.get("last_price"))
+    """Compare the end of the forecast with the price that it starts from, and say if it has a direction."""
+    last_price = positive_quote_value(payload.get("current_price") or payload.get("last_price"))
     prices = payload.get("forecast_price")
     if last_price is None or not isinstance(prices, list) or not prices:
         return None

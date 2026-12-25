@@ -1,24 +1,28 @@
-"""A live forecast knows the present price, although it learns from closed bars only."""
+"""A live forecast learns from closed bars, and starts at the present price of the bar that still runs."""
 
 import numpy as np
 import pytest
 
 from mtdata.core.forecast import forecast_generate
-from tests.services.candles._market import NOW, Market
+from mtdata.forecast.price_range import expected_moves, rest_of_range
+from tests.services.candles._market import CODES, NOW, Market
 
 
 @pytest.fixture
 def market(monkeypatch):
-    """Hourly bars of a forex pair, 30 minutes after the opening of the running one. It has moved by a given log change."""
+    """Bars of a forex pair, and what forecast_generate says at some moment. The running bar has moved by a log change."""
 
-    def open_market(moved=0.0, *, now=NOW):
+    def open_market(moved=0.0, *, now=NOW, missing=0):
         market = Market(now).install(monkeypatch, server_tz="America/New_York+7")
         rows = market.load("EURUSD", "H1", 80)
         running = np.flatnonzero(rows["time"] <= market.raw(market.now))[-1]
-        last = rows["close"][running - 1]
-        now = np.round(last * np.exp(moved), 5)
-        rows["close"][running], rows["low"][running], rows["high"][running] = now, min(now, last), max(now, last)
-        return last, now
+        last = rows["close"][running - 1 - missing]
+        price = np.round(last * np.exp(moved), 5)
+        rows["open"][running], rows["close"][running] = last, price
+        rows["low"][running], rows["high"][running] = min(price, last), max(price, last)
+        market.bars["EURUSD", CODES["H1"]] = np.delete(rows, np.arange(running - missing, running))
+        market.last_close, market.present_price = last, price
+        return market
 
     return open_market
 
@@ -27,25 +31,109 @@ def _ask(**settings):
     return forecast_generate(**{"symbol": "EURUSD", "timeframe": "H1", "horizon": 4, "json": True, **settings})
 
 
+def _column(answer, name):
+    return np.array([row[name] for row in answer["forecast"]])
+
+
+def _widths(answer):
+    return np.log(_column(answer, "upper_price") / _column(answer, "lower_price"))
+
+
 def test_the_present_price_stands_beside_the_last_close(market):
-    last, now = market(0.0004)
+    prices = market(0.0004)
     answer = _ask()
-    assert (answer["last_price"], answer["current_price"]) == (last, now)
+    assert (answer["last_price"], answer["current_price"]) == (prices.last_close, prices.present_price)
     assert list(answer).index("current_price") == list(answer).index("last_price") + 1
     assert answer["last_observation_time"] == "2026-12-22T15:00Z"
 
 
 @pytest.mark.parametrize("now, settings", [
     (NOW, {"as_of": "2026-12-22T15:10Z"}), (NOW, {"end": "2026-12-22T15:10Z"}), ("2026-12-19 12:00", {}),
-    (NOW, {"target_spec": {"column": "tick_volume"}}),
 ])
-def test_forecasts_of_the_past_and_in_closed_markets_know_no_present_price(market, now, settings):
-    market(0.0004, now=now)
-    assert "current_price" not in _ask(**settings)
+def test_forecasts_of_the_past_and_in_closed_markets_start_at_the_last_close(market, now, settings):
+    prices = market(0.02, now=now)
+    answer = _ask(method="naive", detail="full", **settings)
+    assert "current_price" not in answer
+    assert answer["forecast_from"]["anchor"] == "last_completed_bar_close"
+    # On Saturday, the bar that moved was the last one of the week.
+    assert set(_column(answer, "value")) == {prices.last_close if settings else prices.present_price}
 
 
-def test_a_price_that_has_left_the_range_of_the_running_bar_is_named(market):
-    market(0.0005)
-    assert "warnings" not in _ask()
-    _, now = market(0.02)
-    assert _ask()["warnings"][0]["message"].startswith(f"The price is {now} now. That is outside the range of the running bar")
+def test_a_custom_target_ignores_the_unfinished_bar(market):
+    market(0.02)
+    answer = _ask(method="naive", target_spec={"column": "close"})
+    assert not {"current_price", "last_price"} & set(answer)
+    assert answer["forecast"][0]["value"] == answer["last_target"]
+
+
+@pytest.mark.parametrize("quantity", ["price", "return"])
+@pytest.mark.parametrize("method, params", [
+    ("naive", {}), ("ensemble", {}), ("analog", {}), ("mc_gbm", {"sigma": 0.001}), ("theta", {"denoise": "ema"}),
+])
+def test_every_forecast_starts_at_the_present_price(market, method, params, quantity):
+    prices = market(0.02)
+    settings = {"method": method, "quantity": quantity, "detail": "standard"}
+    settings.update(params if "denoise" in params else {"params": params})
+    answer = _ask(**settings)
+    path = _column(answer, "price" if quantity == "return" else "value")
+    # Before, all of them began at the last close, 2% away.
+    assert path[0] == pytest.approx(prices.present_price, rel=2e-3)
+    assert (_column(answer, "lower_price") < path).all() and (path < _column(answer, "upper_price")).all()
+    # A jump that has happened is no forecast of a direction.
+    assert abs(answer["forecast_vs_last_price"]["horizon_delta_pct"]) < 0.5
+    assert answer["forecast_vs_last_price"]["direction_actionable"] is False
+    if quantity == "return":
+        # The return of the running bar contains its move so far.
+        returns = _column(answer, "return")
+        assert returns[0] == pytest.approx(0.02, abs=2e-3)
+        np.testing.assert_allclose(prices.last_close * np.exp(np.cumsum(returns)), path, rtol=1e-4)
+    if method == "ensemble":
+        first = np.mean([values[0] for values in answer["ensemble"]["components"].values()])
+        assert first == pytest.approx(answer["forecast"][0]["return" if quantity == "return" else "value"], rel=1e-4)
+
+
+@pytest.mark.parametrize("method, params", [("naive", {}), ("mc_gbm", {"sigma": 0.001}), ("analog", {})])
+def test_the_range_covers_only_the_time_that_is_left(market, method, params):
+    widths = []
+    for now in ("2026-12-22 15:00:36", "2026-12-22 15:45:00"):  # 99% and 25% of the hour are left.
+        market(now=now)
+        widths.append(_widths(_ask(method=method, params=params)))
+    early, late = widths
+    assert late[0] / early[0] == pytest.approx(np.sqrt(0.25 / 0.99), rel=0.1)
+    # With three more hours to come, it matters much less.
+    assert 0.75 < late[-1] / early[-1] < 1
+
+
+def test_a_large_move_of_the_running_bar_widens_the_range(market):
+    market()
+    calm = _widths(_ask(method="naive"))
+    market(0.01)
+    assert (_widths(_ask(method="naive")) > 1.3 * calm).all()
+
+
+def test_the_first_row_is_the_running_bar_even_after_a_hole(market):
+    market(missing=3)
+    answer = _ask(method="naive", detail="standard")
+    assert answer["last_observation_time"] == "2026-12-22T12:00Z"
+    assert [row["time"][11:16] for row in answer["forecast"]] == ["15:00", "16:00", "17:00", "18:00"]
+    assert [row["bar_state"] for row in answer["forecast"]] == ["forming", "future", "future", "future"]
+    assert "forecast_calendar_gaps" not in answer
+
+
+def test_a_running_bar_that_has_not_moved_yet_changes_nothing_about_the_moves_ahead():
+    closes = 100 * np.exp(np.cumsum(np.random.default_rng(4).normal(0, 0.001, 500)))
+    times = np.arange(500) * 86_400.0
+    known = expected_moves(closes, times, 5, 86_400)[0]
+    begun = expected_moves(np.append(closes, closes[-1]), np.append(times, 500 * 86_400), 5, 86_400, left=1.0)[0]
+    np.testing.assert_allclose(begun, known, rtol=0.05)
+    # At its end, all that counts are the bars after it.
+    over = expected_moves(np.append(closes, closes[-1]), np.append(times, 500 * 86_400), 5, 86_400, left=0.0)[0]
+    np.testing.assert_allclose(over, known * np.sqrt(np.arange(5) / np.arange(1, 6)), rtol=0.05)
+
+
+def test_the_past_part_of_the_first_bar_is_taken_off_a_range():
+    reach = 0.01 * np.sqrt(np.arange(1, 5))  # a random walk
+    np.testing.assert_allclose(rest_of_range(reach, 0.25), 0.01 * np.sqrt(np.arange(4) + 0.25))
+    np.testing.assert_allclose(rest_of_range(reach, 1.0), reach)
+    # A range that hardly grows never gets narrower than the rest of the first bar.
+    assert rest_of_range(np.array([0.01, 0.009]), 0.25).tolist() == [0.005, 0.005]

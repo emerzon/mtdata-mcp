@@ -21,16 +21,17 @@ timeframe: H1
 method: ensemble
 horizon: 12
 quantity: price
-last_observation_time: "2026-01-01T18:00Z"
-last_price: 1.17572
+last_observation_time: "2026-12-04T18:00Z"
+last_price: 1.08274
+current_price: 1.08268
 forecast[12]{time,bar_state,value,lower_price,upper_price}:
-  "2026-01-01T18:00Z",forming,1.17569,1.17478,1.1766
-  "2026-01-01T19:00Z",future,1.1757,1.17441,1.17699
+  "2026-12-04T18:00Z",forming,1.08267,1.08181,1.08354
+  "2026-12-04T19:00Z",future,1.08267,1.08124,1.0841
   ...
 forecast_vs_last_price:
   direction: neutral
   direction_actionable: false
-  horizon_delta_pct: -0.0017
+  horizon_delta_pct: -0.0074
 ci_status: available
 ci_alpha: 0.1
 interval_method: recent_volatility
@@ -47,7 +48,14 @@ already in progress, `future` before it opens, and `closed` when its wall-clock
 interval has elapsed. With `--as-of`, these states are
 evaluated at the replay timestamp. With `--start`/`--end`, they are evaluated at
 the resolved historical information cutoff, so unobserved historical targets
-are not relabeled using retrieval time. Forecasts learn from closed bars only.
+are not relabeled using retrieval time.
+
+A forecast learns from closed bars only, but it starts at `current_price`, the latest price of the
+bar that is still running. The first row is the close of that bar, and its range covers only the
+time that is left. The newest price helps more than any choice of a method: at random moments of 15
+markets, the errors were a third smaller at the first bar than those of forecasts from the last
+close, 10 to 17% smaller at the second bar, and 1 to 4% at the twelfth. In a closed market and in
+forecasts of the past there is no `current_price`, and the forecast starts at `last_price`.
 
 For intraday symbols with an unambiguous NYSE/Nasdaq suffix, the horizon counts
 available exchange-session bars rather than elapsed wall-clock intervals. The
@@ -57,8 +65,7 @@ the history is too short to learn those slots, it uses the regular 09:30–16:00
 exchange grid and identifies that fallback in `calendar_treatment`.
 
 `last_price` is the close of the last completed bar, and `last_observation_time` is when it
-closed. `current_price` is the latest price of the bar that is still running. It is missing if the
-market is closed, and in forecasts of the past. Neither is an ask that you could buy at.
+closed. Like all prices of bars, both prices are mostly bids, so you could not buy at them.
 
 For `analog` forecasts, `best_matches` names the most similar past stretches; see
 [Analog Forecasting](PATTERN_SEARCH.md#analog-forecasting).
@@ -373,13 +380,13 @@ skill: forecasts of volume and of the size of bars got a few percent better with
 | Field | Description |
 |-------|-------------|
 | `forecast` | Compact rows with target-bar `time`, `bar_state`, and `value` |
-| `last_price`, `last_observation_time` | Close of the last completed bar, and when it closed |
-| `current_price` | Latest price of the running bar |
+| `current_price` | Latest price of the running bar, where a live forecast starts |
+| `last_price`, `last_observation_time` | Close of the last completed bar, and when it closed. Other forecasts start there |
 | `history_bars_used` | Bars that the forecast learned from |
-| `return`, `lower_return`, `upper_return` | With `quantity=return`: log return of each bar and its range. `price` and its range show where that leads |
+| `return`, `lower_return`, `upper_return` | With `quantity=return`: log return of each bar and its range. That of the running bar includes its move so far. `price` and its range show where that leads |
 | `lower_price`, `upper_price` | [Range](UNCERTAINTY.md) of the price at the close of each bar |
 | `interval_method` | Where the range comes from: `recent_volatility`, or `method` for the method's own |
-| `forecast_vs_last_price` | `horizon_delta_pct` is the change until the last bar in percent. `direction` is `bullish` or `bearish` only if the range confirms it, otherwise `neutral` or a `point_estimate_direction` with the reason for the doubt |
+| `forecast_vs_last_price` | `horizon_delta_pct` is the change from the start of the forecast until the last bar in percent. `direction` is `bullish` or `bearish` only if the range confirms it, otherwise `neutral` or a `point_estimate_direction` with the reason for the doubt |
 | `trust_level`, `trust_blockers` | Shown if something speaks against using the forecast: too little history, old data, or no range |
 | `params_used`, `data_window` | Settings of the method and history window, with `--detail standard` |
 

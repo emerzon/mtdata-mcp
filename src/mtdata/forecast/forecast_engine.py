@@ -104,7 +104,13 @@ from .interface import (
 )
 from .model_compatibility import fingerprint_mismatches
 from .observations import FORECAST_PATH_FIELDS, FORECAST_ROW_KEYS
-from .price_range import FEWEST_BARS, bars_for_range, expected_moves, half_width
+from .price_range import (
+    FEWEST_BARS,
+    bars_for_range,
+    expected_moves,
+    half_width,
+    rest_of_range,
+)
 from .requests import MAX_FORECAST_HORIZON, ModelCacheLiteral, forecast_ci_alpha
 from .series_traits import default_seasonality
 
@@ -522,11 +528,32 @@ def _warn(metadata: Dict[str, Any], text: str) -> None:
     metadata["warnings"] = [*(given if isinstance(given, list) else [given]), text]
 
 
+def _begin_at(price: float, path: Any, *, base: float, returns: bool) -> np.ndarray:
+    """Let a path of prices or returns begin at this price. ``base`` is the one that it began at."""
+    values = np.asarray(path, dtype=float)
+    if not returns:
+        return values * (price / base)
+    moved = np.zeros(values.shape[-1])
+    moved[0] = np.log(price / base)
+    return values + moved
+
+
+def _rest_of_own_range(point: np.ndarray, bounds: np.ndarray, left: float, *, returns: bool) -> np.ndarray:
+    """The range of a method that counts from the open of the running bar, as seen from now."""
+    if returns:
+        return np.column_stack((point[0] + (bounds[:, 0] - point[0]) * np.sqrt(left), bounds[:, 1:]))
+    lower, upper = (rest_of_range(np.abs(np.log(bound / point)), left) for bound in bounds)
+    return np.array((point * np.exp(-lower), point * np.exp(upper)))
+
+
 def _range_from_volatility(
     closes: np.ndarray, times: np.ndarray, prices: np.ndarray, returns: Optional[np.ndarray],
-    seconds: int, alpha: float, metadata: Dict[str, Any],
+    seconds: int, alpha: float, metadata: Dict[str, Any], left: Optional[float],
 ) -> Tuple[Optional[Tuple[np.ndarray, np.ndarray]], Optional[Tuple[np.ndarray, np.ndarray]]]:
-    """Range of the forecast and of its prices, or two times None and the reason in ``metadata``."""
+    """Range of the forecast and of its prices, or two times None and the reason in ``metadata``.
+
+    If the last bar still runs, its close is the present price, and ``left`` the share of its time that is to come.
+    """
     known = np.isfinite(closes)
     closes, times = closes[known], times[known]
     reason = metadata.pop("ci_unavailable_reason", None)
@@ -539,7 +566,7 @@ def _range_from_volatility(
             f"The price did not move in the last {len(closes)} bars, so its usual moves are unknown."
         )
         return None, None
-    until, single, warning = expected_moves(closes, times, len(prices), seconds)
+    until, single, warning = expected_moves(closes, times, len(prices), seconds, left=left)
     if warning:
         _warn(metadata, warning)
     if seconds < 86_400 and full_week(times, times[-1] + 1) is None:
@@ -548,7 +575,7 @@ def _range_from_volatility(
     price_bounds = prices * np.exp(-half), prices * np.exp(half)
     if returns is None:
         return price_bounds, price_bounds
-    half = half_width(single, returns, alpha)
+    half = half_width(single, np.diff(np.log(prices), prepend=np.log(closes[-1])), alpha)
     return (returns - half, returns + half), price_bounds
 
 
@@ -1429,8 +1456,12 @@ def _format_forecast_output(
     target_info: Optional[Dict[str, Any]] = None,
     last_target_value: Optional[float] = None,
     now_epoch: Optional[float] = None,
+    running_bar: Optional[Tuple[float, float]] = None,
 ) -> Dict[str, Any]:
-    """Format forecast output with proper structure."""
+    """Format forecast output with proper structure.
+
+    ``running_bar`` holds the opening time and the present price of the first bar, if that has begun.
+    """
     # Generate future time indices
     observed_times = df.get("time")
     session_projection = uses_exchange_intraday_projection(
@@ -1439,10 +1470,11 @@ def _format_forecast_output(
         observed_times=observed_times,
     )
     weekend_projection = not trades_on_weekends(symbol, observed_times)
-    future_epochs = next_times_from_last(
-        last_epoch,
+    begun = [] if running_bar is None else [running_bar[0]]
+    future_epochs = begun + next_times_from_last(
+        begun[0] if begun else last_epoch,
         tf_secs,
-        horizon,
+        horizon - len(begun),
         skip_weekends=weekend_projection,
         timeframe=timeframe,
         symbol=symbol,
@@ -1468,7 +1500,7 @@ def _format_forecast_output(
         calendar_gaps, skipped_bars = [], 0
     else:
         calendar_gaps, skipped_bars = _forecast_calendar_gap_rows(
-            [float(last_epoch), *future_epochs],
+            future_epochs if begun else [float(last_epoch), *future_epochs],
             tf_secs,
             fmt_time,
         )
@@ -1515,8 +1547,8 @@ def _format_forecast_output(
         "last_bar_complete": observation_close_epoch <= current_epoch,
         "timezone": timezone_label,
         "forecast_from": {
-            "time": last_observation_time,
-            "anchor": "last_completed_bar_close",
+            "time": fmt_time(current_epoch) if begun else last_observation_time,
+            "anchor": "current_price" if begun else "last_completed_bar_close",
         },
         "forecast_start_epoch": forecast_start_epoch,
         "forecast_start_time": forecast_times[0] if forecast_times else None,
@@ -1542,6 +1574,7 @@ def _format_forecast_output(
             else "target_bar_value"
         ),
         "last_price": last_price,
+        "current_price": running_bar[1] if running_bar else None,
         "last_price_source": "candle_close" if last_price is not None else None,
         "price_basis": (
             symbol_candle_price_basis_for(symbol) if last_price is not None else None
@@ -1577,6 +1610,7 @@ def _format_forecast_output(
     if custom_target:
         quantity = "custom"
         result.pop("last_price", None)
+        result.pop("current_price")
         result.pop("last_price_source", None)
         result.pop("price_basis", None)
         result.pop("direction_threshold_pct", None)
@@ -1910,6 +1944,16 @@ def forecast_engine(  # noqa: C901
         custom_target = target_info.get("mode") == "custom"
         is_live = prefetched_df is None and as_of is None and end is None
         running_bar = df.attrs.get("running_bar") if is_live and not custom_target else None
+        closes, of_returns, left = _traded_closes(df, base_col), quantity_l == "return" and not custom_target, None
+        # What the range is built from: bars that the method has not seen, too.
+        known = [(older["time"], _traded_closes(older, base_col)), (df["time"], closes)]
+        if running_bar is not None:
+            opened, present_price = running_bar
+            closing = bar_close_epoch(opened, timeframe)
+            left = max(0.0, (closing - broker_now_epoch()) / (closing - opened))
+            known.append(([opened], [present_price]))
+        else:
+            present_price = closes[-1]
         # Recent volatility gives better ranges than the models do, but only for prices and returns.
         own_range = custom_target or _has_own_range(method_l, p, smoothed=dn_spec_used is not None)
 
@@ -1951,43 +1995,38 @@ def forecast_engine(  # noqa: C901
                         ),
                     }
 
-            returns = forecast_values if quantity_l == "return" and not custom_target else None
             prices = price_bounds = None
             if not custom_target:
-                closes = _traded_closes(df, base_col)
+                # Methods learn from closed bars only, and smoothed ones lag behind the price.
+                begin = partial(
+                    _begin_at, present_price, base=closes[-1] if of_returns else float(target_series.iloc[-1]), returns=of_returns,
+                )
                 with np.errstate(over="ignore"):
-                    if returns is None:
-                        # A smoothed price lags behind the real one, and the next bar starts there.
-                        lag = closes[-1] / float(target_series.iloc[-1])
-                        forecast_values, ci_values = lag * forecast_values, None if ci_values is None else lag * ci_values
-                        if members := metadata.get("components"):
-                            metadata["components"] = {name: (lag * np.asarray(path)).tolist() for name, path in members.items()}
-                    prices = forecast_values if returns is None else closes[-1] * np.exp(np.cumsum(returns))
+                    forecast_values, ci_values = begin(forecast_values), None if ci_values is None else begin(ci_values)
+                    if members := metadata.get("components"):
+                        metadata["components"] = {name: begin(path).tolist() for name, path in members.items()}
+                    prices = closes[-1] * np.exp(np.cumsum(forecast_values)) if of_returns else forecast_values
                 prices = finite_forecast_array(prices, (horizon,))
                 if prices is None or np.any(prices <= 0):
                     return {
                         "error": f"Method '{method}' did not return a possible price for every bar.",
                         "error_code": "invalid_forecast_path",
                     }
+            returns = forecast_values if of_returns else None
             range_source = "method"
-            if ci_values is not None and returns is not None:
-                price_bounds = _price_bounds_from_returns(returns, ci_values, prices)
-            elif ci_values is None and ci_alpha is not None and not custom_target:
+            if ci_values is not None:
+                if left is not None:
+                    ci_values = _rest_of_own_range(forecast_values, ci_values, left, returns=of_returns)
+                if of_returns:
+                    price_bounds = _price_bounds_from_returns(returns, ci_values, prices)
+            elif ci_alpha is not None and not custom_target:
                 range_source = "recent_volatility"
                 if not own_range and _has_own_range(method_l, p):
                     metadata["ci_unavailable_reason"] = f"The range of {method_l} would describe smoothed prices."
+                times, traded = (np.concatenate(part).astype(float) for part in zip(*known))
                 ci_values, price_bounds = _range_from_volatility(
-                    np.append(_traded_closes(older, base_col), closes), np.append(older["time"], df["time"]).astype(float),
-                    prices, returns, int(tf_secs), ci_alpha, metadata,
+                    traded, times, prices, returns, int(tf_secs), ci_alpha, metadata, left,
                 )
-
-            if running_bar is not None and price_bounds is not None:
-                lowest, price, highest = price_bounds[0][0], running_bar[1], price_bounds[1][0]
-                if not lowest <= price <= highest:
-                    _warn(metadata, (
-                        f"The price is {price:.10g} now. That is outside the range of the running bar, which starts at the "
-                        "last close and knows nothing of this move."
-                    ))
 
             # Format and return output
             denoise_used = dn_spec_used is not None
@@ -2025,11 +2064,10 @@ def forecast_engine(  # noqa: C901
                     float(target_series.iloc[-1]) if len(target_series) else None
                 ),
                 now_epoch=bar_state_reference_epoch,
+                running_bar=running_bar,
             )
             if result.get("ci_status") == "available":
                 result["interval_method"] = range_source
-            if running_bar is not None:
-                result["current_price"] = running_bar[1]
             result["symbol"] = symbol
             if symbol_requested:
                 result["symbol_requested"] = symbol_requested

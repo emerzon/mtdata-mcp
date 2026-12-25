@@ -733,6 +733,7 @@ def forecast_generate(request: ForecastGenerateRequest) -> Dict[str, Any]:
     volatility. Prices and returns come with a 90% range, based on recent
     volatility; `ci_alpha` changes it (0.05 for 95%) or turns it off (0).
 
+    A live forecast learns from closed bars and starts at the present price.
     Supports native or library-backed methods with optional preprocessing.
     """
     def _execute() -> Dict[str, Any]:
