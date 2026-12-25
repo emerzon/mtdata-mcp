@@ -215,13 +215,14 @@ def test_a_new_price_next_to_the_first_stop_minds_the_switch_and_the_symbol(unpr
     assert answer["success"] is not refused, answer
 
 
-def test_a_new_trigger_next_to_the_first_stop_minds_the_switch_too(broker, limits, monkeypatch):
+@pytest.mark.parametrize("also", [{"price": 1.112}, {"stop_limit_price": 1.106}, {"expiration": "2026-12-24 12:00"}])
+def test_the_first_stop_next_to_another_change_minds_the_switch(broker, limits, monkeypatch, also):
     order = {"order_type": "BUY_STOP_LIMIT", "price": 1.11, "stop_limit_price": 1.105, "require_stop_loss": False}
-    ticket = place(**order)["order"]
+    ticket = place(**order, expiration="2026-12-23 12:00")["order"]
     monkeypatch.setenv("MTDATA_TRADING_ENABLED", "0")
     limits()
-    assert modify(ticket, price=1.112, stop_loss=1.10)["guardrail_rule"] == "trading_disabled"
-    assert modify(ticket, stop_loss=1.10)["success"] is True
+    assert modify(ticket, **also, stop_loss=1.10)["guardrail_rule"] == "trading_disabled"
+    assert modify(ticket, stop_loss=1.10, take_profit=1.13)["success"] is True
 
 
 @pytest.mark.parametrize("exempt", ["0", "1"])

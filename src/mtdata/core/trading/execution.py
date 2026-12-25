@@ -507,7 +507,7 @@ def _evaluate_order_modify_guardrails(
         gateway=mt5,
     )
     first_stop = candidate_stop_loss is not None and all(
-        change.same(change.before, change.after, name) for name in ("price", "stop_limit_price")
+        change.same(change.before, change.after, name) for name in ("price", "stop_limit_price", "expiration")
     )
     if not (risk_increased or current_stop_loss is None and not first_stop):
         return None
