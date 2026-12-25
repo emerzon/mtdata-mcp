@@ -314,8 +314,16 @@ def _forecast_vs_last_price(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]
     return {**verdict, **out}
 
 
+def _assumptions(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """The trend and volatility that the request gave to a random walk, which then only shows what follows from them."""
+    used = payload.get("params_used") if payload.get("method") == "mc_gbm" else None
+    return {name: used[name] for name in ("mu", "sigma") if used.get(name)} if isinstance(used, dict) else {}
+
+
 def _direction_doubt(payload: Dict[str, Any], path: List[float], last_price: float) -> Optional[str]:
     """Why a forecast that leaves the last price behind still does not settle the direction."""
+    if _assumptions(payload):
+        return "assumed_by_request"
     if forecast_history_blocked(payload):
         return "forecast_history_policy_not_met"
     bounds = None
@@ -610,6 +618,8 @@ def _short_forecast(answer: Dict[str, Any]) -> Dict[str, Any]:
         out["ensemble"] = {key: value for key, value in out["ensemble"].items() if key != "components"}
     if isinstance(out.get("target"), dict):
         out["target"] = {key: out["target"][key] for key in ("base", "transform", "units") if key in out["target"]}
+    if assumed := _assumptions(answer):
+        out["params_used"] = assumed
     bars = (answer.get("data_window") or {}).get("history_bars_used")
     if bars:
         out["history_bars_used"] = bars

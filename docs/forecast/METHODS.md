@@ -177,7 +177,7 @@ Both methods assume no trend, so the forecast is the last price. What they add i
 
 | Method | Key params (default) | Notes |
 |--------|----------------------|-------|
-| `mc_gbm` | `mu=0`, `sigma` | Random walk (geometric Brownian motion). `mu` is the trend and `sigma` the volatility that you assume, both as log change per bar. Without `sigma`, the range comes from recent volatility |
+| `mc_gbm` | `mu=0`, `sigma` | Random walk (geometric Brownian motion). `mu` is the trend and `sigma` the volatility that you assume, both as log change per bar. Without `sigma`, the range comes from recent volatility. The answer repeats what you assume, and calls no direction confirmed that follows from it |
 | `hmm_mc` | `n_states=2`, `n_sims=10000`, `seed=42` | Simulated paths that switch between calm and wild market phases, found by a hidden Markov model |
 
 ```bash

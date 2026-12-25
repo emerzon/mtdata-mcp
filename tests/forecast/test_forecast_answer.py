@@ -119,6 +119,19 @@ def test_a_forecast_has_a_direction_only_if_its_range_leaves_the_last_price(dire
         }
 
 
+@pytest.mark.parametrize("assumed", [{"mu": 0.001}, {"sigma": 0.0003}, {"mu": 0.001, "sigma": 0.0003}])
+def test_a_direction_that_the_request_put_in_is_no_finding(assumed):
+    rising = {"forecast_price": [1.0505, 1.052, 1.0535], "lower_price": [1.0501, 1.0515, 1.052], "upper_price": [1.052, 1.054, 1.056]}
+    answer = _answer(method="mc_gbm", params_used={"mu": 0.0, **assumed}, **rising)
+    assert answer["params_used"] == assumed
+    assert answer["forecast_vs_last_price"] == {
+        "point_estimate_direction": "bullish", "direction_actionable": False,
+        "direction_suppressed_reason": "assumed_by_request", "horizon_delta_pct": 0.3333,
+    }
+    # Without an assumption, there is nothing to tell.
+    assert "params_used" not in _answer(method="mc_gbm", params_used={"mu": 0.0})
+
+
 @pytest.mark.parametrize("path", [[1.05] * 3, [1.05001, 1.05002, 1.05003]])
 def test_repeating_the_last_price_is_a_forecast_like_any_other(path):
     # No method beats it reliably on prices, and its range is as good as that of any other.
