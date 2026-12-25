@@ -87,7 +87,7 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ),
     ("patterns_detect", "top_k"): (
         "How many rows to show, with mode=all of each mode, and for fractals on each side of the price. "
-        "Full detail returns every row."
+        "By default 3. detail=full shows all, but with mode=all the first 20."
     ),
     ("patterns_detect", "ensemble"): (
         "Search chart patterns with all engines. source_engines names those that found a pattern, and what "

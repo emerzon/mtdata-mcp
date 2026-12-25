@@ -86,7 +86,7 @@ DETAIL_LEVELS: Dict[str, Dict[str, str]] = {
     "options_heston_calibrate": {"full": "adds the fitted contracts"},
     "options_provider_status": {"full": "names the tools that need a provider"},
     "outliers_detect": {"full": "adds the prices of each bar and all its scores"},
-    "patterns_detect": {"summary": "only counts the patterns", "full": "lists all of them with their turning points"},
+    "patterns_detect": {"summary": "only counts the patterns", "full": "adds their turning points, and lists more"},
     "pivot_compute_points": {"standard": "compares all methods in one table", "full": "adds the levels of each method"},
     "portfolio_risk_decompose": {"full": "adds correlations, settings and what was left out"},
     "regime_detect": {"full": "adds what is known about each state, all earlier regimes and the settings"},

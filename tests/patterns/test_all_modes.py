@@ -68,7 +68,7 @@ def test_the_latest_pattern_comes_first_and_finished_ones_come_last(ask, frames)
 
 
 def test_every_timeframe_tells_how_many_patterns_of_each_mode_it_has(ask, frames):
-    answer = ask(frames, mode="all", detail="full")
+    answer = ask(frames, mode="all", detail="full", top_k=10_000)
 
     assert [row["timeframe"] for row in answer["timeframes"]] == TIMEFRAMES
     for own in answer["timeframes"]:
@@ -78,6 +78,29 @@ def test_every_timeframe_tells_how_many_patterns_of_each_mode_it_has(ask, frames
         assert own["searched_bars"] == 400 and own["atr"] == float(f"{atr_of(frames[own['timeframe']]):.3g}")
     assert answer["n_patterns"] == len(answer["patterns"]) and "patterns_shown" not in answer
     assert set(answer["patterns"][0]) <= {*COLUMNS, *FULL_DETAIL_COLUMNS}
+
+
+def test_the_full_answer_of_all_modes_has_twenty_rows_of_each(ask, frames):
+    """It had up to 59,000 tokens, nearly as many as the descriptions of all tools together."""
+    answer = ask(frames, mode="all", detail="full")
+    shown = {mode: len(rows_of(answer, mode)) for mode in MODES}
+
+    assert shown["candlestick"] == 20 and max(shown.values()) <= 60  # Fractals have three kinds: above, below, broken.
+    left_out = answer["n_patterns"] - answer["patterns_shown"]
+    assert left_out > 300 and answer["note"].startswith(f"{left_out} more patterns are left out. Raise top_k")
+    assert "points" in answer["patterns"][0]
+
+
+@pytest.mark.parametrize("mode, more", [("all", "or search one mode"), ("candlestick", "or leave it out for all.")])
+def test_a_number_of_rows_counts_in_the_full_answer_too(ask, frames, mode, more):
+    """top_k had no effect there."""
+    timeframe = {} if mode == "all" else {"timeframe": "H1"}
+    answer = ask(frames, mode=mode, detail="full", top_k=1, **timeframe)
+    assert len([row for row in answer["patterns"] if row.get("mode", mode) == "candlestick"]) == 1
+    assert answer["patterns_shown"] == len(answer["patterns"]) and more in answer["note"]
+    if mode != "all":
+        whole = ask(frames, mode=mode, detail="full", **timeframe)
+        assert len(whole["patterns"]) == whole["n_patterns"] > 20 and "note" not in whole
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -111,7 +134,8 @@ def test_one_timeframe_can_be_chosen(ask, frames):
 def test_a_scan_has_the_same_rows_as_the_mode_alone(ask, mode, detail):
     frame = random_bars(500, 21)
     scan, alone = (
-        ask({"H1": frame}, mode=own, timeframe="H1", detail=detail, include_completed=True) for own in ("all", mode)
+        ask({"H1": frame}, mode=own, timeframe="H1", detail=detail, include_completed=True, **more)
+        for own, more in (("all", {"top_k": 10_000} if detail == "full" else {}), (mode, {}))
     )
     rows = [{key: value for key, value in row.items() if value is not None} for row in alone["patterns"]]
 

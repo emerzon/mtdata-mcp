@@ -39,9 +39,9 @@ def patterns_detect(
         - "all": all of these
 
     detail : str, optional (default="compact")
-        - "compact" and "standard": the first `top_k` patterns, one short row each
+        - "compact": the first `top_k` patterns, one short row each
         - "summary": only how many there are
-        - "full": every pattern with its turning points
+        - "full": with their turning points, and all of them unless `top_k` or mode="all" limits them
 
     lookback : int, optional
         How many bars ago a listed pattern may have ended or broken: 150 by default, or all bars since `start`.
@@ -50,9 +50,9 @@ def patterns_detect(
     start/end : str, optional
         List only patterns of this period (UTC).
 
-    top_k : int, optional (default=3)
-        How many rows compact and standard show, with mode="all" of each mode. For fractals it counts the levels
-        on each side of the price.
+    top_k : int, optional
+        How many rows to show, with mode="all" of each mode. For fractals it counts the levels on each side of the
+        price. By default 3, or with detail="full" all of them, but 20 with mode="all".
 
     include_completed : bool, optional (default=False)
         A break is listed for 5 bars ("broke up 2 bars ago"), and a single trend line while the price is within
