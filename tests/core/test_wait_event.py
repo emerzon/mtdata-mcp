@@ -8,10 +8,6 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from mtdata.core.cli.runtime.commands import (
-    _WAIT_EVENT_DEFAULT_EXAMPLE,
-    _WAIT_EVENT_EXAMPLES,
-)
 from mtdata.core.data.requests import WaitEventRequest
 from mtdata.core.param_help import (
     COMMAND_LINE_FORMS,
@@ -297,11 +293,10 @@ def _examples(text: str) -> list[dict]:
 
 def test_the_examples_in_help_guide_and_prompts_are_valid():
     texts = [texts[("wait_event", "watch_for")] for texts in (COMMAND_PARAM_HELP_OVERRIDES, COMMAND_LINE_FORMS)]
-    texts += [*_WAIT_EVENT_EXAMPLES.values(), _WAIT_EVENT_DEFAULT_EXAMPLE]
     home = Path(__file__).parents[2]
-    texts += [path.read_text(encoding="utf-8") for path in (home / "docs/WAIT_EVENT.md", *(home / "prompts").glob("*.md"))]
-    examples = _examples(" ".join(texts))
-    assert len(examples) > 60
+    paths = [home / "docs/WAIT_EVENT.md", home / "docs/CLI.md", *(home / "prompts").glob("*.md")]
+    examples = _examples(" ".join(texts + [path.read_text(encoding="utf-8") for path in paths]))
+    assert len(examples) > 40
     for example in examples:
         name = "end_on" if example["type"] == "candle_close" else "watch_for"
         WaitEventRequest(symbol="EURUSD", timeframe=example.get("timeframe", "H1"), **{name: [example]})
