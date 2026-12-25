@@ -10,7 +10,7 @@ Shared numerical and formatting helpers imported by `core/`, `forecast/`, `patte
 | `denoise/` | package | 24 filters, from moving averages to wavelets and EMD. `history.py` says how many earlier bars each one needs |
 | `simplify.py` | — | Shorter answers: rows that keep the shape, longer bars on the broker's clock, swings, or a text. `shared/schema.py` says which settings each way takes |
 | `swings.py` | — | The one search for turning points, for patterns and simplification, and the size of a usual bar |
-| `dimred.py` | 445 | Dimension reduction (PCA, t-SNE, UMAP wrappers) |
+| `dimred.py` | — | Reductions of forecast features: one table of scikit-learn methods and their settings |
 | `minimal_output.py` | 109 | Compact output formatting for CLI/MCP responses |
 | `formatting.py` | — | String/number formatting utilities |
 | `mt5.py` | — | The only way to the terminal: connection, the broker's clock, the error of the PC clock, reads of bars (repeated in one place, limited in size), hidden symbols |
@@ -31,4 +31,4 @@ Shared numerical and formatting helpers imported by `core/`, `forecast/`, `patte
 
 - **No `__init__.py` exports** — import modules directly: `from mtdata.utils.denoise import ...`
 - **Heavy numerical**: Most files depend on numpy, scipy, pandas. `indicators.py` wraps pandas-ta; TA-Lib is optional.
-- **`denoise/` filter methods** follow a common signature: `(series, **params) → filtered_series`. Each filter is a standalone function.
+- **`denoise/` filters** have one signature, `(series, values, params, causality) → series`, and register themselves with `@register_filter`. `catalog.py` holds their defaults and what each setting means; a filter needs an entry there. `tests/utils/denoise/test_properties.py` asks all of them for the same properties.

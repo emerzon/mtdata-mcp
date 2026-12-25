@@ -150,7 +150,6 @@ logger = logging.getLogger(__name__)
 _TRADED_CLOSE = "__traded_close"
 _FEATURE_CAPABILITY_ERROR_CODE = "feature_consumption_unsupported"
 _FEATURE_ATTESTATION_ERROR_CODE = "feature_consumption_unverified"
-_FORECAST_DIMRED_ERROR_CODE = "forecast_dimred_unsupported"
 
 
 def _forex_forecast_market_status(epoch: Any) -> str:
@@ -250,25 +249,6 @@ def feature_capability_error(
             "remove --features for a univariate forecast."
         ),
     }
-
-
-def _forecast_dimred_method_error(
-    dimred_method: Optional[str],
-) -> Optional[Dict[str, Any]]:
-    if str(dimred_method or "").strip().lower() != "tsne":
-        return None
-    return {
-        "error": (
-            "dimred method 'tsne' is not supported for forecasting because "
-            "t-SNE cannot transform out-of-sample prediction rows; use pca, "
-            "svd, umap, or selectkbest"
-        ),
-        "error_code": _FORECAST_DIMRED_ERROR_CODE,
-        "valid_values": {
-            "dimred_method": ["pca", "selectkbest", "svd", "umap"]
-        },
-    }
-
 
 
 def _forecast_window(horizon: Any, lookback: Any) -> tuple[int, Optional[int]]:
@@ -550,7 +530,7 @@ def _prepare_feature_context(
                 dimred_params=dimred_params,
                 indicator_columns=indicator_columns,
                 parse_kv_or_json=_parse_kv_or_json,
-                reducer_factory=_forecast_preprocessing._create_dimred_reducer,
+                target=target_series,
             )
         except UnknownFeatureColumnError as exc:
             feat_info = {
@@ -604,9 +584,6 @@ def build_training_spec(
     if quantity_l == "volatility" or method_l.startswith("vol_"):
         raise ValueError("Use forecast_volatility for volatility models")
 
-    dimred_error = _forecast_dimred_method_error(dimred_method)
-    if dimred_error is not None:
-        raise ValueError(str(dimred_error["error"]))
     if feature_error := feature_capability_error([method_l], features=features):
         raise ValueError(str(feature_error["error"]))
 
@@ -829,10 +806,6 @@ def _forecast_history_sample_quality(
         )
         out["warning"] = " ".join(warning_parts)
     return out
-
-
-# Even for the same bars, so a later forecast would give the model other features than it has learned from.
-_UMAP = "UMAP reduces the features differently every time"
 
 
 class _ModelUnusable(Exception):
@@ -1071,8 +1044,9 @@ def _run_registered_forecast_method(
             dimred_method=dimred_method,
             dimred_params=dimred_params,
         )
-        goes_on = spec.window["mode"] == "latest" and forecaster.supports_live_model_update
-        storable = (feature_info or {}).get("dimred_method") != "umap"
+        # A reduction learns from the bars as well. After newer ones it would give the model other features.
+        reduced = (feature_info or {}).get("dimred_method")
+        goes_on = spec.window["mode"] == "latest" and forecaster.supports_live_model_update and not reduced
 
         def predict(model: Any) -> ForecastResult:
             return learned.restore(forecaster.predict_with_model(
@@ -1081,8 +1055,6 @@ def _run_registered_forecast_method(
 
         def answer(res: ForecastResult, model: Optional["TrainedModelHandle"] = None, new_bars: Optional[int] = None):
             metadata = {**(res.metadata or {}), "params_used": res.params_used}
-            if model_cache == "reuse" and not storable:
-                _warn(metadata, f"The model could not be stored: {_UMAP}.")
             if model is not None:
                 training = "background_training" if async_mode else "synchronous_training"
                 metadata["model_info"] = {
@@ -1098,8 +1070,6 @@ def _run_registered_forecast_method(
 
         if model_cache != "ephemeral":
             try:
-                if not storable:
-                    raise _ModelUnusable(f"No stored model can be used: {_UMAP}.")
                 stored = _find_stored_model(spec, requested_model_id)
                 if stored.params_hash != spec.params_hash:
                     differences = fingerprint_mismatches(
@@ -1135,10 +1105,7 @@ def _run_registered_forecast_method(
                 from .model_store import model_store
 
                 res = predict(forecaster.deserialize_artifact(model_store.load_bytes(model.model_id)))
-                if storable:
-                    return complete(*answer(res, model))
-                model_store.delete(model.model_id)
-                return complete(*answer(res))
+                return complete(*answer(res, model))
 
             raise _AsyncTrainingStarted(_submit_async_training(spec, answer_of_job))
 
@@ -1149,7 +1116,7 @@ def _run_registered_forecast_method(
         res = predict(forecaster.deserialize_artifact(trained.artifact_bytes))
         res.metadata = {**(trained.metadata or {}), **(res.metadata or {})}
         stored = None
-        if model_cache == "reuse" and storable:
+        if model_cache == "reuse":
             from .model_store import model_store, store_problem
 
             try:
@@ -1655,9 +1622,6 @@ def forecast_engine(  # noqa: C901
         if quantity_l == 'volatility' or method_l.startswith('vol_'):
             return {"error": "Use forecast_volatility for volatility models"}
 
-        dimred_error = _forecast_dimred_method_error(dimred_method)
-        if dimred_error is not None:
-            return dimred_error
         if feature_error := feature_capability_error([method_l], features=features):
             return feature_error
 
@@ -1801,6 +1765,7 @@ def forecast_engine(  # noqa: C901
             }
         )
         if feature_info:
+            history_warnings = [*history_warnings, *feature_info.pop("warnings", [])]
             engine_diagnostics["feature_preparation"] = feature_info
         broker_time_check_result: Optional[Dict[str, Any]] = None
         broker_time_check_enabled = bool(getattr(mt5_config, "broker_time_check_enabled", False))

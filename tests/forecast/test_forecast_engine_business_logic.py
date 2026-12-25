@@ -978,50 +978,6 @@ def test_forecast_engine_builds_exog_and_aligns_for_returns(monkeypatch):
     assert captured["exog_future"].shape == (5, 10)
 
 
-def test_forecast_engine_dimred_failure_is_an_error(monkeypatch):
-    captured = {}
-
-    class CaptureForecaster:
-        supports_historical_exog = True
-        supports_future_exog = True
-
-        def forecast(self, series, horizon, seasonality, params, exog_future=None, **kwargs):
-            captured["exog_used"] = kwargs.get("exog_used")
-            captured["exog_future"] = exog_future
-            return ForecastResult(
-                forecast=np.ones(int(horizon), dtype=float),
-                params_used={},
-                metadata={},
-            )
-
-    class FakeRegistry:
-        @staticmethod
-        def get(name):
-            return CaptureForecaster()
-
-    monkeypatch.setattr(fe, "TIMEFRAME_MAP", {"H1": 1})
-    monkeypatch.setattr(fe, "TIMEFRAME_SECONDS", {"H1": 3600})
-    monkeypatch.setattr(fe, "_get_available_methods", lambda: ("theta",))
-    monkeypatch.setattr(fe, "_parse_kv_or_json", lambda v: dict(v or {}))
-    monkeypatch.setattr(fe, "ForecastRegistry", FakeRegistry)
-    monkeypatch.setattr(fe, "get_symbol_info_cached", lambda symbol: None)
-    monkeypatch.setattr(fp, "_create_dimred_reducer", lambda method, params: (_ for _ in ()).throw(RuntimeError("dimred failed")))
-
-    out = fe.forecast_engine(
-        symbol="EURUSD",
-        timeframe="H1",
-        method="theta",
-        horizon=4,
-        features={"include": "open,high"},
-        dimred_method="pca",
-        prefetched_df=_df(20),
-    )
-
-    assert out["error_code"] == "feature_build_error"
-    assert "dimensionality reduction" in out["error"]
-    assert captured == {}
-
-
 def test_forecast_engine_forwards_ci_alpha_in_params_and_kwargs(monkeypatch):
     captured = {}
 

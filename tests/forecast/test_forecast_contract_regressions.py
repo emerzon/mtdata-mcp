@@ -127,52 +127,6 @@ def test_feature_forecast_requires_matching_runtime_attestation(
         assert result["diagnostics"]["feature_consumption"]["status"] == "consumed"
 
 
-def test_selectkbest_applies_fitted_columns_to_prediction_rows() -> None:
-    frame = _history_frame(20)
-    future_times = [float(frame["time"].iloc[-1]) + 3600.0 * step for step in (1, 2)]
-
-    training, future, info = fp.prepare_features(
-        frame,
-        {
-            "include": ["open", "high", "low", "volume"],
-            "observed_future_policy": "carry_forward",
-        },
-        future_times,
-        2,
-        dimred_method="selectkbest",
-        dimred_params={"k": 2},
-    )
-
-    assert training is not None and training.shape == (20, 2)
-    assert future is not None and future.shape == (2, 2)
-    assert info["dimred_method"] == "selectkbest"
-    assert info["dimred_n_features"] == 2
-    assert info["selected_columns"] == ["selectkbest_0", "selectkbest_1"]
-    assert future[0].tolist() == future[1].tolist()
-
-
-def test_tsne_is_rejected_as_forecast_preprocessing() -> None:
-    with pytest.raises(ValidationError, match="cannot transform out-of-sample"):
-        ForecastGenerateRequest(
-            symbol="EURUSD",
-            features={"include": ["volume"]},
-            dimred={"method": "tsne"},
-        )
-
-    frame = _history_frame(20)
-    with pytest.raises(ValueError, match="cannot transform out-of-sample"):
-        fp.prepare_features(
-            frame,
-            {
-                "include": ["volume"],
-                "observed_future_policy": "carry_forward",
-            },
-            [float(frame["time"].iloc[-1]) + 3600.0],
-            1,
-            dimred_method="tsne",
-        )
-
-
 @pytest.mark.parametrize("override", [
     {"horizon": True}, {"horizon": 1.2}, {"horizon": "unknown"}, {"horizon": 501},
     {"lookback": "3.00000000000000001"}, {"lookback": False}, {"lookback": 0}, {"lookback": np.inf},

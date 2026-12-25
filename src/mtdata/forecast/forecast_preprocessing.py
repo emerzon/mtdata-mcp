@@ -13,15 +13,15 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
-from ..utils.denoise import apply_denoise, effective_denoise_base_col
-from ..utils.denoise import normalize_denoise_spec as _normalize_denoise_spec
+from ..shared.schema import HOLD_LATEST, check_feature_settings
+from ..utils.dimred import fit_reducer
 from ..utils.indicators import (
     _apply_ta_indicators,
 )
 from ..utils.indicators import (
     _parse_ti_specs as _parse_ti_specs_util,
 )
-from ..utils.ohlcv import observed_real
+from ..utils.ohlcv import observed_real, select_ohlcv_volume
 from ..utils.utils import parse_kv_or_json as _parse_kv_or_json
 from .exceptions import UnknownFeatureColumnError
 from .target_builder import _log_return_array
@@ -29,19 +29,6 @@ from .target_builder import _log_return_array
 ParseKvFn = Callable[[Any], Any]
 ParseTiFn = Callable[[Any], Any]
 ApplyTiFn = Callable[..., Any]
-ReducerFactory = Callable[[Any, Optional[Dict[str, Any]]], Any]
-
-_BASE_EXCLUDE_COLUMNS = {
-    "time",
-    "open",
-    "high",
-    "low",
-    "close",
-    "spread",
-    "volume",
-    "tick_volume",
-    "real_volume",
-}
 
 
 def _safe_log_return_series(values: pd.Series) -> pd.Series:
@@ -49,65 +36,6 @@ def _safe_log_return_series(values: pd.Series) -> pd.Series:
     numeric = observed_real(values).astype(float)
     out = _log_return_array(numeric.to_numpy(dtype=float), k=1)
     return pd.Series(out, index=numeric.index, dtype=float)
-
-
-def _create_dimred_reducer(method: Any, params: Optional[Dict[str, Any]]) -> Any:
-    """Create a dimensionality-reduction transformer."""
-    m = str(method).lower().strip()
-    p = dict(params or {})
-    if m == "selectkbest":
-        try:
-            k = int(p.get("k", 5))
-        except (TypeError, ValueError):
-            k = 5
-
-        class _TopKVarianceReducer:
-            def __init__(self, k_value: int):
-                self.k = max(1, int(k_value))
-                self.n_features_in_: Optional[int] = None
-                self.selected_indices_: Optional[np.ndarray] = None
-
-            def fit_transform(self, X):
-                arr = np.asarray(X, dtype=float)
-                if arr.ndim == 1:
-                    arr = arr.reshape(-1, 1)
-                n_features = int(arr.shape[1]) if arr.ndim == 2 else 1
-                k_eff = max(1, min(self.k, n_features))
-                var = np.nanvar(arr, axis=0)
-                var = np.where(np.isfinite(var), var, -np.inf)
-                idx = np.argsort(-var)[:k_eff]
-                if idx.size == 0:
-                    idx = np.arange(k_eff, dtype=int)
-                self.n_features_in_ = n_features
-                self.selected_indices_ = np.asarray(idx, dtype=int)
-                return self.transform(arr)
-
-            def transform(self, X):
-                if self.selected_indices_ is None or self.n_features_in_ is None:
-                    raise ValueError("selectkbest reducer must be fitted before transform")
-                arr = np.asarray(X, dtype=float)
-                if arr.ndim == 1:
-                    arr = arr.reshape(1, -1)
-                if arr.ndim != 2 or int(arr.shape[1]) != self.n_features_in_:
-                    raise ValueError(
-                        "selectkbest transform feature count differs from fitted data"
-                    )
-                return arr[:, self.selected_indices_]
-
-        return _TopKVarianceReducer(k), {"k": k, "score_func": "variance"}
-
-    if m == "pca":
-        n_components = p.get("n_components", p.get("components"))
-        if n_components in (None, "", "none", "null"):
-            try:
-                from sklearn.decomposition import PCA
-            except Exception as ex:
-                raise RuntimeError(f"dimred dependencies missing: {ex}") from ex
-            return PCA(n_components=None), {"n_components": None}
-
-    from ..utils.dimred import create_reducer
-
-    return create_reducer(m, p)
 
 
 def _prepare_base_data(df: pd.DataFrame, quantity: str, base_col: str = "close") -> str:
@@ -131,23 +59,10 @@ def _coerce_feature_config(
 ) -> Dict[str, Any]:
     if not features_cfg:
         return {}
-    if isinstance(features_cfg, dict):
-        return dict(features_cfg)
-    try:
-        parsed = parse_kv_or_json(features_cfg)
-    except Exception:
-        return {}
-    return dict(parsed) if isinstance(parsed, dict) else {}
+    parsed = features_cfg if isinstance(features_cfg, dict) else parse_kv_or_json(features_cfg)
+    return dict(check_feature_settings(parsed))
 
 
-_INCLUDE_SHORTHAND_COLUMNS = (
-    "open",
-    "high",
-    "low",
-    "volume",
-    "tick_volume",
-    "real_volume",
-)
 _INCLUDE_FORBIDDEN_COLUMNS = {"time"}
 
 _FUTURE_COVARIATE_ALIASES = {
@@ -197,7 +112,7 @@ def _explicit_include_tokens(include: Any) -> Optional[List[str]]:
 def _process_include_specification(df: pd.DataFrame, fcfg: Dict[str, Any]) -> List[str]:
     """Resolve feature columns requested via include/exog.
 
-    The ``ohlcv`` shorthand includes whichever of those columns exist. Explicit
+    The ``ohlcv`` shorthand is open, high, low and one kind of volume. Explicit
     names that are missing from the frame are rejected rather than silently
     dropping the model back to univariate.
     """
@@ -212,11 +127,8 @@ def _process_include_specification(df: pd.DataFrame, fcfg: Dict[str, Any]) -> Li
 
     tokens = _explicit_include_tokens(include)
     if tokens is None:
-        return [
-            col
-            for col in _INCLUDE_SHORTHAND_COLUMNS
-            if col in df.columns
-        ]
+        volume, _ = select_ohlcv_volume(df)
+        return [col for col in ("open", "high", "low", volume) if col in df.columns]
 
     include_cols: List[str] = []
     unknown: List[str] = []
@@ -237,19 +149,6 @@ def _process_include_specification(df: pd.DataFrame, fcfg: Dict[str, Any]) -> Li
             available,
         )
     return list(dict.fromkeys(include_cols))
-
-
-def _collect_indicator_columns(df: pd.DataFrame) -> List[str]:
-    ti_cols: List[str] = []
-    for col in df.columns:
-        if col.startswith("__") or col in _BASE_EXCLUDE_COLUMNS:
-            continue
-        try:
-            if df[col].dtype.kind in ("f", "i"):
-                ti_cols.append(col)
-        except Exception:
-            continue
-    return ti_cols
 
 
 def _add_technical_indicators(
@@ -287,21 +186,7 @@ def _add_technical_indicators(
             f"Requested technical indicators could not be applied: {ex}"
         ) from ex
 
-    reported_cols = [
-        str(col)
-        for col in (applied_cols or [])
-        if str(col) in df.columns
-    ]
-    if reported_cols:
-        return list(dict.fromkeys(reported_cols))
-
-    indicator_cols = _collect_indicator_columns(df)
-    if not indicator_cols:
-        raise ValueError(
-            "Requested technical indicators produced no numeric feature columns."
-        )
-
-    return indicator_cols
+    return list(dict.fromkeys(applied_cols))
 
 
 def add_indicator_features(
@@ -582,156 +467,26 @@ def _build_calendar_features(  # noqa: C901
     return cal_train_df, cal_future, cal_cols
 
 
-def _build_feature_arrays(
-    df: pd.DataFrame,
-    include_cols: List[str],
-    ti_cols: List[str],
-    cal_train: Optional[np.ndarray],
-    cal_future: Optional[np.ndarray],
-    cal_cols: List[str],
-    n: int,
-) -> Tuple[Optional[np.ndarray], Optional[np.ndarray]]:
-    """Combine raw, indicator, and calendar arrays into exogenous matrices."""
-    all_cols = list(dict.fromkeys(include_cols + ti_cols))
-    if not all_cols and cal_train is None:
-        return None, None
+def _observed_features(columns: pd.DataFrame, rows: pd.Index) -> Tuple[pd.DataFrame, pd.DataFrame, List[str]]:
+    """What was known of these columns when each of the ``rows`` began, the newest values, and warnings.
 
-    arrays_tr: List[np.ndarray] = []
-    arrays_tf: List[np.ndarray] = []
-    for col in all_cols:
-        if col not in df.columns:
-            continue
-        values = pd.to_numeric(df[col], errors="coerce").to_numpy(dtype=float)
-        arrays_tr.append(values)
-        last_val = float(values[-1]) if values.size else 0.0
-        arrays_tf.append(np.full(int(n), last_val, dtype=float))
-
-    if cal_train is not None and cal_future is not None:
-        cal_tr = np.asarray(cal_train, dtype=float)
-        cal_tf = np.asarray(cal_future, dtype=float)
-        if cal_tr.ndim == 1:
-            arrays_tr.append(cal_tr)
-            arrays_tf.append(cal_tf)
-        else:
-            for idx in range(cal_tr.shape[1]):
-                arrays_tr.append(cal_tr[:, idx])
-                arrays_tf.append(cal_tf[:, idx])
-
-    if not arrays_tr:
-        return None, None
-
-    exog_used = np.column_stack(arrays_tr) if len(arrays_tr) > 1 else arrays_tr[0].reshape(-1, 1)
-    exog_future = np.column_stack(arrays_tf) if len(arrays_tf) > 1 else arrays_tf[0].reshape(-1, 1)
-    return exog_used, exog_future
-
-
-def _reduce_feature_frame(
-    X: pd.DataFrame,
-    dimred_method: Optional[str],
-    dimred_params: Optional[Dict[str, Any]],
-    *,
-    reducer_factory: ReducerFactory = _create_dimred_reducer,
-) -> Tuple[pd.DataFrame, Dict[str, Any]]:
-    reduced, _, info = _reduce_feature_frames(
-        X,
-        None,
-        dimred_method,
-        dimred_params,
-        reducer_factory=reducer_factory,
-    )
-    return reduced, info
-
-
-def _reduce_feature_frames(
-    X: pd.DataFrame,
-    future_row: Optional[pd.DataFrame],
-    dimred_method: Optional[str],
-    dimred_params: Optional[Dict[str, Any]],
-    *,
-    reducer_factory: ReducerFactory = _create_dimred_reducer,
-) -> Tuple[pd.DataFrame, Optional[pd.DataFrame], Dict[str, Any]]:
-    """Fit a reducer on training rows and transform the latest observed row."""
-    normalized_method = str(dimred_method or "").lower().strip()
-    if normalized_method == "tsne":
+    A bar's own values are known only when it has closed, so a row has those of the bar before.
+    """
+    values = columns.apply(pd.to_numeric, errors="coerce").replace([np.inf, -np.inf], np.nan).ffill()
+    known, newest = values.shift(1).loc[rows], values.iloc[[-1]]
+    complete = len(known.dropna())
+    if not complete:
+        shortest = known.notna().sum().idxmin()
         raise ValueError(
-            "Requested dimensionality reduction 'tsne' is not supported for "
-            "forecasting because t-SNE cannot transform out-of-sample prediction "
-            "rows; use pca, svd, umap, or selectkbest"
+            f"{shortest} has values on {int(known[shortest].notna().sum())} of {len(known)} bars, so no bar has values for "
+            "all features. Raise lookback or shorten the indicator."
         )
-    if not dimred_method or len(X.columns) <= 1:
-        return X, future_row, {}
-
-    X_num = X.apply(pd.to_numeric, errors="coerce")
-    X_num = X_num.replace([np.inf, -np.inf], np.nan)
-    # Preserve chronology: forward-fill values already observed, then use a
-    # fixed neutral value for indicator warm-up gaps. Back-filling here would
-    # copy later indicator values into earlier training rows.
-    X_num = X_num.ffill().fillna(0.0)
-    try:
-        reducer, meta = reducer_factory(dimred_method, dimred_params)
-        arr = np.asarray(reducer.fit_transform(X_num.to_numpy(dtype=float)), dtype=float)
-        future_arr = None
-        if future_row is not None:
-            supports_transform = getattr(reducer, "supports_transform", None)
-            if callable(supports_transform) and not bool(supports_transform()):
-                raise ValueError(
-                    "the reducer cannot transform the latest observed feature row; "
-                    "choose an out-of-sample reducer such as pca, svd, or umap"
-                )
-            transform = getattr(reducer, "transform", None)
-            if not callable(transform):
-                raise ValueError(
-                    "the reducer does not expose transform() for the latest "
-                    "observed feature row"
-                )
-            future_num = future_row.apply(pd.to_numeric, errors="coerce")
-            future_num = future_num.replace([np.inf, -np.inf], np.nan)
-            future_num = future_num.ffill().fillna(0.0)
-            future_arr = np.asarray(
-                transform(future_num.to_numpy(dtype=float)), dtype=float
-            )
-    except Exception as exc:
-        raise ValueError(
-            f"Requested dimensionality reduction '{dimred_method}' failed: {exc}"
-        ) from exc
-
-    if arr.ndim == 1:
-        arr = arr.reshape(-1, 1)
-    if future_arr is not None and future_arr.ndim == 1:
-        future_arr = future_arr.reshape(1, -1)
-    prefix = str(dimred_method).lower().strip() or "dimred"
-    cols = [f"{prefix}_{idx}" for idx in range(arr.shape[1])]
-    info: Dict[str, Any] = {
-        "dimred_method": prefix,
-        "dimred_n_features": int(arr.shape[1]),
-    }
-    if meta:
-        info["dimred_params"] = meta
-    elif dimred_params is not None:
-        info["dimred_params"] = dimred_params
-    reduced_future = (
-        pd.DataFrame(future_arr, index=future_row.index, columns=cols)
-        if future_arr is not None and future_row is not None
-        else None
-    )
-    return pd.DataFrame(arr, index=X.index, columns=cols), reduced_future, info
-
-
-def _apply_dimensionality_reduction(
-    X: pd.DataFrame,
-    dimred_method: Optional[str],
-    dimred_params: Optional[Dict[str, Any]],
-    *,
-    reducer_factory: ReducerFactory = _create_dimred_reducer,
-) -> pd.DataFrame:
-    """Apply dimensionality reduction to a feature DataFrame."""
-    reduced, _ = _reduce_feature_frame(
-        X,
-        dimred_method,
-        dimred_params,
-        reducer_factory=reducer_factory,
-    )
-    return reduced
+    missing = len(known) - complete
+    warnings = [
+        f"{missing} of {len(known)} bars come before the first value of an indicator, so they teach the method nothing "
+        "about the indicators. A longer lookback helps."
+    ] if missing > len(known) / 5 else []
+    return known, newest, warnings
 
 
 def prepare_features(
@@ -741,16 +496,17 @@ def prepare_features(
     horizon: int,
     *,
     training_index: Optional[pd.Index] = None,
+    target: Optional[pd.Series] = None,
     dimred_method: Optional[str] = None,
     dimred_params: Optional[Dict[str, Any]] = None,
     indicator_columns: Optional[List[str]] = None,
     parse_kv_or_json: ParseKvFn = _parse_kv_or_json,
     parse_ti_specs: ParseTiFn = _parse_ti_specs_util,
     apply_ta_indicators: ApplyTiFn = _apply_ta_indicators,
-    reducer_factory: ReducerFactory = _create_dimred_reducer,
 ) -> Tuple[Optional[np.ndarray], Optional[np.ndarray], Dict[str, Any]]:
     """Prepare aligned training and future exogenous features.
 
+    ``target`` is what the method learns, for a reduction that keeps the features that say something about it.
     ``indicator_columns`` names the requested indicators if ``df`` has them already.
     """
     feat_info: Dict[str, Any] = {}
@@ -772,43 +528,36 @@ def prepare_features(
     exog_train_arr: Optional[np.ndarray] = None
     exog_future_arr: Optional[np.ndarray] = None
     selected_feature_names: List[str] = []
+    dr_method = fcfg.get("dimred_method") or dimred_method
 
+    if dr_method and not selected_cols:
+        raise ValueError("dimred reduces the columns of include and indicators, and there are none. Add some, or leave dimred out.")
     if selected_cols:
-        # Market-derived features are finalized with their target bar. Shift
-        # them so each training row contains only information known before its
-        # target was observed.
-        observed_df = df[selected_cols].copy().ffill().fillna(0.0)
-        latest_observed = observed_df.iloc[[-1]]
-        X_df = observed_df.shift(1).ffill().fillna(0.0)
-        dr_method = fcfg.get("dimred_method") or dimred_method
-        dr_params = fcfg.get("dimred_params") or dimred_params
-        X_df, latest_observed, reduce_info = _reduce_feature_frames(
-            X_df,
-            latest_observed,
-            dr_method,
-            dr_params,
-            reducer_factory=reducer_factory,
-        )
-        feat_info.update(reduce_info)
-        selected_feature_names.extend(list(X_df.columns))
-
-        exog_train_arr = X_df.loc[train_index].to_numpy(dtype=float)
-        if exog_train_arr.ndim == 1:
-            exog_train_arr = exog_train_arr.reshape(-1, 1)
-        if exog_train_arr.size > 0:
-            future_policy = str(fcfg.get("observed_future_policy") or "").strip().lower()
-            if int(horizon) > 1 and future_policy != "carry_forward":
-                raise ValueError(
-                    "Observed market features require observed_future_policy="
-                    "'carry_forward' for horizons above one; otherwise provide "
-                    "only known future calendar covariates."
-                )
-            last_row = latest_observed.to_numpy(dtype=float)[-1]
-            exog_future_arr = np.tile(last_row.reshape(1, -1), (int(horizon), 1))
-            feat_info["observed_feature_lag_bars"] = 1
-            feat_info["observed_future_policy"] = (
-                future_policy or "next_bar_last_observation"
+        known, newest, warnings = _observed_features(df[selected_cols], train_index)
+        if dr_method:
+            learned = known.dropna()
+            reducer, settings = fit_reducer(
+                dr_method, fcfg.get("dimred_params") or dimred_params, learned,
+                (df["close"] if target is None else target).loc[learned.index],
             )
+            # Together, because SparsePCA returns a single row in the wrong shape.
+            rows = reducer.transform(pd.concat([known.fillna(learned.mean()), newest]))
+            known, newest = rows.iloc[:-1], rows.iloc[[-1]]
+            feat_info.update(
+                dimred_method=str(dr_method).strip().lower(), dimred_params=settings, dimred_n_features=known.shape[1],
+            )
+        else:
+            known = known.fillna(known.dropna().mean())
+        selected_feature_names.extend(known.columns)
+        exog_train_arr = known.to_numpy(dtype=float)
+        exog_future_arr = np.repeat(newest.to_numpy(dtype=float), int(horizon), axis=0)
+        feat_info.update(observed_feature_lag_bars=1, observed_future_policy=HOLD_LATEST)
+        if int(horizon) > 1 and not fcfg.get("observed_future_policy"):
+            warnings.append(
+                f"{', '.join(selected_cols)}: unknown for the bars to forecast, so their latest values stand in for all of them."
+            )
+        if warnings:
+            feat_info["warnings"] = warnings
 
     if cal_train_df is not None:
         cal_train_arr = cal_train_df.loc[train_index].to_numpy(dtype=float)
@@ -838,42 +587,13 @@ def prepare_features(
     return exog_train_arr, exog_future_arr, feat_info
 
 
-def apply_preprocessing(
-    df: pd.DataFrame,
-    quantity: str,
-    target: str,
-    denoise: Optional[Dict[str, Any]],
-    *,
-    base_col: str = "close",
-) -> str:
-    """Apply initial preprocessing and return the effective base column."""
-    if denoise:
-        denoise_spec = _normalize_denoise_spec(denoise, default_when="pre_ti")
-        added = (
-            apply_denoise(df, denoise_spec)
-            if denoise_spec
-            else []
-        )
-        return effective_denoise_base_col(
-            df,
-            denoise_spec,
-            base_col=base_col,
-            added_columns=added,
-        )
-    return base_col
-
-
 __all__ = [
-    "_create_dimred_reducer",
     "_prepare_base_data",
     "add_indicator_features",
-    "_apply_dimensionality_reduction",
     "_process_include_specification",
     "_create_fourier_features",
     "_create_hour_features",
     "_create_dow_features",
-    "_build_feature_arrays",
     "prepare_features",
-    "apply_preprocessing",
 ]
 

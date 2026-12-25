@@ -273,15 +273,20 @@ ones can, and `--supports-ci true` lists only those.
 
 ### Technical Indicators
 
-Use an audited feature-consuming method and pass indicators as one compact
-string. Observed indicators are lagged by one bar; horizons longer than one bar
-must state how their future values are supplied:
+Some methods can learn from indicators as well. Pass them as one string:
 
 ```bash
 mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 \
   --method mlf_lightgbm \
-  --features '{"indicators":"rsi(14),roc(12)","observed_future_policy":"carry_forward"}'
+  --features '{"indicators":"rsi(14),roc(12)"}'
 ```
+
+A method sees each indicator one bar late, because the value of a bar is known only when it has closed. For the bars to
+forecast nobody knows it, so the latest value stands in for all of them, and a warning says so. If you know that already,
+`"observed_future_policy":"carry_forward"` in `--features` switches the warning off.
+
+Indicators need some bars before their first value. If more than a fifth of the history has none, a warning says that a
+longer `--lookback` helps.
 
 Use `forecast_list_methods --detail full` and require both
 `supports_historical_exog` and `supports_future_exog`. Backtests reject an

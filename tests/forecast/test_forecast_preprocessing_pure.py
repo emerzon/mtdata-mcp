@@ -1,5 +1,6 @@
 """Tests for src/mtdata/forecast/forecast_preprocessing.py — pure preprocessing helpers."""
 import math
+import re
 
 import numpy as np
 import pandas as pd
@@ -7,14 +8,13 @@ import pytest
 
 from mtdata.forecast.exceptions import UnknownFeatureColumnError
 from mtdata.forecast.forecast_preprocessing import (
-    _build_feature_arrays,
     _create_dow_features,
     _create_fourier_features,
     _create_hour_features,
     _process_include_specification,
-    apply_preprocessing,
     prepare_features,
 )
+from mtdata.forecast.requests import ForecastGenerateRequest
 
 
 def _make_ohlcv_df(n: int = 10) -> pd.DataFrame:
@@ -125,74 +125,6 @@ class TestCreateDowFeatures:
         assert dow_tr[6] == 6.0  # Sunday
 
 
-class TestBuildFeatureArrays:
-    def test_with_columns(self):
-        df = _make_ohlcv_df(20)
-        exog_used, exog_future = _build_feature_arrays(
-            df, include_cols=["open", "high"], ti_cols=[], 
-            cal_train=None, cal_future=None, cal_cols=[], n=5
-        )
-        assert exog_used is not None
-        assert exog_used.shape == (20, 2)
-        assert exog_future.shape == (5, 2)
-
-    def test_no_features(self):
-        df = _make_ohlcv_df(10)
-        exog_used, exog_future = _build_feature_arrays(
-            df, include_cols=[], ti_cols=[], 
-            cal_train=None, cal_future=None, cal_cols=[], n=5
-        )
-        assert exog_used is None
-        assert exog_future is None
-
-    def test_with_calendar_features(self):
-        df = _make_ohlcv_df(10)
-        cal_train = np.random.default_rng(0).random((10, 2))
-        cal_future = np.random.default_rng(1).random((5, 2))
-        exog_used, exog_future = _build_feature_arrays(
-            df, include_cols=[], ti_cols=[],
-            cal_train=cal_train, cal_future=cal_future, cal_cols=["a", "b"], n=5
-        )
-        assert exog_used is not None
-        assert exog_used.shape == (10, 2)
-
-    def test_combined_features(self):
-        df = _make_ohlcv_df(10)
-        cal_train = np.ones((10, 1))
-        cal_future = np.ones((5, 1))
-        exog_used, exog_future = _build_feature_arrays(
-            df, include_cols=["open"], ti_cols=[],
-            cal_train=cal_train, cal_future=cal_future, cal_cols=["cal1"], n=5
-        )
-        assert exog_used.shape == (10, 2)  # open + cal1
-        assert exog_future.shape == (5, 2)
-
-
-class TestApplyPreprocessing:
-    def test_price_target(self):
-        df = _make_ohlcv_df()
-        col = apply_preprocessing(df, "price", "price", None)
-        assert col == "close"
-
-    def test_return_quantity(self):
-        df = _make_ohlcv_df()
-        col = apply_preprocessing(df, "return", "price", None)
-        assert col == "close"
-
-    def test_volatility_quantity(self):
-        df = _make_ohlcv_df()
-        col = apply_preprocessing(df, "volatility", "price", None)
-        assert col == "close"
-
-    def test_with_denoise_does_not_crash(self):
-        df = _make_ohlcv_df(50)
-        original_close = df["close"].copy()
-        col = apply_preprocessing(df, "price", "price", {"method": "ema"})
-        assert col == "close_dn"
-        assert df["close"].equals(original_close)
-        assert not df["close_dn"].equals(original_close)
-
-
 def test_prepare_features_rejects_unknown_explicit_include():
     df = _make_ohlcv_df(20)
     future_times = [float(df["time"].iloc[-1]) + 3600]
@@ -226,8 +158,80 @@ def test_prepare_features_uses_explicit_close_with_causal_lag():
         parse_kv_or_json=lambda value: value,
     )
 
-    assert training[:, 0].tolist() == [0.0, 100.0, 101.0]
+    # Nothing is known before the first bar, so it gets the average instead of a zero.
+    assert training[:, 0].tolist() == [100.5, 100.0, 101.0]
     assert future[:, 0].tolist() == [102.0, 102.0]
     assert info["include_columns"] == ["close"]
     assert info["selected_columns"] == ["close"]
     assert info["observed_feature_lag_bars"] == 1
+
+
+@pytest.fixture
+def bars():
+    rng = np.random.default_rng(4)
+    close = 1.1 * np.exp(rng.normal(0, 1e-3, 300).cumsum())
+    return pd.DataFrame({
+        "time": 1_700_000_000.0 + 3600 * np.arange(300), "open": close, "high": close * 1.001, "low": close * 0.999,
+        "close": close, "tick_volume": rng.integers(500, 4000, 300), "real_volume": 0,
+    })
+
+
+def _prepare(bars, features, **settings):
+    return prepare_features(bars.copy(), features, [2e9, 2e9 + 3600], 2, target=bars["close"], **settings)
+
+
+def test_the_shorthand_has_one_volume(bars):
+    """It had the number of ticks twice, and a traded volume of zero."""
+    for volumes, name in (
+        (bars, "tick_volume"), (bars.assign(volume=bars["tick_volume"]), "volume"), (bars.assign(real_volume=7.0), "real_volume"),
+    ):
+        assert _prepare(volumes, {"include": "ohlcv"})[2]["selected_columns"] == ["open", "high", "low", name]
+
+
+def test_bars_before_the_first_value_of_an_indicator_teach_nothing(bars):
+    """They had zeros, which look like real values: 200 of 500 for ema(200) at a price of 1.08."""
+    training, future, info = _prepare(bars, {"indicators": "ema(100),rsi(14)"})
+    average = bars["close"].ewm(span=100, adjust=False).mean()
+    assert np.ptp(training[:99, 0]) == 0 and abs(training[0, 0] / average[100:].mean() - 1) < 0.001
+    assert training[150:, 0].std() > 0 and training[150, 0] != training[0, 0]
+    assert future[0, 0] == future[1, 0] and future[0, 0] != training[-1, 0]
+    assert "100 of 300 bars come before the first value of an indicator" in info["warnings"][0]
+    assert "warnings" not in _prepare(bars, {"indicators": "rsi(14)", "observed_future_policy": "carry_forward"})[2]
+
+
+def test_a_reduction_learns_from_complete_rows_only(bars):
+    features = {"indicators": "ema(100),rsi(14)", "include": "tick_volume"}
+    training, future, info = _prepare(bars, features, dimred_method="pca", dimred_params={"n_components": 2})
+    assert (training.shape, future.shape, info["dimred_n_features"]) == ((300, 2), (2, 2), 2)
+    np.testing.assert_allclose(training[0], 0, atol=1e-9)  # Nothing is known yet: the average row.
+    np.testing.assert_allclose(training[100:].mean(axis=0), 0, atol=1e-9)
+    assert abs(training[1:100].mean(axis=0)).max() > 0.01
+    assert info["selected_columns"] == ["pca0", "pca1"] and info["dimred_params"] == {"n_components": 2}
+    kept = _prepare(bars, features, dimred_method="selectkbest", dimred_params={"k": 1})[2]
+    assert kept["selected_columns"] == ["ema_100"] or kept["selected_columns"] == ["EMA_100"]
+
+
+def test_a_reduction_needs_columns(bars):
+    with pytest.raises(ValueError, match="dimred reduces the columns of include and indicators, and there are none"):
+        _prepare(bars, {"future_covariates": "hour"}, dimred_method="pca")
+
+
+def test_features_without_any_value_are_named(bars):
+    with pytest.raises(ValueError, match="EMA_300 has values on 0 of 300 bars.*Raise lookback or shorten the indicator"):
+        _prepare(bars, {"indicators": "ema(300)"})
+
+
+@pytest.mark.parametrize(("features", "problem"), [
+    ({"indicator": "rsi(14)"}, "features has no setting 'indicator'. Do you mean indicators?"),
+    ({"include": "open", "xyz": 1}, "features has no setting 'xyz'. There are indicators, ti, include"),
+    ({"include": "open", "observed_future_policy": "zero"}, "observed_future_policy can only be carry_forward, not 'zero'"),
+    ("nonsense", "use JSON or complete key=value pairs"),
+])
+def test_wrong_settings_of_features_are_named(bars, features, problem):
+    """A misspelled name led to an error about something else, and extra ones were ignored."""
+    with pytest.raises(ValueError, match=re.escape(problem)):
+        _prepare(bars, features)
+    if isinstance(features, dict):
+        with pytest.raises(ValueError, match=re.escape(problem)):
+            ForecastGenerateRequest(symbol="EURUSD", method="mlf_lightgbm", features=features)
+

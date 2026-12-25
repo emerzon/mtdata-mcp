@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 from filelock import Timeout
 
-from mtdata.forecast import forecast_engine, forecast_preprocessing, interface
+from mtdata.forecast import forecast_engine, interface
 from mtdata.utils.time import format_epoch_utc
 from tests.forecast.training._made_up import HOUR, MadeUp
 
@@ -263,26 +263,15 @@ def test_training_and_forecast_use_the_name_of_the_broker(tools, monkeypatch, sp
     assert answer["model_info"]["source"] == "model_store"
 
 
-def test_features_from_umap_need_a_fresh_model(tools, monkeypatch, store):
-    class FirstColumns:
-        def fit_transform(self, values):
-            return values[:, :2]
-
-        transform = fit_transform
-
-    monkeypatch.setattr(forecast_preprocessing, "_create_dimred_reducer", lambda *_: (FirstColumns(), {}))
+def test_a_model_with_reduced_features_serves_its_own_bars_only(tools, market):
+    """After newer bars, the reduction would give the model other features than it has learned from."""
     request = {
-        "method": "mlf_lightgbm",
-        "features": {"include": ["open", "high", "low"], "observed_future_policy": "carry_forward"},
-        "dimred": {"method": "umap"},
+        "method": "mlf_lightgbm", "features": {"include": ["open", "high", "low"]}, "dimred": {"method": "pca"},
+        "model_cache": "reuse",
     }
-    answer = tools.generate(**request, model_cache="reuse")
-    in_background = tools.wait(task_id=tools.generate(**request, model_cache="reuse", async_mode=True)["task_id"])
-    assert in_background["forecast_answer"]["forecast"] == answer["forecast"]
-    assert "message" not in in_background
-    for stored_nothing in (answer, in_background["forecast_answer"]):
-        assert "model_info" not in stored_nothing
-        assert "The model could not be stored: UMAP reduces the features differently every time." in stored_nothing["warnings"]
-    assert store.list_models() == []
-    assert "UMAP" in tools.generate(**request, model_cache="require_existing")["error"]
-    assert "UMAP" not in str(tools.generate(**request).get("warnings"))
+    first = tools.generate(**request)
+    again = tools.generate(**request)
+    assert again["model_info"]["source"] == "model_store" and again["forecast"] == first["forecast"]
+    market.next_bar()
+    assert "cannot continue it with newer bars" in tools.generate(**{**request, "model_cache": "require_existing"})["error"]
+    assert tools.generate(**request)["model_info"]["source"] == "synchronous_training"

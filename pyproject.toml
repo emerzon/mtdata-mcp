@@ -115,9 +115,6 @@ news-embeddings = [
 news-ycnbc = [
     "ycnbc>=1.0.12",
 ]
-dimred-ext = [
-    "umap-learn>=0.5.12",
-]
 all = [
     # Before 9.0, forecasts of gjr_garch with dist=skewt can be 17% too low after 12 bars.
     "arch>=9.0.0",
@@ -138,7 +135,6 @@ all = [
     "fastapi>=0.141.1",
     "uvicorn[standard]>=0.52.4",
     "sentence-transformers>=5.7.0,<7",
-    "umap-learn>=0.5.12",
 ]
 
 [project.scripts]

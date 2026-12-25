@@ -98,7 +98,7 @@ class TestPydanticModels:
             symbol="GBPUSD", timeframe="D1", method="arima",
             horizon=5, lookback=200, ci_alpha=0.1,
             quantity="return",
-            denoise={"method": "wavelet"}, features={"rsi": {}},
+            denoise={"method": "wavelet"}, features={"indicators": "rsi(14)"},
             dimred={"method": "pca", "params": {"n_components": 3}},
             target_spec={"col": "close"},
         )
@@ -639,14 +639,14 @@ class TestGetDimredMethods:
                 "description": "PCA",
                 "params": [{"name": "n_components", "required": True}],
             },
-            "umap": {"available": False, "description": "UMAP", "params": []},
+            "other": {"available": False, "description": "Other", "params": []},
         }
         with patch("mtdata.core.web_api._list_dimred_methods", return_value=base):
             res = web_api.get_dimred_methods()
         methods = {m["method"]: m for m in res["methods"]}
         assert methods["pca"]["available"] is True
         assert methods["pca"]["params"] == [{"name": "n_components", "required": True}]
-        assert methods["umap"]["available"] is False
+        assert methods["other"]["available"] is False
 
     def test_unknown_method_gets_empty_params(self):
         base = {"custom_thing": {"available": True, "description": "Custom"}}
@@ -1335,8 +1335,8 @@ class TestPostForecastPrice:
                 "horizon": 5, "lookback": 200, "as_of": "2025-01-01",
                 "params": {"order": [1, 1, 1]}, "ci_alpha": 0.1,
                 "quantity": "return",
-                "denoise": {"method": "wavelet"}, "features": {"rsi": {}},
-                "dimred": {"method": "pca", "params": {"n": 3}},
+                "denoise": {"method": "wavelet"}, "features": {"indicators": "rsi(14)"},
+                "dimred": {"method": "pca", "params": {"n_components": 3}},
                 "target_spec": {"col": "close"},
                 "model_id": "arima/GBPUSD_D1/model-hash",
             })
@@ -1435,8 +1435,8 @@ class TestPostBacktest:
                 "steps": 3, "spacing": 10, "methods": ["theta"],
                 "params_per_method": {"theta": {}}, "quantity": "return",
                 "denoise": {"method": "wavelet"},
-                "params": {"extra": True}, "features": {"rsi": {}},
-                "dimred": {"method": "pca", "params": {"n": 2}},
+                "params": {"extra": True}, "features": {"indicators": "rsi(14)"},
+                "dimred": {"method": "pca", "params": {"n_components": 2}},
                 "slippage_bps": 1.5, "trade_threshold": 0.01, "detail": "full",
             })
         request = mock_bt.call_args.args[0]

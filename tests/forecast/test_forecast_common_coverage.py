@@ -32,7 +32,6 @@ from mtdata.forecast.forecast_engine import (
     _format_forecast_output,
 )
 from mtdata.forecast.forecast_preprocessing import (
-    _collect_indicator_columns,
     _create_dow_features,
     _create_fourier_features,
     _create_hour_features,
@@ -956,51 +955,6 @@ class TestProcessIncludeSpecification:
         df = self._make_df()
         cols = _process_include_specification(df, {"include": ["open", "open", "high"]})
         assert cols.count("open") == 1
-
-
-# ===================================================================
-# 16. _collect_indicator_columns
-# ===================================================================
-class TestCollectIndicatorColumns:
-    def test_basic(self):
-        df = pd.DataFrame({
-            "time": [1, 2], "open": [1.0, 2.0], "high": [1.1, 2.1],
-            "low": [0.9, 1.9], "close": [1.05, 2.05], "volume": [100, 200],
-            "rsi_14": [50.0, 60.0], "sma_20": [1.0, 2.0],
-        })
-        cols = _collect_indicator_columns(df)
-        assert "rsi_14" in cols
-        assert "sma_20" in cols
-        assert "close" not in cols
-        assert "time" not in cols
-
-    def test_excludes_dunder_columns(self):
-        df = pd.DataFrame({
-            "time": [1], "close": [1.0], "__log_return": [0.01], "indicator": [5.0],
-        })
-        cols = _collect_indicator_columns(df)
-        assert "__log_return" not in cols
-        assert "indicator" in cols
-
-    def test_excludes_string_columns(self):
-        df = pd.DataFrame({
-            "time": [1], "close": [1.0], "label": ["buy"], "rsi": [50.0],
-        })
-        cols = _collect_indicator_columns(df)
-        assert "label" not in cols
-        assert "rsi" in cols
-
-    def test_empty_dataframe(self):
-        df = pd.DataFrame({"time": [], "close": []})
-        cols = _collect_indicator_columns(df)
-        assert cols == []
-
-    def test_tick_volume_excluded(self):
-        df = pd.DataFrame({"tick_volume": [1, 2], "real_volume": [3, 4], "my_ind": [5.0, 6.0]})
-        cols = _collect_indicator_columns(df)
-        assert "tick_volume" not in cols
-        assert "real_volume" not in cols
-        assert "my_ind" in cols
 
 
 # ===================================================================

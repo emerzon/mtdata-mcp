@@ -178,31 +178,37 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --quantity volat
 
 ## Dimensionality Reduction (`--dimred`)
 
-Dimensionality reduction (dimred) compresses the feature matrix when you provide many inputs (for example via `--features`). This is most useful for ML-style methods that consume multiple features.
+Many inputs (`--features`) often say the same thing: five moving averages move together. Dimensionality reduction turns
+them into a few before the method learns from them.
 
-Supported dimred methods in the forecasting pipeline:
-- `pca` — Principal Component Analysis (`n_components`)
-- `selectkbest` — keep top-K features (`k`)
+| Method | What it does | Settings |
+|--------|--------------|----------|
+| `pca` | New features that hold as much of the movement as possible (principal components) | `n_components`: how many, or the share of the movement that they hold together (default 0.95) |
+| `svd` | The same for a fixed number | `n_components` (default 2) |
+| `spca` | Like `pca`, but each new feature uses only some of the old ones | `n_components` (2), `alpha` (1.0) |
+| `kpca`, `isomap` | Like `pca`, for curved relations | `n_components` (2); `kernel`, `gamma`, `degree`, `coef0`; `n_neighbors` (5) |
+| `selectkbest` | Keeps the features that say most about the target | `k`: how many (default 5) |
 
-t-SNE remains available through the general dimensionality-reduction utilities
-for exploratory analysis, but it is not a forecast preprocessing option because
-it cannot transform a new prediction row after fitting.
-
-Examples:
 ```bash
-mtdata-cli forecast_generate EURUSD --horizon 12 --method mlf_lightgbm --features '{"include":["close","volume"],"observed_future_policy":"carry_forward"}' --dimred '{"method":"pca","params":{"n_components":2}}'
+mtdata-cli forecast_generate EURUSD --horizon 12 --method mlf_lightgbm --features '{"include":"ohlcv","indicators":"rsi(14),macd(12,26,9),adx(14)"}' --dimred pca
 ```
 
-Explicit observed columns, including `close`, are shifted by one bar before
-training. For multi-bar forecasts, `observed_future_policy=carry_forward` uses
-the latest observed values throughout the requested horizon.
+All features count in units of their usual deviation, so ticks in thousands do not outweigh an RSI. `selected_columns`
+(with `--detail full`) names what the method got.
+
+Do not expect better forecasts. On past volume of 7 markets, forecasts with a reduction were as good as with all
+features, within the chance of the test.
+
+Prices and indicators are shifted by one bar before training, including `close`. For
+the bars to forecast, the latest values stand in for unknown ones. `include=ohlcv`
+is short for open, high, low and the volume.
 
 Known-future calendar tokens are `hour`, `dow`, `month`, `day`, `doy`, `week`,
 `minute`, `mod`, `is_weekend`, `is_holiday`, and `fourier:<positive integer>`.
 Aliases such as `hr`, `weekday`, and `holiday` are accepted. Unsupported tokens
 or a calendar that cannot be built reject the feature request.
 
-Tip: `GET /api/dimred/methods` lists additional reducers (for example `svd` (TruncatedSVD), `umap`, `isomap`) depending on what is installed (see [../WEB_API.md](../WEB_API.md)). The focused Web UI forecast panel is univariate and does not apply dimred; use CLI, MCP, or the Tools runner when you need features plus reduction.
+Tip: `GET /api/dimred/methods` lists the methods with their settings (see [../WEB_API.md](../WEB_API.md)). The focused Web UI forecast panel is univariate and does not apply dimred; use CLI, MCP, or the Tools runner when you need features plus reduction.
 
 ---
 

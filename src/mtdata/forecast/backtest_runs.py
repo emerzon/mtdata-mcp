@@ -33,6 +33,8 @@ _FEATURE_IDENTITY = (
     "status", "n_features", "adapter_columns", "selected_columns", "include_columns", "indicator_columns",
     "calendar_columns", "observed_feature_lag_bars", "observed_future_policy", "dimred_method", "dimred_n_features",
 )
+# A reduction can keep other features, or another number of them, at every test point.
+_REDUCED = {"n_features", "adapter_columns", "selected_columns", "dimred_n_features"}
 
 
 class FailedTest(ValueError):
@@ -183,7 +185,8 @@ class MethodRun:
         """Make sure that the method really used the features, and the same ones as before."""
         usage, problem = validated_feature_usage(result, horizon=horizon)
         before = next(iter(self.feature_usages), usage)
-        if usage is not None and any(usage.get(key) != before.get(key) for key in _FEATURE_IDENTITY):
+        changing = _REDUCED if (usage or {}).get("dimred_method") else ()
+        if usage is not None and any(usage.get(key) != before.get(key) for key in _FEATURE_IDENTITY if key not in changing):
             problem = "prepared feature identity changed across anchors"
         if usage is None or problem:
             raise FailedTest(

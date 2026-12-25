@@ -7,6 +7,7 @@ to per-tool parameter schemas.
 import inspect
 import json
 import re
+from difflib import get_close_matches
 from typing import (
     Annotated,
     Any,
@@ -20,7 +21,15 @@ from typing import (
     is_typeddict,
 )
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, TypeAdapter
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    TypeAdapter,
+    model_validator,
+)
 
 from ..utils.coercion import finite_real
 from .annotations import get_runtime_annotations, get_runtime_signature
@@ -83,16 +92,47 @@ def reject_removed_cost_model(values: Any) -> Any:
     return values
 
 
+# Prices and indicators of the bars to forecast are unknown. Their latest values stand in for them.
+HOLD_LATEST = "carry_forward"
+# ti is another name of indicators, and exog of include.
+_FEATURE_SETTINGS = (
+    "indicators", "ti", "include", "exog", "future_covariates", "country", "observed_future_policy", "dimred_method",
+    "dimred_params",
+)
+
+
+def check_feature_settings(features: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Refuse settings that do not exist, and name the one that is probably meant."""
+    if unknown := [name for name in features or {} if name not in _FEATURE_SETTINGS]:
+        close = get_close_matches(str(unknown[0]), _FEATURE_SETTINGS, n=1)
+        hint = f"Do you mean {close[0]}?" if close else f"There are {', '.join(_FEATURE_SETTINGS)}."
+        raise ValueError(f"features has no setting {unknown[0]!r}. {hint}")
+    policy = (features or {}).get("observed_future_policy")
+    if policy not in (None, "", HOLD_LATEST):
+        raise ValueError(f"features.observed_future_policy can only be {HOLD_LATEST}, not {policy!r}.")
+    return features
+
+
+FeaturesInput = Annotated[Optional[Dict[str, Any]], AfterValidator(check_feature_settings)]
+
+
 class DimensionalityReductionSpec(BaseModel):
     """Dimensionality-reduction method and its method-specific parameters."""
 
     model_config = ConfigDict(extra="forbid")
 
-    method: str = Field(description="Registered dimensionality-reduction method name.")
+    method: str = Field(description="pca, svd, spca, kpca, isomap or selectkbest.")
     params: Dict[str, Any] = Field(
         default_factory=dict,
-        description="Method-specific dimensionality-reduction parameters.",
+        description="Settings of the method: n_components for the number of new features, k for selectkbest.",
     )
+
+    @model_validator(mode="after")
+    def _refuse_unknown_settings(self) -> "DimensionalityReductionSpec":
+        from ..utils.dimred import dimred_settings
+
+        dimred_settings(self.method, self.params)
+        return self
 
 
 class BarrierPairSpec(BaseModel):
@@ -231,7 +271,7 @@ PARAM_HINTS = {
     "as_of": "Inclusive reference cutoff; a date-only value includes that full trading day.",
     "features": (
         "Further inputs of the method, such as {\"future_covariates\":[\"hour\",\"dow\"]} or "
-        "{\"indicators\":\"rsi(14),roc(12)\",\"observed_future_policy\":\"carry_forward\"}."
+        "{\"indicators\":\"rsi(14),roc(12)\"}."
     ),
     "dimred": (
         "Reduce many features to a few, with a method such as pca or "

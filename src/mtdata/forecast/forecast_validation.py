@@ -253,7 +253,7 @@ def validated_feature_usage(
         if lag != 1:
             return None, "observed feature lag policy is missing or inconsistent"
         policy = prepared.get("observed_future_policy")
-        if policy != "carry_forward" and not (horizon == 1 and policy == "next_bar_last_observation"):
+        if policy != "carry_forward":
             return None, "observed future feature policy is missing or inconsistent"
         usage.update(observed_feature_lag_bars=lag, observed_future_policy=policy)
     for key in ("dimred_method", "dimred_n_features"):

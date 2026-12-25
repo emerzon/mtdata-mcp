@@ -19,6 +19,7 @@ unresolvable or where a dependent framework has not migrated yet.
 | Dates in words | dateparser 1.4.2 | 1.5.1 | Knows quarters (`Q3 2026`) and `tonight`. It would move `3 months ago` to the first of the month, for orders to the last, so mtdata reads distances apart. All other texts of the tests give the same time |
 | Volatility models | arch 8.0.0 | 9.0.0 | Only `gjr_garch` with `dist=skewt` changes, and now agrees with simulations of the same model |
 | Denoising | vmdpy | Removed | It served the filter `vmd` only, whose newest value was 3.1 usual one-bar moves away from the price (median of 70 stored windows of 14 markets). `butterworth` is 0.1 away, `hp` 0.6 |
+| Reducing features | umap-learn, extra `dimred-ext` | Removed | In 32 forecasts of volume, features reduced by UMAP were no better than none (error 0.509 each, 0.497 with all features). It gave another result on every call and brought numba back. `--dimred pca` does the same with scikit-learn |
 | Security notices | mcp 1.29, requests 2.32, filelock 3.24 | 1.30 / 2.33 / 4.3 | `pip-audit`: 130 notices for the versions of August, 2 for those of December, both without a fix (LightGBM reading a prepared text model, Pillow's ImageMath). mtdata uses neither function |
 | MCP SDK | 1.28.1 | 1.29.0 (`<2`) | Server and Web API import smoke; MCP 2 dropped `mcp.server.fastmcp` |
 | Unused direct pins | Prefect FastMCP, PyYAML, h5py | Removed | No remaining imports; Prefect FastMCP is distinct from MCP SDK FastMCP |

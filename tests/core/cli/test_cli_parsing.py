@@ -2322,7 +2322,7 @@ class TestResolveParamKwargs:
         kwargs, _ = _resolve_param_kwargs(param, None)
         assert "--features future_covariates=hour" in kwargs["help"]
         assert '"indicators":"rsi(14),roc(12)"' in kwargs["help"]
-        assert '"observed_future_policy":"carry_forward"' in kwargs["help"]
+        assert "observed_future_policy" not in kwargs["help"]
 
     def test_forecast_barrier_optimize_method_has_cli_choices(self):
         param = {

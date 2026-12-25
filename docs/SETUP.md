@@ -102,8 +102,6 @@ The base package is intentionally lean. Install extras as needed:
 - Timestral: [from its repository](#timestral)
 - Web API:
   `pip install -e .[web]`
-- Dimensionality reduction (UMAP):
-  `pip install -e .[dimred-ext]`
 - News embeddings (semantic reranking):
   `pip install -e .[news-embeddings]`
 - CNBC news source (PyPI):
@@ -115,7 +113,6 @@ Feature notes:
 
 - Causal discovery (`causal_discover_signals`) and classical ARIMA/ETS: `statsmodels`
 - Wavelet denoising: `PyWavelets`
-- Dimred UMAP (Web UI / analysis): `umap-learn` via `pip install -e .[dimred-ext]` (also included in `[all]`)
 - Foundation models ([which one, and what may I use it for?](forecast/METHODS.md#which-one-and-what-may-i-use-it-for)):
   - Chronos (`chronos3`, `chronos2`, `chronos_bolt`): `chronos-forecasting>=3.0.0`, `torch` (also included in `[all]`)
   - TimesFM (`timesfm` is 2.5, `timesfm3` is 3): `timesfm>=3.0.1`, `torch` (also included in `[all]`). The weights of TimesFM 3 are for tests and research only

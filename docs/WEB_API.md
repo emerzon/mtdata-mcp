@@ -360,7 +360,7 @@ List available denoising algorithms and their parameters.
 List available wavelet families/names (when PyWavelets is installed).
 
 #### `GET /api/dimred/methods`
-List available dimensionality reduction methods (PCA, UMAP, t-SNE, etc.) with parameter suggestions.
+List the methods of `dimred`, such as PCA, with their settings, defaults and meanings.
 
 ### Forecasting
 

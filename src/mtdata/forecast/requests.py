@@ -28,6 +28,7 @@ from ..shared.schema import (
     DenoiseSpecInput,
     DetailLiteral,
     DimensionalityReductionSpec,
+    FeaturesInput,
     ForecastLibraryLiteral,
     IncludeFinancing,
     SlippageBps,
@@ -200,16 +201,8 @@ class _PublicForecastRequest(BaseModel):
             getattr(self, "start", None),
             getattr(self, "end", None),
         )
-        dimred = getattr(self, "dimred", None)
-        if (
-            isinstance(dimred, DimensionalityReductionSpec)
-            and dimred.method.strip().lower() == "tsne"
-        ):
-            raise ValueError(
-                "dimred method 'tsne' is not supported for forecasting because "
-                "t-SNE cannot transform out-of-sample prediction rows; use pca, "
-                "svd, umap, or selectkbest"
-            )
+        if getattr(self, "dimred", None) is not None and not self.features:
+            raise ValueError("dimred reduces features, and there are none. Add features, or leave dimred out.")
         return self
 
     @property
@@ -334,7 +327,7 @@ class ForecastGenerateRequest(_PublicForecastRequest):
     )
     proxy: Optional[Literal["squared_return", "abs_return", "log_r2"]] = None
     denoise: DenoiseSpecInput = None
-    features: Optional[Dict[str, Any]] = None
+    features: FeaturesInput = None
     dimred: Optional[DimensionalityReductionSpec] = None
     target_spec: Optional[Dict[str, Any]] = None
     async_mode: bool = Field(
@@ -490,7 +483,7 @@ class ForecastBacktestRequest(_RollingWindowForecastRequest):
     params: Optional[Dict[str, Any]] = Field(
         None, description="Settings that every tested method knows, by name, such as {\"seasonality\":24}."
     )
-    features: Optional[Dict[str, Any]] = None
+    features: FeaturesInput = None
     dimred: Optional[DimensionalityReductionSpec] = None
     spread_bps: SpreadBps = None
     slippage_bps: SlippageBps = DEFAULT_SLIPPAGE_BPS
@@ -674,7 +667,7 @@ class _TuningRequest(_RollingWindowForecastRequest):
         ),
     )
     denoise: DenoiseSpecInput = None
-    features: Optional[Dict[str, Any]] = None
+    features: FeaturesInput = None
     dimred: Optional[DimensionalityReductionSpec] = None
     detail: DetailLiteral = "compact"
 

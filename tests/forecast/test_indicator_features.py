@@ -7,7 +7,7 @@ import pytest
 from mtdata.forecast import forecast_engine
 from mtdata.forecast.interface import ForecastMethod, ForecastResult
 
-FEATURES = {"indicators": "rsi(14),roc(12)", "future_covariates": ["hour"], "observed_future_policy": "carry_forward"}
+FEATURES = {"indicators": "rsi(14),roc(12)", "future_covariates": ["hour"]}
 
 
 class _Recorder(ForecastMethod):
@@ -50,7 +50,7 @@ def method(monkeypatch):
 
 def _forecast(bars, **changes):
     return forecast_engine.forecast_engine(
-        "EURUSD", timeframe="H1", method="recorder", horizon=3, prefetched_df=bars, **{"features": FEATURES, **changes}
+        "EURUSD", timeframe="H1", method="recorder", prefetched_df=bars, **{"horizon": 3, "features": FEATURES, **changes}
     )
 
 
@@ -62,6 +62,25 @@ def test_a_method_gets_each_indicator_one_bar_late(bars, method):
     change = 100 * (bars["close"] / bars["close"].shift(12) - 1)
     np.testing.assert_allclose(method.inputs[20:, 1], change.shift(1)[20:])
     np.testing.assert_allclose(method.future[:, 1], change.iloc[-1])
+
+
+def test_the_latest_values_stand_in_for_the_coming_bars_and_the_answer_says_so(bars, method):
+    """Every horizon above one bar was refused until the only possible policy was named."""
+    answer = _forecast(bars)
+    assert any(text.startswith("RSI_14, ROC_12: unknown for the bars to forecast") for text in answer["warnings"])
+    assert answer["diagnostics"]["feature_preparation"]["observed_future_policy"] == "carry_forward"
+    for quiet in ({"horizon": 1}, {"features": {**FEATURES, "observed_future_policy": "carry_forward"}}):
+        assert not any("unknown for the bars" in text for text in _forecast(bars, **quiet).get("warnings", []))
+
+
+def test_a_reduction_gives_the_method_fewer_inputs(bars, method):
+    settings = {"features": {"indicators": "rsi(14),roc(12),ema(20)"}, "dimred_method": "selectkbest", "dimred_params": {"k": 2}}
+    prepared = _forecast(bars, **settings)["diagnostics"]["feature_preparation"]
+    assert prepared["dimred_method"] == "selectkbest" and len(prepared["selected_columns"]) == 2
+    assert set(prepared["selected_columns"]) < {"RSI_14", "ROC_12", "EMA_20"} and method.inputs.shape == (300, 2)
+    impossible = _forecast(bars, **{**settings, "dimred_method": "pca", "dimred_params": {"n_components": 9}})
+    assert impossible["error_code"] == "feature_build_error"
+    assert "The dimred method pca cannot use these settings or features: n_components=9 must be between" in impossible["error"]
 
 
 @pytest.mark.parametrize("target", [
@@ -81,7 +100,7 @@ def test_an_unknown_target_is_answered_with_the_known_columns(bars, method):
 
 @pytest.mark.parametrize("indicators, problem", [("rsii(14)", "rsii"), ("rsi(-3)", "rsi")])
 def test_a_wrong_indicator_is_reported(bars, method, indicators, problem):
-    answer = _forecast(bars, features={"indicators": indicators, "observed_future_policy": "carry_forward"})
+    answer = _forecast(bars, features={"indicators": indicators})
     assert answer["error_code"] == "feature_build_error"
     assert answer["error"].startswith("Requested features could not be prepared") and problem in answer["error"]
 

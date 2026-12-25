@@ -209,11 +209,11 @@ Some methods can learn from more than past prices. The test needs a method whose
 `forecast_list_methods` has `supports_historical_exog` and `supports_future_exog`:
 
 ```bash
-mtdata-cli forecast_backtest_run EURUSD --methods mlf_lightgbm --detail full --features '{"indicators":"rsi(14),roc(12)","future_covariates":["hour","dow"],"observed_future_policy":"carry_forward"}'
+mtdata-cli forecast_backtest_run EURUSD --methods mlf_lightgbm --detail full --features '{"indicators":"rsi(14),roc(12)","future_covariates":["hour","dow"]}'
 ```
 
-Indicators are one bar late, so that they contain nothing from the future. For a horizon of
-more than one bar, `carry_forward` keeps their last value, because their future is unknown.
+Indicators are one bar late, so that they contain nothing from the future. For the bars to
+forecast they are unknown, so their latest value stands in for all of them.
 A forecast counts only if the method confirms that it used the features. With
 `--detail full`, `feature_usage` shows which ones, and `anchors_verified` for how many test
 points.

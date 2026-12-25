@@ -19,7 +19,6 @@ data = get_forecast_methods_data()
 print(json.dumps({
     "total": data["total"],
     "dimred": "mtdata.utils.dimred" in sys.modules,
-    "umap": "umap" in sys.modules,
 }))
 """
     completed = subprocess.run(
@@ -33,7 +32,6 @@ print(json.dumps({
 
     assert result["total"] >= 45
     assert result["dimred"] is False
-    assert result["umap"] is False
 
 
 def test_check_requirements_marks_mlf_rf_unavailable_and_normalizes_sklearn(monkeypatch):

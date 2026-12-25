@@ -160,7 +160,6 @@ pip install -e ".[forecast-foundation]"  # For Chronos
 pip install statsforecast              # For StatsForecast models
 pip install arch                       # For GARCH
 pip install statsmodels                # For ARIMA/ETS + causal_discover_signals
-pip install -e ".[dimred-ext]"         # For UMAP dimred (Web UI / analysis); or: pip install umap-learn
 pip install QuantLib                   # For barrier option pricing & Heston calibration
 pip install -e ".[forecast-timesfm]"   # For TimesFM 2.5 and 3
 ```

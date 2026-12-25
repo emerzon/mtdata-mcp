@@ -11,7 +11,7 @@ from mtdata.forecast.methods.mlforecast import MLFLightGBM
 
 from ._market import hourly
 
-FEATURES = {"include": ["tick_volume"], "future_covariates": ["hour"], "observed_future_policy": "carry_forward"}
+FEATURES = {"include": ["tick_volume"], "future_covariates": ["hour"]}
 FORECAST = {
     "forecast_price": [100.0, 100.5, 101.0],
     "params_used": {"lags": [1, 2, 24], "n_estimators": 25},
@@ -100,6 +100,17 @@ def test_all_test_points_have_to_use_the_same_features(monkeypatch):
     assert (result["status"], result["successful_tests"], result["failed_tests"]) == ("partial", 1, 1)
     assert result["feature_usage"]["anchors_verified"] == 1
     assert "identity changed across anchors" in result["details"][1]["error"]
+
+
+def test_a_reduction_may_keep_other_features_at_each_test_point(monkeypatch):
+    """The share of the movement that pca keeps takes another number of features here and there."""
+    first, second = _changed("feature_preparation", "dimred_method", "selectkbest"), deepcopy(FORECAST)
+    second["diagnostics"]["feature_preparation"].update(
+        dimred_method="selectkbest", selected_columns=["hr_sin"], n_features=1, dimred_n_features=1,
+    )
+    second["diagnostics"]["feature_consumption"].update(n_features=1, adapter_columns=["x0"])
+    result = _run(monkeypatch, first, second)
+    assert (result["status"], result["feature_usage"]["anchors_verified"]) == ("complete", 2)
 
 
 def test_methods_say_whether_they_can_use_features():

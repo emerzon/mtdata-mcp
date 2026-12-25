@@ -26,18 +26,6 @@ def _sample_df(n: int = 40) -> pd.DataFrame:
     )
 
 
-def test_create_dimred_reducer_selectkbest_and_unknown():
-    from mtdata.forecast.forecast_preprocessing import _create_dimred_reducer
-
-    reducer, meta = _create_dimred_reducer("selectkbest", {"k": "bad"})
-    out = reducer.fit_transform(np.asarray([[1.0, 2.0], [2.0, 4.0], [3.0, 6.0]], dtype=float))
-    assert out.shape == (3, 2)
-    assert meta["k"] == 5
-
-    with pytest.raises(ValueError, match="Unknown dimensionality reduction method"):
-        _create_dimred_reducer("unknown", {})
-
-
 def test_forecast_validates_timeframe_and_seconds(monkeypatch):
     monkeypatch.setattr(fe, "TIMEFRAME_MAP", {"H1": 1})
     monkeypatch.setattr(fe, "TIMEFRAME_SECONDS", {"H1": 3600})

@@ -170,11 +170,6 @@ def _suppress_noisy_third_party_logs() -> None:
             message=r".*Redirects are currently not supported in Windows or MacOs.*",
             category=UserWarning,
         )
-        warnings.filterwarnings(
-            "ignore",
-            category=ImportWarning,
-            module=r"umap(\..*)?$",
-        )
         # statsmodels 0.15 announces what adfuller and kpss return from 0.16 on. pyproject.toml keeps 0.16 out.
         warnings.filterwarnings(
             "ignore",
