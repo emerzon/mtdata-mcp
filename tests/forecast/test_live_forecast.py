@@ -8,7 +8,7 @@ from mtdata.forecast import forecast_engine
 from mtdata.forecast.methods.classical import NaiveMethod
 from mtdata.forecast.price_range import expected_moves, rest_of_range
 from tests._terminal import utc
-from tests.services.candles._market import CODES, NOW, Market
+from tests.services.candles._market import CENTS, CODES, NOW, Market
 
 
 @pytest.fixture
@@ -81,14 +81,27 @@ def test_after_a_pause_the_first_row_is_the_bar_that_runs(monkeypatch, target):
     ]
 
 
+@pytest.mark.parametrize("target", [{}, {"target_spec": {"column": "tick_volume"}}, {"lookback": 60}])
 @pytest.mark.parametrize(("timeframe", "horizon"), [("H1", 4), ("M5", 30)])
-def test_the_rows_leave_out_the_daily_pause(monkeypatch, timeframe, horizon):
+def test_the_rows_leave_out_the_daily_pause(monkeypatch, timeframe, horizon, target):
     """All rows after the pause of an index were labelled an hour early. On M5, the last 1,000 bars are only four days."""
     Market("2026-12-22 20:20").install(monkeypatch, server_tz="America/New_York+7").load("US500", timeframe, 60)
-    answer = _ask(symbol="US500", timeframe=timeframe, horizon=horizon, method="naive")
+    answer = _ask(symbol="US500", timeframe=timeframe, horizon=horizon, method="naive", detail="full", **target)
     hours = [row["time"][11:13] for row in answer["forecast"]]
     assert list(dict.fromkeys(hours)) == (["20", "21", "23", "00"] if timeframe == "H1" else ["20", "21", "23"])
+    assert answer["calendar_treatment"] == "standard_weekend_skipped_session_hours_of_last_weeks"
     assert "horizon_note" not in answer  # That happens every day.
+
+
+def test_a_coin_that_no_list_knows_has_no_placeholders_on_a_weekend(monkeypatch):
+    """The bars of M5 that a method learns from were from Tuesday to Friday, so its rows seemed to lie in a closure."""
+    market = Market("2026-12-18 21:52").install(monkeypatch, server_tz="America/New_York+7")
+    market.load("BTCUSD", "M5", 40)
+    market.add("PEPEUSD", path="Crypto", price=45_000.0, **CENTS)
+    market.bars["PEPEUSD", CODES["M5"]] = market.bars["BTCUSD", CODES["M5"]]
+    answer = _ask(symbol="PEPEUSD", timeframe="M5", method="naive")
+    assert [row["time"][11:16] for row in answer["forecast"]] == ["21:50", "21:55", "22:00", "22:05"]
+    assert "warnings" not in answer and not any("market_status" in row for row in answer["forecast"])
 
 
 def test_a_forecast_of_a_coin_crosses_the_night_in_which_clocks_change(monkeypatch):

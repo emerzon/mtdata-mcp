@@ -319,7 +319,10 @@ def _resolve_history_context(
 
 
 def _bars_for_range(df: pd.DataFrame, symbol: str, timeframe: str, prefetched_df: Optional[pd.DataFrame]) -> pd.DataFrame:
-    """The bars that the range is built from. They end with those of the method, which may learn from less than a week."""
+    """The bars that show the hours of the market, and how far the price usually moves.
+
+    They end with those of the method, which may learn from less than a week.
+    """
     if prefetched_df is not None:
         return prefetched_df
     wanted = bars_for_range(TIMEFRAME_SECONDS[timeframe])
@@ -1332,8 +1335,12 @@ def _format_forecast_output(
     now_epoch: Optional[float] = None,
     running_bar: Optional[RunningBar] = None,
     coming: Optional[List[float]] = None,
+    known_times: Any = None,
 ) -> Dict[str, Any]:
-    """Format forecast output with proper structure. ``coming`` says when the bars of the forecast open."""
+    """Format forecast output with proper structure.
+
+    ``coming`` says when the bars of the forecast open, and ``known_times`` when those opened that show it.
+    """
     custom_target = str((target_info or {}).get("mode") or "") == "custom"
     starts_now = running_bar is not None and not custom_target
     observed_times = df.get("time")
@@ -1342,6 +1349,8 @@ def _format_forecast_output(
         tf_secs,
         observed_times=observed_times,
     )
+    if known_times is not None and not session_projection:
+        observed_times = known_times
     weekend_projection = not trades_on_weekends(symbol, observed_times)
     future_epochs = coming or _coming_bars(
         symbol, timeframe, tf_secs, horizon, last_epoch=last_epoch, times=observed_times, running_bar=running_bar,
@@ -1706,8 +1715,11 @@ def forecast_engine(  # noqa: C901
         asked = None if prefetched_df is not None else _forecast_bar_state_reference_epoch(
             as_of, timeframe=timeframe, historical_cutoff_epoch=historical_cutoff_epoch,
         )
+        # Less than a week does not show the hours of a market. On M5, most methods learn from fewer bars than that.
+        with_hours = df if np.ptp(df["time"]) >= 7 * 86_400 else _bars_for_range(df, symbol, timeframe, prefetched_df)
         coming = _coming_bars(
-            symbol, timeframe, tf_secs, horizon, last_epoch=last_epoch, times=df["time"], running_bar=open_bar, now=asked,
+            symbol, timeframe, tf_secs, horizon, last_epoch=last_epoch, times=with_hours["time"], running_bar=open_bar,
+            now=asked,
         )
         # Only a price has a present value.
         running_bar = None if custom_target else open_bar
@@ -1878,7 +1890,7 @@ def forecast_engine(  # noqa: C901
                         "error_code": "invalid_forecast_path",
                     }
             returns = forecast_values if of_returns else None
-            rows_open, range_source = coming, "method"
+            rows_open, known, range_source = coming, with_hours, "method"
             if ci_values is not None:
                 if left is not None:
                     ci_values = _rest_of_own_range(forecast_values, ci_values, left, returns=of_returns)
@@ -1888,8 +1900,9 @@ def forecast_engine(  # noqa: C901
                 range_source = "recent_volatility"
                 if not own_range and _has_own_range(method_l, p):
                     metadata["ci_unavailable_reason"] = f"The range of {method_l} would describe smoothed prices."
-                known = _bars_for_range(df, symbol, timeframe, prefetched_df)
-                if len(known) > len(df):  # They show the hours of the market better.
+                if known is df:
+                    known = _bars_for_range(df, symbol, timeframe, prefetched_df)
+                if len(known) > len(with_hours):  # They show the hours of the market better.
                     rows_open = _coming_bars(
                         symbol, timeframe, tf_secs, horizon, last_epoch=last_epoch, times=known["time"],
                         running_bar=open_bar, now=asked,
@@ -1934,6 +1947,7 @@ def forecast_engine(  # noqa: C901
                 now_epoch=bar_state_reference_epoch,
                 running_bar=open_bar,
                 coming=rows_open,
+                known_times=known["time"],
             )
             if result.get("ci_status") == "available":
                 result["interval_method"] = range_source
