@@ -256,19 +256,17 @@ def _plan_sides(
     idea: _Idea, sides: Iterable[str], quote: Dict[str, float], spread_source: str,
 ) -> Dict[str, "SidePlan"]:
     """Stop, target and costs of each side. Costs that hardly any trade can pay speak against an order."""
-    from ...analytics.trade_costs import account_commission_bps
+    from ...analytics.trade_costs import commission_unknown, learned_commission_bps
     from ...analytics.trade_plan import SidePlan
 
     request = idea.request
     commission, source = request.commission_bps_per_side, "explicit"
     if commission is None:
-        commission, source = account_commission_bps(request.symbol, idea.info, idea.mt5), "account_deals"
+        commission = learned_commission_bps(idea.mt5.account_info(), request.symbol, idea.info, idea.mt5)
+        source = "account_deals"
     if commission is None:
         commission, source = 0.0, "none_found"
-        idea.warn("commission_unavailable", (
-            f"No commission is counted, because this account has no past deals in {request.symbol} to learn it from. Set "
-            "commission_bps_per_side if your broker charges one."
-        ))
+        idea.warn("commission_unavailable", commission_unknown(request.symbol))
     typical = 100.0 * idea.outlook.typical_move
     target_pct, stop_pct = request.take_profit_pct or typical, request.stop_loss_pct or typical
     plans = {}

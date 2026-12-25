@@ -58,18 +58,43 @@ def test_the_reported_spread_is_the_one_in_the_odds(market, live):
     gap = result["reference_price"] - result["simulation_reference_price"]
     assert costs["spread"] == pytest.approx(100 * gap / result["reference_price"]) and gap > 0
     assert costs["spread_source"] == ("live_quote" if live else "last_quote")
-    assert costs["missing_assumptions"] == ["commission", "slippage"]
     assert result["best"]["ev"] == pytest.approx(-costs["cost_per_trade"])
     pair = forecast_barrier_hit_probabilities("EURUSD", tp_pct=0.5, sl_pct=0.4, params=FLAT)
-    assert pair["ev_pct"] == pytest.approx(-costs["spread"])
-    assert "after the spread" in pair["ev_basis"]
+    assert pair["ev_pct"] == pytest.approx(-costs["cost_per_trade"])
+
+
+def test_commission_and_slippage_are_learned_as_in_the_other_tools(market):
+    """The barrier tools counted only the spread, so they saw a twelfth of the costs of a trade idea for the same trade."""
+    market(walk(last=1.1), bid=1.1, ask=1.1001, commission=0.3)
+    learned = 2 * (0.3 + 0.2) / 100  # percent, for two fills
+    spread = 100 * 0.0001 / 1.1001
+    search, pair = _search(), forecast_barrier_hit_probabilities("EURUSD", tp_pct=0.5, sl_pct=0.4, params=FLAT)
+    for costs in (search["trading_costs"], pair["trading_costs"]):
+        assert costs["cost_per_trade"] == pytest.approx(spread + learned)
+        assert costs["assumed"] == ["commission", "slippage"] and "missing_assumptions" not in costs
+    assert search["best"]["ev"] == pytest.approx(-spread - learned) == pair["ev_pct"]
+    assert _search(commission_bps=1)["trading_costs"]["assumed"] == ["slippage"]
+
+
+def test_an_account_that_never_traded_the_symbol_does_not_know_its_commission(market):
+    market(walk(last=1.1), bid=1.1, ask=1.1001, commission=None)
+    said = "No commission is counted, because this account has no past deals in EURUSD to learn it from."
+    pair = forecast_barrier_hit_probabilities("EURUSD", tp_pct=0.5, sl_pct=0.4, params=FLAT)
+    assert pair["ev_basis"] == "after all costs except commission; slippage is assumed"
+    for answer in (_search(), pair):
+        assert answer["trading_costs"]["missing_assumptions"] == ["commission"]
+        assert any(text.startswith(said) for text in answer["warnings"])
+    for answer in (_search(commission_bps=0), forecast_barrier_hit_probabilities(
+        "EURUSD", tp_pct=0.5, sl_pct=0.4, params=FLAT, commission_bps=0,
+    )):
+        assert "missing_assumptions" not in answer["trading_costs"] and "warnings" not in answer
 
 
 @pytest.mark.parametrize("direction", ["long", "short"])
 def test_an_inverted_quote_has_no_spread(market, direction):
     """The bid of an old quote can lie above the ask. That looked like a gain in the odds and like a cost in the answer."""
     market(walk(last=1.1), bid=1.1002, ask=1.1, reference_usable_for_live=False)
-    result = _search(direction)
+    result = _search(direction, slippage_bps=0)
     assert result["best"]["ev"] == pytest.approx(0, abs=1e-9) and result["best"]["ev_without_trend"] == 0
     assert result["trading_costs"]["spread_source"] == "missing" and result["recommendation"] == "avoid"
 
@@ -85,15 +110,17 @@ def test_stops_that_fill_beyond_their_level_cost_more_than_the_spread(market):
     assert careful["trend"]["needed_pct_per_bar"] > 1.5 * plain["trend"]["needed_pct_per_bar"]
 
 
-def test_missing_costs_are_named_with_the_options_that_set_them(market):
+def test_costs_that_the_user_did_not_name_are_listed_with_the_options_that_set_them(market):
     market(walk(last=1.1))
     result = _search()
-    assert result["trading_costs"]["missing_assumptions"] == ["spread", "commission", "slippage"]
-    hint = " ".join(result["remediation"]["next_steps"])
-    for option in ("--spread-bps", "--commission-bps-per-side", "--slippage-bps"):
-        assert option in hint
+    assert (result["trading_costs"]["missing_assumptions"], result["trading_costs"]["assumed"]) == (
+        ["spread"], ["commission", "slippage"],
+    )
+    assert "Set --spread-bps, --commission-bps-per-side, --slippage-bps to what you really pay, 0 for nothing." in (
+        result["remediation"]["next_steps"]
+    )
     known = _search(spread_pct=0, commission_pct=0, slippage_pct=0)
-    assert "missing_assumptions" not in known["trading_costs"]
+    assert not known["trading_costs"].keys() & {"missing_assumptions", "assumed"}
     assert "--spread-bps" not in " ".join(known["remediation"]["next_steps"])
 
 
@@ -108,7 +135,7 @@ def test_costs_are_reported_in_the_unit_of_the_distances(market):
         assert costs["cost_per_trade"] == pytest.approx(0.00025 * 1.1 / size)
     # A pip is the usual one, whatever steps the broker trades in.
     levels = {"tp_min": 50, "tp_max": 50, "sl_min": 50, "sl_max": 50}
-    assert _search(mode="pips", spread_pips=1, **levels)["trading_costs"]["cost_per_trade"] == pytest.approx(1)
+    assert _search(mode="pips", spread_pips=1, slippage_bps=0, **levels)["trading_costs"]["cost_per_trade"] == pytest.approx(1)
 
 
 def test_pip_costs_need_a_forex_symbol(market):

@@ -1085,8 +1085,8 @@ def forecast_barrier_optimize(
     """Search TP/SL distances for the pair with the best average result, and judge it.
 
     recommendation is avoid if the pair loses on average or chance explains its trend, review if
-    a clear past trend carries it, and trade only if you gave the trend yourself (params.mu) and
-    all costs are known. If no pair is viable, best is the least bad one and status_reason says why.
+    a clear past trend carries it, and trade only if you gave the trend (params.mu) and the costs
+    yourself. If no pair is viable, best is the least bad one and status_reason says why.
     """
     def _execute() -> Dict[str, Any]:
         from ..forecast.barriers_optimization import (

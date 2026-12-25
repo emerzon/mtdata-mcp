@@ -6,7 +6,7 @@ import math
 import time
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
-from mtdata.analytics.trade_costs import round_trip_commission
+from mtdata.analytics.trade_costs import commission_unknown, round_trip_commission
 from mtdata.bootstrap.settings import trade_guardrails_config
 from mtdata.core.trading import validation
 from mtdata.core.trading.common import account_context_id, build_trade_quote_context
@@ -1972,9 +1972,7 @@ def run_trade_risk_analyze(  # noqa: C901
                         return result
                     if commission is None:
                         _add_warning(result, "commission_unavailable", (
-                            f"No commission is counted, because this account has no past deals in {request.symbol} to learn it "
-                            "from. Set commission_bps_per_side if your broker charges one."
-                            if request.commission_bps_per_side is None else
+                            commission_unknown(request.symbol) if request.commission_bps_per_side is None else
                             f"Your commission is not counted, because the broker does not say what a tick of {request.symbol} "
                             "is worth."
                         ))

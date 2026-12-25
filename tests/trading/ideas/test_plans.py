@@ -5,6 +5,11 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
+from mtdata.core.forecast import (
+    forecast_barrier_backtest,
+    forecast_barrier_optimize,
+    forecast_barrier_prob,
+)
 from mtdata.core.trading.ideas_requests import TradeIdeaComposeRequest
 from mtdata.utils.minimal_output import format_result_minimal
 from tests._terminal import utc
@@ -163,6 +168,24 @@ def test_the_commission_comes_from_the_deals_of_the_account(market):
     assert costs["round_trip_bps"] == pytest.approx(costs["spread_bps"] + 1.4, abs=0.01)
 
 
+def test_every_tool_counts_the_same_costs_for_a_trade(market):
+    """The barrier tools counted only the spread, much less than the idea and the backtest counted for the same trade."""
+    market.commission = 5.5
+    market.traded("2026-12-20 10:00", 1.0)
+    request = {"symbol": "EURUSD", "direction": "long", "__cli_raw": True}
+    barrier = {"unit": "pct", "take_profit": 0.3, "stop_loss": 0.3}
+
+    pair = forecast_barrier_prob(barrier=barrier, detail="full", **request)["trading_costs"]
+    search = forecast_barrier_optimize(detail="full", **request)["trading_costs"]
+    past = forecast_barrier_backtest(barrier=barrier, steps=5, **request)["trading_costs"]["round_trip_cost_bps"]
+    idea = compose(direction="long", detail="full")["execution_costs"]["round_trip_bps"]
+
+    assert idea == pytest.approx(0.91 + 2 * (0.5 + 0.2), abs=0.01) == past
+    for costs in (pair, search):
+        assert 100 * costs["cost_per_trade"] == pytest.approx(idea, abs=0.01)
+        assert costs["assumed"] == ["commission", "slippage"]
+
+
 def test_an_unknown_commission_is_named(market):
     answer = compose(detail="full")
 
@@ -239,6 +262,8 @@ def test_the_value_of_a_hidden_symbol_is_read_once_it_is_shown(market, monkeypat
 
     monkeypatch.setattr(market, "symbol_info", without_values)
 
+    odds = forecast_barrier_prob(symbol="EURUSD", barrier={"unit": "pct", "take_profit": 0.3, "stop_loss": 0.3}, json=True)
+    assert odds["ev_basis"] == "after all costs; commission and slippage are assumed"
     assert compose(direction="long", detail="full")["execution_costs"]["commission_source"] == "account_deals"
 
 

@@ -44,7 +44,7 @@ def test_the_result_is_shown_with_and_without_the_past_trend(market):
     market(frame, bid=99.98, ask=100)
     result = _pair(tp_pct=0.5, sl_pct=1.5, horizon=24)
     assert result["ev_pct"] > 0 > result["ev_without_trend_pct"]
-    assert result["ev_without_trend_pct"] == pytest.approx(-0.02)
+    assert result["ev_without_trend_pct"] == pytest.approx(-0.02 - 0.004)
     level = result["odds_without_trend"]
     assert level["prob_tp_first"] < result["prob_tp_first"]
     assert sum(level.values()) == pytest.approx(1)
@@ -71,7 +71,7 @@ def test_a_trade_starts_at_one_side_of_the_quote_and_ends_at_the_other(market, d
     entry, closing = (1.2345, 1.2343) if direction == "long" else (1.2343, 1.2345)
     assert (result["reference_price"], result["simulation_reference_price"]) == (entry, closing)
     assert result["reference_price_source"] == ("live_tick_ask" if direction == "long" else "live_tick_bid")
-    assert result["ev_without_trend_pct"] == pytest.approx(-100 * 0.0002 / entry)
+    assert result["ev_without_trend_pct"] == pytest.approx(-100 * 0.0002 / entry - 0.004)
     # The search finds the same odds for the same pair.
     levels = {"tp_min": 0.5, "tp_max": 0.5, "sl_min": 0.5, "sl_max": 0.5}
     best = forecast_barrier_optimize("EURUSD", direction=direction, params=levels)["best"]
@@ -95,7 +95,7 @@ def test_missing_quotes_are_reported(market):
     assert result["reference_price_source"] == "close" and result["recommendation"] == "avoid"
     assert result["execution_blockers"] == ["live_reference_quote_not_used"]
     assert "There is no live quote, so levels are measured from the last close." in result["warnings"]
-    assert result["ev_basis"] == "before all costs"
+    assert result["ev_basis"] == "after all costs except spread; commission and slippage are assumed"
     # Looking back needs no quote, and no warning about it.
     assert "warnings" not in _pair(**RESEARCH)
 

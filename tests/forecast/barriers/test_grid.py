@@ -177,7 +177,8 @@ def test_a_broker_specific_forex_symbol_gets_the_usual_pip(market):
     with patch(f"{SHARED}._get_pip_size", side_effect=get_pip_size), \
          patch("mtdata.utils.barriers.get_symbol_info_cached", return_value=info):
         result = forecast_barrier_optimize(
-            "BrokerPair", mode="pips", params={"tp_min": 10, "tp_max": 10, "sl_min": 10, "sl_max": 10, "spread_pips": 1},
+            "BrokerPair", mode="pips",
+            params={"tp_min": 10, "tp_max": 10, "sl_min": 10, "sl_max": 10, "spread_pips": 1, "slippage_pips": 0},
         )
     assert result["trading_costs"]["cost_per_trade"] == pytest.approx(1)
     assert result["best"]["tp"] == pytest.approx(10)

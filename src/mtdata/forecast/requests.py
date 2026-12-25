@@ -788,6 +788,13 @@ _ENTRY = (
     "Assumed fill, such as {\"price\":1.1,\"spread\":0.0001}, or pending order, such as "
     "{\"type\":\"buy_limit\",\"price\":1.1,\"expiry_bars\":3}."
 )
+# These tools recommend a trade only with costs that the user has named. So they have to know whether somebody has.
+AssumedSlippageBps = Annotated[
+    Optional[FiniteFloat],
+    Field(ge=0.0, description=(
+        f"Slippage in basis points per fill, charged on entry and exit. Omit it to assume {DEFAULT_SLIPPAGE_BPS:g}."
+    )),
+]
 # Said about the denoise setting that the barrier tools once had.
 _REAL_PRICES = "real prices. Smoothed ones move less, so TP and SL would look harder to reach than they are"
 _SAME_BAR_POLICY = (
@@ -821,6 +828,8 @@ class ForecastBarrierProbRequest(_PublicForecastRequest):
         None, gt=0.0,
         description="Your own annual volatility as a fraction, 0.1 for 10%. Default: recent volatility at the coming hours.",
     )
+    slippage_bps: AssumedSlippageBps = None
+    commission_bps_per_side: CommissionBps = None
     detail: DetailLiteral = "compact"
 
     @model_validator(mode="before")
@@ -831,8 +840,10 @@ class ForecastBarrierProbRequest(_PublicForecastRequest):
 
     @model_validator(mode="after")
     def _validate_barrier_kind(self) -> "ForecastBarrierProbRequest":
-        if self.entry and isinstance(self.barrier, SinglePriceBarrierSpec):
-            raise ValueError("entry requires a TP/SL pair.")
+        if isinstance(self.barrier, SinglePriceBarrierSpec):
+            for name in ("entry", "slippage_bps", "commission_bps_per_side"):
+                if getattr(self, name) is not None:
+                    raise ValueError(f"{name} requires a TP/SL pair.")
         requested = str(self.method or "").strip().lower() or None
         if requested in (None, "auto"):
             return self
@@ -935,7 +946,7 @@ class ForecastBarrierOptimizeRequest(_PublicForecastRequest):
             "Search settings such as tp_min=20, tp_max=80, sl_min=20, sl_max=80 in the unit of mode "
             "(percent, ticks or pips). Without limits, distances follow the symbol's volatility over the horizon. "
             "Also tp_steps and sl_steps, limits for a pair such as rr_min or max_prob_no_hit, optimizer=optuna, and "
-            "settings of the method."
+            "settings of the method. Costs in here, such as spread_pips, count for the round trip."
         ),
     )
     objective: Literal[
@@ -962,12 +973,8 @@ class ForecastBarrierOptimizeRequest(_PublicForecastRequest):
     spread_bps: Optional[FiniteFloat] = Field(
         None, ge=0.0, description="Round-trip spread in basis points (1 bp = 0.01%). Default: the current spread.",
     )
-    slippage_bps: Optional[FiniteFloat] = Field(
-        None, ge=0.0, description="Slippage in basis points per fill, charged on entry and exit. Default: not included.",
-    )
-    commission_bps_per_side: Optional[FiniteFloat] = Field(
-        None, ge=0.0, description="Commission in basis points per fill, charged on entry and exit. Default: not included.",
-    )
+    slippage_bps: AssumedSlippageBps = None
+    commission_bps_per_side: CommissionBps = None
     detail: DetailLiteral = "compact"
 
     @property

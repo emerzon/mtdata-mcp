@@ -23,6 +23,12 @@ def _shared_arguments(request: Any) -> Dict[str, Any]:
     return {**{name: getattr(request, name) for name in names}, **_analysis_time_kwargs(request)}
 
 
+def _round_trip_costs(request: Any) -> Dict[str, float]:
+    """The costs in a request. Slippage and commission are per fill there, but for the round trip in ``params``."""
+    each = {"slippage_bps": request.slippage_bps, "commission_bps": request.commission_bps_per_side}
+    return {name: 2 * value for name, value in each.items() if value is not None}
+
+
 def run_forecast_barrier_prob(
     request: ForecastBarrierProbRequest,
     *,
@@ -42,6 +48,7 @@ def run_forecast_barrier_prob(
         result = barrier_hit_probabilities_impl(
             **arguments, method=method, same_bar_policy=request.same_bar_policy, **request.barrier_kwargs(),
             entry=request.entry.model_dump(exclude_unset=True, exclude_none=True) if request.entry else None,
+            **_round_trip_costs(request),
         )
         unit = request.barrier.unit
     if result.get("error"):
@@ -62,20 +69,14 @@ def run_forecast_barrier_optimize(
     barrier_optimize_impl: Any,
 ) -> Dict[str, Any]:
     params = dict(parse_kv_or_json(request.params) or {})
-    # Slippage and commission are per fill in the request, but round trips in params.
-    for option, name, fills in (
-        ("spread_bps", "spread_bps", 1), ("slippage_bps", "slippage_bps", 2),
-        ("commission_bps_per_side", "commission_bps", 2),
-    ):
-        value = getattr(request, option)
-        if value is None:
-            continue
-        round_trip = fills * value
+    given = _round_trip_costs(request) | ({} if request.spread_bps is None else {"spread_bps": request.spread_bps})
+    for name, round_trip in given.items():
         if params.setdefault(name, round_trip) != round_trip:
+            option = "commission_bps_per_side" if name == "commission_bps" else name
             return {
                 "error": (
-                    f"Conflicting {option}: {value:g} means {round_trip:g} for a round trip, but params.{name} is "
-                    f"{params[name]}. Use only one of them."
+                    f"Conflicting {option}: {getattr(request, option):g} means {round_trip:g} for a round trip, but "
+                    f"params.{name} is {params[name]}. Use only one of them."
                 ),
                 "error_code": "invalid_input",
             }

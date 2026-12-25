@@ -1,8 +1,10 @@
 """Whether a TP/SL pair deserves a closer look, and why, in one sentence."""
 
-from typing import Any, NamedTuple, Optional
+from collections.abc import Sequence
+from typing import Any, NamedTuple
 
 from ..utils.coercion import round_significant
+from .barrier_costs import are_assumed
 from .barrier_model import BarrierModel
 
 # Chance alone gives a trend a t-value beyond 2 in one of twenty histories. Even then it says
@@ -26,7 +28,7 @@ def _number(value: float, unit: str) -> str:
 
 def judge(
     *, ev: float, ev_error: float, cost: float, prob_tp: float, prob_open: float, trend_basis: str,
-    t_value: float, unit: str = "pct", missing_costs: Optional[list[str]] = None,
+    t_value: float, unit: str = "pct", missing_costs: Sequence[str] = (), assumed_costs: Sequence[str] = (),
 ) -> Verdict:
     """Judge the average result ``ev``, which already contains the round-trip ``cost``."""
     from_trend = ev + cost
@@ -63,7 +65,10 @@ def judge(
         ))
     gain = f"Gains {_number(ev, unit)} per trade on average if your trend is right"
     if missing_costs:
-        return Verdict(True, "review", f"{gain}, but {' and '.join(missing_costs)} are not included.")
+        verb = "is" if len(missing_costs) == 1 else "are"
+        return Verdict(True, "review", f"{gain}, but {' and '.join(missing_costs)} {verb} not included.")
+    if assumed_costs:
+        return Verdict(True, "review", f"{gain}, but {are_assumed(assumed_costs)}. Set what you really pay.")
     if prob_open > _MOSTLY_OPEN:
         return Verdict(True, "review", f"{gain}, but {100 * prob_open:.0f}% of the trades reach neither level in time.")
     return Verdict(True, "trade", f"{gain}.")

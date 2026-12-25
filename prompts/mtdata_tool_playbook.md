@@ -68,7 +68,9 @@ Apply this parser after every call, before interpreting tool-specific fields.
 7. **Probabilities:** use payoff-weighted, cost-adjusted expected value. Do not
    require `P(TP) > P(SL)` when payoff sizes differ, and do not ignore no-hit or
    unresolved probability. Barrier tools know no direction: without a clear past
-   trend every pair loses its costs, and other levels do not change that.
+   trend every pair loses its costs, and other levels do not change that. They
+   count the spread, the commission that the account has usually paid, and a small
+   slippage.
 8. **Execution:** a preview (`dry_run=true`) has passed only if `preview_ok` is
    true. If it is false, `error`, `blockers`, and `violations` name the reasons;
    do not send that order. The warning `guardrails_would_block_live` says that

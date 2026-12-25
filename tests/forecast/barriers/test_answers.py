@@ -79,8 +79,9 @@ def test_a_short_answer_says_what_matters_first():
     assert list(search["best"])[:5] == ["viable", "tp", "sl", "tp_price", "sl_price"]
     assert set(search["trend"]) == {"used_pct_per_bar", "needed_pct_per_bar", "past_pct_per_bar", "past_t_value"}
     assert search["trading_costs"] == {
-        "cost_per_trade": 0.00909, "spread_source": "live_quote", "missing_assumptions": ["commission", "slippage"],
+        "cost_per_trade": 0.01309, "spread_source": "live_quote", "assumed": ["commission", "slippage"],
     }
+    assert pair["ev_basis"] == "after all costs; commission and slippage are assumed"
 
 
 @pytest.mark.parametrize(("barrier", "shown"), [
@@ -194,6 +195,18 @@ def test_settings_reach_the_model_once():
     assert "only once" in _pair(mu=0.5, params={"mu": 0.2})["error"]
     assert _pair(method="heston", mu=0.5, params={"n_sims": 100})["trend"]["used_pct_per_bar"] > 0
     assert _pair(method="heston", sigma=0.5)["unknown_keys"] == ["sigma"]
+
+
+def test_costs_are_charged_per_fill():
+    """The odds of one pair knew only the spread, and refused every other cost."""
+    given = {"commission_bps_per_side": 0.3, "slippage_bps": 0.5}
+    pair, search = _pair(detail="standard", **given), _search(detail="standard", **given)
+    for costs in (pair["trading_costs"], search["trading_costs"]):
+        assert (costs["commission"], costs["slippage"]) == (0.006, 0.01) and "assumed" not in costs
+    assert pair["ev_basis"] == "after all costs"
+    for name, value in given.items():
+        with pytest.raises(ValueError, match=f"{name} requires a TP/SL pair"):
+            _pair({"kind": "single_price", "level": 1.105}, **{name: value})
 
 
 def test_smoothed_prices_are_no_longer_offered():

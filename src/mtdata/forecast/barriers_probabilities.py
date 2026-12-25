@@ -75,12 +75,14 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
     start: Optional[str] = None,
     end: Optional[str] = None,
     entry: Optional[dict[str, Any]] = None,
+    commission_bps: Optional[float] = None,
+    slippage_bps: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Odds of reaching TP or SL first within ``horizon`` bars, and what the trade earns on average.
 
     Levels are absolute prices (tp_abs/sl_abs), percentages, ticks (the broker's trade
     tick, not a pip) or pips. Both use the same unit. mc_gbm_bb is calculated exactly,
-    the other methods are simulated.
+    the other methods are simulated. Costs count for the round trip.
     """
     try:
         if timeframe not in TIMEFRAME_SECONDS:
@@ -172,7 +174,8 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
                 "verdict": "The order was not filled on any simulated path.", **prices, "entry": market.entry,
                 "method": method, **entry_report(model.fills, None), "warnings": warnings,
             })
-        costs = market.costs
+        costs, notes = market.charged({"commission_bps": commission_bps, "slippage_bps": slippage_bps}, long=long)
+        warnings += notes
         outcome = model.score(tp_price, sl_price, **costs.trade)
         level = model.with_trend(0.0).score(tp_price, sl_price, **costs.trade)
         ev, ev_error = 100 * float(outcome.ev[0]), 100 * float(outcome.ev_error[0])
@@ -186,18 +189,19 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
         verdict = judge(
             ev=ev, ev_error=ev_error, cost=costs.total, prob_tp=odds["prob_tp_first"], prob_open=odds["prob_no_hit"],
             trend_basis=model.inputs.trend_basis, t_value=model.past_trend.t_value, missing_costs=costs.missing,
+            assumed_costs=costs.assumed,
         )
         metrics = outcome.metrics()
         calculation = calculation_answer(model, params, n_sims=n_sims, seed=seed)
         warnings += calculation.pop("warnings", [])
         return market.finish({
             **heading, "recommendation": verdict.recommendation, "verdict": verdict.reason,
-            "ev_pct": ev, "ev_without_trend_pct": -costs.total,
-            "ev_basis": "before all costs" if costs.spread is None else "after the spread, before commission and slippage",
+            "ev_pct": ev, "ev_without_trend_pct": -costs.total, "ev_basis": costs.basis,
             **({"ev_pct_se": ev_error, "prob_se": float(outcome.prob_error[0])} if ev_error else {}),
             **odds, **prices,
             "trend": trend_answer(model, exposure=float(outcome.exposure[0]), cost_pct=costs.total, long=long),
             "odds_without_trend": level_odds,
+            "trading_costs": costs.answer(1.0),
             "volatility_pct_per_bar": 100 * (model.inputs.sigma or history.volatility(horizon)),
             "method": method, **chosen, **calculation,
             "mean_bars_in_trade": float(metrics["mean_bars_in_trade"][0]),
