@@ -57,7 +57,7 @@ def test_library_capabilities_use_standardized_schema_for_dynamic_models(monkeyp
     assert sktime_caps[0]["selector"]["value"] == "sktime.forecasting.theta.ThetaForecaster"
     assert sktime_caps[0]["supports"]["ci"] is True
     assert sktime_caps[0]["supports"]["volatility"] is False
-    assert "unavailable at runtime" in sktime_caps[0]["notes"]
+    assert sktime_caps[0]["notes"] == stats_caps[0]["notes"]
 
 
 def test_sktime_capabilities_reflect_declared_missing_dependencies(monkeypatch):

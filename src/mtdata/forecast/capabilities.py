@@ -238,6 +238,12 @@ def _normalize_concept(name: str) -> str:
     return "".join(ch for ch in str(name).lower() if ch.isalnum()) or str(name).lower()
 
 
+_LIBRARY_NOTE = (
+    "Prices and returns get their range from recent volatility. For custom targets, it comes from the model, and some "
+    "models have none. Use forecast_volatility_estimate for volatility forecasts."
+)
+
+
 def _statsforecast_capabilities() -> List[Dict[str, Any]]:
     from .methods.statsforecast import (
         UNSUPPORTED_STATSFORECAST_MODELS,
@@ -281,11 +287,7 @@ def _statsforecast_capabilities() -> List[Dict[str, Any]]:
             selector_value=attr,
             selector_mode="class_name",
             source="library_discovery",
-            notes=(
-                "Prices and returns get their range from recent volatility. For custom targets, "
-                "it comes from the model, and some models have none. "
-                "Use forecast_volatility_estimate for volatility forecasts."
-            ),
+            notes=_LIBRARY_NOTE,
         )
         capabilities.append(descriptor.to_record())
     return sorted(capabilities, key=lambda row: str(row.get("display_name")))
@@ -310,11 +312,7 @@ def _sktime_capabilities(
             continue
         seen.add(capability_id)
         available, requirements, missing = _sktime_dependency_status(dotted_path)
-        notes = (
-            "Prediction intervals are requested through the sktime adapter; "
-            "individual estimators may report them unavailable at runtime. "
-            "Use forecast_volatility_estimate for volatility forecasts."
-        )
+        notes = _LIBRARY_NOTE
         if missing:
             notes = "Unavailable because optional dependencies are missing: " + ", ".join(missing)
         descriptor = ForecastCapabilityDescriptor(
