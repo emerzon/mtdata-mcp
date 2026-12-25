@@ -91,6 +91,15 @@ def test_a_rarely_traded_symbol_is_compared_over_all_of_its_bars(terminal):
     assert max(bars for _symbol, bars in terminal.asked) == pytest.approx(300 * 40, abs=50)
 
 
+@pytest.mark.parametrize("name, days, bars", [("RARE", None, 300), ("NEW YORK", 60, 60 * 5 // 7 * 7)])
+def test_a_symbol_with_few_bars_is_compared_over_all_of_them_beside_others_too(name, days, bars):
+    """In a period of 60 days, a stock has 294 hourly bars. Beside two others with enough bars, only 147 of them counted."""
+    terminal = Terminal(-np.inf if days is None else NOW - days * DAY)
+    shared = terminal.shared("COIN", "EURUSD", name)
+    assert shared[("COIN", name)] == pytest.approx(bars, abs=10)
+    assert shared[("COIN", "EURUSD")] > 900  # They count from the same bar on.
+
+
 def test_an_older_bar_that_arrives_late_is_used(terminal):
     answers = iter([200])
 

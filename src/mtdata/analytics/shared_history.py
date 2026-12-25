@@ -69,7 +69,8 @@ def load_shared_history(
 
     ``load(symbol, count=...)`` gives the newest bars of a symbol, and ``load(symbol, since=...)`` all since a time,
     which is never before ``earliest``. All pairs count from the same bar on, so that they can be compared: the one from
-    which the pair with the fewest shared bars has as many as needed.
+    which the pair with the fewest shared bars has as many as needed, or all that it has if one of both histories is
+    shorter.
     """
     count = min(MAX_HISTORY_BARS, needed + _SPARE_BARS)
     bars, failures = load_histories(symbols, partial(load, count=count))
@@ -122,5 +123,11 @@ def load_shared_history(
         if not growing or since <= earliest:
             break
         since, before = max(earliest, newest - 1.1 * (newest - since) * needed / min(growing)), lacking
-    first_bars = [times[-needed] for pair in combinations(bars, 2) if len(times := shared(pair)) >= needed]
+    first_bars = []
+    for pair in combinations(bars, 2):
+        times = shared(pair)
+        if len(times) >= needed:
+            first_bars.append(times[-needed])
+        elif short := [begins[symbol] for symbol in pair if symbol in begins]:
+            first_bars.append(max(short))
     return SharedHistory(bars, failures, min(first_bars, default=min(known_since.values())))
