@@ -182,7 +182,7 @@ No method clearly knew more about the volatility of the next 24 bars than the la
 choice, and the others are for the questions that it cannot answer.
 
 - `n_states` is a maximum for `hmm` and `gmm`. They use fewer if the bars do not support more. With three states, the
-  middle one is called `normal`.
+  middle one is called `normal`. Four are called `level_1_of_4` (the calmest) to `level_4_of_4`.
 - `algorithm=spectral` takes at most 5,000 bars, because it compares each one with all others.
 - `inference=smoothed` lets later bars change the state of earlier ones. Leave it at `filtered` for anything live.
 - `garch` has no phases. Its `percentile` compares the volatility after the newest bar with that of all bars.
@@ -191,10 +191,11 @@ choice, and the others are for the questions that it cannot answer.
 
 ### How many bars?
 
-`--lookback` sets the number of bars to analyse. By default, these are 500 from H1 to H4, 1,000 from H6 to D1, 500 on W1
-and MN1, and between 800 (M30) and 3,000 (M1) on shorter bars. More are not better everywhere: 1,000 daily bars described
-the next 50 better than 200 did, but on H1, 1,000 bars did no better than 500. Few brokers have enough monthly bars to
-find phases that last, and a warning says so.
+`--lookback` sets the number of bars to analyse. For the default method, these are the bars of the trend, usually 160.
+For the others, they are 500 from H1 to H4, 1,000 from H6 to D1, 500 on W1 and MN1, and between 800 (M30) and 3,000 (M1)
+on shorter bars, if you do not say otherwise. More are not better everywhere: 1,000 daily bars described the next 50
+better than 200 did, but on H1, 1,000 bars did no better than 500. Few brokers have enough monthly bars to find phases
+that last, and a warning says so.
 
 `--min-regime-bars` sets after how many bars a new phase counts, for `hmm`, `ms_ar`, `clustering` and `pelt`. `gmm` judges
 so many of the last bars together. The default falls from 30 on M1 to 4 on H1 and 2 from H6 on.
