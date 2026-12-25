@@ -8,15 +8,15 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 
 | File | Lines | Purpose |
 |------|-------|---------|
-| `forecast_engine.py` | 2119 | Main orchestrator: prep → run → post-process |
-| `price_range.py` | 45 | Range around price and return forecasts, from recent volatility |
+| `forecast_engine.py` | 2097 | Main orchestrator: prep → run → post-process |
+| `price_range.py` | 46 | Range around price and return forecasts, from recent volatility |
 | `range_check.py` | 51 | Tests that range on past forecasts and corrects its width (`forecast_conformal_intervals`) |
 | `forecast_preprocessing.py` | 879 | Data cleaning, normalization, feature extraction |
 | `forecast_validation.py` | 598 | Input validation and sanity checks |
 | `forecast_methods.py` | 210 | Method dispatch helpers |
-| `forecast.py` | 183 | High-level forecast convenience functions |
+| `forecast.py` | 190 | High-level forecast convenience functions |
 | `use_cases/` | — | Forecast use-case orchestration (`compact`, `generate`, `barriers`, `barrier_answers`, `sktime_index`) |
-| `requests.py` | 1047 | Forecast request models |
+| `requests.py` | 1054 | Forecast request models |
 
 ### Method Registry
 
@@ -47,13 +47,13 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 
 | File | Lines | Purpose |
 |------|-------|---------|
-| `volatility.py` | 1556 | Volatility forecasts: requests, history, answers, ensembles |
-| `volatility_models.py` | 239 | Volatility estimators without data access (weights, ranges, HAR, GARCH fits) |
-| `volatility_catalog.py` | 299 | Volatility methods, their parameters and the defaults in use |
-| `volatility_evidence.py` | 548 | Fingerprints of the numbers behind a volatility forecast, GARCH fit checks |
+| `volatility.py` | 1626 | Volatility forecasts: requests, history, answers, ensembles |
+| `volatility_models.py` | 268 | Volatility estimators without data access (weights, ranges, HAR, GARCH fits) |
+| `volatility_catalog.py` | 310 | Volatility methods, their parameters and the defaults in use |
+| `volatility_evidence.py` | 519 | Fingerprints of the numbers behind a volatility forecast, GARCH fit checks |
 | `monte_carlo.py` | 949 | Monte Carlo price simulation |
 | `backtest.py` | 238 | Forecast backtest: request and answer. Trading rules are tested in `analytics/strategy_backtest.py` |
-| `backtest_engine.py` | 482 | Settings, history and repeated forecasts at past points in time, for the backtest and for tuning |
+| `backtest_engine.py` | 508 | Settings, history and repeated forecasts at past points in time, for the backtest and for tuning |
 | `backtest_anchors.py` | 206 | Which past points in time are tested |
 | `backtest_runs.py` | 237 | One forecast per method and test point, with the prices that followed |
 | `backtest_scores.py` | 209 | Errors, comparison with the benchmark, verdicts, recommendation |

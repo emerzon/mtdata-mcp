@@ -9,7 +9,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | File | Lines | Domain |
 |------|-------|--------|
 | `data/` | — | Data fetch tools (candles, ticks, wait events) |
-| `forecast.py` | 2052 | Forecast generation, backtest and tuning tools |
+| `forecast.py` | 2053 | Forecast generation, backtest and tuning tools |
 | `forecast_tasks.py` | — | Forecast training/task/model-store tools |
 | `analytics.py` | — | Advanced analytics, strategy validation, portfolio risk |
 | `diagnostics.py` | — | Time-series diagnostics tools |
