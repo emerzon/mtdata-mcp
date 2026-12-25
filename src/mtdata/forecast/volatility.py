@@ -608,7 +608,7 @@ def _missing_days(request: _Request, frame: pd.DataFrame, timeframe: str) -> Lis
         return [f"{found} no older ones are available."]
     if "days" not in request.given:
         return []  # The default means as far back as possible.
-    return [f"{found} mtdata loads at most {MAX_HISTORY_BARS:,} at once. A longer rv_timeframe reaches further back."]
+    return [f"{found} one forecast loads at most {MAX_HISTORY_BARS:,}. A longer rv_timeframe reaches further back."]
 
 
 def _load(request: _Request) -> _Inputs:

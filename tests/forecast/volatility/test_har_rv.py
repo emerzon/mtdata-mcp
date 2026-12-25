@@ -46,7 +46,7 @@ def test_a_history_that_is_too_short_for_the_days_is_disclosed(minutes, market):
     asked = minutes.forecast("M1", 5, "har_rv", params={"days": 100})
     assert asked["params_used"]["rv_timeframe"] == "M1"
     assert asked["warnings"] == [
-        "har_rv learned from only 69 of 100 days of M1 bars, because mtdata loads at most 100,000 at once. "
+        "har_rv learned from only 69 of 100 days of M1 bars, because one forecast loads at most 100,000. "
         "A longer rv_timeframe reaches further back.",
     ]
     for days in (180, 3_650):
