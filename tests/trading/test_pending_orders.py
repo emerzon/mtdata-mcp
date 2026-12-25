@@ -49,6 +49,21 @@ def test_an_entry_exactly_at_the_market_waits_for_the_next_quote(monkeypatch, ki
     assert f"price {price} must be " in answer["error"] and answer["error_code"] == "invalid_pending_price"
 
 
+@pytest.mark.parametrize("change", [False, True])
+@pytest.mark.parametrize("kind, before, bid, words", [
+    ("BUY_LIMIT", 1.093, 1.0948, "The ask is 1.0949 now and has reached price 1.095."),
+    ("SELL_LIMIT", 1.107, 1.1052, "The bid is 1.1052 now and has reached price 1.105."),
+    ("BUY_STOP", 1.107, 1.1052, "The ask is 1.1053 now and has reached price 1.105."),
+    ("SELL_STOP", 1.093, 1.0948, "The bid is 1.0948 now and has reached price 1.095."),
+])
+def test_an_entry_that_the_market_has_reached_by_now_is_named_with_the_quote(broker, kind, before, bid, words, change):
+    """'The price is not allowed', for a limit at the ask, which had moved on in the last instant."""
+    ticket = place(order_type=kind, **{**ORDERS[kind], "price": before})["ticket"] if change else None
+    broker.meanwhile(lambda: broker.quote(bid, round(bid + 0.0001, 5)))
+    answer = modify(ticket, price=ORDERS[kind]["price"]) if change else place(order_type=kind, **ORDERS[kind])
+    assert answer["error_code"] == "invalid_price" and words in answer["error"], answer
+
+
 @pytest.mark.parametrize("kind, wrong, code", [
     ("BUY_LIMIT", {"stop_loss": 1.1}, "invalid_stop_loss"), ("BUY_LIMIT", {"take_profit": 1.09}, "invalid_take_profit"),
     ("SELL_LIMIT", {"stop_loss": 1.1}, "invalid_stop_loss"), ("SELL_LIMIT", {"take_profit": 1.11}, "invalid_take_profit"),

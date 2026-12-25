@@ -642,18 +642,21 @@ def _far_from(level: float, price: float) -> Optional[str]:
 
 
 def name_the_quote(
-    mt5: Any, plan: OrderPlan, refused: Dict[str, Any], names: Collection[str] = ("stop_loss", "take_profit"),
+    mt5: Any, plan: OrderPlan, refused: Dict[str, Any], names: Collection[str] = ("price", "stop_loss", "take_profit"),
 ) -> Dict[str, Any]:
-    """Say which of the levels in ``names`` the price has passed, if the broker has refused them although they were right."""
-    sign, price = 1 if plan.side == "BUY" else -1, None
-    if refused["error_code"] == "invalid_stops" and not plan.pending:
+    """Say which of the prices in ``names`` the market has reached, if the broker has refused them although they were right."""
+    sign, quote, levels = 1 if plan.side == "BUY" else -1, None, plan.sent_levels
+    if refused["error_code"] == ("invalid_price" if plan.pending else "invalid_stops"):
         with suppress(Exception):  # The request is out. Nothing may keep its answer from the user now.
-            price = positive_quote_value(tick_value(mt5.symbol_info_tick(plan.symbol), plan.quote_side))
-    for name, level, towards in (("stop_loss", plan.sent_levels.get("sl"), sign), ("take_profit", plan.sent_levels.get("tp"), -sign)):
-        if price and level is not None and name in names and towards * (price - level) <= _tolerance(plan):
+            quote = positive_quote_value(tick_value(mt5.symbol_info_tick(plan.symbol), plan.quote_side))
+    prices = [("stop_loss", levels.get("sl"), sign), ("take_profit", levels.get("tp"), -sign)]
+    if plan.pending:  # The market comes to a limit from the better side, and to a stop from the worse one.
+        prices = [("price", plan.request.get("price"), sign if plan.order_type in ("BUY_LIMIT", "SELL_LIMIT") else -sign)]
+    for name, price, towards in prices:
+        if quote and price is not None and name in names and towards * (quote - price) <= _tolerance(plan):
             return {
-                **refused, "error": f"{refused['error']} The {plan.quote_side} is {price} now and has reached {name} {level}.",
-                "remediation": "Look whether the trade still makes sense at this price, and choose new levels.",
+                **refused, "error": f"{refused['error']} The {plan.quote_side} is {quote} now and has reached {name} {price}.",
+                "remediation": "Look whether the trade still makes sense now, and choose new prices.",
             }
     return refused
 
