@@ -1689,7 +1689,8 @@ def fetch_history_frame(  # noqa: C901
     if parsed_start is not None:
         df = df.loc[df["time"] >= parsed_start.timestamp()]
     now, running_bar = broker_now_epoch(), None
-    if not (as_of or end or include_incomplete) and _is_last_bar_forming(df, timeframe, current_time_epoch=now):
+    up_to_now = not (as_of or end or include_incomplete or oldest_only)
+    if up_to_now and _is_last_bar_forming(df, timeframe, current_time_epoch=now):
         opened, price = df[["time", "close"]].iloc[-1]
         running_bar = RunningBar(float(opened), float(price), now) if opened <= now else None
     if parsed_end is not None:

@@ -9,6 +9,7 @@ from tests._terminal import utc
 @pytest.mark.parametrize("now, request_, opened", [
     ("2026-12-22 15:30:20", {}, "2026-12-22 15:00"),
     ("2026-12-22 15:30:20", {"start": "2026-12-21"}, "2026-12-22 15:00"),
+    ("2026-12-22 15:30:20", {"start": "2026-12-21", "range_selection": "first_n"}, None),  # They end long before it.
     ("2026-12-22 15:30:20", {"end": "2026-12-22T15:10Z"}, None),  # The bar runs then, too, but its price is of now.
     ("2026-12-22 15:30:20", {"as_of": "2026-12-22T15:10Z"}, None),
     ("2026-12-19 12:00", {}, None),  # a Saturday
