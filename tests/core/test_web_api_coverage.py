@@ -75,7 +75,7 @@ class TestPydanticModels:
     def test_forecast_price_body_defaults(self):
         body = ForecastPriceBody(symbol="EURUSD")
         assert body.timeframe == "H1"
-        assert body.method == "ensemble"
+        assert body.method is None  # Prices and volatility have different defaults.
         assert body.horizon == 12
         assert body.effective_ci_alpha == 0.1
         assert body.quantity == "price"

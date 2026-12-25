@@ -36,7 +36,7 @@ WRONG_REQUESTS = """
     forecast_as_of_in_future forecast_model_confirmation_mismatch forecast_model_confirmation_required
     forecast_model_incompatible forecast_range_in_future forecast_task_cancel_all_invalid_status
     forecast_task_list_invalid_since forecast_training_unsupported future_as_of future_date_range
-    har_rv_intraday_timeframe_required har_rv_lookback_unsupported har_rv_timeframe_too_long
+    har_rv_intraday_timeframe_required har_rv_lookback_unsupported har_rv_timeframe_too_long history_request_too_large
     incompatible_barrier_for_state_reversal incompatible_parameters indicator_not_found invalid_annualization
     invalid_calendar invalid_category invalid_ci_alpha invalid_close_target_options invalid_configuration invalid_date
     invalid_date_range invalid_datetime invalid_denoise_parameter invalid_detail invalid_direction

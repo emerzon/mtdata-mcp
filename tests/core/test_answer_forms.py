@@ -61,6 +61,7 @@ CALLS = {
     "forecast_conformal_intervals": {**ONE, "steps": 10, "horizon": 4, "method": "drift"},
     "forecast_generate": ONE,
     "forecast_generate:return": {**ONE, "quantity": "return", "horizon": 4},
+    "forecast_generate:volatility": {**ONE, "quantity": "volatility", "method": "ensemble"},
     "forecast_list_library_models": {"library": "native", "limit": 5},
     "forecast_list_methods": {"limit": 6},
     "forecast_models_cleanup": {},

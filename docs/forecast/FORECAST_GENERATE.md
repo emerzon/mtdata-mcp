@@ -75,7 +75,7 @@ For `analog` forecasts, `best_matches` names the most similar past stretches; se
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `--library` | `native` | Method library: native, statsforecast, sktime, mlforecast, pretrained |
-| `--method` | `ensemble` | Method name within the library. [Which one should I use?](METHODS.md#which-method-should-i-use) |
+| `--method` | `ensemble`, or `adaptive` for volatility | Method name within the library. [Which one should I use?](METHODS.md#which-method-should-i-use) |
 | `--params` | — | Method-specific parameters (JSON or `key=value`) |
 | `--model-cache` | `use_existing` | What to do with [stored models](../FORECAST.md#background-training--model-store): `use_existing` takes a fitting one, or trains a model for this forecast only. `reuse` also stores that model for later. `ephemeral` ignores the store, and `require_existing` never trains |
 | `--model-id` | — | Use exactly this stored model, with the lookback that it was trained with. If it does not fit the other settings, the answer names the differences |
@@ -149,7 +149,7 @@ stored model in `model_info`, with the time of the last bar that it learned from
 
 - `price` (default): forecasts the future **close price** (output includes `forecast_price`).
 - `return`: forecasts **per-bar log returns** (`ln(close_t / close_{t-1})`). Output identifies `return_unit=log_return` and includes a reconstructed price path when possible. Convert one bar to a simple return with `expm1(return)`; convert the full horizon with `expm1(sum(returns))`. For example, a log return of `0.1` is a simple return of about **10.517%**, not 10%.
-- `volatility`: routes to the volatility forecasters (same family as `forecast_volatility_estimate`). When using `--quantity volatility`, set `--method` to a volatility method (e.g., `adaptive`, `har_rv`).
+- `volatility`: forecasts **how far the price may move**, like [`forecast_volatility_estimate`](VOLATILITY.md). It takes the methods and `--params` of that tool. The default is `adaptive`.
 
 Examples:
 ```bash
@@ -159,8 +159,8 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --quantity price
 # Return forecast (log returns) + reconstructed price path
 mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --quantity return
 
-# Volatility forecast (recommended alternative: use forecast_volatility_estimate)
-mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --quantity volatility --method adaptive
+# Volatility forecast (forecast_volatility_estimate has a clearer answer)
+mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --quantity volatility
 ```
 
 ---

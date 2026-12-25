@@ -5,7 +5,12 @@ from typing import Any, Callable, Dict, Literal, Optional
 os.environ.setdefault("NIXTLA_ID_AS_COL", "1")
 
 from ..shared.constants import DEFAULT_FORECAST_METHOD
-from ..shared.schema import DenoiseSpec, ForecastMethodLiteral, TimeframeLiteral
+from ..shared.schema import (
+    DenoiseSpec,
+    DetailLiteral,
+    ForecastMethodLiteral,
+    TimeframeLiteral,
+)
 from .exceptions import ForecastError, ForecastResultError, raise_if_error_result
 from .requests import ModelCacheLiteral
 
@@ -38,8 +43,9 @@ def execute_forecast(
     model_id: Optional[str] = None,
     model_cache: ModelCacheLiteral = "use_existing",
     shape_answer: Callable[[Dict[str, Any]], Dict[str, Any]] = dict,
+    detail: DetailLiteral = "full",
 ) -> Dict[str, Any]:
-    """Internal forecast entrypoint that raises ForecastError on failure."""
+    """Internal forecast entrypoint that raises ForecastError on failure. ``detail`` is for volatility only."""
     try:
         method_l = str(method).lower().strip()
         quantity_l = str(quantity).lower().strip()
@@ -74,6 +80,7 @@ def execute_forecast(
                 start=start,
                 end=end,
                 denoise=denoise,
+                detail=detail,
             )
             if isinstance(result, dict) and ci_alpha is not None and not result.get("error"):
                 result["warnings"] = [*(result.get("warnings") or []), "A volatility forecast has no range, so ci_alpha has no effect."]

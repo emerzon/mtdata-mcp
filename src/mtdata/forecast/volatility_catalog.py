@@ -258,7 +258,9 @@ def method_settings(method: str, given: Mapping[str, Any]) -> Dict[str, Any]:
 
 
 def unknown_params_error(method: str, given: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
-    """Explain which parameters a method does not know."""
+    """Explain which parameters a method does not know. Whoever runs an unknown method explains that."""
+    if method not in VOLATILITY_METHODS:
+        return None
     return unknown_mapping_keys_error(
         given, {str(param["name"]) for param in method_params(method)}, subject=f"{method} params",
     )

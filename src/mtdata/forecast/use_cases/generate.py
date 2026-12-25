@@ -43,7 +43,13 @@ from mtdata.forecast.use_cases.sktime_index import (
     _discover_sktime_forecasters,
     _resolve_sktime_forecaster,
 )
-from mtdata.shared.constants import DEFAULT_FORECAST_METHOD
+from mtdata.forecast.volatility_catalog import (
+    unknown_params_error as unknown_volatility_params_error,
+)
+from mtdata.shared.constants import (
+    DEFAULT_FORECAST_METHOD,
+    DEFAULT_VOLATILITY_METHOD,
+)
 from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.execution_logging import (
     infer_result_success,
@@ -88,8 +94,7 @@ def run_forecast_generate(  # noqa: C901
     requested_library = request.library
     lib = str(requested_library or "").strip().lower()
     method = str(request.method or "").strip()
-    if lib not in ("", "native") and method == DEFAULT_FORECAST_METHOD:
-        method = ""  # other libraries have methods of their own
+    volatility = request.quantity == "volatility"
     params = dict(request.params or {})
     if log_events:
         log_operation_start(
@@ -131,7 +136,7 @@ def run_forecast_generate(  # noqa: C901
         elif ":" in requested_method:
             resolved_method = method
         elif lib in ("", "native"):
-            resolved_method = method or DEFAULT_FORECAST_METHOD
+            resolved_method = method or (DEFAULT_VOLATILITY_METHOD if volatility else DEFAULT_FORECAST_METHOD)
         elif lib == "statsforecast":
             if not method:
                 raise ForecastError("method is required for library=statsforecast")
@@ -181,7 +186,7 @@ def run_forecast_generate(  # noqa: C901
 
         proxy_value = request.proxy
         proxy_defaulted = False
-        if str(request.quantity).strip().lower() == "volatility":
+        if volatility:
             if proxy_value is None and isinstance(params, dict):
                 proxy_candidate = params.get("proxy")
                 if proxy_candidate not in (None, ""):
@@ -194,7 +199,9 @@ def run_forecast_generate(  # noqa: C901
                 proxy_value = DEFAULT_VOLATILITY_PROXY
                 proxy_defaulted = True
 
-        parameter_error = forecast_parameter_error(str(resolved_method), params)
+        # Some methods for prices and for volatility have the same name, but not the same settings.
+        check = unknown_volatility_params_error if volatility else forecast_parameter_error
+        parameter_error = check(str(resolved_method), params)
         if parameter_error is not None:
             parameter_error["operation"] = "forecast_generate"
             parameter_error.setdefault("details", {}).update({"library": lib or "native", "method": str(resolved_method)})
@@ -226,7 +233,9 @@ def run_forecast_generate(  # noqa: C901
             )
             return _apply_forecast_generate_detail(out, request)
 
-        in_background = {"async_mode": True, "shape_answer": shape} if request.async_mode else {}
+        extra: Dict[str, Any] = {"async_mode": True, "shape_answer": shape} if request.async_mode else {}
+        if volatility:
+            extra["detail"] = "full" if request.detail == "full" else "standard"
         out = shape(forecast_impl(
             symbol=request.symbol,
             timeframe=request.timeframe,
@@ -247,7 +256,7 @@ def run_forecast_generate(  # noqa: C901
             target_spec=request.target_spec,
             model_id=request.model_id,
             model_cache=request.model_cache,
-            **in_background,
+            **extra,
         ))
         return _finish(out, resolved_method=str(resolved_method))
     except Exception as exc:

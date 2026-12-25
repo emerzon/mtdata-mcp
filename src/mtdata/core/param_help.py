@@ -338,8 +338,8 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Historical bars scored for anomalous return, volume, and range."
     ),
     ("forecast_generate", "method"): (
-        "Forecast method, such as theta. The default, ensemble, combines several. forecast_list_methods names all, "
-        "and forecast_backtest_run shows which one did better than the last price."
+        "Forecast method, such as theta. The default, ensemble, combines several. For volatility it is adaptive. "
+        "forecast_list_methods names all, and forecast_backtest_run shows which one did better than the last price."
     ),
     ("forecast_conformal_intervals", "method"): (
         "Forecast method whose range is checked. forecast_list_methods names all."

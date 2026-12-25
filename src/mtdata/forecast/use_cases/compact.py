@@ -22,7 +22,7 @@ from mtdata.forecast.observations import (
 )
 from mtdata.forecast.requests import ForecastGenerateRequest
 from mtdata.shared.error_envelope import build_error_payload
-from mtdata.utils.coercion import finite_real
+from mtdata.utils.coercion import finite_real, round_significant
 from mtdata.utils.freshness import format_age_seconds as _format_age_seconds
 from mtdata.utils.freshness import format_freshness_label
 from mtdata.utils.mt5 import price_digits_optional
@@ -250,12 +250,9 @@ def _round_forecast_generate_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _round_forecast_volatility_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
-    out = dict(payload)
-    for name in VOLATILITY_ESTIMATES:
-        for key, digits in ((name, 6), (f"{name}_pct", 4)):
-            if key in out:
-                out[key] = round(out[key], digits) or out[key]
-    return out
+    """Keep significant digits, because one-minute volatility starts at the fifth decimal."""
+    names = {key for name in VOLATILITY_ESTIMATES for key in (name, f"{name}_pct")}
+    return {key: round_significant(value) if key in names else value for key, value in payload.items()}
 
 
 def _forecast_vs_last_price(payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:

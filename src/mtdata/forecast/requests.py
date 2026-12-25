@@ -18,6 +18,7 @@ from ..shared.constants import (
     DEFAULT_FORECAST_METHOD,
     DEFAULT_SLIPPAGE_BPS,
     DEFAULT_SLOW_PERIOD,
+    DEFAULT_VOLATILITY_METHOD,
     MAX_HISTORY_BARS,
 )
 from ..shared.schema import (
@@ -295,7 +296,13 @@ class ForecastGenerateRequest(_PublicForecastRequest):
             "to it."
         ),
     )
-    method: str = DEFAULT_FORECAST_METHOD
+    method: Optional[str] = Field(
+        None,
+        description=(
+            f"Forecast method. By default {DEFAULT_FORECAST_METHOD}, and {DEFAULT_VOLATILITY_METHOD} for volatility. "
+            "forecast_list_methods names all."
+        ),
+    )
     horizon: int = Field(
         12,
         ge=1,
@@ -1004,7 +1011,7 @@ class ForecastVolatilityEstimateRequest(_PublicForecastRequest):
     timeframe: TimeframeLiteral = "H1"
     horizon: int = Field(12, ge=1, le=MAX_FORECAST_HORIZON)
     method: str = Field(
-        "adaptive",
+        DEFAULT_VOLATILITY_METHOD,
         description=(
             "Volatility method. The default, adaptive, suits most uses and leaves "
             "nothing to tune. Others include har_rv, garch, ewma, yang_zhang, arima "
