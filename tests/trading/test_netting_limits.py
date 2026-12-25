@@ -126,7 +126,7 @@ def test_a_pending_order_that_turns_the_position_round_needs_margin_for_the_rest
     answer = preview(**order)
     assert (answer["preview_ok"], answer["margin_required"]) == (True, 2210.0)
     assert place(**order)["success"] is True
-    assert "covers 3.71 lots" in place(**{**order, "volume": 4.0})["remediation"]
+    assert "At most 3.71 lots fit the free margin" in place(**{**order, "volume": 4.0})["remediation"]
     limits(MIN_MARGIN_LEVEL_PCT="100")  # Without the position, 3 lots need more than there is.
     assert "the margin level is 90.5%" in place(**order)["error"]
 
