@@ -65,6 +65,7 @@ def test_a_default_that_was_cut_says_how_many_days_it_covers(market):
     answer = _ask("BTCUSD", timeframe="M1")
     assert answer["bars"] == 20_000
     assert "The default of 20,000 M1 bars covers 15 trading days." in texts(answer)
+    assert "covers 15 trading days." in texts(_ask("BTCUSD", timeframe="M1", day_of_week="Mon"))  # Two of them are Mondays.
 
 
 def test_a_start_alone_means_until_now(pair):

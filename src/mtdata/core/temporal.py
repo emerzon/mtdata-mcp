@@ -403,18 +403,18 @@ def temporal_analyze(
         spread_can_hide = calendar == "fx" and request.seconds <= 3_600 and not bars.get(
             "spread_pct", bars["near_wide_spread"],
         ).any()
+        warnings = [
+            *frame.attrs.get("warnings", ()),
+            *_window_warnings(
+                request, timeframe, len(bars), bars["day"].nunique(), lookback=lookback, start=start, end=end,
+            ),
+        ]
         bars = _filtered(bars, request)
         if bars.empty:
             return _refuse(
                 f"{name} has no closed {timeframe} bars that match. Widen the window or the filters.", "insufficient_data",
             )
 
-        warnings = [
-            *frame.attrs.get("warnings", ()),
-            *_window_warnings(
-                request, timeframe, len(frame) - first, bars["day"].nunique(), lookback=lookback, start=start, end=end,
-            ),
-        ]
         dimensions = request.dimensions
         if len(dimensions) > 1 and bars.groupby("month")["year"].nunique().min() < MIN_YEARS:
             dimensions.remove("month")
