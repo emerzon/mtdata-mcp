@@ -23,6 +23,7 @@ from tests.trading.ideas._market import add_bars
 PROMPTS = Path(__file__).resolve().parents[2] / "prompts"
 
 NAMES = [path.stem for path in sorted(PROMPTS.glob("*.md"))]
+BLOCK = re.compile(r"```\w*\n(.*?)```", re.S)
 # What the words in capitals stand for, on the broker below. A prompt may not use others without a word.
 VALUES = {
     "SYMBOL": "EURUSD", "HIGHER_TF": "H4", "PRIMARY_TF": "H1", "EXECUTION_TF": "M15", "TRADING_MODE": "intraday",
@@ -75,8 +76,7 @@ def code_in(name: str) -> list[str]:
     """The pieces of code in a prompt, blocks first, with real values for its parameters."""
     text = (PROMPTS / f"{name}.md").read_text(encoding="utf-8")
     text = text.replace("{{SYMBOL}}", "EURUSD").replace("{{MAX_TOTAL_LOTS}}", "1")
-    block = re.compile(r"```\w*\n(.*?)```", re.S)
-    return [*block.findall(text), *re.findall(r"`([^`]+)`", block.sub("", text))]
+    return [*BLOCK.findall(text), *re.findall(r"`([^`]+)`", BLOCK.sub("", text))]
 
 
 def value_of(code: ast.expr) -> Any:
@@ -104,7 +104,8 @@ def calls_in(name: str) -> list[tuple[str, dict[str, Any]]]:
                 tool, given = "trade_place", {key.value: value for key, value in zip(node.keys, node.values)}
             elif isinstance(node, ast.Name) and node.id in schemas:
                 tool, given = node.id, {}
-            else:
+            else:  # Of all calls, only those of an indicator have no names, as in rsi(14).
+                assert not isinstance(node, ast.Call) or node.args and not node.keywords, f"{name}: no tool for {code}"
                 continue
             values = {key: value_of(value) for key, value in given.items()}
             symbol = {"symbol": "EURUSD"} if "symbol" in schemas[tool].get("required", ()) else {}
@@ -219,6 +220,13 @@ def test_an_agent_finds_every_field_that_its_prompt_names(name):
     guides = " ".join(path.read_text(encoding="utf-8") for path in PROMPTS.parent.glob("docs/**/*.md"))
     explained = {word for code in re.findall(r"`([^`\n]+)`", guides) for word in re.findall(r"[\w.]+", code)}
     assert unknown - explained - {part for word in explained for part in word.split(".")} == set()
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_every_name_in_a_prompt_is_marked_as_code(name):
+    """The other tests look at nothing else."""
+    text = BLOCK.sub("", (PROMPTS / f"{name}.md").read_text(encoding="utf-8"))
+    assert re.findall(r"\b[a-z]+_\w+", re.sub(r"`[^`]+`", "", text)) == []
 
 
 @pytest.mark.parametrize("name", NAMES)
