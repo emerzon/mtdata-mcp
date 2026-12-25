@@ -323,8 +323,8 @@ class MT5Adapter:
         while True:
             attempt += 1
             _known_clock(self._module(), symbol)  # This can take seconds, in which others may use the terminal.
+            _enforce_read_spacing()
             with _mt5_lock:
-                _enforce_read_spacing()
                 rows = self._copy(method_name, symbol, arguments, until)
                 if rows is not None:
                     return rows
@@ -1258,16 +1258,20 @@ _READ_RETRY_DELAY = 0.5
 # 0.05 s let a scan see only 600 symbols in 30 s.
 _MT5_READ_MIN_SPACING = 0.01
 _mt5_last_read_ts: float = 0.0  # monotonic timestamp of last read call
+_spacing_lock = threading.Lock()
 
 
 def _enforce_read_spacing() -> None:
-    """Sleep if needed to honour minimum spacing between MT5 read calls."""
+    """Sleep if needed to honour minimum spacing between MT5 read calls.
+
+    Call it without ``_mt5_lock``. During the pause others may use the terminal, orders above all.
+    """
     global _mt5_last_read_ts
-    now = time.monotonic()
-    gap = _MT5_READ_MIN_SPACING - (now - _mt5_last_read_ts)
-    if gap > 0:
-        time.sleep(gap)
-    _mt5_last_read_ts = time.monotonic()
+    with _spacing_lock:
+        gap = _MT5_READ_MIN_SPACING - (time.monotonic() - _mt5_last_read_ts)
+        if gap > 0:
+            time.sleep(gap)
+        _mt5_last_read_ts = time.monotonic()
 
 
 def _terminal_was_unreachable(error_code: Optional[int]) -> bool:
