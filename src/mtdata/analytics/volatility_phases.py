@@ -14,7 +14,6 @@ from typing import Any, NamedTuple, Optional
 
 import numpy as np
 import pandas as pd
-from scipy.special import softmax
 
 from ..forecast.monte_carlo import fit_gaussian_hmm_1d
 from .rolling_features import extract_rolling_features
@@ -105,12 +104,12 @@ def mixture(returns: np.ndarray, most: int, together: int = 1) -> Phases:
     One return says little about its kind, because many moves are small in volatile times, too. So the last ``together``
     returns are judged as one. A label that waited for as many volatile ones in a row was "calm" in 96 to 100% of the
     stored M5 to H1 windows, and in a third of them the last 20 bars were more volatile than two thirds of the others.
+    It gives no probabilities. They would be close to 0 or 1, as if all of these returns had to be of one kind.
     """
     best = min((_mixture(returns, count) for count in range(1, most + 1)), key=lambda fit: fit.bic)
     usual = np.log(best.shares)
     evidence = pd.DataFrame(np.log(np.maximum(best.likely, 1e-12)) - usual).rolling(together, min_periods=1).sum()
-    likely = softmax(evidence.to_numpy() + usual, axis=1)
-    return Phases(best.sizes, likely.argmax(axis=1), likely)
+    return Phases(best.sizes, (evidence.to_numpy() + usual).argmax(axis=1))
 
 
 class _Mixture(NamedTuple):

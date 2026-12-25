@@ -108,7 +108,6 @@ def test_the_last_returns_are_judged_together():
     returns, state = market()
     alone, together = phases.mixture(returns, 2), phases.mixture(returns, 2, 8)
     assert np.mean(together.state == state) > 0.9 > np.mean(alone.state == state)
-    np.testing.assert_allclose(together.likely.sum(axis=1), 1)
 
 
 @pytest.mark.parametrize("bars", [12, 20])

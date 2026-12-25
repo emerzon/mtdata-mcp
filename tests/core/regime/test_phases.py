@@ -115,7 +115,6 @@ def test_gmm_recognizes_volatile_phases(timeframe, wait):
     answer = market.ask("gmm", lookback=660, detail="full", include_series=True)
     assert answer["params_used"]["min_regime_bars"] == wait
     assert answer["current_regime"]["label"] == "volatile"
-    assert answer["current_regime"]["volatile_probability"] > 0.9
     found = np.array(answer["series"]["state"]) == "volatile"
     assert np.mean(found == (market.sizes == 4e-3)) > 0.9
 
