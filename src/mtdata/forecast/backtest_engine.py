@@ -18,7 +18,12 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
-from ..services.data_service import NoHistory, history_with_warmup, too_many_bars
+from ..services.data_service import (
+    NoHistory,
+    history_with_warmup,
+    note_late_start,
+    too_many_bars,
+)
 from ..services.data_service.query import _parse_fetch_datetime_arg
 from ..shared.constants import (
     LONGEST_CLOSURE_SECONDS,
@@ -275,6 +280,7 @@ def _load_history(setup: BacktestSetup, training: int) -> History:
             count = ((setup.steps or setup.default_steps) - 1) * (setup.spacing or most) + horizon
             bars, first = history_with_warmup(fetch, count, training, start=setup.start, end=setup.end)
             _note_the_start(bars, first < training)
+            note_late_start(bars, setup.start, setup.timeframe)
     except (NoHistory, RuntimeError) as exc:
         raise BacktestRefused({"error": str(exc), "error_code": "history_unavailable"}) from exc
 

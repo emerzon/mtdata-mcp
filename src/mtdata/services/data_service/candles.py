@@ -21,6 +21,7 @@ from ...shared.constants import (
     DEFAULT_ROW_LIMIT,
     HISTORY_SYNC_POLL,
     HISTORY_SYNC_TIMEOUT,
+    LONGEST_CLOSURE_SECONDS,
     MAX_BARS_PER_READ,
     MAX_HISTORY_BARS,
     SANITY_BARS_TOLERANCE,
@@ -1584,6 +1585,17 @@ def history_with_warmup(
         **attrs, "warnings": list(dict.fromkeys(notes)), "invalid_candle_epochs": tuple(dict.fromkeys(rejected)),
     }
     return joined, len(earlier)
+
+
+def note_late_start(bars: pd.DataFrame, start: Optional[str], timeframe: str) -> None:
+    """Add a warning to the bars of a test if the broker has none from the beginning of its period."""
+    wanted = _parse_fetch_datetime_arg(start, timeframe=timeframe)[0] if start and len(bars) else None
+    if wanted is None:
+        return
+    first = float(bars["time"].iloc[0])
+    if first > wanted.timestamp() + max(LONGEST_CLOSURE_SECONDS, 2 * TIMEFRAME_SECONDS[timeframe]):
+        text = f"The broker's first bar is from {format_epoch_utc(first)[:10]}, so the test does not begin on {wanted:%Y-%m-%d}."
+        bars.attrs["warnings"] = [*bars.attrs.get("warnings", ()), text]
 
 
 def fetch_history_frame(  # noqa: C901

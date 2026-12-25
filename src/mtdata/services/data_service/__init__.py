@@ -6,6 +6,7 @@ from .candles import (
     fetch_candles,
     fetch_history_frame,
     history_with_warmup,
+    note_late_start,
     too_many_bars,
 )
 from .ticks import (
@@ -31,6 +32,7 @@ __all__ = [
     "fetch_tick_frame",
     "fetch_ticks",
     "history_with_warmup",
+    "note_late_start",
     "newest_ticks",
     "read_ticks",
     "tick_array",

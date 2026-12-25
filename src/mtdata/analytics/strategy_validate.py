@@ -419,22 +419,28 @@ def validate_strategies(request: StrategyValidateRequest, gateway: Any) -> Dict[
     error = _symbol_error(request, gateway) or _barrier_error(request)
     if error is not None:
         return error
-    df, warmup = _rates_with_warmup(
-        gateway,
-        request.symbol,
-        request.timeframe,
-        request.lookback,
-        max(_warmup_bars(candidate, request.timeframe) for candidate in request.candidates),
-        start=request.start,
-        end=request.end,
-    )
-    if len(df) - warmup < _MIN_BARS:
+    try:
+        df, warmup = _rates_with_warmup(
+            gateway,
+            request.symbol,
+            request.timeframe,
+            request.lookback,
+            # The close before the first evaluated bar decides the first trade.
+            max(1, *(_warmup_bars(candidate, request.timeframe) for candidate in request.candidates)),
+            start=request.start,
+            end=request.end,
+        )
+    except RuntimeError as exc:
+        return {"success": False, "error": str(exc), "error_code": "history_unavailable"}
+    if (found := len(df) - warmup) < _MIN_BARS:
         return {
             "success": False,
-            "error": f"At least {_MIN_BARS} completed bars are required.",
+            "error": f"Only {found} complete bars can be tested, and at least {_MIN_BARS} are needed.",
             "error_code": "insufficient_data",
+            "bars_available": found,
+            "bars_required": _MIN_BARS,
+            "remediation": "Choose a longer period or a shorter timeframe.",
         }
-    # The close before the first evaluated bar decides the first trade.
     signals = _signals(df, request, max(warmup - 1, 0))
     first_signal = max([
         max(warmup - 1, 0),

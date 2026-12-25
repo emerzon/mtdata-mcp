@@ -46,7 +46,11 @@ from mtdata.utils.coercion import (
     parse_mt5_uint64,
 )
 from mtdata.utils.time import MAX_TRADING_MINUTES_BACK, lies_in_the_future
-from mtdata.utils.utils import _parse_end_datetime, _parse_start_datetime
+from mtdata.utils.utils import (
+    _parse_end_datetime,
+    _parse_start_datetime,
+    validate_historical_range,
+)
 
 
 def _require_finite_real(value: Any) -> float:
@@ -405,7 +409,8 @@ class StrategyValidateRequest(BaseModel):
 
     @model_validator(mode="after")
     def _window(self) -> "StrategyValidateRequest":
-        _validate_ordered_utc_window(self.start, self.end, allow_open=True)
+        if problem := validate_historical_range(self.start, self.end):
+            raise ValueError(problem["error"])
         if self.strategy is not None and self.candidates:
             raise ValueError("strategy and candidates cannot be combined")
         if self.strategy is not None:

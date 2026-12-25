@@ -6,9 +6,14 @@ import pytest
 
 from mtdata.analytics import strategy_validate as engine
 from mtdata.analytics.requests import StrategyValidateRequest
+from mtdata.analytics.strategy_backtest import strategy_backtest
 from mtdata.analytics.strategy_signals import StrategyRules
 from mtdata.analytics.strategy_validate import validate_strategies
 from mtdata.analytics.trade_performance import judge_trades
+from mtdata.forecast import backtest_engine
+from mtdata.forecast.backtest import forecast_backtest
+from mtdata.forecast.requests import StrategyBacktestRequest
+from mtdata.services.data_service import fetch_history_frame
 from mtdata.utils.strategy_execution import reversal_trades
 
 from ._broker import MONDAY, Broker, bars_from, random_walk
@@ -315,6 +320,44 @@ def test_a_short_history_is_reported():
     assert "Only 380 of the 1000 requested bars were tested" in result["warnings"][0]
     failed = _run(Broker(bars_from(random_walk(150))), lookback=200)
     assert failed["error_code"] == "insufficient_data"
+    assert (failed["bars_available"], failed["bars_required"]) == (150, 200)
+    assert failed["error"].startswith("Only 150 complete bars can be tested")
+
+
+class _Unanswered(Broker):
+    """A terminal that does not answer, as while it downloads old bars."""
+
+    def copy_rates_from(self, *_request):
+        return None
+
+    copy_rates_range = copy_rates_from_pos = copy_rates_from
+
+
+@pytest.mark.parametrize("period", [{}, {"start": "2024-01-10"}])
+def test_history_that_cannot_be_loaded_is_reported_like_in_a_backtest(period):
+    broker = _Unanswered(bars_from(random_walk(400)))
+    validated = _run(broker, **period)
+    backtest = strategy_backtest(StrategyBacktestRequest(symbol="TEST", **period), broker)
+    assert validated == backtest
+    assert validated["error_code"] == "history_unavailable" and "Failed to get candle history" in validated["error"]
+
+
+def test_a_period_that_begins_before_the_first_bar_is_named(monkeypatch):
+    """A test since 2020 on bars since 2024 looked like years of evidence."""
+    broker = Broker(bars_from(random_walk(900)), spread_bps=1.0)
+    note = "The broker's first bar is from 2024-01-01, so the test does not begin on 2020-05-01."
+    monkeypatch.setattr(backtest_engine, "_fetch_history", lambda *request, **bounds: fetch_history_frame(*request, gateway=broker, **bounds))
+
+    def notes(start):
+        return [
+            _run(broker, start=start).get("warnings", []),
+            strategy_backtest(StrategyBacktestRequest(symbol="TEST", commission_bps_per_side=0.0, start=start), broker).get("warnings", []),
+            forecast_backtest("TEST", methods=["naive", "drift"], start=start, gateway=broker, commission_bps_per_side=0.0).get("warnings", []),
+        ]
+
+    assert [found[0] for found in notes("2020-05-01")] == [note] * 3
+    # Markets close for some days around New Year.
+    assert not [text for found in notes("2023-12-24") for text in found if "first bar" in text]
 
 
 def test_without_a_known_spread_there_is_no_result():
