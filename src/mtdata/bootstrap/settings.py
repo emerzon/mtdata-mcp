@@ -240,12 +240,20 @@ def _env_offset_minutes() -> int:
 
 
 def _broken_order_lines(path: Path) -> dict[str, str]:
-    """Lines of a settings file that name a setting for orders, but have no "=", such as MTDATA_TRADE_MAX_VOLUME 0.5."""
+    """Lines of a settings file that name a setting for orders, but do not set it.
+
+    Some have no "=", such as MTDATA_TRADE_MAX_VOLUME 0.5. Others stand below a quote that is not closed, perhaps that of
+    the password. So each line is returned alone, without those above it.
+    """
     from dotenv.parser import parse_stream
 
     with path.open(encoding="utf-8") as stream:
-        broken = [line.original.string.strip() for line in parse_stream(stream) if line.error or line.key and line.value is None]
-    return {found[0]: text for text in broken if not text.startswith("#") and (found := ORDER_SETTING.search(text))}
+        broken = [
+            part.original.string for part in parse_stream(stream)
+            if part.error or part.key and (part.value is None or "\n" in part.value)
+        ]
+    lines = [line.strip() for text in broken for line in text.splitlines()]
+    return {found[0]: line for line in lines if not line.startswith("#") and (found := ORDER_SETTING.search(line))}
 
 
 class TradeGuardrailsRuntimeConfig:
@@ -325,7 +333,10 @@ def load_environment(*, force: bool = False) -> bool:
                 guardrails_obj.activate_fail_closed(str(exc))
             for name, line in broken.items():
                 if name in ORDER_SETTINGS:
-                    guardrails_obj.activate_fail_closed(f"The line {line!r} in {env_path} cannot be read. Write {name}=VALUE.")
+                    quotes = ", and close every open quote in or above this line" if "=" in line else ""
+                    guardrails_obj.activate_fail_closed(
+                        f"The line {line!r} in {env_path} cannot be read. Write {name}=VALUE{quotes}."
+                    )
                 else:
                     guardrails_obj.wrong_names.append(describe_wrong_name(name))
             for text in guardrails_obj.wrong_names:

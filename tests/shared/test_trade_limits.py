@@ -52,6 +52,13 @@ def test_a_value_that_cannot_be_read_is_named(settings, name, value, reason):
         read_trade_limits()
 
 
+def test_a_value_of_several_lines_is_not_shown(settings):
+    """If its quote is not closed, a limit holds the next lines of the settings file, perhaps the one with the password."""
+    settings(ALLOWED_SYMBOLS="EURUSD\nMT5_PASSWORD=my-secret\nMT5_SERVER=Demo")
+    with pytest.raises(ValueError, match="^MTDATA_TRADE_ALLOWED_SYMBOLS has more than one line. Close its quote.$"):
+        read_trade_limits()
+
+
 @pytest.mark.parametrize("name, value, field, read", [
     ("MTDATA_TRADING_ENABLED", "1 ", "trading_enabled", True), ("MTDATA_TRADING_ENABLED", " off ", "trading_enabled", False),
     ("SAFETY_REDUCE_ONLY", "true ", "safety_reduce_only", True), ("SAFETY_MAX_DEVIATION", " 10 ", "safety_max_deviation", 10),

@@ -92,6 +92,17 @@ def test_a_line_without_an_equals_sign_blocks_orders_and_is_named(env_file, monk
     assert terminal.sent == []
 
 
+@pytest.mark.parametrize("next_quote", ['MTDATA_NOTE="hello"', 'MTDATA_NOTE=hello"', '# say "yes"'])
+def test_an_open_quote_neither_hides_a_limit_nor_shows_the_password(env_file, caplog, next_quote):
+    """The message about the limit held all lines from the open quote on. Previews and trade_account_info show it, too."""
+    env_file(f'MT5_PASSWORD="my-secret\nMTDATA_TRADE_MAX_VOLUME=0.05\n{next_quote}\n')
+
+    problem = trade_guardrails_config.problem
+    assert trade_guardrails_config.trading_enabled is False
+    assert "The line 'MTDATA_TRADE_MAX_VOLUME=0.05' in " in problem and "close every open quote in or above this line" in problem
+    assert problem in caplog.text and "my-secret" not in caplog.text
+
+
 def test_a_line_that_cannot_be_read_does_not_matter_if_the_process_has_the_value(env_file, monkeypatch):
     monkeypatch.setenv("MTDATA_TRADE_MAX_VOLUME", "0.05")
     env_file("MTDATA_TRADE_MAX_VOLUME 0.5\n# MTDATA_TRADING_ENABLED 0\nOTHER 1\n")

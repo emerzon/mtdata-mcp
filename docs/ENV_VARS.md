@@ -32,7 +32,8 @@ never replaced silently where money depends on it. With a wrong account number,
 time zone, or offset, programs stop and name the variable. A trade limit or an
 `MTDATA_ORDER_MAGIC` that cannot be read, or is negative, blocks all new orders,
 and `trade_account_info` and trade previews say which one it is. That includes a
-line without `=` in the file. You can still close positions then.
+line without `=` in the file, and one below a quote that is not closed. You can
+still close positions then.
 
 A name for orders that mtdata does not know, such as `MTDATA_TRADE_MAX_LOTS`, has
 no effect. The log, `trade_account_info`, and every order preview point it out.

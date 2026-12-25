@@ -110,6 +110,10 @@ def read_trade_limits() -> TradeLimits:
     if not os.environ.get(_SWITCH, "1").strip():
         raise ValueError(f"{_SWITCH} is blank. Set 1 to allow orders or 0 to block them, or remove it.")
     given = [name for name, value in sorted(os.environ.items()) if value.strip() and ORDER_SETTING.fullmatch(name)]
+    for name in given:
+        # What follows an open quote can be the password, so the value is not shown.
+        if name in ORDER_SETTINGS and "\n" in os.environ[name].strip():
+            raise ValueError(f"{name} has more than one line. Close its quote.")
     wrong = [name for name in given if name in _OLD_NAMES or name not in ORDER_SETTINGS]
     try:
         return TradeLimits(problem=None, wrong_names=[describe_wrong_name(name) for name in wrong])
