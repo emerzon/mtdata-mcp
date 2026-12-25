@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from functools import lru_cache, partial
-from typing import Annotated, Any, Dict, Literal, Optional, Sequence
+from typing import Annotated, Any, Dict, Literal, Mapping, Optional, Sequence
 from urllib.parse import urlsplit
 
 from anyio import CapacityLimiter, to_thread
@@ -312,6 +312,16 @@ def _require_bearer_token(
             "loopback access are not enough for this."
         ),
     )
+
+
+def _require_token_to_store(
+    arguments: Mapping[str, Any], credentials: Optional[HTTPAuthorizationCredentials], *, operation: str
+) -> None:
+    """A forecast that trains its model in the background, or keeps it, does the same as forecast_train."""
+    if parse_bool_like(arguments.get("async_mode") or False) is not False:
+        _require_bearer_token("async_mode=true", credentials, operation=operation)
+    if str(arguments.get("model_cache") or "").strip().lower() == "reuse":
+        _require_bearer_token("model_cache=reuse", credentials, operation=operation)
 
 
 try:
@@ -671,8 +681,7 @@ def get_tick(
 def post_forecast_price(
     body: ForecastGenerateRequest, credentials: BearerCredentials = None
 ) -> Dict[str, Any] | SafeJSONResponse:
-    if body.async_mode:
-        _require_bearer_token("async_mode=true", credentials, operation="post_forecast_price")
+    _require_token_to_store(vars(body), credentials, operation="post_forecast_price")
     result = require_success(_run_forecast_generate_impl(body), operation="post_forecast_price")
     if body.async_mode and result.get("task_id") and result.get("status") in {"pending", "running"}:
         return SafeJSONResponse(status_code=202, content=result)
@@ -765,9 +774,7 @@ async def invoke_tool(
     name = tool_name.strip()
     if name in MUTATING_TOOLS:
         _require_bearer_token(name, credentials, operation=name)
-    # A forecast that trains its model in the background does the same as forecast_train.
-    if parse_bool_like(body.arguments.get("async_mode") or False) is not False:
-        _require_bearer_token("async_mode=true", credentials, operation=name)
+    _require_token_to_store(body.arguments, credentials, operation=name)
     call = partial(
         _invoke_tool_for_webapi, name, arguments=body.arguments, confirm=bool(body.confirm), idempotency_key=idempotency_key,
     )

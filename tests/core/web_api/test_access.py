@@ -115,32 +115,35 @@ def test_a_request_that_says_that_it_is_too_long_is_not_read(client):
 
 
 @pytest.mark.parametrize("path", ["/forecast/price", "/tools/forecast_generate/invoke"])
-def test_a_training_in_the_background_needs_the_token(client, configure, monkeypatch, path):
-    """forecast_train was refused without a token, but both forecast routes started the same training."""
+@pytest.mark.parametrize("name, stores, leaves_alone", [
+    ("async_mode", [True, "yes", 1], False), ("model_cache", ["reuse"], "use_existing"),
+])
+def test_a_forecast_that_stores_a_model_needs_the_token(client, configure, monkeypatch, path, name, stores, leaves_alone):
+    """forecast_train was refused without a token, but both forecast routes stored the same models."""
     started = []
 
     def forecast(request: ForecastGenerateRequest):
-        started.append(request.async_mode)
+        started.append(getattr(request, name))
         return {"success": True, "status": "pending", "task_id": "t1"}
 
     monkeypatch.setattr(web_api, "_forecast_generate_tool", forecast)
     monkeypatch.setattr(web_api_tools, "get_tool_functions", lambda: {"forecast_generate": forecast})
 
-    def ask(async_mode, **headers):
-        body = {"symbol": "BTCUSD", "method": "mlf_rf", "async_mode": async_mode}
+    def ask(value, **headers):
+        body = {"symbol": "BTCUSD", "method": "mlf_rf", name: value}
         return client.post(f"/api/v1{path}", json={"arguments": body} if "tools" in path else body, headers=headers)
 
-    refused = ask(True)
+    refused = ask(stores[0])
     assert (refused.status_code, refused.json()["error_code"]) == (503, "web_api_mutation_auth_not_configured")
     configure(auth_token="secret")
-    for wanted in (True, "yes", 1):
+    for wanted in stores:
         refused = ask(wanted, **{"X-API-Key": "secret"})
         assert (refused.status_code, refused.json()["error_code"]) == (401, "web_api_mutation_auth_required")
     assert started == []
-    assert ask(True, Authorization="Bearer secret").status_code in (200, 202)
+    assert ask(stores[0], Authorization="Bearer secret").status_code in (200, 202)
     # Other forecasts stay free for all who may read.
-    assert ask(False, **{"X-API-Key": "secret"}).status_code == 200
-    assert started == [True, False]
+    assert ask(leaves_alone, **{"X-API-Key": "secret"}).status_code == 200
+    assert started == [stores[0], leaves_alone]
 
 
 @pytest.mark.parametrize("token", ["abc", "replace-with-a-long-random-secret", "x" * 24])

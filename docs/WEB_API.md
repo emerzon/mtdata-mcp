@@ -54,10 +54,11 @@ routes and invoke read-only tools without a token. Every invocation of a
 mutation-capable tool requires a configured `WEBAPI_AUTH_TOKEN` and a matching
 `Authorization: Bearer <token>` header, including `dry_run=true` previews.
 Loopback location, `X-API-Key`, and `"confirm": true` do not replace that
-credential. The same holds for a forecast with `async_mode=true`, because it
-trains a model in the background like `forecast_train`. Other forecasts need no
-token, also if `model_cache=reuse` keeps the model that they train in the
-[model store](FORECAST.md#background-training--model-store) for later requests.
+credential. The same holds for a forecast with `async_mode=true`, which trains a
+model in the background like `forecast_train`, and with `model_cache=reuse`,
+which keeps the model that it trains in the
+[model store](FORECAST.md#background-training--model-store). Other forecasts need
+no token.
 
 While no token is configured, the API answers only requests that name this computer:
 `localhost`, `127.0.0.1`, or `[::1]`, on any port. A website that you open
@@ -433,6 +434,8 @@ Generate price forecasts.
   The tool `forecast_task_wait` then returns the forecast as `forecast_answer`.
   If the same model is being trained already, you get the task of the earlier
   request.
+- `model_cache=reuse` keeps the model that it trains for later requests. It needs the
+  token as a Bearer header, too.
 - `model_id` reuses a compatible stored artifact instead of training a new
   one. Use `detail=full` when you need model and runtime diagnostics.
 
