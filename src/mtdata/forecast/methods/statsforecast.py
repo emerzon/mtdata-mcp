@@ -228,15 +228,17 @@ def _season_lengths(given: Any) -> List[int]:
 
 
 def _uses_its_season(fitted: Any) -> bool:
-    """ETS, ARIMA and CES can leave out the season that they were given, but keep its length as a setting."""
+    """Many models can leave out the season that they were given, but keep its length as a setting."""
     models = getattr(fitted, "fitted_", None)
     found = {} if models is None else getattr(models[0, 0], "model_", None)
     found = found if isinstance(found, dict) else {}
-    if "components" in found:  # error, trend, season
+    if "components" in found:  # ETS: error, trend, season
         return found["components"][2] != "N"
-    if "arma" in found:  # p, q, P, Q, season, d, D
+    if "arma" in found:  # ARIMA: p, q, P, Q, season, d, D
         return any(found["arma"][index] for index in (2, 3, 6))
-    return found.get("seasontype") != "N"
+    if "modeltype" in found:  # Theta
+        return "decompose" in found
+    return found.get("seasontype") != "N"  # CES
 
 
 def _settings_used(fitted: Any, params: Dict[str, Any]) -> Dict[str, Any]:

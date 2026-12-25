@@ -91,11 +91,12 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 | `ets_arima.py` | 451 | ETS, ARIMA, auto-ARIMA | forecast-classical |
 | `statsforecast.py` | — | StatsForecast wrappers | forecast-classical |
 | `sktime.py` | — | sktime model wrappers | forecast-classical |
-| `mlforecast.py` | — | LightGBM via mlforecast | forecast-classical |
+| `mlforecast.py` | — | Ridge, trees and other regressors that learn from past bars | forecast-classical |
 | `neural.py` | — | Neural network models. Reported as not available, see `UNAVAILABLE_REASON` | — |
 | `pretrained.py` | — | Chronos, TimesFM, Timestral: one base class and a thin adapter per library | forecast-foundation, forecast-timesfm |
 | `analog.py` | — | Analog/pattern-matching forecast | core |
-| `monte_carlo.py` | — | MC-specific forecast method | core |
+| `monte_carlo.py` | — | Random walk (`mc_gbm`) and market phases (`hmm_mc`), both without simulated paths | core |
+| `ensemble.py` | — | Average of several methods, each with the history that it uses alone | core |
 
 ## HOW TO ADD A FORECAST METHOD
 
