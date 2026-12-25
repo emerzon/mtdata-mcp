@@ -65,7 +65,7 @@ FILTERS: Dict[str, Filter] = {
     "gaussian": Filter("Average around each bar, weighted by a bell curve.", {
         "sigma": (2.0, "Width of the bell in bars."),
         "truncate": (4.0, "The bell ends after this many times sigma."),
-        "mode": ("nearest", "How the data go on beyond both ends. nearest repeats the last value."),
+        "mode": ("nearest", "How the data go on beyond both ends: nearest repeats the last value, constant adds zeros, wrap takes the other end."),
     }, causal=False),
     "hampel": Filter("Hampel filter: replaces spikes with the median and leaves all other prices alone.", {
         "window": (7, "Number of bars in the median."),
@@ -105,7 +105,7 @@ FILTERS: Dict[str, Filter] = {
     "savgol": Filter("Savitzky-Golay: fits a curve to each window and takes its value.", {
         "window": (11, "Number of bars in each fit."),
         "polyorder": (2, "Shape of the curve: 1 is a straight line, 2 a parabola. Higher follows turns more closely."),
-        "mode": ("interp", "Treatment of both ends with zero_phase. interp reads the curve of the last full window."),
+        "mode": ("interp", "Both ends with zero_phase: interp reads the last full curve. constant adds zeros there, and wrap takes the other end."),
     }),
     "sma": Filter("Simple moving average: the mean of a window.", {
         "window": (10, "Number of bars."),

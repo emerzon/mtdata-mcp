@@ -281,6 +281,7 @@ def consume_denoise_warnings(df: pd.DataFrame) -> List[str]:
 
 
 def _known_filter(method: str) -> Filter:
+    """The entry of a filter in the catalog. A ValueError names the replacement if it was removed."""
     if method not in FILTERS:
         raise ValueError(removed_filter_text(method) or (
             f"Unknown denoise method '{method}'. Available methods: {', '.join(sorted(list_filters()))}."
