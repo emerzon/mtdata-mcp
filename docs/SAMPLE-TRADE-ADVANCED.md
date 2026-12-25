@@ -68,9 +68,9 @@ Measure recent moves with M5 bars, then forecast the next 12 hours.
 mtdata-cli forecast_volatility_estimate EURUSD --timeframe H1 --horizon 12 --method har_rv --json
 ```
 
-- Extract `volatility_per_bar` (per-bar sigma) and `volatility_horizon` (k-bar sigma).
+- `expected_move` is the usual size of the move over these 12 hours, in units of the price.
 - Compare it with the default method (omit `--method`). If the two differ by much, use the larger one for stops.
-- Risk budget: set per‑trade risk ≤ min(0.7× daily VaR, fixed cap). Use σ to set realistic TP/SL and lot size.
+- Risk budget: set per‑trade risk ≤ min(0.7× daily VaR, fixed cap). Use `expected_move` to set realistic TP/SL and lot size.
 
 ---
 

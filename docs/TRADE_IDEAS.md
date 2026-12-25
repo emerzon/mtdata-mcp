@@ -95,6 +95,7 @@ timestamped forecast points.
 | `suggested_direction` | Forecast-based hint; may differ from `direction` |
 | `forecast.forecast_vs_last_price` | Change until the horizon, and whether the range confirms a direction |
 | `forecast.forecast_vs_live_quote` | Range at the last bar compared with the current bid and ask |
+| `volatility.expected_move` | Usual size of the move until the horizon, in units of the price ([what it means](forecast/VOLATILITY.md#read-the-answer)) |
 | `actionability` | Always `preview_only` or `research`. Never live. |
 | `idea_eligible` / `overall_gate_status` | Aggregate strategy and operational gate decision; only `true` / `pass` permits a preview-eligible idea |
 | `gates` | `pass` / `fail` / `skip` for quote, session, forecast, barriers, SL/TP, sizing, preview |

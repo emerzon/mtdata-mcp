@@ -446,8 +446,12 @@ Generate volatility forecasts.
 }
 ```
 
-Use `as_of` or a `start` / `end` range, not both. `detail=full` includes the
-richer volatility diagnostics supported by the selected method. `proxy` applies to
+The answer starts with `expected_move`, the usual size of the move over the horizon in
+units of the price. `volatility_horizon` is the same as a fraction of `last_price`.
+`detail=standard` adds the bars behind the estimate and the yearly scaling, and
+`detail=full` also the settings and diagnostics of the method.
+
+Use `as_of` or a `start` / `end` range, not both. `proxy` applies to
 `arima`, `sarima`, `ets` and `theta` only, and is `abs_return` unless you set it.
 
 #### `GET /api/tools`

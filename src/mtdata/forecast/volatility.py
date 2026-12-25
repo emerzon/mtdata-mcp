@@ -33,7 +33,7 @@ from ..shared.validators import (
     unsupported_timeframe_seconds_error,
 )
 from ..utils.bar_completion import closed_bar_count
-from ..utils.coercion import exact_integer, finite_real
+from ..utils.coercion import exact_integer, finite_real, round_significant
 from ..utils.denoise import apply_denoise, effective_denoise_base_col
 from ..utils.denoise import normalize_denoise_spec as _normalize_denoise_spec
 from ..utils.freshness import completed_bar_freshness_fields
@@ -488,7 +488,7 @@ def _short_history(request: _Request, needed: int, available: int, remedy: str) 
         f"{request.method} needs at least {needed} returns, but only {available} are available. {remedy}",
         "insufficient_history",
         details={
-            "method": request.method, "parameter": "lookback",
+            "method": request.method, "parameter": "days" if request.method == "har_rv" else "lookback",
             "returns_used": int(available), "required_minimum_returns": int(needed),
         },
         remediation=remedy,
@@ -1203,11 +1203,21 @@ def _next_volatility_times_on_grid(
 
 
 _VALUES = ("volatility_per_bar", "volatility_annualized", "volatility_horizon", "volatility_horizon_annualized")
+# What the answer starts with.
+_FIRST = (
+    "success", "symbol", "timeframe", "method", "proxy", "horizon", "expected_move", "last_price", "volatility_horizon",
+    "volatility_horizon_pct", "volatility_per_bar", "volatility_annualized", "forecast_window", "data_as_of",
+)
+_NOT_IN_SHORT = (
+    "annualization_basis", "annualization_formula", "bars_per_year", "data_window", "last_bar_open",
+    "last_observation_close_time", "volatility_horizon_annualized", "volatility_measure", "volatility_unit",
+)
 _ONLY_IN_FULL = (
     "denoise_used", "denoise_application", "fit_diagnostics", "input_evidence", "params_explained", "params_used",
     "volatility_interpretation",
 )
 _INTERPRETATION = {
+    "expected_move": "volatility_horizon in the units of the price: last_price * volatility_horizon.",
     "volatility_per_bar": "Expected size of an average move over one bar of the horizon (one standard deviation).",
     "volatility_horizon": "Expected size of the move over the whole horizon (one standard deviation).",
     "volatility_annualized": "Yearly volatility if the market stays as volatile as it is forecast to be.",
@@ -1219,11 +1229,22 @@ _INTERPRETATION = {
 }
 
 
-def _shortened(row: Dict[str, Any], mode: str) -> Dict[str, Any]:
+def _rounded(row: Dict[str, Any], *, short: bool) -> Dict[str, Any]:
     """Round to significant digits, because one-minute volatility starts at the fifth decimal."""
-    out = {key: value for key, value in row.items() if mode != "compact" or key != "volatility_horizon_annualized"}
+    out = {key: value for key, value in row.items() if not short or key not in _NOT_IN_SHORT}
     values = {key: value for key in _VALUES if (value := finite_real(out.get(key))) is not None}
-    return {**out, **{key: float(f"{value:.6g}") for key, value in values.items()}}
+    return {**out, **{key: round_significant(value) for key, value in values.items()}}
+
+
+def _short_answer(answer: Dict[str, Any]) -> Dict[str, Any]:
+    """How far the price may move, from when to when, and what the user has to know about it."""
+    out = _rounded(answer, short=True)
+    if "forecast_window" in out:
+        out["forecast_window"] = {key: out["forecast_window"][key] for key in ("start", "end")}
+    # On daily bars, only markets that trade on weekends have something to adjust.
+    if out.get("time_of_day_adjusted") or TIMEFRAME_SECONDS.get(out["timeframe"], 0) >= _DAY:
+        out.pop("time_of_day_adjusted", None)
+    return out
 
 
 def _finalize_volatility_output(payload: Dict[str, Any], *, detail: str = "full") -> Dict[str, Any]:
@@ -1235,23 +1256,31 @@ def _finalize_volatility_output(payload: Dict[str, Any], *, detail: str = "full"
             out.pop(key, None)
     if not out.get("success"):
         return out
+    total = out["volatility_horizon"]
+    out["volatility_horizon_pct"] = round_significant(100 * total)
+    if "last_price" in out:
+        out["expected_move"] = round_significant(out["last_price"] * total, 3)
+    out = {**{key: out[key] for key in _FIRST if key in out}, **out}
+    if mode in ("compact", "summary"):
+        out = _short_answer(out)
+        if "components" in out:
+            out["components"] = [_rounded(row, short=True) for row in out["components"]]
+        return out
+
     out.setdefault("volatility_unit", "return_fraction")
     out.setdefault("volatility_measure", "standard_deviation_of_returns")
     if out.get("bars_per_year"):
         out.setdefault("annualization_formula", "volatility_per_bar * sqrt(bars_per_year)")
     if mode != "full":
-        out = _shortened(out, mode)
+        out = _rounded(out, short=False)
         if "components" in out:
-            out["components"] = [_shortened(row, mode) for row in out["components"]]
-    if mode == "compact":
-        return out
-
+            out["components"] = [_rounded(row, short=False) for row in out["components"]]
     out.setdefault(
         "volatility_unit_note", "Volatility values are decimal return fractions; *_pct aliases are percentages.",
     )
     for key in _VALUES:
         if (value := finite_real(out.get(key))) is not None:
-            out.setdefault(f"{key}_pct", float(f"{100 * value:.6g}"))
+            out.setdefault(f"{key}_pct", round_significant(100 * value))
     note = {}
     if out.get("horizon") == 1:
         note = {"horizon_note": "horizon=1, so volatility_horizon equals volatility_per_bar."}
@@ -1277,6 +1306,8 @@ def _answer(request: _Request, inputs: _Inputs, estimate: _Estimate) -> Dict[str
         "success": True, "symbol": request.symbol, "timeframe": request.timeframe, "method": request.method,
         **({"proxy": request.proxy} if request.proxy else {}),
         "horizon": request.horizon,
+        # MT5 may deliver 1.06794 as 1.0679400000000001.
+        "last_price": round_significant(inputs.frame[inputs.raw_columns["close"]].iloc[-1], 12),
         "volatility_per_bar": per_bar,
         "volatility_horizon": math.sqrt(total),
         "time_of_day_adjusted": inputs.adjusted,
@@ -1325,15 +1356,17 @@ def _forecast(request: _Request) -> Dict[str, Any]:
     }:
         out["params_explained"] = explained
     first = inputs.first_used(used)
-    out.update(_volatility_input_context(
+    context = _volatility_input_context(
         inputs.frame, symbol=request.symbol, timeframe=request.timeframe, observed_timeframe=inputs.timeframe,
         returns_used=len(inputs.returns) - first, live_window=request.live, horizon=request.horizon,
         forecast_grid_anchor_epoch=inputs.last_open if inputs.timeframe != request.timeframe else None,
         first_used=first,
-    ))
+    )
     if failure is not None:
-        raise _Failure(out) from failure
-    return out
+        # Without a forecast, only the bars that there are can help.
+        bars = {key: context[key] for key in ("data_as_of", "data_window") if key in context}
+        raise _Failure({**out, **bars}) from failure
+    return {**out, **context}
 
 
 def _ensemble_weights(
@@ -1379,7 +1412,7 @@ _COMPONENT_EVIDENCE = (
 # What describes one estimate rather than the bars behind it.
 _COMPONENT_ONLY = {
     *_COMPONENT_EVIDENCE[:-2], "clipped_forecast_steps", "success", "symbol", "timeframe", "method", "horizon", "warnings",
-    "params_explained", "time_of_day_adjusted", "annualization_formula",
+    "params_explained", "time_of_day_adjusted", "annualization_formula", "expected_move",
 }
 
 

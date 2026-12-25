@@ -34,20 +34,26 @@ symbol: EURUSD
 timeframe: H1
 method: adaptive
 horizon: 12
-volatility_per_bar: 0.000472942
-volatility_horizon: 0.00163832
-time_of_day_adjusted: true
-volatility_annualized: 0.0468636
-...
+expected_move: 0.00196
+last_price: 1.16534
+volatility_horizon: 0.00168226
+volatility_horizon_pct: 0.168226
+volatility_per_bar: 0.000485625
+volatility_annualized: 0.0321448
+forecast_window:
+  start: "2026-08-27T07:00Z"
+  end: "2026-08-27T18:00Z"
+data_as_of: "2026-08-27T07:00:00Z"
+source.provider: mt5
 ```
-
-All three numbers are fractions of the price, so `0.0016` means 0.16%.
 
 | Field | Meaning | Here |
 |-------|---------|------|
-| `volatility_horizon` | Usual size of the move over the whole horizon. This is the one you will need most often. | 0.16%, or about 19 pips at a price of 1.17 |
-| `volatility_per_bar` | Usual size of the move in one of the coming bars. | 0.05%, or about 5.5 pips |
-| `volatility_annualized` | The present level scaled to a year. Good for comparing symbols. | 4.7% a year |
+| `expected_move` | Usual size of the move over the whole horizon, up or down, in units of the price. This is the one you will need most often. | 0.00196, or about 20 [pips](../GLOSSARY.md#pip) |
+| `volatility_horizon` | The same as a fraction of `last_price`. `volatility_horizon_pct` gives it in percent. | 0.17% |
+| `volatility_per_bar` | Usual size of the move in one of the coming bars, as a fraction. | 0.05%, or about 6 pips |
+| `volatility_annualized` | The present level scaled to a year, as a fraction. Good for comparing symbols. | 3.2% a year |
+| `forecast_window` | Opening times of the first and the last bar of the horizon. | 07:00 to 18:00 UTC |
 
 "Usual size" is one *standard deviation*. What does that mean in practice? We compared
 62,000 past forecasts, for 15 symbols and horizons from two hours to a week, with what
@@ -55,13 +61,13 @@ the price then did:
 
 | Distance from the price at the start | The price ended closer than this | The price touched a level at this distance, on one given side |
 |--------------------------------------|----------------------------------|----------------------------------------------------|
-| 1 × `volatility_horizon` | 73% of the time | 28% |
-| 1.5 × `volatility_horizon` | | 12% |
-| 2 × `volatility_horizon` | 95% | 6% |
-| 3 × `volatility_horizon` | 99% | 1.5% |
+| 1 × `expected_move` | 73% of the time | 28% |
+| 1.5 × `expected_move` | | 12% |
+| 2 × `expected_move` | 95% | 6% |
+| 3 × `expected_move` | 99% | 1.5% |
 
 The highest and the lowest price of the horizon were about 1.5 times
-`volatility_horizon` apart on average.
+`expected_move` apart on average.
 
 ---
 
@@ -70,7 +76,7 @@ The highest and the lowest price of the horizon were about 1.5 times
 ### Stops and targets
 
 The last column of the table above says how often a level is reached by noise alone. A
-stop loss at 1 × `volatility_horizon` is hit in more than one of four trades, whatever
+stop loss at 1 × `expected_move` is hit in more than one of four trades, whatever
 the idea behind the trade. A target at 2 × is reached in time about once in 17 trades.
 
 For the odds of a stop and a target together, use the
@@ -87,10 +93,10 @@ The more a symbol moves, the wider the stop, and the smaller the position for th
 risk:
 
 ```
-Money at risk:      100
-volatility_horizon: 0.0016
-Stop distance:      1.5 × 0.0016 = 0.0024 (0.24%)
-Position value:     100 / 0.0024 = about 41,700
+Money at risk:          100
+volatility_horizon_pct: 0.168
+Stop distance:          1.5 × 0.168% = 0.25% of the price
+Position value:         100 / 0.0025 = 40,000
 ```
 
 `trade_risk_analyze` does this with the contract size and tick value of your broker.
@@ -139,7 +145,7 @@ You can change these for every method:
 | `--start`, `--end` | none | Learn from this period only. The forecast then starts after `--end`. An early start alone changes nothing: set `--lookback` as well to learn from more than the latest 2,000 bars. |
 | `--denoise` | none | Smooth the prices first. Smoothed prices move less than real ones, so the result is too low. The answer reminds you of that. |
 | `--params "time_of_day=no"` | `yes` | Ignore the clock and treat all hours alike |
-| `--detail` | `compact` | `standard` adds percentages, `full` adds the settings used and [fingerprints of the input](#check-exactly-what-went-in) |
+| `--detail` | `compact` | `standard` adds the bars behind the estimate and the [yearly scaling](#yearly-numbers), `full` also the settings used and [fingerprints of the input](#check-exactly-what-went-in) |
 
 Settings that belong to one method go into `--params`, as in
 `--params "window=200 time_of_day=no"`. To list them with their defaults, run
@@ -192,11 +198,11 @@ mtdata-cli forecast_backtest_run EURUSD --timeframe H1 --horizon 12 --quantity v
 ### Which bars are used
 
 Only closed bars are used. `data_as_of` is the time at which the last of them closed,
-and `last_bar_open` is the time at which it opened. The horizon starts right after it,
-so with an `--as-of` in the middle of an H4 bar, that bar is the first one of the
-forecast. `forecast_window` lists the first and last bar covered. It skips weekends, unless
-the bars show that the symbol trades then. All methods share this window, including `har_rv`, which measures with short
-bars but forecasts bars of the timeframe that you asked for.
+and `last_price` is its closing price. The horizon starts right after it, so with an
+`--as-of` in the middle of an H4 bar, that bar is the first one of the forecast.
+`forecast_window` lists the first and last bar covered. It skips weekends, unless the
+bars show that the symbol trades then. All methods share this window, including `har_rv`,
+which measures with short bars but forecasts bars of the timeframe that you asked for.
 
 Every return between neighbouring bars counts, including the jump over a night, a
 weekend or a missing bar. Such jumps are part of the risk, so they are not left out.
@@ -218,14 +224,14 @@ them. After a week with a holiday or missing bars, one of the three weeks before
 
 This adjustment needs at least a week of history. On D1 bars it only allows for the calm
 weekends of markets that never close, and on longer bars it has no effect.
-`time_of_day_adjusted` shows whether it was made.
+If it was not made for bars shorter than a day, the answer says `time_of_day_adjusted: false`.
 
 ### Yearly numbers
 
 `volatility_annualized` is the volatility of an average bar × √`bars_per_year`.
-It does not depend on the hour at which you ask. `volatility_horizon_annualized`, which
-`standard` and `full` answers include, scales the coming bars instead, so it is lower
-before a quiet night.
+It does not depend on the hour at which you ask. `standard` and `full` answers show the
+scaling. They also include `volatility_horizon_annualized`, which scales the coming bars
+instead, so it is lower before a quiet night.
 
 `annualization_basis` names the calendar behind `bars_per_year`: 365 days for crypto and
 all others that have bars on Saturdays and Sundays, 260 weekdays for forex, and 252
@@ -237,10 +243,10 @@ per day is counted from the bars.
 
 `har_rv` measures variance with short bars: M5 by default, M15 for forecasts of D1 and
 longer bars, and M1 for those of M1 to M4 bars. Choose others with `rv_timeframe`, which
-must be intraday and not longer than the timeframe of the forecast. The weights of the hour, day, week, month and the whole
-history come from a regression on the past `days`. They are never negative and add up
-to one, so the forecast always lies between the levels that it mixes. In full detail,
-`params_used.average_weights` shows them.
+must be intraday and not longer than the timeframe of the forecast. The weights of the
+hour, day, week, month and the whole history come from a regression on the past `days`.
+They are never negative and add up to one, so the forecast always lies between the levels
+that it mixes. In full detail, `params_used.average_weights` shows them.
 
 Prices of thinly traded symbols bounce between bid and ask. This makes short bars look
 wilder than the market is. `params_used.variance_left_after_bid_ask_bounce` is the

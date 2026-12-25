@@ -53,6 +53,8 @@ describe('volatility request contracts', () => {
       timeframe: 'H1',
       method: 'ewma',
       horizon: 12,
+      expected_move: 0.0249,
+      last_price: 1.17452,
       volatility_horizon: 0.021234,
       volatility_annualized: 0.194444,
     }, 5)
@@ -63,5 +65,6 @@ describe('volatility request contracts', () => {
     ])
     expect(metrics[0].percent).toBeCloseTo(2.1234)
     expect(metrics[1].percent).toBeCloseTo(19.4444)
+    expect(metrics.map(({ move }) => move)).toEqual([0.0249, undefined])
   })
 })

@@ -17,6 +17,8 @@ type VolatilityRequestInput = {
 export type VolatilityResultMetric = {
   label: string
   percent: number
+  /** The same distance in units of the price. */
+  move?: number
   primary: boolean
 }
 
@@ -58,6 +60,7 @@ export function volatilityResultMetrics(
     metrics.push({
       label: `${result.horizon || fallbackHorizon}-bar volatility`,
       percent: result.volatility_horizon * 100,
+      move: result.expected_move,
       primary: true,
     })
   }

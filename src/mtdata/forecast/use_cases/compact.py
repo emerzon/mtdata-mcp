@@ -561,7 +561,7 @@ def _forecast_generate_volatility_rows(
 
 # What the answer starts with.
 _FORECAST_FIRST = (
-    "success", "symbol", "symbol_requested", "timeframe", "method", "horizon", "quantity",
+    "success", "symbol", "symbol_requested", "timeframe", "method", "horizon", "quantity", "expected_move",
     "last_observation_time", "last_price", "last_target", "forecast", "forecast_vs_last_price",
     "ci_status", "ci_alpha", "interval_method",
 )

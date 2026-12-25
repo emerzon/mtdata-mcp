@@ -86,7 +86,8 @@ panels.
 Three tabs:
 
 - **Price** — “where might the next bars go?” Start with the default method.
-- **Volatility** — “how large are typical swings?” Start with `adaptive`.
+- **Volatility** — “how large are typical swings?” Start with `adaptive`. The result
+  shows the usual size of the move in percent, and next to it in units of the price.
 - **Backtest** — “would this method have been useful in the past?” Leave **Test points**
   and **Spacing** blank. The first line of the result says whether any method was reliably
   better than assuming that the price stays where it is. Usually none was

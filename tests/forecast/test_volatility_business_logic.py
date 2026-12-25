@@ -143,6 +143,8 @@ def test_volatility_metadata_and_annualization(monkeypatch):
 def test_finalize_volatility_output_compact_omits_explanatory_fields():
     payload = {
         "success": True,
+        "timeframe": "H1",
+        "last_price": 250.0,
         "volatility_per_bar": 0.01,
         "volatility_annualized": 0.5,
         "volatility_horizon": 0.02,
@@ -157,20 +159,20 @@ def test_finalize_volatility_output_compact_omits_explanatory_fields():
 
     assert compact["volatility_per_bar"] == pytest.approx(0.01)
     assert compact["volatility_horizon"] == pytest.approx(0.02)
-    assert compact["volatility_unit"] == "return_fraction"
-    assert compact["annualization_formula"] == "volatility_per_bar * sqrt(bars_per_year)"
-    assert "volatility_per_bar_pct" not in compact
-    assert "volatility_annualized_pct" not in compact
-    assert "volatility_unit_note" not in compact
-    assert "params_used" not in compact
-    assert "params_explained" not in compact
-    assert "volatility_interpretation" not in compact
+    assert list(compact) == [
+        "success", "timeframe", "expected_move", "last_price", "volatility_horizon", "volatility_horizon_pct",
+        "volatility_per_bar", "volatility_annualized",
+    ]
+    assert full["expected_move"] == compact["expected_move"] == 5.0
+    assert full["volatility_unit"] == "return_fraction"
+    assert full["annualization_formula"] == "volatility_per_bar * sqrt(bars_per_year)"
     assert full["volatility_per_bar"] == pytest.approx(0.01)
     assert full["volatility_annualized"] == pytest.approx(0.5)
     assert full["volatility_horizon"] == pytest.approx(0.02)
     assert full["volatility_horizon_annualized"] == pytest.approx(0.8)
     assert full["params_used"]["lookback"] == 100
     assert set(full["volatility_interpretation"]) == {
+        "expected_move",
         "volatility_per_bar",
         "volatility_annualized",
         "volatility_horizon",
@@ -548,7 +550,7 @@ def test_forecast_volatility_uses_observed_session_density(monkeypatch):
     assert (out["observed_bars"], out["minimum_bars"]) == (5, 6)
 
 
-def test_forecast_volatility_compact_includes_input_window(monkeypatch):
+def test_forecast_volatility_describes_its_bars_and_its_window(monkeypatch):
     monkeypatch.setattr(vol, "TIMEFRAME_MAP", {"H1": 1})
     monkeypatch.setattr(vol, "TIMEFRAME_SECONDS", {"H1": 3600})
     monkeypatch.setattr(vol, "fetch_history_frame", lambda *args, **kwargs: _rates(120))
@@ -558,7 +560,7 @@ def test_forecast_volatility_compact_includes_input_window(monkeypatch):
         timeframe="H1",
         horizon=12,
         method="ewma",
-        detail="compact",
+        detail="standard",
     )
 
     assert out["data_window"] == {

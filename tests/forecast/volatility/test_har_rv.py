@@ -114,7 +114,9 @@ def test_too_few_days_are_explained():
     assert result["error_code"] == "insufficient_history"
     assert result["details"]["returns_used"] < result["details"]["required_minimum_returns"]
     assert "Use more days" in result["remediation"]
+    assert result["details"]["parameter"] == "days"
     assert result["data_window"]["observed_timeframe"] == "M5"
+    assert not {"forecast_window", "last_bar_open", "last_observation_close_time"} & set(result)
     compact = PriceHistory(20).forecast(horizon=2, method="har_rv", detail="compact")
     assert "input_evidence" not in compact
 

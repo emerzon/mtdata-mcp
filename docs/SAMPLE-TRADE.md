@@ -59,7 +59,7 @@ Use **`confluence_levels`** to see where pivots lie close to past turning points
 | Tool | Call | Why we used it |
 |------|------|----------------|
 | **`forecast_volatility_estimate`** | `symbol=EURUSD`, `timeframe=H1`, `horizon=12` | <ul><li>**Volatility** is the usual size of a move. The default method learns it from the latest 2,000 bars, and recent ones count most.</li><li>It allows for the time of day, because the hours ahead may be calmer or livelier than those just past.</li><li>`horizon=12` means 12 hourly trading bars; a session closure can extend the elapsed time.</li></ul> |
-| **Result** | Illustrative return standard deviations: <br>- Hourly sigma = 0.000593 (0.0593%) <br>- 12-bar sigma = 0.002055 (0.2055%) <br>- At price 1.1776: approximately **7.0 pips** per bar and **24.2 pips** over 12 bars | **Interpretation** <br>- Convert return volatility to a price distance before comparing it with a stop: `pips ≈ return_sigma × price / pip_size`, with EURUSD `pip_size=0.0001`.<br>- One sigma is a scale estimate, not a guaranteed range or an estimate of the maximum excursion. |
+| **Result** | Illustrative return standard deviations: <br>- Hourly sigma = 0.000593 (0.0593%) <br>- 12-bar sigma = 0.002055 (0.2055%) <br>- At price 1.1776: approximately **7.0 pips** per bar and **24.2 pips** over 12 bars | **Interpretation** <br>- `expected_move` in the answer is the 12-bar sigma as a price distance: `0.002055 × 1.1776 = 0.00242`. Divide it by the pip size of EURUSD, 0.0001, to compare it with a stop in pips.<br>- One sigma is a scale estimate, not a guaranteed range or an estimate of the maximum excursion. |
 
 ---
 

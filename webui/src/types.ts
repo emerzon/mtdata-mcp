@@ -204,6 +204,9 @@ export type VolatilityPayload = {
   forecast_epoch?: number[]
   forecast_time?: string[]
   forecast_vol?: number[]
+  /** volatility_horizon in units of the price */
+  expected_move?: number
+  last_price?: number
   volatility_per_bar?: number
   volatility_annualized?: number
   volatility_horizon?: number

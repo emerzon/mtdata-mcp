@@ -117,8 +117,11 @@ def _volatility() -> Dict[str, Any]:
         "success": True,
         "method": "ewma",
         "horizon": 12,
-        "volatility_per_bar": 0.0006,
+        "expected_move": 0.00231,
+        "last_price": 1.1001,
         "volatility_horizon": 0.0021,
+        "volatility_horizon_pct": 0.21,
+        "volatility_per_bar": 0.0006,
         "volatility_annualized": 0.0474,
         "volatility_unit": "return_fraction",
         "bars_per_year": 6240.0,
@@ -825,12 +828,15 @@ def test_trade_idea_compose_full_detail_keeps_source_calls() -> None:
         "time_semantics": "bar_time",
         "value_semantics": "forecast_price",
     }
-    assert idea["lineage"]["volatility"]["data_as_of"] == (
-        "2026-07-31T20:00:00Z"
-    )
-    assert idea["volatility"]["bars_per_year"] == 6240.0
-    assert idea["volatility"]["annualization_basis"] == "260_fx_weekdays_24h"
-    assert idea["volatility"]["volatility_annualized"] == 0.0474
+    assert idea["lineage"]["volatility"] == {
+        "data_as_of": "2026-07-31T20:00:00Z",
+        "data_window": {"start": "2026-06-01T20:00:00Z", "end": "2026-07-31T20:00:00Z", "bars_used": 1000},
+        "price_anchor": {"value": 1.1001},
+    }
+    assert idea["volatility"] == {
+        "method": "ewma", "horizon": 12, "expected_move": 0.00231, "volatility_horizon": 0.0021,
+        "volatility_per_bar": 0.0006, "volatility_annualized": 0.0474, "data_as_of": "2026-07-31T20:00:00Z",
+    }
     assert idea["lineage"]["barriers"]["price_anchor"] == {
         "value": 1.1002,
         "source": "candle_close",

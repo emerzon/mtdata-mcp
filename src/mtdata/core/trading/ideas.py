@@ -783,14 +783,11 @@ def _compact_volatility(payload: Any) -> Dict[str, Any]:
     for key in (
         "method",
         "horizon",
-        "volatility_per_bar",
+        "expected_move",
         "volatility_horizon",
+        "volatility_per_bar",
         "volatility_annualized",
-        "volatility_unit",
-        "bars_per_year",
-        "annualization_basis",
         "data_as_of",
-        "data_window",
     ):
         if payload.get(key) not in (None, ""):
             compact[key] = payload[key]
@@ -998,7 +995,7 @@ def _default_call_section(name: str, kwargs: Dict[str, Any]) -> Any:
             "timeframe": kwargs["timeframe"],
             "horizon": kwargs["horizon"],
             "method": "adaptive",
-            "detail": "compact",
+            "detail": "standard",  # The lineage names the bars behind the estimate.
         }
         if kwargs.get("as_of"):
             payload["as_of"] = kwargs["as_of"]

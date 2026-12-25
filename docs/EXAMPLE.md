@@ -127,7 +127,8 @@ For a second opinion, average it with two other good methods:
 mtdata-cli forecast_volatility_estimate EURUSD --timeframe H1 --horizon 12 --method ensemble --json
 ```
 
-`volatility_horizon` is the size of a normal move over the whole horizon. See
+`expected_move` is the size of a normal move over the whole horizon, in units of the
+price. `volatility_horizon_pct` is the same in percent. See
 [forecast/VOLATILITY.md](forecast/VOLATILITY.md) for what that means for stops and targets.
 
 ---

@@ -490,6 +490,7 @@ function VolatilityTab({ symbol, timeframe, anchor }: { symbol: string; timefram
               <span className={`font-mono ${metric.primary ? 'text-sky-300 text-base' : 'text-slate-300'}`}>
                 {metric.percent.toFixed(2)}%
               </span>
+              {metric.move !== undefined && ` (${metric.move} in price)`}
             </div>
           ))}
           {!resultMetrics.length && <div className="text-slate-400">Volatility unavailable</div>}

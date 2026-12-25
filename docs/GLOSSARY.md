@@ -357,7 +357,7 @@ A measure of how much price typically moves. Higher volatility = larger price sw
 mtdata-cli forecast_volatility_estimate EURUSD --timeframe H1 --horizon 12
 ```
 
-**Interpretation:** `volatility_horizon: 0.0016` means that a normal move over the whole 12 hours is 0.16% of the price. The default method gives recent bars more weight and allows for the time of day. See [forecast/VOLATILITY.md](forecast/VOLATILITY.md).
+**Interpretation:** `expected_move: 0.0019` means that a normal move over the whole 12 hours is 19 pips, up or down. At a price of 1.17, that is 0.16% (`volatility_horizon_pct`). The default method gives recent bars more weight and allows for the time of day. See [forecast/VOLATILITY.md](forecast/VOLATILITY.md).
 
 ### EWMA (Exponentially Weighted Moving Average)
 An average in which each older value counts a fixed percentage less. Applied to squared returns, it is a fast “how wild has it been lately?” gauge.

@@ -835,7 +835,7 @@ def strategy_backtest(request: StrategyBacktestRequest) -> Dict[str, Any]:
 def forecast_volatility_estimate(
     request: ForecastVolatilityEstimateRequest,
 ) -> Dict[str, Any]:
-    """Forecast volatility over `horizon` bars using direct estimators or proxies."""
+    """Forecast volatility: the usual size of the move over `horizon` bars, in units of the price and in percent."""
     def _execute() -> Dict[str, Any]:
         return run_forecast_volatility_estimate(
             request,

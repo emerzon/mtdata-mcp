@@ -107,7 +107,9 @@ def test_volatility_guide_describes_every_method():
 
 def test_volatility_guide_explains_error_codes_that_exist():
     listed = re.findall(r"^\| `(\w+)` \| [A-Z]", _read("docs/forecast/VOLATILITY.md"), re.MULTILINE)
-    codes = set(listed) - {*VOLATILITY_METHODS, *VOLATILITY_PROXY_VALUES} - {"volatility_horizon", "volatility_per_bar", "volatility_annualized"}
+    codes = set(listed) - {*VOLATILITY_METHODS, *VOLATILITY_PROXY_VALUES} - {
+        "expected_move", "volatility_horizon", "volatility_per_bar", "volatility_annualized", "forecast_window",
+    }
     source = "".join(_read(f"src/mtdata/forecast/{name}.py") for name in ("volatility", "volatility_catalog"))
     assert len(codes) == 10
     assert [code for code in sorted(codes) if f'"{code}"' not in source] == []
