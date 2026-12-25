@@ -1,5 +1,8 @@
 """Who may call the API."""
 
+import asyncio
+
+import httpx
 import pytest
 
 from mtdata.bootstrap.runtime import WebApiRuntimeSettings
@@ -79,6 +82,36 @@ def test_a_wrong_token_with_an_umlaut_is_just_wrong(broker, client, configure):
     configure(auth_token="secret")
     for headers in ({"authorization": b"Bearer g\xfcltig"}, {"x-api-key": "gültig".encode()}):
         assert _account(client, **headers).status_code == 401
+
+
+@pytest.mark.parametrize("caller, path, headers", [
+    ("203.0.113.9", "/tools/trade_place/invoke", {}),
+    ("127.0.0.1", "/forecast/price", {"origin": "https://attacker.example", "content-type": "text/plain"}),
+])
+def test_strangers_cannot_fill_the_memory(configure, caller, path, headers):
+    """The whole body was read and parsed before anybody asked who had sent it: 200 MB took 400 MB of memory."""
+    configure()
+    read = []
+
+    async def body():
+        for _ in range(50):
+            read.append(1)
+            yield b" " * 2**20
+
+    async def send():
+        transport = httpx.ASGITransport(app=web_api.app, client=(caller, 50_000))
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8000") as http:
+            return await http.post(f"/api/v1{path}", content=body(), headers=headers)
+
+    response = asyncio.run(send())
+    assert (response.status_code, response.json()["error_code"]) == (413, "request_too_large")
+    assert response.json()["error"] == "The request is longer than 4 MB." and len(read) == 5
+
+
+def test_a_request_that_says_that_it_is_too_long_is_not_read(client):
+    response = client.post("/api/v1/forecast/price", content=b" " * (4 * 2**20 + 1))
+    assert (response.status_code, response.json()["success"]) == (413, False)
+    assert client.post("/api/v1/forecast/price", content=b" " * 4 * 2**20).status_code == 422
 
 
 @pytest.mark.parametrize("path", ["/forecast/price", "/tools/forecast_generate/invoke"])

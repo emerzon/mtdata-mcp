@@ -18,10 +18,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from fastapi.routing import APIRoute
+from mcp.server.transport_security import DEFAULT_MAX_REQUEST_BODY_SIZE
 from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import JSONResponse, Response
 from starlette.staticfiles import StaticFiles
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mtdata.shared.error_envelope import (
     build_error_payload,
@@ -47,7 +50,7 @@ from ..bootstrap.runtime import (
 )
 from ..shared.version import package_version
 from .output_serialization import dumps_json
-from .web_api_errors import error_for_exception, invalid_request
+from .web_api_errors import error_for_exception, http_error, invalid_request
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +83,34 @@ class ApiRoute(APIRoute):
 
         settings["response_model"] = None
         super().__init__(path, endpoint if inspect.iscoroutinefunction(endpoint) else rendered, **settings)
+
+
+class _BodyLimit:
+    """Stops to read a request that is longer than the MCP server allows.
+
+    FastAPI reads the whole body before it asks for the token, so strangers could fill the memory of the computer. Its
+    newer versions have ``max_body_size`` for that, but pyproject.toml allows older ones.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self._app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        declared, read = Headers(scope=scope).get("content-length", "") if scope["type"] == "http" else "", 0
+        length = int(declared) if declared.isdecimal() else 0
+
+        async def receive_some() -> Message:
+            nonlocal read
+            message = await receive()
+            read += len(message.get("body", b""))
+            if max(length, read) > DEFAULT_MAX_REQUEST_BODY_SIZE:
+                limit = DEFAULT_MAX_REQUEST_BODY_SIZE // 2**20
+                raise http_error(
+                    f"The request is longer than {limit} MB.", code="request_too_large", status=413, operation="web_api_request",
+                )
+            return message
+
+        await self._app(scope, receive_some, send)
 
 
 @dataclass(frozen=True)
@@ -223,6 +254,8 @@ def create_web_api_app(settings: WebApiRuntimeSettings | None = None) -> FastAPI
         ]
         error = invalid_request(errors, operation=_request_operation(request))
         return await http_exception_error(request, error)
+
+    app.add_middleware(_BodyLimit)  # Before the next one, which would wrap its error.
 
     @app.middleware("http")
     async def attach_request_id(request: Request, call_next: Any) -> Response:

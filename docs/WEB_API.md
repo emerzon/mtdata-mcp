@@ -143,6 +143,7 @@ status follows from `error_code`, in the same way on every route:
 | 401, 403 | The token or the address of the caller is missing or wrong, see [Authentication](#authentication). |
 | 404 | No such symbol, ticket, model, or tool, or no levels found. |
 | 409 | An order with the same `Idempotency-Key` is still running. |
+| 413 | The request is longer than 4 MB. |
 | 422 | The request is wrong and would fail again: a number outside its limits, too many symbols, a period in the future, an order without its stop, a missing `confirm`. For a wrong name or value, `error_code` is `invalid_input` and `details.issues` lists the fields. A misspelt name is refused, too: the text says what you probably meant, and `valid_arguments` lists all names. |
 | 500 | A bug. The server log has the cause under the `request_id`. |
 | 501 | A Python package that the method needs is not installed. |
