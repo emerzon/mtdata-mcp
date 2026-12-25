@@ -114,6 +114,8 @@ def test_an_assumed_price_replaces_the_market_and_brings_its_own_spread(market):
     # Without one, the costs are not known, instead of zero.
     unknown = _search(entry={"price": 45_950})["trading_costs"]
     assert unknown["spread_source"] == "missing" and "spread" in unknown["missing_assumptions"]
+    for spread, basis in (({}, "before all costs"), ({"spread": 0}, "after the spread, before commission and slippage")):
+        assert _pair(entry={"price": 100.0, **spread})["ev_basis"] == basis
 
 
 def test_cancellation_expiry_and_post_fill_sequencing():

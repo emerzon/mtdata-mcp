@@ -193,7 +193,7 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
         return market.finish({
             **heading, "recommendation": verdict.recommendation, "verdict": verdict.reason,
             "ev_pct": ev, "ev_without_trend_pct": -costs.total,
-            "ev_basis": "after the spread, before commission and slippage" if costs.spread else "before all costs",
+            "ev_basis": "before all costs" if costs.spread is None else "after the spread, before commission and slippage",
             **({"ev_pct_se": ev_error, "prob_se": float(outcome.prob_error[0])} if ev_error else {}),
             **odds, **prices,
             "trend": trend_answer(model, exposure=float(outcome.exposure[0]), cost_pct=costs.total, long=long),
