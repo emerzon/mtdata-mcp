@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+
 import numpy as np
 import pytest
 
 from mtdata.forecast.forecast import forecast
+from mtdata.forecast.interface import ForecastResult
 from mtdata.forecast.requests import ForecastOptimizeHintsRequest
 from tests.forecast.backtests._market import (
     HOUR,
@@ -96,6 +99,29 @@ def test_a_lead_must_be_larger_if_many_settings_are_checked(monkeypatch):
     many = tune(methods=["growth", "ses"], search_space={"growth": {"rate": [0.0003]}, "ses": {"alpha": [0.1, 0.3, 0.5, 0.7]}})
     assert many["params_per_method"]["growth"] == {}
     assert row_of(many, "rate=0.0003")["p_value_vs_default"] == pytest.approx(5 * row_of(alone, "rate=0.0003")["p_value_vs_default"], abs=0.001)
+
+
+def test_a_small_lead_that_lasts_counts_more_than_a_large_one_by_luck(monkeypatch):
+    # Prices rise a little in every bar, and once by 5%.
+    steps = np.random.default_rng(3).normal(0.0002, 0.00002, 1_500)
+    steps[1_428] += 0.05
+    closes = 100.0 * np.exp(np.cumsum(steps))
+    Market(monkeypatch, H1=bars_from(closes))
+
+    class Lucky(Growth):
+        name = "lucky"
+
+        def forecast(self, series, horizon, *_args, **_kwargs):
+            before_the_jump = np.isclose(series.iloc[-1], closes[1_427], rtol=1e-9)
+            return ForecastResult(forecast=np.full(horizon, series.iloc[-1] * (1.05 if before_the_jump else 1.0)), params_used={})
+
+    with contextmanager(registered)(Lucky):
+        answer = tune(methods=["lucky", "growth"], search_space={"growth": {"rate": [0.0002]}}, metric="avg_mae", steps=40)
+    first, second = answer["ranked_settings"][:2]
+    assert (first["method"], first["verdict"], second["method"], second["verdict"]) == ("lucky", "no_clear_difference", "growth", "better")
+    assert first["error_vs_benchmark_pct"] < second["error_vs_benchmark_pct"]
+    choice = answer["recommendation"]
+    assert (choice["method"], choice["params"], choice["beats_benchmark"]) == ("growth", {"rate": 0.0002}, True)
 
 
 @pytest.mark.parametrize("quantity, method, simplest", [("price", "holt", "naive"), ("volatility", "ewma", "adaptive")])
