@@ -65,9 +65,11 @@ mtdata-cli volatility_term_structure EURUSD --timeframe H1 --lookback 1000 --hor
 By default values are annualized decimal volatility. Set `--annualize false` for per-bar decimal volatility.
 Lookback must be at least 30 and strictly greater than the largest requested
 horizon; the default 60-bar horizon therefore requires lookback of at least 61.
-For intraday data, annualization uses the median observed bars per complete UTC
-session multiplied by the symbol-class calendar (365 crypto, 260 FX, or 252
-other sessions). The response reports both inputs and the resulting basis.
+For intraday data, annualization multiplies the bars of a session by the sessions of
+a year: 365 for symbols that have bars on Saturdays and Sundays, such as crypto, 260
+for forex, and 252 for all others. The first two trade around the clock. For the
+others, it takes the median number of bars that their complete UTC sessions have.
+The response reports both inputs and the resulting basis.
 
 ## Typical Workflow
 

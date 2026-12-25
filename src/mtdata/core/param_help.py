@@ -1006,8 +1006,8 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "10,25,50,75,90."
     ),
     ("volatility_term_structure", "annualize"): (
-        "Annualize realized volatility using observed bars per session and 365 crypto, "
-        "260 FX, or 252 other trading sessions per year."
+        "Scale realized volatility to a year: 365 days for symbols that also trade on weekends, 260 for forex, and "
+        "252 sessions with as many bars as observed for all others."
     ),
     ("wait_event", "accept_preexisting"): (
         "Also accept what is true already, such as a price at the level, a crossing of the last minute, an open "
