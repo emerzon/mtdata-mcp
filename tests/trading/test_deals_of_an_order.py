@@ -5,7 +5,7 @@ mtdata tells people to look at trade_history before they send an order again.
 
 import pytest
 
-from tests.services.wait_event._broker import Broker  # It answers questions for a number like the terminal of the demo tests.
+from tests.services.wait_event._broker import Broker  # It answers questions for a number like the real terminal.
 from tests.trading._broker import history
 
 
@@ -15,7 +15,7 @@ def broker(monkeypatch):
 
 
 def test_the_deals_of_an_order_are_found_whatever_it_did(broker):
-    """For each order that was filled, the answer was 'No deals found with the ticket of order ... in all of the history'."""
+    """For each order that was filled, the answer was 'No deals found with the ticket of order ...'."""
     broker.trade(701, after=-90)
     broker.close(701, after=-80, volume=0.4)
     broker.order(702, "SELL_LIMIT", volume=0.6)

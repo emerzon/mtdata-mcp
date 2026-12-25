@@ -273,15 +273,15 @@ class MT5Adapter:
             return self._history_get("history_deals_get", window, kwargs)
         # The package finds a deal by its own number, although its documentation speaks of that of the order. But a past
         # order knows its position, and one that has closed two positions by each other knows both.
-        ticket, found = kwargs["ticket"], []
+        ticket = kwargs["ticket"]
         orders = self.history_orders_get(ticket=ticket)
         named = {getattr(order, name, 0) for order in orders or () for name in ("position_id", "position_by_id")}
-        for position in {ticket, *named} - {0}:
-            deals = self._history_get("history_deals_get", (), {"position": position})
-            if orders is None or deals is None:
-                return None
-            found += [deal for deal in deals if deal.order == ticket]
-        return tuple(found)
+        answers = [
+            self._history_get("history_deals_get", (), {"position": position}) for position in {ticket, *named} - {0}
+        ]
+        if orders is None or None in answers:
+            return None
+        return tuple(deal for deals in answers for deal in deals if deal.order == ticket)
 
     def account_info(self):
         with _mt5_lock:
