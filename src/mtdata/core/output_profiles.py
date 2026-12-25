@@ -938,7 +938,7 @@ _CANDLE_FULL_ONLY = frozenset({"real_volume", "spread_low", "spread_low_points"}
 
 
 def _other_events(payload: Mapping[str, Any]) -> list[Dict[str, Any]]:
-    """What came together with the event that the answer tells: its name, its ticket or level, and the symbol if it is another."""
+    """What came together with the event that is told: name, ticket or level, and the symbol if it is another one."""
     found: list[Dict[str, Any]] = []
     for event in payload.get("events") or ():
         ticket = "order_ticket" if "order_ticket" in event else "position_ticket"

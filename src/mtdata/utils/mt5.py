@@ -62,7 +62,7 @@ _BROKER_ZONES = (NEW_YORK_PLUS_7, "Europe/Athens", "UTC", "Europe/London")
 _CLOCK_RECHECK_SECONDS = 60.0
 _QUOTE_WATCH_SECONDS = 3.0
 _QUOTE_WATCH_POLL_SECONDS = 0.1
-_FOLLOWED_SYMBOLS = 5
+_FOLLOWED_SYMBOLS = 5  # So many symbols show the present, those that were quoted last.
 # A PC clock gains or loses less than this per second, which is 26 s a day. The worst one seen lost 17.
 _PC_CLOCK_DRIFT = 0.0003
 # The terminal reconnects to its broker by itself, which every call notices. A new login may help if it was logged out,
@@ -76,6 +76,7 @@ _PAUSE_FOR_OTHERS = 0.02
 # With these codes the package gives up before a request leaves the computer: invalid arguments, automatic trading
 # switched off, or no way to reach the terminal.
 _NOT_SENT_CODES = frozenset({-2, -8, -10001, -10003, -10004})
+_MARKET_ORDERS = {"BUY": 0, "SELL": 1, "CLOSE_BY": 8}
 ORDER_NOT_SENT = 0  # The retcode of such a request. No server uses it.
 
 
@@ -242,10 +243,10 @@ class MT5Adapter:
         if not isinstance(rows, (list, tuple)):
             return rows
         module = self._module()
-        at_once = [getattr(module, f"ORDER_TYPE_{name}", number) for name, number in (("BUY", 0), ("SELL", 1), ("CLOSE_BY", 8))]
+        market = {getattr(module, f"ORDER_TYPE_{name}", number) for name, number in _MARKET_ORDERS.items()}
         partial = getattr(module, "ORDER_STATE_PARTIAL", 3)
         return type(rows)(
-            row for row in rows if getattr(row, "type", None) not in at_once or getattr(row, "state", None) == partial
+            row for row in rows if getattr(row, "type", None) not in market or getattr(row, "state", None) == partial
         )
 
     def _history_get(self, method_name, window, kwargs):
@@ -616,6 +617,7 @@ class _PcClock:
         arrived = max((lead for name, lead in sure.items() if 0 < before[name] < quotes[name]), default=math.inf)
         if arrived + since + 0.5 < error:  # A quote needs up to half a second to get here.
             error = arrived  # The PC clock is fast.
+        # What was known already gets less certain with time. A PC clock that nothing has proven may be a second fast.
         self.note(max(newest, error - min(1.0, (now - self.proven_at) * _PC_CLOCK_DRIFT)))
 
 

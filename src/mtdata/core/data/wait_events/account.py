@@ -33,8 +33,8 @@ _READS = {
     "sl_hit": {"deals", "positions"},
     "stop_threat": {"positions"},
 }
-# What is read, and which time shows when it happened. The past comes first, so that the lists of what is open are at least
-# as new as the deals.
+# What is read, and the time that shows when it happened. The past comes first, so that the lists of what is open are at
+# least as new as the deals.
 _CLOCKS = {"deals": "time", "past_orders": "time_done", "orders": "time_setup", "positions": "time"}
 _ORDER_EVENTS = {"order_created", "order_filled", "order_cancelled", "pending_near_fill"}
 ACCOUNT_EVENT_TYPES = frozenset(_READS) - {"pending_near_fill", "stop_threat"}  # Those two also need a price.
@@ -116,7 +116,7 @@ class AccountNews:
     """Follows orders and positions, and tells what has changed since the last look."""
 
     def __init__(self, gateway: Any, specs: List[Any], started: datetime, *, late: bool = False) -> None:
-        """Note what there is when the wait starts. If this answer comes ``late``, what has happened since then is new."""
+        """Note what there is at the start of the wait. If this answer comes ``late``, what has happened since then is new."""
         self._gateway = gateway
         self._started = started
         self._reads = {name for spec in specs for name in _READS.get(spec.type, ())}
@@ -156,9 +156,8 @@ class AccountNews:
         self._exits = {identity: exits for identity, exits in self._exits.items() if identity not in self._positions}
 
     def _look_up(self, specs: List[Any]) -> Any:
-        """Read the deals and orders behind the tickets that the watchers name, unless they are open. They can be years old.
-
-        MetaTrader needs no dates for that. ``symbols`` gets every ticket that it knows.
+        """Read the deals and orders behind the tickets that the watchers name, unless they are open. ``symbols`` gets every
+        ticket that MetaTrader knows. They can be years old, because it needs no dates to find them.
         """
         orders = {row.ticket: row.symbol for row in self.open_orders}
         positions = {number: row.symbol for row in self.open_positions for number in (row.ticket, row.identifier)}
@@ -189,9 +188,10 @@ class AccountNews:
             return self._ends[position]
         row = self._orders.get(order or position)
         state = None if row is None else self._final_state(row)
-        # The deal of a filled order, or its position, can still be on its way.
-        if state is None or state == "filled" and (order is None or spec.type == "order_filled" and order not in self._filled_before):
+        if state is None:
             return None
+        if state == "filled" and (order is None or spec.type == "order_filled" and order not in self._filled_before):
+            return None  # Its position or its deal is still on its way.
         return self._order_event("order_ended", row, _moment(row, "time_done"), state=state)
 
     def news(self) -> List[Event]:

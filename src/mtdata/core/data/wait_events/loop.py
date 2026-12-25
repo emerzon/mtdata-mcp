@@ -80,7 +80,7 @@ class _Wait:
         self.needs_terminal = bool(request.watch_for or request.symbol or request.symbols)
         self.began = time.monotonic()
         self.started = self.now()  # connects first, which can take seconds
-        self.watches_since = time.monotonic()
+        self.connected = time.monotonic()
         self.account: Optional[AccountNews] = None
         self.ticks: Optional[Dict[str, SymbolTicks]] = None
         self.looks = 0
@@ -153,7 +153,8 @@ class _Wait:
         return list(named) if len(named) == 1 else []
 
     def _note_account(self) -> Optional[Dict[str, Any]]:
-        """Look at orders and positions before anything else. What MetaTrader shows now is no news, whatever the clocks say."""
+        """Look at orders and positions before anything else. What MetaTrader shows now is no news, whatever the clocks say.
+        """
         try:
             self.account = AccountNews(self.gateway, self.specs, self.started)
         except Exception as exc:
@@ -272,7 +273,7 @@ class _Wait:
                     return self._answer(status, events=events)
                 ends = [self.account.ended(spec) for spec in self.specs]
                 if all(ends):
-                    return self._ended(self.specs[0], ends[0])
+                    return self._ended(ends)
                 if problem := self._check_tickets():  # if the first look at them failed
                     return problem
                 if is_over:
@@ -329,7 +330,7 @@ class _Wait:
                 needs.setdefault(spec.symbol, []).append(needed_history(spec))
         for symbol, needed in needs.items():
             ticks[symbol] = SymbolTicks(
-                self.gateway, symbol, started=self.started.timestamp(), ago=time.monotonic() - self.watches_since,
+                self.gateway, symbol, started=self.started.timestamp(), ago=time.monotonic() - self.connected,
                 now=now.timestamp(), until=self.ends, seconds=max(seconds for seconds, _ in needed),
                 count=max(count for _, count in needed),
             )
@@ -446,7 +447,8 @@ class _Wait:
         zone = _broker_calendar_timezone(_utc(self.closes))
         facts["boundary_broker_time"] = _utc(self.closes).astimezone(zone).isoformat()
         if self.specs and not events:
-            # Reading the candle takes a second or two. The next wait cannot tell what happens to orders and positions then.
+            # Reading the candle takes a second or two. The next wait cannot tell what happens to orders and positions
+            # meanwhile, because it has happened before.
             with suppress(Exception):
                 self.account.read(self.now())
                 news = self.account.news()
@@ -471,9 +473,10 @@ class _Wait:
             facts["error"] += f" {facts.pop('closed_text')}"
         return self._answer("timeout", **facts)
 
-    def _ended(self, spec: Any, end: Event) -> Dict[str, Any]:
-        """Say what has become of the order or position that the watcher names, because its event cannot come any more."""
-        facts = _event_facts(end)
+    def _ended(self, ends: List[Event]) -> Dict[str, Any]:
+        """Say what has become of the order or position that the first watcher names. No event can come any more."""
+        end, facts = ends[0], _event_facts(ends[0])
+        watched = [spec.type for spec, other in zip(self.specs, ends) if other == end]
         state, reason, at = facts.get("state"), facts.get("reason"), facts.get("event_time_utc")
         if end.type == "order_ended":
             status, names = "order_ended", ("order_ticket", "state", "event_time_utc", "filled_volume")
@@ -481,9 +484,10 @@ class _Wait:
             text, events = f"Order {end.order} {how}", {"order_filled" if state == "filled" else "order_cancelled"}
         else:
             status, names = "position_ended", ("position_ticket", "reason", "event_time_utc", "price", "profit")
-            text, events = f"Position {facts['position_ticket']} was closed", {"position_closed", LEVEL_EVENTS_BY_REASON.get(reason)}
+            text = f"Position {facts['position_ticket']} was closed"
+            events = {"position_closed", LEVEL_EVENTS_BY_REASON.get(reason)}
         text += (f" at {at}" if at else "") + (f" ({reason})" if reason else "")
-        why = "before this wait began" if spec.type in events else f"so there will be no {spec.type}"
+        why = "before this wait began" if events & {*watched} else f"so there will be no {watched[0]}"
         return self._answer(
             status, error=f"{text}, {why}.", error_code=f"wait_event_{status}",
             remediation="Look at your orders and positions before you wait again.",

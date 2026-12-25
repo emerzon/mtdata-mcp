@@ -21,7 +21,7 @@ def broker(broker):
 @pytest.mark.parametrize("ago", [2.0, 3 * HOUR, 40 * DAY])
 @pytest.mark.parametrize("request_", [{"max_wait_seconds": 60}, {"timeframe": "H1"}])
 @pytest.mark.parametrize("events, words", [
-    (["sl_hit", "tp_hit", "position_closed"], "before this wait began"), (["tp_hit"], "so there will be no tp_hit"),
+    (["tp_hit", "sl_hit", "position_closed"], "before this wait began"), (["tp_hit"], "so there will be no tp_hit"),
     (["position_closed"], "before this wait began"), (["position_reduced"], "so there will be no position_reduced"),
     (["position_opened"], "so there will be no position_opened"),
 ])

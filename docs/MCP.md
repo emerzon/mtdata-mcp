@@ -132,8 +132,10 @@ If yours gives up anyway:
 - **Raise its limit.** In Claude Code that is `timeout`, in milliseconds, in the
   entry of the server in `.mcp.json`.
 - **Wait in short steps.** Call `wait_event` with `max_wait_seconds=50` and
-  repeat it. Look at `trade_get_open` in between, because an order that is filled
-  between two waits is not reported. `forecast_task_wait` can be repeated as well.
+  repeat it. Look at `trade_get_open` in between, because what happens between two
+  waits is not reported. Only if you name an `order_ticket` or a `position_ticket`,
+  the next wait says at once what has become of it. `forecast_task_wait` can be
+  repeated as well.
 - **Limit searches and reports.** `forecast_tune_optuna`, `forecast_tune_genetic`
   and `forecast_optimize_hints` take `max_search_time_seconds`, and
   `report_generate` takes `max_runtime`.
