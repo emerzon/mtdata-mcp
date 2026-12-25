@@ -67,6 +67,16 @@ def deals_of(rows: List[Any], *, order: Optional[int], deal: Optional[int]) -> L
     return [row for row in rows if number and validation._safe_int_ticket(getattr(row, name, None)) == number]
 
 
+def deal_of_fill(mt5: Any, *, order: Optional[int], deal: Optional[int], since: float) -> Any:
+    """The deal of an order that the broker has filled. The history can show it a little later than the reply."""
+    for wait in _WAITS:
+        if wait:
+            _stdlib_time.sleep(wait)
+        if found := deals_of(recent_deals(mt5, since), order=order, deal=deal):
+            return found[0]
+    return None
+
+
 def _order_number(row: Any) -> Optional[int]:
     """The order that a deal belongs to, that has opened a position, or that is waiting."""
     fields = ("order", "identifier", "ticket")

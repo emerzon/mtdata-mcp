@@ -198,27 +198,36 @@ def test_an_order_that_closes_a_position_opens_none_if_it_is_gone_after_a_requot
     assert not broker.book and len(broker.sent) == 1
 
 
+@pytest.mark.parametrize("lag", [0.0, 0.5])
 @pytest.mark.parametrize("waiting, left", [(0.1, 0.0), (0.3, 0.2)])
-def test_an_order_that_closes_what_another_one_has_just_opened_is_no_alarm(monkeypatch, waiting, left):
+def test_an_order_that_closes_what_another_one_has_just_opened_is_no_alarm(monkeypatch, waiting, left, lag):
     """The answer said that a position without its stop may be open, 4.6 s after the order had closed the other one."""
     broker = Broker(netting=True).add().install(monkeypatch)
-    ticket = place(order_type="BUY_LIMIT", volume=waiting, price=1.09, stop_loss=1.08)["order"]
+    ticket, broker.lag = place(order_type="BUY_LIMIT", volume=waiting, price=1.09, stop_loss=1.08)["order"], lag
     broker.meanwhile(lambda: broker.fill(ticket))
     start, answer = broker.now, place(order_type="SELL", stop_loss=1.105, take_profit=1.07)
     assert (answer["success"], answer["position_effect"], answer["position_volume"]) == (True, "reduces", left)
-    assert [row[:2] for row in broker.book] == ([("BUY", left)] if left else []) and broker.now == start
+    assert [row[:2] for row in broker.book] == ([("BUY", left)] if left else []) and lag <= broker.now - start <= 1.5 * lag
     (warning,) = [row["message"] for row in answer["warnings"] if row["code"] == "reduced_instead_of_opened"]
     assert "took 0.1 lots from it" in warning and ("0.2 lots are left of it" if left else "Nothing is open now") in warning
 
 
-def test_an_order_that_finds_nothing_to_reduce_names_the_position_that_it_has_opened(broker):
-    """The answer was success with 0.3 lots left, while a new position without a stop was open."""
-    broker.meanwhile(lambda: broker.hit_stop(1001))
+@pytest.mark.parametrize("lag", [0.0, 0.5])
+@pytest.mark.parametrize("others, volume", [(0.5, 0.2), (0.4, 0.1)])
+def test_an_order_that_finds_too_little_to_reduce_names_the_position_that_it_has_opened(broker, others, volume, lag):
+    """The answer was success with 0.3 lots left, while a new position without a stop was open.
+
+    If the terminal showed that a moment later, the answer was still success, and that nothing is open.
+    """
+    broker.lag = lag
+    broker.meanwhile(lambda: broker.execute({
+        "action": broker.TRADE_ACTION_DEAL, "symbol": "EURUSD", "volume": others, "type": SELL, "type_filling": 1, "position": 1001,
+    }))
     answer = place(order_type="SELL", volume=0.2)
-    ((ticket, volume),) = [(row.ticket, row.volume) for row in broker.positions]
-    assert (answer["success"], answer["error_code"]) == (False, "opened_instead_of_reduced")
+    ((ticket, held),) = [(row.ticket, row.volume) for row in broker.positions]
+    assert held == volume and (answer["success"], answer["error_code"]) == (False, "opened_instead_of_reduced")
     assert (answer["position_ticket"], answer["position_volume"], answer["position_effect"]) == (ticket, volume, "opens")
-    assert f"SELL 0.2 lots (ticket {ticket}), without a stop loss" in answer["error"]
+    assert f"SELL {volume} lots (ticket {ticket}), without a stop loss" in answer["error"]
     assert f"trade_close --ticket {ticket}" in answer["remediation"]
 
 

@@ -18,7 +18,13 @@ from .gateway import (
     send_order_once,
     trading_connection_error,
 )
-from .outcome import deals_of, look_up_order, order_numbers, recent_deals
+from .outcome import (
+    deal_of_fill,
+    deals_of,
+    look_up_order,
+    order_numbers,
+    recent_deals,
+)
 from .prepare import _OPPOSITE, OrderPlan, name_the_quote, prepare_order, refusal
 from .protection import protect_fill
 from .refusals import explain_refusal
@@ -185,7 +191,7 @@ def _send_market_order(mt5: Any, plan: OrderPlan, wanted: Dict[str, Any]) -> Dic
             mt5, side=_OPPOSITE[plan.side] if plan.reduces else plan.side, stop_loss=levels.get("sl"),
             take_profit=levels.get("tp"), symbol_info=plan.info, order=order, deal=deal, symbol=plan.symbol,
             magic=validation._safe_int_magic(plan.request.get("magic")), since=sent.sent_at,
-            volume=None if others_first else volume, netting=plan.netting,
+            volume=None if others_first in ("close", "reverse") else volume, netting=plan.netting,
         )
         if levels and plan.kept_levels:  # They belong to the whole position, so it is not closed if they are lost.
             found["sl_tp_result"]["kept_from_position"] = True
@@ -218,7 +224,7 @@ def _send_market_order(mt5: Any, plan: OrderPlan, wanted: Dict[str, Any]) -> Dic
     if others_first and not plan.reduces:
         ticket = out.get("position_ticket")
         out.update(success=False, error_code="opened_instead_of_reduced", error=(
-            f"The {plan.symbol} position was gone when the order arrived. So the order has opened a new one, {plan.side} "
+            f"The {plan.symbol} position was smaller or gone when the order arrived. So the order has opened a new one, {plan.side} "
             f"{out['position_volume']:g} lots{f' (ticket {ticket})' if ticket else ''}, without a stop loss."
         ), remediation=(
             f"Close it with trade_close --ticket {ticket or 'TICKET'} --dry-run false, or give it a stop loss with trade_modify."
@@ -226,20 +232,25 @@ def _send_market_order(mt5: Any, plan: OrderPlan, wanted: Dict[str, Any]) -> Dic
     return _with_comment_and_warnings(out, plan, sent, wanted)
 
 
-def _others_came_first(mt5: Any, plan: OrderPlan, *, order: Optional[int], deal: Optional[int], since: float) -> bool:
-    """Whether other orders have opened or closed a netting position while this one was on its way to it.
+def _others_came_first(
+    mt5: Any, plan: OrderPlan, *, order: Optional[int], deal: Optional[int], since: float,
+) -> Optional[str]:
+    """What the order did to a netting position that others have opened or closed while it was on its way.
 
-    Only the deal tells what the order did then: ``plan.effect`` changes from opening to reducing, or the other way round.
+    Its deal tells that: open, close or reverse. ``plan.effect`` changes from opening to reducing then, or the other way
+    round. None if the order did what was planned.
     """
-    own = next(iter(deals_of(recent_deals(mt5, since), order=order, deal=deal)), None)
-    entry = deal_entry_action(getattr(own, "entry", None))
+    entry = deal_entry_action(getattr(deal_of_fill(mt5, order=order, deal=deal, since=since), "entry", None))
     if entry is None or (entry == "close") == plan.reduces:
-        return False
-    plan.effect = "opens" if plan.reduces else "reduces"
-    return True
+        return None
+    if plan.reduces:
+        plan.effect, plan.held_volume = "opens", 0.0
+    else:
+        plan.effect = "reduces"
+    return entry
 
 
-def _compare_volume(out: Dict[str, Any], plan: OrderPlan, expected: float, others_first: bool) -> None:
+def _compare_volume(out: Dict[str, Any], plan: OrderPlan, expected: float, others_first: Optional[str]) -> None:
     """Say how large the position is if other orders have changed it, too. On a netting account always."""
     how = out.get("position_ticket_resolution", {})
     held = how.get("position_volume")
@@ -252,7 +263,7 @@ def _compare_volume(out: Dict[str, Any], plan: OrderPlan, expected: float, other
             ))
         return
     if held is None:
-        held = 0.0 if others_first or out["sl_tp_result"]["status"] == "closed" else expected
+        held = 0.0 if others_first == "close" or out["sl_tp_result"]["status"] == "closed" else expected
     elif not how["matched"]:
         plan.warn("position_volume_differs", (
             f"The position has {held:g} lots instead of {expected:g}. Probably somebody else has traded {plan.symbol} on this "
@@ -261,8 +272,8 @@ def _compare_volume(out: Dict[str, Any], plan: OrderPlan, expected: float, other
     out.update(position_effect=plan.effect, position_volume=held)
     if others_first and plan.reduces:
         plan.warn("reduced_instead_of_opened", (
-            f"Another order had opened a {_OPPOSITE[plan.side]} position of {plan.symbol} while this one was on its way. So this "
-            f"one took {out['filled_volume']:g} lots from it and opened none of its own. "
+            f"Another order had opened a {_OPPOSITE[plan.side]} position of {plan.symbol}, or made it larger, while this one was "
+            f"on its way. So this one took {out['filled_volume']:g} lots from it and opened none of its own. "
             + (f"{held:g} lots are left of it." if held else "Nothing is open now.")
         ))
 
