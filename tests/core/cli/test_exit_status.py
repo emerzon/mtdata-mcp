@@ -11,7 +11,7 @@ import pytest
 
 from mtdata.core.cli.api import _result_exit_status
 from mtdata.shared.error_envelope import is_wrong_request
-from tests.core._terminal import Terminal, connect
+from tests.core._terminal import Result, Terminal, connect
 from tests.core.cli._program import run
 
 _mt5_stub = Terminal()
@@ -174,6 +174,27 @@ def test_what_depends_on_broker_market_or_store_leaves_with_status_one(terminal,
     ended = run(*shlex.split(command), "--json")
 
     assert ended.status == 1, ended.answer
+
+
+@pytest.mark.parametrize("comment", ["Invalid volume", "Unsupported filling mode"])
+@pytest.mark.parametrize("command", [
+    "trade_place XRPUSD --volume 0.1 --order-type BUY --stop-loss 1.0 --take-profit 1.2",
+    "trade_place XRPUSD --volume 0.1 --order-type BUY_LIMIT --price 1.05 --stop-loss 1.0 --take-profit 1.2",
+    "trade_modify --ticket 70002 --stop-loss 70000",
+    "trade_close --ticket 70001",
+    "trade_close --ticket 71001 --target pending",
+    "trade_close --symbol XRPUSD --confirm-close-all true",
+])
+def test_a_refusal_by_the_broker_leaves_with_status_one(monkeypatch, terminal, command, comment) -> None:
+    def refuse(request) -> Result:
+        return Result(10014, 0, 0, 0.0, 0.0, 1.0, 1.1, comment, 77, 0, request)
+
+    monkeypatch.setattr(terminal, "reply", refuse)
+
+    ended = run(*shlex.split(command), "--dry-run", "false", "--json")
+
+    assert terminal.sent
+    assert (ended.status, ended.answer["success"]) == (1, False)
 
 
 @pytest.mark.parametrize(("answer", "status"), [
