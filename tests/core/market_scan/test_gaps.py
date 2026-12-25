@@ -102,6 +102,28 @@ def test_a_calm_symbol_has_a_gap_that_a_volatile_one_has_every_day(market):
     assert names(here.scan(symbols="EURUSD,BTCUSD", preset="gap_up", timeframe="D1")) == ["EURUSD"]
 
 
+def test_the_usual_move_does_not_contain_that_of_today(gapped):
+    here = gapped(f"{THURSDAY} 16:05")
+    before = rows(here.scan(symbols="TSLA.NAS", rank_by="gap_pct"))[0]
+    today = here.known("TSLA.NAS", "D1")[-1:]
+    today["close"] = today["high"] = today["open"] * 1.5
+    assert rows(here.scan(symbols="TSLA.NAS", rank_by="gap_pct"))[0]["gap_vs_usual"] == before["gap_vs_usual"]
+
+
+def test_daily_bars_that_come_a_moment_later_are_waited_for(market):
+    here = market(timeframe="D1")
+    read, asked = here.copy_rates_from, []
+
+    def copy_rates_from(name, *args):
+        asked.append(name)
+        answer = read(name, *args)
+        return answer[:-3] if len(asked) == 2 else answer  # The second request is the one for the gap.
+
+    here.copy_rates_from = copy_rates_from
+    assert rows(here.scan(symbols="EURUSD", rank_by="gap_pct", timeframe="D1"))[0]["gap_date"] == "2026-12-22"
+    assert len(asked) == 4
+
+
 def test_only_scans_for_gaps_read_daily_bars(market):
     here = market()
     here.reads.clear()

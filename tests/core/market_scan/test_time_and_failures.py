@@ -1,6 +1,8 @@
 """How long a scan takes, and what it says about symbols that it did not reach or could not read."""
 
+import itertools
 import math
+from types import SimpleNamespace
 
 import pytest
 
@@ -80,6 +82,40 @@ def test_bars_that_arrive_during_the_scan_are_used(market):
 
     assert sorted(names(answer)) == sorted(ALL.split(",")) and answer["ranking_complete"] is True
     assert asked.count("BTCUSD") == 2 and asked.count("EURUSD") == 1
+
+
+def test_a_history_that_grows_during_the_scan_is_read_again(market):
+    """MetaTrader can answer with the few bars that it has. They are too few to know what is usual."""
+    here = market()
+    read, asked = here.copy_rates_from, []
+
+    def copy_rates_from(name, *args):
+        asked.append(name)
+        return read(name, *args)[-10 if asked.count(name) == 1 else 0:]
+
+    here.copy_rates_from = copy_rates_from
+
+    assert all(row["usual_change_pct"] for row in rows(here.scan(symbols=ALL)))
+    assert len(asked) == 8
+
+
+def test_waiting_for_bars_ends_with_the_time_of_the_scan(unopened):
+    """All symbols were reached, so the ranking lacks only those that MetaTrader has no bars of."""
+    slow(unopened, 0.2)
+    before = unopened.now
+
+    answer = unopened.scan(scan_budget_seconds=10)
+
+    assert 10 <= unopened.now - before < 10.5
+    assert "unscanned_symbols" not in answer and answer["failed_symbols"][0]["count"] == 40
+
+
+def test_however_short_the_time_is_one_symbol_is_read(market, monkeypatch):
+    here, ticking = market(), itertools.count()
+    symbols = list(here.symbols_get())
+    monkeypatch.setattr(engine, "time", SimpleNamespace(monotonic=lambda: next(ticking), sleep=here.wait))
+    run = engine.scan_symbols(symbols, engine.ScanPlan(), here, budget_seconds=0.5)
+    assert (len(run.readings), len(run.unreached)) == (1, 3)
 
 
 def test_a_scan_stops_when_its_time_is_up(market):

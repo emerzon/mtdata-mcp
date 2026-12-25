@@ -80,6 +80,13 @@ def test_a_piece_with_a_wide_spread_is_an_event(analyze, usual):
     assert event["spread_median"] == pytest.approx((2 * usual + 1) * 1e-5)
 
 
+def test_a_few_wide_quotes_are_no_event(analyze):
+    """After a break, the first quotes are often wide. Fewer than 20 say little about their minute."""
+    seconds = np.r_[np.arange(-3_600.0, -1_800.0), np.arange(-1_200.0, -1_140.0, 10.0), np.arange(-600.0, 1.0)]
+    points = np.where((seconds > -1_800) & (seconds < -600), 50, 1)
+    assert analyze(points, seconds=seconds)["liquidity_events"] == []
+
+
 @pytest.mark.parametrize("spread, usual, regime", [
     (2.0, 1.0, "wider_than_window"), (1.9, 1.0, "near_window_median"), (1.0, 0.0, "wider_than_window"),
     (0.5, 0.0, "near_window_median"), (0.0, 0.0, "near_window_median"), (5.0, 10.0, "tighter_than_window"),

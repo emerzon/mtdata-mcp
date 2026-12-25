@@ -125,6 +125,7 @@ def test_a_failed_read_is_not_taken_for_a_symbol_without_quotes(market, monkeypa
         assert failure == {"reason": "MetaTrader did not return a quote.", "count": 1, "symbols": ["EURUSD"]}
         assert answer["quote_eligibility"]["excluded_reasons"] == {"no_quote": 1}
     assert len(names(here.scan(symbols=ALL))) == 4  # Bars are ranked without a quote.
+    assert here.scan(symbols=ALL, quote_usable_only=True)["failed_symbols"] == [failure]
 
 
 @pytest.mark.parametrize("row, problem", [
@@ -139,6 +140,17 @@ def test_a_failed_read_is_not_taken_for_a_symbol_without_quotes(market, monkeypa
 ])
 def test_what_a_quote_lacks_has_a_name(row, problem):
     assert quote_problem({"bid": 1.1, "ask": None, **row}) == problem
+
+
+@pytest.mark.parametrize("age, words, warning", [
+    (30, "30s", None), (400, "6m 40s", "older than 300 seconds"), (-60, "1m 0s ahead of wall clock", "ahead of the PC clock"),
+])
+def test_the_age_of_a_quote_in_words(market, monkeypatch, age, words, warning):
+    now = market().now
+    monkeypatch.setattr(market_scan, "broker_now_epoch", lambda: now)
+    fields = market_scan.quote_age_fields(now - age, symbol="EURUSD", symbol_info=None)
+    assert fields["data_age"] == words
+    assert warning in fields["warning"] if warning else "warning" not in fields
 
 
 def test_a_fresh_quote_costs_no_look_at_the_ticks(market, monkeypatch):

@@ -93,6 +93,8 @@ def test_a_symbol_with_a_short_history_ranks_last(market, bars, known):
 
     answer = here.scan(symbols="EURUSD,BTCUSD", rank_by="move_vs_usual")
 
+    if not known:
+        assert names(here.scan(symbols="EURUSD,BTCUSD", rank_by="move_vs_usual", rank_order="asc"))[-1] == "EURUSD"
     assert (names(answer)[0] == "EURUSD") is known
     assert (rows(answer)[0 if known else 1].get("usual_change_pct") is not None) is known
     assert answer["ranking_complete"] and "failed_symbols" not in answer
@@ -138,6 +140,7 @@ def test_exact_tick_counts_decide(three):
     for answer in (three.scan(symbols=THREE, rank_by="tick_volume"), three.leaders(rank_by="tick_volume")):
         assert names(answer) == ["US500", "EURUSD", "BTCUSD"]
         assert (answer["volume_type"], answer["units"]["tick_volume"]) == ("tick_volume", "bid_update_count")
+    assert "bid" not in rows(three.leaders(rank_by="tick_volume"))[0]  # Nobody has to read quotes for that.
 
 
 @pytest.mark.parametrize("limit", [1, 3])

@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -58,6 +59,13 @@ def test_a_trade_without_a_size_has_no_weight():
     assert summary["vwap"] == pytest.approx((sum(range(101, 123)) - 111) / 21)
     assert summary["signed_volume_imbalance"] == pytest.approx(20 / 21)
     assert not any("volume" in warning for warning in result["warnings"])
+
+
+def test_a_jump_between_two_pieces_of_the_window_belongs_to_neither():
+    at = np.arange(120.0)
+    quotes = pd.DataFrame({"spread": 0.01, "mid_return": np.where(at == 60, 0.05, 0.0)})
+    pieces = microstructure._time_buckets(pd.Series((at * 1000).astype(np.int64)), quotes, 60)
+    assert [piece["mid_log_return_std_per_quote_update"] for piece in pieces] == [0.0, 0.0]
 
 
 @pytest.mark.parametrize("detail", ["full", "compact"])

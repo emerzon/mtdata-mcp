@@ -43,7 +43,7 @@ def test_known_symbols_are_ranked_although_others_are_unknown(broker):
     assert (answer["success"], answer["status"], answer["partial_failure"]) == (True, "partial", True)
     assert answer["missing_symbols"] == ["NOPE"] and answer["ranking_complete"] is False
     assert answer["failed_symbols"] == [{"reason": "Requested symbol not found.", "count": 1, "symbols": ["NOPE"]}]
-    assert codes(answer) == ["symbols_not_found", "ranking_incomplete"]
+    assert codes(answer) == ["symbols_not_found", "ranking_incomplete"] and "Correct the names" in answer["remediation"]
     strict = broker.scan(symbols="EURUSD,NOPE", allow_partial=False)
     assert (strict["success"], strict["error_code"], strict["details"]["missing_symbols"]) == (False, "missing_symbols", ["NOPE"])
     nothing = broker.scan(symbols="NOPE,NEITHER")

@@ -72,6 +72,14 @@ def test_one_row_that_differs_is_not_hidden(market, ask, trouble, field, normal)
     assert field not in answer
 
 
+def test_each_row_has_the_time_of_its_bar_if_they_differ(market, ask):
+    answer = ask(market("2026-12-22 23:30"))  # The stock exchange has closed at 21:00.
+    assert {row["symbol"]: row["time"] for row in rows(answer)}.items() >= {
+        "TSLA.NAS": "2026-12-22T20:00:00Z", "BTCUSD": "2026-12-22T22:00:00Z",
+    }.items()
+    assert answer["bar_rank_comparable"] is False and "bar_as_of" not in answer
+
+
 def test_a_radar_row_has_what_the_web_ui_reads(market):
     answer = shape_public_tool_output(market().radar(symbols=ALL), tool_name="market_radar", detail="compact")
     for row in answer["rows"]:
@@ -87,7 +95,7 @@ def test_an_unknown_symbol_is_named_in_one_list_and_one_warning(market):
     here = market()
     for tool, answer in (("market_scan", here.scan(symbols="EURUSD,NOPE")), ("market_radar", here.radar(symbols="EURUSD,NOPE"))):
         short = shape_public_tool_output(answer, tool_name=tool, detail="compact")
-        assert short["missing_symbols"] == ["NOPE"] and short["partial_failure"] is True
+        assert short["missing_symbols"] == ["NOPE"] and short["partial_failure"] is True and "message" not in short
         assert "symbols_not_found" in codes(short) and json.dumps(short).count("NOPE") == 2
 
 

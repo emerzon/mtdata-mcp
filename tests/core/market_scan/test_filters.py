@@ -39,16 +39,17 @@ def test_strong_and_weak_symbols_are_found(trends):
     assert set(rows(strong)[0]) == set(strong["columns"])
 
 
-@pytest.mark.parametrize("closes, rsi", [
-    ((1.0, 2.0, 3.0, 4.0), 100.0), ((4.0, 3.0, 2.0, 1.0), 0.0), ((2.0, 2.0, 2.0, 2.0), 50.0), ((1.0, 2.0, 1.0, 2.0), 75.0),
+@pytest.mark.parametrize("closes, length, rsi", [
+    ((1.0, 2.0, 3.0, 4.0), 2, 100.0), ((4.0, 3.0, 2.0, 1.0), 2, 0.0), ((2.0, 2.0, 2.0, 2.0), 2, 50.0),
+    ((1.0, 2.0, 1.0, 2.0), 2, 75.0), ((1.0, 3.0, 2.0, 2.0), 1, 50.0),
 ])
-def test_the_rsi_of_simple_prices(market, closes, rsi):
+def test_the_rsi_of_simple_prices(market, closes, length, rsi):
     """A market that stands still is not oversold."""
     here = market()
     here.bars["EURUSD", 16385] = here.complete("EURUSD", "H1")[-4:]
     here.closes("EURUSD", "H1", *closes)
-    row = rows(here.scan(symbols="EURUSD", rank_by="rsi", rsi_length=2))[0]
-    assert row["rsi"] == rsi
+    answer = here.scan(symbols="EURUSD", rank_by="rsi", rsi_length=length)
+    assert rows(answer)[0]["rsi"] == rsi and answer["rank_order"] == "desc"
 
 
 @pytest.mark.parametrize("option, winner", [("rsi_above", "EURUSD"), ("rsi_below", "US500")])
@@ -151,6 +152,7 @@ def test_a_preset_chooses_the_ranking_unless_the_caller_does(market, preset, ran
     assert here.scan(preset=preset)["rank_by"] == ranking
     chosen = here.scan(preset=preset, rank_by="abs_price_change", rank_order="desc")
     assert (chosen["rank_by"], chosen["rank_order"]) == ("abs_price_change_pct", "desc")
+    assert chosen["quote_usable_only"] is (preset == "tight_spread")
 
 
 @pytest.mark.parametrize("arguments, message, remedy", [
@@ -194,7 +196,7 @@ def test_an_empty_answer_says_that_the_market_is_closed(market):
 
 @pytest.mark.parametrize("arguments, code", [
     ({"min_price_change_pct": 2.0, "max_price_change_pct": 1.0}, "contradictory_filters"),
-    ({"rsi_above": 70.0, "rsi_below": 30.0}, "contradictory_filters"),
+    ({"rsi_above": 70.0, "rsi_below": 30.0}, "contradictory_filters"), ({"rsi_above": 50, "rsi_below": 50}, "contradictory_filters"),
     ({"preset": "bargains"}, "invalid_input"), ({"universe": "all"}, "invalid_input"), ({"symbols": " , ;"}, "empty_symbol_selector"),
     ({"rsi_length": True}, "invalid_input"), ({"rsi_above": False}, "invalid_input"), ({"min_price_change_pct": True}, "invalid_input"),
 ])
