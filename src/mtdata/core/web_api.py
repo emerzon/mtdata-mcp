@@ -742,9 +742,9 @@ def invoke_tool(
     tool_name: str,
     body: ToolInvokeBody,
     credentials: BearerCredentials = None,
-    idempotency_key: Annotated[
-        Optional[str], Header(description="A repeated live order with the same key gets the first result again.")
-    ] = None,
+    idempotency_key: Annotated[Optional[str], Header(
+        description="A repeated live order with the same key is not sent again. The answer says what became of the first one.",
+    )] = None,
 ) -> Dict[str, Any]:
     """Invoke a registered MCP tool.
 
