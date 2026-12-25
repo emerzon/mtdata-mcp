@@ -137,8 +137,9 @@ If yours gives up anyway:
   the next wait says at once what has become of it. `forecast_task_wait` can be
   repeated as well.
 - **Limit searches and reports.** `forecast_tune_optuna`, `forecast_tune_genetic`
-  and `forecast_optimize_hints` take `max_search_time_seconds`, and
-  `report_generate` takes `max_runtime`.
+  and `forecast_optimize_hints` take `max_search_time_seconds`. Set it to half of
+  your client's limit or less, because the forecasts before and after the search
+  come on top. `report_generate` takes `max_runtime`.
 - **Train in the background.** `forecast_train` does so by itself, and
   `forecast_generate` with `async_mode=true`. Ask for the result later with
   `forecast_task_status`.

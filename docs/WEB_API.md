@@ -502,9 +502,10 @@ cancel them there. Run those tools through CLI or MCP instead.
 
 To look for better forecast settings over HTTP, use `forecast_optimize_hints`
 with one timeframe, for example `"timeframes": ["H1"]`. That is the search of
-`forecast_tune_optuna`. It stops after 45 seconds unless you set
-`max_search_time_seconds`, and `warnings` say how far it got. Then it checks the
-best settings, so allow for more time in all.
+`forecast_tune_optuna`. The search ends after 45 seconds unless you set
+`max_search_time_seconds`, and `warnings` say how far it got. Forecasts with the
+default settings and the check of the best ones come on top, so allow for more
+time in all.
 
 Bearer authentication is required for every invocation whose tool can mutate
 trading or stored state, even when that request is a dry-run preview.
