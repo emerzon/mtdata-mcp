@@ -120,6 +120,15 @@ def test_the_range_covers_only_the_time_that_is_left(market, method, params):
     assert 0.75 < late[-1] / early[-1] < 1
 
 
+@pytest.mark.parametrize("detail", ["compact", "summary", "standard", "full"])
+def test_a_filter_that_looks_ahead_does_not_make_new_bars_old(market, detail):
+    market()
+    answer = _ask(method="naive", denoise={"method": "savgol", "causality": "zero_phase"}, detail=detail)
+    assert answer["trust_blockers"] == ["zero_phase_denoise_uses_future_observations"]
+    # The other warning was data_stale, although the last bar had closed half an hour before.
+    assert [warning.get("code") for warning in answer["warnings"]] == [None]
+
+
 def test_a_large_move_of_the_running_bar_widens_the_range(market):
     market()
     calm = _widths(_ask(method="naive"))
