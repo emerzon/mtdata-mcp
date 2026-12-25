@@ -130,10 +130,15 @@ def assess_margin_stress(account: Any, *, margin: Optional[float] = None) -> Dic
         status, reasons = "critical", ["no_free_margin"]
     elif level is not None and level <= critical:
         status, reasons = "critical", [f"margin_level_at_or_below_{critical:g}_pct"]
+    # Some brokers leave open profit out of the free margin. Then it can be used up while the level still looks fine.
+    elif free is not None and equity is not None and free <= 0.1 * equity:
+        status, reasons = "critical", ["free_margin_at_or_below_10_pct_of_equity"]
     elif None in (equity, margin, free):
         status, reasons = "unknown", ["incomplete_margin_data"]
     elif level is not None and level <= stressed:
         status, reasons = "stressed", [f"margin_level_at_or_below_{stressed:g}_pct"]
+    elif free <= 0.25 * equity:
+        status, reasons = "stressed", ["free_margin_at_or_below_25_pct_of_equity"]
     else:
         status = "normal"
     result: Dict[str, Any] = {

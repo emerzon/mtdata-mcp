@@ -626,8 +626,7 @@ def trade_session_context(request: TradeSessionContextRequest) -> Dict[str, Any]
     """Show what matters before a trade in one symbol: quote, account, your positions and pending orders in it.
 
     `trade_ready` says whether a position can be opened now, and `blockers` what speaks against
-    it, with the codes of a refused order. It does not judge the risk of a trade:
-    `trade_risk_analyze` does, and finds a volume.
+    it. It does not judge the risk of a trade: `trade_risk_analyze` does, and finds a volume.
 
     - `allowed_direction` is what the broker allows: both, long, short, close_only or none.
     - `portfolio_positions_count` counts the open positions in all symbols.

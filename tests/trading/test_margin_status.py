@@ -1,5 +1,7 @@
 """How the state of the margin is judged, and how far the account is from the broker closing its positions."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from mtdata.core.trading import trade_account_info
@@ -42,6 +44,24 @@ def test_no_broker_makes_the_bands_looser(call, stop_out):
         status = assess_margin_stress(_account(level, call=call, stop_out=stop_out))["status"]
         least = "critical" if level <= 120 else "stressed" if level <= 150 else "normal"
         assert ORDER[status] >= ORDER[least], level
+
+
+@pytest.mark.parametrize("free, status", [(1_000.0, "critical"), (2_500.0, "stressed"), (2_600.0, "normal")])
+def test_open_profit_that_is_no_free_margin_does_not_make_the_bands_looser(broker, monkeypatch, free, status):
+    """Some brokers leave it out. The level of 222% looks fine then, while next to nothing is left for another order."""
+    account = {**vars(broker.account_info()), "profit": 6_000.0, "margin": 4_500.0, "margin_free": free, "margin_level": 222.2}
+    monkeypatch.setattr(broker, "account_info", lambda: SimpleNamespace(**account))
+    answer = trade_account_info(__cli_raw=True)
+    assert (answer["account_risk_status"], answer["new_exposure_allowed"]) == (status, status != "critical")
+    order = place(volume=0.01, stop_loss=1.095)
+    assert order["success"] is (status != "critical")
+    assert status != "critical" or order["blockers"] == ["critical_margin_stress"] and "used up" in order["error"]
+
+
+def test_an_account_without_free_margin_names_its_level(broker):
+    broker.margin = 11_000.0
+    answer = place(volume=0.01, stop_loss=1.095)
+    assert answer["blockers"][:2] == ["no_free_margin", "critical_margin_stress"] and "margin level is 90.91%" in answer["error"]
 
 
 def test_without_positions_there_is_nothing_to_close():

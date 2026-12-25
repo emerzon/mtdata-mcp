@@ -205,6 +205,20 @@ def test_the_usual_allowance_follows_the_spread(monkeypatch, limits, spread, lim
     assert shown["deviation"] == answer["deviation"] == broker.sent[0]["deviation"] == allowed
 
 
+def test_the_allowance_of_the_first_quote_is_shown_after_a_requote(monkeypatch):
+    """The answer showed that of the last quote, which had another spread, next to the quote of the first."""
+    broker = Broker().add(spread=30, trade_exemode=1).install(monkeypatch)
+
+    def narrower(_request):
+        broker.quote(1.1002, 1.1003)
+        return broker.TRADE_RETCODE_REQUOTE
+
+    broker.replies = [narrower]
+    answer = place(**LEVELS)
+    assert [request["deviation"] for request in broker.sent] == [60, 60]
+    assert (answer["quoted_price"], answer["deviation"]) == (1.1003, 60)
+
+
 def test_a_broker_that_ignores_the_allowance_is_named(monkeypatch):
     Broker().add(trade_exemode=2).install(monkeypatch)
     assert "deviation_has_no_effect" in codes(preview(**LEVELS, deviation=5))

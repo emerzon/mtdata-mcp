@@ -264,9 +264,9 @@ def _assess_order_account_state(
     if margin_free is not None and margin_free <= 0:
         reasons["no_free_margin"] = "The account has no free margin."
     if margin_stress.get("status") == "critical":
-        level = margin_stress.get("margin_level_pct")
+        level, free_is_short = margin_stress.get("margin_level_pct"), margin_stress["reasons"][0].startswith("free_margin")
         reasons["critical_margin_stress"] = (
-            f"The margin level is {level:g}%, so mtdata opens nothing more." if level
+            f"The margin level is {level:g}%, so mtdata opens nothing more." if level and not free_is_short
             else "The margin of the account is used up."
         )
     elif margin_stress.get("status") == "unknown":

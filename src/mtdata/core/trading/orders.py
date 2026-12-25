@@ -157,7 +157,7 @@ def _send_market_order(mt5: Any, plan: OrderPlan, wanted: Dict[str, Any]) -> Dic
     if filled:
         out.update(quoted_price=quoted, slippage_points=_slippage(plan, quoted, out["price"]))
         if plan.shown.get("deviation_enforced") is not False:
-            out["deviation"] = plan.request["deviation"]
+            out["deviation"] = allowed
     out.update(
         bid=_value(reply, "bid") or None, ask=_value(reply, "ask") or None, comment=_value(reply, "comment"),
         mt5_request_id=_value(reply, "request_id"), type_filling_used=sent.request.get("type_filling"), **found,

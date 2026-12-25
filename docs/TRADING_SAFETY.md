@@ -563,17 +563,17 @@ adding risk. Full detail retains the component aliases and basis diagnostics.
 **How close is a [margin call](GLOSSARY.md#margin-and-leverage)?** If the margin level falls to
 `stop_out_level_pct`, your broker closes positions. `loss_to_stop_out` is the money that you
 can still lose until then, also as a share of your equity. `account_risk_status` is `critical`
-up to 120% and `stressed` up to 150%, or earlier if your broker calls for margin above 100%.
-mtdata opens nothing while it is critical. `normal` says nothing about how fast the level can
+up to 120% and `stressed` up to 150%, or earlier if your broker calls for margin above 100% or
+leaves open profit out of your free margin. mtdata opens nothing while it is critical. `normal` says nothing about how fast the level can
 fall: with a leverage of 1:500, a level of 155% reached a stop-out at 50% within five days in
 80 of 100 tries on past prices of EURUSD, and with 1:100 in 22. `margin_mode` is `netting` if
 each symbol has one position, and `hedging` otherwise.
 
 `trade_session_context` shows one symbol: its quote, your positions and orders in
 it, and in `trade_ready` whether you could open something now. If not,
-`blockers` name the reasons with the codes that a refused order gives, for example
-`market_closed_weekend`, `symbol_close_only`, `symbol_blocked` (by your own
-settings), or `trading_disabled`. `allowed_direction` is what the broker allows
+`blockers` name the reasons, for example `market_closed_weekend`,
+`symbol_close_only`, `symbol_blocked` (by your own settings), or
+`trading_disabled` (by the kill switch). `allowed_direction` is what the broker allows
 for this symbol: `both`, `long`, `short`, `close_only`, or `none`. `max_volume` is
 the largest order that your settings allow, if they set a limit. A position or
 order without a stop shows `sl: null`. "Ready" says nothing about the risk of a
