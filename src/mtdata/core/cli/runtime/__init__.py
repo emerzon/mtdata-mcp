@@ -7,12 +7,14 @@ import os
 import sys
 import traceback
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from pathlib import Path
 from typing import Any, Iterator, List
 
 from ....bootstrap.env import get_bool_env
 
 # A free number of sys.monitoring. The low ones belong to debuggers, coverage and profilers.
 _MONITOR = 4
+_PACKAGE = str(Path(__file__).parents[3])
 _QUIET_LIBRARIES = {
     "HF_HUB_DISABLE_PROGRESS_BARS": "1",
     "TOKENIZERS_PARALLELISM": "false",
@@ -101,7 +103,7 @@ def _caught_exceptions() -> Iterator[List[BaseException]]:
         return
 
     def note(code: Any, _offset: int, problem: BaseException) -> None:
-        if "mtdata" in code.co_filename:
+        if code.co_filename.startswith(_PACKAGE):
             caught.append(problem)
 
     handled = sys.monitoring.events.EXCEPTION_HANDLED

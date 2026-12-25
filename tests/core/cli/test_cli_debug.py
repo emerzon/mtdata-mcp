@@ -11,8 +11,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from mtdata.core.cli import json_requested
 from mtdata.core.cli.api import _invoke_cli_tool_function
 from mtdata.core.cli.runtime import (
+    _caught_exceptions,
     _configure_cli_logging,
     _debug,
     _debug_enabled,
@@ -67,6 +69,20 @@ def test_the_debug_mode_shows_where_an_error_comes_from(monkeypatch, broken_quot
     assert "Traceback" in loud.err and "RuntimeError: the feed broke" in loud.err
     assert "in fail" in loud.err  # The function of this test that raised it.
     assert "event=finish" in loud.err
+
+
+def test_exceptions_that_libraries_handle_themselves_are_left_out(monkeypatch):
+    """A forecast has thousands of them. The folder of an environment can be called mtdata, too."""
+    monkeypatch.setenv("MTDATA_CLI_DEBUG", "1")
+    monkeypatch.setenv("MTDATA_OUTPUT_FORMAT", "nonsense")
+    library = compile("try: int('x')\nexcept ValueError: pass", "C:/envs/mtdata/Lib/library.py", "exec")
+
+    with _caught_exceptions() as caught:
+        exec(library)
+        assert json_requested([])  # Handles the error about the format.
+
+    (problem,) = caught
+    assert "MTDATA_OUTPUT_FORMAT" in str(problem)
 
 
 def test_the_debug_mode_shows_what_libraries_write_but_not_in_the_answer(monkeypatch):
