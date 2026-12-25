@@ -92,6 +92,17 @@ def test_the_methods_of_an_ensemble_know_them_too(ask, forecast, index):
     assert 30 < answer["cv_rmse"]["ses"] < answer["cv_rmse"]["seasonal_naive"]
 
 
+def test_a_season_of_the_ensemble_leaves_the_hours_of_other_methods_alone(ask, forecast, index):
+    # naive knows no season, so 5 is not the length of its day either.
+    params = {"methods": "naive,theta", "seasonality": 5}
+    parts = ask(index, method="ensemble", horizon=12, params=params, **VOLUME)["ensemble"]["components"]
+    np.testing.assert_allclose(parts["naive"], forecast(index, "naive", horizon=12, **VOLUME))
+    np.testing.assert_allclose(parts["theta"], forecast(index, "theta", horizon=12, params={"seasonality": 5}, **VOLUME))
+    # Whoever asks for no pattern gets none.
+    parts = ask(index, method="ensemble", horizon=12, params={**params, "seasonality": 0}, **VOLUME)["ensemble"]["components"]
+    assert set(parts["naive"]) == {index["tick_volume"].iloc[-1]}
+
+
 @pytest.mark.parametrize("method", ["arima", "sf_arima", "skt_theta"])
 def test_a_range_has_the_size_of_its_hour(ask, index, method):
     rows = ask(index, method=method, horizon=len(AHEAD), ci_alpha=0.1, **VOLUME)["forecast"]
@@ -122,7 +133,7 @@ def test_hours_that_differ_by_chance_are_left_alone(index):
     times = index["time"].to_numpy()
 
     def found(values) -> bool:
-        return usual_by_hour(np.asarray(values, dtype=float), times, AHEAD, season=23, seconds=HOUR) is not None
+        return usual_by_hour(np.asarray(values, dtype=float), times, AHEAD, "H1") is not None
 
     def one_busy_week(seed):
         return np.random.default_rng(seed).integers(400, 600, len(times)) * np.where(times > MONDAY - 7 * DAY, 3, 1)

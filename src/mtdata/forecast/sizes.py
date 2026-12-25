@@ -22,6 +22,7 @@ from ..utils.time_of_day import bar_slots, broker_clock, full_week, slot_profile
 from .forecast_registry import PRETRAINED_METHODS
 from .interface import ForecastResult
 from .lookback import asked_season
+from .series_traits import default_seasonality
 
 _DAY = 86_400
 _FEWEST_DAYS = 3
@@ -103,30 +104,29 @@ def learned_series(
     find patterns themselves: on 67 points, TimesFM 2.5 did not clearly gain. An ensemble asks for each of its methods.
     """
     unchanged = LearnedSeries(series, seasonality)
-    if target is None or not is_size(series, target) or target["quantity"] == "price":
+    if target is None or not is_size(series, target) or target["quantity"] == "price" or seasonality < 2:
         return unchanged
     if method in ("ensemble", *PRETRAINED_METHODS) or asked_season(method, params, seasonality) is not None:
         return unchanged
-    seconds = TIMEFRAME_SECONDS[timeframe]
     usual = usual_by_hour(
-        series.to_numpy(dtype=float), np.asarray(times, dtype=float), np.asarray(coming, dtype=float),
-        season=seasonality, seconds=seconds,
+        series.to_numpy(dtype=float), np.asarray(times, dtype=float), np.asarray(coming, dtype=float), timeframe,
     )
     if usual is None:
         return unchanged
-    return LearnedSeries(series / usual[0], 1, usual[1], "weekday" if seconds == _DAY else "time_of_day")
+    return LearnedSeries(series / usual[0], 1, usual[1], "weekday" if timeframe == "D1" else "time_of_day")
 
 
 def usual_by_hour(
-    values: np.ndarray, times: np.ndarray, coming: np.ndarray, *, season: int, seconds: int,
+    values: np.ndarray, times: np.ndarray, coming: np.ndarray, timeframe: str,
 ) -> Optional[Tuple[np.ndarray, np.ndarray]]:
     """How large each past and each coming value usually is at its hour. 1 is the average of a day.
 
-    On daily bars, weekdays take the place of hours. ``season`` is the number of bars in a day, or in a week of daily
-    ones. The result is None if the hour says too little: the average of that hour on the other days has to come at
-    least 2% closer to a value than the average of all hours.
+    On daily bars, weekdays take the place of hours. The result is None if the hour says too little: the average of
+    that hour on the other days has to come at least 2% closer to a value than the average of all hours.
     """
-    if seconds > _DAY or season < 2 or len(values) < _FEWEST_DAYS * season:
+    # The day comes from the bars, because an ensemble can ask some of its methods for another season.
+    seconds, season = TIMEFRAME_SECONDS[timeframe], default_seasonality(timeframe, times)
+    if seconds > _DAY or len(values) < _FEWEST_DAYS * season:
         return None
     if np.mean(values == 0) > _MOST_ZEROS:
         return None
