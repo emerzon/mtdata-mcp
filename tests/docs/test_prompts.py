@@ -32,7 +32,8 @@ VALUES = {
 NEEDED: dict[str, dict[str, Any]] = {
     "correlation_matrix": {"symbols": "EURUSD,GBPUSD"}, "cross_correlation": {"symbols": "EURUSD,GBPUSD"},
     "forecast_barrier_prob": {"barrier": {"unit": "price", "take_profit": 1.09, "stop_loss": 1.08}},
-    "indicators_describe": {"name": "rsi"}, "trade_stress_test": {"shock_pct": -2}, "wait_event": {"timeframe": "M15"},
+    "indicators_describe": {"name": "rsi"}, "market_status": {"symbol": "EURUSD"},
+    "trade_stress_test": {"shock_pct": -2}, "wait_event": {"timeframe": "M15"},
     "trade_close": {"ticket": 1001}, "trade_modify": {"ticket": 1001, "stop_loss": 1.081},
     "trade_place": {"volume": 0.05, "order_type": "BUY", "stop_loss": 1.08},
 }
@@ -85,9 +86,12 @@ def calls_in(name: str) -> list[tuple[str, dict[str, Any]]]:
     bootstrap_tools()
     schemas, calls = get_public_tool_schemas(), []
     for code in code_in(name):
+        if code.startswith('{"type"'):  # one more event to wait for
+            code = f"wait_event(symbol=SYMBOL, timeframe=EXECUTION_TF, watch_for=[{code}])"
         try:
             nodes = [node.value for node in ast.parse(code).body if isinstance(node, ast.Expr)]
         except SyntaxError:
+            assert code.split("(")[0] not in schemas, f"{name}: {code}"
             continue
         for node in nodes:
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in schemas:
@@ -144,18 +148,25 @@ def options_in(name: str) -> tuple[dict[str, list[Any]], set[str]]:
                 else:
                     names |= {word.arg, *([value] if isinstance(value, str) else [])}
         elif re.fullmatch(r"[a-z]\w*(\.\w+)*(: \w+)?", code):
-            names |= {*re.findall(r"\b[a-z]\w*", code)} - {"null"}
+            names |= {*code.split(": ")} - {"null"}
     return options, names
 
 
-def words_of(answer: Any) -> Iterator[str]:
-    """The names of the fields of an answer or a schema, and all values that are a single word."""
-    if isinstance(answer, dict):
-        yield from answer
-        answer = list(answer.values())
+def fields_of(answer: Any, *path: str) -> Iterator[str]:
+    """The fields of an answer or a schema, each alone and with those around it, such as trade_ready.blockers."""
+    for name, value in answer.items() if isinstance(answer, dict) else ():
+        yield from (".".join([*path, name][start:]) for start in range(len(path) + 1))
+        yield from fields_of(value, *path, name)
     for item in answer if isinstance(answer, list) else ():
-        yield from words_of(item)
-    if isinstance(answer, str) and re.fullmatch(r"\w+", answer):
+        yield from fields_of(item, *path)
+
+
+def words_of(answer: Any) -> Iterator[str]:
+    """The values that are a single word, such as the codes of errors."""
+    if isinstance(answer, dict | list):
+        for item in answer.values() if isinstance(answer, dict) else answer:
+            yield from words_of(item)
+    elif isinstance(answer, str) and re.fullmatch(r"\w+", answer):
         yield answer
 
 
@@ -194,17 +205,17 @@ def test_an_agent_finds_every_field_that_its_prompt_names(name):
     calls = [call for call in calls_in(name) + calls_in("mtdata_tool_playbook") if call[0] not in WITHOUT_ANSWER]
     calls.append(("trade_place", {"symbol": "EURUSD", "volume": 0.05, "order_type": "BUY"}))  # is refused without a stop
     schemas = get_public_tool_schemas()
-    found = {word for tool, arguments in calls for word in words_of(answer_to(tool, arguments))}
-    known = {*schemas, *words_of([*schemas.values()]), *re.findall(r"[a-z]\w*", " ".join(packs_in(name)))}
-    unknown = options_in(name)[1] - found - known - OWN
+    texts = [*schemas.values(), *(answer_to(tool, arguments) for tool, arguments in calls)]
+    known = {*schemas, *fields_of(texts), *words_of(texts), *re.findall(r"[a-z]\w*", " ".join(packs_in(name)))}
+    unknown = options_in(name)[1] - known - OWN
     more = {
-        (tool, word) for tool in {tool for tool, _ in calls} if "detail" in schemas[tool]["properties"]
-        for word in unknown & {*words_of(answer_to(tool, {**default_arguments(tool), "detail": "full"}))}
+        (tool, field) for tool in {tool for tool, _ in calls} if "detail" in schemas[tool]["properties"]
+        for field in unknown & {*fields_of(answer_to(tool, {**default_arguments(tool), "detail": "full"}))}
     }
     assert more == set(), "These need detail=full."
-    guides = [path.read_text(encoding="utf-8") for path in PROMPTS.parent.glob("docs/**/*.md")]
-    explained = {word for code in re.findall(r"`([^`\n]+)`", " ".join(guides)) for word in re.findall(r"\w+", code)}
-    assert unknown - explained == set()
+    guides = " ".join(path.read_text(encoding="utf-8") for path in PROMPTS.parent.glob("docs/**/*.md"))
+    explained = {word for code in re.findall(r"`([^`\n]+)`", guides) for word in re.findall(r"[\w.]+", code)}
+    assert unknown - explained - {part for word in explained for part in word.split(".")} == set()
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -237,7 +248,8 @@ def test_every_prompt_has_the_risk_limits_of_the_playbook(name):
         limits[prompt] = {(float(percent), base) for percent, base in found}
     allowed = limits.pop("mtdata_tool_playbook")
     assert allowed == {(0.5, "equity"), (1.0, "equity"), (3.0, "equity"), (2.0, "balance")}
-    assert all(allowed >= found >= allowed - {(3.0, "equity")} for found in limits.values()), limits
+    left_out = {(3.0, "equity")} if name == "trader" else set()  # It leaves the whole account to the playbook.
+    assert all(found == allowed - left_out for found in limits.values()), limits
     sizes = [arguments["sizing"]["risk_pct"] for _, arguments in calls_in(name) if "sizing" in arguments]
     assert all(0.0 < size <= 0.5 for size in sizes)
 
@@ -251,18 +263,3 @@ def test_the_loss_of_the_day_counts_from_midnight_at_the_broker():
     assert began == VALUES["DAY_START"].replace(":00Z", "Z") == "2026-12-21T22:00Z"
     # Six wins of 10 to 15 since then. The losses are from the afternoon before.
     assert answer_to("trade_history", since)["summary"]["net_pnl"] == 75.0
-
-
-def test_calls_in_prompts_name_arguments_that_the_tools_have():
-    """Two agents asked for a position size with names that the tool did not have, and got none without a word."""
-    bootstrap_tools()
-    schemas, calls, wrong = get_public_tool_schemas(), 0, []
-    for prompt in PROMPTS.glob("*.md"):
-        text = re.sub(r'"[^"\n]*"', '""', prompt.read_text(encoding="utf-8"))
-        for tool, arguments in re.findall(r"\b(\w+)\(([^()]*)\)", text):
-            if tool in schemas:
-                calls += 1
-                names = re.findall(r"(\w+)\s*=", arguments)
-                wrong += [(prompt.name, tool, name) for name in names if name not in schemas[tool]["properties"]]
-    assert wrong == []
-    assert calls > 30
