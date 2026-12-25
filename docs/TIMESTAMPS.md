@@ -93,11 +93,11 @@ it.
 
 If no quote arrives, nothing shows whether the clock or the feed is wrong. Then
 the PC clock counts: a quote that is 10 seconds or more ahead of it sets
-`timestamp_in_future=true` and is not usable for trading. An order or a close
-still accepts a quote that is up to 30 seconds ahead; it reports
-`clock_reconciled=true` and `local_clock_lag_seconds`. An older tick never
-replaces the newest quote. An error of more than 15 minutes is treated as a
-wrong timezone setting.
+`timestamp_in_future=true` and is not usable for trading. An order still accepts
+a quote that is up to 30 seconds ahead; its preview with `--detail full` then
+shows `clock_reconciled=true` and `local_clock_lag_seconds`. A close goes out
+whatever the time of the quote is. An older tick never replaces the newest
+quote. An error of more than 15 minutes is treated as a wrong timezone setting.
 
 To repair the clock for good, open Windows **Settings → Time & language → Date &
 time**, turn on **Set time automatically** and press **Sync now**.

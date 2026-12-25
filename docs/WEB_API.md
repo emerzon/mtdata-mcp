@@ -514,6 +514,8 @@ again. Then `success` is `false`, and `result` says what is known:
 - `error_code=order_send_ambiguous`: nobody knows yet whether the order was
   carried out. Look at `trade_get_open`, `trade_get_pending`, and
   `trade_history` before you do anything else.
+- `partial_failure=true` after a `trade_close` without a ticket: some positions or
+  orders are still there. `positions_left` and `pending_orders_left` name them.
 
 Statuses 502, 503, and 504, which many HTTP libraries repeat by themselves, mean
 for an order that nothing was sent. If a proxy stands between you and the server,
@@ -535,7 +537,9 @@ if you send both. Keys work for `trade_place`, `trade_modify`, and
 A successful invoke returns HTTP 200 with `{success: true, tool, surface, result}`.
 Every other failed invoke returns HTTP 4xx/5xx with the canonical error envelope at
 the top level: `{success: false, error, error_code, operation, request_id}`.
-The envelope may include `details`. Confirmation blocks use `error_code=confirmation_required`
+The envelope may include `details`. A failed live `trade_close` also has a `result`
+there, but only a word, such as `not_closed`. Confirmation blocks use
+`error_code=confirmation_required`
 and keep `requires_confirmation`, `safety`, and `hint` under `details`. Unknown
 tools use `error_code=tool_not_found`, and long-running tools that the route omits
 get 403. All other statuses are those of the [table above](#response-style). The
