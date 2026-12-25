@@ -39,8 +39,8 @@ Two of its rows:
 ]
 ```
 
-In the first hour, the US central bank announced its interest rate. The price ran 0.74% from low to high, and closed only
-0.1% higher.
+In the first of these hours, the US central bank announced its interest rate. The price ran 0.74% from low to high, and
+closed only 0.1% higher.
 
 - `fields` says what was unusual, and `score` how much: how many standard deviations of ordinary bars it lies from the
   middle. Bars from 3.5 on are listed. `--threshold 5` lists fewer.

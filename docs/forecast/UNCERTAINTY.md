@@ -194,8 +194,9 @@ like this:
 mtdata-cli labels_triple_barrier EURUSD --timeframe H1 --barrier unit=pips,take_profit=20,stop_loss=10
 ```
 
-Other units are `pct`, `ticks` and `price`, as for the [odds of a target and a stop](../BARRIER_FUNCTIONS.md). Compare them
-with `usual_move_pct`: levels far beyond it are hardly ever reached.
+`--direction short` labels sales instead of purchases, and `--horizon 24` gives each trade 24 bars. Other units are `pct`,
+`ticks` and `price`, as for the [odds of a target and a stop](../BARRIER_FUNCTIONS.md).
+Compare your levels with `usual_move_pct`: those far beyond it are hardly ever reached.
 
 ### Judge your own entries
 
