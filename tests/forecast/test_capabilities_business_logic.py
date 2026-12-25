@@ -39,7 +39,7 @@ def test_library_capabilities_use_standardized_schema_for_dynamic_models(monkeyp
 
     monkeypatch.setitem(sys.modules, "statsforecast", stats_mod)
 
-    stats_caps = caps.get_library_capabilities("statsforecast")
+    stats_caps = [row for row in caps.get_library_capabilities("statsforecast") if row["method"] == "AutoARIMA"]
     assert stats_caps[0]["execution"]["library"] == "statsforecast"
     assert stats_caps[0]["selector"]["key"] == "model_name"
     assert stats_caps[0]["supports"]["ci"] is True

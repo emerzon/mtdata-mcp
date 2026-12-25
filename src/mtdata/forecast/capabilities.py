@@ -9,51 +9,6 @@ from .exceptions import ForecastError
 from .forecast_registry import ForecastRegistry, get_forecast_methods_data
 from .interface import ForecastCapabilityDescriptor
 
-_STATSFORECAST_MODEL_DESCRIPTIONS = {
-    "ADIDA": "Adds up sparse demand over longer periods, forecasts the sums, and splits them again.",
-    "ARCH": "Lets the variance of returns depend on the last shocks. Forecasts zero for the returns themselves.",
-    "ARIMA": "Autoregressive moving-average model of the changes, with a given order.",
-    "AutoARIMA": "ARIMA that picks its order by an information criterion.",
-    "AutoCES": "Complex exponential smoothing that picks its season type by an information criterion.",
-    "AutoETS": "Exponential smoothing that picks its error, trend, and season types by an information criterion.",
-    "AutoMFLES": "MFLES that picks its settings by cross-validation.",
-    "AutoRegressive": "Weighted sum of the last values.",
-    "AutoTBATS": "TBATS that picks its parts by an information criterion.",
-    "AutoTheta": "Fits four Theta models and uses the one that followed the history best.",
-    "ConformalSeasonalPool": "Repeats values from the same point of past seasons, weighted by age.",
-    "ConstantModel": "Always forecasts the given number.",
-    "CrostonClassic": "Croston's method for demand that is often zero.",
-    "CrostonOptimized": "Croston's method with fitted smoothing weights.",
-    "CrostonSBA": "Croston's method with the Syntetos-Boylan correction of its bias.",
-    "DynamicOptimizedTheta": "Theta model with a fitted theta and a trend that every value updates.",
-    "DynamicTheta": "Theta model with a trend that every value updates.",
-    "GARCH": "Lets the variance of returns depend on past shocks and variances. Forecasts zero for the returns themselves.",
-    "HistoricAverage": "Average of the whole history.",
-    "Holt": "Exponential smoothing with a trend.",
-    "HoltWinters": "Exponential smoothing with a trend and a season.",
-    "IMAPA": "Averages forecasts of sparse demand that was added up over several period lengths.",
-    "MFLES": "Adds trend, season, and smoothing step by step, each fitted to what the others left over.",
-    "MSTL": "Splits off one or more seasons and forecasts the rest with AutoETS.",
-    "Naive": "Repeats the last value.",
-    "OptimizedTheta": "Theta model with a fitted theta.",
-    "RandomWalkWithDrift": "Continues the average change of the history from the last value.",
-    "SeasonalExponentialSmoothing": "Smooths the values of each point of the season separately, with a given weight.",
-    "SeasonalExponentialSmoothingOptimized": "Smooths the values of each point of the season separately, with fitted weights.",
-    "SeasonalNaive": "Repeats the last season.",
-    "SeasonalWindowAverage": "Averages each point of the season over the last seasons.",
-    "SimpleExponentialSmoothing": "Weighted average that favors recent values, with a given weight.",
-    "SimpleExponentialSmoothingOptimized": "Weighted average that favors recent values, with a fitted weight.",
-    "TBATS": "Exponential smoothing with seasons made of waves, for long seasons or several at once.",
-    "TSB": "Teunter-Syntetos-Babai method for demand that is often zero and may end.",
-    "Theta": "Average of a line through the history and simple exponential smoothing.",
-    "WindowAverage": "Average of the last values.",
-    "ZeroModel": "Always forecasts zero.",
-}
-
-
-def _get_statsforecast_model_description(model_name: str) -> str:
-    return _STATSFORECAST_MODEL_DESCRIPTIONS.get(model_name, f"StatsForecast model {model_name}.")
-
 
 def _method_categories(method_data: Dict[str, Any]) -> Dict[str, str]:
     categories_raw = method_data.get("categories") if isinstance(method_data, dict) else None
@@ -246,7 +201,9 @@ _LIBRARY_NOTE = (
 
 def _statsforecast_capabilities() -> List[Dict[str, Any]]:
     from .methods.statsforecast import (
+        MODEL_DESCRIPTIONS,
         UNSUPPORTED_STATSFORECAST_MODELS,
+        WITHOUT_RANGE,
         statsforecast_model_parameters,
     )
     try:
@@ -279,10 +236,10 @@ def _statsforecast_capabilities() -> List[Dict[str, Any]]:
             concept=_normalize_concept(attr),
             display_name=attr,
             category="statsforecast",
-            description=_get_statsforecast_model_description(attr),
+            description=MODEL_DESCRIPTIONS.get(attr, f"StatsForecast model {attr}."),
             available=True,
             params=tuple(statsforecast_model_parameters(attr, model_cls=obj)),
-            supports={"price": True, "return": True, "volatility": False, "ci": True},
+            supports={"price": True, "return": True, "volatility": False, "ci": attr not in WITHOUT_RANGE},
             selector_key="model_name",
             selector_value=attr,
             selector_mode="class_name",

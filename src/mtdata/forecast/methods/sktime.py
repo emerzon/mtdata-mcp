@@ -408,7 +408,7 @@ class _SktimeAlias(GenericSktimeMethod):
 
 @ForecastRegistry.register("skt_theta")
 class SktThetaMethod(_SktimeAlias):
-    """Alias for `sktime` using `sktime.forecasting.theta.ThetaForecaster`."""
+    """Smoothed level plus half of the trend (ThetaForecaster of sktime)."""
 
     CAPABILITY_SELECTOR_VALUE = "sktime.forecasting.theta.ThetaForecaster"
     CAPABILITY_ALIASES = ("ThetaForecaster", "theta")
@@ -420,7 +420,7 @@ class SktThetaMethod(_SktimeAlias):
 
 @ForecastRegistry.register("skt_naive")
 class SktNaiveMethod(_SktimeAlias):
-    """Alias for `sktime` using `sktime.forecasting.naive.NaiveForecaster`."""
+    """Repeats the last value, but cannot forecast returns (NaiveForecaster of sktime)."""
 
     CAPABILITY_SELECTOR_VALUE = "sktime.forecasting.naive.NaiveForecaster"
     CAPABILITY_ALIASES = ("NaiveForecaster", "naive")
@@ -436,7 +436,7 @@ class SktNaiveMethod(_SktimeAlias):
 
 @ForecastRegistry.register("skt_autoets")
 class SktAutoETSMethod(_SktimeAlias):
-    """Alias for `sktime` using `sktime.forecasting.ets.AutoETS`."""
+    """Exponential smoothing that picks its trend and season types by an information criterion (AutoETS of sktime)."""
 
     CAPABILITY_SELECTOR_VALUE = "sktime.forecasting.ets.AutoETS"
     CAPABILITY_ALIASES = ("AutoETS", "autoets")

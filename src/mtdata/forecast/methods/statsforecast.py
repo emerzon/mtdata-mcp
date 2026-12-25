@@ -43,6 +43,12 @@ _WITHOUT_SEASON = {"HoltWinters": "Holt", "MSTL": "AutoETS"}
 # What a price that stays where it is, or that drifts, means for its returns.
 _FOR_RETURNS = {"Naive": "ZeroModel", "RandomWalkWithDrift": "HistoricAverage"}
 
+# Models that say nothing about their own errors.
+WITHOUT_RANGE = frozenset({
+    "ADIDA", "AutoMFLES", "ConstantModel", "CrostonClassic", "CrostonOptimized", "CrostonSBA", "IMAPA", "MFLES",
+    "SeasonalWindowAverage", "TSB", "WindowAverage", "ZeroModel",
+})
+
 UNSUPPORTED_STATSFORECAST_MODELS = {
     "nanmodel": "NaNModel is a diagnostic placeholder, not a forecasting model.",
     "sklearnmodel": "SklearnModel requires a Python estimator object; use the mlforecast library instead.",
@@ -95,6 +101,48 @@ _NOT_FOR_PRICES = {
     "TSB": _FOR_SPARSE_DEMAND,
     "WindowAverage": _BACK_TO_AVERAGE,
     "ZeroModel": "always forecasts zero",
+}
+
+
+MODEL_DESCRIPTIONS = {
+    "ADIDA": "Adds up sparse demand over longer periods, forecasts the sums, and splits them again.",
+    "ARCH": "Lets the variance of returns depend on the last shocks. Forecasts zero for the returns themselves.",
+    "ARIMA": "Autoregressive moving-average model of the changes, with a given order.",
+    "AutoARIMA": "ARIMA that picks its order by an information criterion.",
+    "AutoCES": "Complex exponential smoothing that picks its season type by an information criterion.",
+    "AutoETS": "Exponential smoothing that picks its error, trend, and season types by an information criterion.",
+    "AutoMFLES": "MFLES that picks its settings by cross-validation.",
+    "AutoRegressive": "Weighted sum of the last values.",
+    "AutoTBATS": "TBATS that picks its parts by an information criterion.",
+    "AutoTheta": "Fits four Theta models and uses the one that followed the history best.",
+    "ConformalSeasonalPool": "Repeats values from the same point of past seasons, weighted by age.",
+    "ConstantModel": "Always forecasts the given number.",
+    "CrostonClassic": "Croston's method for demand that is often zero.",
+    "CrostonOptimized": "Croston's method with fitted smoothing weights.",
+    "CrostonSBA": "Croston's method with the Syntetos-Boylan correction of its bias.",
+    "DynamicOptimizedTheta": "Theta model with a fitted theta and a trend that every value updates.",
+    "DynamicTheta": "Theta model with a trend that every value updates.",
+    "GARCH": "Lets the variance of returns depend on past shocks and variances. Forecasts zero for the returns themselves.",
+    "HistoricAverage": "Average of the whole history.",
+    "Holt": "Exponential smoothing with a trend.",
+    "HoltWinters": "Exponential smoothing with a trend and a season.",
+    "IMAPA": "Averages forecasts of sparse demand that was added up over several period lengths.",
+    "MFLES": "Adds trend, season, and smoothing step by step, each fitted to what the others left over.",
+    "MSTL": "Splits off one or more seasons and forecasts the rest with AutoETS.",
+    "Naive": "Repeats the last value.",
+    "OptimizedTheta": "Theta model with a fitted theta.",
+    "RandomWalkWithDrift": "Continues the average change of the history from the last value.",
+    "SeasonalExponentialSmoothing": "Smooths the values of each point of the season separately, with a given weight.",
+    "SeasonalExponentialSmoothingOptimized": "Smooths the values of each point of the season separately, with fitted weights.",
+    "SeasonalNaive": "Repeats the last season.",
+    "SeasonalWindowAverage": "Averages each point of the season over the last seasons.",
+    "SimpleExponentialSmoothing": "Weighted average that favors recent values, with a given weight.",
+    "SimpleExponentialSmoothingOptimized": "Weighted average that favors recent values, with a fitted weight.",
+    "TBATS": "Exponential smoothing with seasons made of waves, for long seasons or several at once.",
+    "TSB": "Teunter-Syntetos-Babai method for demand that is often zero and may end.",
+    "Theta": "Average of a line through the history and simple exponential smoothing.",
+    "WindowAverage": "Average of the last values.",
+    "ZeroModel": "Always forecasts zero.",
 }
 
 
@@ -317,12 +365,18 @@ class StatsForecastMethod(ForecastMethod):
             level = [int(coverage) if coverage.is_integer() else coverage]
 
         sf = model  # deserialized StatsForecast object
+        features = {} if Xf_df is None else {"X_df": Xf_df}
+        ci_values, metadata = None, {}
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            if Xf_df is not None:
-                Yf = sf.predict(h=int(horizon), X_df=Xf_df, level=level)
-            else:
-                Yf = sf.predict(h=int(horizon), level=level)
+            try:
+                Yf = sf.predict(h=int(horizon), level=level, **features)
+            except Exception:
+                if level is None:
+                    raise
+                # Some models have no range, and others only for a horizon of exactly one season.
+                level, Yf = None, sf.predict(h=int(horizon), **features)
+                metadata = {"ci_unavailable_reason": f"{type(sf.models[0]).__name__} of StatsForecast has no range here."}
 
         # unique_id may be in the index or a column depending on statsforecast version
         if 'unique_id' not in Yf.columns and Yf.index.name == 'unique_id':
@@ -332,7 +386,6 @@ class StatsForecastMethod(ForecastMethod):
         point_column = _forecast_prediction_column(Yf, f"StatsForecast {self.name}")
         f_vals = edge_pad_to_length(Yf[point_column].to_numpy(), horizon)
 
-        ci_values, metadata = None, {}
         if level:
             columns = [f"{point_column}-{side}-{level[0]}" for side in ("lo", "hi")]
             if set(columns) <= set(Yf):
@@ -433,11 +486,12 @@ def _register_alias(alias: str, model: str) -> None:
         def _model_name(self, params: Dict[str, Any]) -> str:
             return model
 
+        @property
+        def supports_features(self) -> Dict[str, bool]:
+            return {**super().supports_features, "ci": model not in WITHOUT_RANGE}
+
     _StatsForecastAlias.__name__ = _StatsForecastAlias.__qualname__ = f"SF_{model}"
-    _StatsForecastAlias.__doc__ = (
-        f"StatsForecast {model} (alias; equivalent to method='statsforecast' "
-        f"with params.model_name='{model}')."
-    )
+    _StatsForecastAlias.__doc__ = f"{MODEL_DESCRIPTIONS[model].rstrip('.')} ({model} of StatsForecast)."
     ForecastRegistry.register(alias)(_StatsForecastAlias)
 
 

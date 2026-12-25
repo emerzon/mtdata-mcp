@@ -108,9 +108,7 @@ DEFAULT_METHOD_SUPPORTS: Dict[str, bool] = {
 METHOD_DESCRIPTIONS: Dict[str, str] = {
     "arima": "ARIMA statistical model for autoregressive, differenced, moving-average forecasts.",
     "sarima": "Seasonal ARIMA model for trend, autocorrelation, and repeating seasonal structure.",
-    "drift": "Linear drift baseline that extrapolates the historical start-to-end slope.",
     "fourier_ols": "Fourier regression with optional trend for smooth seasonal cycles.",
-    "naive": "Naive baseline that repeats the latest observed value.",
     "seasonal_naive": "Seasonal naive baseline that repeats the last observed seasonal cycle.",
     "theta": "Classical Theta method combining linear trend and exponential smoothing.",
     "holt": "Holt exponential smoothing with level and trend components.",
@@ -119,8 +117,6 @@ METHOD_DESCRIPTIONS: Dict[str, str] = {
     "ses": "Simple exponential smoothing for level-only series without explicit trend.",
     "mlf_lightgbm": "MLForecast adapter using LightGBM regressors with lag features.",
     "mlf_rf": "MLForecast adapter using random forests with lag features.",
-    "hmm_mc": "Simulated paths that switch between calm and wild market phases (hidden Markov model).",
-    "mc_gbm": "Random walk with a trend and a volatility that you can assume (geometric Brownian motion).",
     "nbeatsx": "NeuralForecast NBEATSx deep model for exogenous-aware time-series forecasts.",
     "nhits": "NeuralForecast NHITS deep model for hierarchical interpolation forecasts.",
     "patchtst": "NeuralForecast PatchTST transformer model for patched time-series windows.",
