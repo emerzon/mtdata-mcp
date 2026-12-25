@@ -39,9 +39,9 @@ def _member_forecast(
         if context is not None:
             if not {"lookback", "start"} & set(context.window):
                 series = series.iloc[-default_training_bars(name, horizon, context.timeframe, params):]
-            history = context.history_df.loc[series.index]
+            history = context.history_df.loc[:series.index[-1]]
             learned = learned_series(
-                series, history["time"], context.coming, method=name, params=params, seasonality=learned.seasonality,
+                series, history["time"].loc[series.index], context.coming, method=name, params=params, seasonality=learned.seasonality,
                 timeframe=context.timeframe, target=context.target_info,
             )
             params, settings = member.prepare_forecast_call(params, settings, replace(

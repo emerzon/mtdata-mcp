@@ -66,7 +66,7 @@ def test_returns_are_forecast_as_returns():
 def test_matches_are_distinct_stretches_that_ended_before_what_followed():
     series = _prices(_moves(3, 2_000))
     times = pd.Series(1_704_067_200 + 3600.0 * np.arange(len(series)))
-    result = _forecast(series, 12, params={"window_size": 32, "top_k": 40}, times=times)
+    result = _forecast(series, 12, params={"window_size": 32, "top_k": 40}, opened=times.to_numpy())
     shown = result.metadata["best_matches"]
     starts = [pd.Timestamp(match["first_bar"]) for match in shown]
     assert len(shown) == 5

@@ -171,14 +171,14 @@ def test_returns_have_a_range_for_each_bar_and_for_the_price():
 
 
 @pytest.mark.parametrize("quantity", ["price", "return"])
-@pytest.mark.parametrize("method, params", [("analog", {}), ("hmm_mc", {}), ("mc_gbm", {"sigma": 0.01})])
+@pytest.mark.parametrize("method, params", [("analog", {}), ("mc_gbm", {"sigma": 0.01})])
 def test_methods_made_for_their_spread_keep_it(method, params, quantity):
     frame = _frame(_noise(600))
     answer = _forecast(frame, method, params=params, quantity=quantity)
     assert answer["interval_method"] == "method"
     own = ForecastRegistry.get(method).forecast(
         frame["close"] if quantity == "price" else np.log(frame["close"]).diff().dropna(), 4, 24, params,
-        quantity=quantity, ci_alpha=0.1,
+        quantity=quantity, ci_alpha=0.1, opened=frame["time"].to_numpy(), seconds=3_600,
     )
     np.testing.assert_allclose(answer[f"upper_{quantity}"], own.ci_values[1])
     assert answer["lower_price"][-1] < answer["forecast_price"][-1] < answer["upper_price"][-1]
@@ -192,7 +192,7 @@ def test_an_assumed_volatility_gives_the_same_prices_from_returns_and_from_price
 
 
 def test_too_few_paths_for_a_range_are_reported_and_replaced():
-    answer = _forecast(_frame(_noise(600)), "hmm_mc", params={"n_sims": 10})
+    answer = _forecast(_frame(_noise(600)), "analog", params={"top_k": 10})
     assert answer["interval_method"] == "recent_volatility"
     assert answer["warnings"] == ["A 90% range needs at least 20 paths; there are 10. Recent volatility is used instead."]
 
@@ -267,14 +267,14 @@ def test_a_smoothed_forecast_starts_at_the_real_price(quantity, keep_original):
 
 @pytest.mark.parametrize("quantity", ["price", "return"])
 @pytest.mark.parametrize("method, params, source", [
-    ("analog", {}, "recent_volatility"), ("hmm_mc", {}, "recent_volatility"), ("mc_gbm", {"sigma": 0.002}, "method"),
+    ("analog", {}, "recent_volatility"), ("mc_gbm", {"sigma": 0.002}, "method"),
 ])
 def test_a_spread_learned_from_smoothed_prices_is_not_shown_as_a_range(method, params, source, quantity):
     frame = _after_a_rise()
     answer = _forecast(frame, method, params=params, quantity=quantity, denoise={"method": "ema"})
     assert answer["interval_method"] == source
     lower, upper = answer["lower_price"][0], answer["upper_price"][0]
-    # Before, analog and hmm_mc gave a range that ended below the last price.
+    # Before, analog gave a range that ended below the last price.
     assert lower < frame["close"].iloc[-1] < upper
     assert np.log(upper / lower) > 2 * 1.5 * 0.001
     replaced = f"The range of {method} would describe smoothed prices. Recent volatility is used instead."

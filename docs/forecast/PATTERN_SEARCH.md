@@ -476,11 +476,12 @@ moved like the latest one, and shows what happened after them.
 mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method analog --ci-alpha 0.1
 ```
 
-1. It takes the changes from bar to bar over the latest 32 bars.
+1. It takes the changes from bar to bar over the latest 32 bars, each compared with what is usual at
+   its hour. So a price gap over night does not look like a wild move.
 2. It compares them with every past stretch of the same length. Only the shape counts, not
    the price level or the size of the moves.
 3. It keeps the 200 most similar stretches and scales what followed them to the size of
-   the latest moves.
+   the latest moves, and to the hours that lie ahead.
 4. The forecast is the middle (median) of these outcomes, and the range shows how far apart
    they were.
 
@@ -491,7 +492,8 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method analog 
 - `similarity` goes from -1 (mirror image) over 0 (nothing in common) to 1 (same shape).
   Matches over 32 bars usually reach 0.3 to 0.6.
 - `matches` tells how many past stretches the forecast is based on.
-- A wide range means that similar stretches ended very differently, which is the usual case.
+- A wide range means that similar stretches ended very differently, which is the usual case. It is a
+  little worse than the [range of other methods](UNCERTAINTY.md#where-the-range-comes-from), by 4 to 6%.
 
 ### Settings
 
@@ -500,8 +502,9 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method analog 
 | `window_size` | 32 | Bars of the latest stretch that past ones are compared with |
 | `top_k` | 200 | Most similar past stretches to use |
 
-The search covers the latest 5,000 bars, but not more than ten years. Use `--lookback` for
-a longer or shorter history. At least 10 matches are needed, and 20 for a 90% range.
+The search covers the latest 5,000 bars, and 3,652 on daily charts: ten years of crypto, or 14 years
+of markets that rest on weekends. Use `--lookback` for a longer or shorter history. At least 10 matches
+are needed, and 20 for a 90% range.
 
 ### What to expect
 
