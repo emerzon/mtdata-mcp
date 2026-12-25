@@ -231,6 +231,6 @@ def _what_became_of_it(
             "success": False, "error": answer["message"], "ticket": answer["ticket"],
             "error_code": "position_closed" if answer["result"] == "already_closed" else "order_gone",
         }
-    if answer.get("error_code") == "order_already_filled":
+    if kind == "orders" and answer.get("error_code") == "order_already_filled":
         answer = {**answer, "remediation": "Of a position, only stop_loss and take_profit can be changed."}
     return answer

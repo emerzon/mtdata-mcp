@@ -5,7 +5,7 @@ import itertools
 import pytest
 
 from tests.core._terminal import text_answer
-from tests.trading._broker import BUY, SELL, Broker, close, codes, place
+from tests.trading._broker import BUY, SELL, Broker, close, codes, modify, place
 
 
 def both(broker, **request):
@@ -93,6 +93,27 @@ def test_an_order_that_was_cancelled_already_needs_nothing_more(broker):
     for answer in both(broker, ticket=ticket, target="pending"):
         assert (answer["success"], answer["result"], answer["no_action"]) == (True, "already_gone", True)
         assert "was canceled at" in answer["message"]
+
+
+def test_a_cancelled_order_is_no_position_but_known(broker):
+    """The advice was to find the ticket with trade_get_pending and to try again."""
+    ticket = waiting(broker)
+    close(ticket=ticket, target="pending")
+    broker.sent.clear()
+    for answer in (*both(broker, ticket=ticket), modify(ticket, stop_loss=1.07)):
+        assert (answer["success"], answer["error_code"]) == (False, "order_gone") and "was canceled at" in answer["error"]
+        assert "retry with that exact ticket" not in answer["remediation"]
+
+
+@pytest.mark.parametrize("target", ["positions", "pending"])
+def test_a_history_that_cannot_be_read_does_not_count_as_checked(broker, monkeypatch, target):
+    ticket = broker.open(BUY, 0.1)
+    close(ticket=ticket)
+    broker.sent.clear()
+    for name in ("history_deals_get", "history_orders_get"):
+        monkeypatch.setattr(broker, name, lambda *_args, **_filters: None)
+    for answer in both(broker, ticket=ticket, target=target):
+        assert (answer["error_code"], answer["checked_scopes"]) == ("ticket_not_found", ["positions", "pending_orders"])
 
 
 @pytest.mark.parametrize("target", ["positions", "pending"])

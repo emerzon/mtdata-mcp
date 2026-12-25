@@ -222,7 +222,7 @@ def _attach_trade_attempt_markers(
             )
         out["order_sent"] = bool(sent)
     out.setdefault("would_send_order", bool(out.get("order_sent")))
-    ticket = out.get("position_ticket") or out.get("pending_order_ticket")
+    ticket = out.get("position_ticket")
     if ticket is None and out.get("order_status") == "working":
         ticket = out.get("order")
     if ticket and out.get("ticket") is None:

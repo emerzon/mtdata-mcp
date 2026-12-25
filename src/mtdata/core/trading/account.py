@@ -43,6 +43,7 @@ from ...utils.utils import (
 )
 from .._mcp_instance import mcp
 from . import comments, safety, validation
+from .book import BookUnavailable
 from .common import account_context_id
 from .gateway import create_trading_gateway
 from .positions import _trade_history_deal_net_pnl, normalize_trade_history_output
@@ -1077,14 +1078,15 @@ def lookup_trade_ticket_history(ticket: int, kind: str = "positions") -> Optiona
     """What the history of the last week says about the ticket of a position, or of a pending order ("orders").
 
     Returns closed for a position whose newest deal has closed it, filled or gone for an order, and seen for anything
-    else, with a sentence about it. None if there is nothing.
+    else, with a sentence about it. None if there is nothing. Raises BookUnavailable if the history cannot be read.
     """
     def newest(history_kind: str, **filters: Any) -> Optional[Dict[str, Any]]:
         answer = _run_trade_history_request(TradeHistoryRequest(
             history_kind=history_kind, minutes_back=7 * 1440, limit=1, **filters,
         ))
-        rows = answer.get("items") if isinstance(answer, dict) else None
-        return rows[0] if rows else None
+        if answer.get("error"):
+            raise BookUnavailable(answer)
+        return next(iter(answer.get("items") or ()), None)
 
     deal = newest("deals", position_ticket=ticket) if kind == "positions" else None
     if deal is not None:
