@@ -12,7 +12,7 @@ from mtdata.core.data.wait_events.ticks import HISTORY_SECONDS, SymbolTicks, pri
 from mtdata.utils.coercion import round_significant
 from mtdata.utils.freshness import QUOTE_STALE_SECONDS
 from mtdata.utils.statistics import population_std
-from mtdata.utils.tick_flags import mt5_trade_event_mask
+from mtdata.utils.tick_flags import TRADE_FLAGS
 
 LEVEL_EVENTS = {"price_touch_level", "price_break_level", "price_enter_zone"}
 DISTANCE_EVENTS = {"pending_near_fill", "stop_threat"}
@@ -22,7 +22,6 @@ _LABELS = {  # what was measured in the last window, and the usual value
     "range_expansion": ("current_window_range_pct", "baseline_median_window_range_pct"),
     "spread_spike": ("current_window_max_spread", "baseline_median_window_max_spread"),
 }
-_TRADES = mt5_trade_event_mask()
 
 
 class LevelWatcher:
@@ -231,7 +230,7 @@ def amounts(spec: Any, rows: np.ndarray, now: float) -> tuple[str, np.ndarray]:
     """Return what was traded in each window, or else the number of ticks, and which of them it is."""
     starts, ends = _windows(spec, rows["time_msc"], now)
     asked = getattr(spec, "source", "tick_count")
-    is_trade = (rows["flags"] & _TRADES) > 0  # A quote repeats the volume of the last trade.
+    is_trade = (rows["flags"] & TRADE_FLAGS) > 0  # A quote repeats the volume of the last trade.
     for source in ("volume_real", "volume"):
         if asked in ("auto", source):
             total = np.r_[0.0, np.cumsum(np.where(is_trade & (rows[source] > 0), rows[source], 0.0))]

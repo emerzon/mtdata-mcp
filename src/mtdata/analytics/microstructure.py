@@ -31,7 +31,7 @@ from ..utils.quote import (
     tick_value,
 )
 from ..utils.statistics import decimal_weighted_mean, sample_median
-from ..utils.tick_flags import mt5_trade_event_mask
+from ..utils.tick_flags import TRADE_FLAGS
 from ..utils.time import format_datetime_utc, format_epoch_utc
 from ..utils.utils import (
     validate_historical_range,
@@ -290,7 +290,7 @@ def analyze_microstructure(  # noqa: C901
         return payload
     quote_mask = np.isfinite(df["mid"])
     flag_values = df["flags"].astype(np.int64)
-    trade_mask = (flag_values & mt5_trade_event_mask(gateway)) != 0
+    trade_mask = (flag_values & TRADE_FLAGS) != 0
     trade_mask &= df["last"] > 0
     real_mask = trade_mask & (df["volume_real"] > 0)
     trade_count = int(trade_mask.sum())

@@ -19,7 +19,7 @@ from .market_metadata import (
     TICK_FUTURE_TOLERANCE_SECONDS,
     build_tick_freshness_context,
 )
-from .tick_flags import bid_ask_flags
+from .tick_flags import TickFlag
 
 QUOTE_EXECUTION_READINESS_BASIS = (
     "quote_age_market_session_and_two_sided_quote"
@@ -419,14 +419,13 @@ def _symbol_point(gateway: Any, symbol: str) -> Optional[float]:
     return value if value is not None and math.isfinite(value) and value > 0.0 else None
 
 
-def _is_one_sided_quote_update(gateway: Any, tick: Any) -> bool:
+def _is_one_sided_quote_update(tick: Any) -> bool:
     try:
         raw_flags = tick_value(tick, "flags")
         flags = int(raw_flags) if isinstance(raw_flags, (Real, str)) else 0
     except (TypeError, ValueError):
         return False
-    bid_flag, ask_flag = bid_ask_flags(gateway)
-    return bool(flags & bid_flag) != bool(flags & ask_flag)
+    return bool(flags & TickFlag.BID) != bool(flags & TickFlag.ASK)
 
 
 def _quote_pairs_agree(
@@ -447,12 +446,9 @@ def _quote_pairs_agree(
     )
 
 
-def _unchanged_quote_side_agrees(
-    gateway: Any, cached: Any, stream: Any, *, point: Optional[float]
-) -> bool:
+def _unchanged_quote_side_agrees(cached: Any, stream: Any, *, point: Optional[float]) -> bool:
     """Check the unflagged side of an already validated one-sided update."""
-    bid_flag, _ = bid_ask_flags(gateway)
-    side = 1 if int(tick_value(stream, "flags")) & bid_flag else 0
+    side = 1 if int(tick_value(stream, "flags")) & TickFlag.BID else 0
     cached_value = _quote_pair(cached)[side]
     stream_value = _quote_pair(stream)[side]
     if cached_value is None or stream_value is None:
@@ -554,10 +550,7 @@ def resolve_quote_tick(
             "bid": _quote_pair(latest_stream_tick)[0],
             "ask": _quote_pair(latest_stream_tick)[1],
             "spread_quality": _quote_pair_quality(latest_stream_tick),
-            "one_sided_update": _is_one_sided_quote_update(
-                gateway,
-                latest_stream_tick,
-            ),
+            "one_sided_update": _is_one_sided_quote_update(latest_stream_tick),
         }
 
     if stream_tick is None or stream_epoch is None:
@@ -580,11 +573,11 @@ def resolve_quote_tick(
     newer_stream = raw_epoch is not None and stream_epoch > raw_epoch
     pairs_differ = _quote_pair(raw_tick) != _quote_pair(stream_tick)
     point = _symbol_point(gateway, symbol)
-    one_sided_stream_update = _is_one_sided_quote_update(gateway, stream_tick)
+    one_sided_stream_update = _is_one_sided_quote_update(stream_tick)
     equal_timestamp_one_sided_update = (
         same_epoch
         and one_sided_stream_update
-        and _unchanged_quote_side_agrees(gateway, raw_tick, stream_tick, point=point)
+        and _unchanged_quote_side_agrees(raw_tick, stream_tick, point=point)
     )
     within_point = same_epoch and _quote_pairs_agree(
         raw_tick,

@@ -1,10 +1,10 @@
 """Tests for the public fetch_ticks function.
 
 Covers:
-  - Success paths: rows, full_rows, summary, stats formats
+  - Success paths: rows, full_rows and summary formats
   - Tick field details: price rounding, spread calculation, millisecond times
   - Error paths: guard failure, no data, invalid format, date errors
-  - Snapshot volume fields, trade-event filtering, cv, vwap, etc.
+  - Snapshot volume fields and trade-event filtering
   - Simplify for ticks: approximate and select modes
 """
 
@@ -341,24 +341,6 @@ class TestFetchTicks(unittest.TestCase):
         mock_ticks.return_value = _make_ticks(20)
         result = fetch_ticks('EURUSD', limit=10, format='compact')
         self.assertIn("Invalid format", result.get("error", ""))
-
-    @patch(_TICKS_RANGE)
-    @patch(_CACHED_INFO, return_value=MagicMock())
-    @patch(_RESOLVE_CTZ, return_value=None)
-    @patch(_GUARD, _mock_symbol_guard)
-    def test_stats_output(self, mock_ctz, mock_info, mock_ticks):
-        ticks = _make_ticks(20)
-        ticks[0]["flags"] = 2
-        mock_ticks.return_value = ticks
-        result = fetch_ticks('EURUSD', limit=10, format='stats')
-        self.assertTrue(result.get('success'))
-        self.assertEqual(result['output'], 'stats')
-        bid_stats = result['stats']['bid']
-        self.assertIn('median', bid_stats)
-        self.assertIn('skew', bid_stats)
-        self.assertIn('q25', bid_stats)
-        self.assertIn('q75', bid_stats)
-        self.assertNotIn('flags_decoded', result)
 
     @patch(_TICKS_RANGE)
     @patch(_CACHED_INFO, return_value=MagicMock())
@@ -764,7 +746,6 @@ class TestFetchTicks(unittest.TestCase):
         self.assertIn('error', result)
         self.assertIn('Invalid format', result['error'])
         self.assertIn('summary', result['error'])
-        self.assertIn('stats', result['error'])
         self.assertIn('rows', result['error'])
 
     @patch(_TICKS_RANGE)
@@ -981,83 +962,8 @@ class TestFetchTicks(unittest.TestCase):
         self.assertIn('Error getting ticks', result['error'])
 
     # ------------------------------------------------------------------ #
-    # Volume stats                                                        #
+    # Volume                                                              #
     # ------------------------------------------------------------------ #
-
-    @patch(_TICKS_RANGE)
-    @patch(_CACHED_INFO, return_value=MagicMock())
-    @patch(_RESOLVE_CTZ, return_value=None)
-    @patch(_GUARD, _mock_symbol_guard)
-    def test_summary_with_real_volume(self, mock_ctz, mock_info, mock_ticks):
-        ticks = _make_ticks(20)
-        for i, t in enumerate(ticks):
-            t['volume_real'] = float(100 + i * 10)
-        mock_ticks.return_value = ticks
-        result = fetch_ticks('EURUSD', limit=20, format='stats')
-        self.assertTrue(result.get('success'))
-        vol = result['stats']['volume_real']
-        self.assertEqual(vol['kind'], 'volume_real')
-        self.assertIn('sum', vol)
-        self.assertIn('per_second', vol)
-        self.assertEqual(result["units"]["volume_real"], "last_trade_volume_real")
-
-    @patch(_TICKS_RANGE)
-    @patch(_CACHED_INFO, return_value=MagicMock())
-    @patch(_RESOLVE_CTZ, return_value=None)
-    @patch(_GUARD, _mock_symbol_guard)
-    def test_stats_with_real_volume_detail(self, mock_ctz, mock_info, mock_ticks):
-        ticks = _make_ticks(20)
-        for i, t in enumerate(ticks):
-            t['volume_real'] = float(100 + i * 10)
-        mock_ticks.return_value = ticks
-        result = fetch_ticks('EURUSD', limit=20, format='stats')
-        vol = result['stats']['volume_real']
-        self.assertIn('dist', vol)
-
-    @patch(_TICKS_RANGE)
-    @patch(_CACHED_INFO, return_value=MagicMock())
-    @patch(_RESOLVE_CTZ, return_value=None)
-    @patch(_GUARD, _mock_symbol_guard)
-    def test_stats_expose_tick_count_and_last_trade_volume(self, mock_ctz, mock_info, mock_ticks):
-        ticks = _make_ticks(20)
-        mock_ticks.return_value = ticks
-        result = fetch_ticks('EURUSD', limit=20, format='stats')
-        self.assertEqual(result['stats']['tick_count']['sum'], 20)
-        vol = result['stats']['volume']
-        self.assertEqual(vol['kind'], 'volume')
-        self.assertEqual(vol['sum'], 20.0)
-
-    @patch(_TICKS_RANGE)
-    @patch(_CACHED_INFO, return_value=MagicMock())
-    @patch(_RESOLVE_CTZ, return_value=None)
-    @patch(_GUARD, _mock_symbol_guard)
-    def test_detailed_last_trade_volume_stats(self, mock_ctz, mock_info, mock_ticks):
-        ticks = _make_ticks(10)
-        mock_ticks.return_value = ticks
-        result = fetch_ticks('EURUSD', limit=10, format='stats')
-        vol = result['stats']['volume']
-        self.assertEqual(vol['kind'], 'volume')
-        self.assertIn('sum', vol)
-        self.assertEqual(result["units"]["volume"], "last_trade_volume")
-
-    @patch(_TICKS_RANGE)
-    @patch(_CACHED_INFO, return_value=MagicMock())
-    @patch(_RESOLVE_CTZ, return_value=None)
-    @patch(_GUARD, _mock_symbol_guard)
-    def test_stats_do_not_sum_repeated_snapshot_volume(
-        self, mock_ctz, mock_info, mock_ticks,
-    ):
-        ticks = _make_ticks(5)
-        for tick in ticks:
-            tick.update({"last": 1.101, "volume": 7.0, "flags": 6})
-        ticks[0]["flags"] = 24
-        mock_ticks.return_value = ticks
-
-        result = fetch_ticks('EURUSD', limit=5, format='stats')
-
-        self.assertEqual(result["tick_count"], 5)
-        self.assertEqual(result["trade_event_count"], 1)
-        self.assertEqual(result["stats"]["volume"]["sum"], 7.0)
 
     @patch(_TICKS_RANGE)
     @patch(_CACHED_INFO, return_value=MagicMock())

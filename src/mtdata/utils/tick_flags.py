@@ -1,44 +1,25 @@
+"""What MetaTrader says has changed with a tick."""
+
 from __future__ import annotations
 
+from enum import IntFlag
 from typing import Any
 
 from .coercion import exact_integer
 
-_DEFAULT_QUOTE_FLAG_VALUES = {
-    "TICK_FLAG_BID": 2,
-    "TICK_FLAG_ASK": 4,
-}
-_DEFAULT_TRADE_FLAG_VALUES = {
-    "TICK_FLAG_LAST": 8,
-    "TICK_FLAG_VOLUME": 16,
-    "TICK_FLAG_BUY": 32,
-    "TICK_FLAG_SELL": 64,
-}
+
+class TickFlag(IntFlag):
+    BID = 2
+    ASK = 4
+    LAST = 8
+    VOLUME = 16
+    BUY = 32
+    SELL = 64
 
 
-def _mt5_flag_value(gateway: Any, name: str, default: int) -> int:
-    try:
-        candidate = getattr(gateway, name) if gateway is not None else default
-        value = int(candidate) if isinstance(candidate, (int, float)) else default
-    except (AttributeError, TypeError, ValueError):
-        return default
-    return value if value else default
-
-
-def bid_ask_flags(gateway: Any = None) -> tuple[int, int]:
-    """Return the MT5 BID/ASK flag bits, falling back to the documented defaults."""
-    return (
-        _mt5_flag_value(gateway, "TICK_FLAG_BID", _DEFAULT_QUOTE_FLAG_VALUES["TICK_FLAG_BID"]),
-        _mt5_flag_value(gateway, "TICK_FLAG_ASK", _DEFAULT_QUOTE_FLAG_VALUES["TICK_FLAG_ASK"]),
-    )
-
-
-def mt5_trade_event_mask(gateway: Any = None) -> int:
-    """Return the MT5 flag mask that identifies last-trade state changes."""
-    mask = 0
-    for name, default in _DEFAULT_TRADE_FLAG_VALUES.items():
-        mask |= _mt5_flag_value(gateway, name, default)
-    return mask
+QUOTE_FLAGS = int(TickFlag.BID | TickFlag.ASK)
+# A quote repeats the price and the volume of the last trade. These flags tell that there was a new one.
+TRADE_FLAGS = int(TickFlag.LAST | TickFlag.VOLUME | TickFlag.BUY | TickFlag.SELL)
 
 
 def tick_flag_bits(flags: Any) -> int:
@@ -50,5 +31,8 @@ def tick_flag_bits(flags: Any) -> int:
     return value if 0 <= value < 2**32 else 0
 
 
-def is_mt5_trade_event(flags: Any, gateway: Any = None) -> bool:
-    return bool(tick_flag_bits(flags) & mt5_trade_event_mask(gateway))
+def tick_flag_names(flags: int) -> list[str]:
+    """Name the flags of a tick, such as bid and ask. A later version of MetaTrader may send others."""
+    names = [flag.name.lower() for flag in TickFlag if flags & flag]
+    unknown = flags & ~(QUOTE_FLAGS | TRADE_FLAGS)
+    return names + [f"unknown_{1 << bit}" for bit in range(unknown.bit_length()) if unknown >> bit & 1]

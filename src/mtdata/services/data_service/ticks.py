@@ -64,17 +64,14 @@ from ...utils.simplify import (
     _simplify_dataframe_rows_ext,
 )
 from ...utils.statistics import (
-    centered_observations,
-    decimal_weighted_mean,
-    population_std,
     sample_mean,
-    sample_median,
 )
 from ...utils.tick_flags import (
-    _mt5_flag_value,
-    bid_ask_flags,
-    mt5_trade_event_mask,
+    QUOTE_FLAGS,
+    TRADE_FLAGS,
+    TickFlag,
     tick_flag_bits,
+    tick_flag_names,
 )
 from ...utils.time import (
     _resolve_client_tz,
@@ -434,12 +431,8 @@ def fetch_tick_frame(
     if truncated:
         frame = frame.tail(requested_limit).copy()
 
-    tick_source = gateway if gateway is not None else mt5
-    bid_flag, ask_flag = bid_ask_flags(tick_source)
     flag_values = frame["flags"].astype(np.int64)
-    one_sided_update = ((flag_values & bid_flag) != 0) != (
-        (flag_values & ask_flag) != 0
-    )
+    one_sided_update = ((flag_values & int(TickFlag.BID)) != 0) != ((flag_values & int(TickFlag.ASK)) != 0)
     two_sided_quote = (frame["bid"] > 0) & (frame["ask"] > frame["bid"])
     incomplete_one_sided_update = one_sided_update & ~two_sided_quote
     locked_quote = (frame["bid"] > 0) & (frame["ask"] == frame["bid"])
@@ -676,62 +669,9 @@ def _fetch_ticks_forward(
     return collected[:limit]
 
 
-def _mt5_tick_flag_value(name: str, default: int) -> int:
-    return _mt5_flag_value(mt5, name, default)
-
-
-def _tick_flag_definitions() -> tuple[tuple[int, str, str], ...]:
-    return (
-        (
-            _mt5_tick_flag_value("TICK_FLAG_BID", 2),
-            "bid",
-            "Bid price changed in this snapshot.",
-        ),
-        (
-            _mt5_tick_flag_value("TICK_FLAG_ASK", 4),
-            "ask",
-            "Ask price changed in this snapshot.",
-        ),
-        (
-            _mt5_tick_flag_value("TICK_FLAG_LAST", 8),
-            "last",
-            "Last traded price changed in this snapshot.",
-        ),
-        (
-            _mt5_tick_flag_value("TICK_FLAG_VOLUME", 16),
-            "volume",
-            "Last-trade volume changed in this snapshot.",
-        ),
-        (
-            _mt5_tick_flag_value("TICK_FLAG_BUY", 32),
-            "buy",
-            "Last trade was buyer-initiated.",
-        ),
-        (
-            _mt5_tick_flag_value("TICK_FLAG_SELL", 64),
-            "sell",
-            "Last trade was seller-initiated.",
-        ),
-    )
-
-
-def _decode_tick_flags(flag_value: int) -> List[str]:
-    remaining = tick_flag_bits(flag_value)
-    labels: List[str] = []
-    for bit, label, _description in _tick_flag_definitions():
-        if bit > 0 and remaining & bit:
-            labels.append(label)
-            remaining &= ~bit
-    while remaining > 0:
-        bit = remaining & -remaining
-        labels.append(f"unknown_{bit}")
-        remaining &= ~bit
-    return labels
-
-
 def _observed_tick_flags_decoded(flags: List[int]) -> Dict[str, List[str]]:
     return {
-        str(flag): _decode_tick_flags(flag)
+        str(flag): tick_flag_names(flag)
         for flag in sorted(set(int(value) for value in flags if int(value) != 0))
     }
 
@@ -756,64 +696,6 @@ def _normalize_tick_missing_values(value: Any) -> Any:
     except Exception:
         pass
     return value
-
-
-def _trade_volume_statistics(
-    volumes: pd.Series,
-    frame: pd.DataFrame,
-    *,
-    duration_seconds: float,
-    trade_count: int,
-    has_last: bool,
-) -> Dict[str, Any]:
-    """Summarize one observed trade unit without counting missing sizes as zero."""
-    observed = volumes.dropna()
-    values = observed.to_numpy(dtype=float)
-    sizes = [Decimal(str(value)) for value in values]
-    total = sum(sizes, Decimal(0))
-    # The selected unit always has at least one positive observation. Keep
-    # ratios in range even if the total cannot be represented as a float.
-    scaled = np.ldexp(values, -math.frexp(float(values.max()))[1])
-    cutoff = float(np.quantile(values, 0.95))
-    spikes = [size for size, value in zip(sizes, values, strict=True) if value >= cutoff]
-    complete = len(values) == trade_count
-    result: Dict[str, Any] = {
-        "sum": _finite_or_none(total),
-        "observed_trade_events": len(values),
-        "missing_trade_events": trade_count - len(values),
-        "per_second": (
-            _finite_or_none(total / Decimal(str(duration_seconds)))
-            if duration_seconds > 0 and complete else None
-        ),
-        "per_trade_event": float(total / trade_count) if complete else None,
-        "nonzero_share": float(np.count_nonzero(values) / len(values)),
-        "cv": population_std(scaled) / sample_mean(scaled),
-        "top10_share": float(sum(sorted(sizes, reverse=True)[:10]) / total),
-        "spike95_count": len(spikes),
-        "spike95_share": float(sum(spikes) / total),
-    }
-    if len(values) >= 4:
-        half = len(values) // 2
-        first = sum(sizes[:half])
-        second = sum(sizes[half:])
-        result["half_ratio"] = _finite_or_none(second * half / (first * (len(values) - half))) if first else None
-    for field in ("mid", "last"):
-        if field == "last" and not has_last:
-            continue
-        # A trade can have a last price but no valid quote, or vice versa.
-        paired = (volumes > 0) & frame[field].notna()
-        result[f"vwap_{field}"] = (
-            float(decimal_weighted_mean(frame.loc[paired, field], volumes[paired]))
-            if paired.any() else None
-        )
-    changes = frame["mid"].diff().abs()
-    paired = volumes.notna() & changes.notna()
-    if paired.sum() >= 3:
-        x = centered_observations(volumes[paired].to_numpy(dtype=float))
-        y = centered_observations(changes[paired].to_numpy(dtype=float))
-        if np.any(x) and np.any(y):
-            result["corr_abs_mid_change"] = float(np.corrcoef(x, y)[0, 1])
-    return result
 
 
 def _compact_tick_summary(out: Dict[str, Any]) -> Dict[str, Any]:
@@ -911,7 +793,7 @@ def fetch_ticks(  # noqa: C901
     end: Optional[str] = None,
     simplify: Optional[SimplifySpec] = None,
     time_as_epoch: bool = False,
-    format: Literal["summary", "stats", "rows", "full_rows"] = "summary",
+    format: Literal["summary", "rows", "full_rows"] = "summary",
     range_selection: Optional[Literal["first_n", "last_n"]] = None,
     page_offset: int = 0,
     probe_more: bool = False,
@@ -921,10 +803,8 @@ def fetch_ticks(  # noqa: C901
 
     Parameters
     ----------
-    format : {"summary","stats","rows","full_rows"}
+    format : {"summary","rows","full_rows"}
         - "summary" (default): spread range and mean, latest quote and event counts.
-        - "stats": more detailed stats (includes extra distribution moments and
-          quantiles).
         - "rows": return tick rows as structured data.
         - "full_rows": return rows with per-tick epoch, mid, spread, and gap fields.
     """
@@ -974,10 +854,6 @@ def fetch_ticks(  # noqa: C901
             # Normalized params only. This is an output shape selector, not the
             # shared compact/full detail enum.
             output_mode = str(format or "summary").strip().lower()
-            output_mode = {
-                "raw": "rows",
-                "ticks": "rows",
-            }.get(output_mode, output_mode)
             if start:
                 from_date = _parse_start_datetime(start)
                 if not from_date:
@@ -1141,15 +1017,10 @@ def fetch_ticks(  # noqa: C901
                 item="ticks",
             )
 
-        if output_mode not in ("summary", "stats", "rows", "full_rows"):
-            return {
-                "error": (
-                    f"Invalid format: {format}. "
-                    "Use 'summary', 'stats', 'rows', or 'full_rows'."
-                )
-            }
+        if output_mode not in ("summary", "rows", "full_rows"):
+            return {"error": f"Invalid format: {format}. Use 'summary', 'rows', or 'full_rows'."}
 
-        # Extract shared tick columns once so summary/stats, simplification,
+        # Extract shared tick columns once so summary, simplification,
         # and row rendering can all reuse the same values.
         _epochs: List[float] = []
         bids: List[float] = []
@@ -1161,7 +1032,6 @@ def fetch_ticks(  # noqa: C901
         volumes: List[float] = []
         volumes_real: List[float] = []
         trade_events: List[bool] = []
-        trade_flag_mask = mt5_trade_event_mask(mt5)
         quote_types: List[str] = []
         for tick in ticks:
             tick_time = tick_epoch(tick)
@@ -1193,7 +1063,7 @@ def fetch_ticks(  # noqa: C901
             volumes.append(volume_value)
             volumes_real.append(volume_real_value)
             trade_events.append(
-                bool(flag_value & trade_flag_mask)
+                bool(flag_value & TRADE_FLAGS)
                 and (
                     (last_value is not None and last_value > 0.0)
                     or (math.isfinite(volume_value) and volume_value > 0.0)
@@ -1218,15 +1088,12 @@ def fetch_ticks(  # noqa: C901
             for bid, ask in zip(effective_bids, effective_asks, strict=False)
             if bid is None or ask is None
         )
-        bid_update_flag = _mt5_tick_flag_value("TICK_FLAG_BID", 2)
-        ask_update_flag = _mt5_tick_flag_value("TICK_FLAG_ASK", 4)
-        quote_update_mask = bid_update_flag | ask_update_flag
         quote_update_types: List[str] = []
         bid_changed_flags: List[bool] = []
         ask_changed_flags: List[bool] = []
         for flag in flags:
-            bid_updated = bool(flag & bid_update_flag)
-            ask_updated = bool(flag & ask_update_flag)
+            bid_updated = bool(flag & TickFlag.BID)
+            ask_updated = bool(flag & TickFlag.ASK)
             bid_changed_flags.append(bid_updated)
             ask_changed_flags.append(ask_updated)
             if bid_updated and ask_updated:
@@ -1244,9 +1111,7 @@ def fetch_ticks(  # noqa: C901
         )
         bid_update_count = int(sum(bid_changed_flags))
         ask_update_count = int(sum(ask_changed_flags))
-        quote_update_count = int(
-            sum(flag & quote_update_mask != 0 for flag in flags)
-        )
+        quote_update_count = sum(bool(flag & QUOTE_FLAGS) for flag in flags)
         zero_spread_count = sum(
             quote_type == "bid_ask"
             and bid is not None
@@ -1396,7 +1261,7 @@ def fetch_ticks(  # noqa: C901
         if include_quote_type:
             df_ticks["quote_type"] = quote_types
         df_ticks["flags_decoded"] = [
-            _decode_tick_flags(flag_value) for flag_value in flags
+            tick_flag_names(flag_value) for flag_value in flags
         ]
         df_ticks["time"] = [_format_tick_time(e) for e in _epochs]
 
@@ -1700,152 +1565,6 @@ def fetch_ticks(  # noqa: C901
         if output_mode == "summary":
             return _compact_summary_from_ticks()
 
-        if output_mode == "stats":
-            def _series_stats(s: pd.Series) -> Dict[str, Any]:
-                vals = pd.to_numeric(s, errors="coerce")
-                vals = vals[pd.notna(vals)].astype(float)
-                n = int(vals.shape[0])
-                if n <= 0:
-                    out = {
-                        "available": False,
-                        "first": float("nan"),
-                        "last": float("nan"),
-                        "low": float("nan"),
-                        "high": float("nan"),
-                        "mean": float("nan"),
-                        "std": float("nan"),
-                        "stderr": float("nan"),
-                        "kurtosis": float("nan"),
-                        "change": float("nan"),
-                        "change_pct": float("nan"),
-                    }
-                    out["median"] = float("nan")
-                    out["skew"] = float("nan")
-                    out["q25"] = float("nan")
-                    out["q75"] = float("nan")
-                    out["count"] = n
-                    return _normalize_tick_missing_values(out)
-                first = float(vals.iloc[0])
-                last = float(vals.iloc[-1])
-                low = float(vals.min())
-                high = float(vals.max())
-                observed = vals.to_numpy(dtype=float)
-                mean = sample_mean(observed)
-                std = population_std(observed)
-                stderr = std / math.sqrt(n)
-                # Pandas' moment estimators use an absolute variance floor.
-                # Calculate shape on unit-scale residuals, including for FX spreads.
-                centered = pd.Series(centered_observations(observed))
-                kurtosis = float(centered.kurtosis()) if n >= 4 else None
-                change = float(last - first)
-                change_pct = float((change / first) * 100.0) if first != 0.0 else float("nan")
-                out = {
-                    "first": first,
-                    "last": last,
-                    "low": low,
-                    "high": high,
-                    "mean": mean,
-                    "std": std,
-                    "stderr": stderr,
-                    "kurtosis": kurtosis,
-                    "change": change,
-                    "change_pct": change_pct,
-                }
-                out["median"] = sample_median(observed)
-                out["skew"] = float(centered.skew()) if n >= 3 else float("nan")
-                out["q25"] = float(vals.quantile(0.25))
-                out["q75"] = float(vals.quantile(0.75))
-                out["count"] = n
-                return _normalize_tick_missing_values(out)
-
-            df_stats = df_ticks
-
-            timezone = display_timezone_label(
-                use_client_tz=_use_ctz,
-                client_tz=client_tz,
-                fallback="local",
-            )
-
-            out: Dict[str, Any] = {
-                "success": True,
-                "symbol": symbol,
-                "output": "stats",
-                "count": int(len(df_stats)),
-                "start": df_stats["time"].iloc[0],
-                "end": df_stats["time"].iloc[-1],
-                "duration_seconds": duration_seconds,
-                "tick_rate_per_second": tick_rate_per_second,
-                "timezone": timezone,
-                "stats": {
-                    "bid": _series_stats(df_stats["bid"]),
-                    "ask": _series_stats(df_stats["ask"]),
-                    "mid": _series_stats(df_stats["mid"]),
-                    "spread": _series_stats(df_stats["spread"]),
-                },
-            }
-            out["last_quote"] = _last_snapshot_quote(df_stats)
-            if duration_seconds <= 0:
-                out["tick_rate_note"] = "< 1s window"
-            spread_stats = out.get("stats", {}).get("spread")
-            if isinstance(spread_stats, dict):
-                try:
-                    spread_first = float(spread_stats.get("first"))
-                    spread_change_pct = spread_stats.get("change_pct")
-                    spread_change_pct_f = float(spread_change_pct) if spread_change_pct is not None else float("nan")
-                    if spread_first == 0.0 and not math.isfinite(spread_change_pct_f):
-                        spread_stats["change_pct"] = None
-                        out["spread_change_pct_note"] = "first spread was zero"
-                except Exception:
-                    pass
-            if price_digits >= 0:
-                out["price_precision"] = int(price_digits)
-                out["bid_ask_precision"] = int(price_digits)
-                out["mid_precision"] = int(price_digits) + 1
-            if price_point is not None:
-                out["price_point"] = price_point
-            if price_currency:
-                out["price_currency"] = price_currency
-            units = _tick_units_for_headers(headers)
-            if units:
-                out["units"] = units
-            if has_last:
-                out["stats"]["last"] = _series_stats(df_stats["last"])
-
-            trade_event_mask = df_stats["trade_event"].astype(bool)
-            trade_event_count = int(trade_event_mask.sum())
-            out["tick_count"] = int(len(df_stats))
-            out["tick_count_event_basis"] = _TICK_COUNT_EVENT_BASIS
-            out["trade_event_count"] = trade_event_count
-            out["quote_update_count"] = quote_update_count
-            out["quote_update_count_event_basis"] = _QUOTE_UPDATE_COUNT_EVENT_BASIS
-            out["bid_update_count"] = bid_update_count
-            out["ask_update_count"] = ask_update_count
-            out["stats"]["tick_count"] = {
-                "kind": "tick_count",
-                "sum": int(len(df_stats)),
-                "per_second": tick_rate_per_second,
-            }
-
-            for volume_kind in ("volume_real", "volume"):
-                volumes_observed = df_stats[volume_kind].where(trade_event_mask)
-                if not (volumes_observed > 0).any():
-                    continue
-                out["stats"][volume_kind] = {
-                    "kind": volume_kind,
-                    **_trade_volume_statistics(
-                        volumes_observed, df_stats, duration_seconds=duration_seconds,
-                        trade_count=trade_event_count, has_last=has_last,
-                    ),
-                    "dist": _series_stats(volumes_observed),
-                }
-                break
-
-            _add_tick_data_quality(out)
-            _add_tick_last_quality(out)
-            _add_tick_context_fields(out)
-            _round_tick_price_payload(out, price_digits)
-            return _normalize_tick_missing_values(out)
-
         # If simplify mode requests approximation or resampling, use shared path
         if simplify_present and simplify_mode in ('approximate', 'resample'):
             df_for_simplify = df_ticks.copy()
@@ -2051,7 +1770,7 @@ def fetch_ticks(  # noqa: C901
             values.append(_finite_or_none(volumes[i]))
             values.append(_finite_or_none(volumes_real[i]))
             values.append(int(flags[i]) if flags[i] is not None else 0)
-            values.append(_decode_tick_flags(flags[i]))
+            values.append(tick_flag_names(flags[i]))
             rows.append(values)
 
         table_payload = _table_from_rows(headers, rows)

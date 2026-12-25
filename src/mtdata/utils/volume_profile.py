@@ -11,7 +11,7 @@ import pandas as pd
 
 from .coercion import finite_real
 from .ohlcv import select_bar_volume
-from .tick_flags import mt5_trade_event_mask
+from .tick_flags import TRADE_FLAGS
 
 VolumeProfilePriceSourceLiteral = Literal["mid", "last", "bid", "ask"]
 VolumeProfileVolumeSourceLiteral = Literal[
@@ -44,7 +44,7 @@ def tick_observations(ticks: pd.DataFrame, price_source: str, volume_source: str
     A tick has a traded volume only if it reports a trade. If none does, every tick counts once.
     """
     prices = ticks[price_source].to_numpy(dtype=float)
-    traded = (ticks["flags"].to_numpy(dtype=np.int64) & mt5_trade_event_mask()) != 0
+    traded = (ticks["flags"].to_numpy(dtype=np.int64) & TRADE_FLAGS) != 0
     for name in ("volume_real", "volume"):
         volumes = ticks[name].to_numpy(dtype=float)
         counted = traded & (volumes > 0)
