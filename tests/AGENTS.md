@@ -66,6 +66,7 @@ Large modules use subdirectories for organization:
 | `tests/forecast/tuning/` | 3 focused files on the search for better settings, with a method whose best setting is known (`_growth.py`) | `test_tune_business_logic.py` and two more |
 | `tests/options/` | Option chains, prices and calibration. `_providers.py` stands in for Yahoo and Tradier below `requests`, and `_formulas.py` holds closed formulas to compare QuantLib with | `test_options_service.py` (1,458 lines), `test_quantlib_tools.py` and seven more |
 | `tests/levels/` | Tests of pivots, support/resistance, confluence and volume profiles on a made-up terminal behind the real loader (`_terminal.py`) | `test_support_resistance_pure.py`, `test_confluence_levels_tool.py` and four more |
+| `tests/analytics/execution/` | `trade_execution_quality` on the made-up broker of the trading tests, with quotes and fills at given seconds (`_desk.py`) | `test_execution_observations.py` and parts of `tests/core/test_analytics_business_logic.py` |
 | `tests/analytics/strategies/` | 9 focused strategy test files on a made-up broker (`_broker.py`) that serves bars, quotes and deals | `test_strategy_backtest_business_logic.py` and six more |
 
 ## CONFTEST FIXTURES

@@ -1985,8 +1985,6 @@ class TestResolveParamKwargs:
             ("data_fetch_ticks", "limit", "maximum 50000"),
             ("market_status", "symbol", "static major-equity-exchange calendar"),
             ("forecast_task_cancel_all", "status_filter", "all, pending, or running"),
-            ("trade_execution_quality", "minutes_back", "7 days"),
-            ("trade_execution_quality", "limit", "eligible fills"),
             ("trade_history", "side", "position_side"),
             ("asset_performance", "option", "latest buys/sales"),
         ],

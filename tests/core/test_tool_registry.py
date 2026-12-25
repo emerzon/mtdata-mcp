@@ -491,6 +491,8 @@ def test_tools_catalog_documents_consequential_parameter_units_and_policies():
         "portfolio_risk_decompose", "ewma_half_life"
     )
     assert "seconds" in description("trade_execution_quality", "markout_seconds")
+    assert "7 days" in description("trade_execution_quality", "minutes_back")
+    assert "the newest first" in description("trade_execution_quality", "limit")
     assert "between 0 and 100" in description(
         "volatility_term_structure", "percentiles"
     )

@@ -144,25 +144,20 @@ class TradeExecutionQualityRequest(BaseModel):
     magic: Optional[Annotated[int, Field(ge=0, le=MT5_UINT64_MAX)]] = Field(
         default=None,
         description=(
-            "MT5 magic number filter in the unsigned 64-bit range "
-            "0..18446744073709551615; zero is valid."
+            "Only fills of one strategy, by its magic number. A fill counts for the strategy that opened its position, also "
+            "if somebody closed it by hand. Zero stands for trades by hand."
         ),
     )
     limit: _Count = Field(
         200,
         ge=1,
         le=1_000,
-        description=(
-            "Maximum matched fills to include in headline metrics and returned "
-            "rows (default 200). Latest fills are selected first; raise this to "
-            "cover more of the requested window. Order-completion metrics use "
-            "all eligible deals in the window so this limit cannot manufacture "
-            "partial fills."
-        ),
+        description="Most fills to examine, the newest first.",
     )
     benchmark: Literal["arrival_quote", "order_price"] = "arrival_quote"
     benchmark_fallback: Literal["skip", "order_price"] = "skip"
-    quote_window_seconds: _Count = Field(5, ge=1, le=60)
+    # A quote counts until the next one. On a demo account, 5 s left 18% of 610 fills without a quote, and 60 s none.
+    quote_window_seconds: _Count = Field(60, ge=1, le=300)
     markout_seconds: List[_Count] = Field(default_factory=lambda: [1, 5, 30])
     min_sample: _Count = Field(30, ge=1)
     detail: DetailLiteral = "compact"

@@ -45,6 +45,12 @@ def test_strategy_controls_require_observed_numbers(fields):
         StrategyValidateRequest(symbol="TEST", strategy="rsi_reversion", **fields)
 
 
+@pytest.mark.parametrize("magic", [True, "", "1.0", 1.0, float(2**63)])
+def test_a_magic_number_must_be_exact(magic):
+    with pytest.raises(ValidationError):
+        TradeExecutionQualityRequest(magic=magic)
+
+
 def test_exact_cli_counts_and_numeric_strings_remain_supported():
     assert TradeExecutionQualityRequest(markout_seconds=["5.0", "1", "5"]).markout_seconds == [1, 5]
     assert MarketRelativeStrengthRequest(max_spread_pct="0.02").max_spread_pct == 0.02

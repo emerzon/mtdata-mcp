@@ -59,7 +59,11 @@ def market_microstructure_analyze(request: MarketMicrostructureRequest) -> Dict[
 
 @mcp.tool()
 def trade_execution_quality(request: TradeExecutionQualityRequest) -> Dict[str, Any]:
-    """Measure fill slippage, latency, partial fills, fees, and post-fill markouts."""
+    """Show what your past fills cost in spread, slippage and fees, and where prices went afterwards.
+
+    Market orders are compared with the quote when they were sent, pending orders with their price, and hit stops and
+    targets with their level. Positive slippage is worse for you.
+    """
     return _run("trade_execution_quality", request, analyze_execution_quality)
 
 

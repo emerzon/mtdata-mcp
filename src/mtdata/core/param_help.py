@@ -408,14 +408,12 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "MT5 symbols, as a list or separated by commas (e.g. EURUSD,GBPUSD); one symbol "
         "auto-expands to its MT5 group. Optional with --group."
     ),
-    ("trade_execution_quality", "side"): "Execution fill side filter: buy or sell.",
+    ("trade_execution_quality", "side"): "Only purchases (buy) or only sales (sell), whatever they opened or closed.",
     ("trade_history", "side"): (
         "For deals, buy/sell filters fill_side and long/short filters "
         "position_side. Order history accepts buy/sell only."
     ),
-    ("trade_execution_quality", "min_sample"): (
-        "Minimum eligible fills required for sufficient execution-quality evidence."
-    ),
+    ("trade_execution_quality", "min_sample"): "With fewer market orders than this, a warning says that averages say little.",
     ("market_microstructure_analyze", "max_ticks"): (
         "Most ticks to analyze. Of a window with more, only the newest are read, and the answer says since when."
     ),
@@ -805,13 +803,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Maximum rows returned per page. Defaults to 20; the safety cap is 500. "
         "Use --cursor for additional pages."
     ),
-    ("trade_execution_quality", "minutes_back"): (
-        "Execution-history lookback in minutes (default 10080 = 7 days). "
-        "Maximum is 10512000 minutes (20 years)."
-    ),
-    ("trade_execution_quality", "limit"): (
-        "Maximum eligible fills to analyze (default 200)."
-    ),
     ("trade_modify", "expiration"): (
         "New end of a pending order: '2 hours', a time, a date (its end), UTC epoch seconds, or GTC for none."
     ),
@@ -966,20 +957,17 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Include related-tool recommendations in each catalog row."
     ),
     ("trade_execution_quality", "benchmark"): (
-        "Slippage reference: arrival_quote uses the executable quote at order setup; "
-        "order_price uses the submitted price. Positive slippage bps is adverse."
+        "What market orders are compared with: the quote when the order was sent (arrival_quote), or the price that the "
+        "order asked for (order_price), which many brokers do not store."
     ),
     ("trade_execution_quality", "benchmark_fallback"): (
-        "When an arrival quote is unavailable, skip the fill or use its submitted "
-        "order price as the fallback benchmark."
+        "For market orders without a quote: leave their slippage out (skip), or use the price that the order asked for."
     ),
     ("trade_execution_quality", "quote_window_seconds"): (
-        "Seconds searched backward from order setup or fill time for the latest "
-        "eligible quote."
+        "How old the last quote before an order may be. A quote counts until the next one, which takes longer in quiet hours."
     ),
     ("trade_execution_quality", "markout_seconds"): (
-        "Post-fill horizons in seconds. Markout bps is direction-adjusted price change; "
-        "positive values favor the trade."
+        "How many seconds after a fill the price is looked up again, to see whether it went the way of the trade."
     ),
     ("trade_history", "order"): (
         "Sort history by event time: desc returns newest activity first; asc returns "

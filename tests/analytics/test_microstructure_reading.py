@@ -95,11 +95,12 @@ def test_fills_without_ticks_are_told_to_have_no_quote(broker, removed):
     if removed:
         del broker.symbols["GONE"], broker.tapes["GONE"]
     broker.copy_ticks_range = lambda name, *args: None if name == "GONE" else read(name, *args)
+    broker.order_calc_profit = lambda *_order: None
 
     answer = call_tool_sync_structured(trade_execution_quality, minutes_back=60)
 
-    assert (answer["summary"]["fills"], answer["data_quality"]["skipped"]["unbenchmarked"]) == (1, 1)
-    assert answer["data_quality"]["benchmark"]["arrival_quote_coverage"] == 0.5
+    assert (answer["fills"], answer["fills_without_quote"]) == (2, 1)
+    assert "did not return all quotes of GONE" in " ".join(answer["warnings"])
 
 
 def test_a_symbol_whose_ticks_cannot_be_read_does_not_hold_up_the_analysis(broker):
@@ -116,5 +117,5 @@ def test_a_symbol_whose_ticks_cannot_be_read_does_not_hold_up_the_analysis(broke
 
     answer = call_tool_sync_structured(trade_execution_quality, minutes_back=600)
 
-    assert answer["data_quality"]["skipped"]["unbenchmarked"] == 20
-    assert len(asked) == 9 and broker.passed < 3
+    assert answer["fills"] == answer["fills_without_quote"] == 20
+    assert len(asked) == 7 and broker.passed < 3

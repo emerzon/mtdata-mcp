@@ -140,7 +140,6 @@ LONGEST = {
     "patterns_detect:all": 4_500,
     "strategy_backtest": 3_300,
     "tools_list": 9_500,
-    "trade_execution_quality": 3_800,
     "trade_history": 5_000,
     "trade_risk_analyze": 4_300,
     "trade_risk_analyze:candidate": 6_300,
@@ -398,8 +397,8 @@ def test_zeros_that_explain_an_empty_result_are_shown(monkeypatch, terminal):
 
     answer = json_answer("trade_execution_quality")
 
-    assert answer["sample"]["matched_fills"] == 0
-    assert answer["data_quality"]["benchmark"]["arrival_quote_coverage"] == 0
+    assert answer["fills_without_quote"] == answer["fills"] > 0
+    assert {row["measured"] for row in answer["slippage"] if row["kind"] == "market"} == {0}
 
 
 def test_a_portfolio_names_its_symbols_only_if_some_are_missing():
