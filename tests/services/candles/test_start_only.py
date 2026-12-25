@@ -31,6 +31,14 @@ def test_the_loader_returns_all_bars_since_the_start(bars):
     assert newest["time"].tolist() == frame["time"].tolist()[-5:]
 
 
+def test_the_loader_can_stop_after_the_first_bars(bars):
+    """A look at some old bars must not load everything since then."""
+    bars.reads.clear()
+    oldest = fetch_history_frame("EURUSD", "H1", 5, start=START, range_selection="first_n")
+    assert [format_epoch_utc(at)[11:16] for at in oldest["time"]] == ["00:00", "01:00", "02:00", "03:00", "04:00"]
+    assert max(rows for _kind, rows in bars.reads) < 20
+
+
 def test_a_regime_is_the_present_one(bars):
     answer = regime_detect(symbol="EURUSD", timeframe="H1", start=START, json=True, detail="full")
     assert answer["success"], answer

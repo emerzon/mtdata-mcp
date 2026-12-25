@@ -1554,7 +1554,7 @@ def fetch_history_frame(  # noqa: C901
 
     Without ``start``, these are the newest ``count`` bars before ``end`` or ``as_of``. With it, they are all bars of
     the period, whatever ``count`` is. A period without an end runs to the newest bar.
-    ``range_selection="last_n"`` loads and returns only the newest ``count`` bars of the period.
+    ``range_selection`` "last_n" loads and returns only the newest ``count`` bars of the period, "first_n" the oldest.
     Without ``retry``, MetaTrader is asked only once, although it downloads missing bars after the first request.
 
     History-quality diagnostics and any cleanup warnings are attached to the
@@ -1602,8 +1602,10 @@ def fetch_history_frame(  # noqa: C901
             parsed_start = parsed
             start = parsed.isoformat().replace("+00:00", "Z")
     newest_only = parsed_start is None or range_selection == "last_n"
-    fetch_count = requested_count if newest_only else MAX_HISTORY_BARS
-    if not newest_only:
+    oldest_only = parsed_start is not None and range_selection == "first_n"
+    all_bars = not newest_only and not oldest_only
+    fetch_count = MAX_HISTORY_BARS if all_bars else requested_count
+    if all_bars:
         # Markets close at night and on weekends, so a long period may still have few enough bars. Count from its end.
         bars_at_most = (parsed_end - parsed_start).total_seconds() / TIMEFRAME_SECONDS[timeframe]
         range_selection = "last_n" if bars_at_most > MAX_HISTORY_BARS else None
@@ -1641,7 +1643,7 @@ def fetch_history_frame(  # noqa: C901
             resolved_end,
             **fetch_kwargs,
         )
-    if not newest_only and diagnostics.get("range_fetch", {}).get("more_bars"):
+    if all_bars and diagnostics.get("range_fetch", {}).get("more_bars"):
         raise too_many_bars("The period has")
     if rates_error:
         if isinstance(rates_error, dict):
@@ -1687,6 +1689,8 @@ def fetch_history_frame(  # noqa: C901
 
     if newest_only and len(df) > requested_count:
         df = df.iloc[-requested_count:]
+    elif oldest_only:
+        df = df.iloc[:requested_count]
     df = df.reset_index(drop=True)
 
     # Retain evidence of rejected bars within the requested observation window.
