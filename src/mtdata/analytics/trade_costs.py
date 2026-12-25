@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import cached_property
@@ -19,6 +19,7 @@ import pandas as pd
 
 from ..services.data_service import fetch_first_quotes
 from ..shared.constants import DEFAULT_SLIPPAGE_BPS
+from ..shared.market_units import account_currency_notional
 from ..utils.coercion import finite_real
 from ..utils.mt5 import mt5, resolve_broker_symbol_name
 from ..utils.quote import quote_spread_bps
@@ -323,13 +324,13 @@ def _average(values: np.ndarray) -> Optional[float]:
     return round(float(values.mean()), 4) if values.size else None
 
 
-def _lot_value(info: Any, price: Optional[float]) -> Optional[float]:
-    """Value of one lot in the account's currency, from the broker's tick value."""
-    tick_size = finite_real(getattr(info, "trade_tick_size", None))
-    tick_value = finite_real(getattr(info, "trade_tick_value", None))
-    if not price or not tick_size or not tick_value or min(price, tick_size, tick_value) <= 0:
-        return None
-    return price / tick_size * tick_value
+def share_in_bps(amounts: Iterable[float], values: Iterable[float]) -> Optional[float]:
+    """Costs as a share of the value traded, in basis points.
+
+    An average over fills would count a small one as much as a large one, and a minimum fee weighs most on small ones.
+    """
+    traded = math.fsum(values)
+    return math.fsum(amounts) / traded * 10_000.0 if traded > 0 else None
 
 
 def account_commission_bps(symbol: str, info: Any, source: Any) -> Optional[float]:
@@ -341,17 +342,19 @@ def account_commission_bps(symbol: str, info: Any, source: Any) -> Optional[floa
         )
     except Exception:
         return None
-    paid = traded = 0.0
+    paid, traded = [], []
     for deal in deals or ():
         if getattr(deal, "symbol", None) != symbol or getattr(deal, "type", None) not in (0, 1):
             continue
-        lot = _lot_value(info, finite_real(getattr(deal, "price", None)))
-        volume = finite_real(getattr(deal, "volume", None))
-        if lot is None or not volume:
-            continue
-        traded += volume * lot
-        paid -= (finite_real(getattr(deal, "commission", None)) or 0.0) + (finite_real(getattr(deal, "fee", None)) or 0.0)
-    return max(0.0, paid / traded * 10_000.0) if traded > 0 else None
+        volume, price, commission, fee = (
+            finite_real(getattr(deal, name, None)) or 0.0 for name in ("volume", "price", "commission", "fee")
+        )
+        value = account_currency_notional(volume=volume, price=price, symbol_info=info)
+        if value:
+            traded.append(value)
+            paid.append(-(commission + fee))
+    share = share_in_bps(paid, traded)
+    return None if share is None else max(0.0, share)
 
 
 def nightly_financing_bps(info: Any, price: float) -> Optional[Dict[str, float]]:
@@ -370,7 +373,7 @@ def nightly_financing_bps(info: Any, price: float) -> Optional[Dict[str, float]]
         elif currency == getattr(info, "currency_base", None):
             unit = 1.0 / contract
     elif mode == 4:  # account currency per lot
-        unit = 1.0 / (_lot_value(info, price) or math.nan)
+        unit = 1.0 / (account_currency_notional(volume=1.0, price=price, symbol_info=info) or math.nan)
     elif mode in (5, 6):  # percent per year of 360 days
         unit = 1.0 / 100.0 / 360.0
     rates = [finite_real(getattr(info, name, None)) for name in ("swap_long", "swap_short")]

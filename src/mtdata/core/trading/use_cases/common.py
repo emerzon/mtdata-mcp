@@ -11,42 +11,12 @@ from mtdata.bootstrap.settings import trade_guardrails_config
 from mtdata.core.trading import validation
 from mtdata.core.trading.safety import active_rules
 from mtdata.shared.error_envelope import build_error_payload, normalize_error_payload
+from mtdata.shared.market_units import account_currency_notional
 from mtdata.utils.coercion import exact_integer, round_finite
 from mtdata.utils.journal_costs import normalize_deal_money
 from mtdata.utils.mt5 import ORDER_NOT_SENT
 
 logger = logging.getLogger("mtdata.core.trading.use_cases")
-
-
-def _linearized_account_currency_notional(
-    *,
-    volume: float,
-    price: float,
-    symbol_info: Any,
-) -> Optional[float]:
-    """Approximate account-currency exposure from broker tick economics."""
-    tick_size = validation._safe_float_attr(symbol_info, "trade_tick_size", 0.0)
-    tick_values = [
-        validation._safe_float_attr(symbol_info, "trade_tick_value", 0.0),
-        validation._safe_float_attr(symbol_info, "trade_tick_value_profit", 0.0),
-        validation._safe_float_attr(symbol_info, "trade_tick_value_loss", 0.0),
-    ]
-    tick_value = next(
-        (value for value in tick_values if math.isfinite(value) and value > 0.0),
-        0.0,
-    )
-    if (
-        not math.isfinite(volume)
-        or not math.isfinite(price)
-        or not math.isfinite(tick_size)
-        or volume < 0.0
-        or price <= 0.0
-        or tick_size <= 0.0
-        or tick_value <= 0.0
-    ):
-        return None
-    exposure = float(volume) * float(price) * tick_value / tick_size
-    return exposure if math.isfinite(exposure) else None
 
 
 def open_result(position: Any) -> Optional[float]:
@@ -80,7 +50,7 @@ def _sort_close_positions(
             except Exception:
                 economics[symbol] = None
         volume = validation._safe_float_attr(pos, "volume")
-        notional = _linearized_account_currency_notional(
+        notional = account_currency_notional(
             volume=volume,
             price=validation._safe_float_attr(pos, "price_current"),
             symbol_info=economics.get(symbol),

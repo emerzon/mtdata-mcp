@@ -10,6 +10,7 @@ from mtdata.shared.output_contract import build_pagination_meta, resolve_output_
 from mtdata.shared.runtime_metadata import run_mt5_logged_operation
 
 from ...shared.constants import BROKER_VOLUME_UNIT
+from ...shared.market_units import account_currency_notional
 from ...utils.journal_costs import deal_net_pnl
 from ...utils.mt5 import (
     account_currency_from_gateway,
@@ -30,7 +31,6 @@ from .use_cases import (
     run_trade_get_open,
     run_trade_get_pending,
 )
-from .use_cases.common import _linearized_account_currency_notional
 from .use_cases.history import _DEFAULT_TRADE_HISTORY_LOOKBACK_DAYS
 from .use_cases.query import protection_summary
 
@@ -105,7 +105,7 @@ def _attach_position_exposure(
         notional = quote
         model = "quote_currency_equals_account_currency"
     else:
-        notional = _linearized_account_currency_notional(volume=volume, price=mark, symbol_info=info)
+        notional = account_currency_notional(volume=volume, price=mark, symbol_info=info)
         if notional is not None:
             model = "tick_value_linear_sensitivity"
         else:

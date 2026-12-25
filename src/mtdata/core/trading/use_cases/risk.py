@@ -29,7 +29,6 @@ from mtdata.core.trading.sizing import (
 )
 from mtdata.core.trading.use_cases.common import (
     _human_join,
-    _linearized_account_currency_notional,
     _round_optional_number,
     logger,
 )
@@ -40,7 +39,7 @@ from mtdata.shared.execution_logging import (
     log_operation_finish,
     log_operation_start,
 )
-from mtdata.shared.market_units import price_delta_ticks
+from mtdata.shared.market_units import account_currency_notional, price_delta_ticks
 from mtdata.utils.barriers import normalize_trade_direction
 from mtdata.utils.coercion import exact_integer
 from mtdata.utils.mt5 import MT5ConnectionError
@@ -1374,7 +1373,7 @@ def run_trade_risk_analyze(  # noqa: C901
                     tick_value_valid = (
                         math.isfinite(risk_tick_value) and risk_tick_value > 0
                     )
-                    notional_value = _linearized_account_currency_notional(
+                    notional_value = account_currency_notional(
                         volume=volume,
                         price=mark_price,
                         symbol_info=sym_info,
@@ -1644,7 +1643,7 @@ def run_trade_risk_analyze(  # noqa: C901
                         if not math.isfinite(tick_size) or tick_size <= 0:
                             tick_size = 0.0
                         tick_value_valid = math.isfinite(risk_tick_value) and risk_tick_value > 0
-                        notional_value = _linearized_account_currency_notional(
+                        notional_value = account_currency_notional(
                             volume=volume,
                             price=entry_price,
                             symbol_info=sym_info,
@@ -2851,7 +2850,7 @@ def run_trade_risk_analyze(  # noqa: C901
                             if actual_risk > 0:
                                 rr_ratio = reward_currency / actual_risk
 
-                    notional_value = _linearized_account_currency_notional(
+                    notional_value = account_currency_notional(
                         volume=abs(suggested_volume),
                         price=float(request.entry),
                         symbol_info=sym_info,
@@ -3830,7 +3829,7 @@ def run_trade_var_cvar_calculate(  # noqa: C901
             )
         except Exception:
             tick_value_symbols.add(symbol)
-            account_notional = _linearized_account_currency_notional(
+            account_notional = account_currency_notional(
                 volume=volume,
                 price=mark_price,
                 symbol_info=symbol_info,

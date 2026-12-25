@@ -1,8 +1,9 @@
 """Shared market quote unit helpers."""
 
 import math
-from typing import Optional
+from typing import Any, Optional
 
+from ..utils.coercion import finite_real
 from .symbols import is_probably_forex_symbol
 
 UNIT_PERCENT = "percent (1.0 = 1%)"
@@ -130,3 +131,17 @@ def forex_pip_size(
     if points_per_pip is None:
         return None
     return float(point) * float(points_per_pip)
+
+
+def account_currency_notional(*, volume: float, price: float, symbol_info: Any) -> Optional[float]:
+    """Value of a position in the currency of the account, from the broker's tick value. None without one."""
+    tick_size = finite_real(getattr(symbol_info, "trade_tick_size", None)) or 0.0
+    tick_values = (
+        finite_real(getattr(symbol_info, name, None)) or 0.0
+        for name in ("trade_tick_value", "trade_tick_value_profit", "trade_tick_value_loss")
+    )
+    tick_value = next((value for value in tick_values if value > 0), 0.0)
+    if not (math.isfinite(volume) and math.isfinite(price)) or volume < 0 or min(price, tick_size, tick_value) <= 0:
+        return None
+    value = float(volume) * float(price) * tick_value / tick_size
+    return value if math.isfinite(value) else None

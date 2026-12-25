@@ -1,4 +1,9 @@
+from types import SimpleNamespace
+
+import pytest
+
 from mtdata.shared.market_units import (
+    account_currency_notional,
     forex_pip_size,
     forex_points_per_pip,
     price_delta_ticks,
@@ -35,3 +40,18 @@ def test_forex_pip_helpers_accept_broker_prefixed_pairs() -> None:
     assert forex_points_per_pip("mEURUSD", point=0.00001, digits=5) == 10.0
     assert forex_points_per_pip("FX_EURUSD", point=0.00001, digits=5) == 10.0
     assert forex_pip_size("USDZAR.pro", point=0.00001, digits=5) == 0.0001
+
+
+@pytest.mark.parametrize("info, value", [
+    ({"trade_tick_value": 1.0}, 220_000.0),
+    ({"trade_tick_value": 0.0, "trade_tick_value_profit": 1.0}, 220_000.0),
+    ({"trade_tick_value": float("nan"), "trade_tick_value_loss": 1.0}, 220_000.0),
+    ({}, None),
+    ({"trade_tick_value": 1.0, "trade_tick_size": 0.0}, None),
+])
+def test_a_position_is_worth_what_the_tick_values_of_the_broker_say(info, value) -> None:
+    symbol_info = SimpleNamespace(**{"trade_tick_size": 0.00001, **info})
+
+    found = account_currency_notional(volume=2.0, price=1.1, symbol_info=symbol_info)
+
+    assert found == (value and pytest.approx(value))

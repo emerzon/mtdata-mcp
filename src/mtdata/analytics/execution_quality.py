@@ -14,11 +14,9 @@ import pandas as pd
 from mtdata.analytics.requests import TradeExecutionQualityRequest
 from mtdata.shared.error_envelope import invalid_minutes_back_payload
 
-from ..core.trading.use_cases.common import (
-    _linearized_account_currency_notional,
-)
 from ..core.trading.validation import snapshot_unavailable_error
 from ..services.data_service import TicksUnavailable, empty_tick_frame
+from ..shared.market_units import account_currency_notional
 from ..shared.symbols import (
     is_probably_crypto_symbol,
     is_probably_fx_session_symbol,
@@ -343,7 +341,7 @@ def _execution_fill_notional(
     price: float,
     symbol_info: Any,
 ) -> Optional[float]:
-    return _linearized_account_currency_notional(
+    return account_currency_notional(
         volume=volume,
         price=price,
         symbol_info=symbol_info,

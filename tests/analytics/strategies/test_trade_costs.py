@@ -191,6 +191,15 @@ def test_commission_is_learned_from_the_accounts_own_deals():
     assert not model.warnings(priced)
 
 
+def test_commission_is_learned_where_the_broker_gives_no_general_tick_value():
+    """Other tools use its tick value for profits then, so the same deals must not count as free of charge here."""
+    broker = Broker(BARS, spread_bps=0.0)
+    broker.deals = [_deal(1.0, 100.0, -0.5)]
+    broker.info.trade_tick_value_profit, broker.info.trade_tick_value = broker.info.trade_tick_value, 0.0
+
+    assert account_commission_bps("TEST", broker.info, broker) == pytest.approx(0.5)
+
+
 def test_an_account_without_deals_is_told_that_no_commission_is_charged():
     model = _model(Broker(BARS, spread_bps=0.0), commission_bps_per_side=None)
     priced, = model.price([_trade(1, 2, 5)])
