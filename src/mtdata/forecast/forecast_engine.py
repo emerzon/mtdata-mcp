@@ -585,6 +585,23 @@ def _has_own_range(method: str, params: Dict[str, Any], *, smoothed: bool = Fals
     return bool(check and check(params, smoothed=smoothed))
 
 
+def _coming_bars(
+    symbol: Optional[str], timeframe: Optional[str], seconds: int, horizon: int,
+    *, last_epoch: float, times: Any, running_bar: Optional[Tuple[float, float]],
+) -> List[float]:
+    """When the bars to forecast open. The first is the running bar if there is one, whatever pause came before it."""
+    begun = [] if running_bar is None else [running_bar[0]]
+    return begun + next_times_from_last(
+        begun[0] if begun else last_epoch,
+        seconds,
+        horizon - len(begun),
+        skip_weekends=not trades_on_weekends(symbol, times),
+        timeframe=timeframe,
+        symbol=symbol,
+        observed_times=times,
+    )
+
+
 def _add_indicator_features(
     df: pd.DataFrame, features: Optional[Dict[str, Any]], exog_used: Optional[np.ndarray]
 ) -> List[str]:
@@ -611,20 +628,16 @@ def _prepare_feature_context(
     dimred_params: Optional[Dict[str, Any]],
     timeframe: str = "",
     symbol: Optional[str] = None,
+    running_bar: Optional[Tuple[float, float]] = None,
 ) -> Tuple[Optional[np.ndarray], Optional[np.ndarray], Dict[str, Any]]:
     """Prepare training and future exogenous features if requested."""
     X = exog_used
     future_exog = exog_future
     feat_info: Dict[str, Any] = {}
     if X is None and features:
-        future_times = next_times_from_last(
-            float(df['time'].iloc[-1]),
-            int(tf_secs),
-            int(horizon),
-            skip_weekends=not trades_on_weekends(symbol, df.get("time")),
-            timeframe=timeframe,
-            symbol=symbol,
-            observed_times=df.get("time"),
+        future_times = _coming_bars(
+            symbol, timeframe, int(tf_secs), int(horizon),
+            last_epoch=float(df['time'].iloc[-1]), times=df.get("time"), running_bar=running_bar,
         )
         try:
             X, built_future_exog, feat_info = _forecast_preprocessing.prepare_features(
@@ -1452,15 +1465,8 @@ def _format_forecast_output(
         observed_times=observed_times,
     )
     weekend_projection = not trades_on_weekends(symbol, observed_times)
-    begun = [] if running_bar is None else [running_bar[0]]
-    future_epochs = begun + next_times_from_last(
-        begun[0] if begun else last_epoch,
-        tf_secs,
-        horizon - len(begun),
-        skip_weekends=weekend_projection,
-        timeframe=timeframe,
-        symbol=symbol,
-        observed_times=observed_times,
+    future_epochs = _coming_bars(
+        symbol, timeframe, tf_secs, horizon, last_epoch=last_epoch, times=observed_times, running_bar=running_bar,
     )
     use_client_tz = _use_client_tz()
     client_tz = _resolve_client_tz() if use_client_tz else None
@@ -1482,7 +1488,7 @@ def _format_forecast_output(
         calendar_gaps, skipped_bars = [], 0
     else:
         calendar_gaps, skipped_bars = _forecast_calendar_gap_rows(
-            future_epochs if begun else [float(last_epoch), *future_epochs],
+            future_epochs if running_bar else [float(last_epoch), *future_epochs],
             tf_secs,
             fmt_time,
         )
@@ -1526,8 +1532,8 @@ def _format_forecast_output(
         "last_bar_complete": observation_close_epoch <= current_epoch,
         "timezone": timezone_label,
         "forecast_from": {
-            "time": fmt_time(current_epoch) if begun else last_observation_time,
-            "anchor": "current_price" if begun else "last_completed_bar_close",
+            "time": fmt_time(current_epoch) if running_bar else last_observation_time,
+            "anchor": "current_price" if running_bar else "last_completed_bar_close",
         },
         "forecast_start_epoch": forecast_start_epoch,
         "forecast_start_time": forecast_times[0] if forecast_times else None,
@@ -1815,6 +1821,9 @@ def forecast_engine(  # noqa: C901
 
         if len(target_series) < 3:
             return {"error": f"Not enough valid data points in column '{base_col}'"}
+        custom_target = target_info.get("mode") == "custom"
+        # Bars that the caller has loaded are from any time, and a custom target has no present value.
+        running_bar = None if custom_target or prefetched_df is not None else df.attrs.get("running_bar")
 
         # Prepare feature matrices if applicable (only if exog_used not provided).
         X, future_exog, feature_info = _prepare_feature_context(
@@ -1830,6 +1839,7 @@ def forecast_engine(  # noqa: C901
             dimred_method=dimred_method,
             dimred_params=dimred_params,
             symbol=symbol,
+            running_bar=running_bar,
         )
         if features and feature_info.get("error"):
             error_code = str(feature_info.get("error_code") or "feature_build_error")
@@ -1918,9 +1928,6 @@ def forecast_engine(  # noqa: C901
         except Exception:
             pass
 
-        custom_target = target_info.get("mode") == "custom"
-        is_live = prefetched_df is None and as_of is None and end is None
-        running_bar = df.attrs.get("running_bar") if is_live and not custom_target else None
         closes, of_returns, left = _traded_closes(df, base_col), quantity_l == "return" and not custom_target, None
         times, traded = for_range["time"].to_numpy(dtype=float), _traded_closes(for_range, base_col)
         if running_bar is not None:

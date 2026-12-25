@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from mtdata.core.forecast import forecast_generate
+from mtdata.forecast import forecast_engine
 from mtdata.forecast.price_range import expected_moves, rest_of_range
 from tests.services.candles._market import CODES, NOW, Market
 
@@ -118,6 +119,22 @@ def test_the_first_row_is_the_running_bar_even_after_a_hole(market):
     assert [row["time"][11:16] for row in answer["forecast"]] == ["15:00", "16:00", "17:00", "18:00"]
     assert [row["bar_state"] for row in answer["forecast"]] == ["forming", "future", "future", "future"]
     assert "forecast_calendar_gaps" not in answer
+
+
+def test_features_are_those_of_the_bars_in_the_answer(market, monkeypatch):
+    """After a pause, they were those of the hours in which no bar had opened."""
+    pytest.importorskip("mlforecast")
+    market(missing=3)
+    known = []
+
+    def look(**settings):
+        known.append(settings["future_exog"])
+        raise ValueError("enough")
+
+    monkeypatch.setattr(forecast_engine, "_run_registered_forecast_method", look)
+    _ask(method="mlf_rf", features={"future_covariates": ["hour"]})
+    sine, cosine = known[0].T
+    np.testing.assert_allclose(np.arctan2(sine, cosine) * 12 / np.pi % 24, [15, 16, 17, 18])
 
 
 def test_a_running_bar_that_has_not_moved_yet_changes_nothing_about_the_moves_ahead():
