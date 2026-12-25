@@ -1,3 +1,5 @@
+from copy import deepcopy
+
 import pytest
 
 from mtdata.core import market_snapshot as snapshot
@@ -130,6 +132,25 @@ def test_snapshot_reports_an_aligned_parallel_array_forecast(monkeypatch):
     result = _compose(monkeypatch, {"forecast": forecast}, horizon=3)
     assert "forecast=down" in result["summary"]
     assert result["snapshot"]["forecast"] == forecast
+
+
+def test_snapshot_passes_the_warnings_of_its_sections_on(monkeypatch):
+    """The short answer dropped them, for example that a wild price of last week makes the range of the forecast too wide."""
+    sections = {
+        "quote": {"quote_as_of": "2023-11-14T22:13:20Z", "usable_for_live_trading": True, "bid": 1, "ask": 1.01},
+        "levels": {"supports": [], "warnings": [{"code": "fewer_touches", "side": "support", "message": "No support."}]},
+        "regime": {"current_regime": {"label": "calm"}, "warnings": ["3 bars are missing."]},
+        "forecast": {"forecast": [1.0], "warnings": ["A wild price.", {"message": "3 bars are missing."}]},
+    }
+    short = _compose(monkeypatch, deepcopy(sections))["warnings"]
+    assert short[0]["code"] == "quote_expired_during_snapshot_assembly"
+    assert short[1:] == [
+        {"code": "fewer_touches", "side": "support", "message": "No support.", "scope": "levels"},
+        {"message": "3 bars are missing.", "scope": "regime,forecast"},
+        {"message": "A wild price.", "scope": "forecast"},
+    ]
+    standard = _compose(monkeypatch, sections, detail="standard")
+    assert len(standard["warnings"]) == 1 and standard["regime"]["warnings"] == ["3 bars are missing."]
 
 
 def test_nearest_levels_reconsider_all_prices_against_final_quote(monkeypatch):

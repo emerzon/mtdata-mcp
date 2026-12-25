@@ -165,6 +165,12 @@ mtdata-cli market_snapshot EURUSD --timeframe H1 --sections all --horizon 8 --js
 
 Still read-only. It does not place an order.
 
+- `regime` is what [`regime_detect`](forecast/REGIMES.md) says without any settings: how
+  large the moves are now compared with the bars before, and whether the price trends.
+- `forecast` is the default [forecast](FORECAST.md) for the next 8 bars, or as many as
+  you ask for with `--horizon`.
+- If a part has a caveat, it is listed in `warnings`, and `scope` names the part.
+
 ---
 
 ## Session context (when you are closer to trading)

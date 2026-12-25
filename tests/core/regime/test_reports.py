@@ -41,7 +41,13 @@ def test_the_report_passes_its_settings_on(market):
     assert "Invalid timeframe: h1" in report(market, timeframe="h1")["hmm"]["error"]
 
 
-def test_the_snapshot_names_the_present_state(market):
-    with market.on_air():
-        section = market_snapshot._call_section("regime", "BTCUSD", market.timeframe, 12, "compact")
-    assert market_snapshot._snapshot_summary_payload({"regime": section}) == {"regime": report(market)["hmm"]}
+def test_the_snapshot_says_what_regime_detect_says(monkeypatch):
+    """It asked for the phases of hmm, which need some bars to change. A market that had just begun to crash was calm."""
+    crash = Market(steps(*[(70, 1e-3), (50, 3e-3)] * 5, (70, 1e-3), (3, 2e-2)), seed=2)
+    assert crash.ask("hmm")["current_regime"]["label"] == "calm"
+    monkeypatch.setattr(market_snapshot, "_preflight_snapshot_symbol", lambda symbol: (symbol, None))
+    with crash.on_air():
+        answer = market_snapshot.market_snapshot(symbol="BTCUSD", sections="regime", json=True)
+    alone = crash.ask()
+    assert answer["snapshot"]["regime"] == {key: alone[key] for key in ("current_regime", "trend")}
+    assert answer["snapshot"]["regime"]["current_regime"]["label"] == "volatile"
