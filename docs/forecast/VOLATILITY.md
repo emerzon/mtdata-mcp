@@ -257,7 +257,7 @@ above one, for prices that tend to continue rather than to reverse.
 
 The share is the same for the whole day, but prices bounce most around the start of your
 broker's day, when spreads widen. For the first hour of it, `har_rv` is therefore too high:
-1.3 to 2.2 times `adaptive` for eight forex pairs. `ensemble` contains a third of that
+1.2 to 2.1 times `adaptive` for eight forex pairs. `ensemble` contains a third of that
 error. Use `adaptive` for that hour.
 
 `har_rv` counts its history in `days` and therefore refuses `--lookback`. An earlier

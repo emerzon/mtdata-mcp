@@ -245,6 +245,7 @@ unusable is not scored.
 | `status: partial` and a warning | Some forecasts of a method failed or ended early. It gets no rank, and the warning quotes the first problem. |
 | `status: failed`, `forecast_backtest_no_successful_methods` | No method made a usable forecast. `error` quotes the first problem. |
 | `forecast_backtest_insufficient_history` | The wanted test points don't fit. `history_shortfall_bars` says how many bars are missing, and `steps_possible` how many points would fit. |
+| `history_request_too_large` | `har_rv` measures with short bars, and the test would need more than 150,000 of them. Use fewer `--steps`, a smaller `--spacing`, or a longer `rv_timeframe`, as in `--params-per-method '{"har_rv": {"rv_timeframe": "H1"}}'`. |
 | `unsupported_method` | The method does not exist. The message suggests a similar name. |
 | "used less history than recommended" | The forecasts are less reliable. Move `--start` later or raise `--lookback`. |
 
