@@ -1,9 +1,10 @@
 """Statistics that several tools share, and tests of whether a result could be chance."""
 
 import math
+import warnings
 from collections.abc import Sequence
 from statistics import mean
-from typing import List, NamedTuple, Optional
+from typing import Any, List, NamedTuple, Optional
 
 import numpy as np
 
@@ -24,29 +25,30 @@ def sample_median(values: np.ndarray) -> float:
     return sample_mean(middle)
 
 
+def _t_test(values: np.ndarray, alternative: str = "two-sided") -> Any:
+    from scipy.stats import ttest_1samp
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # Equal values leave no doubt about their mean.
+        return ttest_1samp(values, 0.0, alternative=alternative)
+
+
 def mean_confidence_interval(
     values: np.ndarray, confidence: float = 0.95
 ) -> Optional[tuple[float, float]]:
     """Student t interval for the mean of independent observations."""
-    from scipy.stats import t
-
     if len(values) < 2:
         return None
-    center = sample_mean(values)
-    margin = t.ppf((1.0 + confidence) / 2.0, len(values) - 1) * np.std(values, ddof=1) / math.sqrt(len(values))
-    return float(center - margin), float(center + margin)
+    low, high = _t_test(values).confidence_interval(confidence)
+    return float(low), float(high)
 
 
 def positive_mean_p_value(values: np.ndarray) -> Optional[float]:
     """One-sided t-test: how likely is a mean this high if the true mean is zero."""
-    from scipy.stats import t
-
     if len(values) < 2:
         return None
-    center, spread = sample_mean(values), float(np.std(values, ddof=1))
-    if spread == 0:
-        return 0.0 if center > 0 else 1.0
-    return float(t.sf(center * math.sqrt(len(values)) / spread, len(values) - 1))
+    p_value = float(_t_test(values, "greater").pvalue)
+    return 1.0 if math.isnan(p_value) else p_value  # All values are zero.
 
 
 class Correlation(NamedTuple):
@@ -89,9 +91,11 @@ def correlation_test(x: np.ndarray, y: np.ndarray, confidence: float = 0.95) -> 
 
 def holm_adjusted(p_values: Sequence[float]) -> List[float]:
     """Raise p-values for the number of tests, among which some look good by luck."""
+    if len(p_values) < 2:
+        return [float(value) for value in p_values]
     from statsmodels.stats.multitest import multipletests
 
-    return [float(value) for value in multipletests(p_values, method="holm")[1]] if len(p_values) else []
+    return [float(value) for value in multipletests(p_values, method="holm")[1]]
 
 
 def population_std(values: np.ndarray) -> float:
