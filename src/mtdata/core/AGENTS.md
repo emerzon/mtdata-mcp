@@ -9,7 +9,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | File | Lines | Domain |
 |------|-------|--------|
 | `data/` | — | Data fetch tools (candles, ticks, wait events) |
-| `forecast.py` | 2053 | Forecast generation, backtest and tuning tools |
+| `forecast.py` | 2015 | Forecast generation, backtest and tuning tools |
 | `forecast_tasks.py` | — | Forecast training/task/model-store tools |
 | `analytics.py` | — | Advanced analytics, strategy validation, portfolio risk |
 | `diagnostics.py` | — | Health checks for price history. The statistics are in `analytics/cycles.py`, `bar_outliers.py` and `volatility_cones.py`, and in `utils/stationarity.py` |
@@ -70,8 +70,8 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | File | Lines | Purpose |
 |------|-------|---------|
 | `report/` | — | Report tool entry points |
-| `report/use_cases.py` | 3012 | Report orchestration |
-| `report/utils.py` | 1497 | Report helper functions |
+| `report/use_cases.py` | 3027 | Report orchestration |
+| `report/utils.py` | 1508 | Report helper functions |
 | `report/shared.py` | 39 | Shared report types |
 | `report/requests.py` | 296 | Report request models |
 | `report_templates/` | 9 files | Template implementations (basic.py = 944 lines) |
