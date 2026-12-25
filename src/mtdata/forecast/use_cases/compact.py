@@ -346,6 +346,9 @@ def _append_forecast_warning(payload: Dict[str, Any], warning: str) -> None:
     payload["warnings"] = warnings_out
 
 
+_SHORT_HISTORY = "insufficient_history_sample"
+
+
 def _annotate_forecast_generate_quality(payload: Dict[str, Any]) -> Dict[str, Any]:
     """Add the direction of the forecast, and what speaks against trusting it."""
     out = dict(payload)
@@ -356,9 +359,13 @@ def _annotate_forecast_generate_quality(payload: Dict[str, Any]) -> Dict[str, An
     if context:
         out["forecast_vs_last_price"] = context
     short_history = str(out.get("forecast_reliability") or "").strip().lower() == "low"
+    # A filter that looks ahead spoils new data, too, and a closed market has no newer ones.
+    unusable = out.get("history_policy_reason") or (
+        "market_closed" if out.get("market_status") == "closed" else "history_freshness_policy_not_met"
+    )
     blockers = [name for name, blocked in (
-        ("insufficient_history_sample", short_history),
-        ("history_freshness_policy_not_met", forecast_history_blocked(out)),
+        (_SHORT_HISTORY, short_history),
+        (unusable, forecast_history_blocked(out)),
         ("forecast_uncertainty_not_available", out["ci_status"] == "unavailable"),
     ) if blocked]
     out["trust_level"] = "low" if short_history else "degraded" if blockers else "adequate"
@@ -585,24 +592,39 @@ _FORECAST_FULL_ONLY = frozenset({
     "last_observation_epoch", "last_price_age", "last_price_age_seconds", "last_price_close", "last_price_stale",
     "params_explained", "stale_after_seconds", "stale_warning", "volatility_interpretation",
 })
-# Not in the short answer: how the forecast was made.
+# Not in the short answer: how the forecast was made, and what a warning or the first row says already.
 _FORECAST_DETAILS = frozenset({
-    "annualization_basis", "annualization_formula", "bar_state_reference", "bar_state_reference_time", "bars_per_year",
-    "calendar_treatment", "closed_market_forecast_bars", "data_window", "forecast_calendar_gaps", "forecast_window",
-    "history_recommendation_basis", "history_sample_ok", "horizon_includes_forming_bar", "last_bar_complete",
-    "last_bar_open", "last_price_source", "market_hours_note", "method_history_satisfied",
-    "method_history_shortfall_bars", "method_minimum_history_bars", "model_info", "open_market_forecast_bars",
-    "params_used", "price_basis", "price_currency", "recommended_history_bars", "target_quantity", "target_units",
-    "timezone", "volatility_annualized_pct",
-    "volatility_horizon_annualized_pct", "volatility_horizon_pct", "volatility_measure", "volatility_per_bar_pct",
-    "volatility_unit_note",
+    "annualization_basis", "annualization_formula", "assumed_closure_end", "assumed_closure_seconds",
+    "assumed_closure_start", "bar_state_reference", "bar_state_reference_time", "bars_per_year",
+    "calendar_treatment", "closed_market_forecast_bars", "data_window", "forecast_calendar_gaps",
+    "forecast_nominal_step_seconds", "forecast_reliability", "forecast_reliability_reason", "forecast_window",
+    "history_recommendation_basis", "history_sample_issues", "history_sample_ok", "history_shortfall_bars",
+    "horizon_includes_forming_bar", "last_bar_complete", "last_bar_open", "last_price_source", "market_hours_note",
+    "method_history_satisfied", "method_history_shortfall_bars", "method_minimum_history_bars", "model_info", "note",
+    "open_market_forecast_bars", "params_used", "price_basis", "price_currency", "recommended_history_bars",
+    "target_quantity", "target_units", "timezone",
+})
+# For a volatility forecast, the row says these.
+_VOLATILITY_DETAILS = frozenset({
+    *VOLATILITY_ESTIMATES, *(f"{name}_pct" for name in VOLATILITY_ESTIMATES), "ci_status", "forecast_summary_mode",
+    "last_observation_close_time", "time_of_day_adjusted", "volatility_measure", "volatility_unit", "volatility_unit_note",
 })
 _SHORT_DIRECTION = (
     "direction", "point_estimate_direction", "direction_actionable", "direction_suppressed_reason", "horizon_delta_pct",
 )
 _NOTHING_TO_REPORT = {
-    "denoise_applied": False, "forecast_reliability": "adequate", "library": "native", "trust_level": "adequate",
+    "denoise_applied": False, "library": "native", "lookback_satisfied": True, "lookback_shortfall_bars": 0,
+    "trust_level": "adequate",
 }
+
+
+def _in_percent(row: Dict[str, Any]) -> Dict[str, Any]:
+    """An estimate of volatility in percent only. The top of the answer has it in units of the price."""
+    out = {key: value for key, value in row.items() if key.removesuffix("_pct") not in (*VOLATILITY_ESTIMATES, "horizon_steps")}
+    for name in ("volatility_horizon", "volatility_per_bar", "volatility_annualized"):
+        if name in row:
+            out[f"{name}_pct"] = row.get(f"{name}_pct", round_significant(100 * row[name]))
+    return out
 
 
 def _short_forecast(answer: Dict[str, Any]) -> Dict[str, Any]:
@@ -616,6 +638,11 @@ def _short_forecast(answer: Dict[str, Any]) -> Dict[str, Any]:
         out["forecast_vs_last_price"] = {key: context[key] for key in _SHORT_DIRECTION if key in context}
     if isinstance(out.get("ensemble"), dict):
         out["ensemble"] = {key: value for key, value in out["ensemble"].items() if key != "components"}
+    if out.get("trust_blockers") == [_SHORT_HISTORY]:
+        del out["trust_blockers"]
+    if answer.get("quantity") == "volatility" and "forecast_summary_mode" in answer:
+        out = {key: value for key, value in out.items() if key not in _VOLATILITY_DETAILS}
+        out.update((key, [_in_percent(row) for row in out[key]]) for key in ("forecast", "components") if key in out)
     if isinstance(out.get("target"), dict):
         out["target"] = {key: out["target"][key] for key in ("base", "transform", "units") if key in out["target"]}
     if assumed := _assumptions(answer):
@@ -702,8 +729,10 @@ def _apply_forecast_generate_detail(
         return {**answer, "detail": detail}
     answer = _short_forecast(answer)
     if detail == "summary":
-        endpoints = _forecast_endpoints(answer.pop("forecast", None))
-        return {**answer, "detail": detail, **({"forecast_endpoints": endpoints} if endpoints else {})}
+        if endpoints := _forecast_endpoints(answer.get("forecast")):
+            del answer["forecast"]
+            answer["forecast_endpoints"] = endpoints
+        return {**answer, "detail": detail}
     return answer
 
 

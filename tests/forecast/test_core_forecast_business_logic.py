@@ -510,7 +510,7 @@ def test_run_forecast_generate_routes_date_range_to_impl(monkeypatch):
     )
 
     assert result["success"] is True
-    assert result["volatility_per_bar"] == pytest.approx(0.01)
+    assert result["forecast"] == [{"volatility_per_bar_pct": 1.0}]
     assert captured["start"] == "2023-01-01"
     assert captured["end"] == "2023-03-31"
 

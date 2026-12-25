@@ -141,14 +141,39 @@ def test_repeating_the_last_price_is_a_forecast_like_any_other(path):
     assert "suggested_methods" not in answer
 
 
-def test_doubts_about_the_history_are_shown():
-    answer = _answer(
-        forecast_reliability="low", forecast_reliability_reason="below_recommended_history", history_sample_ok=False,
-        history_shortfall_bars=33, warnings=["Low-history forecast."],
-    )
-    assert (answer["trust_level"], answer["trust_blockers"]) == ("low", ["insufficient_history_sample"])
-    assert (answer["forecast_reliability"], answer["history_shortfall_bars"]) == ("low", 33)
-    assert answer["warnings"] == ["Low-history forecast."]
+def test_doubts_about_the_history_are_shown_once():
+    doubts = {
+        "forecast_reliability": "low", "forecast_reliability_reason": "below_recommended_history",
+        "history_sample_ok": False, "history_shortfall_bars": 33,
+        "history_sample_issues": [{"code": "history_below_method_minimum", "shortfall_bars": 33}],
+        "warnings": ["Low-history forecast."],
+    }
+    answer = _answer(**doubts)
+    assert set(answer) - set(_answer()) == {"trust_level", "warnings"}
+    assert (answer["trust_level"], answer["warnings"]) == ("low", ["Low-history forecast."])
+    more = _answer(detail="standard", **doubts)
+    assert more["trust_blockers"] == ["insufficient_history_sample"]
+    assert doubts.items() <= more.items()
+
+
+def test_a_lookback_is_mentioned_only_if_there_were_too_few_bars():
+    assert _answer(lookback_satisfied=True, lookback_shortfall_bars=0) == _answer()
+    short = _answer(lookback_satisfied=False, lookback_shortfall_bars=134)
+    assert (short["lookback_satisfied"], short["lookback_shortfall_bars"]) == (False, 134)
+
+
+@pytest.mark.parametrize("state, reason", [
+    ({"last_price_stale": True}, "history_freshness_policy_not_met"),
+    ({"history_policy_ok": False, "market_status": "closed", "note": "Market is closed.", "assumed_closure_seconds": 172800},
+     "market_closed"),
+    ({"history_policy_ok": False, "history_policy_reason": "zero_phase_denoise_uses_future_observations"},
+     "zero_phase_denoise_uses_future_observations"),
+])
+def test_a_history_that_cannot_be_used_live_says_why(state, reason):
+    answer = _answer(**state)
+    assert (answer["trust_level"], answer["trust_blockers"]) == ("degraded", [reason])
+    # A warning of the output layer says that the market is closed.
+    assert not {"note", "assumed_closure_seconds"} & set(answer)
 
 
 def test_an_old_last_price_is_shown():
@@ -200,9 +225,8 @@ def test_one_volatility_estimate_covers_the_whole_horizon():
         "volatility_horizon": 0.021234, "input_evidence": {"row_sha256": "a" * 64}, "fit_diagnostics": {"shape": [99, 2]},
     }, quantity="volatility")
     assert answer["forecast"] == [{
-        "horizon_steps": 3, "start_time": "t1", "end_time": "t3",
-        "volatility_per_bar": 0.012345, "volatility_annualized": 0.194444, "volatility_horizon": 0.021234,
+        "start_time": "t1", "end_time": "t3",
+        "volatility_horizon_pct": 2.1234, "volatility_per_bar_pct": 1.2345, "volatility_annualized_pct": 19.4444,
     }]
-    assert answer["volatility_horizon"] == 0.021234
     assert answer["quantity_note"] == "One estimate for the whole horizon, not a value for each bar."
     assert not {"input_evidence", "fit_diagnostics", "forecast_time"} & set(answer)

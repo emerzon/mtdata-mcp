@@ -209,6 +209,17 @@ def test_freshness_observation_keeps_failed_or_missing_verification_non_nominal(
     assert unknown.to_warning().code == "freshness_unverified"
 
 
+def test_a_filter_that_looks_ahead_does_not_make_the_data_old() -> None:
+    unusable = {"history_policy_ok": False, "history_policy_reason": "zero_phase_denoise_uses_future_observations"}
+
+    live = FreshnessObservation.from_payload({**unusable, "freshness": "fresh, anchor 25m 0s ago"})
+    assert live is not None and live.nominal
+    # Nobody asks how old the bars of a forecast of the past are.
+    assert FreshnessObservation.from_payload(unusable) is None
+    old = FreshnessObservation.from_payload({**unusable, "freshness": "stale, anchor 1d 4h ago"})
+    assert old is not None and old.to_warning().code == "data_stale"
+
+
 def test_append_output_warning_deduplicates_by_condition() -> None:
     payload = {}
     warning = OutputWarning(

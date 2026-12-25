@@ -304,8 +304,12 @@ def test_scalar_volatility_survives_every_detail_and_report_projection(detail):
         "volatility_per_bar": 1e-9, "volatility_horizon": 2e-9, "volatility_unit": "return_fraction",
         "forecast_window": {"bars": 2, "start": 1, "end": 2},
     }, request)
+    assert result["forecast"][0]["volatility_horizon_pct" if detail in ("compact", "summary") else "volatility_horizon"] == (
+        2e-7 if detail in ("compact", "summary") else 2e-9
+    )
+    if detail in ("compact", "summary"):
+        return  # Reports ask for the standard form.
     assert result["forecast_summary_mode"] == "scalar_volatility_estimate"
-    assert result["volatility_horizon"] == 2e-9
     assert extract_report_forecast_values(result) == [1e-9]
     if detail == "full":
         assert result["forecast"][0]["end_time"] == "1970-01-01T00:00:02Z"

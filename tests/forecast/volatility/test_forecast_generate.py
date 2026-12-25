@@ -22,12 +22,16 @@ def _generate(history, **request):
         return run_forecast_generate(ForecastGenerateRequest(symbol="BTCUSD", quantity="volatility", **request))
 
 
+def _horizon_pct(answer):
+    return answer["forecast"][0]["volatility_horizon_pct"]
+
+
 def test_volatility_has_a_default_method_of_its_own(market):
     """The default for prices is an ensemble. For volatility it loaded half a year of five-minute bars."""
     market.calls.clear()
     answer = _generate(market)
     assert answer["method"] == "adaptive"
-    assert answer["volatility_horizon"] == market.forecast(horizon=12, detail="compact")["volatility_horizon"]
+    assert _horizon_pct(answer) == market.forecast(horizon=12, detail="compact")["volatility_horizon_pct"]
     assert {call["timeframe"] for call in market.calls} == {"H1"}
     with patch("mtdata.forecast.forecast_engine.forecast_engine", return_value={"error": "enough"}) as engine:
         with pytest.raises(Exception, match="enough"):
@@ -54,7 +58,7 @@ def test_every_setting_of_the_volatility_tool_is_accepted(market, method, params
     """The settings of an ensemble were compared with those of the price method of that name, and refused."""
     answer = _generate(market, method=method, params=params)
     alone = market.forecast(horizon=12, method=method, params=params, detail="compact")
-    assert answer["volatility_horizon"] == alone["volatility_horizon"]
+    assert _horizon_pct(answer) == alone["volatility_horizon_pct"]
 
 
 @pytest.mark.parametrize(("method", "wrong", "similar"), [("ensemble", "mode", None), ("adaptive", "lookbak", "lookback")])
@@ -68,7 +72,21 @@ def test_unknown_settings_are_refused_with_the_names_that_exist(market, method, 
 def test_quiet_one_minute_bars_keep_their_digits():
     """Six decimals left two digits of 1.2e-05, an error of some percent."""
     history = PriceHistory(10, seconds=60, size=1.23456e-5)
-    answer, exact = _generate(history, timeframe="M1", horizon=3), history.forecast("M1", 3)
+    short, answer = (_generate(history, timeframe="M1", horizon=3, detail=detail) for detail in ("compact", "standard"))
+    exact = history.forecast("M1", 3)
     for key in ("volatility_per_bar", "volatility_horizon", "volatility_annualized"):
         assert answer[key] == answer["forecast"][0][key] == float(f"{exact[key]:.6g}")
-        assert answer["forecast"][0][f"{key}_pct"] == float(f"{100 * exact[key]:.6g}")
+        assert short["forecast"][0][f"{key}_pct"] == answer["forecast"][0][f"{key}_pct"] == float(f"{100 * exact[key]:.6g}")
+
+
+@pytest.mark.parametrize("detail", ["compact", "summary"])
+def test_the_short_answer_gives_each_number_once(market, detail):
+    """Each figure stood in the row as a fraction and in percent, and once more beside it."""
+    pytest.importorskip("arch")
+    answer = _generate(market, method="ensemble", detail=detail)
+    row = answer["forecast"][0]
+    assert list(row) == ["start_time", "end_time", "volatility_horizon_pct", "volatility_per_bar_pct", "volatility_annualized_pct"]
+    assert answer["expected_move"] == pytest.approx(answer["last_price"] * row["volatility_horizon_pct"] / 100, rel=0.01)
+    assert not [key for key in answer if key.startswith("volatility") or key in ("ci_status", "forecast_summary_mode")]
+    for part in answer["components"]:
+        assert set(part) == {"method", "volatility_horizon_pct", "volatility_per_bar_pct", "volatility_annualized_pct"}

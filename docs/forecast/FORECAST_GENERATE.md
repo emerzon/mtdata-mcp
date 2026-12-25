@@ -159,7 +159,7 @@ stored model in `model_info`, with the time of the last bar that it learned from
 
 - `price` (default): forecasts the future **close price**.
 - `return`: forecasts **per-bar log returns** (`ln(close_t / close_{t-1})`). Output identifies `return_unit=log_return` and includes a reconstructed price path when possible. Convert one bar to a simple return with `expm1(return)`; convert the full horizon with `expm1(sum(returns))`. For example, a log return of `0.1` is a simple return of about **10.517%**, not 10%.
-- `volatility`: forecasts **how far the price may move**, like [`forecast_volatility_estimate`](VOLATILITY.md). It takes the methods and `--params` of that tool. The default is `adaptive`.
+- `volatility`: forecasts **how far the price may move**, like [`forecast_volatility_estimate`](VOLATILITY.md). It takes the methods and `--params` of that tool. The default is `adaptive`. `expected_move` is in units of the price, and the row in percent.
 
 Examples:
 ```bash
@@ -389,7 +389,7 @@ skill: forecasts of volume and of the size of bars got a few percent better with
 | `lower_price`, `upper_price` | [Range](UNCERTAINTY.md) of the price at the close of each bar |
 | `interval_method` | Where the range comes from: `recent_volatility`, or `method` for the method's own |
 | `forecast_vs_last_price` | `horizon_delta_pct` is the change from the start of the forecast until the last bar in percent. `direction` is `bullish` or `bearish` only if the range confirms it, otherwise `neutral` or a `point_estimate_direction` with the reason for the doubt |
-| `trust_level`, `trust_blockers` | Shown if something speaks against using the forecast: too little history, old data, or no range |
+| `trust_level`, `trust_blockers` | Shown if something speaks against using the forecast: too little history, old data, a closed market, a filter that looks ahead, or no range |
 | `params_used`, `data_window` | Settings of the method and history window, with `--detail standard` |
 
 ---
