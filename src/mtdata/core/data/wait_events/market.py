@@ -24,6 +24,11 @@ _LABELS = {  # what was measured in the last window, and the usual value
 }
 
 
+def _price(value: float) -> float:
+    """Clean a price that was computed: 1.1 - 0.0003 is 1.0997000000000001. Small coins have more than eight decimals."""
+    return round_significant(value, 12)
+
+
 class LevelWatcher:
     """Follows a price around a level or a zone. It sees every tick once, however long the last look was ago."""
 
@@ -32,8 +37,8 @@ class LevelWatcher:
         # Levels come from charts, so "auto" is the price of the candles. The middle reaches a support half a spread later.
         self.source = chart_basis if spec.price_source == "auto" else spec.price_source
         self.level = getattr(spec, "level", None)
-        self.lower = spec.lower if self.level is None else self.level - spec.tolerance
-        self.upper = spec.upper if self.level is None else self.level + spec.tolerance
+        self.lower = spec.lower if self.level is None else _price(self.level - spec.tolerance)
+        self.upper = spec.upper if self.level is None else _price(self.level + spec.tolerance)
         self.confirm = getattr(spec, "confirm_ticks", None)
         self.ways = ("up", "down") if spec.direction == "either" else (spec.direction,)
         self.price: Optional[float] = None
@@ -47,8 +52,8 @@ class LevelWatcher:
         event = self._follow(before[max(0, minute - 1):], count=accept_existing)
         if self.confirm and self.price is not None and self.level is not None:
             # A price that has been within the tolerance all the time comes from the side on which it is.
-            self.runs.setdefault("up", 0 if self.price < self.level else None)
-            self.runs.setdefault("down", 0 if self.price > self.level else None)
+            self.runs.setdefault("up", 0 if self.price <= self.level else None)
+            self.runs.setdefault("down", 0 if self.price >= self.level else None)
         if event is None and accept_existing and self._holds(before):
             event = self._event(before[-1:], self.ways[0] if len(self.ways) == 1 else None)
         return event
@@ -109,7 +114,7 @@ class LevelWatcher:
     def _event(self, tick: np.ndarray, way: Optional[str]) -> Event:
         zone = {"lower": self.lower, "upper": self.upper} if self.level is None else {"level": self.level}
         return Event(self.spec.type, self.spec.symbol, tick["time_msc"][0] / 1000, {
-            **zone, "price": round(float(prices(tick, self.source)[0]), 8), "price_source": self.source, "direction": way,
+            **zone, "price": _price(prices(tick, self.source)[0]), "price_source": self.source, "direction": way,
         })
 
 
@@ -135,7 +140,7 @@ def near_events(spec: Any, rows: List[Any], ticks: SymbolTicks, now: float) -> L
             else {"order_ticket": row.ticket, "side": side, "order_price": target}
         )
         found.append(Event(
-            spec.type, row.symbol, None, {**facts, "current_price": round(price, 8)}, side=side, magic=row.magic,
+            spec.type, row.symbol, None, {**facts, "current_price": _price(price)}, side=side, magic=row.magic,
             order=None if is_stop else row.ticket,
             positions=frozenset({row.ticket, row.identifier}) if is_stop else frozenset(),
         ))

@@ -44,6 +44,20 @@ def test_a_touch_counts_as_soon_as_the_price_is_within_the_tolerance(broker):
     assert broker.passed == 5.0
 
 
+@pytest.mark.parametrize("level, tolerance, price", [
+    (1.1, 0.0003, 1.0997), (156.432, 0.01, 156.442), (1.1, 0.00005, 1.10005), (1.0852, 0.00005, 1.08515),
+])
+@pytest.mark.parametrize("event", ["price_touch_level", "price_break_level"])
+def test_the_edge_of_the_tolerance_belongs_to_it(broker, event, level, tolerance, price):
+    """1.1 - 0.0003 is 1.0997000000000001 for a computer."""
+    away = 10 * tolerance * (1 if (price > level) is (event == "price_touch_level") else -1)
+    broker.path("EURUSD", {0: level + away, 5: price})
+
+    answer = broker.watch({"type": event, "level": level, "tolerance": tolerance}, seconds=10)
+
+    assert (answer["price"], broker.passed) == (price, 5.0)
+
+
 def test_a_touch_between_two_looks_is_seen(broker):
     broker.tape("EURUSD", [-1, 4.6, 4.7, 4.8], [1.0840, 1.0841, 1.0851, 1.0842])
     assert broker.watch(touch())["event"] == "price_touch_level"
@@ -156,6 +170,7 @@ def test_a_price_that_rises_point_by_point_breaks_a_level_with_a_tolerance(broke
     (1.0855, {0: 1.0850, 5: 1.0840, 10: 1.0855}, 10.0),
     (1.0840, {0: 1.0850, 10: 1.0855}, 10.0),
     (1.0849, {0: 1.0849, 10: 1.0855}, 10.0),  # within the tolerance all the time, but below the level
+    (1.0850, {0: 1.0850, 10: 1.0855}, 10.0),
     (1.0851, {0: 1.0851, 10: 1.0855}, None),
 ])
 def test_a_level_breaks_again_only_after_the_price_was_back(broker, before, prices, seen):
@@ -248,6 +263,15 @@ def test_a_quiet_market_costs_one_call_for_each_look(broker):
     assert reads["symbol_info_tick"] <= 135  # 121 looks, some at the start, one a minute for the clock
     assert reads["copy_ticks_range"] <= 16  # one for each of the twelve ticks
     assert reads["symbol_select"] + reads["symbol_info"] + reads["terminal_info"] <= 30
+
+
+def test_small_prices_keep_their_digits(broker):
+    broker.add("PEPEUSD", path="Crypto", digits=10, point=1e-10)
+    broker.tape("PEPEUSD", [-1.0, 5.0], [0.0, 0.0])
+    broker.tapes["PEPEUSD"]["bid"] = [1.2340e-6, 1.2351e-6]
+    broker.tapes["PEPEUSD"]["ask"] = 1.24e-6
+
+    assert broker.watch({"type": "price_touch_level", "level": 1.235e-6}, symbol="PEPEUSD")["price"] == 1.2351e-6
 
 
 def test_a_basket_watches_the_level_of_the_named_symbol(broker):
