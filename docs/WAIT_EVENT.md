@@ -99,9 +99,10 @@ apart: it is `false` at the end of the candle, and `status` is `boundary_reached
 A duration wait with `--symbol` or `--symbols` needs at least one watcher. A watcher
 may also name its own symbol.
 
-To act only after the event, join the commands with `&&`. In a
-[batch](CLI.md#deeper-detail-shell-batches-and-long-jobs) the next line runs even if the wait
-has failed.
+To act only after the event, use `--max-wait-seconds` and join the commands with `&&`.
+With `--timeframe`, the next command also runs when the candle has closed without the
+event. In a [batch](CLI.md#deeper-detail-shell-batches-and-long-jobs), the next line runs
+even if the wait has failed.
 
 ---
 
@@ -235,6 +236,8 @@ want to be woken only now and then.
 - `position_closed` means that nothing of the position is left. When only a part
   is closed, `position_reduced` says how much (`closed_volume`) and what is still
   open (`remaining_volume`).
+- A wait for `sl_hit` or `tp_hit` goes on if the position is closed in another way, for
+  example by hand. Watch `position_closed` as well to learn of that.
 - For positions, `side` is the side of the position: `sl_hit` with `side=buy`
   waits for the stop of a buy position, although a sale closes it. The answer
   calls it `position_side`.

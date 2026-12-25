@@ -54,6 +54,10 @@ first failure (Bash, cmd, PowerShell 7):
 mtdata-cli wait_event EURUSD --timeframe H1 && mtdata-cli trade_place EURUSD --volume 0.01 --order-type BUY --stop-loss 1.00 --take-profit 2.00 --dry-run true
 ```
 
+The end of the candle is a success, even if you watch for an event with `--watch-for`
+and it has not come. So if an order should follow the event only, limit the wait with
+`--max-wait-seconds` instead ([more](WAIT_EVENT.md#example-2--wait-up-to-30-seconds-for-a-fill)).
+
 `Ctrl+C` ends the whole batch. No later line runs, the last record says
 `error_code: interrupted`, and the exit status is `1`. In the interactive shell it
 only ends the current command.
