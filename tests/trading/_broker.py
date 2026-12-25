@@ -107,8 +107,9 @@ class Broker(Refusals):
         self._move(order.symbol, side, price)
 
         def filled() -> None:
-            self._end_order(order, self.ORDER_STATE_FILLED, volume_current=0.0, price_current=price)
             held = next((row for row in self.positions if self.netting and row.symbol == order.symbol), None)
+            self._end_order(order, self.ORDER_STATE_FILLED, volume_current=0.0, price_current=price,
+                            position_id=held.identifier if held else ticket)
             self._trade(ticket, side, order.symbol, order.volume_current, price, held, sl=order.sl, tp=order.tp,
                         magic=order.magic, comment=order.comment)
         self.later(takes, filled, ticket)
@@ -222,7 +223,13 @@ class Broker(Refusals):
         self._catch_up()
         self._shown = [(until, lists) for until, lists in self._shown if until > self.now]
         rows = self._shown[0][1][name] if self._shown else getattr(self, name)
-        return [self._valued(row) for row in rows] if name == "positions" else rows
+        shown = {"positions": self._valued, "orders": self._at_market}.get(name)
+        return [shown(row) for row in rows] if shown else rows
+
+    def _at_market(self, order):
+        """A waiting order with the price at which the market would fill it now: the ask for BUY, the bid for SELL."""
+        waits = SELL < order.type < self.ORDER_TYPE_CLOSE_BY
+        return order._replace(price_current=self._market(order.symbol)[order.type % 2 == BUY]) if waits else order
 
     def _valued(self, row):
         """A position at the current price: the bid for a long one (0), the ask for a short one (1)."""
@@ -320,7 +327,7 @@ class Broker(Refusals):
         number = self._next()
         self.orders.append(self._order(
             number, request["type"], request["symbol"], request["volume"], magic=request.get("magic", 0),
-            comment=request.get("comment", ""), price_current=request["price"], **terms,
+            comment=request.get("comment", ""), **terms,
         ))
         return self.reply(done, request, volume=request["volume"], order=number)
 
@@ -361,7 +368,8 @@ class Broker(Refusals):
         details = {"magic": request.get("magic", 0), "comment": request.get("comment", "")}
         if self.takes_levels:
             details.update(sl=request.get("sl", 0.0), tp=request.get("tp", 0.0))
-        self._past_order(order, side, name, lots, position_id=held.identifier if held else order, **details)
+        self._past_order(order, side, name, lots, price_current=price, position_id=held.identifier if held else order,
+                         **details)
         deal = self._trade(order, side, name, lots, price, held, **details)
         return self.reply(done, request, volume=lots, price=price, deal=deal, order=order)
 
@@ -426,10 +434,10 @@ class Broker(Refusals):
         """Move an order to the past ones."""
         self.orders = [row for row in self.orders if row.ticket != order.ticket]
         ended = {"state": state, "time_done": self.now, "time_done_msc": int(self.now * 1000), **changes}
-        self.old_orders.append(self.row("TradeOrder", **{**order._asdict(), **ended}))
+        self.old_orders.append(self.row("TradeOrder", **{**self._at_market(order)._asdict(), **ended}))
 
     def _past_order(self, ticket: int, kind: int, name: str, volume: float, **fields: Any) -> None:
-        """What a market order leaves behind. It has no price, unless a stop or a target has made it."""
+        """What a market order leaves behind. Its ``price_open`` is zero, unless a stop or a target has made it."""
         order = self._order(ticket, kind, name, volume, time_setup=self.now - 0.25 * self.takes_time, **fields)
         self._end_order(order, self.ORDER_STATE_FILLED, volume_current=0.0)
 
@@ -455,14 +463,13 @@ class Broker(Refusals):
         present, ticket = self.now, ticket or self._next()
         volume, exit_magic = volume or round(0.1 * len(profits), 8), magic if exit_magic is None else exit_magic
         self.now = utc(opened) if opened else utc(closed) - 3600
-        self._past_order(ticket, side, symbol, volume, position_id=ticket, magic=magic)
+        self._past_order(ticket, side, symbol, volume, price_current=price, position_id=ticket, magic=magic)
         self._record_deal(ticket, self._next(), side, 0, ticket, volume, price, magic, symbol, "")
         level = price if reason in (self.DEAL_REASON_SL, self.DEAL_REASON_TP) else 0.0
         for part, profit in enumerate(profits):
             self.now, order = utc(closed) + part, self._next()
-            self._past_order(
-                order, 1 - side, symbol, 0.1, position_id=ticket, magic=exit_magic, reason=reason, price_open=level,
-            )
+            self._past_order(order, 1 - side, symbol, 0.1, price_current=price, position_id=ticket, magic=exit_magic,
+                             reason=reason, price_open=level)
             self._record_deal(
                 order, self._next(), 1 - side, 1, ticket, 0.1, price, exit_magic, symbol, "", reason, profit=profit,
             )

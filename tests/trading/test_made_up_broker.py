@@ -282,6 +282,16 @@ def test_an_order_that_is_filled_before_its_end_does_not_expire(broker, seconds,
     assert broker.positions[-1].ticket == ticket and broker.positions[-1].time == broker.now - 600 + seconds + takes
 
 
+def test_a_waiting_order_shows_the_price_of_the_market_until_it_ends(broker):
+    """The ask for one that buys."""
+    broker.quote(1.0949, 1.095)
+    assert broker.orders_get(ticket=WAITING)[0].price_current == 1.095
+    broker.order_send(cancel())
+    broker.quote(1.1, 1.1001)
+    (row,) = broker.history_orders_get(ticket=WAITING)
+    assert (row.state, row.price_open, row.price_current, row.position_id) == (2, 1.09, 1.095, 0)
+
+
 def test_all_lists_change_at_once_when_an_order_is_filled(broker):
     broker.fill(WAITING, 1.0899, takes=0.3)
     broker.wait(0.29)
@@ -291,6 +301,7 @@ def test_all_lists_change_at_once_when_an_order_is_filled(broker):
     (position,), (order,) = broker.positions_get(ticket=WAITING), broker.history_orders_get(ticket=WAITING)
     assert (position.price_open, position.sl, position.magic, position.comment) == (1.0899, 1.08, 5, "waits")
     assert (order.state, order.volume_current, order.price_open, order.price_current) == (4, 0.0, 1.09, 1.0899)
+    assert order.position_id == WAITING
 
 
 # --- the history and the margin
@@ -300,7 +311,8 @@ def test_every_market_order_leaves_an_order_without_a_price(broker):
     broker.takes_time = True
     reply = broker.order_send(deal(sl=1.09, comment="mine"))
     (row,) = broker.history_orders_get(ticket=reply.order)
-    assert (row.type, row.state, row.price_open, row.sl, row.reason, row.comment) == (BUY, 4, 0.0, 1.09, 3, "mine")
+    assert (row.type, row.state, row.sl, row.reason, row.comment) == (BUY, 4, 1.09, 3, "mine")
+    assert (row.price_open, row.price_current, row.position_id) == (0.0, 1.1001, reply.order)
     assert row.time_done_msc - row.time_setup_msc == 250
 
 
