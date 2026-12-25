@@ -81,9 +81,9 @@ def test_few_bars_rarely_show_whether_phases_last():
 
 
 def test_a_phase_is_not_expected_to_outlast_the_window():
-    """The chance that a state goes on can be 1, so that its phases would never end."""
-    market = Market(steps((300, 1e-3), (300, 5e-3)), seed=1)
-    assert market.ask("hmm", lookback=600)["current_regime"]["typical_bars"] <= 600
+    """The chance that a state goes on can be nearly 1. Here, a phase would usually last 6.5 million bars."""
+    market = Market(steps((300, 1e-3), (300, 5e-3)), seed=2)
+    assert market.ask("hmm", lookback=600)["current_regime"]["typical_bars"] == 600
 
 
 def test_the_earlier_phases_are_listed_up_to_the_present_one():

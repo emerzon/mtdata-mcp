@@ -131,6 +131,14 @@ def test_a_start_is_analysed_until_now(method):
     market = Market(PHASES)
     answer = market.ask(method, start=market.opened(-701), detail="full")
     assert answer["analysis_window"] == {"start": market.opened(-700), "end": market.opened(-1), "bars": 700}
+    assert market.ask(method, start=market.opened(-701), lookback=300)["bars_analyzed"] == 300
+
+
+def test_an_answer_about_the_past_is_not_called_old():
+    market = Market(PHASES)
+    late = {"data_stale": True, "stale_warning": "The last complete bar is older than it should be."}
+    assert late["stale_warning"] in warnings(market.ask("hmm", freshness=late))
+    assert late["stale_warning"] not in warnings(market.ask("hmm", freshness=late, end=market.opened(-100)))
 
 
 def test_the_trend_covers_the_requested_period():

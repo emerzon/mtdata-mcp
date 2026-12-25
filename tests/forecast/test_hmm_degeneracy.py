@@ -239,6 +239,12 @@ class TestFitHmmFallback:
         assert fit["fitted_n_states"] == 1
         assert np.isfinite(fit["log_likelihood"])
 
+    def test_three_extreme_bars_are_no_phase_of_their_own(self):
+        """Both starts of the fit end with a state for these bars, and it has the highest likelihood."""
+        returns = np.random.default_rng(0).normal(0, 1e-3, 500)
+        returns[250:253] = 0.05, -0.05, 0.05
+        assert fit_gaussian_hmm_1d(returns, n_states=2)["fitted_n_states"] == 1
+
     @pytest.mark.parametrize("growth", [0.0, 1e-4])
     def test_prices_without_any_noise_have_one_phase(self, growth):
         fit = fit_gaussian_hmm_1d(np.full(300, growth), n_states=2)
