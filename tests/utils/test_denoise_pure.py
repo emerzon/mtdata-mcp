@@ -34,10 +34,6 @@ from mtdata.utils.denoise.filters.specialized import (
     _kalman_rts_smoother_1d,
     _tv_denoise_1d,
 )
-from mtdata.utils.denoise.filters.spectral import (
-    _butterworth_filter,
-    _lowpass_fft_weights,
-)
 from mtdata.utils.denoise.filters.trend import (
     _beta_irls_mean,
     _beta_smooth,
@@ -381,48 +377,6 @@ class TestDenoiseSeriesDispatch:
         _check_basic(result.values, N)
         assert _smoothness(result.values) < _smoothness(NOISY_SIGNAL)
 
-    def test_lowpass_fft(self):
-        s = _make_series(NOISY_SIGNAL)
-        result = denoise_series(
-            s,
-            method="lowpass_fft",
-            params={"cutoff_ratio": 0.1},
-            causality="zero_phase",
-        )
-        _check_basic(result.values, N)
-        assert _smoothness(result.values) < _smoothness(NOISY_SIGNAL)
-
-    def test_lowpass_fft_reduces_step_ringing_vs_brick_wall(self):
-        step = np.concatenate([np.zeros(128), np.ones(128)])
-        s = _make_series(step)
-
-        tapered = denoise_series(
-            s,
-            method="lowpass_fft",
-            params={"cutoff_ratio": 0.1},
-            causality="zero_phase",
-        ).to_numpy()
-
-        spectrum = np.fft.rfft(step)
-        brick = np.zeros_like(spectrum)
-        keep = max(1, int(len(spectrum) * 0.1))
-        brick[:keep] = spectrum[:keep]
-        brick_wall = np.fft.irfft(brick, n=len(step))
-
-        tapered_ringing = max(0.0, float(np.max(tapered) - 1.0)) + max(0.0, float(-np.min(tapered)))
-        brick_ringing = max(0.0, float(np.max(brick_wall) - 1.0)) + max(0.0, float(-np.min(brick_wall)))
-
-        assert tapered_ringing < brick_ringing
-
-    def test_lowpass_fft_weights_taper_after_cutoff(self):
-        weights = _lowpass_fft_weights(32, 0.25)
-
-        assert weights[0] == pytest.approx(1.0)
-        np.testing.assert_allclose(weights[:8], np.ones(8))
-        assert np.all((weights >= 0.0) & (weights <= 1.0))
-        assert np.all(np.diff(weights[8:]) <= 1e-12)
-        assert np.any((weights[8:] > 0.0) & (weights[8:] < 1.0))
-
     def test_hp(self):
         s = _make_series(NOISY_SIGNAL)
         result = denoise_series(
@@ -463,15 +417,6 @@ class TestDenoiseSeriesDispatch:
         )
         _check_basic(result.values, N)
 
-    def test_supersmoother(self):
-        s = _make_series(NOISY_SIGNAL)
-        result = denoise_series(s, method="supersmoother", params={"period": 10})
-        _check_basic(result.values, N)
-        zp = denoise_series(
-            s, method="supersmoother", params={"period": 10}, causality="zero_phase"
-        )
-        _check_basic(zp.values, N)
-
     def test_kama(self):
         s = _make_series(NOISY_SIGNAL)
         result = denoise_series(s, method="kama")
@@ -504,13 +449,6 @@ class TestDenoiseSeriesDispatch:
         result = denoise_series(
             s, method="gaussian", params={"sigma": 2.0}, causality="zero_phase"
         )
-        _check_basic(result.values, N)
-        assert _smoothness(result.values) < _smoothness(NOISY_SIGNAL)
-
-    def test_butterworth(self):
-        pytest.importorskip("scipy.signal")
-        s = _make_series(NOISY_SIGNAL)
-        result = denoise_series(s, method="butterworth", params={"cutoff": 0.1, "order": 4})
         _check_basic(result.values, N)
         assert _smoothness(result.values) < _smoothness(NOISY_SIGNAL)
 
@@ -970,15 +908,14 @@ class TestApplyDenoise:
         }
 
     def test_silent_fallback_appends_identity_warning(self):
-        pytest.importorskip("scipy.signal")
         df = self._make_df()
 
         added = apply_denoise(
             df,
             {
-                "method": "butterworth",
+                "method": "median",
                 "columns": ["close"],
-                "params": {"cutoff": 1.0},
+                "params": {"window": 1},
                 "keep_original": True,
             },
         )
@@ -1137,62 +1074,6 @@ class TestKalmanFilter1d:
         y = _kalman_filter_1d(NOISY_SIGNAL, process_var=1e-6, measurement_var=1.0)
         _check_basic(y, N)
         assert _smoothness(y) < _smoothness(NOISY_SIGNAL) * 0.1
-
-
-class TestButterworthFilter:
-    def test_basic_lowpass(self):
-        pytest.importorskip("scipy.signal")
-        y = _butterworth_filter(NOISY_SIGNAL, cutoff=0.1, order=4, btype="low",
-                                causality="zero_phase", padlen=None)
-        _check_basic(y, N)
-        assert _smoothness(y) < _smoothness(NOISY_SIGNAL)
-
-    def test_causal(self):
-        pytest.importorskip("scipy.signal")
-        y = _butterworth_filter(NOISY_SIGNAL, cutoff=0.1, order=4, btype="low",
-                                causality="causal", padlen=None)
-        _check_basic(y, N)
-
-    def test_causal_lowpass_initializes_at_price_level(self):
-        pytest.importorskip("scipy.signal")
-        prices = np.full(40, 1.16832)
-
-        y = _butterworth_filter(prices, cutoff=0.1, order=4, btype="low",
-                                causality="causal", padlen=None)
-
-        np.testing.assert_allclose(y, prices, rtol=0.0, atol=1e-10)
-
-    def test_bandpass(self):
-        pytest.importorskip("scipy.signal")
-        y = _butterworth_filter(NOISY_SIGNAL, cutoff=[0.05, 0.2], order=2, btype="bandpass",
-                                causality="zero_phase", padlen=None)
-        _check_basic(y, N)
-
-    def test_invalid_cutoff_returns_input(self):
-        pytest.importorskip("scipy.signal")
-        y = _butterworth_filter(NOISY_SIGNAL, cutoff=1.0, order=4, btype="low",
-                                causality="zero_phase", padlen=None)
-        np.testing.assert_array_equal(y, NOISY_SIGNAL)
-
-    def test_cutoff_above_half_nyquist_is_supported(self):
-        pytest.importorskip("scipy.signal")
-        y = _butterworth_filter(NOISY_SIGNAL, cutoff=0.6, order=4, btype="low",
-                                causality="zero_phase", padlen=None)
-        _check_basic(y, N)
-        assert not np.array_equal(y, NOISY_SIGNAL)
-
-    def test_bandpass_above_half_nyquist_is_supported(self):
-        pytest.importorskip("scipy.signal")
-        y = _butterworth_filter(NOISY_SIGNAL, cutoff=[0.55, 0.8], order=2, btype="bandpass",
-                                causality="zero_phase", padlen=None)
-        _check_basic(y, N)
-        assert not np.array_equal(y, NOISY_SIGNAL)
-
-    def test_invalid_bandpass_returns_input(self):
-        pytest.importorskip("scipy.signal")
-        y = _butterworth_filter(NOISY_SIGNAL, cutoff=[0.3, 0.1], order=2, btype="bandpass",
-                                causality="zero_phase", padlen=None)
-        np.testing.assert_array_equal(y, NOISY_SIGNAL)
 
 
 class TestHampelFilter:

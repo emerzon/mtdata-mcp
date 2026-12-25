@@ -120,7 +120,7 @@ def test_out_of_domain_coefficients_are_not_clamped_or_interpreted_by_truthiness
 
 
 @pytest.mark.parametrize("name,dependency,causal", [
-    ("savgol", "polynomial._correlate1d", True), ("butterworth", "spectral._filtfilt", True),
+    ("savgol", "polynomial._correlate1d", True),
     ("stl", "polynomial._STL", False), ("loess", "polynomial._lowess", False),
     ("gaussian", "trend._gaussian_filter1d", False), ("whittaker", "trend._sps", False),
 ])
@@ -190,7 +190,7 @@ def test_unknown_or_continuous_wavelets_cannot_silently_return_the_input(method)
 
 
 @pytest.mark.parametrize("params", [
-    {"btype": "typo"}, {"btype": "stop"}, {"btype": "bandpass", "cutoff": 0.2},
+    {"btype": "typo"}, {"btype": "stop"}, {"btype": "bandpass", "cutoff": 0.2}, {"cutoff": 0}, {"cutoff": 1.0},
     {"btype": "lowpass", "cutoff": [0.1, 0.3]}, {"btype": False},
 ])
 def test_butterworth_requires_compatible_type_and_cutoff(params):

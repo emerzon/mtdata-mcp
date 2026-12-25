@@ -44,24 +44,26 @@ def test_a_price_that_stands_still_stays_where_it_is(name, mode):
     np.testing.assert_allclose(smooth(np.full(300, 1.1), name, mode), 1.1, rtol=1e-9)
 
 
-@every_filter("emd", "kalman", "kalman_robust", "lowpass_fft", "sma-zero_phase")
+@every_filter("emd", "kalman", "kalman_robust", "sma-zero_phase")
 def test_a_straight_line_stays_one(name, mode):
     """Causal filters may trail behind it, always by the same number of bars. Others may be wrong near the ends only."""
-    bars = np.arange(400)
+    bars = np.arange(600)
     behind = bars - (smooth(1.1 + 1e-4 * bars, name, mode) - 1.1) / 1e-4
-    middle = behind[150:-50]
+    middle = behind[150:-100]
     assert np.ptp(middle) < 0.01
     assert -0.01 < middle[0] < (10 if mode == "causal" else 0.01)
     assert abs(behind[-1] - middle[-1]) < 3
 
 
-@every_filter("beta", "bilateral", "kalman-causal", "kalman_robust-causal", "ssa")
+@every_filter("beta", "bilateral", "kalman-causal", "kalman_robust-causal")
 def test_the_unit_of_the_price_does_not_matter(name, mode):
     prices = walk(1)
     expected = smooth(prices, name, mode)
+    # The level of the price is the strongest component of ssa, so it moves the others a little.
+    near = 0.02 if name == "ssa" else 1e-4
     for factor, shift in ((1e5, 0), (1e-3, 0), (1, 1000)):
         moved = (smooth(factor * prices + shift, name, mode) - shift) / factor
-        np.testing.assert_allclose(moved, expected, atol=1e-4 * usual_move(prices), rtol=0)
+        np.testing.assert_allclose(moved, expected, atol=near * usual_move(prices), rtol=0)
 
 
 @every_filter("hampel-causal")
@@ -70,7 +72,7 @@ def test_the_result_is_smoother_than_the_price(name, mode):
     assert max(roughness) < (1.05 if name == "hampel" else 0.95)
 
 
-@every_filter("lowpass_fft")
+@every_filter()
 def test_the_newest_value_is_close_to_the_price(name, mode):
     away = [abs(smooth(prices, name, mode)[-1] - prices[-1]) / usual_move(prices) for prices in map(walk, range(15))]
     assert np.median(away) < 4

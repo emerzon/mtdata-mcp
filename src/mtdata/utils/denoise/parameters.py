@@ -106,6 +106,8 @@ def validate_scalars(method: str, params: dict[str, Any], defaults: dict[str, An
         value = finite_real(raw)
         if value is None:
             raise DenoiseParameterError(method, name, raw, "a finite number")
+        if name == "cutoff" and not 0 < value < 1:
+            raise DenoiseParameterError(method, name, raw, "0 < cutoff < 1, a share of the fastest wave, which lasts 2 bars")
         if name in _POSITIVE and value <= 0:
             raise DenoiseParameterError(method, name, raw, "a positive number")
         if name in _NONNEGATIVE and value < 0:
