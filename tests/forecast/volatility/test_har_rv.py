@@ -95,6 +95,16 @@ def test_the_last_hour_of_a_stock_is_an_hour(short, spans):
     assert list(used["average_weights"])[:4] == [f"latest_{span}_bars" for span in spans]
 
 
+def test_a_split_does_not_hide_the_bounce_between_bid_and_ask():
+    """HAR-RV compares moves over an hour with those of short bars. One extreme move once made both look alike."""
+    history = PriceHistory(100)
+    history.frame.loc[::2, "close"] *= 1.002
+    before = history.forecast(horizon=2, method="har_rv")
+    history.frame.loc[:20_000, "open":] *= 5
+    after = history.forecast(horizon=2, method="har_rv")
+    assert after["volatility_horizon"] == pytest.approx(before["volatility_horizon"], rel=0.1)
+
+
 def test_a_later_start_shortens_the_history(market):
     result = market.forecast(horizon=2, method="har_rv", start="2024-02-15", params={"days": 90})
     assert result["data_window"]["start"] == "2024-02-15T00:00Z"
