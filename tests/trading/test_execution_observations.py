@@ -84,23 +84,6 @@ def test_an_account_that_may_not_trade_for_certain_blocks_an_order(preflight, ch
     broker.account_info.assert_called_once()
 
 
-@pytest.mark.parametrize("code,message", [
-    (10012, "Timeout"), (10012, "Invalid comment"), (10016, "Invalid stops"),
-    (10013, "Invalid volume"), (10013, "Invalid price; comment accepted"),
-    (10013.2, "Invalid comment"), (None, "Invalid comment"),
-])
-def test_sticky_comment_error_never_resubmits_an_unrelated_or_ambiguous_send(code, message):
-    first = SimpleNamespace(retcode=code, comment=message)
-    broker = SimpleNamespace(
-        order_send=Mock(return_value=first), last_error=lambda: (1, 'Invalid "comment" argument'),
-    )
-    result, fallback, last_error = comments._send_order_with_comment_fallback(broker, {"comment": "close"})
-    assert result is first
-    assert fallback is None
-    assert last_error[1] == 'Invalid "comment" argument'
-    broker.order_send.assert_called_once()
-
-
 def _broker(**reply):
     response = SimpleNamespace(**{
         "retcode": 10009, "order": 23, "deal": 41, "price": 100., "volume": .1,

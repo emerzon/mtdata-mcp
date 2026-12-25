@@ -5,7 +5,6 @@ Covers:
 - _server_time_naive_to_mt5_timestamp (pure)
 - _to_server_time_naive (config-dependent)
 - _validate_volume (pure with symbol_info)
-- _validate_deviation (pure)
 """
 
 import importlib
@@ -50,7 +49,6 @@ from mtdata.core.trading.validation import (
     _normalize_protection_level,
     _protection_level_tolerance,
     _protection_levels_match,
-    _validate_deviation,
     _validate_volume,
 )
 
@@ -245,37 +243,6 @@ def test_protection_level_normalization_uses_shared_tolerance() -> None:
     assert _normalize_protection_level(0.000009, tol=tolerance) is None
     assert _normalize_protection_level(0.000011, tol=tolerance) == 0.000011
     assert _normalize_protection_level(float("nan"), tol=tolerance) is None
-
-
-# ===================================================================
-#  _validate_deviation (pure)
-# ===================================================================
-
-class TestValidateDeviation:
-
-    def test_valid(self):
-        dev, err = _validate_deviation(20)
-        assert dev == 20 and err is None
-
-    def test_zero(self):
-        dev, err = _validate_deviation(0)
-        assert dev == 0 and err is None
-
-    def test_negative(self):
-        dev, err = _validate_deviation(-5)
-        assert dev is None and ">= 0" in err
-
-    def test_float_truncated(self):
-        dev, err = _validate_deviation(10.9)
-        assert dev == 10 and err is None
-
-    def test_non_numeric(self):
-        dev, err = _validate_deviation("abc")
-        assert dev is None and "numeric" in err
-
-    def test_none(self):
-        dev, err = _validate_deviation(None)
-        assert dev is None
 
 
 @pytest.mark.parametrize(

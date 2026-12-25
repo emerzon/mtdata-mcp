@@ -317,17 +317,6 @@ def describe_volume_room(symbol_info: Any, room: float) -> str:
     )
 
 
-def _validate_deviation(deviation: Union[int, float]) -> Tuple[Optional[int], Optional[str]]:
-    """Validate/normalize MT5 deviation in points."""
-    try:
-        dev = int(float(deviation))
-    except (TypeError, ValueError):
-        return None, "deviation must be numeric"
-    if dev < 0:
-        return None, "deviation must be >= 0"
-    return dev, None
-
-
 def _safe_int_attr(obj: Any, name: str, default: int) -> int:
     """Safely coerce an object attribute to an integer fallback."""
     try:
@@ -624,22 +613,6 @@ def _zero_price_requested(value: Optional[Union[int, float]]) -> bool:
     return math.isfinite(numeric) and math.isclose(numeric, 0.0, abs_tol=1e-9)
 
 
-def _normalize_requested_protection_price(
-    value: Optional[Union[int, float]],
-    *,
-    field_name: str,
-    point: float,
-    digits: int,
-) -> Tuple[Optional[float], bool, Optional[str]]:
-    explicit_remove = _zero_price_requested(value)
-    if value is None or explicit_remove:
-        return None, explicit_remove, None
-    normalized = _normalize_price_for_symbol(value, point=point, digits=digits)
-    if normalized is None:
-        return None, explicit_remove, f"{field_name} must be a strictly positive finite price after symbol normalization."
-    return float(normalized), explicit_remove, None
-
-
 def _symbol_price_context(symbol_info: Any) -> Dict[str, Any]:
     try:
         point = float(getattr(symbol_info, "point", 0.0) or 0.0)
@@ -653,56 +626,6 @@ def _symbol_price_context(symbol_info: Any) -> Dict[str, Any]:
         "price_increment": price_increment,
         "digits": digits,
     }
-
-
-def _normalize_trade_price_inputs(
-    *,
-    symbol_info: Any,
-    price: Optional[Union[int, float]] = None,
-    price_field_name: str = "price",
-    require_price: bool = False,
-    stop_loss: Optional[Union[int, float]] = None,
-    take_profit: Optional[Union[int, float]] = None,
-) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
-    context = _symbol_price_context(symbol_info)
-    price_increment = float(context["price_increment"])
-    digits = int(context["digits"])
-
-    normalized_price = None
-    if price is not None or require_price:
-        normalized_price = _normalize_price_for_symbol(
-            price,
-            point=price_increment,
-            digits=digits,
-        )
-        if normalized_price is None:
-            return None, f"{price_field_name} must be a strictly positive finite number after symbol normalization."
-
-    requested_sl, explicit_remove_sl, sl_error = _normalize_requested_protection_price(
-        stop_loss,
-        field_name="stop_loss",
-        point=price_increment,
-        digits=digits,
-    )
-    if sl_error is not None:
-        return None, sl_error
-    requested_tp, explicit_remove_tp, tp_error = _normalize_requested_protection_price(
-        take_profit,
-        field_name="take_profit",
-        point=price_increment,
-        digits=digits,
-    )
-    if tp_error is not None:
-        return None, tp_error
-
-    return {
-        **context,
-        "price": normalized_price,
-        "stop_loss": requested_sl,
-        "take_profit": requested_tp,
-        "explicit_remove_stop_loss": explicit_remove_sl,
-        "explicit_remove_take_profit": explicit_remove_tp,
-    }, None
 
 
 _TICKET_NOT_FOUND_GUIDANCE = (

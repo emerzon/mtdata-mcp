@@ -20,11 +20,9 @@ from mtdata.core.trading.use_cases import (
 )
 from mtdata.core.trading.validation import (
     _normalize_price_for_symbol,
-    _normalize_trade_price_inputs,
     _retcode_is_accepted,
     _safe_float_attr,
     _trade_accepted_codes,
-    _validate_deviation,
     _validate_volume,
 )
 
@@ -36,16 +34,6 @@ def test_validate_volume_handles_bad_symbol_constraints_gracefully():
 
     assert error is None
     assert volume == 0.13
-
-
-def test_validate_deviation_rejects_negative_and_non_numeric():
-    value, error = _validate_deviation(-1)
-    assert value is None
-    assert error == "deviation must be >= 0"
-
-    value, error = _validate_deviation("abc")
-    assert value is None
-    assert error == "deviation must be numeric"
 
 
 def test_trade_done_helpers_use_safe_int_attr_and_cached_codes():
@@ -70,25 +58,6 @@ def test_normalize_price_for_symbol_rejects_negative_values():
 def test_normalize_price_for_symbol_removes_binary_tick_residue():
     assert _normalize_price_for_symbol(1.10001, point=0.00001, digits=5) == 1.10001
     assert _normalize_price_for_symbol(2654.56, point=0.01, digits=2) == 2654.56
-
-
-def test_trade_prices_snap_to_trade_tick_size_when_coarser_than_point():
-    symbol_info = SimpleNamespace(point=0.01, trade_tick_size=0.05, digits=2)
-
-    normalized, error = _normalize_trade_price_inputs(
-        symbol_info=symbol_info,
-        price=2654.57,
-        require_price=True,
-        stop_loss=2650.02,
-        take_profit=2660.03,
-    )
-
-    assert error is None
-    assert normalized["point"] == 0.01
-    assert normalized["price_increment"] == 0.05
-    assert normalized["price"] == 2654.55
-    assert normalized["stop_loss"] == 2650.0
-    assert normalized["take_profit"] == 2660.05
 
 
 def test_run_trade_close_rejects_conflicting_profit_and_loss_filters():
@@ -118,26 +87,25 @@ def test_comment_sanitization_info_reports_changes():
     }
 
 
-def test_comment_preview_reports_exact_close_comment_and_limit():
+def test_comment_preview_reports_exact_comment_and_limit():
     requested = "Close 🚀 because this explanation is much too long"
 
     result = _attach_comment_preview_metadata(
         {"warnings": ["Existing warning"]},
         requested,
-        default="MCP close",
-        close=True,
+        default="MCP order",
     )
 
     assert result["requested_comment"] == requested
-    assert result["applied_comment"] == "Close because this expla"
+    assert result["applied_comment"] == "Close because this explanatio"
     assert result["comment"] == result["applied_comment"]
-    assert result["comment_max_length"] == 24
+    assert result["comment_max_length"] == 29
     assert result["comment_changed"] is True
     assert result["comment_sanitization"]["requested"] == requested
-    assert result["comment_truncation"]["max_length"] == 24
+    assert result["comment_truncation"]["max_length"] == 29
     assert result["warnings"][0] == "Existing warning"
     assert any("sanitized" in warning for warning in result["warnings"])
-    assert any("truncated to 24" in warning for warning in result["warnings"])
+    assert any("truncated to 29" in warning for warning in result["warnings"])
 
 
 def test_comment_preview_leaves_short_safe_comment_without_warning():

@@ -80,7 +80,7 @@ def test_the_risk_of_a_waiting_order_counts_from_its_entry(broker, change, name,
 def test_a_price_that_is_rounded_is_shown(monkeypatch):
     """The answer pretended that the user had asked for the rounded price."""
     broker = Broker().add(
-        "US500", price=6010.0, spread=2, digits=2, point=0.25, trade_tick_size=0.25, trade_contract_size=1.0,
+        "US500", price=6010.0, spread=50, digits=2, point=0.01, trade_tick_size=0.25, trade_contract_size=1.0,
     ).install(monkeypatch)
     ticket = broker.open(BUY, 1.0, 6010.0, symbol="US500")
     for dry_run in (True, False):

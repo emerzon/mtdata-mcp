@@ -6,9 +6,6 @@ import math
 import re
 from typing import Any, Dict, Optional
 
-from . import validation
-from .gateway import send_order_once
-
 # The server stores 31 characters, but the MetaTrader5 package refuses requests with more than 29:
 # order_send returns None then, and nothing is sent.
 _MT5_COMMENT_MAX_LENGTH = 29
@@ -60,12 +57,7 @@ def _comment_sanitization_info(comment: Optional[str], applied_comment: str) -> 
     }
 
 
-def _comment_truncation_info(
-    comment: Optional[str],
-    applied_comment: str,
-    *,
-    max_length: int = _MT5_COMMENT_MAX_LENGTH,
-) -> Optional[Dict[str, Any]]:
+def _comment_truncation_info(comment: Optional[str], applied_comment: str) -> Optional[Dict[str, Any]]:
     """Return metadata when a user-supplied comment is truncated."""
     if comment is None:
         return None
@@ -74,12 +66,12 @@ def _comment_truncation_info(
     except Exception:
         requested = ""
     sanitized = _sanitize_trade_comment_text(requested)
-    if not requested or len(sanitized) <= max_length:
+    if not requested or len(sanitized) <= _MT5_COMMENT_MAX_LENGTH:
         return None
     return {
         "requested": requested,
         "applied": applied_comment,
-        "max_length": max_length,
+        "max_length": _MT5_COMMENT_MAX_LENGTH,
     }
 
 
@@ -88,17 +80,9 @@ def _attach_comment_preview_metadata(
     comment: Optional[str],
     *,
     default: str,
-    close: bool = False,
 ) -> Dict[str, Any]:
     """Attach the exact comment that a dry-run operation would submit."""
-    max_length = (
-        _MT5_CLOSE_COMMENT_MAX_LENGTH if close else _MT5_COMMENT_MAX_LENGTH
-    )
-    applied_comment = (
-        _normalize_close_trade_comment(comment, default=default)
-        if close
-        else _normalize_trade_comment(comment, default=default)
-    )
+    applied_comment = _normalize_trade_comment(comment, default=default)
     try:
         requested_comment = None if comment is None else str(comment).strip()
     except Exception:
@@ -110,7 +94,7 @@ def _attach_comment_preview_metadata(
             "comment": applied_comment,
             "requested_comment": requested_comment,
             "applied_comment": applied_comment,
-            "comment_max_length": max_length,
+            "comment_max_length": _MT5_COMMENT_MAX_LENGTH,
         }
     )
     if comment is None or requested_comment == applied_comment:
@@ -118,11 +102,7 @@ def _attach_comment_preview_metadata(
 
     out["comment_changed"] = True
     sanitization = _comment_sanitization_info(comment, applied_comment)
-    truncation = _comment_truncation_info(
-        comment,
-        applied_comment,
-        max_length=max_length,
-    )
+    truncation = _comment_truncation_info(comment, applied_comment)
     warnings = [
         str(item).strip()
         for item in list(out.get("warnings") or [])
@@ -139,7 +119,7 @@ def _attach_comment_preview_metadata(
     if truncation is not None:
         out["comment_truncation"] = truncation
         warning = (
-            f"Comment will be truncated to {max_length} characters: "
+            f"Comment will be truncated to {_MT5_COMMENT_MAX_LENGTH} characters: "
             f"'{applied_comment}'"
         )
         if warning not in warnings:
@@ -173,108 +153,3 @@ def _comment_row_metadata(comment: Any) -> Dict[str, Any]:
         "comment_max_length": _STORED_COMMENT_MAX_LENGTH,
         "comment_may_be_truncated": len(text) >= _MT5_COMMENT_MAX_LENGTH,
     }
-
-
-def _invalid_comment_error_text(result: Any, last_error: Any = None) -> Optional[str]:
-    """Only an explicit invalid-request reply can authorize a comment retry."""
-    # last_error is sticky across requests; keep it for diagnostics only.
-    if validation._safe_int_attr(result, "retcode", -1) != 10013:
-        return None
-    try:
-        result_comment = getattr(result, "comment", None)
-    except Exception:
-        return None
-    if isinstance(result_comment, str) and re.search(
-        r"""\binvalid\s+["']?comment\b|\bcomment["']?\s+(?:is\s+)?invalid\b""",
-        result_comment,
-        re.IGNORECASE,
-    ):
-        return result_comment.strip()
-    return None
-
-
-def _send_order_with_comment_fallback(mt5: Any, request: Dict[str, Any]) -> tuple[Any, Optional[Dict[str, Any]], Any]:
-    result, last_error = send_order_once(mt5, request)
-    # Ambiguous send (timeout / COM failure): never resubmit with alternate comments.
-    if result is None:
-        return result, None, last_error
-    invalid_comment = _invalid_comment_error_text(result, last_error)
-    if invalid_comment is None:
-        return result, None, last_error
-
-    fallback_requests = []
-    minimal_comment = _normalize_trade_comment("mtdata", default="mtdata")
-    if request.get("comment") != minimal_comment:
-        req_short = dict(request)
-        req_short["comment"] = minimal_comment
-        fallback_requests.append(("minimal", req_short))
-    if "comment" in request:
-        req_nocomment = dict(request)
-        req_nocomment.pop("comment", None)
-        fallback_requests.append(("none", req_nocomment))
-
-    strategies = [strategy for strategy, _req in fallback_requests]
-    attempted_strategies = []
-    for strategy, alt_request in fallback_requests:
-        attempted_strategies.append(strategy)
-        alt_result, alt_last_error = send_order_once(mt5, alt_request)
-        fallback_info = {
-            "used": False,
-            "attempted": True,
-            "strategies": list(attempted_strategies),
-            "invalid_comment_error": invalid_comment,
-        }
-        if alt_result is None:
-            fallback_info.update(
-                {
-                    "strategy": strategy,
-                    "request": alt_request,
-                    "error_code": "order_send_ambiguous",
-                    "ambiguous": True,
-                }
-            )
-            return alt_result, fallback_info, alt_last_error
-
-        alt_retcode = getattr(alt_result, "retcode", None)
-        if validation._retcode_is_accepted(
-            mt5,
-            alt_retcode,
-        ):
-            return (
-                alt_result,
-                {
-                    "used": True,
-                    "strategy": strategy,
-                    "invalid_comment_error": invalid_comment,
-                    "request": alt_request,
-                },
-                alt_last_error,
-            )
-
-        if validation._ambiguous_trade_retcode(mt5, alt_retcode):
-            fallback_info.update(
-                {
-                    "strategy": strategy,
-                    "request": alt_request,
-                    "error_code": "order_send_ambiguous",
-                    "ambiguous": True,
-                }
-            )
-            return alt_result, fallback_info, alt_last_error
-
-        # Another live request is safe only after the current TradeResult
-        # explicitly rejects its comment. Do not trust sticky last_error text
-        # from the rejection that armed fallback in the first place.
-        if _invalid_comment_error_text(alt_result) is None:
-            return alt_result, fallback_info, alt_last_error
-
-    return (
-        result,
-        {
-            "used": False,
-            "attempted": bool(fallback_requests),
-            "strategies": strategies,
-            "invalid_comment_error": invalid_comment,
-        },
-        last_error,
-    )
