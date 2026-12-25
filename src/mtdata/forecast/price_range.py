@@ -52,7 +52,7 @@ def expected_moves(
 
 
 def rest_of_range(reach: np.ndarray, left: float) -> np.ndarray:
-    """How far a range reaches from the forecast if only this share of its first bar is ``left``. What is over is certain."""
+    """How far a range reaches if only this share of its first bar is ``left``. What is over is certain."""
     first = reach[0] ** 2
     return np.sqrt(np.maximum(reach**2 - (1 - left) * first, left * first))
 

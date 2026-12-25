@@ -1486,7 +1486,7 @@ def _compact_forecast_library_model_rows(
 
 
 def _range_for_custom_targets(item: Dict[str, Any]) -> Optional[bool]:
-    """Whether a method can give a range to other targets than prices and returns. None for tools that have no such targets."""
+    """Whether a method can give a range to other targets than prices and returns. None if its tool has no such targets."""
     supports = item.get("supports")
     declared = supports.get("ci") if isinstance(supports, dict) else None
     return declared if isinstance(declared, bool) else None

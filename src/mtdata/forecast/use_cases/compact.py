@@ -598,7 +598,8 @@ _FORECAST_DETAILS = frozenset({
 # For a volatility forecast, the row says these.
 _VOLATILITY_DETAILS = frozenset({
     *VOLATILITY_ESTIMATES, *(f"{name}_pct" for name in VOLATILITY_ESTIMATES), "ci_status", "forecast_summary_mode",
-    "last_observation_close_time", "time_of_day_adjusted", "volatility_measure", "volatility_unit", "volatility_unit_note",
+    "last_observation_close_time", "lookback_source", "time_of_day_adjusted", "volatility_measure", "volatility_unit",
+    "volatility_unit_note",
 })
 _SHORT_DIRECTION = (
     "direction", "point_estimate_direction", "direction_actionable", "direction_suppressed_reason", "horizon_delta_pct",
@@ -611,7 +612,8 @@ _NOTHING_TO_REPORT = {
 
 def _in_percent(row: Dict[str, Any]) -> Dict[str, Any]:
     """An estimate of volatility in percent only. The top of the answer has it in units of the price."""
-    out = {key: value for key, value in row.items() if key.removesuffix("_pct") not in (*VOLATILITY_ESTIMATES, "horizon_steps")}
+    replaced = (*VOLATILITY_ESTIMATES, "horizon_steps")
+    out = {key: value for key, value in row.items() if key.removesuffix("_pct") not in replaced}
     for name in ("volatility_horizon", "volatility_per_bar", "volatility_annualized"):
         if name in row:
             out[f"{name}_pct"] = row.get(f"{name}_pct", round_significant(100 * row[name]))
@@ -633,6 +635,8 @@ def _short_forecast(answer: Dict[str, Any]) -> Dict[str, Any]:
         del out["trust_blockers"]
     if answer.get("quantity") == "volatility" and "forecast_summary_mode" in answer:
         out = {key: value for key, value in out.items() if key not in _VOLATILITY_DETAILS}
+        if "effective_lookback" in out and out["effective_lookback"] == out.get("requested_lookback"):
+            del out["effective_lookback"], out["requested_lookback"]
         out.update((key, [_in_percent(row) for row in out[key]]) for key in ("forecast", "components") if key in out)
     if isinstance(out.get("target"), dict):
         out["target"] = {key: out["target"][key] for key in ("base", "transform", "units") if key in out["target"]}

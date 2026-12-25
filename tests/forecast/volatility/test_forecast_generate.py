@@ -79,6 +79,12 @@ def test_quiet_one_minute_bars_keep_their_digits():
         assert short["forecast"][0][f"{key}_pct"] == answer["forecast"][0][f"{key}_pct"] == float(f"{100 * exact[key]:.6g}")
 
 
+def test_a_lookback_is_mentioned_only_if_there_were_fewer_bars(market):
+    assert not [key for key in _generate(market, lookback=500) if "lookback" in key]
+    short = _generate(PriceHistory(10), lookback=500)
+    assert (short["requested_lookback"], short["effective_lookback"]) == (500, 240)
+
+
 @pytest.mark.parametrize("detail", ["compact", "summary"])
 def test_the_short_answer_gives_each_number_once(market, detail):
     """Each figure stood in the row as a fraction and in percent, and once more beside it."""

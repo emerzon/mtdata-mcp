@@ -1974,9 +1974,8 @@ def forecast_engine(  # noqa: C901
             prices = price_bounds = None
             if not custom_target:
                 # Methods learn from closed bars only, and smoothed ones lag behind the price.
-                begin = partial(
-                    _begin_at, present_price, base=closes[-1] if of_returns else float(target_series.iloc[-1]), returns=of_returns,
-                )
+                last_seen = closes[-1] if of_returns else float(target_series.iloc[-1])
+                begin = partial(_begin_at, present_price, base=last_seen, returns=of_returns)
                 with np.errstate(over="ignore"):
                     forecast_values, ci_values = begin(forecast_values), None if ci_values is None else begin(ci_values)
                     if members := metadata.get("components"):
