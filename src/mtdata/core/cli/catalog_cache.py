@@ -1,7 +1,7 @@
 """Persistent rendered-output cache for one-shot catalog commands.
 
-This module intentionally uses only the standard library so a cache hit can be
-served before importing FastMCP, Pydantic models, pandas, or forecast libraries.
+A cached answer is served with the standard library alone, before FastMCP, Pydantic models, pandas or forecast
+libraries are imported.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import re
 import shutil
 import sys
 import time
+from contextlib import suppress
 from importlib import metadata
 from pathlib import Path
 from typing import Sequence
@@ -21,10 +22,7 @@ from mtdata.bootstrap.env import find_env_file
 from mtdata.utils.atomic_io import atomic_write_text
 
 if os.name == "nt":
-    import msvcrt
     import winreg
-else:
-    import fcntl
 
 CATALOG_CACHE_SCHEMA_VERSION = 2
 CATALOG_CACHE_MAX_AGE_SECONDS = 14 * 24 * 60 * 60
@@ -42,14 +40,10 @@ _CACHE_ENTRY_KIND = "mtdata.catalog-output"
 _DISTRIBUTION_MANIFEST_KIND = "mtdata.catalog-distributions"
 _DISTRIBUTION_MANIFEST_SCHEMA_VERSION = 1
 _DISTRIBUTION_MANIFEST_NAME = "catalog-distributions-v1.json"
-_PRUNE_LOCK_NAME = ".catalog-prune.lock"
-_PRUNE_LOCK_WAIT_SECONDS = 2.0
-_PRUNE_LOCK_POLL_SECONDS = 0.01
+_LOCK_NAME = ".catalog-prune.lock"
+_LOCK_WAIT_SECONDS = 2.0
 _CACHE_ENTRY_RE = re.compile(
     r"^catalog-v2-[a-z0-9_]+-[0-9a-f]{24}\.json$"
-)
-_LEGACY_CACHE_ENTRY_RE = re.compile(
-    r"^[a-z0-9_]+-[0-9a-f]{24}\.json$"
 )
 _JSON_REBUILT_SOURCE = re.compile(r'("catalog_source"\s*:\s*)"rebuilt"')
 _TOON_REBUILT_SOURCE = re.compile(r"(\bcatalog_source\s*:\s*)rebuilt\b")
@@ -404,170 +398,27 @@ def _cache_path(*, command: str, argv: Sequence[str], program: str) -> Path:
     )
 
 
-def _legacy_cache_entry(path: Path) -> bool:
-    """Return whether *path* is a positively identified pre-v2 cache entry."""
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, ValueError, TypeError):
-        return False
-    if not isinstance(payload, dict):
-        return False
-    fingerprint = payload.get("fingerprint")
-    created_at = payload.get("created_at_epoch")
-    output = payload.get("output")
-    return bool(
-        payload.get("schema_version") == 1
-        and isinstance(fingerprint, str)
-        and _SHA256_RE.fullmatch(fingerprint)
-        and isinstance(created_at, (int, float))
-        and isinstance(output, str)
-        and output
-    )
-
-
-def _cache_entry_generation(path: Path) -> str | None:
-    if _CACHE_ENTRY_RE.fullmatch(path.name):
-        return "current"
-    if (
-        _LEGACY_CACHE_ENTRY_RE.fullmatch(path.name)
-        and _legacy_cache_entry(path)
-    ):
-        return "legacy"
-    return None
-
-
-def _acquire_prune_lock(
-    directory: Path,
-    *,
-    wait: bool,
-) -> int | None:
-    try:
-        directory.mkdir(parents=True, exist_ok=True)
-    except OSError:
-        return None
-
-    path = directory / _PRUNE_LOCK_NAME
-    deadline = time.monotonic() + (_PRUNE_LOCK_WAIT_SECONDS if wait else 0.0)
-    while True:
-        try:
-            descriptor = os.open(
-                path,
-                os.O_CREAT | os.O_RDWR,
-                0o600,
-            )
-        except OSError:
-            return None
-        try:
-            if os.name == "nt":
-                if os.fstat(descriptor).st_size == 0:
-                    os.write(descriptor, b"\0")
-                os.lseek(descriptor, 0, os.SEEK_SET)
-                msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
-            else:
-                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return descriptor
-        except OSError:
-            os.close(descriptor)
-            if not wait or time.monotonic() >= deadline:
-                return None
-            time.sleep(_PRUNE_LOCK_POLL_SECONDS)
-
-
-def _release_prune_lock(descriptor: int) -> None:
-    try:
-        if os.name == "nt":
-            os.lseek(descriptor, 0, os.SEEK_SET)
-            msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
-        else:
-            fcntl.flock(descriptor, fcntl.LOCK_UN)
-    except OSError:
-        pass
-    finally:
-        os.close(descriptor)
-
-
-def _catalog_cache_entries(
-    directory: Path,
-) -> list[tuple[Path, int, int, str]]:
-    entries: list[tuple[Path, int, int, str]] = []
-    try:
-        candidates = list(directory.iterdir())
-    except OSError:
-        return entries
-    for path in candidates:
-        try:
-            if not path.is_file():
-                continue
-            generation = _cache_entry_generation(path)
-            if generation is None:
-                continue
-            stat = path.stat()
-        except OSError:
-            continue
-        entries.append(
-            (path, int(stat.st_size), int(stat.st_mtime_ns), generation)
-        )
-    return entries
-
-
-def _prune_catalog_cache_locked(
-    directory: Path,
-    *,
-    now: float | None = None,
-) -> int:
-    """Prune owned entries by age, then newest-first count and byte limits."""
-    now_epoch = time.time() if now is None else float(now)
-    entries = sorted(
-        _catalog_cache_entries(directory),
-        key=lambda item: (item[2], item[0].name),
-        reverse=True,
-    )
-    kept_count = 0
-    kept_bytes = 0
-    byte_limit_reached = False
-    removed = 0
-    for path, size, mtime_ns, generation in entries:
-        legacy = generation == "legacy"
-        age_seconds = max(0.0, now_epoch - (mtime_ns / 1_000_000_000))
-        age_expired = age_seconds > CATALOG_CACHE_MAX_AGE_SECONDS
+def _prune_catalog_cache(directory: Path, *, now: float | None = None) -> int:
+    """Delete entries that are too old, and the oldest ones beyond the limits of number and size."""
+    now_epoch = time.time() if now is None else now
+    entries: list[tuple[float, str, int, Path]] = []
+    for path in directory.iterdir():
+        if _CACHE_ENTRY_RE.fullmatch(path.name):
+            with suppress(OSError):  # another process has deleted it
+                stat = path.stat()
+                entries.append((stat.st_mtime, path.name, stat.st_size, path))
+    kept_bytes = removed = 0
+    for place, (written_at, _name, size, path) in enumerate(sorted(entries, reverse=True)):
+        kept_bytes += size
         if (
-            not legacy
-            and not age_expired
-            and not byte_limit_reached
-            and kept_bytes + size > CATALOG_CACHE_MAX_BYTES
+            place >= CATALOG_CACHE_MAX_ENTRIES
+            or kept_bytes > CATALOG_CACHE_MAX_BYTES
+            or now_epoch - written_at > CATALOG_CACHE_MAX_AGE_SECONDS
         ):
-            byte_limit_reached = True
-        should_remove = (
-            legacy
-            or age_expired
-            or kept_count >= CATALOG_CACHE_MAX_ENTRIES
-            or byte_limit_reached
-        )
-        if should_remove:
-            try:
+            with suppress(OSError):
                 path.unlink()
                 removed += 1
-                continue
-            except OSError:
-                pass
-        kept_count += 1
-        kept_bytes += size
     return removed
-
-
-def _prune_catalog_cache(
-    *,
-    wait: bool = False,
-    now: float | None = None,
-) -> int:
-    directory = _cache_directory()
-    lock = _acquire_prune_lock(directory, wait=wait)
-    if lock is None:
-        return 0
-    try:
-        return _prune_catalog_cache_locked(directory, now=now)
-    finally:
-        _release_prune_lock(lock)
 
 
 def load_catalog_output(
@@ -578,7 +429,6 @@ def load_catalog_output(
     fingerprint: str | None = None,
 ) -> str | None:
     """Load a matching rendered catalog result, or return ``None`` on a miss."""
-    _prune_catalog_cache()
     resolved_fingerprint = (
         catalog_cache_fingerprint()
         if fingerprint is None
@@ -586,6 +436,8 @@ def load_catalog_output(
     )
     path = _cache_path(command=command, argv=argv, program=program)
     try:
+        if time.time() - path.stat().st_mtime > CATALOG_CACHE_MAX_AGE_SECONDS:
+            return None
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, ValueError, TypeError):
         return None
@@ -638,21 +490,19 @@ def store_catalog_output(
     except (TypeError, ValueError):
         return False
     if len(serialized.encode("utf-8")) > CATALOG_CACHE_MAX_BYTES:
-        _prune_catalog_cache(wait=True)
         return False
 
-    directory = _cache_directory()
-    lock = _acquire_prune_lock(directory, wait=True)
-    if lock is None:
-        return False
+    from filelock import FileLock
+
+    directory = path.parent
     try:
-        atomic_write_text(path, serialized)
-        _prune_catalog_cache_locked(directory)
+        directory.mkdir(parents=True, exist_ok=True)
+        with FileLock(directory / _LOCK_NAME, timeout=_LOCK_WAIT_SECONDS):
+            atomic_write_text(path, serialized)
+            _prune_catalog_cache(directory)
         return True
-    except (OSError, TypeError, ValueError):
+    except OSError:  # also if another process has kept the lock
         return False
-    finally:
-        _release_prune_lock(lock)
 
 
 __all__ = [

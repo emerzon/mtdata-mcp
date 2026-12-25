@@ -31,8 +31,8 @@ dependencies = [
     "holidays>=0.111",
     # Trading hours, holidays and half days of the stock exchanges.
     "exchange_calendars>=4.13.4",
-    # Lets one program at a time switch hidden symbols on, or change stored models. Older versions have security
-    # notices, though for other kinds of locks.
+    # Lets one program at a time switch hidden symbols on, change stored models or write cached help. Older versions
+    # have security notices, though for other kinds of locks.
     "filelock>=4.3.0",
     "scipy>=1.18.1",
     # sktime 1.3.0 imports a function that scikit-learn 1.10 has removed.

@@ -3,8 +3,10 @@ from __future__ import annotations
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
 
 import pytest
+from filelock import FileLock
 
 from mtdata.core.cli import catalog_cache
 
@@ -293,7 +295,7 @@ def test_catalog_cache_prunes_expired_entries_only(
     unrelated.write_text("{}", encoding="utf-8")
     os.utime(unrelated, (now - 1_000, now - 1_000))
 
-    assert catalog_cache._prune_catalog_cache(now=now) == 1
+    assert catalog_cache._prune_catalog_cache(tmp_path, now=now) == 1
     assert not expired.exists()
     assert fresh.exists()
     assert unrelated.exists()
@@ -318,7 +320,7 @@ def test_catalog_cache_prunes_to_newest_count(
         for index in range(5)
     ]
 
-    assert catalog_cache._prune_catalog_cache(now=now) == 3
+    assert catalog_cache._prune_catalog_cache(tmp_path, now=now) == 3
     assert [path.exists() for path in paths] == [
         True,
         True,
@@ -341,39 +343,10 @@ def test_catalog_cache_prunes_to_newest_byte_prefix(
     older = _write_owned_entry(tmp_path, index=2, size=6, mtime=now - 1)
     oldest = _write_owned_entry(tmp_path, index=3, size=2, mtime=now - 2)
 
-    assert catalog_cache._prune_catalog_cache(now=now) == 2
+    assert catalog_cache._prune_catalog_cache(tmp_path, now=now) == 2
     assert newest.exists()
     assert not older.exists()
     assert not oldest.exists()
-
-
-def test_catalog_cache_prunes_identified_legacy_entries_only(
-    monkeypatch,
-    tmp_path,
-) -> None:
-    monkeypatch.setattr(catalog_cache, "_cache_directory", lambda: tmp_path)
-    monkeypatch.setattr(catalog_cache, "CATALOG_CACHE_MAX_ENTRIES", 0)
-    valid_legacy = tmp_path / f"removed_command-{'a' * 24}.json"
-    valid_legacy.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "fingerprint": "b" * 64,
-                "created_at_epoch": 1.0,
-                "output": "cached output",
-            }
-        ),
-        encoding="utf-8",
-    )
-    corrupt_lookalike = tmp_path / f"notes-{'c' * 24}.json"
-    corrupt_lookalike.write_text("{not-cache", encoding="utf-8")
-    unrelated = tmp_path / "notes.json"
-    unrelated.write_text("keep", encoding="utf-8")
-
-    assert catalog_cache._prune_catalog_cache() == 1
-    assert not valid_legacy.exists()
-    assert corrupt_lookalike.exists()
-    assert unrelated.exists()
 
 
 def test_corrupt_cache_entry_misses_then_round_trips(
@@ -459,19 +432,51 @@ def test_concurrent_cache_writes_remain_atomic(
     assert not list(tmp_path.glob("*.tmp"))
 
 
-def test_abandoned_prune_lock_file_does_not_block(
-    monkeypatch,
-    tmp_path,
-) -> None:
-    monkeypatch.setattr(catalog_cache, "_cache_directory", lambda: tmp_path)
-    lock_path = tmp_path / catalog_cache._PRUNE_LOCK_NAME
-    lock_path.write_text("abandoned", encoding="ascii")
-
-    assert catalog_cache.store_catalog_output(
-        command="tools_list",
-        argv=["tools_list", "--json"],
-        program="mtdata-cli",
-        output='{"catalog_source":"rebuilt","tools":[]}',
-        fingerprint="stable",
+def _store_tools(output: str = '{"catalog_source":"rebuilt","tools":[]}') -> bool:
+    return catalog_cache.store_catalog_output(
+        command="tools_list", argv=["tools_list", "--json"], program="mtdata-cli", output=output, fingerprint="stable",
     )
-    assert lock_path.exists()
+
+
+def _load_tools() -> str | None:
+    return catalog_cache.load_catalog_output(
+        command="tools_list", argv=["tools_list", "--json"], program="mtdata-cli", fingerprint="stable",
+    )
+
+
+def test_abandoned_lock_file_does_not_block(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(catalog_cache, "_cache_directory", lambda: tmp_path)
+    (tmp_path / catalog_cache._LOCK_NAME).write_text("abandoned", encoding="ascii")
+
+    assert _store_tools()
+
+
+def test_a_busy_cache_only_costs_the_cached_copy(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(catalog_cache, "_cache_directory", lambda: tmp_path)
+    monkeypatch.setattr(catalog_cache, "_LOCK_WAIT_SECONDS", 0.05)
+
+    with FileLock(tmp_path / catalog_cache._LOCK_NAME):
+        assert not _store_tools()
+
+    assert _load_tools() is None
+    assert _store_tools()
+
+
+def test_an_old_entry_is_not_served(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(catalog_cache, "_cache_directory", lambda: tmp_path)
+    assert _store_tools()
+    assert _load_tools()
+
+    (entry,) = tmp_path.glob("catalog-v2-*.json")
+    before = entry.stat().st_mtime - catalog_cache.CATALOG_CACHE_MAX_AGE_SECONDS - 60
+    os.utime(entry, (before, before))
+
+    assert _load_tools() is None
+
+
+def test_a_cached_answer_loads_no_other_library(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(catalog_cache, "_cache_directory", lambda: tmp_path)
+    assert _store_tools()
+
+    with patch.dict("sys.modules", {"filelock": None}):
+        assert _load_tools()
