@@ -1,5 +1,6 @@
 """The present time of the broker: as exact as its newest quote and never ahead of it, whatever the PC clock says."""
 
+import threading
 import time
 
 import numpy as np
@@ -141,6 +142,48 @@ def test_a_weekend_without_quotes_makes_no_error_of_what_windows_corrects(monkey
         broker.wait(HOUR)
         synchronise()
         assert abs(broker.late()) <= 0.6
+
+
+@pytest.mark.parametrize("speed", [0.002, 0.01])
+@pytest.mark.parametrize("pause", [0.5, 5.0])
+def test_a_slow_correction_of_the_pc_clock_does_not_move_the_present_either(monkeypatch, speed, pause):
+    """In company networks, Windows lets a clock run faster until it is right. The present was up to 3.7 s too late then."""
+    broker = quoted(monkeypatch)
+    began = broker.now
+    monkeypatch.setattr(time, "time", lambda: broker.now + min(0.0, speed * (broker.now - began) - 5.0))
+
+    late = [broker.late(after=pause) for _ in range(300)]
+
+    assert -EXACT < min(late) and max(late) <= 0.35 + EXACT
+
+
+def test_a_quote_that_came_while_the_terminal_was_busy_does_not_set_the_time_back(monkeypatch):
+    """Other programs can block the terminal for seconds. An older quote passed for one that has just arrived."""
+    broker = quoted(monkeypatch, last_quote="2026-12-08 14:00:10.300")
+    broker.late(after=10.0)
+    read, busy = broker.symbol_info_tick, iter([2.0])
+    broker.symbol_info_tick = lambda name: (broker.wait(next(busy, 0.0)), read(name))[1]
+
+    assert -EXACT < broker.late(after=0.1) <= 0.4
+
+
+def test_two_threads_can_ask_at_the_same_moment(monkeypatch):
+    """If each took the last look of the other for its own, a quote from before would pass for one that has just arrived."""
+    broker = quoted(monkeypatch, last_quote="2026-12-08 14:00:08.400")
+    broker.late()
+    read, other = broker.symbol_info_tick, threading.Thread(target=broker_now_epoch)
+
+    def symbol_info_tick(name):
+        if other.ident is None:
+            other.start()
+            other.join(0.2)
+        return read(name)
+
+    broker.symbol_info_tick = symbol_info_tick
+    late = [broker.late(after=10.0)]
+    other.join()
+
+    assert -EXACT < min(late := [*late, broker.late()]) and max(late) <= 0.4
 
 
 def test_a_correction_of_the_pc_clock_does_not_move_the_present(monkeypatch):

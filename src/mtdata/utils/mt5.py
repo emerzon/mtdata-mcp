@@ -587,9 +587,13 @@ class _PcClock:
         self.minus_steady = time.time() - time.monotonic()
         self.proven_at = time.monotonic() if proven else -math.inf
 
+    def change(self) -> float:
+        """How far the PC clock has been set ahead since its error was noted."""
+        return time.time() - time.monotonic() - self.minus_steady
+
     def was_set(self) -> bool:
         """Tell whether somebody has set the PC clock by more than a second since its error was noted."""
-        change, error = time.time() - time.monotonic() - self.minus_steady, pc_clock_error()
+        change, error = self.change(), pc_clock_error()
         if abs(change) > 0.05:
             # That makes a clock better, so its error shrinks by as much, at most to zero. The next quote shows it exactly.
             self.note(sorted((0.0, error, error - change))[1], proven=False)
@@ -597,9 +601,12 @@ class _PcClock:
 
     def measure(self, module: Any, ahead: float) -> None:
         """Look for new quotes, which takes 0.1 ms. The terminal's clock is ``ahead`` seconds ahead of UTC."""
-        now, before, error = time.monotonic(), self.quotes, pc_clock_error()
-        since, self.looked_at = now - self.looked_at, now
+        began, before = time.monotonic(), self.quotes
         self.quotes = quotes = {name: _raw_quote_time(module, name) or quoted for name, quoted in before.items()}
+        # The terminal can be busy with other programs for seconds, so what is new can be as old as the last look's begin.
+        now = time.monotonic()
+        since, self.looked_at = now - self.looked_at, began
+        error = pc_clock_error() - self.change()  # Windows can also correct the PC clock little by little.
         leads = {name: quoted - ahead - time.time() for name, quoted in quotes.items() if quoted != before[name]}
         leads = {name: lead for name, lead in leads.items() if abs(lead - error) <= QUOTE_LIVE_SECONDS}
         # A single quote can be wrong. Something else has to show its time within a second: what is known already, another
@@ -863,7 +870,8 @@ def _known_clock(module: Any, symbol: str = "") -> _TerminalClock:
 
 def _measure_pc_clock(module: Any, clock: _TerminalClock) -> None:
     if not clock.contradiction:
-        _pc_clock.measure(module, _possible_clocks(time.time()).get(clock.mode, 0))
+        with _mt5_lock:  # Two threads that look at once would take each other's last look for their own.
+            _pc_clock.measure(module, _possible_clocks(time.time()).get(clock.mode, 0))
 
 
 def _terminal_mode(module: Any, symbol: str = "") -> str:
