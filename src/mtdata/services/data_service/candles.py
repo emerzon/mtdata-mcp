@@ -1276,10 +1276,11 @@ def _apply_indicator_stage(
         if filtered.intersection(inputs.get(column, filtered))
     }
     df.attrs["indicator_inputs_denoised"] = bool(affected)
-    prices = {"open", "high", "low", "close"}
+    # Highs and lows that only moved to a smoothed close are overwritten, but not smoothed.
+    prices, smoothed = {"open", "high", "low", "close"}, set(application.get("smoothed_columns", ())) if pre_ti else set()
     mixed = {
         display for column, display in zip(ti_cols, display_names)
-        if prices & filtered & set(inputs.get(column, ())) and prices & set(inputs.get(column, ())) - filtered
+        if prices & smoothed & set(inputs.get(column, ())) and prices & set(inputs.get(column, ())) - smoothed
     }
     ti_cols = display_names
     if denoised_sources and affected:

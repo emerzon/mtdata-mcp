@@ -112,6 +112,12 @@ def test_mixed_prices_are_named(market):
     answer = market.ask(indicators="atr(14),rsi(14),hl2", denoise={"method": "ema", "columns": "close"})
     assert codes(answer) == ["indicator_of_mixed_prices"]
     assert texts(answer).startswith("atr_14_dn: calculated from smoothed and raw prices of the same bar")
+    # The highs and lows that had to move to the smoothed close passed for smoothed ones.
+    answer = market.ask(indicators="atr(14)", denoise={"method": "ema", "columns": "close", "keep_original": False})
+    assert codes(answer) == ["indicator_of_mixed_prices"]
+    whole = {"method": "ema", "columns": "ohlc"}
+    for denoise in (whole, {**whole, "keep_original": False}, {"method": "ema", "keep_original": False}):
+        assert codes(market.ask(indicators="atr(14)", denoise=denoise)) == []
 
 
 def test_moved_highs_and_lows_are_named_where_they_are_shown(market):

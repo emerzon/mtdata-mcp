@@ -483,6 +483,7 @@ def apply_denoise(
         df[column] = staged[column]
     added_cols.extend(added)
     overwritten_cols.extend(overwritten)
+    df.attrs["denoise_last_application"]["smoothed_columns"] = cols
     if repaired_count:
         df.attrs["denoise_last_application"]["ohlc_geometry_repaired"] = repaired_count
     return added_cols
