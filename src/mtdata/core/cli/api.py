@@ -256,6 +256,9 @@ _CLI_NEAR_MISS_REMEDIATIONS: Dict[tuple[str, str], str] = {
         "--reference-price had next to no effect and is gone. The answer shows where the "
         "current price stands, so leave this option out."
     ),
+    ("market_scan", "--lookback"): (
+        "--lookback is gone. Each scan loads the bars that its settings need, so leave this option out."
+    ),
 }
 
 
