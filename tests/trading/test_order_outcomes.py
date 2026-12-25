@@ -38,7 +38,7 @@ def test_a_comment_of_the_user_stays_as_it_is(broker):
     broker.replies = [broker.lose_reply]
     answer = place(**LEVELS, comment="my strategy")
     assert broker.sent[0]["comment"] == "my strategy"
-    assert answer["success"] is True and "magic number and comment" in messages(answer, "reply_missing")[0]
+    assert answer["success"] is True and "comment, volume, stop and target" in messages(answer, "reply_missing")[0]
 
 
 def test_the_mark_fits_into_the_longest_comment_of_mtdata(broker):
@@ -135,6 +135,19 @@ def test_another_position_is_not_taken_for_the_order(broker, other):
     broker.open(BUY, 0.1, **{"comment": "mine", **other})
     broker.replies = [broker.TRADE_RETCODE_TIMEOUT]
     assert place(**LEVELS, comment="mine")["error_code"] == "order_send_ambiguous"
+
+
+@pytest.mark.parametrize("other", [{"volume": 0.2}, {"sl": 1.08}, {"tp": 1.12}])
+@pytest.mark.parametrize("own", [LEVELS, WAITING])
+def test_the_order_of_another_copy_of_the_same_program_is_not_taken_for_the_own_one(broker, own, other):
+    """Symbol, side, magic number and comment were the same. Its other stop was called an adjustment by the broker."""
+    broker.replies = [lambda request: broker.execute({**request, **other}) and None]
+    assert place(**own, comment="grid bot")["error_code"] == "order_send_ambiguous"
+
+
+def test_two_orders_that_look_the_same_leave_the_outcome_open(broker):
+    broker.replies = [lambda request: broker.execute(request) and broker.execute(request) and None]
+    assert place(**LEVELS, comment="grid bot")["error_code"] == "order_send_ambiguous" and len(broker.book) == 2
 
 
 @pytest.mark.parametrize("pause", [0, 60])
