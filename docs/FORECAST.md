@@ -308,7 +308,7 @@ See [DENOISING.md](DENOISING.md) for available filters.
 - **[TUNING.md](forecast/TUNING.md)** — Find better settings for a forecast method
 - **[FORECAST_GENERATE.md](forecast/FORECAST_GENERATE.md)** — Detailed `forecast_generate` reference
 - **[VOLATILITY.md](forecast/VOLATILITY.md)** — Volatility forecasting methods
-- **[REGIMES.md](forecast/REGIMES.md)** — Regime and change-point detection
+- **[REGIMES.md](forecast/REGIMES.md)** — Calm and volatile markets
 - **[UNCERTAINTY.md](forecast/UNCERTAINTY.md)** — The range around a forecast
 - **[PATTERN_SEARCH.md](forecast/PATTERN_SEARCH.md)** — Pattern detection and analog search
 
