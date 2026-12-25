@@ -11,6 +11,7 @@ from __future__ import annotations
 import itertools
 import math
 import time
+from collections.abc import Iterable
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 from .backtest_engine import (
@@ -21,6 +22,7 @@ from .backtest_engine import (
     read_methods,
     read_setup,
 )
+from .backtest_report import short_history_warnings
 from .backtest_runs import MethodRun
 from .backtest_scores import compare_losses, error_metric, judge
 from .exceptions import BacktestRefused
@@ -50,6 +52,8 @@ DEFAULT_METHODS: Dict[str, List[str]] = {
 # How many of the best settings are checked at the later test points. With one, a good
 # one is often missed. With many, luck can explain more, and fewer gains are proven.
 FINALISTS = 5
+# The default settings may miss one test point in ten. Live forecasts fail now and then, too.
+_POINTS_PER_FAILURE = 10
 
 
 class _Clock:
@@ -155,10 +159,11 @@ def _study(
                 "remediation": "Move start earlier, or reduce horizon or lookback.",
             })
         first, later = points[:half], points[half:]
+        defaults, warnings = _default_settings(past, spaces, metric, first, later)
         tried = {}
-        warnings: List[str] = []
         for method, space in spaces.items():
-            tried[method] = _search(past, method, space, plan, metric, first, clock.next_deadline(), warnings)
+            others = _search(past, method, space, plan, metric, first, clock.next_deadline(), warnings)
+            tried[method] = [defaults[method], *others]
             _check(past, tried[method], metric, later)
         label, horizon = past.history.label, setup.horizon
         return Study(
@@ -196,18 +201,40 @@ def _complete(setup: BacktestSetup, settings: Params) -> Params:
 
 def _part(run: MethodRun, anchors: List[int]) -> MethodRun:
     """The forecasts of a run at some of its test points."""
-    return MethodRun(
-        rows={anchor: run.rows[anchor] for anchor in anchors},
-        errors={anchor: run.errors[anchor] for anchor in anchors},
-        losses={anchor: run.losses[anchor] for anchor in anchors},
-    )
+    return MethodRun(*(
+        {anchor: found[anchor] for anchor in anchors if anchor in found} for found in (run.rows, run.errors, run.losses)
+    ))
 
 
 def _error(run: MethodRun, metric: str, quantity: str, points: int) -> Optional[float]:
     """Average error, or None if a forecast is missing."""
-    if run.status != "complete" or len(run.losses) < points:
-        return None
-    return run.summary(quantity)[metric]
+    return run.summary(quantity)[metric] if len(run.losses) == points else None
+
+
+def _default_settings(
+    past: PastForecasts, methods: Iterable[str], metric: str, first: List[int], later: List[int]
+) -> Tuple[Dict[str, Candidate], List[str]]:
+    """Forecast with the default settings at all test points, and say what was wrong with these forecasts."""
+    setup, points = past.setup, [*first, *later]
+    spare = len(points) // _POINTS_PER_FAILURE
+    runs = {method: past.run(method, _complete(setup, {}), points, most_failures=spare) for method in methods}
+    found, warnings = {}, short_history_warnings(runs)
+    for method, run in runs.items():
+        if len(run.losses) < len(points) - spare:
+            found[method] = Candidate(setup.timeframe, method, {}, run, None, run)
+            continue
+        tuning, check = _part(run, first), _part(run, later)
+        found[method] = Candidate(
+            setup.timeframe, method, {},
+            tuning, _error(tuning, metric, setup.quantity, len(tuning.losses)),
+            check, _error(check, metric, setup.quantity, len(check.losses)),
+        )
+        if run.failures:
+            warnings.append(
+                f"{len(run.failures)} of {len(points)} forecasts with the default settings of {method} failed. "
+                f"First problem: {run.failures[0]['error']}"
+            )
+    return found, warnings
 
 
 def _search(
@@ -220,49 +247,43 @@ def _search(
     deadline: float,
     warnings: List[str],
 ) -> List[Candidate]:
-    """Try the default settings and then others at the first test points."""
+    """Try settings at the first test points."""
     setup = past.setup
-
-    def attempt(settings: Params, points: Any) -> Candidate:
-        run = past.run(method, _complete(setup, settings), points, until_failure=True)
-        return Candidate(setup.timeframe, method, settings, run, _error(run, metric, setup.quantity, len(anchors)))
-
-    tried = {settings_text({}): attempt({}, anchors)}
+    tried: Dict[str, Candidate] = {}
     search = SettingsSearch(space, plan)
     for settings in search:
         name = settings_text(settings)
         if name not in tried:
             in_time = itertools.takewhile(lambda _: time.monotonic() < deadline, anchors)
-            candidate = attempt(settings, in_time)
-            if time.monotonic() >= deadline and not candidate.tuning.failures and candidate.tuning_error is None:
+            run = past.run(method, _complete(setup, settings), in_time, most_failures=0)
+            error = _error(run, metric, setup.quantity, len(anchors))
+            if time.monotonic() >= deadline and not run.failures and error is None:
                 warnings.append(
-                    f"The time limit ended the search for {method} after {len(tried) - 1} of at most {plan.trials} settings."
+                    f"The time limit ended the search for {method} after {len(tried)} of at most {plan.trials} settings."
                 )
                 break
-            tried[name] = candidate
+            tried[name] = Candidate(setup.timeframe, method, settings, run, error)
         search.learn(tried[name].tuning_error)
     found = list(tried.values())
-    if failed := [one for one in found[1:] if one.tuning.failures]:
+    if failed := [one for one in found if one.tuning.failures]:
         warnings.append(
-            f"{len(failed)} of {len(found) - 1} tried settings of {method} failed, such as "
+            f"{len(failed)} of {len(found)} tried settings of {method} failed, such as "
             f"{settings_text(failed[0].settings)}: {failed[0].tuning.failures[0]['error']}"
         )
     return found
 
 
 def _check(past: PastForecasts, tried: List[Candidate], metric: str, anchors: List[int]) -> None:
-    """Let the best settings and the default ones forecast from the later test points."""
+    """Let the best settings forecast from the later test points, and compare them with the default ones."""
     default = tried[0]
     usable = [one for one in tried if one.tuning_error is not None]
     best = sorted(usable, key=lambda one: one.tuning_error or 0.0)[:FINALISTS]
     root = metric == "avg_rmse"
     benchmark = _part(past.benchmark, anchors).losses_by(metric)
     for one in (default, *(one for one in best if one is not default)):
-        # Default settings that already failed are only shown.
-        one.check = one.tuning if one.tuning_error is None else past.run(
-            one.method, _complete(past.setup, one.settings), anchors, until_failure=True,
-        )
-        one.check_error = _error(one.check, metric, past.setup.quantity, len(anchors))
+        if one.check is None:
+            one.check = past.run(one.method, _complete(past.setup, one.settings), anchors, most_failures=0)
+            one.check_error = _error(one.check, metric, past.setup.quantity, len(anchors))
         if one.check_error is None:
             one.versus_benchmark["verdict"] = "failed"
             continue

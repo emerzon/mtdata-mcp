@@ -218,6 +218,8 @@ Raise `--steps` if you have the time.
 | What you see | Meaning |
 |--------------|---------|
 | "… tried settings of … failed" | The search went on without them. The warning quotes the first problem. |
+| "… forecasts with the default settings of … failed" | The comparisons leave out these test points. If more than one in ten fails, the default settings count as failed, too. |
+| "used less history than recommended" | The oldest test points have few bars before them, so settings that did well there may not suit a live forecast. Move `--start` later, or use fewer `--steps`. |
 | "The time limit ended the search …" | The best settings so far were checked. |
 | `forecast_tuning_no_successful_settings` | No settings made a usable forecast. `error` quotes the first problem. |
 | `forecast_tuning_insufficient_history` | There is no room for two test points. Move `--start` earlier, or reduce `--horizon`. |

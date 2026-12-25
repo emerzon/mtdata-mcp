@@ -324,9 +324,9 @@ class PastForecasts(ABC):
         """Forecast from one test point, and add the forecast to the run."""
 
     def run(
-        self, method: str, params: Params, anchors: Optional[Iterable[int]] = None, *, until_failure: bool = False
+        self, method: str, params: Params, anchors: Optional[Iterable[int]] = None, *, most_failures: float = math.inf
     ) -> MethodRun:
-        """Forecast from all test points, or from some of them."""
+        """Forecast from all test points, or from some of them, until more than ``most_failures`` have failed."""
         run = MethodRun()
         for anchor in self.history.anchors if anchors is None else anchors:
             named = {"anchor": self.history.label(anchor)}
@@ -334,7 +334,7 @@ class PastForecasts(ABC):
                 self._add(run, anchor, named, method, params)
             except Exception as exc:  # a model that fails is a result, too
                 run.fail(anchor, named, exc)
-                if until_failure:
+                if len(run.failures) > most_failures:
                     break
         return run
 
@@ -438,11 +438,11 @@ class _VolatilityForecasts(PastForecasts):
         return super(_VolatilityForecasts, as_it_comes).run(*_VOLATILITY_BENCHMARK)
 
     def run(
-        self, method: str, params: Params, anchors: Optional[Iterable[int]] = None, *, until_failure: bool = False
+        self, method: str, params: Params, anchors: Optional[Iterable[int]] = None, *, most_failures: float = math.inf
     ) -> MethodRun:
         if (method, params) == _VOLATILITY_BENCHMARK and anchors is None and self.setup.denoise is None:
             return self.benchmark
-        return super().run(method, params, anchors, until_failure=until_failure)
+        return super().run(method, params, anchors, most_failures=most_failures)
 
     def _add(self, run: MethodRun, anchor: int, named: Dict[str, Any], method: str, params: Params) -> None:
         setup, history = self.setup, self.history

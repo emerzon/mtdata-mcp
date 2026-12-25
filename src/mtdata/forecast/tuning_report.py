@@ -137,7 +137,10 @@ def tuning_answer(study: Study, plan: SearchPlan, *, automatic: List[str], detai
     answer["analysis_time_window"] = study.window
     if full:
         answer["tried_settings"] = _table([
-            {"method": one.method, "settings": settings_text(one.settings), f"tuning_{metric}": one.tuning_error, "error": _problem(one.tuning)}
+            {
+                "method": one.method, "settings": settings_text(one.settings), f"tuning_{metric}": one.tuning_error,
+                "error": _problem(one.tuning, one.tuning_error),
+            }
             for tried in study.tried.values()
             for one in sorted(tried, key=lambda one: math.inf if one.tuning_error is None else one.tuning_error)
         ])
@@ -206,7 +209,8 @@ def hints_answer(
         answer["tried_settings"] = _table([
             {
                 "timeframe": one.timeframe, "method": one.method, "settings": settings_text(one.settings),
-                f"tuning_{first.metric}": one.tuning_error, first.metric: one.check_error, "error": _problem(one.tuning),
+                f"tuning_{first.metric}": one.tuning_error, first.metric: one.check_error,
+                "error": _problem(one.tuning, one.tuning_error) or _problem(one.check, one.check_error),
             }
             for study in studies for tried in study.tried.values() for one in tried
         ])
@@ -227,8 +231,9 @@ def _status(study: Study) -> Dict[str, Any]:
     }
 
 
-def _problem(run: Optional[MethodRun]) -> Optional[str]:
-    return str(run.failures[0]["error"]) if run is not None and run.failures else None
+def _problem(run: Optional[MethodRun], error: Optional[float] = None) -> Optional[str]:
+    """Why settings have no average error."""
+    return str(run.failures[0]["error"]) if error is None and run is not None and run.failures else None
 
 
 def _recommendation(study: Study, choice: Candidate) -> Dict[str, Any]:
@@ -247,7 +252,8 @@ def _recommendation(study: Study, choice: Candidate) -> Dict[str, Any]:
 def _against_default(study: Study, choice: Candidate) -> str:
     method, points, found = choice.method, study.check_points, choice.versus_default
     if choice.settings and not found:
-        return f"{method} makes no usable forecast with its default settings. These did best at {points} later test points."
+        return f"{method} fails too often with its default settings. These did best at {points} later test points."
+    points = len(study.finalists(method)[0].check.losses)  # Where the default settings failed, nothing can be compared.
     if choice.settings:
         return (
             f"At {points} later test points, the errors of {method} were {-found['error_vs_benchmark_pct']:g}% smaller "
@@ -299,7 +305,7 @@ def _comparisons(candidate: Candidate) -> Dict[str, Any]:
         "error_vs_benchmark_pct": found.get("error_vs_benchmark_pct"),
         "p_value": found.get("p_value"),
         "verdict": found["verdict"],
-        "error": _problem(candidate.check),
+        "error": _problem(candidate.check, candidate.check_error),
     }
 
 

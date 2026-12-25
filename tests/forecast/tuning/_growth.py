@@ -44,6 +44,11 @@ def registered(method=Growth):
     _cached_forecast_methods_snapshot.cache_clear()
 
 
+def row_of(answer: Dict[str, Any], settings: str) -> Dict[str, Any]:
+    """The row of some settings in the answer."""
+    return next(row for row in answer["ranked_settings"] if row["settings"] == settings)
+
+
 def tune(request_type: Any = ForecastTuneOptunaRequest, **settings: Any) -> Dict[str, Any]:
     """Look for the growth rate at 20 test points, unless told otherwise."""
     settings.setdefault("steps", 20)

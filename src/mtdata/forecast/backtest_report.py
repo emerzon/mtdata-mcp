@@ -79,7 +79,6 @@ def has_complete_forecast_backtest_coverage(result: Any) -> bool:
 def run_warnings(runs: Mapping[str, MethodRun]) -> List[str]:
     """What to know about the forecasts behind the averages."""
     notes: List[str] = []
-    short_history: List[str] = []
     for method, run in runs.items():
         total, failed = len(run.rows), len(run.failures)
         if failed and failed < total:
@@ -92,11 +91,18 @@ def run_warnings(runs: Mapping[str, MethodRun]) -> List[str]:
                 f"{run.incomplete_paths} of {total} forecasts of {method} ended before the horizon. "
                 "Their bars count for the average errors only."
             )
+    return [*notes, *short_history_warnings(runs)]
+
+
+def short_history_warnings(runs: Mapping[str, MethodRun]) -> List[str]:
+    """Name the methods whose forecasts often had too little to learn from."""
+    short_history: List[str] = []
+    for method, run in runs.items():
         short = [row for row in run.rows.values() if row.get("history_sample_ok") is False]
         if short:
             wanted = max(row.get("recommended_history_bars") or 0 for row in short)
             advice = f" (recommended: {wanted} bars)" if wanted else ""
-            short_history.append(f"{len(short)} of {total} for {method}{advice}")
-    if short_history:
-        notes.append(f"Some forecasts used less history than recommended: {', '.join(short_history)}.")
-    return notes
+            short_history.append(f"{len(short)} of {len(run.rows)} for {method}{advice}")
+    if not short_history:
+        return []
+    return [f"Some forecasts used less history than recommended: {', '.join(short_history)}."]

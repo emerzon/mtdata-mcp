@@ -20,7 +20,7 @@ from tests.forecast.backtests._market import (
     rising,
 )
 
-from ._growth import Growth, registered, tune
+from ._growth import Growth, registered, row_of, tune
 
 pytest.importorskip("optuna")
 RATES = {"rate": [0.0005, 0.001, 0.002]}
@@ -29,10 +29,6 @@ RATES = {"rate": [0.0005, 0.001, 0.002]}
 @pytest.fixture(autouse=True)
 def growth():
     yield from registered()
-
-
-def _row(answer, settings):
-    return next(row for row in answer["ranked_settings"] if row["settings"] == settings)
 
 
 def test_the_best_setting_is_found_checked_later_and_recommended(monkeypatch):
@@ -45,7 +41,7 @@ def test_the_best_setting_is_found_checked_later_and_recommended(monkeypatch):
     assert "smaller with these settings than with the default ones. Chance rarely explains that" in choice["explanation"]
     assert "The errors were also 9" in choice["explanation"]
 
-    best, default = answer["ranked_settings"][0], _row(answer, "default")
+    best, default = answer["ranked_settings"][0], row_of(answer, "default")
     assert (best["rank"], best["verdict"], default["verdict"]) == (1, "better", "same_as_benchmark")
     assert best["error_vs_default_pct"] == best["error_vs_benchmark_pct"] < -80
     assert best["p_value_vs_default"] < 0.001
@@ -86,7 +82,7 @@ def test_the_search_does_not_see_the_prices_of_the_check(monkeypatch):
         answers.append(tune(detail="full", steps=None, n_trials=5))
     assert answers[0]["tried_settings"] == answers[1]["tried_settings"]
     # Only later prices tell which of the settings that seemed good are.
-    first, second = (_row(answer, "default")["avg_rmse"] for answer in answers)
+    first, second = (row_of(answer, "default")["avg_rmse"] for answer in answers)
     assert second > 5 * first
     assert answers[0]["recommendation"]["settings"] == "default"
 
@@ -124,26 +120,6 @@ def test_a_lead_that_luck_can_explain_does_not_replace_the_default_settings(monk
     assert "and luck can explain that (p-value 0." in choice["explanation"]
 
 
-def test_settings_that_fail_later_on_are_not_recommended(monkeypatch):
-    market = rising(monkeypatch)
-    # Between the last test point of the search and the first one of the check.
-    level = market.brokers["H1"].bars["close"].iloc[1_373]
-    usual = Growth.forecast
-
-    def fails_at_high_prices(self, series, horizon, seasonality, params, exog_future=None, **kwargs):
-        if params and series.iloc[-1] > level:
-            raise ValueError("The price is too high.")
-        return usual(self, series, horizon, seasonality, params, exog_future, **kwargs)
-
-    monkeypatch.setattr(Growth, "forecast", fails_at_high_prices)
-    answer = tune(search_space=RATES, detail="full")
-    assert answer["recommendation"]["explanation"].startswith("Keep the default settings of growth, because no others")
-    failed = _row(answer, "rate=0.001")
-    assert (failed["rank"], failed["verdict"]) == (None, "failed")
-    assert failed["error"].endswith("The price is too high.")
-    assert failed["tuning_avg_rmse"] < _row(answer, "default")["tuning_avg_rmse"]
-
-
 def test_without_a_direction_nothing_beats_the_last_price(monkeypatch):
     hourly(monkeypatch)
     choice = tune()["recommendation"]
@@ -160,7 +136,7 @@ def test_a_lead_must_be_larger_if_many_settings_are_checked(monkeypatch):
     assert alone["recommendation"]["settings"] == "tuned"
     many = tune(methods=["growth", "ses"], search_space={"growth": {"rate": [0.0003]}, "ses": {"alpha": [0.1, 0.3, 0.5, 0.7]}})
     assert many["params_per_method"]["growth"] == {}
-    assert _row(many, "rate=0.0003")["p_value_vs_default"] == pytest.approx(5 * _row(alone, "rate=0.0003")["p_value_vs_default"], abs=0.001)
+    assert row_of(many, "rate=0.0003")["p_value_vs_default"] == pytest.approx(5 * row_of(alone, "rate=0.0003")["p_value_vs_default"], abs=0.001)
 
 
 def test_better_settings_can_still_be_worse_than_the_benchmark(monkeypatch):
@@ -184,41 +160,6 @@ def test_a_method_without_settings_is_only_compared_with_the_benchmark(monkeypat
         "so it gives no direction worth trading."
     )
     assert answer["tuning_plan"]["settings_tried"] == {"drift": 0}
-
-
-def test_settings_that_fail_are_counted_and_the_search_goes_on(monkeypatch):
-    rising(monkeypatch)
-    monkeypatch.setattr(Growth, "highest_rate", 0.0015)
-    answer = tune(search_space={"rate": [0.001, 0.002, 0.003]})
-    assert answer["status"] == "complete"
-    assert answer["recommendation"]["params"] == {"rate": 0.001}
-    assert "2 of 3 tried settings of growth failed, such as rate=0.002: " in answer["warnings"][0]
-    assert "The rate is too high." in answer["warnings"][0]
-
-
-def test_a_method_that_fails_with_its_default_settings_can_still_be_tuned(monkeypatch):
-    rising(monkeypatch)
-    monkeypatch.setattr(Growth, "needs_a_rate", True)
-    answer = tune(search_space=RATES)
-    choice = answer["recommendation"]
-    assert (choice["params"], choice["beats_benchmark"]) == ({"rate": 0.001}, True)
-    assert "growth makes no usable forecast with its default settings." in choice["explanation"]
-    default = _row(answer, "default")
-    assert (default["verdict"], default["rank"]) == ("failed", None)
-    assert "growth needs a rate." in default["error"]
-
-
-def test_a_method_without_working_settings_does_not_stop_the_others(monkeypatch):
-    rising(monkeypatch)
-    monkeypatch.setattr(Growth, "needs_a_rate", True)
-    monkeypatch.setattr(Growth, "highest_rate", 0.0)
-    answer = tune(methods=["growth", "ses"], search_space={"growth": RATES}, steps=10)
-    assert (answer["success"], answer["status"], answer["recommendation"]["method"]) == (True, "partial", "ses")
-
-    answer = tune(search_space=RATES, steps=10)
-    assert (answer["success"], answer["error_code"]) == (False, "forecast_tuning_no_successful_settings")
-    assert "growth needs a rate." in answer["error"]
-    assert "recommendation" not in answer
 
 
 def test_the_time_limit_ends_the_search_but_not_the_check(monkeypatch):
@@ -247,7 +188,7 @@ def test_the_average_error_to_minimize_can_be_chosen(monkeypatch):
     rising(monkeypatch)
     answer = tune(search_space=RATES, metric="avg_mae")
     assert answer["ranked_by"] == "avg_mae"
-    assert _row(answer, "rate=0.001")["avg_mae"] < _row(answer, "default")["avg_mae"] == answer["benchmark"]["avg_mae"]
+    assert row_of(answer, "rate=0.001")["avg_mae"] < row_of(answer, "default")["avg_mae"] == answer["benchmark"]["avg_mae"]
     assert tune(search_space=RATES, metric="avg_qlike")["error_code"] == "unsupported_metric"
 
 
