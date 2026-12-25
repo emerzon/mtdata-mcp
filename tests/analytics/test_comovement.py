@@ -66,6 +66,7 @@ def test_lags_with_too_few_samples_are_left_out():
     found = correlations_by_lag(grid, 15, least=20)
     assert [row.lag for row in found] == [lag for lag in range(-15, 16) if 100 - 10 * abs(lag) >= 20 or abs(lag) > 12]
     assert [row.samples for row in found if row.lag in (0, 3, 15)] == [100, 70, 45]
+    assert [row.lag for row in correlations_by_lag(grid[:10], 15, least=8)] == [-2, -1, 0, 1, 2]
 
 
 def test_a_wild_night_is_shown_apart_only_if_it_decides():

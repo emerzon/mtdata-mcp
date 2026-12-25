@@ -103,7 +103,9 @@ class LaggedCorrelation(NamedTuple):
 def correlations_by_lag(grid: np.ndarray, max_lag: int, *, least: int) -> List[LaggedCorrelation]:
     """Correlate the two columns at every lag that has at least so many samples. All intervals hold at the same time."""
     known = np.isfinite(grid[:, 0])
-    lags = [lag for lag in range(max_lag + 1) if (known[:len(known) - lag] & known[lag:]).sum() >= least]
+    lags = [
+        lag for lag in range(min(max_lag + 1, len(known))) if (known[:len(known) - lag] & known[lag:]).sum() >= least
+    ]
     lags = sorted({*lags, *(-lag for lag in lags)})
     rows = []
     for lag in lags:

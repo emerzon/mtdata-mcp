@@ -79,8 +79,8 @@ def _find_links(request: CausalDiscoverRequest, basket: Basket) -> Dict[str, Any
             },
             skipped=skipped,
             warnings=[
-                "Not all lags could be tested, because the markets are not open so many bars in a row: "
-                f"{named(fewer_lags)}."
+                "Not all lags could be tested, because the markets are not open so many bars in a row, or share too few "
+                f"bars: {named(fewer_lags)}."
             ] if fewer_lags else [],
         ),
     }

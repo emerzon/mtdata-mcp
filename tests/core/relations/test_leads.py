@@ -129,6 +129,13 @@ def test_lags_for_which_the_markets_are_not_open_long_enough_are_named(market, p
     assert answer["context"]["lags_tested"] < 20
 
 
+def test_more_lags_than_the_period_has_bars_are_named(market, pair):
+    """The call failed with "operands could not be broadcast together"."""
+    market().draw({"FIRST": pair[0], "LATER": _late(*pair, 1)})
+    answer = lead("FIRST", "LATER", start="2026-12-21", max_lag=100, min_overlap=20)
+    assert answer["leader"] == "FIRST" and "of the lags up to 100 have too few samples" in messages(answer)
+
+
 def test_too_few_moves_in_a_row_are_an_error_with_advice(market, pair):
     market().draw(dict(zip("AB", pair[:, :64])), like="TSLA.NAS")
     answer = lead("A", "B", window_bars=60, min_overlap=55, max_lag=2)

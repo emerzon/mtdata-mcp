@@ -49,7 +49,7 @@ def _untested(lags: List[int], max_lag: int) -> Optional[str]:
         return None
     return (
         f"{len(missing)} of the lags up to {max_lag} have too few samples and are left out, the first of them "
-        f"{missing[0]}. The markets are not open so many bars apart, or window_bars is too small."
+        f"{missing[0]}. The markets are not open so many bars apart, or share too few bars."
     )
 
 
