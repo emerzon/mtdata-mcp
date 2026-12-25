@@ -1089,7 +1089,7 @@ def market_scan(  # noqa: C901
         ]
         first = [RANKINGS[ranking].field, *(LIMITS[name][0] for name in limits)]
         first += ["gap_pct", "gap_vs_usual", "gap_date"] if plan.gap else []
-        first += ["tick_volume"] if preset_name in ("oversold", "overbought", "tight_spread") else []
+        first += ["tick_volume"] if preset_name else []
         page = board.rows[offset:offset + limit]
         rows = _shown_rows(page, detail=detail_mode, first=[*first, *(["rsi"] if plan.rsi_length else [])])
         for row in rows if detail_mode != "full" else ():
