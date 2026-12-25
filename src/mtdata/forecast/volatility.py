@@ -603,15 +603,12 @@ def _missing_days(request: _Request, frame: pd.DataFrame, timeframe: str) -> Lis
     days, covered = request.settings["days"], float(np.ptp(frame["time"])) / _DAY
     if request.start or covered >= 0.9 * days:
         return []
-    found = f"Only {covered:.0f} of {days} days of {timeframe} bars"
+    found = f"har_rv learned from only {covered:.0f} of {days} days of {timeframe} bars, because"
     if len(frame) < 0.9 * MAX_HISTORY_BARS:
-        return [f"{found} are available."]
+        return [f"{found} no older ones are available."]
     if "days" not in request.given:
         return []  # The default means as far back as possible.
-    return [
-        f"{found} are used, because mtdata loads at most {MAX_HISTORY_BARS:,} bars at once. "
-        "A longer rv_timeframe reaches further back."
-    ]
+    return [f"{found} mtdata loads at most {MAX_HISTORY_BARS:,} at once. A longer rv_timeframe reaches further back."]
 
 
 def _load(request: _Request) -> _Inputs:

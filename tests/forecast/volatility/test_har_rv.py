@@ -46,12 +46,12 @@ def test_a_history_that_is_too_short_for_the_days_is_disclosed(minutes, market):
     asked = minutes.forecast("M1", 5, "har_rv", params={"days": 100})
     assert asked["params_used"]["rv_timeframe"] == "M1"
     assert asked["warnings"] == [
-        "Only 69 of 100 days of M1 bars are used, because mtdata loads at most 100,000 bars at once. "
+        "har_rv learned from only 69 of 100 days of M1 bars, because mtdata loads at most 100,000 at once. "
         "A longer rv_timeframe reaches further back.",
     ]
     for days in (180, 3_650):
         assert market.forecast(horizon=2, method="har_rv", params={"days": days})["warnings"] == [
-            f"Only 100 of {days} days of M5 bars are available.",
+            f"har_rv learned from only 100 of {days} days of M5 bars, because no older ones are available.",
         ]
     assert max(call["need"] for call in market.calls) == MAX_HISTORY_BARS
     # A few missing days make no difference, and those before a start are not missing.

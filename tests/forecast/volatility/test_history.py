@@ -192,7 +192,7 @@ def test_a_stock_split_does_not_count_as_a_real_move(method, timeframe, bars_ago
     size, day = re.search(r"moved by (\S+)% at (\S+)T", warning).groups()
     assert float(size) == pytest.approx(-80, abs=2)
     assert day == f"{datetime.fromtimestamp(split, timezone.utc):%Y-%m-%d}"
-    assert "set start to a later time" in warning
+    assert "leave it out with a later start or a smaller lookback" in warning
     assert "warnings" not in before
 
 
