@@ -56,11 +56,13 @@ def test_a_market_on_holiday_still_counts(broker):
 
 
 @pytest.mark.parametrize(("now", "timeframe", "horizon", "said"), [
-    ("2026-12-16 10:20", "H1", 1, "1 H1 bar, 1h 0m until 2026-12-16T11:00Z"),
-    ("2026-12-18 22:20", "H1", 1, "1 H1 bar, 2d 1h until 2026-12-20T23:00Z"),
-    ("2026-12-18 22:20", "D1", 1, "1 D1 bar, 3d 0h until 2026-12-21T22:00Z"),
-    ("2026-12-11 22:20", "D1", 5, "5 D1 bars, 7d 0h until 2026-12-18T22:00Z"),
-    ("2026-12-18 22:20", "D1", 5, "5 D1 bars, 10d 0h until 2026-12-28T22:00Z"),  # Christmas is a Friday.
+    ("2026-12-16 10:20", "H1", 1, "1 H1 bar, 1h 0m until 2026-12-16T11:00Z, 40m 0s from now"),
+    # The figures cover a whole day, although most of it is over.
+    ("2026-12-16 20:30", "D1", 1, "1 D1 bar, 1d 0h until 2026-12-16T22:00Z, 1h 30m from now"),
+    ("2026-12-18 22:20", "H1", 1, "1 H1 bar, 2d 1h until 2026-12-20T23:00Z, 2d 0h from now"),
+    ("2026-12-18 22:20", "D1", 1, "1 D1 bar, 3d 0h until 2026-12-21T22:00Z, 2d 23h from now"),
+    ("2026-12-11 22:20", "D1", 5, "5 D1 bars, 7d 0h until 2026-12-18T22:00Z, 6d 23h from now"),
+    ("2026-12-18 22:20", "D1", 5, "5 D1 bars, 10d 0h until 2026-12-28T22:00Z, 9d 23h from now"),  # Christmas is a Friday.
 ])
 def test_the_holding_period_contains_the_weekend(broker, now, timeframe, horizon, said):
     """One bar of EURUSD on a Friday evening once was "1 H1 bar", like at any other time."""
@@ -74,7 +76,8 @@ def test_the_holding_period_contains_the_weekend(broker, now, timeframe, horizon
 
 
 @pytest.mark.parametrize(("timeframe", "said"), [
-    ("H1", "1 H1 bar, 3d 1h until 2026-12-27T23:00Z"), ("D1", "1 D1 bar, 4d 0h until 2026-12-28T22:00Z"),
+    ("H1", "1 H1 bar, 3d 1h until 2026-12-27T23:00Z, 3d 0h from now"),
+    ("D1", "1 D1 bar, 4d 0h until 2026-12-28T22:00Z, 3d 23h from now"),
 ])
 def test_the_holding_period_contains_christmas(broker, timeframe, said):
     """It ended in the middle of the night, although the figures contained the price gap after the holiday."""
@@ -95,7 +98,7 @@ def test_after_an_early_close_the_estimate_covers_the_holiday(broker, closed):
     add_prices(broker, "US500", "H1", "2026-09-07 00:00", f"2026-12-24 {closed}", index_hours,
                moves=by_pause(usual=0.001, night=0.001, weekend=0.01))
     summary = value_at_risk(timeframe="H1", lookback=1_500)["summary"]
-    assert summary["holding_period"].endswith("until 2026-12-28T00:00Z")
+    assert "until 2026-12-28T00:00Z" in summary["holding_period"]
     assert summary["var"] == pytest.approx(0.01 * 7_300, rel=0.1)
 
 
@@ -105,7 +108,8 @@ def test_a_holiday_last_week_does_not_move_the_end(broker):
     _hold(broker, "TSLA", 10.0, 400.0, stock_hours)
     rows = broker.bars["TSLA", CODES["H1"]]
     broker.bars["TSLA", CODES["H1"]] = rows[rows["time"] // DAY != utc("2026-12-07 00:00") // DAY]
-    assert value_at_risk(timeframe="H1")["summary"]["holding_period"] == "1 H1 bar, 18h 0m until 2026-12-15T15:00Z"
+    said = value_at_risk(timeframe="H1")["summary"]["holding_period"]
+    assert said.startswith("1 H1 bar, 18h 0m until 2026-12-15T15:00Z")
 
 
 def test_a_market_that_trades_on_is_named_with_the_time_that_the_estimate_covers(broker):
@@ -115,7 +119,7 @@ def test_a_market_that_trades_on_is_named_with_the_time_that_the_estimate_covers
     broker.symbols["EURUSD"].last_quote = utc("2026-12-18 21:59")
     _hold(broker, "BTCUSD", 1.0, 60_000.0, all_hours)
     answer = value_at_risk(timeframe="H1", lookback=700)
-    assert answer["summary"]["holding_period"] == "1 H1 bar, 2d 1h until 2026-12-20T23:00Z"
+    assert answer["summary"]["holding_period"].startswith("1 H1 bar, 2d 1h until 2026-12-20T23:00Z")
     warning, = answer["warnings"]
     assert warning.startswith("BTCUSD also trades while others are closed.")
     assert "2026-12-18T22:00Z" in warning and "2026-12-20T23:00Z" in warning

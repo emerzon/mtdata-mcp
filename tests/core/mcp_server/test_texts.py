@@ -46,6 +46,19 @@ def test_long_texts_reach_the_client(offered, tool, parameter, words):
     assert all(word in text for word in words)
 
 
+def test_each_tool_says_from_when_its_horizon_counts(offered):
+    """The barrier tools published the text of the forecasts, 'from the open of the current forming bar', and counted
+    whole bars from now on. With one daily bar late in the day, their odds covered 24 hours and the forecast an hour."""
+    texts = {name: offered[name].inputSchema["properties"]["horizon"]["description"] for name in (
+        "forecast_barrier_prob", "forecast_barrier_optimize", "trade_idea_compose", "forecast_generate",
+        "forecast_volatility_estimate",
+    )}
+    whole = [name for name, text in texts.items() if "from now on" in text and "the next 12 trading hours" in text]
+    assert whole == ["forecast_barrier_prob", "forecast_barrier_optimize", "trade_idea_compose"]
+    assert "the rest of the running bar" in texts["forecast_generate"]
+    assert "all of it counts" in texts["forecast_volatility_estimate"]
+
+
 def test_descriptions_say_that_trade_tools_preview_by_default(offered):
     """Clients got the first line of a docstring: 'Place a market or pending order.'"""
     for name in ("trade_place", "trade_modify", "trade_close"):

@@ -41,7 +41,7 @@ class Outlook:
 
     close: float
     typical_move: float
-    usual_range: float  # In nine of ten cases, the price ends within this distance of the last close.
+    usual_range: float  # In nine of ten cases, the price ends within this distance.
     model: BarrierModel
     warning: Optional[str]  # Names a past move so extreme that it only counts in part.
 

@@ -45,8 +45,8 @@ typical_move_pct: 0.257
 forecast:
   method: ensemble
   price: 1.06854
-  lower_price: 1.06437
-  upper_price: 1.07272
+  lower_price: 1.06419
+  upper_price: 1.07291
 ```
 
 | Field | Plain idea |
@@ -60,7 +60,7 @@ forecast:
 | `breakeven_win_rate` | How often the target has to come first, among the trades that reach an exit. Below that, the trades lose money |
 | `prob_tp_first`, `prob_sl_first`, `prob_no_hit` | How often the target comes first, the stop, or neither within the horizon ([more](#what-the-odds-are-worth)) |
 | `typical_move_pct` | How far the price usually moves within the horizon |
-| `forecast` | The price at the end of the horizon, with the range that holds in nine of ten cases. It is information, and the plan does not depend on it |
+| `forecast` | The price at the end of the horizon, with the range that holds in nine of ten cases. It is information, and the plan does not depend on it. The range covers the same time as the odds |
 
 In this example, the target has to come first in 52% of the trades that reach an exit. Without a
 trend it does so in 48% (0.28 of 0.58). The difference is what the trade costs you. To gain, you
@@ -103,8 +103,9 @@ the stop, and then you lose more.
 slippage. From 10% of the amount at risk on
 you get a warning. Above a third there is no order, because hardly any trade can pay that.
 
-**The horizon** ends the plan, but not the order: MetaTrader keeps a position until it reaches its
-stop or its target. If neither has happened by then, closing it is up to you.
+**The horizon** counts whole bars from now on: 12 hourly bars are the next 12 trading hours. It ends
+the plan, but not the order: MetaTrader keeps a position until it reaches its stop or its target. If
+neither has happened by then, closing it is up to you.
 
 ---
 

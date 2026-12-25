@@ -795,6 +795,10 @@ AssumedSlippageBps = Annotated[
         f"Slippage in basis points per fill, charged on entry and exit. Omit it to assume {DEFAULT_SLIPPAGE_BPS:g}."
     )),
 ]
+_FROM_NOW_ON = (
+    "Bars from now on, or from as_of or the fill of a waiting order. Each counts in full: 12 H1 bars are the next 12 trading "
+    "hours, also if the running bar is nearly over."
+)
 # Said about the denoise setting that the barrier tools once had.
 _REAL_PRICES = "real prices. Smoothed ones move less, so TP and SL would look harder to reach than they are"
 _SAME_BAR_POLICY = (
@@ -808,7 +812,7 @@ class ForecastBarrierProbRequest(_PublicForecastRequest):
 
     symbol: str
     timeframe: TimeframeLiteral = "H1"
-    horizon: int = Field(12, ge=1, le=MAX_FORECAST_HORIZON)
+    horizon: int = Field(12, ge=1, le=MAX_FORECAST_HORIZON, description=_FROM_NOW_ON)
     as_of: Optional[str] = None
     start: Optional[str] = None
     end: Optional[str] = None
@@ -927,7 +931,7 @@ class ForecastBarrierOptimizeRequest(_PublicForecastRequest):
     symbol: str
     entry: Optional[BarrierEntry] = Field(None, description=_ENTRY)
     timeframe: TimeframeLiteral = "H1"
-    horizon: int = Field(12, ge=1, le=MAX_FORECAST_HORIZON)
+    horizon: int = Field(12, ge=1, le=MAX_FORECAST_HORIZON, description=_FROM_NOW_ON)
     as_of: Optional[str] = None
     start: Optional[str] = None
     end: Optional[str] = None
@@ -1035,7 +1039,9 @@ def volatility_lookback(lookback: Any, nested: Any) -> int | None:
 class ForecastVolatilityEstimateRequest(_PublicForecastRequest):
     symbol: str
     timeframe: TimeframeLiteral = "H1"
-    horizon: int = Field(12, ge=1, le=MAX_FORECAST_HORIZON)
+    horizon: int = Field(12, ge=1, le=MAX_FORECAST_HORIZON, description=(
+        "Bars to cover from the last complete one on. The first is the running bar, and all of it counts, also what is over."
+    ))
     method: str = Field(
         DEFAULT_VOLATILITY_METHOD,
         description=(

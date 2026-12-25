@@ -15,7 +15,7 @@ from mtdata.utils.minimal_output import format_result_minimal
 from tests._terminal import utc
 from tests.trading._broker import BUY, place
 
-from ._market import H1, as_client, compose
+from ._market import D1, H1, add_bars, as_client, compose
 
 SIDES = [("long", "BUY", 1), ("short", "SELL", -1)]
 
@@ -94,6 +94,21 @@ def test_the_forecast_is_information_with_the_usual_method_and_range(market):
 
     assert forecast["method"] == DEFAULT_FORECAST_METHOD
     assert forecast["lower_price"] < forecast["price"] < forecast["upper_price"]
+
+
+@pytest.mark.parametrize("now", ["2026-12-22 22:10", "2026-12-23 20:30"])
+def test_the_range_covers_the_same_time_as_the_odds(broker, now):
+    """Late in the day, the range of the forecast ended 0.16% away, next to 31% for a stop 0.45% away. It only covered the
+    rest of the running bar, and the odds the next 24 hours."""
+    broker.now = utc(now)
+    add_bars(broker, timeframe=D1, count=500, move=0.005)
+
+    answer = compose(direction="long", timeframe="D1", horizon=1, commission_bps_per_side=0.3, detail="full")
+
+    forecast, reach = answer["forecast"], 1.587 * answer["typical_move_pct"] / 100  # In 90% of all cases.
+    assert forecast["upper_price"] / forecast["price"] - 1 == pytest.approx(reach, rel=0.02)
+    assert 1 - forecast["lower_price"] / forecast["price"] == pytest.approx(reach, rel=0.02)
+    assert not {"lower_price", "upper_price"} & answer["forecast_points"][-1].keys()
 
 
 def test_the_forecast_starts_at_the_price_of_the_plan(market):

@@ -148,7 +148,8 @@ def holding_period(
     less than a week of history, trading is assumed to go on.
     """
     ends, seconds = returns.index.get_level_values("end").to_numpy(dtype=float), TIMEFRAME_SECONDS[timeframe]
-    last, opens = ends[-1], next_openings(ends, horizon, seconds, now=asked_at(histories))
+    now = asked_at(histories)
+    last, opens = ends[-1], next_openings(ends, horizon, seconds, now=now)
     begins = closes = bar_close_epoch(last, timeframe)
     busy = {symbol for symbol, bars in histories.items() if float(bars["time"].iloc[-1]) > last + _DAY}
     if opens is None:
@@ -165,6 +166,8 @@ def holding_period(
         }
     until = format_epoch_utc(closes, timespec="minutes")
     text = f"{horizon} {timeframe} bar{'s' if horizon > 1 else ''}, {format_age_seconds(closes - begins)} until {until}"
+    if now is not None and closes > now:  # The estimate covers all of it, but a part of the first bar may be over.
+        text += f", {format_age_seconds(closes - now)} from now"
 
     notes = []
     if busy:

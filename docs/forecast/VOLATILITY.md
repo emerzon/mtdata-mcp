@@ -22,7 +22,7 @@ mtdata-cli forecast_volatility_estimate EURUSD --timeframe H1 --horizon 12
 ```
 
 `--horizon` counts bars of the chosen timeframe. The first one is the bar that is
-forming now.
+forming now, and all of it counts, also the part that is over.
 
 ---
 

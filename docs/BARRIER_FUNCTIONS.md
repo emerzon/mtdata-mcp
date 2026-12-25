@@ -22,7 +22,7 @@ Beginner walkthrough: [SAMPLE-TRADE.md](SAMPLE-TRADE.md) (one pair). Searching f
 mtdata-cli forecast_barrier_prob EURUSD --timeframe H1 --horizon 12 --direction long --barrier 'kind=tp_sl,unit=pct,take_profit=0.3,stop_loss=0.2' --json
 ```
 
-With `unit=pct`, `0.3` means 0.3%, not 30%. Other units are `pips` for forex, `ticks` (the broker's smallest price step, 0.1 pip on most forex pairs) and `price` for absolute levels. `labels_triple_barrier --barrier` takes the same text, and both accept JSON.
+`--horizon 12` stands for the next 12 trading hours, counted from now on. With `unit=pct`, `0.3` means 0.3%, not 30%. Other units are `pips` for forex, `ticks` (the broker's smallest price step, 0.1 pip on most forex pairs) and `price` for absolute levels. `labels_triple_barrier --barrier` takes the same text, and both accept JSON.
 
 A real answer for 12 hourly bars, slightly shortened:
 

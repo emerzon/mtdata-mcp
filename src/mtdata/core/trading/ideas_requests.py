@@ -41,7 +41,8 @@ class TradeIdeaComposeRequest(BaseModel):
         ge=1,
         le=MAX_FORECAST_HORIZON,
         description=(
-            "Bars that the trade may last. A longer horizon puts stop and target further away, so that costs matter less."
+            "Bars that the trade may last from now on, each in full: 12 H1 bars are the next 12 trading hours. A longer "
+            "horizon puts stop and target further away, so that costs matter less."
         ),
     )
     direction: Literal["auto", "long", "short"] = Field(

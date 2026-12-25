@@ -445,7 +445,11 @@ def _check_order(idea: _Idea, row: Dict[str, Any]) -> None:
 
 
 def _add_forecast(idea: _Idea) -> None:
-    """Add the forecast of the default method. It is information, and the plan does not depend on it."""
+    """Add the forecast of the default method. It is information, and the plan does not depend on it.
+
+    Its first bar is the rest of the running one. The range is therefore that of the plan, which counts whole bars from now
+    on: late in a day, the other one would reach less than half as far as the stop whose odds stand next to it.
+    """
     from ...forecast.requests import ForecastGenerateRequest
     from ..forecast import forecast_generate
 
@@ -456,12 +460,15 @@ def _add_forecast(idea: _Idea) -> None:
         ))
         if answer.get("error"):
             raise ValueError(answer["error"])
-        last = answer["forecast"][-1]
-        idea.shown["forecast"] = {
-            "method": answer["method"], "price": last["value"],
-            **{name: last[name] for name in ("lower_price", "upper_price") if name in last},
-        }
-        idea.details["forecast_points"] = answer["forecast"]
+        price, digits = answer["forecast"][-1]["value"], validation._safe_int_attr(idea.info, "digits", 5)
+        idea.shown["forecast"] = {"method": answer["method"], "price": price, **{
+            name: round(price * math.exp(sign * idea.outlook.usual_range), digits)
+            for name, sign in (("lower_price", -1), ("upper_price", 1))
+        }}
+        idea.details["forecast_points"] = [
+            {name: value for name, value in row.items() if name not in ("lower_price", "upper_price")}
+            for row in answer["forecast"]
+        ]
     except MT5ConnectionError:
         raise
     except Exception as exc:

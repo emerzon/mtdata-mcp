@@ -353,8 +353,7 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "{\"column\":\"close\",\"transform\":\"log\"}."
     ),
     ("forecast_generate", "horizon"): (
-        "Bars to forecast. Counts from the open of the current forming bar "
-        "unless --as-of or a historical range is set."
+        "Bars to forecast. The first is the rest of the running bar, unless --as-of or a historical range is set."
     ),
     ("forecast_generate", "lookback"): (
         "Historical bars to learn from, the newest ones. By default all since --start, or else "
