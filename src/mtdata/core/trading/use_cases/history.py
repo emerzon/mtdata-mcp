@@ -34,7 +34,7 @@ from mtdata.utils.continuation import (
 from mtdata.utils.journal_costs import DEAL_MONEY_FIELDS, deal_net_pnl
 from mtdata.utils.mt5 import MT5ConnectionError
 from mtdata.utils.mt5_enums import deal_entry_action, mt5_enum_code, trade_direction
-from mtdata.utils.time import _format_datetime_second_explicit
+from mtdata.utils.time import _format_datetime_second_explicit, format_datetime_utc
 from mtdata.utils.utils import _utc_epoch_seconds, validate_historical_range
 
 from ....utils.mt5 import broker_now, broker_now_epoch
@@ -567,7 +567,7 @@ def run_trade_history(  # noqa: C901
                     "details": {
                         "resolved_start": f"{from_dt.isoformat()}Z",
                         "resolved_end": f"{to_dt.isoformat()}Z",
-                        "current_time": current_utc.isoformat(),
+                        "current_time": format_datetime_utc(current_utc),
                     },
                     "remediation": "Choose a start datetime at or before the current time.",
                 }

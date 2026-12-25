@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 from .coercion import coerce_cli_scalar
-from .time import as_utc, lies_in_the_future, present
+from .time import as_utc, format_datetime_utc, lies_in_the_future, present
 
 
 def _positive_float_attr(obj: Any, *names: str) -> Optional[float]:
@@ -574,7 +574,7 @@ def validate_historical_range(
             "details": {
                 "resolved_start": f"{start_dt.isoformat()}Z",
                 "resolved_end": f"{end_dt.isoformat()}Z" if end_dt else None,
-                "current_time": now_utc.isoformat(),
+                "current_time": format_datetime_utc(now_utc),
             },
             "remediation": "Choose a start datetime at or before the current time.",
         }
@@ -590,7 +590,7 @@ def validate_historical_range(
                 "details": {
                     "resolved_start": f"{start_dt.isoformat()}Z" if start_dt else None,
                     "resolved_end": f"{end_dt.isoformat()}Z",
-                    "current_time": now_utc.isoformat(),
+                    "current_time": format_datetime_utc(now_utc),
                 },
                 "remediation": "Choose an end datetime at or before the current time.",
             }

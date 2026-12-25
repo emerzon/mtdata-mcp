@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 from mcp.server.fastmcp import FastMCP
 
+from mtdata.bootstrap.settings import mt5_config
 from mtdata.core import _mcp_tools
 from mtdata.core import news as news_tool
 from mtdata.core._mcp_instance import mcp
@@ -207,6 +208,8 @@ def test_json_and_both_texts_say_the_same(monkeypatch, capsys, call):
 @pytest.mark.parametrize("name, arguments", [
     ("market_status", {"symbol": "NOPE", "detail": "full"}),
     ("temporal_analyze", {"symbol": SYMBOL, "offset": -1}),
+    ("data_fetch_candles", {"symbol": SYMBOL, "start": "2099-01-01"}),
+    ("trade_history", {"start": "2024-01-01", "end": "2099-01-01"}),
     ("trade_place", {**CANDIDATE, "volume": 1_000.0, "order_type": "BUY"}),
     ("trade_risk_analyze", {**CANDIDATE, "stop_loss": 1.075, "direction": "long", "entry": 1.07, "sizing": SIZING}),
 ])
@@ -216,6 +219,21 @@ def test_an_error_is_the_same_in_every_form(monkeypatch, capsys, name, arguments
     assert answer.mcp_json["success"] is False
     assert answer.mcp_json.keys() >= {"error", "error_code", "request_id"}
     assert_all_say_the_same(answer)
+
+
+@pytest.mark.parametrize("zone, ending", [("UTC", "Z"), ("Etc/UTC", "Z"), ("Africa/Abidjan", "+00:00"), ("Asia/Tokyo", "+09:00")])
+def test_clocks_are_written_like_all_times_wherever_the_computer_is(monkeypatch, zone, ending):
+    """The other tests see only the time zone of the computer that they run on."""
+    monkeypatch.setattr(mt5_config, "client_tz_name", zone)
+    monkeypatch.setattr(mt5_config, "server_tz_name", zone)
+
+    context = raw_answer("market_status", symbol=SYMBOL, detail="full")["timezone_context"]
+    of_client = raw_answer("market_status", symbol=SYMBOL, timezone_display="local", detail="full")["timezone_context"]["market_now"]
+    exchanges = raw_answer("market_status", timezone_display="server")["markets"]
+
+    clocks = [context["client_now"], context["server_now"], context["market_now"], of_client]
+    clocks += [market[name] for market in exchanges for name in ("display_time", "next_open", "next_close") if name in market]
+    assert [clock for clock in clocks if not re.fullmatch(r"[\d-]{10}T\d\d:\d\d:\d\d" + re.escape(ending), clock)] == []
 
 
 def test_no_tool_is_forgotten():

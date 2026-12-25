@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, Optional, TypeVar, cast
 from zoneinfo import ZoneInfo
 
-from ..utils.time import present
+from ..utils.time import _format_datetime_second_explicit, present
 
 
 def _clean_mt5_source_text(value: Any) -> Optional[str]:
@@ -148,7 +148,7 @@ def _safe_now_iso(tzinfo: Any) -> Optional[str]:
     if tzinfo is None:
         return None
     try:
-        return present().astimezone(tzinfo).isoformat()
+        return _format_datetime_second_explicit(present().astimezone(tzinfo))
     except Exception:
         return None
 

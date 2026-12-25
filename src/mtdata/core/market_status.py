@@ -47,7 +47,12 @@ from ..utils.quote import (
     tick_epoch,
     tick_value,
 )
-from ..utils.time import format_datetime_utc, format_epoch_utc, format_observation_utc
+from ..utils.time import (
+    _format_datetime_second_explicit,
+    format_datetime_utc,
+    format_epoch_utc,
+    format_observation_utc,
+)
 from ._mcp_instance import mcp
 from .mt5_gateway import create_mt5_gateway
 
@@ -164,13 +169,8 @@ def _apply_market_timezone_display(
     target_tz = timezone.utc if display == "utc" else server_tzinfo
     if target_tz is None:
         target_tz = timezone.utc
-    display_time = (
-        format_datetime_utc(now_local)
-        if display == "utc"
-        else now_local.astimezone(target_tz).replace(microsecond=0).isoformat()
-    )
     out["exchange_local_time"] = exchange_local_time
-    out["display_time"] = display_time
+    out["display_time"] = _format_datetime_second_explicit(now_local.astimezone(target_tz))
     out["display_timezone"] = (
         "UTC" if display == "utc" else server_label or "UTC"
     )
@@ -183,11 +183,7 @@ def _apply_market_timezone_display(
         except ValueError:
             continue
         if parsed.tzinfo is not None:
-            out[key] = (
-                format_datetime_utc(parsed)
-                if display == "utc"
-                else parsed.astimezone(target_tz).replace(microsecond=0).isoformat()
-            )
+            out[key] = _format_datetime_second_explicit(parsed.astimezone(target_tz))
     return out
 
 
@@ -567,12 +563,12 @@ def _symbol_market_now(
     if display_mode == "local":
         client_tzinfo, client_label = _runtime_meta_tzinfo(client)
         if client_tzinfo is not None:
-            market_now = now_utc.astimezone(client_tzinfo).replace(microsecond=0).isoformat()
+            market_now = _format_datetime_second_explicit(now_utc.astimezone(client_tzinfo))
             return "client", client_label or "local", market_now
         return "utc", "UTC", format_datetime_utc(now_utc)
     server_tzinfo, server_label = _runtime_meta_tzinfo(server, allow_offset=True)
     if server_tzinfo is not None:
-        market_now = now_utc.astimezone(server_tzinfo).replace(microsecond=0).isoformat()
+        market_now = _format_datetime_second_explicit(now_utc.astimezone(server_tzinfo))
         return "server", server_label or "server", market_now
     return "utc", "UTC", format_datetime_utc(now_utc)
 
