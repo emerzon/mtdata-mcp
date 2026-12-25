@@ -248,6 +248,7 @@ def _assess_order_account_state(
         ready = False
     allowed, basis, _ = assess_new_exposure_allowed(
         broker_trade_allowed=trade_allowed, margin_status=margin_stress.get("status"), execution_ready_strict=ready,
+        trading_enabled=trade_guardrails_config.trading_enabled,
     )
     reasons: Dict[str, str] = {}
     if trade_allowed is False:

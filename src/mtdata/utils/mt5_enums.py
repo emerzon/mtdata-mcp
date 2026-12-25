@@ -68,6 +68,14 @@ def symbol_trade_mode_name(gateway: Any, value: Any) -> Optional[str]:
     return _trade_mode_code_name(gateway, code, prefix, names)
 
 
+_NEW_POSITIONS = {"FULL": "both", "LONGONLY": "long", "SHORTONLY": "short", "CLOSEONLY": "close_only", "DISABLED": "none"}
+
+
+def allowed_direction(gateway: Any, trade_mode: Any) -> Optional[str]:
+    """Which new positions the broker allows: both, long, short, close_only or none. None if it does not say."""
+    return _NEW_POSITIONS.get(symbol_trade_mode_name(gateway, trade_mode))
+
+
 def account_trade_mode_name(value: Any, *, gateway: Any = None) -> Optional[str]:
     """Decode account modes separately from symbol trading permissions."""
     names = ("demo", "contest", "real")

@@ -2,9 +2,11 @@
 
 import pytest
 
-from mtdata.core.trading import trade_get_open, trade_get_pending
+from mtdata.core.trading import trade_account_info, trade_get_open, trade_get_pending
 from mtdata.core.trading.requests import TradeGetOpenRequest, TradeGetPendingRequest
+from tests._terminal import utc
 from tests.trading._broker import BUY, SELL, place, session
+from tests.trading.test_risk_and_broker_rules import analyze
 
 
 def _rows(tool, request):
@@ -48,3 +50,64 @@ def test_the_rows_are_those_of_the_tools_for_positions_and_orders(broker, detail
         assert {key: value for key, value in shown.items() if value != expected.get(key)} == {}
         left_out = {key for key, value in expected.items() if value is not None and key not in shown}
         assert left_out <= {"contract_units", "notional_account", "swap", "net_profit"}
+
+
+@pytest.mark.parametrize("detail", ["compact", "standard", "summary", "full"])
+@pytest.mark.parametrize("mode, direction, blockers", [
+    (4, "both", []), (1, "long", []), (2, "short", []), (3, "close_only", ["symbol_close_only"]),
+    (0, "none", ["symbol_trading_disabled"]),
+])
+def test_the_direction_that_the_broker_allows_is_shown(broker, detail, mode, direction, blockers):
+    """A close-only symbol looked like a market that opens later, and a long-only one like any other."""
+    broker.symbols["EURUSD"].trade_mode = mode
+    answer = session(detail=detail)
+    assert (answer["allowed_direction"], answer["trade_ready"]["blockers"]) == (direction, blockers)
+    assert answer["trade_ready"]["readiness_status"] == ("blocked" if blockers else "ready")
+    if blockers:  # An order gives the same reason.
+        assert place(stop_loss=1.09, dry_run=True)["error_code"] == blockers[0]
+
+
+@pytest.mark.parametrize("detail", ["compact", "standard", "summary", "full"])
+@pytest.mark.parametrize("now, status, reason", [
+    ("2026-12-19 12:00", "weekend_closed", "weekend"), ("2026-12-25 12:00", "holiday_closed", "holiday"),
+])
+def test_a_closed_market_is_named_with_the_reason(broker, detail, now, status, reason):
+    broker.now = utc(now)
+    broker.symbols["EURUSD"].last_quote = utc("2026-12-18 21:59") if reason == "weekend" else utc("2026-12-24 21:59")
+    answer = session(detail=detail)
+    assert (answer["market_status"], answer["market_status_reason"]) == (status, reason)
+    assert f"market_closed_{reason}" in answer["trade_ready"]["blockers"]
+
+
+@pytest.mark.parametrize("settings, blocker", [
+    ({"BLOCKED_SYMBOLS": "EURUSD"}, "symbol_blocked"), ({"ALLOWED_SYMBOLS": "USDJPY"}, "symbol_blocked"),
+    ({"MAX_VOLUME_BY_SYMBOL": "USDJPY:1"}, "symbol_blocked"), ({}, "trading_disabled"),
+])
+@pytest.mark.parametrize("exempt", ["false", "true"])
+def test_settings_that_stop_every_order_stop_the_session_too(broker, limits, monkeypatch, settings, blocker, exempt):
+    """It said ready, and trade_place then refused the order. The switch counts on exempt demo accounts, too."""
+    if blocker == "trading_disabled":
+        monkeypatch.setenv("MTDATA_TRADING_ENABLED", "0")
+    limits(**settings, GUARDRAILS_IGNORE_ON_DEMO=exempt)
+    ready = session()["trade_ready"]
+    counts = exempt == "false" or blocker == "trading_disabled"
+    assert (ready["readiness_status"], ready["blockers"]) == (("blocked", [blocker]) if counts else ("ready", []))
+    assert (place(stop_loss=1.095)["success"] is True) is (ready["blockers"] == [])
+    account = trade_account_info(__cli_raw=True)
+    assert account["new_exposure_allowed"] is (blocker != "trading_disabled")
+    assert [warning["code"] for warning in account.get("warnings", ())] == (
+        ["orders_blocked_by_setting"] if blocker == "trading_disabled" else []
+    )
+
+
+def test_the_largest_volume_by_the_settings_is_shown(broker, limits):
+    limits(MAX_VOLUME="0.5", MAX_VOLUME_BY_SYMBOL="EURUSD:0.2")
+    assert session()["trade_ready"]["max_volume"] == 0.2
+
+
+def test_the_sizing_tool_minds_the_switch_on_exempt_demo_accounts(broker, limits, monkeypatch):
+    """It suggested 0.09 lots, which trade_place refused."""
+    monkeypatch.setenv("MTDATA_TRADING_ENABLED", "0")
+    limits(GUARDRAILS_IGNORE_ON_DEMO="true")
+    sizing = analyze(direction="long", stop_loss=1.09)["position_sizing"]
+    assert sizing["suggested_volume"] == 0.0 and "Trading is disabled" in str(sizing)

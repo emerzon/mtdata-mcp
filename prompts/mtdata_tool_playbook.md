@@ -80,6 +80,10 @@ Apply this parser after every call, before interpreting tool-specific fields.
    do not send that order. A successful live response is still provisional until
    open positions, pending orders, and when necessary history confirm the
    resulting broker state.
+9. **Readiness:** `trade_ready.blockers` in `trade_session_context` has the same
+   codes as a refused order. `allowed_direction` other than `both` limits new
+   positions to one side, or to none. `sl: null` in a row means that this
+   position has no stop.
 
 ## Shared Live-Risk Contract
 

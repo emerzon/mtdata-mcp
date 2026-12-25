@@ -1215,6 +1215,7 @@ def trade_account_info(
             margin_status=margin_stress.get("status"),
             execution_ready_strict=preflight.get("execution_ready_strict"),
             execution_ready_fallback=preflight.get("execution_ready"),
+            trading_enabled=trade_guardrails_config.trading_enabled,
         )
         login = preflight.get("login")
         if login is None:
@@ -1287,7 +1288,7 @@ def trade_account_info(
                 "<symbol> before sending an order."
             )
         payload = _trade_account_payload_for_mode(payload, mode=requested_mode)
-        if trade_guardrails_config.problem:
+        if not trade_guardrails_config.trading_enabled:
             payload["warnings"] = [{
                 "code": "orders_blocked_by_setting",
                 "message": safety.trading_disabled_reason(trade_guardrails_config),

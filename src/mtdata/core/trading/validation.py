@@ -13,9 +13,9 @@ from ...utils.coercion import coerce_finite_float, exact_integer
 from ...utils.coercion import parse_mt5_uint64 as _parse_mt5_uint64
 from ...utils.mt5 import broker_now_epoch
 from ...utils.mt5_enums import (
+    allowed_direction,
     deal_entry_action,
     symbol_filling_modes,
-    symbol_trade_mode_name,
     trade_direction,
 )
 from ...utils.quote import (
@@ -262,25 +262,27 @@ def _validate_volume(
     return vol, None
 
 
-_NEW_POSITIONS = {"FULL": "both", "LONGONLY": "long", "SHORTONLY": "short", "CLOSEONLY": "close_only", "DISABLED": "none"}
 _ORDER_MODE_FLAGS = {"LIMIT": 2, "STOP": 4, "STOP_LIMIT": 8}  # SYMBOL_ORDER_LIMIT and so on; 1 is a market order.
 
 
-def allowed_direction(mt5: Any, symbol_info: Any) -> Optional[str]:
-    """Which new positions the broker allows: both, long, short, close_only or none. None if it does not say."""
-    return _NEW_POSITIONS.get(symbol_trade_mode_name(mt5, getattr(symbol_info, "trade_mode", None)))
+# What a refused order says if the broker allows only this direction, or none.
+DIRECTION_CODES = {
+    "none": "symbol_trading_disabled", "close_only": "symbol_close_only", "long": "symbol_long_only",
+    "short": "symbol_short_only",
+}
 
 
 def direction_problem(mt5: Any, symbol_info: Any, side: str) -> Optional[Tuple[str, str]]:
     """Error code and reason if the broker allows no new position on this side."""
-    allowed, name = allowed_direction(mt5, symbol_info), getattr(symbol_info, "name", "this symbol")
+    allowed = allowed_direction(mt5, getattr(symbol_info, "trade_mode", None))
+    name = getattr(symbol_info, "name", "this symbol")
     if allowed in (None, "both") or allowed == {"BUY": "long", "SELL": "short"}[side]:
         return None
-    return {
-        "none": ("symbol_trading_disabled", f"The broker has switched off trading in {name}."),
-        "close_only": ("symbol_close_only", f"Positions in {name} can only be closed at the moment, not opened."),
-        "long": ("symbol_long_only", f"The broker allows only BUY orders for {name}."),
-        "short": ("symbol_short_only", f"The broker allows only SELL orders for {name}."),
+    return DIRECTION_CODES[allowed], {
+        "none": f"The broker has switched off trading in {name}.",
+        "close_only": f"Positions in {name} can only be closed at the moment, not opened.",
+        "long": f"The broker allows only BUY orders for {name}.",
+        "short": f"The broker allows only SELL orders for {name}.",
     }[allowed]
 
 

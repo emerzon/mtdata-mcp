@@ -8,6 +8,7 @@ from mtdata.shared.execution_logging import run_logged_operation
 from mtdata.shared.output_contract import ensure_common_meta
 from mtdata.shared.runtime_metadata import attach_mt5_source
 
+from ...bootstrap.settings import trade_guardrails_config
 from ...shared.constants import BROKER_VOLUME_UNIT
 from ...utils.coercion import exact_integer
 from ...utils.market_metadata import build_tick_freshness_context
@@ -28,7 +29,8 @@ from .requests import (
     TradeGetPendingRequest,
     TradeSessionContextRequest,
 )
-from .safety import account_number, assess_margin_stress
+from .safety import account_number, assess_margin_stress, resolve_volume_guardrail
+from .validation import DIRECTION_CODES
 
 logger = logging.getLogger(__name__)
 
@@ -186,6 +188,22 @@ def _current_opening_permission(status: Dict[str, Any]) -> Optional[bool]:
     return True
 
 
+def _market_blocker(market: Any, *, quote_is_unusable: bool) -> Optional[str]:
+    """Why nobody can open a position now, by the codes that a refused order gives."""
+    if not isinstance(market, dict) or market.get("error") not in (None, "") or market.get("success", True) is not True:
+        return "market_status_unavailable"
+    permission = _current_opening_permission(market)
+    if permission is not False:
+        return None if permission else "market_opening_status_unknown"
+    direction = market.get("allowed_direction")
+    if direction in ("none", "close_only"):
+        return DIRECTION_CODES[direction]
+    state, reason = str(market.get("status") or market.get("market_status") or ""), market.get("reason")
+    if state in _CLOSED_SESSION_STATES:
+        return f"market_closed_{reason}" if reason in ("weekend", "holiday") else "market_closed"
+    return None if quote_is_unusable else "market_not_open_for_new_positions"
+
+
 def _build_trade_ready(
     account: Any,
     quote: Any,
@@ -193,8 +211,16 @@ def _build_trade_ready(
     *,
     open_positions_available: bool = True,
     pending_orders_available: bool = True,
+    guardrail: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
+    """Tell whether a position can be opened now, and what speaks against it.
+
+    ``guardrail`` is what mtdata's own settings say about the symbol, from resolve_volume_guardrail.
+    """
     blockers: list[str] = []
+    guardrail = guardrail or {}
+    if guardrail.get("blocked"):
+        blockers.append("trading_disabled" if guardrail["binding_rule"] == "trading_disabled" else "symbol_blocked")
     if not open_positions_available:
         blockers.append("open_positions_unavailable")
     if not pending_orders_available:
@@ -216,7 +242,9 @@ def _build_trade_ready(
             blockers.append("account_execution_not_ready")
         elif execution_ready is not True:
             blockers.append("account_execution_unknown")
-        if any(account.get(key) is False for key in ("broker_trade_allowed", "trade_allowed", "new_exposure_allowed")):
+        if "trading_disabled" not in blockers and any(
+            account.get(key) is False for key in ("broker_trade_allowed", "trade_allowed", "new_exposure_allowed")
+        ):
             blockers.append("account_opening_not_allowed")
         for key in ("execution_blockers", "execution_hard_blockers", "execution_soft_blockers"):
             execution_blockers = account.get(key)
@@ -231,29 +259,20 @@ def _build_trade_ready(
         elif margin_stress["status"] == "unknown":
             blockers.append("margin_stress_unknown")
 
+    quote_blocker = None
     if not isinstance(quote, dict) or quote.get("error") not in (None, ""):
-        blockers.append("quote_unavailable")
-    elif quote_blocker := _quote_readiness_blocker(quote):
-        blockers.append(quote_blocker)
-    elif quote.get("data_stale") is not False:
-        blockers.append("quote_freshness_unknown")
-
-    trade_mode_allows_opening = None
-    if (
-        not isinstance(tradability, dict) or tradability.get("error") not in (None, "")
-        or tradability.get("success", True) is not True
-    ):
-        blockers.append("market_status_unavailable")
+        quote_blocker = "quote_unavailable"
     else:
-        trade_mode_allows_opening = tradability.get(
-            "trade_mode_allows_opening",
-            tradability.get("can_open_new_positions"),
-        )
-        permission = _current_opening_permission(tradability)
-        if permission is False:
-            blockers.append("market_not_open_for_new_positions")
-        elif permission is None:
-            blockers.append("market_opening_status_unknown")
+        quote_blocker = _quote_readiness_blocker(quote)
+        if quote_blocker is None and quote.get("data_stale") is not False:
+            quote_blocker = "quote_freshness_unknown"
+    if quote_blocker:
+        blockers.append(quote_blocker)
+
+    if market_blocker := _market_blocker(tradability, quote_is_unusable=quote_blocker is not None):
+        blockers.append(market_blocker)
+    market = tradability if isinstance(tradability, dict) else {}
+    trade_mode_allows_opening = market.get("trade_mode_allows_opening", market.get("can_open_new_positions"))
 
     deduped_blockers = list(dict.fromkeys(blockers))
     result = {
@@ -280,6 +299,8 @@ def _build_trade_ready(
             result["margin_utilization_pct"] = margin_stress["margin_utilization_pct"]
     if margin_level not in (None, ""):
         result["margin_level"] = margin_level
+    if guardrail.get("max_volume") and not guardrail.get("blocked"):
+        result["max_volume"] = guardrail["max_volume"]
     if trade_mode_allows_opening is not None:
         result["trade_mode_allows_opening"] = trade_mode_allows_opening
         result["execution_preconditions_allow_open"] = bool(
@@ -316,6 +337,7 @@ def _trade_session_tradability(symbol: str) -> Dict[str, Any]:
             "is_tradable",
             "can_open_new_positions",
             "trade_mode_allows_opening",
+            "allowed_direction",
             "tick_freshness",
             "tradable_now",
         )
@@ -477,6 +499,7 @@ def _compact_trade_session_context_payload(payload: Dict[str, Any]) -> Dict[str,
             "now_tradable",
             "execution_preconditions_allow_open",
             "trade_mode_allows_opening",
+            "allowed_direction",
             "warnings",
         )
         if payload.get(key) not in (None, "")
@@ -751,6 +774,7 @@ def trade_session_context(request: TradeSessionContextRequest) -> Dict[str, Any]
                 "trade_mode_allows_opening",
                 tradability.get("can_open_new_positions"),
             )
+            payload["allowed_direction"] = tradability.get("allowed_direction")
         if other_positions_count is not None:
             payload["portfolio_positions_count"] = portfolio_positions_count
             payload["other_positions_count"] = other_positions_count
@@ -762,6 +786,7 @@ def trade_session_context(request: TradeSessionContextRequest) -> Dict[str, Any]
                 tradability,
                 open_positions_available=not open_failed,
                 pending_orders_available=not pending_failed,
+                guardrail=resolve_volume_guardrail(trade_guardrails_config, symbol=symbol, account_info=account_res),
             )
             if payload["trade_ready"].get("execution_preconditions_allow_open") is not None:
                 payload["execution_preconditions_allow_open"] = payload["trade_ready"][

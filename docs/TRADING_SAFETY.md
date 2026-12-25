@@ -539,15 +539,21 @@ derivable aliases.
 `execution_ready` is terminal/account enablement only
 (`execution_ready_scope=account_and_terminal_enablement`); it does **not**
 include margin policy. The canonical `new_exposure_allowed` combines broker
-permission, non-critical margin, and strict execution readiness. Use it before
+permission, non-critical margin, strict execution readiness, and mtdata's own
+switch `MTDATA_TRADING_ENABLED`. Use it before
 adding risk. Full detail retains the component aliases and basis diagnostics.
-`trade_session_context` still adds
-symbol/session checks on top of that account gate. Its
-`execution_preconditions_allow_open` flag is that scoped execution gate; it
-does not imply portfolio-risk approval (`trade_ready.portfolio_risk_assessed`
-stays false until a risk tool is run). Compact output reports duplicated gates
-inside `trade_ready` only; full detail retains their root aliases and account
-type booleans. Compact execution-quality and journal results keep metrics,
+
+`trade_session_context` shows one symbol: its quote, your positions and orders in
+it, and in `trade_ready` whether you could open something now. If not,
+`blockers` name the reasons with the codes that a refused order gives, for example
+`market_closed_weekend`, `symbol_close_only`, `symbol_blocked` (by your own
+settings), or `trading_disabled`. `allowed_direction` is what the broker allows
+for this symbol: `both`, `long`, `short`, `close_only`, or `none`. `max_volume` is
+the largest order that your settings allow, if they set a limit. A position or
+order without a stop shows `sl: null`. "Ready" says nothing about the risk of a
+trade; `trade_risk_analyze` does.
+
+Compact execution-quality and journal results keep metrics,
 coverage gaps, low-sample warnings, and other exceptions, but omit static unit
 legends and repeated sample prose.
 

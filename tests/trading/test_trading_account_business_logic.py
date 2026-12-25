@@ -240,6 +240,7 @@ def test_trade_account_info_blocks_actionable_flag_on_critical_margin() -> None:
         "broker_trade_allowed",
         "margin_not_critical",
         "execution_ready_strict",
+        "mtdata_trading_enabled",
     ]
     assert out["execution_ready"] is True
     assert out["execution_ready_scope"] == "account_and_terminal_enablement"

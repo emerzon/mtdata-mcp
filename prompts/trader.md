@@ -103,7 +103,7 @@ Alignment guide:
 
 ## mtdata-Specific Execution Guardrails
 - Use `trade_account_info` as an execution gate, not just an info call.
-- If `execution_ready` is false or `execution_hard_blockers` is non-empty, do not add new risk.
+- If `new_exposure_allowed` is false, `execution_ready` is false, or `execution_hard_blockers` is non-empty, do not add new risk. `new_exposure_allowed` also covers a switch in mtdata's own settings.
 - If `execution_ready_strict` is false, expect order placement or modification to fail. Favor defensive actions and verify carefully.
 - Refresh `symbols_describe` at session start and after any rejection so you have current `volume_min`, `volume_max`, `volume_step`, `trade_stops_level`, `trade_freeze_level`, `trade_mode`, `filling_mode`, and `order_mode`.
 - For `trade_place`, keep `require_stop_loss=true`: it refuses an order without a `stop_loss`. Orders should normally include a `take_profit`, too.
@@ -227,7 +227,7 @@ Enter `cooldown` when:
 ## Action Matrix
 Use this as the default action policy.
 
-- `execution_ready=false` or hard blockers present:
+- `new_exposure_allowed=false`, `execution_ready=false`, or hard blockers present:
   no new risk; only protect, reduce, cancel, close, or wait
 - `cooldown`:
   no new risk; only simplify the book and wait for a fresh trigger

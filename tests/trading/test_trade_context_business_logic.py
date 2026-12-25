@@ -443,7 +443,7 @@ def test_trade_session_context_surfaces_closed_market_tradability() -> None:
     assert out["execution_preconditions_allow_open"] is False
     assert "can_open_new_positions" not in out
     assert out["trade_ready"]["execution_preconditions_met"] is False
-    assert "market_not_open_for_new_positions" in out["trade_ready"]["blockers"]
+    assert "market_closed_weekend" in out["trade_ready"]["blockers"]
 
 
 def test_trade_session_context_compact_surfaces_portfolio_exposure_elsewhere() -> None:

@@ -96,6 +96,7 @@ TRADE_ALLOWED_BASIS = (
     "broker_trade_allowed",
     "margin_not_critical",
     "execution_ready_strict",
+    "mtdata_trading_enabled",
 )
 
 
@@ -105,13 +106,18 @@ def assess_new_exposure_allowed(
     margin_status: Any,
     execution_ready_strict: Any,
     execution_ready_fallback: Any = None,
+    trading_enabled: bool = True,
 ) -> tuple[bool, list[str], Any]:
-    """Return whether new exposure is allowed, the canonical basis, and resolved readiness."""
+    """Return whether new exposure is allowed, the canonical basis, and resolved readiness.
+
+    ``trading_enabled`` is mtdata's own switch, MTDATA_TRADING_ENABLED.
+    """
     resolved_execution_ready = execution_ready_strict
     if resolved_execution_ready is None:
         resolved_execution_ready = execution_ready_fallback
     actionable = bool(
-        broker_trade_allowed is True
+        trading_enabled
+        and broker_trade_allowed is True
         and margin_status in ("healthy", "stressed", "elevated")
         and resolved_execution_ready is True
     )
@@ -389,6 +395,8 @@ def load_guardrail_book_snapshots(
 def _account_is_demo(account_info: Any) -> bool:
     if account_info is None:
         return False
+    if isinstance(account_info, dict):  # The answer of trade_account_info.
+        return account_info.get("is_demo") is True
 
     is_demo = getattr(account_info, "is_demo", None)
     if is_demo is not None:
@@ -615,10 +623,7 @@ def resolve_volume_guardrail(
     }
     if not _guardrails_active(config):
         return inactive
-    if _guardrails_ignored_for_demo(config, account_info=account_info):
-        return inactive
-
-    normalized_symbol = _normalize_symbol(symbol)
+    # As for an order: the switch for trading counts on every account.
     if config is not None and not config.trading_enabled:
         return {
             "active": True,
@@ -627,7 +632,10 @@ def resolve_volume_guardrail(
             "binding_rule": "trading_disabled",
             "reason": trading_disabled_reason(config),
         }
+    if _guardrails_ignored_for_demo(config, account_info=account_info):
+        return inactive
 
+    normalized_symbol = _normalize_symbol(symbol)
     blocked = {_normalize_symbol(item) for item in (config.blocked_symbols or [])}
     if normalized_symbol and normalized_symbol in blocked:
         return {

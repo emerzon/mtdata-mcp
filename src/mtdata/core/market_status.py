@@ -40,7 +40,7 @@ from ..utils.mt5 import (
     ensure_mt5_connection_or_raise,
     resolve_broker_symbol_name,
 )
-from ..utils.mt5_enums import decode_mt5_enum_label, symbol_trade_mode_name
+from ..utils.mt5_enums import allowed_direction, decode_mt5_enum_label
 from ..utils.quote import (
     enforce_quote_execution_readiness,
     resolve_quote_tick,
@@ -284,24 +284,17 @@ def _get_upcoming_holidays(
 
 
 def _symbol_trade_mode_status(gateway: Any, trade_mode: Any) -> Dict[str, Any]:
-    modes = {
-        "DISABLED": ("disabled", False, False, "none"),
-        "CLOSEONLY": ("close_only", False, True, "close_only"),
-        "LONGONLY": ("long_only", True, True, "long"),
-        "SHORTONLY": ("short_only", True, True, "short"),
-        "FULL": ("tradable", True, True, "both"),
-    }
-    name = symbol_trade_mode_name(gateway, trade_mode)
-    label = decode_mt5_enum_label(gateway, trade_mode, prefix="SYMBOL_TRADE_MODE_")
-    status, can_open, is_tradable, allowed_direction = modes.get(name, ("unknown", None, None, None))
-
+    direction = allowed_direction(gateway, trade_mode)
+    status = {
+        "both": "tradable", "long": "long_only", "short": "short_only", "close_only": "close_only", "none": "disabled",
+    }.get(direction, "unknown")
     return {
         "trade_mode": trade_mode,
-        "trade_mode_label": label,
+        "trade_mode_label": decode_mt5_enum_label(gateway, trade_mode, prefix="SYMBOL_TRADE_MODE_"),
         "status": status,
-        "can_open_new_positions": can_open,
-        "is_tradable": is_tradable,
-        "allowed_direction": allowed_direction,
+        "can_open_new_positions": None if direction is None else direction in ("both", "long", "short"),
+        "is_tradable": None if direction is None else direction != "none",
+        "allowed_direction": direction,
     }
 
 
