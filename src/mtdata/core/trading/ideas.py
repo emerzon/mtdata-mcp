@@ -436,7 +436,8 @@ def _check_order(idea: _Idea, row: Dict[str, Any]) -> None:
     else:
         idea.shown["preview"] = {"preview_ok": False}
         idea.refuse_order(preview)
-    idea.details["preview"] = preview
+    # Its message says how to send the order by the same call. This tool never sends one, and `order` has the arguments.
+    idea.details["preview"] = {name: value for name, value in preview.items() if name != "message"}
 
 
 def _add_forecast(idea: _Idea) -> None:

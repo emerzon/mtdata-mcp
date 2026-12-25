@@ -245,6 +245,8 @@ def test_full_detail_shows_what_the_plan_rests_on(market):
         "quote", "data_as_of", "bars_used", "execution_costs", "sizing", "preview", "forecast_points",
     }
     assert full["preview"]["preview_ok"] is True
+    # "Repeat the call with --dry-run false to send it." This tool has no such switch.
+    assert "dry-run" not in str(full)
     assert len(full["forecast_points"]) == 12
 
 
