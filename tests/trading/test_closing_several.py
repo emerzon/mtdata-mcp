@@ -248,6 +248,14 @@ def test_an_order_that_was_filled_is_not_just_missing(monkeypatch, netting, mome
         assert f"({'BUY 0.4 EURUSD' if netting else 'BUY 0.3 EURUSD'}) is open" in answer["error"]
 
 
+def test_a_cancel_at_the_moment_of_the_fill_names_the_new_position(broker, waiting):
+    """'Not cancelled, wait until the price has moved', and 0.3 s later there was a position that nobody expected."""
+    broker.fill(waiting[0], takes=0.3)
+    answer = close(target="pending", ticket=waiting[0])
+    assert (answer["success"], answer["result"], answer["error_code"]) == (False, "filled", "order_already_filled")
+    assert f"position {waiting[0]} (BUY 0.1 EURUSD) is open" in answer["error"]
+
+
 def test_a_refused_cancel_says_why(broker, waiting):
     broker.refuses = lambda request: broker.TRADE_RETCODE_FROZEN if request["order"] == waiting[0] else 0
     answer = close(target="pending", **EVERYTHING)

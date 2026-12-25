@@ -37,8 +37,9 @@ from .use_cases.common import _sort_close_positions, _trade_row_to_dict, open_re
 logger = logging.getLogger(__name__)
 
 _TINY = 1e-9  # Volumes are no closer to each other than this unless they are equal.
-# These refusals pass after a moment: no quotes, too many requests, and a request that is still being processed.
-_BUSY = {10021, 10024, 10028}
+# These refusals pass after a moment: no quotes, too many requests, a request that is still being processed, and an order
+# that is just being filled or a position at its stop. That takes the broker 0.3 to 0.5 s.
+_BUSY = {10021, 10024, 10028, 10029}
 _MOST_TRIES = 5
 # Seconds to wait because of them. Clients give up after a minute or so. Orders and positions have as much each: a broker
 # that is busy with many cancelled orders must not keep the positions open.

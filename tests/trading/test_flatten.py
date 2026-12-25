@@ -37,6 +37,15 @@ def test_an_order_that_is_filled_while_everything_is_closed_does_not_stay_open(b
     assert not broker.book and not broker.orders
 
 
+def test_an_order_that_the_broker_is_just_filling_is_closed_as_a_position(broker):
+    """A real broker needs 0.3 s for a fill, and refuses to cancel the order in this time. Its position stayed open."""
+    broker.open(BUY, 0.1)
+    broker.fill(wait_for(broker), takes=0.3)
+    answer = close(**EVERYTHING)
+    assert (answer["success"], answer["closed_count"], answer["cancelled_count"]) == (True, 2, 0), answer
+    assert not broker.book and not broker.orders
+
+
 @pytest.mark.parametrize("what", ["position", "order"])
 def test_what_another_program_opens_in_the_meantime_has_to_go_as_well(broker, what):
     broker.open(BUY, 0.1)
