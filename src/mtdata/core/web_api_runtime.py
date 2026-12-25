@@ -162,9 +162,13 @@ def _error_response(
 
 
 @asynccontextmanager
-async def _check_loop(_app: FastAPI) -> AsyncIterator[None]:
+async def _get_ready(_app: FastAPI) -> AsyncIterator[None]:
+    from .web_api_tools import ensure_tools_bootstrapped
+
     if warning := server_loop_warning(asyncio.get_running_loop()):
         logger.warning(warning)
+    # Errors of all routes give advice on arguments, and only the tools know their names.
+    await run_in_threadpool(ensure_tools_bootstrapped)
     yield
 
 
@@ -175,7 +179,7 @@ def create_web_api_app(settings: WebApiRuntimeSettings | None = None) -> FastAPI
         title="mtdata-webui",
         version=package_version(),
         default_response_class=SafeJSONResponse,
-        lifespan=_check_loop,
+        lifespan=_get_ready,
     )
 
     @app.exception_handler(StarletteHTTPException)
