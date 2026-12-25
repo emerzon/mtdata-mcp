@@ -324,3 +324,25 @@ def test_the_other_spelling_of_cancelled_counts_too(broker):
     broker.happen(5, lambda: broker.old_orders.append(broker.old_orders.pop()._replace(state="ORDER_STATE_CANCELLED")))
 
     assert broker.watch("order_cancelled")["status"] == "matched"
+
+
+@pytest.mark.parametrize("change", [
+    lambda broker: broker.close(600, after=5.2, reason="SL"), lambda broker: broker.close(600, after=5.2, volume=0.4),
+    lambda broker: broker.trade(701, after=5.2),
+])
+def test_a_market_order_on_its_way_is_no_order_that_waits(broker, change):
+    """The terminal lists it until the broker has carried it out. The one behind a stop passed for a new order to sell."""
+    broker.path("EURUSD", {0: 1.1})
+    broker.position(600, sl=1.0999)
+    change(broker)
+
+    answer = broker.watch("order_created", {"type": "pending_near_fill", "distance": 0.01}, seconds=10)
+
+    assert answer["error_code"] == "wait_event_timeout"
+
+
+def test_the_rest_of_a_market_order_waits_for_a_price(broker):
+    broker.path("EURUSD", {0: 1.1})
+    broker.order(700, "BUY", volume=1.0, volume_current=0.4, price=1.1001, state=broker.ORDER_STATE_PARTIAL)
+
+    assert broker.watch({"type": "pending_near_fill", "distance": 0.0001})["order_ticket"] == 700

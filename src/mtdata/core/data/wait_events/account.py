@@ -214,10 +214,9 @@ class AccountNews:
     def _order_events(self, deals: List[Any], past_orders: List[Any], orders: List[Any]) -> List[Event]:
         # An old order can also end between the first two reads. Only its age shows that it is not a new one.
         oldest = self._started.timestamp() - PC_CLOCK_WARNING_SECONDS
-        created = [row for row in orders if row.ticket not in self._orders]
-        created += [
-            row for row in past_orders
-            if row.ticket not in self._orders and (_moment(row, "time_setup") or 0.0) >= oldest
+        created = [
+            row for row in (*orders, *(row for row in past_orders if (_moment(row, "time_setup") or 0.0) >= oldest))
+            if row.ticket not in self._orders and self._waits_for_a_price(row)
         ]
         self._orders.update((row.ticket, row) for row in (*past_orders, *orders))
         events = [self._order_event("order_created", row, _moment(row, "time_setup")) for row in created]
@@ -237,12 +236,15 @@ class AccountNews:
                 return state
         return None
 
+    def _waits_for_a_price(self, order: Any) -> bool:
+        """Tell pending orders from market orders. A stop loss closes a position with one of those."""
+        return self._type_name(order).endswith(("_LIMIT", "_STOP"))
+
     def _fill_events(self, deals: List[Any], orders: List[Any]) -> List[Event]:
         """Tell which orders are filled completely. A pending order can also close or turn a position."""
         for deal in deals:
-            # A stop loss closes a position with a market order of its own, and nobody waits for that one.
             order = self._orders.get(deal.order)
-            is_awaited = deal.order in self._watched or order and self._type_name(order).endswith(("_LIMIT", "_STOP"))
+            is_awaited = deal.order in self._watched or order and self._waits_for_a_price(order)
             if is_awaited or deal_entry_action(deal.entry) == "open":
                 self._fills.setdefault(deal.order, []).append(deal)
                 self._filled[deal.order] = _volume(self._filled.get(deal.order, 0.0) + deal.volume)

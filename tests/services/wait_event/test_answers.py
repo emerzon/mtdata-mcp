@@ -63,11 +63,11 @@ def test_the_wait_of_every_prompt_names_a_stop(broker, name):
     """MetaTrader closes the position with an order of its own. The supervisor was told of a new order to sell."""
     text = (Path(__file__).parents[3] / f"prompts/{name}.md").read_text(encoding="utf-8")
     watchers, _ = json.JSONDecoder().raw_decode(text, text.index("watch_for=") + len("watch_for="))
-    broker.close(600, after=5, reason="SL")
+    broker.close(600, after=5.2, reason="SL")
 
     answer = broker.ask(timeframe="M5", watch_for=watchers)
 
-    assert (answer["event"], answer["reason"], broker.passed) == ("position_closed", "stop_loss", 5.0)
+    assert (answer["event"], answer["reason"], broker.passed) == ("position_closed", "stop_loss", 5.5)
 
 
 def test_a_wait_without_an_event_says_how_long_it_was_and_what_to_do(broker):

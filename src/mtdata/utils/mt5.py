@@ -233,7 +233,20 @@ class MT5Adapter:
         return self._read_open("positions_get", kwargs)
 
     def orders_get(self, **kwargs):
-        return self._read_open("orders_get", kwargs)
+        """Read the orders that wait for a price.
+
+        The terminal also lists a market order until the broker has carried it out, such as the one behind a stop. Of these
+        only the rest of a partly filled one waits.
+        """
+        rows = self._read_open("orders_get", kwargs)
+        if not isinstance(rows, (list, tuple)):
+            return rows
+        module = self._module()
+        at_once = [getattr(module, f"ORDER_TYPE_{name}", number) for name, number in (("BUY", 0), ("SELL", 1), ("CLOSE_BY", 8))]
+        partial = getattr(module, "ORDER_STATE_PARTIAL", 3)
+        return type(rows)(
+            row for row in rows if getattr(row, "type", None) not in at_once or getattr(row, "state", None) == partial
+        )
 
     def _history_get(self, method_name, window, kwargs):
         """Query past deals or orders between two times. No rows means that nothing happened there.

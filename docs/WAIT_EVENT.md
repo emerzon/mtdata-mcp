@@ -222,6 +222,8 @@ want to be woken only now and then.
   enough for you to act: with 0, the stop is hit before you hear of it.
 - With a `position_ticket` or an `order_ticket`, these two need no symbol.
 - If something was true already, `status` is `already_satisfied` instead of `matched`.
+- `order_created` is a new pending order. Market orders do not count, and neither does the
+  order with which MetaTrader closes a position at its stop or target.
 - `order_filled` means that all of the order is filled. A pending order that closes or
   turns a position counts, too. A stop loss or a take profit does not: that is `sl_hit`
   or `tp_hit`.
