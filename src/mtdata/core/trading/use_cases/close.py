@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import math
+from contextlib import suppress
 from typing import Any, Dict, List, Optional
 
 from mtdata.bootstrap.settings import trade_guardrails_config
 from mtdata.core.trading import closing, comments, validation
-from mtdata.core.trading.book import EndCall, HistoryLookup, unknown_side
+from mtdata.core.trading.book import EndCall, HistoryLookup, in_words, unknown_side
 from mtdata.core.trading.closing import Run, Scope, Target
 from mtdata.core.trading.common import terminal_problem
 from mtdata.core.trading.gateway import create_trading_gateway, trading_connection_error
@@ -138,6 +139,7 @@ def _preview(
     everything = [row for rows in found.values() for row in rows]
     if request.ticket is None and everything and not request.confirm_close_all:
         answer["required_confirmation"] = _CONFIRM
+    _warn_of_waiting_orders(notes, mt5, request, scope)
     _warn_of_others(notes, request, everything)
     _note_comment(notes, request, found.get("positions", []), full)
     if everything:
@@ -247,6 +249,31 @@ def _warn_of_others(notes: Dict[str, Any], request: TradeCloseRequest, rows: Lis
     ))
 
 
+def _warn_of_new_positions(notes: Dict[str, Any], mt5: Any, scope: Scope, targets: List[Target]) -> None:
+    """Name what was opened while the others were closed. It stays open, because nobody has confirmed to close it."""
+    if scope.pnl != "all":  # What turns into a profit or loss meanwhile is not new.
+        return
+    known = {target.row.ticket for target in targets}
+    with suppress(EndCall):
+        new = [row for row in closing.select(mt5, "positions", scope) if row.ticket not in known]
+        if new:
+            _add_warning(notes, "opened_meanwhile", (
+                f"Opened during this close, and still open: {', '.join(in_words(mt5, 'positions', row) for row in new)}."
+            ))
+
+
+def _warn_of_waiting_orders(notes: Dict[str, Any], mt5: Any, request: TradeCloseRequest, scope: Scope) -> None:
+    """Orders that go on waiting can open positions again, which may surprise whoever has just closed all of them."""
+    if request.target != "positions" or request.ticket is not None or scope.pnl != "all":
+        return
+    with suppress(EndCall):
+        if count := len(closing.select(mt5, "orders", scope)):
+            _add_warning(notes, "orders_still_waiting", (
+                f"Matching pending orders that go on waiting: {count}. They can open positions again. --target all_exposure "
+                "cancels them, too."
+            ))
+
+
 def _note_comment(notes: Dict[str, Any], request: TradeCloseRequest, positions: List[Any], full: bool) -> None:
     """Say how the comment of the closing deals reads if it is not the one that was asked for."""
     if request.target == "pending" and str(request.comment or "").strip():
@@ -275,8 +302,12 @@ def _live(mt5: Any, request: TradeCloseRequest, scope: Scope, history: Optional[
     kind = "orders" if request.target == "pending" else "positions"
     rows = closing.select(mt5, kind, scope, ticket=request.ticket, priority=request.close_priority, history=history)
     if not rows:
-        return {"success": True, "no_action": True, "message": _nothing_matches([kind])}
+        _warn_of_waiting_orders(notes, mt5, request, scope)
+        return {"success": True, "no_action": True, "message": _nothing_matches([kind]), **notes}
     targets = _act(mt5, kind, rows, request, scope, run)
+    if kind == "positions" and request.ticket is None:
+        _warn_of_new_positions(notes, mt5, scope, targets)
+    _warn_of_waiting_orders(notes, mt5, request, scope)
     _warn_of_others(notes, request, rows)
     _note_comment(notes, request, rows if kind == "positions" else [], full)
     if request.ticket is not None:

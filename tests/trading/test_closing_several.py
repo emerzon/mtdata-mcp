@@ -298,6 +298,38 @@ def test_a_scope_that_reaches_the_trades_of_others_says_so(broker, waiting):
         assert "2 of 5 do not have mtdata's own magic number 234000" in str(answer["warnings"])
 
 
+@pytest.mark.parametrize("who", ["a waiting order", "another program"])
+def test_a_position_that_was_opened_during_the_close_is_named(broker, three, who):
+    """success=true meant that nothing is open any more, and a new position of the same strategy was open."""
+    ticket = place(order_type="BUY_LIMIT", price=1.09, stop_loss=1.08, volume=0.2)["order"]
+
+    def first(request):
+        if who == "a waiting order":
+            broker.fill(ticket)
+        else:
+            broker.open(BUY, 0.2, ticket=ticket)
+            broker.open(BUY, 5.0, magic=7)  # not of this scope
+        return broker.execute(request)
+
+    broker.replies = [first]
+    answer = close(magic=234000, confirm_close_all=True)
+    assert (answer["success"], answer["closed_count"]) == (True, 3) and codes(answer)[0] == "opened_meanwhile"
+    assert f"position {ticket} (BUY 0.2 EURUSD)" in answer["warnings"][0]["message"] and "5" not in answer["warnings"][0]["message"]
+
+
+@pytest.mark.parametrize("scope, count", [({"symbol": "EURUSD"}, 2), ({"magic": 234000}, 2), ({"magic": 7}, 0),
+                                          ({"symbol": "EURUSD", "pnl_filter": "profit"}, 0), ({"ticket": 1003}, 0)])
+def test_orders_that_go_on_waiting_are_named_before_and_after_a_close(broker, waiting, scope, count):
+    broker.open(BUY, 0.1, ticket=1003)
+    for dry_run in (True, False):
+        answer = close(confirm_close_all=True, dry_run=dry_run, **scope)
+        assert codes(answer) == ["orders_still_waiting"] * bool(count), answer
+        if count:
+            text = answer["warnings"][0]["message"]
+            assert "go on waiting: 2." in text and "--target all_exposure" in text
+    assert len(broker.orders) == 2
+
+
 @pytest.mark.parametrize("scope", [{"magic": 777}, {"symbol": "EURUSD"}, {"ticket": 1001}])
 def test_there_is_no_such_warning_where_it_would_be_noise(broker, scope):
     broker.open(BUY, 0.1, magic=777 if "symbol" not in scope else 234000)
