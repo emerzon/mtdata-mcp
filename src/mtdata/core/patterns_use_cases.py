@@ -138,14 +138,15 @@ def load_bars(
     notes = list(df.attrs.get("warnings") or [])
     if since is not None:
         earlier = int((df["time"] < since.timestamp()).sum())
-        if earlier < first and asked is None:
+        if whole_period or earlier >= first:
+            first = earlier
+        elif asked:
+            notes.append(f"Only the last {asked} bars since {request.start} are searched, because of lookback.")
+        else:
             raise PatternsError(
                 f"The period has more than {MAX_LOOKBACK:,} {timeframe} bars, the most that are searched at once. "
                 "Use a shorter period or a longer timeframe."
             )
-        if earlier < first:
-            notes.append(f"Only the last {asked} bars since {request.start} are searched, because of lookback.")
-        first = max(first, earlier)
     if first >= len(df):
         raise NoHistory(f"No closed {timeframe} bars for {symbol} in the requested time range.")
     if asked and not first and len(df) < asked:

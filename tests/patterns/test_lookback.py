@@ -59,6 +59,14 @@ def test_a_period_with_too_many_bars_is_refused_before_all_of_them_are_loaded(ma
     assert [rows for _, rows in market.reads] == [20_301]
 
 
+def test_bars_of_the_period_that_arrive_with_the_earlier_ones_belong_to_it(market):
+    """The terminal answers from its own files first and loads what is missing meanwhile."""
+    market = market(NOW, ("H1", 60))
+    market.copy_rates_range = lambda *args: type(market).copy_rates_range(market, *args)[10:]
+
+    assert market.detect(timeframe="H1", start="2026-12-14")["first_bar"] == "2026-12-14T00:00Z"
+
+
 def test_a_long_period_with_few_bars_is_searched_as_a_whole(market):
     """A stock trades 33 hours a week, so the calendar alone does not tell how many bars there are."""
     answer = market(NOW, ("M5", 100), symbol="TSLA.NAS").detect(timeframe="M5", start="2026-10-01")

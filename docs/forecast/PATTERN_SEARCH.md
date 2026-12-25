@@ -259,7 +259,8 @@ mtdata-cli patterns_detect EURUSD --timeframe H1 --mode classic --lookback 1000 
 [stock-pattern](../SETUP.md#5-manual-stock-pattern-installation), `--engine stock_pattern` searches with it, and
 `--ensemble true` with both. `source_engines` then names who found a pattern, and those that both found come first.
 Do not expect much more: in 176 searches the library found 72 trend lines and seven other shapes. Its rows have no
-prices. `--detail full` shows what it reports, under `details`.
+prices. `--detail full` shows what it reports, under `details`. If you also use `--denoise`, those numbers come from the
+smoothed prices.
 
 ### Harmonic Patterns
 
