@@ -76,6 +76,7 @@ def test_the_answer_to_a_repeated_change_and_close_says_how_the_position_is_now(
 
 def test_the_first_request_has_a_time_of_the_broker(monkeypatch):
     """With a PC clock that was slow, the order had been sent before anything that the history shows."""
+    keys.shared_store().clear()  # The fixture does this for all others, but its broker has a right clock.
     broker = Broker(pc_error=-600.0).add().install(monkeypatch)
     first = place(**ORDER)
     broker.wait(30)

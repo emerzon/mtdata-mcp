@@ -159,7 +159,7 @@ def test_sqlite_store_reserves_atomically_across_workers(tmp_path):
     for thread in threads:
         thread.start()
     for thread in threads:
-        thread.join(timeout=2.0)
+        thread.join(timeout=30.0)  # A busy disk needs time. The store itself waits up to ten seconds for another writer.
 
     assert sum(result is None for result in results) == 1
     duplicate = next(result for result in results if result is not None)
