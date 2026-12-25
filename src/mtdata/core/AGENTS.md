@@ -56,7 +56,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `trading/risk.py` | 110 | Risk calculations |
 | `trading/validation.py` | 851 | Input validation |
 | `trading/gateway.py` | 160 | MT5 trade API wrapper |
-| `trading/account.py` | 1353 | Account info queries |
+| `trading/account.py` | 1356 | Account info queries |
 | `trading/common.py` | 366 | Shared trading types |
 | `trading/comments.py` | 155 | Order comment encoding |
 | `trading/time.py` | 372 | Trading time helpers |
@@ -137,6 +137,10 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
   clients. Say what it does, what it returns, and whether it only previews. Texts of parameters come from the request
   model or `param_help.py`, are published whole, and may have 400 characters at most. `scripts/schema_evaluate.py`
   refuses longer ones, shell forms, and values that the tool does not accept.
+- **Trading commands start without the libraries for analysis** (SciPy, statsmodels, the loader of candles), so that no
+  order waits for them, and positions can be closed if one is broken. Import those where they are used.
+- **Error codes decide the exit status of a command**: 2 if the request is wrong and would fail again, 1 for anything
+  else, by the rule in `../shared/error_envelope.py`. A test asks about each new code that sounds like a wrong request.
 - **A new tool** needs a category in `../shared/tool_categories.py`, and a place in `../shared/tool_policy.py` if it
   changes anything.
 

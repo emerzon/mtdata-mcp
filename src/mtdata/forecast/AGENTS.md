@@ -16,7 +16,7 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 | `forecast_methods.py` | 210 | Method dispatch helpers |
 | `forecast.py` | 183 | High-level forecast convenience functions |
 | `use_cases/` | — | Forecast use-case orchestration (`compact`, `generate`, `barriers`, `barrier_answers`, `sktime_index`) |
-| `requests.py` | 1037 | Forecast request models |
+| `requests.py` | 1045 | Forecast request models |
 
 ### Method Registry
 

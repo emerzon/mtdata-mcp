@@ -263,7 +263,7 @@ distinguish failures within an exit-code class.
 
 Trading dry-runs with a top-level or nested `preview_ok=false` print the retained
 preview body and exit `1`, or `2` if the request itself was wrong, such as
-`trade_close` without a scope. Most execution previews also return
+`trade_place` without a stop or `trade_close` without a scope. Most execution previews also return
 `success=false`; `trade_idea_compose` may retain `success=true` when composition
 succeeded but its nested execution preview was blocked. Eligible previews
 return `preview_ok=true` and exit `0`. Always inspect `blockers` before live use.
