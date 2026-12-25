@@ -41,7 +41,7 @@ from mtdata.shared.execution_logging import (
 )
 from mtdata.shared.market_units import account_currency_notional, price_delta_ticks
 from mtdata.utils.barriers import normalize_trade_direction
-from mtdata.utils.coercion import exact_integer
+from mtdata.utils.coercion import exact_integer, round_significant
 from mtdata.utils.mt5 import MT5ConnectionError, money_digits
 from mtdata.utils.quote import positive_quote_value, resolve_quote_tick, tick_value
 from mtdata.utils.time import bar_close_epoch, format_epoch_utc
@@ -342,7 +342,9 @@ def _build_trade_evaluation(
     sym_info: Any = None,
     entry_source: str | None = None,
     gateway: Any = None,
+    commission: Optional[float] = None,
 ) -> Dict[str, Any]:
+    """Check the levels of a trade and value one lot of it. ``commission`` is what one lot pays for opening and closing."""
     direction_norm, direction_error, direction_source = _resolve_trade_risk_direction(
         direction=direction,
         entry=float(entry),
@@ -410,8 +412,10 @@ def _build_trade_evaluation(
         out["sl_distance_ticks"] = round(sl_distance_ticks, 4)
         if math.isfinite(risk_tick_value) and risk_tick_value > 0:
             out["risk_tick_value"] = round(risk_tick_value, 8)
-            risk_per_lot = sl_distance_ticks * risk_tick_value
+            risk_per_lot = sl_distance_ticks * risk_tick_value + (commission or 0.0)
             out["risk_per_lot"] = round(risk_per_lot, 2)
+            out["commission_per_lot"] = None if commission is None else round_significant(commission, 4)
+            out["commission_source"] = "none_found" if commission is None else "account_deals"
     elif sym_info is not None:
         out["tick_metadata_warning"] = "Symbol tick size is unavailable or invalid."
 
@@ -428,16 +432,13 @@ def _build_trade_evaluation(
             tp_distance_ticks = tp_distance / tick_size
             out["tp_distance_ticks"] = round(tp_distance_ticks, 4)
             if math.isfinite(reward_tick_value) and reward_tick_value > 0:
-                reward_per_lot = tp_distance_ticks * reward_tick_value
+                reward_per_lot = tp_distance_ticks * reward_tick_value - (commission or 0.0)
                 out["reward_tick_value"] = round(reward_tick_value, 8)
                 out["reward_per_lot"] = round(reward_per_lot, 2)
                 if risk_per_lot is not None and risk_per_lot > 0.0:
                     out["reward_risk_ratio"] = round(
                         reward_per_lot / risk_per_lot,
                         4,
-                    )
-                    out["reward_risk_ratio_basis"] = (
-                        "profit_tick_value_over_loss_tick_value"
                     )
         elif sl_distance > 0:
             out["reward_risk_ratio"] = round(tp_distance / sl_distance, 4)
@@ -450,6 +451,7 @@ def _build_trade_evaluation(
             "sl_distance_ticks": "ticks",
             "risk_tick_value": "account_currency_per_tick_per_lot",
             "risk_per_lot": "account_currency_per_lot",
+            "commission_per_lot": "account_currency_per_lot_opened_and_closed",
             "tp_distance_price": "price",
             "tp_distance_pct": "percent",
             "tp_distance_ticks": "ticks",
@@ -2045,6 +2047,13 @@ def run_trade_risk_analyze(  # noqa: C901
                 and request.entry is not None
                 and request.stop_loss is not None
             ):
+                from mtdata.analytics.trade_costs import (  # Loading it takes a while.
+                    round_trip_commission,
+                )
+
+                commission = round_trip_commission(
+                    account, request.symbol, candidate_symbol_info, float(request.entry), gateway,
+                )
                 result["trade_evaluation"] = _build_trade_evaluation(
                     gateway=gateway,
                     symbol=request.symbol,
@@ -2056,6 +2065,7 @@ def run_trade_risk_analyze(  # noqa: C901
                     else None,
                     sym_info=candidate_symbol_info,
                     entry_source=entry_source,
+                    commission=commission,
                 )
                 if candidate_symbol_info is not None and result["trade_evaluation"]["status"] == "valid":
                     quote = live_quote_context if str(entry_source or "").startswith("live_tick") else None
@@ -2063,6 +2073,11 @@ def run_trade_risk_analyze(  # noqa: C901
                     if refused:
                         result["position_sizing_error"] = refused
                         return result
+                    if commission is None:
+                        result.setdefault("warnings", []).append({"code": "commission_unavailable", "message": (
+                            "No commission is counted, because this account has no past deals in "
+                            f"{request.symbol} to learn it from."
+                        )})
 
             sizing_method, sizing_method_error = _normalize_trade_risk_sizing_method(
                 getattr(request, "sizing_method", "fixed_fraction")
@@ -2492,7 +2507,8 @@ def run_trade_risk_analyze(  # noqa: C901
                         return result
 
                     risk_amount = equity * (effective_risk_pct / 100.0)
-                    raw_volume = risk_amount / (sl_distance_ticks * risk_tick_value)
+                    loss_per_lot = sl_distance_ticks * risk_tick_value + (commission or 0.0)
+                    raw_volume = risk_amount / loss_per_lot
                     if not math.isfinite(raw_volume) or raw_volume <= 0:
                         result["position_sizing_error"] = _build_position_sizing_error(
                             code="invalid_calculated_volume",
@@ -2605,7 +2621,7 @@ def run_trade_risk_analyze(  # noqa: C901
                                 round(guardrail_capped_volume)
                             )
 
-                    actual_risk = sl_distance_ticks * risk_tick_value * suggested_volume
+                    actual_risk = loss_per_lot * suggested_volume
                     actual_risk_pct = (actual_risk / equity) * 100.0
                     risk_pct_diff = actual_risk_pct - effective_risk_pct
                     risk_over_target = actual_risk_pct > (
@@ -2706,10 +2722,8 @@ def run_trade_risk_analyze(  # noqa: C901
                             and math.isfinite(reward_tick_value)
                             and reward_tick_value > 0.0
                         ):
-                            reward_currency = (
-                                tp_distance_ticks
-                                * reward_tick_value
-                                * suggested_volume
+                            reward_currency = suggested_volume * (
+                                tp_distance_ticks * reward_tick_value - (commission or 0.0)
                             )
                             if actual_risk > 0:
                                 rr_ratio = reward_currency / actual_risk

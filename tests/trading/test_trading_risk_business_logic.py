@@ -755,7 +755,8 @@ def test_trade_risk_analyze_evaluates_trade_levels_without_desired_risk_pct() ->
         "reward_tick_value": 1.0,
         "reward_per_lot": 12.5,
         "reward_risk_ratio": 2.5,
-        "reward_risk_ratio_basis": "profit_tick_value_over_loss_tick_value",
+        "commission_per_lot": None,
+        "commission_source": "none_found",
         "units": {
             "sl_distance_price": "price",
             "sl_distance_pct": "percent",
@@ -768,6 +769,7 @@ def test_trade_risk_analyze_evaluates_trade_levels_without_desired_risk_pct() ->
             "reward_tick_value": "account_currency_per_tick_per_lot",
             "reward_per_lot": "account_currency_per_lot",
             "reward_risk_ratio": "scalar",
+            "commission_per_lot": "account_currency_per_lot_opened_and_closed",
         },
     }
 

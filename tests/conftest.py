@@ -271,6 +271,8 @@ def pytest_runtest_setup(item):
         sys.modules["mtdata.utils.mt5"]._QUOTE_WATCH_SECONDS = 0.0
     if "mtdata.services.data_service.candles" in sys.modules:
         sys.modules["mtdata.services.data_service.candles"]._WAITED_IN_VAIN.clear()
+    if "mtdata.analytics.trade_costs" in sys.modules:
+        sys.modules["mtdata.analytics.trade_costs"]._learned_commissions.clear()
     _clear_scipy_lru_cache()
 
 

@@ -46,6 +46,13 @@ account-wide margin stress remains a hard safety gate. Existing positions on oth
 symbols do not prevent sizing, but the returned `sizing_risk_policy` states that the
 suggestion is not an aggregate portfolio stop-risk cap.
 
+The loss at the stop includes the commission for opening and closing the trade, so
+that the whole loss stays within `risk_pct`. mtdata learns it from what your account
+paid in this symbol during the last year, and shows it as `commission_per_lot`. If
+there are no such trades yet, a warning says that no commission is counted. Slippage,
+a price gap beyond the stop, and swaps are never included, because nobody knows them
+beforehand.
+
 Candidate validation splits geometry from sizing eligibility.
 `geometry_valid` is true when direction, stop, and target are internally
 consistent. `sizing_eligible` is true only when a proposed volume can be
