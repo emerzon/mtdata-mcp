@@ -1560,9 +1560,14 @@ def history_with_warmup(
         return frame, 0
     if earlier.empty:
         return frame, 0
-    earlier = earlier[earlier["time"] < first]
+    notes, rejected = (
+        [*earlier.attrs.get(name, ()), *frame.attrs.get(name, ())] for name in ("warnings", "invalid_candle_epochs")
+    )
+    earlier, attrs = earlier[earlier["time"] < first], frame.attrs
     joined = pd.concat([earlier, frame], ignore_index=True)
-    joined.attrs = dict(frame.attrs)
+    joined.attrs = {
+        **attrs, "warnings": list(dict.fromkeys(notes)), "invalid_candle_epochs": tuple(dict.fromkeys(rejected)),
+    }
     return joined, len(earlier)
 
 

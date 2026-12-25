@@ -126,10 +126,15 @@ def test_a_long_period_with_few_bars_is_loaded(limit):
     assert first == 5 * 4
 
 
-def test_notes_about_the_bars_are_kept():
-    frame = BARS.iloc[:50].copy()
-    frame.attrs["warnings"] = ["1 bar was removed"]
-    joined, _ = history_with_warmup(
-        lambda count, start=None, end=None: frame, 10, 5, start=at(0), end=at(40),
+def test_notes_about_all_bars_are_kept():
+    """Rules and forecasts also learn from the bars before the period. What was removed there once was not named."""
+    period, before = BARS.iloc[20:40].copy(), BARS.iloc[:20].copy()
+    period.attrs = {"warnings": ["1 bar was removed", "late"], "invalid_candle_epochs": (30.0,), "history_quality": {}}
+    before.attrs = {"warnings": ["1 bar was removed", "sorted"], "invalid_candle_epochs": (3.0,)}
+    joined, first = history_with_warmup(
+        lambda count, start=None, end=None: period if start else before, 10, 20, start=at(20), end=at(40),
     )
-    assert joined.attrs["warnings"] == ["1 bar was removed"]
+    assert first == 20
+    assert joined.attrs == {
+        "warnings": ["1 bar was removed", "sorted", "late"], "invalid_candle_epochs": (3.0, 30.0), "history_quality": {},
+    }
