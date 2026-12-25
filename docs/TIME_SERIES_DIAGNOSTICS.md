@@ -59,18 +59,47 @@ whether one of them stands out from waves of similar length. Slow changes of vol
 are not mistaken for a cycle. For returns, bars next to the widest spread of the day are left out: the
 [bid](GLOSSARY.md#spread) falls when the spread widens and returns when it narrows, and that repeats every evening.
 
-## Bar Outliers
+## Which bars stand out?
 
-`outliers_detect` scores returns, volume, and high-low range with MAD, IQR, or z-scores.
+`outliers_detect` lists bars with an unusually large move, a wide range from high to low, or a high volume. They are
+often news, sometimes errors in the data, and they weigh heavily in every statistic.
 
 ```bash
-mtdata-cli outliers_detect EURUSD --timeframe H1 --lookback 500 --score-fields return,volume,range --method mad --threshold 3.5 --json
+mtdata-cli outliers_detect EURUSD --timeframe H1 --json
 ```
 
-Use `--detail full` to include field-level scores and OHLC values for each flagged bar.
-If a field normally stays flat, its MAD or IQR can be zero. A spike still
-appears in `unbounded_fields` and counts as an outlier. Its `score` is `null`
-because there is no finite scale for measuring the spike.
+Two of its rows:
+
+```json
+[
+  {"time": "2026-12-09T19:00:00Z", "score": 19.02, "fields": ["volume", "range"], "return_pct": 0.102, "range_pct": 0.737},
+  {"time": "2026-12-10T14:00:00Z", "score": 6.09, "fields": ["return", "volume", "range"], "return_pct": -0.381, "range_pct": 0.397}
+]
+```
+
+In the first hour, the US central bank announced its interest rate. The price ran 0.74% from low to high, and closed only
+0.1% higher.
+
+- `fields` says what was unusual, and `score` how much: how many standard deviations of ordinary bars it lies from the
+  middle. Bars from 3.5 on are listed. `--threshold 5` lists fewer.
+- `return_pct` is the move from the close before, `range_pct` the way from low to high.
+- `outliers_total` and `outliers_pct` count all such bars. 4 to 8% are normal, because markets have more large moves than a
+  bell curve.
+- `session_gap` marks the first bar after a night, a weekend or a holiday. Its move contains everything that happened in
+  between. On daily charts, an ordinary weekend does not count as a gap.
+
+On charts below D1, a bar is compared with what is usual at its **time of day** (`time_of_day_adjusted`), learned from four
+weeks of bars. Otherwise, half of the list would be the busy hours of every morning in New York.
+
+### Deeper detail
+
+- `--score-fields return,range` leaves out the volume. `--lookback` says how many bars are checked, 500 by default, and
+  `--limit` how many are listed.
+- `--method` chooses how ordinary bars are measured: `mad` (default) and `iqr` ignore the extreme ones, `zscore` does not.
+  See [outlier scores](GLOSSARY.md#outlier-scores-mad-iqr-z-score).
+- `--detail full` adds the score of each field and the prices of the bar.
+- If a field is nearly always the same, there is no usual difference. Then a bar that differs has no score (`null`), and
+  `unbounded_fields` names the field.
 
 ## Is the market livelier than usual?
 

@@ -779,7 +779,7 @@ Ways to flag extreme bars:
 | **IQR** | Outside the interquartile range fence |
 | **MAD** | Median absolute deviation — more robust to outliers |
 
-**In mtdata:** `outliers_detect`.
+**In mtdata:** `outliers_detect`. See [Which bars stand out?](TIME_SERIES_DIAGNOSTICS.md#which-bars-stand-out)
 
 ### Causal vs non-causal filters
 A **causal** filter uses only past (and present) data — safe for live trading and honest backtests. A **non-causal** (zero-phase) filter uses future bars to smooth, which looks great on charts but **leaks** future information.

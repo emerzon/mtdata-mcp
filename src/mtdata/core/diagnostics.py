@@ -16,14 +16,12 @@ from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.output_contract import normalize_output_verbosity_detail
 from mtdata.shared.runtime_metadata import run_mt5_logged_operation
 
+from ..analytics.bar_outliers import follows_pause, outlier_scores
 from ..analytics.cycles import calendar_periods, duration, find_cycles
 from ..analytics.time_groups import near_wide_spread
-from ..analytics.volatility_cones import (
-    FEWEST_WINDOWS,
-    usual_at_that_hour,
-    volatility_cones,
-)
+from ..analytics.volatility_cones import FEWEST_WINDOWS, volatility_cones
 from ..forecast.common import annualization_context, trades_on_weekends
+from ..forecast.volatility_models import history_bars
 from ..services.data_service import NoHistory, fetch_history_frame
 from ..services.data_service.query import (
     _parse_fetch_datetime_arg,
@@ -53,6 +51,7 @@ from ..utils.stationarity import kpss_is_stationary as _kpss_is_stationary  # no
 from ..utils.stationarity import stationarity_result
 from ..utils.statistics import centered_observations
 from ..utils.time import bar_close_epoch, format_datetime_utc, format_epoch_utc
+from ..utils.time_of_day import usual_at_that_hour
 from ._mcp_instance import mcp
 from .mt5_gateway import create_mt5_gateway
 from .output_metadata import bar_freshness
@@ -597,41 +596,6 @@ def seasonality_detect(
     )
 
 
-def _robust_scores(values: pd.Series, method: str) -> pd.Series:
-    numeric = observed_real(values).astype(float)
-    method_value = str(method or "mad").strip().lower()
-    if method_value not in {"mad", "iqr", "zscore"}:
-        raise ValueError("method must be one of: mad, iqr, zscore.")
-    observed = numeric.dropna()
-    if observed.empty:
-        return numeric
-    if method_value == "zscore":
-        centered = centered_observations(observed.to_numpy())
-        scale = float(centered.std(ddof=0))
-        scores = np.abs(centered) / scale if scale else centered
-        return pd.Series(scores, index=observed.index, name=values.name).reindex(values.index)
-
-    # Leave headroom for interpolating quantiles and subtracting opposite
-    # extremes without scaling the central sample down to a single outlier.
-    exponent = math.frexp(float(observed.abs().max()))[1]
-    shift = min(0, 1020 - exponent) if exponent > 0 else -exponent
-    numeric = np.ldexp(numeric, shift)
-
-    def _zero_scale_scores(center: float) -> pd.Series:
-        deviations = (numeric - center).abs()
-        return deviations.mask(deviations > 0.0, np.inf)
-
-    if method_value == "iqr":
-        q1, q3 = numeric.quantile([0.25, 0.75])
-        iqr = float(q3 - q1)
-        center = float(numeric.median())
-        scale = iqr / 1.3489795003921634
-        return (numeric - center).abs() / scale if scale > 0 else _zero_scale_scores(center)
-    center = float(numeric.median())
-    mad = float((numeric - center).abs().median())
-    return 0.67448975 * (numeric - center).abs() / mad if mad > 0 else _zero_scale_scores(center)
-
-
 def _outlier_price_precision(gateway: Any, symbol: str) -> Optional[int]:
     try:
         return symbol_price_digits_optional(gateway.symbol_info(symbol))
@@ -649,16 +613,6 @@ def _outlier_prices(frame: pd.DataFrame, index: Any, precision: Optional[int]) -
     return prices
 
 
-def _outlier_field_scores(
-    frame: pd.DataFrame, data: Dict[str, pd.Series], requested: List[str], method: str,
-) -> pd.DataFrame:
-    scores = pd.DataFrame(index=frame.index)
-    for field in requested:
-        values = data[field]
-        scores[field] = _robust_scores(values, method) if values.count() >= 2 else np.nan
-    return scores
-
-
 @mcp.tool()
 def outliers_detect(
     symbol: str,
@@ -672,7 +626,11 @@ def outliers_detect(
     as_of: Optional[str] = None,
     detail: DetailLiteral = "compact",
 ) -> Dict[str, Any]:
-    """Detect anomalous MT5 bars using MAD, IQR, or mean/std z-score scores."""
+    """Find bars that stand out by their move, their range from high to low, or their volume, the most extreme first.
+
+    Below D1, each bar counts by what is usual at its time of day, learned from four weeks of bars. So the list does not
+    just repeat the busy hours. With the default threshold, a few percent of the bars stand out.
+    """
 
     def _run() -> Dict[str, Any]:
         try:
@@ -702,40 +660,39 @@ def outliers_detect(
             }
         gateway = create_mt5_gateway(adapter=mt5, ensure_connection_impl=ensure_mt5_connection_or_raise)
         gateway.ensure_connection()
-        frame, fetch_error = _fetch_diagnostic_bars(
+        seconds = TIMEFRAME_SECONDS[timeframe]
+        learned_from = max(bars, history_bars(seconds)) if seconds < 86_400 else bars
+        history, fetch_error = _fetch_diagnostic_bars(
             symbol,
             timeframe,
-            bars,
+            learned_from,
             include_incomplete=include_incomplete,
             as_of=as_of,
             operation="outliers_detect",
         )
         if fetch_error:
             return fetch_error if isinstance(fetch_error, dict) else {"error": fetch_error}
-        price_precision = _outlier_price_precision(gateway, frame.attrs.get("symbol", symbol))
-        data: Dict[str, pd.Series] = {"return": _diagnostic_series(frame, "return", allow_gaps=True).abs()}
-        epochs = pd.to_numeric(frame["time"], errors="coerce") if "time" in frame.columns else None
-        expected_bar_seconds = TIMEFRAME_SECONDS.get(str(timeframe).strip().upper())
-        session_gap_mask = pd.Series(False, index=frame.index)
-        if epochs is not None and expected_bar_seconds:
-            session_gap_mask = epochs.diff() > (float(expected_bar_seconds) * 1.5)
+        price_precision = _outlier_price_precision(gateway, history.attrs.get("symbol", symbol))
+        returns = _diagnostic_series(history, "return", allow_gaps=True).reindex(history.index)
+        ranges = _diagnostic_series(history, "range", allow_gaps=True).reindex(history.index)
+        data: Dict[str, pd.Series] = {"return": returns.abs(), "range": ranges}
         volume_col: Optional[str] = None
         if "volume" in requested:
-            volume_col, volumes = _volumes(frame)
+            volume_col, volumes = _volumes(history)
             if volumes is None:
                 return build_error_payload(
                     "Fetched bars do not contain usable volume data.",
                     code="insufficient_data", operation="outliers_detect",
                 )
             data["volume"] = volumes
-        if "range" in requested:
-            if not {"high", "low"}.issubset(frame.columns):
-                return {"error": "Fetched bars do not contain high and low fields."}
-            data["range"] = observed_bar_range(frame)
         try:
-            score_frame = _outlier_field_scores(frame, data, requested, method)
+            score_frame = outlier_scores(
+                {name: data[name] for name in requested}, history["time"], seconds, bars, str(method or "mad").strip().lower(),
+            )
         except ValueError as exc:
             return build_error_payload(str(exc), code="invalid_parameter", operation="outliers_detect")
+        frame = history.loc[score_frame.index]
+        session_gap_mask = follows_pause(history["time"], seconds).loc[frame.index]
         field_samples = {field: int(score_frame[field].count()) for field in requested}
         if not any(field_samples.values()):
             return build_error_payload(
@@ -755,7 +712,7 @@ def outliers_detect(
                 for field in requested
             }
             field_scores = {
-                field: round(score, 4) if math.isfinite(score) else None
+                field: round(score, 2) if math.isfinite(score) else None
                 for field, score in raw_field_scores.items()
                 if not math.isnan(score)
             }
@@ -764,13 +721,16 @@ def outliers_detect(
                     datetime.fromtimestamp(float(frame.at[index, "time"]), tz=timezone.utc),
                     timespec="auto",
                 ),
-                "score": round(raw_score, 4) if math.isfinite(raw_score) else None,
+                "score": round(raw_score, 2) if math.isfinite(raw_score) else None,
                 "fields": [
                     field
                     for field, score in raw_field_scores.items()
                     if not math.isnan(score) and score >= cutoff
                 ],
             }
+            for name, sizes in (("return_pct", returns), ("range_pct", ranges)):
+                if math.isfinite(sizes.at[index]):
+                    item[name] = round_significant(100 * float(sizes.at[index]), 3)
             if math.isinf(raw_score):
                 item["unbounded_fields"] = [
                     field for field, score in raw_field_scores.items() if math.isinf(score)
@@ -813,6 +773,8 @@ def outliers_detect(
             "scored_observations": field_samples,
             "samples": int(len(frame)),
             "outliers_total": total,
+            "outliers_pct": round(100 * total / len(frame), 1),
+            **({"time_of_day_adjusted": True} if score_frame.attrs["time_of_day_adjusted"] else {}),
             "items": rows,
             "count": len(rows),
             "truncated": total > len(rows),
@@ -839,8 +801,8 @@ def outliers_detect(
         if gap_flagged:
             result["session_gap_outliers"] = int(gap_flagged)
             warnings_out.append(
-                f"{gap_flagged} flagged bar(s) follow a possible session gap. "
-                "Check for market closures or missing history when interpreting these bars."
+                f"Of the {total} bars, {gap_flagged} with session_gap contain what happened in the pause before them: "
+                + ("a holiday, or missing history." if seconds >= 86_400 else "a night, a weekend, a holiday, or missing history.")
             )
         if warnings_out:
             result["warnings"] = warnings_out
@@ -974,7 +936,7 @@ def volatility_term_structure(
                     remediation="Use annualize=false for per-bar volatility.",
                 )
         factor = math.sqrt(bpy) if annualize else 1.0
-        usual = usual_at_that_hour(returns, frame["time"], int(timeframe_seconds)) if timeframe_seconds else None
+        usual = usual_at_that_hour(returns.abs(), frame["time"], int(timeframe_seconds)) if timeframe_seconds else None
         cones, unavailable_horizons = volatility_cones(returns, horizon_values, percentile_values, usual)
         low_sample_horizons = [row["horizon_bars"] for row in cones if row["cone"] is None]
         rows: List[Dict[str, Any]] = []

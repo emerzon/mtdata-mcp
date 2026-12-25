@@ -1334,6 +1334,9 @@ def _compact_outliers(payload: MutableMapping[str, Any]) -> None:
     )
     if payload.get("truncated") is False:
         payload.pop("truncated", None)
+    scored = payload.get("scored_observations")
+    if isinstance(scored, Mapping) and set(scored.values()) == {payload.get("samples")}:
+        payload.pop("scored_observations")
     if str(payload.get("forming_candle_status") or "").lower() in {
         "excluded",
         "none",

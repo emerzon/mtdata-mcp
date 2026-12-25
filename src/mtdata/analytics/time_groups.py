@@ -24,7 +24,7 @@ from ..utils.time_of_day import broker_clock
 
 _DAY = 86_400
 # Seconds without a bar that count as a pause in trading, and not as minutes without a quote.
-_PAUSE = 1_800
+PAUSE = 1_800
 # Fewer days say little about a group, and a month that came up in one year only says nothing about the season.
 MIN_DAYS, MIN_YEARS = 20, 2
 SIGNIFICANCE = 0.05
@@ -86,7 +86,7 @@ def describe_bars(
         # first one of a forex week is left out, because it opens with a very wide spread: see near_wide_spread.
         pause = np.diff(times, prepend=np.nan) - seconds
         inside = paired_returns(close.to_numpy(), observed_real(frame["open"]).to_numpy(), log=True)
-        bars["move_without_pause"] = bars["move"].mask(pause >= _PAUSE, inside)
+        bars["move_without_pause"] = bars["move"].mask(pause >= PAUSE, inside)
         if calendar == "fx":
             bars.loc[pause > _DAY, "move_without_pause"] = np.nan
         # A bar belongs to the session of its middle: the stock bar of 09:00 opens with the exchange at 09:30.

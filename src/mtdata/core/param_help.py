@@ -340,7 +340,7 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Newest closed bars to search, 3,000 by default. A daily cycle needs some weeks of bars to stand out."
     ),
     ("outliers_detect", "lookback"): (
-        "Historical bars scored for anomalous return, volume, and range."
+        "Newest closed bars to check. What is usual at each hour is learned from at least four weeks of them."
     ),
     ("forecast_generate", "method"): (
         "Forecast method, such as theta. The default, ensemble, combines several. For volatility it is adaptive. "
@@ -583,11 +583,10 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ),
     ("market_scan", "rsi_length"): "Bars of the RSI. Each symbol needs 25 times as many to settle.",
     ("outliers_detect", "score_fields"): (
-        "Comma-separated candle features to score: return, volume, and/or range."
+        "What can make a bar stand out, separated by commas: return, volume and range."
     ),
     ("outliers_detect", "threshold"): (
-        "Positive robust-z cutoff applied after MAD, IQR, or mean/std scaling; "
-        "3.5 is the default for all methods."
+        "How far a bar must lie from the ordinary ones, in standard deviations. A higher number lists fewer bars."
     ),
     ("labels_triple_barrier", "detail"): (
         "How many labels to list: the newest 10 with compact, 50 with standard, 200 with full, none with summary."

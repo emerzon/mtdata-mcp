@@ -8,25 +8,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 import pandas as pd
 
-from ..utils.time_of_day import limit_extremes, usual_sizes
-
 # Windows that do not overlap. Fewer say little about what is usual.
 FEWEST_WINDOWS = 20
-
-
-def usual_at_that_hour(returns: pd.Series, times: pd.Series, seconds: int) -> Optional[pd.Series]:
-    """The usual size of a return at the time of day of each bar, relative to the average bar.
-
-    It is None on daily and longer charts, and with less than a week of bars.
-    """
-    if seconds >= 86_400:
-        return None
-    known = returns.notna()
-    opened = times[known].to_numpy(dtype=float)
-    previous = times.shift()[known].to_numpy(dtype=float)
-    squares = limit_extremes(returns[known].to_numpy() ** 2, previous, opened, seconds)
-    sizes = usual_sizes(np.sqrt(squares), previous, opened, 1, seconds) if known.any() else None
-    return None if sizes is None else pd.Series(sizes[0], index=returns.index[known]).reindex(returns.index)
 
 
 def volatility_cones(

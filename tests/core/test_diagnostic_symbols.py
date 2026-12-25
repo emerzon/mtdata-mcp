@@ -47,7 +47,8 @@ def test_diagnostics_preserve_unresolved_symbol_error():
 
 
 def test_diagnostics_use_the_history_symbol_for_precision_and_session_economics():
-    frame = pd.DataFrame({"time": np.arange(120) * 3600, "close": np.linspace(100, 110, 120)})
+    close = np.linspace(100, 110, 120)
+    frame = pd.DataFrame({"time": np.arange(120) * 3600, "high": close, "low": close, "close": close})
     frame.attrs.update(symbol="BTCUSD", symbol_input="ALIAS")
     with (
         patch.object(diagnostics, "create_mt5_gateway") as gateway,

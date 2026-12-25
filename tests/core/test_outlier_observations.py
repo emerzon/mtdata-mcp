@@ -17,7 +17,7 @@ def test_invalid_threshold_cannot_report_a_clean_window(threshold):
 
 
 def _detect(close, method="mad", fields="return"):
-    frame = pd.DataFrame({"time": 1704067200 + np.arange(len(close)) * 3600, "close": close})
+    frame = pd.DataFrame({"time": 1704067200 + np.arange(len(close)) * 3600, **dict.fromkeys(("high", "low", "close"), close)})
     if "volume" in fields:
         frame["tick_volume"] = [10] * (len(close) - 1) + [100]
     with patch.object(diagnostics, "create_mt5_gateway"), patch.object(
@@ -44,17 +44,6 @@ def test_zero_scale_still_detects_real_spikes_with_partial_bar_data():
     assert volume["open"] is None and volume["close"] is None
 
 
-@pytest.mark.parametrize("method", ["zscore", "mad", "iqr"])
-@pytest.mark.parametrize("exponent", [-1060, 1019])
-def test_outlier_scores_are_unit_invariant_for_extreme_finite_samples(method, exponent):
-    values = pd.Series([-30.0, -4, np.nan, -1, 0, 1, 2, 25, 30])
-    with np.errstate(over="raise", invalid="raise"):
-        actual = diagnostics._robust_scores(np.ldexp(values, exponent), method)
-    expected = diagnostics._robust_scores(values, method)
-    np.testing.assert_allclose(actual, expected, atol=1e-14)
-    assert np.isfinite(actual.dropna()).all() and actual.isna().sum() == 1
-
-
 @pytest.mark.parametrize("method", ["mad", "iqr"])
 def test_zero_scale_spikes_do_not_borrow_the_requested_threshold(method):
     result = _detect([100] * 21, method, fields="return,volume")
@@ -65,9 +54,11 @@ def test_zero_scale_spikes_do_not_borrow_the_requested_threshold(method):
 
 
 def test_gap_outlier_total_covers_the_whole_window_even_when_rows_are_limited():
-    frame = pd.DataFrame({"time": 1704067200 + np.arange(40) * 3600, "close": 100, "tick_volume": 10})
+    frame = pd.DataFrame({
+        "time": 1704067200 + np.arange(40) * 3600, "high": 100, "low": 100, "close": 100, "tick_volume": 10,
+    })
     for index in (10, 20, 30):
-        frame.loc[index:, "time"] += 2 * 86400
+        frame.loc[index:, "time"] += 86400
         frame.loc[index, "tick_volume"] = 200
     with patch.object(diagnostics, "create_mt5_gateway"), patch.object(
         diagnostics, "_fetch_diagnostic_bars", return_value=(frame, None),
@@ -80,7 +71,7 @@ def test_gap_outlier_total_covers_the_whole_window_even_when_rows_are_limited():
 @pytest.mark.parametrize("bad", [np.inf, -1000, True, 3+1j])
 def test_bad_volume_cannot_choose_the_source_or_count_as_a_spike(bad):
     frame = pd.DataFrame({
-        "time": 1704067200 + np.arange(30) * 3600, "close": 100,
+        "time": 1704067200 + np.arange(30) * 3600, "high": 100, "low": 100, "close": 100,
         "real_volume": [0] * 29 + [bad], "tick_volume": [10] * 28 + [100, -1],
     })
     with patch.object(diagnostics, "create_mt5_gateway"), patch.object(

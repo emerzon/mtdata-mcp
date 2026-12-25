@@ -8,6 +8,7 @@ from functools import lru_cache
 from typing import Any, Optional
 
 import numpy as np
+import pandas as pd
 
 from .time import _broker_calendar_timezone, _broker_offset_seconds, present
 
@@ -131,3 +132,18 @@ def usual_sizes(
         return None
     profile = slot_profile(sizes, slots)
     return profile[slots], profile[coming]
+
+
+def usual_at_that_hour(sizes: pd.Series, times: pd.Series, seconds: int) -> Optional[pd.Series]:
+    """Usual size at the time of day of each bar, relative to the average bar. Sizes can be missing.
+
+    It is None for daily and longer bars, and with less than a week of history.
+    """
+    known = sizes.notna()
+    if seconds >= _DAY or not known.any():
+        return None
+    opened, previous = times[known].to_numpy(dtype=float), times.shift()[known].to_numpy(dtype=float)
+    previous = np.where(np.isnan(previous), opened - seconds, previous)
+    limited = np.sqrt(limit_extremes(sizes[known].to_numpy(dtype=float) ** 2, previous, opened, seconds))
+    usual = usual_sizes(limited, previous, opened, 1, seconds)
+    return None if usual is None else pd.Series(usual[0], index=sizes.index[known]).reindex(sizes.index)
