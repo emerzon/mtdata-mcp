@@ -354,7 +354,10 @@ def rank_relative_strength(request: MarketRelativeStrengthRequest, gateway: Any)
             f"The symbols share only {len(returns)} bars in which their prices can be compared, and {needed} are needed.",
             "insufficient_data", remediation="Compare symbols with similar trading hours, or use longer bars.",
         )
-    warnings += history_warnings(compared, returns)
+    late = [symbol for symbol, bars in compared.items() if bars.attrs.get("newest_bars_missing") == "many"]
+    if late:
+        warnings.append(f"Recent bars may still be loading, so try again in a few seconds: {_names(late)}.")
+    warnings += history_warnings({symbol: bars for symbol, bars in compared.items() if symbol not in late}, returns)
 
     rows = []
     moves = returns.to_numpy()

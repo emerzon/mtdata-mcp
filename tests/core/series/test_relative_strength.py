@@ -352,3 +352,13 @@ def test_bars_that_arrive_late_are_asked_for_again(pairs):
     answer = _ask(symbols=",".join(PAIRS))
     assert set(_rows(answer)) == set(PAIRS)
     assert answer["window"]["until"] == "2026-12-22T15:00Z"
+
+
+def test_bars_that_stay_missing_are_named_once_for_all_symbols(pairs):
+    """After the computer has slept, all symbols can lack their newest bars. Each had a warning of its own."""
+    pairs.lag(1_000, "2026-12-22 09:00")
+    warnings = [warning["message"] for warning in _ask(symbols=",".join(PAIRS))["warnings"]]
+    assert [text for text in warnings if "loading" in text] == [
+        f"Recent bars may still be loading, so try again in a few seconds: {', '.join(PAIRS)}."
+    ]
+    assert len(warnings) == 2  # The other one says how old the newest shared bar is.
