@@ -226,9 +226,10 @@ def run_wait_event(
     *,
     gateway: Any,
     sleep_impl: Any = pause,
-    monotonic_impl: Any = time.monotonic,
+    monotonic_impl: Any = None,
     now_utc_impl: Any = None,
 ) -> Dict[str, Any]:
+    monotonic_impl = monotonic_impl or time.monotonic
     if now_utc_impl is None:
         now_utc_impl = broker_now if _wait_event_needs_gateway(request) else present  # A timer needs no terminal.
     result = run_logged_operation(

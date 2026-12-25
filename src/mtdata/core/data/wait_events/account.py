@@ -1,722 +1,330 @@
-"""Order, position, and history matching for wait events."""
+"""What happens to the orders and positions of an account during a wait."""
 
 from __future__ import annotations
 
-import math
-import re
-from datetime import datetime, timedelta, timezone
-from typing import (
-    Any,
-    Dict,
-    List,
-    Optional,
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+from typing import Any, Dict, FrozenSet, List, Mapping, Optional
+
+from mtdata.utils.mt5_enums import (
+    deal_entry_action,
+    decode_mt5_enum_label,
+    trade_direction,
 )
+from mtdata.utils.quote import positive_quote_value
+from mtdata.utils.time import PC_CLOCK_WARNING_SECONDS
 
-from mtdata.core.data.wait_events.ticks import (
-    _datetime_epoch_millis,
-    _finite_number,
-    _first_int,
-    _format_utc_iso,
-    _normalize_optional_utc_datetime,
-    _normalize_utc_datetime,
-    _require_gateway_rows,
-    _row_float,
-    _row_int,
-    _row_value,
-)
-from mtdata.shared.market_units import snap_to_increment
-from mtdata.utils.coercion import exact_integer
+# Deals and finished orders reach the terminal later than the time that they carry, and the PC clock can be wrong. So a
+# wait always reads this much around it, and what counts is a number that was not there before.
+_BEFORE_START = timedelta(minutes=10)
+_AFTER_NOW = timedelta(days=1)
 
-_ACCOUNT_HISTORY_SEED_LOOKBACK_SECONDS = 5.0
+_READS = {
+    "order_created": {"past_orders", "orders"},
+    "order_filled": {"deals", "past_orders", "orders"},
+    "order_cancelled": {"past_orders"},
+    "pending_near_fill": {"orders"},
+    "position_opened": {"positions"},
+    "position_closed": {"deals", "positions"},
+    "position_reduced": {"deals", "positions"},
+    "tp_hit": {"deals", "positions"},
+    "sl_hit": {"deals", "positions"},
+    "stop_threat": {"positions"},
+}
+ACCOUNT_EVENT_TYPES = frozenset(_READS) - {"pending_near_fill", "stop_threat"}  # Those two also need a price.
 
-_ORDER_STATE_EVENT_TYPES = {"order_created", "pending_near_fill"}
+_FINAL_STATES = {
+    "CANCELED": "cancelled", "CANCELLED": "cancelled", "EXPIRED": "expired", "REJECTED": "rejected", "FILLED": "filled",
+}
+_REASONS = {"SL": "stop_loss", "TP": "take_profit", "SO": "stop_out"}
+_LEVEL_EVENTS = {"stop_loss": "sl_hit", "take_profit": "tp_hit"}
 
-_POSITION_STATE_EVENT_TYPES = {"position_opened", "position_closed", "stop_threat"}
 
-_HISTORY_DEAL_EVENT_TYPES = {"order_filled", "position_opened", "position_closed", "tp_hit", "sl_hit"}
+class NoAnswer(RuntimeError):
+    """MetaTrader has returned nothing at all. An empty list would be an answer."""
 
-_HISTORY_ORDER_EVENT_TYPES = {"order_cancelled"}
 
-def _build_account_history_state(
-    *,
-    gateway: Any,
-    needs_history_deals: bool,
-    needs_history_orders: bool,
-    started_at_utc: datetime,
-) -> Dict[str, Any]:
-    state: Dict[str, Any] = {}
-    if needs_history_deals:
-        seeded = _seed_account_history_state(
-            fetch_impl=gateway.history_deals_get,
-            started_at_utc=started_at_utc,
-            row_kind="deal",
-            label="deal history",
+@dataclass
+class Event:
+    """Something that has happened: what a watcher can ask for, and ``facts`` for the answer."""
+
+    type: str
+    symbol: str
+    at: Optional[float]  # UTC seconds, None if nothing shows the time
+    facts: Dict[str, Any]
+    side: Optional[str] = None
+    magic: Optional[int] = None
+    order: Optional[int] = None
+    positions: FrozenSet[int] = frozenset()  # ticket and identifier of a position
+
+    def fits(self, spec: Mapping[str, Any]) -> bool:
+        return (
+            self.type == spec["type"]
+            and str(spec.get("symbol") or self.symbol).upper() == self.symbol.upper()
+            and spec.get("side") in (None, self.side)
+            and spec.get("magic") in (None, self.magic)
+            and spec.get("order_ticket") in (None, self.order)
+            and (spec.get("position_ticket") is None or spec["position_ticket"] in self.positions)
         )
-        if isinstance(seeded, dict) and "error" in seeded:
-            return seeded
-        state["history_deals"] = seeded
-    if needs_history_orders:
-        seeded = _seed_account_history_state(
-            fetch_impl=gateway.history_orders_get,
-            started_at_utc=started_at_utc,
-            row_kind="order",
-            label="order history",
+
+
+def _moment(row: Any, name: str) -> Optional[float]:
+    """Read a time of a row in seconds, with its milliseconds if it has them."""
+    millis = positive_quote_value(getattr(row, f"{name}_msc", None))
+    return millis / 1000 if millis else positive_quote_value(getattr(row, name, None))
+
+
+def side_of(row: Any) -> Optional[str]:
+    """Return buy or sell for an order, a deal or a position."""
+    is_deal = hasattr(row, "entry")
+    return (trade_direction(row.type, orders=not is_deal) or "").lower() or None
+
+
+def _volume(value: float) -> float:
+    """Volumes have at most eight decimals. Sums and differences can have more."""
+    return round(float(value), 8)
+
+
+def _average_price(deals: List[Any]) -> Optional[float]:
+    volume = sum(deal.volume for deal in deals)
+    return round(sum(deal.price * deal.volume for deal in deals) / volume, 8) if volume else None
+
+
+class AccountNews:
+    """Follows orders and positions. Each look tells what has changed since the one before."""
+
+    def __init__(self, gateway: Any, specs: List[Mapping[str, Any]], started: datetime) -> None:
+        self._gateway = gateway
+        self._started = started
+        self._reads = {name for spec in specs for name in _READS.get(spec["type"], ())}
+        self._numbers: Dict[str, set] = {"deals": set(), "past_orders": set()}
+        self._orders: Dict[int, Any] = {}
+        self._fills: Dict[int, List[Any]] = {}
+        self._filled: Dict[int, float] = {}
+        self._positions: Dict[tuple, Any] = {}
+        self._largest: Dict[tuple, float] = {}
+        self._exits: Dict[tuple, List[Any]] = {}
+        self._told: Dict[tuple, int] = {}
+        self._closed: set = set()
+        self._unexplained: set = set()
+
+        first = self._read(started)
+        self.open_orders, self.open_positions = first.orders, first.positions
+        self._orders = {row.ticket: row for row in (*first.past_orders, *first.orders)}
+        for row in first.orders:
+            self._filled[row.ticket] = _volume(row.volume_initial - row.volume_current)
+        self._positions = {self._identity(row): row for row in first.positions}
+        self._largest = {identity: row.volume for identity, row in self._positions.items()}
+        self._new(first)
+
+    def existing(self) -> List[Event]:
+        """Tell of the orders and positions that were there at the start as if they had just come."""
+        return [
+            *(self._order_event("order_created", row, _moment(row, "time_setup")) for row in self.open_orders),
+            *(self._opened(row) for row in self.open_positions),
+        ]
+
+    def look(self, now: datetime) -> List[Event]:
+        """Return the events since the last look. Everything is read before anything is noted, so a failure loses none."""
+        read = self._read(now)
+        self.open_orders, self.open_positions = read.orders, read.positions
+        deals, past_orders = self._new(read)
+        deals = [deal for deal in deals if trade_direction(deal.type)]  # Others move money, not volume.
+        return [
+            *self._order_events(deals, past_orders, read.orders),
+            *self._position_events(deals, read.positions),
+        ]
+
+    def _read(self, now: datetime) -> Any:
+        """Read the past before the present, so that the lists of what is open are at least as new as the deals."""
+        window = (self._started - _BEFORE_START, now + _AFTER_NOW)
+        reads = {
+            "deals": lambda: self._gateway.history_deals_get(*window),
+            "past_orders": lambda: self._gateway.history_orders_get(*window),
+            "orders": self._gateway.orders_get if "orders" in self._reads else None,
+            "positions": self._gateway.positions_get if "positions" in self._reads else None,
+        }
+        found = {}
+        for name, read in reads.items():
+            rows = read() if name in self._reads else ()
+            if rows is None:
+                raise NoAnswer(f"MetaTrader did not return the {name.replace('_', ' ')}.")
+            found[name] = list(rows)
+        return SimpleNamespace(**found)
+
+    def _new(self, read: Any) -> tuple[List[Any], List[Any]]:
+        """Keep the deals and finished orders with a number that is new. An order can come again with another state."""
+        fresh = []
+        for name, clock in (("deals", "time"), ("past_orders", "time_done")):
+            known = self._numbers[name]
+            rows = {
+                number: row for row in getattr(read, name)
+                if (number := (row.ticket, getattr(row, "state", None))) not in known
+            }
+            known.update(rows)
+            fresh.append(sorted(rows.values(), key=lambda row: _moment(row, clock) or 0.0))
+        return fresh[0], fresh[1]
+
+    # --- orders
+
+    def _order_event(self, kind: str, row: Any, at: Optional[float], **facts: Any) -> Event:
+        name = decode_mt5_enum_label(self._gateway, row.type, prefix="ORDER_TYPE_") or str(row.type)
+        side = side_of(row)
+        return Event(
+            kind, row.symbol, at, side=side, magic=row.magic, order=row.ticket, facts={
+                "order_ticket": row.ticket, "order_type": name.upper().replace(" ", "_"), "side": side,
+                "volume": row.volume_initial, "price": row.price_open, **facts,
+            },
         )
-        if isinstance(seeded, dict) and "error" in seeded:
-            return seeded
-        state["history_orders"] = seeded
-    return state
 
-def _seed_account_history_state(
-    *,
-    fetch_impl: Any,
-    started_at_utc: datetime,
-    row_kind: str,
-    label: str,
-) -> Dict[str, Any]:
-    seed_from_utc = started_at_utc - timedelta(seconds=_ACCOUNT_HISTORY_SEED_LOOKBACK_SECONDS)
-    try:
-        rows = _require_gateway_rows(fetch_impl(
-            seed_from_utc,
-            started_at_utc,
-        ))
-    except Exception as exc:
-        return {"error": f"Failed to fetch {label}: {exc}"}
-    seen_keys: set[tuple[Any, ...]] = set()
-    watermark: Optional[tuple[Any, ...]] = None
-    for row in rows:
-        when, _ = _row_event_clock(row)
-        if when is not None and when > started_at_utc:
-            continue
-        row_key = _account_history_row_key(row, row_kind=row_kind)
-        if row_key is not None:
-            seen_keys.add(row_key)
-        row_watermark = _account_history_row_watermark(row, row_kind=row_kind)
-        if row_watermark is not None and (watermark is None or row_watermark > watermark):
-            watermark = row_watermark
-    return {
-        "seen_keys": seen_keys,
-        "watermark": watermark,
-        "cursor_from_utc": _normalize_utc_datetime(started_at_utc),
-    }
+    def _order_events(self, deals: List[Any], past_orders: List[Any], orders: List[Any]) -> List[Event]:
+        # An old order can also end between the first two reads. Only its age shows that it is not a new one.
+        oldest = self._started.timestamp() - PC_CLOCK_WARNING_SECONDS
+        created = [row for row in orders if row.ticket not in self._orders]
+        created += [
+            row for row in past_orders
+            if row.ticket not in self._orders and (_moment(row, "time_setup") or 0.0) >= oldest
+        ]
+        self._orders.update((row.ticket, row) for row in (*past_orders, *orders))
+        events = [self._order_event("order_created", row, _moment(row, "time_setup")) for row in created]
+        events += self._fill_events(deals)
+        for row in past_orders:
+            state = self._final_state(row)
+            if state == "cancelled":
+                events.append(self._order_event("order_cancelled", row, _moment(row, "time_done")))
+        return events
 
-def _collect_new_account_history_rows(
-    *,
-    fetch_impl: Any,
-    started_at_utc: datetime,
-    observed_at_utc: datetime,
-    state: Dict[str, Any],
-    row_kind: str,
-    label: str,
-    require_timestamp: bool = False,
-) -> List[Any] | Dict[str, Any]:
-    cursor_from_utc = _normalize_optional_utc_datetime(state.get("cursor_from_utc")) or _normalize_utc_datetime(
-        started_at_utc
-    )
-    fetch_from_utc = _account_history_poll_from_utc(cursor_from_utc)
-    observed_at_utc = _normalize_utc_datetime(observed_at_utc)
-    try:
-        rows = _require_gateway_rows(
-            fetch_impl(
-                fetch_from_utc,
-                observed_at_utc,
-            )
-        )
-    except Exception as exc:
-        return {"error": f"Failed to fetch {label}: {exc}"}
-
-    seen_keys = state.setdefault("seen_keys", set())
-    # Compare coarse rows with the startup snapshot, not the order in which
-    # the broker happened to deliver other rows from this poll.
-    startup_watermark = state.get("watermark")
-    started_at_utc = _normalize_utc_datetime(started_at_utc)
-    fresh_rows: List[Any] = []
-    for row in rows:
-        when, precise = _row_event_clock(row)
-        if when is None:
-            # Legacy gateways may omit clocks altogether. An explicitly bad
-            # clock or an unprovable candle cutoff is never a match.
-            if require_timestamp or _row_has_time_fields(row) or _row_int(row, "ticket") is None:
-                continue
-        elif when > observed_at_utc or when < fetch_from_utc:
-            continue
-        elif when < started_at_utc:
-            if precise or when < started_at_utc.replace(microsecond=0):
-                continue
-            if startup_watermark is not None:
-                mark = _account_history_row_watermark(row, row_kind=row_kind)
-                if mark is None or mark <= startup_watermark:
-                    continue
-        row_key = _account_history_row_key(row, row_kind=row_kind)
-        if row_key is None or row_key in seen_keys:
-            continue
-        seen_keys.add(row_key)
-        fresh_rows.append(row)
-    fresh_rows.sort(key=lambda row: _account_history_row_watermark(row, row_kind=row_kind))
-    state["cursor_from_utc"] = observed_at_utc
-    return fresh_rows
-
-def _update_order_filled_snapshot_state(
-    *,
-    snapshot: Dict[str, Any],
-    history_state: Dict[str, Any],
-    gateway: Any,
-) -> None:
-    deals_state = history_state.setdefault("history_deals", {})
-    filled_volume_by_order_ticket = deals_state.setdefault(
-        "filled_volume_by_order_ticket",
-        {},
-    )
-    target_volume_by_order_ticket = deals_state.setdefault(
-        "target_volume_by_order_ticket",
-        {},
-    )
-    last_row_by_order_ticket: Dict[int, Any] = {}
-    volume_step_by_symbol: Dict[str, Optional[float]] = {}
-    if not deals_state.get("baseline_orders_seeded"):
-        baseline_orders = snapshot.get("baseline", {}).get("orders", [])
-        _remember_order_fill_targets(
-            target_volume_by_order_ticket, baseline_orders,
-            filled_volume_by_order_ticket=filled_volume_by_order_ticket,
-        )
-        # The history cursor starts at the wait, possibly midway through an
-        # order. Credit only the executed quantity visible at that instant.
-        for row in baseline_orders:
-            ticket = _account_order_ticket(row)
-            initial = _row_float(row, "volume_initial")
-            remaining = _row_float(row, "volume_current")
-            if ticket is not None and initial is not None and remaining is not None and 0 < remaining < initial:
-                filled_volume_by_order_ticket[ticket] = initial - remaining
-        deals_state["baseline_orders_seeded"] = True
-    _remember_order_fill_targets(
-        target_volume_by_order_ticket,
-        snapshot.get("orders", []),
-        filled_volume_by_order_ticket=filled_volume_by_order_ticket,
-    )
-    for row in snapshot.get("history_deals", []):
-        if not _is_deal_entry_in(row, gateway=gateway):
-            continue
-        order_ticket = _account_order_ticket(row)
-        if order_ticket is None:
-            continue
-        fill_volume = _order_fill_volume(row)
-        if fill_volume is None:
-            continue
-        last_row_by_order_ticket[order_ticket] = row
-        filled_volume_by_order_ticket[order_ticket] = _accumulate_filled_volume(
-            filled_volume_by_order_ticket.get(order_ticket),
-            fill_volume,
-            volume_step=_deal_volume_step(
-                row,
-                gateway=gateway,
-                cache=volume_step_by_symbol,
-            ),
-        )
-    _remember_order_fill_targets(
-        target_volume_by_order_ticket,
-        snapshot.get("orders", []),
-        filled_volume_by_order_ticket=filled_volume_by_order_ticket,
-    )
-    _remember_order_fill_targets(
-        target_volume_by_order_ticket,
-        snapshot.get("history_orders", []),
-        filled_volume_by_order_ticket=filled_volume_by_order_ticket,
-    )
-    snapshot["order_filled_state"] = {
-        "filled_volume_by_order_ticket": filled_volume_by_order_ticket,
-        "target_volume_by_order_ticket": target_volume_by_order_ticket,
-        "last_row_by_order_ticket": last_row_by_order_ticket,
-    }
-
-def _accumulate_filled_volume(
-    current_volume: Any,
-    fill_volume: float,
-    *,
-    volume_step: Optional[float],
-) -> float:
-    current = _finite_number(current_volume) or 0.0
-    total = math.fsum((current, float(fill_volume)))
-    if volume_step is not None and volume_step > 0.0:
-        snapped = snap_to_increment(total, volume_step)
-        if snapped is not None:
-            return snapped
-    return total
-
-def _deal_volume_step(
-    row: Any,
-    *,
-    gateway: Any,
-    cache: Dict[str, Optional[float]],
-) -> Optional[float]:
-    symbol_value = _row_value(row, "symbol")
-    if symbol_value is None:
+    def _final_state(self, row: Any) -> Optional[str]:
+        """Name the state in which an order has ended. MetaTrader writes CANCELED, others CANCELLED."""
+        for name, state in _FINAL_STATES.items():
+            name = f"ORDER_STATE_{name}"
+            if row.state in (name, getattr(self._gateway, name, name)):
+                return state
         return None
-    symbol = str(symbol_value).strip()
-    if not symbol:
-        return None
-    if symbol in cache:
-        return cache[symbol]
 
-    step: Optional[float] = None
-    symbol_info = getattr(gateway, "symbol_info", None)
-    if callable(symbol_info):
-        try:
-            info = symbol_info(symbol)
-        except Exception:
-            info = None
-        candidate = _finite_number(_row_value(info, "volume_step"))
-        if candidate is not None and candidate > 0.0:
-            step = candidate
-    cache[symbol] = step
-    return step
+    def _fill_events(self, deals: List[Any]) -> List[Event]:
+        """Tell which orders are filled completely. A stop loss that closes a position is no order that anybody waits for."""
+        completed: Dict[int, None] = {}
+        for deal in deals:
+            if deal_entry_action(deal.entry) == "open":
+                self._fills.setdefault(deal.order, []).append(deal)
+                self._filled[deal.order] = _volume(self._filled.get(deal.order, 0.0) + deal.volume)
+                completed[deal.order] = None
+        events = []
+        for ticket in completed:
+            order, fills = self._orders.get(ticket), self._fills[ticket]
+            if order is not None and self._filled[ticket] < order.volume_initial:
+                continue  # The rest is still to come.
+            last = fills[-1]
+            events.append(Event(
+                "order_filled", last.symbol, _moment(last, "time"), side=side_of(last), magic=last.magic, order=ticket,
+                positions=frozenset({last.position_id}), facts={
+                    "order_ticket": ticket, "deal_ticket": last.ticket, "position_ticket": last.position_id,
+                    "side": side_of(last), "volume": self._filled[ticket], "price": _average_price(fills),
+                },
+            ))
+        return events
 
-def _remember_order_fill_targets(
-    target_volume_by_order_ticket: Dict[int, float],
-    rows: List[Any],
-    *,
-    filled_volume_by_order_ticket: Dict[int, float],
-) -> None:
-    for row in rows:
-        order_ticket = _account_order_ticket(row)
-        if order_ticket is None:
-            continue
-        target_volume = _order_target_volume(
-            row,
-            filled_volume=_finite_number(filled_volume_by_order_ticket.get(order_ticket)) or 0.0,
+    # --- positions
+
+    @staticmethod
+    def _identity(row: Any) -> tuple:
+        """A position keeps its identifier for life, while its ticket can change when the broker charges the swap.
+
+        On a netting account a larger opposite order turns the position. The old side is gone then, so it is another one.
+        """
+        return row.identifier, side_of(row)
+
+    def _opened(self, row: Any) -> Event:
+        side = side_of(row)
+        return Event(
+            "position_opened", row.symbol, _moment(row, "time"), side=side, magic=row.magic,
+            positions=frozenset({row.ticket, row.identifier}), facts={
+                "position_ticket": row.ticket, "side": side, "volume": row.volume, "price": row.price_open,
+                "sl": row.sl or None, "tp": row.tp or None,
+            },
         )
-        if target_volume is None or target_volume <= 0.0:
-            continue
-        existing_volume = _finite_number(target_volume_by_order_ticket.get(order_ticket))
-        if existing_volume is None or target_volume > existing_volume:
-            target_volume_by_order_ticket[order_ticket] = target_volume
 
-def _evaluate_order_created_event(
-    spec: Dict[str, Any], snapshot: Dict[str, Any], *, gateway: Any, cutoff_utc: Optional[datetime],
-) -> Optional[Dict[str, Any]]:
-    baseline = {_row_int(row, "ticket") for row in snapshot.get("baseline", {}).get("orders", [])}
-    start = snapshot.get("started_at_utc")
-    end = cutoff_utc or snapshot.get("observed_at_utc")
-    for source in ("history_orders", "orders"):
-        for row in snapshot.get(source, []):
-            if _row_int(row, "ticket") in baseline:
-                continue
-            # A prior order can enter history because it just filled or was
-            # cancelled. Its completion clock cannot prove a new placement.
-            when, precise = _row_event_clock(row, creation=True)
-            if when is None:
-                if source == "history_orders" or cutoff_utc is not None:
-                    continue
-            else:
-                if start is not None and when < (start if precise else start.replace(microsecond=0)):
-                    continue
-                if end is not None and when > end:
-                    continue
-            if _matches_account_filters(row, spec, gateway=gateway):
-                return _format_account_match("order_created", row, gateway=gateway)
-    return None
+    def _position_events(self, deals: List[Any], positions: List[Any]) -> List[Event]:
+        found = {self._identity(row): row for row in positions}
+        events = []
+        for deal in deals:
+            if deal_entry_action(deal.entry) in ("close", "close_by", "reverse"):
+                # A sell closes a buy position.
+                identity = (deal.position_id, {"buy": "sell", "sell": "buy"}[side_of(deal)])
+                self._exits.setdefault(identity, []).append(deal)
+                kind = _LEVEL_EVENTS.get(self._reason(deal))
+                if kind:
+                    events.append(self._exit(kind, identity, [deal], deal.volume, left=self._left(identity, found)))
+        for identity, row in found.items():
+            if identity not in self._positions:
+                events.append(self._opened(row))
+                self._positions[identity] = row
+                self._closed.discard(identity)
+        for identity in {**self._positions, **self._exits}:
+            events += self._closing(identity, found.get(identity))
+        return events
 
+    def _left(self, identity: tuple, found: Dict[tuple, Any]) -> float:
+        """Return what is left of a position. Its deals can come before the terminal takes them from the position."""
+        row, before = found.get(identity), self._positions.get(identity)
+        volume = row.volume if row is not None else 0.0
+        if before is None:
+            return volume
+        new = self._exits[identity][self._told.get(identity, 0):]
+        return _volume(max(0.0, min(volume, before.volume - sum(deal.volume for deal in new))))
 
-def _evaluate_order_filled_event(
-    spec: Dict[str, Any],
-    snapshot: Dict[str, Any],
-    *,
-    gateway: Any,
-) -> Optional[Dict[str, Any]]:
-    fill_state = snapshot.get("order_filled_state") or {}
-    filled_volume_by_order_ticket = fill_state.get("filled_volume_by_order_ticket") or {}
-    target_volume_by_order_ticket = fill_state.get("target_volume_by_order_ticket") or {}
-    last_row_by_order_ticket = fill_state.get("last_row_by_order_ticket") or {}
-    for row in snapshot.get("history_deals", []):
-        if not _is_deal_entry_in(row, gateway=gateway) or _order_fill_volume(row) is None:
-            continue
-        if not _matches_account_filters(row, spec, gateway=gateway):
-            continue
-        order_ticket = _account_order_ticket(row)
-        target_volume = _finite_number(target_volume_by_order_ticket.get(order_ticket))
-        if target_volume is not None and target_volume > 0.0:
-            # Only the completing deal can satisfy the filter. Looking up the
-            # last deal *after* matching a partial can return another position.
-            if last_row_by_order_ticket.get(order_ticket) is not row:
-                continue
-            filled_volume = _finite_number(filled_volume_by_order_ticket.get(order_ticket))
-            if filled_volume is None or filled_volume + 1e-12 < target_volume:
-                continue
-        return _format_order_filled_match(
-            row,
-            gateway=gateway,
-            filled_volume_by_order_ticket=filled_volume_by_order_ticket,
-            target_volume_by_order_ticket=target_volume_by_order_ticket,
+    def _closing(self, identity: tuple, row: Any) -> List[Event]:
+        """Compare a position with the last look: is a part of it gone, or all of it?"""
+        before, exits = self._positions.get(identity), self._exits.get(identity, [])
+        if before is None:
+            if identity in self._closed:
+                return []
+            self._closed.add(identity)  # It was opened and closed between two looks.
+            return [self._exit("position_closed", identity, exits, _volume(sum(deal.volume for deal in exits)))]
+        volume = row.volume if row is not None else 0.0
+        self._largest[identity] = max(volume, before.volume, self._largest.get(identity, 0.0))
+        if volume >= before.volume:
+            self._positions[identity] = row
+            self._unexplained.discard(identity)
+            return []
+        new = exits[self._told.get(identity, 0):]
+        if not new and identity not in self._unexplained:
+            # The deal is still on its way, or this answer of the terminal was incomplete. The next look will show it.
+            self._unexplained.add(identity)
+            return []
+        self._unexplained.discard(identity)
+        if row is not None:
+            event = self._exit("position_reduced", identity, new, _volume(before.volume - volume), left=volume)
+            self._positions[identity], self._told[identity] = row, len(exits)
+            return [event]
+        event = self._exit("position_closed", identity, exits, self._largest.pop(identity))
+        self._closed.add(identity)
+        for notes in (self._positions, self._exits, self._told):
+            notes.pop(identity, None)
+        return [event]
+
+    def _exit(
+        self, kind: str, identity: tuple, deals: List[Any], closed: float, *, left: Optional[float] = None,
+    ) -> Event:
+        identifier, side = identity
+        position = self._positions.get(identity)
+        row, ticket = (deals[-1], identifier) if position is None else (position, position.ticket)
+        facts = {"position_ticket": ticket, "position_side": side, "closed_volume": closed, "remaining_volume": left}
+        at = None
+        if deals:
+            at = _moment(deals[-1], "time")
+            facts |= {
+                "price": _average_price(deals), "profit": round(sum(deal.profit for deal in deals), 2),
+                "reason": self._reason(deals[-1]), "deal_ticket": deals[-1].ticket, "order_ticket": deals[-1].order,
+            }
+        return Event(
+            kind, row.symbol, at, side=side, magic=row.magic, order=facts.get("order_ticket"),
+            positions=frozenset({ticket, identifier}), facts=facts,
         )
-    return None
 
-def _format_order_filled_match(
-    row: Any,
-    *,
-    gateway: Any,
-    filled_volume_by_order_ticket: Dict[int, float],
-    target_volume_by_order_ticket: Dict[int, float],
-) -> Dict[str, Any]:
-    match = _format_account_match("order_filled", row, gateway=gateway)
-    observed = dict(match.get("observed") or {})
-    order_ticket = _account_order_ticket(row)
-    filled_volume = None
-    target_volume = None
-    if order_ticket is not None:
-        filled_volume = _finite_number(filled_volume_by_order_ticket.get(order_ticket))
-        target_volume = _finite_number(target_volume_by_order_ticket.get(order_ticket))
-    if filled_volume is None:
-        filled_volume = _order_fill_volume(row)
-    remaining_volume = None
-    if target_volume is not None and target_volume > 0.0 and filled_volume is not None:
-        remaining_volume = max(0.0, float(target_volume) - float(filled_volume))
-    observed["filled_volume"] = None if filled_volume is None else float(filled_volume)
-    observed["target_volume"] = (
-        None if target_volume is None or target_volume <= 0.0 else float(target_volume)
-    )
-    observed["remaining_volume"] = (
-        None if remaining_volume is None else float(remaining_volume)
-    )
-    match["observed"] = observed
-    return match
-
-def _matches_account_filters(row: Any, spec: Dict[str, Any], *, gateway: Any) -> bool:
-    symbol = spec.get("symbol")
-    if symbol:
-        row_symbol = str(_row_value(row, "symbol") or "").upper()
-        if row_symbol != str(symbol).upper():
-            return False
-
-    magic = spec.get("magic")
-    if magic is not None:
-        row_magic = _row_int(row, "magic")
-        if row_magic != int(magic):
-            return False
-
-    side = spec.get("side")
-    if side:
-        row_side = _row_side(row, gateway=gateway)
-        if row_side != side:
-            return False
-
-    event_type = spec.get("type")
-    if spec.get("order_ticket") is not None and _account_order_ticket(row, event_type) != spec["order_ticket"]:
-        return False
-    if spec.get("position_ticket") is not None and _account_position_ticket(row, event_type) != spec["position_ticket"]:
-        return False
-
-    return True
-
-def _format_account_match(event_type: str, row: Any, *, gateway: Any) -> Dict[str, Any]:
-    return {
-        "type": event_type,
-        "observed": {
-            "ticket": _row_int(row, "ticket"),
-            "order_ticket": _account_order_ticket(row, event_type),
-            "position_ticket": _account_position_ticket(row, event_type),
-            "symbol": _row_value(row, "symbol"),
-            "magic": _row_int(row, "magic"),
-            "side": _row_side(row, gateway=gateway),
-            "reason": _row_value(row, "reason"),
-            "comment": _row_value(row, "comment"),
-            "time_utc": _row_time_iso(row, creation=event_type == "order_created"),
-        },
-    }
-
-def _format_inferred_position_closed(row: Any, *, gateway: Any, observed_at_utc: datetime) -> Dict[str, Any]:
-    return {
-        "type": "position_closed",
-        "observed": {
-            "ticket": None,
-            "order_ticket": _account_order_ticket(row, "position_closed"),
-            "position_ticket": _account_position_ticket(row, "position_closed"),
-            "symbol": _row_value(row, "symbol"),
-            "magic": _row_int(row, "magic"),
-            "side": _row_side(row, gateway=gateway),
-            "reason": None,
-            "comment": None,
-            "time_utc": _format_utc_iso(observed_at_utc),
-            "inferred": True,
-            "source": "position_disappeared",
-        },
-    }
-
-def _matches_exit_trigger_text(text: str, *, trigger: str) -> bool:
-    text_norm = str(text or "").strip().lower()
-    if not text_norm:
-        return False
-    if trigger == "tp":
-        phrases = ("take profit", "tp hit", "hit tp", "closed by tp", "tp")
-    elif trigger == "sl":
-        phrases = ("stop loss", "sl hit", "hit sl", "closed by sl", "sl")
-    else:
-        return False
-    for phrase in phrases:
-        if " " in phrase:
-            if re.search(rf"\b{re.escape(phrase)}\b", text_norm):
-                return True
-            continue
-        if text_norm == phrase:
-            return True
-        if re.search(rf"\b(?:hit|closed by)\s+{re.escape(phrase)}\b", text_norm):
-            return True
-    return False
-
-def _is_deal_entry_in(row: Any, *, gateway: Any) -> bool:
-    return _row_enum_matches(
-        row,
-        "entry",
-        text_patterns=("in",),
-        numeric_constants=("DEAL_ENTRY_IN", "ENTRY_IN"),
-        gateway=gateway,
-    )
-
-def _is_deal_entry_out(row: Any, *, gateway: Any) -> bool:
-    return _row_enum_matches(
-        row,
-        "entry",
-        text_patterns=("out", "out_by", "inout"),
-        numeric_constants=(
-            "DEAL_ENTRY_OUT", "DEAL_ENTRY_OUT_BY", "DEAL_ENTRY_INOUT",
-            "ENTRY_OUT", "ENTRY_OUT_BY", "ENTRY_INOUT",
-        ),
-        gateway=gateway,
-    )
-
-def _is_order_cancelled(row: Any, *, gateway: Any) -> bool:
-    return _row_enum_matches(
-        row,
-        "state",
-        text_patterns=("canceled", "cancelled"),
-        numeric_constants=("ORDER_STATE_CANCELED", "ORDER_STATE_CANCELLED"),
-        gateway=gateway,
-    )
-
-def _is_exit_trigger(row: Any, *, gateway: Any, trigger: str) -> bool:
-    trigger_txt = str(trigger or "").strip().lower()
-    comment = str(_row_value(row, "comment") or "").lower()
-    reason_trigger = _resolve_exit_trigger_reason(row, gateway=gateway)
-    if reason_trigger is not None:
-        return reason_trigger == trigger_txt
-    if trigger_txt in {"tp", "sl"}:
-        return _matches_exit_trigger_text(comment, trigger=trigger_txt)
-    return False
-
-def _resolve_exit_trigger_reason(row: Any, *, gateway: Any) -> Optional[str]:
-    reason_text = str(_row_value(row, "reason") or "").lower()
-    if _row_enum_matches(
-        row,
-        "reason",
-        text_patterns=("deal_reason_tp", "take profit"),
-        numeric_constants=("DEAL_REASON_TP",),
-        gateway=gateway,
-    ) or _matches_exit_trigger_text(reason_text, trigger="tp"):
-        return "tp"
-    if _row_enum_matches(
-        row,
-        "reason",
-        text_patterns=("deal_reason_sl", "stop loss"),
-        numeric_constants=("DEAL_REASON_SL",),
-        gateway=gateway,
-    ) or _matches_exit_trigger_text(reason_text, trigger="sl"):
-        return "sl"
-    return None
-
-def _row_enum_matches(
-    row: Any,
-    column: str,
-    *,
-    text_patterns: tuple[str, ...],
-    numeric_constants: tuple[str, ...],
-    gateway: Any,
-) -> bool:
-    value = _row_value(row, column)
-    if isinstance(value, str):
-        text = "_".join(value.strip().lower().split())
-        if text.upper() in numeric_constants or text in (pattern.replace(" ", "_") for pattern in text_patterns):
-            return True
-    try:
-        numeric = exact_integer(value)
-    except ValueError:
-        return False
-    for constant_name in numeric_constants:
-        constant_value = getattr(gateway, constant_name, None)
-        if constant_value is None:
-            continue
-        try:
-            if exact_integer(constant_value) == numeric:
-                return True
-        except ValueError:
-            continue
-    return False
-
-def _row_side(row: Any, *, gateway: Any) -> Optional[str]:
-    # DEAL_TYPE_BALANCE, for example, shares its number with ORDER_TYPE_BUY_LIMIT.
-    for field in ("type", "order_type", "position_type"):
-        value = _row_value(row, field)
-        if value is None:
-            continue
-        is_deal = field == "type" and _row_value(row, "entry") is not None
-        is_position = field == "position_type"
-        for side in ("buy", "sell"):
-            names = (side,) if is_deal or is_position else (
-                side, f"{side}_limit", f"{side}_stop", f"{side}_stop_limit",
-            )
-            prefix = "DEAL" if is_deal else "POSITION" if is_position else "ORDER"
-            constants = tuple(f"{prefix}_TYPE_{name.upper()}" for name in names)
-            if field == "type" and not is_deal:
-                constants += (f"POSITION_TYPE_{side.upper()}",)
-            if _row_enum_matches(row, field, text_patterns=names, numeric_constants=constants, gateway=gateway):
-                return side
-        try:
-            numeric = exact_integer(value)
-        except ValueError:
-            return None
-        if 0 <= numeric <= (1 if is_deal or is_position else 7):
-            return "sell" if numeric % 2 else "buy"
-        return None
-    return None
-
-def _account_order_ticket(row: Any, event_type: Optional[str] = None) -> Optional[int]:
-    for field in ("order", "order_ticket"):
-        if _row_value(row, field) is not None:
-            return _row_int(row, field)
-    # Legacy fills sometimes expose only a ticket. A position's ticket,
-    # however, is never evidence of which order opened or closed it.
-    if event_type is None or event_type in _ORDER_STATE_EVENT_TYPES | {"order_cancelled", "order_filled"}:
-        return _row_int(row, "ticket")
-    return None
-
-
-def _deal_position_ticket(row: Any) -> Optional[int]:
-    """Return the position id on a history deal, not the deal ticket itself."""
-    return _first_int(
-        _row_int(row, "position_id"),
-        _row_int(row, "position"),
-        _row_int(row, "position_ticket"),
-    )
-
-
-def _account_position_ticket(row: Any, event_type: Optional[str]) -> Optional[int]:
-    if event_type in _POSITION_STATE_EVENT_TYPES and _row_value(row, "entry") is None:
-        return _first_int(_row_int(row, "ticket"), _deal_position_ticket(row))
-    return _deal_position_ticket(row)
-
-
-def _snapshot_position_tickets(rows: List[Any]) -> set[int]:
-    return {
-        ticket
-        for ticket in (_row_int(row, "ticket") for row in rows)
-        if ticket is not None
-    }
-
-def _order_fill_volume(row: Any) -> Optional[float]:
-    volume = _row_float(row, "volume")
-    return volume if volume is not None and volume > 0 else None
-
-def _order_target_volume(row: Any, *, filled_volume: float) -> Optional[float]:
-    initial_volume = _row_float(row, "volume_initial")
-    if initial_volume is not None and initial_volume > 0.0:
-        return float(initial_volume)
-    current_volume = _row_float(row, "volume_current")
-    if current_volume is not None and current_volume > 0.0:
-        return float(current_volume + max(0.0, filled_volume))
-    volume = _row_float(row, "volume")
-    if volume is not None and volume > 0.0:
-        return float(volume)
-    return None
-
-def _account_history_poll_from_utc(value: datetime) -> datetime:
-    return _normalize_utc_datetime(value).replace(microsecond=0)
-
-_EVENT_TIME_FIELDS = ("time_done", "time", "time_setup", "time_update")
-
-
-def _row_event_clock(row: Any, *, creation: bool = False) -> tuple[Optional[datetime], bool]:
-    """Prefer precision within the relevant lifecycle stage, never across stages."""
-    fields = ("time_setup", "time") if creation else _EVENT_TIME_FIELDS
-    for key in fields:
-        millis = _row_int(row, f"{key}_msc")
-        if millis is not None:
-            try:
-                return datetime.fromtimestamp(millis / 1000, tz=timezone.utc), True
-            except (OSError, OverflowError, ValueError):
-                pass
-        value = _row_value(row, key)
-        if value is None or isinstance(value, bool):
-            continue
-        dt = _normalize_optional_utc_datetime(value)
-        if dt is not None and dt.timestamp() > 0:
-            return dt, bool(dt.microsecond)
-    return None, False
-
-
-def _row_event_time_millis(row: Any) -> Optional[int]:
-    dt, _ = _row_event_clock(row)
-    return _datetime_epoch_millis(dt) if dt is not None else None
-
-def _account_history_row_key(row: Any, *, row_kind: str) -> Optional[tuple[Any, ...]]:
-    ticket = _row_int(row, "ticket")
-    if row_kind == "deal" and ticket is not None:
-        # A revised timestamp or a newly populated side is still the same fill.
-        return row_kind, ticket
-    order_ticket = _first_int(
-        _row_int(row, "order"),
-        _row_int(row, "order_ticket"),
-    )
-    position_ticket = _deal_position_ticket(row)
-    time_millis = _row_event_time_millis(row)
-    symbol = str(_row_value(row, "symbol") or "").upper().strip() or None
-    entry = _row_value(row, "entry")
-    state = _row_value(row, "state")
-    side = _row_value(row, "type")
-    key = (
-        str(row_kind),
-        ticket,
-        order_ticket,
-        position_ticket,
-        time_millis,
-        symbol,
-        None if entry is None else str(entry),
-        None if state is None else str(state),
-        None if side is None else str(side),
-    )
-    if not any(value is not None for value in key[1:]):
-        return None
-    return key
-
-def _account_history_row_watermark(row: Any, *, row_kind: str) -> Optional[tuple[Any, ...]]:
-    ticket = _row_int(row, "ticket")
-    order_ticket = _first_int(
-        _row_int(row, "order"),
-        _row_int(row, "order_ticket"),
-    )
-    position_ticket = _deal_position_ticket(row)
-    time_millis = _row_event_time_millis(row)
-    symbol = str(_row_value(row, "symbol") or "").upper().strip()
-    entry = _row_value(row, "entry")
-    state = _row_value(row, "state")
-    side = _row_value(row, "type")
-    watermark = (
-        -1 if time_millis is None else time_millis,
-        -1 if ticket is None else ticket,
-        -1 if order_ticket is None else order_ticket,
-        -1 if position_ticket is None else position_ticket,
-        symbol,
-        "" if entry is None else str(entry),
-        "" if state is None else str(state),
-        "" if side is None else str(side),
-        str(row_kind),
-    )
-    if watermark[:4] == (-1, -1, -1, -1) and not any(watermark[4:8]):
-        return None
-    return watermark
-
-def _row_has_time_fields(row: Any) -> bool:
-    return any(
-        _row_value(row, field) is not None
-        for key in _EVENT_TIME_FIELDS for field in (key, f"{key}_msc")
-    )
-
-def _row_time_iso(row: Any, *, creation: bool = False) -> Optional[str]:
-    dt, _ = _row_event_clock(row, creation=creation)
-    return _format_utc_iso(dt) if dt is not None else None
+    def _reason(self, deal: Any) -> Optional[str]:
+        """Say who or what made a deal: stop_loss, take_profit, stop_out, client, expert and so on."""
+        name = decode_mt5_enum_label(self._gateway, deal.reason, prefix="DEAL_REASON_")
+        return _REASONS.get(name, name.lower()) if name else None

@@ -20,6 +20,7 @@ from mtdata.core.data.requests import (
     PendingNearFillEventSpec,
     PositionClosedEventSpec,
     PositionOpenedEventSpec,
+    PositionReducedEventSpec,
     PriceBreakLevelEventSpec,
     PriceChangeEventSpec,
     PriceEnterZoneEventSpec,
@@ -34,12 +35,6 @@ from mtdata.core.data.requests import (
     VolumeSpikeEventSpec,
     WaitEventRequest,
     WaitEventWindow,
-)
-from mtdata.core.data.wait_events.account import (
-    _HISTORY_DEAL_EVENT_TYPES,
-    _HISTORY_ORDER_EVENT_TYPES,
-    _ORDER_STATE_EVENT_TYPES,
-    _POSITION_STATE_EVENT_TYPES,
 )
 from mtdata.core.data.wait_events.market import _MARKET_EVENT_TYPES
 from mtdata.core.data.wait_events.ticks import (
@@ -88,8 +83,6 @@ def _compile_request(
             return compiled
         end_on.append(compiled)
 
-    watcher_requirements = _watcher_requirements(watch_for)
-
     return {
         "watch_for": watch_for,
         "watch_for_inferred": watch_for_inferred,
@@ -103,7 +96,7 @@ def _compile_request(
             ),
         ),
         "end_on_payload": [_public_boundary_spec_payload(spec, request=request) for spec in source_end_specs],
-        **watcher_requirements,
+        "market_specs": [spec for spec in watch_for if spec["type"] in _MARKET_EVENT_TYPES],
     }
 
 def _expanded_watch_specs(
@@ -136,6 +129,7 @@ def _compile_watch_event(spec: Any, *, request: WaitEventRequest) -> Dict[str, A
         OrderCancelledEventSpec,
         PositionOpenedEventSpec,
         PositionClosedEventSpec,
+        PositionReducedEventSpec,
         TpHitEventSpec,
         SlHitEventSpec,
     )):
@@ -371,36 +365,6 @@ def _public_boundary_spec_payload(spec: Any, *, request: WaitEventRequest) -> Di
     if payload.get("buffer_seconds") is None:
         payload["buffer_seconds"] = request.buffer_seconds
     return {key: value for key, value in payload.items() if value is not None}
-
-def _watcher_requirements(watch_for: List[Dict[str, Any]]) -> Dict[str, Any]:
-    market_specs: List[Dict[str, Any]] = []
-    needs_orders = False
-    needs_positions = False
-    needs_history_deals = False
-    needs_history_orders = False
-    for item in watch_for:
-        event_type = str(item["type"])
-        if event_type in _ORDER_STATE_EVENT_TYPES or event_type == "order_filled":
-            needs_orders = True
-        if event_type in _POSITION_STATE_EVENT_TYPES:
-            needs_positions = True
-        if event_type in _HISTORY_DEAL_EVENT_TYPES:
-            needs_history_deals = True
-        if event_type in _HISTORY_ORDER_EVENT_TYPES or event_type in {
-            "order_created",
-            "order_filled",
-        }:
-            needs_history_orders = True
-        if event_type in _MARKET_EVENT_TYPES:
-            market_specs.append(item)
-    return {
-        "needs_orders": needs_orders,
-        "needs_positions": needs_positions,
-        "needs_current_state": needs_orders or needs_positions,
-        "needs_history_deals": needs_history_deals,
-        "needs_history_orders": needs_history_orders,
-        "market_specs": market_specs,
-    }
 
 def _resolved_wait_result_symbol(
     request: WaitEventRequest,

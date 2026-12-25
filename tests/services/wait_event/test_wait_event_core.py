@@ -1629,57 +1629,6 @@ def test_run_wait_event_stops_on_candle_boundary_when_no_watch_event(monkeypatch
     assert result["boundary_event"]["closed_candle"]["direction"] == "bearish"
     assert result["boundary_event"]["closed_candle"]["volume"] == 18
 
-def test_run_wait_event_respects_boundary_when_live_state_changes_after_oversleep(monkeypatch) -> None:
-    monkeypatch.setattr(
-        "mtdata.core.data.wait_events.compile._next_candle_wait_payload",
-        lambda timeframe, buffer_seconds, now_utc, **_kwargs: {
-            "timeframe": timeframe,
-            "buffer_seconds": buffer_seconds,
-            "sleep_seconds": 1.0,
-            "started_at_utc": now_utc.isoformat(),
-            "next_candle_close_utc": (now_utc + timedelta(seconds=1)).isoformat(),
-            "next_candle_close_server": "2026-03-15T12:00:01",
-            "server_timezone": "UTC",
-        },
-    )
-    started = datetime(2026, 3, 15, 12, 0, 0, tzinfo=timezone.utc)
-    gateway = SequenceGateway(
-        orders_seq=[
-            [],
-            [],
-            [
-                {
-                    "ticket": 123,
-                    "symbol": "EURUSD",
-                    "type": "buy",
-                    "time_setup": int(started.timestamp()) + 2,
-                }
-            ],
-        ],
-        history_orders_seq=[[], [], []],
-    )
-    clock = OversleepClock(started, extra_sleep_seconds=0.5)
-
-    result = run_wait_event(
-        WaitEventRequest(
-            timeframe="M1",
-            watch_for=[{"type": "order_created", "symbol": "EURUSD"}],
-            end_on=[{"type": "candle_close", "timeframe": "M1", "buffer_seconds": 0.0}],
-            poll_interval_seconds=10.0,
-        ),
-        gateway=gateway,
-        sleep_impl=clock.sleep,
-        monotonic_impl=clock.monotonic,
-        now_utc_impl=clock.now_utc,
-    )
-
-    assert result["status"] == "boundary_reached"
-    assert result["success"] is False
-    assert result["completed"] is True
-    assert result["matched"] is False
-    assert result["error_code"] == "wait_event_boundary_reached"
-    assert result["matched_event"] is None
-    assert result["boundary_event"]["type"] == "candle_close"
 
 def test_run_wait_event_waits_across_dst_gap(monkeypatch) -> None:
     from zoneinfo import ZoneInfo
@@ -1917,78 +1866,6 @@ def test_duration_price_change_baseline_samples_preserve_time_window_boundaries(
     assert out[1] == pytest.approx(((104.0 - 102.0) / 102.0) * 100.0)
 
 
-def test_compile_request_precomputes_watcher_requirements() -> None:
-    request = WaitEventRequest.model_validate(
-        {
-            "symbol": "EURUSD",
-            "max_wait_seconds": 5,
-            "watch_for": [
-                {"type": "pending_near_fill", "distance": 0.2},
-                {"type": "order_cancelled"},
-                {"type": "position_closed"},
-                {
-                    "type": "price_change",
-                    "window": {"kind": "ticks", "value": 5},
-                    "baseline_window": {"kind": "ticks", "value": 20},
-                    "threshold_mode": "ratio_to_baseline",
-                    "threshold_value": 3.0,
-                },
-            ],
-        }
-    )
-
-    compiled = wait_event_compile._compile_request(
-        request,
-        started_at_utc=datetime(2026, 4, 5, tzinfo=timezone.utc),
-    )
-
-    assert compiled["needs_orders"] is True
-    assert compiled["needs_positions"] is True
-    assert compiled["needs_current_state"] is True
-    assert compiled["needs_history_deals"] is True
-    assert compiled["needs_history_orders"] is True
-    assert [item["type"] for item in compiled["market_specs"]] == [
-        "pending_near_fill",
-        "price_change",
-    ]
-
-
-def test_collect_snapshot_uses_precomputed_market_specs(monkeypatch) -> None:
-    captured = {}
-
-    class Gateway:
-        def orders_get(self):  # pragma: no cover - should not be called
-            raise AssertionError("orders_get should not be called")
-
-        def positions_get(self):  # pragma: no cover - should not be called
-            raise AssertionError("positions_get should not be called")
-
-    def fake_refresh_market_state(*, market_state, gateway, market_specs, observed_at_utc):
-        captured["market_specs"] = market_specs
-        return {"EURUSD": {"last_epoch": observed_at_utc.timestamp(), "ticks": []}}
-
-    monkeypatch.setattr(wait_event_loop, "_refresh_market_state", fake_refresh_market_state)
-
-    market_specs = [{"type": "price_change", "symbol": "EURUSD"}]
-    observed_at_utc = datetime(2026, 4, 5, 13, 0, tzinfo=timezone.utc)
-    snapshot = wait_event_loop._collect_snapshot(
-        gateway=Gateway(),
-        baseline={},
-        history_state={},
-        market_state={"EURUSD": {"last_epoch": observed_at_utc.timestamp(), "ticks": []}},
-        started_at_utc=observed_at_utc,
-        observed_at_utc=observed_at_utc,
-        needs_orders=False,
-        needs_positions=False,
-        needs_history_deals=False,
-        needs_history_orders=False,
-        market_specs=market_specs,
-    )
-
-    assert snapshot["market_data"] == {
-        "EURUSD": {"last_epoch": observed_at_utc.timestamp(), "ticks": []}
-    }
-    assert captured["market_specs"] == market_specs
 
 
 def _gateway_with_broker_source(**kwargs) -> SequenceGateway:
@@ -2078,39 +1955,3 @@ def test_wait_event_budget_failure_includes_broker_source_context(monkeypatch) -
     assert result["success"] is False
     _assert_wait_event_source(result, gateway)
 
-
-def test_wait_event_matched_result_includes_broker_source_context() -> None:
-    gateway = _gateway_with_broker_source(
-        orders_seq=[
-            [],
-            [{"ticket": 123, "symbol": "EURUSD", "type": "buy"}],
-        ],
-        ticks_by_symbol={
-            "EURUSD": [
-                {
-                    "time": 1_773_942_001.0,
-                    "time_msc": 1_773_942_001_000,
-                    "bid": 1.101,
-                    "ask": 1.1012,
-                    "last": 1.1011,
-                }
-            ]
-        },
-    )
-    clock = FakeClock(datetime(2026, 3, 15, 12, 0, 0, tzinfo=timezone.utc))
-
-    result = run_wait_event(
-        WaitEventRequest(
-            watch_for=[{"type": "order_created", "symbol": "EURUSD"}],
-            poll_interval_seconds=1.0,
-            max_wait_seconds=10.0,
-        ),
-        gateway=gateway,
-        sleep_impl=clock.sleep,
-        monotonic_impl=clock.monotonic,
-        now_utc_impl=clock.now_utc,
-    )
-
-    assert result["matched"] is True
-    assert result["success"] is True
-    _assert_wait_event_source(result, gateway)

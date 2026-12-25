@@ -1,0 +1,65 @@
+"""Warnings that the price comes close to a stop or to a pending order."""
+
+import pytest
+
+
+def observed(answer: dict) -> dict:
+    return answer["matched_event"]["observed"]
+
+
+@pytest.mark.parametrize("side, stop, price", [("buy", 1.0990, 1.0994), ("sell", 1.1010, 1.10055)])
+def test_a_price_near_the_stop_of_a_position_is_a_threat(broker, side, stop, price):
+    """A buy position is closed at the bid and a sell position at the ask, which is a pip higher here."""
+    broker.position(600, side=side, sl=stop)
+    broker.path("EURUSD", {0: 1.1, 5: price - 0.0001 if side == "buy" else price, 9: 1.1, 12: stop - 0.0001})
+    distance = 0.0003 if side == "buy" else 0.0004
+
+    event = observed(broker.watch({"type": "stop_threat", "distance": distance}, seconds=8))
+
+    assert broker.passed == 5.0
+    current = 1.0993 if side == "buy" else 1.10065
+    assert (event["position_ticket"], event["position_side"]) == (600, side)
+    assert (event["stop_price"], event["current_price"]) == (stop, current)
+
+
+@pytest.mark.parametrize("kind, order_price, side", [("BUY_LIMIT", 1.0990, "buy"), ("SELL_LIMIT", 1.1010, "sell")])
+def test_a_price_near_a_pending_order_is_announced(broker, kind, order_price, side):
+    """A buy order is filled at the ask, a sell order at the bid."""
+    broker.order(700, kind, price=order_price)
+    quoted = {"buy": 1.0991, "sell": 1.1008}[side]
+    broker.path("EURUSD", {0: 1.1, 5: quoted})
+
+    event = observed(broker.watch({"type": "pending_near_fill", "distance": 0.0002}))
+
+    assert broker.passed == 5.0
+    assert (event["order_ticket"], event["side"], event["order_price"]) == (700, side, order_price)
+    assert event["current_price"] == pytest.approx(quoted + 0.0001 * (side == "buy"))
+
+
+@pytest.mark.parametrize("wanted, matches", [
+    ({}, True), ({"side": "buy"}, True), ({"side": "sell"}, False), ({"position_ticket": 600}, True),
+    ({"position_ticket": 601}, False), ({"magic": 7}, True), ({"magic": 8}, False),
+])
+def test_filters_choose_the_position(broker, wanted, matches):
+    broker.position(600, sl=1.0999, magic=7)
+
+    answer = broker.watch({"type": "stop_threat", "distance": 0.001, **wanted}, seconds=5)
+
+    assert (answer.get("status") == "matched") is matches
+
+
+def test_a_position_without_a_stop_is_never_threatened(broker):
+    broker.position(600)
+    assert broker.watch({"type": "stop_threat", "distance": 2.0}, seconds=5)["error_code"] == "wait_event_timeout"
+
+
+def test_a_price_from_more_than_five_minutes_ago_threatens_nothing(broker):
+    broker.position(600, sl=1.0999)
+    broker.order(700, price=1.0999)
+    broker.path("EURUSD", {0: 1.1}, last=-301)
+
+    answer = broker.watch(
+        {"type": "stop_threat", "distance": 0.001}, {"type": "pending_near_fill", "distance": 0.001}, seconds=5,
+    )
+
+    assert answer["error_code"] == "wait_event_timeout"

@@ -119,7 +119,7 @@ Account events (optional `symbol`, `order_ticket`/`position_ticket`, `magic`,
 | type | Extra required fields | Example |
 |------|-----------------------|---------|
 | `order_created`, `order_filled`, `order_cancelled` | none | `{"type":"order_filled","symbol":"EURUSD"}` |
-| `position_opened`, `position_closed`, `tp_hit`, `sl_hit` | none | `{"type":"tp_hit","symbol":"EURUSD"}` |
+| `position_opened`, `position_closed`, `position_reduced`, `tp_hit`, `sl_hit` | none | `{"type":"tp_hit","symbol":"EURUSD"}` |
 | `pending_near_fill`, `stop_threat` | `distance` in price units | `{"type":"pending_near_fill","symbol":"EURUSD","distance":0.0005}` |
 
 Market events (`window.kind` is `minutes` or `ticks`; `window.value` is that
@@ -151,9 +151,16 @@ mtdata-cli wait_event EURUSD --timeframe H1 --end-on '[{"type":"candle_close","t
   returns on the first match.
 - `accept_preexisting=true` returns immediately if a state-style watcher is
   already true at startup. The default waits for a *new* transition.
-- `position_opened` is a new still-open position after the wait starts. A
-  historical entry deal for a ticket that is already closed, or that was
-  already open when the wait began, is ignored.
+- `position_opened` is a position that was not there when the wait began and is
+  still open.
+- `position_closed` means that nothing of the position is left. When only a part
+  is closed, `position_reduced` says how much (`closed_volume`) and what is still
+  open (`remaining_volume`).
+- For positions, `side` is the side of the position: `sl_hit` with `side=buy`
+  waits for the stop of a buy position, although a sale closes it. The answer
+  calls it `position_side`.
+- `reason` says what closed a position: `stop_loss`, `take_profit`, `stop_out`,
+  `client` (by hand), `expert` (a program), and so on.
 - Put candle-close boundaries in `end_on`, not in `watch_for`.
 - `--detail full` adds elapsed timing diagnostics and poll counts. Poll cadence
   remains internal.

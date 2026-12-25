@@ -11,13 +11,7 @@ from typing import (
     Optional,
 )
 
-from mtdata.core.data.wait_events.account import (
-    _account_order_ticket,
-    _account_position_ticket,
-    _matches_account_filters,
-    _row_side,
-    _row_time_iso,
-)
+from mtdata.core.data.wait_events.account import Event, side_of
 from mtdata.core.data.wait_events.ticks import (
     _apply_window_metric_threshold,
     _current_price_change,
@@ -28,9 +22,6 @@ from mtdata.core.data.wait_events.ticks import (
     _price_change_baseline_samples,
     _range_baseline_samples,
     _resolve_market_volume_source,
-    _row_float,
-    _row_int,
-    _row_value,
     _slice_ticks_from_epoch,
     _spread_baseline_samples,
     _tick_clock,
@@ -70,7 +61,6 @@ def _evaluate_market_event(
     market_data: Any,
     *,
     snapshot: Dict[str, Any],
-    gateway: Any,
     live_state_cutoff_utc: Optional[datetime] = None,
     event_start_utc: Optional[datetime] = None,
 ) -> Optional[Dict[str, Any]]:
@@ -111,7 +101,6 @@ def _evaluate_market_event(
             spec,
             snapshot.get("orders", []),
             market_data,
-            gateway=gateway,
         )
     elif event_type == "stop_threat":
         if live_state_cutoff_utc is not None:
@@ -120,7 +109,6 @@ def _evaluate_market_event(
             spec,
             snapshot.get("positions", []),
             market_data,
-            gateway=gateway,
         )
     if event_type in _MARKET_METRIC_EVENT_TYPES and event_start_utc is not None:
         if bool(spec.get("_preexisting_match_latched")):
@@ -133,7 +121,6 @@ def _prime_market_metric_latches(
     *,
     watch_for: List[Dict[str, Any]],
     market_state: Dict[str, Any],
-    gateway: Any,
 ) -> None:
     """Suppress already-satisfied rolling metrics until they clear once."""
     for spec in watch_for:
@@ -143,8 +130,7 @@ def _prime_market_metric_latches(
         match = _evaluate_market_event(
             spec,
             (market_state or {}).get(spec.get("symbol")),
-            snapshot={"baseline": {}},
-            gateway=gateway,
+            snapshot={},
         )
         spec["_preexisting_match_latched"] = match is not None
 
@@ -560,146 +546,84 @@ def _evaluate_pending_near_fill(
     spec: Dict[str, Any],
     orders: List[Any],
     market_data: Any,
-    *,
-    gateway: Any,
 ) -> Optional[Dict[str, Any]]:
     for row in orders:
-        if not _matches_account_filters(row, spec, gateway=gateway):
+        side = side_of(row)
+        event = Event("pending_near_fill", row.symbol, None, {}, side=side, magic=row.magic, order=row.ticket)
+        if not event.fits(spec) or not row.price_open:
             continue
-        order_price = _order_reference_price(row)
-        if order_price is None:
-            continue
-        side = _row_side(row, gateway=gateway)
-        current_price = _latest_market_price(
-            market_data,
-            price_source=str(spec.get("price_source") or "auto"),
-            side=side,
-            fallback_row=row,
-        )
-        if current_price is None:
-            continue
-        distance = abs(float(current_price) - float(order_price))
-        max_distance = float(spec.get("distance") or 0.0)
-        if distance > max_distance + 1e-12:
+        price = _latest_market_price(market_data, price_source=spec["price_source"], side=side)
+        if price is None or abs(price - row.price_open) > spec["distance"] + 1e-12:
             continue
         return {
             "type": spec["type"],
-            "criteria": {
-                "symbol": spec["symbol"],
-                "distance": max_distance,
-                "price_source": spec["price_source"],
-                "order_ticket": spec.get("order_ticket"),
-                "magic": spec.get("magic"),
-                "side": spec.get("side"),
-            },
+            "criteria": _distance_criteria(spec),
             "observed": {
-                "ticket": _row_int(row, "ticket"),
-                "order_ticket": _account_order_ticket(row, spec["type"]),
-                "symbol": _row_value(row, "symbol"),
+                "order_ticket": row.ticket,
+                "symbol": row.symbol,
                 "side": side,
-                "order_price": round(float(order_price), 8),
-                "current_price": round(float(current_price), 8),
-                "distance": round(distance, 8),
-                "time_utc": _row_time_iso(row),
+                "order_price": row.price_open,
+                "current_price": round(price, 8),
+                "distance": round(abs(price - row.price_open), 8),
             },
         }
     return None
+
 
 def _evaluate_stop_threat(
     spec: Dict[str, Any],
     positions: List[Any],
     market_data: Any,
-    *,
-    gateway: Any,
 ) -> Optional[Dict[str, Any]]:
     for row in positions:
-        if not _matches_account_filters(row, spec, gateway=gateway):
-            continue
-        stop_price = _row_float(row, "sl")
-        if stop_price is None or float(stop_price) <= 0.0:
-            continue
-        side = _row_side(row, gateway=gateway)
-        current_price = _latest_market_price(
-            market_data,
-            price_source=str(spec.get("price_source") or "auto"),
-            side={"buy": "sell", "sell": "buy"}.get(side),
-            fallback_row=row,
+        side = side_of(row)
+        event = Event(
+            "stop_threat", row.symbol, None, {}, side=side, magic=row.magic,
+            positions=frozenset({row.ticket, row.identifier}),
         )
-        if current_price is None:
+        if not event.fits(spec) or not row.sl:
             continue
-        current_price = float(current_price)
-        stop_price = float(stop_price)
-        max_distance = float(spec.get("distance") or 0.0)
-        distance = abs(current_price - stop_price)
-        if side == "buy":
-            threatened = current_price <= stop_price + max_distance
-        elif side == "sell":
-            threatened = current_price >= stop_price - max_distance
-        else:
-            threatened = distance <= max_distance + 1e-12
-        if not threatened:
+        # A buy position is closed with a sell order, so its stop is hit by the bid.
+        price = _latest_market_price(
+            market_data, price_source=spec["price_source"], side={"buy": "sell", "sell": "buy"}.get(side),
+        )
+        if price is None or (price - row.sl if side == "buy" else row.sl - price) > spec["distance"] + 1e-12:
             continue
         return {
             "type": spec["type"],
-            "criteria": {
-                "symbol": spec["symbol"],
-                "distance": max_distance,
-                "price_source": spec["price_source"],
-                "position_ticket": spec.get("position_ticket"),
-                "magic": spec.get("magic"),
-                "side": spec.get("side"),
-            },
+            "criteria": _distance_criteria(spec),
             "observed": {
-                "ticket": _row_int(row, "ticket"),
-                "position_ticket": _account_position_ticket(row, spec["type"]),
-                "symbol": _row_value(row, "symbol"),
-                "side": side,
-                "stop_price": round(stop_price, 8),
-                "current_price": round(current_price, 8),
-                "distance": round(distance, 8),
-                "time_utc": _row_time_iso(row),
+                "position_ticket": row.ticket,
+                "symbol": row.symbol,
+                "position_side": side,
+                "stop_price": row.sl,
+                "current_price": round(price, 8),
+                "distance": round(abs(price - row.sl), 8),
             },
         }
     return None
 
+
+def _distance_criteria(spec: Dict[str, Any]) -> Dict[str, Any]:
+    names = ("symbol", "distance", "price_source", "order_ticket", "position_ticket", "magic", "side")
+    return {name: spec[name] for name in names if spec.get(name) is not None}
+
+
 def _price_within_band(price: float, *, lower: float, upper: float) -> bool:
     return float(lower) - 1e-12 <= float(price) <= float(upper) + 1e-12
 
-def _latest_market_price(
-    market_data: Any,
-    *,
-    price_source: str,
-    side: Optional[str],
-    fallback_row: Any,
-) -> Optional[float]:
+def _latest_market_price(market_data: Any, *, price_source: str, side: Optional[str]) -> Optional[float]:
+    """Return the last price at which an order of this side is filled, unless it is too old to say anything."""
     ticks = (market_data or {}).get("ticks", [])
-    effective_source = price_source
-    if effective_source == "auto":
-        if side == "buy":
-            effective_source = "ask"
-        elif side == "sell":
-            effective_source = "bid"
-    if ticks:
-        observed = market_data.get("observed_epoch")
-        if observed is not None:
-            clock = _tick_clock(ticks[-1])
-            if clock is None or not 0 <= observed - clock[1] / 1000 <= QUOTE_STALE_SECONDS:
-                return None
-        return _tick_price(ticks[-1], source=effective_source)
-    # A live account row can supply an automatic price in the absence of
-    # ticks, but cannot override stale or invalid quote evidence.
+    if not ticks:
+        return None
+    clock = _tick_clock(ticks[-1])
+    observed = market_data.get("observed_epoch", 0.0)
+    if clock is None or not 0 <= observed - clock[1] / 1000 <= QUOTE_STALE_SECONDS:
+        return None
     if price_source == "auto":
-        value = _row_float(fallback_row, "price_current")
-        if value is not None and value > 0:
-            return value
-    return None
-
-def _order_reference_price(row: Any) -> Optional[float]:
-    for key in ("price_open", "price"):
-        value = _row_float(row, key)
-        if value is not None and value > 0:
-            return float(value)
-    return None
+        price_source = {"buy": "ask", "sell": "bid"}.get(side, "auto")
+    return _tick_price(ticks[-1], source=price_source)
 
 def _price_direction_matches(direction: str, current_change: float) -> bool:
     if direction == "either":

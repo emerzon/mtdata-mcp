@@ -872,15 +872,6 @@ def _row_float(row: Any, key: str) -> Optional[float]:
     value = _row_value(row, key)
     return None if isinstance(value, bool) else _finite_number(value)
 
-def _first_int(*values: Optional[int]) -> Optional[int]:
-    for value in values:
-        if value is not None:
-            return int(value)
-    return None
-
-def _datetime_epoch_millis(value: datetime) -> int:
-    return int(round(_normalize_utc_datetime(value).timestamp() * 1000.0))
-
 def _normalize_optional_utc_datetime(value: Any) -> Optional[datetime]:
     if isinstance(value, datetime):
         return _normalize_utc_datetime(value)

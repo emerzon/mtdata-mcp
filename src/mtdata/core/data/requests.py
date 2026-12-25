@@ -694,6 +694,10 @@ class PositionClosedEventSpec(_WaitAccountEventBase):
     type: Literal["position_closed"] = "position_closed"
 
 
+class PositionReducedEventSpec(_WaitAccountEventBase):
+    type: Literal["position_reduced"] = "position_reduced"
+
+
 class TpHitEventSpec(_WaitAccountEventBase):
     type: Literal["tp_hit"] = "tp_hit"
 
@@ -824,6 +828,7 @@ WaitWatchEventSpec = Annotated[
     | OrderCancelledEventSpec
     | PositionOpenedEventSpec
     | PositionClosedEventSpec
+    | PositionReducedEventSpec
     | TpHitEventSpec
     | SlHitEventSpec
     | PriceChangeEventSpec
@@ -858,8 +863,8 @@ class WaitEventRequest(_WaitAccountEventBase):
             "price_change, price_touch_level, price_break_level, price_enter_zone, "
             "volume_spike, tick_count_spike, tick_count_drought, spread_spike, "
             "range_expansion, order_created, order_filled, order_cancelled, "
-            "position_opened, position_closed, tp_hit, sl_hit, pending_near_fill, "
-            "stop_threat. Example: "
+            "position_opened, position_closed, position_reduced, tp_hit, sl_hit, "
+            "pending_near_fill, stop_threat. Example: "
             "[{\"type\": \"price_change\", \"direction\": \"up\", "
             "\"threshold_mode\": \"fixed_pct\", \"threshold_value\": 0.1}]. "
             "Omitting watch_for creates a boundary-only wait when timeframe is set "

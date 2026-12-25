@@ -1163,71 +1163,7 @@ def test_snapshot_quote_updates_do_not_repeat_trade_volume() -> None:
     assert _volume_metric_for_ticks(ticks, source="volume_real") == 8.0
     assert _volume_metric_for_ticks(ticks, source="tick_count") == 3.0
 
-def test_collect_new_account_history_rows_keeps_same_second_coarse_rows() -> None:
-    started = datetime(2026, 3, 15, 12, 0, 0, 500000, tzinfo=timezone.utc)
 
-    rows = wait_event_account._collect_new_account_history_rows(
-        fetch_impl=lambda dt_from, dt_to: [
-            {
-                "ticket": 7001,
-                "symbol": "EURUSD",
-                "state": MT5Constants.ORDER_STATE_CANCELED,
-                "type": "buy_limit",
-                "time_setup": int(started.timestamp()),
-            }
-        ],
-        started_at_utc=started,
-        observed_at_utc=started + timedelta(seconds=1),
-        state={},
-        row_kind="order",
-        label="order history",
-    )
-
-    assert isinstance(rows, list)
-    assert len(rows) == 1
-    assert rows[0]["ticket"] == 7001
-
-def test_collect_new_account_history_rows_advances_poll_cursor(monkeypatch) -> None:
-    started = datetime(2026, 3, 15, 12, 0, 0, 500000, tzinfo=timezone.utc)
-    state = {"cursor_from_utc": started}
-    calls = []
-
-    def fetch_impl(dt_from, dt_to):
-        calls.append((dt_from, dt_to))
-        return []
-
-    first_observed = started + timedelta(seconds=0.6)
-    second_observed = started + timedelta(seconds=1.2)
-
-    first_rows = wait_event_account._collect_new_account_history_rows(
-        fetch_impl=fetch_impl,
-        started_at_utc=started,
-        observed_at_utc=first_observed,
-        state=state,
-        row_kind="order",
-        label="order history",
-    )
-    second_rows = wait_event_account._collect_new_account_history_rows(
-        fetch_impl=fetch_impl,
-        started_at_utc=started,
-        observed_at_utc=second_observed,
-        state=state,
-        row_kind="order",
-        label="order history",
-    )
-
-    assert first_rows == []
-    assert second_rows == []
-    assert calls == [
-        (
-            datetime(2026, 3, 15, 12, 0, 0, tzinfo=timezone.utc),
-            datetime(2026, 3, 15, 12, 0, 1, 100000, tzinfo=timezone.utc),
-        ),
-        (
-            datetime(2026, 3, 15, 12, 0, 1, tzinfo=timezone.utc),
-            datetime(2026, 3, 15, 12, 0, 1, 700000, tzinfo=timezone.utc),
-        ),
-    ]
 
 def test_normalize_tick_rows_keeps_epoch_and_time_msc_on_same_utc_basis() -> None:
     rows = [
@@ -1264,20 +1200,6 @@ def test_mt5_millis_to_utc_returns_zero_for_invalid_values() -> None:
     assert wait_event_ticks._mt5_millis_to_utc(None) == 0
     assert wait_event_ticks._mt5_millis_to_utc("not-a-number") == 0
 
-
-def test_format_account_match_uses_millisecond_timestamp_fields() -> None:
-    match = wait_event_account._format_account_match(
-        "order_created",
-        {
-            "ticket": 7001,
-            "symbol": "EURUSD",
-            "type": "buy",
-            "time_setup_msc": 7_201_500,
-        },
-        gateway=SequenceGateway(),
-    )
-
-    assert match["observed"]["time_utc"] == "1970-01-01T02:00:01.500000Z"
 
 def test_merge_market_ticks_dedupes_rows_with_missing_volume_fields() -> None:
     existing = wait_event_ticks._normalize_tick_rows(

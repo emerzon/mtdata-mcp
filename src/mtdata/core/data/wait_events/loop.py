@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 from contextlib import ExitStack, suppress
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import (
     Any,
     Callable,
@@ -14,22 +14,7 @@ from typing import (
 )
 
 from mtdata.core.data.requests import WaitEventRequest
-from mtdata.core.data.wait_events.account import (
-    _build_account_history_state,
-    _collect_new_account_history_rows,
-    _deal_position_ticket,
-    _evaluate_order_created_event,
-    _evaluate_order_filled_event,
-    _format_account_match,
-    _format_inferred_position_closed,
-    _is_deal_entry_in,
-    _is_deal_entry_out,
-    _is_exit_trigger,
-    _is_order_cancelled,
-    _matches_account_filters,
-    _snapshot_position_tickets,
-    _update_order_filled_snapshot_state,
-)
+from mtdata.core.data.wait_events.account import ACCOUNT_EVENT_TYPES, AccountNews, Event
 from mtdata.core.data.wait_events.boundary import (
     _boundary_cutoff_utc,
     _boundary_event_payload,
@@ -41,8 +26,6 @@ from mtdata.core.data.wait_events.compile import (
 from mtdata.core.data.wait_events.market import (
     _MARKET_EVENT_TYPES,
     _evaluate_market_event,
-    _evaluate_pending_near_fill,
-    _evaluate_stop_threat,
     _prime_market_metric_latches,
 )
 from mtdata.core.data.wait_events.ticks import (
@@ -53,7 +36,6 @@ from mtdata.core.data.wait_events.ticks import (
     _normalize_tick_rows,
     _normalize_utc_datetime,
     _refresh_market_state,
-    _require_gateway_rows,
     _row_float,
     _row_int,
     _row_value,
@@ -65,7 +47,7 @@ from mtdata.core.trading.time import _sleep_until_next_candle, market_closure
 from mtdata.utils.freshness import QUOTE_STALE_SECONDS
 from mtdata.utils.market_metadata import build_tick_freshness_context
 from mtdata.utils.mt5 import resolve_broker_symbol_name
-from mtdata.utils.time import format_epoch_utc
+from mtdata.utils.time import format_epoch_utc, format_observation_utc
 
 _WAIT_EVENT_IDENTITY_FIELDS = ("symbol", "ticket", "order_ticket", "position_ticket")
 _QUOTE_AGREEMENT_SPREAD_FRACTION = 0.25
@@ -118,11 +100,6 @@ def _monitor(  # noqa: C901
     end_on_inferred = bool(compiled.get("end_on_inferred"))
     watch_for_payload = list(compiled.get("watch_for_payload", []))
     end_on_payload = list(compiled.get("end_on_payload", []))
-    needs_orders = bool(compiled.get("needs_orders"))
-    needs_positions = bool(compiled.get("needs_positions"))
-    needs_current_state = bool(compiled.get("needs_current_state"))
-    needs_history_deals = bool(compiled.get("needs_history_deals"))
-    needs_history_orders = bool(compiled.get("needs_history_orders"))
     market_specs = list(compiled.get("market_specs", []))
     max_wait_seconds = (
         None if request.max_wait_seconds is None else float(request.max_wait_seconds)
@@ -217,28 +194,10 @@ def _monitor(  # noqa: C901
     if (timeout_result := _timeout_if_expired()) is not None:
         return timeout_result
 
-    history_state = _build_account_history_state(
-        gateway=gateway,
-        needs_history_deals=needs_history_deals,
-        needs_history_orders=needs_history_orders,
-        started_at_utc=started_at_utc,
-    )
-    if isinstance(history_state, dict) and "error" in history_state:
-        return history_state
-    if (timeout_result := _timeout_if_expired()) is not None:
-        return timeout_result
-
-    baseline = (
-        _read_open_state(
-            gateway,
-            needs_orders=needs_orders,
-            needs_positions=needs_positions,
-        )
-        if needs_current_state
-        else {}
-    )
-    if "error" in baseline:
-        return baseline
+    try:
+        account = AccountNews(gateway, watch_for, started_at_utc)
+    except Exception as exc:
+        return {"error": f"Failed to read the account: {exc}"}
     if (timeout_result := _timeout_if_expired()) is not None:
         return timeout_result
     market_state = _build_market_state(
@@ -261,14 +220,16 @@ def _monitor(  # noqa: C901
         _prime_market_metric_latches(
             watch_for=watch_for,
             market_state=market_state,
-            gateway=gateway,
         )
     if request.accept_preexisting:
-        preexisting_match = _find_preexisting_match(
+        preexisting_match = _evaluate_watch_events(
             watch_for=watch_for,
-            baseline=baseline,
-            market_state=market_state,
-            gateway=gateway,
+            snapshot={
+                "events": account.existing(),
+                "orders": account.open_orders,
+                "positions": account.open_positions,
+                "market_data": market_state,
+            },
         )
         if preexisting_match is not None:
             observed_at = _normalize_utc_datetime(now_utc_impl())
@@ -311,16 +272,9 @@ def _monitor(  # noqa: C901
             return connection_error
         snapshot = _collect_snapshot(
             gateway=gateway,
-            baseline=baseline,
-            history_state=history_state,
+            account=account,
             market_state=market_state,
-            started_at_utc=started_at_utc,
             observed_at_utc=evaluation_at_utc,
-            require_history_timestamp=crossed_boundary is not None,
-            needs_orders=needs_orders,
-            needs_positions=needs_positions,
-            needs_history_deals=needs_history_deals,
-            needs_history_orders=needs_history_orders,
             market_specs=market_specs,
         )
         if "error" in snapshot:
@@ -329,7 +283,6 @@ def _monitor(  # noqa: C901
         matched_event = _evaluate_watch_events(
             watch_for=watch_for,
             snapshot=snapshot,
-            gateway=gateway,
             live_state_cutoff_utc=evaluation_at_utc if crossed_boundary is not None else None,
             event_start_utc=(
                 None if request.accept_preexisting else started_at_utc
@@ -550,131 +503,21 @@ def _run_candle_boundary_only(
         payload.update(quote_after_wait)
     return payload
 
-def _read_open_state(
-    gateway: Any,
-    *,
-    needs_orders: bool,
-    needs_positions: bool,
-) -> Dict[str, Any]:
-    state: Dict[str, Any] = {}
-    for kind, needed in (("orders", needs_orders), ("positions", needs_positions)):
-        if not needed:
-            continue
-        try:
-            rows = _require_gateway_rows(getattr(gateway, f"{kind}_get")())
-            if any((_row_int(row, "ticket") or 0) <= 0 for row in rows):
-                raise ValueError("Missing or invalid ticket.")
-            state[kind] = rows
-        except Exception as exc:
-            return {"error": f"Failed to fetch open {kind}: {exc}"}
-    return state
-
-def _find_preexisting_match(
-    *,
-    watch_for: List[Dict[str, Any]],
-    baseline: Dict[str, Any],
-    market_state: Dict[str, Any],
-    gateway: Any,
-) -> Optional[Dict[str, Any]]:
-    for spec in watch_for:
-        if spec["type"] == "order_created":
-            for row in baseline.get("orders", []):
-                if _matches_account_filters(row, spec, gateway=gateway):
-                    return _format_account_match(spec["type"], row, gateway=gateway)
-        elif spec["type"] == "pending_near_fill":
-            match = _evaluate_pending_near_fill(
-                spec,
-                baseline.get("orders", []),
-                (market_state or {}).get(spec["symbol"]),
-                gateway=gateway,
-            )
-            if match is not None:
-                return match
-        elif spec["type"] == "position_opened":
-            for row in baseline.get("positions", []):
-                if _matches_account_filters(row, spec, gateway=gateway):
-                    return _format_account_match(spec["type"], row, gateway=gateway)
-        elif spec["type"] == "stop_threat":
-            match = _evaluate_stop_threat(
-                spec,
-                baseline.get("positions", []),
-                (market_state or {}).get(spec["symbol"]),
-                gateway=gateway,
-            )
-            if match is not None:
-                return match
-        elif spec["type"] in _MARKET_EVENT_TYPES:
-            match = _evaluate_market_event(
-                spec,
-                (market_state or {}).get(spec["symbol"]),
-                snapshot={"baseline": baseline},
-                gateway=gateway,
-            )
-            if match is not None:
-                return match
-    return None
-
 def _collect_snapshot(
     *,
     gateway: Any,
-    baseline: Dict[str, Any],
-    history_state: Dict[str, Any],
+    account: AccountNews,
     market_state: Dict[str, Any],
-    started_at_utc: datetime,
     observed_at_utc: datetime,
-    needs_orders: bool,
-    needs_positions: bool,
-    needs_history_deals: bool,
-    needs_history_orders: bool,
     market_specs: List[Dict[str, Any]],
-    require_history_timestamp: bool = False,
 ) -> Dict[str, Any]:
+    try:
+        events = account.look(observed_at_utc)
+    except Exception as exc:
+        return {"error": f"Failed to read the account: {exc}"}
     snapshot: Dict[str, Any] = {
-        "started_at_utc": started_at_utc,
-        "observed_at_utc": observed_at_utc,
-        "baseline": baseline,
+        "events": events, "orders": account.open_orders, "positions": account.open_positions,
     }
-
-    state = _read_open_state(gateway, needs_orders=needs_orders, needs_positions=needs_positions)
-    if "error" in state:
-        return state
-    snapshot.update(state)
-
-    if needs_history_deals:
-        rows = _collect_new_account_history_rows(
-            fetch_impl=gateway.history_deals_get,
-            started_at_utc=started_at_utc,
-            observed_at_utc=observed_at_utc,
-            state=history_state.setdefault("history_deals", {}),
-            require_timestamp=require_history_timestamp,
-            row_kind="deal",
-            label="deal history",
-        )
-        if isinstance(rows, dict) and "error" in rows:
-            return rows
-        snapshot["history_deals"] = rows
-
-    if needs_history_orders:
-        rows = _collect_new_account_history_rows(
-            fetch_impl=gateway.history_orders_get,
-            started_at_utc=started_at_utc,
-            observed_at_utc=observed_at_utc,
-            state=history_state.setdefault("history_orders", {}),
-            require_timestamp=require_history_timestamp,
-            row_kind="order",
-            label="order history",
-        )
-        if isinstance(rows, dict) and "error" in rows:
-            return rows
-        snapshot["history_orders"] = rows
-
-    if needs_history_deals:
-        _update_order_filled_snapshot_state(
-            snapshot=snapshot,
-            history_state=history_state,
-            gateway=gateway,
-        )
-
     if market_specs:
         refreshed = _refresh_market_state(
             market_state=market_state,
@@ -690,120 +533,44 @@ def _collect_snapshot(
             market_specs=market_specs,
             observed_at_utc=observed_at_utc,
         )
-        market_data: Dict[str, Any] = {}
-        for symbol in _market_symbols(market_specs):
-            state = refreshed.get(symbol) or {}
-            market_data[symbol] = state
-        snapshot["market_data"] = market_data
-
+        snapshot["market_data"] = {
+            symbol: refreshed.get(symbol) or {} for symbol in _market_symbols(market_specs)
+        }
     return snapshot
 
-def _evaluate_watch_events(  # noqa: C901
+def _evaluate_watch_events(
     *,
     watch_for: List[Dict[str, Any]],
     snapshot: Dict[str, Any],
-    gateway: Any,
     live_state_cutoff_utc: Optional[datetime] = None,
     event_start_utc: Optional[datetime] = None,
 ) -> Optional[Dict[str, Any]]:
+    cutoff = None if live_state_cutoff_utc is None else live_state_cutoff_utc.timestamp()
     for spec in watch_for:
-        event_type = spec["type"]
-        if event_type == "order_created":
-            match = _evaluate_order_created_event(spec, snapshot, gateway=gateway, cutoff_utc=live_state_cutoff_utc)
-            if match is not None:
-                return match
-        elif event_type == "order_filled":
-            match = _evaluate_order_filled_event(
-                spec,
-                snapshot,
-                gateway=gateway,
-            )
-            if match is not None:
-                return match
-        elif event_type == "order_cancelled":
-            for row in snapshot.get("history_orders", []):
-                if not _is_order_cancelled(row, gateway=gateway):
-                    continue
-                if _matches_account_filters(row, spec, gateway=gateway):
-                    return _format_account_match(event_type, row, gateway=gateway)
-        elif event_type == "position_opened":
-            current_positions = snapshot.get("positions", [])
-            baseline_positions = snapshot.get("baseline", {}).get("positions", [])
-            current_tickets = _snapshot_position_tickets(current_positions)
-            baseline_tickets = _snapshot_position_tickets(baseline_positions)
-            for row in snapshot.get("history_deals", []):
-                if not _is_deal_entry_in(row, gateway=gateway):
-                    continue
-                if not _matches_account_filters(row, spec, gateway=gateway):
-                    continue
-                position_ticket = _deal_position_ticket(row)
-                # Ignore entry deals for tickets already closed, or already
-                # open when the wait started.
-                if (
-                    position_ticket is None
-                    or position_ticket in baseline_tickets
-                    or position_ticket not in current_tickets
-                ):
-                    continue
-                return _format_account_match(event_type, row, gateway=gateway)
-            if live_state_cutoff_utc is not None:
-                continue
-            for row in current_positions:
-                ticket = _row_int(row, "ticket")
-                if ticket in baseline_tickets:
-                    continue
-                if _matches_account_filters(row, spec, gateway=gateway):
-                    return _format_account_match(event_type, row, gateway=gateway)
-        elif event_type == "position_closed":
-            for row in snapshot.get("history_deals", []):
-                if not _is_deal_entry_out(row, gateway=gateway):
-                    continue
-                if _matches_account_filters(row, spec, gateway=gateway):
-                    return _format_account_match(event_type, row, gateway=gateway)
-            if live_state_cutoff_utc is not None:
-                continue
-            current_positions = snapshot.get("positions", [])
-            baseline_positions = snapshot.get("baseline", {}).get("positions", [])
-            current_tickets = _snapshot_position_tickets(current_positions)
-            for row in baseline_positions:
-                ticket = _row_int(row, "ticket")
-                if ticket is not None and ticket in current_tickets:
-                    continue
-                if _matches_account_filters(row, spec, gateway=gateway):
-                    return _format_inferred_position_closed(
-                        row,
-                        gateway=gateway,
-                        observed_at_utc=snapshot.get("observed_at_utc", datetime.now(timezone.utc)),
-                    )
-        elif event_type == "tp_hit":
-            for row in snapshot.get("history_deals", []):
-                if not _is_deal_entry_out(row, gateway=gateway):
-                    continue
-                if not _is_exit_trigger(row, gateway=gateway, trigger="tp"):
-                    continue
-                if _matches_account_filters(row, spec, gateway=gateway):
-                    return _format_account_match(event_type, row, gateway=gateway)
-        elif event_type == "sl_hit":
-            for row in snapshot.get("history_deals", []):
-                if not _is_deal_entry_out(row, gateway=gateway):
-                    continue
-                if not _is_exit_trigger(row, gateway=gateway, trigger="sl"):
-                    continue
-                if _matches_account_filters(row, spec, gateway=gateway):
-                    return _format_account_match(event_type, row, gateway=gateway)
-        elif event_type in _MARKET_EVENT_TYPES:
-            market_data = snapshot.get("market_data", {}).get(spec["symbol"])
+        match = None
+        if spec["type"] in ACCOUNT_EVENT_TYPES:
+            match = next((
+                _account_match(event) for event in snapshot.get("events", [])
+                # After the end of a candle, only what came before it counts.
+                if event.fits(spec) and (cutoff is None or event.at is not None and event.at <= cutoff)
+            ), None)
+        elif spec["type"] in _MARKET_EVENT_TYPES:
             match = _evaluate_market_event(
                 spec,
-                market_data,
+                snapshot.get("market_data", {}).get(spec["symbol"]),
                 snapshot=snapshot,
-                gateway=gateway,
                 live_state_cutoff_utc=live_state_cutoff_utc,
                 event_start_utc=event_start_utc,
             )
-            if match is not None:
-                return match
+        if match is not None:
+            return match
     return None
+
+def _account_match(event: Event) -> Dict[str, Any]:
+    facts = {**event.facts, "symbol": event.symbol, "magic": event.magic}
+    if event.at is not None:
+        facts["time_utc"] = format_observation_utc(event.at)
+    return {"type": event.type, "observed": {name: value for name, value in facts.items() if value is not None}}
 
 def _first_crossed_boundary(
     boundaries: List[Dict[str, Any]],

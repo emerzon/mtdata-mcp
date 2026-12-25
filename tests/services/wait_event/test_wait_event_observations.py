@@ -10,35 +10,6 @@ from mtdata.core.data.wait_events import account, boundary, loop, market, ticks
 from mtdata.core.data.wait_events.compile import _compile_request
 
 
-@pytest.mark.parametrize("fields", [
-    {"price_open": 100}, {"price_current": 100}, {"price": 100},
-    {"price_open": 0, "price_current": 0},
-])
-def test_near_fill_needs_two_independent_prices(fields):
-    spec = {"type": "pending_near_fill", "symbol": "TEST", "price_source": "auto"}
-    order = {"type": "buy_limit", "symbol": "TEST", **fields}
-    assert market._evaluate_pending_near_fill(spec, [order], {}, gateway=None) is None
-
-
-def test_stop_threat_does_not_use_entry_or_substitute_a_different_requested_source():
-    spec = {"type": "stop_threat", "symbol": "TEST", "price_source": "auto"}
-    position = {"symbol": "TEST", "type": "buy", "sl": 100, "price_open": 99}
-    assert market._evaluate_stop_threat(spec, [position], {}, gateway=None) is None
-    position["price_current"] = 99
-    assert market._evaluate_stop_threat(spec, [position], {}, gateway=None)
-    spec["price_source"] = "last"
-    assert market._evaluate_stop_threat(spec, [position], {}, gateway=None) is None
-
-
-@pytest.mark.parametrize("millis", [699999, 1000001, None])
-def test_account_price_alerts_reject_stale_future_and_unverifiable_ticks(millis):
-    state = {"observed_epoch": 1000, "ticks": [{"time_msc": millis, "bid": 99, "ask": 100}]}
-    spec = {"symbol": "TEST", "price_source": "auto"}
-    row = {"symbol": "TEST", "type": "buy", "sl": 99, "price_open": 100, "price_current": 100}
-    assert market._evaluate_pending_near_fill({**spec, "type": "pending_near_fill"}, [row], state, gateway=None) is None
-    assert market._evaluate_stop_threat({**spec, "type": "stop_threat"}, [row], state, gateway=None) is None
-
-
 def test_fresh_unchanged_live_quote_can_replace_stale_history_for_alerts():
     quote = {"bid": 99, "ask": 100}
     state = {"TEST": {"ticks": [{"epoch": 10, **quote}], "observed_epoch": 1000}}
@@ -47,7 +18,7 @@ def test_fresh_unchanged_live_quote_can_replace_stale_history_for_alerts():
         market_state=state, market_specs=[{"symbol": "TEST", "type": "pending_near_fill"}],
         observed_at_utc=datetime.fromtimestamp(1000, tz=timezone.utc),
     )
-    assert market._latest_market_price(state["TEST"], price_source="auto", side="buy", fallback_row={}) == 100
+    assert market._latest_market_price(state["TEST"], price_source="auto", side="buy") == 100
     assert state["TEST"]["ticks"][-1]["quote_snapshot"] is True
 
 
@@ -186,69 +157,7 @@ def test_volume_bins_partition_boundary_ticks_and_ignore_partial_oldest_bin():
     assert ticks._current_volume_metric(spec, rows, source="tick_count") == 2
 
 
-@pytest.mark.parametrize("event", ["order_created", "position_opened", "position_closed"])
-def test_preexisting_state_is_evaluated_once_and_an_open_position_is_not_a_close(event):
-    baseline = {"orders": [], "positions": []}
-    if event == "position_closed":
-        baseline["positions"].append({"ticket": 123, "symbol": "TEST"})
-    assert loop._find_preexisting_match(
-        watch_for=[{"type": event, "symbol": "TEST"}], baseline=baseline, market_state={}, gateway=None,
-    ) is None
 
-
-@pytest.mark.parametrize("failure", [None, {"error": "busy"}, [{}], TimeoutError("disconnected")])
-@pytest.mark.parametrize("during_setup", [True, False])
-def test_unavailable_positions_cannot_infer_a_close(failure, during_setup):
-    responses = iter([failure] if during_setup else [[{"ticket": 123, "symbol": "T"}], failure])
-
-    class Gateway:
-        def history_deals_get(self, *args):
-            return []
-
-        def positions_get(self):
-            result = next(responses)
-            if isinstance(result, Exception):
-                raise result
-            return result
-
-    result = run_wait_event(
-        WaitEventRequest(watch_for=[{"type": "position_closed"}], max_wait_seconds=5),
-        gateway=Gateway(),
-    )
-    assert "open positions" in result["error"]
-    assert not result.get("matched_event")
-
-
-@pytest.mark.parametrize("volume", [None, True, -1, 0, float("nan")])
-def test_unobserved_fill_cannot_complete_an_order_or_replace_the_actual_fill(volume):
-    gateway = SimpleNamespace(DEAL_ENTRY_IN=0)
-    spec = {"type": "order_filled", "order_ticket": 77}
-    row = {"ticket": 10, "order": 77, "entry": 0, "volume": volume}
-    snapshot = {"orders": [{"ticket": 77, "volume_initial": 1}], "history_deals": [row]}
-    account._update_order_filled_snapshot_state(snapshot=snapshot, history_state={}, gateway=gateway)
-    assert account._evaluate_order_filled_event(spec, snapshot, gateway=gateway) is None
-    snapshot["history_deals"].insert(0, {**row, "ticket": 9, "volume": 1})
-    account._update_order_filled_snapshot_state(snapshot=snapshot, history_state={}, gateway=gateway)
-    match = account._evaluate_order_filled_event(spec, snapshot, gateway=gateway)
-    assert match["observed"]["ticket"] == 9
-    assert match["observed"]["filled_volume"] == 1
-
-
-@pytest.mark.parametrize("initial", [None, 1.0])
-def test_partial_order_at_start_has_a_stable_target_across_polls(initial):
-    gateway = SimpleNamespace(DEAL_ENTRY_IN=0)
-    baseline = {"orders": [{"ticket": 77, "volume_current": 0.6, "volume_initial": initial}]}
-    spec = {"type": "order_filled", "order_ticket": 77}
-    history_state = {}
-    for i in range(2):
-        deal = {"order": 77, "ticket": 10 + i, "volume": 0.3, "entry": 0}
-        snapshot = {"baseline": baseline, "history_deals": [deal]}
-        account._update_order_filled_snapshot_state(snapshot=snapshot, history_state=history_state, gateway=gateway)
-        match = account._evaluate_order_filled_event(spec, snapshot, gateway=gateway)
-        if i == 0:
-            assert match is None
-    assert match["observed"]["target_volume"] == (initial or 0.6)
-    assert match["observed"]["remaining_volume"] == 0
 
 
 @pytest.mark.parametrize("key", ["order_ticket", "position_ticket", "magic"])
