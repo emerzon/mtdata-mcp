@@ -30,7 +30,7 @@ If you only skim one trading doc, make it this one. The `trade_*` tools send **r
 3. **Enable guardrails** on any account that can place orders ([Account guardrails](#account-guardrails)).
 4. **Exact tickets** for modify/close; treat `--close-all` as nuclear.
 5. **Protective levels** — every order needs a stop loss (`--require-stop-loss`, on by default); a take profit is optional. If your broker opens a position without the levels that you asked for, mtdata closes it again. That fail-safe cannot be switched off.
-6. **Confirm the account** — compact `trade_account_info` does not include the raw login. Use `account_context_id` (a hash of login + server) to tell two logins on the same broker apart. Full detail still includes `login` when you need the exact number. Compact `trade_risk_analyze` follows the same rule.
+6. **Confirm the account** — compact `trade_account_info` does not include the raw login. Use `account_context_id` (a hash of login + server) to tell two logins on the same broker apart. It does not hide the login: anybody who knows the server can find the number by trying all of them. Full detail still includes `login` when you need the exact number. Compact `trade_risk_analyze` follows the same rule.
 
 MT5 tickets and magic numbers are unsigned 64-bit identifiers. Ticket inputs
 accept `1..18446744073709551615`; magic accepts
