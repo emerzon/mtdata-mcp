@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import operator
+import re
 import time
 from collections import Counter
 from dataclasses import dataclass, field
@@ -157,7 +158,7 @@ def _describe(symbol: Any) -> Dict[str, Any]:
 def _add_quote(reading: Reading, symbol: Any, plan: ScanPlan, gateway: Any) -> None:
     tick, source = resolve_quote_tick(gateway, symbol.name, now_epoch=broker_now_epoch(), refresh_policy="if_needed")
     if tick is None:
-        return
+        raise RuntimeError("MetaTrader did not return a quote.")  # For a symbol without quotes, it returns an empty one.
     row, digits = reading.row, reading.row["_price_digits"]
     bid, ask, last = (positive_quote_value(tick_value(tick, side)) for side in ("bid", "ask", "last"))
     quoted_at, point = tick_epoch(tick), symbol_price_point(symbol) or 0.0
@@ -273,6 +274,11 @@ def _add_gap(reading: Reading, symbol: Any, _plan: ScanPlan, _gateway: Any) -> N
     })
 
 
+def _without_name(reason: str, name: str) -> str:
+    """Make the reasons of different symbols equal, so that they can be counted."""
+    return re.sub(rf"(?<!\w){re.escape(name)}(?!\w)", "the symbol", reason)
+
+
 def read_symbol(symbol: Any, plan: ScanPlan, gateway: Any) -> Reading:
     """Read a visible symbol. What fails is noted, but stops nothing else."""
     reading = Reading(_describe(symbol))
@@ -285,7 +291,7 @@ def read_symbol(symbol: Any, plan: ScanPlan, gateway: Any) -> Reading:
         except Exception as exc:
             reading.late |= part != "quote"
             if isinstance(exc, (RuntimeError, ValueError)):
-                reading.missing[part] = str(exc).replace(symbol.name, "the symbol")  # Equal reasons are counted.
+                reading.missing[part] = _without_name(str(exc), symbol.name)
             else:
                 logger.exception("Reading the %s of %s failed", part, symbol.name)
                 reading.missing[part] = f"Reading the {part} failed ({type(exc).__name__})."
@@ -301,7 +307,7 @@ def _read_even_if_hidden(symbol: Any, plan: ScanPlan, gateway: Any) -> Reading:
         return _unread(symbol, "Market Watch visibility is unknown.")
     try:
         with _symbol_ready_guard(symbol.name, info_before=symbol) as (error, _info):
-            return _unread(symbol, error.replace(symbol.name, "the symbol")) if error else read_symbol(symbol, plan, gateway)
+            return _unread(symbol, _without_name(error, symbol.name)) if error else read_symbol(symbol, plan, gateway)
     except (MT5ConnectionError, MT5TimestampConfigurationError):
         raise
     except Exception as exc:

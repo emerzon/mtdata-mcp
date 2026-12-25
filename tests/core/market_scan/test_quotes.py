@@ -1,11 +1,14 @@
 """What quotes mean for the scan tools: when a symbol can be ranked by them, and what they show of a symbol."""
 
+from collections import namedtuple
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 from mtdata.analytics import market_scan
 from mtdata.analytics.market_scan import quote_problem
+from tests._terminal import TICKS
 
 from ._market import ALL, SYMBOLS, codes, names, rows
 
@@ -106,6 +109,22 @@ def test_a_quote_that_cannot_be_read_fails_only_what_needs_it(market, monkeypatc
     assert here.scan(symbols=ALL)["ranking_complete"] is True
     spreads = here.scan(symbols=ALL, rank_by="spread")
     assert (spreads["failed_symbols"], spreads["ranking_complete"]) == ([failure], False)
+
+
+def test_a_failed_read_is_not_taken_for_a_symbol_without_quotes(market, monkeypatch):
+    """MetaTrader answers with an empty quote if the broker sends none, and with nothing at all if something went wrong."""
+    here = market()
+    read, empty = here.symbol_info_tick, namedtuple("Tick", TICKS.names)(*np.zeros(1, TICKS)[0].tolist())
+    monkeypatch.setattr(here, "_info", lambda name: here.symbols[name])
+    monkeypatch.setattr(here, "symbol_info_tick", lambda name: {"EURUSD": None, "US500": empty}.get(name, read(name)))
+    monkeypatch.setattr(here, "copy_ticks_range", lambda *_args: None)
+
+    for answer in (here.scan(symbols=ALL, rank_by="spread"), here.leaders(rank_by="spread")):
+        assert names(answer) == ["BTCUSD", "TSLA.NAS"] and answer["ranking_complete"] is False
+        [failure] = answer.get("failed_symbols") or answer["evaluation_failures"]["lowest_spread"]
+        assert failure == {"reason": "MetaTrader did not return a quote.", "count": 1, "symbols": ["EURUSD"]}
+        assert answer["quote_eligibility"]["excluded_reasons"] == {"no_quote": 1}
+    assert len(names(here.scan(symbols=ALL))) == 4  # Bars are ranked without a quote.
 
 
 @pytest.mark.parametrize("row, problem", [

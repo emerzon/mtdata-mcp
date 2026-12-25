@@ -50,6 +50,20 @@ def test_symbols_without_bars_do_not_hold_up_the_others(unopened):
         assert result["partial_failure"] is True and result["ranking_complete"] is False
 
 
+def test_reasons_are_equal_for_all_symbols_and_can_be_read(market):
+    """For F, the share of Ford, "Failed to get rates" became "the symbolailed to get rates"."""
+    here = market()
+    read = here.copy_rates_from
+    for name in ("F", "T"):
+        here.add(name, path="Stocks\\NYSE", price=10.0)
+    here.copy_rates_from = lambda name, *args: None if name in ("F", "T") else read(name, *args)
+
+    [failure] = here.scan(symbols="F,T,EURUSD")["failed_symbols"]
+
+    assert failure["reason"] == "Failed to get rates for the symbol: (-1, 'Terminal: Call failed')"
+    assert failure["symbols"] == ["F", "T"]
+
+
 def test_bars_that_arrive_during_the_scan_are_used(market):
     """MetaTrader downloads them after the first request. The scan comes back for them at the end."""
     here = market()
