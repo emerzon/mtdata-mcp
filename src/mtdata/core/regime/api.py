@@ -174,6 +174,7 @@ def _load(
 
 
 def _smooth(frame: Any, spec: Dict[str, Any]) -> Tuple[np.ndarray, List[str]]:
+    raw = np.array(frame["close"], dtype=float)
     try:
         smoothed, notes = filtered_closes(frame, spec)
     except DenoiseFailed as exc:
@@ -185,10 +186,11 @@ def _smooth(frame: Any, spec: Dict[str, Any]) -> Tuple[np.ndarray, List[str]]:
     known = np.isfinite(closes)
     if not known.any() or not known[known.argmax():].all():
         raise Refused(f"The filter {spec['method']} left gaps in the prices.", code="denoise_failed")
-    notes.append(
-        f"Prices were smoothed with {spec['method']} first. So this is the volatility of the smoothed prices, and the filter "
-        "can create phases and changes by itself."
-    )
+    if not np.allclose(closes, raw, rtol=1e-9, atol=0):  # otherwise a note of the filter says that it changed nothing
+        notes.append(
+            f"Prices were smoothed with {spec['method']} first. So this is the volatility of the smoothed prices, and the "
+            "filter can create phases and changes by itself."
+        )
     if spec["causality"] == "zero_phase":
         notes.append("This filter uses later bars, so the answer is no use for live trading.")
     return closes, notes

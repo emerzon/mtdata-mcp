@@ -30,8 +30,16 @@ def test_a_filter_that_left_the_closes_alone_is_an_error(market, denoise, reason
     """These answered with the regime of the raw prices and denoise_applied=true."""
     answer = market.ask("hmm", denoise=denoise)
     assert answer["error_code"] == "denoise_failed", answer
-    assert reason in answer["error"]
+    assert answer["error"].startswith(f"The filter {denoise['method']} failed, so there is no answer for smoothed prices. ")
+    assert reason in answer["error"] and "base column" not in answer["error"]
     assert "denoise_describe" in answer["remediation"]
+
+
+def test_a_filter_that_changes_nothing_has_not_smoothed_the_prices(market):
+    answer = market.ask("hmm", denoise={"method": "median", "params": {"window": 1}})
+    assert answer["current_regime"] == market.ask("hmm")["current_regime"]
+    assert "returned output identical to input" in warnings(answer)
+    assert "Prices were smoothed" not in warnings(answer)
 
 
 def test_a_wrong_filter_is_refused(market):

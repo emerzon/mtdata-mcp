@@ -177,6 +177,7 @@ def test_a_long_look_back_stays_within_the_limit_of_a_request(monkeypatch):
 def test_too_few_bars_are_no_basis_for_an_answer(method, bars, problem):
     answer = Market(steps((bars - 1, 1e-3))).ask(method)
     assert (answer["error_code"], answer["error"]) == ("insufficient_data", problem)
+    assert "an earlier start" in answer["remediation"]
 
 
 def test_states_need_some_bars_each():

@@ -8,7 +8,11 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationEr
 
 from ...shared.constants import MAX_HISTORY_BARS
 from ...shared.error_envelope import build_error_payload
-from ...shared.validators import unknown_mapping_keys_error, validation_problems
+from ...shared.validators import (
+    invalid_timeframe_error,
+    unknown_mapping_keys_error,
+    validation_problems,
+)
 from ...utils.coercion import exact_integer, finite_real
 
 FEWEST_BARS = 20
@@ -46,6 +50,8 @@ class Refused(ValueError):
         self, problem: str, *, code: str = "insufficient_data", payload: Optional[Dict[str, Any]] = None, **advice: Any,
     ) -> None:
         super().__init__(problem)
+        if code == "insufficient_data":
+            advice["remediation"] = "Set a larger lookback or an earlier start. Or choose a shorter timeframe, which has more bars."
         self.payload = payload or build_error_payload(problem, code=code, operation="regime_detect", **advice)
 
 
@@ -130,6 +136,8 @@ def read_request(
 
     With a start, all bars since then are analysed, unless ``lookback`` asks for the last ones only.
     """
+    if timeframe not in _DEFAULTS:
+        raise Refused(invalid_timeframe_error(timeframe, _DEFAULTS), code="invalid_timeframe")
     if params is not None and not isinstance(params, Mapping):
         raise Refused("params must hold settings by name.", code="invalid_input")
     given = {key: value for key, value in (params or {}).items() if value is not None}

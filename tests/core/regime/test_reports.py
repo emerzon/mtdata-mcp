@@ -38,6 +38,7 @@ def test_the_report_passes_its_settings_on(market):
         market.ask("hmm", params={"n_states": 3}, lookback=200)["current_regime"]
     )
     assert "needs at least 61 bars" in report(market, regime_lookback=30)["bocpd"]["error"]
+    assert "Invalid timeframe: h1" in report(market, timeframe="h1")["hmm"]["error"]
 
 
 def test_the_snapshot_names_the_present_state(market):
