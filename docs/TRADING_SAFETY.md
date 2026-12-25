@@ -578,7 +578,7 @@ the largest order that your settings allow, if they set a limit. A position or
 order without a stop shows `sl: null`. "Ready" says nothing about the risk of a
 trade; `trade_risk_analyze` does.
 
-Compact execution-quality and journal results keep metrics,
+Compact execution-quality results keep metrics,
 coverage gaps, low-sample warnings, and other exceptions, but omit static unit
 legends and repeated sample prose.
 
@@ -587,7 +587,7 @@ mtdata-cli trade_account_info --json
 mtdata-cli trade_get_open --json
 mtdata-cli trade_get_pending --json
 mtdata-cli trade_history --history-kind deals --minutes-back 10080 --json
-mtdata-cli trade_journal_analyze --minutes-back 10080 --json
+mtdata-cli trade_journal_analyze --json
 mtdata-cli trade_journal_analyze --magic 3001 --minutes-back 10080 --json
 mtdata-cli trade_session_context EURUSD --json
 ```
@@ -601,37 +601,45 @@ order, for example because it is old. If a broker gives a position another ticke
 row also has the number that stays, `position_identifier`; `trade_history` calls it
 `position_ticket`. `--detail full` shows all columns.
 
-`trade_history` and `trade_journal_analyze` default to the last 7 days when you
-omit a window. With `--position-ticket`, `--order-ticket`, or `--deal-ticket` and no
-window, `trade_history` finds a trade of any age.
-`trade_history` returns 20 rows by default (max 500 per page). If more rows exist, pass its opaque
+### History and journal
+
+`trade_history` lists single deals, the last 7 days unless you name a period. Each opening and
+each closing is a row with its `profit`, `commission`, `swap`, and `fee`, and `net_pnl` is their
+sum. With `--position-ticket`, `--order-ticket`, or `--deal-ticket` and no period, it finds a
+trade of any age. It returns 20 rows by default (max 500 per page). If more rows exist, pass its opaque
 `pagination.next_cursor` back as `--cursor` with the same filters and time
 controls. Cursor pages retain the first page's exact UTC bounds and expire
 after one hour, preventing a moving relative window from skipping records.
-On accounts shared by multiple strategies, pass `--magic` to either command so
-history pagination and journal metrics are scoped to one MT5 strategy identifier.
-For deal history, mtdata attributes every position leg to the earliest opening
-deal available in the requested window. A manual exit with deal magic `0` therefore
-stays with the strategy that opened the position. Each row keeps the broker's raw
-`deal_magic`, the resolved `attributed_magic`, and `attribution_method`. If the
-opening deal falls outside the window, attribution falls back to that row's own
-deal magic; expand the window when you need complete strategy reconciliation.
 
-**History vs journal:** history is the raw deal/order tape. The journal
-summarizes *exit* deals (wins, losses, averages) for review. It matches entry
-fills by position ticket and allocates their commission and fees by closed
-volume. Check `entry_cost_coverage`: an entry outside the requested history
-window leaves that exit on the explicitly reported exit-deal-only PnL basis.
-Journal side filters and `by_side` attribute realized PnL to the position being
-closed. An MT5 `INOUT` reversal therefore belongs to the opposite side from the
-new position represented by that same fill.
-History deal rows preserve MT5's `profit`, `commission`, `swap`, and `fee`
-components and also report `net_pnl` as their sum. `profit_basis` makes clear
-that the broker `profit` value excludes those separately reported cost fields.
+`trade_journal_analyze` shows what your closed positions brought in the last 30 days, or in the
+period that you name:
+
+- `net_pnl`, `gross_profit`, `gross_loss`, and `profit_factor` add up all closing deals, with
+  their share of the costs of opening.
+- `win_rate_pct`, `avg_win`, `avg_loss`, and `expectancy` (the average result) count whole
+  positions, from opening to closing. A position that you closed in three parts is one trade.
+  MetaTrader's own report counts three, so its win rate can differ.
+- If only a part of a position is closed, the part is in the sums, but not in the averages.
+  `partly_closed_positions` says how many there are.
+- `win_rate_pct_range` and `expectancy_range` show how much chance may have changed these
+  numbers. In 95 of 100 cases, the true value lies in the range.
+- `assessment` says in one sentence whether luck alone explains the result. It needs at least
+  five positions with a loss and five with a profit: before that, nobody can tell how large
+  they get.
+- `--detail standard`, `summary`, and `full` add tables by symbol, side, and reason of closing.
+  Look at ten groups, and in 40 of 100 cases at least one of them looks good or bad by luck
+  alone. `breakdowns_note` says it for your number of groups.
+
+The costs of opening are looked up, also if you opened the position before the period. If
+MetaTrader no longer has that deal, `entry_cost_coverage` and a warning say so.
+
+**Several strategies on one account:** `--magic` selects one of them in both commands. A deal
+counts for the strategy that opened its position, also if you closed it by hand, which leaves the
+magic number `0` on the closing deal. History rows show both numbers, `attributed_magic` and
+`deal_magic`, and `attribution_method` says where the first one comes from.
 
 **Do not paste journal averages into Kelly sizing.**
-`trade_journal_analyze` reports profit and loss in account currency per exit,
-including matched entry costs where `entry_cost_coverage` permits.
+`trade_journal_analyze` reports profit and loss in account currency per position.
 [Kelly](GLOSSARY.md#kelly-criterion) needs a win rate and average win/loss that
 are normalized to a consistent stake (for example R-multiples). Build those
 inputs on purpose; see [TRADING_RISK.md](TRADING_RISK.md).

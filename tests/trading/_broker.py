@@ -363,18 +363,22 @@ class Broker(Terminal):
         ))
 
     def traded(
-        self, closed: str, *profits: float, opened: Optional[str] = None, side: int = BUY, volume: float = 0.1,
+        self, closed: str, *profits: float, opened: Optional[str] = None, side: int = BUY, volume: Optional[float] = None,
         magic: int = 234000, exit_magic: Optional[int] = None, reason: int = 3, symbol: str = "EURUSD", price: float = 1.1,
         ticket: Optional[int] = None,
     ) -> int:
-        """A position of the past, opened at a UTC time or an hour earlier, and closed in as many parts as it has profits."""
+        """A position of the past, opened at a UTC time or an hour earlier.
+
+        It is closed in as many parts as it has profits, of 0.1 lots each. With more ``volume``, the rest stays open.
+        """
         present, ticket = self.now, ticket or self._next()
+        volume = volume or round(0.1 * len(profits), 8)
         self.now = utc(opened) if opened else utc(closed) - 3600
         self._record_deal(ticket, self._next(), side, 0, ticket, volume, price, magic, symbol, "")
         for part, profit in enumerate(profits):
             self.now = utc(closed) + part
             self._record_deal(
-                self._next(), self._next(), 1 - side, 1, ticket, volume / len(profits), price,
+                self._next(), self._next(), 1 - side, 1, ticket, 0.1, price,
                 magic if exit_magic is None else exit_magic, symbol, "", reason=reason, profit=profit,
             )
         self.now = present

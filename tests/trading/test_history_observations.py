@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from mtdata.core.trading import account
-from mtdata.core.trading.requests import TradeHistoryRequest, TradeJournalAnalyzeRequest
+from mtdata.core.trading.requests import TradeHistoryRequest
 from mtdata.core.trading.use_cases.common import _trade_rows_to_dataframe
 from mtdata.core.trading.use_cases.query import _filter_trade_query_magic
 from mtdata.utils import mt5, mt5_enums
@@ -64,8 +64,6 @@ def test_history_filters_match_exact_deal_actions_and_fill_types():
     for row in _history(rows)["items"][:3]:
         assert "position_side" not in row
         assert "exit_trigger" not in row
-    assert not account._is_exit_deal_row(rows[2])
-    assert not account._is_entry_deal_row(rows[4])
 
 
 @pytest.mark.parametrize("field, selector", [
@@ -119,7 +117,6 @@ def test_history_never_selects_or_attributes_the_opposing_close_by_leg(detail):
     assert "position_ticket" not in missing
     assert primary["position_ticket"] == 77
     assert missing["counter_position_ticket"] == primary["counter_position_ticket"] == counter
-    assert account._trade_journal_position_key(rows[1]) is None
 
 
 def test_open_and_pending_magic_filter_keeps_large_identifiers_exact():
@@ -192,7 +189,7 @@ def test_history_cost_only_entry_is_distinct_from_unobserved_exit_profit():
     assert _history(rows, detail="summary")["summary"]["net_pnl"] is None
 
 
-def test_history_and_journal_net_before_rounding_individual_components():
+def test_history_nets_before_rounding_individual_components():
     rows = [{"ticket": 1, "entry": "Out", "profit": 1.004, "fee": -0.006}]
     history = _history(rows)
     item = history["items"][0]
@@ -200,6 +197,3 @@ def test_history_and_journal_net_before_rounding_individual_components():
     assert item["net_pnl"] == 1
     assert _history(rows, detail="full")["items"][0]["net_pnl"] == 1
     assert _history(rows, detail="summary")["summary"]["net_pnl"] == 1
-    with patch.object(account, "_run_trade_history_request", return_value=history):
-        journal = account._run_trade_journal_request(TradeJournalAnalyzeRequest())
-    assert journal["summary"]["net_pnl"] == 1

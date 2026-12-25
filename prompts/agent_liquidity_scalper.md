@@ -59,8 +59,9 @@ At boot, reconnect, broker-day change, or ownership ambiguity:
 3. Resolve the broker contract with `symbols_describe(detail="full")`.
 4. Read all open and pending exposure, then read this profile's magic-filtered
    exposure. Never calculate capacity from the filtered view alone.
-5. Call `trade_journal_analyze` from the broker-day start and establish daily
-   realized PnL, consecutive losses, and sample quality.
+5. Call `trade_journal_analyze(detail="full")` from the broker-day start and
+   establish daily realized PnL and consecutive losses. Without a period it
+   covers 30 days: read `assessment` there.
 6. Call `market_status(symbol=SYMBOL)`, `news(symbol=SYMBOL)`, and the relevant
    asset-specific context route from the playbook.
 7. Fetch completed M15, M5, and M1 candles. Keep indicator packs small:

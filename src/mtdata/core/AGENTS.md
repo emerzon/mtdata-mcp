@@ -53,6 +53,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `trading/closing.py` | — | Closes positions and cancels orders: which ones, the requests, and what became of them |
 | `trading/book.py` | — | Reads what is open and waiting, and explains what has become of a ticket |
 | `trading/positions.py` | 1163 | Answers of trade_get_open and trade_get_pending, rows of trade_history |
+| `trading/journal.py` | — | trade_journal_analyze: follows positions through their deals and adds up what they brought |
 | `trading/risk.py` | 110 | Risk calculations |
 | `trading/validation.py` | 851 | Input validation |
 | `trading/gateway.py` | 160 | MT5 trade API wrapper |

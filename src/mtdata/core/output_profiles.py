@@ -2034,67 +2034,13 @@ def _compact_execution_quality(payload: MutableMapping[str, Any]) -> None:
 
 
 def _compact_trade_journal(payload: MutableMapping[str, Any]) -> None:
-    _drop_keys(
-        payload,
-        {
-            "breakdowns_available",
-            "breakdowns_hint",
-            "minutes_back_effective",
-            "note",
-            "period_source",
-            "period_timezone",
-            "units",
-        },
-    )
+    _drop_keys(payload, {"minutes_back_effective", "note", "period_source", "units"})
+    coverage = payload.get("entry_cost_coverage")
+    if isinstance(coverage, Mapping) and coverage.get("status") == "complete":
+        payload.pop("entry_cost_coverage")
     summary = payload.get("summary")
     if isinstance(summary, Mapping):
-        compact_summary = dict(summary)
-        compact_summary.pop("sample_notice", None)
-        if compact_summary.get("closed_deals") == payload.get("sample_size"):
-            compact_summary.pop("closed_deals", None)
-        win_rate = compact_summary.get("win_rate")
-        win_rate_pct = compact_summary.get("win_rate_pct")
-        try:
-            if abs(float(win_rate) * 100.0 - float(win_rate_pct)) <= 1e-9:
-                compact_summary.pop("win_rate", None)
-        except (TypeError, ValueError):
-            pass
-        payload["summary"] = compact_summary
-    sample_quality = payload.get("sample_quality")
-    minimum = None
-    if isinstance(sample_quality, Mapping):
-        minimum = sample_quality.get("minimum_recommended")
-        compact_quality = {
-            key: sample_quality[key]
-            for key in ("status", "confidence", "minimum_recommended")
-            if sample_quality.get(key) not in (None, "")
-        }
-        if compact_quality:
-            payload["sample_quality"] = compact_quality
-        else:
-            payload.pop("sample_quality", None)
-    sample_warning = payload.pop("sample_warning", None)
-    if sample_warning not in (None, ""):
-        sample_size = payload.get("sample_size")
-        message = f"Only {sample_size} realized exits were analyzed"
-        if minimum not in (None, ""):
-            message += f"; {minimum}+ is recommended"
-        message += "."
-        warnings = payload.get("warnings")
-        if not isinstance(warnings, list):
-            warnings = [warnings] if warnings not in (None, "") else []
-            payload["warnings"] = warnings
-        if not any(
-            isinstance(warning, Mapping) and warning.get("code") == "low_sample"
-            for warning in warnings
-        ):
-            warnings.append(
-                {
-                    "code": "low_sample",
-                    "scope": "trade_journal_analyze",
-                    "message": message,
-                }
-            )
+        payload["summary"] = _omit(summary, {"win_rate"})  # as win_rate_pct
 
 
 def _compact_trading_token_payload(

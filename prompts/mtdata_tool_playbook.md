@@ -96,9 +96,9 @@ lowers them:
 - Maximum quantified open risk across the account: 3.00% of equity.
 - Pending orders count at their all-fill stop risk, not at zero risk.
 - `fixed_fraction` is the default sizing method. Kelly sizing is unavailable
-  until `trade_journal_analyze` has at least 30 comparable realized exits and
-  returns a reliable positive edge; even then use half-Kelly or less and retain
-  the limits above.
+  until `trade_journal_analyze` has at least 30 comparable `closed_positions`
+  and an `expectancy_range` above zero; even then use half-Kelly or less and
+  retain the limits above.
 - Stop loss and take profit are required on new market orders. No martingale,
   uncapped grid, revenge trade, or add justified only by unrealized loss.
 - After two consecutive losing campaigns for one profile and symbol, block new

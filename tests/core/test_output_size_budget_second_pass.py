@@ -280,64 +280,6 @@ def test_compact_execution_quality_keeps_results_and_exceptions() -> None:
     assert _json_size(compact) <= _json_size(raw) * 0.62
 
 
-def test_compact_trade_journal_emits_one_short_sample_warning() -> None:
-    raw = {
-        "success": True,
-        "sample_size": 7,
-        "sample_quality": {
-            "status": "low_sample",
-            "confidence": "low",
-            "minimum_recommended": 20,
-            "observed": 7,
-            "explanation": "Treat this sample as directional only.",
-        },
-        "sample_warning": "Only 7 realized exits were analyzed; use 20 or more.",
-        "summary": {
-            "closed_deals": 7,
-            "net_pnl": 125.0,
-            "win_rate": 0.571,
-            "win_rate_pct": 57.1,
-            "profit_factor": 1.3,
-            "sample_notice": "Only 7 realized exits were analyzed.",
-        },
-        "entry_coverage": {"with_entry": 7, "without_entry": 0},
-        "breakdowns": {"symbol": [{"symbol": "EURUSD", "net_pnl": 125.0}]},
-        "breakdowns_available": ["symbol", "weekday", "session"],
-        "breakdowns_hint": "Use output_fields to select an individual breakdown.",
-        "minutes_back_effective": 40_320,
-        "period_source": "minutes_back",
-        "period_timezone": "UTC",
-        "note": "Realized exits are reconstructed from deal history.",
-        "units": {"net_pnl": "account_currency", "win_rate_pct": "percent"},
-    }
-
-    compact = shape_public_tool_output(
-        raw, tool_name="trade_journal_analyze", detail="compact"
-    )
-
-    assert compact["summary"] == {
-        "net_pnl": 125.0,
-        "win_rate_pct": 57.1,
-        "profit_factor": 1.3,
-    }
-    assert compact["sample_quality"] == {
-        "status": "low_sample",
-        "confidence": "low",
-        "minimum_recommended": 20,
-    }
-    assert compact["warnings"] == [
-        {
-            "code": "low_sample",
-            "scope": "trade_journal_analyze",
-            "message": "Only 7 realized exits were analyzed; 20+ is recommended.",
-        }
-    ]
-    assert compact["breakdowns"] == raw["breakdowns"]
-    assert "sample_warning" not in compact
-    assert "units" not in compact
-    assert _json_size(compact) <= _json_size(raw) * 0.58
-
-
 def test_compact_portfolio_risk_hoists_calibration_and_keeps_failures() -> None:
     raw = {
         "success": True,

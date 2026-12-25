@@ -409,10 +409,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "For deals, buy/sell filters fill_side and long/short filters "
         "position_side. Order history accepts buy/sell only."
     ),
-    ("trade_journal_analyze", "side"): (
-        "buy/sell filters exit-fill direction; long/short filters realized "
-        "position direction."
-    ),
     ("trade_execution_quality", "min_sample"): (
         "Minimum eligible fills required for sufficient execution-quality evidence."
     ),
@@ -814,16 +810,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "History lookback in minutes. Defaults to 10080 minutes (7 days) when "
         "start/end and minutes_back are omitted. Maximum is 10512000 minutes "
         "(20 years)."
-    ),
-    ("trade_journal_analyze", "minutes_back"): (
-        "Journal history lookback in minutes. Defaults to 10080 minutes (7 days) "
-        "when start/end and minutes_back are omitted. Maximum is 10512000 minutes "
-        "(20 years)."
-    ),
-    ("trade_journal_analyze", "limit"): (
-        "Maximum unique per-trade rows returned in full detail (default 50), "
-        "including items plus ranked best/worst lists. Period statistics always "
-        "analyze all realized exit deals in the resolved window."
     ),
     ("trade_history", "limit"): (
         "Maximum rows returned per page. Defaults to 20; the safety cap is 500. "

@@ -54,8 +54,8 @@ At boot, reconnect, broker-day change, or contract/ownership uncertainty:
 1. Call `tools_list`, `trade_account_info(detail="full")`,
    `symbols_describe(detail="full")`, all-account `trade_get_open`, and
    all-account `trade_get_pending`.
-2. Establish realized daily PnL and recent sample quality with
-   `trade_journal_analyze` from broker-day start.
+2. Establish realized daily PnL with `trade_journal_analyze` from broker-day
+   start. Without a period it covers 30 days: read `assessment` there.
 3. Call `market_status(symbol=SYMBOL)`, `news(symbol=SYMBOL)`, and the
    asset-specific context route from the shared playbook.
 4. Fetch completed H4, H1, M15, and M5 structure. Use compact packs:

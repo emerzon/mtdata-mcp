@@ -428,9 +428,6 @@ class TradeCloseRequest(_SideNormalizedRequest):
         return self.pnl_filter == "loss"
 
 
-TRADE_HISTORY_PAGE_LIMIT = 500
-
-
 class TradeHistoryRequest(_SideNormalizedRequest):
     history_kind: Literal["deals", "orders"] = Field(
         default="deals",
@@ -475,7 +472,7 @@ class TradeHistoryRequest(_SideNormalizedRequest):
     limit: TradeCount = Field(
         default=20,
         ge=1,
-        le=TRADE_HISTORY_PAGE_LIMIT,
+        le=500,
         description=(
             "Maximum rows returned per page. Defaults to 20; the safety cap is "
             "500. Use cursor pagination for larger result sets."
@@ -508,9 +505,8 @@ class TradeJournalAnalyzeRequest(_SideNormalizedRequest):
     detail: DetailLiteral = Field(
         default="compact",
         description=(
-            "Response detail level. Compact returns summary only; standard adds "
-            "symbol aggregates; summary adds symbol and side aggregates; full "
-            "includes expanded breakdowns and trade lists."
+            "compact shows the result of the whole period. standard adds a table by symbol, summary also one by side. "
+            "full adds the reasons of closing, the best and worst positions, and the closing deals."
         ),
     )
     start: Optional[str] = None
@@ -523,8 +519,8 @@ class TradeJournalAnalyzeRequest(_SideNormalizedRequest):
     side: Optional[str] = Field(
         default=None,
         description=(
-            "buy/sell filters exit-fill direction; long/short filters the "
-            "economic position direction of realized exits."
+            "long or short selects positions of this direction, buy or sell the closing deals of this direction. "
+            "A sale closes a long position."
         ),
     )
     position_ticket: Optional[MT5Ticket] = None
@@ -532,33 +528,26 @@ class TradeJournalAnalyzeRequest(_SideNormalizedRequest):
     minutes_back: Optional[TradeHistoryMinutes] = Field(
         default=None,
         description=(
-            "Journal history lookback in minutes. Defaults to 10080 minutes "
-            "(7 days) when start, end, and minutes_back are omitted. Maximum is "
-            f"{MAX_TRADING_MINUTES_BACK} minutes (20 years)."
+            "How many minutes back the journal reaches. It is 43200 (30 days) if start, end, and minutes_back are "
+            f"left out, and at most {MAX_TRADING_MINUTES_BACK} (20 years)."
         ),
     )
     limit: TradeCount = Field(
         default=50,
         ge=1,
-        description=(
-            "Maximum unique per-trade rows returned in full detail, including "
-            "items plus ranked best/worst lists. Period statistics always "
-            "analyze all realized exits in the resolved time window."
-        ),
+        description="Most closing deals in items, which only detail=full has. The statistics always cover all of them.",
     )
-    breakdown_limit: TradeCount = Field(default=10, ge=1)
+    breakdown_limit: TradeCount = Field(
+        default=10, ge=1, description="Most groups in each breakdown. The rest is added up in a last row, other.",
+    )
     min_sample: TradeCount = Field(
         default=30,
         ge=1,
-        description=(
-            "Recommended minimum realized exit deals for reliable journal "
-            "statistics (default 30). Smaller samples still return metrics but "
-            "are flagged via sample_quality/sample_warning rather than suppressed."
-        ),
+        description="With fewer closed positions than this, the assessment asks for more of them.",
     )
     check_only: bool = Field(
         default=False,
-        description="Return sample sufficiency metadata without computing journal statistics.",
+        description="Only count the closed positions and compare the number with min_sample.",
     )
 
 

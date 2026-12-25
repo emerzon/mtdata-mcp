@@ -2009,16 +2009,6 @@ class TestResolveParamKwargs:
         assert "Defaults to 10080 minutes" in kwargs["help"]
         assert "7 days" in kwargs["help"]
 
-    def test_trade_journal_minutes_back_help_mentions_default_lookback(self):
-        kwargs, _ = _resolve_param_kwargs(
-            {"name": "minutes_back", "type": int, "required": False, "default": None},
-            None,
-            cmd_name="trade_journal_analyze",
-        )
-
-        assert "Defaults to 10080 minutes" in kwargs["help"]
-        assert "7 days" in kwargs["help"]
-
     @pytest.mark.parametrize(
         ("cmd_name", "param_name", "expected"),
         [
@@ -2026,11 +2016,9 @@ class TestResolveParamKwargs:
             ("data_fetch_ticks", "limit", "maximum 50000"),
             ("market_status", "symbol", "static major-equity-exchange calendar"),
             ("forecast_task_cancel_all", "status_filter", "all, pending, or running"),
-            ("trade_journal_analyze", "limit", "realized exit deals"),
             ("trade_execution_quality", "minutes_back", "7 days"),
             ("trade_execution_quality", "limit", "eligible fills"),
             ("trade_history", "side", "position_side"),
-            ("trade_journal_analyze", "side", "realized position"),
             ("asset_performance", "option", "latest buys/sales"),
         ],
     )

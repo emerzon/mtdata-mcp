@@ -185,7 +185,7 @@ def test_a_single_command_reports_no_event_from_before_its_start(new_process, pc
 def test_a_single_command_sees_the_newest_deals(new_process, pc_error):
     new_process.deals = [_stop_loss(new_process, ago=5)]
 
-    journal = account._run_trade_journal_request(TradeJournalAnalyzeRequest(minutes_back=60))
+    journal = unwrap(account.trade_journal_analyze)(TradeJournalAnalyzeRequest(minutes_back=60))
 
     assert journal["summary"]["worst_trade"] == -500
 

@@ -249,7 +249,6 @@ PARAM_HINTS = {
     "timezone_display": "Display timezone for market-hours timestamps.",
     "comment": "Order comment tag.",
     "ticket": "Ticket/order ID.",
-    "breakdown_limit": "Maximum rows per journal breakdown table.",
     "position_ticket": "Filter history rows by the linked position ticket.",
     "deal_ticket": "Filter deal history by deal ticket.",
     "order_ticket": "Filter history by order ticket.",

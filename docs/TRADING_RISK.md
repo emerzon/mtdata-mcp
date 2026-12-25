@@ -94,18 +94,11 @@ That fraction is what an average loss should cost, while the volume is sized fro
 the loss at the stop. If your losses average more than 1R, the risk is therefore
 divided by `avg_loss`. Losses that average less than 1R do not increase the size.
 
-`trade_journal_analyze` reports `avg_win` and `avg_loss` in account currency.
-Inspect `entry_cost_coverage` before interpreting them: matched entry commission
-and fees are included, while unmatched exits retain an exit-deal-only basis.
-Those raw PnL averages are not Kelly inputs because deal sizes and capital at risk can vary.
+`trade_journal_analyze` reports `avg_win` and `avg_loss` per position in account currency.
+These averages are not Kelly inputs, because the size and the risk of your positions can vary.
 Normalize each historical outcome to a consistent stake or initial risk before
 computing the average return metrics supplied here. Values larger than 10 are
 rejected as currency-like rather than R-multiples.
-
-Journal side filters distinguish two directions: `side=long|short` selects the
-economic position side of realized exits, while `side=buy|sell` selects the
-broker fill direction. A sell fill can close a long and a buy fill can close a
-short, so inspect the response's `side_filter.dimension` when automating cohorts.
 
 Portfolio stop risk is the gross sum of each ticket's remaining loss from its
 current MT5 mark to its stop. This measures equity at risk now; it does not reuse

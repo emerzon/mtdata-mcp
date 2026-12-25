@@ -138,8 +138,7 @@ def test_origin_magic_keeps_manual_exit_in_history_and_journal() -> None:
 
     assert journal["summary"]["closed_deals"] == 1
     assert journal["items"][0]["deal_ticket"] == 2
-    assert journal["items"][0]["deal_magic"] == 0
-    assert journal["items"][0]["attributed_magic"] == 3001
+    assert (journal["items"][0]["magic"], journal["items"][0]["deal_magic"]) == (3001, 0)
     assert journal["items"][0]["exit_net_pnl"] == 9.2
     assert journal["items"][0]["net_pnl"] == 8.2
 

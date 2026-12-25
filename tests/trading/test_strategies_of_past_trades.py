@@ -8,7 +8,7 @@ from tests.trading._broker import history
 @pytest.fixture
 def broker(broker):
     broker.commission = 5.0
-    broker.traded("2026-12-20 12:00", -200.0, opened="2026-12-11 12:00", magic=77, exit_magic=0, volume=0.7)
+    broker.traded("2026-12-20 12:00", -200.0, opened="2026-12-11 12:00", magic=77, exit_magic=0)
     broker.lookups.clear()
     return broker
 

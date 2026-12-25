@@ -711,7 +711,7 @@ def _page(past: PastTrades, request: TradeHistoryRequest, state: Optional[Dict[s
         frame = frame.loc[[key > last if ascending else key < last for key in keys]]
     remaining = len(frame)
     frame = frame.head(limit) if limit else frame
-    rows = trade_records(frame, kind=request.history_kind, gateway=gateway)
+    rows = _rows_of_page(frame, kind=request.history_kind, gateway=gateway)
     page: Dict[str, Any] = {"items": rows, "period": period}
     future = [row["fill_time_future_seconds"] for row in rows if row.get("timestamp_anomaly") is True]
     if future:
@@ -749,11 +749,15 @@ def _page(past: PastTrades, request: TradeHistoryRequest, state: Optional[Dict[s
     return page
 
 
-def trade_records(frame: Any, *, kind: str, gateway: Any) -> List[Dict[str, Any]]:
+def plain_records(frame: Any) -> List[Dict[str, Any]]:
     """The rows as dicts, with None for what is missing or not finite."""
-    frame = frame.drop(columns=["__milliseconds", "__ticket", "matches"], errors="ignore").astype(object)
+    frame = frame.astype(object)
     frame = frame.mask(frame.map(lambda value: isinstance(value, float) and math.isinf(value)), None)
-    records = frame.where(frame.notna(), None).to_dict(orient="records")
+    return frame.where(frame.notna(), None).to_dict(orient="records")
+
+
+def _rows_of_page(frame: Any, *, kind: str, gateway: Any) -> List[Dict[str, Any]]:
+    records = plain_records(frame.drop(columns=["__milliseconds", "__ticket", "matches"]))
     currencies: Dict[str, Optional[str]] = {}
     for row in records:
         row["timezone"] = "UTC"

@@ -574,22 +574,15 @@ Denoising is applied to data via the `--denoise`/`--denoise-params` flags (see [
 | `trade_get_open` | Get open positions |
 | `trade_get_pending` | Get pending orders |
 | `trade_history` | Get trading history |
-| `trade_journal_analyze` | Summarize realized exit-deal performance |
+| `trade_journal_analyze` | What your closed positions brought, and whether luck alone explains it |
 | `trade_execution_quality` | Analyze slippage, latency, partial fills, fees, and markouts |
 | `trade_risk_analyze` | Analyze position risk |
 | `trade_var_cvar_calculate` | Estimate portfolio VaR/CVaR from open positions |
 | `trade_stress_test` | Apply deterministic percentage shocks to open positions |
 
 See [TRADING_RISK.md](TRADING_RISK.md) for position sizing (fixed-fraction + Kelly), VaR/CVaR, and stress-test parameters and output.
-`trade_journal_analyze` reports account-currency PnL per realized exit. When the
-matching entry fill is present in the requested history window, entry commission
-and fees are allocated by closed volume. Check `entry_cost_coverage` and
-`pnl_basis`: unmatched exits remain exit-deal-only and may overstate net PnL.
-Journal `side` and `by_side` describe the position side whose PnL was realized.
-For an MT5 `INOUT` reversal, that is the closed side, opposite the new position
-side represented by the same fill.
-These averages are useful for journal review, but they are not Kelly inputs
-because they are not normalized to a consistent stake or unit of risk.
+See [History and journal](TRADING_SAFETY.md#history-and-journal) for what
+`trade_history` and `trade_journal_analyze` count.
 
 ### News, calendar, and company context
 | Command | Description |
@@ -920,16 +913,15 @@ restricts only the positions, so it cannot define the scope of both actions alon
 
 ### Review Trade Journal
 ```bash
-mtdata-cli trade_journal_analyze --minutes-back 10080 --json
-mtdata-cli trade_journal_analyze --symbol EURUSD --minutes-back 43200 --breakdown-limit 5 --json
-mtdata-cli trade_journal_analyze --side long --minutes-back 43200 --json
+mtdata-cli trade_journal_analyze --json
+mtdata-cli trade_journal_analyze --start 2026-10-01 --detail standard --breakdown-limit 5 --json
+mtdata-cli trade_journal_analyze --symbol EURUSD --side long --json
+mtdata-cli trade_journal_analyze --magic 3001 --detail full --json
 mtdata-cli trade_history --history-kind deals --side buy --minutes-back 1440 --json
-mtdata-cli trade_journal_analyze --magic 3001 --minutes-back 43200 --json
 ```
 
-`trade_history`, `trade_journal_analyze`, and `trade_execution_quality` default
-to a 7-day lookback (`--minutes-back 10080`) when you do not pass a time window
-explicitly. `minutes_back` is capped at 10512000 minutes (20 years).
+Without a period, `trade_journal_analyze` covers the last 30 days, and `trade_history` and
+`trade_execution_quality` the last 7. `minutes_back` is capped at 10512000 minutes (20 years).
 `trade_history` returns at most 20 rows by default. Set `--limit` for another
 page size up to 500. When `pagination.has_more` is true, reuse
 `pagination.next_cursor` as `--cursor` with the same history kind, filters,
@@ -940,20 +932,18 @@ account history make them unstable.
 Use `--magic` to isolate one strategy on shared accounts.
 `--detail summary` returns period aggregates (counts, net P&L for deals, period
 bounds) without a row tape.
-For deal history and journals, `--side buy|sell` filters the execution
-`fill_side`. In raw deal history, `--side long|short` filters the economic
-`position_side` after open/close direction is derived. In journal output it
-filters the side whose PnL was realized; an `INOUT` reversal is therefore
-attributed to its closed side. Responses echo this choice in
-`side_filter.dimension`. Order-lifecycle history has no derived position side,
-so it accepts only `buy|sell`.
+`--side long|short` selects deals of positions in this direction, `--side buy|sell`
+deals in this direction: a sale closes a long position. If one order closes a
+position and opens the opposite one, the journal counts it for the closed side.
+`side_filter.dimension` names what was selected. Order history accepts only
+`buy|sell`.
 Order-history `order_type` values use canonical uppercase tokens such as `BUY`
 and `SELL_LIMIT`; deal `fill_side` and `position_side` remain lower-case because
 they are separate fill-direction and economic-position enums.
 For Kelly sizing in `trade_risk_analyze`, provide a `--sizing` JSON object with
 `win_rate`, `avg_win`, and `avg_loss` derived from complete trade lifecycles, with
-wins and losses in R (multiples of the amount lost at the stop). Do not map the
-raw `trade_journal_analyze` PnL averages into those JSON fields.
+wins and losses in R (multiples of the amount lost at the stop). Do not put the
+averages of `trade_journal_analyze` there: they are in your account currency.
 
 ### Estimate Portfolio Tail Risk
 ```bash
