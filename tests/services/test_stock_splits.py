@@ -92,6 +92,7 @@ def test_on_the_day_of_the_split_older_prices_fit_the_quote(market):
     market("TSLA.NAS", "Stocks", 0.2).now = utc("2026-11-16 15:30")
     frame = fetch_history_frame("TSLA.NAS", "D1", 20)
     assert frame["close"].iloc[-1] == pytest.approx(100, rel=0.001)
+    assert frame.attrs["running_bar"].price == pytest.approx(100, rel=0.001)
     assert frame["time"].iloc[-1] < utc("2026-11-15 00:00")
     note, = frame.attrs["warnings"]
     assert note.startswith("On 2026-11-16, ") and note.endswith("Older prices are divided by 5 here.")
