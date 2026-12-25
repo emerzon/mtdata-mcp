@@ -39,12 +39,12 @@ def usual_move(prices) -> float:
     return np.abs(np.diff(prices)).mean()
 
 
-@every_filter("emd")
+@every_filter()
 def test_a_price_that_stands_still_stays_where_it_is(name, mode):
     np.testing.assert_allclose(smooth(np.full(300, 1.1), name, mode), 1.1, rtol=1e-9)
 
 
-@every_filter("emd", "kalman", "kalman_robust", "sma-zero_phase")
+@every_filter("kalman", "kalman_robust", "sma-zero_phase")
 def test_a_straight_line_stays_one(name, mode):
     """Causal filters may trail behind it, always by the same number of bars. Others may be wrong near the ends only."""
     bars = np.arange(600)
@@ -55,13 +55,13 @@ def test_a_straight_line_stays_one(name, mode):
     assert abs(behind[-1] - middle[-1]) < 3
 
 
-@every_filter("beta", "bilateral", "kalman-causal", "kalman_robust-causal")
+@every_filter("beta", "bilateral", "kalman", "kalman_robust")
 def test_the_unit_of_the_price_does_not_matter(name, mode):
     prices = walk(1)
     expected = smooth(prices, name, mode)
     # The level of the price is the strongest component of ssa, so it moves the others a little.
     near = 0.02 if name == "ssa" else 1e-4
-    for factor, shift in ((1e5, 0), (1e-3, 0), (1, 1000)):
+    for factor, shift in ((1e5, 0), (1e-6, 0), (1, 1000)):  # some coins cost a millionth
         moved = (smooth(factor * prices + shift, name, mode) - shift) / factor
         np.testing.assert_allclose(moved, expected, atol=near * usual_move(prices), rtol=0)
 

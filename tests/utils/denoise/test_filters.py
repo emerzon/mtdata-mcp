@@ -6,6 +6,7 @@ import pytest
 from scipy.signal import butter, filtfilt, freqz
 
 from mtdata.utils.denoise import denoise_series
+from mtdata.utils.denoise.base import DenoiseExecutionError, DenoiseParameterError
 
 from .test_properties import smooth, usual_move, walk
 
@@ -49,3 +50,57 @@ def test_lowpass_removes_fast_waves_and_few_ripples_travel_far_from_a_jump():
     jump = np.repeat([0.0, 1.0], 256)
     ripples = ask(jump, "lowpass_fft", "zero_phase") - jump
     assert np.abs(ripples[256 + 40:]).max() < 0.015  # 0.025 if all waves above the cutoff were cut off sharply
+
+
+@pytest.mark.parametrize("prices", [
+    [1.06981, 1.06949, 1.06916, 1.06865, 1.06794], 1.1 + 1e-4 * np.arange(300), np.r_[1.1, 1.1, 1.1, 1.2],
+], ids=["falling", "steady", "flat"])
+@pytest.mark.parametrize("params", [{}, {"drop_imfs": [-1]}, {"keep_imfs": [0]}])
+def test_emd_leaves_prices_without_waves_alone(prices, params):
+    """The library's plain answer calls the trend a wave, so the filter dropped the price itself and said 0.0."""
+    np.testing.assert_array_equal(ask(prices, "emd", "zero_phase", **params), prices)
+
+
+def test_emd_drops_and_keeps_waves_but_never_the_trend():
+    bars = np.arange(600)
+    trend, slow, fast = 100 + 0.02 * bars, 2 * np.sin(2 * np.pi * bars / 150), np.sin(2 * np.pi * bars / 9)
+    prices = trend + slow + fast
+    for params, expected in (
+        ({}, trend + slow), ({"drop_imfs": 0}, trend + slow), ({"keep_imfs": "0"}, trend + fast),
+        ({"keep_imfs": [-1], "max_imfs": 2}, trend + slow), ({"drop_imfs": [0, 1], "max_imfs": 2}, trend),
+    ):
+        result = ask(prices, "emd", "zero_phase", **params)
+        np.testing.assert_allclose(result[100:-100], expected[100:-100], atol=0.35, err_msg=str(params))
+
+
+@pytest.mark.parametrize("keep", [[0, -2], [2], [-3]])
+def test_emd_refuses_waves_that_do_not_exist(keep):
+    with pytest.raises(DenoiseExecutionError, match="has 2 waves"):
+        ask(walk(5), "emd", "zero_phase", max_imfs=2, keep_imfs=keep)
+
+
+def test_ssa_rebuilds_the_price_from_its_strongest_patterns():
+    prices, window = walk(6, 200), 30
+    patterns = np.lib.stride_tricks.sliding_window_view(prices, window).T
+    left, strength, right = np.linalg.svd(patterns, full_matrices=False)
+    for components, kept in ((2, 2), (window, window), (0.999999, None), (1.0, window)):
+        kept = kept or int(np.argmax(np.cumsum(strength**2) >= components * np.sum(strength**2))) + 1
+        rebuilt = (left[:, :kept] * strength[:kept]) @ right[:kept]
+        # Each price is the mean of the diagonal on which it stands.
+        expected = [np.diag(rebuilt[::-1], at - window + 1).mean() for at in range(200)]
+        np.testing.assert_allclose(ask(prices, "ssa", "zero_phase", window=window, components=components), expected)
+
+
+def test_ssa_works_with_tiny_and_huge_numbers():
+    prices = walk(7, 200)
+    with np.errstate(over="raise", invalid="raise"):
+        for exponent in (-900, 900):
+            for components in (2, 0.9):
+                moved = np.ldexp(ask(np.ldexp(prices, exponent), "ssa", "zero_phase", components=components), -exponent)
+                np.testing.assert_allclose(moved, ask(prices, "ssa", "zero_phase", components=components))
+
+
+def test_ssa_refuses_what_would_fill_the_memory(monkeypatch):
+    monkeypatch.setattr("mtdata.utils.denoise.filters.decomposition.svds", lambda *_args, **_options: pytest.fail("ran"))
+    with pytest.raises(DenoiseParameterError, match="reduce window"):
+        ask(walk(8, 8000), "ssa", "zero_phase", window=4000)

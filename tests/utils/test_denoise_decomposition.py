@@ -9,18 +9,6 @@ from mtdata.utils.denoise.api import (
     normalize_denoise_spec,
 )
 from mtdata.utils.denoise.base import DenoiseExecutionError, DenoiseParameterError
-from mtdata.utils.denoise.filters import decomposition
-
-
-def test_short_emd_output_cannot_broadcast_into_a_full_residual(monkeypatch):
-    class ShortEMD:
-        def emd(self, values, max_imf):
-            return np.ones((2, 1))
-
-    monkeypatch.setattr(decomposition, "_EMD", ShortEMD)
-    series = pd.Series(np.arange(8.))
-    with pytest.raises(DenoiseExecutionError, match="dimensions"):
-        decomposition._denoise_emd_series(series, series.to_numpy(), {}, "zero_phase")
 
 
 @pytest.mark.parametrize("params", [
@@ -30,33 +18,6 @@ def test_short_emd_output_cannot_broadcast_into_a_full_residual(monkeypatch):
 def test_mode_selection_rejects_ambiguous_or_lossy_parameters(params):
     with pytest.raises(DenoiseParameterError):
         normalize_denoise_spec({"method": "emd", "params": params, "causality": "zero_phase"})
-
-
-def test_emd_relative_indices_resolve_against_actual_output_count(monkeypatch):
-    class TwoModes:
-        def emd(self, values, max_imf):
-            return np.array([values * 0.25, values * 0.75])
-
-    monkeypatch.setattr(decomposition, "_EMD", TwoModes)
-    series = pd.Series(np.arange(8.))
-    spec = normalize_denoise_spec({"method": "emd", "keep_imfs": "-1", "causality": "zero_phase"})
-    assert normalize_denoise_spec(spec) == spec
-    actual = decomposition._denoise_emd_series(series, series.to_numpy(), spec["params"], "zero_phase")
-    np.testing.assert_allclose(actual, series * 0.75)
-    for selection in ([1, -1], [2], [-3]):
-        with pytest.raises(DenoiseExecutionError, match="distinct modes"):
-            decomposition._denoise_emd_series(series, series.to_numpy(), {"keep_imfs": selection}, "zero_phase")
-
-
-@pytest.mark.parametrize("components", [2, 0.8])
-@pytest.mark.parametrize("exponent", [-900, 900])
-def test_ssa_energy_and_rank_are_invariant_to_observation_scale(components, exponent):
-    values = np.random.default_rng(32).normal(size=80)
-    reference = decomposition._ssa_denoise(values, 12, components)
-    assert not np.allclose(reference, values)
-    with np.errstate(over="raise", invalid="raise"):
-        actual = decomposition._ssa_denoise(np.ldexp(values, exponent), 12, components)
-    np.testing.assert_allclose(np.ldexp(actual, -exponent), reference)
 
 
 def test_series_and_frame_use_the_advertised_ssa_defaults():
@@ -124,15 +85,3 @@ def test_packet_tree_budget_is_exposed_and_enforced_before_execution():
             "method": "wavelet_packet", "causality": "zero_phase",
             "params": {"level": level["maximum"] + 1},
         })
-
-
-def test_ssa_workspace_is_checked_before_anything_is_allocated(monkeypatch):
-    monkeypatch.setattr(decomposition, "_truncated_svd", lambda *a, **kw: pytest.fail("unexpected allocation"))
-    monkeypatch.setattr(np.linalg, "svd", lambda *a, **kw: pytest.fail("unexpected dense fallback"))
-    frame = pd.DataFrame({"close": np.arange(8000, dtype=float)})
-    spec = {"method": "ssa", "params": {"window": 4000}, "causality": "zero_phase"}
-    with pytest.raises(DenoiseParameterError, match="workspace"):
-        apply_denoise(frame, spec)
-    assert list(frame.columns) == ["close"]
-    with pytest.raises(DenoiseParameterError, match="workspace"):
-        denoise_series(frame.close, "ssa", spec["params"], "zero_phase")

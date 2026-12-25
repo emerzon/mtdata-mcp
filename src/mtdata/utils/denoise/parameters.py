@@ -12,7 +12,7 @@ _INTEGER_MINIMUMS = {
     "components": 1,
 }
 _WINDOW_MINIMUMS = {"ssa": 2, "savgol": 3, "hampel": 3, "beta": 3}
-_NULLABLE_COUNTS = {"padlen", "level", "seasonal", "trend", "low_pass", "components"}
+_NULLABLE_COUNTS = {"padlen", "level", "seasonal", "trend", "low_pass"}
 # A single context window is limited to the public candle history budget.
 # Dense solves and iterative fits need lower caps.
 _MAX_HISTORY = 100_000

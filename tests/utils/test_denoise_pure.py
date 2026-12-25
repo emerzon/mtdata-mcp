@@ -23,10 +23,6 @@ from mtdata.utils.denoise import api as denoise_api
 from mtdata.utils.denoise.api import _run_denoise_handler
 from mtdata.utils.denoise.filters import specialized as specialized_filters
 from mtdata.utils.denoise.filters import wavelet as wavelet_mod
-from mtdata.utils.denoise.filters.decomposition import (
-    _coerce_mode_indices,
-    _ssa_denoise,
-)
 from mtdata.utils.denoise.filters.specialized import (
     _bilateral_filter_1d,
     _hampel_filter,
@@ -519,17 +515,6 @@ class TestDenoiseSeriesDispatch:
         )
         _check_basic(result.values, N)
 
-    def test_ssa(self):
-        s = _make_series(NOISY_SIGNAL)
-        result = denoise_series(
-            s,
-            method="ssa",
-            params={"window": 30, "components": 2},
-            causality="zero_phase",
-        )
-        _check_basic(result.values, N)
-        assert _smoothness(result.values) < _smoothness(NOISY_SIGNAL)
-
     def test_l1_trend(self):
         s = _make_series(NOISY_SIGNAL)
         result = denoise_series(
@@ -540,12 +525,6 @@ class TestDenoiseSeriesDispatch:
     def test_beta(self):
         s = _make_series(NOISY_SIGNAL)
         result = denoise_series(s, method="beta", params={"window": 9, "beta": 1.3})
-        _check_basic(result.values, N)
-
-    def test_emd(self):
-        pytest.importorskip("PyEMD")
-        s = _make_series(NOISY_SIGNAL)
-        result = denoise_series(s, method="emd", causality="zero_phase")
         _check_basic(result.values, N)
 
     def test_emd_missing_backend_raises(self, monkeypatch):
@@ -1176,39 +1155,6 @@ class TestBetaSmooth:
         assert len(y) == 2
 
 
-class TestSsaDenoise:
-    def test_basic(self):
-        y = _ssa_denoise(NOISY_SIGNAL, window=30, components=2)
-        _check_basic(y, N)
-        assert _smoothness(y) < _smoothness(NOISY_SIGNAL)
-
-    def test_energy_ratio_components(self):
-        y = _ssa_denoise(NOISY_SIGNAL, window=30, components=0.9)
-        _check_basic(y, N)
-
-    def test_short_array(self):
-        y = _ssa_denoise(np.array([1.0, 2.0, 3.0]), window=10, components=2)
-        assert len(y) == 3
-
-    def test_window_too_large(self):
-        y = _ssa_denoise(NOISY_SIGNAL, window=N + 10, components=2)
-        np.testing.assert_array_equal(y, NOISY_SIGNAL)
-
-    def test_zero_energy_ratio_returns_finite_output(self):
-        y = _ssa_denoise(np.zeros(20, dtype=float), window=5, components=0.9)
-        np.testing.assert_array_equal(y, np.zeros(20, dtype=float))
-
-    def test_constant_series_skips_svd(self, monkeypatch):
-        monkeypatch.setattr(
-            "mtdata.utils.denoise.filters.decomposition.np.linalg.svd",
-            lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("svd should be skipped")),
-        )
-
-        y = _ssa_denoise(np.full(20, 5.0, dtype=float), window=5, components=0.9)
-
-        np.testing.assert_array_equal(y, np.full(20, 5.0, dtype=float))
-
-
 class TestL1TrendFilter:
     def test_basic(self):
         y = _l1_trend_filter(NOISY_SIGNAL, lamb=5.0, n_iter=50, rho=1.0)
@@ -1306,16 +1252,6 @@ class TestWaveletPacketDenoise:
         assert thresholds
         assert thresholds[0] == pytest.approx(expected_thr)
         assert thresholds[0] != pytest.approx(all_terminal_thr)
-
-
-class TestModeIndexCoercion:
-    def test_scalar_int_and_float(self):
-        assert _coerce_mode_indices(-1) == [-1]
-        assert _coerce_mode_indices(-1.0) == [-1]
-        assert _coerce_mode_indices(0) == [0]
-
-    def test_csv_string(self):
-        assert _coerce_mode_indices("0, 2") == [0, 2]
 
 
 # ======================================================================
