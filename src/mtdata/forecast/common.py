@@ -402,11 +402,6 @@ def annualization_context(
     return bars_per_year(tf, symbol), "252_trading_days_assumed_24h"
 
 
-def quantity_to_target(quantity: str) -> str:
-    """Map a forecast quantity to the corresponding price/return target mode."""
-    return "return" if str(quantity).strip().lower() == "return" else "price"
-
-
 def is_standard_weekend_closed_epoch(epoch: Any) -> bool:
     try:
         dt_utc = datetime.fromtimestamp(float(epoch), tz=timezone.utc)

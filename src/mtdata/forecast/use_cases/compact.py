@@ -337,15 +337,6 @@ def _direction_doubt(payload: Dict[str, Any], path: List[float], last_price: flo
     return "horizon_interval_contains_last_price" if bounds[0] <= last_price <= bounds[1] else None
 
 
-def _append_forecast_warning(payload: Dict[str, Any], warning: str) -> None:
-    warnings_out = payload.get("warnings")
-    if not isinstance(warnings_out, list):
-        warnings_out = []
-    if warning not in warnings_out:
-        warnings_out.append(warning)
-    payload["warnings"] = warnings_out
-
-
 _SHORT_HISTORY = "insufficient_history_sample"
 
 
@@ -354,7 +345,7 @@ def _annotate_forecast_generate_quality(payload: Dict[str, Any]) -> Dict[str, An
     out = dict(payload)
     out["ci_status"] = str(out.get("ci_status") or "not_requested").strip().lower()
     context = _forecast_vs_last_price(out)
-    for key in ("forecast_vs_last_price", "direction_threshold_pct", "direction_threshold_basis"):
+    for key in ("forecast_vs_last_price", "direction_threshold_pct"):
         out.pop(key, None)
     if context:
         out["forecast_vs_last_price"] = context

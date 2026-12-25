@@ -117,8 +117,6 @@ def test_snapshot_uses_confirmed_horizon_direction_even_when_path_slopes_down(mo
     {"lower_price": [90, 102, 100], "upper_price": [101, 103, 105]},
     {"data_window": {"last_observation_stale": True}},
     {"last_observation_stale": True},
-    {"signal_status": "not_actionable",
-     "forecast_vs_last_price": {"direction": "bullish", "direction_actionable": True}},
     {"forecast_vs_last_price": {"direction_actionable": False, "point_estimate_direction": "bullish"}},
 ])
 def test_snapshot_does_not_infer_direction_from_blocked_or_invalid_path(monkeypatch, overrides):

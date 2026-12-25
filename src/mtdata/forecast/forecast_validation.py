@@ -267,30 +267,10 @@ def forecast_direction_blocked(payload: Dict[str, Any]) -> bool:
     if isinstance(context, dict) and (
         context.get("direction_suppressed_reason")
         or context.get("direction_status") in ("unconfirmed", "suppressed")
-        or (
-            context.get("direction") != "neutral"
-            and (context.get("direction_actionable", True) is not True
-                 or context.get("direction_interval_excludes_last_price") is False)
-        )
+        or (context.get("direction") != "neutral" and context.get("direction_actionable", True) is not True)
     ):
         return True
-    return (
-        forecast_history_blocked(payload)
-        or payload.get("signal_status") == "not_actionable"
-        or bool(payload.get("truncated"))
-    )
-
-
-def terminal_price_interval(
-    lower: Any, upper: Any, *, steps: int,
-) -> Optional[Tuple[float, float]]:
-    """Read paired price bounds without combining steps or skipping a missing endpoint."""
-    if not steps or not isinstance(lower, list) or not isinstance(upper, list):
-        return None
-    bounds = finite_forecast_array((lower, upper), (2, steps))
-    if bounds is None or np.any(bounds[0] > bounds[1]):
-        return None
-    return float(bounds[0, -1]), float(bounds[1, -1])
+    return forecast_history_blocked(payload) or bool(payload.get("truncated"))
 
 
 def _normalize_method_text(value: Any) -> str:

@@ -22,7 +22,6 @@ from mtdata.core.report_templates.basic import (
 
 @pytest.mark.parametrize("override", [
     {"history_policy_ok": False}, {"last_observation_stale": True}, {"data_stale": True},
-    {"signal_status": "not_actionable"},
     {"data_window": {"last_observation_stale": True}}, {"denoise_usage": "research_only"},
     {"forecast_vs_last_price": {"direction": "up", "direction_actionable": False}},
     {"forecast_vs_last_price": {"direction": "up", "direction_suppressed_reason": "horizon_interval_contains_last_price"}},

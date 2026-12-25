@@ -650,9 +650,6 @@ class TestFormatForecastOutput:
         )
 
         assert result["direction_threshold_pct"] == pytest.approx(1.990099)
-        assert result["direction_threshold_basis"] == (
-            "max(0.05_pct,median_abs_bar_return_pct*sqrt(horizon))"
-        )
 
     def test_forecast_time_anchor_metadata_is_explicit(self):
         vals = np.array([1.0, 2.0])

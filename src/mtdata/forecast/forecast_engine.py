@@ -1311,31 +1311,12 @@ def _last_price_freshness_fields(
     return out
 
 
-def _forecast_direction_threshold_from_history(
-    price_anchors: Any,
-    horizon: int,
-) -> Tuple[float, str]:
-    minimum_pct = 0.05
-    anchor_values = np.asarray(price_anchors, dtype=float)
-    if anchor_values.size <= 1:
-        return minimum_pct, "minimum_effect_size_0.05_pct"
-    previous_values = anchor_values[:-1]
-    valid_returns = np.isfinite(previous_values) & (previous_values != 0.0)
-    if not np.any(valid_returns):
-        return minimum_pct, "minimum_effect_size_0.05_pct"
-    absolute_returns_pct = np.abs(
-        (anchor_values[1:][valid_returns] - previous_values[valid_returns])
-        / previous_values[valid_returns]
-        * 100.0
-    )
-    median_bar_move_pct = float(np.median(absolute_returns_pct))
-    horizon_noise_pct = median_bar_move_pct * float(
-        np.sqrt(max(1, int(horizon)))
-    )
-    return (
-        max(minimum_pct, horizon_noise_pct),
-        "max(0.05_pct,median_abs_bar_return_pct*sqrt(horizon))",
-    )
+def _usual_move_pct(prices: np.ndarray, horizon: int) -> float:
+    """How far a price usually moves until the horizon, and at least 0.05%. Less is no direction."""
+    with np.errstate(divide="ignore", invalid="ignore"):
+        moves = 100 * np.abs(np.diff(prices) / prices[:-1])
+    moves = moves[np.isfinite(moves)]
+    return max(0.05, float(np.median(moves) * np.sqrt(horizon))) if moves.size else 0.05
 
 
 def _forecast_target_bar_states(
@@ -1410,9 +1391,9 @@ def _forecast_session_projection_metadata(
 _ENGINE_OUTPUT_KEYS = {
     *FORECAST_ROW_KEYS, "lower", "upper", "digits", "price_precision",
     "ci_status", "ci_available", "ci_alpha", "uncertainty", "forecast_vs_last_price",
-    "last_price", "last_price_source", "price_basis", "direction_threshold_pct",
-    "direction_threshold_basis", "forecast_market_status", "target", "target_units",
-    "target_quantity", "last_target", "timeframe", "symbol", "symbol_requested",
+    "last_price", "current_price", "last_price_source", "price_basis", "direction_threshold_pct",
+    "forecast_market_status", "target", "target_units", "target_quantity", "last_target", "timeframe", "symbol",
+    "symbol_requested",
     *(key for primary, field in FORECAST_PATH_FIELDS.values()
       for key in (primary, f"lower_{field}", f"upper_{field}")),
 }
@@ -1507,9 +1488,6 @@ def _format_forecast_output(
     closes = _traded_closes(df, base_col)
     finite_price_anchors = closes[np.isfinite(closes)]
     last_price = float(finite_price_anchors[-1]) if finite_price_anchors.size else None
-    direction_threshold_pct, direction_threshold_basis = (
-        _forecast_direction_threshold_from_history(finite_price_anchors, horizon)
-    )
 
     # Build base result
     forecast_start_epoch = float(future_epochs[0]) if future_epochs else None
@@ -1579,8 +1557,7 @@ def _format_forecast_output(
         "price_basis": (
             symbol_candle_price_basis_for(symbol) if last_price is not None else None
         ),
-        "direction_threshold_pct": float(direction_threshold_pct),
-        "direction_threshold_basis": direction_threshold_basis,
+        "direction_threshold_pct": _usual_move_pct(finite_price_anchors, horizon),
         "calendar_treatment": describe_forecast_calendar_treatment(
             symbol,
             tf_secs,
@@ -1614,7 +1591,6 @@ def _format_forecast_output(
         result.pop("last_price_source", None)
         result.pop("price_basis", None)
         result.pop("direction_threshold_pct", None)
-        result.pop("direction_threshold_basis", None)
         result["forecast_target"] = [float(v) for v in forecast_values]
         result["target"] = dict(target_info or {})
         result["target_quantity"] = (target_info or {}).get("quantity")
