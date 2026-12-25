@@ -61,7 +61,7 @@ def attach_mt5_source(
 
     Successful payloads always receive a non-secret ``source`` object. Error
     payloads keep their original shape unless ``include_errors`` is true, which
-    is used for terminal-backed wait_event timeouts and budget failures.
+    is used for waits that fail or time out.
     """
     from mtdata.utils.mt5 import terminal_warnings
 

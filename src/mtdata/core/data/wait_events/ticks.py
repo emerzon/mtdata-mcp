@@ -78,7 +78,8 @@ class SymbolTicks:
 
     def _is_newest(self, quote: np.ndarray) -> bool:
         newest = self.rows[np.searchsorted(self.rows["time_msc"], self.rows["time_msc"][-1]):]
-        return bool(np.logical_and.reduce([newest[name] == quote[name] for name in ("time_msc", "bid", "ask", "last")]).any())
+        same = [newest[name] == quote[name] for name in ("time_msc", "bid", "ask", "last")]
+        return bool(np.logical_and.reduce(same).any())
 
     def _unless_known(self, quote: np.ndarray) -> np.ndarray:
         """Return the last quote if the history lags behind it. MetaTrader keeps the two apart."""
@@ -109,9 +110,10 @@ class SymbolTicks:
 
     def _check(self) -> None:
         if len(self.rows) > WAIT_EVENT_MAX_TICKS:
+            minutes = f"{self.seconds / 60:.0f} minutes"
             raise TooManyTicks(
-                f"{self.symbol} has had more than {WAIT_EVENT_MAX_TICKS:,} ticks in the last {self.seconds / 60:.0f} minutes, "
-                "and a wait keeps no more. Use a shorter window or baseline_window."
+                f"{self.symbol} has had more than {WAIT_EVENT_MAX_TICKS:,} ticks in the last {minutes}, and a wait keeps no "
+                "more. Use a shorter window or baseline_window."
             )
 
 

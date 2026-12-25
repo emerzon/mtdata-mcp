@@ -325,11 +325,13 @@ def _read_page(
     wanted = known + limit + 1  # One more tells whether there is another page.
     if forward:
         floor = searched = begin
-        ticks = first_ticks(mt5, symbol, begin if at is None else at, wanted, last, attempts=FETCH_RETRY_ATTEMPTS)[known:]
+        ticks = first_ticks(mt5, symbol, begin if at is None else at, wanted, last, attempts=FETCH_RETRY_ATTEMPTS)
+        ticks = ticks[known:]
     else:
         floor = max(begin, _milliseconds(end) - TICKS_LOOKBACK_DAYS * 86_400_000)
         ticks, searched = newest_ticks(
-            mt5, symbol, last if at is None else at, wanted, floor, attempts=FETCH_RETRY_ATTEMPTS, retry_empty=bool(quoted),
+            mt5, symbol, last if at is None else at, wanted, floor,
+            attempts=FETCH_RETRY_ATTEMPTS, retry_empty=bool(quoted),
         )
         ticks = ticks[:len(ticks) - known]
     page = {"has_more": len(ticks) > limit or bool(len(ticks)) and searched > floor, "gave_up": searched > floor}
@@ -770,9 +772,8 @@ def fetch_ticks(  # noqa: C901
         quote_types: List[str] = np.select(
             [has_bid & has_ask, has_bid, has_ask], ["bid_ask", "bid_only", "ask_only"], default="no_quote",
         ).tolist()
-        trade_events: List[bool] = (
-            ((ticks["flags"] & TRADE_FLAGS) > 0) & ((ticks["last"] > 0) | (ticks["volume"] > 0) | (ticks["volume_real"] > 0))
-        ).tolist()
+        has_trade = (ticks["last"] > 0) | (ticks["volume"] > 0) | (ticks["volume_real"] > 0)
+        trade_events: List[bool] = (((ticks["flags"] & TRADE_FLAGS) > 0) & has_trade).tolist()
 
         has_last = any(math.isfinite(value) for value in lasts)
         finite_volumes = [v for v in volumes if math.isfinite(v)]
@@ -1025,7 +1026,9 @@ def fetch_ticks(  # noqa: C901
             payload["warnings"] = warnings_list
 
         def _add_tick_context_fields(payload: Dict[str, Any]) -> None:
-            payload["_tick_page"] = {"source_returned": original_count, "has_more": page["has_more"], "resume": page["resume"]}
+            payload["_tick_page"] = {
+                "source_returned": original_count, "has_more": page["has_more"], "resume": page["resume"],
+            }
             payload["spread_statistics_basis"] = "valid_two_sided_quote_snapshots"
             if quote_only_feed:
                 payload["feed_tier"] = "quote_only"

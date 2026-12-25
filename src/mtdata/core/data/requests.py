@@ -574,7 +574,7 @@ class CandleCloseEventSpec(_WaitInput):
 
     type: Literal["candle_close"]
     timeframe: Optional[TimeframeLiteral] = None
-    buffer_seconds: float = Field(1.0, ge=0.0, le=60.0, description="Seconds to wait after the close before the candle is read.")
+    buffer_seconds: float = Field(1.0, ge=0.0, le=60.0, description="Seconds after the close until the candle is read.")
 
 
 class _WatchSpec(_WaitInput):
@@ -590,8 +590,10 @@ class AccountEventSpec(_WatchSpec):
     ]
     order_ticket: Optional[int] = None
     position_ticket: Optional[int] = None
-    magic: Optional[int] = Field(None, description="Only orders or positions with this magic number, which marks a strategy.")
-    side: Optional[Literal["buy", "sell"]] = Field(None, description="For positions their own side, not that of the closing deal.")
+    magic: Optional[int] = Field(None, description="Magic number, which marks the orders and positions of a strategy.")
+    side: Optional[Literal["buy", "sell"]] = Field(
+        None, description="For positions their own side, not that of the closing deal."
+    )
 
     @field_validator("order_ticket", "position_ticket", "magic", mode="before")
     @classmethod
@@ -613,7 +615,9 @@ class _ComparisonSpec(_WatchSpec):
     # What the last window is compared with, and how much more has to happen in it.
 
     window: WaitEventWindow = Field(default_factory=WaitEventWindow)
-    baseline_window: Optional[WaitEventWindow] = Field(None, description="The time before the window. Twelve windows if left out.")
+    baseline_window: Optional[WaitEventWindow] = Field(
+        None, description="The time before the window. Twelve windows if left out."
+    )
     threshold_mode: Literal["ratio_to_baseline", "zscore"] = "ratio_to_baseline"
     threshold_value: float = Field(gt=0.0, description="Times the usual value, or standard deviations with zscore.")
 
@@ -635,7 +639,8 @@ class _ComparisonSpec(_WatchSpec):
                 "baseline_window must be longer than window, and at least twice as long with zscore. "
                 "Leave it out to compare with twelve windows."
             )
-        if max(windows, window.value + self.baseline_window.value if window.kind == "ticks" else 0) >= WAIT_EVENT_MAX_TICKS:
+        ticks = window.value + self.baseline_window.value if window.kind == "ticks" else 0
+        if max(windows, ticks) >= WAIT_EVENT_MAX_TICKS:
             raise ValueError(f"baseline_window is too long. A wait keeps at most {WAIT_EVENT_MAX_TICKS:,} ticks.")
         self._check_threshold()
         return self
@@ -773,9 +778,10 @@ class WaitEventRequest(_WaitInput):
         if self.symbol is not None and self.symbols is not None:
             raise ValueError("symbol and symbols cannot be combined.")
         if self.symbols is not None:
-            outside = {spec.symbol.upper() for spec in self.watch_for if spec.symbol} - {name.upper() for name in self.symbols}
+            basket = {name.upper() for name in self.symbols}
+            outside = sorted({spec.symbol.upper() for spec in self.watch_for if spec.symbol} - basket)
             if outside:
-                raise ValueError(f"watch_for symbols must belong to the symbols basket; received {', '.join(sorted(outside))}.")
+                raise ValueError(f"watch_for symbols must belong to the symbols basket; received {', '.join(outside)}.")
         has_boundary = self.timeframe is not None
         has_duration = self.max_wait_seconds is not None
         if has_boundary and has_duration:

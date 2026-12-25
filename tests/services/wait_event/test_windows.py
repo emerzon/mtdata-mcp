@@ -145,14 +145,16 @@ def test_a_z_score_compares_with_the_usual_scatter(broker):
 
 def _spec(event: str, **fields):
     needed = {"threshold_mode": "ratio_to_baseline", "threshold_value": 0.5 if event == "tick_count_drought" else 2.0}
-    return WaitEventRequest(max_wait_seconds=1, watch_for=[{"type": event, "symbol": "EURUSD", **needed, **fields}]).watch_for[0]
+    watcher = {"type": event, "symbol": "EURUSD", **needed, **fields}
+    return WaitEventRequest(max_wait_seconds=1, watch_for=[watcher]).watch_for[0]
 
 
 def _plain(event: str, ticks: list[dict], now: float, window: dict, baseline: dict) -> list[float]:
     """Cut the list of ticks into windows and measure each of them, the present one last."""
     size, before = window["value"], baseline["value"]
     if window["kind"] == "ticks":
-        parts = [(ticks[:end - size], ticks[end - size:end]) for end in (*range(len(ticks) - before, len(ticks) - size + 1), len(ticks))]
+        ends = (*range(len(ticks) - before, len(ticks) - size + 1), len(ticks))
+        parts = [(ticks[:end - size], ticks[end - size:end]) for end in ends]
     else:
         edges = [now - size * 60 * number for number in range(int(before / size) + 1, -1, -1)]
         parts = [
@@ -201,7 +203,8 @@ def test_windows_are_measured_like_by_hand(event, windows):
             )
         ]
         spec, rows = _spec(event, **windows), tick_array(ticks)
-        measured = amounts(spec, rows, now)[1] if event.endswith(("count_spike", "volume_spike")) else movements(spec, rows, now)
+        counts = event in ("tick_count_spike", "volume_spike")
+        measured = amounts(spec, rows, now)[1] if counts else movements(spec, rows, now)
 
         np.testing.assert_allclose(measured, _plain(event, ticks, now, **{
             "window": windows["window"], "baseline": windows["baseline_window"],
@@ -263,7 +266,7 @@ def test_twelve_windows_are_compared_unless_told_otherwise(broker, window, basel
     broker.start = broker.now
     broker.tape("EURUSD", seconds, 1.1 + 1e-4 * np.sin(seconds) + 0.01 * (seconds >= 5))
     answer = broker.watch({"type": "range_expansion", "threshold_value": 5, "window": window})
-    assert (answer["window"], answer["baseline_window"]) == ({**window, "value": float(window["value"])}, {**window, "value": baseline})
+    assert answer["window"] == window and answer["baseline_window"] == {**window, "value": baseline}
 
 
 @pytest.mark.parametrize("watcher, words", [

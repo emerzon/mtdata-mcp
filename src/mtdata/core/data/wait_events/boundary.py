@@ -49,7 +49,7 @@ def _closed_candle(symbol: str, timeframe: str, closes: float, gateway: Any, unt
             if quoted < opened or bars["time"].iloc[-1] > opened:
                 period = f"between {format_epoch_utc(opened)} and {format_epoch_utc(closes)}"
                 return None, "no_quotes_in_candle", f"{symbol} was not quoted {period}, so there is no {timeframe} candle."
-            problem = f"MetaTrader has not loaded the last {timeframe} candle of {symbol} yet. Ask data_fetch_candles for it."
+            problem = f"MetaTrader has not loaded the last {timeframe} candle of {symbol} yet. Try data_fetch_candles."
         except Exception as exc:
             problem = f"The last {timeframe} candle of {symbol} could not be read: {exc}"
         if time.monotonic() >= until:

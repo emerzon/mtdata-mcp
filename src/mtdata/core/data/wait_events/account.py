@@ -201,8 +201,9 @@ class AccountNews:
         side = side_of(row)
         return Event(
             kind, row.symbol, at, side=side, magic=row.magic, order=row.ticket, facts={
-                "order_ticket": row.ticket, "order_type": self._type_name(row), "side": side, "volume": row.volume_initial,
-                "filled_volume": _volume(row.volume_initial - row.volume_current) or None, "price": row.price_open, **facts,
+                "order_ticket": row.ticket, "order_type": self._type_name(row), "side": side,
+                "volume": row.volume_initial, "filled_volume": _volume(row.volume_initial - row.volume_current) or None,
+                "price": row.price_open, **facts,
             },
         )
 

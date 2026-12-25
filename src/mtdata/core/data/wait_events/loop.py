@@ -405,9 +405,10 @@ class _Wait:
     def _order_ended(self, end: Event) -> Dict[str, Any]:
         state, facts = end.facts["state"], _event_facts(end)
         how = "has expired" if state == "expired" else f"was {state}"
+        text = f"Order {end.order} {how} at {facts.get('event_time_utc')}, so there will be no {end.type}."
         return self._answer(
-            "order_ended", error=f"Order {end.order} {how} at {facts.get('event_time_utc')}, so there will be no {end.type}.",
-            error_code="wait_event_order_ended", remediation="Look at your orders and positions before you wait again.",
+            "order_ended", error=text, error_code="wait_event_order_ended",
+            remediation="Look at your orders and positions before you wait again.",
             **{name: facts.get(name) for name in ("order_ticket", "state", "event_time_utc", "filled_volume")},
         )
 

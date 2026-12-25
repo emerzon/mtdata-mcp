@@ -862,8 +862,8 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Omit it to wait for the close of the bar or for a time."
     ),
     ("wait_event", "end_on"): (
-        "Rarely needed, and only with timeframe: [{\"type\":\"candle_close\",\"buffer_seconds\":5}] reads the finished bar "
-        "five seconds after its end instead of one."
+        "Rarely needed, and only with timeframe: [{\"type\":\"candle_close\",\"buffer_seconds\":5}] reads the finished "
+        "bar five seconds after its end instead of one."
     ),
     ("causal_discover_signals", "allow_partial"): (
         "Keep symbols with usable history and report excluded symbols; false "

@@ -40,7 +40,7 @@ def test_a_request_that_does_not_fit_together_says_so(broker, request_, words):
     ("price_level_touch", "unknown event type 'price_level_touch'"),
     ({"type": "order_filled", "symbol": "USDJPY"}, "watch_for symbols must belong to the symbols basket"),
     ("{not json", "JSON is invalid"),
-    ({"type": "tick_count_spike", "threshold_value": 2, "window": {"kind": "ticks"}, "baseline_window": {"kind": "ticks", "value": 60}},
+    ({"type": "tick_count_spike", "threshold_value": 2, "window": {"kind": "ticks", "value": 5}},
      "Ticks can only be counted in a window of minutes."),
 ])
 def test_a_watcher_that_cannot_work_is_refused(broker, watcher, words):
