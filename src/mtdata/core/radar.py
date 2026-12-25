@@ -58,7 +58,6 @@ _ROW_KEYS = (
     "quote_not_live_ready",
     "bar_stale",
     "bar_age_seconds",
-    "bar_freshness",
     "price_change_pct",
     "usual_change_pct",
     "move_vs_usual",
