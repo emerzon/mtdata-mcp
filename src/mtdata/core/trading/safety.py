@@ -526,15 +526,19 @@ def _evaluate_account_risk_gate(
     *,
     account_info: Any = None,
     projected_exposure_lots: float = 0.0,
+    margin_level_after: Optional[float] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Evaluate *limits* against current and projected account state."""
+    """Evaluate *limits* against current and projected account state.
+
+    Without ``margin_level_after``, in percent, the present margin level counts.
+    """
     if limits is None:
         return None
 
     violations: List[str] = []
     snapshot_error_code: Optional[str] = None
 
-    needs_margin_snapshot = limits.min_margin_level_pct is not None
+    needs_margin_snapshot = limits.min_margin_level_pct is not None and margin_level_after is None
     needs_profit_snapshot = limits.max_floating_loss is not None
     if account_info is None and (needs_margin_snapshot or needs_profit_snapshot):
         required_checks = []
@@ -548,7 +552,13 @@ def _evaluate_account_risk_gate(
         )
         snapshot_error_code = "account_snapshot_unavailable"
 
-    if limits.min_margin_level_pct is not None and account_info is not None:
+    if limits.min_margin_level_pct is not None and margin_level_after is not None:
+        if margin_level_after < limits.min_margin_level_pct:
+            violations.append(
+                f"With this order the margin level falls to {margin_level_after:.0f}%, below your minimum of "
+                f"{limits.min_margin_level_pct:g}%."
+            )
+    elif limits.min_margin_level_pct is not None and account_info is not None:
         margin = _safe_float_attr(account_info, "margin")
         margin_level = _safe_float_attr(account_info, "margin_level")
         # MT5 reports margin_level=0 when used margin is zero (no positions).
@@ -1311,10 +1321,12 @@ def evaluate_trade_guardrails(
     enforce_safety_policy: bool = True,
     enforce_account_risk: bool = True,
     enforce_wallet_risk: bool = True,
+    margin_level_after: Optional[float] = None,
     gateway: Any = None,
 ) -> Optional[Dict[str, Any]]:
     """Evaluate configured guardrails against an order request.
 
+    ``margin_level_after`` is the level with the order; leave it out for a position, whose margin is in use already.
     With a ``gateway``, wallet risk is priced by MT5 instead of by tick values.
     """
     config = _guardrail_snapshot(config)
@@ -1391,6 +1403,7 @@ def evaluate_trade_guardrails(
             config.account_risk_limits,
             account_info=account_info,
             projected_exposure_lots=projected_total,
+            margin_level_after=margin_level_after,
         )
         if account_result is not None:
             block = _build_guardrail_block(
@@ -1442,6 +1455,7 @@ def preview_trade_guardrails(
     existing_pending_orders: Optional[List[Any]] = None,
     symbol_info: Any = None,
     symbol_info_resolver: Optional[Callable[[str], Any]] = None,
+    margin_level_after: Optional[float] = None,
     gateway: Any = None,
 ) -> Dict[str, Any]:
     """Produce a dry-run friendly preview of guardrail checks."""
@@ -1492,11 +1506,14 @@ def preview_trade_guardrails(
         symbol_info_resolver=symbol_info_resolver,
         enforce_account_risk=True,
         enforce_wallet_risk=wallet_risk_ready,
+        margin_level_after=margin_level_after,
         gateway=gateway,
     )
     checks_not_performed: List[str] = []
     if wallet_risk_active and not wallet_risk_ready:
         checks_not_performed.append("wallet_risk")
+    if evaluation_config.account_risk_limits.min_margin_level_pct is not None and margin_level_after is None:
+        checks_not_performed.append("margin_level_after")
     preview = {
         "enabled": True,
         "blocked": static_result is not None,

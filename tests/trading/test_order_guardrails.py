@@ -1,5 +1,7 @@
 """Guardrails of live orders, checked against the account that the order goes to."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from tests.trading._broker import BUY, Broker, modify, place, preview
@@ -117,3 +119,49 @@ def test_a_stop_that_a_requote_has_overtaken_ends_the_order(broker):
     answer = place(stop_loss=1.095, deviation=500)
     assert (answer["error_code"], answer["order_accepted"]) == ("invalid_stop_loss", False)
     assert len(broker.sent) == 1 and not broker.book
+
+
+def _codes_of(answer):
+    return [warning["code"] for warning in answer.get("warnings", ())]
+
+
+@pytest.mark.parametrize("held, volume, level", [(0.0, 8.0, 114), (0.5, 7.5, 114), (0.0, 3.1, 293)])
+@pytest.mark.parametrize("order", [{"stop_loss": 1.099}, {"order_type": "BUY_LIMIT", "price": 1.0999, "stop_loss": 1.0989}])
+def test_the_margin_level_counts_with_the_new_order(broker, limits, held, volume, level, order):
+    """The limit looked at the level before the order. On an account without positions, the first order passed whatever
+    its size, and the limit only stopped the one after it."""
+    if held:
+        broker.open(BUY, held, sl=1.09)
+    limits(MIN_MARGIN_LEVEL_PCT="300")
+    for answer in (preview(volume=volume, **order), place(volume=volume, **order)):
+        assert (answer["success"], answer["guardrail_rule"]) == (False, "account_risk"), answer
+        assert f"falls to {level}%" in answer["error"] and "300%" in answer["error"]
+    assert not broker.sent
+    assert place(volume=3.0 - held, **order)["success"] is True
+
+
+def test_a_wider_stop_does_not_count_the_margin_of_its_position_twice(broker, limits):
+    held = broker.open(BUY, 5.0, sl=1.095)
+    limits(MIN_MARGIN_LEVEL_PCT="150")  # The level is 182%. With the same margin again, it would be 91%.
+    assert modify(held, stop_loss=1.094)["success"] is True
+
+
+@pytest.mark.parametrize("least, accepted", [("115", True), ("120", False)])
+def test_a_pending_order_counts_with_its_margin_when_it_changes(broker, limits, least, accepted):
+    """MetaTrader reserves no margin for it before it is filled."""
+    ticket = place(order_type="BUY_LIMIT", price=1.08, volume=8.0, stop_loss=1.0795)["order"]
+    limits(MIN_MARGIN_LEVEL_PCT=least)
+    answer = modify(ticket, stop_loss=1.079)
+    assert answer["success"] is accepted, answer
+    assert accepted or "falls to 116%" in answer["error"]
+
+
+def test_without_the_margin_of_the_order_the_present_level_counts(broker, limits, monkeypatch):
+    limits(MIN_MARGIN_LEVEL_PCT="300")
+    monkeypatch.setattr(broker, "order_calc_margin", lambda *_args: None)
+    monkeypatch.setattr(broker, "account_info", lambda info=broker.account_info: SimpleNamespace(
+        **{**vars(info()), "margin": 4000.0, "margin_free": 6000.0, "margin_level": 250.0},
+    ) if broker.positions else info())
+    answer = preview(stop_loss=1.095, detail="full")
+    assert answer["preview_ok"] is True and "guardrails_incomplete" in _codes_of(answer)
+    assert answer["guardrails_preview"]["checks_not_performed"] == ["margin_level_after"]

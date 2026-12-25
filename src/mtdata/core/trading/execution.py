@@ -22,10 +22,12 @@ from .gateway import (
 )
 from .refusals import explain_refusal
 from .safety import (
+    _account_uses_netting,
     _build_guardrail_block,
     _estimate_order_risk_currency,
     _guardrail_snapshot,
     _guardrails_ignored_for_demo,
+    _resolve_existing_symbol_net,
     account_number,
     evaluate_trade_guardrails,
     load_guardrail_book_snapshots,
@@ -527,9 +529,12 @@ def _evaluate_order_modify_guardrails(
         )
         if snapshot_error is not None:
             return snapshot_error
+        held_side, held = _resolve_existing_symbol_net(symbol=change.plan.symbol, existing_positions=positions)
+        change.plan.netting = _account_uses_netting(account_info)
+        need = prepare.margin_need(mt5, change.plan, entry, 0.0 if held_side in (None, change.side) else held)
         checked = {
             "existing_positions": positions, "existing_pending_orders": _rows_except(pending_orders, change.row.ticket),
-            "gateway": mt5,
+            "margin_level_after": prepare.level_after(account_info, *need), "gateway": mt5,
         }
     return evaluate_trade_guardrails(
         guardrail_config,

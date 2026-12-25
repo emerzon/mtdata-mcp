@@ -67,6 +67,7 @@ class OrderPlan:
     expiration_shown: Dict[str, str] = field(default_factory=dict)
     problems: List[Dict[str, Any]] = field(default_factory=list)
     warnings: List[Dict[str, str]] = field(default_factory=list)
+    margin_level_after: Optional[float] = None  # in percent, once the order is filled; None if that is not known
     shown: Dict[str, Any] = field(default_factory=dict)  # what the preview says about the order
 
     @property
@@ -644,21 +645,16 @@ def _check_money(mt5: Any, plan: OrderPlan, account: Any, entry: float, opposite
         ))
     if plan.reduces:
         return
-    # What closes an opposite position, or covers one on a hedging account, usually needs no margin of its own.
-    # MetaTrader's calculator ignores open positions.
-    extra = max(0.0, plan.volume - opposite)
-    margin = _margin(mt5, plan.side, plan.symbol, extra, entry) if extra else 0.0
+    margin, freed = margin_need(mt5, plan, entry, opposite)
     if margin is None:
         plan.warn("margin_unknown", "MetaTrader does not say how much margin the order needs, so it may be too much.")
         return
-    # An order that turns a netting position round closes the old one first, which frees its margin.
-    turns = plan.netting and opposite > 0
-    freed = turns and _margin(mt5, _OPPOSITE[plan.side], plan.symbol, opposite, entry) or 0.0
     free = account_number(account, "margin_free")
     plan.shown.update(margin_required=round(margin, 2), margin_free=round_finite(free, 2) if free is not None else None)
     if free is not None and margin > free + freed:
         fits = affordable_volume(
-            lambda lots: _margin(mt5, plan.side, plan.symbol, lots, entry), extra, free_margin=free + freed,
+            lambda lots: _margin(mt5, plan.side, plan.symbol, lots, entry), max(0.0, plan.volume - opposite),
+            free_margin=free + freed,
             step=validation._safe_float_attr(plan.info, "volume_step"), minimum=validation._safe_float_attr(plan.info, "volume_min"),
         )
         then = " once the old position is closed" if freed else ""
@@ -668,18 +664,39 @@ def _check_money(mt5: Any, plan: OrderPlan, account: Any, entry: float, opposite
             margin_required=round(margin, 2), margin_free=round(free + freed, 2),
         )
         return
-    used = account_number(account, "margin")
-    total = max(0.0, used - freed) + margin if used is not None else 0.0
-    if not equity or total <= 0:
+    plan.margin_level_after = level = level_after(account, margin, freed)
+    if level is None or math.isinf(level):
         return
-    level = equity / total * 100.0
     plan.shown["margin_level_after_pct"] = round(level, 1)
+    total = equity / level * 100.0
     after = assess_margin_stress({"equity": equity, "margin": total, "margin_free": equity - total, "margin_level": level})
     if after["status"] in ("critical", "stressed"):
         then = " mtdata opens nothing more then, and the broker may close positions soon."
         plan.warn(f"margin_{after['status']}_after", (
             f"With this order the margin level falls to {level:.0f}%.{then if after['status'] == 'critical' else ''}"
         ))
+
+
+def margin_need(mt5: Any, plan: OrderPlan, entry: float, opposite: float) -> tuple[Optional[float], float]:
+    """The margin that an order needs, None if MetaTrader does not say, and the margin that it frees.
+
+    ``opposite`` is the volume of a position on the other side. What closes it, or covers it on a hedging account,
+    usually needs no margin of its own. MetaTrader's calculator ignores open positions.
+    """
+    extra = max(0.0, plan.volume - opposite)
+    margin = _margin(mt5, plan.side, plan.symbol, extra, entry) if extra else 0.0
+    # An order that turns a netting position round closes the old one first, which frees its margin.
+    turns = plan.netting and opposite > 0
+    return margin, turns and _margin(mt5, _OPPOSITE[plan.side], plan.symbol, opposite, entry) or 0.0
+
+
+def level_after(account: Any, margin: Optional[float], freed: float) -> Optional[float]:
+    """The margin level in percent once an order is filled, infinite if no margin is in use then."""
+    equity, used = account_number(account, "equity"), account_number(account, "margin")
+    if margin is None or used is None or not equity:
+        return None
+    total = max(0.0, used - freed) + margin
+    return equity / total * 100.0 if total > 0 else math.inf
 
 
 def _margin(mt5: Any, side: str, symbol: str, volume: float, price: float) -> Optional[float]:
@@ -691,6 +708,13 @@ def _margin(mt5: Any, side: str, symbol: str, volume: float, price: float) -> Op
 
 
 # --- guardrails and the request
+
+_NOT_CHECKED = {
+    "wallet_risk": "The limits on the risk of the account could not be checked without a price.",
+    "margin_level_after": (
+        "Only the present margin level was compared with your limit, because the margin of this order is not known."
+    ),
+}
 
 
 def _check_guardrails(
@@ -707,7 +731,8 @@ def _check_guardrails(
     found = preview_trade_guardrails(
         config, symbol=plan.symbol, volume=plan.volume, stop_loss=plan.sent_levels.get("sl"),
         deviation=deviation, side=plan.side, entry_price=entry, account_info=account, existing_positions=positions,
-        existing_pending_orders=orders, symbol_info=plan.info, symbol_info_resolver=mt5.symbol_info, gateway=mt5,
+        existing_pending_orders=orders, symbol_info=plan.info, symbol_info_resolver=mt5.symbol_info,
+        margin_level_after=plan.margin_level_after, gateway=mt5,
     )
     plan.shown["guardrails_preview"] = found
     if found.get("blocked"):
@@ -725,7 +750,7 @@ def _check_guardrails(
             f"On a real account the guardrails would block this order: {' '.join(found['live_projection']['violations'])}"
         ))
     elif found.get("checks_not_performed"):
-        plan.warn("guardrails_incomplete", "The limits on the risk of the account could not be checked without a price.")
+        plan.warn("guardrails_incomplete", " ".join(_NOT_CHECKED[name] for name in found["checks_not_performed"]))
 
 
 def _build_request(
