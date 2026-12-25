@@ -115,7 +115,7 @@ METHODS: Dict[str, type[_Settings]] = {
 }
 
 
-# Methods whose phases must last some bars before they count, and those that have a value for every bar.
+# Methods that use min_regime_bars, and those that have a value for every bar.
 _WAITING = ("hmm", "gmm", "ms_ar", "clustering", "pelt", "all")
 _WITH_SERIES = ("hmm", "gmm", "ms_ar", "clustering", "garch", "all")
 
