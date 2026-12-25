@@ -9,7 +9,11 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 
-from ..shared.constants import SANITY_BARS_TOLERANCE, TIMEFRAME_SECONDS
+from ..shared.constants import (
+    CALENDAR_TIMEFRAMES,
+    SANITY_BARS_TOLERANCE,
+    TIMEFRAME_SECONDS,
+)
 from ..shared.market_sessions import MARKET_SESSIONS, holiday_name, session_on
 from ..shared.symbols import (
     EQUITY_BROKER_SUFFIXES,
@@ -550,8 +554,14 @@ def completed_bar_freshness_fields(
         policy_bars = max(1, int(tolerance_bars))
     except (TypeError, ValueError, OverflowError):
         policy_bars = max(1, int(SANITY_BARS_TOLERANCE))
-    stale_after = int(step_seconds * policy_bars)
-    data_stale = age_seconds > stale_after or timestamp_in_future
+    if timeframe_value in CALENDAR_TIMEFRAMES:
+        # One missing day, week or month is too much. Less than an hour can come from a wrong time zone.
+        stale_after = step_seconds
+        is_old = timeframe_bar_open_epoch(observed_at, timeframe_value) - completed_at > 3600
+    else:
+        stale_after = int(step_seconds * policy_bars)
+        is_old = age_seconds > stale_after
+    data_stale = is_old or timestamp_in_future
     out: dict[str, Any] = {
         "data_as_of": format_epoch_utc(completed_at),
         "data_as_of_epoch": completed_at,

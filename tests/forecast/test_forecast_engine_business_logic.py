@@ -12,6 +12,7 @@ from mtdata.forecast import forecast_engine as fe
 from mtdata.forecast import forecast_preprocessing as fp
 from mtdata.forecast.interface import ForecastResult
 from mtdata.forecast.use_cases import _forecast_anchor_freshness
+from mtdata.shared.constants import SANITY_BARS_TOLERANCE
 from mtdata.utils.time import _format_time_minimal
 
 
@@ -580,7 +581,7 @@ def test_last_price_freshness_fields_mark_stale_anchor():
     assert fresh["freshness_basis"] == "last_completed_bar_close"
     assert fresh["freshness_age_metric"] == "latest_completed_bar_close_age_seconds"
     assert fresh["last_observation_close_epoch"] == 1_060.0
-    assert fresh["stale_after_seconds"] == 60 * fe.SANITY_BARS_TOLERANCE
+    assert fresh["stale_after_seconds"] == 60 * SANITY_BARS_TOLERANCE
 
     stale = fe._last_price_freshness_fields(
         last_epoch=1_000.0,

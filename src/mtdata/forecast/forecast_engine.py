@@ -26,7 +26,6 @@ from ..services.data_service import NoHistory, RunningBar
 from ..shared.constants import (
     CALENDAR_TIMEFRAMES,
     DEFAULT_FORECAST_METHOD,
-    SANITY_BARS_TOLERANCE,
     TIMEFRAME_MAP,
     TIMEFRAME_SECONDS,
 )
@@ -1292,7 +1291,6 @@ def _last_price_freshness_fields(
         last_epoch,
         now_epoch=now_epoch,
         item="forecast anchor",
-        tolerance_bars=SANITY_BARS_TOLERANCE,
     )
     if not freshness:
         return {}

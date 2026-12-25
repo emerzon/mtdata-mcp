@@ -185,6 +185,23 @@ def test_the_last_bar_before_a_pause_is_old_only_once_a_newer_one_has_closed(
     assert (second["data_stale"], second["history_policy_ok"], "stale_warning" in second) == (True, False, True)
 
 
+@pytest.mark.parametrize(("symbol", "timeframe", "last_open", "one_before", "now"), [
+    ("BTCUSD", "D1", "2026-12-14 22:00", "2026-12-13 22:00", "2026-12-16 21:59"),
+    ("EURUSD", "D1", "2026-12-17 22:00", "2026-12-16 22:00", "2026-12-21 21:59"),  # Friday's bar on Monday
+    ("EURUSD", "W1", "2026-12-05 22:00", "2026-11-28 22:00", "2026-12-18 21:59"),
+    ("EURUSD", "MN1", "2026-09-30 21:00", "2026-08-31 21:00", "2026-11-30 21:59"),
+])
+def test_one_missing_day_week_or_month_is_too_much(monkeypatch, symbol, timeframe, last_open, one_before, now):
+    """Up to three missing bars once were called fresh, on every timeframe."""
+    Terminal(now).install(monkeypatch, server_tz="America/New_York+7")
+    fresh, old = (
+        completed_bar_freshness_fields(symbol, timeframe, utc(opened), now_epoch=utc(now))
+        for opened in (last_open, one_before)
+    )
+    assert (fresh["data_stale"], fresh["history_policy_ok"], "stale_warning" in fresh) == (False, True, False)
+    assert (old["data_stale"], old["history_policy_ok"], "stale_warning" in old) == (True, False, True)
+
+
 def test_the_last_bar_before_the_close_does_not_open_the_market():
     """The H4 bar that ends with the week is the newest one for hours, but the weekend has begun."""
     now = utc("2026-12-11 23:00")
