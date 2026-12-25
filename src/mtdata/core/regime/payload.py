@@ -366,33 +366,6 @@ def _interpret_regime_label(
         vol_level = volatility_level or "mod_vol"
         return f"{return_level}_{vol_level}"
 
-    # GARCH volatility regimes - labels based on volatility level
-    if method == "garch" and sigma is not None:
-        # Consistent volatility labeling across all state counts
-        # Each state gets a descriptive label based on its tier
-        if total_states == 2:
-            labels = ["low_vol", "high_vol"]
-        elif total_states == 3:
-            labels = ["low_vol", "moderate_vol", "high_vol"]
-        elif total_states == 4:
-            labels = ["low_vol", "moderate_vol", "high_vol", "very_high_vol"]
-        else:
-            # For 5+ states, use consistent naming pattern
-            labels = [
-                "very_low_vol",
-                "low_vol",
-                "moderate_vol",
-                "high_vol",
-                "very_high_vol",
-            ]
-            if total_states > 5:
-                # Extend with numbered tiers for extreme cases
-                labels = labels + [
-                    f"extreme_vol_{i}" for i in range(6, total_states + 1)
-                ]
-
-        return labels[min(regime_id, len(labels) - 1)]
-
     # Fallback for methods without mu/sigma
     if total_states <= 2:
         return "regime_bearish" if regime_id == 0 else "regime_bullish"
@@ -435,7 +408,7 @@ def _build_regime_descriptions(
     weights_list = regime_params.get("weights")
 
     # Only skip if we don't have the expected parameters for this method type
-    if method in ("hmm", "gmm", "ms_ar", "garch") and (not mu_list or not sigma_list):
+    if method in ("hmm", "gmm", "ms_ar") and (not mu_list or not sigma_list):
         return {}
 
     if not isinstance(mu_list, (list, tuple)) or not isinstance(
@@ -457,8 +430,6 @@ def _build_regime_descriptions(
 
     for source_state, regime_id in indexed_states:
         if source_state < 0 or source_state >= n_states:
-            continue
-        if method == "garch" and mu_list[source_state] is None:
             continue
         mu = float(mu_list[source_state]) if source_state < len(mu_list) else None
         sigma = (
@@ -569,7 +540,7 @@ def _consolidate_payload(  # noqa: C901
             else:
                 probs = [0.0] * len(times)
 
-        elif method in ("ms_ar", "hmm", "gmm", "clustering", "garch"):
+        elif method in ("ms_ar", "hmm", "gmm", "clustering"):
             raw_state = payload.get("state")
             if isinstance(raw_state, list):
                 states = raw_state
@@ -703,10 +674,6 @@ def _consolidate_payload(  # noqa: C901
         # stability (low internal change-point mass), not label-class confidence.
         # Peak boundary evidence is exposed separately as transition_prob_at_start.
         # HMM/GMM/etc.: regime_confidence is average state probability over the segment.
-
-        if method == "garch":
-            for segment in segments:
-                segment.pop("regime_confidence", None)
 
         params_used = payload.get("params_used")
         label_mapping = (
@@ -910,25 +877,12 @@ def _consolidate_payload(  # noqa: C901
             "method": payload.get("method"),
             "success": True,
         }
-        if method == "garch":
-            new_payload["regime_confidence_status"] = (
-                "not_applicable_hard_volatility_tiers"
-            )
-            new_payload["regime_confidence_note"] = (
-                "GARCH volatility tiers are deterministic assignments; no "
-                "probabilistic regime confidence is reported."
-            )
         if (
             isinstance(params_used, dict)
             and params_used.get("model_fit_scope") == "full_window"
         ):
-            threshold_scope = params_used.get("threshold_scope")
             new_payload["historical_labels_are_retrospective"] = True
-            new_payload["historical_label_scope"] = (
-                "retrospective_full_window_fit_and_percentile_thresholds"
-                if threshold_scope == "full_window_percentiles"
-                else "retrospective_full_window_model_fit"
-            )
+            new_payload["historical_label_scope"] = "retrospective_full_window_model_fit"
             example_symbol = str(payload.get("symbol") or "EURUSD")
             example_timeframe = str(payload.get("timeframe") or "H1")
             example_method = str(method or payload.get("method") or "hmm")
@@ -1038,8 +992,6 @@ def _consolidate_payload(  # noqa: C901
                 new_payload["params_used"] = payload["params_used"]
             if "regime_params" in payload:
                 new_payload["regime_params"] = payload["regime_params"]
-            if "model_fit" in payload:
-                new_payload["model_fit"] = payload["model_fit"]
 
             # Raw series only in full mode
             if include_series:
@@ -1050,7 +1002,6 @@ def _consolidate_payload(  # noqa: C901
                     "state",
                     "state_probabilities",
                     "change_points",
-                    "conditional_volatility",
                 ]:
                     if k in payload:
                         series_data[k] = payload[k]

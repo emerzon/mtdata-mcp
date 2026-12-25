@@ -3,15 +3,15 @@
 import math
 import time
 import warnings
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 import numpy as np
-from scipy.stats import kurtosis
 
 from ...utils.regime_heuristics import infer_market_regime
 from ...utils.time import _format_time_minimal
 from .. import features as _features_module
 from ..features import extract_rolling_features
+from . import answers
 from .methods.bocpd import (
     _auto_calibrate_bocpd_params,
     _bocpd_reliability_score,
@@ -29,7 +29,6 @@ from .payload import (
 from .smoothing import (
     _canonicalize_fitted_states,
     _confirm_state_changes_causally,
-    _hard_state_probability_matrix,
     _normalize_state_probability_matrix,
 )
 from .summarize import (
@@ -37,7 +36,6 @@ from .summarize import (
     _apply_bocpd_output_mode,
     _apply_state_output_mode,
     _build_all_method_comparison,
-    _coerce_optional_float,
     _common_reliability,
     _mark_collapsed_state_confidence,
     _reliability_label,
@@ -55,22 +53,6 @@ def _relabel_smoothing(smoothing: dict, canonical: dict) -> None:
             order.index(pending) if order is not None
             else canonical["mapping"].get(str(pending), pending)
         )
-
-
-def _rolling_prefix_std(values: np.ndarray, lookback: int) -> np.ndarray:
-    """Return the legacy inclusive rolling standard deviation without Python loops."""
-    array = np.asarray(values, dtype=float)
-    ends = np.arange(1, array.size + 1, dtype=int)
-    starts = np.maximum(0, ends - (int(lookback) + 1))
-    counts = ends - starts
-    cumulative = np.concatenate(([0.0], np.cumsum(array)))
-    cumulative_squares = np.concatenate(([0.0], np.cumsum(array**2)))
-    means = (cumulative[ends] - cumulative[starts]) / counts
-    variances = (
-        (cumulative_squares[ends] - cumulative_squares[starts]) / counts
-        - means**2
-    )
-    return np.sqrt(np.maximum(variances, 0.0))
 
 
 _PELT_DIRECTION_T_STAT_THRESHOLD = 1.96
@@ -197,22 +179,6 @@ def _coerce_param(
         if error is not None:
             return None, message
         raise ValueError(message) from None
-
-
-def _garch_tier_thresholds(
-    conditional_volatility: np.ndarray,
-    n_states: int,
-    explicit_threshold: Optional[float],
-) -> Tuple[List[float], str]:
-    """Return cut points for GARCH conditional-volatility tiers."""
-    if explicit_threshold is not None and int(n_states) == 2:
-        return [float(explicit_threshold)], "explicit_absolute"
-    percentiles = np.linspace(0, 100, int(n_states) + 1)[1:-1]
-    thresholds = [
-        float(np.percentile(conditional_volatility, percentile))
-        for percentile in percentiles
-    ]
-    return thresholds, "full_window_percentiles"
 
 
 def _feature_cluster_separation(
@@ -477,7 +443,7 @@ _REGIME_METHOD_RUNTIME_GUIDANCE: Dict[str, Dict[str, str]] = {
     },
     "garch": {
         "speed_tier": "medium",
-        "use_case": "GARCH conditional-volatility tier classification",
+        "use_case": "volatility that is expected next, compared with the window",
         "cost_notes": "optimization fit; convergence varies by symbol/history",
     },
     "ms_ar": {
@@ -1770,322 +1736,6 @@ def _detect_clustering(  # noqa: C901
         )
 
 
-def _detect_garch(  # noqa: C901
-    *,
-    symbol: str,
-    timeframe: str,
-    target: str,
-    method: str,
-    x: np.ndarray,
-    t_fmt: List[Any],
-    p: Dict[str, Any],
-    lookback: int,
-    output: str,
-    include_series: bool,
-    max_regimes: int,
-    min_regime_bars_val: int,
-) -> Dict[str, Any]:
-    # GARCH-based volatility regime detection
-    garch_warnings: List[str] = []
-    try:
-        from arch import arch_model
-    except ImportError:
-        from mtdata.shared.error_envelope import build_error_payload
-
-        return build_error_payload(
-            "arch package required for GARCH regime detection. Install: pip install arch",
-            code="missing_dependency",
-            operation="regime_detect",
-            details={"method": "garch", "requires": ["arch"]},
-        )
-
-    # Auto-detect optimal n_states if not explicitly provided
-    # Based on volatility distribution characteristics
-    n_states_input = p.get("n_states")
-    state_count_warnings: List[str] = []
-    vol_threshold, threshold_error = _coerce_param(
-        p, "vol_threshold", default=None, cast=float,
-        error="params.vol_threshold must be a positive finite volatility.",
-    )
-    if threshold_error:
-        return {"error": threshold_error}
-    if vol_threshold is not None:
-        if isinstance(p["vol_threshold"], bool) or not math.isfinite(vol_threshold) or vol_threshold <= 0:
-            return {"error": "params.vol_threshold must be a positive finite volatility."}
-        if n_states_input is None:
-            n_states_input = 2
-
-    if n_states_input is None:
-        # Calculate rolling realized volatility for better characterization
-        # Use 20-bar rolling window to capture volatility clustering
-        window = min(20, len(x) // 4)
-        if window < 5:
-            window = 5
-
-        # Rolling standard deviation of returns
-        # The historical implementation used ``i - window`` as the
-        # inclusive start, so preserve its window + 1 observations.
-        rolling_vol = _rolling_prefix_std(x, window)
-        rolling_vol = rolling_vol[np.isfinite(rolling_vol) & (rolling_vol > 0)]
-
-        if len(rolling_vol) > 10:
-            # Use ratio of 90th to 10th percentile to measure volatility range
-            vol_p90 = np.percentile(rolling_vol, 90)
-            vol_p10 = np.percentile(rolling_vol, 10)
-            vol_ratio = vol_p90 / vol_p10 if vol_p10 > 1e-9 else 1.0
-
-            # Also calculate kurtosis of returns (fat tails indicator)
-            returns_kurt = float(kurtosis(x, fisher=False))
-
-            # Infer optimal states based on vol_ratio and kurtosis
-            # High vol_ratio (10+) or high kurtosis (>6) suggests need for more states
-            if vol_ratio > 10.0 or returns_kurt > 6.0:
-                n_states_auto = (
-                    4  # Very volatile - need very_low/low/high/very_high
-                )
-            elif vol_ratio > 5.0 or returns_kurt > 4.0:
-                n_states_auto = 3  # Moderately volatile - low/moderate/high
-            else:
-                n_states_auto = 2  # Stable - binary classification sufficient
-
-            auto_detect_metrics = {
-                "vol_ratio_90_10": round(vol_ratio, 2),
-                "returns_kurtosis": round(returns_kurt, 2),
-            }
-        else:
-            # Insufficient data, default to 3 states
-            n_states_auto = 3
-            auto_detect_metrics = {}
-
-        n_states_garch = n_states_auto
-        garch_auto_n_states = True
-    else:
-        try:
-            n_states_garch = int(n_states_input)
-        except Exception:
-            return {"error": "n_states must be an integer >= 2 for garch."}
-        garch_auto_n_states = False
-    garch_p, _ = _coerce_param(p, "p_order", default=1, cast=int)
-    garch_q, _ = _coerce_param(p, "q_order", default=1, cast=int)
-    if garch_p < 1 or garch_q < 1:
-        return {"error": "GARCH p_order and q_order must each be >= 1."}
-    if vol_threshold is not None and n_states_garch != 2:
-        return {"error": "params.vol_threshold requires two GARCH states."}
-    if n_states_garch < 2:
-        return {"error": "n_states must be >= 2 for garch method."}
-
-    # Fit GARCH model
-    try:
-        # Scale returns for numerical stability
-        scale = 100.0
-        x_scaled = x * scale
-
-        am = arch_model(
-            x_scaled,
-            vol="GARCH",
-            p=garch_p,
-            q=garch_q,
-            dist="normal",
-            mean="Constant",
-        )
-
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            res = am.fit(disp="off", show_warning=False)
-
-        # Extract conditional volatility
-        conditional_vol = np.asarray(res.conditional_volatility, dtype=float) / scale
-        if conditional_vol.shape != x.shape:
-            return {"error": "GARCH volatility did not match the analysis window."}
-        observed = np.isfinite(conditional_vol) & (conditional_vol >= 0)
-
-        # Create regime states based on volatility levels
-        # Strategy: sort volatilities and assign regimes based on percentiles
-        # State 0 = lowest vol, State N-1 = highest vol
-        valid_vol = conditional_vol[observed]
-
-        if len(valid_vol) < n_states_garch * 10:
-            return {
-                    "error": f"Insufficient data for GARCH regime detection (need {n_states_garch * 10}+ bars)"
-                }
-
-        # Determine volatility thresholds
-        thresholds, threshold_scope = _garch_tier_thresholds(
-            valid_vol,
-            n_states_garch,
-            vol_threshold,
-        )
-
-        # Assign states based on volatility levels
-        state = np.zeros(len(conditional_vol), dtype=int)
-        for i, thresh in enumerate(thresholds):
-            state[conditional_vol > thresh] = i + 1
-
-        # Handle non-finite values
-        state[~observed] = -1
-
-        # Causally confirm changes, then align the hard-assignment
-        # probabilities with the emitted state path.
-        state, smoothing_meta = _confirm_state_changes_causally(
-            np.asarray(state, dtype=int), min_regime_bars_val
-        )
-        probs = _hard_state_probability_matrix(state, n_states_garch)
-
-        # Build regime parameters
-        regime_params = {"volatility": [], "mean_return": []}
-        for s in range(n_states_garch):
-            mask = state == s
-            if mask.any():
-                regime_params["volatility"].append(
-                    float(np.mean(conditional_vol[mask]))
-                )
-                regime_params["mean_return"].append(float(np.mean(x[mask])))
-            else:
-                # Tier IDs are fixed by the thresholds, even for empty tiers.
-                regime_params["volatility"].append(None)
-                regime_params["mean_return"].append(None)
-
-        # Build payload
-        # Check if n_states seems appropriate for this asset
-        garch_warnings = []
-        if not observed.all():
-            garch_warnings.append(
-                f"GARCH volatility unavailable for {int((~observed).sum())} bars; states withheld."
-            )
-        vol_std = float(np.std(valid_vol))
-        vol_mean = float(np.mean(valid_vol))
-        cv = (
-            vol_std / vol_mean if vol_mean > 1e-9 else 0
-        )  # Coefficient of variation
-
-        # Heuristic: High CV (>1.0) suggests volatile asset needing more states
-        if cv > 1.0 and n_states_garch < 3:
-            garch_warnings.append(
-                f"High volatility variation detected (CV={cv:.2f}). "
-                f"Consider n_states=3 or 4 for better regime separation."
-            )
-
-        # Build volatility characteristics for transparency
-        vol_characteristics = {
-            "cv": round(cv, 4),
-            "mean": round(float(np.mean(valid_vol)), 6),
-            "std": round(float(np.std(valid_vol)), 6),
-            "percentile_33": round(float(np.percentile(valid_vol, 33)), 6),
-            "percentile_66": round(float(np.percentile(valid_vol, 66)), 6),
-        }
-
-        # Add auto-detection metrics if applicable
-        if garch_auto_n_states and auto_detect_metrics:
-            vol_characteristics["auto_detection"] = auto_detect_metrics
-
-        payload = {
-            "success": True,
-            "symbol": symbol,
-            "timeframe": timeframe,
-            "method": method,
-            "target": target,
-            "times": t_fmt,
-            "state": [int(s) for s in state.tolist()],
-            "state_probabilities": [
-                [float(v) for v in row] for row in probs.tolist()
-            ],
-            "conditional_volatility": [
-                float(v) if valid else None for v, valid in zip(conditional_vol, observed)
-            ],
-            "regime_params": regime_params,
-            "params_used": {
-                "n_states": int(n_states_garch),
-                "n_states_auto": bool(garch_auto_n_states),
-                "p_order": int(garch_p),
-                "q_order": int(garch_q),
-                "min_regime_bars": int(min_regime_bars_val),
-                "smoothing_applied": bool(
-                    smoothing_meta.get("smoothing_applied", False)
-                ),
-                "transitions_before": int(
-                    smoothing_meta.get("transitions_before", 0)
-                ),
-                "transitions_after": int(
-                    smoothing_meta.get("transitions_after", 0)
-                ),
-                "classification": "conditional_volatility_tiers",
-                "threshold_scope": threshold_scope,
-                "volatility_thresholds": [float(v) for v in thresholds],
-                "model_fit_scope": "full_window",
-            },
-            "volatility_characteristics": vol_characteristics,
-        }
-        if garch_warnings:
-            payload["warnings"] = garch_warnings
-        _append_warnings(payload, state_count_warnings)
-        _append_warnings(payload, _smoothing_warnings(method, smoothing_meta))
-
-        # Model fit is reported separately; it is not a confidence
-        # score for the derived percentile-tier classification.
-        if hasattr(res, "aic") and hasattr(res, "bic"):
-            payload["model_fit"] = {
-                "aic": _coerce_optional_float(res.aic),
-                "bic": _coerce_optional_float(res.bic),
-                "loglikelihood": _coerce_optional_float(getattr(res, "loglikelihood", None)),
-            }
-
-        # Add summary for compact/summary output
-        if output in ("summary", "compact"):
-            n = _summary_window_size(lookback, len(state))
-            st_tail = state[-n:] if n > 0 else state
-            vol_tail = conditional_vol[-n:] if n > 0 else conditional_vol
-            vol_tail = vol_tail[st_tail >= 0]
-            last_s = int(state[-1]) if observed[-1] else None
-
-            unique, counts = np.unique(
-                st_tail[st_tail >= 0], return_counts=True
-            )
-            shares = {
-                int(k): float(c) / float(len(st_tail[st_tail >= 0]) or 1)
-                for k, c in zip(unique, counts)
-            }
-
-            summary = {
-                "lookback": int(n),
-                "last_state": last_s,
-                "state_shares": shares,
-                "current_conditional_vol": float(conditional_vol[-1])
-                if observed[-1]
-                else None,
-                "avg_conditional_vol": float(np.mean(vol_tail))
-                if len(vol_tail)
-                else None,
-                "transitions_before": int(
-                    smoothing_meta.get("transitions_before", 0)
-                ),
-                "transitions_after": int(
-                    smoothing_meta.get("transitions_after", 0)
-                ),
-                "smoothing_applied": bool(
-                    smoothing_meta.get("smoothing_applied", False)
-                ),
-            }
-            payload = _apply_state_output_mode(
-                payload,
-                output=output,
-                lookback=lookback,
-                summary=summary,
-            )
-            if output == "summary":
-                return payload
-
-        return _consolidate_payload(
-                payload,
-                method,
-                output,
-                include_series=include_series,
-                max_regimes=max_regimes,
-            )
-
-    except Exception as ex:
-        return {"error": f"GARCH regime detection failed: {str(ex)}"}
-
-
 def _detect_rule_based(  # noqa: C901
     *,
     symbol: str,
@@ -2499,20 +2149,14 @@ def _run_regime_method(
             min_regime_bars_val=min_regime_bars_val,
         )
     if method == "garch":
-        return _detect_garch(
-            symbol=symbol,
-            timeframe=timeframe,
-            target=target,
-            method=method,
-            x=x,
-            t_fmt=t_fmt,
-            p=p,
-            lookback=lookback,
-            output=output,
-            include_series=include_series,
-            max_regimes=max_regimes,
-            min_regime_bars_val=min_regime_bars_val,
-        )
+        settings = {"p_order": p.get("p_order") or 1, "q_order": p.get("q_order") or 1}
+        found = answers.garch(answers.Window(np.asarray(x, dtype=float), t_fmt), settings)
+        if output != "full" or not include_series:
+            found.pop("series")
+        return {
+            "success": True, "symbol": symbol, "timeframe": timeframe, "method": method, "target": target, **found,
+            **({"params_used": settings} if output == "full" else {}),
+        }
     if method == "rule_based":
         config = rule_based_config or {
             "efficiency_threshold": 0.35,
@@ -2585,11 +2229,8 @@ def _detect_all(  # noqa: C901
         method_started_at = time.perf_counter()
         try:
             sub_params = _regime_params_for_method(p, m)
-            # Only set default n_states for methods that don't auto-detect
-            # GARCH auto-detects optimal n_states, don't force a default
             if m in ("hmm", "ms_ar", "clustering"):
                 sub_params.setdefault("n_states", 2)
-            # GARCH: if n_states not explicitly set, leave it out for auto-detection
             sr = _run_regime_method(
                 method=m,
                 symbol=symbol,

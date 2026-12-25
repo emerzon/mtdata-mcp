@@ -10,7 +10,6 @@ from mtdata.core.regime.api import (
 )
 from mtdata.core.regime.smoothing import (
     _confirm_state_changes_causally,
-    _hard_state_probability_matrix,
 )
 
 
@@ -82,16 +81,6 @@ def test_bocpd_compact_lookback_preserves_true_segment_age() -> None:
     assert result["current_regime"]["status"] == "post_change_segment"
     assert result["transition_summary"]["recent_change_points_count"] == 0
     assert result["total_regimes"] == 2
-
-
-def test_hard_probabilities_follow_causally_confirmed_state() -> None:
-    raw = np.array([0, 0, 1, 1, 1, 0, 0], dtype=int)
-    emitted, _ = _confirm_state_changes_causally(raw, 3)
-    probs = _hard_state_probability_matrix(emitted, 2)
-
-    assert emitted.tolist() == [0, 0, 0, 0, 1, 1, 1]
-    assert np.all(probs[np.arange(emitted.size), emitted] == 1.0)
-    assert np.allclose(probs.sum(axis=1), 1.0)
 
 
 class TestSummaryOnlyPayload:
@@ -209,26 +198,6 @@ class TestConsolidatePayload:
         }
         result = _consolidate_payload(payload, "hmm", "full")
         assert result.get("params_used") == {"n_states": 2}
-
-    def test_garch_hard_tiers_do_not_claim_probabilistic_confidence(self):
-        payload = {
-            "symbol": "EURUSD",
-            "timeframe": "H1",
-            "method": "garch",
-            "success": True,
-            "times": [1.0, 2.0, 3.0],
-            "state": [0, 0, 1],
-            "state_probabilities": [[1.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
-            "params_used": {"n_states": 2},
-        }
-
-        result = _consolidate_payload(payload, "garch", "full")
-
-        assert result["regime_confidence_status"] == (
-            "not_applicable_hard_volatility_tiers"
-        )
-        assert "regime_confidence" not in result["current_regime"]
-        assert all("regime_confidence" not in row for row in result["regimes"])
 
     def test_bocpd_regime_ids_remain_chronological(self):
         payload = {
@@ -424,27 +393,9 @@ class TestConsolidatePayload:
         assert "not observed" in result["regime_info"][1]["note"]
         assert "not necessarily the fraction" in result["regime_info"][1]["weight_note"]
 
-    @pytest.mark.parametrize(
-        ("method", "threshold_scope", "expected_scope"),
-        [
-            ("hmm", None, "retrospective_full_window_model_fit"),
-            ("ms_ar", None, "retrospective_full_window_model_fit"),
-            (
-                "garch",
-                "full_window_percentiles",
-                "retrospective_full_window_fit_and_percentile_thresholds",
-            ),
-        ],
-    )
-    def test_compact_discloses_retrospective_historical_labels(
-        self,
-        method,
-        threshold_scope,
-        expected_scope,
-    ):
+    @pytest.mark.parametrize("method", ["hmm", "ms_ar"])
+    def test_compact_discloses_retrospective_historical_labels(self, method):
         params_used = {"model_fit_scope": "full_window"}
-        if threshold_scope is not None:
-            params_used["threshold_scope"] = threshold_scope
         payload = {
             "symbol": "EURUSD",
             "timeframe": "H1",
@@ -460,7 +411,7 @@ class TestConsolidatePayload:
         result = _consolidate_payload(payload, method, "compact")
 
         assert result["historical_labels_are_retrospective"] is True
-        assert result["historical_label_scope"] == expected_scope
+        assert result["historical_label_scope"] == "retrospective_full_window_model_fit"
         assert "rolling --end" in result["point_in_time_guidance"]
         assert f"--method {method}" in result["point_in_time_guidance"]
 

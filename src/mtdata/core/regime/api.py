@@ -38,6 +38,7 @@ from ...utils.time import _format_time_minimal, coerce_time_epoch_seconds
 from ...utils.utils import validate_historical_range
 from .._mcp_instance import mcp
 from ..mt5_gateway import create_mt5_gateway, mt5_connection_error
+from .answers import Refused
 from .detect import (
     _BOCPD_UNDERSEG_MIN_BARS,
     _BOCPD_UNDERSEG_PEAK_Z,
@@ -48,14 +49,12 @@ from .detect import (
     _coerce_param,
     _detect_all,
     _feature_cluster_separation,
-    _garch_tier_thresholds,
     _method_parameter_warnings,
     _peak_abs_return,
     _pelt_return_direction,
     _regime_runtime_guidance,
     _resolve_bocpd_priors,
     _resolve_state_count_param,
-    _rolling_prefix_std,
     _run_regime_method,
     _suggest_faster_regime_methods,
 )
@@ -77,7 +76,6 @@ from .smoothing import (
     _canonicalize_regime_labels,
     _confirm_state_changes_causally,
     _count_state_transitions,
-    _hard_state_probability_matrix,
     _normalize_state_probability_matrix,
     _state_runs,
 )
@@ -89,7 +87,6 @@ from .summarize import (
     _apply_state_output_mode,
     _build_all_method_comparison,
     _build_semantic_agreement,
-    _coerce_optional_float,
     _common_reliability,
     _lookup_regime_info_entry,
     _mark_collapsed_state_confidence,
@@ -136,7 +133,7 @@ _REGIME_METHOD_PARAM_KEYS = {
         "use_pca",
         "window_size",
     },
-    "garch": {"n_states", "p_order", "q_order", "vol_threshold"},
+    "garch": {"p_order", "q_order"},
     "rule_based": {
         "efficiency_threshold",
         "trend_strength_threshold",
@@ -293,7 +290,7 @@ def regime_detect(  # noqa: C901
     - method: Default is 'rule_based' (fast trend/ranging/transition classification).
       Other options: 'bocpd' (Bayesian online change-point; Gaussian), 'pelt' (offline penalized change-point segmentation), 'hmm' (Gaussian hidden Markov model), 'gmm' (i.i.d. Gaussian mixture),
       'ms_ar' (Markov-switching AR), 'clustering' (KMeans/Spectral clusters of rolling features),
-      'garch' (GARCH conditional-volatility tiers), 'all' (runs all methods for comparison, may be slow).
+      'garch' (volatility expected next, and its percentile in the window), 'all' (runs all methods for comparison, may be slow).
     - params (clustering): optional `algorithm` = 'kmeans' (default) | 'spectral' (sklearn SpectralClustering).
       Optional `affinity` for spectral (default 'nearest_neighbors').
     - params (bocpd): optional `hazard_mode` = auto_default|auto_calibrated (defaults to auto_calibrated).
@@ -321,7 +318,7 @@ def regime_detect(  # noqa: C901
         consolidated output. Raw `series` is included only if
         include_series=True.
 
-    Output Structure (state-based methods: hmm, ms_ar, clustering, garch):
+    Output Structure (state-based methods: hmm, ms_ar, clustering):
         - success: bool - Whether detection succeeded
         - symbol: str - Symbol analyzed
         - timeframe: str - Timeframe used
@@ -348,16 +345,9 @@ def regime_detect(  # noqa: C901
           confirmation, so their argmax can temporarily differ from emitted state.
           Labels like 'positive_low_vol' describe regime characteristics (return + volatility).
           Reliability based on model fit or cluster separation.
-        - 'garch': Fits GARCH(1,1), then classifies its conditional-volatility
-          path into relative full-window percentile tiers (or an explicit
-          absolute threshold for two states). This is not a switching-GARCH model.
-          n_states is AUTO-DETECTED by default from realized-vol percentile spread
-          (vol_ratio_90_10) plus raw return kurtosis:
-            vol_ratio > 10 or kurtosis > 6 → 4 states
-            vol_ratio > 5 or kurtosis > 4 → 3 states
-            otherwise → 2 states (10 or fewer usable volatility observations defaults to 3)
-          Explicit n_states parameter overrides auto-detection.
-          Uses percentile-based classification with volatility characteristics reported in output.
+        - 'garch': Fits GARCH(1,1) and returns in `current_regime` the volatility per bar that it
+          expects after the newest bar, its percentile among all bars of the window, and
+          calm, normal or volatile for the lowest, middle and highest third.
         - 'rule_based': Returns an aggregate-window `current_regime` classification
           with state (trending/ranging/transition), direction
           (bullish/bearish/neutral), trend_strength, and efficiency_ratio.
@@ -945,5 +935,7 @@ def regime_detect(  # noqa: C901
                 global_warnings=global_warnings,
             ))
 
+    except Refused as exc:
+        return _finish(build_error_payload(str(exc), code="insufficient_data", operation="regime_detect"))
     except Exception as e:
         return _finish({"error": f"Error detecting regimes: {str(e)}"})

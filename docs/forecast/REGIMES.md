@@ -321,7 +321,7 @@ numeric `volatility` / `volatility_pct` fields for quantitative comparisons.
 
 ### Parameter applicability
 
-Use `n_states` as the canonical state-count parameter for HMM/GMM, MS-AR, clustering, and GARCH.
+Use `n_states` as the canonical state-count parameter for HMM/GMM, MS-AR, and clustering.
 
 `threshold` only applies to BOCPD change-point detection. If supplied for non-BOCPD methods, the tool reports a warning rather than silently changing confidence filtering.
 
@@ -335,17 +335,6 @@ length and reports it as `params_used.effective_efficiency_threshold`, keeping
 the rule comparable when less or more history is analyzed.
 `lookback`, `min_regime_bars`, `max_regimes`, and `include_series` do not add
 segmentation semantics; inapplicable uses are reported in `warnings`.
-
-### Heuristic state counts
-
-Without `n_states`, GARCH selects four states when the 90th/10th realized-volatility percentile
-ratio is above 10 or raw return kurtosis is above 6; it selects three when the
-ratio is above 5 or kurtosis is above 4, and two otherwise. With 10 or fewer
-usable realized-volatility observations, it defaults to three states.
-
-These rules control output granularity; they are not AIC/BIC model selection and
-do not estimate the true number of market regimes. Set `n_states` explicitly and
-compare out-of-sample or backtest results when the state count affects a strategy.
 
 #### Clustering reliability
 
@@ -361,21 +350,20 @@ window. Treat the resulting labels and reliability as retrospective. For
 live-style evaluation or backtests, roll the window and advance `--end` rather
 than fitting once on the complete history.
 
-#### GARCH volatility tiers
+#### GARCH
 
-The `garch` method fits a single GARCH model to estimate conditional
-volatility, then bins that path into ordered volatility tiers. By default the
-cut points are percentiles of the full analysis window, so labels such as
-`low_vol` and `high_vol` are relative within that run and can change when the
-window changes. With two states, `params.vol_threshold` selects an explicit
-absolute cut point instead. Full output reports `threshold_scope` and
-`volatility_thresholds` in `params_used`; compact and full output preserve the
-retrospective classification contract in `historical_label_scope`.
+The `garch` method fits one GARCH model and tells how volatile the next bar is expected to be. `percentile` compares that
+with all bars of the window: the lowest third is `calm`, the middle one `normal` and the highest one `volatile`.
 
-This method is not a Markov-switching GARCH model and does not estimate latent
-regime dynamics. AIC, BIC, and log likelihood are exposed as `model_fit`
-diagnostics only; they are not converted into a generic regime-confidence
-score.
+```
+current_regime:
+  label: normal
+  volatility_pct: 0.0673
+  percentile: 53
+```
+
+Here a typical move is 0.0673% per bar, and 53% of the bars were calmer. The model has no phases, so there is no start
+date. `params` takes `p_order` and `q_order`, both 1 by default.
 
 ### Richer Sections
 ```bash

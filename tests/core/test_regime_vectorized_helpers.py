@@ -1,23 +1,8 @@
 from __future__ import annotations
 
-import numpy as np
 import pytest
 
-from mtdata.core.regime.api import _rolling_prefix_std
 from mtdata.core.regime.detect import _coerce_param
-
-
-def test_rolling_prefix_std_matches_inclusive_legacy_windows() -> None:
-    values = np.array([1.0, 3.0, 2.0, 8.0, 5.0, 9.0])
-    lookback = 3
-    expected = np.array(
-        [
-            np.std(values[max(0, index - lookback) : index + 1])
-            for index in range(len(values))
-        ]
-    )
-
-    np.testing.assert_allclose(_rolling_prefix_std(values, lookback), expected)
 
 
 def test_coerce_param_raises_on_invalid_cast_without_error() -> None:

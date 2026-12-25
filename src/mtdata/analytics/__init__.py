@@ -15,6 +15,7 @@ Implementation is split by engine:
 - ``time_groups`` — what happens at each hour, session, weekday or month, and what of it is more than chance
 - ``cycles``, ``bar_outliers``, ``volatility_cones`` — the statistics of the diagnostic tools
 - ``barrier_labels`` — what came first after each past bar, the target or the stop
+- ``market_state`` — how volatile a market is now, and whether its price goes somewhere
 
 ``engines`` re-exports the public functions and the helpers tests import.
 """

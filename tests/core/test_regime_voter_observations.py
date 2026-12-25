@@ -78,55 +78,6 @@ def test_unselected_components_keep_their_probability_mass_after_relabeling(monk
     assert result["reliability"]["confidence"] < 0.1
 
 
-def test_garch_missing_low_tier_preserves_high_tier_index():
-    result = _consolidate_payload({
-        "times": ["a", "b"], "state": [1, 1],
-        "regime_params": {"mean_return": [None, 0.0], "volatility": [None, 0.01]},
-    }, "garch", "full")
-    assert list(result["regime_info"]) == [1]
-    assert result["current_regime"]["label"] == "high_vol"
-
-
-def _garch(monkeypatch, volatility, output="full", **params):
-    fit = SimpleNamespace(conditional_volatility=volatility, aic=float("nan"), bic=0.0)
-    model = SimpleNamespace(fit=lambda **kwargs: fit)
-    monkeypatch.setitem(sys.modules, "arch", SimpleNamespace(arch_model=lambda *a, **kw: model))
-    return detect._detect_garch(
-        symbol="S", timeframe="H1", method="garch", target="return", x=np.linspace(-0.01, 0.01, 24),
-        t_fmt=list(range(24)), p={"n_states": 2, **params}, lookback=4, output=output,
-        include_series=True, max_regimes=10, min_regime_bars_val=2,
-    )
-
-
-def test_garch_only_reports_aligned_nonnegative_volatility(monkeypatch):
-    assert "error" in _garch(monkeypatch, np.ones(23))
-    volatility = [1.] * 20 + [2., -1., float("inf"), float("nan")]
-    result = _garch(monkeypatch, volatility)
-    json.dumps(result, allow_nan=False)
-    assert "current_regime" not in result
-    assert result["series"]["conditional_volatility"][-4:] == [0.02, None, None, None]
-    assert result["series"]["state"][-3:] == [-1] * 3
-    summary = _garch(monkeypatch, volatility, output="summary")["summary"]
-    assert summary["avg_conditional_vol"] == 0.02
-    assert summary["current_conditional_vol"] is None
-    assert summary["last_state"] is None
-
-
-@pytest.mark.parametrize("params", [
-    {"vol_threshold": float("nan")}, {"vol_threshold": -1}, {"vol_threshold": True},
-    {"n_states": 3, "vol_threshold": 0.01}, {"p_order": 0}, {"q_order": -1},
-])
-def test_garch_rejects_ignored_or_invalid_controls(monkeypatch, params):
-    assert "error" in _garch(monkeypatch, [1.] * 24, **params)
-
-
-def test_absolute_garch_threshold_selects_two_tiers_without_auto_detection(monkeypatch):
-    result = _garch(monkeypatch, [1.] * 12 + [2.] * 12, n_states=None, vol_threshold=0.015)
-    assert result["params_used"]["n_states_auto"] is False
-    assert result["params_used"]["volatility_thresholds"] == [0.015]
-    assert result["series"]["state"] == [0] * 13 + [1] * 11
-
-
 @pytest.mark.parametrize("method, params", [
     ("hmm", {"n_states": 2.7}), ("garch", {"q_order": True}),
     ("rule_based", {"window_bars": 20.5}), ("all", {"min_regime_bars": 1.5}),

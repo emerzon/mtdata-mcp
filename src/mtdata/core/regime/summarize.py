@@ -91,6 +91,8 @@ def _normalize_volatility_signal(
     volatility: Any = None,
 ) -> Optional[str]:
     text = str(label or "").strip().lower()
+    if text in {"calm", "normal"}:
+        return {"calm": "low_vol", "normal": "moderate_vol"}[text]
     if "very_high_vol" in text or "extreme_vol" in text:
         return "very_high_vol"
     if "moderate_vol" in text or "mod_vol" in text:
