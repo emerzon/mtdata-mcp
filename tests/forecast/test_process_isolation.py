@@ -11,6 +11,7 @@ import pytest
 from mtdata.core import forecast as core_forecast
 from mtdata.forecast import gpu_runtime
 from mtdata.forecast.exceptions import StoredModelError
+from mtdata.shared.runtime_metadata import attach_mt5_source
 from mtdata.utils import mt5
 from tests._terminal import Terminal
 
@@ -218,8 +219,13 @@ def test_a_child_says_what_is_wrong_with_its_own_terminal(monkeypatch):
 
     core_forecast._forecast_process_entry("forecast_generate", {}, queue)
 
-    warning, = queue.messages[0]["result"]["warnings"]
-    assert "no connection to the broker" in warning
+    result = queue.messages[0]["result"]
+    warning, = result["warnings"]
+    assert warning["code"] == "mt5_broker_connection_error" and "no connection to the broker" in warning["message"]
+    # If the calling process knows it, too, it has noticed it at another time.
+    mt5.mt5_connection.broker_lost_at -= 600
+    assert mt5.terminal_warnings()[0]["message"] != warning["message"]
+    assert attach_mt5_source(result)["warnings"] == [warning]
 
 
 def test_child_entry_returns_exception_message(monkeypatch):

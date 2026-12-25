@@ -77,8 +77,10 @@ def attach_mt5_source(
         out["source"] = build_mt5_source_provenance(gateway)
     known = out.get("warnings") or []
     known = known if isinstance(known, list) else [known]
-    said = [warning.get("message") if isinstance(warning, dict) else warning for warning in known]
-    if new := [warning for warning in terminal_warnings() if warning["message"] not in said]:
+    rows = [warning if isinstance(warning, dict) else {"message": warning} for warning in known]
+    # The words can differ: a child process has noticed the lost broker later, or the PC clock is a second worse by now.
+    codes, texts = ([row.get(name) for row in rows] for name in ("code", "message"))
+    if new := [row for row in terminal_warnings() if row["code"] not in codes and row["message"] not in texts]:
         out["warnings"] = [*new, *known]
     return out
 
