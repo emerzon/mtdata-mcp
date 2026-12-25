@@ -713,6 +713,14 @@ def trade_session_context(request: TradeSessionContextRequest) -> Dict[str, Any]
         partial_failure = any(
             (account_failed, quote_failed, open_failed, pending_failed, portfolio_positions is None)
         )
+        for section, code, rows, tool in (
+            (open_res, "positions_left_out", "open positions", "trade_get_open"),
+            (pending_res, "orders_left_out", "pending orders", "trade_get_pending"),
+        ):
+            listed, total = section.get("count", 0), section.get("total_count", 0)
+            if total > listed:
+                text = f"Only the newest {listed} of {total} {rows} are listed. {tool} shows all of them, page by page."
+                warnings.append({"code": code, "message": text})
 
         # Determine internal book state
         has_open = open_res.get("count", 0) > 0

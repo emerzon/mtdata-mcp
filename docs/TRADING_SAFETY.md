@@ -677,7 +677,8 @@ for this symbol: `both`, `long`, `short`, `close_only`, or `none`. `max_volume` 
 the largest order that your settings allow, if they set a limit. `state` sums up what
 you have in the symbol: `flat`, `open_position`, `pending_only`, `mixed`, or `unknown` if
 MetaTrader does not hand out the positions or orders. A position or order without a stop
-shows `sl: null`. "Ready" says nothing about the risk of a trade; `trade_risk_analyze` does.
+shows `sl: null`. Of more than 50 positions or orders, only the newest 50 are listed, and a
+warning says so. "Ready" says nothing about the risk of a trade; `trade_risk_analyze` does.
 
 Compact execution-quality results keep metrics,
 coverage gaps, low-sample warnings, and other exceptions, but omit static unit

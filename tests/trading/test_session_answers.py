@@ -169,6 +169,32 @@ def test_positions_in_other_symbols_are_counted_or_their_count_is_missed(broker,
     assert [warning["code"] for warning in answer["warnings"]] == ["positions_snapshot_unavailable"]
 
 
+@pytest.mark.parametrize("detail", ["compact", "full"])
+def test_a_list_that_is_not_complete_says_so(broker, detail):
+    """The two oldest of 52 positions were missing without a word, and so were their lots in every sum."""
+    def add(count):
+        for _ in range(count):
+            broker.wait(1)
+            broker.open(BUY, 0.01, sl=1.09, tp=1.2)
+            broker.orders.append(broker._order(broker._next(), 2, "EURUSD", 0.01, price_open=1.08, sl=1.07))
+
+    add(50)
+    assert "warnings" not in session(detail=detail)
+
+    add(2)
+    answer = session(detail=detail)
+    rows = answer["open_positions"] if detail == "compact" else answer["open_positions"]["items"]
+    assert (len(rows), rows[-1]["ticket"]) == (50, broker.positions[-1].ticket)
+    assert {warning["code"]: warning["message"] for warning in answer["warnings"]} == {
+        "positions_left_out": (
+            "Only the newest 50 of 52 open positions are listed. trade_get_open shows all of them, page by page."
+        ),
+        "orders_left_out": (
+            "Only the newest 50 of 52 pending orders are listed. trade_get_pending shows all of them, page by page."
+        ),
+    }
+
+
 def test_a_large_portfolio_is_counted_with_one_read(broker, monkeypatch):
     broker.add("GBPUSD", price=1.3)
     reads = []
