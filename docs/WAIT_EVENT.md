@@ -129,7 +129,7 @@ is only for candle-close boundaries and requires top-level `--timeframe`; it
 cannot be used with `--max-wait-seconds`.
 
 Account events (optional `symbol`, `order_ticket`/`position_ticket`, `magic`,
-`side=buy|sell`). Without a symbol, those of the whole account count:
+`side=buy|sell`). If neither they nor the wait have a symbol, the whole account counts:
 
 | type | Extra required fields | Example |
 |------|-----------------------|---------|
