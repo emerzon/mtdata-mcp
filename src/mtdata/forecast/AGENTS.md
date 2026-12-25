@@ -1,6 +1,6 @@
 # forecast/ — Forecasting Engine
 
-Price forecasting pipeline: preprocessing → method selection → execution → post-processing. 73 files across `forecast/` and `forecast/methods/`.
+Price forecasting pipeline: preprocessing → method selection → execution → post-processing. 75 files across `forecast/` and `forecast/methods/`.
 
 ## FILE MAP
 
@@ -8,16 +8,16 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 
 | File | Lines | Purpose |
 |------|-------|---------|
-| `forecast_engine.py` | 2151 | Main orchestrator: prep → run → post-process |
+| `forecast_engine.py` | 2077 | Main orchestrator: prep → run → post-process |
 | `price_range.py` | 67 | Range around price and return forecasts, from recent volatility |
 | `range_check.py` | 64 | Tests that range on past forecasts and corrects its width (`forecast_conformal_intervals`) |
 | `forecast_preprocessing.py` | 879 | Data cleaning, normalization, feature extraction |
-| `forecast_validation.py` | 578 | Input validation and sanity checks |
+| `forecast_validation.py` | 611 | Input validation and sanity checks |
 | `lookback.py` | — | How much history a method learns from, unless the request says so |
 | `forecast_methods.py` | 208 | Method dispatch helpers |
 | `forecast.py` | 190 | High-level forecast convenience functions |
 | `use_cases/` | — | Forecast use-case orchestration (`compact`, `generate`, `barriers`, `barrier_answers`, `sktime_index`) |
-| `requests.py` | 1067 | Forecast request models |
+| `requests.py` | 1075 | Forecast request models |
 
 ### Method Registry
 
@@ -54,7 +54,7 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 | `volatility_evidence.py` | 519 | Fingerprints of the numbers behind a volatility forecast, GARCH fit checks |
 | `monte_carlo.py` | 892 | Monte Carlo price simulation |
 | `backtest.py` | 238 | Forecast backtest: request and answer. Trading rules are tested in `analytics/strategy_backtest.py` |
-| `backtest_engine.py` | 516 | Settings, history and repeated forecasts at past points in time, for the backtest and for tuning |
+| `backtest_engine.py` | 513 | Settings, history and repeated forecasts at past points in time, for the backtest and for tuning |
 | `backtest_anchors.py` | 206 | Which past points in time are tested |
 | `backtest_runs.py` | 237 | One forecast per method and test point, with the prices that followed |
 | `backtest_scores.py` | 209 | Errors, comparison with the benchmark, verdicts, recommendation |
@@ -88,7 +88,7 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 | File | Lines | Models | Dep Group |
 |------|-------|--------|-----------|
 | `classical.py` | — | Theta, naive, seasonal naive | core |
-| `ets_arima.py` | 451 | ETS, ARIMA, auto-ARIMA | forecast-classical |
+| `ets_arima.py` | 423 | ETS, ARIMA, auto-ARIMA | forecast-classical |
 | `statsforecast.py` | — | StatsForecast wrappers | forecast-classical |
 | `sktime.py` | — | sktime model wrappers | forecast-classical |
 | `mlforecast.py` | — | Ridge, trees and other regressors that learn from past bars | forecast-classical |
