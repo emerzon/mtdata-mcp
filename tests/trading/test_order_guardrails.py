@@ -27,20 +27,73 @@ ORDERS = [{"stop_loss": 1.095}, {"order_type": "BUY_LIMIT", "price": 1.095, "sto
 
 
 @pytest.mark.parametrize("order", ORDERS)
-@pytest.mark.parametrize("setting, rule, word", [
-    ({"BLOCKED_SYMBOLS": "EURUSD"}, "symbol_policy", "blocked by guardrail policy"),
-    ({"MAX_VOLUME": "0.05"}, "symbol_policy", "0.05"),
-    ({"MAX_VOLUME_BY_SYMBOL": "EURUSD:0.05"}, "symbol_policy", "0.05"),
-    ({"SAFETY_MAX_DEVIATION": "10"}, "safety_policy", "Deviation 30"),
-    ({"MAX_RISK_PCT_OF_EQUITY": "0.4"}, "wallet_risk", "equity"),
-    ({"MAX_TOTAL_EXPOSURE_LOTS": "0.05"}, "account_risk", "exposure"),
+@pytest.mark.parametrize("setting, rule, text", [
+    ({"BLOCKED_SYMBOLS": "eurusd"}, "symbol_policy", "MTDATA_TRADE_BLOCKED_SYMBOLS has EURUSD, so mtdata takes no new risk in it."),
+    ({"ALLOWED_SYMBOLS": "USDJPY"}, "symbol_policy", "MTDATA_TRADE_ALLOWED_SYMBOLS does not have EURUSD, so"),
+    ({"MAX_VOLUME": "0.05"}, "symbol_policy", "MTDATA_TRADE_MAX_VOLUME allows 0.05 lots, the order has 0.1."),
+    ({"MAX_VOLUME_BY_SYMBOL": "EURUSD:0.05"}, "symbol_policy", "MTDATA_TRADE_MAX_VOLUME_BY_SYMBOL allows 0.05 lots, the order has 0.1."),
+    ({"MAX_VOLUME_BY_SYMBOL": "USDJPY:1"}, "symbol_policy", "MTDATA_TRADE_MAX_VOLUME_BY_SYMBOL does not have EURUSD, so"),
+    ({"SAFETY_MAX_DEVIATION": "10"}, "safety_policy", "MTDATA_TRADE_SAFETY_MAX_DEVIATION allows 10 points, the order 30."),
+    ({"SAFETY_REDUCE_ONLY": "1"}, "safety_policy", (
+        "MTDATA_TRADE_SAFETY_REDUCE_ONLY is on, and on this account every order opens a position of its own. "
+        "Close positions with trade_close.")),
+    ({"MAX_RISK_PCT_OF_EQUITY": "0.4"}, "wallet_risk", "of the equity, and MTDATA_TRADE_MAX_RISK_PCT_OF_EQUITY allows 0.4%."),
+    ({"MAX_RISK_PCT_OF_FREE_MARGIN": "0.4"}, "wallet_risk", "of the free margin, and MTDATA_TRADE_MAX_RISK_PCT_OF_FREE_MARGIN allows 0.4%."),
+    ({"MAX_TOTAL_EXPOSURE_LOTS": "0.05"}, "account_risk", (
+        "All positions and orders would have 0.1 lots together, and MTDATA_TRADE_MAX_TOTAL_EXPOSURE_LOTS allows 0.05.")),
+    ({"MIN_MARGIN_LEVEL_PCT": "20000"}, "account_risk", "%, and MTDATA_TRADE_MIN_MARGIN_LEVEL_PCT wants at least 20000%."),
 ])
-def test_every_kind_of_limit_stops_preview_and_live_order(broker, limits, order, setting, rule, word):
+def test_every_kind_of_limit_stops_preview_and_live_order(broker, limits, order, setting, rule, text):
+    """The answers said 'not in the configured allowlist' or 'safety limit', and nobody knew which setting that was."""
     limits(**setting)
     for answer in (preview(**order, deviation=30), place(**order, deviation=30)):
         assert (answer["success"], answer["guardrail_blocked"], answer["guardrail_rule"]) == (False, True, rule), answer
-        assert word in answer["error"]
+        assert text in answer["error"]
     assert not broker.sent
+
+
+@pytest.mark.parametrize("setting, text", [
+    ({"SAFETY_REQUIRE_STOP_LOSS": "1"}, "MTDATA_TRADE_SAFETY_REQUIRE_STOP_LOSS demands a stop loss for every order and position."),
+    ({"MAX_RISK_PCT_OF_EQUITY": "1"}, "MTDATA_TRADE_MAX_RISK_PCT_OF_EQUITY cannot be checked without a stop loss."),
+])
+def test_a_missing_stop_is_refused_with_the_setting_that_needs_it(broker, limits, setting, text):
+    limits(**setting)
+    assert text in place(require_stop_loss=False)["error"]
+    held = broker.open(BUY, 0.1, sl=1.09)
+    assert text in modify(held, clear_stop_loss=True)["error"]
+
+
+def test_what_has_no_stop_is_named_with_its_ticket(broker, limits):
+    """The text named the symbol only, so with several positions in it nobody knew which one to protect."""
+    broker.open(BUY, 0.1, sl=1.09)
+    held = broker.open(BUY, 0.1)
+    waiting = place(order_type="BUY_LIMIT", price=1.09, require_stop_loss=False)["order"]
+    limits(MAX_RISK_PCT_OF_EQUITY="50")
+    assert place(stop_loss=1.095)["violations"] == [
+        f"Position {held} (EURUSD) has no stop loss, so its risk is not known. Set one with trade_modify.",
+        f"Order {waiting} (EURUSD) has no stop loss, so its risk is not known. Set one with trade_modify, or cancel it.",
+    ]
+
+
+@pytest.mark.parametrize("known, reason", [
+    (True, "MetaTrader does not say what a move of the price is worth"), (False, "MetaTrader does not describe the symbol"),
+])
+def test_a_risk_that_cannot_be_calculated_blocks_with_the_reason(broker, limits, monkeypatch, known, reason):
+    broker.add("GBPUSD", price=1.3, trade_tick_size=0.0)
+    held = broker.open(BUY, 0.1, 1.3, symbol="GBPUSD", sl=1.29)
+    limits(MAX_RISK_PCT_OF_EQUITY="50")
+    if not known:
+        monkeypatch.setattr(broker, "symbol_info", lambda name, read=broker.symbol_info: read(name) if name == "EURUSD" else None)
+    assert f"The risk of position {held} (GBPUSD) is not known: {reason}." in place(stop_loss=1.095)["error"]
+
+
+def test_a_sum_of_lots_that_reaches_the_limit_exactly_is_allowed(broker, limits):
+    """0.1 + 0.1 + 0.1 lots are 0.30000000000000004 for a computer, and were more than 0.3."""
+    for _ in range(2):
+        broker.open(BUY, 0.1, sl=1.09)
+    limits(MAX_TOTAL_EXPOSURE_LOTS="0.3")
+    assert place(stop_loss=1.095)["success"] is True
+    assert "0.4 lots together" in place(stop_loss=1.095)["error"]
 
 
 def test_the_kill_switch_stops_every_order(broker, limits, monkeypatch):
@@ -48,6 +101,7 @@ def test_the_kill_switch_stops_every_order(broker, limits, monkeypatch):
     limits()
     for answer in (preview(stop_loss=1.095), place(stop_loss=1.095)):
         assert (answer["guardrail_rule"], answer["success"]) == ("trading_disabled", False)
+        assert "Orders are switched off (MTDATA_TRADING_ENABLED=0). You can still close positions" in answer["error"]
     assert not broker.sent
 
 
@@ -73,7 +127,7 @@ def test_a_wider_stop_counts_once_against_the_limits(broker, limits, waiting):
         assert (answer["success"], answer["error_code"], answer["guardrail_rule"]) == (
             False, "trade_guardrail_blocked", "wallet_risk",
         )
-        assert "of equity, exceeding the configured limit of 0.90%" in answer["error"]
+        assert "of the equity, and MTDATA_TRADE_MAX_RISK_PCT_OF_EQUITY allows 0.9%." in answer["error"]
 
 
 @pytest.mark.parametrize("order", ORDERS)
@@ -87,7 +141,7 @@ def test_a_symbol_that_is_not_on_the_list_gets_a_sample_of_it(broker, limits):
     limits(ALLOWED_SYMBOLS="USDJPY,GBPUSD")
     answer = place(stop_loss=1.095)
     assert (answer["error_code"], answer["allowed_symbols_sample"]) == ("symbol_not_in_allowlist", ["GBPUSD", "USDJPY"])
-    assert "allowlist configuration" in answer["suggestion"]
+    assert answer["allowed_symbols_count"] == 2
 
 
 @pytest.mark.parametrize("list_name, snapshot", [("orders_get", "orders"), ("positions_get", "positions")])
@@ -251,10 +305,10 @@ def test_a_loss_is_named_in_the_currency_of_the_account(broker, limits, monkeypa
     monkeypatch.setattr(broker, "account_info", lambda info=broker.account_info: SimpleNamespace(
         **{**vars(info()), "profit": -1_800.0, "currency": currency},
     ))
-    assert f"Floating loss of 1,800.00 {currency} exceeds the limit of 500.00 {currency}." in preview(stop_loss=1.095)["error"]
+    assert f"have lost 1,800.00 {currency}, and MTDATA_TRADE_MAX_FLOATING_LOSS allows 500.00." in preview(stop_loss=1.095)["error"]
 
 
-@pytest.mark.parametrize("held, volume, level", [(0.0, 8.0, 114), (0.5, 7.5, 114), (0.0, 3.1, 293)])
+@pytest.mark.parametrize("held, volume, level", [(0.0, 8.0, "113.6"), (0.5, 7.5, "113.6"), (0.0, 3.1, "293.")])
 @pytest.mark.parametrize("order", [{"stop_loss": 1.099}, {"order_type": "BUY_LIMIT", "price": 1.0999, "stop_loss": 1.0989}])
 def test_the_margin_level_counts_with_the_new_order(broker, limits, held, volume, level, order):
     """The limit looked at the level before the order. On an account without positions, the first order passed whatever
@@ -264,7 +318,7 @@ def test_the_margin_level_counts_with_the_new_order(broker, limits, held, volume
     limits(MIN_MARGIN_LEVEL_PCT="300")
     for answer in (preview(volume=volume, **order), place(volume=volume, **order)):
         assert (answer["success"], answer["guardrail_rule"]) == (False, "account_risk"), answer
-        assert f"falls to {level}%" in answer["error"] and "300%" in answer["error"]
+        assert f"the margin level is {level}" in answer["error"] and "300%" in answer["error"]
     assert not broker.sent
     assert place(volume=3.0 - held, **order)["success"] is True
 
@@ -282,7 +336,7 @@ def test_a_pending_order_counts_with_its_margin_when_it_changes(broker, limits, 
     limits(MIN_MARGIN_LEVEL_PCT=least)
     answer = modify(ticket, stop_loss=1.079)
     assert answer["success"] is accepted, answer
-    assert accepted or "falls to 116%" in answer["error"]
+    assert accepted or "the margin level is 115.7%" in answer["error"]
 
 
 def test_without_the_margin_of_the_order_the_present_level_counts(broker, limits, monkeypatch):

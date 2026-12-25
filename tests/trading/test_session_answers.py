@@ -112,7 +112,7 @@ def test_the_sizing_tool_minds_the_switch_on_exempt_demo_accounts(broker, limits
     monkeypatch.setenv("MTDATA_TRADING_ENABLED", "0")
     limits(GUARDRAILS_IGNORE_ON_DEMO="true")
     sizing = analyze(direction="long", stop_loss=1.09)["position_sizing"]
-    assert sizing["suggested_volume"] == 0.0 and "Trading is disabled" in str(sizing)
+    assert sizing["suggested_volume"] == 0.0 and "MTDATA_TRADING_ENABLED=0" in str(sizing)
 
 
 def test_without_a_connection_the_session_fails_like_every_other_tool(broker, monkeypatch):

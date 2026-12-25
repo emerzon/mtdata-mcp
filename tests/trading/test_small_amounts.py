@@ -52,7 +52,7 @@ def test_limits_name_small_amounts(broker, limits, monkeypatch):
     account.profit, account.margin, account.margin_level = -0.00456, 0.001, 50_000.0
     monkeypatch.setattr(broker, "account_info", lambda: account)
     limits(MAX_FLOATING_LOSS="0.004")
-    assert "Floating loss of 0.00456000 BTC exceeds the limit of 0.00400000 BTC." in str(preview())
+    assert "have lost 0.00456000 BTC, and MTDATA_TRADE_MAX_FLOATING_LOSS allows 0.00400000." in str(preview())
     assert safety.assess_margin_stress(account)["loss_to_stop_out"] == 0.4995
 
 

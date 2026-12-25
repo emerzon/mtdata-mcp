@@ -78,18 +78,18 @@ def test_a_pending_order_that_adds_moves_the_stop_of_the_whole_position(netting,
     order = {"order_type": "BUY_LIMIT", "price": 1.0999, "volume": 0.1, "stop_loss": 1.05}
     for answer in (preview(**order), place(**order)):
         assert answer["success"] is accepted, answer
-        assert accepted or "would be 54.99% of equity" in answer["error"]
+        assert accepted or "would lose 54.99% of the equity" in answer["error"]
 
 
 def test_a_pending_order_with_a_closer_stop_does_not_lower_the_risk_before_it_is_filled(netting, limits):
     netting.open(BUY, 1.0, sl=1.05)  # 50% at risk
     limits(MAX_RISK_PCT_OF_EQUITY="49")
     order = {"order_type": "BUY_LIMIT", "price": 1.0999, "volume": 0.1, "stop_loss": 1.0989}
-    assert "would be 50.00% of equity" in preview(**order)["error"]
+    assert "would lose 50.00% of the equity" in preview(**order)["error"]
 
 
 @pytest.mark.parametrize("setting, words", [
-    ({"MAX_RISK_PCT_OF_EQUITY": "35"}, "would be 40.00% of equity"), ({"MAX_TOTAL_EXPOSURE_LOTS": "2.0"}, None),
+    ({"MAX_RISK_PCT_OF_EQUITY": "35"}, "would lose 40.00% of the equity"), ({"MAX_TOTAL_EXPOSURE_LOTS": "2.0"}, None),
 ])
 def test_a_pending_order_against_a_position_counts_as_if_the_position_were_gone(netting, limits, setting, words):
     """If the position is closed first, for example at its stop, the order opens a new one."""
@@ -105,7 +105,7 @@ def test_the_lots_of_a_pending_order_that_is_larger_than_the_position_count(nett
     netting.open(BUY, 2.0, sl=1.095)
     limits(MAX_TOTAL_EXPOSURE_LOTS="2.4")
     order = {"order_type": "SELL_LIMIT", "price": 1.11, "volume": 2.5, "stop_loss": 1.12}
-    assert "Total exposure 2.50 lots" in preview(**order)["error"]
+    assert "would have 2.5 lots together" in preview(**order)["error"]
 
 
 def test_the_margin_of_a_pending_order_that_is_larger_than_the_position_counts(netting, limits):
@@ -113,8 +113,8 @@ def test_the_margin_of_a_pending_order_that_is_larger_than_the_position_counts(n
     limits(MIN_MARGIN_LEVEL_PCT="200")
     order = {"order_type": "SELL_LIMIT", "price": 1.11, "stop_loss": 1.12}
     assert preview(volume=4.4, **order)["preview_ok"] is True
-    assert "falls to 200%" not in str(preview(volume=2.0, **order))
-    assert "falls to 180%" in preview(volume=5.0, **order)["error"]
+    assert preview(volume=2.0, **order)["preview_ok"] is True
+    assert "the margin level is 180.2%" in preview(volume=5.0, **order)["error"]
 
 
 @pytest.mark.parametrize("side, away", [("SELL", 1), ("BUY", -1)])
@@ -127,7 +127,7 @@ def test_reduce_only_counts_the_orders_that_wait_already(netting, limits, side, 
     assert first["success"] is True, first
     for answer in (preview(price=1.1 + away * 0.02, volume=0.5, **order), place(price=1.1 + away * 0.02, volume=0.5, **order)):
         assert answer["guardrail_rule"] == "safety_policy"
-        assert "orders for 0.6 lots are waiting to reduce it already" in answer["error"]
+        assert "The position has 1 lot, and orders for 0.6 lots are waiting to reduce it already." in answer["error"]
     assert place(price=1.1 + away * 0.02, volume=0.4, **order)["success"] is True
     assert modify(first["order"], price=1.1 + away * 0.015)["success"] is True
 

@@ -64,8 +64,9 @@ class TradeLimits(BaseSettings):
 
     @field_validator("allowed_symbols", "blocked_symbols", mode="before")
     @classmethod
-    def _split_names(cls, value: Any) -> Any:
-        return [name.strip().upper() for name in value.split(",") if name.strip()] if isinstance(value, str) else value
+    def _split_names(cls, value: Any) -> list[str]:
+        names = value.split(",") if isinstance(value, str) else value
+        return [name.strip().upper() for name in names if name.strip()]
 
     @field_validator("max_volume_by_symbol", mode="before")
     @classmethod

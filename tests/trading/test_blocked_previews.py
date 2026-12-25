@@ -32,7 +32,7 @@ def test_a_preview_names_every_violated_limit(monkeypatch, terminal, detail):
 
     assert answer["preview_ok"] is False
     assert answer["guardrail_blocked"] is True
-    assert ["allowlist" in answer["violations"][0], "max volume" in answer["violations"][1]] == [True, True]
+    assert ["ALLOWED_SYMBOLS" in answer["violations"][0], "MAX_VOLUME" in answer["violations"][1]] == [True, True]
     assert answer["allowed_symbols_sample"] == ["BTCUSD", "ETHUSD"]
     assert answer["error_code"] == "symbol_not_in_allowlist"
     assert terminal.sent == []

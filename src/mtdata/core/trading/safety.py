@@ -198,7 +198,7 @@ def trading_disabled_reason(config: Any) -> str:
     """Say why the kill switch is on: because of its setting, or because a limit could not be read."""
     if config.problem:
         return f"Orders are blocked until this setting is corrected: {config.problem}"
-    return "Trading is disabled by guardrail configuration."
+    return "Orders are switched off (MTDATA_TRADING_ENABLED=0). You can still close positions and move stops closer."
 
 
 def guardrails_require_position_snapshot(
@@ -334,6 +334,13 @@ def _build_guardrail_block(
     return payload
 
 
+_REDUCE_ONLY = "MTDATA_TRADE_SAFETY_REDUCE_ONLY is on"
+
+
+def _lots(volume: float) -> str:
+    return f"{volume:g} lot{'' if volume == 1 else 's'}"
+
+
 def _evaluate_safety_policy(
     limits: TradeLimits,
     *,
@@ -355,13 +362,13 @@ def _evaluate_safety_policy(
 
     if limits.safety_require_stop_loss and not reduces:
         if stop_loss is None or not math.isfinite(stop_loss) or stop_loss <= 0:
-            violations.append("Safety policy requires a stop-loss on every order.")
+            violations.append("MTDATA_TRADE_SAFETY_REQUIRE_STOP_LOSS demands a stop loss for every order and position.")
 
     if limits.safety_max_deviation is not None and deviation is not None:
         try:
             if int(deviation) > limits.safety_max_deviation:
                 violations.append(
-                    f"Deviation {deviation} exceeds safety limit of {limits.safety_max_deviation}."
+                    f"MTDATA_TRADE_SAFETY_MAX_DEVIATION allows {limits.safety_max_deviation} points, the order {deviation}."
                 )
         except (TypeError, ValueError):
             pass
@@ -371,12 +378,9 @@ def _evaluate_safety_policy(
         normalized_existing_side = _infer_side_from_order_type(existing_side)
         normalized_side = _infer_side_from_order_type(side)
         if normalized_existing_side is None:
-            violations.append("Reduce-only policy: no existing position to reduce.")
+            violations.append(f"{_REDUCE_ONLY}, and there is no position to reduce.")
         elif normalized_side != opposite.get(normalized_existing_side, ""):
-            violations.append(
-                f"Reduce-only policy: order side {side} does not reduce "
-                f"existing {existing_side} position."
-            )
+            violations.append(f"{_REDUCE_ONLY}, and a {side} order makes the {existing_side} position larger.")
         elif volume is not None:
             try:
                 order_volume = float(volume)
@@ -396,11 +400,10 @@ def _evaluate_safety_policy(
                 and order_volume > net_volume - waiting_volume + 1e-9
             ):
                 violations.append(
-                    f"Reduce-only policy: volume {order_volume} exceeds net "
-                    f"position {net_volume}."
+                    f"{_REDUCE_ONLY}. The position has {_lots(net_volume)}, the order {order_volume:g}."
                     if order_volume > net_volume + 1e-9 else
-                    f"Reduce-only policy: the position has {net_volume:g} lots, and orders for {waiting_volume:g} lots are "
-                    f"waiting to reduce it already. With {order_volume:g} more, they could open a new position."
+                    f"{_REDUCE_ONLY}. The position has {_lots(net_volume)}, and orders for {_lots(waiting_volume)} are waiting "
+                    f"to reduce it already. With {order_volume:g} more, they could open a new position."
                 )
 
     if not violations:
@@ -431,20 +434,19 @@ def _evaluate_account_risk_gate(
     if account_info is None and (needs_margin_snapshot or needs_profit_snapshot):
         required_checks = []
         if needs_margin_snapshot:
-            required_checks.append("margin-level")
+            required_checks.append("margin level")
         if needs_profit_snapshot:
-            required_checks.append("floating-loss")
+            required_checks.append("open loss")
         violations.append(
-            "Account snapshot is unavailable; cannot evaluate configured "
-            f"{' and '.join(required_checks)} limits."
+            f"MetaTrader does not show the account, so the limits on its {' and '.join(required_checks)} cannot be checked."
         )
         snapshot_error_code = "account_snapshot_unavailable"
 
     if limits.min_margin_level_pct is not None and margin_level_after is not None:
         if margin_level_after < limits.min_margin_level_pct:
             violations.append(
-                f"With this order the margin level falls to {margin_level_after:.0f}%, below your minimum of "
-                f"{limits.min_margin_level_pct:g}%."
+                f"With this order the margin level is {margin_level_after:.1f}%, and MTDATA_TRADE_MIN_MARGIN_LEVEL_PCT wants "
+                f"at least {limits.min_margin_level_pct:g}%."
             )
     elif limits.min_margin_level_pct is not None and account_info is not None:
         margin = _safe_float_attr(account_info, "margin")
@@ -457,8 +459,7 @@ def _evaluate_account_risk_gate(
             margin is None and math.isclose(margin_level, 0.0, abs_tol=1e-12)
         ):
             violations.append(
-                "Account snapshot is incomplete; cannot evaluate the configured "
-                "margin-level limit."
+                "MetaTrader does not show the margin level, so MTDATA_TRADE_MIN_MARGIN_LEVEL_PCT cannot be checked."
             )
             snapshot_error_code = "account_snapshot_incomplete"
         if (
@@ -467,31 +468,30 @@ def _evaluate_account_risk_gate(
             and margin_level < limits.min_margin_level_pct
         ):
             violations.append(
-                f"Margin level {margin_level:.1f}% is below the "
-                f"minimum threshold of {limits.min_margin_level_pct:.1f}%."
+                f"The margin level is {margin_level:.1f}%, and MTDATA_TRADE_MIN_MARGIN_LEVEL_PCT wants at least "
+                f"{limits.min_margin_level_pct:g}%."
             )
 
     if limits.max_floating_loss is not None and account_info is not None:
         profit = _safe_float_attr(account_info, "profit")
         if profit is None:
             violations.append(
-                "Account snapshot is incomplete; cannot evaluate the configured "
-                "floating-loss limit."
+                "MetaTrader does not show the open loss, so MTDATA_TRADE_MAX_FLOATING_LOSS cannot be checked."
             )
             snapshot_error_code = "account_snapshot_incomplete"
         elif profit < 0 and abs(profit) > limits.max_floating_loss:
             unit = f" {currency}" if (currency := getattr(account_info, "currency", None)) else ""
             digits = money_digits(account_info)
             violations.append(
-                f"Floating loss of {-profit:,.{digits}f}{unit} exceeds the limit of "
-                f"{limits.max_floating_loss:,.{digits}f}{unit}."
+                f"The open positions have lost {-profit:,.{digits}f}{unit}, and MTDATA_TRADE_MAX_FLOATING_LOSS allows "
+                f"{limits.max_floating_loss:,.{digits}f}."
             )
 
     if limits.max_total_exposure_lots is not None:
-        if projected_exposure_lots > limits.max_total_exposure_lots:
+        if projected_exposure_lots > limits.max_total_exposure_lots + 1e-9:  # 0.1 + 0.2 is no more than 0.3.
             violations.append(
-                f"Total exposure {projected_exposure_lots:.2f} lots would exceed the "
-                f"limit of {limits.max_total_exposure_lots:.2f} lots."
+                f"All positions and orders would have {_lots(round(projected_exposure_lots, 8))} together, and "
+                f"MTDATA_TRADE_MAX_TOTAL_EXPOSURE_LOTS allows {limits.max_total_exposure_lots:g}."
             )
 
     if not violations:
@@ -514,83 +514,40 @@ def resolve_volume_guardrail(
 ) -> Dict[str, Any]:
     """Return the effective mtdata volume policy used by trade_place."""
     config = _guardrail_snapshot(config)
-    inactive = {
-        "active": False,
-        "blocked": False,
-        "max_volume": None,
-        "binding_rule": None,
-        "reason": None,
-    }
-    if not _guardrails_active(config):
-        return inactive
+    result = {"active": _guardrails_active(config), "blocked": False, "max_volume": None, "binding_rule": None, "reason": None}
+    if not result["active"]:
+        return result
     # As for an order: the switch for trading counts on every account.
-    if config is not None and not config.trading_enabled:
+    if not config.trading_enabled:
         return {
-            "active": True,
-            "blocked": True,
-            "max_volume": 0.0,
-            "binding_rule": "trading_disabled",
+            **result, "blocked": True, "max_volume": 0.0, "binding_rule": "trading_disabled",
             "reason": trading_disabled_reason(config),
         }
     if _guardrails_ignored_for_demo(config, account_info=account_info):
-        return inactive
-
-    normalized_symbol = _normalize_symbol(symbol)
-    blocked = {_normalize_symbol(item) for item in (config.blocked_symbols or [])}
-    if normalized_symbol and normalized_symbol in blocked:
+        return {**result, "active": False}
+    unlisted = _evaluate_symbol_guardrails(config, symbol=symbol, volume=None)
+    if unlisted is not None:
         return {
-            "active": True,
-            "blocked": True,
-            "max_volume": 0.0,
-            "binding_rule": "symbol_policy",
-            "reason": f"Symbol {symbol} is blocked by guardrail policy.",
+            **result, "blocked": True, "max_volume": 0.0, "binding_rule": "symbol_policy",
+            "reason": " ".join(unlisted["violations"]),
         }
-
-    allowed = {_normalize_symbol(item) for item in (config.allowed_symbols or [])}
-    allowed.discard("")
-    if allowed and normalized_symbol not in allowed:
-        return {
-            "active": True,
-            "blocked": True,
-            "max_volume": 0.0,
-            "binding_rule": "symbol_policy",
-            "reason": f"Symbol {symbol} is not in the configured allowlist.",
-        }
-
-    caps: List[float] = []
-    if config.max_volume is not None:
-        caps.append(float(config.max_volume))
-    if config.max_volume_by_symbol:
-        symbol_limit = config.max_volume_by_symbol.get(normalized_symbol)
-        if symbol_limit is None:
-            return {
-                "active": True,
-                "blocked": True,
-                "max_volume": 0.0,
-                "binding_rule": "symbol_policy",
-                "reason": (
-                    f"Symbol {symbol} is not in the configured "
-                    "max_volume_by_symbol allowlist."
-                ),
-            }
-        caps.append(float(symbol_limit))
-
+    caps = _volume_caps(config, symbol)
     if not caps:
-        return {
-            "active": True,
-            "blocked": False,
-            "max_volume": None,
-            "binding_rule": None,
-            "reason": None,
-        }
-
-    return {
-        "active": True,
-        "blocked": not min(caps),  # Zero allows nothing.
-        "max_volume": min(caps),
-        "binding_rule": "symbol_policy",
-        "reason": f"Configured max volume for {symbol} is {min(caps)}.",
+        return result
+    cap, setting = min((cap, setting) for setting, cap in caps.items())
+    return {  # Zero allows nothing.
+        **result, "blocked": not cap, "max_volume": cap, "binding_rule": "symbol_policy",
+        "reason": f"{setting} allows {_lots(cap)}.",
     }
+
+
+def _volume_caps(limits: TradeLimits, symbol: str) -> Dict[str, float]:
+    """How many lots an order may have, by the settings that say so."""
+    caps = {
+        "MTDATA_TRADE_MAX_VOLUME": limits.max_volume,
+        "MTDATA_TRADE_MAX_VOLUME_BY_SYMBOL": limits.max_volume_by_symbol.get(_normalize_symbol(symbol)),
+    }
+    return {setting: cap for setting, cap in caps.items() if cap is not None}
 
 
 def _evaluate_symbol_guardrails(
@@ -600,75 +557,40 @@ def _evaluate_symbol_guardrails(
     volume: Optional[float],
 ) -> Optional[Dict[str, Any]]:
     """The lists of symbols, and the caps for the volume. Without a volume, only the lists count."""
-    violations: List[str] = []
-    normalized_symbol = _normalize_symbol(symbol)
-    allowlist_details: Optional[Dict[str, Any]] = None
-
-    if normalized_symbol:
-        blocked = {_normalize_symbol(item) for item in config.blocked_symbols}
-        allowed = {_normalize_symbol(item) for item in config.allowed_symbols}
-        if normalized_symbol in blocked:
-            violations.append(
-                f"Symbol {symbol} is blocked by guardrail policy."
-            )
-        elif allowed and normalized_symbol not in allowed:
-            violations.append(
-                f"Symbol {symbol} is not in the configured allowlist."
-            )
-            allowlist_details = {
-                "error_code": "symbol_not_in_allowlist",
-                "allowed_symbols_sample": sorted(item for item in allowed if item)[:5],
-                "allowed_symbols_count": len([item for item in allowed if item]),
-                "suggestion": "Use one of the allowed symbols or update the trade guardrail allowlist configuration.",
-            }
-
-    limits = []
-    if config.max_volume is not None:
-        limits.append(("global", float(config.max_volume)))
-
-    # If max_volume_by_symbol is configured, it acts as a whitelist
-    if config.max_volume_by_symbol:
-        symbol_limit = config.max_volume_by_symbol.get(normalized_symbol)
-        if symbol_limit is None:
-            violations.append(
-                f"Symbol {symbol} is not in the configured max_volume_by_symbol allowlist."
-            )
-            allowlist_keys = [
-                _normalize_symbol(item)
-                for item in config.max_volume_by_symbol.keys()
-                if _normalize_symbol(item)
-            ]
-            allowlist_details = {
-                "error_code": "symbol_not_in_allowlist",
-                "allowed_symbols_sample": sorted(allowlist_keys)[:5],
-                "allowed_symbols_count": len(allowlist_keys),
-                "suggestion": "Use one of the configured max_volume_by_symbol entries or update the trade guardrail configuration.",
-            }
-        else:
-            limits.append((symbol, float(symbol_limit)))
-
+    name = _normalize_symbol(symbol)
+    if name in config.blocked_symbols:
+        missing_from: Dict[str, Any] = {}
+        violations = [f"MTDATA_TRADE_BLOCKED_SYMBOLS has {symbol}, so mtdata takes no new risk in it."]
+    else:
+        lists = {
+            "MTDATA_TRADE_ALLOWED_SYMBOLS": config.allowed_symbols,
+            "MTDATA_TRADE_MAX_VOLUME_BY_SYMBOL": config.max_volume_by_symbol,  # Only symbols with a cap are allowed.
+        }
+        missing_from = {setting: names for setting, names in lists.items() if names and name not in names}
+        violations = [f"{setting} does not have {symbol}, so mtdata takes no new risk in it." for setting in missing_from]
     if volume is not None and math.isfinite(float(volume)):
-        for scope, cap in limits:
-            if float(volume) > cap:
-                scope_label = (
-                    "global max volume"
-                    if scope == "global"
-                    else f"max volume for {symbol}"
-                )
-                violations.append(
-                    f"Volume {float(volume)} exceeds the configured {scope_label} of {cap}."
-                )
+        violations += [
+            f"{setting} allows {_lots(cap)}, the order has {float(volume):g}."
+            for setting, cap in _volume_caps(config, symbol).items() if float(volume) > cap
+        ]
 
     if not violations:
         return None
-    payload = _build_guardrail_block(
-        violations,
-        rule="symbol_policy",
-        context={"symbol": symbol, "volume": volume},
-    )
-    if allowlist_details:
-        payload.update(allowlist_details)
-    return payload
+    block = _build_guardrail_block(violations, rule="symbol_policy", context={"symbol": symbol, "volume": volume})
+    if missing_from:
+        allowed = sorted(next(iter(missing_from.values())))
+        block.update(
+            error_code="symbol_not_in_allowlist", allowed_symbols_sample=allowed[:5], allowed_symbols_count=len(allowed),
+        )
+    return block
+
+
+_RISK_ERRORS = {
+    "stop_loss_missing": "there is no stop loss",
+    "stop_loss_wrong_side": "the stop loss lies on the wrong side of the price",
+    **dict.fromkeys(("tick_size_invalid", "tick_value_invalid"), "MetaTrader does not say what a move of the price is worth"),
+    "risk_invalid": "the calculation gives no number",
+}
 
 
 def _estimate_order_risk_currency(
@@ -859,26 +781,30 @@ def _projected_exposure_lots(
     return existing - net_volume + (max(net_volume, size) if pending else abs(net_volume - size))
 
 
+def _unknown_risk(row: Any, *, pending: bool = False, reason: Optional[str] = None) -> str:
+    """Why the wallet limits cannot tell what a position or order can lose. Without a ``reason``, it has no stop."""
+    name = f"{'Order' if pending else 'Position'} {getattr(row, 'ticket', '?')} ({getattr(row, 'symbol', None) or 'no symbol'})"
+    if reason:
+        return f"The risk of {name[0].lower()}{name[1:]} is not known: {reason}."
+    return f"{name} has no stop loss, so its risk is not known. Set one with trade_modify{', or cancel it' if pending else ''}."
+
+
 def _position_risk_currency(
     position: Any, *, symbol_info_resolver: Callable[[str], Any], gateway: Any = None, stop_loss: Optional[float] = None,
 ) -> tuple[Optional[float], Optional[str]]:
     """What a position can lose from its present price to its stop, or to another ``stop_loss``. Else why that is unknown."""
     symbol = str(getattr(position, "symbol", None) or "")
-    if not symbol:
-        return None, "position symbol missing"
     side = validation._resolve_position_side(position)
-    if side is None:
-        return None, f"{symbol}: unable to determine position side"
     volume = _safe_float_attr(position, "volume")
     mark_price = _safe_float_attr(position, "price_current")
     own_stop = _safe_float_attr(position, "sl")
-    if volume is None or mark_price is None or mark_price <= 0:
-        return None, f"{symbol}: position metadata is incomplete"
+    if not symbol or side is None or volume is None or mark_price is None or mark_price <= 0:
+        return None, _unknown_risk(position, reason="MetaTrader leaves out its symbol, side, volume or price")
     if stop_loss is None and (own_stop is None or math.isclose(own_stop, 0.0, abs_tol=1e-12)):
-        return None, f"{symbol}: existing position risk cannot be quantified without a stop-loss."
+        return None, _unknown_risk(position)
     symbol_info = symbol_info_resolver(symbol)
     if symbol_info is None:
-        return None, f"{symbol}: symbol metadata unavailable"
+        return None, _unknown_risk(position, reason="MetaTrader does not describe the symbol")
     risk_currency, risk_error = _estimate_order_risk_currency(
         symbol_info=symbol_info,
         volume=abs(volume),
@@ -889,7 +815,7 @@ def _position_risk_currency(
         gateway=gateway,
         opened=_safe_float_attr(position, "price_open"),
     )
-    return risk_currency, None if risk_error is None else f"{symbol}: unable to quantify risk ({risk_error})."
+    return risk_currency, None if risk_error is None else _unknown_risk(position, reason=_RISK_ERRORS[risk_error])
 
 
 def _total_portfolio_risk_currency(
@@ -914,29 +840,21 @@ def _total_portfolio_risk_currency(
 
     for order in list(existing_pending_orders or []):
         symbol = str(getattr(order, "symbol", None) or "")
-        if not symbol:
-            issues.append("pending order symbol missing")
-            continue
         side = _resolve_pending_order_side(order)
-        if side is None:
-            issues.append(f"{symbol}: unable to determine pending order side")
-            continue
         volume = _pending_order_volume(order)
         # MT5 BUY_STOP_LIMIT and SELL_STOP_LIMIT activate a limit at the trigger.
-        price_field = "price_stoplimit" if int(order.type) in (6, 7) else "price_open"
+        price_field = "price_stoplimit" if getattr(order, "type", None) in (6, 7) else "price_open"
         entry_price = _safe_float_attr(order, price_field)
         stop_loss = _safe_float_attr(order, "sl")
-        if volume is None or entry_price is None or entry_price <= 0:
-            issues.append(f"{symbol}: pending order metadata is incomplete")
+        if not symbol or side is None or volume is None or entry_price is None or entry_price <= 0:
+            issues.append(_unknown_risk(order, pending=True, reason="MetaTrader leaves out its symbol, type, volume or price"))
             continue
         if stop_loss is None or math.isclose(stop_loss, 0.0, abs_tol=1e-12):
-            issues.append(
-                f"{symbol}: pending order risk cannot be quantified without a stop-loss."
-            )
+            issues.append(_unknown_risk(order, pending=True))
             continue
         symbol_info = symbol_info_resolver(symbol)
         if symbol_info is None:
-            issues.append(f"{symbol}: symbol metadata unavailable")
+            issues.append(_unknown_risk(order, pending=True, reason="MetaTrader does not describe the symbol"))
             continue
         risk_currency, risk_error = _estimate_order_risk_currency(
             symbol_info=symbol_info,
@@ -948,9 +866,7 @@ def _total_portfolio_risk_currency(
             gateway=gateway,
         )
         if risk_currency is None:
-            issues.append(
-                f"{symbol}: unable to quantify pending order risk ({risk_error})."
-            )
+            issues.append(_unknown_risk(order, pending=True, reason=_RISK_ERRORS[risk_error]))
             continue
         total += risk_currency
 
@@ -978,27 +894,15 @@ def _evaluate_wallet_risk_limits(
 
     violations: List[str] = []
     normalized_side = _infer_side_from_order_type(side)
-    if account_info is None:
-        violations.append(
-            "Account information is required to enforce wallet risk guardrails."
-        )
-    if symbol_info is None:
-        violations.append(
-            f"Symbol metadata is required to enforce wallet risk for {symbol}."
-        )
-    if volume is None or not math.isfinite(float(volume)) or float(volume) <= 0:
-        violations.append(
-            "Volume must be finite and positive to enforce wallet risk guardrails."
-        )
-    if entry_price is None or not math.isfinite(float(entry_price)):
-        violations.append("Entry price is required to enforce wallet risk guardrails.")
-    if stop_loss is None or not math.isfinite(float(stop_loss)):
-        violations.append("Wallet risk guardrails require a stop-loss on the order.")
-    if normalized_side is None:
-        violations.append("Order side is required to enforce wallet risk guardrails.")
-    if violations:
+    settings = {basis: f"MTDATA_TRADE_MAX_RISK_PCT_OF_{basis.upper()}" for basis in limits.risk_caps}
+    names = " and ".join(settings.values())
+    missing = [what for what, value in (
+        ("a stop loss", stop_loss), ("the account", account_info), ("the settings of the symbol", symbol_info),
+        ("the volume", volume), ("the price", entry_price), ("the side", normalized_side),
+    ) if value is None]
+    if missing:
         return _build_guardrail_block(
-            violations,
+            [f"{names} cannot be checked without {' and '.join(missing)}."],
             rule="wallet_risk",
             context={"symbol": symbol},
         )
@@ -1029,7 +933,7 @@ def _evaluate_wallet_risk_limits(
     )
     if candidate_risk is None:
         return _build_guardrail_block(
-            [f"Unable to quantify candidate order risk ({candidate_error})."],
+            [f"{names} cannot be checked: {_RISK_ERRORS[candidate_error]}."],
             rule="wallet_risk",
             context={"symbol": symbol},
         )
@@ -1050,18 +954,17 @@ def _evaluate_wallet_risk_limits(
             # A market order that is larger than the position closes it, and opens one with the rest.
             candidate_risk *= 1.0 - min(1.0, (_safe_float_attr(held, "volume") or 0.0) / float(volume))
             total_after = float(existing_total_risk) - held_risk + candidate_risk
-    for basis_name, limit_pct in limits.risk_caps.items():
-        basis_value = _safe_float_attr(account_info, "margin_free" if basis_name == "free_margin" else basis_name)
+    for basis, limit_pct in limits.risk_caps.items():
+        basis_value = _safe_float_attr(account_info, "margin_free" if basis == "free_margin" else basis)
+        named = basis.replace("_", " ")
         if basis_value is None or basis_value <= 0:
-            violations.append(
-                f"Cannot enforce max risk pct of {basis_name}: account {basis_name} is unavailable."
-            )
+            violations.append(f"{settings[basis]} cannot be checked: MetaTrader shows no {named}.")
             continue
         risk_pct = (total_after / basis_value) * 100.0
         if risk_pct > float(limit_pct):
             violations.append(
-                f"Total risk after this trade would be {risk_pct:.2f}% of {basis_name}, "
-                f"exceeding the configured limit of {float(limit_pct):.2f}%."
+                f"At their stops, all trades together would lose {risk_pct:.2f}% of the {named}, and {settings[basis]} "
+                f"allows {limit_pct:g}%."
             )
 
     if not violations:
@@ -1135,16 +1038,18 @@ def evaluate_trade_guardrails(
     if enforce_safety_policy:
         moves_stop = change and not pending  # Of a position, which gets neither larger nor smaller.
         if config.safety_reduce_only and not moves_stop and not _account_uses_netting(account_info):
+            hedging = _account_uses_hedging(account_info)
             block = _build_guardrail_block(
                 [
-                    "Reduce-only trade_place requires a verified netting account; "
-                    "use trade_close with a position ticket on hedging accounts, "
-                    "or refresh account information when margin mode is unavailable."
+                    f"{_REDUCE_ONLY}, and " + (
+                        "on this account every order opens a position of its own"
+                        if hedging else "MetaTrader does not say whether an order can reduce a position on this account"
+                    ) + ". Close positions with trade_close."
                 ],
                 rule="safety_policy",
                 context={"symbol": symbol, "side": normalized_side},
             )
-            if not _account_uses_hedging(account_info):
+            if not hedging:
                 block["error_code"] = "margin_mode_unknown"
             return block
         safety_result = _evaluate_safety_policy(
@@ -1303,7 +1208,6 @@ def preview_trade_guardrails(
     if static_result:
         for key in (
             "error_code",
-            "suggestion",
             "allowed_symbols_sample",
             "allowed_symbols_count",
             "guardrail_context",

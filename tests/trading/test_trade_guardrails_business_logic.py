@@ -119,7 +119,7 @@ def test_preview_trade_guardrails_projects_demo_request_for_live_account():
     assert preview["live_projection"]["blocked"] is True
     assert preview["live_projection"]["rule"] == "symbol_policy"
     assert preview["live_projection"]["violations"] == [
-        "Symbol BTCUSD is blocked by guardrail policy."
+        "MTDATA_TRADE_BLOCKED_SYMBOLS has BTCUSD, so mtdata takes no new risk in it."
     ]
 
     allowed_preview = preview_trade_guardrails(
@@ -152,7 +152,7 @@ def test_preview_trade_guardrails_surfaces_allowlist_context():
     assert preview["error_code"] == "symbol_not_in_allowlist"
     assert preview["allowed_symbols_sample"] == ["EURUSD", "GBPUSD"]
     assert preview["allowed_symbols_count"] == 2
-    assert "configured max_volume_by_symbol entries" in preview["suggestion"]
+    assert "MTDATA_TRADE_MAX_VOLUME_BY_SYMBOL does not have XAUUSD" in preview["violations"][0]
 
 
 def test_exposure_cap_allows_reducing_opposite_side_order():
@@ -376,7 +376,7 @@ def test_wallet_risk_fails_closed_for_pending_order_without_stop():
 
     assert result is not None
     assert result["guardrail_rule"] == "wallet_risk"
-    assert "cannot be quantified without a stop-loss" in result["violations"][0]
+    assert "has no stop loss, so its risk is not known" in result["violations"][0]
 
 
 def test_wallet_risk_measures_trailed_stop_from_current_mark():
@@ -493,7 +493,7 @@ def test_wallet_risk_rejects_wrong_side_candidate_stop_loss():
 
     assert result is not None
     assert result["guardrail_rule"] == "wallet_risk"
-    assert "stop_loss_wrong_side" in result["violations"][0]
+    assert "the stop loss lies on the wrong side of the price" in result["violations"][0]
 
 
 def test_evaluate_trade_guardrails_blocks_demo_account_by_default():
@@ -540,7 +540,7 @@ def test_evaluate_trade_guardrails_kill_switch_blocks_demo_account():
 
     assert result is not None
     assert result["guardrail_rule"] == "trading_disabled"
-    assert result["violations"] == ["Trading is disabled by guardrail configuration."]
+    assert result["violations"][0].startswith("Orders are switched off (MTDATA_TRADING_ENABLED=0).")
 
 
 def test_preview_trade_guardrails_kill_switch_blocks_demo_account():

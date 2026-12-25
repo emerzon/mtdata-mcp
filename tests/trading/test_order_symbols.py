@@ -42,7 +42,7 @@ def test_a_wallet_limit_finds_the_settings_of_every_open_symbol(monkeypatch, lim
     limits(MAX_RISK_PCT_OF_EQUITY="1.5")  # 1% is at risk already.
     assert preview(stop_loss=1.099)["preview_ok"] is True
     answer = preview(stop_loss=1.09)
-    assert answer["guardrail_rule"] == "wallet_risk" and "2.01% of equity" in answer["error"]
+    assert answer["guardrail_rule"] == "wallet_risk" and "2.01% of the equity" in answer["error"]
 
 
 @pytest.mark.parametrize("name", ["EURUSDm", "US500.cash"])

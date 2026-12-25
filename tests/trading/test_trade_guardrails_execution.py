@@ -318,7 +318,7 @@ def test_modify_position_blocks_stop_loss_removal_when_required(limits, patch_ga
 
     assert result["guardrail_blocked"] is True
     assert result["guardrail_rule"] == "safety_policy"
-    assert "requires a stop-loss" in result["violations"][0]
+    assert "demands a stop loss" in result["violations"][0]
 
 
 def test_modify_position_allows_tighter_stop_loss(limits, patch_gateway):

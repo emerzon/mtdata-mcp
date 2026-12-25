@@ -116,7 +116,7 @@ def test_require_sl_blocks_missing():
     policy = TradeLimits(safety_require_stop_loss=True)
     result = _evaluate_safety_policy(policy, stop_loss=None)
     assert result is not None
-    assert "stop-loss" in result["violations"][0].lower()
+    assert "demands a stop loss" in result["violations"][0]
 
 
 def test_require_sl_allows_present():
@@ -136,7 +136,7 @@ def test_require_sl_blocks_zero():
     policy = TradeLimits(safety_require_stop_loss=True)
     result = _evaluate_safety_policy(policy, stop_loss=0.0)
     assert result is not None
-    assert "stop-loss" in result["violations"][0].lower()
+    assert "demands a stop loss" in result["violations"][0]
 
 
 def test_require_sl_blocks_negative():
@@ -174,14 +174,14 @@ def test_reduce_only_blocks_same_direction():
     policy = TradeLimits(safety_reduce_only=True)
     result = _evaluate_safety_policy(policy, side="BUY", existing_side="BUY")
     assert result is not None
-    assert "reduce-only" in result["violations"][0].lower()
+    assert "REDUCE_ONLY is on, and a BUY order makes the BUY position larger." in result["violations"][0]
 
 
 def test_reduce_only_blocks_no_position():
     policy = TradeLimits(safety_reduce_only=True)
     result = _evaluate_safety_policy(policy, side="BUY", existing_side=None)
     assert result is not None
-    assert "no existing position" in result["violations"][0].lower()
+    assert "there is no position to reduce" in result["violations"][0]
 
 
 def test_reduce_only_blocks_volume_that_would_flip_position():
@@ -194,7 +194,7 @@ def test_reduce_only_blocks_volume_that_would_flip_position():
         existing_net_volume=0.10,
     )
     assert result is not None
-    assert any("exceeds" in v.lower() for v in result["violations"])
+    assert "The position has 0.1 lots, the order 1." in result["violations"][0]
 
 
 def test_reduce_only_allows_volume_within_net_position():

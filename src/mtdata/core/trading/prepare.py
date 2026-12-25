@@ -753,7 +753,7 @@ def _check_guardrails(mt5: Any, plan: OrderPlan, account: Any, entry: Optional[f
     plan.shown["guardrails_preview"] = found
     if found.get("blocked"):
         details = {key: value for key, value in found.items() if key in (
-            "suggestion", "allowed_symbols_sample", "allowed_symbols_count", "guardrail_context",
+            "allowed_symbols_sample", "allowed_symbols_count", "guardrail_context",
         )}
         plan.refuse(
             found.get("error_code") or "trade_guardrail_blocked",

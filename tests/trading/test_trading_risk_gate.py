@@ -38,7 +38,7 @@ def test_margin_level_no_account_info_fails_closed():
 
     assert result is not None
     assert result["error_code"] == "account_snapshot_unavailable"
-    assert "snapshot is unavailable" in result["violations"][0].lower()
+    assert "does not show the account" in result["violations"][0]
 
 
 def test_floating_loss_without_profit_field_fails_closed():
@@ -47,7 +47,7 @@ def test_floating_loss_without_profit_field_fails_closed():
 
     assert result is not None
     assert result["error_code"] == "account_snapshot_incomplete"
-    assert "snapshot is incomplete" in result["violations"][0].lower()
+    assert "does not show the open loss" in result["violations"][0]
 
 
 def test_margin_level_allows_flat_account_with_zero_margin_level():
@@ -74,7 +74,7 @@ def test_floating_loss_blocks_excessive():
     acct = SimpleNamespace(margin_level=500.0, profit=-750.0)
     result = _evaluate_account_risk_gate(limits, account_info=acct)
     assert result is not None
-    assert "floating loss" in result["violations"][0].lower()
+    assert "have lost 750.00" in result["violations"][0]
 
 
 def test_floating_loss_allows_within_limit():
@@ -99,7 +99,7 @@ def test_exposure_blocks_over_limit():
         limits, projected_exposure_lots=6.0,
     )
     assert result is not None
-    assert "exposure" in result["violations"][0].lower()
+    assert "would have 6 lots together" in result["violations"][0]
 
 
 def test_exposure_allows_within_limit():

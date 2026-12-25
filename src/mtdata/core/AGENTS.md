@@ -104,7 +104,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `output_serialization.py` | Turns answers into plain JSON values, once for CLI, MCP and Web API |
 | `../utils/minimal_output.py` | The same answer as text, with the same fields |
 | `../bootstrap/settings.py` | Environment/MT5 config loading |
-| `../shared/trade_limits.py` | The user's limits for orders, as one pydantic-settings model |
+| `../shared/trade_limits.py` | The user's limits for orders and their magic number, as one pydantic-settings model |
 | `../shared/constants.py` | SERVICE_NAME, TIMEFRAME_MAP, TIMEFRAME_SECONDS |
 | `../shared/schema.py` | Shared Pydantic schemas |
 | `schema_attach.py` | Schema attachment helpers |
