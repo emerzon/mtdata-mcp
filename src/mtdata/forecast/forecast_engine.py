@@ -515,11 +515,9 @@ def _coming_bars(
     )
 
 
-def _add_indicator_features(
-    df: pd.DataFrame, features: Optional[Dict[str, Any]], exog_used: Optional[np.ndarray]
-) -> List[str]:
-    """Add requested indicators to the bars, unless the caller supplies finished features."""
-    if exog_used is not None or not features:
+def _add_indicator_features(df: pd.DataFrame, features: Optional[Dict[str, Any]]) -> List[str]:
+    """Add requested indicators to the bars."""
+    if not features:
         return []
     try:
         return _forecast_preprocessing.add_indicator_features(df, features, parse_kv_or_json=_parse_kv_or_json)
@@ -532,20 +530,17 @@ def _prepare_feature_context(
     df: pd.DataFrame,
     features: Optional[Dict[str, Any]],
     indicator_columns: List[str],
-    exog_used: Optional[np.ndarray],
-    exog_future: Optional[np.ndarray],
     coming: List[float],
     target_series: pd.Series,
     dimred_method: Optional[str],
     dimred_params: Optional[Dict[str, Any]],
 ) -> Tuple[Optional[np.ndarray], Optional[np.ndarray], Dict[str, Any]]:
     """Prepare features of the past bars and of the ``coming`` ones, if requested."""
-    X = exog_used
-    future_exog = exog_future
+    X = future_exog = None
     feat_info: Dict[str, Any] = {}
-    if X is None and features:
+    if features:
         try:
-            X, built_future_exog, feat_info = _forecast_preprocessing.prepare_features(
+            X, future_exog, feat_info = _forecast_preprocessing.prepare_features(
                 df,
                 features,
                 coming,
@@ -558,16 +553,14 @@ def _prepare_feature_context(
                 reducer_factory=_forecast_preprocessing._create_dimred_reducer,
             )
         except UnknownFeatureColumnError as exc:
-            X, built_future_exog, feat_info = None, None, {
+            feat_info = {
                 "error": str(exc),
                 "error_code": exc.error_code,
                 **exc.details(),
             }
         except Exception as exc:
             logger.warning("Feature preparation failed: %s", exc)
-            X, built_future_exog, feat_info = None, None, {'error': f"feature_build_error: {str(exc)}"}
-        if future_exog is None:
-            future_exog = built_future_exog
+            feat_info = {'error': f"feature_build_error: {str(exc)}"}
     return X, future_exog, feat_info
 
 
@@ -587,8 +580,6 @@ def build_training_spec(
     dimred_method: Optional[str] = None,
     dimred_params: Optional[Dict[str, Any]] = None,
     target_spec: Optional[Dict[str, Any]] = None,
-    exog_used: Optional[np.ndarray] = None,
-    exog_future: Optional[np.ndarray] = None,
     prefetched_df: Optional[pd.DataFrame] = None,
     prefetched_base_col: Optional[str] = None,
     prefetched_denoise_spec: Optional[Any] = None,
@@ -637,7 +628,7 @@ def build_training_spec(
     )
     if p.get("seasonality") is None and "time" in df.columns:
         seasonality = default_seasonality(timeframe, df["time"])
-    indicator_columns = _add_indicator_features(df, features, exog_used)
+    indicator_columns = _add_indicator_features(df, features)
     target_series, _, base_col, target_info = _prepare_target_series_context(
         df=df,
         quantity_l=quantity_l,
@@ -655,8 +646,6 @@ def build_training_spec(
         df=df,
         features=features,
         indicator_columns=indicator_columns,
-        exog_used=exog_used,
-        exog_future=exog_future,
         coming=coming,
         target_series=target_series,
         dimred_method=dimred_method,
@@ -1621,8 +1610,6 @@ def forecast_engine(  # noqa: C901
     dimred_method: Optional[str] = None,
     dimred_params: Optional[Dict[str, Any]] = None,
     target_spec: Optional[Dict[str, Any]] = None,
-    exog_used: Optional[np.ndarray] = None,
-    exog_future: Optional[np.ndarray] = None,
     prefetched_df: Optional[pd.DataFrame] = None,
     prefetched_base_col: Optional[str] = None,
     prefetched_denoise_spec: Optional[Any] = None,
@@ -1728,7 +1715,7 @@ def forecast_engine(  # noqa: C901
         denoise_warnings = consume_denoise_warnings(df)
 
         try:
-            indicator_columns = _add_indicator_features(df, features, exog_used)
+            indicator_columns = _add_indicator_features(df, features)
         except ValueError as ex:
             return {"error": str(ex), "error_code": "feature_build_error"}
         # Prepare target series, honoring target_spec if provided
@@ -1760,13 +1747,10 @@ def forecast_engine(  # noqa: C901
         # Only a price has a present value.
         running_bar = None if custom_target else open_bar
 
-        # Prepare feature matrices if applicable (only if exog_used not provided).
         X, future_exog, feature_info = _prepare_feature_context(
             df=df,
             features=features,
             indicator_columns=indicator_columns,
-            exog_used=exog_used,
-            exog_future=exog_future,
             coming=coming,
             target_series=target_series,
             dimred_method=dimred_method,

@@ -229,11 +229,10 @@ def _season_lengths(given: Any) -> List[int]:
 
 def _settings_used(fitted: Any, params: Dict[str, Any]) -> Dict[str, Any]:
     """The given settings, and the season that the model really has, or 0 for none."""
-    internal_keys = {'symbol', 'timeframe', 'as_of', 'exog_used', 'exog_future', 'seasonality'}
     season = getattr(fitted.models[0], "season_length", 0)
     if isinstance(season, (list, tuple)) and len(season) == 1:
         season = season[0]
-    return {"seasonality": 0 if season == 1 else season, **{k: v for k, v in params.items() if k not in internal_keys}}
+    return {"seasonality": 0 if season == 1 else season, **{k: v for k, v in params.items() if k != "seasonality"}}
 
 
 class StatsForecastMethod(ForecastMethod):
@@ -280,8 +279,6 @@ class StatsForecastMethod(ForecastMethod):
         horizon: int,
         seasonality: int,
         params: Dict[str, Any],
-        *,
-        exog=None,
         **kwargs,
     ) -> TrainResult:
         try:
@@ -301,12 +298,8 @@ class StatsForecastMethod(ForecastMethod):
             raise RuntimeError(f"Failed to import statsforecast: {ex}") from ex
         from ..common import _create_training_dataframes
 
-        p = dict(params or {})
-        exog_used = exog if exog is not None else p.get("exog_used")
-        exog_future_arr = p.get("exog_future")
-
-        Y_df, X_df, _ = _create_training_dataframes(series.values, horizon, exog_used, exog_future_arr)
-        clean_params = _coerce_params(p)
+        Y_df, _, _ = _create_training_dataframes(series.values, horizon)
+        clean_params = _coerce_params(params)
         model = self._get_model(self._season(series.values, seasonality, clean_params), clean_params)
         if kwargs.get("quantity") == "return" and (meant := _FOR_RETURNS.get(type(model).__name__)):
             model = _model_class(meant)()
@@ -321,10 +314,7 @@ class StatsForecastMethod(ForecastMethod):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             sf = StatsForecast(models=[model], freq=1)
-            if X_df is not None:
-                sf.fit(Y_df, X_df=X_df)
-            else:
-                sf.fit(Y_df)
+            sf.fit(Y_df)
 
         artifact_bytes = self.serialize_artifact(sf)
         return TrainResult(
@@ -339,25 +329,10 @@ class StatsForecastMethod(ForecastMethod):
         horizon: int,
         seasonality: int,
         params: Dict[str, Any],
-        *,
-        exog_future=None,
         **kwargs,
     ) -> ForecastResult:
-        from ..common import (
-            _forecast_prediction_column,
-            _resolve_trained_forecast_frames,
-            edge_pad_to_length,
-        )
+        from ..common import _forecast_prediction_column, edge_pad_to_length
         from ..forecast_validation import forecast_interval_paths
-
-        p = dict(params or {})
-        _, _, Xf_df = _resolve_trained_forecast_frames(
-            series,
-            horizon,
-            p,
-            exog_future=exog_future,
-            **kwargs,
-        )
 
         level = None
         if (alpha := kwargs.get("ci_alpha")) is not None:
@@ -365,17 +340,16 @@ class StatsForecastMethod(ForecastMethod):
             level = [int(coverage) if coverage.is_integer() else coverage]
 
         sf = model  # deserialized StatsForecast object
-        features = {} if Xf_df is None else {"X_df": Xf_df}
         ci_values, metadata = None, {}
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             try:
-                Yf = sf.predict(h=int(horizon), level=level, **features)
+                Yf = sf.predict(h=int(horizon), level=level)
             except Exception:
                 if level is None:
                     raise
                 # Some models have no range, and others only for a horizon of exactly one season.
-                level, Yf = None, sf.predict(h=int(horizon), **features)
+                level, Yf = None, sf.predict(h=int(horizon))
                 metadata = {"ci_unavailable_reason": f"{type(sf.models[0]).__name__} of StatsForecast has no range here."}
 
         # unique_id may be in the index or a column depending on statsforecast version
@@ -395,7 +369,7 @@ class StatsForecastMethod(ForecastMethod):
 
         return ForecastResult(
             forecast=f_vals, ci_values=ci_values,
-            params_used=_settings_used(sf, _coerce_params(p)),
+            params_used=_settings_used(sf, _coerce_params(params)),
             metadata=metadata,
         )
 

@@ -330,9 +330,9 @@ class ARIMAMethod(ETSArimaMethod):
         exog_future: Optional[pd.DataFrame] = None,
         **kwargs
     ) -> ForecastResult:
-        return self._forecast_sarimax(series, horizon, seasonality, params, seasonal=False, exog_future=exog_future, **kwargs)
+        return self._forecast_sarimax(series, horizon, seasonality, params, seasonal=False, **kwargs)
 
-    def _forecast_sarimax(self, series, horizon, seasonality, params, seasonal, exog_future=None, **kwargs):
+    def _forecast_sarimax(self, series, horizon, seasonality, params, seasonal, **kwargs):
         if not _SM_SARIMAX_AVAILABLE:
             raise RuntimeError("SARIMAX requires statsmodels")
 
@@ -348,37 +348,12 @@ class ARIMAMethod(ETSArimaMethod):
         if np.ptp(vals) == 0:  # Without any move, the search for weights fails.
             return ForecastResult(forecast=np.full(int(horizon), vals[-1]), params_used=params_used)
 
-        exog_used = kwargs.get('exog_used')
-        if exog_used is None:
-            exog_used = params.get('exog_used')
-        exog_future_arr = kwargs.get('exog_future')  # This might come from kwargs or explicit arg
-        if exog_future_arr is None:
-            exog_future_arr = params.get('exog_future')
-        
-        # The interface defines exog_future as Optional[pd.DataFrame], but some
-        # call sites still pass numpy arrays, so handle both.
-        
-        exog_u = exog_used
-        exog_f = exog_future_arr if exog_future_arr is not None else exog_future
-        
-        if isinstance(exog_u, pd.DataFrame):
-            exog_u = exog_u.values
-        if isinstance(exog_f, pd.DataFrame):
-            exog_f = exog_f.values
-
         # Counted in typical moves from the average, the model is the same but the search
         # for its weights ends. With raw prices, one fit in six gave up. The averages have
         # to stay if neither differences nor a constant can stand for them.
         centred = bool(order[1] or seasonal_order[1] or 'c' in str(trend))
         unit = _typical_size(np.diff(vals)) if vals.size > 1 else 1.0
         level = float(np.mean(vals)) if centred else 0.0
-        if exog_u is not None:
-            exog_u = np.asarray(exog_u, dtype=float)
-            exog_units = np.array([_typical_size(column) for column in exog_u.T])
-            exog_levels = exog_u.mean(axis=0) if centred else 0.0
-            exog_u = (exog_u - exog_levels) / exog_units
-            if exog_f is not None:
-                exog_f = (np.asarray(exog_f, dtype=float) - exog_levels) / exog_units
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
@@ -389,7 +364,6 @@ class ARIMAMethod(ETSArimaMethod):
                 trend=str(trend),
                 enforce_stationarity=True,
                 enforce_invertibility=True,
-                exog=exog_u,
                 concentrate_scale=True,
             )
             # ARIMA(0,1,0), which repeats the last price, has no weights to search for.
@@ -402,15 +376,9 @@ class ARIMAMethod(ETSArimaMethod):
                     f"{self.name.upper()} maximum-likelihood fit did not converge; "
                     "adjust the order or use a more stable forecast method."
                 )
-            
-            if exog_f is not None:
-                pred = res.get_forecast(steps=int(horizon), exog=exog_f)
-            else:
-                pred = res.get_forecast(steps=int(horizon))
-                
-        pm = pred.predicted_mean
-        f_vals = np.asarray(pm, dtype=float) * unit + level
-        
+            pred = res.get_forecast(steps=int(horizon))
+
+        f_vals = np.asarray(pred.predicted_mean, dtype=float) * unit + level
         bounds, metadata = None, {}
         if kwargs.get("ci_alpha") is not None:
             try:
@@ -418,9 +386,6 @@ class ARIMAMethod(ETSArimaMethod):
             except Exception as exc:
                 metadata = {"ci_unavailable_reason": f"{self.name} could not compute a range: {exc}"}
 
-        if exog_u is not None:
-            params_used["exog"] = {"n_features": int(exog_u.shape[1])}
-            
         return ForecastResult(forecast=f_vals, ci_values=bounds, params_used=params_used, metadata=metadata)
 
 @ForecastRegistry.register("sarima")
@@ -456,6 +421,6 @@ class SARIMAMethod(ARIMAMethod):
         exog_future: Optional[pd.DataFrame] = None,
         **kwargs
     ) -> ForecastResult:
-        return self._forecast_sarimax(series, horizon, seasonality, params, seasonal=True, exog_future=exog_future, **kwargs)
+        return self._forecast_sarimax(series, horizon, seasonality, params, seasonal=True, **kwargs)
 
 

@@ -363,9 +363,6 @@ class ForecastMethod(ABC):
             for key, value in kwargs.items()
             if key in ("timeframe", "quantity")
         }
-        exog = kwargs.get("exog_used")
-        if exog is None:
-            exog = (params or {}).get("exog_used")
         live_artifact: list[Any] = []
         original_serialize = self.serialize_artifact
 
@@ -383,7 +380,7 @@ class ForecastMethod(ABC):
                 horizon,
                 seasonality,
                 params,
-                exog=exog,
+                exog=kwargs.get("exog_used"),
                 **train_kwargs,
             )
         finally:

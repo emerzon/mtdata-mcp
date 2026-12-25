@@ -48,7 +48,7 @@ def test_mlforecast_forecast_raises_runtime_on_import_error(monkeypatch):
         _DummyMLMethod().forecast(pd.Series([1.0, 2.0, 3.0]), horizon=1, seasonality=0, params={})
 
 
-def test_mlforecast_forecast_with_default_lags_exog_and_internal_param_filter(monkeypatch):
+def test_mlforecast_forecast_with_default_lags_and_exog(monkeypatch):
     calls = {}
 
     class FakeMLForecast:
@@ -76,12 +76,7 @@ def test_mlforecast_forecast_with_default_lags_exog_and_internal_param_filter(mo
         pd.Series([1.0, 2.0, 3.0, 4.0, 5.0, 6.0]),
         horizon=3,
         seasonality=5,
-        params={
-            "symbol": "EURUSD",
-            "timeframe": "H1",
-            "as_of": "2024-01-01",
-            "custom": 7,
-        },
+        params={"custom": 7},
         exog_future=exog_future,
         exog_used=exog_used,
     )
@@ -373,6 +368,14 @@ def test_lightgbm_prints_only_on_request(capfd, verbosity):
         params["verbosity"] = verbosity
     mlm.GenericMLForecastMethod().forecast(_walk(), 2, 24, params)
     assert ("[LightGBM]" in capfd.readouterr().out) is (verbosity is not None)
+
+
+@pytest.mark.parametrize("module, setting", [
+    ("lightgbm.sklearn", {"verbosity": -1}), ("xgboost.sklearn", {"verbosity": 0}), ("catboost.core", {"verbose": False}),
+    ("sklearn.ensemble._forest", {}),
+])
+def test_libraries_that_print_are_asked_not_to(module, setting):
+    assert mlm._quiet(type("Model", (), {"__module__": module})) == setting
 
 
 @pytest.mark.parametrize("name", ["forecast_mlf_rf", "forecast_mlf_lightgbm"])

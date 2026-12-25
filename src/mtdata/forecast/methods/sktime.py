@@ -127,38 +127,8 @@ def _suited_to(y: pd.Series, estimator: Any, params: Dict[str, Any], quantity: A
 
 def _settings_used(estimator: Any, params: Dict[str, Any]) -> Dict[str, Any]:
     """The given settings, and the season that the estimator really has, or 0 for none."""
-    internal_keys = {"exog_used", "exog_future"}
     season = getattr(estimator, "sp", None) or 0
-    given = {name: value for name, value in params.items() if name not in internal_keys}
-    return {**given, "seasonality": 0 if season == 1 else season}
-
-
-def _align_sktime_future_exog(y: pd.Series, X_future: Any, horizon: int) -> Any:
-    if not isinstance(X_future, np.ndarray):
-        return X_future
-    if isinstance(y.index, pd.RangeIndex):
-        start = y.index[-1] + 1
-        return pd.DataFrame(X_future, index=pd.RangeIndex(start, start + horizon))
-    if isinstance(y.index, pd.DatetimeIndex):
-        freq = y.index.freq or pd.infer_freq(y.index)
-        if freq is not None:
-            try:
-                offset = pd.tseries.frequencies.to_offset(freq)
-                start = y.index[-1] + offset
-                idx = pd.date_range(start=start, periods=horizon, freq=offset)
-                return pd.DataFrame(X_future, index=idx)
-            except Exception:
-                return X_future
-    if isinstance(y.index, pd.PeriodIndex):
-        try:
-            freq = y.index.freq
-            if freq is not None:
-                start = y.index[-1] + 1
-                idx = pd.period_range(start=start, periods=horizon, freq=freq)
-                return pd.DataFrame(X_future, index=idx)
-        except Exception:
-            return X_future
-    return X_future
+    return {**params, "seasonality": 0 if season == 1 else season}
 
 
 class SktimeMethod(ForecastMethod):
@@ -201,40 +171,23 @@ class SktimeMethod(ForecastMethod):
         horizon: int,
         seasonality: int,
         params: Dict[str, Any],
-        *,
-        exog=None,
         **kwargs,
     ) -> TrainResult:
         if not _HAS_SKTIME:
             raise RuntimeError(_SKTIME_IMPORT_ERROR)
 
-        y = series.copy()
-        if not isinstance(y.index, pd.RangeIndex) and getattr(y.index, "freq", None) is None:
-            try:
-                y.index.freq = pd.infer_freq(y.index)
-            except Exception:
-                pass
-        if not isinstance(y.index, pd.RangeIndex) and getattr(y.index, "freq", None) is None:
-            y = y.reset_index(drop=True)
-
+        y = series.reset_index(drop=True)
         chosen = str(params.get("estimator") or getattr(self, "CAPABILITY_SELECTOR_VALUE", None) or "")
         longest = LONGEST_FITTED_SEASON if chosen.rsplit(".", 1)[-1] in _FITS_EVERY_SEASON_BAR else None
         estimator = self._get_estimator(season_in_use(params, y.to_numpy(), seasonality, longest=longest), params)
         estimator = _suited_to(y, estimator, params, kwargs.get("quantity"))
-
-        X = exog if exog is not None else params.get('exog_used')
-        if isinstance(X, np.ndarray):
-            X = pd.DataFrame(X, index=y.index)
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             fit_kwargs: Dict[str, Any] = {}
             if _requires_fh_in_fit(estimator):
                 fit_kwargs["fh"] = np.arange(1, int(horizon) + 1)
-            if X is not None:
-                estimator.fit(y, X=X, **fit_kwargs)
-            else:
-                estimator.fit(y, **fit_kwargs)
+            estimator.fit(y, **fit_kwargs)
 
         artifact_bytes = self.serialize_artifact(estimator)
         return TrainResult(artifact_bytes=artifact_bytes, params_used=_settings_used(estimator, params))
@@ -246,36 +199,16 @@ class SktimeMethod(ForecastMethod):
         horizon: int,
         seasonality: int,
         params: Dict[str, Any],
-        *,
-        exog_future=None,
         **kwargs,
     ) -> ForecastResult:
         if not _HAS_SKTIME:
             raise RuntimeError(_SKTIME_IMPORT_ERROR)
 
         estimator = model  # deserialized sktime estimator
-        y = series.copy()
-        if not isinstance(y.index, pd.RangeIndex) and getattr(y.index, "freq", None) is None:
-            try:
-                y.index.freq = pd.infer_freq(y.index)
-            except Exception:
-                pass
-        if not isinstance(y.index, pd.RangeIndex) and getattr(y.index, "freq", None) is None:
-            y = y.reset_index(drop=True)
-
         fh = np.arange(1, horizon + 1)
-
-        X_future = kwargs.get('exog_future')
-        if X_future is None:
-            X_future = exog_future if exog_future is not None else params.get('exog_future')
-        X_future = _align_sktime_future_exog(y, X_future, int(horizon))
-
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            if X_future is not None:
-                y_pred = estimator.predict(fh=fh, X=X_future)
-            else:
-                y_pred = estimator.predict(fh=fh)
+            y_pred = estimator.predict(fh=fh)
 
         from ..forecast_validation import finite_forecast_array
 
@@ -295,7 +228,7 @@ class SktimeMethod(ForecastMethod):
         if kwargs.get("ci_alpha") is not None:
             coverage = 1.0 - kwargs["ci_alpha"]
             try:
-                intervals = estimator.predict_interval(fh=fh, X=X_future, coverage=coverage)
+                intervals = estimator.predict_interval(fh=fh, coverage=coverage)
                 ci_values = _sktime_bounds(intervals, y_pred, f_vals, coverage)
             except Exception as exc:
                 metadata = {"ci_unavailable_reason": f"{type(estimator).__name__} could not compute a range: {exc}"}

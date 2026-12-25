@@ -83,8 +83,9 @@ def _model_class(model: Any) -> type:
 
 
 def _quiet(model_cls: type) -> Dict[str, Any]:
-    """LightGBM prints several lines for every fit without this setting, which its signature does not name."""
-    return {"verbosity": -1} if model_cls.__module__.startswith("lightgbm") else {}
+    """Settings without which some libraries print several lines for every fit. Not every signature names them."""
+    quiet = {"lightgbm": {"verbosity": -1}, "xgboost": {"verbosity": 0}, "catboost": {"verbose": False}}
+    return quiet.get(model_cls.__module__.partition(".")[0], {})
 
 
 def _model_settings(model_cls: type) -> List[str]:
@@ -150,8 +151,7 @@ def _differences(params: Dict[str, Any], series: pd.Series, horizon: int, quanti
 
 def _settings_used(model: Any, params: Dict[str, Any]) -> Dict[str, Any]:
     """The given settings, with the lags and the differences that the model really has."""
-    internal_keys = {'symbol', 'timeframe', 'as_of', 'exog_used', 'exog_future'}
-    used = {name: value for name, value in params.items() if name not in internal_keys}
+    used = dict(params)
     if (series := getattr(model, "ts", None)) is not None:
         taken = [type(transform).__name__ == "Differences" for transform in series.target_transforms or ()]
         used |= {"lags": list(series.lags), "differences": int(any(taken))}
@@ -218,13 +218,9 @@ class MLForecastMethod(ForecastMethod):
         from ..common import _create_training_dataframes
 
         p = dict(params or {})
-        exog_used = exog if exog is not None else p.get("exog_used")
-
         # Future covariates are prediction inputs, not training inputs. Stored
         # artifacts and async jobs must be trainable from historical inputs alone.
-        Y_df, X_df, _ = _create_training_dataframes(
-            series.values, horizon, exog_used
-        )
+        Y_df, X_df, _ = _create_training_dataframes(series.values, horizon, exog)
 
         model = self._get_model(p)
         lags = _lags(p, season_in_use(p, series.values, seasonality))
@@ -273,28 +269,17 @@ class MLForecastMethod(ForecastMethod):
         exog_future=None,
         **kwargs,
     ) -> ForecastResult:
-        from ..common import _extract_forecast_values, _resolve_trained_forecast_frames
+        from ..common import _create_training_dataframes, _extract_forecast_values
 
         p = dict(params or {})
         historical_exog = kwargs.get("exog_used")
-        if historical_exog is None:
-            historical_exog = p.get("exog_used")
-        future_exog = kwargs.get("exog_future")
-        if future_exog is None:
-            future_exog = exog_future if exog_future is not None else p.get("exog_future")
-        if (historical_exog is None) != (future_exog is None):
+        if (historical_exog is None) != (exog_future is None):
             raise ValueError(
                 "Exogenous feature mismatch: historical exog "
                 f"{'absent' if historical_exog is None else 'present'} but future exog "
-                f"{'absent' if future_exog is None else 'present'}"
+                f"{'absent' if exog_future is None else 'present'}"
             )
-        Y_df, X_df, Xf_df = _resolve_trained_forecast_frames(
-            series,
-            horizon,
-            p,
-            exog_future=exog_future,
-            **kwargs,
-        )
+        Y_df, X_df, Xf_df = _create_training_dataframes(series.values, horizon, historical_exog, exog_future)
 
         mlf = model  # deserialized MLForecast object
         predict_kwargs = {

@@ -155,7 +155,7 @@ def test_arima_uses_a_fixed_order_by_default():
     assert result.params_used == {"order": (1, 1, 1), "seasonal_order": (0, 0, 0, 0), "trend": "n"}
 
 
-def test_arima_builds_orders_ci_and_exog_metadata(monkeypatch):
+def test_arima_builds_orders_and_ci(monkeypatch):
     calls = {}
 
     class FakePred:
@@ -166,8 +166,8 @@ def test_arima_builds_orders_ci_and_exog_metadata(monkeypatch):
             return pd.DataFrame({"lower": [29.0, 30.0], "upper": [31.0, 32.0]})
 
     class FakeRes:
-        def get_forecast(self, steps, exog=None):
-            calls["forecast"] = {"steps": steps, "exog": exog}
+        def get_forecast(self, steps):
+            calls["forecast"] = {"steps": steps}
             return FakePred()
 
     class FakeSarimax:
@@ -183,15 +183,11 @@ def test_arima_builds_orders_ci_and_exog_metadata(monkeypatch):
     monkeypatch.setattr(ea, "_SM_SARIMAX_AVAILABLE", True)
     monkeypatch.setattr(ea, "_SARIMAX", FakeSarimax)
 
-    exog_used = pd.DataFrame({"x1": [1.0, 2.0, 3.0], "x2": [4.0, 5.0, 6.0]})
-    exog_future = pd.DataFrame({"x1": [7.0, 8.0], "x2": [9.0, 10.0]})
     out = ea.ARIMAMethod().forecast(
         pd.Series([10.0, 11.0, 12.0]),
         horizon=2,
         seasonality=12,
         params={"p": 2, "d": 0, "q": 1, "trend": "n"},
-        exog_future=exog_future,
-        exog_used=exog_used,
         ci_alpha=0.1,
     )
 
@@ -203,14 +199,11 @@ def test_arima_builds_orders_ci_and_exog_metadata(monkeypatch):
         "order": (2, 0, 1),
         "seasonal_order": (0, 0, 0, 0),
         "trend": "n",
-        "exog": {"n_features": 2},
     }
     assert tuple(calls["init"]["order"]) == (2, 0, 1)
     assert tuple(calls["init"]["seasonal_order"]) == (0, 0, 0, 0)
-    assert isinstance(calls["init"]["exog"], np.ndarray)
     assert calls["fit"] == {"method": "lbfgs", "disp": False, "maxiter": 100}
-    assert calls["forecast"]["steps"] == 2
-    assert isinstance(calls["forecast"]["exog"], np.ndarray)
+    assert calls["forecast"] == {"steps": 2}
     assert calls["ci_alpha"] == 0.1
 
 
@@ -251,7 +244,7 @@ def test_arima_conf_int_errors_are_reported_in_metadata(monkeypatch):
             raise RuntimeError("no ci")
 
     class FakeRes:
-        def get_forecast(self, steps, exog=None):
+        def get_forecast(self, steps):
             return FakePred()
 
     class FakeSarimax:
@@ -321,18 +314,3 @@ def test_arima_adds_a_constant_only_without_differences(params, trend):
 
 def test_seasonal_differences_need_no_constant_either():
     assert ea.SARIMAMethod().forecast(_prices(100), 2, 6, {"d": 0, "D": 1}).params_used["trend"] == "n"
-
-
-def test_arima_does_not_depend_on_the_size_of_its_inputs():
-    rng = np.random.default_rng(4)
-    volume = rng.normal(5.0, 1.0, 205)
-    prices = pd.Series(1.1 + 0.002 * volume[:200] + rng.normal(0, 0.0001, 200))
-    paths = [
-        ea.ARIMAMethod().forecast(
-            prices, 5, 0, {"p": 0, "d": 0, "q": 0}, exog_used=volume[:200, None] * factor,
-            exog_future=volume[200:, None] * factor,
-        ).forecast
-        for factor in (1.0, 1e6)
-    ]
-    assert paths[0] == pytest.approx(paths[1])
-    assert paths[0] == pytest.approx(1.1 + 0.002 * volume[200:], abs=0.0005)

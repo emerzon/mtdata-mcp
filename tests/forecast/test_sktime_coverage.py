@@ -227,23 +227,6 @@ class TestSktimeMethodForecast:
         res = m.forecast(s, horizon=5, seasonality=1, params={})
         assert res.forecast is not None
 
-    def test_forecast_with_exog(self):
-        s = _series()
-        X = np.random.rand(100, 2)
-        X_fut = np.random.rand(5, 2)
-        m = GenericSktimeMethod()
-        res = m.forecast(s, horizon=5, seasonality=1, params={}, exog_used=X, exog_future=X_fut)
-        assert res.forecast is not None
-
-    def test_forecast_exog_in_params(self):
-        s = _series()
-        m = GenericSktimeMethod()
-        res = m.forecast(s, horizon=5, seasonality=1, params={
-            "exog_used": np.random.rand(100, 2),
-            "exog_future": np.random.rand(5, 2),
-        })
-        assert res.forecast is not None
-
     def test_forecast_dataframe_output(self):
         """When estimator.predict returns DataFrame."""
         orig_predict = _FakeThetaForecaster.predict
@@ -346,13 +329,6 @@ class TestSktimeMethodForecast:
         assert res.params_used == {"seasonality": 12, "some_key": "val"}
         line = pd.Series(np.arange(100.0))
         assert m.forecast(line, horizon=5, seasonality=12, params={}).params_used == {"seasonality": 0}
-
-    def test_exog_future_as_dataframe(self):
-        s = _series()
-        m = GenericSktimeMethod()
-        X_fut = pd.DataFrame(np.random.rand(5, 2), columns=["a", "b"])
-        res = m.forecast(s, horizon=5, seasonality=1, params={}, exog_future=X_fut)
-        assert res.forecast is not None
 
 
 # ===========================================================================
