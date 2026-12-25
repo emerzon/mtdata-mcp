@@ -34,10 +34,9 @@ IDEMPOTENCY_KEY_DESCRIPTION = (
     "same key sends again. A key belongs to one account. Previews ignore it."
 )
 HISTORY_MAGIC_NUMBER_DESCRIPTION = (
-    "Strategy magic filter. Deal history and journal analysis attribute every "
-    "position leg to the earliest opening deal available in the requested window, "
-    "so a manual exit retains its originating strategy. Order history filters each "
-    "order's own MT5 magic. Zero is valid; omit for all strategies."
+    "Only trades of one strategy, by its magic number. A deal counts for the strategy that opened its position, also if "
+    "somebody closed it by hand or if it was opened before the period. Orders count by their own number. Zero stands for "
+    "trades by hand; leave it out for all."
 )
 
 

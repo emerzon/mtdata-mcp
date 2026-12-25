@@ -33,7 +33,7 @@ def test_a_ticket_is_found_whatever_its_age(broker, old):
         assert "period_start" not in answer
         (row,) = history(history_kind=kind, order_ticket=exit_.order)["items"]
         assert row[number] == tickets[1]
-    assert broker.lookups == [ticket, exit_.order, ticket, exit_.order]  # without reading any other trade
+    assert set(broker.lookups) == {ticket, exit_.order}  # without reading any other trade
     (row,) = history(deal_ticket=exit_.ticket)["items"]
     assert row["position_ticket"] == ticket
 

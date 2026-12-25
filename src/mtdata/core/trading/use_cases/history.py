@@ -38,7 +38,11 @@ from mtdata.utils.mt5_enums import (
     mt5_enum_code,
     trade_direction,
 )
-from mtdata.utils.time import _format_datetime_second_explicit, format_epoch_utc
+from mtdata.utils.time import (
+    _format_datetime_second_explicit,
+    as_utc,
+    format_epoch_utc,
+)
 from mtdata.utils.utils import _normalize_limit
 
 _DEFAULT_TRADE_HISTORY_LOOKBACK_DAYS = 7
@@ -65,6 +69,7 @@ _ENUM_COLUMNS = {
     ),
 }
 _FUTURE_DEAL_SECONDS = 300.0  # Deals that are further ahead of the present have a wrong time.
+_MOST_LOOK_UPS = 50  # Positions that are looked up one by one. For more of them, the whole history is read once.
 _TRIGGER_TAG = re.compile(r"\[(sl|tp)\s+([+-]?\d+(?:\.\d+)?)\]", re.IGNORECASE)
 
 
@@ -114,10 +119,10 @@ def _attribute_deal_magic(
     """Attribute deals to the position origin observed by the time of the fill.
 
     MT5 stamps each deal independently, so a manual exit commonly has magic
-    zero even when the position was opened by an EA. When the opening deal is
-    present in the requested history window, subsequent exits inherit its magic
-    for strategy filtering. A reversal realizes the old position and establishes
-    a new origin for subsequent deals under the same MT5 position identifier.
+    zero even when the position was opened by an EA. Exits inherit the magic of
+    the opening deal for strategy filtering. A reversal realizes the old position
+    and establishes a new origin for subsequent deals under the same MT5 position
+    identifier.
     """
     if "magic" not in df.columns:
         return
@@ -310,6 +315,7 @@ class PastTrades:
     """Past deals or orders that match a request, the oldest first."""
 
     rows: Any  # A DataFrame. "at" has the time as UTC epoch seconds, undated rows come last.
+    others: Any  # Deals of the same positions that do not match, up to the end of the period.
     period: TradePeriod
     message: Optional[str] = None  # why there are none
 
@@ -323,8 +329,6 @@ def read_past_trades(
     Without a period, MetaTrader is asked for the ticket of a position or order itself, however old it is. It cannot
     look up deals, so these are searched in all of the history if the last days have none.
     """
-    import pandas as pd
-
     try:
         gateway.ensure_connection()
     except MT5ConnectionError as exc:
@@ -342,10 +346,11 @@ def read_past_trades(
             rows = _ask_terminal(gateway, request.history_kind, **selector)
         else:
             rows = _ask_terminal(gateway, request.history_kind, *period.epochs)
-        frame = _matching(_trade_rows_to_dataframe(rows, pd_module=pd, deals=request.history_kind == "deals"), request, gateway)
-        if len(frame):
-            return PastTrades(frame, period)
-    return PastTrades(frame, period, _nothing_found(request, period))
+        read = _past_deals if request.history_kind == "deals" else _past_orders
+        frame = read(rows, request, gateway, period)
+        if frame is not None and frame["matches"].any():
+            return PastTrades(frame[frame["matches"]], frame[~frame["matches"]], period)
+    return PastTrades(None, None, period, _nothing_found(request, period))
 
 
 def _ticket_selector(request: TradeHistoryRequest) -> Optional[Dict[str, int]]:
@@ -376,39 +381,104 @@ def _ask_terminal(gateway: Any, kind: str, *window: float, **selector: int) -> L
     return list(rows)
 
 
-def _matching(frame: Any, request: TradeHistoryRequest, gateway: Any) -> Any:
-    """The rows that match a request, described and in the order of their time."""
+def _past_orders(rows: List[Any], request: TradeHistoryRequest, gateway: Any, _period: TradePeriod) -> Any:
     import pandas as pd
 
-    deals = request.history_kind == "deals"
-    if request.symbol:
-        names = frame["symbol"].astype(str).str.upper() if "symbol" in frame.columns else None
-        frame = frame.iloc[0:0] if names is None else frame.loc[names == str(request.symbol).upper()]
-    frame = _with_ticket(frame, "position_id", request.position_ticket)
+    frame = _frame_of(rows, request, gateway)
+    if frame is None:
+        return None
+    frame["matches"] = (
+        _has_ticket(frame, "magic", request.magic) & _has_ticket(frame, "ticket", request.order_ticket)
+        & _is_on_side(frame, request)
+    )
+    frame["at"] = _show_times(frame, "time_setup", "time")
+    _show_times(frame, "time_done")
+    _backfill_filled_order_price_open(frame, pd)
+    return _in_order(frame)
+
+
+def _past_deals(rows: List[Any], request: TradeHistoryRequest, gateway: Any, period: TradePeriod) -> Any:
+    """Deals of the period, and those of the same positions before it: their costs and their strategy count."""
+    import pandas as pd
+
+    frame = _frame_of(rows, request, gateway)
+    if frame is None:
+        return None
+    frame["matches"] = (
+        _has_ticket(frame, "ticket", request.deal_ticket) & _has_ticket(frame, "order", request.order_ticket)
+        & _is_on_side(frame, request)
+    )
+    unopened = _positions_without_opening(frame if request.magic is not None else frame[frame["matches"]], frame)
+    earlier = _frame_of(_deals_of_positions(gateway, unopened, period), request, gateway) if unopened else None
+    if earlier is not None:
+        known = {_coerce_history_identifier(ticket) for ticket in frame["ticket"]}
+        earlier = earlier.loc[[_coerce_history_identifier(ticket) not in known for ticket in earlier["ticket"]]]
+        if len(earlier):
+            frame = pd.concat([frame, earlier.assign(matches=False)], ignore_index=True)
+    _attribute_deal_magic(frame, pd_module=pd)
+    frame["matches"] &= _has_ticket(frame, "attributed_magic", request.magic)
+    frame["at"] = _show_times(frame, "time")
+    _mark_future_deals(frame)
+    triggers = [_exit_trigger(row) for row in frame.to_dict(orient="records")]
+    for position, column in enumerate(("exit_trigger", "exit_trigger_price", "exit_trigger_source")):
+        frame[column] = pd.Series([trigger[position] for trigger in triggers], index=frame.index, dtype=object)
+    return _in_order(frame)
+
+
+def _frame_of(rows: List[Any], request: TradeHistoryRequest, gateway: Any) -> Any:
+    """The rows of the symbol and position that a request names, with labels for MetaTrader's numbers. None if none are left."""
+    import pandas as pd
+
+    frame = _trade_rows_to_dataframe(rows, pd_module=pd, deals=request.history_kind == "deals")
     if not len(frame):
-        return frame
+        return None
+    keep = _has_ticket(frame, "position_id", request.position_ticket)
+    if request.symbol:
+        names = frame["symbol"] if "symbol" in frame.columns else [None] * len(frame)
+        keep &= pd.Series([str(name).upper() == request.symbol.upper() for name in names], index=frame.index)
+    frame = frame[keep].reset_index(drop=True)
+    if not len(frame):
+        return None
     for column, prefix in _ENUM_COLUMNS[request.history_kind]:
         _decode_enum_column(frame, column, prefix, gateway)
-    if deals:
-        _attribute_deal_magic(frame, pd_module=pd)
-    if request.magic is not None:
-        magic = "attributed_magic" if deals else "magic"
-        frame = _with_ticket(frame, magic, request.magic)
-    frame = _with_ticket(frame, "ticket", request.deal_ticket)
-    frame = _with_ticket(frame, "order" if deals else "ticket", request.order_ticket)
-    frame = frame.loc[_on_side(frame, request)].copy()
-    if not len(frame):
-        return frame
-    if deals:
-        frame["at"] = _show_times(frame, "time")
-        _mark_future_deals(frame)
-        triggers = [_exit_trigger(row) for row in frame.to_dict(orient="records")]
-        for position, column in enumerate(("exit_trigger", "exit_trigger_price", "exit_trigger_source")):
-            frame[column] = pd.Series([trigger[position] for trigger in triggers], index=frame.index, dtype=object)
-    else:
-        frame["at"] = _show_times(frame, "time_setup", "time")
-        _show_times(frame, "time_done")
-        _backfill_filled_order_price_open(frame)
+    return frame
+
+
+def _positions_without_opening(wanted: Any, frame: Any) -> List[int]:
+    """Positions with a closing deal, but without the deal that opened them. Its order has the number of the position."""
+    def read(rows: Any) -> List[tuple[Optional[int], Optional[int], Optional[str]]]:
+        return [
+            (_ticket_of(row, "position_id"), _ticket_of(row, "order"), validation._trade_history_action(row, history_kind="deals"))
+            for row in rows.to_dict(orient="records")
+        ]
+
+    opened = {position for position, order, action in read(frame) if action == "open" and order == position}
+    closed = [position for position, _order, action in read(wanted) if action in ("close", "close_by", "reverse")]
+    return [position for position in dict.fromkeys(closed) if position is not None and position not in opened]
+
+
+def _ticket_of(row: Dict[str, Any], name: str) -> Optional[int]:
+    return validation._safe_int_ticket(row.get(name))
+
+
+def _deals_of_positions(gateway: Any, positions: List[int], period: TradePeriod) -> List[Any]:
+    """All deals of some positions up to the end of the period. Without an answer, their costs stay unknown."""
+    try:
+        if len(positions) <= _MOST_LOOK_UPS:
+            rows = [row for position in positions for row in _ask_terminal(gateway, "deals", position=position)]
+        else:
+            wanted = set(positions)
+            rows = [
+                row for row in _ask_terminal(gateway, "deals", as_utc(_BEFORE_ALL_TRADES).timestamp(), period.epochs[1])
+                if validation._safe_int_ticket(getattr(row, "position_id", None)) in wanted
+            ]
+    except EndCall:
+        return []
+    end = period.epochs[1]
+    return [row for row in rows if (getattr(row, "time", None) or 0) <= end]
+
+
+def _in_order(frame: Any) -> Any:
     # Keep undated rows last. A cursor cannot name NaN, so they get a finite time outside of the calendar.
     frame["__milliseconds"] = (frame["at"] * 1000.0).round().fillna(_UNDATED)
     frame["__ticket"] = [_coerce_history_identifier(value) or 0 for value in frame.get("ticket", [0] * len(frame))]
@@ -418,12 +488,12 @@ def _matching(frame: Any, request: TradeHistoryRequest, gateway: Any) -> Any:
 _UNDATED = 253402300800000.0
 
 
-def _with_ticket(frame: Any, column: str, wanted: Optional[int]) -> Any:
-    if wanted is None:
-        return frame
-    if column not in frame.columns:
-        return frame.iloc[0:0]
-    return frame.loc[[_coerce_history_identifier(value) == wanted for value in frame[column]]]
+def _has_ticket(frame: Any, column: str, wanted: Optional[int]) -> Any:
+    """Which rows have a number in a column. All, if none is wanted."""
+    import pandas as pd
+
+    values = frame[column] if column in frame.columns else [None] * len(frame)
+    return pd.Series([wanted is None or _coerce_history_identifier(value) == wanted for value in values], index=frame.index)
 
 
 def _decode_enum_column(frame: Any, column: str, prefix: str, gateway: Any) -> None:
@@ -441,19 +511,23 @@ def _decode_enum_column(frame: Any, column: str, prefix: str, gateway: Any) -> N
     frame[column] = labels.where(labels.notna(), raw)
 
 
-def _on_side(frame: Any, request: TradeHistoryRequest) -> Any:
+def _is_on_side(frame: Any, request: TradeHistoryRequest) -> Any:
     """Which rows match the side: long and short of the position, or buy and sell of the deal or order."""
-    if request.side is None:
-        return [True] * len(frame)
-    if request.side in {"LONG", "SHORT"}:
-        return [
+    import pandas as pd
+
+    side, orders = request.side, request.history_kind == "orders"
+    if side is None:
+        found = [True] * len(frame)
+    elif side in {"LONG", "SHORT"}:
+        found = [
             validation._trade_history_position_side(
                 row, action=validation._trade_history_action(row, history_kind="deals"), history_kind="deals",
-            ) == request.side.lower()
+            ) == side.lower()
             for row in frame.to_dict(orient="records")
         ]
-    orders = request.history_kind == "orders"
-    return [trade_direction(value, orders=orders) == request.side for value in frame.get("type", [None] * len(frame))]
+    else:
+        found = [trade_direction(value, orders=orders) == side for value in frame.get("type", [None] * len(frame))]
+    return pd.Series(found, index=frame.index)
 
 
 def _show_times(frame: Any, column: str, *fallback: str) -> Any:
@@ -493,9 +567,7 @@ def _exit_trigger(row: Dict[str, Any]) -> tuple[Optional[str], Optional[float], 
     return (named, price, "comment_tag") if tag else (None, None, None)
 
 
-def _backfill_filled_order_price_open(frame: Any) -> None:
-    import pandas as pd
-
+def _backfill_filled_order_price_open(frame: Any, pd: Any) -> None:
     if not {"price_open", "price_current", "state"}.issubset(frame.columns):
         return
     opened = pd.to_numeric(frame["price_open"], errors="coerce")
@@ -679,7 +751,7 @@ def _page(past: PastTrades, request: TradeHistoryRequest, state: Optional[Dict[s
 
 def trade_records(frame: Any, *, kind: str, gateway: Any) -> List[Dict[str, Any]]:
     """The rows as dicts, with None for what is missing or not finite."""
-    frame = frame.drop(columns=["__milliseconds", "__ticket"], errors="ignore").astype(object)
+    frame = frame.drop(columns=["__milliseconds", "__ticket", "matches"], errors="ignore").astype(object)
     frame = frame.mask(frame.map(lambda value: isinstance(value, float) and math.isinf(value)), None)
     records = frame.where(frame.notna(), None).to_dict(orient="records")
     currencies: Dict[str, Optional[str]] = {}
