@@ -803,7 +803,7 @@ def plain_records(frame: Any) -> List[Dict[str, Any]]:
 
 
 def _rows_of_page(frame: Any, *, kind: str, gateway: Any) -> List[Dict[str, Any]]:
-    records = plain_records(frame.drop(columns=["__milliseconds", "__ticket", "matches"]))
+    records = plain_records(frame.drop(columns=["__milliseconds", "__ticket", "matches", "at"]))
     currencies: Dict[str, Optional[str]] = {}
     for row in records:
         row["timezone"] = "UTC"

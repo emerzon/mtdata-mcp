@@ -102,7 +102,7 @@ def test_strategy_attribution_follows_position_chronology_and_reversal_boundarie
         page = _history(rows, detail="full", magic=magic, order="asc")
         assert [item["deal_ticket"] for item in page["items"]] == expected
     reversal = _history(rows, detail="full", deal_ticket=40)["items"][0]
-    assert reversal["deal_magic"] == 19 and reversal["attributed_magic"] == 13
+    assert reversal["deal_magic"] == 19 and reversal["magic"] == 13
 
 
 @pytest.mark.parametrize("detail", ["compact", "full"])

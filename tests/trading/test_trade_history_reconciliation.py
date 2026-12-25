@@ -123,18 +123,16 @@ def test_origin_magic_keeps_manual_exit_in_history_and_journal() -> None:
             sys.modules["MetaTrader5"] = previous_mt5
 
     assert history["pagination"]["total"] == 2
-    assert history["item_schema"] == "trade_history.v4"
+    assert history["item_schema"] == "trade_history.v5"
     history_by_ticket = {row["deal_ticket"]: row for row in history["items"]}
-    assert history_by_ticket[1]["deal_magic"] == 3001
+    assert "deal_magic" not in history_by_ticket[1]
     assert history_by_ticket[2]["deal_magic"] == 0
-    assert {row["attributed_magic"] for row in history["items"]} == {3001}
+    assert {row["magic"] for row in history["items"]} == {3001}
     assert {row["attribution_method"] for row in history["items"]} == {
         "position_origin_entry"
     }
     assert history_by_ticket[2]["net_pnl"] == 9.2
-    assert history_by_ticket[2]["profit_basis"] == (
-        "broker_profit_excluding_cost_components"
-    )
+    assert history["profit_basis"] == "broker_profit_excluding_cost_components"
 
     assert journal["summary"]["closed_deals"] == 1
     assert journal["items"][0]["deal_ticket"] == 2
@@ -181,7 +179,7 @@ def test_compact_history_keeps_versioned_stable_monetary_columns() -> None:
         detail="compact",
     )
 
-    assert compact["item_schema"] == "trade_history.v4"
+    assert compact["item_schema"] == "trade_history.v5"
     money_fields = {"profit", "commission", "swap", "fee", "net_pnl"}
     assert all(money_fields.issubset(row) for row in compact["items"])
     assert compact["items"][0]["profit"] == 0.0

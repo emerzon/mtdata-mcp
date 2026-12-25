@@ -16,7 +16,7 @@ def broker(broker):
 def test_a_position_that_was_opened_before_the_period_keeps_its_strategy(broker):
     """Closed by hand, it counted as a manual trade, and there were 'no deals found with magic 77'."""
     (row,) = history(magic=77, detail="full")["items"]
-    assert (row["profit"], row["deal_magic"], row["attributed_magic"]) == (-200.0, 0, 77)
+    assert (row["profit"], row["deal_magic"], row["magic"]) == (-200.0, 0, 77)
     assert history(magic=0)["items"] == []
     assert len(history()["items"]) == 1  # The deal that opened it is not in the period.
 
@@ -47,4 +47,4 @@ def test_a_failed_look_up_costs_only_the_strategy(broker, monkeypatch):
     read = broker.history_deals_get
     monkeypatch.setattr(broker, "history_deals_get", lambda *window, **selector: None if selector else read(*window))
     (row,) = history(detail="full")["items"]
-    assert (row["attributed_magic"], row["attribution_method"]) == (0, "deal_magic")
+    assert (row["magic"], row["attribution_method"]) == (0, "deal_magic")

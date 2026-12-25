@@ -644,9 +644,8 @@ side, or a strategy, a warning names them instead, because nothing says to which
 belong. Deposits and withdrawals never count as a result.
 
 **Several strategies on one account:** `--magic` selects one of them in both commands. A deal
-counts for the strategy that opened its position, also if you closed it by hand, which leaves the
-magic number `0` on the closing deal. History rows show both numbers, `attributed_magic` and
-`deal_magic`, and `attribution_method` says where the first one comes from.
+counts for the strategy that opened its position, and `magic` shows its number. If you closed the
+position by hand, the closing deal itself has the number `0`, which then stands in `deal_magic`.
 
 **Do not paste journal averages into Kelly sizing.**
 `trade_journal_analyze` reports profit and loss in account currency per position.

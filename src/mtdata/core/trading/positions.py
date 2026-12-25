@@ -266,6 +266,7 @@ def _trade_history_filters_applied(request: Any) -> Dict[str, Any]:
         "minutes_back",
         "symbol",
         "side",
+        "magic",
         "position_ticket",
         "deal_ticket",
         "order_ticket",
@@ -563,8 +564,6 @@ _TRADE_HISTORY_COMPACT_DEAL_FIELDS = (
     "symbol",
     "magic",
     "deal_magic",
-    "attributed_magic",
-    "attribution_method",
     "fill_side",
     "deal_type",
     "deal_effect",
@@ -581,7 +580,6 @@ _TRADE_HISTORY_COMPACT_DEAL_FIELDS = (
     "fee",
     "net_pnl",
     "invalid_money_fields",
-    "profit_basis",
     "comment",
     "comment_truncated",
     "exit_trigger",
@@ -596,9 +594,8 @@ _TRADE_HISTORY_STABLE_DEAL_FIELDS = (
     "swap",
     "fee",
     "net_pnl",
-    "profit_basis",
 )
-_TRADE_HISTORY_ITEM_SCHEMA = "trade_history.v4"
+_TRADE_HISTORY_ITEM_SCHEMA = "trade_history.v5"
 _TRADE_HISTORY_COMPACT_ORDER_FIELDS = (
     "placed_time",
     "done_time",
@@ -750,15 +747,9 @@ def _compact_trade_history_row(
         if compact.get("comment_may_be_truncated") is True:
             compact["comment_truncated"] = True
         compact["net_pnl"] = _trade_history_deal_net_pnl(row, money_digits)
-        try:
-            profit_value = float(compact.get("profit"))
-        except (TypeError, ValueError, OverflowError):
-            profit_value = float("nan")
-        compact["profit_basis"] = (
-            "broker_profit_excluding_cost_components"
-            if action != "non_trade" and math.isfinite(profit_value)
-            else None
-        )
+        own, compact["magic"] = compact.pop("deal_magic", None), compact.get("attributed_magic", compact.get("magic"))
+        if own != compact["magic"]:
+            compact["deal_magic"] = own
         fields = _TRADE_HISTORY_COMPACT_DEAL_FIELDS
     return {
         key: compact.get(key)
@@ -802,16 +793,17 @@ def _full_trade_history_row(
     else:
         if rounded.get("time_msc") is not None:
             full["fill_time_msc"] = rounded["time_msc"]
-        if rounded.get("exit_trigger_source") is not None:
-            full["exit_trigger_source"] = rounded["exit_trigger_source"]
+        for name in ("attribution_method", "exit_trigger_source"):
+            if rounded.get(name) is not None:
+                full[name] = rounded[name]
         consumed = {
             "ticket", "deal_ticket", "deal", "order", "order_ticket",
             "position_ticket", "position_id", "position_by_id", "time", "time_msc",
             "type", "type_label", "symbol", "volume", "price", "price_currency",
             "price_basis", "price_currency_unavailable", "profit",
-            "commission", "swap", "fee", "net_pnl", "invalid_money_fields", "profit_basis", "magic",
+            "commission", "swap", "fee", "net_pnl", "invalid_money_fields", "magic",
             "deal_magic", "attributed_magic", "attribution_method", "comment",
-            "exit_trigger", "exit_trigger_price", "timestamp_anomaly",
+            "exit_trigger", "exit_trigger_price", "exit_trigger_source", "timestamp_anomaly",
             "original_fill_time", "fill_time_future_seconds",
         }
     raw = {
@@ -961,6 +953,8 @@ def _finalize_trade_history_items(
         show(item, history_kind=history_kind, money_digits=money_digits) for item in raw_items if isinstance(item, dict)
     ]
     out["item_schema"] = _TRADE_HISTORY_ITEM_SCHEMA
+    if history_kind != "orders" and out["items"]:
+        out["profit_basis"] = "broker_profit_excluding_cost_components"
     return timezone_label
 
 

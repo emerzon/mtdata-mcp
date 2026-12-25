@@ -354,8 +354,9 @@ representation.
 Compact trade-history responses retain `item_schema`. Deal rows keep the
 monetary columns `profit`, `commission`, `swap`, `fee`, and `net_pnl` at stable
 paths: a known zero is `0.0`, while unavailable source data is `null`.
-`net_pnl` is the sum of the four broker components on that deal, not the
-journal's separately reported round-trip result with allocated entry costs.
+`net_pnl` is the sum of the other four on that deal. The journal also counts the
+costs of opening the position. `magic` is the number of the strategy that opened
+the position, and `deal_magic` appears only if the deal itself has another one.
 
 Page through results with `--offset` and `--limit`:
 

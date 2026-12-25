@@ -90,3 +90,31 @@ def test_the_next_page_accepts_the_symbol_as_it_was_written(renamed):
     first = history(symbol="us500-dec26", limit=1)
     second = history(symbol="us500-dec26", limit=1, cursor=first["pagination"]["next_cursor"])
     assert [row["deal_effect"] for row in first["items"] + second["items"]] == ["close", "open"]
+
+
+def test_a_row_names_the_strategy_once(broker):
+    """Four fields told the same number, and a constant about profit stood in each row: 30% of the text."""
+    broker.traded("2026-12-20 12:00", 10.0, magic=77)
+    broker.traded("2026-12-20 13:00", 10.0, magic=77, exit_magic=0)
+    answer = history(magic=77)
+    assert [(row["magic"], row.get("deal_magic", "same")) for row in answer["items"]] == [(77, 0), (77, "same"), (77, "same"), (77, "same")]
+    assert answer["filters_applied"] == {"magic": 77}
+    assert answer["profit_basis"] == "broker_profit_excluding_cost_components"
+    assert not {"attributed_magic", "attribution_method", "profit_basis"} & answer["items"][0].keys()
+    assert "profit_basis" not in history(magic=78)
+
+
+def test_full_rows_hold_no_working_columns(broker):
+    broker.traded("2026-12-20 12:00", 10.0)
+    for row in history(detail="full")["items"]:
+        assert row["attribution_method"] == "position_origin_entry"
+        assert set(row["raw"]) <= {f"{name}{end}" for name in ("type", "entry", "reason") for end in ("", "_code", "_label")}
+
+
+def test_columns_can_be_selected_before_there_are_rows(broker):
+    from mtdata.core._mcp_tools import shape_public_tool_output
+
+    answer = shape_public_tool_output(
+        history(), tool_name="trade_history", output_fields=["items.net_pnl", "items.deal_magic", "items.deal_type"],
+    )
+    assert answer["success"] is True and answer["items"] == []

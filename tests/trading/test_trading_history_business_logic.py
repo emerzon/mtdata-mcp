@@ -627,9 +627,9 @@ def test_trade_history_compact_omits_parallel_normalized_rows() -> None:
         "swap": None,
         "fee": None,
         "net_pnl": -1.0,
-        "profit_basis": "broker_profit_excluding_cost_components",
     }
-    assert out["item_schema"] == "trade_history.v4"
+    assert out["item_schema"] == "trade_history.v5"
+    assert out["profit_basis"] == "broker_profit_excluding_cost_components"
     assert "normalized_items" not in out
 
 
@@ -654,7 +654,7 @@ def test_trade_history_full_detail_uses_normalized_deal_items() -> None:
     )
 
     assert "normalized_items" not in out
-    assert out["item_schema"] == "trade_history.v4"
+    assert out["item_schema"] == "trade_history.v5"
     assert out["items"] == [
         {
             "fill_time": "2024-01-01 12:00:00",
@@ -670,7 +670,6 @@ def test_trade_history_full_detail_uses_normalized_deal_items() -> None:
             "swap": None,
             "fee": None,
             "net_pnl": None,
-            "profit_basis": None,
             "comment": "closed",
             "raw": {
                 "entry": "Out",
