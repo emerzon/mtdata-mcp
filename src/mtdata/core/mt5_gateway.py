@@ -102,6 +102,9 @@ class MT5Gateway:
     def order_send(self, request: Any) -> Any:
         return self.adapter.order_send(request)
 
+    def order_check(self, request: Any) -> Any:
+        return self.adapter.order_check(request)
+
     def order_calc_margin(self, action: Any, symbol: str, volume: float, price: float) -> Any:
         return self.adapter.order_calc_margin(action, symbol, volume, price)
 

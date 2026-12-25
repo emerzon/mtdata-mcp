@@ -10,7 +10,7 @@ from typing import Any, Collection, Dict, List, Optional
 
 from ...bootstrap.settings import trade_guardrails_config
 from ...shared.market_units import forex_points_per_pip
-from ...utils.coercion import coerce_optional_bool, round_finite
+from ...utils.coercion import coerce_optional_bool, exact_integer, round_finite
 from ...utils.freshness import QUOTE_ORDER_MAX_AGE_SECONDS, format_age_seconds
 from ...utils.mt5 import (
     _ensure_symbol_ready,
@@ -709,13 +709,16 @@ def _check_money(mt5: Any, plan: OrderPlan, account: Any, entry: float, opposite
     }.items() if value is not None} or None
     if plan.reduces:
         return
-    margin, freed = margin_need(mt5, plan, entry, opposite)
+    free, check = account_number(account, "margin_free"), None if plan.pending else _terminal_check(mt5, plan, entry)
+    if check is not None:
+        margin, freed = max(0.0, check.margin - (account_number(account, "margin") or 0.0)), 0.0
+    else:
+        margin, freed = margin_need(mt5, plan, entry, opposite)
     if margin is None:
         plan.warn("margin_unknown", "MetaTrader does not say how much margin the order needs, so it may be too much.")
         return
-    free = account_number(account, "margin_free")
     plan.shown.update(margin_required=round(margin, 2), margin_free=round_finite(free, 2) if free is not None else None)
-    if free is not None and margin > free + freed:
+    if check is None and free is not None and margin > free + freed:
         fits = affordable_volume(
             lambda lots: _margin(mt5, plan.side, plan.symbol, lots, entry), max(0.0, plan.volume - opposite),
             free_margin=free + freed,
@@ -728,7 +731,11 @@ def _check_money(mt5: Any, plan: OrderPlan, account: Any, entry: float, opposite
             margin_required=round(margin, 2), margin_free=round(free + freed, 2),
         )
         return
-    plan.margin_level_after = level = level_after(account, *margin_need(mt5, plan, entry, opposite, worst=True))
+    if check is not None:
+        level = check.margin_level or math.inf
+    else:
+        level = level_after(account, *margin_need(mt5, plan, entry, opposite, worst=True))
+    plan.margin_level_after = level
     if level is None or math.isinf(level):
         return
     plan.shown["margin_level_after_pct"] = round(level, 1)
@@ -738,6 +745,23 @@ def _check_money(mt5: Any, plan: OrderPlan, account: Any, entry: float, opposite
         plan.warn(f"margin_{after['status']}_after", (
             f"With this order the margin level falls to {level:.0f}%.{then if after['status'] == 'critical' else ''}"
         ))
+
+
+def _terminal_check(mt5: Any, plan: OrderPlan, entry: float) -> Any:
+    """What the terminal expects the account to be like after a market order, None if it does not say. Nothing is sent.
+
+    It knows which positions cover each other and need no margin then. Its verdict on the order does not count: it finds
+    nothing wrong while the market is closed. Stop and target are left out, because with wrong ones it gives no figures.
+    """
+    try:
+        check = mt5.order_check({
+            "action": mt5.TRADE_ACTION_DEAL, "symbol": plan.symbol, "volume": plan.volume, "type": _type_code(mt5, plan),
+            "price": entry, "type_time": mt5.ORDER_TIME_GTC, "type_filling": _type_filling(mt5, plan),
+        })
+    except Exception:
+        return None
+    known = check is not None and exact_integer(check.retcode) == 0
+    return check if known and None not in (account_number(check, "margin"), account_number(check, "margin_level")) else None
 
 
 def judge_loss(plan: OrderPlan, loss: Optional[float], equity: Optional[float]) -> Optional[float]:
@@ -865,19 +889,17 @@ def _build_request(
         # The mark tells the order from all others if the broker's reply gets lost. A comment of the user stays as it
         # is, because programs look up their positions by it.
         text, plan.tagged = f"{text} {tag}", True
-    allowed = symbol_filling_modes(validation._safe_int_attr(plan.info, "filling_mode", 0))
-    fills_at_once = ("ORDER_FILLING_FOK", 0) if "FOK" in allowed and "IOC" not in allowed else ("ORDER_FILLING_IOC", 1)
     request = {
         "action": mt5.TRADE_ACTION_PENDING if plan.pending else mt5.TRADE_ACTION_DEAL,
         "symbol": plan.symbol,
         "volume": plan.volume,
-        "type": validation._safe_int_attr(mt5, f"ORDER_TYPE_{plan.order_type}", _ORDER_TYPE_CODES[plan.order_type]),
+        "type": _type_code(mt5, plan),
         "price": plan.request.get("price") if plan.pending else entry,
         "deviation": deviation,
         "magic": magic if magic is not None else trade_guardrails_config.order_magic,
         "comment": comments._normalize_trade_comment(comment, default=text),
         "type_time": mt5.ORDER_TIME_GTC,
-        "type_filling": validation._safe_int_attr(mt5, *(("ORDER_FILLING_RETURN", 2) if plan.pending else fills_at_once)),
+        "type_filling": _type_filling(mt5, plan),
     }
     if plan.request.get("stoplimit"):
         request["stoplimit"] = plan.request["stoplimit"]
@@ -887,6 +909,17 @@ def _build_request(
     else:
         request.update(levels)
     plan.request = request
+
+
+def _type_code(mt5: Any, plan: OrderPlan) -> int:
+    return validation._safe_int_attr(mt5, f"ORDER_TYPE_{plan.order_type}", _ORDER_TYPE_CODES[plan.order_type])
+
+
+def _type_filling(mt5: Any, plan: OrderPlan) -> int:
+    """The way to fill the order that the symbol allows. A pending order can always wait for the rest."""
+    allowed = symbol_filling_modes(validation._safe_int_attr(plan.info, "filling_mode", 0))
+    name, code = ("RETURN", 2) if plan.pending else ("FOK", 0) if "FOK" in allowed and "IOC" not in allowed else ("IOC", 1)
+    return validation._safe_int_attr(mt5, f"ORDER_FILLING_{name}", code)
 
 
 def _set_expiration(mt5: Any, plan: OrderPlan, request: Dict[str, Any], expiration: Any) -> None:

@@ -113,12 +113,15 @@ moved.
 account, what the broker allows for the symbol, volume, quote, and prices with
 their smallest distance from the market ([the whole list](#pre-trade-validation--broker-behavior)).
 Margin, the loss at the stop, and the gain at the target come from MT5's own
-calculators in your terminal, for a pending order at its entry price.
+calculators in your terminal, for a pending order at its entry price. What a market
+order leaves of your margin is what MT5's trial check (`order_check`) expects: it knows
+that an order against an open position needs less margin, or even frees some.
 
 **What only the broker decides,** when the order arrives: the price, how much of the
 order it fills, whether the margin still suffices, and whether it takes the stop and
-target although the price has moved. mtdata does not use MT5's own trial check
-(`order_check`). A clean preview is therefore necessary, not sufficient.
+target although the price has moved. The trial check does not know that either, and
+finds nothing wrong with an order for a closed market, so mtdata uses only its figures.
+A clean preview is therefore necessary, not sufficient.
 
 ---
 

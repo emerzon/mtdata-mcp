@@ -306,6 +306,40 @@ def test_what_an_order_leaves_of_the_margin_is_a_warning(monkeypatch):
     assert codes(preview(**LEVELS)) == []
 
 
+@pytest.mark.parametrize("volume, required", [(0.1, 0.0), (0.2, 0.0), (0.3, 0.0), (0.5, 110.03)])
+def test_the_margin_after_an_order_counts_which_positions_it_covers(broker, volume, required):
+    """On a hedging account, BUY 0.3 against SELL 0.2 frees margin. The preview showed half of the real level."""
+    broker.open(SELL, 0.2, sl=1.12)
+    order = {"volume": volume, "stop_loss": 1.095}
+    shown = preview(**order)
+    assert place(**order)["success"] is True
+    assert shown.get("margin_level_after_pct", 0.0) == round(broker.account_info().margin_level, 1)
+    assert shown["margin_required"] == required
+
+
+def test_a_limit_does_not_stop_an_order_that_frees_margin(broker, limits):
+    broker.open(SELL, 0.2, sl=1.12)  # A margin level of 4545%, and 9090% with half of it covered.
+    limits(MIN_MARGIN_LEVEL_PCT="5000")
+    assert place(volume=0.05, stop_loss=1.095)["success"] is True
+    assert place(volume=0.7, stop_loss=1.095)["error_code"] == "trade_guardrail_blocked"
+
+
+def test_an_order_whose_margin_is_set_free_by_what_it_covers_is_not_too_large(broker):
+    broker.open(SELL, 5.0, sl=1.101)
+    assert place(volume=12.0, stop_loss=1.0999)["success"] is True and broker.account_info().margin_level > 100
+
+
+@pytest.mark.parametrize("check", [None, "refused", "broken"])
+def test_without_an_answer_of_the_terminal_the_margin_is_calculated(broker, monkeypatch, check):
+    def order_check(request):
+        if check == "broken":
+            raise RuntimeError("no such function")
+        return check and broker.reply(broker.TRADE_RETCODE_INVALID, request)
+
+    monkeypatch.setattr(broker, "order_check", order_check)
+    assert preview(**LEVELS)["margin_required"] == 110.01
+
+
 def test_too_large_an_order_is_refused_with_the_volume_that_fits(broker):
     for answer in (preview(volume=10, **LEVELS), place(volume=10, **LEVELS)):
         assert (answer["error_code"], answer["remediation"]) == ("margin_insufficient", "The free margin covers 9.09 lots.")
