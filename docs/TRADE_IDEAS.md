@@ -90,9 +90,10 @@ mtdata-cli trade_idea_compose EURUSD --direction long --take-profit-pct 0.8 --st
 ```
 
 **The size** follows from the stop. With `--risk-pct 0.5`, which is the default, all your trades in
-the symbol together may lose 0.5% of your equity at their stops. What open positions and waiting
-orders can lose already is taken off, and a warning says so. Gaps can carry the price beyond the
-stop, and then you lose more.
+the symbol together may lose 0.5% of your equity at their stops, commission included. What open
+positions and waiting orders can lose already is taken off, and a warning says so. The size is
+smaller if one of your [limits](ENV_VARS.md#trade-guardrails) or your free margin allows less. Gaps
+can carry the price beyond the stop, and then you lose more.
 
 **Costs** are the current spread, the average commission of your own past deals in the symbol, and
 0.2 basis points of slippage per fill (one basis point is 0.01%). Change them with
