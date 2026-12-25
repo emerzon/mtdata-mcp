@@ -29,6 +29,7 @@ from mtdata.forecast.requests import (
 )
 from mtdata.forecast.use_cases import compact as forecast_compact
 from mtdata.forecast.use_cases import sktime_index as forecast_sktime_index
+from mtdata.shared.constants import DEFAULT_FORECAST_METHOD, DEFAULT_TARGET_METHOD
 from mtdata.utils.mt5 import MT5ConnectionError
 
 
@@ -742,6 +743,12 @@ def test_forecast_barrier_optimize_request_rejects_removed_format_field():
 def test_forecast_barrier_optimize_request_rejects_top_level_advanced_params():
     with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
         ForecastBarrierOptimizeRequest(symbol="EURUSD", tp_min=0.5)
+
+
+@pytest.mark.parametrize("profile", ["quickstart", "core"])
+def test_the_short_list_of_methods_has_those_that_are_used_by_default(profile):
+    listed = {row["method"] for row in _unwrap(cf.forecast_list_methods)(profile=profile)["methods"]}
+    assert {DEFAULT_FORECAST_METHOD, DEFAULT_TARGET_METHOD} <= listed
 
 
 def test_forecast_list_library_models_and_list_methods(monkeypatch):

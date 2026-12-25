@@ -87,6 +87,7 @@ _FORECAST_TUNING_REQUESTS = {
 }
 _FORECAST_QUICKSTART_METHODS = frozenset(
     {
+        DEFAULT_FORECAST_METHOD,
         "analog",
         "drift",
         "fourier_ols",
