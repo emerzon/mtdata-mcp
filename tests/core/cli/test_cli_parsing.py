@@ -1105,28 +1105,6 @@ class TestAddDynamicArguments:
         assert "threshold_mode=fixed_pct" in compact_help
         assert '{"type":"order_filled","symbol":"EURUSD"}' in compact_help
 
-
-    def test_calendar_prefers_start_end_and_hides_legacy_date_flags(self):
-        parser = argparse.ArgumentParser()
-        func_info = {
-            "params": [
-                {"name": "start", "type": str, "required": False, "default": None},
-                {"name": "end", "type": str, "required": False, "default": None},
-                {"name": "date_from", "type": str, "required": False, "default": None},
-                {"name": "date_to", "type": str, "required": False, "default": None},
-            ]
-        }
-
-        add_dynamic_arguments(parser, func_info, cmd_name="calendar")
-
-        args = parser.parse_args(["--start", "2026-01-05", "--end", "2026-01-12"])
-        assert args.start == "2026-01-05"
-        assert args.end == "2026-01-12"
-        assert not any(
-            action.dest in {"date_from", "date_to"} and action.help != argparse.SUPPRESS
-            for action in parser._actions
-        )
-
     def test_labels_triple_barrier_uses_canonical_detail_choices(
         self,
     ):

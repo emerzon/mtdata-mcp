@@ -11,7 +11,6 @@ from .parsing.discovery import (
     _NAMED_ONLY_REQUIRED_PARAMS,
     _OPTIONAL_POSITIONAL_PARAMS,
     get_function_info,
-    should_expose_cli_param,
 )
 
 
@@ -68,14 +67,10 @@ def _binding(
     definitions: Dict[str, Any],
 ) -> Dict[str, Any]:
     key = (tool_name, parameter_name)
-    exposed = should_expose_cli_param(
-        cmd_name=tool_name,
-        param_name=parameter_name,
-    )
     first_required = required and index == 0 and key not in _NAMED_ONLY_REQUIRED_PARAMS
     symbol_alias = first_required and parameter_name in {"symbol", "symbols"}
     positional = first_required or key in _OPTIONAL_POSITIONAL_PARAMS
-    option = exposed and (not first_required or symbol_alias)
+    option = not first_required or symbol_alias
     forms: List[Dict[str, str]] = []
     if positional:
         forms.append(
@@ -92,7 +87,7 @@ def _binding(
             }
         )
     binding: Dict[str, Any] = {
-        "available": exposed,
+        "available": True,
         "forms": forms,
         "value_format": _value_format(
             property_schema,

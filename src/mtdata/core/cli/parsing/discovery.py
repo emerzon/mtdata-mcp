@@ -391,15 +391,6 @@ def _spellings(*names: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys((*hyphened, *(f"--{name}" for name in names))))
 
 
-def should_expose_cli_param(*, cmd_name: Optional[str], param_name: str) -> bool:
-    """Return whether a function parameter should surface as a user CLI argument."""
-    if str(cmd_name or "") == "calendar" and str(param_name or "") in {"date_from", "date_to"}:
-        return False
-    if str(cmd_name or "") == "wait_event" and str(param_name or "") == "instrument":
-        return False
-    return True
-
-
 def get_function_info(
     func: Any,
 ) -> Dict[str, Any]:
@@ -602,8 +593,6 @@ def add_dynamic_arguments(
     mappings: list[str] = []
     for param in sorted(param_info["params"], key=_place_on_page):
         name, key = param["name"], (command, param["name"])
-        if not should_expose_cli_param(cmd_name=cmd_name, param_name=name):
-            continue
         kwargs, is_mapping = resolve_param_kwargs(
             param, param_docs, cmd_name=cmd_name, param_hints=param_hints, debug=debug,
         )

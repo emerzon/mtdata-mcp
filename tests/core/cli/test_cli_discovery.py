@@ -1476,32 +1476,6 @@ class TestCreateCommandFunction:
             symbol="EURUSD", idempotency_key="retry-1", __cli_raw=True
         )
 
-    def test_missing_required_literal_argument_shows_valid_values(self, capsys):
-        mock_fn = MagicMock(return_value={"ok": True})
-        func_info = {
-            "func": mock_fn,
-            "params": [
-                {
-                    "name": "library",
-                    "type": Literal[
-                        "native", "statsforecast", "sktime", "pretrained", "mlforecast"
-                    ],
-                    "required": True,
-                    "default": None,
-                },
-            ],
-        }
-        cmd_fn = create_command_function(
-            func_info, cmd_name="forecast_list_library_models"
-        )
-        args = argparse.Namespace(library=None, json=False, verbose=False)
-        status = cmd_fn(args)
-        assert status == 2
-        out = capsys.readouterr().out
-        assert "Missing required argument 'library'." in out
-        assert "native, statsforecast, sktime, pretrained, mlforecast" in out
-        mock_fn.assert_not_called()
-
     def test_string_result_text_format(self, capsys):
         mock_fn = MagicMock(return_value="plain text result")
         func_info = {

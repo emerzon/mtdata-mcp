@@ -200,16 +200,6 @@ def _result_has_tool_error(result: Any) -> bool:
         preview = result.get("preview")
         if isinstance(preview, dict) and preview.get("preview_ok") is False:
             return True
-        idea = result.get("idea")
-        if isinstance(idea, dict):
-            if idea.get("preview_ok") is False:
-                return True
-            nested_preview = idea.get("preview")
-            if (
-                isinstance(nested_preview, dict)
-                and nested_preview.get("preview_ok") is False
-            ):
-                return True
         if result.get("success") is False:
             return True
         if bool(result.get("no_action", False)) and result.get("success") is not True:
