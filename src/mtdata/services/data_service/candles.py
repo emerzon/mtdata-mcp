@@ -1611,6 +1611,7 @@ def fetch_history_frame(  # noqa: C901
     "many" if a quote is newer than the newest bar. A symbol that is quoted but rarely changes can lack a few, and one
     that was hidden and has no quote yet, too.
     If closed bars up to now were asked for, ``running_bar`` is the bar after them, unless the market is closed.
+    For stocks, ``splits`` has those of the warnings that name a jump of the price which may be a split.
     """
     if timeframe not in TIMEFRAME_MAP:
         raise RuntimeError(f"Invalid timeframe: {timeframe}")
@@ -1723,7 +1724,7 @@ def fetch_history_frame(  # noqa: C901
         # Before the forming bar is left out: on the day of a split, only that one has the new price.
         attrs = df.attrs
         df, split_factor, splits = undo_splits(df)
-        df.attrs = {**attrs, "split_factor": split_factor}
+        df.attrs = {**attrs, "split_factor": split_factor, "splits": splits}
         history_warnings += splits
     newest_bars_missing = diagnostics.get("newest_bars_missing")
     if "late_bars" in diagnostics:

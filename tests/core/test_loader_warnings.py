@@ -13,7 +13,7 @@ _mt5_stub = Terminal()
 NOTE = "Removed 3 bars for this test."
 OVERVIEWS = {"market_snapshot", "report_generate"}  # Their shortest answers leave out most of what other tools say.
 SILENT = {
-    # Scans mark rows whose newest bars are missing, and use only the bars after a damaged one.
+    # Scans mark rows whose newest bars are missing, use only the bars after a damaged one, and name jumps of stocks.
     "market_radar", "market_scan", "symbols_top_markets",
 }
 

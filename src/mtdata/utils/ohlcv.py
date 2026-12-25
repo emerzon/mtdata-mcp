@@ -195,6 +195,9 @@ def undo_splits(bars: pd.DataFrame) -> Tuple[pd.DataFrame, float, List[str]]:
             notes.append(f"{text}. If that was a stock split, older prices are too {'high' if fell else 'low'}.")
             continue
         factor[:at + 1] *= ratio
-        change = "divided" if fell else "multiplied"
-        notes.append(f"{text}, as after a stock split. Older prices are {change} by {size:g} here.")
+        change, move = ("divided", "fall") if fell else ("multiplied", "rise")
+        notes.append(
+            f"{text}, as after a stock split. Older prices are {change} by {size:g} here. If there was no split, that hides a "
+            f"real {move}."
+        )
     return rescale(bars, factor) if (factor != 1).any() else bars, float(factor[0]), notes

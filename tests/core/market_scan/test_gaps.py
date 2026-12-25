@@ -2,6 +2,8 @@
 
 import pytest
 
+from mtdata.analytics.market_scan import Reading
+from mtdata.core.symbols import scan
 from tests._terminal import utc
 
 from ._market import CODES, codes, names, rows
@@ -85,6 +87,68 @@ def test_the_largest_fall_comes_first_among_gaps_down(market):
     assert [row["gap_pct"] for row in rows(down)] == [pytest.approx(-8.0), pytest.approx(-2.5)]
     assert all(row["gap_vs_usual"] <= -1 for row in rows(down))
     assert names(up) == ["BTCUSD"] and names(ranked) == ["BTCUSD", "EURUSD", "US500"]
+
+
+def _opens_at(here, share):
+    """TSLA.NAS opens today at this share of its last close."""
+    days = here.known("TSLA.NAS", "D1")
+    days["open"][-1] = days["close"][-1] = opened = days["close"][-2] * share
+    days["low"][-1], days["high"][-1] = opened * 0.99, opened * 1.01
+    here.quote("TSLA.NAS", round(float(opened), 2))
+
+
+@pytest.mark.parametrize("timeframe", ["D1", "H1"])
+def test_a_crash_that_looks_like_a_split_is_named(market, timeframe):
+    """The loader takes splits out. A fall of 80% then was in no list of gaps, and nothing said why."""
+    here = market("2026-12-17 16:05", timeframe)
+    if timeframe != "D1":
+        here.load("TSLA.NAS", "D1", 400)
+    _opens_at(here, 0.2)
+
+    for answer in (
+        here.scan(symbols="TSLA.NAS,US500", preset="gap_down", timeframe=timeframe),
+        here.scan(symbols="TSLA.NAS,US500", rank_by="gap_pct", timeframe=timeframe),
+    ):
+        text, = [warning["message"] for warning in answer["warnings"] if warning["code"] == "possible_stock_split"]
+        assert text.startswith("TSLA.NAS: On 2026-12-17, the price fell to 20% overnight, as after a stock split.")
+        assert text.endswith("If there was no split, that hides a real fall.")
+
+
+def test_all_scans_name_a_jump(market):
+    """A split of 2:1 stays in the prices, because stocks do lose half of their value on bad news."""
+    here = market("2026-12-17 16:05", "D1")
+    _opens_at(here, 0.5)
+
+    for answer in (
+        here.scan(symbols="TSLA.NAS,US500", timeframe="D1"), here.leaders(timeframe="D1"),
+        here.radar(symbols="TSLA.NAS,US500", timeframe="D1"),
+    ):
+        text, = [warning["message"] for warning in answer["warnings"] if warning["code"] == "possible_stock_split"]
+        assert text == (
+            "TSLA.NAS: On 2026-12-17, the price fell to 50% overnight. If that was a stock split, older prices are too high."
+        )
+
+
+def test_of_many_jumps_the_latest_come_first():
+    """One of today can explain a change in the list, and one of last month hardly."""
+    readings = [
+        Reading({"symbol": f"S{day}"}, jumps=[f"On 2026-11-{day:02}, the price fell to 50% overnight."]) for day in range(1, 14)
+    ]
+    answer = {}
+    scan._warn_about_jumps(answer, readings)
+    texts = [warning["message"] for warning in answer["warnings"]]
+    assert [text.split(":")[0] for text in texts[:10]] == [f"S{day}" for day in range(13, 3, -1)]
+    assert texts[10:] == ["There are 3 older jumps of this kind. Scan fewer symbols to see them."]
+
+
+def test_an_ordinary_gap_is_no_split(market):
+    here = market("2026-12-17 16:05", "D1")
+    _opens_at(here, 0.92)
+
+    answer = here.scan(symbols="TSLA.NAS,US500", preset="gap_down", timeframe="D1")
+
+    assert rows(answer)[0]["gap_pct"] == pytest.approx(-8.0, abs=0.01)
+    assert "possible_stock_split" not in codes(answer)
 
 
 def test_a_calm_symbol_has_a_gap_that_a_volatile_one_has_every_day(market):

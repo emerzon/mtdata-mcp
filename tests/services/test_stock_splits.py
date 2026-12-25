@@ -46,7 +46,8 @@ def test_prices_before_a_split_are_put_on_the_level_of_those_after_it(market, ti
     assert _largest_gap(frame) < 0.03
     assert frame["close"].iloc[-1] == pytest.approx(100, rel=0.001)
     note, = frame.attrs["warnings"]
-    assert note.startswith("On 2026-11-16, the price ") and note.endswith(f"Older prices are {change} by {size} here.")
+    assert note.startswith("On 2026-11-16, the price ") and f"Older prices are {change} by {size} here." in note
+    assert note.endswith(f"If there was no split, that hides a real {'fall' if falls_to < 1 else 'rise'}.")
     shares = frame["real_volume"].iloc[[0, -1]].tolist()
     assert shares == [pytest.approx(5_000 if size == 5 else 3_000 if size == 3 else 100), 1_000]
 
@@ -95,7 +96,7 @@ def test_on_the_day_of_the_split_older_prices_fit_the_quote(market):
     assert frame.attrs["running_bar"].price == pytest.approx(100, rel=0.001)
     assert frame["time"].iloc[-1] < utc("2026-11-15 00:00")
     note, = frame.attrs["warnings"]
-    assert note.startswith("On 2026-11-16, ") and note.endswith("Older prices are divided by 5 here.")
+    assert note.startswith("On 2026-11-16, ") and "Older prices are divided by 5 here." in note
 
 
 def test_a_moment_before_the_split_does_not_know_it(market):

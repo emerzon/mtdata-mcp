@@ -93,6 +93,7 @@ class Reading:
     row: Dict[str, Any]
     missing: Dict[str, str] = field(default_factory=dict)
     late: bool = False  # MetaTrader may still be loading bars.
+    jumps: List[str] = field(default_factory=list)  # Overnight jumps of a stock that may be splits.
 
 
 class ScanRun(NamedTuple):
@@ -181,8 +182,8 @@ def _add_quote(reading: Reading, symbol: Any, plan: ScanPlan, gateway: Any) -> N
         row["spread_cost_currency"] = plan.account_currency
 
 
-def _load_bars(name: str, timeframe: str, count: int, **options: Any) -> Tuple[Any, Optional[str]]:
-    """Ask once for the newest bars, and tell whether "few", "many" or "all" are missing.
+def _load_bars(reading: Reading, name: str, timeframe: str, count: int, **options: Any) -> Tuple[Any, Optional[str]]:
+    """Ask once for the newest bars of a symbol, and tell whether "few", "many" or "all" are missing.
 
     No change or average may bridge a bar without valid prices, so only the bars after the last one of these count.
     """
@@ -197,6 +198,7 @@ def _load_bars(name: str, timeframe: str, count: int, **options: Any) -> Tuple[A
         return (), "all"
     if frame.empty:
         return (), "all"
+    reading.jumps += [text for text in frame.attrs.get("splits", ()) if text not in reading.jumps]
     usable = frame[frame["time"] > max(frame.attrs.get("invalid_candle_epochs") or (0.0,))]
     return usable, frame.attrs["newest_bars_missing"]
 
@@ -218,7 +220,7 @@ def _rsi(closes: Any, length: int) -> Optional[float]:
 
 
 def _add_bars(reading: Reading, symbol: Any, plan: ScanPlan, _gateway: Any) -> None:
-    bars, newer_missing = _load_bars(symbol.name, plan.timeframe, plan.bars)
+    bars, newer_missing = _load_bars(reading, symbol.name, plan.timeframe, plan.bars)
     if len(bars) < 2:
         reading.missing["bars"] = f"MetaTrader has fewer than two complete {plan.timeframe} bars with valid prices."
     if not len(bars):
@@ -261,7 +263,7 @@ def _add_bars(reading: Reading, symbol: Any, plan: ScanPlan, _gateway: Any) -> N
 
 def _add_gap(reading: Reading, symbol: Any, _plan: ScanPlan, _gateway: Any) -> None:
     """Compare the open of the newest day with the close before it. The open is final with the first quote of the day."""
-    days, newer_missing = _load_bars(symbol.name, "D1", USUAL_BARS + 2, include_incomplete=True)
+    days, newer_missing = _load_bars(reading, symbol.name, "D1", USUAL_BARS + 2, include_incomplete=True)
     reading.late |= newer_missing is not None or len(days) < _FEWEST_USUAL_BARS + 2
     if len(days) < 2:
         reading.missing["gap"] = "MetaTrader has fewer than two daily bars with valid prices."

@@ -44,6 +44,7 @@ from ...analytics.market_scan import (
     RANKINGS,
     USUAL_BARS,
     Board,
+    Reading,
     ScanPlan,
     ScanRun,
     rank_symbols,
@@ -453,6 +454,19 @@ def _warn_about_missing_bars(out: Dict[str, Any], rows: Iterable[Mapping[str, An
         )
 
 
+def _warn_about_jumps(out: Dict[str, Any], readings: Iterable[Reading]) -> None:
+    """Name overnight jumps of stocks, the latest first. Prices alone do not tell a split from a crash.
+
+    After a large jump, the loader has put older prices on the new level, so no change and no gap shows it.
+    """
+    # Each text begins with the date.
+    jumps = sorted(((text, reading.row["symbol"]) for reading in readings for text in reading.jumps), reverse=True)
+    for text, symbol in jumps[:_MOST_NAMES]:
+        _warn(out, "possible_stock_split", f"{symbol}: {text}")
+    if older := len(jumps[_MOST_NAMES:]):
+        _warn(out, "possible_stock_split", f"There are {older} older jumps of this kind. Scan fewer symbols to see them.")
+
+
 def _failure_groups(failures: Iterable[tuple[str, str]]) -> List[Dict[str, Any]]:
     """Give each reason once, with some of its symbols. If a group was never opened, all of its symbols lack bars."""
     symbols: Dict[str, List[str]] = {}
@@ -823,6 +837,7 @@ def symbols_top_markets(  # noqa: C901
             if name == "highest_tick_volume":
                 _warn_about_tick_counts(out, board, "Use --category or --group to rank symbols of one kind.")
         _warn_about_missing_bars(out, (reading.row for reading in run.readings))
+        _warn_about_jumps(out, run.readings)
         if run.unreached:
             _say_time_is_up(out, run, scan_budget_seconds)
         if failures:
@@ -1144,6 +1159,7 @@ def market_scan(  # noqa: C901
         if ranking == "tick_volume":
             _warn_about_tick_counts(out, board, "Use --group to rank symbols of one kind.")
         _warn_about_missing_bars(out, (reading.row for reading in run.readings))
+        _warn_about_jumps(out, run.readings)
         if detail_mode == "full":
             out["returned_count"], out["columns"] = len(rows), list(dict.fromkeys(name for row in rows for name in row))
         if not board.rows:

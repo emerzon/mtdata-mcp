@@ -122,6 +122,11 @@ symbol usually moves in a day (`gap_vs_usual`). Use `--rank-by gap_pct` to see
 smaller ones. No preset has a limit for `tick_volume`. The rows show it, so that you
 can judge whether a symbol is too quiet, or set `--min-tick-volume`.
 
+If a stock opens at a third of its last close, a fifth, or another usual part, that is
+taken for a [stock split](LIMITATIONS.md#operational-limits), and its gap and its change
+leave the jump out. The warning `possible_stock_split` names the symbol and the date. Look
+it up, because a crash looks the same.
+
 Both tools stop after 30 seconds. A result that was cut off is successful but
 partial: check `ranking_complete` and `scan_status` before acting on it.
 `market_scan` lists the symbols that it didn't reach in `unscanned_symbols`,
