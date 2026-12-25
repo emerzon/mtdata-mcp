@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 
 import numpy as np
@@ -129,6 +130,15 @@ def test_settings_that_no_default_method_has_are_refused_with_advice(given, erro
     assert refused.value.payload["error_code"] == "unknown_parameter"
     assert re.search(error, refused.value.payload["error"])
     assert remediation in refused.value.payload["remediation"]
+
+
+def test_settings_that_only_different_methods_have_are_shown_sorted_by_method():
+    methods = ["ewma", "yang_zhang", "garch"]
+    with pytest.raises(BacktestRefused, match="has all of these settings: lambda_, window") as refused:
+        read_search_space({"lambda_": [0.9], "window": [10, 20]}, methods, "volatility", automatic=True)
+    advice = refused.value.payload["remediation"].removeprefix("Write them below the name of each method: ").removesuffix(".")
+    assert json.loads(advice) == {"ewma": {"lambda_": [0.9]}, "yang_zhang": {"window": [10, 20]}}
+    assert list(read_search_space(json.loads(advice), methods, "volatility", automatic=True)) == methods
 
 
 @pytest.mark.parametrize(("given", "message"), [

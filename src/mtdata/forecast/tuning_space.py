@@ -153,10 +153,12 @@ def _methods_with(settings: Mapping[str, Any], methods: List[str], quantity: str
     if others := [method for method in every if settings.keys() <= _settings_of(method, quantity).keys()]:
         remediation = f"Name methods that have them, such as {', '.join(others[:3])}."
     else:
-        known = set().union(*(_settings_of(method, quantity) for method in methods))
-        if error := unknown_mapping_keys_error(settings, known, subject="search_space"):
+        types = {method: _settings_of(method, quantity) for method in methods}
+        if error := unknown_mapping_keys_error(settings, set().union(*types.values()), subject="search_space"):
             raise BacktestRefused(error)
-        remediation = "Write the settings below the name of each method, such as {\"ses\": {\"alpha\": [0.2, 0.5]}}."
+        own = {method: {name: tried for name, tried in settings.items() if name in types[method]} for method in methods}
+        example = json.dumps({method: found for method, found in own.items() if found}, default=str)
+        remediation = f"Write them below the name of each method: {example}."
     raise BacktestRefused({
         "error": f"None of the default methods ({', '.join(methods)}) has all of these settings: {', '.join(settings)}.",
         "error_code": "unknown_parameter",
