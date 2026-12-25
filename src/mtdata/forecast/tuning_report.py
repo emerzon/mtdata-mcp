@@ -307,8 +307,10 @@ def _against_default(study: Study, choice: Candidate) -> str:
     if not others:
         return f"There was no time to try other settings of {method}."
     keep, best = f"Keep the default settings of {method}, because", _best(checked)
+    if checked and best is None:
+        return f"{keep} the others failed at one of the later test points."
     if best is None:
-        alike = not checked and any(one.tuning_error is not None for one in others)
+        alike = any(one.tuning_error is not None for one in others)
         return f"{keep} {'the others made the same forecasts' if alike else 'no others made usable forecasts'}."
     gain, p_value = -(best.versus_default["error_vs_benchmark_pct"] or 0.0), best.versus_default["p_value"]
     other = f"the {'other choice' if len(others) == 1 else f'best of {len(others)} others'} ({settings_text(best.settings)})"

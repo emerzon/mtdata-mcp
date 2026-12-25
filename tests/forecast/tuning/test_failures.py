@@ -96,7 +96,7 @@ def test_settings_that_fail_later_on_are_not_recommended(monkeypatch):
     monkeypatch.setattr(Growth, "forecast", fails_at_high_prices)
     answer = tune(search_space=RATES, detail="full")
     explanation = answer["recommendation"]["explanation"]
-    assert explanation.endswith("Keep the default settings of growth, because no others made usable forecasts.")
+    assert explanation.endswith("Keep the default settings of growth, because the others failed at one of the later test points.")
     failed = row_of(answer, "rate=0.001")
     assert (failed["rank"], failed["verdict"]) == (None, "failed")
     assert failed["error"].endswith("The price is too high.")
@@ -111,6 +111,8 @@ def test_settings_that_fail_are_counted_and_the_search_goes_on(monkeypatch):
     assert answer["recommendation"]["params"] == {"rate": 0.001}
     assert "2 of 3 tried settings of growth failed, such as rate=0.002: " in answer["warnings"][0]
     assert "The rate is too high." in answer["warnings"][0]
+    explanation = tune(search_space={"rate": [0.002, 0.003]})["recommendation"]["explanation"]
+    assert explanation.endswith("Keep the default settings of growth, because no others made usable forecasts.")
 
 
 def test_a_method_without_working_settings_does_not_stop_the_others(monkeypatch):
