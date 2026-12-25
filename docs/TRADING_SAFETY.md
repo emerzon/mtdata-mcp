@@ -100,13 +100,13 @@ a real one, the preview and the live answer say so with the warning
 
 An order without a comment gets one from mtdata, with a mark of its own:
 `mtdata order 3f9a1c2b`. If MetaTrader's answer gets lost, mtdata finds the order
-by this mark. Your own comment goes out as you wrote it, because you may look for
-your positions by it.
+by this mark. Your own comment gets no mark, because you may look for your positions
+by it.
 
-`--comment` goes into the order or the closing deal. MetaTrader takes only plain letters,
-digits, and a few signs, and mtdata sends at most 29 characters for a new order and 24 for a
-close. If your text has to change, the warning `comment_changed` shows how it reads. The
-answer to a new order repeats it in `comment`; what the broker wrote is in
+`--comment` goes into the order or the closing deal as you wrote it, umlauts, brackets, and
+emoji included. Only the length has a limit: 29 characters, and an emoji counts as two. Line
+breaks become blanks. If your text has to change, the warning `comment_changed` shows how it
+reads. The answer to a new order repeats it in `comment`; what the broker wrote is in
 `broker_message`, with `--detail full` or after a failure. MetaTrader stores no comment
 when an order is cancelled or a stop is moved.
 
@@ -190,7 +190,10 @@ still waits for MetaTrader. An order, change or close that was not sent yet then
 stays unsent. The same holds if a live call had to wait for more than 30 seconds:
 it answers `error_code=cancelled_before_send` with `order_sent=false`, because the
 price may have moved and nobody may be waiting for the answer any more. A request
-that has gone out is completed, and a position that is open gets its stop. After
+that has gone out is completed, and a position that is open gets its stop. A close of
+several positions or orders ends where it is: the rest stays as it was, and the log of
+the server names it. Only `--target all_exposure` runs to its end, because the orders that
+it has cancelled by then may have protected your positions. After
 a call that ended without an answer, look at `trade_get_open` and
 `trade_get_pending`, or repeat it with the same `idempotency_key`.
 
@@ -272,10 +275,10 @@ duration such as `"2 hours"`, a time such as `"2027-01-15 18:00"` on the clock o
 `05.01.2027` is 5 January.
 
 Brokers end orders at full minutes, at least one minute ahead. So mtdata rounds the end
-up: `"2 hours"`, asked for at 14:00:20, lasts until 16:01. In the answer, `expiration` is
-the real end in UTC, for `DAY` the midnight at which the broker's day ends. The preview and
-`--detail full` show the same on the clock of the broker, in `expiration_broker_time`. If
-your time is too soon, the error names the earliest one.
+up: `"2 hours"`, asked for at 14:00:20, lasts until 16:01. In the answer, as in
+`trade_get_pending`, `expiration` is the real end in UTC, for `DAY` the midnight at which the
+broker's day ends. The preview and `--detail full` show the same on the clock of the broker,
+in `expiration_broker_time`. If your time is too soon, the error names the earliest one.
 
 mtdata refuses times in the past and expirations that the broker does not allow for
 the symbol, and then names those that it allows. A broker that takes only orders for
@@ -364,8 +367,9 @@ mtdata-cli trade_modify --ticket 123456789 --stop-loss 1.0860 --dry-run false
 | `--detail` | `compact` | `full` adds the reply of the broker, such as `retcode` |
 
 At least one new value is needed. If the position or order has all of them already, nothing
-is sent, and the answer says `no_change=true`. MetaTrader cannot change the comment of a
-ticket; give one when you place or close.
+is sent, and the answer says `no_change=true`. The comment of a ticket cannot be changed
+here; give one when you place the order. Only [closing a part](#trade_close) of a position
+can give the rest another one.
 
 **What the answer shows.** Preview and live answer have the old and the new value of
 everything that changes, for example `previous_stop_loss` and `new_stop_loss`.
@@ -459,7 +463,7 @@ mtdata-cli trade_close --magic 3001 --target all_exposure --confirm-close-all tr
 | `--pnl-filter` | `all` | Only positions in `profit` or in `loss`, with swap included |
 | `--close-priority` | — | What goes first: `loss_first`, `profit_first` (both with swap), or `largest_first` by the money in the position |
 | `--deviation` | twice the spread, at least 20 | How many points the price may be worse than the quote ([more](#slippage)) |
-| `--comment` | `mtdata close` | At most 24 characters |
+| `--comment` | `mtdata close`, or that of the position if you close a part | At most 29 characters. After a partial close, the rest of the position has this comment |
 | `--idempotency-key` | — | The same as for `trade_place` |
 | `--dry-run` | `true` | Set `false` explicitly for a live close |
 | `--detail` | `compact` | `full` adds the replies of the broker, the slippage, and the numbers of orders and deals |
@@ -474,23 +478,36 @@ not fail over a detail:
   exchange execution need no price at all.
 - While the market is known to be closed, for example at the weekend, the preview is
   blocked. A live close is sent all the same, because the broker knows its hours best.
-- With `--volume`, what stays open must be a volume that the broker allows. The largest
-  volume of one order is no limit: a larger position is closed in several orders, and
-  `orders_needed` in the preview says how many.
+- With `--volume`, the part has to be a volume that the broker allows. What stays open may
+  be less than the smallest one. The warning `rest_below_smallest_volume` then says that you
+  can only close it all at once. The largest volume of one order is no limit: a larger
+  position is closed in several orders, and `orders_needed` in the preview says how many.
+
+**The comment of the rest.** MetaTrader gives what stays open the comment of the closing
+order. So mtdata closes a part with the comment of the position itself, and everybody who
+looks for the position by its comment still finds it. If you give one of your own, the
+warning `position_comment_changed` names the new and the old one.
 
 **Trades of others.** Without `--magic`, a symbol or the whole account includes the trades
 that other programs, or you by hand, have opened. The warning `other_magic_numbers` and the
 table `by_magic` show them, in the preview and afterwards.
 
+**Orders that go on waiting.** Without a ticket, a close of positions leaves matching pending
+orders alone, and they can open positions again. The warning `orders_still_waiting` says how
+many there are, except with `--pnl-filter`.
+
 ### What became of a live close
 
-`success=true` means that nothing is open any more of what you wanted to close. `result`
-says it for each position or order:
+`success=true` means that nothing is open any more of what you wanted to close. A position
+that was opened while a close of several was running stays open, because you have not
+confirmed to close it; the warning `opened_meanwhile` names it. `result` says for each
+position or order:
 
 | `result` | What happened |
 |----------|---------------|
-| `closed`, `cancelled` | Done. `closed_volume` is how much, `position_volume_left` what is still open. |
-| `already_closed`, `already_gone` | Something else has closed or cancelled it, for example its stop loss. |
+| `closed`, `cancelled` | Done. Nothing of it is open or waiting any more. |
+| `reduced` | Done: the part that you named is closed. `closed_volume` is how much, `position_volume_left` what is still open. |
+| `already_closed`, `already_gone` | Something else has closed or cancelled it. For a position, `closed_by` says what: `stop_loss`, `take_profit`, `stop_out`, `manual` (by hand), or `expert` (a program, also mtdata itself), with the `price`, `net_pnl`, and `closed_at` of this last close. |
 | `partly_closed` | The market, or the broker, took only a part, or an order added to the position meanwhile. `unfilled_volume` is what is missing. |
 | `not_closed`, `not_cancelled` | `error` names the reason, for example that the market is closed. |
 | `filled` | The order became a position before it could be cancelled. |
@@ -499,13 +516,20 @@ says it for each position or order:
 
 After each run mtdata reads the lists of the terminal again, for up to a second and a half,
 so a lost reply is usually no open question. If the broker is only busy (too many requests,
-no quotes for a moment, a request still being processed), mtdata tries again up to four
-times, with pauses of 0.25 to 2 seconds. It never repeats a request whose outcome is
-unknown. If automatic trading is switched off, it stops after the first answer.
+no quotes for a moment, a request still being processed, or an order or stop that it is
+carrying out right now), mtdata tries again up to four times, with pauses of 0.25 to 2
+seconds. It never repeats a request whose outcome is unknown. If automatic trading is
+switched off, it stops after the first answer.
+
+If somebody else closes a part of the position at the same moment, a full close goes on with
+what is left. A close of a part sends nothing more and answers `position_changed` with the
+volume that is there now, so that you can decide again.
 
 `net_pnl` is what the closing deals brought: `profit`, `swap`, `commission`, and `fee`
 together. The commission for opening the position is not in it; `trade_journal_analyze`
-includes it. If the terminal does not show the deals yet, these fields are empty.
+includes it. After a close of several, the `net_pnl` at the top counts only what this call
+has closed, not the rows with `already_closed`. If the terminal does not show the deals yet,
+these fields are empty.
 
 If a request without a ticket did not work for all, `error` says how far it got,
 `partial_failure` is true if at least something was closed, and `positions_left` or
@@ -516,7 +540,8 @@ If a request without a ticket did not work for all, `error` says how far it got,
 again to charge swaps, it has another ticket, which the error names),
 `ticket_is_pending_order`, `order_already_filled`, `order_gone` (it was a pending order and
 is cancelled), or `ticket_not_in_scope`. A ticket that was closed earlier gives
-`success=true` with `no_action=true` and the time.
+`success=true` with `no_action=true`, and the answer says what closed it, when, at which
+price, and with which result.
 
 **Everything at once.** `--target all_exposure` cancels the pending orders first and closes
 the positions afterwards, so that an order which is filled in between is closed, too. Then
@@ -670,8 +695,9 @@ mtdata-cli trade_session_context EURUSD --json
 `trade_get_open` lists your positions in the order in which they were opened.
 `open_time` says when that was, and `last_volume_change` when a part was closed or
 added later, if ever. `net_profit` is the floating profit with swap.
-`protection_summary` counts the positions without a stop or a target, on all pages
-and not only on the first. A row describes the quote only if it is not good for an
+`protection_warning` comes first and names the positions without a stop loss, ten of
+them at most. `protection_summary` counts those without a stop or a target. Both cover all
+pages and not only the first. A row describes the quote only if it is not good for an
 order, for example because it is old. If a broker gives a position another ticket, the
 row also has the number that stays, `position_identifier`; `trade_history` calls it
 `position_ticket`. `--detail full` shows all columns.
