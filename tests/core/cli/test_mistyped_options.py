@@ -25,6 +25,11 @@ _mt5_stub = Terminal()
     ("trade_close --ticket 1 --dryrun", "--dryrun: did you mean --dry-run?"),
     ("trade_place EURUSD --volume 1 --order-type BUY --sl 1 --tp 2", "--sl: use --stop-loss. --tp: use --take-profit."),
     ("trade_place EURUSD --lots 1 --order-type BUY", "--lots: use --volume."),
+    (
+        "trade_place EURUSD --volume 1 --order-type BUY --require-sl-tp false",
+        "--require-sl-tp: is now called --require-stop-loss, and nothing was sent. It is true by default and demands only "
+        "a --stop-loss. --require-stop-loss=false places an order without one.",
+    ),
     ("trade_get_open --loss_only", "--loss_only: use --pnl-filter=loss."),
     ("forecast_backtest_run EURUSD --target return", "--target: was removed; use --quantity."),
     ("forecast_tune_optuna EURUSD --as-of 2026-12-01", "--as-of: was removed; use --end."),

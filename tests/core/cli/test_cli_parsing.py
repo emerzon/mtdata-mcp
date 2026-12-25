@@ -211,12 +211,6 @@ def test_default_toon_parse_errors_use_structured_stdout_envelope(
     ("command", "message", "argv", "remediation_fragment"),
     [
         (
-            "trade_place",
-            "unrecognized arguments: --require-sl-tp false",
-            ["mtdata-cli", "trade_place", "EURUSD", "--require-sl-tp", "false"],
-            "now called --require-stop-loss",
-        ),
-        (
             "patterns_detect",
             "unrecognized arguments: --limit 100",
             ["mtdata-cli", "patterns_detect", "--limit", "100"],
