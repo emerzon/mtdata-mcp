@@ -118,8 +118,8 @@ def test_better_settings_of_a_method_that_beats_nothing_are_still_named(monkeypa
     assert choice["explanation"].startswith(f"{NOTHING_BETTER} With seasonality=2, the errors of seasonal_naive were ")
     assert answer["params_per_method"] == {"seasonal_naive": {"seasonality": 2}}
 
-    both = tune(methods=["seasonal_naive", "holt"], search_space={"seasonal_naive": {"seasonality": [2]}}, steps=60)
-    assert both["params_per_method"] == {"seasonal_naive": {"seasonality": 2}, "holt": {}}
+    both = tune(methods=["seasonal_naive", "drift"], search_space={"seasonal_naive": {"seasonality": [2]}}, steps=60)
+    assert both["params_per_method"] == {"seasonal_naive": {"seasonality": 2}, "drift": {}}
     assert both["recommendation"]["explanation"] == (
         f"{NOTHING_BETTER} Keep the default settings, except for seasonal_naive on H1 (seasonality=2)."
     )

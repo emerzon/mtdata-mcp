@@ -102,7 +102,8 @@ def test_a_genetic_search_gets_the_same_check(monkeypatch):
 def test_the_answer_names_the_sampler_and_its_seed_if_there_is_one(monkeypatch):
     rising(monkeypatch)
     assert not {"sampler", "seed"} & set(tune()["tuning_plan"])
-    settings = {"methods": ["holt"], "search_space": {"alpha": {"min": 0, "max": 1}, "beta": {"min": 0, "max": 1}}, "steps": 4}
+    two_numbers = {"seasonality": {"min": 8, "max": 96}, "terms": {"min": 1, "max": 4}}
+    settings = {"methods": ["fourier_ols"], "search_space": two_numbers, "steps": 4}
     answer = tune(**settings, n_trials=12, seed=7)
     assert (answer["tuning_plan"]["sampler"], answer["tuning_plan"]["seed"]) == ("tpe", 7)
     assert answer == tune(**settings, n_trials=12, seed=7)

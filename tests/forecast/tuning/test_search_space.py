@@ -12,8 +12,8 @@ from mtdata.forecast.exceptions import BacktestRefused
 from mtdata.forecast.forecast import forecast
 from mtdata.forecast.forecast_methods import get_forecast_method_names
 from mtdata.forecast.forecast_registry import (
-    PRETRAINED_METHODS,
     get_available_forecast_methods,
+    is_slow_method,
 )
 from mtdata.forecast.tuning_space import (
     Choices,
@@ -54,12 +54,13 @@ def test_every_default_search_can_change_a_forecast_of_prices():
         answer = forecast(symbol="TEST", timeframe="H1", method=method, horizon=3, params=params, prefetched_df=bars)
         return answer["forecast_price"]
 
-    spaces = {method: default_space(method, "price") for method in get_available_forecast_methods() if method not in PRETRAINED_METHODS}
+    spaces = {method: default_space(method, "price") for method in get_available_forecast_methods() if not is_slow_method(method)}
     without_effect = [
         method for method, space in spaces.items()
         if space and not any(ask(method, settings) != ask(method, {}) for settings in extremes(space))
     ]
     assert without_effect == []
+    assert sum(map(bool, spaces.values())) > 15
 
 
 @pytest.mark.parametrize("method", ["naive", "drift", "theta", "ensemble", "ets", "sf_ets", "sf_autoets", "skt_autoets", "sf_holt"])
