@@ -1289,10 +1289,9 @@ class TestResolveParamKwargs:
             ("forecast_generate", "lookback", "1,000 bars"),
             ("cointegration_test", "limit", "compact/summary output uses 10"),
             ("outliers_detect", "limit", "anomalous bars"),
-            ("temporal_analyze", "limit", "time buckets"),
-            ("temporal_analyze", "session_calendar", "auto, fx, equity, or continuous_24_7"),
-            ("temporal_analyze", "time_range", "in --timezone"),
-            ("temporal_analyze", "return_basis", "overnight/session gaps"),
+            ("temporal_analyze", "limit", "does not change the window"),
+            ("temporal_analyze", "session_calendar", "auto chooses by the symbol"),
+            ("temporal_analyze", "time_range", "range of --timezone"),
             ("options_heston_calibrate", "expiration", "at least 7 days away"),
             ("options_heston_calibrate", "option_type", "out of the money"),
             ("seasonality_detect", "max_period", "period in bars"),
@@ -1952,21 +1951,8 @@ class TestResolveParamKwargs:
             cmd_name="temporal_analyze",
         )
 
-        assert "timeframe-aware seasonal window" in kwargs["help"]
-        assert "H1 session: 1440 bars" in kwargs["help"]
-
-    def test_temporal_limit_help_discloses_per_dimension_paging(self):
-        kwargs, _ = _resolve_param_kwargs(
-            {"name": "limit", "type": int, "required": False, "default": None},
-            None,
-            cmd_name="temporal_analyze",
-        )
-
-        assert "single group_by" in kwargs["help"]
-        assert "each of the four breakdowns" in kwargs["help"]
-        assert "dimension_pagination" in kwargs["help"]
-        assert "groups_analyzed" in kwargs["help"]
-        assert "unpaged total" in kwargs["help"]
+        assert "60 days" in kwargs["help"]
+        assert "between 260 and 20,000" in kwargs["help"]
 
     def test_trade_history_minutes_back_help_mentions_default_lookback(self):
         kwargs, _ = _resolve_param_kwargs(
@@ -2254,7 +2240,7 @@ class TestResolveParamKwargs:
             "default": None,
         }
         kwargs, _ = _resolve_param_kwargs(param, None, cmd_name="temporal_analyze")
-        assert kwargs["help"] == "Exclude grouped rows with fewer than this many bars."
+        assert kwargs["help"].startswith("Leave out groups with fewer bars.")
 
     def test_options_symbol_help_is_underlying_specific(self):
         param = {"name": "symbol", "type": str, "required": True, "default": None}

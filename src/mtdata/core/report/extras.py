@@ -111,44 +111,10 @@ def summarize_session_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     return {key: payload[key] for key in keep if payload.get(key) is not None}
 
 
-def summarize_temporal_payload(payload: Dict[str, Any], *, limit: int = 6) -> Dict[str, Any]:
-    if payload.get("error"):
-        return {"error": payload.get("error")}
-    out: Dict[str, Any] = {}
-    for key in ("group_by", "timezone", "session_calendar", "summary"):
-        if not _empty(payload.get(key)):
-            out[key] = payload.get(key)
-    rows = payload.get("data")
-    if not isinstance(rows, list):
-        rows = payload.get("groups")
-    if isinstance(rows, list) and rows:
-        trimmed: List[Dict[str, Any]] = []
-        for row in rows[: max(1, int(limit))]:
-            if not isinstance(row, dict):
-                continue
-            item = {
-                key: row[key]
-                for key in (
-                    "group",
-                    "session",
-                    "label",
-                    "count",
-                    "bars",
-                    "return_observations",
-                    "avg_return_pct",
-                    "win_rate_pct",
-                    "volatility_pct",
-                    "avg_return",
-                    "win_rate",
-                    "volatility",
-                )
-                if not _empty(row.get(key))
-            }
-            if item:
-                trimmed.append(item)
-        if trimmed:
-            out["groups"] = trimmed
-    return out or {"error": "Temporal analysis returned no grouped rows."}
+def summarize_temporal_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
+    kept = ("group_by", "timezone", "verdict", "best", "most_active", "quietest", "groups", "findings")
+    out = {key: payload[key] for key in kept if not _empty(payload.get(key))}
+    return out or {"error": payload.get("error") or "Temporal analysis returned no groups."}
 
 
 def attach_optional_report_sections(

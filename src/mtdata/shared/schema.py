@@ -239,7 +239,6 @@ PARAM_HINTS = {
     "quantity": "Quantity to model (price/return/volatility).",
     "bucket_seconds": "Resample bucket size in seconds.",
     "lookback": "Historical bars to use.",
-    "min_bars": "Exclude grouped rows with fewer than this many bars.",
     "list_mode": "List mode (symbols or groups).",
     "search_mode": "Symbol search mode: auto, name, description, group, exact, or all.",
     "include_account": "Include account snapshot fields in the session context.",

@@ -73,8 +73,9 @@ At boot, reconnect, broker-day change, or contract/ownership uncertainty:
    decision support. Select methods from `forecast_list_methods`, and use one
    for direction only if `recommendation.beats_benchmark` is true. Never choose
    a method because today's output agrees with the preferred direction.
-9. Call `temporal_analyze` when session/hour behavior can change entry timing or
-   the mandatory flat time.
+9. Call `temporal_analyze(group_by="hour")` when the time of day can change entry
+   timing or the mandatory flat time. Go by `avg_range_pct`, and avoid hours
+   marked `wide_spread`. Its returns, `best` included, are no reason to enter.
 
 Cache daily research and invalidate it on a material regime, event, spread, or
 contract change. Do not optimize in the hot loop.

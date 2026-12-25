@@ -1039,6 +1039,10 @@ def _patch_temporal_analyze_schema(schema: Dict[str, Any]) -> None:
                 }
             },
         },
+        {
+            "if": _explicit_enum("timeframe", ("W1", "MN1")),
+            "then": {"properties": {"group_by": {"not": {"const": "dow"}}}},
+        },
     )
 
 

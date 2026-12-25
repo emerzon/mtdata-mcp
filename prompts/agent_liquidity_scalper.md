@@ -68,8 +68,9 @@ At boot, reconnect, broker-day change, or ownership ambiguity:
    - M15: `ema(20),ema(50),adx(14),atr(14),er(10)`.
    - M5: `ema(20),ema(50),rsi(14),adx(14),natr(14),mfi(14)`.
    - M1: `ema(20),rsi(14),atr(14),mfi(14)`.
-8. Call `temporal_analyze` by hour/session when at least several weeks of
-   comparable M1/M5 data exist. Avoid historically thin buckets.
+8. Call `temporal_analyze(timeframe="M5", group_by="hour")`. Avoid hours that
+   have a low `median_volume` or are marked `wide_spread`. Its returns, `best`
+   included, are no reason to enter.
 9. Run `strategy_backtest` with `strategy="ema_cross"`, `timeframe="M1"`, at
    least 1500 bars, and its default costs, which are the broker's real spreads.
    Require the shared research standard before live mode.

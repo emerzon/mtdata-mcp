@@ -1091,9 +1091,9 @@ Evaluating a security by examining its intrinsic value through financial stateme
 **In mtdata:** The Finviz commands provide fundamental data for US equities. See [FINVIZ.md](FINVIZ.md).
 
 ### Temporal Analysis
-Analyzing how a symbol's behavior varies across time dimensions — day of week, hour of day, month of year — to identify recurring seasonal patterns.
+Comparing how a symbol behaves at different hours, on different weekdays or in different months. How far prices move and how much is traded repeats from day to day. In which direction they move hardly does.
 
-**In mtdata:** The `temporal_analyze` command groups returns by time dimension. See [TEMPORAL.md](TEMPORAL.md).
+**In mtdata:** `temporal_analyze` shows both, and says whether a rise at some time is more than chance. See [TEMPORAL.md](TEMPORAL.md).
 
 ---
 

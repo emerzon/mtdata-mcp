@@ -1,11 +1,10 @@
+"""temporal_analyze: what a symbol does by hour, session, weekday or month."""
+
 import logging
-from calendar import monthrange
-from datetime import date, datetime, timedelta
-from datetime import timezone as dt_timezone
+from dataclasses import dataclass
 from typing import Annotated, Any, Dict, List, Literal, Optional, Tuple
 from zoneinfo import ZoneInfo
 
-import numpy as np
 import pandas as pd
 from pydantic import Field
 
@@ -13,1898 +12,440 @@ from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.output_contract import build_pagination_meta, normalize_output_detail
 from mtdata.shared.runtime_metadata import run_mt5_logged_operation
 
-from ..services.data_service.candles import _drop_incomplete_tail_df
+from ..analytics.time_groups import (
+    MIN_DAYS,
+    MIN_YEARS,
+    MONTHS,
+    WEEKDAYS,
+    best_group,
+    compare_groups,
+    describe_bars,
+    detectable_average,
+    summarize,
+)
+from ..bootstrap.settings import mt5_config
+from ..services.data_service import (
+    NoHistory,
+    fetch_history_frame,
+    history_with_warmup,
+)
 from ..services.data_service.query import (
-    _parse_candle_calendar_bound,
+    _parse_fetch_datetime_arg,
     bar_completion_cutoff,
 )
-from ..shared.constants import (
-    CALENDAR_TIMEFRAMES,
-    MAX_HISTORY_BARS,
-    TIMEFRAME_MAP,
-    TIMEFRAME_SECONDS,
-)
+from ..shared.constants import MAX_HISTORY_BARS, TIMEFRAME_MAP, TIMEFRAME_SECONDS
 from ..shared.schema import DetailLiteral, TimeframeLiteral
 from ..shared.symbols import (
     is_probably_crypto_symbol,
     is_probably_fx_session_symbol,
 )
-from ..shared.validators import (
-    invalid_timeframe_error,
-    unsupported_timeframe_seconds_error,
-)
-from ..utils.coercion import exact_integer
-from ..utils.coercion import safe_float as _safe_float
-from ..utils.freshness import (
-    COMPLETED_BAR_FRESHNESS_KEYS,
-    completed_bar_freshness_fields,
-)
+from ..shared.validators import invalid_timeframe_error
+from ..utils.coercion import exact_integer, round_significant
 from ..utils.mt5 import (
-    MT5ConnectionError,
-    _mt5_copy_rates_from,
-    _mt5_copy_rates_range,
     broker_now,
     ensure_mt5_connection_or_raise,
     get_symbol_info_cached,
     mt5,
     resolve_public_symbol,
+    symbol_price_point,
 )
-from ..utils.mt5 import symbol_history_guard as _symbol_ready_guard
-from ..utils.ohlcv import (
-    observed_bar_range,
-    observed_real,
-    paired_returns,
-    select_bar_volume,
-)
-from ..utils.sessions import (
-    market_session_label as _market_session_label,
-)
-from ..utils.sessions import (
-    session_definition_for_clock as _session_definition_for_clock,
-)
-from ..utils.statistics import population_std, sample_mean, sample_median
+from ..utils.sessions import session_definition_for_clock
 from ..utils.time import (
     _format_datetime_minute_explicit,
     _resolve_client_tz,
-    as_utc,
-    broker_date,
-    format_epoch_utc,
+    format_datetime_utc,
     timezone_label,
 )
-from ..utils.utils import (
-    _parse_end_datetime,
-    _parse_start_datetime,
-    validate_historical_range,
-)
+from ..utils.utils import validate_historical_range
 from ._mcp_instance import mcp
 from .mt5_gateway import create_mt5_gateway
+from .output_metadata import bar_freshness
 
 logger = logging.getLogger(__name__)
 
-
-_TEMPORAL_RELIABLE_GROUP_BARS = 30
-_TEMPORAL_MIN_MONTH_INSTANCES = 2
-_TEMPORAL_SAMPLE_WARNING_LIMIT = 10
-_PERCENT_UNIT = "percent (1.0 = 1%)"
-_TEMPORAL_DEFAULT_LOOKBACK_DAYS = {
-    "dow": 210,
-    "hour": 60,
-    "session": 60,
-    "month": 730,
-    "all": 365,
-}
-_TEMPORAL_DEFAULT_LOOKBACK_FLOOR = 200
-_TEMPORAL_DEFAULT_LOOKBACK_CAP = 20_000
-
-
-_DOW_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-_MONTH_LABELS = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun",
-    "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-]
-_PAGINATION_FIELDS = (
-    "total",
-    "returned",
-    "offset",
-    "limit",
-    "has_more",
-    "more_available",
+_DAY = 86_400
+_CALENDARS = ("auto", "fx", "equity", "continuous_24_7")
+_NOUNS = {"dow": "weekday", "hour": "hour", "session": "session", "month": "month"}
+_BY_THE_CLOCK = ("hour", "session")
+# Default windows in days, of 260 bars at least, which are 20 weeks of each month, and 20,000 at most.
+_DEFAULT_DAYS = {"dow": 210, "hour": 60, "session": 60, "month": 730, "all": 365}
+_FEWEST_BARS, _MOST_BARS = 260, 20_000
+_COMPACT_FIELDS = (
+    "group", "days", "avg_return_pct", "up_days_pct", "volatility_pct", "avg_range_pct", "median_volume",
+    "avg_spread_pct", "wide_spread",
 )
-_SESSION_ORDER = {
-    "asia": 0,
-    "london": 1,
-    "london_ny_overlap": 2,
-    "ny": 3,
-    "off_hours": 4,
-    "off_session": 4,
-}
-_SESSION_CALENDAR_VALUES = frozenset({"auto", "fx", "equity", "continuous_24_7"})
-_INTRADAY_GROUP_BY = frozenset({"hour", "session"})
-_ALL_GROUP_DIMENSIONS = ("dow", "hour", "month", "session")
-_CALENDAR_TF_GROUP_DIMENSIONS = ("dow", "month")
 
 
-def _fx_trading_weekday(value: Any) -> int:
-    """Label the 17:00 New York FX session as the following trading day."""
-    local = value.tz_convert(ZoneInfo("America/New_York"))
-    weekday = int(local.weekday())
-    return (weekday + (1 if int(local.hour) >= 17 else 0)) % 7
+def _refuse(message: str, code: str = "invalid_input") -> Dict[str, Any]:
+    return build_error_payload(message, code=code, operation="temporal_analyze")
 
 
-_STAGE_ERROR_CODES = {
-    "validate": "temporal_invalid_input",
-    "symbol": "temporal_symbol_failed",
-    "fetch": "temporal_fetch_failed",
-    "process": "temporal_process_failed",
-    "trim": "temporal_insufficient_data",
-    "filter": "temporal_insufficient_data",
-    "internal": "temporal_internal_error",
-}
+@dataclass(frozen=True)
+class _Request:
+    """The checked arguments, with defaults filled in."""
+
+    seconds: int
+    group_by: str
+    lookback: int
+    first_bars: bool  # Only so many bars after the start are wanted.
+    weekday: Optional[int]
+    month: Optional[int]
+    minutes: Optional[Tuple[int, int]]
+    zone: Any
+    zone_source: str
+    min_bars: Optional[int]
+    limit: Optional[int]
+    offset: int
+    detail: str
+
+    @property
+    def dimensions(self) -> List[str]:
+        if self.group_by != "all":
+            return [self.group_by]
+        return [name for name in _NOUNS if not _has_no_groups(name, self.seconds)]
 
 
-def _error_response(
-    message: str,
-    stage: str,
-    *,
-    context: Optional[Dict[str, Any]] = None,
-    details: Optional[Any] = None,
-    bars: Optional[int] = None,
-    filters: Optional[Dict[str, Any]] = None,
-    code: Optional[str] = None,
-) -> Dict[str, Any]:
-    error_code = str(code or _STAGE_ERROR_CODES.get(stage) or f"temporal_{stage}")
-    payload = build_error_payload(
-        message,
-        code=error_code,
-        operation="temporal_analyze",
-    )
-    payload["stage"] = stage
-    if context:
-        payload["context"] = context
-    if details is not None:
-        payload["details"] = details
-    if bars is not None:
-        payload["bars"] = int(bars)
-    if filters is not None:
-        payload["filters"] = filters
-    return payload
+def _has_no_groups(by: str, seconds: int) -> bool:
+    return seconds >= _DAY if by in _BY_THE_CLOCK else by == "dow" and seconds > _DAY
 
 
-def _normalize_group_by(value: Optional[str]) -> str:
+def _count(name: str, value: Any, least: int) -> Optional[int]:
+    try:
+        number = None if value is None else exact_integer(value)
+    except ValueError:
+        number = least - 1
+    if number is not None and number < least:
+        raise ValueError(f"{name} must be a whole number of at least {least}.")
+    return number
+
+
+def _number_of(name: str, value: Optional[str], names: Tuple[str, ...], first: int) -> Optional[int]:
+    """Read a weekday or month: its number, or at least the first three letters of its name."""
     if value is None:
-        return "dow"
-    v = str(value).strip().lower()
-    if v in ("day_of_week", "weekday", "week_day", "day", "daily", "dow", "wday"):
-        return "dow"
-    if v in ("hour", "hours", "hr", "time", "time_of_day"):
-        return "hour"
-    if v in ("month", "months", "mo"):
-        return "month"
-    if v in ("session", "sessions", "market_session", "trading_session"):
-        return "session"
-    if v in ("all", "none", "overall"):
-        return "all"
-    return v
+        return None
+    text = str(value).strip().lower()
+    if text.isdigit() and first <= int(text) < first + len(names):
+        return int(text)
+    for number, full in enumerate(names, first):
+        if len(text) >= 3 and full.lower().startswith(text):
+            return number
+    raise ValueError(f"{name} must be {first} to {first + len(names) - 1} or a name such as {names[0][:3]}, not {value!r}.")
 
 
-def _resolve_session_calendar(
-    session_calendar: str,
-    symbol: str,
-    *,
-    path: Any = None,
-) -> str:
-    value = str(session_calendar or "auto").strip().lower()
-    if value != "auto":
-        return value
+def _clock_range(value: Optional[str]) -> Optional[Tuple[int, int]]:
+    """Minutes since midnight at which a range such as 08:00-16:00 begins and ends."""
+    if not str(value or "").strip():
+        return None
+    try:
+        first, last = (
+            pd.Timestamp(f"2024-01-01 {part.strip()}{'' if ':' in part else ':00'}")
+            for part in str(value).lower().replace("to", "-").split("-")
+        )
+    except ValueError:
+        raise ValueError(f"time_range must look like 08:00-16:00, not {value!r}.") from None
+    if first == last:
+        raise ValueError("time_range must start and end at different times.")
+    return first.hour * 60 + first.minute, last.hour * 60 + last.minute
+
+
+def _time_zone(name: Optional[str]) -> Tuple[Any, str]:
+    """The clock for hours and sessions, and where it comes from."""
+    if name := str(name or "").strip():
+        try:
+            return ZoneInfo(name), "request"
+        except Exception:
+            raise ValueError(f"Unknown timezone {name!r}. Use an IANA name such as Europe/London.") from None
+    zone = _resolve_client_tz()
+    if zone is None:
+        return ZoneInfo("UTC"), "default_utc"
+    return zone, "client_config" if mt5_config.client_tz_name else "local_computer"
+
+
+def _read_request(
+    timeframe: str, group_by: Optional[str], *, lookback: Any, start: Any, end: Any, day_of_week: Any, month: Any,
+    time_range: Any, timezone: Any, min_bars: Any, limit: Any, offset: Any, detail: Any,
+) -> _Request:
+    """Check the arguments. A ValueError says what is wrong."""
+    seconds = TIMEFRAME_SECONDS.get(timeframe)
+    if not seconds:
+        raise ValueError(invalid_timeframe_error(timeframe, TIMEFRAME_MAP))
+    by = str(group_by or ("hour" if seconds < _DAY else "dow" if seconds == _DAY else "month")).strip().lower()
+    if by not in (*_NOUNS, "all"):
+        raise ValueError("group_by must be dow, hour, session, month or all.")
+    if _has_no_groups(by, seconds):
+        raise ValueError(
+            f"{timeframe} bars cannot be compared by {_NOUNS[by]}. Use "
+            + ("M15 or H1, or group_by=month." if by in _BY_THE_CLOCK else "D1 or shorter bars, or group_by=month.")
+        )
+    # Months need two years, which is little to ask for of daily bars, and too much of shorter ones.
+    days = _DEFAULT_DAYS["month" if by == "all" and seconds >= _DAY else by]
+    bars = _count("lookback", lookback, 1)
+    zone, zone_source = _time_zone(timezone)
+    return _Request(
+        seconds=seconds, group_by=by,
+        lookback=bars or min(_MOST_BARS, max(_FEWEST_BARS, days * _DAY // seconds)),
+        first_bars=bool(start and not end and bars),
+        weekday=_number_of("day_of_week", day_of_week, WEEKDAYS, 0), month=_number_of("month", month, MONTHS, 1),
+        minutes=_clock_range(time_range), zone=zone, zone_source=zone_source,
+        min_bars=_count("min_bars", min_bars, 0), limit=_count("limit", limit, 1), offset=_count("offset", offset, 0) or 0,
+        detail=normalize_output_detail(detail),
+    )
+
+
+def _calendar_of(symbol: str, requested: str, *, path: Any = None) -> str:
+    if requested != "auto":
+        return requested
     if is_probably_crypto_symbol(symbol):
         return "continuous_24_7"
-    if is_probably_fx_session_symbol(symbol, path=path):
-        return "fx"
-    return "equity"
+    return "fx" if is_probably_fx_session_symbol(symbol, path=path) else "equity"
 
 
-def _default_temporal_lookback(timeframe: str, group_by: str) -> int:
-    seconds_per_bar = TIMEFRAME_SECONDS.get(str(timeframe or "").strip().upper())
-    if not seconds_per_bar:
-        return _TEMPORAL_DEFAULT_LOOKBACK_FLOOR
-    days = _TEMPORAL_DEFAULT_LOOKBACK_DAYS.get(
-        str(group_by or "").strip().lower(),
-        _TEMPORAL_DEFAULT_LOOKBACK_DAYS["dow"],
-    )
-    bars = int((int(days) * 86_400 + int(seconds_per_bar) - 1) // int(seconds_per_bar))
-    return max(
-        _TEMPORAL_DEFAULT_LOOKBACK_FLOOR,
-        min(_TEMPORAL_DEFAULT_LOOKBACK_CAP, bars),
-    )
+def _load(
+    symbol: str, timeframe: str, request: _Request, start: Optional[str], end: Optional[str],
+) -> Tuple[pd.DataFrame, int]:
+    """Load the bars of the window and the one before it, from which the first move is measured."""
 
-
-def _temporal_edge_status(rows: Any, best: Dict[str, Any]) -> str:
-    means = [
-        float(row.get("avg_return_pct") or 0.0)
-        for row in rows
-        if isinstance(row, dict) and row.get("avg_return_pct") is not None
-    ]
-    if len(means) < 2:
-        return "single_group"
-    ranked = sorted(means, reverse=True)
-    gap = ranked[0] - ranked[1]
-    scale = max(abs(value) for value in means)
-    if scale < 0.01 or gap < max(1e-4, 0.25 * scale):
-        return "not_distinguished"
-    return "highest_sample_mean"
-
-
-def _temporal_sample_shortfalls(row: Dict[str, Any]) -> Dict[str, int]:
-    """Return sample requirements missed by the observations used in the mean."""
-    bars = int(row.get("bars") or 0)
-    observations = int(row.get("return_observations", bars) or 0)
-    missing = {}
-    if bars < _TEMPORAL_RELIABLE_GROUP_BARS:
-        missing["recommended_min_bars"] = _TEMPORAL_RELIABLE_GROUP_BARS
-    if "return_observations" in row and observations < _TEMPORAL_RELIABLE_GROUP_BARS:
-        missing["recommended_min_return_observations"] = _TEMPORAL_RELIABLE_GROUP_BARS
-    periods = row.get("return_period_instances", row.get("distinct_period_instances"))
-    minimum = int(row.get("minimum_period_instances") or 0)
-    if int(periods or 0) < minimum:
-        missing["recommended_min_period_instances"] = minimum
-    return missing
-
-
-def _reliable_best(rows: Any) -> Optional[Dict[str, Any]]:
-    candidates = [
-        row
-        for row in rows
-        if (
-            isinstance(row, dict)
-            and row.get("avg_return_pct") is not None
+    def fetch(count: int, *, start: Optional[str] = None, end: Optional[str] = None) -> pd.DataFrame:
+        only_first = request.first_bars and start is not None
+        return fetch_history_frame(
+            symbol, timeframe, request.lookback if only_first else count, start=start, end=end,
+            range_selection="first_n" if only_first else None,
         )
-    ]
-    materialized = [row for row in candidates if not _temporal_sample_shortfalls(row)]
-    best = max(
-        materialized,
-        key=lambda row: float(row.get("avg_return_pct") or 0.0),
-        default=None,
-    )
-    if best is None:
-        return None
-    annotated = dict(best)
-    annotated["rank_basis"] = "highest_sample_mean_among_reliable_groups"
-    annotated["ranking_filter"] = {
-        "minimum_bars": _TEMPORAL_RELIABLE_GROUP_BARS,
-        "minimum_return_observations": _TEMPORAL_RELIABLE_GROUP_BARS,
-        "eligible_groups": [
-            row.get("group_label", row.get("group")) for row in materialized
-        ],
-        "excluded_groups": [
-            row.get("group_label", row.get("group"))
-            for row in candidates
-            if row not in materialized
-        ],
-    }
-    annotated["edge_status"] = _temporal_edge_status(materialized, annotated)
-    annotated["avg_return_pct"] = _rounded_temporal_float(best["avg_return_pct"])
-    return annotated
+
+    warmup = int(request.lookback < MAX_HISTORY_BARS)
+    return history_with_warmup(fetch, request.lookback, warmup, start=start, end=end)
 
 
-def _format_epoch_in_timezone(epoch_seconds: float, analysis_tz: Any) -> str:
-    value = datetime.fromtimestamp(epoch_seconds, tz=dt_timezone.utc).astimezone(
-        analysis_tz
-    )
-    return _format_datetime_minute_explicit(value)
+def _filtered(bars: pd.DataFrame, request: _Request) -> pd.DataFrame:
+    if request.weekday is not None:
+        bars = bars[bars["dow"] == request.weekday]
+    if request.month is not None:
+        bars = bars[bars["month"] == request.month]
+    if request.minutes is not None:
+        since, until = request.minutes
+        after, before = bars["minute"] >= since, bars["minute"] < until
+        bars = bars[after & before if since < until else after | before]
+    return bars
 
 
-def _parse_mapped_value(
-    value: Optional[str],
-    *,
-    minimum: int,
-    maximum: int,
-    mapping: Dict[str, int],
-    numeric_aliases: Optional[Dict[int, int]] = None,
-) -> Optional[int]:
-    if value is None:
-        return None
-    text = str(value).strip().lower()
-    if not text:
-        return None
-    if text.isdigit():
-        num = int(text)
-        if numeric_aliases and num in numeric_aliases:
-            return numeric_aliases[num]
-        if minimum <= num <= maximum:
-            return num
-        return None
-    return mapping.get(text)
-
-
-def _parse_weekday(value: Optional[str]) -> Optional[int]:
-    mapping = {
-        "mon": 0, "monday": 0,
-        "tue": 1, "tues": 1, "tuesday": 1,
-        "wed": 2, "wednesday": 2,
-        "thu": 3, "thur": 3, "thurs": 3, "thursday": 3,
-        "fri": 4, "friday": 4,
-        "sat": 5, "saturday": 5,
-        "sun": 6, "sunday": 6,
-    }
-    return _parse_mapped_value(
-        value,
-        minimum=0,
-        maximum=6,
-        mapping=mapping,
-    )
-
-
-def _parse_month(value: Optional[str]) -> Optional[int]:
-    mapping = {
-        "jan": 1, "january": 1,
-        "feb": 2, "february": 2,
-        "mar": 3, "march": 3,
-        "apr": 4, "april": 4,
-        "may": 5,
-        "jun": 6, "june": 6,
-        "jul": 7, "july": 7,
-        "aug": 8, "august": 8,
-        "sep": 9, "sept": 9, "september": 9,
-        "oct": 10, "october": 10,
-        "nov": 11, "november": 11,
-        "dec": 12, "december": 12,
-    }
-    return _parse_mapped_value(
-        value,
-        minimum=1,
-        maximum=12,
-        mapping=mapping,
-    )
-
-
-def _parse_time_token(token: str) -> Optional[int]:
-    text = token.strip()
-    if not text:
-        return None
-    parts = text.split(":")
-    if not parts:
-        return None
-    try:
-        hour = int(parts[0])
-    except Exception:
-        return None
-    minute = 0
-    if len(parts) > 1:
-        try:
-            minute = int(parts[1])
-        except Exception:
-            return None
-    if hour < 0 or hour > 23 or minute < 0 or minute > 59:
-        return None
-    return hour * 60 + minute
-
-
-def _parse_time_range(value: Optional[str]) -> Tuple[Optional[int], Optional[int], Optional[str]]:
-    if value is None:
-        return None, None, None
-    text = str(value).strip().lower()
-    if not text:
-        return None, None, None
-    if "to" in text:
-        parts = [p.strip() for p in text.split("to") if p.strip()]
-    elif "-" in text:
-        parts = [p.strip() for p in text.split("-") if p.strip()]
-    else:
-        return None, None, "Invalid time_range. Use 'HH:MM-HH:MM'."
-    if len(parts) != 2:
-        return None, None, "Invalid time_range. Use 'HH:MM-HH:MM'."
-    start_min = _parse_time_token(parts[0])
-    end_min = _parse_time_token(parts[1])
-    if start_min is None or end_min is None:
-        return None, None, "Invalid time_range. Use 'HH:MM-HH:MM'."
-    if start_min == end_min:
-        return None, None, "time_range start and end must differ."
-    return start_min, end_min, None
-
-
-def _time_label(minutes: int) -> str:
-    return f"{minutes // 60:02d}:{minutes % 60:02d}"
-
-
-def _rounded_temporal_float(value: Any, *, digits: int = 6) -> Optional[float]:
-    number = _safe_float(value)
-    if number is None:
-        return None
-    rounded = round(float(number), digits)
-    return number if rounded == 0 else rounded
-
-
-_WEEKEND_GAP_SECONDS = 24 * 3600
-
-
-def _session_gap_mask(
-    epochs: pd.Series,
-    timeframe: str,
-    *,
-    min_gap_seconds: Optional[float] = None,
-) -> pd.Series:
-    expected = TIMEFRAME_SECONDS.get(str(timeframe or "").strip().upper())
-    if not expected:
-        return pd.Series(False, index=epochs.index)
-    delta = pd.to_numeric(epochs, errors="coerce").diff()
-    threshold = float(expected) * 1.5
-    if min_gap_seconds is not None:
-        threshold = max(threshold, float(min_gap_seconds))
-    return delta > threshold
-
-
-def _stats_for_group(
-    df: pd.DataFrame, volume_col: Optional[str], *, for_ranking: bool = False,
-) -> Dict[str, Any]:
-    out: Dict[str, Any] = {
-        "bars": int(len(df)),
-    }
-    ret = observed_real(df["__return"])
-    gap = (
-        df["__session_gap"].fillna(False).astype(bool)
-        if "__session_gap" in df.columns
-        else pd.Series(False, index=df.index)
-    )
-    gap_count = int((gap & ret.notna()).sum())
-    out["session_gap_observations"] = gap_count
-    ret = ret[ret.notna() & ~gap]
-    n = int(ret.shape[0])
-    out["return_observations"] = n
-    if n > 0:
-        values = ret.to_numpy(dtype=float)
-        mean = sample_mean(values)
-        out["avg_return_pct"] = _safe_float(mean) if for_ranking else _rounded_temporal_float(mean)
-        out["median_return_pct"] = _rounded_temporal_float(sample_median(values))
-        out["volatility_pct"] = _rounded_temporal_float(population_std(values))
-        out["avg_abs_return_pct"] = _rounded_temporal_float(sample_mean(np.abs(values)))
-        win_rate = _safe_float(round((ret > 0).sum() / float(n), 4))
-        out["win_rate"] = win_rate
-        out["win_rate_pct"] = (
-            _safe_float(round(float(win_rate) * 100.0, 2))
-            if win_rate is not None
-            else None
-        )
-    else:
-        out["avg_return_pct"] = None
-        out["median_return_pct"] = None
-        out["volatility_pct"] = None
-        out["avg_abs_return_pct"] = None
-        out["win_rate"] = None
-        out["win_rate_pct"] = None
-
-    for column, field, digits in (
-        ("__range", "avg_range", 8), ("__range_pct", "avg_range_pct", 6), (volume_col, "avg_volume", 2),
-    ):
-        if column and column in df.columns:
-            observations = observed_real(df[column]).dropna().to_numpy(dtype=float)
-            out[field] = _rounded_temporal_float(sample_mean(observations), digits=digits) if observations.size else None
-    return out
-
-
-def _month_period_instance_metadata(
-    group: pd.DataFrame,
-    window: pd.DataFrame,
-) -> Dict[str, Any]:
-    def _dates(frame: pd.DataFrame) -> List[date]:
-        source = (
-            frame["__session_date"]
-            if "__session_date" in frame.columns
-            else frame["__dt"]
-        )
-        dates: List[date] = []
-        for value in source:
-            if pd.isna(value):
-                continue
-            if isinstance(value, datetime):
-                dates.append(value.date())
-            elif isinstance(value, date):
-                dates.append(value)
-            else:
-                dates.append(pd.Timestamp(value).date())
-        return dates
-
-    group_dates = _dates(group)
-    window_dates = _dates(window)
-    instances = {(value.year, value.month) for value in group_dates}
-    observed = group.loc[group["__return"].notna() & ~group["__session_gap"]]
-    return_instances = {(value.year, value.month) for value in _dates(observed)}
-    partial_instances: set[Tuple[int, int]] = set()
-    if window_dates:
-        first = min(window_dates)
-        last = max(window_dates)
-        if first.day != 1:
-            partial_instances.add((first.year, first.month))
-        if last.day != monthrange(last.year, last.month)[1]:
-            partial_instances.add((last.year, last.month))
-    partial_count = len(instances & partial_instances)
-    distinct_count = len(instances)
-    return {
-        "distinct_period_instances": distinct_count,
-        "return_period_instances": len(return_instances),
-        "complete_period_instances": max(0, distinct_count - partial_count),
-        "partial_period_instances": partial_count,
-        "partial_bucket": partial_count > 0,
-        "minimum_period_instances": _TEMPORAL_MIN_MONTH_INSTANCES,
-    }
-
-
-def _compact_temporal_stats(
-    row: Dict[str, Any],
-    *,
-    include_group: bool = True,
-) -> Dict[str, Any]:
-    keys = (
-        "group_label",
-        "bars",
-        "return_observations",
-        "avg_return_pct",
-        "median_return_pct",
-        "win_rate_pct",
-        "volatility_pct",
-        "distinct_period_instances",
-        "return_period_instances",
-        "complete_period_instances",
-        "partial_period_instances",
-        "partial_bucket",
-        "minimum_period_instances",
-        "session_gap_observations",
-    )
-    if include_group and row.get("group") is not None:
-        keys = ("group", *keys)
-    return {key: row.get(key) for key in keys if row.get(key) is not None}
-
-
-def _standard_temporal_stats(row: Dict[str, Any]) -> Dict[str, Any]:
-    out = _compact_temporal_stats(row, include_group=True)
-    for key in ("avg_abs_return_pct", "avg_range_pct", "avg_volume"):
-        value = row.get(key)
-        if value is not None:
-            out[key] = value
-    return out
-
-
-def _paginate_temporal_rows(
-    rows: List[Dict[str, Any]],
-    *,
-    limit: Optional[int],
-    offset: int,
-) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-    total_count = len(rows)
-    paged = rows[offset:]
-    if limit is not None:
-        paged = paged[:limit]
-
-    if limit is None and offset == 0:
-        return paged, {}
-
-    return paged, {
-        "pagination": build_pagination_meta(
-            total=total_count,
-            returned=len(paged),
-            offset=offset,
-            limit=limit,
-        )
-    }
-
-
-def _copy_pagination_meta(source: Dict[str, Any], target: Dict[str, Any]) -> None:
-    pagination = source.get("pagination")
-    if not isinstance(pagination, dict):
-        return
-    for key in _PAGINATION_FIELDS:
-        if key in pagination:
-            target[key] = pagination[key]
-
-
-def _project_temporal_groups(
-    out: Dict[str, Any], payload: Dict[str, Any], summary_groups: Any, formatter: Any,
-) -> None:
-    """Project one page while keeping the ranking from the entire sample."""
-    groups = payload.get("groups")
-    if not isinstance(groups, list):
-        return
-    flat_groups: List[Dict[str, Any]] = []
-    pagination: Dict[str, Dict[str, Any]] = {}
-    for item in groups:
-        if not isinstance(item, dict):
-            continue
-        dimension = str(item.get("dimension") or "")
-        breakdown = item.get("breakdown")
-        if not dimension or not isinstance(breakdown, list):
-            flat_groups.append(formatter(item))
-            continue
-        flat_groups.extend(
-            {"dimension": dimension, **formatter(row)} for row in breakdown if isinstance(row, dict)
-        )
-        page_meta: Dict[str, Any] = {}
-        _copy_pagination_meta(item, page_meta)
-        if page_meta:
-            pagination[dimension] = page_meta
-    out["groups"] = flat_groups
-    if pagination:
-        out["dimension_pagination"] = pagination
-    best = payload.get("best")
-    if best is None:
-        best = _temporal_best_summary(summary_groups if isinstance(summary_groups, list) else groups)
-    keys = (
-        "dimension", "group", "group_label", "bars", "return_observations", "avg_return_pct",
-        "win_rate_pct", "rank_basis", "edge_status", "distinct_period_instances",
-        "return_period_instances", "complete_period_instances", "partial_bucket",
-        "minimum_period_instances", "ranking_filter",
-    )
-    if isinstance(best, list):
-        out["best"] = [{key: row[key] for key in keys if key in row} for row in best]
-    elif isinstance(best, dict):
-        out["best"] = {key: best[key] for key in keys if key in best}
-
-
-def _temporal_sample_warnings(groups: Any) -> Dict[str, Any]:
-    rows: List[Dict[str, Any]] = []
-
-    def _add_row(row: Dict[str, Any], *, dimension: Optional[str] = None) -> None:
-        shortfalls = _temporal_sample_shortfalls(row)
-        if not shortfalls:
-            return
-        warning = {
-            "group_label": row.get("group_label"),
-            "bars": int(row.get("bars") or 0),
-            **shortfalls,
-        }
-        for key in ("return_observations", "return_period_instances"):
-            if key in row:
-                warning[key] = row[key]
-        if "recommended_min_period_instances" in shortfalls:
-            warning["distinct_period_instances"] = int(row.get("distinct_period_instances") or 0)
-            warning["partial_bucket"] = bool(row.get("partial_bucket"))
-        if dimension:
-            warning["dimension"] = dimension
-        if row.get("group") is not None:
-            warning["group"] = row.get("group")
-        rows.append(warning)
-
-    if isinstance(groups, list):
-        for item in groups:
-            if not isinstance(item, dict):
-                continue
-            breakdown = item.get("breakdown")
-            if isinstance(breakdown, list):
-                dimension = str(item.get("dimension") or "")
-                for row in breakdown:
-                    if isinstance(row, dict):
-                        _add_row(row, dimension=dimension or None)
-            else:
-                _add_row(item)
-
-    if not rows:
-        return {}
-    shown = rows[:_TEMPORAL_SAMPLE_WARNING_LIMIT]
-    omitted = max(0, len(rows) - len(shown))
+def _rounded(row: Dict[str, Any], fields: Optional[Tuple[str, ...]] = None) -> Dict[str, Any]:
     out = {
-        "sample_warnings": shown,
-        "sample_warning_count": len(rows),
-        "sample_notice": (
-            "Some temporal groups lack enough usable returns or repeated calendar "
-            "instances for reliable ranking; increase lookback to collect more observations."
-        ),
+        name: round_significant(value, 2 if name == "p_value" else 3) if isinstance(value, float) else value
+        for name, value in row.items() if fields is None or name in fields
     }
-    if omitted:
-        out["sample_warnings_omitted"] = omitted
+    if out.get("median_volume", 0) >= 100:
+        out["median_volume"] = int(out["median_volume"])
     return out
 
 
-def _temporal_group_count(groups: Any) -> int:
-    if not isinstance(groups, list):
-        return 0
-    total = 0
-    for item in groups:
-        if not isinstance(item, dict):
-            continue
-        breakdown = item.get("breakdown")
-        if isinstance(breakdown, list):
-            total += len([row for row in breakdown if isinstance(row, dict)])
-        else:
-            total += 1
-    return total
+def _verdict(rows: List[Dict[str, Any]], by: str) -> str:
+    """Say whether a group rose by more than chance explains.
 
-
-def _temporal_best_summary(groups: Any) -> Any:
-    if not isinstance(groups, list):
-        return None
-    best_rows: List[Dict[str, Any]] = []
-    for item in groups:
-        if not isinstance(item, dict):
-            continue
-        breakdown = item.get("breakdown")
-        if not isinstance(breakdown, list):
-            continue
-        best = _reliable_best(breakdown)
-        if best is not None:
-            best_rows.append({"dimension": item.get("dimension"), **best})
-    if best_rows:
-        return best_rows
-    return _reliable_best(groups)
-
-
-def _base_temporal_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
-    return {
-        key: payload[key]
-        for key in (
-            "success",
-            "symbol",
-            "timeframe",
-            "group_by",
-            "return_mode",
-            "return_basis",
-            "return_definition",
-            "session_gap_policy",
-            "units",
-            "timezone",
-            "timezone_source",
-            "timing_convention",
-            "hour_span",
-            "session_calendar",
-            "session_calendar_source",
-            "session_definition",
-            "weekday_calendar",
-            "weekday_definition",
-            "month_calendar",
-            "month_definition",
-            "lookback",
-            "lookback_source",
-            "lookback_note",
-            "source_bars",
-            "bars",
-            "start",
-            "end",
-            "groups_analyzed",
-            "groups_excluded",
-            "min_bars_applied",
-            "analysis_window",
-            "overall_basis",
-            "analysis_status",
-            "message",
-            "pagination",
-            "as_of",
-            "data_as_of",
-            "data_age_seconds",
-            "data_stale",
-            "stale_after_seconds",
-            "freshness",
-            "freshness_basis",
-            "market_status",
-            "market_status_reason",
-            "history_policy_ok",
-            "stale_warning",
-            "note",
+    In 466 windows of 14 markets, 28 groups passed this test. In the next window, they rose by a quarter as much.
+    """
+    noun, judged = _NOUNS[by], [row for row in rows if "p_value" in row]
+    if not judged:
+        years = f" from {MIN_YEARS} years" if by == "month" else ""
+        return f"Nothing can be said about returns: a judgement needs at least {MIN_DAYS} trading days{years} per {noun}."
+    best = best_group(rows)
+    if best is None:
+        needed = detectable_average(rows)
+        return f"No {noun} rose by more than chance explains." + (
+            f" Only an average of about {round_significant(needed, 2):g}% would have stood out in this window."
+            if needed else ""
         )
-        if key in payload
-    }
+    return (
+        f"{best['group']} rose by {round_significant(best['avg_return_pct'], 3):g}% on average, which chance hardly "
+        f"explains (p = {round_significant(best['p_value'], 2):g}, allowing for {len(judged)} {noun}s). Usually, most of "
+        "such an average is gone in the next window, so check it on an earlier one."
+    )
 
 
-def _drop_compact_temporal_duplicate_units(out: Dict[str, Any]) -> None:
-    units = out.get("units")
-    if not isinstance(units, dict):
-        return
-    compact_units = {
-        key: value
-        for key, value in units.items()
-        if key != "win_rate"
-    }
-    out["units"] = compact_units
-
-
-def _compact_temporal_payload(
-    payload: Dict[str, Any], *, summary_groups: Any = None
-) -> Dict[str, Any]:
-    out: Dict[str, Any] = _base_temporal_payload(payload)
-    _drop_compact_temporal_duplicate_units(out)
-    _project_temporal_groups(out, payload, summary_groups, _compact_temporal_stats)
-    if not payload.get("groups") and isinstance(payload.get("overall"), dict):
-        out["overall"] = _compact_temporal_stats(payload["overall"])
-    for key in (
-        "warnings",
-        "excluded_groups",
-        "sample_warnings",
-        "sample_warning_count",
-        "sample_warnings_omitted",
-        "sample_notice",
-    ):
-        value = payload.get(key)
-        if value:
-            out[key] = value
+def _findings(rows: List[Dict[str, Any]], by: str) -> Dict[str, Any]:
+    best = best_group(rows)
+    out = {"verdict": _verdict(rows, by), "best": best["group"] if best else None}
+    ranged = sorted((row for row in rows if row.get("avg_range_pct")), key=lambda row: row["avg_range_pct"])
+    if len(ranged) > 1:
+        out.update(most_active=ranged[-1]["group"], quietest=ranged[0]["group"])
     return out
 
 
-def _summary_temporal_payload(
-    payload: Dict[str, Any], *, summary_groups: Any = None
-) -> Dict[str, Any]:
-    compact = _compact_temporal_payload(payload, summary_groups=summary_groups)
-    out = {
-        key: compact[key]
-        for key in (
-            "success",
-            "symbol",
-            "timeframe",
-            "group_by",
-            "return_mode",
-            "return_basis",
-            "return_definition",
-            "session_gap_policy",
-            "units",
-            "timezone",
-            "timezone_source",
-            "timing_convention",
-            "hour_span",
-            "lookback",
-            "lookback_source",
-            "lookback_note",
-            "source_bars",
-            "bars",
-            "start",
-            "end",
-            "groups_analyzed",
-            "groups_excluded",
-            "min_bars_applied",
-            "as_of",
-            "data_as_of",
-            "data_age_seconds",
-            "data_stale",
-            "freshness",
-            "market_status",
-            "market_status_reason",
-            "stale_warning",
-            "note",
+def _group_warnings(rows: List[Dict[str, Any]], by: str, left_out: List[str]) -> List[str]:
+    found = []
+    if any(row.get("wide_spread") for row in rows):
+        found.append(
+            "In rows marked wide_spread, the spread is far wider than usual at that time, or right before or after it. "
+            "The bid falls with that and returns, so these returns are nothing that anyone could earn or lose."
         )
-        if key in compact
-    }
-    groups = compact.get("groups")
-    if isinstance(groups, list):
-        if compact.get("group_by") == "all":
-            pagination = compact.get("dimension_pagination")
-            if isinstance(pagination, dict):
-                out["group_counts"] = {
-                    str(dimension): int(meta.get("total") or 0)
-                    for dimension, meta in pagination.items()
-                    if isinstance(meta, dict)
-                }
-            else:
-                counts: Dict[str, int] = {}
-                for row in groups:
-                    dimension = str(row.get("dimension") or "")
-                    counts[dimension] = counts.get(dimension, 0) + 1
-                out["group_counts"] = counts
-        else:
-            out["group_count"] = compact.get("groups_analyzed", len(groups))
-    if compact.get("best") not in (None, "", [], {}):
-        out["best"] = compact["best"]
-    overall = payload.get("overall")
-    if isinstance(overall, dict):
-        out["overall"] = {
-            key: overall.get(key)
-            for key in ("bars", "avg_return_pct", "win_rate_pct", "volatility_pct")
-            if overall.get(key) is not None
+    few = [f"{row['group']} ({row['days']})" for row in rows if not row.get("wide_spread") and "p_value" not in row]
+    if few and any("p_value" in row for row in rows):
+        years = f", or came up in fewer than {MIN_YEARS} years" if by == "month" else ""
+        found.append(f"Not judged, because they have fewer than {MIN_DAYS} trading days{years}: {', '.join(few)}.")
+    if left_out:
+        found.append(f"Left out, because they have too few bars: {', '.join(left_out)}. min_bars=0 shows them.")
+    return found
+
+
+def _window_warnings(request: _Request, timeframe: str, used: int, days: int, *, lookback: Any, start: Any, end: Any) -> List[str]:
+    """Say when a default or a combination of arguments covers something else than one may expect."""
+    if request.first_bars and used == request.lookback:
+        return [f"Only the first {used:,} {timeframe} bars since start are used, because lookback is set. Omit it to go on until now."]
+    if lookback is not None and start and end:
+        return ["lookback has no effect together with start and end: all bars between them are used."]
+    if lookback is None and not start and request.lookback == _MOST_BARS:
+        return [f"The default of {used:,} {timeframe} bars covers {days} trading days. Set a larger lookback for more, or use longer bars."]
+    return []
+
+
+def _return_definition(dimensions: List[str], calendar: str, clock: str) -> str:
+    """Say what the returns contain."""
+    by_the_clock = [_NOUNS[name] for name in dimensions if name in _BY_THE_CLOCK]
+    by_day = [_NOUNS[name] for name in dimensions if name not in _BY_THE_CLOCK]
+    parts = []
+    if by_the_clock:
+        parts.append(
+            f"For each {' and '.join(by_the_clock)}: the move on one trading day, without what happened over nights and weekends."
+        )
+    if by_day:
+        days = {
+            "fx": "ends at 17:00 in New York, and contains the move over the night or weekend before it",
+            "equity": "is one of the broker's clock, and contains the move over the night or weekend before it",
         }
-    for key in (
-        "warnings",
-        "excluded_groups",
-        "sample_warnings",
-        "sample_warning_count",
-        "sample_warnings_omitted",
-        "sample_notice",
-    ):
-        value = payload.get(key)
-        if value:
-            out[key] = value
-    return out
-
-
-def _standard_temporal_payload(
-    payload: Dict[str, Any], *, summary_groups: Any = None
-) -> Dict[str, Any]:
-    out: Dict[str, Any] = _base_temporal_payload(payload)
-    _project_temporal_groups(out, payload, summary_groups, _standard_temporal_stats)
-    overall = payload.get("overall")
-    if isinstance(overall, dict):
-        out["overall"] = _standard_temporal_stats(overall)
-    for key in (
-        "volume_source",
-        "filters",
-        "warnings",
-        "excluded_groups",
-        "sample_warnings",
-        "sample_warning_count",
-        "sample_notice",
-    ):
-        value = payload.get(key)
-        if value not in (None, "", [], {}):
-            out[key] = value
-    return out
-
-
-def _temporal_start(value: str, timeframe: str) -> datetime:
-    resolved = _parse_candle_calendar_bound(
-        value, timeframe=timeframe, end_bound=False,
-    ) or _parse_start_datetime(value)
-    if resolved is None:
-        raise ValueError("Invalid start date format.")
-    return resolved
-
-
-def _temporal_end(value: str, timeframe: str) -> datetime:
-    resolved = _parse_candle_calendar_bound(
-        value, timeframe=timeframe, end_bound=True,
-    ) or _parse_end_datetime(value)
-    if resolved is None:
-        raise ValueError("Invalid end date format.")
-    return resolved
-
-
-def _fetch_rates(
-    symbol: str,
-    timeframe: str,
-    limit: int,
-    start: Optional[str | datetime],
-    end: Optional[str | datetime],
-    gateway: Any = None,
-    cutoff: Optional[datetime] = None,
-) -> Tuple[Optional[Any], Optional[str]]:
-    if timeframe not in TIMEFRAME_MAP:
-        return None, invalid_timeframe_error(timeframe, TIMEFRAME_MAP)
-    mt5_tf = TIMEFRAME_MAP[timeframe]
-
-    try:
-        start_dt = _temporal_start(start, timeframe) if isinstance(start, str) else start
-        end_dt = _temporal_end(end, timeframe) if isinstance(end, str) else end
-    except ValueError as exc:
-        return None, str(exc)
-    if start_dt and end_dt:
-        if as_utc(start_dt) > as_utc(end_dt):
-            return None, "start must be before end."
-        rates = _mt5_copy_rates_range(symbol, mt5_tf, start_dt, end_dt)
-        return rates, None
-
-    now = cutoff or broker_now()
-    if start_dt:
-        seconds_per_bar = TIMEFRAME_SECONDS.get(timeframe)
-        if not seconds_per_bar:
-            return None, unsupported_timeframe_seconds_error(timeframe)
-        start_utc = as_utc(start_dt)
-        if start_utc >= now:
-            return None, "start must precede the current time."
-        # Market closures consume time, not lookback bars. Read progressively
-        # wider snapshots so revisions replace each other rather than adding rows.
-        available = (now - start_utc).total_seconds()
-        span = seconds_per_bar * max(limit, 1)
-        while True:
-            until = now if span >= available else start_utc + timedelta(seconds=span)
-            rates = _mt5_copy_rates_range(symbol, mt5_tf, start_utc, until)
-            if rates is None or until >= now:
-                return rates, None
-            if len(rates) >= limit:
-                epochs = observed_real(pd.DataFrame(rates)["time"])
-                if epochs[epochs.between(start_utc.timestamp(), until.timestamp())].nunique() >= limit:
-                    return rates, None
-            span *= 2
-
-    # Counted MT5 reads include the candle open at the cutoff.
-    to_dt = end_dt or now
-    rates = _mt5_copy_rates_from(symbol, mt5_tf, to_dt, limit + 1)
-    return rates, None
+        parts.append(
+            f"For each {' and '.join(by_day)}: the move of one trading day, which {days.get(calendar, f'is one of {clock}')}."
+        )
+    return " ".join(parts)
 
 
 @mcp.tool()
-def temporal_analyze(  # noqa: C901
+def temporal_analyze(
     symbol: str,
     timeframe: TimeframeLiteral = "H1",
     lookback: Annotated[Optional[int], Field(ge=1, le=MAX_HISTORY_BARS)] = None,
     start: Optional[str] = None,
     end: Optional[str] = None,
-    group_by: Literal["dow", "hour", "month", "session", "all"] = "dow",
+    group_by: Optional[Literal["dow", "hour", "month", "session", "all"]] = None,
     session_calendar: Literal["auto", "fx", "equity", "continuous_24_7"] = "auto",
     day_of_week: Optional[str] = None,
     month: Optional[str] = None,
     time_range: Optional[str] = None,
     timezone: Optional[str] = None,
-    return_mode: Literal["pct", "log"] = "pct",  # type: ignore
-    return_basis: Literal["previous_close", "bar_open"] = "previous_close",
+    return_mode: Literal["pct", "log"] = "pct",
     min_bars: Optional[int] = None,
     limit: Annotated[Optional[int], Field(ge=1)] = None,
     offset: Annotated[int, Field(ge=0)] = 0,
     detail: DetailLiteral = "compact",
 ) -> Dict[str, Any]:
-    """Temporal analysis by day-of-week, hour, market session, or month.
+    """Compare the hours, sessions, weekdays or months of a symbol: range, volume, spread and return of each.
 
-    `lookback` caps completed bars before filtering: the first bars from a
-    start-only bound or the latest bars through the cutoff. Supplying both
-    bounds uses the whole range. The default is a timeframe-aware seasonal window.
+    most_active and quietest go by the range. Ranges, volume and spreads repeat from week to week. Returns hardly do:
+    verdict says whether any group rose by more than chance explains, and only then does best name it.
 
-    Filters:
-    - day_of_week: 0-6 or names like Mon, Tuesday
-    - month: 1-12 or names like Jan, September
-    - time_range: 'HH:MM-HH:MM' (start inclusive, end exclusive; uses
-      `timezone`, then CLIENT_TZ, then UTC; wraps midnight like 22:00-02:00)
-    - timezone: IANA clock for hour/session grouping and time_range, such as
-      Europe/London or America/New_York
-    - return_basis: previous_close includes gaps in the destination bar;
-      bar_open measures only each candle's open-to-close move
-    - min_bars: exclude grouped rows below this sample size. When omitted for
-      day-of-week analysis, sparse weekend groups are auto-filtered.
-    - session_calendar: with auto/fx, day-of-week uses the FX trading day that
-      rolls at 17:00 America/New_York; equity and continuous_24_7 use civil
-      analysis-timezone days (or broker session dates on D1/W1/MN1). auto
-      selects fx, equity, or continuous_24_7 from the symbol.
-    - limit/offset: for a single group_by, page that row list. For group_by=all,
-      they page each of the four breakdowns independently. Compact groups is
-      the concatenation; dimension_pagination is the per-dimension cursor;
-      groups_analyzed is the unpaged total. Does not change the analysis
-      window or overall statistics.
-    - volume: uses real_volume if nearly all bars have it, else tick_volume
-
-    Returns grouped averages for returns and volatility plus simple extras.
-    Group keys are numeric for dow/hour/month; session uses DST-aware market
-    session labels (asia, london, london_ny_overlap, ny, off_session, or
-    off_hours on continuous_24_7) evaluated in the same analysis timezone
-    used for hour and time_range.
-    Example: temporal_analyze(symbol="EURUSD", group_by="dow")
-    Use group_by='all' to return day-of-week, hour, month, and session
-    breakdowns in one call. The overall sample statistics are included when
-    detail is 'standard' or 'full'. Hour and session require intraday
-    candles; D1/W1/MN1 with group_by=all keep dow/month and omit hour/session.
+    A return is the move of a group on one trading day. That of an hour or session leaves out what happens over nights
+    and weekends. That of a weekday or month contains it, and it counts for the day on which it ends.
+    - group_by: by default, hours for bars below D1, weekdays for D1, and months for longer bars.
+    - lookback together with start: only so many bars after it. A start alone means until now.
+    - session_calendar: forex and index CFDs end their day at 17:00 in New York, stocks at the broker's midnight, and
+      markets that never close at midnight of the time zone.
+    - time_range: when bars open, with its start and without its end. It may cross midnight.
+    - min_bars: leaves out groups with fewer bars. By default, only stray weekend bars among weekdays.
     """
-    def _run() -> Dict[str, Any]:  # noqa: C901
-        context: Dict[str, Any] = {
-            "symbol": symbol,
-            "timeframe": timeframe,
-            "group_by": group_by,
-            "session_calendar": session_calendar,
-            "return_mode": return_mode,
-            "return_basis": return_basis,
-            "timezone": timezone,
-            "lookback": lookback,
-            "start": start,
-            "end": end,
-            "detail": detail,
-            "offset": offset,
-        }
-        if min_bars is not None:
-            context["min_bars"] = min_bars
-        if limit is not None:
-            context["limit"] = limit
+    def _run() -> Dict[str, Any]:
         range_error = validate_historical_range(start, end)
         if range_error is not None:
-            return _error_response(
-                str(range_error["error"]),
-                stage="validate",
-                details=range_error.get("details"),
-                code=range_error["error_code"],
-            )
+            return {**range_error, "operation": "temporal_analyze"}
+        window_end, problem = _parse_fetch_datetime_arg(end, end_bound=True, timeframe=timeframe) if end else (None, None)
+        if problem:
+            return _refuse(problem)
         try:
-            group_norm = _normalize_group_by(group_by)
-            if group_norm not in ("dow", "hour", "month", "session", "all"):
-                return _error_response(
-                    "Invalid group_by. Use: dow, hour, month, session, all.",
-                    stage="validate",
-                    context=context,
-                )
-            context["group_by"] = group_norm
-            calendar_timeframe = (
-                str(timeframe or "").strip().upper() in CALENDAR_TIMEFRAMES
+            if session_calendar not in _CALENDARS:
+                raise ValueError(f"session_calendar must be one of: {', '.join(_CALENDARS)}.")
+            if return_mode not in ("pct", "log"):
+                raise ValueError("return_mode must be pct or log.")
+            request = _read_request(
+                timeframe, group_by, lookback=lookback, start=start, end=end, day_of_week=day_of_week, month=month,
+                time_range=time_range, timezone=timezone, min_bars=min_bars, limit=limit, offset=offset, detail=detail,
             )
-            if calendar_timeframe and group_norm in _INTRADAY_GROUP_BY:
-                return _error_response(
-                    "Hour and session grouping need intraday candles. Use H1 or "
-                    "M15 for hour/session; D1, W1, and MN1 are for dow/month.",
-                    stage="validate",
-                    context=context,
-                )
-            requested_timezone = str(timezone or "").strip()
-            if requested_timezone:
-                try:
-                    analysis_tz = ZoneInfo(requested_timezone)
-                except Exception:
-                    return _error_response(
-                        f"Invalid timezone '{requested_timezone}'. Use an IANA timezone "
-                        "such as Europe/London, America/New_York, or UTC.",
-                        stage="validate",
-                        context=context,
-                        details={"timezone": requested_timezone},
-                    )
-                timezone_source = "request"
-            else:
-                client_tz = _resolve_client_tz()
-                analysis_tz = client_tz or dt_timezone.utc
-                timezone_source = (
-                    "client_config" if client_tz is not None else "default_utc"
-                )
-            tz_name = timezone_label(analysis_tz)
-            context["timezone"] = tz_name
-            context["timezone_source"] = timezone_source
-            return_mode_value = str(return_mode or "").strip().lower()
-            if return_mode_value not in {"pct", "log"}:
-                return _error_response(
-                    "Invalid return_mode. Use: pct or log.",
-                    stage="validate",
-                    context=context,
-                )
-            return_basis_value = str(return_basis or "").strip().lower()
-            if return_basis_value not in {"previous_close", "bar_open"}:
-                return _error_response(
-                    "Invalid return_basis. Use: previous_close or bar_open.",
-                    stage="validate",
-                    context=context,
-                )
-            context["return_basis"] = return_basis_value
-            session_calendar_value = str(session_calendar or "auto").strip().lower()
-            if session_calendar_value not in _SESSION_CALENDAR_VALUES:
-                return _error_response(
-                    "Invalid session_calendar. Use: auto, fx, equity, continuous_24_7.",
-                    stage="validate",
-                    context=context,
-                )
-            lookback_defaulted = lookback is None
-            try:
-                effective_lookback = (
-                    _default_temporal_lookback(timeframe, group_norm)
-                    if lookback_defaulted
-                    else exact_integer(lookback)
-                )
-            except Exception:
-                return _error_response(
-                    "lookback must be an integer.",
-                    stage="validate",
-                    context=context,
-                )
-            context["lookback"] = effective_lookback
-            if lookback_defaulted:
-                context["lookback_source"] = "auto"
-            if effective_lookback < 1 or (effective_lookback == 1 and not (start and end)):
-                return _error_response(
-                    "lookback must be >= 2 for return calculations.",
-                    stage="validate",
-                    context=context,
-                )
-            requested_detail = str(detail or "compact").strip().lower()
-            detail_mode = normalize_output_detail(detail, default="compact")
-            if requested_detail not in {"compact", "standard", "summary", "full"}:
-                return _error_response(
-                    "detail must be one of: compact, standard, summary, full.",
-                    stage="validate",
-                    context=context,
-                )
+        except ValueError as exc:
+            return _refuse(str(exc))
 
-            limit_value: Optional[int] = None
-            if limit is not None:
-                try:
-                    limit_value = exact_integer(limit)
-                except Exception:
-                    return _error_response(
-                        "limit must be a positive integer.",
-                        stage="validate",
-                        context=context,
-                    )
-                if limit_value <= 0:
-                    return _error_response(
-                        "limit must be a positive integer.",
-                        stage="validate",
-                        context=context,
-                    )
-            try:
-                offset_value = exact_integer(offset)
-            except Exception:
-                return _error_response(
-                    "offset must be a non-negative integer.",
-                    stage="validate",
-                    context=context,
-                )
-            if offset_value < 0:
-                return _error_response(
-                    "offset must be a non-negative integer.",
-                    stage="validate",
-                    context=context,
-                )
-            context["offset"] = offset_value
-            if limit_value is not None:
-                context["limit"] = limit_value
+        gateway = create_mt5_gateway(adapter=mt5, ensure_connection_impl=ensure_mt5_connection_or_raise)
+        gateway.ensure_connection()
+        name, symbol_input = resolve_public_symbol(symbol, gateway=gateway)
+        info = get_symbol_info_cached(name)
+        calendar = _calendar_of(name, session_calendar, path=getattr(info, "path", None))
+        try:
+            frame, first = _load(name, timeframe, request, start, end)
+        except NoHistory as exc:
+            return _refuse(str(exc), "insufficient_data")
+        except (RuntimeError, ValueError) as exc:
+            return _refuse(str(exc), "temporal_fetch_failed")
+        bars = describe_bars(
+            frame, seconds=request.seconds, calendar=calendar, timezone=request.zone, point=symbol_price_point(info),
+        ).iloc[first:]
+        bars = _filtered(bars, request)
+        if bars.empty:
+            return _refuse(f"{name} has no closed {timeframe} bars that match. Widen the window or the filters.", "insufficient_data")
 
-            dow_val = _parse_weekday(day_of_week)
-            if day_of_week is not None and dow_val is None:
-                return _error_response(
-                    "Invalid day_of_week. Use 0-6 or day name (e.g., Mon).",
-                    stage="validate",
-                    context=context,
-                    details={"day_of_week": day_of_week},
-                )
+        warnings = [
+            *frame.attrs.get("warnings", ()),
+            *_window_warnings(request, timeframe, len(frame) - first, bars["day"].nunique(), lookback=lookback, start=start, end=end),
+        ]
+        dimensions = request.dimensions
+        if len(dimensions) > 1 and bars.groupby("month")["year"].nunique().min() < MIN_YEARS:
+            dimensions.remove("month")
+            warnings.append(f"Months are left out, because the window does not hold each of them in {MIN_YEARS} years.")
+        rows: List[Dict[str, Any]] = []
+        findings: Dict[str, Any] = {}
+        for by in dimensions:
+            least = request.min_bars
+            if least is None:
+                least = int(0.25 * bars[by].value_counts().median()) if by == "dow" else 0
+            table, left_out = compare_groups(bars, by, log=return_mode == "log", min_bars=least)
+            if not table:
+                return _refuse(f"No {_NOUNS[by]} has {least} bars. Lower min_bars or use a longer lookback.", "insufficient_data")
+            findings[by] = _findings(table, by)
+            warnings += _group_warnings(table, by, left_out)
+            fields = _COMPACT_FIELDS if request.detail == "compact" else None
+            rows += [{**({"dimension": by} if request.group_by == "all" else {}), **_rounded(row, fields)} for row in table]
 
-            month_val = _parse_month(month)
-            if month is not None and month_val is None:
-                return _error_response(
-                    "Invalid month. Use 1-12 or month name (e.g., Jan).",
-                    stage="validate",
-                    context=context,
-                    details={"month": month},
-                )
-
-            tr_start, tr_end, tr_err = _parse_time_range(time_range)
-            if tr_err:
-                return _error_response(
-                    tr_err,
-                    stage="validate",
-                    context=context,
-                    details={"time_range": time_range},
-                )
-
-            min_bars_value: Optional[int] = None
-            if min_bars is not None:
-                try:
-                    min_bars_value = exact_integer(min_bars)
-                except Exception:
-                    return _error_response(
-                        "min_bars must be a non-negative integer.",
-                        stage="validate",
-                        context=context,
-                    )
-                if min_bars_value < 0:
-                    return _error_response(
-                        "min_bars must be a non-negative integer.",
-                        stage="validate",
-                        context=context,
-                    )
-
-            filters: Dict[str, Any] = {}
-            if dow_val is not None:
-                filters["day_of_week"] = {"value": dow_val, "label": _DOW_LABELS[dow_val]}
-            if month_val is not None:
-                filters["month"] = {"value": month_val, "label": _MONTH_LABELS[month_val - 1]}
-            if tr_start is not None and tr_end is not None:
-                filters["time_range"] = {
-                    "start": _time_label(tr_start),
-                    "end": _time_label(tr_end),
-                    "end_exclusive": True,
-                    "wraps_midnight": bool(tr_start > tr_end),
-                    "timezone": tz_name,
-                }
-
-            try:
-                resolved_start = _temporal_start(start, timeframe) if start else None
-                resolved_end = _temporal_end(end, timeframe) if end else None
-            except ValueError as exc:
-                return _error_response(str(exc), stage="validate", context=context)
-            mt5_gateway = create_mt5_gateway(
-                adapter=mt5,
-                ensure_connection_impl=ensure_mt5_connection_or_raise,
+        shown = rows[request.offset:][:request.limit]
+        clock = timezone_label(request.zone)
+        opened = pd.to_datetime(frame.loc[bars.index[[0, -1]], "time"], unit="s", utc=True).dt.tz_convert(request.zone)
+        now = broker_now()
+        reached = min(now, bar_completion_cutoff(end, window_end)) if end else now
+        answer: Dict[str, Any] = {
+            "success": True,
+            "symbol": name,
+            **({"symbol_input": symbol_input} if symbol_input is not None else {}),
+            "timeframe": timeframe,
+            "group_by": request.group_by,
+            **(findings[request.group_by] if request.group_by != "all" else {"findings": findings}),
+            **({"groups": shown} if request.detail != "summary" else {}),
+            **({"pagination": build_pagination_meta(
+                total=len(rows), returned=len(shown), offset=request.offset, limit=request.limit,
+            )} if (request.limit or request.offset) and request.detail != "summary" else {}),
+            **({"overall": _rounded(summarize(bars, log=return_mode == "log"))} if request.detail != "compact" else {}),
+            "return_definition": _return_definition(dimensions, calendar, clock),
+            "timezone": clock,
+            "start": _format_datetime_minute_explicit(opened.iloc[0].to_pydatetime()),
+            "end": _format_datetime_minute_explicit(opened.iloc[1].to_pydatetime()),
+            "bars": len(bars),
+            **({"session_definition": session_definition_for_clock(clock, calendar)} if "session" in dimensions else {}),
+            "as_of": format_datetime_utc(reached),
+        }
+        if request.detail in ("standard", "full"):
+            answer.update(
+                return_mode=return_mode, timezone_source=request.zone_source, session_calendar=calendar,
+                volume_source=bars.attrs.get("volume_source"),
             )
-            mt5_gateway.ensure_connection()
-            resolved_symbol, symbol_input = resolve_public_symbol(symbol, gateway=mt5_gateway)
-            context["symbol"] = resolved_symbol
-            if symbol_input is not None:
-                context["symbol_input"] = symbol_input
-            info_before = get_symbol_info_cached(resolved_symbol)
-            resolved_session_calendar = _resolve_session_calendar(
-                session_calendar_value,
-                resolved_symbol,
-                path=getattr(info_before, "path", None),
-            )
-            cutoff = broker_now()
-            if resolved_end is not None:
-                cutoff = min(cutoff, bar_completion_cutoff(end, resolved_end))
-            with _symbol_ready_guard(resolved_symbol, info_before=info_before) as (err, _info):
-                if err:
-                    return _error_response(err, stage="symbol", context=context)
-
-                rates, fetch_err = _fetch_rates(
-                    resolved_symbol,
-                    timeframe,
-                    effective_lookback,
-                    resolved_start,
-                    resolved_end,
-                    gateway=mt5_gateway,
-                    cutoff=cutoff,
-                )
-                if fetch_err:
-                    return _error_response(fetch_err, stage="fetch", context=context)
-
-            if rates is None or len(rates) < 2:
-                return _error_response(
-                    f"Failed to get rates for {resolved_symbol}.",
-                    stage="fetch",
-                    context=context,
-                    details={"mt5_error": mt5.last_error()},
-                )
-
-            df = pd.DataFrame(rates)
-            if df.empty:
-                return _error_response("No data available.", stage="fetch", context=context, bars=0)
-
-            try:
-                df["__epoch"] = observed_real(df["time"]).astype(float)
-            except Exception:
-                return _error_response("Failed to normalize bar times.", stage="process", context=context)
-
-            # Evaluate completion against the requested instant, not against
-            # today's clock when the final historical candle is already known.
-            cutoff_epoch = cutoff.timestamp()
-            earliest = as_utc(resolved_start).timestamp() if resolved_start else 0.0
-            df = df.loc[df["__epoch"].between(earliest, cutoff_epoch)]
-            df = df.sort_values("__epoch", kind="stable").drop_duplicates("__epoch", keep="last")
-            forming_trimmed = False
-            if timeframe in TIMEFRAME_SECONDS:
-                df, forming_trimmed = _drop_incomplete_tail_df(
-                    df, timeframe, current_time_epoch=cutoff_epoch,
-                )
-            if not (resolved_start and resolved_end):
-                df = df.head(effective_lookback) if resolved_start else df.tail(effective_lookback)
-            source_bar_count = len(df)
-
-            if len(df) < 2:
-                return _error_response(
-                    "Insufficient data after trimming live bars.",
-                    stage="trim",
-                    context=context,
-                    bars=len(df),
-                )
-
-            dt_utc = pd.to_datetime(df["__epoch"], unit="s", utc=True)
-            dt = dt_utc.dt.tz_convert(analysis_tz)
-            df["__dt"] = dt
-            uses_broker_session_date = timeframe in CALENDAR_TIMEFRAMES
-            if uses_broker_session_date:
-                df["__session_date"] = df["__epoch"].map(broker_date)
-                df["__month"] = df["__session_date"].map(lambda value: value.month)
-                month_calendar = "broker_session_date"
-                month_definition = (
-                    "calendar month of the broker trading-session date, independent "
-                    "of the display timezone"
-                )
-            else:
-                df["__month"] = dt.dt.month
-                month_calendar = "civil_analysis_timezone"
-                month_definition = f"civil month in {tz_name}"
-            if resolved_session_calendar == "fx":
-                df["__dow"] = dt_utc.map(_fx_trading_weekday)
-                weekday_calendar = "fx_trading_day"
-                weekday_definition = (
-                    "17:00 America/New_York session rollover; the Sunday open "
-                    "belongs to Monday"
-                )
-            else:
-                if uses_broker_session_date:
-                    df["__dow"] = df["__session_date"].map(lambda value: value.weekday())
-                    weekday_calendar = "broker_session_date"
-                    weekday_definition = (
-                        "weekday of the broker trading-session date, independent of "
-                        "the display timezone"
-                    )
-                else:
-                    df["__dow"] = dt.dt.day_of_week
-                    weekday_calendar = "civil_analysis_timezone"
-                    weekday_definition = f"civil weekday in {tz_name}"
-            session_boundary_cache: Dict[date, Dict[str, datetime]] = {}
-            df["__session"] = dt.map(
-                lambda value: _market_session_label(
-                    value,
-                    analysis_tz=analysis_tz,
-                    boundary_cache=session_boundary_cache,
-                    session_calendar=resolved_session_calendar,
-                )
-            )
-
-            if "close" not in df.columns:
-                return _error_response(
-                    "Rates data missing close prices.",
-                    stage="process",
-                    context=context,
-                )
-
-            close = observed_real(df["close"]).astype(float)
-            if return_basis_value == "bar_open":
-                if "open" not in df.columns:
-                    return _error_response(
-                        "Rates data missing open prices required by return_basis=bar_open.",
-                        stage="process",
-                        context=context,
-                    )
-                denominator = observed_real(df["open"]).astype(float)
-                return_definition = "same-bar close divided by same-bar open"
-                session_gap_policy = "excluded_from_same_bar_open_to_close_returns"
-            else:
-                denominator = close.shift(1)
-                return_definition = "current close divided by previous available close"
-                session_gap_policy = "included_in_the_destination_bar_return"
-            with np.errstate(over="ignore"):
-                ret = paired_returns(close.to_numpy(), denominator.to_numpy(), log=return_mode_value == "log") * 100
-            df["__return"] = np.where(np.isfinite(ret), ret, np.nan)
-            df["__session_gap"] = False
-            if return_basis_value != "bar_open":
-                df["__session_gap"] = _session_gap_mask(
-                    df["__epoch"],
-                    timeframe,
-                    min_gap_seconds=_WEEKEND_GAP_SECONDS,
-                )
-                if bool(df["__session_gap"].any()):
-                    session_gap_policy = "excluded_from_group_return_statistics"
-
-            if "high" in df.columns and "low" in df.columns:
-                df["__range"] = observed_bar_range(df)
-                close_safe = close.where(close > 0)
-                with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
-                    range_pct = (df["__range"] / close_safe) * 100.0
-                df["__range_pct"] = range_pct.where(np.isfinite(range_pct))
-
-            if dow_val is not None:
-                df = df[df["__dow"] == dow_val]
-            if month_val is not None:
-                df = df[df["__month"] == month_val]
-            if tr_start is not None and tr_end is not None:
-                mins = df["__dt"].dt.hour * 60 + df["__dt"].dt.minute
-                if tr_start < tr_end:
-                    mask = (mins >= tr_start) & (mins < tr_end)
-                else:
-                    mask = (mins >= tr_start) | (mins < tr_end)
-                df = df.loc[mask]
-
-            if len(df) < 2:
-                return _error_response(
-                    "Insufficient data after applying filters.",
-                    stage="filter",
-                    context=context,
-                    bars=len(df),
-                    filters=filters,
-                )
-
-            volume_col, volumes = select_bar_volume(
-                df, ("real_volume", "tick_volume"), allow_flat_ticks=True,
-            )
-            if volume_col is not None:
-                df = df.assign(**{volume_col: volumes})
-
-            def _groups_for_dimension(dimension: str) -> List[Dict[str, Any]]:
-                grouped = df.copy()
-                if dimension == "dow":
-                    grouped["__group"] = grouped["__dow"]
-                elif dimension == "month":
-                    grouped["__group"] = grouped["__month"]
-                elif dimension == "hour":
-                    grouped["__group"] = grouped["__dt"].dt.hour
-                elif dimension == "session":
-                    grouped["__group"] = grouped["__session"]
-                else:
-                    return []
-
-                out_rows: List[Dict[str, Any]] = []
-                sort_groups = dimension != "session"
-                for key, grp in grouped.groupby("__group", sort=sort_groups):
-                    row = _stats_for_group(grp, volume_col, for_ranking=True)
-                    if dimension == "dow":
-                        key_int = int(key)
-                        row["group"] = key_int
-                        row["group_label"] = (
-                            _DOW_LABELS[key_int] if 0 <= key_int <= 6 else str(key)
-                        )
-                    elif dimension == "month":
-                        row.update(_month_period_instance_metadata(grp, grouped))
-                        key_int = int(key)
-                        row["group"] = key_int
-                        row["group_label"] = (
-                            _MONTH_LABELS[key_int - 1]
-                            if 1 <= key_int <= 12
-                            else str(key)
-                        )
-                    elif dimension == "hour":
-                        key_int = int(key)
-                        row["group"] = key_int
-                        row["group_label"] = f"{key_int:02d}:00"
-                    else:
-                        key_text = str(key)
-                        row["group"] = key_text
-                        row["group_label"] = key_text.replace("_", " ")
-                        key_int = _SESSION_ORDER.get(key_text, 99)
-                    row["_group_key"] = key_int
-                    out_rows.append(row)
-                if dimension == "session":
-                    out_rows.sort(key=lambda row: int(row.get("_group_key", 99)))
-                return out_rows
-
-            groups_out: List[Dict[str, Any]] = []
-            grouped_dimensions: List[Dict[str, Any]] = []
-            payload_warnings: List[str] = []
-            if bool(start) != bool(end) and source_bar_count < effective_lookback:
-                payload_warnings.append(
-                    f"Only {source_bar_count} of {effective_lookback} requested completed bars "
-                    "were available before calendar filters."
-                )
-            omit_intraday_dimensions = bool(
-                group_norm == "all" and calendar_timeframe
-            )
-            if omit_intraday_dimensions:
-                payload_warnings.append(
-                    f"Hour and session breakdowns omitted for {timeframe}; "
-                    "use H1 or M15 for hour/session. Day-of-week and month remain."
-                )
-
-            if group_norm in {"dow", "month", "hour", "session"}:
-                groups_out = _groups_for_dimension(group_norm)
-                if groups_out:
-                    if group_norm == "dow":
-                        df["__group"] = df["__dow"]
-                    elif group_norm == "month":
-                        df["__group"] = df["__month"]
-                    elif group_norm == "hour":
-                        df["__group"] = df["__dt"].dt.hour
-                    else:
-                        df["__group"] = df["__session"].map(
-                            lambda value: _SESSION_ORDER.get(str(value), 99)
-                        )
-            elif group_norm == "all":
-                dimensions = (
-                    _CALENDAR_TF_GROUP_DIMENSIONS
-                    if omit_intraday_dimensions
-                    else _ALL_GROUP_DIMENSIONS
-                )
-                for dimension in dimensions:
-                    breakdown = _groups_for_dimension(dimension)
-                    if breakdown:
-                        grouped_dimensions.append(
-                            {
-                                "dimension": dimension,
-                                "breakdown": breakdown,
-                            }
-                        )
-
-            excluded_groups: List[Dict[str, Any]] = []
-            auto_min_bars = False
-            if (
-                min_bars_value is None
-                and group_norm in {"dow", "all"}
-                and dow_val is None
-            ):
-                dow_groups = groups_out
-                if group_norm == "all":
-                    dow_groups = next(
-                        (
-                            item.get("breakdown", [])
-                            for item in grouped_dimensions
-                            if item.get("dimension") == "dow"
-                        ),
-                        [],
-                    )
-                bar_counts = [int(row.get("bars", 0) or 0) for row in dow_groups]
-                median_bars = float(np.median(bar_counts)) if bar_counts else 0.0
-                min_bars_value = max(2, int(median_bars * 0.25))
-                auto_min_bars = True
-
-            analysis_df = df
-            if min_bars_value is not None and min_bars_value > 0 and groups_out:
-                excluded = [
-                    row
-                    for row in groups_out
-                    if int(row.get("bars", 0) or 0) < min_bars_value
-                ]
-                included = [
-                    row
-                    for row in groups_out
-                    if int(row.get("bars", 0) or 0) >= min_bars_value
-                ]
-                if excluded:
-                    excluded_keys = {row.get("_group_key") for row in excluded}
-                    excluded_groups = [
-                        {
-                            "group": row.get("group"),
-                            "group_label": row.get("group_label"),
-                            "bars": int(row.get("bars", 0) or 0),
-                            "min_bars": int(min_bars_value),
-                            "auto": bool(auto_min_bars),
-                        }
-                        for row in excluded
-                    ]
-                    groups_out = included
-                    analysis_df = df[~df["__group"].isin(excluded_keys)]
-
-            if min_bars_value is not None and min_bars_value > 0 and grouped_dimensions:
-                for item in grouped_dimensions:
-                    dimension = str(item.get("dimension") or "")
-                    if auto_min_bars and dimension != "dow":
-                        continue
-                    breakdown = item.get("breakdown")
-                    if not isinstance(breakdown, list):
-                        continue
-                    excluded = [
-                        row
-                        for row in breakdown
-                        if int(row.get("bars", 0) or 0) < min_bars_value
-                    ]
-                    included = [
-                        row
-                        for row in breakdown
-                        if int(row.get("bars", 0) or 0) >= min_bars_value
-                    ]
-                    if excluded:
-                        item["breakdown"] = included
-                        excluded_groups.extend(
-                            {
-                                "dimension": dimension,
-                                "group": row.get("group"),
-                                "group_label": row.get("group_label"),
-                                "bars": int(row.get("bars", 0) or 0),
-                                "min_bars": int(min_bars_value),
-                                "auto": bool(auto_min_bars),
-                            }
-                            for row in excluded
-                        )
-
-            groups_out = [
-                {key: value for key, value in row.items() if key != "_group_key"}
-                for row in groups_out
-            ]
-            for item in grouped_dimensions:
-                breakdown = item.get("breakdown")
-                if isinstance(breakdown, list):
-                    item["breakdown"] = [
-                        {
-                            key: value
-                            for key, value in row.items()
-                            if key != "_group_key"
-                        }
-                        for row in breakdown
-                    ]
-            summary_groups = (
-                [
-                    {
-                        "dimension": item.get("dimension"),
-                        "breakdown": list(item.get("breakdown") or []),
-                    }
-                    for item in grouped_dimensions
-                ]
-                if grouped_dimensions
-                else list(groups_out)
-            )
-            pagination_meta: Dict[str, Any] = {}
-            if grouped_dimensions and (limit_value is not None or offset_value):
-                paged_dimensions = []
-                for item in grouped_dimensions:
-                    breakdown = item.get("breakdown")
-                    if not isinstance(breakdown, list):
-                        paged_dimensions.append(item)
-                        continue
-                    paged_breakdown, item_meta = _paginate_temporal_rows(
-                        breakdown,
-                        limit=limit_value,
-                        offset=offset_value,
-                    )
-                    paged_item = {
-                        "dimension": item.get("dimension"),
-                        "breakdown": paged_breakdown,
-                    }
-                    paged_item.update(item_meta)
-                    paged_dimensions.append(paged_item)
-                grouped_dimensions = paged_dimensions
-            elif groups_out:
-                groups_out, pagination_meta = _paginate_temporal_rows(
-                    groups_out,
-                    limit=limit_value,
-                    offset=offset_value,
-                )
-            no_qualifying_groups = analysis_df.empty
-            overall = (
-                {}
-                if no_qualifying_groups
-                else _stats_for_group(analysis_df, volume_col)
-            )
-
-            window_df = df if no_qualifying_groups else analysis_df
-            source_start_epoch = float(df["__epoch"].iloc[0])
-            source_end_epoch = float(df["__epoch"].iloc[-1])
-            start_epoch = float(window_df["__epoch"].iloc[0])
-            end_epoch = float(window_df["__epoch"].iloc[-1])
-            start_str = _format_epoch_in_timezone(start_epoch, analysis_tz)
-            end_str = _format_epoch_in_timezone(end_epoch, analysis_tz)
-
-            payload: Dict[str, Any] = {
-                "success": True,
-                "symbol": resolved_symbol,
-                "timeframe": timeframe,
-                "group_by": group_norm,
-                "return_mode": return_mode_value,
-                "return_basis": return_basis_value,
-                "return_definition": return_definition,
-                "session_gap_policy": session_gap_policy,
-                "units": {
-                    "avg_return_pct": _PERCENT_UNIT,
-                    "median_return_pct": _PERCENT_UNIT,
-                    "avg_abs_return_pct": _PERCENT_UNIT,
-                    "win_rate": "fraction",
-                    "win_rate_pct": _PERCENT_UNIT,
-                    "avg_range_pct": _PERCENT_UNIT,
-                    "volatility_pct": _PERCENT_UNIT,
-                },
-                "timezone": tz_name,
-                "timezone_source": timezone_source,
-                "bars": int(len(analysis_df)),
-                "start": start_str,
-                "end": end_str,
-                "history_policy": "completed_bars_only",
-                "bar_timestamp_basis": "open_time",
-                "latest_bar_complete": True,
-                "forming_candle_status": (
-                    "skipped" if forming_trimmed else "none_detected"
-                ),
-                "filters": filters,
-                "overall": overall,
-                "overall_basis": (
-                    "full_filtered_sample_before_per_dimension_group_exclusions"
-                    if group_norm == "all"
-                    else "sample_after_group_exclusions"
-                ),
-                "volume_source": volume_col,
-            }
-            if start_epoch != source_start_epoch or end_epoch != source_end_epoch:
-                payload["analysis_window"] = {
-                    "start": start_str,
-                    "end": end_str,
-                    "bars": int(len(analysis_df)),
-                    "basis": "sample_after_group_exclusions",
-                }
-            if symbol_input is not None:
-                payload["symbol_input"] = symbol_input
-            if start and end:
-                payload["query_applied"] = {
-                    "mode": "range",
-                    "requested_start": start,
-                    "requested_end": end,
-                    "returned_start": start_str,
-                    "returned_end": end_str,
-                }
-            else:
-                payload["lookback"] = effective_lookback
-                payload["source_bars"] = source_bar_count
-                payload["lookback_source"] = (
-                    "auto" if lookback_defaulted else "request"
-                )
-            if group_norm in {"dow", "all"}:
-                payload["weekday_calendar"] = weekday_calendar
-                payload["weekday_definition"] = weekday_definition
-            if group_norm in {"month", "all"}:
-                payload["month_calendar"] = month_calendar
-                payload["month_definition"] = month_definition
-            if no_qualifying_groups:
-                payload["analysis_status"] = "insufficient_group_samples"
-                payload["message"] = (
-                    "No temporal group met the requested minimum bar count."
-                )
-            include_hour_metadata = group_norm == "hour" or (
-                group_norm == "all" and not omit_intraday_dimensions
-            )
-            include_session_metadata = group_norm == "session" or (
-                group_norm == "all" and not omit_intraday_dimensions
-            )
-            if include_hour_metadata:
-                payload["timing_convention"] = (
-                    "candle_open_utc"
-                    if tz_name == "UTC"
-                    else "candle_open_analysis_timezone"
-                )
-                payload["hour_span"] = (
-                    "Each HH:00 bucket covers candle opens from HH:00 inclusive "
-                    f"to the next hour exclusive in {tz_name}."
-                )
-            if lookback_defaulted and not (start and end):
-                payload["lookback_note"] = (
-                    f"Auto lookback selected {int(effective_lookback)} bars for "
-                    f"{group_norm} analysis on {timeframe}; pass --lookback for a "
-                    "smaller, faster sample."
-                )
-            group_payload_source = summary_groups
-            payload["groups_analyzed"] = _temporal_group_count(group_payload_source)
-            global_best = _temporal_best_summary(summary_groups)
-            if global_best is not None:
-                payload["best"] = global_best
-            # The page and summary share rows. Round only after comparing the raw means.
-            for item in summary_groups:
-                for row in item.get("breakdown", [item]):
-                    row["avg_return_pct"] = _rounded_temporal_float(row["avg_return_pct"])
-            payload["groups_excluded"] = len(excluded_groups)
-            if min_bars_value is not None:
-                minimum_key = (
-                    "day_of_week_min_bars_applied"
-                    if auto_min_bars
-                    else "min_bars_applied"
-                )
-                payload[minimum_key] = int(min_bars_value or 0)
-            if include_session_metadata:
-                payload["session_calendar"] = resolved_session_calendar
-                payload["session_calendar_source"] = (
-                    "symbol_and_broker_metadata"
-                    if session_calendar_value == "auto"
-                    else "request"
-                )
-                payload["session_definition"] = _session_definition_for_clock(
-                    tz_name,
-                    resolved_session_calendar,
-                )
-            if min_bars_value is not None:
-                filters["min_bars"] = {
-                    "value": int(min_bars_value or 0),
-                    "auto": bool(auto_min_bars),
-                    "source": "auto" if auto_min_bars else "request",
-                    "scope": "day_of_week" if auto_min_bars else "all_groupings",
-                    "purpose": "exclude grouped rows below this sample size",
-                }
-            payload.update(pagination_meta)
-            sample_context = _temporal_sample_warnings(
-                summary_groups
-            )
-            if sample_context:
-                payload.update(sample_context)
-            if excluded_groups:
-                payload["excluded_groups"] = excluded_groups
-                if group_norm == "all":
-                    payload_warnings.append(
-                        "Sparse temporal groups below min_bars were excluded from "
-                        "their grouped breakdowns only; overall statistics use the "
-                        "full filtered sample."
-                    )
-                else:
-                    payload_warnings.append(
-                        "Sparse temporal groups below min_bars were excluded from "
-                        "grouped results and overall statistics."
-                    )
-            now_epoch = cutoff_epoch
-            as_of = format_epoch_utc(now_epoch)
-            if as_of:
-                payload["as_of"] = as_of
-            freshness = completed_bar_freshness_fields(
-                resolved_symbol,
-                timeframe,
-                source_end_epoch,
-                now_epoch=now_epoch,
-                item="bar",
-            )
-            for key in COMPLETED_BAR_FRESHNESS_KEYS:
-                if key in freshness:
-                    payload[key] = freshness[key]
-            stale_warning = freshness.get("stale_warning")
-            if stale_warning and stale_warning not in payload_warnings:
-                payload_warnings.append(stale_warning)
-            if payload_warnings:
-                payload["warnings"] = payload_warnings
-            if grouped_dimensions:
-                payload["groups"] = grouped_dimensions
-            else:
-                payload["groups"] = groups_out
-            if detail_mode == "summary":
-                return _summary_temporal_payload(
-                    payload, summary_groups=summary_groups
-                )
-            if detail_mode == "compact":
-                return _compact_temporal_payload(
-                    payload, summary_groups=summary_groups
-                )
-            if detail_mode == "standard":
-                return _standard_temporal_payload(
-                    payload, summary_groups=summary_groups
-                )
-            return payload
-        except MT5ConnectionError as exc:
-            return _error_response(
-                str(exc),
-                stage="fetch",
-                context=context,
-                code="mt5_connection_error",
-            )
-        except Exception as exc:
-            return _error_response(
-                f"Error computing temporal analysis: {str(exc)}",
-                stage="internal",
-                context=context,
-            )
+        if reached == now and not request.first_bars:
+            answer.update(bar_freshness(name, timeframe, frame["time"].iloc[-1], now_epoch=now.timestamp()))
+        if warnings:
+            answer["warnings"] = warnings
+        return answer
 
     return run_mt5_logged_operation(
-        logger,
-        operation="temporal_analyze",
-        symbol=symbol,
-        timeframe=timeframe,
-        group_by=group_by,
-        lookback=lookback,
-        limit=limit,
-        offset=offset,
+        logger, operation="temporal_analyze", symbol=symbol, timeframe=timeframe, group_by=group_by, lookback=lookback,
         func=_run,
     )

@@ -69,37 +69,6 @@ _INDEX_WORDS = re.compile(r"\b(?:INDEX|INDEXES|INDICES)\b")
 _INDEX_NAME = re.compile(r"\W?[A-Z]{2,7}\d{2,4}(?:\W\w+)?")  # US500, #GER40, NAS100.cash
 _ALL_WEEK = re.compile(r"(?<!\d)24\s*[/_\\-]\s*7(?!\d)")
 
-COMPLETED_BAR_FRESHNESS_KEYS = (
-    "data_as_of",
-    "data_as_of_epoch",
-    "data_age_seconds",
-    "data_stale",
-    "stale_after_seconds",
-    "freshness_basis",
-    "freshness_age_metric",
-    "history_policy_ok",
-    "freshness",
-    "timestamp_ahead_of_wall_clock",
-    "timestamp_in_future",
-    "timestamp_skew_seconds",
-    "timestamp_skew_tolerance_seconds",
-    "timestamp_skew_basis",
-    "timestamp_warning",
-    "market_status",
-    "market_status_reason",
-    "market_status_source",
-    "market_venue",
-    "session_calendar",
-    "holiday",
-    "freshness_policy_relaxed",
-    "assumed_closure_start",
-    "assumed_closure_end",
-    "assumed_closure_seconds",
-    "note",
-    "stale_warning",
-)
-
-
 TradingHours = list[tuple[datetime, datetime]]
 _FOREX_HOLIDAYS = {(1, 1): "New Year's Day", (12, 25): "Christmas Day"}
 

@@ -593,6 +593,12 @@ SCHEMA_CONTRACT_CASES = [
         {"symbol": "EURUSD", "timeframe": "D1", "group_by": "hour"},
     ),
     (
+        "temporal-weekdays-of-weeks",
+        "temporal_analyze",
+        {"symbol": "EURUSD", "timeframe": "W1"},
+        {"symbol": "EURUSD", "timeframe": "W1", "group_by": "dow"},
+    ),
+    (
         "report-range",
         "report_generate",
         {"symbol": "EURUSD", "end": "2026-01-01"},

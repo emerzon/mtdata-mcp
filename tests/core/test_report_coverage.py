@@ -3289,11 +3289,12 @@ def test_report_max_runtime_help_describes_advisory_estimates():
 def test_optional_sections_keep_measurements_and_clocks():
     from mtdata.core.report import extras
 
-    group = {"group": "ny", "bars": 15, "avg_return_pct": 0., "win_rate_pct": 40., "volatility_pct": .5}
+    hours = [{"group": f"{hour:02d}:00", "days": 60, "avg_return_pct": 0., "volatility_pct": .5} for hour in range(24)]
     event = {"title": "Release", "scheduled_at": "2026-01-01T12:00Z", "relative_time": "tomorrow"}
     session = {"status": "weekend_closed", "can_open_new_positions": False, "allowed_direction": "long",
                "quote_as_of": "2026-01-02T22:00Z", "quote_age_seconds": 0, "next_open": "2026-01-04T22:00Z"}
-    assert extras.summarize_temporal_payload({"data": [group]})["groups"] == [group]
+    temporal = {"group_by": "hour", "verdict": "No hour rose by more than chance explains.", "groups": hours}
+    assert extras.summarize_temporal_payload({"success": True, "best": None, **temporal}) == temporal
     assert extras.summarize_news_payload({"upcoming_events": [event]})["upcoming_events"] == [event]
     assert extras.summarize_session_payload({"success": True, "mode": "symbol", **session}) == session
 

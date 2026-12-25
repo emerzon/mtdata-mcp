@@ -28,7 +28,6 @@ from ..shared.schema import DetailLiteral, TimeframeLiteral
 from ..shared.symbols import is_probably_forex_symbol
 from ..utils.bar_completion import closed_bar_count
 from ..utils.coercion import exact_integer, finite_real
-from ..utils.freshness import completed_bar_freshness_fields
 from ..utils.mt5 import (
     broker_now,
     ensure_mt5_connection_or_raise,
@@ -48,6 +47,7 @@ from ..utils.statistics import centered_observations
 from ..utils.time import bar_close_epoch, format_datetime_utc, format_epoch_utc
 from ._mcp_instance import mcp
 from .mt5_gateway import create_mt5_gateway
+from .output_metadata import bar_freshness
 
 logger = logging.getLogger(__name__)
 _CALENDAR_ALIAS_RELATIVE_TOLERANCE = 0.01
@@ -112,9 +112,7 @@ def _fetch_diagnostic_bars(
         symbol=symbol,
     )
     if not as_of and not forming:
-        frame.attrs["freshness"] = completed_bar_freshness_fields(
-            symbol, timeframe, frame["time"].iloc[-1], now_epoch=now.timestamp(),
-        )
+        frame.attrs["freshness"] = bar_freshness(symbol, timeframe, frame["time"].iloc[-1], now_epoch=now.timestamp())
     if symbol_input is not None:
         frame.attrs["symbol_input"] = symbol_input
     return frame, None

@@ -618,7 +618,7 @@ See [ADVANCED_ANALYTICS.md](ADVANCED_ANALYTICS.md) for data requirements, exampl
 ### Temporal Analysis
 | Command | Description |
 |---------|-------------|
-| `temporal_analyze` | Analyze returns, volatility, and volume by time period (day of week, hour, month) |
+| `temporal_analyze` | [Compare hours, sessions, weekdays or months](TEMPORAL.md): range, volume, spread and return |
 
 ### Options & QuantLib
 | Command | Description |

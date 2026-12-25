@@ -67,8 +67,9 @@ At boot, reconnect, broker-day change, or contract/ownership ambiguity:
 8. Run `strategy_backtest` with `strategy="rsi_reversion"`, `timeframe="M5"`,
    at least 2000 bars, and its default costs. Apply the shared
    30-trade, positive-net, profit-factor, and risk-metric standard.
-9. Use `temporal_analyze` to reject session/hour buckets with weak liquidity or
-   poor historical range behavior.
+9. Use `temporal_analyze(group_by="hour")` or `"session"` to reject times with a
+   low `median_volume`, a `wide_spread`, or an `avg_range_pct` that is too small
+   for the planned path.
 
 Cache daily research until a material regime, cost, event, contract, or
 broker-day change. Never tune RSI or band thresholds in the live loop.

@@ -534,6 +534,8 @@ def _shape_analysis_info(
         | {"meta", "related_tools", "source", "data_as_of_epoch"}
     ):
         out.pop(key, None)
+    if tool_name == "temporal_analyze":
+        out["timezone"] = payload.get("timezone")  # The hours in its rows need it.
     if payload.get("data_as_of") not in (None, "") and tool_name in {
         "forecast_volatility_estimate",
         "seasonality_detect",
@@ -1166,41 +1168,6 @@ def _compact_support_resistance(payload: MutableMapping[str, Any]) -> None:
     _drop_keys(payload, {"detail", "forming_candle_status", "latest_bar_complete", "price_precision"})
 
 
-def _compact_temporal_payload(payload: MutableMapping[str, Any]) -> None:
-    if payload.get("lookback_source") in {None, "", "auto"}:
-        payload.pop("lookback_source", None)
-        payload.pop("lookback_note", None)
-    _drop_keys(
-        payload,
-        {
-            "groups_analyzed",
-            "groups_excluded",
-            "overall_basis",
-            "return_definition",
-            "return_mode",
-            "timezone_source",
-            "units",
-            "weekday_calendar",
-        },
-    )
-    best = payload.get("best")
-    if isinstance(best, Mapping):
-        payload["best"] = {
-            key: best[key]
-            for key in (
-                "group",
-                "group_label",
-                "avg_return_pct",
-                "win_rate_pct",
-                "rank_basis",
-                "ranking_filter",
-                "edge_status",
-                "distinct_period_instances",
-            )
-            if best.get(key) not in (None, "", [], {})
-        }
-
-
 def _compact_symbol_description(payload: MutableMapping[str, Any]) -> None:
     details = payload.get("details")
     if not isinstance(details, Mapping):
@@ -1750,8 +1717,6 @@ def _compact_analysis_token_payload(
         _compact_regime_payload(payload)
     elif tool_name == "support_resistance_levels":
         _compact_support_resistance(payload)
-    elif tool_name == "temporal_analyze":
-        _compact_temporal_payload(payload)
     elif tool_name == "symbols_describe":
         _compact_symbol_description(payload)
     elif tool_name in {"market_scan", "market_radar", "symbols_top_markets"}:

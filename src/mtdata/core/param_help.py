@@ -374,31 +374,25 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "params.rv_timeframe for its intraday fit window."
     ),
     ("outliers_detect", "limit"): "Max anomalous bars to return.",
-    ("temporal_analyze", "limit"): (
-        "For a single group_by, max grouped time buckets to return. For "
-        "group_by=all, limit and offset page each of the four breakdowns "
-        "independently. Compact groups concatenates those pages; "
-        "dimension_pagination is the per-dimension cursor; groups_analyzed "
-        "is the unpaged total. Pagination only, not the analysis window."
-    ),
+    ("temporal_analyze", "limit"): "Most rows to return. It does not change the window that is analyzed.",
     ("temporal_analyze", "group_by"): (
-        "What to compare: dow (days of the week), hour, session, month, or all of them."
+        "What to compare: hour, session, dow (days of the week), month, or all of them. By default hour for bars below "
+        "D1, dow for D1, and month for longer bars."
     ),
     ("temporal_analyze", "session_calendar"): (
-        "Session calendar: auto, fx, equity, or continuous_24_7. auto selects "
-        "fx, equity, or continuous_24_7 from the symbol."
+        "How days and sessions are cut: fx (days end at 17:00 in New York), equity (days of the broker's clock) or "
+        "continuous_24_7 (days of --timezone). auto chooses by the symbol."
     ),
     ("temporal_analyze", "time_range"): (
-        "Half-open clock filter HH:MM-HH:MM in --timezone; defaults to CLIENT_TZ, "
-        "then UTC, and wraps midnight."
+        "Keep only bars that open in this range of --timezone, such as 08:00-16:00, without the end. It may cross midnight."
     ),
     ("temporal_analyze", "timezone"): (
-        "IANA timezone for hour/session grouping and --time-range (for example, "
-        "Europe/London). Defaults to CLIENT_TZ, then UTC."
+        "Clock for hours, sessions and --time-range, as an IANA name such as Europe/London. By default CLIENT_TZ, or "
+        "else the time zone of the computer that runs mtdata."
     ),
-    ("temporal_analyze", "return_basis"): (
-        "Return basis: previous_close includes overnight/session gaps in the current "
-        "bar; bar_open measures same-bar open-to-close movement."
+    ("temporal_analyze", "min_bars"): (
+        "Leave out groups with fewer bars. By default, only weekdays with less than a quarter of the usual number, "
+        "such as stray bars of a weekend. 0 keeps all."
     ),
     ("seasonality_detect", "max_period"): (
         "Maximum candidate seasonal period in bars; defaults from available samples and "
@@ -664,10 +658,9 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Write report sub-tool start/finish progress lines to stderr."
     ),
     ("temporal_analyze", "lookback"): (
-        "Historical bars used when start/end are omitted. Defaults to a "
-        "timeframe-aware seasonal window: 210 days for day-of-week, 60 days "
-        "for hour/session, 730 days for month, and 365 days for overall "
-        "analysis, bounded to 200-20000 bars (H1 session: 1440 bars)."
+        "Bars to analyze. By default as many as 60 days have around the clock for hours and sessions, 210 for weekdays, "
+        "730 for months and 365 for all of them, but between 260 and 20,000. With --start and no end, only so many bars "
+        "after the start. No effect with both."
     ),
     ("regime_detect", "fetch_limit"): (
         "Bars fetched for regime detection. Rejected if negative or below the "

@@ -12,6 +12,7 @@ Implementation is split by engine:
 - ``portfolio_risk`` — ``decompose_portfolio_risk``
 - ``relative_strength`` — ``rank_relative_strength``
 - ``market_scan`` — ``scan_symbols`` and ``rank_symbols``, for all tools that scan the market
+- ``time_groups`` — what happens at each hour, session, weekday or month, and what of it is more than chance
 
 ``engines`` re-exports the public functions and the helpers tests import.
 """

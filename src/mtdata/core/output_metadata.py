@@ -12,6 +12,8 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Dict, Mapping, MutableMapping, Optional
 
+from ..utils.freshness import completed_bar_freshness_fields
+
 LEGACY_FRESHNESS_FIELDS = frozenset(
     {
         "data_age_seconds",
@@ -80,6 +82,12 @@ FIELDS_IN_META = (LEGACY_FRESHNESS_FIELDS | LEGACY_TIME_FIELDS) - {
     "timestamp_warning",
     *_MARKET_STATUS_FIELDS,
 }
+
+
+def bar_freshness(symbol: str, timeframe: str, last_open: Any, *, now_epoch: float) -> Dict[str, Any]:
+    """What an answer needs to say, once, that its newest bar is old or that the market is closed."""
+    fields = completed_bar_freshness_fields(symbol, timeframe, last_open, now_epoch=now_epoch)
+    return {key: value for key, value in fields.items() if key in LEGACY_FRESHNESS_FIELDS or key == "data_as_of"}
 
 
 def _clean_text(value: Any) -> Optional[str]:

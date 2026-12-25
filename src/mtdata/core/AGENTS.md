@@ -17,7 +17,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `trading/` | — | Trading tool entry points |
 | `patterns.py` | 134 | Pattern detection tools |
 | `regime/` | — | Regime detection: `api.py` (MCP entry), `detect.py` (method bodies), `ensemble.py`, `summarize.py`, `payload.py`, `smoothing.py` |
-| `temporal.py` | 1910 | Temporal/seasonal analysis tools |
+| `temporal.py` | 1910 | Compares hours, sessions, weekdays and months. The statistics are in `analytics/time_groups.py` |
 | `causal/` | — | Causal analysis tools (discover, correlation, cross, cointegration) |
 | `calendar.py` | — | Provider-agnostic economic/earnings calendar |
 | `equity_profile.py` | — | US-issuer dossier |
