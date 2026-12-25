@@ -243,7 +243,7 @@ in random order showed one in 44% of the requests.
 - `max_pattern_span_bars` is how many bars a pattern may be long (250).
 - `scan_historical=true` also lists the patterns of the past. Each has the state that it reached in
   the end, or `expired` if it never broke. Add `--include-completed true`. It can search 1,500 bars
-  at once and needs about ten seconds for 1,000.
+  at once and needs 10 to 20 seconds for 1,000.
 
 **For backtests:** a scan of the past looks at every bar with nothing but the bars before it.
 `confirmation_date` (with `--detail full`) is the close of the bar that first showed the pattern,
