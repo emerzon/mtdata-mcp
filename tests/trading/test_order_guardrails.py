@@ -121,6 +121,45 @@ def test_a_stop_that_a_requote_has_overtaken_ends_the_order(broker):
     assert len(broker.sent) == 1 and not broker.book
 
 
+STOPPING = [
+    {"MAX_VOLUME": "0.3"}, {"MAX_TOTAL_EXPOSURE_LOTS": "0.8"}, {"SAFETY_REDUCE_ONLY": "1"}, {"MAX_RISK_PCT_OF_EQUITY": "1"},
+    {"MIN_MARGIN_LEVEL_PCT": "1000"}, {"BLOCKED_SYMBOLS": "EURUSD"}, {"SWITCH": "off"},
+]
+
+
+@pytest.fixture
+def unprotected(broker, limits, monkeypatch):
+    """A position and a waiting order of 0.5 lots each, both without a stop, and then limits that both are beyond."""
+    held = broker.open(BUY, 0.5)
+    order = place(order_type="BUY_LIMIT", price=1.09, volume=0.5, require_stop_loss=False)["order"]
+
+    def _set(setting):
+        if setting == {"SWITCH": "off"}:
+            monkeypatch.setenv("MTDATA_TRADING_ENABLED", "0")
+        limits(**({} if "SWITCH" in setting else setting))
+        return held, order
+    return _set
+
+
+@pytest.mark.parametrize("setting", STOPPING)
+def test_the_first_stop_is_never_refused(broker, unprotected, setting):
+    """The limits took the first stop of a waiting order for more risk, so the order stayed without one."""
+    for ticket, stop in zip(unprotected(setting), (1.095, 1.085)):
+        for dry_run in (True, False):
+            answer = modify(ticket, stop_loss=stop, dry_run=dry_run)
+            assert (answer["success"], answer["stop_change"]) == (True, "added"), answer
+    assert (broker.positions[0].sl, broker.orders[0].sl) == (1.095, 1.085)
+
+
+@pytest.mark.parametrize("setting, refused", [
+    ({"SWITCH": "off"}, True), ({"BLOCKED_SYMBOLS": "EURUSD"}, True), ({"MAX_TOTAL_EXPOSURE_LOTS": "0.8"}, False),
+])
+def test_a_new_price_next_to_the_first_stop_minds_the_switch_and_the_symbol(unprotected, setting, refused):
+    _held, order = unprotected(setting)
+    answer = modify(order, price=1.095, stop_loss=1.09)
+    assert answer["success"] is not refused, answer
+
+
 def _codes_of(answer):
     return [warning["code"] for warning in answer.get("warnings", ())]
 

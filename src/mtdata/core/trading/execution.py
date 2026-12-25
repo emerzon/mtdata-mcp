@@ -501,7 +501,8 @@ def _evaluate_order_modify_guardrails(
 ) -> Optional[Dict[str, Any]]:
     """Refuse a change that raises the risk of a pending order beyond the limits.
 
-    An order that has no stop before and after is only checked against the kill switch and the rules for symbols.
+    An order that had no stop is only checked against the kill switch and the rules for symbols, and not at all if it
+    just gets one.
     """
     guardrail_config = _guardrail_snapshot(trade_guardrails_config)
     info, entry = change.plan.info, change.entry(change.after)
@@ -513,9 +514,10 @@ def _evaluate_order_modify_guardrails(
         existing_stop_loss=current_stop_loss,
         candidate_entry_price=entry,
         candidate_stop_loss=candidate_stop_loss,
+        gateway=mt5,
     )
-    without_stop = current_stop_loss is None and candidate_stop_loss is None
-    if not guardrail_config.is_enabled() or not (risk_increased or without_stop):
+    first_stop = candidate_stop_loss is not None and entry == change.entry(change.before)
+    if not guardrail_config.is_enabled() or not (risk_increased or current_stop_loss is None and not first_stop):
         return None
     account_info = _account(mt5)
     checked: Dict[str, Any] = {

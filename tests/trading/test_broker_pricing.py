@@ -19,6 +19,7 @@ from mtdata.core.trading.safety import (
     TradeGuardrailsConfig,
     WalletRiskLimits,
     evaluate_trade_guardrails,
+    pending_order_risk_increased,
 )
 from mtdata.core.trading.sizing import (
     broker_move_pnl,
@@ -261,6 +262,22 @@ def test_wallet_guardrail_blocks_on_the_loss_at_the_stop():
     blocked = evaluate(broker)
     assert blocked["guardrail_rule"] == "wallet_risk"
     assert blocked["guardrail_context"]["candidate_risk"] == 25_000.0
+
+
+@pytest.mark.parametrize("before, after, losses, more", [
+    ((150.0, 149.0), (140.0, 139.0), (671.14, 719.42), True), ((150.0, 140.0), (135.0, 125.0), (7_142.86, 8_000.0), True),
+    ((140.0, 139.0), (150.0, 148.95), (719.42, 704.93), False), ((150.0, 149.0), (150.0, 149.0), (671.14, 671.14), False),
+])
+def test_a_changed_order_is_judged_by_the_money_at_risk(before, after, losses, more):
+    """Yen are worth more dollars at a lower price, so the same distance to the stop can cost more."""
+    broker = _Broker()
+    info = broker.symbol_info("USDJPY")
+    for (entry, stop), loss in zip((before, after), losses):
+        assert -broker.order_calc_profit(0, "USDJPY", 1.0, entry, stop) == loss
+    assert pending_order_risk_increased(
+        symbol_info=info, side="BUY", volume=1.0, existing_entry_price=before[0], existing_stop_loss=before[1],
+        candidate_entry_price=after[0], candidate_stop_loss=after[1], gateway=broker,
+    ) is more
 
 
 def test_order_preview_agrees_with_the_risk_tool():

@@ -1508,49 +1508,29 @@ def pending_order_risk_increased(
     existing_stop_loss: Optional[float],
     candidate_entry_price: Optional[float],
     candidate_stop_loss: Optional[float],
+    gateway: Any = None,
 ) -> bool:
-    """Return True when a pending-order modification increases downside risk."""
-    current_sl = _normalize_stop_loss_value(
-        existing_stop_loss, symbol_info=symbol_info
-    )
-    next_sl = _normalize_stop_loss_value(
-        candidate_stop_loss, symbol_info=symbol_info
-    )
+    """Whether more money can be lost up to the stop after a change of a pending order.
+
+    Without a stop nothing limits the loss, so the first valid one always lowers it.
+    """
+    current_sl = _normalize_stop_loss_value(existing_stop_loss, symbol_info=symbol_info)
+    next_sl = _normalize_stop_loss_value(candidate_stop_loss, symbol_info=symbol_info)
     current_entry = coerce_finite_float(existing_entry_price)
     next_entry = coerce_finite_float(candidate_entry_price)
-
-    if current_sl is None and next_sl is None:
-        return False
-    if current_sl is not None and next_sl is None:
-        return True
     if next_sl is None or next_entry is None:
-        return False
+        return next_sl is None and current_sl is not None
 
-    next_risk, next_error = _estimate_order_risk_currency(
-        symbol_info=symbol_info,
-        volume=volume,
-        entry_price=next_entry,
-        stop_loss=next_sl,
-        side=side,
-        wrong_side_policy="reject",
-    )
+    order = {"symbol_info": symbol_info, "volume": volume, "side": side, "gateway": gateway}
+    next_risk, next_error = _estimate_order_risk_currency(entry_price=next_entry, stop_loss=next_sl, **order)
     if next_risk is None:
-        return next_error in {
-            "stop_loss_wrong_side",
-            "tick_size_invalid",
-            "tick_value_invalid",
-        }
-
-    if current_sl is None or current_entry is None:
+        return next_error in {"stop_loss_wrong_side", "tick_size_invalid", "tick_value_invalid"}
+    if current_sl is None:
+        return False
+    if current_entry is None:
         return True
-    current_risk, current_error = _estimate_order_risk_currency(
-        symbol_info=symbol_info,
-        volume=volume,
-        entry_price=current_entry,
-        stop_loss=current_sl,
-        side=side,
-        wrong_side_policy="secured",
+    current_risk, _error = _estimate_order_risk_currency(
+        entry_price=current_entry, stop_loss=current_sl, wrong_side_policy="secured", **order,
     )
-    if current_risk is None:
-        return True if current_error else False
-    return next_risk > (current_risk + 1e-9)
+    # MetaTrader's calculator rounds.
+    return current_risk is None or next_risk > current_risk * (1 + 1e-6) + 1e-9
