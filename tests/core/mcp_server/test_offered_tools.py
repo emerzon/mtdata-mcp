@@ -13,7 +13,7 @@ from mtdata.core import server
 from mtdata.core._mcp_instance import mcp
 from mtdata.core._mcp_server import ToolServer
 from mtdata.core._mcp_tools import TOOLS_LEFT_OUT, get_tool_functions
-from mtdata.core.tool_search import find_tools
+from mtdata.core.tool_search import _ALSO_SAID, find_tools
 from mtdata.shared.tool_categories import TOOL_CATEGORIES, tool_catalog_category
 from tests.core._terminal import Terminal, connect
 from tests.core.mcp_server._client import call, text_of
@@ -107,6 +107,37 @@ def test_every_tool_has_a_category():
 def test_plain_words_find_the_right_tool(question, tools):
     """The words had to occur in this order, so that two of three questions found nothing."""
     assert set(find_tools(search=question)[:3]) & set(tools.split())
+
+
+@pytest.mark.parametrize("question, tool", [
+    ("Is the market livelier than usual?", "volatility_term_structure"), ("Which bars stand out?", "outliers_detect"),
+    ("Does anything repeat?", "seasonality_detect"), ("Does the price return to a mean?", "stationarity_test"),
+    ("When does a market move?", "temporal_analyze"), ("How big can this trade be?", "trade_risk_analyze"),
+    ("How much am I risking right now?", "trade_risk_analyze"), ("Plan a trade", "trade_idea_compose"),
+    ("How much can my open positions lose in a day?", "trade_var_cvar_calculate"), ("Find a market", "symbols_list"),
+    ("What happens to open positions under these price shocks?", "trade_stress_test"), ("read a quote", "market_ticker"),
+    ("Is the market calm or volatile now, and since when?", "regime_detect"),
+    ("Would a forecast method have been useful in the past?", "forecast_backtest_run"),
+    ("Would other settings have forecast better?", "forecast_tune_optuna"),
+    ("Trade a rule on past prices and see whether it beat chance", "strategy_validate"),
+    ("How much price tends to move", "forecast_volatility_estimate"),
+    ("What came after each past bar", "labels_triple_barrier"),
+    ("Did the range hold in the past?", "forecast_conformal_intervals"),
+    ("Pause until a candle closes or an order fills", "wait_event"), ("Look up options on US shares", "options_chain"),
+    ("Take-profit / stop-loss hit odds", "forecast_barrier_prob"),
+    ("How sure is a forecast?", "forecast_conformal_intervals"),
+    # What traders say, which the texts of the tools do not.
+    ("move the stop to break even", "trade_modify"), ("how did my trades do this week", "trade_journal_analyze"),
+    ("biggest movers today", "symbols_top_markets"), ("how many lots should I buy", "trade_risk_analyze"),
+    ("head and shoulders", "patterns_detect"), ("is the market trending or ranging", "regime_detect"),
+])
+def test_the_questions_of_the_guides_find_their_tool(question, tool):
+    """The words of the question decide, and not small ones such as "how" and "my"."""
+    assert tool in find_tools(search=question)[:5]
+
+
+def test_the_words_of_traders_belong_to_tools_that_exist():
+    assert _ALSO_SAID.keys() < get_tool_functions().keys()
 
 
 def test_a_search_shows_the_best_and_says_when_nothing_fits():

@@ -111,7 +111,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `../shared/schema.py` | Shared Pydantic schemas |
 | `schema_attach.py` | Schema attachment helpers |
 | `param_help.py` | What parameters mean, for all transports, and the forms that only the command line has |
-| `tool_search.py` | Finds tools by category, or with a question in plain words |
+| `tool_search.py` | Finds tools by category, or with a question in plain words. `_ALSO_SAID` has what traders say and the texts of a tool do not |
 | `tool_texts.py` | Published texts: `--as-of` becomes `as_of`, also in the advice of answers, but never in their data; the reverse for help pages; summaries of docstrings, at most 400 characters |
 | `../shared/error_envelope.py` | Standardized error response format |
 | `../shared/execution_logging.py` | Execution/query logging |
