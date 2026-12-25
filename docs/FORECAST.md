@@ -302,8 +302,9 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method theta -
 
 The forecast still starts at the real last price, and its range comes from the real moves. Do not expect
 better forecasts: on past prices of 15 markets, their errors with `ema`, `kalman` and `savgol` were the same
-as without a filter, give or take 2%. With `--quantity return` they were 17 to 117% larger 12 bars ahead,
-because smoothed returns look as if the last move would go on.
+as without a filter, give or take 2%. With `--quantity return` they were larger 12 bars ahead: by 9 to 26%
+with `kalman`, 22 to 54% with `ema`, and 89 to 206% with `savgol`, because smoothed returns look as if the last
+move would go on.
 
 See [DENOISING.md](DENOISING.md) for available filters.
 
