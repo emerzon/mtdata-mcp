@@ -26,7 +26,7 @@ def test_the_short_answer_fits_on_a_screen(desk):
     text = format_result_minimal(shape_public_tool_output(raw, tool_name="trade_execution_quality", detail="compact"))
 
     assert len(text.splitlines()) < 32
-    assert "\n  market,40,0.859," in text
+    assert "\n  market,40,37.8,0.859," in text  # fills, money, basis points
 
 
 def test_the_mean_comes_with_its_range(desk):

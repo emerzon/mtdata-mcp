@@ -148,6 +148,14 @@ def test_a_quote_that_was_not_read_is_not_replaced_by_an_older_one(desk):
     assert {row["seconds"]: row["fills"] for row in answer["markouts"]} == {1: 1, 5: 1, 30: 0}
 
 
+def test_a_read_that_fails_once_is_tried_again(desk):
+    desk.quote_every(1, 60).fill_at(20, 1.1001)
+    read, failures = desk.copy_ticks_range, [None]
+    desk.copy_ticks_range = lambda *request: failures.pop() if failures else read(*request)
+
+    assert "fills_without_quote" not in report()
+
+
 def test_a_symbol_that_is_gone_does_not_stop_the_report(desk):
     desk.quote_every(1, 60)
     for seconds in range(20, 40):

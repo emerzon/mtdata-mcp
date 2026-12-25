@@ -83,7 +83,7 @@ def test_a_fill_without_its_order_is_not_called_a_market_order(desk):
 
     answer = report()
 
-    assert answer["slippage"] == [{"kind": "unknown", "fills": 1, "measured": 0}]
+    assert answer["slippage"] == [{"kind": "unknown", "fills": 1, "amount": None, "measured": 0}]
     assert rows_of(answer, "costs", "part").keys() == {"spread", "commission_and_fees"}
 
 

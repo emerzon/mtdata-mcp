@@ -126,8 +126,12 @@ def test_invalid_fees_are_left_out_and_named(desk, bad):
 def test_a_stop_beyond_its_level_costs_money(desk):
     desk.quote_every(1, 60, 1.0995, 1.0996)
     desk.fill_at(20, 1.0995, SELL, entry=1, reason=SL, asked=1.1, volume=1.0)
+    desk.fill_at(21, 1.0997, BUY, volume=1.0)
 
-    assert _costs(report())["slippage"]["amount"] == 50
+    answer = report()
+
+    assert {row["kind"]: row["amount"] for row in answer["slippage"]} == {"market": 10, "stop": 50}
+    assert _costs(answer)["slippage"]["amount"] == 60
 
 
 def test_commission_in_deals_of_its_own_is_named(desk):

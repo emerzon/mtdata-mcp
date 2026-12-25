@@ -53,8 +53,8 @@ _DEFINITIONS = {
         "order. stop and target: exits, against their level. forced: closed by the broker, against the quote."
     ),
     "slippage": (
-        "How much worse a fill was, in basis points of the price. Below zero it was better. Every fill counts the same "
-        "here, while the costs weigh them by their value."
+        "How much worse the fills were. Below zero they were better. amount is in the currency of the account, the others "
+        "are basis points of the price. A mean counts every fill the same, while the costs weigh them by their value."
     ),
     "mean_range_95": "Where the true mean lies in 95 of 100 cases, if the fills are independent of each other.",
     "costs": (
@@ -268,10 +268,13 @@ def _summary(
                 "orders, stops and targets, but not that of market orders."
             )
     out["costs"] = _costs(frame, digits)
-    if rebates := round(math.fsum(frame["rebate"]), digits):
+    if rebates := _sum(frame["rebate"], digits):
         out["rebates_in_fees"] = rebates
     out["slippage"] = [
-        {"kind": kind, "fills": len(rows), **_distribution(rows["slippage_bps"])}
+        {
+            "kind": kind, "fills": len(rows), "amount": _sum(rows["slippage_cost"], digits),
+            **_distribution(rows["slippage_bps"]),
+        }
         for kind in ("market", "pending", "stop", "target", "forced", "unknown")
         if len(rows := frame[frame["kind"] == kind])
     ]
@@ -296,6 +299,11 @@ def _summary(
 
 def _bps(value: float) -> float:
     return round_significant(round(float(value), 3), 3) + 0.0  # never -0.0
+
+
+def _sum(amounts: pd.Series, digits: int) -> Optional[float]:
+    known = amounts.dropna()
+    return round(math.fsum(known), digits) + 0.0 if len(known) else None
 
 
 def _mean_and_median(values: pd.Series) -> Dict[str, Any]:
@@ -334,8 +342,7 @@ def _paid(costs: pd.Series, frame: pd.DataFrame, digits: int) -> Dict[str, Any]:
     known = costs.notna()
     share = share_in_bps(costs[known & frame["value"].notna()], frame["value"][known].dropna())
     return {
-        "fills": int(known.sum()), "amount": round(math.fsum(costs[known]), digits) + 0.0,
-        "bps": None if share is None else _bps(share),
+        "fills": int(known.sum()), "amount": _sum(costs, digits), "bps": None if share is None else _bps(share),
     }
 
 

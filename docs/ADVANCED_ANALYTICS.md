@@ -96,10 +96,10 @@ costs[4]{part,fills,amount,bps}:
   slippage,82,19.4,0.107
   commission_and_fees,82,57.4,0.318
   total,82,132.8,0.736
-slippage[3]{kind,fills,mean_bps,mean_range_95,median_bps,p90_bps,worst_bps}:
-  market,60,0.12,"0.06|0.18",0.091,0.364,0.909
-  stop,12,0.136,"0.046|0.227",0.136,0.273,0.273
-  target,10,0,"0|0",0,0,0
+slippage[3]{kind,fills,amount,mean_bps,mean_range_95,median_bps,p90_bps,worst_bps}:
+  market,60,15.8,0.12,"0.06|0.18",0.091,0.364,0.909
+  stop,12,3.6,0.136,"0.046|0.227",0.136,0.273,0.273
+  target,10,0,0,"0|0",0,0,0
 price_improvement_pct: 21.7
 market_order_latency_ms:
   median: 216
@@ -115,8 +115,8 @@ Here, 82 fills cost 132.80 USD in all. That is 0.736 basis points (`bps`) of the
 traded; 100 basis points are one percent. Every fill pays half of the spread, so a trade pays it
 once in full.
 
-`slippage` says how much worse the prices were than they should have been. Below zero they were
-better. What a fill is compared with depends on its `kind`:
+`slippage` says how much worse the prices were than they should have been, in money and in basis
+points. Below zero they were better. What a fill is compared with depends on its `kind`:
 
 | `kind` | What it is | Compared with |
 |---|---|---|
