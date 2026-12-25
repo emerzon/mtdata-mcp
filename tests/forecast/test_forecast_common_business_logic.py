@@ -102,6 +102,14 @@ def test_other_markets_rest_on_weekends(seconds):
     assert not fc.trades_on_weekends("US500") and not fc.trades_on_weekends("US500", times[:1])
 
 
+def test_daily_bars_that_open_on_sunday_evening_are_those_of_monday():
+    """The day of most brokers begins at 22:00 UTC in winter, so every fifth daily bar of forex opens on a Sunday."""
+    times = MONDAY + 86_400 * np.arange(100.0)
+    mondays_to_fridays = times[(times - MONDAY) // 86_400 % 7 < 5] - 2 * 3600
+    assert not fc.trades_on_weekends("EURUSD", mondays_to_fridays)
+    assert fc.annualization_context("D1", "US500", observed_times=mondays_to_fridays)[0] == 252
+
+
 def _xnys_hourly_observations(*session_dates: str) -> list[float]:
     return [
         pd.Timestamp(f"{session_date} {hour:02d}:00", tz="America/New_York").timestamp()
