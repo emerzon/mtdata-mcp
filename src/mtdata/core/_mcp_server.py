@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import difflib
 import inspect
+from collections import deque
 from types import UnionType
 from typing import (
     Annotated,
@@ -18,6 +19,8 @@ from typing import (
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
+from mcp.server.lowlevel.server import request_ctx
+from mcp.server.session import ServerSession
 from mcp.shared.session import RequestResponder
 from mcp.types import CallToolResult
 from pydantic import BaseModel, ValidationError
@@ -62,13 +65,49 @@ def _answer_every_call_once() -> None:
             await respond(self, response)
 
     async def cancel_once(self: RequestResponder) -> None:
-        if not self._completed:
+        if self._entered and not self._completed:  # One that has not begun yet ends in call_tool.
             await cancel(self)
 
     RequestResponder.respond, RequestResponder.cancel = respond_once, cancel_once
 
 
+class _CallsInFlight(dict):
+    """The calls of a session by their number, and the numbers of its latest cancellations.
+
+    The library drops a cancellation that it reads before its call, or before the call has begun. Over HTTP both are
+    requests of their own, and after a pause the server reads them at once.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.cancelled: deque[Any] = deque(maxlen=100)
+
+    def __contains__(self, number: object) -> bool:  # The library asks this for cancellations only.
+        self.cancelled.append(number)
+        return super().__contains__(number)
+
+
+def _note_every_cancellation() -> None:
+    begin = ServerSession.__init__
+
+    def begin_with_notes(self: ServerSession, *args: Any, **kwargs: Any) -> None:
+        begin(self, *args, **kwargs)
+        self._in_flight = _CallsInFlight()
+
+    ServerSession.__init__ = begin_with_notes
+
+
+def _was_cancelled() -> bool:
+    """Whether the client has cancelled this call already, although it begins only now."""
+    call = request_ctx.get(None)
+    if call is None or call.request_id not in (cancelled := call.session._in_flight.cancelled):
+        return False
+    cancelled.remove(call.request_id)  # Some clients use a number again.
+    return True
+
+
 _answer_every_call_once()
+_note_every_cancellation()
 
 
 class ToolServer(FastMCP):
@@ -100,6 +139,8 @@ class ToolServer(FastMCP):
         except ValueError as exc:
             as_json = parse_bool_like(arguments.get("json")) is True
             return mcp_result({**refusal(exc, operation=name), **details}, as_json=as_json)
+        if _was_cancelled():
+            raise ToolError("The client cancelled the call before it began. Nothing was done.")
         return await tool.fn(**given)
 
 

@@ -33,8 +33,12 @@ def call(name: str, /, **arguments: Any) -> CallToolResult:
 
 async def cancel_last_request(client: ClientSession) -> None:
     """Tell the server to stop the call that was started last, as a client does when the user presses stop."""
+    await cancel_request(client, client._request_id - 1)
+
+
+async def cancel_request(client: ClientSession, number: int) -> None:
     await client.send_notification(ClientNotification(CancelledNotification(
-        method="notifications/cancelled", params=CancelledNotificationParams(requestId=client._request_id - 1),
+        method="notifications/cancelled", params=CancelledNotificationParams(requestId=number),
     )))
 
 

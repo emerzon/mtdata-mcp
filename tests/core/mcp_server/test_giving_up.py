@@ -31,7 +31,10 @@ def terminal(monkeypatch):
 
 @pytest.fixture
 def slow_quote(terminal, monkeypatch):
-    """The terminal answers questions for a quote only after ``release``, as if it was busy with a long history."""
+    """An order waits for its quote until ``release``, and the server reads on meanwhile, as when another order has the lock.
+
+    If the terminal itself is busy, the server stands still. See test_after_a_pause.py.
+    """
     asked, release = threading.Event(), threading.Event()
 
     def symbol_info_tick(symbol):

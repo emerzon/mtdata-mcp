@@ -1,0 +1,136 @@
+"""While MetaTrader is busy, its package lets no other thread of Python run, so the whole server stands still.
+
+What comes in meanwhile is read afterwards, all at once: an order, and the stop that the user has pressed since.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import ctypes
+import sys
+import time
+
+import pytest
+from mcp.shared.exceptions import McpError
+from mcp.types import (
+    CallToolRequest,
+    CallToolRequestParams,
+    CallToolResult,
+    ClientRequest,
+)
+
+from mtdata.shared import request_context
+from tests.core._terminal import Terminal, connect
+from tests.core.mcp_server._client import (
+    cancel_last_request,
+    cancel_request,
+    session,
+    text_of,
+)
+
+_mt5_stub = Terminal()
+ORDER = {"symbol": "XRPUSD", "volume": 0.1, "order_type": "BUY", "stop_loss": 1.06, "take_profit": 1.08, "dry_run": False}
+
+_wait_like_the_package = ctypes.PyDLL("kernel32").Sleep  # Unlike WinDLL and time.sleep, it keeps Python's lock.
+
+
+@pytest.fixture(autouse=True)
+def terminal(monkeypatch):
+    return connect(monkeypatch, _mt5_stub)
+
+
+@pytest.mark.parametrize("read_first", ["the stop", "the order"])
+def test_an_order_is_not_sent_if_its_stop_is_read_with_it(terminal, read_first):
+    """Over HTTP both are requests of their own, and the library dropped a stop that it read before its call had begun."""
+    async def user_presses_stop():
+        async with session() as client:
+            if read_first == "the stop":
+                await cancel_request(client, client._request_id)
+            order = asyncio.create_task(client.call_tool("trade_place", ORDER))
+            if read_first == "the order":
+                await asyncio.sleep(0)
+                await cancel_last_request(client)
+            return await order, await client.call_tool("trade_get_open", {})
+
+    order, later = asyncio.run(user_presses_stop())
+    assert order.isError and text_of(order) == "The client cancelled the call before it began. Nothing was done."
+    assert terminal.sent == []
+    assert "success: true" in text_of(later)
+
+
+def test_the_number_of_a_cancelled_call_can_be_used_again(terminal):
+    """Some clients number all their calls alike. They got no answer but this one any more."""
+    async def ask_twice():
+        async with session() as client:
+            answers = []
+            await client.call_tool("trade_get_open", {})
+            await cancel_last_request(client)  # It comes too late for the call that it means.
+            for _ in range(2):
+                client._request_id -= 1
+                answers.append(await client.send_request(
+                    ClientRequest(CallToolRequest(params=CallToolRequestParams(name="trade_get_open", arguments={}))), CallToolResult,
+                ))
+            return answers
+
+    first, second = asyncio.run(ask_twice())
+    assert first.isError and "success: true" in text_of(second)
+
+
+def test_a_stop_counts_that_comes_while_the_terminal_answers_the_last_question(terminal, monkeypatch):
+    """Right before the send, mtdata asks the terminal once more. It went on at once, and the stop was read too late."""
+    async def user_presses_stop():
+        loop = asyncio.get_running_loop()
+        async with session() as client:
+            def terminal_info():
+                if sys._getframe(1).f_code.co_name == "order_send":
+                    asyncio.run_coroutine_threadsafe(cancel_last_request(client), loop)
+                    _wait_like_the_package(700)
+                return Terminal.terminal_info(terminal)
+
+            monkeypatch.setattr(terminal, "terminal_info", terminal_info)
+            with pytest.raises(McpError, match="Request cancelled"):
+                await client.call_tool("trade_place", ORDER)
+
+    asyncio.run(user_presses_stop())
+    assert terminal.sent == []
+
+
+def test_an_order_is_as_old_as_the_pause_in_which_it_came(terminal, monkeypatch):
+    """It counted from when the server had read it, and went out however long its client had waited."""
+    monkeypatch.setattr(request_context, "ORDER_WAIT_LIMIT_SECONDS", 0.6)
+
+    async def order_while_the_terminal_is_busy():
+        loop = asyncio.get_running_loop()
+        async with session() as client:
+            orders = []
+
+            def symbol_info_tick(symbol):
+                if not orders:
+                    orders.append(asyncio.run_coroutine_threadsafe(client.call_tool("trade_place", ORDER), loop))
+                    _wait_like_the_package(1000)
+                return Terminal.symbol_info_tick(terminal, symbol)
+
+            monkeypatch.setattr(terminal, "symbol_info_tick", symbol_info_tick)
+            await client.call_tool("market_ticker", {"symbol": "XRPUSD"})
+            return await asyncio.wrap_future(orders[0])
+
+    late = text_of(asyncio.run(order_while_the_terminal_is_busy()))
+    assert "error_code: cancelled_before_send" in late and "The call had to wait 1 s" in late
+    assert terminal.sent == []
+
+
+@pytest.mark.parametrize("reads_first", [0.0, 0.4])
+def test_calls_right_after_a_pause_count_from_its_start(reads_first):
+    async def pause():
+        request_context.begin_client_call()  # With the first call, the server begins to watch itself.
+        await asyncio.sleep(0.3)
+        began = time.monotonic()
+        time.sleep(0.8)
+        await asyncio.sleep(reads_first)
+        after = request_context.begin_client_call().arrived - began
+        await asyncio.sleep(1.1)
+        return after, time.monotonic() - request_context.begin_client_call().arrived
+
+    after, later = asyncio.run(pause())
+    assert after < 0.1
+    assert later < 0.1
