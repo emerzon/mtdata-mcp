@@ -37,12 +37,10 @@ pytestmark = pytest.mark.usefixtures("_isolate_env")
 from mtdata.core.cli import api as cli_api
 from mtdata.core.cli.api import (
     _argparse_color_enabled,
-    _build_usage_examples,
     _first_line,
     _format_result_for_cli,
     _match_commands,
     _print_extended_help,
-    _quote_cli_value,
     main,
 )
 from mtdata.core.cli.parsing.discovery import format_cli_literal, get_function_info
@@ -2557,25 +2555,6 @@ class TestEdgeCases:
     def test_first_line_only_whitespace_lines(self):
         assert _first_line("   \n   \n   ") == ""
 
-    def test_quote_cli_value_no_whitespace(self):
-        assert _quote_cli_value("abc123") == "abc123"
-
-    def test_example_value_with_tuple_type(self):
-        from mtdata.core.cli.api import _example_value
-        param = {"name": "weird", "type": tuple, "default": None}
-        result = _example_value(param, prefer_default=False)
-        assert isinstance(result, str)
-
-    def test_build_usage_examples_optional_same_as_default(self):
-        func_info = {
-            "params": [
-                {"name": "symbol", "type": str, "required": True, "default": None},
-                {"name": "timeframe", "type": str, "required": False, "default": "H1"},
-            ]
-        }
-        base, advanced = _build_usage_examples("cmd", func_info)
-        assert "cmd" in base
-
     def test_match_commands_multi_token_query(self):
         def fetch_data(symbol: str):
             """Fetch candle data."""
@@ -2791,44 +2770,6 @@ class TestPrintExtendedHelp:
 
 
 # ========================================================================
-# _build_usage_examples
-# ========================================================================
-
-
-class TestBuildUsageExamples:
-    def test_basic(self):
-        func_info = {
-            "params": [
-                {"name": "symbol", "type": str, "required": True, "default": None},
-                {"name": "timeframe", "type": str, "required": False, "default": "H1"},
-            ]
-        }
-        base, advanced = _build_usage_examples("data_fetch_candles", func_info)
-        assert "data_fetch_candles" in base
-        # The first required param uses prefer_default=True; since default is None it uses hint or placeholder
-        assert "symbol" in base.lower() or "EURUSD" in base or "<symbol>" in base
-
-    def test_no_optional_params(self):
-        func_info = {
-            "params": [
-                {"name": "symbol", "type": str, "required": True, "default": None},
-            ]
-        }
-        base, advanced = _build_usage_examples("test_cmd", func_info)
-        assert advanced is None
-
-    def test_multiple_required(self):
-        func_info = {
-            "params": [
-                {"name": "symbol", "type": str, "required": True, "default": None},
-                {"name": "method", "type": str, "required": True, "default": None},
-            ]
-        }
-        base, advanced = _build_usage_examples("test_cmd", func_info)
-        assert "--method" in base
-
-
-# ========================================================================
 # _match_commands
 # ========================================================================
 
@@ -2969,35 +2910,6 @@ def test_help_search_indexes_reviewed_examples():
     assert [row[0] for row in _match_commands(functions, "stop-loss 1.00")] == [
         "trade_place"
     ]
-
-
-@pytest.mark.parametrize(
-    ("command", "required_text", "forbidden_text"),
-    [
-        ("outliers_detect", "--method mad", "theta"),
-        ("forecast_volatility_estimate", "--method har_rv", "theta"),
-        ("equity_profile", "AAPL", "EURUSD"),
-        ("news", "AAPL", "EURUSD"),
-        ("options_chain", "AAPL", "EURUSD"),
-        ("options_expirations", "AAPL", "EURUSD"),
-        ("options_heston_calibrate", "AAPL", "EURUSD"),
-        ("report_generate", "--template minimal", "<template>"),
-        ("portfolio_risk_decompose", "--method bootstrap_historical", "theta"),
-        ("options_barrier_price", "150 --strike 155", "<"),
-        ("wait_event", "EURUSD --timeframe H1", "mtdata-cli wait_event\n"),
-        ("trade_stress_test", "--shocks", "<shocks>"),
-        ("cross_correlation", "EURUSD GBPUSD", "<symbols>"),
-        ("strategy_validate", "ema_cross", "<candidates>"),
-    ],
-)
-def test_reviewed_usage_examples_are_concrete(command, required_text, forbidden_text):
-    from mtdata.core.cli.api import _COMMAND_USAGE_EXAMPLES
-
-    rendered = "\n".join(
-        example for example in _COMMAND_USAGE_EXAMPLES[command] if example
-    )
-    assert required_text in rendered
-    assert forbidden_text not in rendered
 
 
 def test_match_global_flags_matches_prefix():

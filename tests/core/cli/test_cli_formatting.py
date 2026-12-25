@@ -31,7 +31,6 @@ pytestmark = pytest.mark.usefixtures("_isolate_env")
 from mtdata.core.cli.api import (
     _first_line,
     _format_result_for_cli,
-    _quote_cli_value,
     _render_cli_result,
     _resolve_cli_formatter,
 )
@@ -483,22 +482,3 @@ class TestFormatCliLiteral:
     def test_list(self):
         result = format_cli_literal([1, 2])
         assert json.loads(result) == [1, 2]
-
-
-# ========================================================================
-# _quote_cli_value
-# ========================================================================
-
-
-class TestQuoteCliValue:
-    def test_empty(self):
-        assert _quote_cli_value("") == '""'
-
-    def test_no_spaces(self):
-        assert _quote_cli_value("abc") == "abc"
-
-    def test_with_spaces(self):
-        assert _quote_cli_value("a b") == '"a b"'
-
-    def test_already_quoted(self):
-        assert _quote_cli_value('"a b"') == '"a b"'

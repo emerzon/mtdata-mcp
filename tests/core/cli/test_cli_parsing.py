@@ -50,7 +50,6 @@ def _isolate_env(monkeypatch):
 
 # We import lazily inside tests where heavy server machinery is needed,
 # but the pure-logic helpers can be imported directly.
-from mtdata.core.cli.api import _example_value
 from mtdata.core.cli.parsing.discovery import (
     add_dynamic_arguments,
     apply_schema_overrides,
@@ -1142,29 +1141,6 @@ class TestAddDynamicArguments:
         assert "threshold_mode=fixed_pct" in compact_help
         assert '{"type":"order_filled","symbol":"EURUSD"}' in compact_help
 
-    def test_wait_event_help_description_leads_with_examples(self):
-        from mtdata.core.cli.api import _wait_event_help_description
-
-        description = _wait_event_help_description(
-            "BLOCKING: Wait for a timeframe boundary and/or a duration deadline."
-        )
-        help_text = _strip_ansi(
-            argparse.ArgumentParser(
-                prog="mtdata-cli wait_event",
-                description=description,
-            ).format_help()
-        )
-        compact_help = " ".join(help_text.split())
-
-        examples_at = compact_help.find("Examples:")
-        watch_for_at = compact_help.find("--watch-for")
-        assert examples_at != -1
-        assert "wait_event --max-wait-seconds 10" in compact_help
-        assert "wait_event EURUSD --timeframe H1" in compact_help
-        assert "wait_event --max-wait-seconds 30 --watch-for" in compact_help
-        assert "price_touch_level" in compact_help
-        assert "price_above" not in compact_help
-        assert watch_for_at == -1 or examples_at < watch_for_at
 
     def test_calendar_prefers_start_end_and_hides_legacy_date_flags(self):
         parser = argparse.ArgumentParser()
@@ -2560,42 +2536,6 @@ class TestResolveParamKwargs:
         for part in ("tp_min=20", "sl_max=80", "percent, ticks or pips"):
             # Command help and tool schemas show the start of a description only.
             assert 0 < kwargs["help"].index(part) < 150
-
-
-# ========================================================================
-# _example_value
-# ========================================================================
-
-
-class TestExampleValue:
-    def test_known_hint(self):
-        param = {"name": "symbol", "type": str, "default": None}
-        assert _example_value(param, prefer_default=False) == "EURUSD"
-
-    def test_default_preferred(self):
-        param = {"name": "unknown_param", "type": str, "default": "mydefault"}
-        assert _example_value(param, prefer_default=True) == "mydefault"
-
-    def test_int_type_fallback(self):
-        param = {"name": "weird", "type": int, "default": None}
-        assert _example_value(param, prefer_default=False) == "10"
-
-    def test_float_type_fallback(self):
-        param = {"name": "weird", "type": float, "default": None}
-        assert _example_value(param, prefer_default=False) == "0.1"
-
-    def test_bool_type_fallback(self):
-        param = {"name": "weird", "type": bool, "default": None}
-        assert _example_value(param, prefer_default=False) == "true"
-
-    def test_list_type_fallback(self):
-        param = {"name": "weird", "type": list, "default": None}
-        assert _example_value(param, prefer_default=False) == "a,b"
-
-    def test_unknown_type_fallback(self):
-        param = {"name": "weird", "type": str, "default": None}
-        result = _example_value(param, prefer_default=False)
-        assert isinstance(result, str)
 
 
 # ========================================================================

@@ -693,16 +693,6 @@ class TestCreateCommandFunction:
         assert "type=price_touch_level" in output
         mock_fn.assert_not_called()
 
-    def test_wait_event_help_example_parses_as_valid_spec(self):
-        from mtdata.core.cli.api import _wait_event_help_description
-
-        description = _wait_event_help_description("Wait.")
-        start = description.index("{\"type\":")
-        end = description.index("}'", start) + 1
-        example = json.loads(description[start:end])
-        request = WaitEventRequest(timeframe="M1", watch_for=[example])
-        assert request.watch_for[0].type == "price_touch_level"
-
     def test_wait_event_key_value_event_specs_are_wrapped(self, capsys):
         mock_fn = MagicMock(return_value={"ok": True})
         func_info = {

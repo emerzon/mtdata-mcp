@@ -23,7 +23,6 @@ from typing import (
     Optional,
     Sequence,
     Tuple,
-    get_args,
 )
 
 from mtdata.shared.error_envelope import (
@@ -63,13 +62,13 @@ from .formatting import (
     _format_result_for_cli,
     _resolve_cli_formatter,
 )
+from .help import EXAMPLES, example_lines
 from .output_format import (
     CLI_FORMAT_JSON,
     resolve_cli_output_format_env,
 )
 from .parsing import discovery as cli_discovery
 from .parsing.discovery import (
-    _COMMAND_PARAM_CHOICE_OVERRIDES,
     _COMMAND_PARAM_HELP_OVERRIDES,
     _case_insensitive_choice_parser,
     format_cli_literal,
@@ -144,7 +143,6 @@ from ..unified_params import add_global_args_to_parser
 # Types for discovered metadata
 ToolInfo = Dict[str, Any]
 
-CLI_PROGRAM = "mtdata-cli"
 _INTERACTIVE_SHELL_SESSION_DEPTH = 0
 _BACKGROUND_COMMAND_REMEDIATION = (
     "Use an interactive 'mtdata-cli shell', an MCP server, or the Web API so "
@@ -169,27 +167,6 @@ def _apply_session_timeframe(parser: argparse.ArgumentParser, args: Any, func_in
     given = getattr(args, "_given_options", {})
     if name not in given and not _INSTEAD_OF_A_TIMEFRAME.get(args.command, set()) & given.keys():
         setattr(args, name, [timeframe] if name == "timeframes" else timeframe)
-
-
-def _literal_choices_for_cli_param(
-    param: Dict[str, Any],
-    *,
-    cmd_name: Optional[str] = None,
-) -> Optional[List[str]]:
-    choice_override = _COMMAND_PARAM_CHOICE_OVERRIDES.get(
-        (str(cmd_name or ""), str(param.get("name") or "")),
-    )
-    if choice_override:
-        return list(choice_override)
-    try:
-        ptype = param.get("type")
-        base_type, origin = cli_discovery._unwrap_optional_type(ptype)
-    except Exception:
-        return None
-    if not cli_discovery._is_literal_origin(origin):
-        return None
-    choices = [str(value) for value in get_args(base_type) if value is not None]
-    return choices or None
 
 
 def _render_cli_result(result: Any, *, args: Any, cmd_name: str) -> Any:
@@ -453,207 +430,6 @@ def _first_line(text: Optional[str]) -> str:
     return ""
 
 
-_EXTENDED_HELP_EXAMPLE_HINTS: Dict[str, Any] = {
-    "symbol": "EURUSD",
-    "timeframe": "H1",
-    "library": "native",
-    "methods": "theta naive",
-    "horizon": "8",
-    "lookback": "200",
-    "steps": "50",
-    "spacing": "12",
-    "quantity": "price",
-    "ci_alpha": "0.1",
-    "params": '"max_epochs=20"',
-    "features": '"include=open,high future_covariates=hour,dow"',
-    "as_of": "2025-09-01T12:00:00Z",
-    "population": "16",
-    "generations": "5",
-    "seed": "42",
-}
-
-_COMMAND_USAGE_EXAMPLES: Dict[str, Tuple[str, Optional[str]]] = {
-    "causal_discover_signals": (
-        f"{CLI_PROGRAM} causal_discover_signals EURUSD GBPUSD",
-        f"{CLI_PROGRAM} causal_discover_signals --group \"Forex\\Majors\"",
-    ),
-    "cointegration_test": (
-        f"{CLI_PROGRAM} cointegration_test EURUSD GBPUSD",
-        None,
-    ),
-    "correlation_matrix": (
-        f"{CLI_PROGRAM} correlation_matrix EURUSD GBPUSD USDJPY",
-        None,
-    ),
-    "outliers_detect": (
-        f"{CLI_PROGRAM} outliers_detect EURUSD --method mad",
-        f"{CLI_PROGRAM} outliers_detect EURUSD --method zscore --threshold 3",
-    ),
-    "forecast_volatility_estimate": (
-        f"{CLI_PROGRAM} forecast_volatility_estimate EURUSD",
-        f"{CLI_PROGRAM} forecast_volatility_estimate EURUSD --method har_rv --horizon 24",
-    ),
-    "equity_profile": (
-        f"{CLI_PROGRAM} equity_profile AAPL",
-        None,
-    ),
-    "news": (
-        f"{CLI_PROGRAM} news AAPL --limit 5",
-        None,
-    ),
-    "screener": (
-        f"{CLI_PROGRAM} screener --list-filters",
-        None,
-    ),
-    "asset_performance": (
-        f"{CLI_PROGRAM} asset_performance --universe forex",
-        None,
-    ),
-    "calendar": (
-        f"{CLI_PROGRAM} calendar --kind economic --impact high",
-        None,
-    ),
-    "options_chain": (
-        f"{CLI_PROGRAM} options_chain AAPL --limit 5",
-        None,
-    ),
-    "options_expirations": (
-        f"{CLI_PROGRAM} options_expirations AAPL",
-        None,
-    ),
-    "options_heston_calibrate": (
-        f"{CLI_PROGRAM} options_heston_calibrate AAPL",
-        None,
-    ),
-    "report_generate": (
-        f"{CLI_PROGRAM} report_generate EURUSD --template minimal",
-        f"{CLI_PROGRAM} report_generate EURUSD --template basic --detail standard",
-    ),
-    "portfolio_risk_decompose": (
-        f"{CLI_PROGRAM} portfolio_risk_decompose --method bootstrap_historical",
-        f"{CLI_PROGRAM} portfolio_risk_decompose --method filtered_historical --lookback 1000",
-    ),
-    "options_barrier_price": (
-        f"{CLI_PROGRAM} options_barrier_price 150 --strike 155 --barrier 140 "
-        "--maturity-days 30 --volatility 0.25",
-        None,
-    ),
-    "wait_event": (
-        f"{CLI_PROGRAM} wait_event EURUSD --timeframe H1",
-        f"{CLI_PROGRAM} wait_event EURUSD --max-wait-seconds 30 "
-        "--watch-for order_filled",
-    ),
-    "trade_stress_test": (
-        f"{CLI_PROGRAM} trade_stress_test --shocks '{{\"EURUSD\":-1}}'",
-        f"{CLI_PROGRAM} trade_stress_test --shocks "
-        "'{\"EURUSD\":-1,\"XAUUSD\":-3}'",
-    ),
-    "cross_correlation": (
-        f"{CLI_PROGRAM} cross_correlation EURUSD GBPUSD --max-lag 12",
-        None,
-    ),
-    "strategy_validate": (
-        f"{CLI_PROGRAM} strategy_validate EURUSD --strategy ema_cross",
-        f"{CLI_PROGRAM} strategy_validate EURUSD --candidates "
-        "'[{\"id\":\"cross\",\"type\":\"builtin_strategy\","
-        "\"strategy\":\"ema_cross\"}]'",
-    ),
-    "labels_triple_barrier": (
-        f'{CLI_PROGRAM} labels_triple_barrier EURUSD --barrier '
-        '"kind=tp_sl,unit=pct,take_profit=0.1,stop_loss=0.1"',
-        None,
-    ),
-    "forecast_backtest_run": (
-        f"{CLI_PROGRAM} forecast_backtest_run EURUSD",
-        f"{CLI_PROGRAM} forecast_backtest_run EURUSD --methods theta,holt --horizon 24",
-    ),
-    "forecast_train": (
-        f"{CLI_PROGRAM} forecast_train EURUSD --method skt_naive",
-        None,
-    ),
-    "forecast_tune_optuna": (
-        f"{CLI_PROGRAM} forecast_tune_optuna EURUSD",
-        f"{CLI_PROGRAM} forecast_tune_optuna EURUSD --methods fourier_ols "
-        """--search-space '{"seasonality": {"min": 8, "max": 48}}'""",
-    ),
-    "forecast_tune_genetic": (
-        f"{CLI_PROGRAM} forecast_tune_genetic EURUSD --methods fourier_ols",
-        None,
-    ),
-    "forecast_optimize_hints": (
-        f"{CLI_PROGRAM} forecast_optimize_hints EURUSD",
-        f"{CLI_PROGRAM} forecast_optimize_hints EURUSD --timeframes H1 H4 --quantity volatility",
-    ),
-    "denoise_describe": (
-        f"{CLI_PROGRAM} denoise_describe kalman",
-        None,
-    ),
-    "indicators_describe": (
-        f"{CLI_PROGRAM} indicators_describe rsi",
-        None,
-    ),
-    "market_relative_strength": (
-        f"{CLI_PROGRAM} market_relative_strength EURUSD GBPUSD USDJPY",
-        None,
-    ),
-    "forecast_barrier_prob": (
-        f"{CLI_PROGRAM} forecast_barrier_prob EURUSD --barrier "
-        "'{\"kind\":\"tp_sl\",\"unit\":\"pct\",\"take_profit\":0.2,"
-        "\"stop_loss\":0.1}' --horizon 8",
-        f"{CLI_PROGRAM} forecast_barrier_prob EURUSD --barrier "
-        "'{\"kind\":\"single_price\",\"level\":1.1000}' --horizon 8",
-    ),
-    "forecast_barrier_optimize": (
-        f"{CLI_PROGRAM} forecast_barrier_optimize EURUSD --horizon 8",
-        f"{CLI_PROGRAM} forecast_barrier_optimize EURUSD --horizon 8 "
-        "--commission-bps-per-side 0.3 --slippage-bps 0.2",
-    ),
-    "patterns_detect": (
-        f"{CLI_PROGRAM} patterns_detect BTCUSD --timeframe H1 --mode candlestick",
-        f"{CLI_PROGRAM} patterns_detect BTCUSD --timeframe H1 --mode fractal --lookback 300",
-    ),
-    "pivot_compute_points": (
-        f"{CLI_PROGRAM} pivot_compute_points BTCUSD --timeframe D1",
-        None,
-    ),
-    "confluence_levels": (
-        f"{CLI_PROGRAM} confluence_levels EURUSD --pivot-timeframe D1 --sr-timeframe auto",
-        f"{CLI_PROGRAM} confluence_levels EURUSD --min-source-families 2 --detail standard --json",
-    ),
-    "regime_detect": (
-        f"{CLI_PROGRAM} regime_detect BTCUSD --timeframe H1 --method hmm",
-        f"{CLI_PROGRAM} regime_detect BTCUSD --timeframe H1 --method hmm --detail full",
-    ),
-    "market_radar": (
-        f"{CLI_PROGRAM} market_radar --symbols EURUSD,GBPUSD,XAUUSD --timeframe H1",
-        f"{CLI_PROGRAM} market_radar --timeframe H1",
-    ),
-    "market_status": (
-        f"{CLI_PROGRAM} market_status --symbol EURUSD",
-        f"{CLI_PROGRAM} market_status --venue NYSE",
-    ),
-    "trade_idea_compose": (
-        f"{CLI_PROGRAM} trade_idea_compose EURUSD --timeframe H1 --horizon 12 --template quick",
-        f"{CLI_PROGRAM} trade_idea_compose EURUSD --direction long --template standard --risk-pct 0.5",
-    ),
-    "trade_risk_analyze": (
-        f'{CLI_PROGRAM} trade_risk_analyze --symbol BTCUSD --direction long --sizing \'{{"method":"fixed_fraction","risk_pct":1}}\' --entry 66317 --stop-loss 65000',
-        f'{CLI_PROGRAM} trade_risk_analyze --symbol BTCUSD --direction long --sizing \'{{"method":"fixed_fraction","risk_pct":1}}\' --entry 66317 --stop-loss 65000 --take-profit 69000',
-    ),
-    "trade_modify": (
-        f"{CLI_PROGRAM} trade_modify --ticket 123456789 --price 61000",
-        f"{CLI_PROGRAM} trade_modify --ticket 123456789 --stop-loss 60500 --take-profit 62500",
-    ),
-    "trade_place": (
-        f"{CLI_PROGRAM} trade_place EURUSD --volume 0.01 --order-type BUY --stop-loss 1.00 --take-profit 2.00 --dry-run true",
-        f"{CLI_PROGRAM} trade_place EURUSD --volume 0.01 --order-type SELL --stop-loss 2.00 --take-profit 1.00 --dry-run true",
-    ),
-    "trade_close": (
-        f"{CLI_PROGRAM} trade_close --ticket 123456789",
-        f"{CLI_PROGRAM} trade_close --ticket 123456789 --volume 0.05",
-    ),
-}
-
 def _add_tool_command_arguments(
     parser: argparse.ArgumentParser,
     *,
@@ -673,95 +449,6 @@ def _add_tool_command_arguments(
         cmd_name=cmd_name,
         debug=_debug,
     )
-
-
-def _quote_cli_value(text: str) -> str:
-    if text == "":
-        return '""'
-    if any(ch.isspace() for ch in text):
-        if text.startswith('"') and text.endswith('"'):
-            return text
-        return f'"{text}"'
-    return text
-
-
-def _example_value(param: Dict[str, Any], *, prefer_default: bool) -> str:
-    name = param["name"]
-    default_text = format_cli_literal(param.get("default"))
-    if prefer_default and default_text is not None:
-        return default_text
-    hint = _EXTENDED_HELP_EXAMPLE_HINTS.get(name)
-    if callable(hint):
-        try:
-            return str(hint(param))
-        except Exception:
-            pass
-    if isinstance(hint, str):
-        return hint
-    if not prefer_default and default_text is not None:
-        return default_text
-    choices = _literal_choices_for_cli_param(param)
-    if choices:
-        return choices[0]
-    ptype = param.get("type")
-    if ptype is int:
-        return "10"
-    if ptype is float:
-        return "0.1"
-    if ptype is bool:
-        return "true"
-    if ptype in (list, tuple):
-        return "a,b"
-    return f"<{name}>"
-
-
-def _wait_event_help_description(summary: str) -> str:
-    """Put short usage examples above the dense wait_event schema dump."""
-    return (
-        f"{summary}\n\n"
-        "Examples:\n"
-        f"  {CLI_PROGRAM} wait_event --max-wait-seconds 10\n"
-        f"  {CLI_PROGRAM} wait_event EURUSD --timeframe H1\n"
-        f"  {CLI_PROGRAM} wait_event --max-wait-seconds 30 --watch-for "
-        "'{\"type\":\"price_touch_level\",\"symbol\":\"EURUSD\",\"level\":1.16}'"
-    )
-
-
-def _build_usage_examples(
-    cmd_name: str, func_info: Dict[str, Any]
-) -> Tuple[str, Optional[str]]:
-    override = _COMMAND_USAGE_EXAMPLES.get(cmd_name)
-    if override:
-        return override
-    required_tokens: List[str] = []
-    optional_tokens: List[str] = []
-    for index, param in enumerate(func_info["params"]):
-        if param["required"]:
-            value = _quote_cli_value(_example_value(param, prefer_default=True))
-            if index == 0:
-                required_tokens.append(value)
-            else:
-                required_tokens.append(f"--{param['name'].replace('_', '-')} {value}")
-        else:
-            value = _example_value(param, prefer_default=False)
-            default_text = format_cli_literal(param.get("default"))
-            if value is None:
-                continue
-            if default_text is not None and value == default_text:
-                continue
-            optional_tokens.append(
-                f"--{param['name'].replace('_', '-')} {_quote_cli_value(value)}"
-            )
-    base_parts = [cmd_name]
-    base_parts.extend(required_tokens)
-    base = CLI_PROGRAM + " " + " ".join(base_parts)
-    advanced = None
-    if optional_tokens:
-        adv_parts = base_parts + optional_tokens[:2]
-        advanced = CLI_PROGRAM + " " + " ".join(adv_parts)
-        if "<" in advanced or ">" in advanced:
-            advanced = None
-    return base, advanced
 
 
 def _match_commands(
@@ -800,10 +487,7 @@ def _match_commands(
             meta.get("description") or func_info.get("doc") or ""
         ).lower()
         parameter_text = " ".join(param_terms).lower()
-        example_text = " ".join(
-            (example or "").replace(CLI_PROGRAM, "")
-            for example in _build_usage_examples(name, func_info)
-        ).lower()
+        example_text = " ".join(EXAMPLES.get(name, ())).lower()
         haystack = " ".join(
             [name_text, description_text, parameter_text, example_text]
         )
@@ -917,10 +601,6 @@ def _print_extended_help(functions: Dict[str, ToolInfo], query: str) -> None:
             for p in func_info["params"]
             if not p["required"]
         ]
-        base_example, advanced_example = _build_usage_examples(name, func_info)
-        base_example = base_example.replace(CLI_PROGRAM, program, 1)
-        if advanced_example:
-            advanced_example = advanced_example.replace(CLI_PROGRAM, program, 1)
         print(name)
         if summary:
             print(f"  Summary: {summary}")
@@ -949,9 +629,8 @@ def _print_extended_help(functions: Dict[str, ToolInfo], query: str) -> None:
             print(
                 "  Preview: dry_run=true is the default; set --dry-run false explicitly to send an order to MT5."
             )
-        print(f"  Example: {base_example}")
-        if advanced_example and advanced_example != base_example:
-            print(f"  Example+: {advanced_example}")
+        for place, line in enumerate(example_lines(program, name, func_info["params"])):
+            print(f"  Example{'+' if place else ''}: {line}")
         print(f"  More: {program} {name} --help")
         print("")
 
@@ -1033,10 +712,10 @@ def _command_parser(program: str, command: str, tool: ToolInfo) -> tuple[_CLIArg
     cli_discovery.apply_schema_overrides(tool, func_info)
     meta = tool.get("meta") or {}
     summary = textwrap.fill(meta.get("description") or _first_line(func_info["doc"]), 100)
-    if command == "wait_event":
-        summary = _wait_event_help_description(summary)
-    elif command in LIVE_TRADE_MUTATION_TOOLS:
+    if command in LIVE_TRADE_MUTATION_TOOLS:
         summary += f"\n\n{LIVE_TRADE_MUTATION_WARNING}"
+    if command in EXAMPLES:
+        summary += "\n\nExamples:\n  " + "\n  ".join(example_lines(program, command, func_info["params"]))
     parser = _CLIArgumentParser(
         prog=f"{program} {command}",
         description=summary,
