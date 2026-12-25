@@ -333,6 +333,7 @@ def _shape_trading(
         "trade_get_pending",
         "trade_idea_compose",
         "trade_history",
+        "trade_risk_analyze",
     }:
         snapshot_as_of = payload.get("as_of") or payload.get("retrieved_at")
         if tool_name in {
@@ -820,6 +821,8 @@ _REFUSED_CANDIDATE_OMIT = frozenset(
 # Left out next to the levels of such a candidate: what follows from them.
 _REFUSED_LEVELS_OMIT = frozenset(
     {
+        "commission_per_lot",
+        "commission_source",
         "entry_source",
         "error",
         "reward_per_lot",

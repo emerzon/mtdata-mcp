@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from bisect import bisect_left
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 
 from ...shared.market_units import price_delta_ticks
@@ -58,6 +59,20 @@ def affordable_volume(
     except (ArithmeticError, TypeError, ValueError):
         return None
     return candidate if margin is not None and margin <= free_margin else None
+
+
+def largest_volume(
+    fits: Callable[[float], bool], volume: float, *, step: float, minimum: float,
+) -> Optional[float]:
+    """Return the largest volume up to ``volume`` that fits, or None if the smallest one does not."""
+    counts = range(max(1, _floor_volume_steps(minimum, step)), _floor_volume_steps(volume, step) + 1)
+    fitting = bisect_left(counts, True, key=lambda count: not fits(whole_steps(count, step)))
+    return whole_steps(counts[fitting - 1], step) if fitting else None
+
+
+def whole_steps(count: int, step: float) -> float:
+    """So many steps of volume, without the tiny errors of binary fractions."""
+    return float(f"{count * step:.10g}")
 
 
 def _resolve_positive_tick_value(*values: Any) -> float:
@@ -229,8 +244,6 @@ def compute_kelly_sizing_context(
     avg_loss: Any,
     fraction_multiplier: Any = DEFAULT_KELLY_FRACTION_MULTIPLIER,
     max_risk_pct: Any = DEFAULT_KELLY_MAX_RISK_PCT,
-    desired_risk_pct: Any = None,
-    source: Optional[str] = None,
 ) -> Tuple[Optional[float], Dict[str, Any]]:
     """Compute the effective risk percent implied by Kelly inputs.
 
@@ -245,7 +258,6 @@ def compute_kelly_sizing_context(
     avg_loss_f = _finite_float(avg_loss)
     multiplier_f = _finite_float(fraction_multiplier)
     max_risk_pct_f = _finite_float(max_risk_pct)
-    desired_risk_pct_f = _finite_float(desired_risk_pct)
 
     if win_rate_f is None or not 0.0 <= win_rate_f <= 1.0:
         errors.append("kelly_win_rate must be finite and between 0 and 1.")
@@ -267,10 +279,6 @@ def compute_kelly_sizing_context(
         errors.append("kelly_fraction_multiplier must be non-negative and finite.")
     if max_risk_pct_f is None or max_risk_pct_f <= 0:
         errors.append("kelly_max_risk_pct must be positive and finite.")
-    if desired_risk_pct is not None and (
-        desired_risk_pct_f is None or desired_risk_pct_f <= 0
-    ):
-        errors.append("desired_risk_pct must be positive and finite when supplied.")
     if errors:
         return None, {"error": "; ".join(errors)}
 
@@ -291,8 +299,6 @@ def compute_kelly_sizing_context(
     applied_fraction = kelly_fraction * float(multiplier_f) / max(1.0, loss_magnitude)
     uncapped_risk_pct = max(0.0, applied_fraction * 100.0)
     cap_risk_pct = float(max_risk_pct_f)
-    if desired_risk_pct_f is not None:
-        cap_risk_pct = min(cap_risk_pct, float(desired_risk_pct_f))
     effective_risk_pct = min(uncapped_risk_pct, cap_risk_pct)
 
     context: Dict[str, Any] = {
@@ -308,10 +314,6 @@ def compute_kelly_sizing_context(
         "cap_risk_pct": cap_risk_pct,
         "effective_risk_pct": effective_risk_pct,
     }
-    if source:
-        context["source"] = source
-    if desired_risk_pct_f is not None:
-        context["desired_risk_pct_cap"] = float(desired_risk_pct_f)
     if kelly_fraction <= 0.0 or effective_risk_pct <= 0.0:
         context["status"] = "kelly_no_edge"
         context["effective_risk_pct"] = 0.0

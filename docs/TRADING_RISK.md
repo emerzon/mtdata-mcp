@@ -33,18 +33,22 @@ mtdata-cli trade_risk_analyze EURUSD --direction long --entry 1.0850 --stop-loss
 |-----------|---------|-------------|
 | `symbol` | — | Symbol for new-trade sizing; omit for portfolio-only risk. |
 | `sizing` | — | JSON object selecting `fixed_fraction` with `risk_pct`, or `kelly` with its edge inputs and cap. Risk percentages use percentage points (`1` means 1%) and must be in `(0, 100]`. |
-| `strict_risk` | `true` | Return `suggested_volume=0.0` if the broker minimum lot would exceed the requested sizing risk. |
+| `strict_risk` | `true` | Refuse the trade if the smallest volume of your broker risks more than you want. With `false`, the tool proposes that volume. |
 | `include_pending` | `true` | Include contingent stop-loss risk from pending orders in portfolio totals. |
 | `direction` | — | `long`/`short` (aliases accepted) for the proposed trade. |
 | `entry` | — | Proposed entry price. With `symbol`+`stop_loss` but no entry, it is resolved from the latest tick (ask for long, bid for short, mid otherwise). A crossed, stale, closed, or otherwise non-live quote is retained only for geometry context: the candidate returns `quote_not_live_ready`, no `suggested_volume`, and must be refreshed before sizing. Provide an explicit entry only for research-only geometry. |
 | `stop_loss` | — | Proposed stop (alias `sl`). Required to compute risk-based volume. |
 | `take_profit` | — | Optional target (alias `tp`) for reward/risk context. |
 
-New-trade sizing uses an incremental candidate-risk policy: `sizing.risk_pct`
-limits the proposed trade's stop risk as a percentage of account equity, and
-account-wide margin stress remains a hard safety gate. Existing positions on other
-symbols do not prevent sizing, but the returned `sizing_risk_policy` states that the
-suggestion is not an aggregate portfolio stop-risk cap.
+The answer begins with the size of the new trade in `position_sizing`, or, without one,
+with what is at risk already in `portfolio_risk`. `tickets_without_stop_loss` names the
+positions and orders whose loss nothing limits. `--detail full` adds units, the steps of
+the calculation, and more columns for each position.
+
+`sizing.risk_pct` limits what the new trade can lose at its stop, as a share of the
+account equity. It does not count what your other positions can lose. If you want a limit
+for all of them together, set
+[`MTDATA_TRADE_MAX_RISK_PCT_OF_EQUITY`](ENV_VARS.md#trade-guardrails).
 
 The loss at the stop includes the commission for opening and closing the trade, so
 that the whole loss stays within `risk_pct`. mtdata learns it from what your account
@@ -64,18 +68,27 @@ closer to the price than the broker allows. The error then names the nearest
 price that works. If direction, stop, or target is invalid,
 or sizing was requested and blocked (critical margin, guardrail volume, or a
 non-live quote), the response returns `success: false`, `candidate_valid: false`,
-`candidate_status: invalid` or `blocked`, and a structured `error_code` or
-`position_sizing_error`; CLI callers receive a nonzero exit status. The short
+`candidate_status: invalid` or `blocked`, and a structured `error_code` and
+`position_sizing_error`; CLI callers receive a nonzero exit status. The same happens
+if the smallest volume of your broker risks more than you want, or if the Kelly
+formula finds no edge. The short
 answer then shows only the candidate and the reason. Your account and portfolio
 were still read, as `portfolio_snapshot_status: available` says, and
 `--detail full` shows their figures.
 
-Suggested volume is clamped to the same symbol volume guardrails that
-`trade_place` enforces, and to what is left if your broker limits the total
-volume in one direction; when no compliant size exists,
-`recommendation_status` is `blocked` and the binding rule is included. If free
-margin is too low for the suggested volume, `position_sizing_error` includes
-`affordable_volume`, a size that would fit.
+`suggested_volume` can be smaller than your risk would allow. `sizing_notes` then says
+why, and `unconstrained_volume` how large it would have been:
+
+- One of your [limits](ENV_VARS.md#trade-guardrails) allows no more. All of them count, as
+  in `trade_place`, also those for the whole account.
+- The broker allows no more in one order, or in one direction.
+- More would take too much margin. The size keeps the margin level above 150%, or more if
+  your broker calls for margin earlier, and leaves enough free margin for the loss at the
+  stop.
+
+If no volume is left, the error says why. It is also an error if your risk would need more
+margin than you have at all. `affordable_volume` then names a size that keeps the account in
+good shape, if there is one.
 
 ### Kelly sizing
 
@@ -94,8 +107,8 @@ mtdata-cli trade_risk_analyze EURUSD --direction long --entry 1.0850 --stop-loss
 | `sizing.max_risk_pct` | `2.0` | Hard cap on account risk in percentage points (`1` means 1%); must be in `(0, 100]`. |
 
 The Kelly fraction is `win_rate − (1 − win_rate) / (avg_win / |avg_loss|)`, then scaled
-by `sizing.fraction_multiplier` and capped by `sizing.max_risk_pct`. On a non-positive edge the tool reports
-`status="kelly_no_edge"` and a suggested volume of `0.0`.
+by `sizing.fraction_multiplier` and capped by `sizing.max_risk_pct`. Without an edge, the tool answers with
+the error `kelly_no_edge` and proposes no volume.
 
 That fraction is what an average loss should cost, while the volume is sized from
 the loss at the stop. If your losses average more than 1R, the risk is therefore
@@ -130,13 +143,11 @@ agree with this tool. If MT5's calculator gives no answer, all of them fall back
 the broker's published tick values: the loss-side value for risk and the
 profit-side value for reward, then any other positive one.
 
-Default compact output retains a per-position exposure summary, including the
-ticket, side, volume, current mark, stop/target, notional value, and stop-risk
-status. When every included position and pending order has quantifiable stop
-risk, `risk_total_complete=true` and the unconditional `total_risk_*` fields are
-numeric. If any component has no stop, a breached stop, or unusable tick
-metadata, those totals are `null`; `quantified_risk_*` remains the explicitly
-labeled subtotal of components that could be measured.
+The short answer has one row for each position and order: ticket, side, volume, prices,
+and what it can lose at its stop. If all of them have a stop that still limits the loss,
+`total_risk_currency` and `total_risk_pct` add these up. If not, there is no total:
+`quantified_risk_currency` and `quantified_risk_pct` then cover only the trades whose loss
+is known, and `risk_items_quantified` says how many these are.
 
 `notional_value` and portfolio notional fields are linearized account-currency
 exposures derived from the broker's tick value and tick size. The per-position

@@ -25,25 +25,20 @@ logger = logging.getLogger(__name__)
 
 @mcp.tool()
 def trade_risk_analyze(request: TradeRiskAnalyzeRequest) -> dict:
-    """Analyze risk exposure for existing positions and calculate position sizing for new trades.
+    """Find the volume of a new trade, and show what open positions and pending orders can lose at their stops.
 
-    Use this for symbol-level trade planning: current exposure, stop-loss risk,
-    reward/risk, and optional lot sizing from nested `sizing`, `stop_loss`, and
-    an optional `entry`. Select `sizing.method="kelly"` to derive the risk
-    percentage from win rate and average win/loss metrics before broker rounding.
-    When entry is omitted with symbol and stop_loss, it defaults to the live
-    tick price: ask for long, bid for short, or mid when direction is omitted.
-    It is not a portfolio tail-risk model; use `trade_var_cvar_calculate` for
-    VaR/CVaR across open positions.
-    Compact detail keeps the sizing decision fields; full detail includes
-    broker volume rounding diagnostics and incomplete-sizing context.
+    For the volume, pass `symbol`, `stop_loss` and `sizing`: fixed_fraction with
+    `risk_pct`, or kelly, which derives the risk from win rate and average win and
+    loss. Pass direction='long' or direction='short' as well, so that stop and
+    target are checked against it. When `entry` is omitted, the live quote counts:
+    ask for long, bid for short.
 
-    When sizing a proposed trade, pass direction='long' or direction='short' to
-    validate that proposed SL/TP are on the correct side of the entry. New-trade
-    sizing is opt-in: fixed_fraction requires `sizing.risk_pct` and stop_loss;
-    Kelly requires its win/loss inputs in `sizing` plus stop_loss.
-    strict_risk=True blocks positive suggested volume when broker minimum volume
-    would exceed the requested risk.
+    The loss at the stop includes the commission that this account has paid
+    before. The volume keeps the limits of mtdata, of the broker and of the margin.
+    strict_risk=True refuses the trade if the broker's smallest volume risks more
+    than wanted.
+    Stops say nothing about how likely a loss is. For that, use
+    `trade_var_cvar_calculate`.
     """
     return run_mt5_logged_operation(
         logger,

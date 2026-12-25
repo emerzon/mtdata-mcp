@@ -4,30 +4,45 @@ from __future__ import annotations
 
 import math
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional
 
 from mtdata.bootstrap.settings import trade_guardrails_config
 from mtdata.core.trading import validation
 from mtdata.core.trading.common import account_context_id, build_trade_quote_context
-from mtdata.core.trading.prepare import OrderPlan, check_stop_and_target
+from mtdata.core.trading.prepare import (
+    OrderPlan,
+    _margin,
+    check_stop_and_target,
+    level_after,
+)
 from mtdata.core.trading.requests import (
+    KellySizing,
     TradeRiskAnalyzeRequest,
     TradeStressTestRequest,
     TradeVarCvarRequest,
 )
-from mtdata.core.trading.safety import assess_margin_stress, resolve_volume_guardrail
+from mtdata.core.trading.safety import (
+    _estimate_order_risk_currency,
+    account_number,
+    active_rules,
+    assess_margin_stress,
+    evaluate_trade_guardrails,
+    load_guardrail_book_snapshots,
+)
 from mtdata.core.trading.sizing import (
     PriceSensitivity,
     _floor_volume_steps,
     _resolve_reward_tick_value,
     _resolve_risk_tick_value,
-    affordable_volume,
     broker_move_pnl,
     compute_kelly_sizing_context,
+    largest_volume,
     move_tick_value,
     price_sensitivity,
+    whole_steps,
 )
 from mtdata.core.trading.use_cases.common import (
+    _add_warning,
     _human_join,
     _round_optional_number,
     logger,
@@ -363,7 +378,11 @@ def _build_trade_evaluation(
     if entry_source:
         out["entry_source"] = entry_source
     if direction_error or direction_norm is None:
-        out["error"] = direction_error or "Unable to resolve trade direction."
+        out["error"] = _build_position_sizing_error(
+            code="direction_unable_to_infer" if direction_source == "unable_to_infer" else "invalid_direction",
+            field="direction", reason=direction_error or "Unable to resolve trade direction.", entry=float(entry),
+            remediation="Provide direction='long' or direction='short'.", details={"stop_loss": float(stop_loss)},
+        )
         return out
 
     level_error = _validate_trade_risk_levels(
@@ -466,415 +485,111 @@ def _build_trade_evaluation(
     return out
 
 
-_COMPACT_POSITION_SIZING_FIELDS = (
-    "status",
-    "recommendation_status",
-    "sizing_method",
-    "suggested_volume",
-    "unconstrained_volume",
-    "guardrail_capped_volume",
-    "guardrail_max_volume",
-    "guardrail_rule",
-    "requested_risk_currency",
-    "requested_risk_pct",
-    "risk_currency",
-    "risk_pct",
-    "risk_shortfall_currency",
-    "risk_shortfall_pct",
-    "risk_compliance",
-    "volume_rounding",
-    "min_viable_volume",
-    "min_viable_risk_currency",
-    "min_viable_risk_pct",
-    "entry",
-    "entry_source",
-    "sl",
-    "tp",
-    "rr_ratio",
-    "kelly",
+# What the short answer keeps. The rest are units, repeats and steps of the calculation.
+_SHORT_SIZE = (
+    "status", "missing", "note", "suggested_volume", "risk_currency", "risk_pct", "requested_risk_pct",
+    "unconstrained_volume", "sizing_notes", "margin_required",
+)
+_SHORT_TRADE = (
+    "direction", "entry", "entry_source", "sl", "tp", "sl_distance_pct", "commission_per_lot", "reward_risk_ratio",
+)
+_SHORT_BOOK = (
+    "tickets_without_stop_loss", "tickets_beyond_stop_loss", "positions_count", "pending_orders_count", "notional_to_equity",
+)
+_SHORT_ROW = (
+    "ticket", "symbol", "type", "volume", "entry", "current_mark", "sl", "tp", "risk_currency", "risk_pct", "risk_status",
 )
 
 
-def _compact_trade_risk_position_sizing(
-    position_sizing: Dict[str, Any],
-) -> Dict[str, Any]:
-    if not isinstance(position_sizing, dict):
-        return position_sizing
-    if position_sizing.get("status") == "parameters_missing":
-        return {
-            key: position_sizing[key]
-            for key in ("status", "message", "missing", "note", "related_tools")
-            if key in position_sizing
-        }
-    compact = {
-        key: position_sizing[key]
-        for key in _COMPACT_POSITION_SIZING_FIELDS
-        if key in position_sizing and position_sizing[key] is not None
-    }
-    if position_sizing.get("status") == "risk_too_small_for_min_lot":
-        for key in (
-            "volume_min",
-            "volume_step",
-            "volume_max",
-            "strict_risk_hint",
-        ):
-            if key in position_sizing and position_sizing[key] is not None:
-                compact[key] = position_sizing[key]
-    source_units = position_sizing.get("units")
-    if isinstance(source_units, dict):
-        compact_units: Dict[str, Any] = {}
-        account_currency = source_units.get("account_currency")
-        if account_currency:
-            compact_units["account_currency"] = account_currency
-        for field in (
-            "suggested_volume",
-            "unconstrained_volume",
-            "guardrail_capped_volume",
-            "guardrail_max_volume",
-            "min_viable_volume",
-            "volume_min",
-            "volume_step",
-            "volume_max",
-        ):
-            if field in compact:
-                compact_units[field] = source_units.get("volume", "broker_lot")
-        for field in (
-            "requested_risk_currency",
-            "risk_currency",
-            "risk_shortfall_currency",
-            "min_viable_risk_currency",
-        ):
-            if field in compact:
-                compact_units[field] = source_units.get(
-                    "risk_currency", "account_currency"
-                )
-        for field in (
-            "requested_risk_pct",
-            "risk_pct",
-            "min_viable_risk_pct",
-        ):
-            if field in compact:
-                compact_units[field] = source_units.get(
-                    "risk_pct", "percent_of_equity"
-                )
-        if "risk_shortfall_pct" in compact:
-            compact_units["risk_shortfall_pct"] = "percentage_points_of_equity"
-        for field in ("entry", "sl", "tp"):
-            if field in compact:
-                compact_units[field] = source_units.get("price", "symbol_price")
-        if "rr_ratio" in compact:
-            compact_units["rr_ratio"] = "ratio"
-        if compact_units:
-            compact["units"] = compact_units
-    return compact
+def _pick(values: Dict[str, Any], names: Iterable[str]) -> Dict[str, Any]:
+    """These fields, if they say something."""
+    return {name: values[name] for name in names if values.get(name) not in (None, [])}
 
 
-def _compact_unconfigured_flat_trade_risk_payload(
-    result: Dict[str, Any],
-) -> Optional[Dict[str, Any]]:
-    """Return a direct next-step response for a flat book with no sizing request."""
-    position_sizing = result.get("position_sizing")
-    if not isinstance(position_sizing, dict):
-        return None
-    if position_sizing.get("status") != "parameters_missing":
-        return None
-    if position_sizing.get("provided"):
-        return None
-    required = position_sizing.get("required_for_sizing")
-    missing = position_sizing.get("missing")
-    if not isinstance(required, list) or not isinstance(missing, list):
-        return None
-    if set(required) != set(missing):
-        return None
-
-    scope = result.get("scope")
-    if not isinstance(scope, dict):
-        return None
-    scope_mode = str(scope.get("mode") or "")
-    if scope_mode == "symbol" and scope.get("other_positions") != 0:
-        return None
-    if scope_mode not in {"symbol", "portfolio"}:
-        return None
-
-    risk = result.get("scoped_risk") or result.get("portfolio_risk")
-    if not isinstance(risk, dict):
-        return None
-    if int(risk.get("positions_count") or 0) != 0:
-        return None
-    if int(risk.get("pending_orders_count") or 0) != 0:
-        return None
-    if not isinstance(result.get("positions"), list) or result.get("positions"):
-        return None
-    if not isinstance(result.get("pending_orders"), list) or result.get("pending_orders"):
-        return None
-    if result.get("risk_calculation_failures") or result.get("scope_warning"):
-        return None
-
+def _short_book(risk: Dict[str, Any]) -> Dict[str, Any]:
+    """What is at risk now. If some of it is unknown, how much of it was counted."""
+    amounts = ("total_risk_currency", "total_risk_pct") if risk["risk_total_complete"] else (
+        "quantified_risk_currency", "quantified_risk_pct", "risk_items_quantified", "risk_items_total",
+    )
+    status, level, margin = risk["overall_risk_status"], risk["quantified_risk_level"], risk["margin_stress"]
     return {
-        key: result[key]
-        for key in ("success", "account", "scope", "risk_visibility")
-        if key in result
-    } | {
-        "book_state": "flat",
-        "book_state_scope": scope_mode,
-        "message": "No open positions or pending orders in the analyzed scope.",
-        "position_sizing": _compact_trade_risk_position_sizing(position_sizing),
+        "overall_risk_status": status,
+        **({} if level == status else {"quantified_risk_level": level}),
+        **_pick(risk, (*amounts, *_SHORT_BOOK)),
+        **_pick(margin, ("margin_level_pct",)),
+        **({} if margin["status"] == "normal" else {"margin_status": margin["status"]}),
     }
 
 
-def _strip_compact_trade_risk_login(payload: Dict[str, Any]) -> None:
-    account = payload.get("account")
-    if isinstance(account, dict) and "login" in account:
-        compact_account = dict(account)
-        compact_account.pop("login", None)
-        payload["account"] = compact_account
-
-
-def _shape_trade_risk_analyze_payload(
-    result: Dict[str, Any],
-    *,
-    detail: str,
-) -> Dict[str, Any]:
-    if not isinstance(result, dict):
-        return result
+def _shape_trade_risk_analyze_payload(result: Dict[str, Any], *, detail: str) -> Dict[str, Any]:
+    """For the short answer: first the size of a proposed trade, then what is at risk already, then the rows."""
     if str(detail).strip().lower() != "compact":
         return result
+    account = result.get("account") or {}
     if result.get("error"):
-        shaped = dict(result)
-        _strip_compact_trade_risk_login(shaped)
-        return shaped
-    flat_unconfigured = _compact_unconfigured_flat_trade_risk_payload(result)
-    if flat_unconfigured is not None:
-        shaped = flat_unconfigured
+        shown = {key: value for key, value in account.items() if key != "login"}
+        return {**result, "account": shown} if account else result
+    short = _pick(result, ("success", "candidate_valid", "sizing_eligible", "market_status", "market_status_reason"))
+    for name, fields in (("position_sizing", _SHORT_SIZE), ("trade_evaluation", _SHORT_TRADE)):
+        if name in result:
+            short[name] = _pick(result[name], fields)
+    book = "scoped_risk" if "scoped_risk" in result else "portfolio_risk"
+    if result[book]["risk_items_total"]:
+        short[book] = _short_book(result[book])
     else:
-        shaped = dict(result)
-        position_sizing = shaped.get("position_sizing")
-        if isinstance(position_sizing, dict):
-            shaped["position_sizing"] = _compact_trade_risk_position_sizing(
-                position_sizing
-            )
-    _strip_compact_trade_risk_login(shaped)
-    for risk_key in ("scoped_risk", "portfolio_risk"):
-        risk = shaped.get(risk_key)
-        if (
-            isinstance(risk, dict)
-            and risk.get("positions_count") == 0
-            and risk.get("pending_orders_count") == 0
-            and not shaped.get("risk_calculation_failures")
-        ):
-            shaped.pop(risk_key, None)
-    if isinstance(shaped.get("positions"), list) and not shaped["positions"]:
-        shaped.pop("positions", None)
-    if isinstance(shaped.get("pending_orders"), list) and not shaped["pending_orders"]:
-        shaped.pop("pending_orders", None)
-    return shaped
-
-
-def _promote_position_sizing_block(
-    result: Dict[str, Any],
-    *,
-    geometry_valid: bool,
-    candidate_status: str = "blocked",
-) -> Dict[str, Any]:
-    sizing_error = result.get("position_sizing_error")
-    if not isinstance(sizing_error, dict):
-        return result
-    error_code = str(sizing_error.get("code") or "position_sizing_blocked")
-    error_message = str(
-        sizing_error.get("reason")
-        or sizing_error.get("message")
-        or "Position sizing is blocked."
-    )
-    update: Dict[str, Any] = {
-        "success": False,
-        "candidate_valid": False,
-        "candidate_status": candidate_status,
-        "geometry_valid": geometry_valid,
-        "sizing_eligible": False,
-        "error_code": error_code,
-        "error": error_message,
-        "portfolio_snapshot_status": "available",
-    }
-    missing_fields = sizing_error.get("missing_fields")
-    if missing_fields:
-        update["missing_fields"] = missing_fields
-    remediation = sizing_error.get("remediation")
-    if remediation:
-        update["remediation"] = remediation
-    result.update(update)
-    return result
+        short["message"] = "No open positions or pending orders in the analyzed scope."
+    short["account"] = _pick(account, ("equity", "equity_available", "currency", "margin_free"))
+    for name in ("positions", "pending_orders"):
+        if result.get(name):
+            short[name] = [{key: row[key] for key in _SHORT_ROW if key in row} for row in result[name]]
+    quote = result.get("quote_context")
+    if quote and quote.get("usable_for_live_trading") is not True:
+        short["quote_context"] = quote
+    return {**short, **_pick(result, ("risk_calculation_failures", "scope_warning", "warnings"))}
 
 
 def _apply_trade_candidate_outcome(result: Dict[str, Any]) -> Dict[str, Any]:
-    """Promote proposed-trade validity to the operation-level contract."""
-    evaluation = result.get("trade_evaluation")
-    sizing_error = result.get("position_sizing_error")
-    sizing_blocked = isinstance(sizing_error, dict)
-    if not isinstance(evaluation, dict):
-        if (
-            sizing_blocked
-            and str(sizing_error.get("code") or "") == "position_sizing_inputs_missing"
-        ):
-            return _promote_position_sizing_block(result, geometry_valid=False)
+    """Say at the top whether a proposed trade is valid, and if not, why."""
+    trade, problem = result.get("trade_evaluation"), result.get("position_sizing_error")
+    if trade is None and problem is None:
         return result
-
-    candidate_status = str(evaluation.get("status") or "").strip().lower()
-    geometry_valid = candidate_status == "valid"
-    position_sizing = result.get("position_sizing")
-    suggested_volume = None
-    if isinstance(position_sizing, dict):
-        suggested_volume = position_sizing.get("suggested_volume")
-    try:
-        suggested_volume_value = float(suggested_volume)
-    except (TypeError, ValueError):
-        suggested_volume_value = 0.0
-    sizing_eligible = (
-        geometry_valid
-        and not sizing_blocked
-        and isinstance(position_sizing, dict)
-        and str(position_sizing.get("recommendation_status") or "").strip().lower()
-        == "proposed"
-        and math.isfinite(suggested_volume_value)
-        and suggested_volume_value > 0.0
-    )
-    result["geometry_valid"] = geometry_valid
-    result["sizing_eligible"] = sizing_eligible
-
-    if candidate_status == "valid":
-        quote_context = result.get("quote_context")
+    valid, quote = trade is not None and trade["status"] == "valid", result.get("quote_context") or {}
+    if valid:
         if (
-            result.get("analysis_mode") != "research_geometry"
-            and isinstance(quote_context, dict)
-            and quote_context.get("sizing_reference_only") is True
-            and quote_context.get("usable_for_live_trading") is not True
+            result.get("analysis_mode") != "research_geometry" and quote.get("sizing_reference_only") is True
+            and quote.get("usable_for_live_trading") is not True
         ):
-            reason = str(
-                quote_context.get("warning")
-                or quote_context.get("sizing_warning")
-                or "The resolved entry quote is not usable for live trading."
+            problem = _build_position_sizing_error(
+                code="quote_not_live_ready", entry=trade["entry"],
+                reason=str(
+                    quote.get("warning") or quote.get("sizing_warning")
+                    or "The resolved entry quote is not usable for live trading."
+                ),
+                remediation=(
+                    "Refresh the quote and rerun trade_risk_analyze, or provide an explicit entry for research-only geometry."
+                ),
             )
-            result.update(
-                {
-                    "success": False,
-                    "candidate_valid": False,
-                    "candidate_status": "blocked",
-                    "geometry_valid": True,
-                    "sizing_eligible": False,
-                    "error_code": "quote_not_live_ready",
-                    "error": reason,
-                    "portfolio_snapshot_status": "available",
-                    "position_sizing_error": _build_position_sizing_error(
-                        code="quote_not_live_ready",
-                        reason=reason,
-                        entry=evaluation.get("entry"),
-                        remediation=(
-                            "Refresh the quote and rerun trade_risk_analyze, or provide "
-                            "an explicit entry for research-only geometry."
-                        ),
-                    ),
-                }
-            )
+            result["position_sizing_error"] = problem
             result.pop("position_sizing", None)
-            return result
-        if sizing_blocked:
-            return _promote_position_sizing_block(result, geometry_valid=True)
-        result["candidate_valid"] = True
-        result["candidate_status"] = "valid"
+    elif trade is not None:
+        problem = trade["error"]
+        result.pop("position_sizing", None)
+    result.update(geometry_valid=valid, sizing_eligible=(
+        problem is None and result.get("position_sizing", {}).get("recommendation_status") == "proposed"
+    ))
+    if problem is None:
+        result.update(candidate_valid=True, candidate_status="valid")
         return result
-    if candidate_status != "invalid":
-        return result
-
-    candidate_error = evaluation.get("error")
-    sizing_error = result.get("position_sizing_error")
-    candidate_error_codes = {
-        "direction_inference_ambiguous",
-        "direction_unable_to_infer",
-        "invalid_direction",
-        "invalid_sl_for_direction",
-        "invalid_tp_for_direction",
-        "non_positive_sl_distance",
-    }
-    if (
-        not isinstance(candidate_error, dict)
-        and isinstance(sizing_error, dict)
-        and sizing_error.get("code") in candidate_error_codes
-    ):
-        candidate_error = sizing_error
-
-    error_code = "invalid_trade_candidate"
-    error_message = "The proposed trade is invalid."
-    if isinstance(candidate_error, dict):
-        error_code = str(candidate_error.get("code") or error_code)
-        error_message = str(
-            candidate_error.get("reason")
-            or candidate_error.get("message")
-            or error_message
-        )
-    elif candidate_error:
-        error_message = str(candidate_error)
-        direction_source = str(evaluation.get("direction_source") or "")
-        if direction_source == "unable_to_infer":
-            error_code = "direction_unable_to_infer"
-        elif evaluation.get("direction") is None:
-            error_code = "invalid_direction"
-
-    result.update(
-        {
-            "success": False,
-            "candidate_valid": False,
-            "candidate_status": "invalid",
-            "geometry_valid": False,
-            "sizing_eligible": False,
-            "error_code": error_code,
-            "error": error_message,
-            "portfolio_snapshot_status": "available",
-        }
-    )
-    result.pop("position_sizing", None)
+    result.update({
+        "success": False,
+        "candidate_valid": False,
+        "candidate_status": "invalid" if trade is not None and not valid else "blocked",
+        "error_code": problem["code"],
+        "error": problem["reason"],
+        "portfolio_snapshot_status": "available",
+        **_pick(problem, ("missing_fields", "remediation")),
+    })
     return result
-
-
-def _trade_risk_sizing_field_label(field_name: str) -> str:
-    return {
-        "desired_risk_pct": "the risk_pct field in --sizing",
-        "entry": "--entry",
-        "stop_loss": "--stop-loss",
-        "kelly_win_rate": "the win_rate field in --sizing",
-        "kelly_avg_win": "the avg_win field in --sizing",
-        "kelly_avg_loss": "the avg_loss field in --sizing",
-    }.get(field_name, field_name)
-
-
-def _normalize_trade_risk_sizing_method(
-    value: Any,
-) -> tuple[Optional[str], Optional[str]]:
-    method = str(value or "fixed_fraction").strip().lower().replace("-", "_")
-    if method in {"fixed", "fixed_fraction"}:
-        return "fixed_fraction", None
-    if method == "kelly":
-        return "kelly", None
-    return None, "Invalid sizing_method. Valid options: fixed_fraction, kelly"
-
-
-def _extract_trade_risk_kelly_inputs(
-    request: TradeRiskAnalyzeRequest,
-) -> tuple[Dict[str, Any], List[str], Optional[str]]:
-    sizing = request.sizing
-    inputs: Dict[str, Any] = {
-        "win_rate": getattr(sizing, "win_rate", None),
-        "avg_win": getattr(sizing, "avg_win", None),
-        "avg_loss": getattr(sizing, "avg_loss", None),
-    }
-    missing = [
-        field_name
-        for field_name, value in (
-            ("kelly_win_rate", inputs.get("win_rate")),
-            ("kelly_avg_win", inputs.get("avg_win")),
-            ("kelly_avg_loss", inputs.get("avg_loss")),
-        )
-        if value is None
-    ]
-    return inputs, missing, "sizing" if sizing is not None else None
 
 
 def _historical_var_cvar_tail(
@@ -1064,6 +779,199 @@ def _format_var_cvar_observation_error(
     if int(available) >= 2:
         return f"{message} or lower min_observations to <= {int(available)}."
     return f"{message}."
+
+
+def _margin_status_after(account: Any, margin: Optional[float], loss: float) -> str:
+    """The status of the margin with a trade. It is critical, too, if the free margin does not cover the loss at the stop."""
+    free, used = account_number(account, "margin_free"), account_number(account, "margin") or 0.0
+    if margin is None or free is None:
+        return "unknown"
+    return "critical" if free - margin < loss else assess_margin_stress(account, margin=used + margin)["status"]
+
+
+def _size_trade(  # noqa: C901
+    request: TradeRiskAnalyzeRequest,
+    trade: Dict[str, Any],
+    *,
+    gateway: Any,
+    account: Any,
+    info: Any,
+    positions: Any,
+    commission: Optional[float],
+    symbol_info: Callable[[str], Any],
+    pending: bool,
+) -> Dict[str, Any]:
+    """Find the largest volume that loses at most the wanted share of the equity at the stop.
+
+    It is smaller if the broker, the limits of the user or the margin allow less. Returns ``position_sizing``, and
+    ``position_sizing_error`` if there is no such volume.
+    """
+    side, entry, target = "BUY" if trade["direction"] == "long" else "SELL", trade["entry"], trade["tp"]
+    equity, digits = account_number(account, "equity"), money_digits(account)
+
+    def value_of_a_lot(level: float, role: str) -> Optional[float]:
+        """What the price distance to the stop or the target is worth. As in order previews."""
+        return _estimate_order_risk_currency(
+            symbol_info=info, volume=1.0, entry_price=entry, stop_loss=level, tick_value_role=role, gateway=gateway,
+            side=side if role == "risk" else {"BUY": "SELL", "SELL": "BUY"}[side],
+        )[0]
+
+    def failed(code: str, reason: str, remediation: Optional[str] = None, **details: Any) -> Dict[str, Any]:
+        return {"position_sizing_error": _build_position_sizing_error(
+            code=code, reason=reason, remediation=remediation, details=details,
+        )}
+
+    price_loss = value_of_a_lot(trade["sl"], "risk")
+    if not price_loss:
+        return failed(
+            "invalid_tick_configuration", "Symbol tick configuration is invalid for risk sizing", symbol=request.symbol,
+        )
+    loss = price_loss + (commission or 0.0)
+    step, smallest, largest = (positive_quote_value(getattr(info, f"volume_{name}", None)) for name in ("step", "min", "max"))
+    if (
+        None in (step, smallest, largest) or smallest > largest or not math.isfinite(largest / step)
+        or any(validation._validate_volume(volume, info)[1] is not None for volume in (smallest, largest))
+    ):
+        return failed(
+            "invalid_volume_configuration",
+            "Sizing requires positive broker volume limits aligned to a valid volume step.", symbol=request.symbol,
+        )
+    room = validation.volume_room(
+        gateway, info, side, positions, gateway.orders_get(symbol=request.symbol),
+    ) if validation.volume_limit(info) else None
+    most = largest if room is None else min(largest, whole_steps(_floor_volume_steps(room, step), step))
+    if most < smallest:
+        return failed("volume_limit_exceeded", validation.describe_volume_room(info, room))
+
+    risk_pct, kelly = request.desired_risk_pct, None
+    if isinstance(request.sizing, KellySizing):
+        risk_pct, kelly = compute_kelly_sizing_context(
+            win_rate=request.sizing.win_rate, avg_win=request.sizing.avg_win, avg_loss=request.sizing.avg_loss,
+            fraction_multiplier=request.sizing.fraction_multiplier, max_risk_pct=request.sizing.max_risk_pct,
+        )
+    allowed = equity * risk_pct / 100.0
+    notes = {
+        "inferred_from_stop_loss": ["Direction was inferred from stop-loss placement."],
+        "inferred_from_take_profit": ["Direction was inferred from take-profit placement because stop-loss matched entry."],
+    }.get(trade["direction_source"], [])
+    sizing: Dict[str, Any] = {
+        "recommendation_status": "proposed",
+        "suggested_volume": 0.0,
+        "risk_currency": 0.0,
+        "risk_pct": 0.0,
+        "requested_risk_currency": round(allowed, digits),
+        "requested_risk_pct": round_significant(risk_pct, 4),
+        "sizing_method": request.sizing.method,
+        **({"kelly": kelly} if kelly else {}),
+        "strict_risk": request.strict_risk,
+        "raw_volume": round_significant(allowed / loss, 8),
+        "volume_min": smallest,
+        "volume_step": step,
+        "volume_max": largest,
+        "units": {"account_currency": getattr(account, "currency", None), "volume": BROKER_VOLUME_UNIT},
+        "sizing_notes": notes,
+    }
+
+    def blocked(code: str, reason: str, remediation: Optional[str] = None, **details: Any) -> Dict[str, Any]:
+        sizing.update(status=code, recommendation_status="blocked", **details)
+        return {"position_sizing": sizing, **failed(code, reason, remediation, **details)}
+
+    if not allowed:
+        return blocked("kelly_no_edge", "These results have no edge, so the Kelly formula risks nothing.")
+
+    volume = whole_steps(_floor_volume_steps(allowed / loss, step), step)
+    rounding = "rounded_down_to_step"
+    if volume < smallest:
+        volume, rounding = smallest, "clamped_to_min_volume"
+        risked = 100.0 * volume * loss / equity
+        if risked > risk_pct * (1.0 + 1e-9):
+            text = (
+                f"The smallest volume, {smallest:g} lots, risks {round_significant(risked, 2):g}% of the equity, and "
+                f"{round_significant(risk_pct, 2):g}% is wanted."
+            )
+            if request.strict_risk:
+                return blocked(
+                    "risk_too_small_for_min_lot", text,
+                    "Skip the trade, risk more, or accept the smallest volume with --strict-risk false.",
+                    min_viable_volume=smallest, min_viable_risk_currency=round(volume * loss, digits),
+                    min_viable_risk_pct=round(risked, 2),
+                )
+            notes.append(text)
+    elif volume > most:
+        volume, rounding = most, "clamped_to_max_volume"
+        notes.append(
+            f"The broker takes at most {largest:g} lots." if most == largest else validation.describe_volume_room(info, room)
+        )
+
+    if active_rules(trade_guardrails_config, account_info=account):
+        held, waiting, unreadable = load_guardrail_book_snapshots(gateway, trade_guardrails_config, account_info=account)
+        if unreadable:
+            return blocked(unreadable["error_code"], unreadable["error"], unreadable.get("remediation"))
+
+        def limit_against(lots: float) -> Optional[Dict[str, Any]]:
+            return evaluate_trade_guardrails(
+                trade_guardrails_config, symbol=request.symbol, volume=lots, stop_loss=trade["sl"], side=side,
+                entry_price=entry, account_info=account, existing_positions=held, existing_pending_orders=waiting,
+                symbol_info=info, symbol_info_resolver=symbol_info, pending=pending, gateway=gateway,
+                margin_level_after=level_after(account, _margin(gateway, side, request.symbol, lots, entry), 0.0),
+            )
+
+        limit = limit_against(volume)
+        if limit:
+            reason = " ".join(limit["violations"])
+            fitting = largest_volume(lambda lots: limit_against(lots) is None, volume, step=step, minimum=smallest)
+            if fitting is None:
+                return blocked(
+                    "guardrail_volume_block", reason, "Risk less, or change this limit.",
+                    unconstrained_volume=volume, guardrail_rule=limit["guardrail_rule"],
+                )
+            sizing.update(unconstrained_volume=volume, guardrail_rule=limit["guardrail_rule"])
+            volume, rounding = fitting, "clamped_to_guardrail_max_volume"
+            notes.append(reason)
+
+    def status_with(lots: float) -> str:
+        return _margin_status_after(account, _margin(gateway, side, request.symbol, lots, entry), lots * loss)
+
+    margin, free = _margin(gateway, side, request.symbol, volume, entry), account_number(account, "margin_free")
+    if status_with(volume) not in ("normal", "unknown", assess_margin_stress(account)["status"]):
+        fitting = largest_volume(lambda lots: status_with(lots) == "normal", volume, step=step, minimum=smallest)
+        if fitting is None or margin > free:
+            hint = f" {fitting:g} lots would leave enough free margin." if fitting else ""
+            return blocked(
+                "insufficient_free_margin",
+                "The proposed volume requires more margin than the account has available." if margin > free else
+                "Even the smallest volume would leave too little free margin for the loss at the stop.",
+                f"Reduce the requested risk or free account margin, then rerun trade_risk_analyze.{hint}",
+                unconstrained_volume=volume, affordable_volume=fitting, margin_required=round(margin, digits),
+                margin_free=round(free, digits),
+            )
+        sizing["unconstrained_volume"] = sizing.get("unconstrained_volume", volume)
+        volume, rounding = fitting, "clamped_to_free_margin"
+        margin = _margin(gateway, side, request.symbol, volume, entry)
+        notes.append(
+            "More would bring the account close to a margin call, or leave too little free margin for the loss at the stop."
+        )
+
+    risked = 100.0 * volume * loss / equity
+    price_gain = value_of_a_lot(target, "reward") if target else None
+    gain = None if price_gain is None else price_gain - (commission or 0.0)
+    sizing.update({
+        "suggested_volume": volume,
+        "risk_currency": round(volume * loss, digits),
+        "risk_pct": round(risked, 2),
+        "risk_compliance": (
+            "exceeds_requested_risk" if risked > risk_pct * (1.0 + 1e-9)
+            else "within_requested_risk" if rounding == "rounded_down_to_step" else "capped_below_requested_risk"
+        ),
+        "volume_rounding": rounding,
+        "reward_currency": None if gain is None else round(volume * gain, digits),
+        "rr_ratio": None if gain is None else round(gain / loss, 2),
+        "notional_value": _round_optional_number(
+            account_currency_notional(volume=volume, price=entry, symbol_info=info), digits,
+        ),
+        "margin_required": None if margin is None else round(margin, digits),
+    })
+    return {"position_sizing": sizing}
 
 
 def run_trade_risk_analyze(  # noqa: C901
@@ -1796,6 +1704,10 @@ def run_trade_risk_analyze(  # noqa: C901
                     "positions_count": open_risk_items_total,
                     "pending_orders_included": bool(getattr(request, "include_pending", True)),
                     "pending_orders_count": pending_risk_items_total,
+                    "tickets_without_stop_loss": [
+                        row["ticket"] for row in position_risks + pending_order_risks if row["risk_status"] == "unlimited"
+                    ],
+                    "tickets_beyond_stop_loss": [row["ticket"] for row in position_risks if row["risk_status"] == "breached"],
                     "positions_without_sl": positions_without_sl,
                     "positions_with_breached_stops": positions_with_breached_stops,
                     "stop_overrun_currency": round(total_stop_overrun_currency, 2),
@@ -1867,25 +1779,23 @@ def run_trade_risk_analyze(  # noqa: C901
                     if other_positions_count or not portfolio_snapshot_available
                     else "symbol_scope"
                 )
+                if other_positions_count or not portfolio_snapshot_available:
+                    # What has been found to be bad stays so, whatever the other symbols add.
+                    if scoped_risk["overall_risk_status"] == "defined":
+                        scoped_risk["overall_risk_status"] = "partial" if portfolio_snapshot_available else "incomplete"
+                    if scoped_risk["quantified_risk_level"] == "low":
+                        scoped_risk["quantified_risk_level"] = "unknown"
                 if not portfolio_snapshot_available:
-                    scoped_risk["overall_risk_status"] = "incomplete"
-                    scoped_risk["quantified_risk_level"] = "unknown"
                     result["scope_warning"] = (
                         "The symbol-scoped analysis succeeded, but the full portfolio "
                         "position snapshot was unavailable. Aggregate portfolio risk "
                         "and other-position counts are unknown."
                     )
                 if other_positions_count:
-                    scoped_risk["overall_risk_status"] = "partial"
-                    scoped_risk["quantified_risk_level"] = "unknown"
+                    unlimited = f", {other_positions_without_sl} of them without a stop loss" if other_positions_without_sl else ""
                     result["scope_warning"] = (
-                        f"No open {request.symbol} positions matched; "
-                        f"{int(other_positions_count)} open position(s) exist on other symbols."
-                        if not open_risk_items_total
-                        else (
-                            f"This analysis is scoped to {request.symbol}; "
-                            f"{int(other_positions_count)} open position(s) exist on other symbols."
-                        )
+                        f"This analysis is about {request.symbol} alone; {int(other_positions_count)} open position(s) exist on "
+                        f"other symbols{unlimited}."
                     )
                 result["sizing_risk_policy"] = {
                     "mode": "incremental_candidate_risk",
@@ -1925,19 +1835,6 @@ def run_trade_risk_analyze(  # noqa: C901
                 result["pending_orders"] = pending_order_risks
             if risk_calculation_failures:
                 result["risk_calculation_failures"] = risk_calculation_failures
-            if positions_without_sl > 0 or pending_orders_without_sl > 0:
-                warning_parts = []
-                if positions_without_sl > 0:
-                    warning_parts.append(f"{positions_without_sl} position(s) without stop loss")
-                if pending_orders_without_sl > 0:
-                    warning_parts.append(f"{pending_orders_without_sl} pending order(s) without stop loss")
-                result["warning"] = "; ".join(warning_parts) + " - UNLIMITED RISK!"
-            elif risk_calculation_failures:
-                result["warning"] = (
-                    f"{len(risk_calculation_failures)} position(s) could not be evaluated for risk; "
-                    "portfolio risk is incomplete."
-            )
-
             entry_source = None
             live_quote_context: Dict[str, Any] = {}
             if request.symbol:
@@ -2006,41 +1903,26 @@ def run_trade_risk_analyze(  # noqa: C901
                     <= max(quote_bid, quote_ask)
                 ):
                     direction_inference_ambiguous = True
-                    ambiguity_reason = (
-                        "Direction cannot be inferred from a stop_loss inside the live "
-                        "bid/ask spread. Provide direction='long' or direction='short'."
-                    )
-                    result["trade_evaluation"] = {
-                        "status": "invalid",
-                        "symbol": request.symbol,
-                        "direction": None,
-                        "direction_source": "ambiguous_inside_spread",
-                        "entry": request.entry,
-                        "sl": float(request.stop_loss),
-                        "tp": (
-                            float(request.take_profit)
-                            if request.take_profit is not None
-                            else None
-                        ),
-                        "error": ambiguity_reason,
-                    }
-                    result["position_sizing_error"] = _build_position_sizing_error(
+                    problem = _build_position_sizing_error(
                         code="direction_inference_ambiguous",
                         field="direction",
-                        reason=ambiguity_reason,
-                        entry=(
-                            float(request.entry)
-                            if request.entry is not None
-                            else None
+                        reason=(
+                            "Direction cannot be inferred from a stop_loss inside the live "
+                            "bid/ask spread. Provide direction='long' or direction='short'."
                         ),
+                        entry=None if request.entry is None else float(request.entry),
                         remediation="Provide direction='long' or direction='short'.",
                         details={
-                            "bid": quote_bid,
-                            "ask": quote_ask,
-                            "stop_loss": float(request.stop_loss),
-                            "entry_in_spread": True,
+                            "bid": quote_bid, "ask": quote_ask, "stop_loss": float(request.stop_loss), "entry_in_spread": True,
                         },
                     )
+                    result["position_sizing_error"] = problem
+                    result["trade_evaluation"] = {
+                        "status": "invalid", "symbol": request.symbol, "direction": None,
+                        "direction_source": "ambiguous_inside_spread", "entry": request.entry,
+                        "sl": float(request.stop_loss),
+                        "tp": None if request.take_profit is None else float(request.take_profit), "error": problem,
+                    }
 
             if (
                 not direction_inference_ambiguous
@@ -2051,7 +1933,7 @@ def run_trade_risk_analyze(  # noqa: C901
                     round_trip_commission,
                 )
 
-                commission = round_trip_commission(
+                commission = candidate_symbol_info and round_trip_commission(
                     account, request.symbol, candidate_symbol_info, float(request.entry), gateway,
                 )
                 result["trade_evaluation"] = _build_trade_evaluation(
@@ -2074,970 +1956,45 @@ def run_trade_risk_analyze(  # noqa: C901
                         result["position_sizing_error"] = refused
                         return result
                     if commission is None:
-                        result.setdefault("warnings", []).append({"code": "commission_unavailable", "message": (
-                            "No commission is counted, because this account has no past deals in "
-                            f"{request.symbol} to learn it from."
-                        )})
+                        _add_warning(result, "commission_unavailable", (
+                            f"No commission is counted, because this account has no past deals in {request.symbol} to learn it "
+                            "from."
+                        ))
 
-            sizing_method, sizing_method_error = _normalize_trade_risk_sizing_method(
-                getattr(request, "sizing_method", "fixed_fraction")
-            )
-            kelly_inputs, kelly_missing, kelly_source = (
-                _extract_trade_risk_kelly_inputs(request)
-                if sizing_method == "kelly"
-                else ({}, [], None)
-            )
-            if sizing_method_error:
+            trade = result.get("trade_evaluation")
+            if request.sizing is None:
+                if not entry_was_omitted or (request.direction, request.stop_loss, request.take_profit) != (None, None, None):
+                    result["position_sizing"] = {
+                        "status": "parameters_missing",
+                        "missing": ["sizing.risk_pct", *(["stop_loss"] if request.stop_loss is None else [])],
+                        "note": "Add --sizing '{\"method\":\"fixed_fraction\",\"risk_pct\":1}' to risk 1% of the equity.",
+                    }
+                return result
+            missing = [name for name in ("symbol", "stop_loss") if getattr(request, name) is None]
+            if missing or trade is None:  # Without an entry, the quote gives one.
+                missing = missing or ["entry"]
+                wanted = _human_join([f"--{name.replace('_', '-')}" for name in missing])
                 result["position_sizing_error"] = _build_position_sizing_error(
-                    code="invalid_sizing_method",
-                    field="sizing_method",
-                    reason=sizing_method_error,
-                    details={
-                        "sizing_method": getattr(request, "sizing_method", None),
-                        "valid_options": ["fixed_fraction", "kelly"],
-                    },
+                    code="position_sizing_inputs_missing", reason=f"Nobody can tell a volume without {wanted}.",
+                    remediation=f"Add {wanted}.", details={"missing_fields": missing},
+                )
+            elif trade["status"] != "valid":
+                result.setdefault("position_sizing_error", trade["error"])
+            elif not equity_available:
+                result["position_sizing_error"] = _build_position_sizing_error(
+                    code="invalid_account_equity", reason="Position sizing requires positive, finite account equity.",
+                )
+            elif margin_stress["status"] == "critical":
+                result["position_sizing_error"] = _build_position_sizing_error(
+                    code="portfolio_safety_block", reason="Account margin stress is critical.",
+                    remediation="Review the full portfolio and reduce margin pressure before sizing a new trade.",
+                    details={"margin_stress": margin_stress},
                 )
             else:
-                required_pairs: List[tuple[str, Any]] = [
-                    ("entry", request.entry),
-                    ("stop_loss", request.stop_loss),
-                ]
-                if sizing_method == "kelly":
-                    required_pairs.extend(
-                        (
-                            ("kelly_win_rate", kelly_inputs.get("win_rate")),
-                            ("kelly_avg_win", kelly_inputs.get("avg_win")),
-                            ("kelly_avg_loss", kelly_inputs.get("avg_loss")),
-                        )
-                    )
-                else:
-                    required_pairs.insert(
-                        0,
-                        ("desired_risk_pct", request.desired_risk_pct),
-                    )
-                position_sizing_missing = [
-                    field_name
-                    for field_name, value in required_pairs
-                    if value is None
-                ]
-                if position_sizing_missing:
-                    provided_pairs: List[tuple[str, Any]] = [
-                        ("desired_risk_pct", request.desired_risk_pct),
-                        ("entry", request.entry),
-                        ("stop_loss", request.stop_loss),
-                        ("kelly_win_rate", kelly_inputs.get("win_rate")),
-                        ("kelly_avg_win", kelly_inputs.get("avg_win")),
-                        ("kelly_avg_loss", kelly_inputs.get("avg_loss")),
-                    ]
-                    position_sizing_provided = [
-                        field_name
-                        for field_name, value in provided_pairs
-                        if value is not None
-                    ]
-                    _missing_msg = (
-                        "Risk analysis completed. Position sizing is "
-                        "available when you provide "
-                        + _human_join(
-                            [
-                                _trade_risk_sizing_field_label(field_name)
-                                for field_name in position_sizing_missing
-                            ]
-                        )
-                        + "."
-                    )
-                    required_for_sizing = [field_name for field_name, _ in required_pairs]
-                    position_sizing: Dict[str, Any] = {
-                        "status": "parameters_missing",
-                        "message": _missing_msg,
-                        "missing": position_sizing_missing,
-                        "required_for_sizing": required_for_sizing,
-                        "note": (
-                            "Add --sizing "
-                            "'{\"method\":\"fixed_fraction\",\"risk_pct\":1}' "
-                            "to risk 1% of equity on the proposed trade."
-                        )
-                        if sizing_method == "fixed_fraction"
-                        else (
-                            "Kelly sizing needs win rate and stake-normalized average "
-                            "win/loss returns (for example, R-multiples); "
-                            "desired_risk_pct is optional and acts as a cap. Raw "
-                            "account-currency PnL averages are not valid inputs."
-                        ),
-                    }
-                    if sizing_method == "kelly":
-                        position_sizing["sizing_method"] = sizing_method
-                    if position_sizing_provided:
-                        proposed_context = {
-                            key: value
-                            for key, value in (
-                                ("desired_risk_pct", request.desired_risk_pct),
-                                ("entry", request.entry),
-                                ("stop_loss", request.stop_loss),
-                                ("take_profit", request.take_profit),
-                                ("direction", request.direction),
-                                ("kelly_win_rate", kelly_inputs.get("win_rate")),
-                                ("kelly_avg_win", kelly_inputs.get("avg_win")),
-                                ("kelly_avg_loss", kelly_inputs.get("avg_loss")),
-                                ("kelly_source", kelly_source),
-                            )
-                            if value is not None
-                        }
-                        position_sizing.update(
-                            {
-                                "provided": position_sizing_provided,
-                                "proposed_trade_context": proposed_context,
-                                "sizing_not_calculated_reason": (
-                                    "Position sizing requires "
-                                    + _human_join(
-                                        [
-                                            _trade_risk_sizing_field_label(field_name)
-                                            for field_name in position_sizing_missing
-                                        ]
-                                    )
-                                    + "."
-                                ),
-                            }
-                        )
-                    result["position_sizing"] = position_sizing
-                    if request.sizing is not None:
-                        missing_labels = _human_join(
-                            [
-                                _trade_risk_sizing_field_label(field_name)
-                                for field_name in position_sizing_missing
-                            ]
-                        )
-                        result["position_sizing_error"] = _build_position_sizing_error(
-                            code="position_sizing_inputs_missing",
-                            reason=(
-                                "Position sizing was requested but required inputs "
-                                f"are missing: {missing_labels}."
-                            ),
-                            remediation=(
-                                f"Provide {missing_labels} and rerun "
-                                "trade_risk_analyze."
-                            ),
-                            details={"missing_fields": list(position_sizing_missing)},
-                        )
-
-            sizing_ready = bool(
-                sizing_method_error is None
-                and not direction_inference_ambiguous
-                and request.entry is not None
-                and request.stop_loss is not None
-                and (
-                    (
-                        sizing_method == "fixed_fraction"
-                        and request.desired_risk_pct is not None
-                    )
-                    or (
-                        sizing_method == "kelly"
-                        and not kelly_missing
-                    )
-                )
-            )
-            if sizing_ready and not equity_available:
-                result["position_sizing_error"] = _build_position_sizing_error(
-                    code="invalid_account_equity",
-                    reason="Position sizing requires positive, finite account equity.",
-                )
-                result.pop("position_sizing", None)
-                sizing_ready = False
-            if sizing_ready and margin_stress["status"] == "critical":
-                block_reason = "Account margin stress is critical."
-                result["position_sizing_error"] = _build_position_sizing_error(
-                    code="portfolio_safety_block",
-                    reason=block_reason,
-                    remediation=(
-                        "Review the full portfolio and reduce margin pressure "
-                        "before sizing a new trade."
-                    ),
-                    details={
-                        "margin_stress": margin_stress,
-                    },
-                )
-                result.pop("position_sizing", None)
-                sizing_ready = False
-            if sizing_ready:
-                if not request.symbol:
-                    return {"error": "symbol is required for position sizing"}
-
-                sym_info = candidate_symbol_info
-                if sym_info is None:
-                    return {"error": f"Symbol {request.symbol} not found"}
-
-                contract_size = positive_quote_value(getattr(sym_info, "trade_contract_size", None))
-                tick_value = validation._safe_float_attr(sym_info, "trade_tick_value")
-                tick_value_profit = validation._safe_float_attr(
-                    sym_info, "trade_tick_value_profit"
-                )
-                tick_value_loss = validation._safe_float_attr(
-                    sym_info, "trade_tick_value_loss"
-                )
-                tick_size = validation._safe_float_attr(sym_info, "trade_tick_size")
-                risk_tick_value = _resolve_risk_tick_value(
-                    tick_value=tick_value,
-                    tick_value_loss=tick_value_loss,
-                    tick_value_profit=tick_value_profit,
-                )
-                reward_tick_value = _resolve_reward_tick_value(
-                    tick_value=tick_value,
-                    tick_value_profit=tick_value_profit,
-                    tick_value_loss=tick_value_loss,
-                )
-                if not math.isfinite(tick_size) or tick_size <= 0:
-                    tick_size = 0.0
-                min_volume = positive_quote_value(getattr(sym_info, "volume_min", None))
-                max_volume = positive_quote_value(getattr(sym_info, "volume_max", None))
-                volume_step = positive_quote_value(getattr(sym_info, "volume_step", None))
-                if not (
-                    math.isfinite(risk_tick_value)
-                    and risk_tick_value > 0
-                    and math.isfinite(tick_size)
-                    and tick_size > 0
-                ):
-                    result["position_sizing_error"] = _build_position_sizing_error(
-                        code="invalid_tick_configuration",
-                        reason="Symbol tick configuration is invalid for risk sizing",
-                        details={"symbol": request.symbol},
-                    )
-                    return result
-                if (
-                    min_volume is None or max_volume is None or volume_step is None
-                    or min_volume > max_volume or not math.isfinite(max_volume / volume_step)
-                    or validation._validate_volume(min_volume, sym_info)[1] is not None
-                    or validation._validate_volume(max_volume, sym_info)[1] is not None
-                ):
-                    result["position_sizing_error"] = _build_position_sizing_error(
-                        code="invalid_volume_configuration",
-                        reason="Sizing requires positive broker volume limits aligned to a valid volume step.",
-                        details={"symbol": request.symbol},
-                    )
-                    return result
-                room = validation.volume_room(
-                    gateway, sym_info, "BUY" if result["trade_evaluation"]["direction"] == "long" else "SELL",
-                    positions, gateway.orders_get(symbol=request.symbol),
-                ) if validation.volume_limit(sym_info) else None
-                most = max_volume if room is None else min(
-                    max_volume, _floor_volume_steps(room, volume_step) * volume_step
-                )
-                if most < min_volume:
-                    result["position_sizing_error"] = _build_position_sizing_error(
-                        code="volume_limit_exceeded", reason=validation.describe_volume_room(sym_info, room),
-                    )
-                    return result
-                direction_norm, direction_error, direction_source = (
-                    _resolve_trade_risk_direction(
-                        direction=request.direction,
-                        entry=float(request.entry),
-                        stop_loss=float(request.stop_loss),
-                        take_profit=float(request.take_profit)
-                        if request.take_profit is not None
-                        else None,
-                    )
-                )
-                if direction_error or direction_norm is None:
-                    result["position_sizing_error"] = _build_position_sizing_error(
-                        code=(
-                            "direction_unable_to_infer"
-                            if direction_source == "unable_to_infer"
-                            else "invalid_direction"
-                        ),
-                        field="direction",
-                        reason=(
-                            direction_error
-                            or "Unable to resolve trade direction for position sizing."
-                        ),
-                        entry=float(request.entry),
-                        remediation=(
-                            "Provide direction='long' or direction='short'."
-                            if direction_source == "unable_to_infer"
-                            else None
-                        ),
-                        details={
-                            "requested_direction": request.direction,
-                            "stop_loss": float(request.stop_loss),
-                            "take_profit": (
-                                float(request.take_profit)
-                                if request.take_profit is not None
-                                else None
-                            ),
-                            "direction_source": direction_source,
-                        },
-                    )
-                    return result
-
-                level_error = _validate_trade_risk_levels(
-                    direction=direction_norm,
-                    entry=float(request.entry),
-                    stop_loss=float(request.stop_loss),
-                    take_profit=float(request.take_profit)
-                    if request.take_profit is not None
-                    else None,
-                )
-                if level_error:
-                    result["position_sizing_error"] = level_error
-                    return result
-
-                if direction_norm == "long":
-                    sl_distance_ticks = price_delta_ticks(
-                        request.entry,
-                        request.stop_loss,
-                        tick_size,
-                    )
-                else:
-                    sl_distance_ticks = price_delta_ticks(
-                        request.stop_loss,
-                        request.entry,
-                        tick_size,
-                    )
-                if sl_distance_ticks is not None and sl_distance_ticks > 0:
-                    order_side = "BUY" if direction_norm == "long" else "SELL"
-                    risk_tick_value = move_tick_value(
-                        gateway, request.symbol, sym_info, side=order_side, start=float(request.entry),
-                        end=float(request.stop_loss), tick_size=tick_size, quoted=risk_tick_value,
-                    )
-                    if request.take_profit is not None:
-                        reward_tick_value = move_tick_value(
-                            gateway, request.symbol, sym_info, side=order_side, start=float(request.entry),
-                            end=float(request.take_profit), tick_size=tick_size, quoted=reward_tick_value,
-                        )
-                    kelly_context = None
-                    if sizing_method == "kelly":
-                        effective_risk_pct_raw, kelly_context = (
-                            compute_kelly_sizing_context(
-                                win_rate=kelly_inputs.get("win_rate"),
-                                avg_win=kelly_inputs.get("avg_win"),
-                                avg_loss=kelly_inputs.get("avg_loss"),
-                                fraction_multiplier=(
-                                    request.kelly_fraction_multiplier
-                                ),
-                                max_risk_pct=request.kelly_max_risk_pct,
-                                desired_risk_pct=request.desired_risk_pct,
-                                source=kelly_source,
-                            )
-                        )
-                        if effective_risk_pct_raw is None:
-                            result["position_sizing_error"] = _build_position_sizing_error(
-                                code="invalid_kelly_inputs",
-                                reason=(
-                                    kelly_context.get("error")
-                                    if isinstance(kelly_context, dict)
-                                    else "Invalid Kelly sizing inputs"
-                                ),
-                                remediation=(
-                                    "Provide win rate and stake-normalized average "
-                                    "win/loss returns from a consistently risk-sized "
-                                    "out-of-sample track record."
-                                ),
-                                details={
-                                    "kelly_win_rate": kelly_inputs.get("win_rate"),
-                                    "kelly_avg_win": kelly_inputs.get("avg_win"),
-                                    "kelly_avg_loss": kelly_inputs.get("avg_loss"),
-                                },
-                            )
-                            return result
-                        effective_risk_pct = float(effective_risk_pct_raw)
-                    else:
-                        effective_risk_pct = float(request.desired_risk_pct)
-
-                    if sizing_method == "kelly" and effective_risk_pct <= 0.0:
-                        result["position_sizing"] = {
-                            "symbol": request.symbol,
-                            "direction": direction_norm,
-                            "direction_source": direction_source,
-                            "status": "kelly_no_edge",
-                            "sizing_method": "kelly",
-                            "suggested_volume": 0.0,
-                            "volume_lots": 0.0,
-                            "requested_risk_currency": 0.0,
-                            "risk_amount_account_currency": 0.0,
-                            "requested_risk_pct": 0.0,
-                            "strict_risk": bool(
-                                getattr(request, "strict_risk", True)
-                            ),
-                            "risk_mode": "strict"
-                            if bool(getattr(request, "strict_risk", True))
-                            else "flexible",
-                            "entry": request.entry,
-                            **(
-                                {"entry_source": entry_source}
-                                if entry_source
-                                else {}
-                            ),
-                            "sl": request.stop_loss,
-                            "tp": request.take_profit,
-                            "risk_currency": 0.0,
-                            "risk_pct": 0.0,
-                            "risk_pct_diff": 0.0,
-                            "risk_over_target": False,
-                            "risk_compliance": "kelly_no_positive_edge",
-                            "risk_overshoot_pct": 0.0,
-                            "risk_overshoot_currency": 0.0,
-                            "raw_volume": 0.0,
-                            "volume_step": volume_step,
-                            "volume_min": min_volume,
-                            "volume_max": max_volume,
-                            "volume_rounding": "kelly_no_edge",
-                            "notional_value": 0.0,
-                            "units": {
-                                "account_currency": currency,
-                                "volume": BROKER_VOLUME_UNIT,
-                                "risk_currency": "account_currency",
-                                "risk_pct": "percent_of_equity",
-                                "price": "symbol_price",
-                                "notional_value": "account_currency_linearized",
-                                "tick_value": "account_currency_per_tick_per_lot",
-                                "kelly_fraction": "fraction",
-                            },
-                            "sizing_context": {
-                                "equity": round(equity, 2),
-                                "account_currency": currency,
-                                "contract_size": contract_size,
-                                "tick_size": tick_size,
-                                "risk_tick_value": round(risk_tick_value, 8),
-                                "volume_step": volume_step,
-                                "volume_min": min_volume,
-                                "volume_max": max_volume,
-                            },
-                            "sizing_notes": [
-                                "Kelly sizing produced no positive edge; suggested volume is 0.0."
-                            ],
-                            "kelly": kelly_context,
-                        }
-                        return result
-
-                    risk_amount = equity * (effective_risk_pct / 100.0)
-                    loss_per_lot = sl_distance_ticks * risk_tick_value + (commission or 0.0)
-                    raw_volume = risk_amount / loss_per_lot
-                    if not math.isfinite(raw_volume) or raw_volume <= 0:
-                        result["position_sizing_error"] = _build_position_sizing_error(
-                            code="invalid_calculated_volume",
-                            reason="Calculated volume is invalid",
-                            details={"raw_volume": raw_volume},
-                        )
-                        return result
-
-                    volume_steps = _floor_volume_steps(raw_volume, volume_step)
-                    suggested_volume = volume_steps * volume_step
-                    rounding_mode = "rounded_down_to_step"
-                    sizing_notes: List[str] = []
-
-                    if suggested_volume < min_volume:
-                        suggested_volume = min_volume
-                        rounding_mode = "clamped_to_min_volume"
-                        sizing_notes.append(
-                            "Minimum trade volume forces the size up to the broker minimum."
-                        )
-                    elif suggested_volume > most:
-                        suggested_volume = most
-                        rounding_mode = "clamped_to_max_volume"
-                        sizing_notes.append(
-                            "Maximum trade volume caps the size below the unconstrained target."
-                            if most == max_volume else validation.describe_volume_room(sym_info, room)
-                        )
-                    elif suggested_volume < raw_volume:
-                        sizing_notes.append(
-                            "Volume was rounded down to the nearest broker step to avoid exceeding requested risk."
-                        )
-                    unconstrained_volume = suggested_volume
-                    guardrail = resolve_volume_guardrail(
-                        trade_guardrails_config,
-                        symbol=str(request.symbol or ""),
-                        account_info=account,
-                    )
-                    guardrail_capped_volume = None
-                    guardrail_max_volume = guardrail.get("max_volume")
-                    guardrail_rule = guardrail.get("binding_rule")
-                    guardrail_blocked = False
-                    if guardrail.get("blocked"):
-                        guardrail_blocked = True
-                        suggested_volume = 0.0
-                        rounding_mode = "blocked_by_volume_guardrail"
-                        sizing_notes.append(
-                            str(
-                                guardrail.get("reason")
-                                or "Volume is blocked by guardrail policy."
-                            )
-                        )
-                    elif (
-                        guardrail.get("active")
-                        and guardrail_max_volume is not None
-                        and math.isfinite(float(guardrail_max_volume))
-                        and suggested_volume > float(guardrail_max_volume)
-                    ):
-                        capped_steps = _floor_volume_steps(
-                            float(guardrail_max_volume), volume_step
-                        )
-                        capped_volume = capped_steps * volume_step
-                        if capped_volume < min_volume or capped_volume <= 0:
-                            guardrail_blocked = True
-                            suggested_volume = 0.0
-                            rounding_mode = "blocked_by_volume_guardrail"
-                            sizing_notes.append(
-                                "No broker-accepted volume fits the configured "
-                                "volume guardrail."
-                            )
-                        else:
-                            suggested_volume = capped_volume
-                            guardrail_capped_volume = capped_volume
-                            rounding_mode = "clamped_to_guardrail_max_volume"
-                            sizing_notes.append(
-                                "mtdata volume guardrails cap the size below "
-                                "the unconstrained target."
-                            )
-                    if direction_source == "inferred_from_stop_loss":
-                        sizing_notes.append(
-                            "Direction was inferred from stop-loss placement."
-                        )
-                    elif direction_source == "inferred_from_take_profit":
-                        sizing_notes.append(
-                            "Direction was inferred from take-profit placement because stop-loss matched entry."
-                        )
-                    if sizing_method == "kelly":
-                        sizing_notes.append(
-                            f"Kelly sizing set effective risk to {effective_risk_pct:.2f}% after multiplier and cap."
-                        )
-
-                    step_txt = f"{volume_step:.10f}".rstrip("0")
-                    step_decimals = (
-                        len(step_txt.split(".")[1]) if "." in step_txt else 0
-                    )
-                    if step_decimals > 0:
-                        suggested_volume = float(
-                            f"{suggested_volume:.{step_decimals}f}"
-                        )
-                        unconstrained_volume = float(
-                            f"{unconstrained_volume:.{step_decimals}f}"
-                        )
-                        if guardrail_capped_volume is not None:
-                            guardrail_capped_volume = float(
-                                f"{guardrail_capped_volume:.{step_decimals}f}"
-                            )
-                    else:
-                        suggested_volume = float(round(suggested_volume))
-                        unconstrained_volume = float(round(unconstrained_volume))
-                        if guardrail_capped_volume is not None:
-                            guardrail_capped_volume = float(
-                                round(guardrail_capped_volume)
-                            )
-
-                    actual_risk = loss_per_lot * suggested_volume
-                    actual_risk_pct = (actual_risk / equity) * 100.0
-                    risk_pct_diff = actual_risk_pct - effective_risk_pct
-                    risk_over_target = actual_risk_pct > (
-                        effective_risk_pct + 1e-9
-                    )
-                    overshoot_pct = max(
-                        0.0, float(actual_risk_pct) - effective_risk_pct
-                    )
-                    overshoot_currency = max(
-                        0.0, float(actual_risk) - float(risk_amount)
-                    )
-                    overshoot_reason = None
-                    if risk_over_target:
-                        if rounding_mode == "clamped_to_min_volume":
-                            overshoot_reason = "min_volume_constraint"
-                        elif rounding_mode == "clamped_to_max_volume":
-                            overshoot_reason = "max_volume_constraint"
-                        elif rounding_mode == "rounded_down_to_step":
-                            overshoot_reason = "step_rounding_precision"
-                        else:
-                            overshoot_reason = "broker_volume_constraints"
-                        sizing_notes.append(
-                            "Actual risk still exceeds the requested level after broker volume constraints."
-                        )
-
-                    strict_risk_blocked = bool(
-                        risk_over_target
-                        and rounding_mode == "clamped_to_min_volume"
-                        and getattr(request, "strict_risk", True)
-                    )
-                    min_viable_volume = None
-                    min_viable_risk_currency = None
-                    min_viable_risk_pct = None
-                    min_viable_overshoot_pct = None
-                    min_viable_overshoot_currency = None
-                    min_viable_overshoot_reason = None
-                    if strict_risk_blocked:
-                        min_viable_volume = suggested_volume
-                        min_viable_risk_currency = actual_risk
-                        min_viable_risk_pct = actual_risk_pct
-                        min_viable_overshoot_pct = overshoot_pct
-                        min_viable_overshoot_currency = overshoot_currency
-                        min_viable_overshoot_reason = overshoot_reason
-                        suggested_volume = 0.0
-                        actual_risk = 0.0
-                        actual_risk_pct = 0.0
-                        risk_pct_diff = -effective_risk_pct
-                        risk_over_target = False
-                        overshoot_pct = 0.0
-                        overshoot_currency = 0.0
-                        overshoot_reason = None
-                        rounding_mode = "blocked_by_min_volume_risk"
-                        sizing_notes.append(
-                            "Strict risk is enabled; no broker-accepted volume fits the requested risk."
-                        )
-
-                    if guardrail_blocked:
-                        result["position_sizing_error"] = _build_position_sizing_error(
-                            code="guardrail_volume_block",
-                            reason=str(
-                                guardrail.get("reason")
-                                or "Suggested volume is blocked by mtdata volume guardrails."
-                            ),
-                            remediation=(
-                                "Reduce requested risk or raise the configured "
-                                "volume guardrail, then rerun trade_risk_analyze."
-                            ),
-                            details={
-                                "unconstrained_volume": unconstrained_volume,
-                                "guardrail_max_volume": guardrail_max_volume,
-                                "guardrail_rule": guardrail_rule,
-                                "volume_min": min_volume,
-                            },
-                        )
-
-                    rr_ratio = None
-                    reward_currency = None
-                    if (
-                        request.take_profit is not None
-                        and not strict_risk_blocked
-                        and not guardrail_blocked
-                    ):
-                        if direction_norm == "long":
-                            tp_distance_ticks = price_delta_ticks(
-                                request.take_profit,
-                                request.entry,
-                                tick_size,
-                            )
-                        else:
-                            tp_distance_ticks = price_delta_ticks(
-                                request.entry,
-                                request.take_profit,
-                                tick_size,
-                            )
-                        if (
-                            tp_distance_ticks is not None
-                            and tp_distance_ticks > 0.0
-                            and math.isfinite(reward_tick_value)
-                            and reward_tick_value > 0.0
-                        ):
-                            reward_currency = suggested_volume * (
-                                tp_distance_ticks * reward_tick_value - (commission or 0.0)
-                            )
-                            if actual_risk > 0:
-                                rr_ratio = reward_currency / actual_risk
-
-                    notional_value = account_currency_notional(
-                        volume=abs(suggested_volume),
-                        price=float(request.entry),
-                        symbol_info=sym_info,
-                    )
-                    margin_impact = None
-                    margin_blocked = False
-                    order_calc_margin = getattr(
-                        getattr(gateway, "adapter", None),
-                        "order_calc_margin",
-                        None,
-                    )
-                    if callable(order_calc_margin) and suggested_volume > 0:
-                        order_type_for_margin = validation._safe_int_attr(
-                            gateway,
-                            "ORDER_TYPE_BUY" if direction_norm == "long" else "ORDER_TYPE_SELL",
-                            0 if direction_norm == "long" else 1,
-                        )
-
-                        def margin_for(volume: float) -> float:
-                            return float(order_calc_margin(
-                                order_type_for_margin, request.symbol, volume, float(request.entry),
-                            ))
-
-                        try:
-                            margin_raw = margin_for(suggested_volume)
-                        except Exception:
-                            margin_raw = math.nan
-                        if math.isfinite(margin_raw):
-                            margin_impact = {
-                                "margin_required": round(margin_raw, 2),
-                                "margin_currency": currency or "account_currency",
-                            }
-                            margin_free = validation._safe_float_attr(
-                                account, "margin_free", None
-                            )
-                            if margin_free is not None and math.isfinite(margin_free):
-                                margin_impact["margin_free"] = round(float(margin_free), 2)
-                                margin_impact["margin_sufficient"] = (
-                                    float(margin_free) >= float(margin_raw)
-                                )
-                                if not margin_impact["margin_sufficient"]:
-                                    margin_blocked = True
-                                    fitting_volume = affordable_volume(
-                                        margin_for, suggested_volume, free_margin=float(margin_free),
-                                        step=volume_step, minimum=min_volume,
-                                    )
-                                    result["position_sizing_error"] = (
-                                        _build_position_sizing_error(
-                                            code="insufficient_free_margin",
-                                            reason=(
-                                                "The proposed volume requires more margin "
-                                                "than the account has available."
-                                            ),
-                                            remediation=(
-                                                "Reduce the requested risk or free account "
-                                                "margin, then rerun trade_risk_analyze."
-                                                + (
-                                                    f" Free margin covers {fitting_volume:g} lots."
-                                                    if fitting_volume else ""
-                                                )
-                                            ),
-                                            details={
-                                                "suggested_volume": suggested_volume,
-                                                "affordable_volume": fitting_volume,
-                                                "margin_required": round(margin_raw, 2),
-                                                "margin_free": round(float(margin_free), 2),
-                                                "margin_currency": currency
-                                                or "account_currency",
-                                            },
-                                        )
-                                    )
-                                    sizing_notes.append(
-                                        "The calculated volume is diagnostic only: free "
-                                        "margin is insufficient, so it must not be submitted."
-                                    )
-
-                    risk_compliance = (
-                        "blocked_insufficient_free_margin"
-                        if margin_blocked
-                        else (
-                            "blocked_min_volume_exceeds_requested_risk"
-                            if strict_risk_blocked
-                            else (
-                                "capped_below_requested_risk"
-                                if guardrail_capped_volume is not None
-                                else (
-                                    "exceeds_requested_risk"
-                                    if risk_over_target
-                                    else "within_requested_risk"
-                                )
-                            )
-                        )
-                    )
-                    shortfall_pct = max(
-                        0.0, effective_risk_pct - float(actual_risk_pct)
-                    )
-                    shortfall_currency = max(
-                        0.0, float(risk_amount) - float(actual_risk)
-                    )
-                    result["position_sizing"] = {
-                        "symbol": request.symbol,
-                        "direction": direction_norm,
-                        "direction_source": direction_source,
-                        **(
-                            {"status": "risk_too_small_for_min_lot"}
-                            if strict_risk_blocked
-                            else {}
-                        ),
-                        "recommendation_status": (
-                            "blocked"
-                            if strict_risk_blocked or guardrail_blocked or margin_blocked
-                            else "proposed"
-                        ),
-                        **(
-                            {"sizing_method": "kelly", "kelly": kelly_context}
-                            if sizing_method == "kelly"
-                            else {}
-                        ),
-                        "suggested_volume": suggested_volume,
-                        "volume_lots": suggested_volume,
-                        **(
-                            {
-                                "unconstrained_volume": unconstrained_volume,
-                            }
-                            if guardrail_blocked
-                            or guardrail_capped_volume is not None
-                            else {}
-                        ),
-                        **(
-                            {
-                                "guardrail_capped_volume": guardrail_capped_volume,
-                            }
-                            if guardrail_capped_volume is not None
-                            else {}
-                        ),
-                        **(
-                            {
-                                "guardrail_max_volume": guardrail_max_volume,
-                                "guardrail_rule": guardrail_rule,
-                            }
-                            if guardrail.get("active") and guardrail_rule
-                            else {}
-                        ),
-                        "requested_risk_currency": round(risk_amount, 2),
-                        "risk_amount_account_currency": round(risk_amount, 2),
-                        "requested_risk_pct": effective_risk_pct,
-                        "strict_risk": bool(getattr(request, "strict_risk", True)),
-                        "risk_mode": "strict"
-                        if bool(getattr(request, "strict_risk", True))
-                        else "flexible",
-                        "entry": request.entry,
-                        **({"entry_source": entry_source} if entry_source else {}),
-                        "sl": request.stop_loss,
-                        "tp": request.take_profit,
-                        "risk_currency": round(actual_risk, 2),
-                        "risk_pct": round(actual_risk_pct, 2),
-                        "risk_pct_diff": round(risk_pct_diff, 2),
-                        "risk_over_target": risk_over_target,
-                        "risk_compliance": risk_compliance,
-                        "risk_overshoot_pct": round(overshoot_pct, 2),
-                        "risk_overshoot_currency": round(overshoot_currency, 2),
-                        "risk_shortfall_pct": round(shortfall_pct, 2),
-                        "risk_shortfall_currency": round(shortfall_currency, 2),
-                        "risk_over_target_reason": overshoot_reason,
-                        "raw_volume": round(raw_volume, 8),
-                        "volume_step": volume_step,
-                        "volume_min": min_volume,
-                        "volume_max": max_volume,
-                        "volume_rounding": rounding_mode,
-                        "reward_currency": _round_optional_number(
-                            reward_currency, 2
-                        ),
-                        "rr_ratio": _round_optional_number(rr_ratio, 2),
-                        "notional_value": _round_optional_number(notional_value, 2),
-                        "units": {
-                            "account_currency": currency,
-                            "volume": BROKER_VOLUME_UNIT,
-                            "risk_currency": "account_currency",
-                            "risk_pct": "percent_of_equity",
-                            "price": "symbol_price",
-                            "notional_value": "account_currency_linearized",
-                            "tick_value": "account_currency_per_tick_per_lot",
-                            "reward_currency": "account_currency",
-                            **(
-                                {"kelly_fraction": "fraction"}
-                                if sizing_method == "kelly"
-                                else {}
-                            ),
-                        },
-                        "sizing_context": {
-                            "equity": round(equity, 2),
-                            "account_currency": currency,
-                            "contract_size": contract_size,
-                            "tick_size": tick_size,
-                            "risk_tick_value": round(risk_tick_value, 8),
-                            "reward_tick_value": _round_optional_number(
-                                reward_tick_value, 8
-                            ),
-                            "volume_step": volume_step,
-                            "volume_min": min_volume,
-                            "volume_max": max_volume,
-                        },
-                        **({"margin_impact": margin_impact} if margin_impact else {}),
-                        "sizing_notes": sizing_notes,
-                    }
-                    if other_positions_count:
-                        result["position_sizing"]["sizing_notes"].append(
-                            "Other-symbol positions are present; this is incremental "
-                            "candidate sizing, not an aggregate portfolio risk cap."
-                        )
-                    if strict_risk_blocked:
-                        result["position_sizing"].update(
-                            {
-                                "min_viable_volume": min_viable_volume,
-                                "min_viable_risk_currency": round(
-                                    float(min_viable_risk_currency or 0.0), 2
-                                ),
-                                "min_viable_risk_pct": round(
-                                    float(min_viable_risk_pct or 0.0), 2
-                                ),
-                                "min_viable_risk_overshoot_pct": round(
-                                    float(min_viable_overshoot_pct or 0.0), 2
-                                ),
-                                "min_viable_risk_overshoot_currency": round(
-                                    float(min_viable_overshoot_currency or 0.0), 2
-                                ),
-                                "min_viable_risk_over_target": True,
-                                "min_viable_risk_over_target_reason": (
-                                    min_viable_overshoot_reason
-                                ),
-                                "strict_risk_hint": (
-                                    "Skip trade or set strict_risk=false to accept "
-                                    "the minimum-lot risk."
-                                ),
-                                "nearest_viable": {
-                                    "volume": min_viable_volume,
-                                    "risk_currency": round(
-                                        float(min_viable_risk_currency or 0.0), 2
-                                    ),
-                                    "risk_pct": round(
-                                        float(min_viable_risk_pct or 0.0), 2
-                                    ),
-                                    "note": (
-                                        "Increase desired_risk_pct to this risk_pct "
-                                        "or set strict_risk=false to allow the "
-                                        "minimum-lot trade."
-                                    ),
-                                },
-                            }
-                        )
-                    if strict_risk_blocked or risk_over_target:
-                        if strict_risk_blocked:
-                            result["position_sizing_warning"] = (
-                                f"Requested risk {effective_risk_pct:.2f}% but minimum tradable volume risks "
-                                f"{float(min_viable_risk_pct or 0.0):.2f}% "
-                                f"(+{float(min_viable_overshoot_pct or 0.0):.2f}%); "
-                                "suggested_volume is 0.0 because strict_risk is enabled."
-                            )
-                        else:
-                            result["position_sizing_warning"] = (
-                                f"Requested risk {effective_risk_pct:.2f}% but actual risk is "
-                                f"{float(actual_risk_pct):.2f}% (+{overshoot_pct:.2f}%) after broker volume constraints."
-                            )
-                        result["risk_alert"] = {
-                            "severity": "block" if strict_risk_blocked else "warning",
-                            "code": (
-                                "min_volume_exceeds_requested_risk"
-                                if strict_risk_blocked
-                                else "risk_overshoot_after_volume_constraints"
-                            ),
-                            "reason": (
-                                min_viable_overshoot_reason
-                                if strict_risk_blocked
-                                else overshoot_reason
-                            ),
-                            "requested_risk_pct": effective_risk_pct,
-                            "actual_risk_pct": round(
-                                float(min_viable_risk_pct or actual_risk_pct), 2
-                            ),
-                            "overshoot_pct": round(
-                                float(min_viable_overshoot_pct or 0.0)
-                                if strict_risk_blocked
-                                else overshoot_pct,
-                                2,
-                            ),
-                            "requested_risk_currency": round(risk_amount, 2),
-                            "actual_risk_currency": round(
-                                float(min_viable_risk_currency or actual_risk), 2
-                            ),
-                            "overshoot_currency": round(
-                                float(min_viable_overshoot_currency or 0.0)
-                                if strict_risk_blocked
-                                else overshoot_currency,
-                                2,
-                            ),
-                        }
-                else:
-                    result["position_sizing_error"] = _build_position_sizing_error(
-                        code="non_positive_sl_distance",
-                        field="stop_loss",
-                        reason="SL distance must be greater than 0",
-                        entry=float(request.entry),
-                        constraint="abs(stop_loss - entry) > 0",
-                        details={
-                            "direction": direction_norm,
-                            "stop_loss": float(request.stop_loss),
-                        },
-                    )
-
+                result.update(_size_trade(
+                    request, trade, gateway=gateway, account=account, info=candidate_symbol_info, positions=positions,
+                    commission=commission, symbol_info=_symbol_info, pending=not entry_was_omitted,
+                ))
             return result
         except Exception as exc:
             return {"error": str(exc)}

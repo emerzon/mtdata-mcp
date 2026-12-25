@@ -140,8 +140,6 @@ LONGEST = {
     "strategy_backtest": 3_300,
     "tools_list": 9_500,
     "trade_history": 5_000,
-    "trade_risk_analyze": 4_300,
-    "trade_risk_analyze:candidate": 6_300,
 }
 
 
@@ -328,14 +326,12 @@ def test_equal_warnings_about_two_positions_are_both_shown(terminal, detail):
     assert {warning["message"] for warning in warnings} == {"Unable to determine position side."}
 
 
-def test_text_shows_the_verdict_and_the_levels_of_a_risk_check():
+def test_text_of_a_risk_check_begins_with_the_verdict_and_the_volume():
     text = text_answer("trade_risk_analyze", **CANDIDATE, direction="long", entry=1.07, sizing=SIZING)
 
-    evaluation = text[text.index("trade_evaluation:"):text.index("position_sizing:")]
-    assert "\n  sl: 1.065" in evaluation
-    assert "\n  tp: 1.08" in evaluation
-    for verdict in ("candidate_valid: true", "candidate_status: valid", "sizing_eligible: true", "margin_free: "):
-        assert verdict in text
+    assert text.startswith("success: true\ncandidate_valid: true\nsizing_eligible: true\nposition_sizing:\n  suggested_volume: 0.")
+    for line in ("  sl: 1.065", "  tp: 1.08", "  margin_free: ", "as_of: "):
+        assert f"\n{line}" in text
 
 
 def test_text_shows_how_much_an_event_matters_and_where_a_headline_leads(monkeypatch):

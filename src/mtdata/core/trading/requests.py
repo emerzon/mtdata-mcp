@@ -573,10 +573,7 @@ class TradeRiskAnalyzeRequest(BaseModel):
     symbol: Optional[str] = None
     detail: DetailLiteral = Field(
         default="compact",
-        description=(
-            "Response detail level. Compact keeps sizing/action fields; full "
-            "includes broker volume diagnostics and incomplete-sizing context."
-        ),
+        description="Full adds units, more columns for each position, and the steps of the calculation.",
     )
     sizing: Optional[RiskSizing] = Field(
         default=None,
@@ -590,8 +587,7 @@ class TradeRiskAnalyzeRequest(BaseModel):
     strict_risk: bool = Field(
         default=True,
         description=(
-            "When true, return suggested_volume=0.0 if the broker minimum "
-            "volume would exceed the requested sizing risk."
+            "Refuse the trade if the smallest volume of the broker risks more than wanted. If false, that volume is proposed."
         ),
     )
     include_pending: bool = Field(
@@ -628,40 +624,6 @@ class TradeRiskAnalyzeRequest(BaseModel):
     @property
     def desired_risk_pct(self) -> Optional[float]:
         return self.sizing.risk_pct if isinstance(self.sizing, FixedFractionSizing) else None
-
-    @property
-    def sizing_method(self) -> str:
-        return self.sizing.method if self.sizing is not None else "fixed_fraction"
-
-    @property
-    def kelly_metrics(self) -> Optional[Dict[str, float]]:
-        if not isinstance(self.sizing, KellySizing):
-            return None
-        return {
-            "win_rate": self.sizing.win_rate,
-            "avg_win_return": self.sizing.avg_win,
-            "avg_loss_return": self.sizing.avg_loss,
-        }
-
-    @property
-    def kelly_win_rate(self) -> Optional[float]:
-        return self.sizing.win_rate if isinstance(self.sizing, KellySizing) else None
-
-    @property
-    def kelly_avg_win(self) -> Optional[float]:
-        return self.sizing.avg_win if isinstance(self.sizing, KellySizing) else None
-
-    @property
-    def kelly_avg_loss(self) -> Optional[float]:
-        return self.sizing.avg_loss if isinstance(self.sizing, KellySizing) else None
-
-    @property
-    def kelly_fraction_multiplier(self) -> float:
-        return self.sizing.fraction_multiplier if isinstance(self.sizing, KellySizing) else 0.5
-
-    @property
-    def kelly_max_risk_pct(self) -> float:
-        return self.sizing.max_risk_pct if isinstance(self.sizing, KellySizing) else 2.0
 
 
 class TradeVarCvarRequest(BaseModel):

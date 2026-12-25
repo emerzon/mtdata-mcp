@@ -68,7 +68,7 @@ def test_reused_request_infers_entry_from_one_fresh_snapshot_per_analysis(stop, 
     for price in expected:
         result = run_trade_risk_analyze(request, gateway=gateway)
         assert request.entry is None
-        assert result["trade_evaluation"]["entry"] == result["position_sizing"]["entry"] == price
+        assert result["trade_evaluation"]["entry"] == price
         assert result["trade_evaluation"]["direction_source"] == "inferred_from_stop_loss"
     assert ticks.call_count == 2
 

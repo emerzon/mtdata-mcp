@@ -99,7 +99,7 @@ def trade_risk_analyze(**kwargs):
     raw_output = bool(kwargs.pop("__cli_raw", True))
     request = kwargs.pop("request", None)
     if request is None:
-        request = TradeRiskAnalyzeRequest(**kwargs)
+        request = TradeRiskAnalyzeRequest(**{"detail": "full", **kwargs})
     with patch("mtdata.core.trading.risk.ensure_mt5_connection_or_raise", return_value=None):
         return _trade_risk_analyze_tool(request=request, __cli_raw=raw_output)
 
@@ -192,7 +192,8 @@ def test_trade_risk_analyze_blocks_sizing_and_escalates_critical_margin() -> Non
 
 
 @pytest.mark.parametrize(("margin_for", "affordable", "advice"), [
-    (lambda volume: 1_000.0 * volume, 0.6, " Free margin covers 0.6 lots."),
+    # 0.6 lots would use up the free margin, and the margin level would fall to 143%.
+    (lambda volume: 1_000.0 * volume, 0.5, " 0.5 lots would leave enough free margin."),
     (lambda volume: 1_000.0, None, ""),  # nothing smaller fits
     (lambda volume: 1_000.0 if volume == 1.0 else None, None, ""),  # no second answer
 ])
@@ -237,21 +238,13 @@ def test_trade_risk_analyze_blocks_unfundable_candidate_volume(margin_for, affor
             "Reduce the requested risk or free account margin, then rerun "
             f"trade_risk_analyze.{advice}"
         ),
-        "suggested_volume": 1.0,
+        "unconstrained_volume": 1.0,
         **({"affordable_volume": affordable} if affordable else {}),
         "margin_required": 1000.0,
         "margin_free": 600.0,
-        "margin_currency": "USD",
     }
-    assert sizing["recommendation_status"] == "blocked"
-    assert sizing["risk_compliance"] == "blocked_insufficient_free_margin"
-    assert sizing["margin_impact"] == {
-        "margin_required": 1000.0,
-        "margin_currency": "USD",
-        "margin_free": 600.0,
-        "margin_sufficient": False,
-    }
-    assert "diagnostic only" in sizing["sizing_notes"][-1]
+    assert (sizing["status"], sizing["recommendation_status"]) == ("insufficient_free_margin", "blocked")
+    assert sizing["suggested_volume"] == 0.0
 
 
 def test_trade_risk_analyze_allows_candidate_with_sufficient_free_margin() -> None:
@@ -261,14 +254,14 @@ def test_trade_risk_analyze_allows_candidate_with_sufficient_free_margin() -> No
         equity=1000.0,
         currency="USD",
         margin=100.0,
-        margin_free=1200.0,
+        margin_free=900.0,
         margin_level=1000.0,
         leverage=100,
     )
     mt5.positions_get.return_value = []
     mt5.orders_get.return_value = []
     mt5.symbol_info.return_value = _make_symbol_info()
-    mt5.order_calc_margin.return_value = 1000.0
+    mt5.order_calc_margin.return_value = 200.0
 
     with _patched_mt5_module(mt5):
         out = trade_risk_analyze(
@@ -284,7 +277,8 @@ def test_trade_risk_analyze_allows_candidate_with_sufficient_free_margin() -> No
     assert out["candidate_valid"] is True
     assert out["sizing_eligible"] is True
     assert out["position_sizing"]["recommendation_status"] == "proposed"
-    assert out["position_sizing"]["margin_impact"]["margin_sufficient"] is True
+    assert out["position_sizing"]["margin_required"] == 200.0
+    assert out["position_sizing"]["sizing_notes"] == []
 
 
 def test_trade_risk_analyze_removes_stop_distance_tick_residue() -> None:
@@ -306,7 +300,7 @@ def test_trade_risk_analyze_removes_stop_distance_tick_residue() -> None:
     assert out["trade_evaluation"]["sl_distance_ticks"] == 10
     assert sizing["suggested_volume"] == 0.3
     assert sizing["volume_rounding"] == "rounded_down_to_step"
-    assert sizing["risk_over_target"] is False
+    assert sizing["risk_compliance"] == "within_requested_risk"
     assert sizing["suggested_volume"] == sizing["raw_volume"]
 
 
@@ -328,66 +322,55 @@ def test_trade_risk_analyze_rounds_down_to_step_to_avoid_overshoot() -> None:
     sizing = out["position_sizing"]
     assert sizing["suggested_volume"] == 1.2
     assert sizing["volume_rounding"] == "rounded_down_to_step"
-    assert sizing["risk_over_target"] is False
     assert sizing["risk_compliance"] == "within_requested_risk"
-    assert sizing["risk_overshoot_pct"] == 0.0
     assert sizing["risk_pct"] <= 1.0
-    assert any("rounded down" in note.lower() for note in sizing["sizing_notes"])
 
 
-def test_trade_risk_analyze_compact_position_sizing_keeps_decision_fields() -> None:
+def test_the_short_answer_begins_with_the_size() -> None:
+    """The volume once stood on line 141 of 173."""
     mt5 = MagicMock()
     mt5.account_info.return_value = SimpleNamespace(equity=1000.0, currency="USD")
     mt5.positions_get.return_value = []
     mt5.symbol_info.return_value = _make_symbol_info()
+    mt5.symbol_info_tick.return_value = SimpleNamespace(bid=99.8, ask=100.0, time=time.time())
+    mt5.order_calc_margin.return_value = 24.0
 
     with _patched_mt5_module(mt5):
         out = trade_risk_analyze(
             symbol="EURUSD",
+            detail="compact",
+            direction="long",
             sizing=_fixed_sizing(1.0),
-            entry=100.0,
             stop_loss=92.0,
             take_profit=116.0,
         )
 
-    assert out["position_sizing"] == {
-        "recommendation_status": "proposed",
-        "suggested_volume": 1.2,
-        "requested_risk_currency": 10.0,
-        "requested_risk_pct": 1.0,
-        "risk_currency": 9.6,
-        "risk_pct": 0.96,
-        "risk_shortfall_currency": 0.4,
-        "risk_shortfall_pct": 0.04,
-        "risk_compliance": "within_requested_risk",
-        "volume_rounding": "rounded_down_to_step",
-        "entry": 100.0,
-        "sl": 92.0,
-        "tp": 116.0,
-        "rr_ratio": 2.0,
-        "units": {
-            "account_currency": "USD",
-            "suggested_volume": "broker_lot",
-            "requested_risk_currency": "account_currency",
-            "risk_currency": "account_currency",
-            "risk_shortfall_currency": "account_currency",
-            "requested_risk_pct": "percent_of_equity",
-            "risk_pct": "percent_of_equity",
-            "risk_shortfall_pct": "percentage_points_of_equity",
-            "entry": "symbol_price",
-            "sl": "symbol_price",
-            "tp": "symbol_price",
-            "rr_ratio": "ratio",
+    as_of, warnings, _source = (out.pop(name) for name in ("as_of", "warnings", "source"))
+    assert out == {
+        "success": True,
+        "candidate_valid": True,
+        "sizing_eligible": True,
+        "position_sizing": {
+            "suggested_volume": 1.2,
+            "risk_currency": 9.6,
+            "risk_pct": 0.96,
+            "requested_risk_pct": 1.0,
+            "margin_required": 24.0,
         },
+        "trade_evaluation": {
+            "direction": "long",
+            "entry": 100.0,
+            "entry_source": "live_tick_ask",
+            "sl": 92.0,
+            "tp": 116.0,
+            "sl_distance_pct": 8.0,
+            "reward_risk_ratio": 2.0,
+        },
+        "message": "No open positions or pending orders in the analyzed scope.",
+        "account": {"equity": 1000.0, "currency": "USD", "margin_free": 0.0},
     }
-    assert "scoped_risk" not in out
-    assert "portfolio_risk" not in out
-    assert "positions" not in out
-    assert out["sizing_risk_policy"]["mode"] == "incremental_candidate_risk"
-    assert out["sizing_risk_policy"]["other_positions_without_sl"] == 0
-    assert out["sizing_risk_policy"]["aggregate_portfolio_risk_status"] == (
-        "not_evaluated"
-    )
+    assert list(out)[:4] == ["success", "candidate_valid", "sizing_eligible", "position_sizing"]
+    assert as_of.endswith("Z") and "commission_unavailable" in [warning["code"] for warning in warnings]
 
 
 def test_trade_risk_analyze_kelly_sizes_from_nested_sizing() -> None:
@@ -413,7 +396,6 @@ def test_trade_risk_analyze_kelly_sizes_from_nested_sizing() -> None:
     assert sizing["risk_pct"] == 2.0
     assert sizing["risk_compliance"] == "within_requested_risk"
     assert sizing["rr_ratio"] == 2.0
-    assert sizing["kelly"]["source"] == "sizing"
     assert sizing["kelly"]["kelly_fraction"] == pytest.approx(0.325)
     assert sizing["kelly"]["effective_risk_pct"] == 2.0
 
@@ -436,7 +418,6 @@ def test_trade_risk_analyze_kelly_honors_nested_max_risk_cap() -> None:
     assert sizing["suggested_volume"] == 1.2
     assert sizing["risk_currency"] == 9.6
     assert sizing["risk_pct"] == 0.96
-    assert sizing["kelly"]["source"] == "sizing"
     assert sizing["kelly"]["cap_risk_pct"] == 1.0
     assert sizing["kelly"]["effective_risk_pct"] == 1.0
 
@@ -454,7 +435,8 @@ def test_kelly_risk_never_exceeds_the_growth_optimal_stop_risk(avg_win, avg_loss
     assert context["applied_kelly_fraction"] == pytest.approx(percent / 100)
 
 
-def test_trade_risk_analyze_kelly_no_edge_returns_zero_volume() -> None:
+def test_without_an_edge_there_is_no_valid_trade() -> None:
+    """candidate_valid was true next to a volume of zero."""
     mt5 = MagicMock()
     mt5.account_info.return_value = SimpleNamespace(equity=1000.0, currency="USD")
     mt5.positions_get.return_value = []
@@ -473,8 +455,9 @@ def test_trade_risk_analyze_kelly_no_edge_returns_zero_volume() -> None:
     assert sizing["suggested_volume"] == 0.0
     assert sizing["risk_currency"] == 0.0
     assert sizing["risk_pct"] == 0.0
-    assert sizing["risk_compliance"] == "kelly_no_positive_edge"
     assert sizing["kelly"]["status"] == "kelly_no_edge"
+    assert (out["success"], out["candidate_valid"], out["candidate_status"]) == (False, False, "blocked")
+    assert (out["error_code"], out["geometry_valid"], out["sizing_eligible"]) == ("kelly_no_edge", True, False)
 
 
 def test_trade_risk_analyze_kelly_requires_complete_sizing_inputs() -> None:
@@ -573,101 +556,21 @@ def test_trade_risk_analyze_kelly_rejects_raw_journal_pnl_aliases() -> None:
         )
 
 
-def test_trade_risk_analyze_compact_keeps_blocked_sizing_context() -> None:
+@pytest.mark.parametrize("symbol", [None, "EURUSD"])
+def test_an_empty_book_gives_a_short_answer_without_advice_about_sizes(symbol) -> None:
     mt5 = MagicMock()
-    mt5.account_info.return_value = SimpleNamespace(equity=1000.0, currency="USD")
+    mt5.account_info.return_value = SimpleNamespace(login=123456, server="Broker-Demo", equity=1000.0, currency="USD")
     mt5.positions_get.return_value = []
-    mt5.symbol_info.return_value = _make_symbol_info(
-        volume_min=0.1,
-        volume_step=0.1,
-        volume_max=10.0,
-    )
 
     with _patched_mt5_module(mt5):
-        out = trade_risk_analyze(
-            symbol="EURUSD",
-            sizing=_fixed_sizing(0.1),
-            entry=100.0,
-            stop_loss=80.0,
-        )
+        out = trade_risk_analyze(symbol=symbol, detail="compact")
 
-    assert out["position_sizing"] == {
-        "status": "risk_too_small_for_min_lot",
-        "recommendation_status": "blocked",
-        "suggested_volume": 0.0,
-        "requested_risk_currency": 1.0,
-        "requested_risk_pct": 0.1,
-        "risk_currency": 0.0,
-        "risk_pct": 0.0,
-        "risk_shortfall_currency": 1.0,
-        "risk_shortfall_pct": 0.1,
-        "risk_compliance": "blocked_min_volume_exceeds_requested_risk",
-        "volume_rounding": "blocked_by_min_volume_risk",
-        "min_viable_volume": 0.1,
-        "min_viable_risk_currency": 2.0,
-        "min_viable_risk_pct": 0.2,
-        "volume_min": 0.1,
-        "volume_step": 0.1,
-        "volume_max": 10.0,
-        "strict_risk_hint": (
-            "Skip trade or set strict_risk=false to accept the minimum-lot risk."
-        ),
-        "entry": 100.0,
-        "sl": 80.0,
-        "units": {
-            "account_currency": "USD",
-            "suggested_volume": "broker_lot",
-            "min_viable_volume": "broker_lot",
-            "volume_min": "broker_lot",
-            "volume_step": "broker_lot",
-            "volume_max": "broker_lot",
-            "requested_risk_currency": "account_currency",
-            "risk_currency": "account_currency",
-            "risk_shortfall_currency": "account_currency",
-            "min_viable_risk_currency": "account_currency",
-            "requested_risk_pct": "percent_of_equity",
-            "risk_pct": "percent_of_equity",
-            "min_viable_risk_pct": "percent_of_equity",
-            "risk_shortfall_pct": "percentage_points_of_equity",
-            "entry": "symbol_price",
-            "sl": "symbol_price",
-        },
+    del out["as_of"], out["source"]
+    assert out == {
+        "success": True,
+        "message": "No open positions or pending orders in the analyzed scope.",
+        "account": {"equity": 1000.0, "currency": "USD", "margin_free": 0.0},
     }
-
-
-def test_trade_risk_analyze_marks_position_sizing_incomplete_without_required_inputs() -> None:
-    mt5 = MagicMock()
-    mt5.account_info.return_value = SimpleNamespace(
-        login=123456,
-        server="Broker-Demo",
-        equity=1000.0,
-        currency="USD",
-    )
-    mt5.positions_get.return_value = []
-
-    with _patched_mt5_module(mt5):
-        out = trade_risk_analyze(symbol="EURUSD")
-
-    assert out["success"] is True
-    assert "login" not in out["account"]
-    assert out["account"]["account_context_id"]
-    assert out["position_sizing"]["status"] == "parameters_missing"
-    assert out["position_sizing"]["missing"] == [
-        "desired_risk_pct",
-        "entry",
-        "stop_loss",
-    ]
-    assert out["book_state"] == "flat"
-    assert out["book_state_scope"] == "symbol"
-    assert "No open positions or pending orders" in out["message"]
-    assert "scoped_risk" not in out
-    assert "Risk analysis completed" in out["position_sizing"]["message"]
-    assert "risk_pct field in --sizing" in out["position_sizing"]["message"]
-    assert "desired_risk_pct" not in out["position_sizing"]["message"]
-    # Compact missing-inputs payload keeps a short note, not the full required_for_sizing list.
-    assert "note" in out["position_sizing"]
-    assert '"method":"fixed_fraction"' in out["position_sizing"]["note"]
-    assert "required_for_sizing" not in out["position_sizing"]
 
 
 def test_trade_risk_analyze_full_detail_keeps_raw_login() -> None:
@@ -701,6 +604,7 @@ def test_trade_risk_analyze_compact_error_omits_raw_login() -> None:
     with _patched_mt5_module(mt5):
         out = trade_risk_analyze(
             symbol="EURUSD",
+            detail="compact",
             direction="long",
             entry=100.0,
             stop_loss=110.0,
@@ -733,8 +637,8 @@ def test_trade_risk_analyze_evaluates_trade_levels_without_desired_risk_pct() ->
     assert out["candidate_status"] == "valid"
     assert out["geometry_valid"] is True
     assert out["sizing_eligible"] is False
-    assert out["position_sizing"]["missing"] == ["desired_risk_pct"]
-    assert "risk_pct field in --sizing" in out["position_sizing"]["message"]
+    assert out["position_sizing"]["missing"] == ["sizing.risk_pct"]
+    assert '"risk_pct":1' in out["position_sizing"]["note"]
     assert out["trade_evaluation"] == {
         "status": "valid",
         "symbol": "EURUSD",
@@ -791,9 +695,8 @@ def test_trade_risk_analyze_resolves_missing_entry_from_live_tick() -> None:
         )
 
     assert out["success"] is True
-    assert out["position_sizing"]["entry"] == 100.2
-    assert out["position_sizing"]["entry_source"] == "live_tick_ask"
     assert out["position_sizing"]["risk_compliance"] == "within_requested_risk"
+    assert out["trade_evaluation"]["entry_source"] == "live_tick_ask"
     assert out["trade_evaluation"]["entry"] == 100.2
     assert out["trade_evaluation"]["entry_source"] == "live_tick_ask"
     assert out["quote_context"]["usable_for_live_trading"] is True
@@ -818,8 +721,6 @@ def test_trade_risk_analyze_reanchors_omitted_entry_after_direction_inference(bi
         )
 
     assert out["success"] is True
-    assert out["position_sizing"]["entry"] == 100.2
-    assert out["position_sizing"]["entry_source"] == "live_tick_ask"
     assert out["trade_evaluation"]["entry"] == 100.2
 
 
@@ -972,9 +873,8 @@ def test_trade_risk_analyze_keeps_exposure_analysis_with_partial_sizing_params()
 
     assert out["success"] is False
     assert out["error_code"] == "position_sizing_inputs_missing"
-    assert set(out["missing_fields"]) == {"entry", "stop_loss"}
-    assert "stop-loss" in out["remediation"]
-    assert "--entry" in out["error"]
+    assert out["missing_fields"] == ["stop_loss"]  # The entry comes from the quote.
+    assert "--stop-loss" in out["remediation"] and "--stop-loss" in out["error"]
     assert "scoped_risk" in out
     assert "portfolio_risk" not in out
     assert out["portfolio_snapshot_status"] == "available"
@@ -1116,7 +1016,7 @@ def test_trade_risk_analyze_reports_symbol_scope_when_other_positions_exist() ->
     }
     assert (
         out["scope_warning"]
-        == "No open EURUSD positions matched; 2 open position(s) exist on other symbols."
+        == "This analysis is about EURUSD alone; 2 open position(s) exist on other symbols, 1 of them without a stop loss."
     )
     assert out["risk_visibility"] == "partial"
     assert out["scoped_risk"]["positions_count"] == 0
@@ -1139,7 +1039,6 @@ def test_trade_risk_analyze_reports_symbol_scope_when_other_positions_exist() ->
             "cap aggregate portfolio stop risk."
         ),
     }
-    assert "incremental candidate sizing" in out["position_sizing"]["sizing_notes"][-1]
 
 
 @pytest.mark.parametrize(
@@ -1175,27 +1074,12 @@ def test_trade_risk_analyze_blocks_min_volume_risk_overshoot_by_default(
     assert sizing["suggested_volume"] == 0.0
     assert sizing["min_viable_volume"] == 0.1
     assert sizing["min_viable_risk_pct"] > sizing["requested_risk_pct"]
-    assert sizing["volume_rounding"] == "blocked_by_min_volume_risk"
-    assert sizing["risk_over_target"] is False
-    assert sizing["risk_compliance"] == "blocked_min_volume_exceeds_requested_risk"
-    assert sizing["risk_pct_diff"] == pytest.approx(
-        sizing["risk_pct"] - sizing["requested_risk_pct"]
-    )
-    assert sizing["risk_overshoot_pct"] == 0.0
-    assert sizing["risk_overshoot_currency"] == 0.0
-    assert sizing["risk_over_target_reason"] is None
-    assert sizing["min_viable_risk_over_target"] is True
-    assert sizing["min_viable_risk_over_target_reason"] == "min_volume_constraint"
-    assert sizing["min_viable_risk_overshoot_pct"] > 0.0
-    assert sizing["strict_risk_hint"] == (
-        "Skip trade or set strict_risk=false to accept the minimum-lot risk."
-    )
-    assert "position_sizing_warning" in out
-    assert "risk_alert" in out
-    assert out["risk_alert"]["severity"] == "block"
-    assert out["risk_alert"]["code"] == "min_volume_exceeds_requested_risk"
-    assert any("minimum trade volume" in note.lower() for note in sizing["sizing_notes"])
-    assert any("strict risk" in note.lower() for note in sizing["sizing_notes"])
+    assert sizing["min_viable_risk_currency"] == 2.0
+    # candidate_valid was true here, too.
+    assert (out["success"], out["candidate_valid"], out["candidate_status"]) == (False, False, "blocked")
+    assert (out["error_code"], out["geometry_valid"], out["sizing_eligible"]) == ("risk_too_small_for_min_lot", True, False)
+    assert out["error"] == "The smallest volume, 0.1 lots, risks 0.2% of the equity, and 0.1% is wanted."
+    assert "--strict-risk false" in out["remediation"]
 
 
 def test_trade_risk_analyze_can_allow_min_volume_risk_overshoot() -> None:
@@ -1219,7 +1103,8 @@ def test_trade_risk_analyze_can_allow_min_volume_risk_overshoot() -> None:
     assert sizing["volume_rounding"] == "clamped_to_min_volume"
     assert sizing["risk_compliance"] == "exceeds_requested_risk"
     assert "min_viable_volume" not in sizing
-    assert out["risk_alert"]["severity"] == "warning"
+    assert sizing["risk_pct"] == 0.2
+    assert sizing["sizing_notes"][-1] == "The smallest volume, 0.1 lots, risks 0.2% of the equity, and 0.1% is wanted."
 
 
 def test_trade_risk_analyze_accepts_explicit_short_direction() -> None:
@@ -1240,8 +1125,8 @@ def test_trade_risk_analyze_accepts_explicit_short_direction() -> None:
         )
 
     sizing = out["position_sizing"]
-    assert sizing["direction"] == "short"
-    assert sizing["direction_source"] == "explicit"
+    assert out["trade_evaluation"]["direction"] == "short"
+    assert out["trade_evaluation"]["direction_source"] == "explicit"
     assert sizing["risk_pct"] <= 1.0
     assert sizing["risk_compliance"] == "within_requested_risk"
     assert sizing["rr_ratio"] == 1.0
@@ -1818,8 +1703,8 @@ def test_directional_tick_values_match_risk_sizing_and_dry_run_preview() -> None
     assert out["position_sizing"]["risk_currency"] == 20.0
     assert out["position_sizing"]["reward_currency"] == 20.0
     assert out["position_sizing"]["rr_ratio"] == 1.0
-    assert out["position_sizing"]["sizing_context"]["risk_tick_value"] == 2.0
-    assert out["position_sizing"]["sizing_context"]["reward_tick_value"] == 1.0
+    assert out["trade_evaluation"]["risk_tick_value"] == 2.0
+    assert out["trade_evaluation"]["reward_tick_value"] == 1.0
     assert preview["risk_currency"] == 20.0
     assert preview["reward_currency"] == 20.0
     assert preview["reward_risk_ratio"] == 1.0
@@ -1998,7 +1883,7 @@ def test_trade_risk_analyze_flags_invalid_tick_configuration_with_existing_stop_
         "mtdata.core.trading.risk.ensure_mt5_connection_or_raise",
         return_value=None,
     ):
-        out = raw(request=TradeRiskAnalyzeRequest())
+        out = raw(request=TradeRiskAnalyzeRequest(detail="full"))
 
     assert out["portfolio_risk"]["overall_risk_status"] == "incomplete"
     assert out["portfolio_risk"]["positions_without_sl"] == 0
@@ -2035,7 +1920,7 @@ def test_trade_risk_analyze_flags_invalid_tick_size_even_when_point_is_available
         "mtdata.core.trading.risk.ensure_mt5_connection_or_raise",
         return_value=None,
     ):
-        out = raw(request=TradeRiskAnalyzeRequest())
+        out = raw(request=TradeRiskAnalyzeRequest(detail="full"))
 
     assert out["portfolio_risk"]["positions_with_risk_calculation_failures"] == 1
     assert out["positions"][0]["risk_status"] == "undefined"
@@ -2074,7 +1959,7 @@ def test_trade_risk_analyze_preserves_quantified_risk_level_with_unlimited_posit
     )
 
     out = run_trade_risk_analyze(
-        TradeRiskAnalyzeRequest(),
+        TradeRiskAnalyzeRequest(detail="full"),
         gateway=gateway,
     )
 
@@ -2159,44 +2044,10 @@ def test_trade_risk_analyze_clamps_to_configured_volume_guardrail(limits) -> Non
     assert sizing["recommendation_status"] == "proposed"
     assert sizing["suggested_volume"] == 0.05
     assert sizing["unconstrained_volume"] == 10.0
-    assert sizing["guardrail_capped_volume"] == 0.05
-    assert sizing["guardrail_max_volume"] == 0.05
-    assert sizing["guardrail_rule"] == "symbol_policy"
-    assert sizing["risk_compliance"] == "capped_below_requested_risk"
-    assert guardrail_block is None
-
-
-def test_trade_risk_analyze_compact_surfaces_guardrail_cap(limits) -> None:
-    mt5 = MagicMock()
-    mt5.account_info.return_value = SimpleNamespace(equity=1000.0, currency="USD")
-    mt5.positions_get.return_value = []
-    mt5.orders_get.return_value = []
-    mt5.symbol_info.return_value = _make_symbol_info(
-        volume_min=0.01,
-        volume_step=0.01,
-        volume_max=10.0,
-    )
-
-    limits(MAX_VOLUME_BY_SYMBOL="EURUSD:0.05")
-    with _patched_mt5_module(mt5):
-        out = trade_risk_analyze(
-            symbol="EURUSD",
-            direction="long",
-            entry=100.0,
-            stop_loss=90.0,
-            sizing=_fixed_sizing(10.0),
-        )
-    sizing = out["position_sizing"]
-
-    assert out["success"] is True
-    assert sizing["suggested_volume"] == 0.05
-    assert sizing["unconstrained_volume"] == 10.0
-    assert sizing["guardrail_capped_volume"] == 0.05
-    assert sizing["guardrail_max_volume"] == 0.05
     assert sizing["guardrail_rule"] == "symbol_policy"
     assert sizing["volume_rounding"] == "clamped_to_guardrail_max_volume"
     assert sizing["risk_compliance"] == "capped_below_requested_risk"
-    assert sizing["risk_shortfall_pct"] > 0
+    assert guardrail_block is None
 
 
 def test_trade_risk_analyze_blocks_when_no_guardrail_compliant_volume(limits) -> None:

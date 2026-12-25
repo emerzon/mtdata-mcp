@@ -259,14 +259,22 @@ def test_a_limit_that_only_one_side_has_reached_does_not_stop_the_other(market):
     assert any("0.05 lots of EURUSD in one direction" in warning["message"] for warning in both["warnings"])
 
 
-def test_a_refused_preview_gives_its_reasons_and_exit_status_1(market, limits):
+def test_the_volume_keeps_the_limit_for_the_risk_of_the_account(market, limits):
+    """trade_risk_analyze once proposed a volume that trade_place refused."""
     limits(MAX_RISK_PCT_OF_EQUITY="0.1")
+    answer = compose(direction="long", risk_pct=1)
+    assert answer["order_ready"] is True
+    assert 0.05 < answer["risk_pct"] <= 0.1
+
+
+def test_a_refused_preview_gives_its_reasons_and_exit_status_1(market):
+    market.symbols["EURUSD"].order_mode = 126  # Only pending orders
 
     answer = compose(direction="long")
 
     assert answer["order_ready"] is False
-    assert answer["blockers"] == ["trade_guardrail_blocked"]
-    assert answer["decision"].startswith("Stand down: ") and "MTDATA_TRADE_MAX_RISK_PCT_OF_EQUITY" in answer["decision"]
+    assert answer["blockers"] == ["order_type_not_allowed"]
+    assert answer["decision"].startswith("Stand down: ") and "does not take BUY orders" in answer["decision"]
     assert answer["preview"] == {"preview_ok": False}
     assert answer["volume"] > 0 and "order" not in answer
     assert _result_exit_status(answer) == 1
