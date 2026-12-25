@@ -76,6 +76,8 @@ export type HistoryResponse = {
   data_as_of?: string
   data_as_of_basis?: string
   timestamp_format?: 'iso_utc' | 'iso_offset' | 'epoch_seconds'
+  /** Decimals of a price. */
+  price_precision?: number
   server_utc_offset_seconds?: number
   server_timezone?: string
   source?: { provider: string }

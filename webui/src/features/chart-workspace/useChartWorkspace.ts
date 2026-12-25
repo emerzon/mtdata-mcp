@@ -23,6 +23,7 @@ import {
 } from '../../lib/compactForecast'
 import { epochFormatter, formatDateTime } from '../../lib/time'
 import { chartWorkspaceLivePollMs } from '../../lib/timeframes'
+import { priceDecimals } from '../../lib/decimals'
 import { liveQuotePriceLines } from '../../lib/chartPriceLines'
 import { chartQueryActivity, mergeHistoryBars } from '../../lib/historyBars'
 import {
@@ -193,6 +194,11 @@ export function useChartWorkspace() {
     const base = (histDataResponse?.data ?? []) as HistoryBar[]
     return mergeHistoryBars(extraHistory, base, liveHistory)
   }, [extraHistory, histDataResponse, liveHistory])
+
+  const decimals = useMemo(
+    () => priceDecimals(histDataResponse?.price_precision, bars.map((bar) => bar.close)),
+    [bars, histDataResponse?.price_precision]
+  )
 
   const serverTimeZone = useMemo(() => {
     const candidate = histDataResponse?.server_timezone
@@ -578,6 +584,7 @@ export function useChartWorkspace() {
     chartIndicators,
     indicatorsActive: chartIndicatorsActive(chartIndicators),
     bars,
+    decimals,
     chartOverlays,
     priceLines,
     metrics,

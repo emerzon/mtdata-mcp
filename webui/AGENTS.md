@@ -53,6 +53,7 @@ React + Vite + Tailwind single-page app for chart visualization and forecast int
 | `src/**/*.test.tsx` | Panels and the whole page in jsdom, with Testing Library. The first line `// @vitest-environment jsdom` is needed |
 | `src/test/page.tsx` | `serve` answers requests without a server and lists them, `renderPage` renders one panel |
 | `src/test/workspace.tsx` | `openWorkspace` opens the whole page. `components/__mocks__/OHLCChart.tsx` stands in for the canvas |
+| `src/test/fakeChart.ts` | Stands in for `lightweight-charts` and keeps what `OHLCChart` draws |
 | `src/test/answers.json` | Real answers of the API. `tests/core/web_api/test_page_answers.py` writes the file anew and fails once if they change; `answers.ts` checks them against `src/types.ts` |
 | `src/lib/useEscapeKey.ts` | Escape key dismiss hook |
 

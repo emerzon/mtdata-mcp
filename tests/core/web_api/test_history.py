@@ -40,3 +40,9 @@ def test_the_answer_tells_whose_limit_was_used(two_days, client, limit, source, 
     answer = _history(client, **window, **limit, detail="full")
     assert len(answer["data"]) == (count or len(hours))
     assert answer["meta"]["request"]["query_applied"]["limit_source"] == source
+
+
+def test_the_answer_names_the_decimals_of_a_price(broker, client):
+    """Without them, the chart printed 1.07 at every level of EURUSD."""
+    broker.info.digits = 3
+    assert _history(client, limit=5)["price_precision"] == 3

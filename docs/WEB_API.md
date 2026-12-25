@@ -210,6 +210,7 @@ Fetch OHLCV candles for a symbol.
   - Response `timestamp_format` describes the actual row representation as
     `iso_utc`, `iso_offset`, or `epoch_seconds`; see
     [OUTPUT.md](OUTPUT.md#market-data-timestamps).
+  - `price_precision` is the number of decimals of a price.
   - Compact responses expose `server_utc_offset_seconds` when available.
     `detail=full` includes the full runtime timezone tree under
     `meta.runtime.timezone`. The legacy `used` compatibility field is not emitted.

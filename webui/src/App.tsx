@@ -100,6 +100,7 @@ export default function App() {
         <div className="absolute inset-0" data-chart-surface>
           <OHLCChart
             data={workspace.bars}
+            decimals={workspace.decimals}
             onAnchor={workspace.handleAnchorSelect}
             onNeedMoreLeft={workspace.earliest ? workspace.handleNeedMoreLeft : undefined}
             anchorTime={workspace.anchor}

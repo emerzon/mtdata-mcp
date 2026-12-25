@@ -9,12 +9,16 @@ import {
   LineStyle,
   Time,
 } from 'lightweight-charts'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { decimalsForSize, priceFormat } from '../lib/decimals'
+import { formatSignedPercent } from '../lib/compactForecast'
 import { epochFormatter } from '../lib/time'
 import type { HistoryBar, ChartOverlay, PriceLineSpec } from '../types'
 
 export type OHLCChartProps = {
   data: HistoryBar[]
+  /** Decimals of a price. */
+  decimals?: number
   onAnchor?: (t: number) => void
   onNeedMoreLeft?: (earliestTime: number) => void
   overlays?: ChartOverlay[]
@@ -44,8 +48,35 @@ function formatChartTime(time: Time, timeZone: string, detailed: boolean): strin
   return formatter(epoch)
 }
 
+/** The values of one bar in words, since an axis can only be read roughly. */
+function BarValues({ data, at, decimals, timeZone }: {
+  data: HistoryBar[]
+  /** When the bar under the crosshair opened. Without one, the newest bar counts. */
+  at: number | null
+  decimals: number
+  timeZone: string
+}) {
+  const index = at === null ? data.length - 1 : data.findIndex((bar) => Math.floor(bar.time) === Math.floor(at))
+  const bar = data[index]
+  if (!bar) return null
+  const before = data[index - 1]?.close
+  const change = before ? (bar.close / before - 1) * 100 : null
+  return (
+    <div className="pointer-events-none absolute left-3 top-16 z-10 flex flex-wrap gap-x-3 text-[11px] text-slate-300">
+      <span>{formatChartTime(bar.time as Time, timeZone, true)}</span>
+      {(['open', 'high', 'low', 'close'] as const).map((name) => (
+        <span key={name}>
+          <span className="capitalize text-slate-400">{name}</span> {bar[name].toFixed(decimals)}
+        </span>
+      ))}
+      {change !== null && <span title="Change from the close before">{formatSignedPercent(change, 2)}</span>}
+    </div>
+  )
+}
+
 export function OHLCChart({
   data,
+  decimals = 2,
   onAnchor,
   onNeedMoreLeft,
   overlays,
@@ -53,6 +84,7 @@ export function OHLCChart({
   anchorTime,
   timeZone = 'UTC',
 }: OHLCChartProps) {
+  const [hovered, setHovered] = useState<number | null>(null)
   const ref = useRef<HTMLDivElement | null>(null)
   const apiRef = useRef<IChartApi | null>(null)
   const candleRef = useRef<ISeriesApi<'Candlestick'> | null>(null)
@@ -127,6 +159,7 @@ export function OHLCChart({
     }
 
     chart.subscribeClick(clickHandler)
+    chart.subscribeCrosshairMove(({ time }) => setHovered(time === undefined ? null : Number(time)))
     chart.timeScale().subscribeVisibleTimeRangeChange(rangeHandler)
 
     return () => {
@@ -149,6 +182,10 @@ export function OHLCChart({
       },
     })
   }, [timeZone])
+
+  useEffect(() => {
+    candleRef.current?.applyOptions({ priceFormat: priceFormat(decimals) })
+  }, [decimals])
 
   useEffect(() => {
     if (!candleRef.current) return
@@ -195,6 +232,14 @@ export function OHLCChart({
       }
     }
 
+    // One axis serves all curves of a pane, so they share a format, too.
+    const formatOf = (pane: ChartOverlay['pane'] = 'price') => {
+      if (pane === 'price') return priceFormat(decimals)
+      if (pane === 'volume') return { type: 'volume' as const }
+      const values = overlays!.filter((ov) => ov.pane === pane).flatMap((ov) => ov.points.map((point) => point.value))
+      return priceFormat(decimalsForSize(values))
+    }
+
     overlays?.forEach((ov) => {
       if (!ov?.points?.length) return
 
@@ -215,6 +260,7 @@ export function OHLCChart({
           HistogramSeries,
           {
             color: ov.color || '#22c55e',
+            priceFormat: formatOf(ov.pane),
             priceLineVisible: false,
             lastValueVisible: Boolean(ov.label),
             priceScaleId: ov.priceScaleId || 'right',
@@ -247,6 +293,7 @@ export function OHLCChart({
         LineSeries,
         {
           color: ov.color || '#60a5fa',
+          priceFormat: formatOf(ov.pane),
           lineWidth: (ov.lineWidth ?? 2) as 1 | 2 | 3 | 4,
           lineStyle: style,
           priceScaleId: ov.priceScaleId || 'right',
@@ -299,7 +346,7 @@ export function OHLCChart({
     return () => {
       overlaySeries.forEach((series) => chart.removeSeries(series))
     }
-  }, [overlays])
+  }, [overlays, decimals])
 
   useEffect(() => {
     if (!candleRef.current) return
@@ -372,5 +419,10 @@ export function OHLCChart({
     }
   }, [anchorTime, data])
 
-  return <div className="w-full h-full" ref={ref} />
+  return (
+    <div className="relative h-full w-full">
+      <div className="h-full w-full" ref={ref} />
+      <BarValues data={data} at={hovered} decimals={decimals} timeZone={timeZone} />
+    </div>
+  )
 }

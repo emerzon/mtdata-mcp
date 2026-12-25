@@ -1,6 +1,6 @@
 """What the page gets from the API. Its own tests read the answers from webui/src/test/answers.json.
 
-If an answer has other fields than before, this test writes the file anew and fails once. Then run ``npm test`` and
+If an answer has other fields than before, this test records it anew and fails once. Then run ``npm test`` and
 ``npm run typecheck`` in webui/, adapt the page if they fail, and commit the file.
 """
 
@@ -113,6 +113,8 @@ def test_the_page_is_tested_with_the_answers_that_it_gets(monkeypatch, ask):
     recorded = json.loads(ANSWERS.read_text(encoding="utf-8")) if ANSWERS.exists() else {}
     changed = [name for name in {**answers, **recorded} if outline(answers.get(name)) != outline(recorded.get(name))]
     if changed:
-        lines = ",\n".join(f"{json.dumps(name)}: {json.dumps(answer)}" for name, answer in answers.items())
+        # The others stay as they are, with their old times and numbers.
+        kept = {name: answer if name in changed else recorded[name] for name, answer in answers.items()}
+        lines = ",\n".join(f"{json.dumps(name)}: {json.dumps(answer)}" for name, answer in kept.items())
         ANSWERS.write_text(f"{{\n{lines}\n}}\n", encoding="utf-8", newline="\n")
     assert not changed, "These answers have changed, and answers.json is up to date again. Run the tests of webui/."
