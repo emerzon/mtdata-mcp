@@ -20,7 +20,12 @@ from ...forecast.barrier_costs import quoted_costs
 from ...utils.barriers import get_tick_size, resolve_barrier_prices
 from ...utils.coercion import round_significant
 from ...utils.freshness import completed_bar_freshness_fields, format_age_seconds
-from ...utils.mt5 import MT5ConnectionError, _symbol_ready_guard, broker_now_epoch
+from ...utils.mt5 import (
+    MT5ConnectionError,
+    MT5TimestampConfigurationError,
+    _symbol_ready_guard,
+    broker_now_epoch,
+)
 from ...utils.time import bar_close_epoch, format_epoch_utc
 from .._mcp_instance import mcp
 from ..mt5_gateway import mt5_connection_error
@@ -148,6 +153,8 @@ def run_trade_idea_compose(request: TradeIdeaComposeRequest) -> Dict[str, Any]:
             _add_forecast(idea)  # Only now, because others cannot read as long as a hidden symbol is switched on.
     except MT5ConnectionError as exc:
         return build_error_payload(str(exc), code="mt5_connection_error", operation="trade_idea_compose")
+    except MT5TimestampConfigurationError as exc:
+        return build_error_payload(str(exc), code="mt5_clock_error", operation="trade_idea_compose")
     return attach_success_guidance(attach_mt5_source(idea.answer(), gateway=mt5), tool_name="trade_idea_compose")
 
 
@@ -224,7 +231,7 @@ def _read_bars(idea: _Idea) -> Any:
             request.symbol, request.timeframe, bars_to_load(request.timeframe), as_of=request.as_of, gateway=idea.mt5,
         )
         idea.outlook = Outlook.from_bars(bars, request.symbol, request.timeframe, request.horizon)
-    except MT5ConnectionError:
+    except (MT5ConnectionError, MT5TimestampConfigurationError):
         raise
     except (RuntimeError, ValueError) as exc:
         idea.refuse("volatility_unavailable", (

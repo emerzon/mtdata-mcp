@@ -23,7 +23,7 @@ GET = {
 }
 POST = {
     "/forecast/price": "_forecast_generate_tool", "/forecast/volatility": "_forecast_volatility_tool",
-    "/backtest": "_forecast_backtest_tool",
+    "/backtest": "_forecast_backtest_tool", "/trade-ideas": None,
 }
 TOOLS = {
     "data_fetch_candles": {}, "data_fetch_ticks": {}, "forecast_barrier_prob": {"barrier": BARRIER},

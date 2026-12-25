@@ -309,6 +309,17 @@ def test_a_terminal_without_its_broker_can_only_look_back(market):
     assert then["success"] is True and then["entry"] > 0
 
 
+@pytest.mark.parametrize("as_of", [None, "2026-12-01"])
+def test_a_wrong_clock_is_an_error_as_in_all_tools_that_need_bars(market, monkeypatch, as_of):
+    """The answer was volatility_unavailable, for which the guide recommends another timeframe."""
+    monkeypatch.setattr("mtdata.bootstrap.settings.mt5_config.server_tz_name", None)  # The quotes are 2 hours ahead.
+
+    answer = compose(direction="long", as_of=as_of)
+
+    assert (answer["success"], answer["error_code"]) == (False, "mt5_clock_error")
+    assert "MT5_SERVER_TZ=" in answer["error"] and "decision" not in answer
+
+
 def test_a_connection_that_breaks_during_the_plan_is_an_error_too(market, monkeypatch):
     monkeypatch.setattr("mtdata.core.trading.risk.trade_risk_analyze", lambda request: {
         "success": False, "error": "The terminal is gone.", "error_code": "mt5_connection_error",
