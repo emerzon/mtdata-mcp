@@ -242,4 +242,3 @@ def test_trade_modify_rejects_invalid_expiration_before_order_lookup(
     assert out["validation"]["live_submission_eligible"] is False
     mock_pending.assert_not_called()
     mock_position.assert_not_called()
-

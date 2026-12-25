@@ -440,8 +440,9 @@ If a request without a ticket did not work for all, `error` says how far it got,
 **If a ticket is not what you think,** nothing is sent, and `error_code` tells why:
 `ticket_changed` (after a reversal on a netting account, or when a broker opens a position
 again to charge swaps, it has another ticket, which the error names),
-`ticket_is_pending_order`, `order_already_filled`, or `ticket_not_in_scope`. A ticket that
-was closed earlier gives `success=true` with `no_action=true` and the time.
+`ticket_is_pending_order`, `order_already_filled`, `order_gone` (it was a pending order and
+is cancelled), or `ticket_not_in_scope`. A ticket that was closed earlier gives
+`success=true` with `no_action=true` and the time.
 
 **Everything at once.** `--target all_exposure` cancels the pending orders first and closes
 the positions afterwards, so that an order which is filled in between is closed, too. Then
