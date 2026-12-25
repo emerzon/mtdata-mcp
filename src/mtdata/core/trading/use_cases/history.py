@@ -639,8 +639,10 @@ def _trade_history_period_summary(df: Any, *, history_kind: str, digits: int) ->
     if str(history_kind) != "deals":
         return summary
     fields = (*DEAL_MONEY_FIELDS, "type", "type_label", "invalid_money_fields", "entry_label", "entry", "deal_effect")
-    components = df[[key for key in fields if key in df.columns]].astype(object)
-    records = components.where(components.notna(), None).to_dict(orient="records")
+    records = []
+    if count:
+        components = df[[key for key in fields if key in df.columns]].astype(object)
+        records = components.where(components.notna(), None).to_dict(orient="records")
     observed = []
     others: Dict[str, float] = {}
     for row in records:
@@ -685,16 +687,15 @@ def _answer(request: TradeHistoryRequest, gateway: Any) -> Dict[str, Any]:
         if state is not None:
             period = replace(period, start=state["from_dt"], end=state["to_dt"], until_now=False)
         past = read_past_trades(request, gateway=gateway, period=period)
-        if past.message:
-            answer: Dict[str, Any] = {"message": past.message}
-        elif request.detail == "summary":
-            answer = {
-                "items": [], "total_count": len(past.rows),
-                "summary": _trade_history_period_summary(
-                    past.rows, history_kind=request.history_kind, digits=past.digits,
-                ),
-            }
-        else:
+        answer: Dict[str, Any] = {"message": past.message} if past.message else {}
+        if request.detail == "summary":
+            # Without deals, net_pnl is 0. An agent takes it off the balance to learn that of the start of the day.
+            rows = [] if past.message else past.rows
+            answer.update(
+                items=[], total_count=len(rows),
+                summary=_trade_history_period_summary(rows, history_kind=request.history_kind, digits=past.digits),
+            )
+        elif not past.message:
             answer = _page(past, request, state, gateway)
         return {**answer, "period": past.period, "symbol": past.symbol}
     except EndCall as end:

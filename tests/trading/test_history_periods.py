@@ -129,6 +129,15 @@ def test_a_period_can_start_with_the_day_of_the_broker(broker, words):
     assert _exits(past) == 2
 
 
+def test_a_period_without_trades_has_brought_nothing(broker):
+    """An agent takes net_pnl off the balance to learn that of the start of the day. On a quiet day it was missing."""
+    quiet = {"start": "2026-12-12", "end": "2026-12-13", "detail": "summary"}
+    answer = history(**quiet)
+    assert (answer["count"], answer["summary"]["count"], answer["summary"]["net_pnl"]) == (0, 0, 0.0)
+    assert "No deals found" in answer["message"]
+    assert "net_pnl" not in history(**quiet, history_kind="orders")["summary"]
+
+
 def test_without_the_clock_of_the_broker_its_day_is_an_error(monkeypatch):
     Broker().add("BTCUSD").install(monkeypatch, server_tz=None)
     monkeypatch.setattr(mt5_config, "time_offset_minutes", 0)
