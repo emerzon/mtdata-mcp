@@ -25,7 +25,7 @@ _STATUS_OF_CODE = (
     (500, "internal"),
     (501, "dependency"),
     (504, "timeout"),
-    (503, "mt5.*(connection|clock|unavailable|quote)|store_unavailable|(tick|quote)_unavailable|stale_data"),
+    (503, "mt5.*(connection|clock|unavailable|quote)|(store|tick|quote|snapshot)_unavailable|stale_data"),
     (502, "provider|upstream|rate_limit|sources_failed|finviz_(connection|endpoint|parse|unauthorized|unavailable)"),
 )
 _CODE_OF_EXCEPTION = (

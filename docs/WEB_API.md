@@ -142,7 +142,7 @@ status follows from `error_code`, in the same way on every route:
 | 500 | A bug. The server log has the cause under the `request_id`. |
 | 501 | A Python package that the method needs is not installed. |
 | 502 | A provider of news, calendars, or options failed. |
-| 503 | MetaTrader is closed, has lost its broker, has no quote, or is still loading the newest bars. Try again later. With `mt5_clock_error`, a clock has to be [corrected](TIMESTAMPS.md#how-mtdata-finds-the-clock) first. |
+| 503 | MetaTrader is closed, has lost its broker, has no quote, does not hand out its positions or orders, or is still loading the newest bars. Try again later. With `mt5_clock_error`, a clock has to be [corrected](TIMESTAMPS.md#how-mtdata-finds-the-clock) first. |
 | 504 | Something took too long. |
 
 After a 400 or 422, read `error` and change the request. Repeating it as it is rarely helps.

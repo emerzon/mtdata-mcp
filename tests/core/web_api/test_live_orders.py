@@ -112,6 +112,17 @@ def test_nothing_was_sent_while_the_terminal_is_closed(broker, trade):
     assert (response.status_code, broker.sent) == (503, [])
 
 
+@pytest.mark.parametrize("tool, change", [("trade_close", {}), ("trade_modify", {"stop_loss": 1_000.0})])
+def test_a_request_can_be_repeated_if_the_positions_were_not_readable(broker, trade, client, mt5_module, tool, change):
+    """HTTP 400 says that repeating the request does not help. Then the position stays open."""
+    mt5_module.positions_get.side_effect = lambda **_filters: None
+    response = client.post(
+        f"/api/v1/tools/{tool}/invoke", headers={"Authorization": "Bearer secret"},
+        json={"arguments": {"ticket": 1, "dry_run": False, **change}, "confirm": True},
+    )
+    assert (response.status_code, response.json()["error_code"], broker.sent) == (503, "positions_snapshot_unavailable", [])
+
+
 def test_the_header_keeps_a_repeated_order_from_being_sent_twice(broker, trade):
     """A client that lost the answer repeats the request. The header was ignored, and a second order followed."""
     key = uuid4().hex

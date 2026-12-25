@@ -83,6 +83,14 @@ def test_a_closed_terminal_is_no_mistake_in_the_request(broker, client, path):
     assert "Failed to connect to MetaTrader5" in response.json()["error"]
 
 
+@pytest.mark.parametrize("path", ["/exposure", "trade_get_open", "trade_risk_analyze"])
+def test_positions_that_cannot_be_read_are_no_mistake_in_the_request(broker, client, mt5_module, path):
+    """MetaTrader hands out nothing while it is busy, and that is over soon."""
+    mt5_module.positions_get.side_effect = lambda **_filters: None
+    response = _ask(client, path)
+    assert (response.status_code, response.json()["error_code"]) == (503, "positions_snapshot_unavailable"), response.text
+
+
 @pytest.mark.parametrize("zone_in_bars", [None, "UTC"], ids=["setting is wrong", "PC clock is wrong"])
 @pytest.mark.parametrize("path", sorted({*GET, *POST, *TOOLS} - {
     # These need only the present quote or the open positions, which can be read all the same.
@@ -162,6 +170,7 @@ def test_a_bug_is_an_internal_error_without_its_text(client, monkeypatch, caplog
     ("finviz_upstream_error", 502), ("finviz_timeout", 504), ("mt5_connection_error", 503),
     ("mt5_broker_connection_error", 503), ("data_fetch_candles_stale_data", 503),
     ("market_ticker_tick_unavailable", 503), ("market_depth_tick_unavailable", 503),
+    ("positions_snapshot_unavailable", 503), ("account_snapshot_unavailable", 503),
     ("idempotency_request_in_progress", 409), ("idempotency_store_unavailable", 503), ("insufficient_history", 400),
     ("preview_blocked", 400),
     ("strategy_validation_no_evaluable_candidates", 400), (None, 400),
