@@ -5,12 +5,13 @@ mtdata tells people to look at trade_history before they send an order again.
 
 import pytest
 
-from tests.services.wait_event._broker import Broker  # It answers questions for a number like the real terminal.
+from tests.services.wait_event._broker import Broker
 from tests.trading._broker import history
 
 
 @pytest.fixture
 def broker(monkeypatch):
+    """Unlike that of the other trading tests, it answers questions for a number like the real terminal."""
     return Broker().add("EURUSD").install(monkeypatch)
 
 
