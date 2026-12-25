@@ -671,7 +671,7 @@ def _round_trade_money_fields(row: Dict[str, Any]) -> Dict[str, Any]:
         key_text = str(key)
         if key_text in _TRADE_MONEY_FIELDS:
             out[key] = _round_trade_money_value(value)
-        elif key_text in {"sl", "tp"}:
+        elif key_text in {"sl", "tp", "stop_limit_price"}:  # MetaTrader shows 0 for a price that is not set.
             out[key] = _round_trade_price_value(positive_quote_value(value))
         elif key_text in _TRADE_PRICE_FIELDS:
             out[key] = _round_trade_price_value(value)

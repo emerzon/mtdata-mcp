@@ -460,3 +460,14 @@ def journal(**request: Any) -> dict[str, Any]:
     from mtdata.core.trading.requests import TradeJournalAnalyzeRequest
 
     return trade_journal_analyze(request=TradeJournalAnalyzeRequest(**request), __cli_raw=True)
+
+
+def session(symbol: str = "EURUSD", detail: str = "compact", **request: Any) -> dict[str, Any]:
+    """The answer of trade_session_context as clients get it."""
+    from mtdata.core._mcp_tools import shape_public_tool_output
+    from mtdata.core.trading import trade_session_context
+    from mtdata.core.trading.requests import TradeSessionContextRequest
+
+    request = TradeSessionContextRequest(symbol=symbol, detail=detail, **request)
+    raw = trade_session_context(request=request, __cli_raw=True)
+    return shape_public_tool_output(raw, tool_name="trade_session_context", detail=detail)

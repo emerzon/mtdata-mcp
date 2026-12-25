@@ -9,7 +9,7 @@ from mtdata.shared.output_contract import ensure_common_meta
 from mtdata.shared.runtime_metadata import attach_mt5_source
 
 from ...shared.constants import BROKER_VOLUME_UNIT
-from ...utils.coercion import exact_integer, round_finite
+from ...utils.coercion import exact_integer
 from ...utils.market_metadata import build_tick_freshness_context
 from ...utils.mt5 import broker_now
 from ...utils.quote import (
@@ -141,61 +141,6 @@ def _trade_session_section_count(section: Any) -> Optional[int]:
     if total < returned or (not returned and total):
         return None
     return total
-
-
-_TRADE_SESSION_PRICE_KEYS = {
-    "price",
-    "price_open",
-    "price_current",
-    "price_stoplimit",
-    "trigger_price",
-    "entry_price",
-    "open_price",
-    "current_price",
-    "sl",
-    "tp",
-    "Price",
-    "Open Price",
-    "Current Price",
-    "Stoplimit Price",
-    "SL",
-    "TP",
-}
-
-
-def _price_precision_from_quote(quote: Any) -> int:
-    if isinstance(quote, dict):
-        for key in ("price_precision", "digits"):
-            try:
-                return max(0, int(quote.get(key)))
-            except Exception:
-                continue
-    return 6
-
-
-def _round_trade_session_price(value: Any, *, digits: int) -> Any:
-    rounded = round_finite(value, digits, on_invalid="passthrough")
-    return float(rounded) if isinstance(rounded, (int, float)) and not isinstance(rounded, bool) else rounded
-
-
-def _round_trade_session_prices(value: Any, *, digits: int, key: Optional[str] = None) -> Any:
-    if isinstance(value, dict):
-        return {
-            item_key: _round_trade_session_prices(
-                item_value,
-                digits=digits,
-                key=str(item_key),
-            )
-            for item_key, item_value in value.items()
-        }
-    if isinstance(value, list):
-        return [
-            _round_trade_session_prices(item, digits=digits, key=key)
-            for item in value
-        ]
-    if key in _TRADE_SESSION_PRICE_KEYS:
-        return _round_trade_session_price(value, digits=digits)
-    return value
 
 
 def _normalize_nested_quote_time(quote: Dict[str, Any], *, compact: bool) -> Dict[str, Any]:
@@ -483,20 +428,23 @@ def _is_empty_trade_session_value(value: Any) -> bool:
 
 
 # What the compact answer shows of each row of trade_get_open and trade_get_pending. Nothing about the quote, because
-# the answer describes that once.
+# the answer describes that once. A stop or target that is missing shows as null.
 _POSITION_FIELDS = (
     "symbol", "ticket", "open_time", "last_volume_change", "time_ambiguous", "side", "volume", "entry_price",
     "price_current", "sl", "tp", "profit", "comment", "magic",
 )
 _ORDER_FIELDS = (
     "symbol", "ticket", "placed_time", "time_ambiguous", "expiration", "side", "order_type", "volume", "trigger_price",
-    "price_current", "sl", "tp", "comment", "magic",
+    "stop_limit_price", "price_current", "sl", "tp", "comment", "magic",
 )
 
 
 def _compact_trade_session_items(section: Dict[str, Any], fields: tuple[str, ...]) -> list[Dict[str, Any]]:
     return [
-        {name: row[name] for name in fields if not _is_empty_trade_session_value(row.get(name))}
+        {
+            name: row.get(name) for name in fields
+            if name in ("sl", "tp") or not _is_empty_trade_session_value(row.get(name))
+        }
         for row in section.get("items") or () if isinstance(row, dict)
     ]
 
@@ -626,6 +574,8 @@ def _compact_trade_session_context_payload(payload: Dict[str, Any]) -> Dict[str,
             compact["open_positions"] = open_error
         else:
             compact["open_positions"] = _compact_trade_session_items(open_positions, _POSITION_FIELDS)
+            if open_positions.get("protection_warning"):
+                compact["protection_warning"] = open_positions["protection_warning"]
             compact["open_positions_count"] = int(open_positions.get("total_count", open_positions["count"]))
             if compact["open_positions_count"] > 0:
                 volume_units["volume"] = BROKER_VOLUME_UNIT
@@ -828,15 +778,6 @@ def trade_session_context(request: TradeSessionContextRequest) -> Dict[str, Any]
             payload["open_positions"] = _strip_nested_envelope(payload["open_positions"])
             payload["pending_orders"] = _strip_nested_envelope(payload["pending_orders"])
             payload["quote"] = _strip_nested_envelope(payload["quote"])
-            price_digits = _price_precision_from_quote(payload.get("quote"))
-            payload["open_positions"] = _round_trade_session_prices(
-                payload["open_positions"],
-                digits=price_digits,
-            )
-            payload["pending_orders"] = _round_trade_session_prices(
-                payload["pending_orders"],
-                digits=price_digits,
-            )
             if isinstance(payload["quote"], dict):
                 payload["quote"] = _normalize_nested_quote_time(
                     payload["quote"],

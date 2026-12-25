@@ -310,31 +310,6 @@ def test_trade_session_context_compacts_nested_sections_by_default() -> None:
         "time": "2023-11-14 22:13",
         "timezone": "UTC",
     }
-    open_positions = {
-        "success": True,
-        "kind": "open_positions",
-        "count": 1,
-        "items": [
-            {
-                "symbol": "EURUSD",
-                "ticket": 123456,
-                "open_time": "2023-11-14T22:13:20Z",
-                "side": "BUY",
-                "volume": 0.1,
-                "notional_account": 11004.0,
-                "entry_price": 1.1,
-                "price_current": 1.1004,
-                "sl": 1.095,
-                "tp": 1.11,
-                "swap": 0.0,
-                "profit": 4.2,
-                "net_profit": 4.2,
-                "comment": "agent-open",
-                "magic": 77,
-            }
-        ],
-    }
-
     with patch(
         "mtdata.shared.output_contract.build_runtime_timezone_meta",
         return_value=timezone_meta,
@@ -361,7 +336,7 @@ def test_trade_session_context_compacts_nested_sections_by_default() -> None:
         new=lambda symbol, detail="compact": ticker_compact,
     ), patch(
         "mtdata.core.trading.context.trade_get_open",
-        new=lambda request: open_positions,
+        new=lambda request: {"success": True, "kind": "open_positions", "count": 0, "items": []},
     ), patch(
         "mtdata.core.trading.context.trade_get_pending",
         new=lambda request: {
@@ -374,7 +349,7 @@ def test_trade_session_context_compacts_nested_sections_by_default() -> None:
     ):
         out = _raw_trade_session_context("EURUSD")
 
-    assert out["state"] == "open_position"
+    assert out["state"] == "flat"
     assert out["state_scope"] == "symbol"
     assert out["account"]["equity"] == 10010.0
     assert out["account"]["profit"] == 10.0
@@ -403,23 +378,8 @@ def test_trade_session_context_compacts_nested_sections_by_default() -> None:
     assert out["quote_quality"]["status"] == "usable"
     assert out["quote_quality"]["freshness_status"] == "live"
     assert out["quote_quality"]["freshness_is_live"] is True
-    assert out["open_positions"] == [
-        {
-            "symbol": "EURUSD",
-            "ticket": 123456,
-            "open_time": "2023-11-14T22:13:20Z",
-            "side": "BUY",
-            "volume": 0.1,
-            "entry_price": 1.1,
-            "price_current": 1.1004,
-            "sl": 1.095,
-            "tp": 1.11,
-            "profit": 4.2,
-            "comment": "agent-open",
-            "magic": 77,
-        }
-    ]
-    assert out["open_positions_count"] == 1
+    assert out["open_positions"] == []
+    assert out["open_positions_count"] == 0
     assert out["pending_orders"] == []
     assert out["pending_orders_count"] == 0
     assert "hints" not in out
@@ -614,13 +574,7 @@ def test_trade_session_context_full_detail_keeps_nested_full_payloads() -> None:
         new=lambda request: {
             "success": True,
             "count": 1,
-            "items": [
-                {
-                    "symbol": "EURUSD",
-                    "price_current": 1.1710099999999999,
-                    "Current Price": 1.1710099999999999,
-                }
-            ],
+            "items": [{"symbol": "EURUSD"}],
         },
     ):
         out = _raw_trade_session_context("EURUSD", detail="full")
@@ -638,8 +592,6 @@ def test_trade_session_context_full_detail_keeps_nested_full_payloads() -> None:
     assert "success" not in out["account"]
     assert "meta" not in out["account"]
     assert out["pending_orders"]["count"] == 1
-    assert out["pending_orders"]["items"][0]["price_current"] == 1.17101
-    assert out["pending_orders"]["items"][0]["Current Price"] == 1.17101
     assert "success" not in out["pending_orders"]
     assert "meta" not in out["pending_orders"]
     assert out["meta"]["tool"] == "trade_session_context"
@@ -699,78 +651,6 @@ def test_trade_session_context_compact_sanitizes_nested_tool_errors() -> None:
     assert out["trade_ready"]["execution_preconditions_met"] is False
     assert out["trade_ready"]["readiness_status"] == "unknown"
     assert "open_positions_unavailable" in out["trade_ready"]["blockers"]
-
-
-def test_trade_session_context_compact_keeps_order_attribution_fields() -> None:
-    with patch(
-        "mtdata.core.trading.context.trade_account_info",
-        new=lambda: {"success": True, "balance": 10000.0, "equity": 10010.0},
-    ), patch(
-        "mtdata.core.trading.context.market_ticker",
-        new=lambda symbol, detail="compact": {"success": True, "bid": 1.1, "ask": 1.1002},
-    ), patch(
-        "mtdata.core.trading.context.trade_get_open",
-        new=lambda request: {
-            "success": True,
-            "count": 1,
-            "items": [
-                {
-                    "symbol": "EURUSD",
-                    "ticket": 123,
-                    "side": "BUY",
-                    "volume": 0.1,
-                    "entry_price": 1.1,
-                    "tp": None,
-                    "comment": "open-agent",
-                    "magic": 7001,
-                }
-            ],
-        },
-    ), patch(
-        "mtdata.core.trading.context.trade_get_pending",
-        new=lambda request: {
-            "success": True,
-            "count": 1,
-            "items": [
-                {
-                    "symbol": "EURUSD",
-                    "ticket": 456,
-                    "order_type": "BUY_LIMIT",
-                    "side": "BUY",
-                    "volume": 0.1,
-                    "trigger_price": 1.095,
-                    "comment": "pending-agent",
-                    "magic": 7002,
-                }
-            ],
-        },
-    ):
-        out = _raw_trade_session_context("EURUSD")
-
-    assert out["state"] == "mixed"
-    assert out["open_positions"] == [
-        {
-            "symbol": "EURUSD",
-            "ticket": 123,
-            "side": "BUY",
-            "volume": 0.1,
-            "entry_price": 1.1,
-            "comment": "open-agent",
-            "magic": 7001,
-        }
-    ]
-    assert out["pending_orders"] == [
-        {
-            "symbol": "EURUSD",
-            "ticket": 456,
-            "order_type": "BUY_LIMIT",
-            "side": "BUY",
-            "volume": 0.1,
-            "trigger_price": 1.095,
-            "comment": "pending-agent",
-            "magic": 7002,
-        }
-    ]
 
 
 def test_trade_session_tradability_adds_session_aware_flags(monkeypatch) -> None:
