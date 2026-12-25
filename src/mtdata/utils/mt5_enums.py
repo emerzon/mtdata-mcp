@@ -18,11 +18,8 @@ _CANONICAL_ENUM_NAMES: Dict[str, Dict[int, str]] = {
         2: "SYMBOL_TRADE_EXECUTION_MARKET",
         3: "SYMBOL_TRADE_EXECUTION_EXCHANGE",
     },
-    "DEAL_TYPE_": {  # The package calls them DEAL_DIVIDEND and so on, without TYPE.
-        15: "DEAL_TYPE_DIVIDEND",
-        16: "DEAL_TYPE_DIVIDEND_FRANKED",
-        17: "DEAL_TYPE_TAX",
-    },
+    # In the package, these do not start with DEAL_TYPE_.
+    "DEAL_TYPE_": {15: "DIVIDEND", 16: "DIVIDEND_FRANKED", 17: "TAX"},
 }
 
 
