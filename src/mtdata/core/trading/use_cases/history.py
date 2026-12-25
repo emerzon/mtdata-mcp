@@ -595,8 +595,9 @@ def _exit_trigger(row: Dict[str, Any]) -> tuple[Optional[str], Optional[float], 
     entry = row.get("entry")
     if entry is not None and deal_entry_action(entry) not in {"close", "close_by", "reverse"}:
         return None, None, None
+    # The tag of MetaTrader is all of the comment (65 of 65 on a demo account). A level within a longer one is a user's text.
     comment = row.get("comment")
-    tag = _TRIGGER_TAG.search(comment) if isinstance(comment, str) else None
+    tag = _TRIGGER_TAG.fullmatch(comment.strip()) if isinstance(comment, str) else None
     named, price = (tag.group(1).upper(), float(tag.group(2))) if tag else (None, None)
     trigger = _TRIGGERS.get(mt5_enum_code(row.get("reason_code")))
     if tag and trigger in (None, "manual", "expert"):

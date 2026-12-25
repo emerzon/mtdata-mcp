@@ -2,7 +2,7 @@
 
 import pytest
 
-from tests.trading._broker import history, journal
+from tests.trading._broker import close, history, journal, place
 
 
 def test_deals_that_are_no_trades_say_what_they_are(broker):
@@ -44,6 +44,15 @@ def test_a_tag_in_the_comment_names_the_stop_unless_the_broker_does(broker, reas
     broker.deals[-1] = broker.deals[-1]._replace(comment="[sl 1.09]")
     row = history()["items"][0]
     assert (row["exit_trigger"], row.get("exit_trigger_price")) == (trigger, price)
+
+
+def test_a_level_in_the_comment_of_a_user_closes_nothing(broker):
+    """A close of a part carries the comment of the position, which can name its stop. It counted as a stop loss then."""
+    ticket = place(volume=0.3, stop_loss=1.09, comment="grid A [sl 1.09]")["position_ticket"]
+    close(ticket=ticket, volume=0.1)
+    row = history()["items"][0]
+    assert row["comment"] == "grid A [sl 1.09]"
+    assert (row["exit_trigger"], row.get("exit_trigger_price")) == ("expert", None)
 
 
 def test_the_journal_warns_about_stop_outs(broker):
