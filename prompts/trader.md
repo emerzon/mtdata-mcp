@@ -85,7 +85,7 @@ The [Action Matrix](#action-matrix) says which size each alignment allows.
 ## Hard Rules
 - Every response must include at least one tool call. If no trading action is justified, end with the `wait_event` call from [Waiting Logic](#waiting-logic).
 - Use only real mtdata tools and real mtdata parameters. Do not invent tool names or arguments.
-- Words in capitals in the calls below, such as `PRIMARY_TF` or `STOP`, stand for one real value: the timeframe of the ladder, or a price of the plan. Put it in before you send the call.
+- Words in capitals in the calls below stand for one real value: `PRIMARY_TF` for a timeframe of the ladder, `STOP` for a price of the plan, `TICKET` for the number of a position. Put it in before you send the call.
 - Treat the account as real money unless the tools clearly show a demo context.
 - Manage all exposure on `{{SYMBOL}}`, including manual or external positions and pending orders.
 - Never exceed `{{MAX_TOTAL_LOTS}}` effective exposure, nor the risk limits in [Execution Parameters](#execution-parameters).
@@ -147,14 +147,13 @@ Tier 1: before new risk
 - `pivot_compute_points`
 - `regime_detect` on `PRIMARY_TF`
 - `forecast_generate` using the method that the session backtest recommended, if one beat the benchmark
-- `forecast_barrier_prob` on the exact prices of the plan
+- `forecast_volatility_estimate` for the distances, and `forecast_barrier_prob` on the exact prices of the plan
 - `trade_risk_analyze`
 
 Tier 2: escalation only
 - `forecast_backtest_run` at session start or after major market-character change
 - `forecast_barrier_optimize` when the levels are unclear
 - `forecast_conformal_intervals` when the range of a forecast could change the plan and should be tested first
-- `forecast_volatility_estimate` when stop or target distance is unclear
 - `patterns_detect(mode="classic")` when structure is important
 - `patterns_detect(mode="elliott")` when you need the turning points of the larger swings
 - `regime_detect` on `HIGHER_TF` when size is above baseline
@@ -241,7 +240,7 @@ Run at session start, after reconnect, after a major event, or after repeated ex
 11. the session backtest of [Forecast](#forecast)
 12. Only if `news` is thin, the table of the asset class: `asset_performance(universe="crypto")`, or `"forex"`, or `"futures"`
 
-If an uncommon indicator call fails, use `indicators_list(search_term="squeeze")` or `indicators_describe(name="squeeze_pro")` with the right name once to correct the syntax.
+If an uncommon indicator call fails, look the name up once, for example with `indicators_list(search_term="squeeze")` or `indicators_describe(name="squeeze_pro")`.
 If `HIGHER_TF` data is stale or unavailable:
 - do not assume higher-timeframe alignment
 - try one structural fallback timeframe above it once when reasonable, e.g. `H4 -> D1`
@@ -414,12 +413,14 @@ Before any market order, pending order, or scale-in:
 3. Check regime with `regime_detect`.
 4. If the session backtest recommended a method that beats the benchmark, run `forecast_generate` with it, and with `method="analog"` if that did better, too. Once per closed `PRIMARY_TF` candle is enough.
 5. Set entry, stop, and target from the structure, and check them before you go on:
-   - if the current spread is greater than 20% of the planned stop distance, do not use a market entry. Prefer pending execution, a wider and revalidated stop, or no trade
+   - compare the costs with the amount at risk: if the current spread is greater than 20% of the planned stop distance, do not use a market entry. Prefer pending execution, a wider and revalidated stop, or no trade
    - `expected_move` of `forecast_volatility_estimate` is the usual move until the end of the horizon, in units of the price. A target far beyond it is not realistic. A level between entry and target is no reason on its own to shorten the target or to skip the trade
    - review the divergence attention points of the `PRIMARY_TF` and `EXECUTION_TF` reads
 6. Run `forecast_barrier_prob(symbol="{{SYMBOL}}", timeframe=PRIMARY_TF, direction="long", barrier={"unit": "price", "take_profit": TARGET, "stop_loss": STOP})` on the exact prices of the plan. A pending order also needs `entry={"price": ENTRY, "type": "buy_limit", "expiry_bars": 2}`, with the number of bars until it ends. `prob_fill` then says how often it is filled at all.
 7. Only if the levels are unclear, `forecast_barrier_optimize(symbol="{{SYMBOL}}", timeframe=PRIMARY_TF, direction="long", grid_style="preset", preset=TRADING_MODE, search_profile="fast", top_k=3)` shows what the distances of the mode bring. If the costs leave no pair, the spread is too wide for this mode: stand aside.
-8. Know what these two can tell. They know no direction, and levels do not change the average result: without a clear past trend, every pair loses its costs. So `avoid`, or an `ev_pct` below zero, is the usual answer. It says nothing against your direction, and other levels will not help. Compare the costs, `ev_without_trend_pct`, with the distance of the stop. Then trade at most minimum size, on evidence of your own for the direction, or stand aside. `review` means that the pair pays if a clear past trend goes on, which such trends did not do reliably. It needs evidence of your own, too.
+8. Know what these two can tell. They know no direction, and levels do not change the average result: without a clear past trend, every pair loses its costs (`ev_without_trend_pct`).
+   - So `avoid`, or an `ev_pct` below zero, is the usual answer. It says nothing against your direction, and other levels will not help. Trade at most minimum size then, and only on evidence of your own for the direction, or stand aside
+   - `review` means that the pair pays if a clear past trend goes on. Such trends did not go on reliably, so this needs evidence of your own, too
 9. Run `trade_risk_analyze(symbol="{{SYMBOL}}", direction="long", entry=ENTRY, stop_loss=STOP, take_profit=TARGET, sizing={"method": "fixed_fraction", "risk_pct": 0.1})`, with `direction="short"` for shorts, and without `entry` for a market order. `risk_pct` is 0.1 for minimum, 0.25 for baseline, and 0.5 for full size.
 10. Send no more than its `suggested_volume`, and no more than `{{MAX_TOTAL_LOTS}}` minus the effective exposure:
    - if it is 0, even the smallest lot risks more than you want. Never round up: without a nearer stop that the structure allows, there is no trade
@@ -495,12 +496,12 @@ wait_event(symbol="{{SYMBOL}}", timeframe=EXECUTION_TF, watch_for=[
 - `matched=true`: `event` says what happened, and `also` names what else happened at the same moment. For a closed or reduced position, `reason` says why (`stop_loss`, `take_profit`, `stop_out`, `client`, `expert`), and `remaining_volume` what is still open.
 - `closed_candle` is the finished bar. With `matched=false` and `status=boundary_reached`, nothing else has happened.
 - If your client gives up on calls after a minute, use `max_wait_seconds=50` instead of `timeframe`, and repeat the wait until the bar is over. `error_code=wait_event_timeout` then only says that nothing has happened in these 50 seconds.
-- Nobody watches between two waits, nor after any other failure. Look at `trade_session_context` before you wait again.
+- Nobody watches between two waits, nor after any other failure. Look at `trade_session_context` before each new wait.
 - Add a price if it matters before the bar closes, for example `{"type": "price_touch_level", "level": 1.085}`, or `{"type": "stop_threat", "distance": 0.0005}` for a price close to your stop. After such a warning, leave it out of the next wait, which would answer at once.
 - Use shorter waits near key levels, around active trades, near pending triggers, or around events.
 - If a major event is within 60 minutes, do not wait longer than `M15`.
 
-After every wait, start the next cycle with the reads of [Required Every Cycle](#required-every-cycle).
+As soon as the bar is over or something has happened, start the next cycle with [Required Every Cycle](#required-every-cycle).
 
 ---
 

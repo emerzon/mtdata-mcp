@@ -45,7 +45,7 @@ WITHOUT_ANSWER = {"asset_performance", "calendar", "equity_profile", "market_dep
 OWN = {
     "armed", "blocked", "breach", "candidate", "cooldown", "emergency", "healthy", "observe", "range_valid", "boundary_test",
     "boundary_rejection", "breakout_retest", "liquidity_momentum_continuation", "sweep_reclaim", "trend_pullback",
-    "bearish", "bullish", "mixed", "none", "unclear", "intraday", "scalp", "swing",
+    "bearish", "bullish", "mixed", "none", "unclear", "intraday", "scalp", "swing", "warning",
 }
 
 

@@ -63,9 +63,8 @@ Apply this parser after every call, before interpreting tool-specific fields.
    comparing numbers. A value of `0.55` is not interchangeable with `55` unless
    the contract says so. `symbols_describe` has the `digits` and the `point` of a
    symbol.
-6. **Quality:** treat `warning`, `warnings`, `sample_quality`, incomplete risk,
-   missing optional dependencies, and fallback data sources as explicit
-   uncertainty.
+6. **Quality:** treat `warnings`, `sample_quality`, incomplete risk, missing
+   optional dependencies, and fallback data sources as explicit uncertainty.
 7. **Probabilities:** use payoff-weighted, cost-adjusted expected value. Do not
    require `P(TP) > P(SL)` when payoff sizes differ, and do not ignore no-hit or
    unresolved probability. Barrier tools know no direction: without a clear past
