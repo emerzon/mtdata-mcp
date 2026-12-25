@@ -217,11 +217,11 @@ is the baseline risk warning for leveraged short-horizon operation.
   then use history if the broker outcome is still unclear.
 - Do first what `remediation` says. `partially_filled` means that a smaller
   position is open: manage it, and do not send the full volume again. After
-  `order_queued` or `order_send_ambiguous` the order may still be filled: wait
-  for `order_filled` with its `order_ticket`. After
-  `protection_not_applied`, `protection_not_verified`, `position_levels_lost`, or
-  `opened_instead_of_reduced`, make sure at once that the position has its stop, or
-  is closed.
+  `order_queued`, wait for `order_filled` with the number in `order` as
+  `order_ticket`. After `order_send_ambiguous` the order may still be filled, too.
+  After `protection_not_applied`, `protection_not_verified`,
+  `position_levels_lost`, or `opened_instead_of_reduced`, make sure at once that
+  the position has its stop, or is closed.
 - `trade_modify` shows the old and the new value of everything that changes. The
   warnings `stop_widened` and `stop_removed` mean that more can be lost than
   before. After a live change, `verification_status=pending` means accepted but
@@ -237,9 +237,11 @@ is the baseline risk warning for leveraged short-horizon operation.
   the rest. `result` says what became of each ticket: `closed` leaves nothing of
   it open, and `reduced` the rest that you wanted to keep. After `partly_closed`
   more is open than you wanted: manage it. After `unknown` or `queued` the request
-  may still be carried out. If you close without a ticket, the warnings
-  `opened_meanwhile` and `orders_still_waiting` name what is open or waiting
-  still. To be flat, use `target=all_exposure`.
+  may still be carried out. After `already_closed`, `closed_by` names what was
+  faster, such as `stop_loss`.
+- A close without a ticket warns with `opened_meanwhile` and
+  `orders_still_waiting` of what is open or waiting still. To be flat, use
+  `target=all_exposure`. Only this one goes on to the end if the call is cancelled.
 - Without `magic`, a bulk close also takes positions of other programs and of
   people. `by_magic` in the preview lists them.
 - `ticket_changed` names the new ticket of a position. After a reversal it has

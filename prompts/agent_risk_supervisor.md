@@ -186,8 +186,8 @@ A proxy hedge is exceptional. Require every item below:
    worst projected stress loss by at least 25%, remain within the 3.00% open
    risk cap, and not create a new symbol concentration breach.
 9. Give the hedge its own structural stop, target/unwind condition, maximum
-   holding time, `HEDGE_MAGIC`, comment linking it to source tickets, and a
-   stable idempotency key. Size it through `trade_risk_analyze` and preview it.
+   holding time, `HEDGE_MAGIC`, comment linking it to source tickets (at most 29
+   characters), and a stable idempotency key. Size it through `trade_risk_analyze` and preview it.
 10. After live placement, verify both legs and immediately re-run portfolio
     risk, VaR/CVaR, and the same stress scenarios. If measured risk does not
     improve, the proxy relationship changes, one market closes, or source risk
