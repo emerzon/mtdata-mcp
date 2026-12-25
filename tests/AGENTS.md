@@ -1,6 +1,6 @@
 # tests/ — Test Suite
 
-~490 `test_*.py` files, hybrid pytest/unittest.TestCase. GitHub Actions runs `python -m pytest tests` on Windows (plus a separate foundation-smoke job). No pytest.ini — all config in `conftest.py`.
+~620 `test_*.py` files, hybrid pytest/unittest.TestCase. GitHub Actions runs `python -m pytest tests` on Windows (plus a separate foundation-smoke job). No pytest.ini — all config in `conftest.py`.
 
 ## NAMING CONVENTIONS
 
@@ -68,7 +68,7 @@ Large modules use subdirectories for organization:
 
 ## CONFTEST FIXTURES
 
-`conftest.py` (279 lines) handles critical test infrastructure:
+`conftest.py` (278 lines) handles critical test infrastructure:
 
 - **`sys.modules` stubbing**: Injects `MagicMock` for `MetaTrader5` into `sys.modules` at import time so tests run without a real MT5 terminal.
 - **`mt5_module` fixture**: Per-test MT5 stub with automatic cleanup.

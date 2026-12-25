@@ -16,13 +16,13 @@ Exported from `__init__.py`:
 | File | Lines | Purpose |
 |------|-------|---------|
 | `__init__.py` | 31 | Public API exports (see above) |
-| `classic.py` | 100 | Chart patterns: runs the detectors of `classic_impl/` on the latest bars, or on every bar of the past |
+| `classic.py` | 107 | Chart patterns: runs the detectors of `classic_impl/` on the latest bars, or on every bar of the past |
 | `elliott.py` | — | Elliott wave counts on the shared swings |
-| `candlestick.py` | 113 | Candlestick patterns, as pandas-ta-classic finds them |
+| `candlestick.py` | 115 | Candlestick patterns, as pandas-ta-classic finds them |
 | `ensemble.py` | — | One row for a chart pattern that several engines or swing sizes found |
 | `fractal.py` | — | Fractal highs and lows, by the rule of MetaTrader's indicator |
 | `harmonic.py` | — | Harmonic patterns on the shared swings |
-| `common.py` | 243 | Shared pattern types and helpers. `find_swings` is the one search for turning points |
+| `common.py` | 224 | Shared pattern types and helpers. `find_swings` is the one search for turning points |
 
 ### classic_impl/ — Pattern Algorithms
 

@@ -15,7 +15,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `diagnostics.py` | — | Time-series diagnostics tools |
 | `denoise.py` | — | Denoising catalog tools |
 | `trading/` | — | Trading tool entry points |
-| `patterns.py` | 1159 | Pattern detection tools |
+| `patterns.py` | 134 | Pattern detection tools |
 | `regime/` | — | Regime detection: `api.py` (MCP entry), `detect.py` (method bodies), `ensemble.py`, `summarize.py`, `payload.py`, `smoothing.py` |
 | `temporal.py` | 1915 | Temporal/seasonal analysis tools |
 | `causal/` | — | Causal analysis tools (discover, correlation, cross, cointegration) |
@@ -74,7 +74,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `report/utils.py` | 1497 | Report helper functions |
 | `report/shared.py` | 39 | Shared report types |
 | `report/requests.py` | 296 | Report request models |
-| `report_templates/` | 9 files | Template implementations (basic.py = 1092 lines) |
+| `report_templates/` | 9 files | Template implementations (basic.py = 944 lines) |
 
 ### Server, CLI, Web API
 
