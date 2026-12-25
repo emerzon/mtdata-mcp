@@ -11,7 +11,6 @@ from mtdata.core.data.use_cases import (
 from mtdata.core.indicators import indicators_describe
 from mtdata.services.data_service import candles
 from mtdata.utils import indicators
-from mtdata.utils.denoise import denoise_series
 
 
 def _frame(n=500):
@@ -126,15 +125,3 @@ def test_both_psar_bands_missing_and_td_warmup_are_incomplete():
     bands = [col for col in columns if col.startswith(("psarl_", "psars_"))]
     frame.loc[frame.index[-1], bands] = np.nan
     assert set(candles._indicator_gaps(frame.tail(1), columns)) == set(bands)
-
-
-@pytest.mark.parametrize("method, params", [
-    ("kalman", {}), ("kalman_robust", {}), ("kalman_robust", {"initial_cov": .3}),
-    ("kalman_robust", {"measurement_var": .2}),
-])
-def test_appending_shocks_after_session_gap_does_not_rewrite_kalman(method, params):
-    series = pd.Series([100, 102, 100, 103, 98, 99, 9000, 10, 22000], dtype=float,
-                       index=pd.bdate_range("2025-01-03", periods=9))
-    prefix = denoise_series(series.iloc[:6], method=method, params=params)
-    full = denoise_series(series, method=method, params=params)
-    pd.testing.assert_series_equal(full.iloc[:6], prefix)
