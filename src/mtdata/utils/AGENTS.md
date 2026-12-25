@@ -22,7 +22,7 @@ Shared numerical and formatting helpers imported by `core/`, `forecast/`, `patte
 | `barriers.py` | — | Barrier calculation helpers |
 | `market_metadata.py` | — | Market metadata helpers |
 | `symbol.py` | — | Symbol normalization/lookup |
-| `ohlcv.py` | — | Cleaning of bars, and the one choice between traded and tick volume |
+| `ohlcv.py` | — | Cleaning of bars, `undo_splits` for stocks, and the one choice between traded and tick volume |
 | `utils.py` | — | General-purpose helpers, and the one reader of dates: "Dec 4" and "last week" are whole periods, "2 days ago" is a moment |
 | `__init__.py` | — | Package init (docstring only) |
 

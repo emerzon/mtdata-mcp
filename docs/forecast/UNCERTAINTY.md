@@ -49,7 +49,7 @@ It is built from how much the price moved lately, for every method alike:
   hours, the range looks at four weeks of bars (two weeks on M1), even if the method learns from
   fewer. If there is less than a week, a warning says that the range ignores the time of day.
 - Large moves are more frequent than in a bell curve, and the range allows for that.
-- A single extreme move, such as a stock split, counts only in part. If it matters, a warning
+- A single extreme move, such as a wrong price, counts only in part. If it matters, a warning
   names it.
 - A live forecast starts at the present price. Its first range covers the rest of the running bar, and
   the move of that bar so far counts like the other recent moves.

@@ -28,6 +28,7 @@ from ...shared.constants import (
     TIMEFRAME_SECONDS,
 )
 from ...shared.schema import DenoiseSpec, IndicatorSpec, SimplifySpec, TimeframeLiteral
+from ...shared.symbol_catalog import _symbol_category
 from ...shared.validators import invalid_timeframe_error
 from ...utils.bar_completion import (
     _drop_incomplete_tail_frame as _drop_incomplete_tail_df,
@@ -114,7 +115,12 @@ from ...utils.mt5 import (
 from ...utils.mt5 import (
     symbol_price_point as _symbol_price_point,
 )
-from ...utils.ohlcv import select_bar_volume, validate_and_clean_ohlcv_frame
+from ...utils.ohlcv import (
+    rescale,
+    select_bar_volume,
+    undo_splits,
+    validate_and_clean_ohlcv_frame,
+)
 from ...utils.quote import tick_epoch
 from ...utils.simplify import _normalize_simplify_spec, _simplify_dataframe_rows_ext
 from ...utils.time import (
@@ -1564,7 +1570,12 @@ def history_with_warmup(
         [*earlier.attrs.get(name, ()), *frame.attrs.get(name, ())] for name in ("warnings", "invalid_candle_epochs")
     )
     earlier, attrs = earlier[earlier["time"] < first], frame.attrs
-    joined = pd.concat([earlier, frame], ignore_index=True)
+    if (factor := attrs.get("split_factor")) is None:  # Only stocks have one.
+        joined = pd.concat([earlier, frame], ignore_index=True)
+    else:
+        # A split can also lie between the two parts.
+        joined, _, splits = undo_splits(pd.concat([rescale(earlier, factor), frame], ignore_index=True))
+        notes += splits
     joined.attrs = {
         **attrs, "warnings": list(dict.fromkeys(notes)), "invalid_candle_epochs": tuple(dict.fromkeys(rejected)),
     }
@@ -1729,6 +1740,11 @@ def fetch_history_frame(  # noqa: C901
     elif oldest_only:
         df = df.iloc[:requested_count]
     df = df.reset_index(drop=True)
+    if _symbol_category(info or info_before) in ("stocks", "etfs"):
+        attrs = df.attrs
+        df, split_factor, splits = undo_splits(df)
+        df.attrs = {**attrs, "split_factor": split_factor}
+        history_warnings += splits
 
     # Retain evidence of rejected bars within the requested observation window.
     # A normal gap in trading hours is not evidence of a dropped observation.

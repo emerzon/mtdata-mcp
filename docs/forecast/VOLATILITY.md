@@ -207,12 +207,12 @@ which measures with short bars but forecasts bars of the timeframe that you aske
 Every return between neighbouring bars counts, including the jump over a night, a
 weekend or a missing bar. Such jumps are part of the risk, so they are not left out.
 
-Extreme moves count only in part. They may be a stock split that the broker has not removed
-from its history, or a wrong price, and would otherwise raise forecasts for months. A bar
-that contains a night or a weekend, as every D1 bar does, counts with at most about nine
-times its usual size. Inside a session, the limit is 17 times, because news can move prices
-that much. If an extreme move would have made this forecast at least a quarter higher,
-`warnings` names the move and its time.
+Extreme moves count only in part. They may be a wrong price or a small
+[stock split](../LIMITATIONS.md#operational-limits), and would otherwise raise forecasts for
+months. A bar that contains a night or a weekend, as every D1 bar does, counts with at most
+about nine times its usual size. Inside a session, the limit is 17 times, because news can
+move prices that much. If an extreme move would have made this forecast at least a quarter
+higher, `warnings` names the move and its time.
 
 ### The time of day
 
