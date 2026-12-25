@@ -443,6 +443,9 @@ def apply_denoise(
     handler = get_filter(method)
 
     _validate_denoise_columns(df, cols, suffix, keep_original)
+    if "real_volume" in cols:
+        # Smoothed, a traded volume that has ended is never zero again. So the raw bars decide whether it counts.
+        df.attrs["traded_volume_unknown"] = select_ohlcv_volume(df)[0] != "real_volume"
     # Replace entire columns on a shallow copy. A later failure must not
     # expose a mixture of filtered and raw columns to the caller.
     staged = df.copy(deep=False)

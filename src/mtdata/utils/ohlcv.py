@@ -87,6 +87,8 @@ def select_ohlcv_volume(frame: pd.DataFrame) -> tuple[str | None, pd.Series | No
     sources = ("real_volume", "volume", "tick_volume")
     if frame.attrs.get("volume_source") == "tick_volume" and "tick_volume" in frame:
         sources = ("real_volume", "tick_volume")
+    if frame.attrs.get("traded_volume_unknown"):
+        sources = sources[1:]
     return select_bar_volume(frame, sources)
 
 

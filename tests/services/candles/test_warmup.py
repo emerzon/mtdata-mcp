@@ -125,6 +125,18 @@ def test_old_bars_with_traded_volume_do_not_decide_for_the_new_ones(market, old_
     assert "indicator_volume_source" not in market.ask("BTCUSD", "D1", limit=5, indicators="rsi(14)")
 
 
+@pytest.mark.parametrize("keep", [True, False])
+def test_a_smoothed_volume_does_not_revive_what_has_ended(market, keep):
+    """A smoothed traded volume is never zero again, so it seemed to go on, and obv stood still."""
+    market = market()
+    bars = market.load("BTCUSD", "D1", 400)
+    request = {"limit": 350, "indicators": "obv", "denoise": {"method": "ema", "columns": "all", "keep_original": keep}}
+    bars["real_volume"][:60] = 5000
+    assert market.ask("BTCUSD", "D1", **request)["indicator_volume_source"] == "volume"  # the smoothed tick volume
+    bars["real_volume"] = 5000
+    assert market.ask("BTCUSD", "D1", **request)["indicator_volume_source"] == "real_volume"
+
+
 def test_running_totals_say_that_their_level_depends_on_the_request(market):
     """The newest obv was 12479 with limit=5 and -124022 with limit=1000, without a word about it."""
     market = market()
