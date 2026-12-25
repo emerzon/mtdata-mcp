@@ -126,8 +126,6 @@ class TestFitHmmFallback:
         assert K == 2, f"Expected K=2 for 2-regime data, got {K}"
         # States should have different volatilities
         assert sigma[0] != sigma[1]
-        # Lower-mean state should have smaller sigma (ascending mean order)
-        # (not guaranteed, but the two should be materially different)
         ratio = max(sigma) / min(sigma)
         assert ratio > 2, f"Sigma ratio {ratio} too low for distinct regimes"
 
@@ -201,6 +199,20 @@ class TestFitHmmFallback:
         )
 
 
+    @pytest.mark.parametrize("seed", [2, 3, 4, 6])
+    def test_phases_are_found_that_differ_only_in_volatility(self, seed):
+        """A start with different means ended with one state on these markets."""
+        rng = np.random.default_rng(seed)
+        busy = np.zeros(800, dtype=int)
+        for bar in range(1, len(busy)):
+            stays = 0.95 if busy[bar - 1] else 0.98
+            busy[bar] = busy[bar - 1] if rng.random() < stays else 1 - busy[bar - 1]
+        fit = fit_gaussian_hmm_1d(rng.normal(0, np.array([0.007, 0.012])[busy]), n_states=2)
+
+        # The calm state comes first, whatever the means are.
+        np.testing.assert_allclose(fit["sigma"], [0.007, 0.012], rtol=0.15)
+        assert np.mean(np.argmax(fit["smoothed_probabilities"], axis=1) == busy) > 0.8
+
     @pytest.mark.parametrize("persistence, live, afterwards", [(0.95, 0.9, 0.94), (0.8, 0.81, 0.84)])
     def test_the_phases_of_a_known_market_are_found(self, persistence, live, afterwards):
         """With the true parameters, 91% and 82% of the bars can be told live."""
@@ -211,11 +223,10 @@ class TestFitHmmFallback:
         fit = fit_gaussian_hmm_1d(rng.normal(0, np.where(busy == 1, 0.004, 0.001)), n_states=3)
 
         assert fit["fitted_n_states"] == 2
-        order = np.argsort(fit["sigma"])
-        np.testing.assert_allclose(fit["sigma"][order], [0.001, 0.004], rtol=0.06)
+        np.testing.assert_allclose(fit["sigma"], [0.001, 0.004], rtol=0.06)
         np.testing.assert_allclose(np.diag(fit["trans"]), persistence, atol=0.03)
         for kind, least in (("filtered", live), ("smoothed", afterwards)):
-            found = np.argmax(fit[f"{kind}_probabilities"][:, order], axis=1)
+            found = np.argmax(fit[f"{kind}_probabilities"], axis=1)
             assert np.mean(found == busy) > least
 
     def test_a_single_jump_is_no_phase_of_its_own(self):

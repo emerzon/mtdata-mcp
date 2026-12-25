@@ -290,8 +290,28 @@ def _is_hmm_degenerate(sigma: np.ndarray, transitions: np.ndarray, occupancy: np
     return bool(rare and np.diag(transitions).max() > _DEGEN_COMBINED_SELF_TRANS)
 
 
+def _starting_points(z: np.ndarray, states: int) -> Tuple[np.ndarray, np.ndarray]:
+    """Two guesses for the fit: states with different means, and states with different volatilities that last.
+
+    The steps of the fit end at the nearest solution. On 45 windows of 1,000 daily bars, the second guess led to a
+    clearly better one in 36% with two states and in 56% with three, and to a worse one in 2 and 4%.
+    """
+    level, variance = z.mean(), np.var(z)
+    # Quantiles as means need no k-means, which can hang in worker threads on Windows.
+    means = np.quantile(z, np.linspace(0.0, 1.0, states + 2)[1:-1])
+    reach = 2.5 if states == 2 else 4.0
+    stays = np.full((states, states), 0.05 / (states - 1))
+    np.fill_diagonal(stays, 0.95)
+    return (
+        np.concatenate([np.full(states * (states - 1), 1 / states), means, np.full(states, variance)]),
+        np.concatenate([
+            stays[:-1].ravel(), np.full(states, level), variance * np.geomspace(1 / reach, reach, states),
+        ]),
+    )
+
+
 def _fit_switching_states(z: np.ndarray, states: int, iterations: int) -> Optional[Dict[str, Any]]:
-    """Fit states with a mean and a volatility of their own. None if one holds so few bars that it has no volatility."""
+    """Fit states with a mean and a volatility of their own. None if one of them would hold next to no bars."""
     if states == 1:
         spread = float(np.std(z)) or 1.0
         every_bar = np.ones((len(z), 1))
@@ -302,25 +322,29 @@ def _fit_switching_states(z: np.ndarray, states: int, iterations: int) -> Option
         }
     from statsmodels.tsa.regime_switching.markov_regression import MarkovRegression
 
-    # Quantiles as starting means need no k-means, which can hang in worker threads on Windows.
-    means = np.quantile(z, np.linspace(0.0, 1.0, states + 2)[1:-1])
-    start = np.concatenate([np.full(states * (states - 1), 1 / states), means, np.full(states, np.var(z))])
+    best = None
     model = MarkovRegression(z, k_regimes=states, switching_variance=True)
-    with warnings.catch_warnings(), np.errstate(all="ignore"):
-        warnings.simplefilter("ignore")
-        try:
-            # Baum-Welch steps only. The optimizer that could follow takes up to 15 times as long and gains little.
-            fit = model.fit(start, em_iter=iterations, maxiter=0, cov_type="none", disp=False)
-        except (np.linalg.LinAlgError, RuntimeError):
-            return None
-    levels, variances = np.split(np.asarray(fit.params)[-2 * states:], 2)
-    if not np.isfinite(fit.params).all() or not np.isfinite(fit.llf) or variances.min() <= 0:
-        return None
-    return {
-        "mu": levels, "sigma": np.sqrt(variances), "trans": fit.regime_transition[:, :, 0].T,
-        "start_prob": fit.initial_probabilities, "filtered": fit.filtered_marginal_probabilities,
-        "smoothed": fit.smoothed_marginal_probabilities, "log_likelihood": float(fit.llf),
-    }
+    for start in _starting_points(z, states):
+        with warnings.catch_warnings(), np.errstate(all="ignore"):
+            warnings.simplefilter("ignore")
+            try:
+                # Baum-Welch steps only. The optimizer that could follow takes up to 15 times as long and gains little.
+                fit = model.fit(start, em_iter=iterations, maxiter=0, cov_type="none", disp=False)
+            except (np.linalg.LinAlgError, RuntimeError):
+                continue
+        levels, variances = np.split(np.asarray(fit.params)[-2 * states:], 2)
+        if not np.isfinite(fit.params).all() or not np.isfinite(fit.llf) or variances.min() <= 0:
+            continue
+        found = {
+            "mu": levels, "sigma": np.sqrt(variances), "trans": fit.regime_transition[:, :, 0].T,
+            "start_prob": fit.initial_probabilities, "filtered": fit.filtered_marginal_probabilities,
+            "smoothed": fit.smoothed_marginal_probabilities, "log_likelihood": float(fit.llf),
+        }
+        if _is_hmm_degenerate(found["sigma"], found["trans"], found["smoothed"].sum(axis=0), len(z)):
+            continue
+        if best is None or found["log_likelihood"] > best["log_likelihood"]:
+            best = found
+    return best
 
 
 def fit_gaussian_hmm_1d(x: np.ndarray, n_states: int = 2, max_iter: int = 80) -> Dict[str, Any]:
@@ -328,8 +352,7 @@ def fit_gaussian_hmm_1d(x: np.ndarray, n_states: int = 2, max_iter: int = 80) ->
 
     The filtered ones know the bars up to each bar, the smoothed ones know all.
     Returns are standardized before fitting, so their unit does not matter.
-    Non-degenerate candidate state counts are compared by BIC, allowing
-    unsupported extra states to fall back.
+    ``n_states`` is a maximum: BIC decides whether fewer states describe the returns as well.
     """
     x = np.asarray(x, dtype=float)
     x = x[np.isfinite(x)]
@@ -341,14 +364,14 @@ def fit_gaussian_hmm_1d(x: np.ndarray, n_states: int = 2, max_iter: int = 80) ->
     candidates = []
     for states in range(1, requested + 1):
         fit = _fit_switching_states(x / scale, states, int(max_iter))
-        if fit is None or _is_hmm_degenerate(fit["sigma"], fit["trans"], fit["smoothed"].sum(axis=0), bars):
+        if fit is None:
             continue
         parameters = states * states + 2 * states - 1
         candidates.append((parameters * np.log(bars) - 2.0 * fit["log_likelihood"], states, fit))
     _, fitted, fit = min(candidates, key=lambda item: item[:2])
 
-    # Keep stable state ordering (ascending mean).
-    order = np.argsort(fit["mu"])
+    # The calmest state comes first. The means are mostly noise, so an order by them would change from bar to bar.
+    order = np.argsort(fit["sigma"])
     filtered, smoothed = fit["filtered"][:, order], fit["smoothed"][:, order]
     return {
         "mu": fit["mu"][order] * scale,
