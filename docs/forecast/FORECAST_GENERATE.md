@@ -134,8 +134,8 @@ Prices and returns get their range from recent volatility, whatever the method. 
 how to read the range and how well it holds.
 
 `direction` is `bullish` or `bearish` only if the whole range at the last bar lies above or below
-the price that the forecast starts from. [The usual range never does](UNCERTAINTY.md#direction), so
-only methods with a range of their own can name a direction. Moves smaller than usual for the
+the price that the forecast starts from. [The usual 90% range never does](UNCERTAINTY.md#direction),
+so only methods with a range of their own can name a direction. Moves smaller than usual for the
 horizon, or below 0.05%, are neutral.
 
 Some methods, such as `mlf_rf` and `sf_autoarima`, train a model first. That mostly takes less

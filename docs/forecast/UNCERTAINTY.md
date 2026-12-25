@@ -53,7 +53,7 @@ It is built from how much the price moved lately, for every method alike:
   names it.
 - A live forecast starts at the present price. Its first range covers the rest of the running bar, and
   the move of that bar so far counts like the other recent moves.
-- A forecast far from the last price gets a wider range, because it claims more.
+- A forecast far from the price that it starts from gets a wider range, because it claims more.
 
 Many methods come with a range of their own. We compared them on past prices of 15 markets
 from M15 to D1, and none was as good. Those of the ARIMA and theta models were 13% and 23%
@@ -100,13 +100,17 @@ price had been there before in 12% of the cases.
 ### Direction
 
 `forecast_generate` calls a forecast bullish or bearish only if the whole range at the last
-bar lies above or below the last price. Otherwise `direction_actionable` is `false`.
+bar lies above or below the price that the forecast starts from. Otherwise `direction_actionable`
+is `false`.
 
-With the usual range from recent volatility, that never happens. A forecast far from the last
-price is less certain, so its range grows with it and still contains the last price. Only methods
+With the usual 90% range from recent volatility, that never happens. A forecast far from that price
+is less certain, so its range grows with it and still contains the price. Only methods
 [with a range of their own](#when-a-range-comes-from-the-method-itself), such as `analog`, can
 confirm a direction. So do not wait for one: in tests on 15 markets, no method forecast prices
 better than simply repeating the last one. A flat line with a good range is an honest answer.
+
+A narrow range can leave the price behind, but that tells you nothing. With `--ci-alpha 0.5`,
+`seasonal_naive` named a direction in 371 of 900 forecasts, and half of them were wrong.
 
 ---
 

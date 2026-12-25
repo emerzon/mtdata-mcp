@@ -191,7 +191,7 @@ above. See [Test a forecast method](forecast/BACKTESTING.md).
 ## 9) Trade Plans (Examples)
 
 Plan A – Breakout with pullback filter
-- Gates: regime in {trend}, cp_prob<0.6, price>EMA(20)>EMA(50), forecast range at the last bar above the last price; assess the pivot separately.
+- Gates: regime in {trend}, cp_prob<0.6, price>EMA(20)>EMA(50), target not far outside the forecast range; assess the pivot separately.
 - Targets: TP=0.40%, SL=0.80% (from optimizer); time stop at 12 bars.
 - Size: fixed-fraction entry-to-stop risk sized by `trade_risk_analyze`, within account caps; use HAR-RV and portfolio VaR as additional context.
 
@@ -215,7 +215,7 @@ Plan B – Mean‑reversion in range regime (reduced size)
 1) Filter: regime & cp_prob gates.
 2) Calibrate risk with HAR‑RV; set budget.
 3) Denoise + quick TI context (EMA/RSI/MACD).
-4) Forecast with a tested range; gate by the range.
+4) Forecast with a tested range; compare your target with it.
 5) Search for TP/SL levels; check the odds on past prices.
 6) (Optional) Label history with triple‑barrier; tune thresholds.
 7) Preview with fixed-fraction sizing, account risk caps, a time stop, and costs.
