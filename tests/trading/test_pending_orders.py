@@ -1,5 +1,7 @@
 """Pending orders of trade_place: entry prices, levels and when they end."""
 
+from datetime import datetime, timezone
+
 import pytest
 
 from tests.trading._broker import Broker, codes, modify, place, preview
@@ -130,9 +132,10 @@ def test_a_broker_that_ends_orders_with_a_date_gets_the_date_as_written(monkeypa
     answer = place(**WAITING, expiration="2026-12-31")
     assert answer["expiration_broker_time"] == "2026-12-31T23:59:59+02:00"
     assert answer["expiration_resolved_utc"] == "2026-12-31T21:59:59Z"
-    ends = broker.sent[0]["expiration"]
     assert modify(answer["order"], price=1.091)["success"] is True
-    assert (broker.sent[1]["type_time"], broker.sent[1]["expiration"]) == (broker.ORDER_TIME_SPECIFIED_DAY, ends)
+    assert {request["type_time"] for request in broker.sent} == {broker.ORDER_TIME_SPECIFIED_DAY}
+    # The broker keeps only the date, so a change sends the start of that day.
+    assert {str(datetime.fromtimestamp(request["expiration"], timezone.utc).date()) for request in broker.sent} == {"2026-12-31"}
 
 
 def test_a_day_that_is_over_at_the_broker_is_refused(monkeypatch):

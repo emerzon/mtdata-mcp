@@ -220,14 +220,14 @@ def test_a_stop_that_is_hit_at_once_is_no_failure(broker):
     """After 4.7 seconds the answer was AUTO-CLOSE FAILED, although the stop had done its work."""
     def hit(request):
         done = broker.execute(request)
-        broker.hit_stop(done.order)
+        broker.hit_stop(done.order, 1.0948)
         return done
 
     broker.replies = [hit]
     start = broker.now
     answer = place(**LEVELS)
     assert (answer["success"], answer["protection_status"]) == (True, "position_closed_already")
-    assert messages(answer, "position_closed_already") == ["The position was closed again at 1.095 by its stop loss."]
+    assert messages(answer, "position_closed_already") == ["The position was closed again at 1.0948 by its stop loss."]
     assert broker.now == start and len(broker.sent) == 1
 
 

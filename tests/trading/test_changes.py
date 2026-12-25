@@ -141,15 +141,16 @@ def test_the_price_of_an_order_stays_if_only_its_stop_changes(monkeypatch):
     )
 
 
-ENDS = 1798337258  # 2026-12-27 02:07:38 UTC
+ENDS = 1798337220  # 2026-12-27 02:07 UTC. Brokers know only full minutes.
 
 
 @pytest.mark.parametrize("kind, ends, shown", [
-    ("GTC", 0, "GTC"), ("DAY", 0, "DAY"), ("SPECIFIED", ENDS, "2026-12-27T02:07:38Z"),
-    ("SPECIFIED_DAY", ENDS, "2026-12-27T02:07:38Z"),
+    ("GTC", 0, "GTC"), ("DAY", 0, "DAY"), ("SPECIFIED", ENDS, "2026-12-27T02:07:00Z"),
+    ("SPECIFIED_DAY", ENDS, "2026-12-27T02:07:00Z"),
 ])
 def test_the_end_of_an_order_stays_whatever_its_kind_is(broker, kind, ends, shown):
     """The date was left out for orders that end with a day, so a broker refused every change of them."""
+    broker.cuts_ends = "DAY" not in kind  # K1: a real broker stores the start of the day, and that is shown as the end.
     ticket, code = order(broker), getattr(broker, f"ORDER_TIME_{kind}")
     broker.orders[0] = broker.orders[0]._replace(type_time=code, time_expiration=ends)
     answer = modify(ticket, price=1.091)
@@ -171,6 +172,7 @@ def test_a_new_end_is_shown_as_a_time(broker):
 def test_a_new_end_follows_the_rules_of_a_new_order(monkeypatch):
     """A broker that ends orders with a date refused every new end, because it got a time."""
     broker = Broker().add(expiration_mode=8).install(monkeypatch)
+    broker.cuts_ends = False  # K1: a real broker stores the start of the day, and that is shown as the end.
     ticket = order(broker, expiration="2026-12-28")
     answer = modify(ticket, expiration="2026-12-30")
     assert (broker.sent[0]["type_time"], answer["success"]) == (broker.ORDER_TIME_SPECIFIED_DAY, True)

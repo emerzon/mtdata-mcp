@@ -10,17 +10,7 @@ def old(broker):
     """A position that was closed ten days ago, and one of this week."""
     broker.traded("2026-12-21 12:00", 50.0)
     ticket = broker.traded("2026-12-12 12:00", -30.0, opened="2026-12-01 12:00")
-    entry, exit_ = (row for row in broker.deals if row.position_id == ticket)
-    for order in (entry, exit_):
-        broker.now, now = order.time, broker.now
-        broker._end_order(broker.row(
-            "TradeOrder", ticket=order.order, time_setup=order.time, type=order.type, type_time=0, time_expiration=0,
-            state=4, magic=order.magic, volume_initial=0.1, volume_current=0.0, price_open=order.price, sl=0.0, tp=0.0,
-            price_stoplimit=0.0, symbol="EURUSD", comment="", price_current=order.price, position_id=ticket,
-        ), 4)
-        broker.now = now
-    broker.lookups.clear()
-    return ticket, entry, exit_
+    return ticket, *(row for row in broker.deals if row.position_id == ticket)
 
 
 def test_a_ticket_is_found_whatever_its_age(broker, old):

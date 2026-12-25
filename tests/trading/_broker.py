@@ -3,39 +3,49 @@
 It is the terminal of tests/_terminal.py with an account, positions, orders and deals. Tests run the public tools
 against it and check three things: what reached the broker (``sent``), what is open afterwards (``book``), and what
 the answer says. ``replies`` holds what happens to the next requests; without one, a request is carried out.
+
+It answers like the demo account of a real broker with hedging and market execution, on which the same requests were
+sent in December 2026. test_made_up_broker.py holds what was seen there. Nobody could try a netting account, so that
+follows MetaTrader's help. Nothing takes time unless a test asks for it.
 """
 
 from __future__ import annotations
 
+import math
 import time
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any, Callable, Optional
 
-from tests._terminal import Terminal, calculated_profit, utc
+from tests._terminal import DAY, calculated_profit, utc
+from tests.trading._refusals import BUY, SELL, TEXTS, Refusals
 
-BUY, SELL = 0, 1
 LOST = None  # The request may have been carried out, but no reply comes back.
 
 
-class Broker(Terminal):
+class Broker(Refusals):
     def __init__(self, now: str = "2026-12-22 14:00", *, netting: bool = False, equity: float = 10_000.0, **settings: Any):
         super().__init__(now, **settings)
         self.netting, self.equity, self.leverage, self.margin = netting, equity, 100, 0.0
         self.login, self.server, self.demo = 1, "Made-Up", True
         self.currency, self.currency_digits = "USD", 2
-        self.strict = True  # Refuse what the settings of the symbol and the free margin forbid.
+        self.strict = True  # Refuse what the settings of the symbol, the quote and the free margin forbid.
         self.autotrading = True
+        self.market_open = True  # False: the server refuses market orders.
+        self.cuts_ends = True  # False: the ends of orders are stored as they were sent, and those for a day have none.
         self.replies: list[Any] = []
-        self.on_send: Optional[Callable[[dict], None]] = None
+        self.before_send: Optional[Callable[[dict], None]] = None  # What others do right before a request goes out
+        self.on_send: Optional[Callable[[dict], None]] = None  # and right after it was carried out.
+        self.takes_time = False  # True: a request takes 0.31 s, a cancel or a refusal by the server 0.06 s.
         self.levels_lag = 0.0  # Seconds until positions show levels that were set in a request of their own.
         self.takes_levels = True  # False: positions are opened without the levels of the order.
         self.commission = 0.0  # USD per lot, for each deal.
         self.depth = float("inf")  # Lots that the market can take at once.
-        self.lag = 0.0  # Seconds until the lists of positions, orders and deals show what the broker has done.
+        self.lag = 0.0  # Seconds until the terminal's lists show what the broker has done.
         self.refuses: Callable[[dict], int] = lambda _request: 0  # A standing reason to refuse some requests.
-        self._late: list[tuple[float, int, float, float]] = []
+        self._plans: list[tuple[float, Optional[int], Callable[[], None]]] = []
         self._shown: list[tuple[float, dict[str, list]]] = []
-        self._number = 1000
+        self._number, self._requests = 1000, 0
 
     # --- what tests set up and look at
 
@@ -54,7 +64,7 @@ class Broker(Terminal):
              magic: int = 234000, symbol: str = "EURUSD", comment: str = "", ticket: Optional[int] = None) -> int:
         ticket = ticket or self._next()
         self.positions.append(self.row(
-            "TradePosition", ticket=ticket, time=int(self.now), time_update=int(self.now), type=side, magic=magic,
+            "TradePosition", ticket=ticket, time=self.now, time_update=self.now, type=side, magic=magic,
             identifier=ticket, reason=3, volume=volume, price_open=price, sl=sl, tp=tp, price_current=price, swap=swap,
             profit=0.0, symbol=symbol, comment=comment, external_id="",
         ))
@@ -63,6 +73,7 @@ class Broker(Terminal):
     @property
     def book(self) -> list[tuple[str, float, float, float]]:
         """Side, volume, stop loss and target of each position."""
+        self._catch_up()
         return [("BUY" if row.type == BUY else "SELL", row.volume, row.sl, row.tp) for row in self.positions]
 
     def reopen(self, ticket: int) -> int:
@@ -81,27 +92,116 @@ class Broker(Terminal):
             self.error = error
         return _refuse
 
+    def later(self, seconds: float, change: Callable[[], None], ticket: Optional[int] = None) -> None:
+        """Let the server do something in so many seconds. Until then it changes nothing else about ``ticket``."""
+        self._plans.append((self.now + seconds, ticket, change))
+        self._plans.sort(key=lambda plan: plan[0])
+        self._catch_up()
+
+    # --- what the market does
+
+    def fill(self, ticket: int, price: Optional[float] = None, *, takes: float = 0.0) -> None:
+        """The market reaches a waiting order, which is filled at its price or at another one, after so many seconds."""
+        order = self._find("orders", ticket)
+        assert order.type < 6, "A stop limit order needs its trigger first."
+        side, price = order.type % 2, price or order.price_open
+        self._move(order.symbol, side, price)
+
+        def filled() -> None:
+            self._end_order(order, self.ORDER_STATE_FILLED, volume_current=0.0, price_current=price)
+            held = next((row for row in self.positions if self.netting and row.symbol == order.symbol), None)
+            self._trade(ticket, side, order.symbol, order.volume_current, price, held, sl=order.sl, tp=order.tp,
+                        magic=order.magic, comment=order.comment)
+        self.later(takes, filled, ticket)
+
+    def trigger(self, ticket: int) -> None:
+        """The market reaches the trigger of a stop limit order. It goes on as a limit order with the same ticket."""
+        order = self._find("orders", ticket)
+        self._move(order.symbol, order.type % 2, order.price_open)
+        self._change(ticket, type=order.type - 4, price_open=order.price_stoplimit, price_stoplimit=0.0,
+                     time_setup=self.now, time_setup_msc=int(self.now * 1000))
+
+    def hit_stop(self, ticket: int, price: Optional[float] = None, *, takes: float = 0.0) -> None:
+        """The market reaches the stop loss of a position, which is closed a point beyond it or at another price.
+
+        While that ``takes`` some seconds, the terminal lists the position and the order that closes it.
+        """
+        self._exit(ticket, "sl", price, takes)
+
+    def hit_target(self, ticket: int, price: Optional[float] = None, *, takes: float = 0.0) -> None:
+        """The same for the target."""
+        self._exit(ticket, "tp", price, takes)
+
+    def _exit(self, ticket: int, level: str, price: Optional[float], takes: float) -> None:
+        held = self._find("positions", ticket)
+        info, side, at = self.symbols[held.symbol], 1 - held.type, getattr(held, level)
+        assert at, f"Position {ticket} has no {level}."
+        beyond = info.point if (side == BUY) == (level == "sl") else -info.point
+        price = price or round(at + beyond, info.digits)
+        reason = self.DEAL_REASON_SL if level == "sl" else self.DEAL_REASON_TP
+        self._move(held.symbol, side, price)
+        order = self._order(
+            self._next(), side, held.symbol, held.volume, state=self.ORDER_STATE_STARTED, position_id=held.identifier,
+            price_open=at, price_current=at, reason=reason, magic=held.magic, comment=f"[{level} {at:.{info.digits}f}]",
+        )
+        self.orders.append(order)
+
+        def closed() -> None:
+            self._end_order(order, self.ORDER_STATE_FILLED, volume_current=0.0)
+            self._record_deal(order.ticket, self._next(), side, 1, held.identifier, held.volume, price, held.magic,
+                              held.symbol, order.comment, reason, **self._reduce(held, held.volume, price))
+        self.later(takes, closed, ticket)
+
+    def _move(self, name: str, side: int, price: float) -> None:
+        """Move the market until an order of this side gets this price. The spread stays."""
+        bid, ask = self._market(name)
+        by, digits = price - (ask if side == BUY else bid), self.symbols[name].digits
+        self.quote(round(bid + by, digits), round(ask + by, digits), name)
+
+    def _market(self, name: str) -> tuple[float, float]:
+        """Bid and ask at the server, whether the terminal shows the symbol or not."""
+        info = self.symbols[name]
+        return info.price, getattr(info, "ask", info.price + info.spread_points * info.point)
+
+    def _catch_up(self) -> None:
+        """Do what was due by now, each at its own time. Orders whose end has come expire."""
+        present = self.now
+        for order in [order for order in self.orders if self._ends(order) <= present]:
+            self.now = self._ends(order)
+            text = datetime.fromtimestamp(self.raw(self.now), timezone.utc).strftime("expired [%Y.%m.%d %H:%M]")
+            self._end_order(order, self.ORDER_STATE_EXPIRED, comment=text)
+        while self._plans and self._plans[0][0] <= present + 1e-6:
+            self.now, _ticket, change = self._plans.pop(0)
+            change()
+        self.now = present
+
+    def _ends(self, order: Any) -> float:
+        """When an order expires. One that lasts for a day shows the start of that day."""
+        by_day = order.type_time in (self.ORDER_TIME_DAY, self.ORDER_TIME_SPECIFIED_DAY)
+        return order.time_expiration + DAY * by_day if order.time_expiration else math.inf
+
     # --- the MetaTrader5 package
 
     def terminal_info(self):
-        self.error = (1, "Success")
-        return SimpleNamespace(
+        return self._hand_out(SimpleNamespace(
             connected=self.connected, trade_allowed=self.autotrading, tradeapi_disabled=False,
-        ) if self.answers else None
+        )) if self.answers else None
 
     def account_info(self):
         if not self.answers:
             return None
-        margin = self.margin + sum(
-            self.order_calc_margin(BUY, row.symbol, row.volume, row.price_open) for row in self.positions
-        )
         return SimpleNamespace(
             login=self.login, server=self.server, trade_mode=0 if self.demo else 2, company="Made Up Ltd",
-            currency=self.currency, currency_digits=self.currency_digits, leverage=self.leverage, limit_orders=200, trade_allowed=True, trade_expert=True,
-            margin_mode=0 if self.netting else 2, balance=self.equity, equity=self.equity, profit=0.0, margin=margin,
-            margin_free=self.equity - margin, margin_level=self.equity / margin * 100 if margin else 0.0,
-            margin_so_call=100.0, margin_so_so=50.0,
+            currency=self.currency, currency_digits=self.currency_digits, leverage=self.leverage, limit_orders=200,
+            trade_allowed=True, trade_expert=True, margin_mode=0 if self.netting else 2, margin_so_call=100.0,
+            margin_so_so=50.0, **self._figures(self._margin()),
         )
+
+    def _figures(self, margin: float) -> dict[str, float]:
+        return {
+            "balance": self.equity, "equity": self.equity, "profit": 0.0, "margin": margin,
+            "margin_free": self.equity - margin, "margin_level": self.equity / margin * 100 if margin else 0.0,
+        }
 
     def _info(self, name):
         info = super()._info(name)
@@ -113,20 +213,11 @@ class Broker(Terminal):
         rows["ask"] = self._market(name)[1]
         return rows
 
-    def _market(self, name: str) -> tuple[float, float]:
-        """Bid and ask at the server, whether the terminal shows the symbol or not."""
-        info = self.symbols[name]
-        return info.price, getattr(info, "ask", info.price + info.spread_points * info.point)
-
     def _listed(self, name: str) -> list:
         """What the terminal shows at this moment. With a ``lag`` that is older than what the broker knows."""
-        due = [late for late in self._late if late[0] <= self.now]
-        self._late = [late for late in self._late if late[0] > self.now]
-        for _at, ticket, sl, tp in due:
-            self._change(ticket, sl=sl, tp=tp)
+        self._catch_up()
         self._shown = [(until, lists) for until, lists in self._shown if until > self.now]
-        rows = self._shown[0][1].get(name) if self._shown else None
-        rows = getattr(self, name) if rows is None else rows
+        rows = self._shown[0][1][name] if self._shown else getattr(self, name)
         return [self._valued(row) for row in rows] if name == "positions" else rows
 
     def _valued(self, row):
@@ -143,11 +234,30 @@ class Broker(Terminal):
     def order_calc_profit(self, action, name, volume, opened, closed):
         return calculated_profit(action, volume, opened, closed, self.symbols[name].trade_contract_size)
 
+    def order_check(self, request):
+        """What the terminal expects of a request, without sending it. It does not know that a market is closed."""
+        code, trades = self._refusal(request, at_server=False), []
+        if request["action"] == self.TRADE_ACTION_DEAL:
+            name, side = request["symbol"], request["type"]
+            trades.append((name, side, request["volume"], self._market(name)[side == BUY]))
+        figures = self._figures(self._margin(*trades))
+        if code:
+            figures = dict.fromkeys(figures, 0.0)
+        return SimpleNamespace(retcode=code, comment=TEXTS.get(code, ""), **figures)
+
     def order_send(self, request):
+        if self.before_send:
+            self.before_send(request)
+        comment = request.get("comment", "")
+        if not 0 <= request.get("deviation", 0) < 2**64:
+            raise SystemError("<built-in function order_send> returned a result with an exception set")
+        for name, fits in (  # The package checks its arguments itself, and sends nothing if they are wrong.
+            ("comment", isinstance(comment, str) and len(comment.encode("utf-16-le")) <= 2 * 29),
+            ("price", not isinstance(request.get("price"), int)),
+        ):
+            if not fits:
+                return self._hand_out(None, (-2, f'Invalid "{name}" argument'))
         self.error = (1, "Success")
-        if len(request.get("comment", "")) > 29:  # The package checks this itself and sends nothing.
-            self.error = (-2, 'Invalid "comment" argument')
-            return None
         self.sent.append(dict(request))
         reply = self.replies.pop(0) if self.replies else self.execute
         if callable(reply):
@@ -158,179 +268,173 @@ class Broker(Terminal):
             raise reply
         return self.reply(reply, request) if isinstance(reply, int) else reply
 
-    # --- the server
-
-    def reply(self, retcode: int, request: dict, *, volume: float = 0.0, price: float = 0.0, deal: int = 0, order: int = 0):
-        tick = self.symbol_info_tick(request.get("symbol"))
+    def reply(self, retcode: int, request: dict, *, volume: float = 0.0, price: float = 0.0, deal: int = 0,
+              order: int = 0, by_terminal: bool = False):
+        """Only a fill has a price and a quote, all others have zeros there. What the terminal refuses has no number."""
+        bid, ask = self._market(request["symbol"]) if price else (0.0, 0.0)
+        self._requests += not by_terminal
         return SimpleNamespace(
-            retcode=retcode, deal=deal, order=order, volume=volume, price=price,
-            bid=getattr(tick, "bid", 0.0), ask=getattr(tick, "ask", 0.0),
-            comment="Request executed" if retcode == self.TRADE_RETCODE_DONE else "", request_id=7,
+            retcode=retcode, deal=deal, order=order, volume=volume, price=price, bid=bid, ask=ask,
+            comment=TEXTS.get(retcode, ""), request_id=0 if by_terminal else self._requests, retcode_external=0,
         )
+
+    # --- what requests do
 
     def execute(self, request: dict, *, volume: Optional[float] = None, retcode: Optional[int] = None):
         """Carry out a request, or only ``volume`` lots of it, and answer with ``retcode`` instead of done."""
-        done = retcode or self.TRADE_RETCODE_DONE
-        refusal = self.refuses(request) or self.strict and self._refusal(request)
-        if refusal:
+        self._catch_up()
+        if refusal := self._refusal(request, at_server=False):
+            return self.reply(refusal, request, by_terminal=True)
+        self._spend(0.06)
+        if refusal := self._refusal(request, at_server=True):
             return self.reply(refusal, request)
+        action, done = request["action"], retcode or self.TRADE_RETCODE_DONE
+        if action != self.TRADE_ACTION_REMOVE:
+            self._spend(0.25)
         if self.lag:
-            lists = {name: list(getattr(self, name)) for name in ("positions", "orders", "deals")}
+            lists = {name: list(getattr(self, name)) for name in ("positions", "orders", "deals", "old_orders")}
             self._shown.append((self.now + self.lag, lists))
-        action = request["action"]
         if action == self.TRADE_ACTION_DEAL:
-            if volume is None and request["volume"] > self.depth:
-                if request["type_filling"] == self.ORDER_FILLING_FOK:
-                    return self.reply(self.TRADE_RETCODE_REJECT, request)
-                volume, done = self.depth, self.TRADE_RETCODE_DONE_PARTIAL
-            return self._deal(request, volume or request["volume"], done)
-        if action == self.TRADE_ACTION_PENDING:
-            number = self._next()
-            self.orders.append(self.row(
-                "TradeOrder", ticket=number, time_setup=int(self.now), type=request["type"],
-                type_time=request["type_time"], time_expiration=int(self._to_utc(request.get("expiration", 0))), state=1,
-                magic=request["magic"], volume_initial=request["volume"], volume_current=request["volume"],
-                price_open=request["price"], sl=request.get("sl", 0.0),
-                tp=request.get("tp", 0.0), price_stoplimit=request.get("stoplimit", 0.0), symbol=request["symbol"],
-                comment=request.get("comment", ""), price_current=request["price"], position_id=0,
-            ))
-            return self.reply(done, request, volume=request["volume"], order=number)
+            return self._deal(request, volume, done)
+        if action == self.TRADE_ACTION_CLOSE_BY:
+            return self._close_by(request, done)
         if action == self.TRADE_ACTION_SLTP:
-            if not any(row.ticket == request["position"] for row in self.positions):
-                return self.reply(self.TRADE_RETCODE_POSITION_CLOSED, request)
-            levels = request.get("sl", 0.0), request.get("tp", 0.0)
-            if self.levels_lag:
-                self._late.append((self.now + self.levels_lag, request["position"], *levels))
-            else:
-                self._change(request["position"], sl=levels[0], tp=levels[1])
+            levels = {name: request.get(name, 0.0) for name in ("sl", "tp")}
+            self.later(self.levels_lag, lambda: self._change(request["position"], **levels))
             return self.reply(done, request)
-        if action in (self.TRADE_ACTION_MODIFY, self.TRADE_ACTION_REMOVE):
-            waiting = next((row for row in self.orders if row.ticket == request["order"]), None)
-            if waiting is None:
-                return self.reply(self.TRADE_RETCODE_INVALID_ORDER, request)
-            self.orders = [row for row in self.orders if row.ticket != waiting.ticket]
-            if action == self.TRADE_ACTION_REMOVE:
-                self._end_order(waiting, 2)
-            if action == self.TRADE_ACTION_MODIFY:
-                self.orders.append(waiting._replace(
-                    price_open=request["price"], sl=request.get("sl", 0.0), tp=request.get("tp", 0.0),
-                    price_stoplimit=request.get("stoplimit", 0.0), type_time=request["type_time"],
-                    time_expiration=int(self._to_utc(request.get("expiration", 0))),
-                ))
-            return self.reply(done, request, order=waiting.ticket)
-        return self.reply(self.TRADE_RETCODE_INVALID, request)
+        if action == self.TRADE_ACTION_REMOVE:
+            self._end_order(self._find("orders", request["order"]), self.ORDER_STATE_CANCELED)
+            return self.reply(done, request, order=request["order"])
+        terms = {
+            "price_open": request["price"], "price_stoplimit": request.get("stoplimit", 0.0),
+            "sl": request.get("sl", 0.0), "tp": request.get("tp", 0.0), "type_time": request.get("type_time", 0),
+            "time_expiration": self._stored_end(request),
+        }
+        if action == self.TRADE_ACTION_MODIFY:
+            self._change(request["order"], **terms)
+            return self.reply(done, request, order=request["order"])
+        number = self._next()
+        self.orders.append(self._order(
+            number, request["type"], request["symbol"], request["volume"], magic=request.get("magic", 0),
+            comment=request.get("comment", ""), price_current=request["price"], **terms,
+        ))
+        return self.reply(done, request, volume=request["volume"], order=number)
 
-    def _to_utc(self, raw: float) -> float:
-        return raw and raw - self.offset(raw - self.offset(self.now))
+    def _spend(self, seconds: float) -> None:
+        if self.takes_time:
+            self.wait(seconds)
+
+    def wait(self, seconds: float) -> None:
+        super().wait(seconds)
+        self._catch_up()
 
     def _next(self) -> int:
         self._number += 1
         return self._number
 
+    def _find(self, kind: str, ticket: int) -> Any:
+        return next(row for row in getattr(self, kind) if row.ticket == ticket)
+
     def _change(self, ticket: int, /, **changes: Any) -> None:
-        self.positions = [row._replace(**changes) if row.ticket == ticket else row for row in self.positions]
+        """Change a position or a waiting order. A new volume counts as an update of the position, new levels do not."""
+        if "volume" in changes:
+            changes.update(time_update=self.now, time_update_msc=int(self.now * 1000))
+        for kind in ("positions", "orders"):
+            rows = getattr(self, kind)
+            setattr(self, kind, [row._replace(**changes) if row.ticket == ticket else row for row in rows])
 
-    def _refusal(self, request: dict) -> int:
-        """What MetaTrader's return codes say about requests that the settings of a symbol do not allow."""
-        action, kind = request["action"], request.get("type")
-        if action not in (self.TRADE_ACTION_DEAL, self.TRADE_ACTION_PENDING):
-            return 0
-        info = self.symbols[request["symbol"]]
-        side = SELL if kind in (1, 3, 5, 7) else BUY
-        if request["volume"] > info.volume_max:
-            return self.TRADE_RETCODE_INVALID_VOLUME
-        own = [row for row in self.positions if row.symbol == info.name]
-        opposite = sum(row.volume for row in own if row.type != side)
-        reduces = bool(request.get("position")) or (
-            self.netting and action == self.TRADE_ACTION_DEAL and request["volume"] <= opposite + 1e-9
-        )
-        if info.trade_mode == self.SYMBOL_TRADE_MODE_DISABLED:
-            return self.TRADE_RETCODE_TRADE_DISABLED
-        if not reduces:
-            refused = {
-                self.SYMBOL_TRADE_MODE_CLOSEONLY: self.TRADE_RETCODE_CLOSE_ONLY,
-                self.SYMBOL_TRADE_MODE_LONGONLY: self.TRADE_RETCODE_LONG_ONLY if side == SELL else 0,
-                self.SYMBOL_TRADE_MODE_SHORTONLY: self.TRADE_RETCODE_SHORT_ONLY if side == BUY else 0,
-            }.get(info.trade_mode)
-            if refused:
-                return refused
-            held = sum(row.volume for row in own if row.type == side)
-            held += sum(row.volume_current for row in self.orders if row.symbol == info.name and row.type % 2 == side)
-            if info.volume_limit and held + request["volume"] > info.volume_limit + 1e-9:
-                return self.TRADE_RETCODE_LIMIT_VOLUME
-            tick = self.symbol_info_tick(info.name)
-            extra, price = max(0.0, request["volume"] - opposite), tick.ask or info.price
-            free = self.account_info().margin_free
-            if self.netting:  # An opposite position is closed first, which frees its margin.
-                free += self.order_calc_margin(side, info.name, opposite, price)
-            if self.order_calc_margin(side, info.name, extra, price) > free:
-                return self.TRADE_RETCODE_NO_MONEY
-        if action == self.TRADE_ACTION_DEAL:
-            if not info.filling_mode & {0: 1, 1: 2}.get(request["type_filling"], 0):
-                return self.TRADE_RETCODE_INVALID_FILL
-        else:
-            if not info.order_mode & {2: 2, 3: 2, 4: 4, 5: 4, 6: 8, 7: 8}[kind]:
-                return self.TRADE_RETCODE_INVALID_ORDER
-            if not info.expiration_mode & 1 << request["type_time"]:
-                return self.TRADE_RETCODE_INVALID_EXPIRATION
-        return self.TRADE_RETCODE_INVALID_STOPS if self._bad_levels(request, info, side) else 0
+    def _deal(self, request: dict, volume: Optional[float], done: int):
+        """Market execution: neither the price nor the deviation of the request counts."""
+        name, side, ticket = request["symbol"], request["type"], request.get("position")
+        if volume is None and request["volume"] > self.depth:
+            if request["type_filling"] == self.ORDER_FILLING_FOK:
+                return self.reply(self.TRADE_RETCODE_REJECT, request)
+            volume, done = self.depth, self.TRADE_RETCODE_DONE_PARTIAL
+        lots, price, order = volume or request["volume"], self._market(name)[side == BUY], self._next()
+        held = next((
+            row for row in self.positions if (row.ticket == ticket if ticket else self.netting and row.symbol == name)
+        ), None)
+        details = {"magic": request.get("magic", 0), "comment": request.get("comment", "")}
+        if self.takes_levels:
+            details.update(sl=request.get("sl", 0.0), tp=request.get("tp", 0.0))
+        self._past_order(order, side, name, lots, position_id=held.identifier if held else order, **details)
+        deal = self._trade(order, side, name, lots, price, held, **details)
+        return self.reply(done, request, volume=lots, price=price, deal=deal, order=order)
 
-    def _bad_levels(self, request: dict, info: Any, side: int) -> bool:
-        """Stop and target must lie on their side of the price, and at least ``trade_stops_level`` points away from it."""
-        tick, sign, least = self.symbol_info_tick(info.name), 1 if side == BUY else -1, info.trade_stops_level * info.point - 1e-9
-        if request["action"] == self.TRADE_ACTION_PENDING:
-            price = request.get("stoplimit") or request["price"]
-        else:
-            price = tick.bid if side == BUY else tick.ask
-        sl, tp = request.get("sl"), request.get("tp")
-        return bool(sl and sign * (price - sl) < least or tp and sign * (tp - price) < least)
-
-    def _deal(self, request: dict, volume: float, done: int):
-        name, side = request["symbol"], request["type"]
-        tick = self.symbol_info_tick(name)
-        price = tick.ask if side == BUY else tick.bid
-        order, deal = self._next(), self._next()
-        profit = swap = 0.0
-        sl, tp = (request.get("sl", 0.0), request.get("tp", 0.0)) if self.takes_levels else (0.0, 0.0)
-        entry, number = 0, order
-        held = next((row for row in self.positions if (
-            row.ticket == request["position"] if request.get("position") else self.netting and row.symbol == name
-        )), None)
-        if held is None and request.get("position"):
-            return self.reply(self.TRADE_RETCODE_POSITION_CLOSED, request)
+    def _trade(self, order: int, side: int, name: str, lots: float, price: float, held: Any, *, magic: int, comment: str,
+               sl: float = 0.0, tp: float = 0.0) -> int:
+        """Let an order open, enlarge, reduce or turn a position. Return the number of the deal."""
+        entry, number, money = 0, held.identifier if held else order, {}
         if held is None:
-            self.open(side, volume, price, sl=sl, tp=tp, magic=request["magic"], symbol=name,
-                      comment=request.get("comment", ""), ticket=order)
+            self.open(side, lots, price, sl=sl, tp=tp, magic=magic, symbol=name, comment=comment, ticket=order)
+        elif held.type == side:  # Levels follow the latest order, also if it has none (MetaTrader's help).
+            total = round(held.volume + lots, 8)
+            average = (held.price_open * held.volume + price * lots) / total
+            self._change(held.ticket, volume=total, price_open=average, sl=sl, tp=tp)
         else:
-            number, left = held.identifier, round(held.volume - volume, 8)
-            if held.type != side:
-                share = min(volume, held.volume) / held.volume
-                swap = round(held.swap * share, 2)
-                profit = round(self.order_calc_profit(held.type, name, held.volume * share, held.price_open, price), 2)
-            if held.type == side:  # Levels follow the latest order, also if it has none (MetaTrader's help).
-                total = round(held.volume + volume, 8)
-                average = (held.price_open * held.volume + price * volume) / total
-                self._change(held.ticket, volume=total, price_open=average, sl=sl, tp=tp)
-            elif left > 0:
-                entry = 1
-                changed = {"time_update": int(self.now), "time_update_msc": int(self.now * 1000)}
-                self._change(held.ticket, volume=left, swap=held.swap - swap, **changed)
-            else:
-                entry = 2 if left else 1
-                self.positions = [row for row in self.positions if row.ticket != held.ticket]
-                if left:  # The position turns round. It keeps its identifier and gets the ticket of the order.
-                    self.open(side, -left, price, sl=sl, tp=tp, magic=request["magic"], symbol=name, ticket=order)
-                    self._change(order, identifier=number)
-        self._record_deal(
-            order, deal, side, entry, number, volume, price, request.get("magic", 0), name, request.get("comment", ""),
-            profit=profit, swap=swap,
-        )
-        return self.reply(done, request, volume=volume, price=price, deal=deal, order=order)
+            more = round(lots - held.volume, 8)
+            entry, money = 2 if more > 0 else 1, self._reduce(held, min(lots, held.volume), price, comment=comment)
+            if more > 0:  # The position turns round. It keeps its identifier and gets the ticket of the order.
+                self.open(side, more, price, sl=sl, tp=tp, magic=magic, symbol=name, comment=comment, ticket=order)
+                self._change(order, identifier=number)
+        deal = self._next()
+        self._record_deal(order, deal, side, entry, number, lots, price, magic, name, comment, **money)
+        return deal
 
-    def _record_deal(self, order, deal, side, entry, number, volume, price, magic, name, comment, reason=3, **money) -> None:
+    def _reduce(self, held: Any, lots: float, price: float, **changes: Any) -> dict[str, float]:
+        """Take some lots from a position, and return what they have brought. What is left only changes as named."""
+        left, swap = round(held.volume - lots, 8), round(held.swap * lots / held.volume, 2)
+        if left:
+            self._change(held.ticket, volume=left, swap=held.swap - swap, **changes)
+        else:
+            self.positions = [row for row in self.positions if row.ticket != held.ticket]
+        profit = self.order_calc_profit(held.type, held.symbol, lots, held.price_open, price)
+        return {"swap": swap, "profit": round(profit, 2)}
+
+    def _close_by(self, request: dict, done: int):
+        """Two positions close each other at their opening prices. The first gets the whole result."""
+        first, second = (self._find("positions", request[name]) for name in ("position", "position_by"))
+        lots, name, magic = min(first.volume, second.volume), first.symbol, request.get("magic", 0)
+        comment, order, deals = f"#{first.ticket} by #{second.ticket}", self._next(), []
+        self._past_order(order, self.ORDER_TYPE_CLOSE_BY, name, lots, position_id=first.identifier,
+                         position_by_id=second.identifier, magic=magic, comment=comment)
+        for held, other in ((first, second), (second, first)):
+            money = self._reduce(held, lots, other.price_open)
+            if held is second:
+                money["profit"] = 0.0
+            deals.append(self._next())
+            self._record_deal(order, deals[-1], 1 - held.type, self.DEAL_ENTRY_OUT_BY, held.identifier, lots,
+                              other.price_open, magic, name, comment, **money)
+        return self.reply(done, {"symbol": name}, volume=lots, price=second.price_open, deal=deals[0], order=order)
+
+    # --- the past
+
+    def _order(self, ticket: int, kind: int, name: str, volume: float, **fields: Any) -> Any:
+        return self.row("TradeOrder", **{
+            "ticket": ticket, "time_setup": self.now, "time_done": 0, "time_expiration": 0, "type": kind,
+            "type_time": 0, "type_filling": 2, "state": self.ORDER_STATE_PLACED, "magic": 0, "position_id": 0,
+            "position_by_id": 0, "reason": 3, "volume_initial": volume, "volume_current": volume, "price_open": 0.0,
+            "sl": 0.0, "tp": 0.0, "price_current": 0.0, "price_stoplimit": 0.0, "symbol": name, "comment": "",
+            "external_id": "", **fields,
+        })
+
+    def _end_order(self, order: Any, state: int, **changes: Any) -> None:
+        """Move an order to the past ones."""
+        self.orders = [row for row in self.orders if row.ticket != order.ticket]
+        ended = {"state": state, "time_done": self.now, "time_done_msc": int(self.now * 1000), **changes}
+        self.old_orders.append(self.row("TradeOrder", **{**order._asdict(), **ended}))
+
+    def _past_order(self, ticket: int, kind: int, name: str, volume: float, **fields: Any) -> None:
+        """What a market order leaves behind. It has no price, unless a stop or a target has made it."""
+        order = self._order(ticket, kind, name, volume, time_setup=self.now - 0.25 * self.takes_time, **fields)
+        self._end_order(order, self.ORDER_STATE_FILLED, volume_current=0.0)
+
+    def _record_deal(
+        self, order, deal, side, entry, number, volume, price, magic, name, comment, reason=3, **money,
+    ) -> None:
         self.deals.append(self.row(
-            "TradeDeal", ticket=deal, order=order, time=int(self.now), type=side, entry=entry, magic=magic,
-            position_id=number, reason=reason, volume=volume, price=price, 
+            "TradeDeal", ticket=deal, order=order, time=self.now, type=side, entry=entry, magic=magic,
+            position_id=number, reason=reason, volume=volume, price=price,
             commission=-round(self.commission * volume, self.currency_digits),
             **{"swap": 0.0, "profit": 0.0, **money}, fee=0.0, symbol=name, comment=comment, external_id="",
         ))
@@ -345,14 +449,18 @@ class Broker(Terminal):
         It is closed in as many parts as it has profits, of 0.1 lots each. With more ``volume``, the rest stays open.
         """
         present, ticket = self.now, ticket or self._next()
-        volume = volume or round(0.1 * len(profits), 8)
+        volume, exit_magic = volume or round(0.1 * len(profits), 8), magic if exit_magic is None else exit_magic
         self.now = utc(opened) if opened else utc(closed) - 3600
+        self._past_order(ticket, side, symbol, volume, position_id=ticket, magic=magic)
         self._record_deal(ticket, self._next(), side, 0, ticket, volume, price, magic, symbol, "")
+        level = price if reason in (self.DEAL_REASON_SL, self.DEAL_REASON_TP) else 0.0
         for part, profit in enumerate(profits):
-            self.now = utc(closed) + part
+            self.now, order = utc(closed) + part, self._next()
+            self._past_order(
+                order, 1 - side, symbol, 0.1, position_id=ticket, magic=exit_magic, reason=reason, price_open=level,
+            )
             self._record_deal(
-                self._next(), self._next(), 1 - side, 1, ticket, 0.1, price,
-                magic if exit_magic is None else exit_magic, symbol, "", reason=reason, profit=profit,
+                order, self._next(), 1 - side, 1, ticket, 0.1, price, exit_magic, symbol, "", reason, profit=profit,
             )
         self.now = present
         return ticket
@@ -360,36 +468,6 @@ class Broker(Terminal):
     def booked(self, kind: int, amount: float) -> None:
         """A deal that is no trade: 2 is a deposit, 8 a daily commission, 12 interest, 15 a dividend, 17 a tax."""
         self._record_deal(0, self._next(), kind, 0, 0, 0.0, 0.0, 0, "", "", reason=0, profit=amount)
-
-    def _end_order(self, order: Any, state: int) -> None:
-        """Move a pending order to the history: 2 is cancelled, 4 filled."""
-        self.old_orders.append(self.row("HistoryOrder", **{
-            **order._asdict(), "state": state, "time_done": int(self.now),
-        }))
-
-    def fill(self, ticket: int) -> None:
-        """Carry out a waiting order at its price, as the market does when it gets there."""
-        order = next(row for row in self.orders if row.ticket == ticket)
-        self.orders = [row for row in self.orders if row.ticket != ticket]
-        self._end_order(order, 4)
-        side = SELL if order.type in (3, 5, 7) else BUY
-        held = next((row for row in self.positions if self.netting and row.symbol == order.symbol), None)
-        if held:
-            self._change(held.ticket, volume=round(held.volume + order.volume_current, 8))
-        else:
-            self.open(side, order.volume_current, order.price_open, sl=order.sl, tp=order.tp, magic=order.magic,
-                      symbol=order.symbol, comment=order.comment, ticket=ticket)
-        self._record_deal(ticket, self._next(), side, 0, held.identifier if held else ticket, order.volume_current,
-                          order.price_open, order.magic, order.symbol, order.comment)
-
-    def hit_stop(self, ticket: int) -> None:
-        """Close a position at its stop loss."""
-        held = next(row for row in self.positions if row.ticket == ticket)
-        self.positions.remove(held)
-        self._record_deal(
-            self._next(), self._next(), 1 - held.type, 1, held.identifier, held.volume, held.sl, held.magic, held.symbol,
-            f"[sl {held.sl}]", reason=self.DEAL_REASON_SL,
-        )
 
     def install(self, monkeypatch, *, server_tz: Optional[str] = "America/New_York+7", **settings: Any) -> "Broker":
         super().install(monkeypatch, server_tz=server_tz, **settings)
