@@ -133,8 +133,10 @@ Prices and returns get their range from recent volatility, whatever the method. 
 `interval_method` tells you which one it is. [How sure is a forecast?](UNCERTAINTY.md) explains
 how to read the range and how well it holds.
 
-`direction` is published only when the whole range at the last bar lies above or below the
-last price. Moves smaller than usual for the horizon, or below 0.05%, are neutral.
+`direction` is `bullish` or `bearish` only if the whole range at the last bar lies above or below
+the price that the forecast starts from. [The usual range never does](UNCERTAINTY.md#direction), so
+only methods with a range of their own can name a direction. Moves smaller than usual for the
+horizon, or below 0.05%, are neutral.
 
 Some methods, such as `mlf_rf` and `sf_autoarima`, train a model first. That mostly takes less
 than half a second, so a forecast does not store its model. It uses one that you trained with

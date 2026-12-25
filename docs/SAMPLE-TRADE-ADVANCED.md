@@ -97,11 +97,9 @@ mtdata-cli forecast_conformal_intervals EURUSD --timeframe H1 --method fourier_o
 ```
 
 - `range_check.inside_pct` should be close to `expected_pct`. If it is far off, expect surprises.
-- For a long-side research gate, compare `lower_price` of the last bar with the last price,
-  then assess structural levels separately. A lower bound above
-  a pivot that is below today's price does not establish a positive expected move.
-- The last price is usually inside the range. Then the forecast gives no direction, and the
-  trade needs another reason. See [How sure is a forecast?](forecast/UNCERTAINTY.md)
+- Do not look for a direction here. The present price always lies inside the usual range, so the
+  trade needs another reason. See [How sure is a forecast?](forecast/UNCERTAINTY.md#direction)
+- Use the range to judge distances: a target far outside is out of reach in most cases.
 
 ---
 

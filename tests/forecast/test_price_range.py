@@ -138,8 +138,9 @@ def test_a_forecast_far_from_the_last_price_is_less_certain():
     moves, bars = np.full(4, 0.002), np.arange(1, 5)
     near, far = half_width(moves, 0 * bars, 0.1), half_width(moves, 0.001 * bars, 0.1)
     assert (far > near).all()
-    # The last price stays inside the range, unless the forecast is a very long way off.
-    assert (half_width(moves, np.full(4, 0.05), 0.1) > 0.05).all()
+    # However far away the forecast is, the last price stays inside. So this range never confirms a direction.
+    for distance in (0.01, 0.05, 1.0):
+        assert (half_width(moves, np.full(4, distance), 0.1) > 1.5 * distance).all()
 
 
 def test_returns_have_a_range_for_each_bar_and_for_the_price():
