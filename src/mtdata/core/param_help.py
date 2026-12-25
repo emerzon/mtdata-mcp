@@ -291,14 +291,15 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Comma-separated realized-volatility horizons in bars, for example 1,5,20."
     ),
     ("market_relative_strength", "horizons"): (
-        "Horizons in bars to rank by, one for each of the --weights."
+        "Over how many of the last bars to measure moves, one number for each of the --weights. Only bars that all "
+        "symbols share count."
     ),
     ("market_relative_strength", "weights"): (
-        "Non-negative ranking weights matching --horizons, normalized to sum to 1."
+        "How much each of the --horizons counts in the score. They are scaled to add up to 1."
     ),
     ("market_relative_strength", "limit"): (
-        "Maximum distinct ranked symbols returned across strongest and weakest "
-        "tails; the stronger tail receives the extra row for odd limits."
+        "Most ranked symbols to return, half of them the strongest and half the weakest. Of an odd number, one more of "
+        "the strongest."
     ),
     ("options_chain", "limit"): (
         "Max option contracts to return. Omitted compact output uses 20 nearest "
@@ -898,15 +899,13 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "+1, and neutral labels 0."
     ),
     ("market_relative_strength", "volatility_lookback"): (
-        "Return bars used to estimate volatility for risk-adjusted relative-strength "
-        "scores."
+        "Bars that show how closely a symbol follows the others, and how far it usually moves apart from them."
     ),
     ("market_relative_strength", "benchmark"): (
-        "Optional comparison symbol; each candidate's horizon return is measured "
-        "relative to this symbol before ranking."
+        "Compare with this symbol, such as the index of a stock, instead of the common move of all symbols. It is not ranked."
     ),
     ("market_relative_strength", "max_symbols"): (
-        "Maximum symbols admitted from the selected broker universe before ranking."
+        "Most symbols to compare. If more match, open markets come first."
     ),
     ("portfolio_risk_decompose", "horizon_bars"): (
         "Forecast horizons expressed in bars of the requested timeframe."

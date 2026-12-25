@@ -252,73 +252,60 @@ margin estimate is `null`; a reported zero is a broker observation.
 The perfect-positive-correlation stress applies a common one-sigma factor to
 horizon marginal volatilities. Opposing sensitivities therefore offset.
 
-## Relative strength and breadth
+## Relative strength
 
-`market_relative_strength` ranks a bounded MT5 universe with volatility-scaled,
-factor-adjusted momentum across several horizons. It also reports breadth,
-temporal rank stability, live spread, per-symbol bar/alignment windows, and
-data-coverage exclusions. Standardized robust z-scores and rank percentiles
-require at least 10 scored symbols; smaller universes keep ordinal ranks,
-withhold unbounded z-scores, and add a `universe_sensitivity` warning.
-Candidates need at least 90% of the requested candle history. Each return is
-matched to peers or the benchmark using both bar timestamps. Every horizon
-needs its full number of aligned returns. Rank stability
-compares today's basket with the same symbols 5 and 10 observations earlier,
-refitting the benchmark exposure and volatility at each cutoff. A comparison
-needs complete histories for the whole basket; without one, stability is null.
-`limit` is a global output cap split between the strongest and
-weakest tails; odd limits assign the extra row to leaders. Full detail exposes
-the same bounded selection as `rankings`, not an unbounded universe dump.
-Ranking membership is based on completed-bar history. Stale or closed-session
-quotes remain visible as quality metadata. `max_spread_pct` requires a
-current, usable two-sided quote. `min_tick_volume` requires an observed
-whole tick count, even when the minimum is zero. If the latest bars in the
-scored basket are more than one timeframe apart, the tool returns
-`status=incomparable` and withholds ranks and breadth.
-The `units` map declares live `spread_pct` as percentage points (`1.0 = 1%`).
-Breadth paths are fractions from 0 to 1, except
-`breadth.advance_decline_balance`, which is signed from -1 to 1, and
-`breadth.dispersion`, which is a composite-score standard deviation.
+Which currency pair is really strong, and which one only follows the dollar? `market_relative_strength` takes away the
+move that all symbols have in common, and ranks them by what is left.
 
 ```bash
-mtdata-cli market_relative_strength --group "Forex\\Majors" --timeframe H1 --horizons 5,20,60 --weights 0.2,0.3,0.5 --limit 10 --json
+# Rank currency pairs over the last 5, 20 and 60 hourly bars
+mtdata-cli market_relative_strength EURUSD,GBPUSD,AUDUSD,USDJPY,USDCHF,USDCAD --timeframe H1 --json
 
-# Pairwise comparison (no cross-sectional breadth is implied)
-mtdata-cli market_relative_strength GBPUSD --benchmark EURUSD --timeframe H1 --json
+# Compare a stock with its index
+mtdata-cli market_relative_strength TSLA.NAS --benchmark US500 --timeframe H1 --json
 
-# Historical completed-bar ranking for an explicit basket
-mtdata-cli market_relative_strength EURUSD,GBPUSD,USDJPY --as-of 2025-01-15T12:00:00Z --json
+# Rank a group of the broker, or without any argument everything in Market Watch
+mtdata-cli market_relative_strength --group "Forex\\Majors" --limit 10 --json
 ```
 
-Use `as_of` to repeat a historical completed-bar ranking. It requires explicit
-symbols because historical Market Watch/group membership is unavailable. Live
-quotes are not queried in this mode, `spread_pct` is unavailable, and
-`max_spread_pct` is rejected. The `min_tick_volume` filter uses the last completed
-historical bar. `analysis_as_of` is the requested cutoff; per-symbol close times
-show the observations available then. Replays use the broker's currently
-available history, which may be revised, so this is not an immutable snapshot.
+A row looks like this:
 
-A single explicit candidate is supported only with an external benchmark.
-When one candidate remains against that benchmark, including after filtering,
-the result reports `status=compared`, a direct volatility-scaled
-residual-momentum score, and `breadth.status=not_applicable_pairwise`.
-Rank stability is `null` because there are no other candidates to rank.
-Unknown group names fail as `symbol_group_error` before
-history retrieval and include broker paths from `symbols_list` for correction.
+```json
+{"symbol": "GBPUSD", "rank": 1, "score": 1.04,
+ "momentum_pct": {"5": 0.365, "20": 1.681, "60": 2.093},
+ "residual_momentum_pct": {"5": 0.201, "20": 0.216, "60": 0.321}}
+```
 
-Use homogeneous symbol groups when possible. Instruments with substantially
-different trading sessions can produce less comparable cross-sectional ranks.
-Omitting both `symbols` and `group` intentionally ranks the bounded visible
-Market Watch universe, which may mix asset classes; use `--group` or explicit
-symbols when that mixed-universe behavior is not desired.
-Inspect `data_window.endpoint_alignment` before comparing mixed-session
-instruments. Per-symbol windows are available in full-detail data-quality
-diagnostics; compact and summary ranked rows expose concise quote/history status
-fields when the endpoints are comparable.
-When no symbols can be scored, `empty_reason` and `empty_reason_counts` identify
-the actual exclusions. Alignment failures report available versus required
-observations; spread and tick-volume messages name their filter only when that
-filter was applied.
+| Field | Meaning |
+|-------|---------|
+| `momentum_pct` | How far the price moved over the last 5, 20 and 60 bars, in percent |
+| `residual_momentum_pct` | What is left of it without the common move, or without that of the benchmark |
+| `score` | The same in units of what is usual for this symbol over such a time, averaged with `--weights`. 2 is a lot, 0 is nothing special |
+| `leaders`, `laggards` | The strongest and the weakest symbols. `--limit` is split between them |
+| `window` | When the last bar closed that all symbols share, and since when each horizon counts |
+| `breadth` | Which share of the symbols rose, and which stands above its average of 20 and 50 bars. Left out for currency pairs: if the dollar rises, half of them rise and half fall |
+
+GBPUSD rose by 2.1% in this example, but the dollar fell against everything. Only 0.3% of that was the pound itself.
+
+**The ranking describes the past.** In our test on 14 markets, the order had nothing to do with that of the next 5, 20
+or 60 bars. So it is no reason to buy the leaders.
+
+**Deeper detail**
+
+- **The common move** is the first principal component of all other symbols, each in units of its usual move. It finds
+  what they share even if half of them move the other way. In the 60 hourly bars after the fit, it explained 49% of the
+  moves of nine pairs, where a plain average explained nothing.
+- **Only shared bars count.** A stock has 7 hourly bars per day and forex 24. Compared with each other, both count at
+  the times at which both have a bar, and nights and weekends are part of the move. Then 60 bars are almost two weeks,
+  as `window.since` shows.
+- **Closed markets are left out.** At night and on weekends, only the symbols with the newest bars are ranked, if there
+  are at least two. A warning names all others, and those with too few bars, too little time in common or an unknown
+  name.
+- `--max-spread-pct` and `--min-tick-volume` filter by the live spread and by the number of ticks in the last bar.
+- `--as-of` ranks at a moment in the past. It needs a list of symbols, because nobody knows what was in Market Watch
+  then, and knows no spreads. The broker may have revised its bars since.
+- `--detail full` adds how good each quote is, and why symbols were left out. With a benchmark, `beta` says how far the
+  symbol moves if the benchmark moves by 1%.
 
 ## Data caveats
 

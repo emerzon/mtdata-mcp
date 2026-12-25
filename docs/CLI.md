@@ -606,7 +606,7 @@ Full examples: [FINVIZ.md](FINVIZ.md) (User). Everyday headlines: [NEWS.md](NEWS
 | `market_microstructure_analyze` | Analyze tick liquidity and feed-appropriate order-flow proxies |
 | `strategy_validate` | [Check whether trading rules beat chance](STRATEGY_TESTING.md) after real costs |
 | `portfolio_risk_decompose` | Decompose filtered-historical VaR/CVaR and proposed-trade risk |
-| `market_relative_strength` | Rank a bounded MT5 universe by robust factor-adjusted momentum and breadth |
+| `market_relative_strength` | [Rank symbols](ADVANCED_ANALYTICS.md#relative-strength) by how far they moved beyond the move they have in common, or beyond a benchmark |
 
 See [ADVANCED_ANALYTICS.md](ADVANCED_ANALYTICS.md) for data requirements, examples, and caveats.
 

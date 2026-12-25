@@ -27,22 +27,25 @@ class Market(_market.Market):
 
     def trade(
         self, symbol: str, *timeframes: str, days: float, drift: Effect = 0.0, size: Effect = 2e-4,
-        spread: Effect = 2, seed: int = 0,
+        spread: Effect = 2, seed: int = 0, like: str = "",
     ) -> None:
-        """Let a symbol trade for so many days until now.
+        """Let a symbol trade for so many days until now. A new one has the hours and the price of the one it is ``like``.
 
         ``drift`` and ``size`` are the average and the usual move of five minutes, ``spread`` is in points. Each is a
         number or a function of the time in New York.
         """
+        like = like or symbol
+        if symbol not in self.symbols:
+            self.add(symbol, **SYMBOLS[like])
         info = self.symbols[symbol]
-        times = quoted(symbol, self.now // DAY * DAY - days * DAY, self.now, 5)
+        times = quoted(like, self.now // DAY * DAY - days * DAY, self.now, 5)
         local = pd.DatetimeIndex(pd.to_datetime(times, unit="s", utc=True)).tz_convert("America/New_York")
 
         def at_all_times(effect: Effect) -> np.ndarray:
             return np.broadcast_to(effect(local) if callable(effect) else effect, len(times)).astype(float)
 
         noise = np.random.default_rng(seed).standard_normal(len(times))
-        middle = SYMBOLS[symbol]["price"] * np.exp(np.r_[0.0, np.cumsum(at_all_times(drift) + at_all_times(size) * noise)])
+        middle = SYMBOLS[like]["price"] * np.exp(np.r_[0.0, np.cumsum(at_all_times(drift) + at_all_times(size) * noise)])
         spreads = at_all_times(spread)
         opens, closes = (price - spreads * info.point / 2 for price in (middle[:-1], middle[1:]))
         on_broker_clock = (local.tz_localize(None) + pd.Timedelta(hours=7)).as_unit("s").asi8
@@ -58,6 +61,11 @@ class Market(_market.Market):
             self.bars[symbol, CODES[timeframe]] = rows
         if times[-1] < self.now - 300:
             info.last_quote = times[-1] + 299.0  # The market is closed.
+
+
+def noise(seed: int, size: float = 1.0) -> Callable[[pd.DatetimeIndex], np.ndarray]:
+    """Random moves that several symbols have in common if they trade at the same times."""
+    return lambda local: size * np.random.default_rng(seed).standard_normal(len(local))
 
 
 def around_the_close(local: pd.DatetimeIndex) -> np.ndarray:

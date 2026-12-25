@@ -81,5 +81,8 @@ def portfolio_risk_decompose(request: PortfolioRiskDecomposeRequest) -> Dict[str
 
 @mcp.tool()
 def market_relative_strength(request: MarketRelativeStrengthRequest) -> Dict[str, Any]:
-    """Rank MT5 symbols by robust, factor-adjusted multi-horizon relative strength."""
+    """Rank symbols by how far they moved beyond the move that they have in common, or beyond a benchmark.
+
+    Past leaders do not tend to go on leading: the ranking describes the past, and is no forecast.
+    """
     return _run("market_relative_strength", request, rank_relative_strength)

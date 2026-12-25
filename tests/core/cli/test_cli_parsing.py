@@ -1280,7 +1280,7 @@ class TestResolveParamKwargs:
                 "required with --dry-run false",
             ),
             ("volatility_term_structure", "horizons", "horizons in bars"),
-            ("market_relative_strength", "weights", "matching --horizons"),
+            ("market_relative_strength", "weights", "each of the --horizons"),
             ("market_relative_strength", "limit", "ranked symbols"),
             ("patterns_detect", "include_completed", "hidden_patterns counts the others"),
             ("patterns_detect", "top_k", "Full detail returns every row"),

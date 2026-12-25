@@ -1024,7 +1024,7 @@ What it costs to get orders filled, and how close the prices come to those that 
 ### Relative strength
 How one symbol’s performance compares to peers or a basket over a window (not the RSI indicator).
 
-**In mtdata:** `market_relative_strength`. See [ADVANCED_ANALYTICS.md](ADVANCED_ANALYTICS.md).
+**In mtdata:** `market_relative_strength`. See [ADVANCED_ANALYTICS.md](ADVANCED_ANALYTICS.md#relative-strength).
 
 ---
 

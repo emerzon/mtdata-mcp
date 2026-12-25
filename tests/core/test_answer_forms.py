@@ -136,7 +136,6 @@ NOT_CALLED = {
 # The compact text has at most 3,000 characters, but these answers have more to say.
 LONGEST = {
     "cointegration_test": 4_500,
-    "market_relative_strength": 3_700,
     "patterns_detect:all": 4_500,
     "strategy_backtest": 3_300,
     "tools_list": 9_500,
