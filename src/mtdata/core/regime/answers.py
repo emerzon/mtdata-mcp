@@ -221,15 +221,18 @@ def _state(own: np.ndarray, label: str, found: phases.Phases, rank: int) -> Answ
 def _changes(method: str, window: Window, settings: Settings, wait: int) -> Answer:
     _need(window, FEWEST_RETURNS, method)
     evened, shows_sessions = changes.without_hours(window.returns, window.times, window.seconds)
-    returns = evened[window.first:]
+    evened = evened[window.first:]
     if method == "bocpd":
-        places = changes.changes_as_they_came(returns, settings["hazard_lambda"])
+        places = changes.changes_as_they_came(evened, settings["hazard_lambda"])
     else:
-        places = changes.changes_in_hindsight(returns, max(2, wait), settings["penalty"])
-    usual, rows = stretches(returns), []
-    for first, end in zip([0, *places], [*places, len(returns)]):
-        level = compare(_size(returns[first:end]), usual)
-        rows.append({**_stretch(window, first, end - 1, level.name), **_measures(level)})
+        places = changes.changes_in_hindsight(evened, max(2, wait), settings["penalty"])
+    usual, rows = stretches(evened), []
+    for first, end in zip([0, *places], [*places, len(evened)]):
+        level = compare(_size(evened[first:end]), usual)
+        rows.append({
+            **_stretch(window, first, end - 1, level.name), "volatility_pct": _percent(_size(window.analysed[first:end])),
+            "percentile": round(level.percentile),
+        })
     latest = rows.pop()
     answer: Answer = {"current_regime": {"label": "no_change_found", "volatility_pct": latest["volatility_pct"]}}
     if places:

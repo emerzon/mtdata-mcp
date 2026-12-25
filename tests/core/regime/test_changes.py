@@ -58,9 +58,12 @@ def _sessions(days, *, change=0):
 def test_the_sessions_of_a_day_are_no_change(method):
     """On M15, 92% of the forex windows had a change, mostly when a session began or ended."""
     assert _sessions(30).ask(method)["current_regime"]["label"] == "no_change_found"
-    changed = _sessions(30, change=200).ask(method)["current_regime"]
+    market = _sessions(30, change=200)
+    changed = market.ask(method)["current_regime"]
     assert changed["label"] == "volatile"
     assert changed["bars"] == pytest.approx(200, abs=20)
+    # The hours count for the label only. The volatility is that of the prices.
+    assert changed["volatility_pct"] == pytest.approx(100 * np.sqrt(np.mean(market.returns[-changed["bars"]:] ** 2)), rel=5e-3)
 
 
 @CHANGES

@@ -145,6 +145,7 @@ the same in the whole window.
 
 A single extreme bar is not a change. A lasting one shows only after some bars, and a small one later than a large one.
 Below H1, returns are compared with what is usual at their time of day, so the start of a session is no change either.
+The label and the percentile follow from that, while `volatility_pct` is how far the price really moved.
 
 ---
 
