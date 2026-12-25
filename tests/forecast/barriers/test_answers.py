@@ -20,7 +20,6 @@ from mtdata.forecast.use_cases.barriers import (
     run_forecast_barrier_optimize,
     run_forecast_barrier_prob,
 )
-from mtdata.utils.barriers import first_hit_probabilities
 from mtdata.utils.minimal_output import format_result_minimal
 
 from ._helpers import walk
@@ -123,8 +122,6 @@ def test_rounded_odds_still_add_up():
     assert str(rounded({"ev": -0.0, "used_pct_per_bar": 3.4e-15, "kelly": -2e-7})) == str(
         {"ev": 0.0, "used_pct_per_bar": 0.0, "kelly": -2e-7}
     )
-    # Trade ideas only use odds that add up.
-    assert first_hit_probabilities(_pair()) is not None
 
 
 def test_prices_keep_the_digits_of_the_symbol():

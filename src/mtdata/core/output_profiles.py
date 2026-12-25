@@ -329,8 +329,6 @@ def _shape_trading(
     else:
         out.pop("data_stale", None)
     snapshot_as_of = None
-    idea_data_as_of = None
-    idea_timezone = None
     trade_time_meta: Dict[str, Any] = {}
     if tool_name in {
         "trade_account_info",
@@ -340,9 +338,6 @@ def _shape_trading(
         "trade_history",
     }:
         snapshot_as_of = payload.get("as_of") or payload.get("retrieved_at")
-        if tool_name == "trade_idea_compose":
-            idea_data_as_of = payload.get("data_as_of")
-            idea_timezone = payload.get("timezone")
         if tool_name in {
             "trade_history",
             "trade_get_open",
@@ -379,10 +374,6 @@ def _shape_trading(
         out["source"] = source.compact()
     if snapshot_as_of not in (None, ""):
         out["as_of"] = snapshot_as_of
-    if idea_data_as_of not in (None, ""):
-        out["data_as_of"] = idea_data_as_of
-    if idea_timezone not in (None, ""):
-        out["timezone"] = idea_timezone
     out.update(trade_time_meta)
 
     for quote_key in ("quote", "quote_context"):

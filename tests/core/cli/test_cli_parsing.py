@@ -1594,22 +1594,6 @@ class TestResolveParamKwargs:
         assert "forecast_volatility_estimate" in kwargs["help"]
         assert "price/return/volatility" not in kwargs["help"]
 
-    def test_trade_idea_compose_template_help_describes_quick_and_standard(self):
-        param = {
-            "name": "template",
-            "type": Literal["quick", "standard"],
-            "required": False,
-            "default": "quick",
-        }
-        kwargs, _ = _resolve_param_kwargs(
-            param, None, cmd_name="trade_idea_compose"
-        )
-        assert kwargs["choices"] == ["quick", "standard"]
-        assert "quick" in kwargs["help"]
-        assert "standard" in kwargs["help"]
-        assert "minimal" not in kwargs["help"]
-        assert "scalping" not in kwargs["help"]
-
     def test_trade_modify_stop_help_does_not_mention_trade_place(self):
         param = {
             "name": "stop_loss",

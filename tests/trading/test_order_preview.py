@@ -66,10 +66,3 @@ def test_a_preview_names_the_position_that_it_would_change(monkeypatch):
     broker.open(BUY, 0.5, sl=1.095)
     text = text_answer("trade_place", symbol="EURUSD", volume=0.1, order_type="BUY")
     assert "position_effect: increases" in text and "position_volume_after: 0.6" in text
-
-
-def test_a_trade_idea_understands_the_answer(broker):
-    from mtdata.core.trading.ideas import _preview_eligible
-
-    assert _preview_eligible(preview(stop_loss=1.095)) is True
-    assert _preview_eligible(preview()) is False

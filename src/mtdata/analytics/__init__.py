@@ -8,6 +8,7 @@ Implementation is split by engine:
 - ``strategy_backtest`` — ``strategy_backtest``, one rule trade by trade
 - ``strategy_validate`` — ``validate_strategies``, does a rule beat chance
 - ``strategy_signals``, ``trade_costs``, ``trade_performance`` — shared by both
+- ``trade_plan`` — costs and odds of a planned trade, for ``trade_idea_compose``
 - ``portfolio_risk`` — ``decompose_portfolio_risk``
 - ``relative_strength`` — ``rank_relative_strength``
 - ``market_scan`` — ``scan_symbols`` and ``rank_symbols``, for all tools that scan the market

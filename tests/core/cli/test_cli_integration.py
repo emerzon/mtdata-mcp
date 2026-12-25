@@ -1807,13 +1807,8 @@ class TestMain:
         mock_fn = MagicMock(
             return_value={
                 "success": True,
-                "idea_eligible": False,
-                "overall_gate_status": "fail",
-                "preview": {
-                    "dry_run": True,
-                    "preview_ok": False,
-                    "would_send_order": False,
-                },
+                "order_ready": False,
+                "preview": {"preview_ok": False},
             }
         )
         mock_fn.__module__ = "mtdata.core.server"

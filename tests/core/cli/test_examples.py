@@ -55,8 +55,7 @@ def test_examples_succeed_on_made_up_bars(monkeypatch, command) -> None:
         ended = run(*words, "--json")
 
         assert ended.answer.get("error") is None, words
-        # The range of the forecast holds the price, so the idea is to do nothing, which gives 1.
-        assert ended.status == (1 if command == "trade_idea_compose" else 0)
+        assert ended.status == 0
 
 
 def test_a_help_page_shows_examples_before_the_options() -> None:

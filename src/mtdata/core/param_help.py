@@ -646,19 +646,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Classic-mode engine: native or stock_pattern. Omitted classic calls "
         "use native; invalid for other modes."
     ),
-    ("trade_idea_compose", "template"): (
-        "Idea template: quick runs session, forecast, volatility, one barrier "
-        "pair, and sizing; standard also adds confluence and snaps exits "
-        "toward nearby structure."
-    ),
-    ("trade_idea_compose", "commission_bps_per_side"): (
-        "Commission for one fill side in basis points. The expected-value gate "
-        "deducts twice this amount for entry plus exit."
-    ),
-    ("trade_idea_compose", "slippage_bps"): (
-        "Slippage for one fill side in basis points. The expected-value gate "
-        "deducts twice this amount for entry plus exit."
-    ),
     ("report_generate", "template"): (
         "Report template: minimal (context and forecast, default), basic (adds pivots, confluence, barriers and "
         "patterns), advanced (adds regimes and HAR-RV volatility), scalping M5, intraday H1, swing H4/D1 or "

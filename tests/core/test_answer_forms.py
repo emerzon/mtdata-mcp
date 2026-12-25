@@ -142,7 +142,6 @@ LONGEST = {
     "tools_list": 9_500,
     "trade_execution_quality": 3_800,
     "trade_history": 5_000,
-    "trade_idea_compose": 4_100,
     "trade_risk_analyze": 4_300,
     "trade_risk_analyze:candidate": 6_300,
 }

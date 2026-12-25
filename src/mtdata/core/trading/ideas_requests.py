@@ -1,106 +1,96 @@
 from __future__ import annotations
 
-import math
-from typing import Literal, Optional
+from typing import Annotated, Any, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from ...forecast.requests import MAX_FORECAST_HORIZON
-from ...shared.schema import DetailLiteral, TimeframeLiteral, normalize_required_symbol
+from ...shared.constants import DEFAULT_SLIPPAGE_BPS
+from ...shared.schema import (
+    CommissionBps,
+    DetailLiteral,
+    SlippageBps,
+    TimeframeLiteral,
+    normalize_required_symbol,
+)
 from ...utils.barriers import normalize_trade_direction_alias
-from .requests import TradeAmount, TradeCount
+from .requests import TradeAmount, TradeCount, _reject_numeric_flag
 
-DEFAULT_TAKE_PROFIT_PCT = 0.40
-DEFAULT_STOP_LOSS_PCT = 0.60
-DEFAULT_RISK_PCT = 0.5
+_DistancePct = Annotated[float, Field(gt=0.0, lt=100.0, allow_inf_nan=False), BeforeValidator(_reject_numeric_flag)]
 
 
 class TradeIdeaComposeRequest(BaseModel):
-    """Compose a preview-only trade idea from existing research tools."""
+    """Plan a trade at the current quote, without sending anything."""
 
     model_config = ConfigDict(extra="forbid")
 
-    symbol: str = Field(min_length=1, description="Broker symbol to analyze (for example EURUSD).")
+    symbol: str = Field(min_length=1, description="Broker symbol to plan a trade in (for example EURUSD).")
     timeframe: TimeframeLiteral = Field(
         default="H1",
-        description="Bar timeframe used for forecast, volatility, and barriers.",
+        description="Length of the bars that horizon counts, and that the plan learns from.",
     )
     horizon: TradeCount = Field(
         default=12,
         ge=1,
         le=MAX_FORECAST_HORIZON,
-        description="Forecast and barrier horizon in bars.",
+        description=(
+            "Bars that the trade may last. A longer horizon puts stop and target further away, so that costs matter less."
+        ),
     )
     direction: Literal["auto", "long", "short"] = Field(
         default="auto",
         description=(
-            "Trade direction. Auto picks a side only if the whole 95% range of the "
-            "forecast lies above or below the last price and the live quote, which is "
-            "rare. With long or short, the forecast has to move that way by more than usual."
+            "Side of the trade. With long or short, the order is also checked like in a preview of trade_place. Auto plans "
+            "both sides and chooses none, because forecasts do not tell the direction reliably."
         ),
     )
-    template: Literal["quick", "standard"] = Field(
-        default="quick",
+    take_profit_pct: Optional[_DistancePct] = Field(
+        default=None,
         description=(
-            "Idea template: quick runs session, forecast, volatility, one barrier "
-            "pair, and sizing; standard also adds confluence and snaps exits "
-            "toward nearby structure."
+            "Distance of the target in percent of the entry price (0.4 means 0.4%). By default one typical move over the "
+            "horizon."
+        ),
+    )
+    stop_loss_pct: Optional[_DistancePct] = Field(
+        default=None,
+        description=(
+            "Distance of the stop loss in percent of the entry price (0.4 means 0.4%). By default one typical move over the "
+            "horizon."
         ),
     )
     risk_pct: TradeAmount = Field(
-        default=DEFAULT_RISK_PCT,
+        default=0.5,
         gt=0.0,
         le=100.0,
         description=(
-            "Fixed-fraction account risk in percent (0.5 means 0.5% "
-            "of equity). Used only for preview sizing."
+            "Most that all trades in the symbol may lose at their stops together, in percent of the equity (0.5 means 0.5%). "
+            "What open positions and waiting orders risk already is taken off."
         ),
     )
-    commission_bps_per_side: TradeAmount = Field(
-        default=0.0,
-        ge=0.0,
-        description=(
-            "Commission per fill side in basis points; deducted twice from the "
-            "barrier expected-value gate."
-        ),
-    )
-    slippage_bps: TradeAmount = Field(
-        default=0.0,
-        ge=0.0,
-        description=(
-            "Slippage per fill side in basis points; deducted twice from the "
-            "barrier expected-value gate."
-        ),
-    )
+    commission_bps_per_side: CommissionBps = None
+    slippage_bps: SlippageBps = DEFAULT_SLIPPAGE_BPS
     as_of: Optional[str] = Field(
         default=None,
         description=(
-            "Optional historical research cutoff. When set, the idea is "
-            "research-only and never requests a live dry-run preview."
+            "Moment in the past to plan the trade at. Such a plan has neither a volume nor a check of the order."
         ),
     )
     detail: DetailLiteral = Field(
         default="compact",
-        description=(
-            "Response detail. Compact is the decision artifact; full adds "
-            "source-tool diagnostics."
-        ),
+        description="Full adds the parts of the costs, all points of the forecast, the quote, the sizing and the preview.",
     )
 
     @field_validator("symbol", mode="before")
     @classmethod
     def _normalize_symbol(cls, value: object) -> str:
         return normalize_required_symbol(value)
-
-    @property
-    def round_trip_cost_bps(self) -> float:
-        return 2.0 * (self.commission_bps_per_side + self.slippage_bps)
-
-    @model_validator(mode="after")
-    def _validate_round_trip_cost(self) -> TradeIdeaComposeRequest:
-        if not math.isfinite(self.round_trip_cost_bps):
-            raise ValueError("Combined round-trip costs must be finite.")
-        return self
 
     @field_validator("direction", mode="before")
     @classmethod
@@ -110,3 +100,13 @@ class TradeIdeaComposeRequest(BaseModel):
             return "auto"
         normalized = normalize_trade_direction_alias(text)
         return str(normalized or text).strip().lower()
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_template(cls, values: Any) -> Any:
+        if isinstance(values, dict) and "template" in values:
+            raise ValueError(
+                "template was removed: ideas no longer move stop and target to price zones, because these hold no better "
+                "than other prices. confluence_levels still shows the zones."
+            )
+        return values

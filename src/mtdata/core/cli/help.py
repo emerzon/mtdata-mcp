@@ -70,8 +70,8 @@ EXAMPLES: Dict[str, Tuple[str, ...]] = {
     ),
     "trade_close": ("--ticket 123456789", "--ticket 123456789 --volume 0.05"),
     "trade_idea_compose": (
-        "EURUSD --timeframe H1 --horizon 12 --template quick",
-        "EURUSD --direction long --template standard --risk-pct 0.5",
+        "EURUSD --timeframe H1 --horizon 12",
+        "EURUSD --direction long --risk-pct 0.5",
     ),
     "trade_modify": ("--ticket 123456789 --price 1.065", "--ticket 123456789 --stop-loss 1.05 --take-profit 1.15"),
     "trade_place": (
