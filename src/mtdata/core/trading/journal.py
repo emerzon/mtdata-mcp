@@ -193,6 +193,8 @@ def _exits(rows: List[Dict[str, Any]], request: TradeJournalAnalyzeRequest) -> T
         row["exit_trigger"] = row.get("exit_trigger") or "Unspecified"
         exits.append(row)
     warnings = []
+    if stop_outs := sum(row["exit_trigger"] == "SO" for row in exits):
+        warnings.append(f"{stop_outs} closing deal(s) were stop-outs: the broker closed positions because margin ran out.")
     if future:
         warnings.append(f"{future} closing deal(s) with a time in the future are left out.")
     if unknown:

@@ -610,6 +610,8 @@ trade of any age. It returns 20 rows by default (max 500 per page). If more rows
 `pagination.next_cursor` back as `--cursor` with the same filters and time
 controls. Cursor pages retain the first page's exact UTC bounds and expire
 after one hour, preventing a moving relative window from skipping records.
+`exit_trigger` says what closed a position: `SL`, `TP`, `SO` (a stop-out, because margin ran
+out), `manual`, `expert` (a program, such as mtdata), or something rarer, such as `split`.
 Deals that are no trades, such as a deposit or a daily commission, say so in `deal_type`.
 `--detail summary` shows no rows, but the sum of all trades, and in `non_trade_amounts` the sums
 of the other deals.

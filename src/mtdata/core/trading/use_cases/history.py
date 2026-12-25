@@ -75,6 +75,10 @@ _ENUM_COLUMNS = {
 _FUTURE_DEAL_SECONDS = 300.0  # Deals that are further ahead of the present have a wrong time.
 _MOST_LOOK_UPS = 50  # Positions that are looked up one by one. For more of them, the whole history is read once.
 _TRIGGER_TAG = re.compile(r"\[(sl|tp)\s+([+-]?\d+(?:\.\d+)?)\]", re.IGNORECASE)
+_TRIGGERS = {  # by MetaTrader's number of the reason of a deal; SO is a stop-out
+    0: "manual", 1: "manual", 2: "manual", 3: "expert", 4: "SL", 5: "TP", 6: "SO", 7: "rollover", 8: "variation_margin",
+    9: "split", 10: "corporate_action",
+}
 
 
 def _history_price_currency(gateway: Any, symbol: Any, cache: Dict[str, Optional[str]]) -> Optional[str]:
@@ -566,11 +570,10 @@ def _exit_trigger(row: Dict[str, Any]) -> tuple[Optional[str], Optional[float], 
     comment = row.get("comment")
     tag = _TRIGGER_TAG.search(comment) if isinstance(comment, str) else None
     named, price = (tag.group(1).upper(), float(tag.group(2))) if tag else (None, None)
-    reason = str(row.get("reason") or "").strip().lower()
-    trigger = "SL" if re.search(r"\bsl\b|stop\s*loss", reason) else "TP" if re.search(r"\btp\b|take\s*profit", reason) else None
-    if trigger:
-        return trigger, price if named == trigger else None, "mt5_reason"
-    return (named, price, "comment_tag") if tag else (None, None, None)
+    trigger = _TRIGGERS.get(mt5_enum_code(row.get("reason_code")))
+    if tag and trigger in (None, "manual", "expert"):
+        return named, price, "comment_tag"
+    return trigger, price if named == trigger else None, "mt5_reason" if trigger else None
 
 
 def _backfill_filled_order_price_open(frame: Any, pd: Any) -> None:
