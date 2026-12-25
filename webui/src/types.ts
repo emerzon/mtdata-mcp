@@ -220,6 +220,7 @@ export type ParamDef = {
   choices?: string[]
   required?: boolean
   minimum?: number
+  exclusiveMinimum?: number
   maximum?: number
 }
 
@@ -593,7 +594,6 @@ export type Tick = {
   success: boolean
   symbol: string
   time: string
-  time_epoch: number
   timezone?: string
   bid: number
   ask: number

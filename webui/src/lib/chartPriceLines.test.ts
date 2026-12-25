@@ -6,7 +6,6 @@ const baseTick = {
   success: true,
   symbol: 'EURUSD',
   time: '2026-08-30T12:00:00Z',
-  time_epoch: 1788091200,
   bid: 1.1,
   ask: 1.2,
   usable_for_live_trading: true,

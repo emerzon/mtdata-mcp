@@ -1,0 +1,61 @@
+/** Real answers of the API, recorded by tests/core/web_api/test_page_answers.py. */
+
+import type { ToolDetailResponse, ToolInvokeResponse } from '../api/client'
+import type {
+  BacktestResult,
+  ConfluenceResponse,
+  ExposureResponse,
+  ForecastPayload,
+  HistoryResponse,
+  MethodsMeta,
+  PivotResponse,
+  RadarResponse,
+  ReadyResponse,
+  SessionStripResponse,
+  SupportResistanceResponse,
+  Tick,
+  TradeIdeaPayload,
+  VolatilityPayload,
+  VolumeProfileResponse,
+} from '../types'
+import recorded from './answers.json'
+
+/** A type as JSON knows it, with any text in place of fixed words. */
+type Plain<T> = T extends string
+  ? string
+  : T extends readonly (infer Item)[]
+    ? Plain<Item>[]
+    : T extends object
+      ? { [Name in keyof T]: Plain<T[Name]> }
+      : T
+
+/** Fails to compile if an answer lacks a field that the page needs, or has another kind of value there. */
+const as = <T,>(answer: Plain<T>): T => answer as T
+
+export const answers = {
+  history: as<HistoryResponse>(recorded.history),
+  history_live: as<HistoryResponse>(recorded.history_live),
+  tick: as<Tick>(recorded.tick),
+  pivots: as<PivotResponse>(recorded.pivots),
+  support_resistance: as<SupportResistanceResponse>(recorded.support_resistance),
+  confluence: as<ConfluenceResponse>(recorded.confluence),
+  volume_profile: as<VolumeProfileResponse>(recorded.volume_profile),
+  exposure: as<ExposureResponse>(recorded.exposure),
+  radar: as<RadarResponse>(recorded.radar),
+  session_strip: as<SessionStripResponse>(recorded.session_strip),
+  forecast: as<ForecastPayload>(recorded.forecast),
+  volatility: as<VolatilityPayload>(recorded.volatility),
+  backtest: as<BacktestResult>(recorded.backtest),
+  idea_auto: as<TradeIdeaPayload>(recorded.idea_auto),
+  idea_long: as<TradeIdeaPayload>(recorded.idea_long),
+  methods: as<MethodsMeta>(recorded.methods),
+  trade_place: recorded.trade_place as unknown as ToolDetailResponse,
+  order_preview: recorded.order_preview as ToolInvokeResponse,
+  order_filled: recorded.order_filled as ToolInvokeResponse,
+  order_repeated: recorded.order_repeated as ToolInvokeResponse,
+  order_unclear: recorded.order_unclear as ToolInvokeResponse,
+  order_refused: recorded.order_refused,
+  invalid: recorded.invalid,
+  ready: as<ReadyResponse>(recorded.ready),
+  not_ready: as<ReadyResponse>(recorded.not_ready),
+}
