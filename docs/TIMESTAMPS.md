@@ -79,7 +79,7 @@ the millisecond:
 1. No quote comes from the future, so the present is at least the time of the
    newest one. Whenever mtdata needs the present time, it looks at the symbols that
    were quoted last. On a demo account, new processes were 0.03 seconds behind the
-   broker, 0.2 at most, and never ahead.
+   broker, 0.4 at most, and never ahead.
 2. One quote with a wrong time does not count: another quote, or what is known of
    the PC clock already, has to show the same time within a second. The times of
    custom symbols never count, because the program that makes such a symbol sets
@@ -93,8 +93,9 @@ the millisecond:
    every answer says so in `warnings`, for example "The PC clock is 45 s slow."
    Smaller errors are normal, because Windows sets the clock only every few hours.
 
-A PC clock that is 1 to 10 seconds fast looks right until the next quote arrives,
-because the last one could be that old.
+A PC clock that is 1 to 10 seconds fast looks right at first, because the last quote
+could be that old. mtdata corrects it as soon as it sees a quote arrive, for example
+during a wait.
 
 You can use the times of one answer in the next request, even if the PC clock has
 not reached them yet: a `start`, `end`, or `as_of` may be up to 15 minutes ahead of

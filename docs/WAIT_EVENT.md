@@ -237,7 +237,8 @@ want to be woken only now and then.
   order with which MetaTrader closes a position at its stop or target.
 - `order_filled` means that all of the order is filled. A pending order that closes or
   turns a position counts, too. A stop loss or a take profit does not: that is `sl_hit`
-  or `tp_hit`.
+  or `tp_hit`. If `trade_place` has answered `order_queued`, wait for the number of that
+  order instead of sending it again.
 - `order_cancelled` also covers orders that have expired or were rejected, and market
   orders for which there was not enough volume (`partly_filled`). `state` says which, and
   `filled_volume` how much was filled before.
@@ -247,9 +248,10 @@ want to be woken only now and then.
   `error_code=wait_event_order_ended` or `wait_event_position_ended`, and the answer says
   what has happened: the `state` of the order, or the `reason`, price, and profit of the
   close, and the time.
-- The same answer comes at once if the order or position had ended before the wait, however
-  long ago. With `accept_preexisting=true` that is a match if it has ended in the way that
-  you ask for. A ticket that never was is refused (`error_code=ticket_not_found`).
+- The same answer comes at once if it had happened before the wait, however long ago: the
+  order is filled or cancelled, the position is closed, or the one that you want to see
+  opened is open already. With `accept_preexisting=true` that is a match if it is what you
+  ask for. A ticket that never was is refused (`error_code=ticket_not_found`).
 - `position_opened` is a position that was not there when the wait began and is
   still open.
 - `position_closed` means that nothing of the position is left. When only a part
