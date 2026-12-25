@@ -905,7 +905,8 @@ def _size_trade(  # noqa: C901
                     min_viable_risk_pct=round(risked, 2),
                 )
             notes.append(text)
-    elif volume > most:
+    wanted = volume  # What the risk alone would allow
+    if volume > most:
         volume, rounding = most, "clamped_to_max_volume"
         notes.append(
             f"The broker takes at most {largest:g} lots." if most == largest else validation.describe_volume_room(info, room)
@@ -932,9 +933,9 @@ def _size_trade(  # noqa: C901
                 return blocked(
                     "guardrail_volume_block", " ".join(limit["violations"]),
                     "That is so for the smallest volume already, so it does not help to risk less.",
-                    unconstrained_volume=volume, guardrail_rule=limit["guardrail_rule"],
+                    unconstrained_volume=wanted, guardrail_rule=limit["guardrail_rule"],
                 )
-            sizing.update(unconstrained_volume=volume, guardrail_rule=limit["guardrail_rule"])
+            sizing["guardrail_rule"] = limit["guardrail_rule"]
             volume, rounding = fitting, "clamped_to_guardrail_max_volume"
             notes.append(" ".join(limit["violations"]))
 
@@ -955,10 +956,9 @@ def _size_trade(  # noqa: C901
                 "for the loss at the stop.",
                 f"Reduce the requested risk or free account margin, then rerun trade_risk_analyze.{hint}" if margin > free else
                 "Close or reduce positions, or add funds.",
-                unconstrained_volume=volume, affordable_volume=fitting, margin_required=round(margin, digits),
+                unconstrained_volume=wanted, affordable_volume=fitting, margin_required=round(margin, digits),
                 margin_free=round(free, digits),
             )
-        sizing["unconstrained_volume"] = sizing.get("unconstrained_volume", volume)
         volume, rounding = fitting, "clamped_to_free_margin"
         margin = _margin(gateway, side, request.symbol, volume, entry)
         notes.append(
@@ -970,6 +970,7 @@ def _size_trade(  # noqa: C901
     gain = None if price_gain is None else price_gain - (commission or 0.0)
     sizing.update({
         "suggested_volume": volume,
+        **({"unconstrained_volume": wanted} if volume < wanted else {}),
         "risk_currency": round(volume * loss, digits),
         "risk_pct": round(risked, 2),
         "risk_compliance": (

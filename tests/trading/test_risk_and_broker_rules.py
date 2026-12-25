@@ -79,6 +79,7 @@ def test_a_limit_for_the_total_volume_limits_the_size(broker):
     answer = analyze(5.0, direction="long", stop_loss=1.095)
     size = answer["position_sizing"]
     assert (answer["candidate_valid"], size["suggested_volume"], size["volume_max"]) == (True, 0.2, 100.0)
+    assert size["unconstrained_volume"] == 0.98  # What a risk of 5% would allow
     assert any("0.5 lots of EURUSD in one direction" in note and "0.2 are left" in note for note in size["sizing_notes"])
     assert preview(volume=0.21, stop_loss=1.095)["error_code"] == "volume_limit_exceeded"
     assert place(volume=0.2, stop_loss=1.095)["success"] is True
