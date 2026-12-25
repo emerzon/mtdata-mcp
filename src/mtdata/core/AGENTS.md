@@ -59,7 +59,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `trading/gateway.py` | 160 | MT5 trade API wrapper |
 | `trading/account.py` | 423 | Account info queries |
 | `trading/common.py` | 359 | Shared trading types |
-| `trading/comments.py` | 155 | Order comment encoding |
+| `trading/comments.py` | 155 | Comments of orders and closes: cut to what MetaTrader takes, and what to say if one changes |
 | `trading/time.py` | 267 | Trading time helpers |
 | `trading/requests.py` | 980 | Request models |
 | `trading/ideas.py` | — | Preview-only trade-idea composer |
