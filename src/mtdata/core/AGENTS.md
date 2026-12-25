@@ -17,7 +17,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `trading/` | — | Trading tool entry points |
 | `patterns.py` | 134 | Pattern detection tools |
 | `regime/` | — | Regime detection: `api.py` (MCP entry), `detect.py` (method bodies), `ensemble.py`, `summarize.py`, `payload.py`, `smoothing.py` |
-| `temporal.py` | 1915 | Temporal/seasonal analysis tools |
+| `temporal.py` | 1910 | Temporal/seasonal analysis tools |
 | `causal/` | — | Causal analysis tools (discover, correlation, cross, cointegration) |
 | `calendar.py` | — | Provider-agnostic economic/earnings calendar |
 | `equity_profile.py` | — | US-issuer dossier |
@@ -25,7 +25,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `asset_performance.py` | — | Delayed cross-asset performance context |
 | `finviz/` | — | Internal Finviz adapters (not MCP-catalogued): news, calendar, screen, fundamentals, insider, markets |
 | `indicators.py` | 988 | Indicator computation tools |
-| `market_depth.py` | 1108 | Market depth tools |
+| `market_depth.py` | 1116 | Market depth tools |
 | `market_snapshot.py` | — | Unified market snapshot tools |
 | `market_status.py` | — | Market/session status tools |
 | `options.py`, `options_use_cases.py` | — | Options tools and checks of their input; which contracts to show and how good the quotes are |
