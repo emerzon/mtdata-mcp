@@ -100,6 +100,9 @@ Security checklist for remote access:
 
 - Keep the default local bind (`127.0.0.1`) unless another machine must connect.
 - Set `WEBAPI_AUTH_TOKEN` before invoking any mutation-capable tool or using `WEBAPI_ALLOW_REMOTE=1`.
+- Set it before you put a [proxy](DEPLOYMENT.md#clients-on-other-computers) in front of the API, too. Some
+  proxies, such as nginx without further settings, make everybody look like a program on this computer.
+  Requests that name a proxy need a token of at least 24 characters.
 - Use explicit `CORS_ORIGINS`; do not rely on browser defaults.
 - Treat API access as sensitive because endpoints can expose account, symbol, and market context from the running MT5 terminal.
 

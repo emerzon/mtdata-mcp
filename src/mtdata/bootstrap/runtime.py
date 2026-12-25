@@ -8,7 +8,8 @@ import platform
 import sys
 from dataclasses import dataclass
 from ipaddress import ip_address
-from typing import Literal, Optional
+from typing import Literal, Mapping, Optional
+from urllib.parse import urlsplit
 
 from .env import get_bool_env, get_csv_env, get_int_env
 
@@ -78,6 +79,11 @@ def easy_to_guess(token: Optional[str]) -> bool:
     return not token or len(token) < 24 or token.startswith("replace-with-")
 
 
+def came_through_a_proxy(headers: Mapping[str, str]) -> bool:
+    """Whether a proxy has passed the request on, so that it can come from anywhere. Not every proxy says so."""
+    return any(headers.get(name) for name in ("x-forwarded-for", "forwarded", "x-real-ip"))
+
+
 def _token_from_env(name: str, *, host: str) -> Optional[str]:
     token = str(os.getenv(name) or "").strip()
     if not token.isascii():
@@ -145,9 +151,11 @@ def load_mcp_runtime_settings(transport: TransportLiteral = "streamable-http") -
         host_env="FASTMCP_HOST",
         allow_remote_env="FASTMCP_ALLOW_REMOTE",
     )
-    auth_token = _token_from_env("MCP_AUTH_TOKEN", host=host)
     names = ["127.0.0.1", "localhost", "[::1]"]
     allowed_hosts = get_csv_env("MCP_ALLOWED_HOSTS", ())
+    # The name of a proxy on this computer lets others in as well.
+    elsewhere = [name for name in allowed_hosts if not is_loopback_host(urlsplit(f"//{name}").hostname)]
+    auth_token = _token_from_env("MCP_AUTH_TOKEN", host=elsewhere[0].removesuffix(":*") if elsewhere else host)
     if host not in {"0.0.0.0", "::"}:
         names.append(f"[{host}]" if ":" in host else host)
     elif not allowed_hosts:

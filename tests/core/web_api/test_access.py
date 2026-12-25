@@ -4,6 +4,7 @@ import pytest
 
 from mtdata.bootstrap.runtime import WebApiRuntimeSettings
 from mtdata.core import web_api, web_api_tools
+from mtdata.core.web_api_runtime import run_webapi
 from mtdata.forecast.requests import ForecastGenerateRequest
 
 ACCOUNT = "/api/v1/tools/trade_account_info/invoke"
@@ -95,6 +96,28 @@ def test_a_training_in_the_background_needs_the_token(client, configure, monkeyp
     # Other forecasts stay free for all who may read.
     assert ask(False, **{"X-API-Key": "secret"}).status_code == 200
     assert started == [True, False]
+
+
+@pytest.mark.parametrize("token", ["abc", "replace-with-a-long-random-secret", "x" * 24])
+def test_a_request_through_a_proxy_needs_a_token_that_is_hard_to_guess(broker, client, configure, token):
+    """The example of the guide was enough for a live order from anywhere, without a warning."""
+    configure(auth_token=token)
+    right = {"authorization": f"Bearer {token}"}
+    assert _account(client, **right).status_code == 200
+    answer = _account(client, **right, **{"x-forwarded-for": "203.0.113.9"})
+    if len(token) == 24:
+        assert answer.status_code == 200
+    else:
+        assert answer.status_code == 401 and "secret of at least 24 characters" in answer.json()["error"]
+    stranger = _account(client, authorization="Bearer wrong", **{"x-forwarded-for": "203.0.113.9"})
+    assert (stranger.status_code, stranger.json()["error"]) == (401, "Missing or invalid API token.")
+
+
+@pytest.mark.parametrize("token, words", [(None, "read what the API shows"), ("abc", "live orders"), ("x" * 24, None)])
+def test_the_log_says_that_the_token_is_no_protection(monkeypatch, caplog, token, words):
+    monkeypatch.setattr("uvicorn.run", lambda *_app, **_options: None)
+    run_webapi(web_api.app, WebApiRuntimeSettings(auth_token=token))
+    assert words in caplog.text if words else "WEBAPI_AUTH_TOKEN" not in caplog.text
 
 
 def test_a_proxy_on_this_computer_does_not_make_its_users_local(broker, client):

@@ -15,6 +15,8 @@ from mtdata.shared.error_envelope import build_error_payload
 
 from ..bootstrap.env import find_env_file
 from ..bootstrap.runtime import (
+    came_through_a_proxy,
+    easy_to_guess,
     is_loopback_host,
     load_web_api_runtime_settings,
     start_log,
@@ -231,14 +233,12 @@ async def _require_api_access(
         supplied_token = x_api_key.strip()
 
     if configured_token:
+        problem = "Missing or invalid API token."
         if supplied_token and token_matches(supplied_token, configured_token):
-            return
-        _raise_auth_error(
-            401,
-            "Missing or invalid API token.",
-            code="web_api_auth_required",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+            if not (easy_to_guess(configured_token) and came_through_a_proxy(request.headers)):
+                return
+            problem = "Through a proxy, the API only answers if WEBAPI_AUTH_TOKEN is a secret of at least 24 characters."
+        _raise_auth_error(401, problem, code="web_api_auth_required", headers={"WWW-Authenticate": "Bearer"})
 
     if not is_local_client(request):
         _raise_auth_error(

@@ -45,6 +45,38 @@ def test_other_computers_need_a_token_that_is_hard_to_guess(monkeypatch, load, s
     assert load().auth_token == "x" * 24
 
 
+@pytest.mark.parametrize("name", ["mt5.example.com:*", "mt5.example.com", "192.168.1.10:8000", "localhost,mt5.example.com:*"])
+def test_the_name_of_a_proxy_needs_a_token_that_is_hard_to_guess(monkeypatch, name):
+    """The server listens on 127.0.0.1 behind a proxy, so it started without one, and strangers could trade."""
+    monkeypatch.setenv("MCP_ALLOWED_HOSTS", name)
+    for token in ("", "replace-with-a-long-random-secret"):
+        monkeypatch.setenv("MCP_AUTH_TOKEN", token)
+        with pytest.raises(ValueError, match="at least 24 characters, because other computers can connect to (mt5|192)"):
+            load_mcp_runtime_settings()
+    monkeypatch.setenv("MCP_AUTH_TOKEN", "x" * 24)
+    assert load_mcp_runtime_settings().auth_token
+
+
+def test_other_names_of_this_computer_need_no_token(monkeypatch):
+    monkeypatch.setenv("MCP_ALLOWED_HOSTS", "localhost:*,127.0.0.2:8000,[::1]:8000")
+    assert load_mcp_runtime_settings().auth_token is None
+
+
+@pytest.mark.parametrize("header", ["X-Forwarded-For", "Forwarded", "X-Real-IP"])
+@pytest.mark.parametrize("token", ["", "abc", "replace-with-a-long-random-secret", "x" * 24])
+def test_a_request_through_a_proxy_needs_a_token_that_is_hard_to_guess(monkeypatch, header, token):
+    monkeypatch.setenv("MCP_AUTH_TOKEN", token)
+    credentials = {"Authorization": f"Bearer {token}"} if token else {}
+    with TestClient(http_app(mcp, load_mcp_runtime_settings())) as client:
+        answer = client.get("/mcp", headers={**credentials, header: "203.0.113.9"})
+        direct = client.get("/mcp", headers=credentials)
+        assert client.get("/live", headers={header: "203.0.113.9"}).status_code == 200
+    assert direct.status_code != 401
+    assert (answer.status_code == 401) is (len(token) != 24)
+    if answer.status_code == 401:
+        assert "secret of at least 24 characters" in answer.json()["message"]
+
+
 def test_the_mcp_server_refuses_a_wrong_token_with_an_umlaut(monkeypatch):
     """The comparison raised an error for it."""
     monkeypatch.setenv("MCP_AUTH_TOKEN", "secret")

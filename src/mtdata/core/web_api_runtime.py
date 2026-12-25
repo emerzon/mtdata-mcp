@@ -38,6 +38,8 @@ from mtdata.shared.request_context import (
 from ..bootstrap.runtime import (
     WebApiRuntimeSettings,
     _validate_cors_origins,
+    came_through_a_proxy,
+    easy_to_guess,
     is_loopback_host,
     load_web_api_runtime_settings,
     server_loop,
@@ -298,7 +300,7 @@ def resolve_webui_dist(directory: str | Path) -> Path | None:
 
 def is_local_client(request: Request) -> bool:
     """Tell whether the request comes from this computer and not through a proxy."""
-    if any(request.headers.get(name) for name in ("x-forwarded-for", "forwarded", "x-real-ip")):
+    if came_through_a_proxy(request.headers):
         return False
     return request.client is not None and is_loopback_host(request.client.host)
 
@@ -511,4 +513,10 @@ def run_webapi(app: FastAPI, settings: WebApiRuntimeSettings | None = None) -> N
     import uvicorn
 
     runtime = settings or load_web_api_runtime_settings()
+    if easy_to_guess(runtime.auth_token):
+        logger.warning(
+            "WEBAPI_AUTH_TOKEN is missing or easy to guess. Every program on this computer, and everybody whom a proxy "
+            "lets in, can %s.",
+            "use all tools, also for live orders" if runtime.auth_token else "read what the API shows, also your account",
+        )
     uvicorn.run(app, host=runtime.host, port=runtime.port, loop=server_loop())

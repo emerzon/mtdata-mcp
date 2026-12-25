@@ -14,7 +14,12 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from ..bootstrap.runtime import McpRuntimeSettings, token_matches
+from ..bootstrap.runtime import (
+    McpRuntimeSettings,
+    came_through_a_proxy,
+    easy_to_guess,
+    token_matches,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -54,13 +59,14 @@ def _guarded(app: ASGIApp, token: Optional[str]) -> ASGIApp:
         if scope["type"] != "http":
             return await app(scope, receive, send)
         headers = Headers(scope=scope)
-        if token and scope["path"] not in {"/live", "/ready"} and not _has_token(headers, token):
+        problem = None
+        if token and not _has_token(headers, token):
+            problem = "Send the token of MCP_AUTH_TOKEN as Authorization: Bearer <token> or as X-API-Key."
+        elif easy_to_guess(token) and came_through_a_proxy(headers):
+            problem = "Through a proxy, the server only answers if MCP_AUTH_TOKEN is a secret of at least 24 characters."
+        if problem and scope["path"] not in {"/live", "/ready"}:
             refusal = JSONResponse(
-                {
-                    "error": "Unauthorized",
-                    "error_code": "mcp_auth_required",
-                    "message": "Send the token of MCP_AUTH_TOKEN as Authorization: Bearer <token> or as X-API-Key.",
-                },
+                {"error": "Unauthorized", "error_code": "mcp_auth_required", "message": problem},
                 status_code=401,
                 headers={"WWW-Authenticate": "Bearer"},
             )
