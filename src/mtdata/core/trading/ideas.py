@@ -322,7 +322,7 @@ def _size(idea: _Idea, side: str, plan: "SidePlan") -> Dict[str, Any]:
 
     answer = _analyze_risk(
         idea, direction=side, entry=plan.costs.entry_price, stop_loss=plan.stop_loss, take_profit=plan.take_profit,
-        sizing=FixedFractionSizing(risk_pct=idea.risk_left),
+        sizing=FixedFractionSizing(risk_pct=idea.risk_left), commission_bps_per_side=idea.request.commission_bps_per_side,
     )
     sizing = answer.get("position_sizing") or {}
     if answer.get("sizing_eligible") and sizing.get("suggested_volume"):

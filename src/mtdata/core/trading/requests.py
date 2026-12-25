@@ -14,7 +14,7 @@ from pydantic import (
 )
 
 from ...analytics.return_scenarios import MAX_LOOKBACK
-from ...shared.schema import DetailLiteral, TimeframeLiteral
+from ...shared.schema import CommissionBps, DetailLiteral, TimeframeLiteral
 from ...utils.barriers import normalize_trade_direction_alias
 from ...utils.coercion import UNPARSED_BOOL, exact_integer, parse_strict_bool
 from ...utils.time import MAX_TRADING_MINUTES_BACK
@@ -612,6 +612,7 @@ class TradeRiskAnalyzeRequest(BaseModel):
     )
     stop_loss: Optional[TradeAmount] = None
     take_profit: Optional[TradeAmount] = None
+    commission_bps_per_side: CommissionBps = None
 
     @field_validator("sizing", mode="before")
     @classmethod

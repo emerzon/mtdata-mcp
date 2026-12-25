@@ -99,8 +99,8 @@ the stop, and then you lose more.
 
 **Costs** are the current spread, the average commission of your own past deals in the symbol, and
 0.2 basis points of slippage per fill (one basis point is 0.01%). Change them with
-`--commission-bps-per-side` and `--slippage-bps`. The size does not follow such a change, because it
-always counts the commission of your past deals, and no slippage. From 10% of the amount at risk on
+`--commission-bps-per-side` and `--slippage-bps`. The size counts the commission, too, but no
+slippage. From 10% of the amount at risk on
 you get a warning. Above a third there is no order, because hardly any trade can pay that.
 
 **The horizon** ends the plan, but not the order: MetaTrader keeps a position until it reaches its

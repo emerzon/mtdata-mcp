@@ -34,7 +34,7 @@ def trade_risk_analyze(request: TradeRiskAnalyzeRequest) -> dict:
     ask for long, bid for short.
 
     The loss at the stop includes the commission that this account has paid
-    before. The volume keeps the limits of mtdata, of the broker and of the margin.
+    before, or commission_bps_per_side. The volume keeps the limits of mtdata, of the broker and of the margin.
     strict_risk=True refuses the trade if the broker's smallest volume risks more
     than wanted.
     Stops say nothing about how likely a loss is. For that, use

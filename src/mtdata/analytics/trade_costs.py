@@ -364,14 +364,18 @@ def account_commission_bps(symbol: str, info: Any, source: Any) -> Optional[floa
 _learned_commissions: Dict[Tuple[Any, Any, str], Tuple[float, float]] = {}
 
 
-def round_trip_commission(account: Any, symbol: str, info: Any, price: float, source: Any) -> Optional[float]:
+def round_trip_commission(
+    account: Any, symbol: str, info: Any, price: float, source: Any, bps: Optional[float] = None,
+) -> Optional[float]:
     """Commission and fees for opening and closing one lot, or None if the account has no past deals in the symbol.
 
-    What was learned counts for an hour, because it takes a while to read the deals of a year.
+    ``bps`` per fill replaces those of the past deals. What was learned from these counts for an hour, because it takes a
+    while to read the deals of a year.
     """
     key = getattr(account, "login", None), getattr(account, "server", None), symbol
-    bps, learned_at = _learned_commissions.get(key, (None, 0.0))
-    if bps is None or time.monotonic() - learned_at > 3_600:
+    given = bps is not None
+    bps, learned_at = (bps, 0.0) if given else _learned_commissions.get(key, (None, 0.0))
+    if not given and (bps is None or time.monotonic() - learned_at > 3_600):
         bps = account_commission_bps(symbol, info, source)
         if bps is not None:
             _learned_commissions[key] = bps, time.monotonic()

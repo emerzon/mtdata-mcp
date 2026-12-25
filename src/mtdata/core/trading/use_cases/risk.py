@@ -366,6 +366,7 @@ def _build_trade_evaluation(
     entry_source: str | None = None,
     gateway: Any = None,
     commission: Optional[float] = None,
+    commission_source: str = "account_deals",
 ) -> Dict[str, Any]:
     """Check the levels of a trade and value one lot of it. ``commission`` is what one lot pays for opening and closing."""
     direction_norm, direction_error, direction_source = _resolve_trade_risk_direction(
@@ -442,7 +443,7 @@ def _build_trade_evaluation(
             risk_per_lot = sl_distance_ticks * risk_tick_value + (commission or 0.0)
             out["risk_per_lot"] = round(risk_per_lot, 2)
             out["commission_per_lot"] = None if commission is None else round_significant(commission, 4)
-            out["commission_source"] = "none_found" if commission is None else "account_deals"
+            out["commission_source"] = "none_found" if commission is None else commission_source
     elif sym_info is not None:
         out["tick_metadata_warning"] = "Symbol tick size is unavailable or invalid."
 
@@ -1947,6 +1948,7 @@ def run_trade_risk_analyze(  # noqa: C901
             ):
                 commission = candidate_symbol_info and round_trip_commission(
                     account, request.symbol, candidate_symbol_info, float(request.entry), gateway,
+                    request.commission_bps_per_side,
                 )
                 result["trade_evaluation"] = _build_trade_evaluation(
                     gateway=gateway,
@@ -1960,6 +1962,7 @@ def run_trade_risk_analyze(  # noqa: C901
                     sym_info=candidate_symbol_info,
                     entry_source=entry_source,
                     commission=commission,
+                    commission_source="account_deals" if request.commission_bps_per_side is None else "explicit",
                 )
                 if candidate_symbol_info is not None and result["trade_evaluation"]["status"] == "valid":
                     quote = live_quote_context if str(entry_source or "").startswith("live_tick") else None
@@ -1970,7 +1973,7 @@ def run_trade_risk_analyze(  # noqa: C901
                     if commission is None:
                         _add_warning(result, "commission_unavailable", (
                             f"No commission is counted, because this account has no past deals in {request.symbol} to learn it "
-                            "from."
+                            "from. Set commission_bps_per_side if your broker charges one."
                         ))
 
             trade = result.get("trade_evaluation")

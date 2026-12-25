@@ -37,8 +37,23 @@ def test_the_loss_at_the_stop_includes_the_commission(broker, pips, side):
 def test_an_unknown_commission_is_named(broker):
     answer = analyze(direction="long", stop_loss=1.095)
     assert answer["trade_evaluation"]["commission_per_lot"] is None
-    assert [warning["code"] for warning in answer["warnings"]] == ["commission_unavailable"]
+    warning, = answer["warnings"]
+    assert warning["code"] == "commission_unavailable" and "commission_bps_per_side" in warning["message"]
     assert answer["candidate_valid"] is True
+
+
+@pytest.mark.parametrize("known", [False, True])
+def test_a_commission_that_the_user_names_counts(broker, known):
+    """A new account has no deals to learn it from, and nobody could tell the tool."""
+    if known:
+        _trade_once(broker, 3.5)
+    answer = analyze(1, direction="long", stop_loss=1.0951, commission_bps_per_side=2)
+    trade, size = answer["trade_evaluation"], answer["position_sizing"]
+    assert (trade["commission_per_lot"], trade["commission_source"]) == (pytest.approx(4 / 10_000 * 110_010, rel=1e-3), "explicit")
+    # 50 pips and 44 USD of commission are 544 USD for one lot. Without the commission, 1.09% would be at risk.
+    assert size["risk_currency"] == pytest.approx(size["suggested_volume"] * 544, rel=0.001)
+    assert 0.97 < size["risk_pct"] <= 1.0
+    assert "commission_unavailable" not in codes(answer)
 
 
 def test_a_year_of_deals_is_read_once_an_hour(broker, monkeypatch):

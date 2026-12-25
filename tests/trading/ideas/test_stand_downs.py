@@ -80,6 +80,15 @@ def test_costs_above_a_tenth_only_warn(market):
     assert "Costs take 18% of the amount at risk. The largest part is the commission, with 5 of 6.3" in warning["message"]
 
 
+def test_the_size_counts_the_commission_that_the_user_names(market):
+    """It counted in the costs only: with 2.5 basis points, the stop would have cost 57 USD where 50 were allowed."""
+    free, paid = (compose(direction="long", commission_bps_per_side=bps) for bps in (0, 2.5))
+    entry, order = paid["entry"], paid["order"]
+    lost = order["volume"] * 100_000 * (entry - order["stop_loss"] + 2 * 2.5 / 10_000 * entry)
+    assert lost == pytest.approx(paid["risk_currency"], rel=0.001) and lost <= 50
+    assert order["volume"] < free["order"]["volume"]
+
+
 def test_a_quote_without_a_spread_is_as_good_as_any(market):
     market.quote(1.1, 1.1)
 

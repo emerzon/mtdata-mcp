@@ -62,7 +62,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `trading/common.py` | 381 | Shared trading types |
 | `trading/comments.py` | 33 | Comments of orders and closes: cut to what MetaTrader takes, and what to say if one changes |
 | `trading/time.py` | 267 | Trading time helpers |
-| `trading/requests.py` | 951 | Request models |
+| `trading/requests.py` | 952 | Request models |
 | `trading/ideas.py` | — | Preview-only trade-idea composer |
 | `trading/ideas_requests.py` | — | Trade-idea request model |
 

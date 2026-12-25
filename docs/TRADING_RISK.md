@@ -53,7 +53,9 @@ for all of them together, set
 The loss at the stop includes the commission for opening and closing the trade, so
 that the whole loss stays within `risk_pct`. mtdata learns it from what your account
 paid in this symbol during the last year, and shows it as `commission_per_lot`. If
-there are no such trades yet, a warning says that no commission is counted. Slippage,
+there are no such trades yet, a warning says that no commission is counted. Then name
+it yourself, in basis points of the traded value per fill: `--commission-bps-per-side 0.3`
+is 3.30 per lot for opening EURUSD at 1.10, and as much for closing. Slippage,
 a price gap beyond the stop, and swaps are never included, because nobody knows them
 beforehand.
 
