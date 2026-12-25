@@ -16,6 +16,7 @@ from mtdata.analytics.cointegration import (
 )
 from mtdata.core._mcp_instance import mcp
 from mtdata.core.causal.common import (
+    MORE_BARS,
     Basket,
     Refusal,
     named,
@@ -27,6 +28,7 @@ from mtdata.core.causal.common import (
     run_relation,
     shared_pairs,
     surroundings,
+    without_logarithm,
 )
 from mtdata.core.causal.requests import CointegrationTestRequest
 from mtdata.utils.coercion import round_significant
@@ -84,10 +86,11 @@ def _context(request: CointegrationTestRequest) -> Dict[str, Any]:
 def _test_pairs(request: CointegrationTestRequest, basket: Basket) -> Dict[str, Any]:
     pairs, skipped = shared_pairs(request, basket, least=request.min_overlap)
     roots = _unit_roots(request, basket, [symbol for symbol in basket.closes if any(symbol in pair for pair in pairs)])
-    returning, rows = _returning(roots), []
+    returning, rows, judged = _returning(roots), [], []
     for names, pair in pairs.items():
         if own := [symbol for symbol in names if symbol in returning]:
             skipped[names] = _by_itself(own[:1], request)
+            judged.append(names)
             continue
         prices = pd.DataFrame(pair.values, columns=names).dropna()
         try:
@@ -96,8 +99,8 @@ def _test_pairs(request: CointegrationTestRequest, basket: Basket) -> Dict[str, 
             skipped[names] = str(exc)
             continue
         rows.append({**found, "samples": len(prices), "times": pair.times[[0, -1]]})
-    if not returning:
-        require_results(basket, [(row["dependent"], row["hedge"]) for row in rows], skipped)
+        judged.append(names)
+    require_results(basket, judged, skipped)
     tested = sorted(
         (row for row in rows if row["p_value"] is not None),
         key=lambda row: (row["p_value"], row["dependent"], row["hedge"]),
@@ -109,13 +112,15 @@ def _test_pairs(request: CointegrationTestRequest, basket: Basket) -> Dict[str, 
     found = sum(p_value < request.significance for p_value in corrected)
     if found:
         message = (
-            f"Cointegrated: {found} of {len(rows)} pairs. In this window, their spread kept returning to its mean. In "
+            f"Cointegrated: {found} of {len(tested)} pairs. In this window, their spread kept returning to its mean. In "
             "tests on forex pairs, such spreads did not return faster afterwards than others, so check later bars, too."
         )
-    elif tested or not returning:
+    elif tested:
         message = "No pair is cointegrated at this significance."
-    else:
+    elif returning:
         message = _by_itself(returning, request)
+    else:
+        message = "These prices are the same, up to a factor, so there is no spread to test."
     log = request.transform == "log_level"
     y, x = ("log(dependent)", "log(hedge)") if log else ("dependent", "hedge")
     context = {
@@ -197,13 +202,16 @@ def _test_together(request: CointegrationTestRequest, basket: Basket) -> Dict[st
         raise Refusal(
             f"johansen takes at most {_MOST_TOGETHER} symbols, not {len(symbols)}. Name fewer, or use engle_granger."
         )
-    prices = _transformed(request, pd.concat(basket.closes, axis=1, join="inner")).dropna()
+    shared = pd.concat(basket.closes, axis=1, join="inner")
+    prices = _transformed(request, shared).dropna()
     # Differences and lags take the first rows. The rest must hold more rows than the test has unknowns.
     least = max(request.min_overlap, 1 + lags + (lags + 2) * len(symbols) + (request.trend != "n"))
+    if len(prices) < least <= len(shared):
+        raise Refusal(without_logarithm(request.transform), code="test_failed")
     if len(prices) < least:
         raise Refusal(
             f"All {len(symbols)} symbols together share {len(prices)} bars, and {least} are needed.",
-            code="insufficient_overlap",
+            code="insufficient_overlap", remediation=MORE_BARS,
         )
     if still := [symbol for symbol in symbols if prices[symbol].nunique() == 1]:
         raise Refusal(f"The price of {named(still)} did not change.", code="test_failed")
@@ -257,7 +265,7 @@ def _analyse(request: CointegrationTestRequest, basket: Basket) -> Dict[str, Any
 def cointegration_test(request: CointegrationTestRequest) -> Dict[str, Any]:
     """Find pairs whose prices kept returning to each other (Engle-Granger), or such relations in a basket (Johansen).
 
-    One symbol alone is compared with its whole MT5 group. The result describes the tested window, and is no forecast.
+    One symbol alone stands for its whole MT5 group. The result describes the tested window, and is no forecast.
     spread_zscore says how far the last spread is from its mean.
 
     A price that returns to a mean by itself is left out. For a pair, both directions are tested, and the p-value is

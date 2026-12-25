@@ -65,15 +65,15 @@ def engle_granger(prices: pd.DataFrame, trend: str) -> Dict[str, Any]:
         try:
             for dependent, hedge in ((first, second), (second, first)):
                 statistic, p_value, critical = coint(prices[dependent], prices[hedge], trend=trend)
-                tests.append((float(p_value), dependent, hedge, float(statistic), critical))
+                tests.append((float(statistic), float(p_value), dependent, hedge, critical))
         except CollinearityWarning:
             raise CannotBeTested(
                 "Without an intercept, these prices are too far from zero to be tested. Use trend=c." if trend == "n"
                 else "One of these prices moved along a line without any noise."
             ) from None
-    if not np.isfinite([number for test in tests for number in (test[0], test[3])]).all():
+    if not np.isfinite([test[:2] for test in tests]).all():
         raise CannotBeTested("The test gave no number for these prices.")
-    p_value, dependent, hedge, statistic, critical = min(tests)
+    statistic, p_value, dependent, hedge, critical = min(tests)  # Several p-values can be exactly 0 or 1.
     fit = explain(dependent, hedge)
     beta, *others = map(float, fit.params)
     spread = fit.resid

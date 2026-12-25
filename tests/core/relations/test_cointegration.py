@@ -37,12 +37,13 @@ def test_a_pair_that_belongs_together_comes_first(market, prices):
     assert answer["context"]["unit_root_level"] == 0.01 and answer["context"]["significance"] == 0.05
 
 
-def test_the_names_of_the_symbols_decide_nothing(market):
+@pytest.mark.parametrize("keeps, surely", [(0.93, False), (0.0, True)])
+def test_the_names_of_the_symbols_decide_nothing(market, keeps, surely):
     """The first one in the alphabet was always explained by the other. So 10 of 25 results depended on the names."""
     market, found = market(), []
     logs = _wander(3)
     # The noise makes it matter which of the two is explained.
-    pair = [np.exp(logs), np.exp(0.8 * logs + 1.5 * _distance(3, 0.93))]
+    pair = [np.exp(logs), np.exp(0.8 * logs + 1.5 * _distance(3, keeps))]
     for names in (("AAA", "ZZZ"), ("ZZZ", "AAA")):
         market.draw(dict(zip(names, pair)), prices=True)
         for order in (names, names[::-1]):
@@ -50,6 +51,7 @@ def test_the_names_of_the_symbols_decide_nothing(market):
             place = names.index(row["dependent"])
             found.append((place, row["p_value"], row["log_price_beta"], row["test_stat"], row["spread_zscore"]))
     assert len(set(found)) == 1
+    assert (found[0][1] == 0) == surely  # Then both directions have the same p-value.
 
 
 def test_the_better_direction_counts_with_twice_its_p_value(market, prices):
@@ -134,9 +136,27 @@ def test_the_same_share_under_two_names_is_called_that(market, prices, factor, b
         "dependent": "SHARE", "hedge": "SHARE.EXT", "relationship": "identical_series", "p_value": None,
         "log_price_beta": beta, "spread_zscore": None, "samples": 500,
     }
+    message = "These prices are the same, up to a factor, so there is no spread to test."
+    assert cointegration("SHARE", "SHARE.EXT")["message"] == message
     answer = cointegration("SHARE", "SHARE.EXT", "C", method="johansen")
     assert answer["error_code"] == "test_failed"
     assert answer["error"] == "SHARE and SHARE.EXT have the same price, up to a factor. Leave one of them out."
+
+
+def test_only_tested_pairs_are_counted(market, prices):
+    market().draw({**prices, "SAME": prices["C"]}, prices=True)
+    answer = cointegration(*prices, "SAME")
+    assert [row["relationship"] for row in answer["items"]].count("identical_series") == 1
+    assert "of 5 pairs. In this window" in answer["message"] and "and for 5 pairs" in answer["context"]["p_value"]
+
+
+def test_the_symbol_that_was_asked_for_must_be_compared(market, prices):
+    """A price that returns by itself is an answer. But if one was in the group, too few bars of this symbol were, too."""
+    market().draw({"CALM": np.exp(_distance(7)), "A": prices["A"], "B": prices["B"]}, prices=True)
+    assert "CALM returned to a mean by itself" in messages(cointegration("CALM"))
+    market().draw({"CALM": np.exp(_distance(7)), "A": prices["A"], "NEW": prices["C"][-20:]}, prices=True)
+    answer = cointegration("NEW")
+    assert answer["error_code"] == "insufficient_overlap" and answer["error"].startswith("No pair with NEW can be")
 
 
 def test_a_currency_triangle_is_always_cointegrated(market):
@@ -280,6 +300,7 @@ class TestJohansen:
         answer = self._ask("A", "C", window_bars=needed - 1, **request)
         assert answer["error_code"] == "insufficient_overlap"
         assert f"share {needed - 1} bars, and {needed} are needed" in answer["error"]
+        assert answer["remediation"].startswith("Raise window_bars")  # It named a lookback, which does not exist.
         assert self._ask("A", "C", window_bars=needed, **request)["success"] is True
 
 
