@@ -74,3 +74,5 @@ def test_auto_ets_fits_a_long_season_only_if_asked():
     assert ForecastRegistry.get("skt_theta").forecast(prices, 5, 48, {}).params_used["seasonality"] == 48
     assert ForecastRegistry.get("skt_autoets").forecast(prices, 5, 48, {}).params_used["seasonality"] == 0
     assert ForecastRegistry.get("skt_autoets").forecast(daily(), 5, 24, {}).params_used["seasonality"] == 24
+    # It leaves out a season that explains nothing, also one that was asked for.
+    assert ForecastRegistry.get("skt_autoets").forecast(walk(), 5, 4, {"seasonality": 4}).params_used["seasonality"] == 0

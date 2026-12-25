@@ -11,7 +11,7 @@ import pandas as pd
 from ...utils.coercion import UNPARSED_BOOL, parse_bool_like, whole_numbers
 from ..forecast_registry import ForecastRegistry
 from ..interface import ForecastMethod, ForecastResult
-from ..series_traits import LONGEST_FITTED_SEASON, season_in_use
+from ..series_traits import LONGEST_FITTED_SEASON, season_in_use, seasonal_period
 
 try:
     from statsmodels.tsa.holtwinters import ExponentialSmoothing as _ETS
@@ -112,20 +112,6 @@ def _smooth(
     return ForecastResult(forecast=forecast, params_used=used)
 
 
-def _seasonal_period(seasonality: Any, bars: int, subject: str, timeframe: Any) -> int:
-    """Check that the history shows the season at least twice."""
-    period = int(seasonality or 0)
-    if period < 2:
-        raise ValueError(f"{subject} requires a seasonality of at least 2")
-    if bars < 2 * period:
-        cycle = f"{period} bars" + (f" on {str(timeframe).strip().upper()}" if timeframe else "")
-        raise ValueError(
-            f"{subject} requires at least {2 * period} observations (2 full cycles of {cycle}); got {bars}. "
-            "Increase lookback, set a shorter seasonality, or use ses or holt."
-        )
-    return period
-
-
 @ForecastRegistry.register("ses")
 class SESMethod(ETSArimaMethod):
     PARAMS: List[Dict[str, Any]] = [_ALPHA]
@@ -188,7 +174,7 @@ class HoltWintersAddMethod(ETSArimaMethod):
         damped = _reads_damped(params)
         if params.get("seasonality") is None and season_in_use(params, series.values, seasonality) < 2:
             return _smooth(series, horizon, params, [("add", damped, None)])
-        period = _seasonal_period(seasonality, len(series), "Holt-Winters", kwargs.get("timeframe"))
+        period = seasonal_period(seasonality, len(series), "Holt-Winters", kwargs.get("timeframe"))
         return _smooth(series, horizon, params, [("add", damped, self._seasonal)], period)
 
 
@@ -244,12 +230,12 @@ class ETSMethod(ETSArimaMethod):
         **kwargs
     ) -> ForecastResult:
         trend, seasonal, damped = self._part(params, "trend"), self._part(params, "seasonal"), _reads_damped(params)
-        period = season_in_use(params, series.values, seasonality) if seasonal == "auto" else 1
-        seasons = [None, "add"] if period > 1 and len(series) >= 2 * period else [None]
-        if seasonal != "auto":
-            seasons = [seasonal]
-            if seasonal:
-                period = _seasonal_period(seasonality, len(series), "An ETS season", kwargs.get("timeframe"))
+        seasons, period = [seasonal], seasonality if seasonal else 1
+        if seasonal == "auto":
+            period = season_in_use(params, series.values, seasonality)
+            seasons = [None, "add"] if period > 1 else [None]
+        if any(seasons):
+            period = seasonal_period(period, len(series), "An ETS season", kwargs.get("timeframe"))
         trends = [None, "add"] if trend == "auto" else [trend]
         choices = [(part, damped and part is not None, season) for season in seasons for part in trends]
         return _smooth(series, horizon, params, choices, period)

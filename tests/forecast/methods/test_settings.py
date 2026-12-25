@@ -34,6 +34,14 @@ def test_an_approved_model_is_found_by_its_class(ask):
     assert refused["error"].startswith("Model 'NuSVR' is not allowed for mlforecast. Allowed models: catboost.CatBoostRegressor, ")
 
 
+@pytest.mark.parametrize("method", ["theta", "fourier_ols", "ets", "holt_winters_add", "ensemble"])
+def test_a_season_that_does_not_fit_twice_is_refused(forecast, method):
+    # Some methods left it out without a word.
+    with pytest.raises(ForecastResultError, match=r"at least 96 observations \(2 full cycles of 48 bars on H1\); got 80"):
+        forecast(BARS, method, params={"seasonality": 48}, lookback=80)
+    assert np.isfinite(forecast(BARS, method, params={"seasonality": 48})).all()
+
+
 @pytest.mark.parametrize("method, params, message", [
     ("arima", {"order": "1,0"}, "order must be 3 whole numbers from 0, such as [1, 1, 1]"),
     ("sarima", {"seasonal_order": "0,1,1"}, "seasonal_order must be 4 whole numbers from 0, such as [0, 1, 1, 24]"),

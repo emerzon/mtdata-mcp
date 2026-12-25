@@ -691,7 +691,6 @@ def _build_engine_diagnostics(
     need: int,
     method_minimum_history_bars: int,
     lookback: Optional[int],
-    seasonality: int,
     quantity_l: str,
     base_col: str,
     target_series: pd.Series,
@@ -715,7 +714,6 @@ def _build_engine_diagnostics(
         "history_bars_received": int(len(df)),
         "history_bars_used": int(len(df)),
         "target_points_used": int(len(target_series)),
-        "seasonality_used": int(seasonality),
         "quantity": quantity_l,
         "base_col_used": str(base_col),
     }
@@ -1784,7 +1782,6 @@ def forecast_engine(  # noqa: C901
             need=need,
             method_minimum_history_bars=method_minimum_history_bars,
             lookback=lookback,
-            seasonality=seasonality,
             quantity_l=quantity_l,
             base_col=base_col,
             target_series=target_series,

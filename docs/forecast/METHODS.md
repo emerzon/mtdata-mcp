@@ -137,7 +137,11 @@ methods that know seasons look for a pattern of one day (one week on daily chart
 ones), and use it only if the history shows it.
 
 Give a season yourself with `seasonality` (or `season_length` for StatsForecast), counted in bars:
-24 is one day on H1, and 0 or 1 is none. The method then counts bars and does not look at the hours.
+24 is one day on H1, and 0 or 1 is none. The method then counts bars and does not look at the hours. Most
+methods need to see the season at least twice in the history. Those that choose their own parts, such as
+`ets`, `skt_autoets`, `sf_autoets` and `sf_autoarima`, still leave it out if it explains too little;
+`seasonal=add` makes `ets` keep it. `seasonality` in `params_used` is the season that the method really
+used, and 0 stands for none.
 
 ---
 
@@ -149,7 +153,7 @@ Fast, dependency-free references and solid intraday baselines.
 |--------|----------------------|-------|
 | `naive` | — | Repeats the last value. For returns that means no change |
 | `drift` | — | The average change of the history goes on |
-| `seasonal_naive` | requires `seasonality` | Repeats the last seasonal cycle |
+| `seasonal_naive` | `seasonality=auto` | Repeats the last day (the last week on daily charts, the last year on longer ones), or the last season that you give |
 | `theta` | `seasonality=auto` | Smoothed level plus half of the trend. Good for volume, but on prices the trend made errors 0.4% larger at 12 bars and 1% at 48 |
 | `fourier_ols` | `terms=1`, `trend=false`, `seasonality=auto` | Repeating waves, continued from the last value. Without a season in the history, it repeats the last value |
 
@@ -178,6 +182,7 @@ set `damped=false`: prices rarely keep one up, and trends without an end made th
 
 ```bash
 mtdata-cli forecast_generate EURUSD --method ets --params "trend=add,seasonal=none"
+mtdata-cli forecast_generate EURUSD --method arima --params "order=2,1,0"
 mtdata-cli forecast_generate EURUSD --timeframe M15 --method sarima --params "seasonality=4"
 ```
 

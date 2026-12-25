@@ -227,9 +227,21 @@ def _season_lengths(given: Any) -> List[int]:
     return whole_numbers("season_length", given, [24, 120], minimum=1)
 
 
+def _uses_its_season(fitted: Any) -> bool:
+    """ETS, ARIMA and CES can leave out the season that they were given, but keep its length as a setting."""
+    models = getattr(fitted, "fitted_", None)
+    found = {} if models is None else getattr(models[0, 0], "model_", None)
+    found = found if isinstance(found, dict) else {}
+    if "components" in found:  # error, trend, season
+        return found["components"][2] != "N"
+    if "arma" in found:  # p, q, P, Q, season, d, D
+        return any(found["arma"][index] for index in (2, 3, 6))
+    return found.get("seasontype") != "N"
+
+
 def _settings_used(fitted: Any, params: Dict[str, Any]) -> Dict[str, Any]:
     """The given settings, and the season that the model really has, or 0 for none."""
-    season = getattr(fitted.models[0], "season_length", 0)
+    season = getattr(fitted.models[0], "season_length", 0) if _uses_its_season(fitted) else 0
     if isinstance(season, (list, tuple)) and len(season) == 1:
         season = season[0]
     return {"seasonality": 0 if season == 1 else season, **{k: v for k, v in params.items() if k != "seasonality"}}

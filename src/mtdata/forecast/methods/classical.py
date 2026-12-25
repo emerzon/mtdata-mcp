@@ -11,7 +11,7 @@ from statsmodels.tsa.forecasting.theta import ThetaModel
 from ...utils.coercion import UNPARSED_BOOL, parse_bool_like
 from ..forecast_registry import ForecastRegistry
 from ..interface import ForecastMethod, ForecastResult
-from ..series_traits import season_in_use, wanders
+from ..series_traits import season_in_use, seasonal_period, wanders
 
 _SEASONALITY = {
     "name": "seasonality", "type": "int",
@@ -161,7 +161,9 @@ class ThetaMethod(ClassicalMethod):
                 "by the canonical Theta model."
             )
         m = season_in_use(params, vals, seasonality)
-        seasonal = m > 1 and n >= 2 * m
+        seasonal = m > 1
+        if seasonal:
+            seasonal_period(m, n, "theta", kwargs.get("timeframe"))
         # Counted from the last value, because the library finds a steep trend in a price that never moves.
         level = vals[-1]
         model = ThetaModel(
@@ -223,9 +225,11 @@ class FourierOLSMethod(ClassicalMethod):
         trend = parse_bool_like(params.get('trend'), allow_none=True)
         if trend is UNPARSED_BOOL:
             raise ValueError("fourier_ols trend must be true or false.")
-        # Waves fitted to less than two full cycles copy the shape of the history
-        # instead of finding a pattern that repeats.
-        waves = min(terms, period // 2) if n >= 2 * period else 0
+        waves = min(terms, period // 2)
+        if waves:
+            # Waves fitted to less than two full cycles copy the shape of the history
+            # instead of finding a pattern that repeats.
+            seasonal_period(period, n, "fourier_ols", kwargs.get("timeframe"))
 
         tt = np.arange(1, n + int(horizon) + 1, dtype=float)
         columns = [np.ones(tt.size)]

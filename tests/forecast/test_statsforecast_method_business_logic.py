@@ -154,6 +154,12 @@ def _daily(period: int, bars: int = 300) -> pd.Series:
         ("TBATS", _daily(24), 24, {}, 24),  # knows a list of seasons
         ("AutoTBATS", _walk(), 24, {}, 0),
         ("MFLES", _walk(), 24, {}, 0),
+        # These keep the length of a season as a setting, whether they use it or not.
+        ("AutoETS", _walk(), 24, {"season_length": 24}, 0),
+        ("Holt", _daily(24), 24, {"season_length": 24}, 0),
+        ("ARIMA", _daily(24), 24, {"order": [1, 1, 0], "season_length": 24}, 0),
+        ("ARIMA", _daily(24), 24, {"seasonal_order": [0, 1, 1], "season_length": 24}, 24),
+        ("AutoARIMA", _walk(), 5, {"season_length": 5}, 0),
     ],
 )
 def test_a_season_is_used_if_it_was_asked_for_or_shows(model, prices, day, given, season):

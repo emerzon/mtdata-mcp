@@ -615,7 +615,6 @@ def test_forecast_engine_prefetched_non_ensemble_success_and_failures(monkeypatc
     assert out["diagnostics"]["history_bars_used"] == 20
     assert out["diagnostics"]["target_points_used"] >= 1
     assert out["diagnostics"]["target_points_used"] <= 20
-    assert out["diagnostics"]["seasonality_used"] == 24
     assert out["diagnostics"]["quantity"] == "return"
     assert out["diagnostics"]["base_col_used"] == "__log_return"
     assert out["diagnostics"]["lookback_bars_requested"] is None

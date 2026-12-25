@@ -90,3 +90,17 @@ def season_in_use(params: Mapping[str, Any], values: Any, period: Any, *, longes
     if params.get("seasonality") is not None:
         return season
     return season if (longest is None or season <= longest) and shows_season(values, season) else 1
+
+
+def seasonal_period(seasonality: Any, bars: int, subject: str, timeframe: Any) -> int:
+    """Check that the history shows the season at least twice."""
+    period = int(seasonality or 0)
+    if period < 2:
+        raise ValueError(f"{subject} requires a seasonality of at least 2")
+    if bars < 2 * period:
+        cycle = f"{period} bars" + (f" on {str(timeframe).strip().upper()}" if timeframe else "")
+        raise ValueError(
+            f"{subject} requires at least {2 * period} observations (2 full cycles of {cycle}); got {bars}. "
+            "Increase lookback, set a shorter seasonality, or use ses or holt."
+        )
+    return period

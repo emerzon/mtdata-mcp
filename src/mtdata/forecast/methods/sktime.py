@@ -128,6 +128,8 @@ def _suited_to(y: pd.Series, estimator: Any, params: Dict[str, Any], quantity: A
 def _settings_used(estimator: Any, params: Dict[str, Any]) -> Dict[str, Any]:
     """The given settings, and the season that the estimator really has, or 0 for none."""
     season = getattr(estimator, "sp", None) or 0
+    if type(estimator).__name__ == "AutoETS" and estimator._fitted_forecaster.model.seasonal is None:
+        season = 0  # It tried one and left it out.
     return {**params, "seasonality": 0 if season == 1 else season}
 
 

@@ -205,15 +205,6 @@ def test_fourier_ols_continues_a_trend_and_a_seasonal_pattern():
     assert out.forecast == pytest.approx(wave[96:], abs=1e-8)
 
 
-def test_fourier_ols_needs_two_full_cycles_for_a_seasonal_pattern():
-    prices = 100.0 + np.cumsum(np.random.default_rng(5).normal(0.0, 0.1, 60))
-
-    out = cl.FourierOLSMethod().forecast(pd.Series(prices), horizon=12, seasonality=288, params={"seasonality": 288, "terms": 3})
-
-    assert out.params_used["terms"] == 0
-    assert np.max(np.abs(out.forecast - prices[-1])) < 1.0
-
-
 @pytest.mark.parametrize(
     "name",
     [
