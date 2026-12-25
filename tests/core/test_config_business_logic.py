@@ -29,7 +29,6 @@ def test_mt5_config_credentials_and_login_parsing(monkeypatch):
         {"MT5_PASSWORD": "secret"},
         {"MT5_SERVER": "Demo-Server"},
         {"MT5_LOGIN": "123456", "MT5_PASSWORD": "secret"},
-        {"MT5_LOGIN": "123456", "MT5_SERVER": "Demo-Server"},
         {"MT5_PASSWORD": "secret", "MT5_SERVER": "Demo-Server"},
     ],
 )
@@ -43,6 +42,14 @@ def test_mt5_config_identifies_partial_credentials(monkeypatch, configured):
     conf = cfg.MT5Config(warn_if_timezone_missing=False)
 
     assert conf.credential_state() == "partial"
+
+
+def test_login_and_server_without_a_password_name_the_account_to_work_with(monkeypatch):
+    monkeypatch.setenv("MT5_LOGIN", "123456")
+    monkeypatch.setenv("MT5_SERVER", "Demo-Server")
+    monkeypatch.setenv("MT5_PASSWORD", "")
+
+    assert cfg.MT5Config(warn_if_timezone_missing=False).credential_state() == "no_password"
 
 
 def test_mt5_config_rejects_invalid_login(monkeypatch):

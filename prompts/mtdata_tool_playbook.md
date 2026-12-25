@@ -75,13 +75,19 @@ Apply this parser after every call, before interpreting tool-specific fields.
    only a demo account lets it pass. A successful live response is still
    provisional until open positions, pending orders, and when necessary history
    confirm the resulting broker state.
-9. **Readiness:** `trade_ready.blockers` in `trade_session_context` names what
-   stops a new position now. `allowed_direction` other than `both` limits new
-   positions to one side, or to none. `protection_warning` names positions
-   without a stop, which have `sl: null` in their row. The session ends at
-   `next_close` in `market_status(symbol=SYMBOL)`. If that is missing,
-   `market_status(symbol=SYMBOL, detail="full")` has the usual hours in
-   `active_intervals_utc`.
+9. **Account:** remember the kind of the account and its server from your first
+   call, `account_type` and `server` in `trade_account_info`. `account` in each
+   preview names both, such as "demo, ICMarketsSC-Demo". If they differ, or after
+   `account_changed`, somebody has logged in to another account in MetaTrader: send
+   nothing more, and tell the user. Nothing there belongs to you, and your own
+   positions are still open on the first account.
+10. **Readiness:** `trade_ready.blockers` in `trade_session_context` names what
+    stops a new position now. `allowed_direction` other than `both` limits new
+    positions to one side, or to none. `protection_warning` names positions
+    without a stop, which have `sl: null` in their row. The session ends at
+    `next_close` in `market_status(symbol=SYMBOL)`. If that is missing,
+    `market_status(symbol=SYMBOL, detail="full")` has the usual hours in
+    `active_intervals_utc`.
 
 ## Shared Live-Risk Contract
 
@@ -121,8 +127,9 @@ and `take_profit` out of it, and move them with `trade_modify`.
 
 Before every risk-increasing action: refresh account and exposure state, check
 market status and quote freshness, account for spread and slippage, size with
-`trade_risk_analyze`, preview with `dry_run=true`, refresh the quote, then send
-the same protected payload with `dry_run=false` and a stable `idempotency_key`.
+`trade_risk_analyze`, preview with `dry_run=true`, compare its `account` with the
+one of your first call, refresh the quote, then send the same protected payload
+with `dry_run=false` and a stable `idempotency_key`.
 Make at most one risk-increasing action in a cycle. Verify immediately afterward.
 
 Example preview payload:

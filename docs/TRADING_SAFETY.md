@@ -30,7 +30,7 @@ If you only skim one trading doc, make it this one. The `trade_*` tools send **r
 3. **Enable guardrails** on any account that can place orders ([Account guardrails](#account-guardrails)).
 4. **Exact tickets** for modify/close; treat `--close-all` as nuclear.
 5. **Protective levels** — every order needs a stop loss (`--require-stop-loss`, on by default); a take profit is optional. If your broker opens a position without the levels that you asked for, mtdata closes it again. That fail-safe cannot be switched off.
-6. **Confirm the account** — compact `trade_account_info` does not include the raw login. Use `account_context_id` (a hash of login + server) to tell two logins on the same broker apart. It does not hide the login: anybody who knows the server can find the number by trying all of them. Full detail still includes `login` when you need the exact number. Compact `trade_risk_analyze` follows the same rule.
+6. **Confirm the account** — every preview and every live answer names it, for example `account: "demo, ICMarketsSC-Demo"` ([if it changes](#if-another-account-is-logged-in)). To tell two logins of one kind on one server apart, compare `account_context_id` in `trade_account_info`, a hash of login and server. It does not hide the login: anybody who knows the server can find the number by trying all of them. The number itself is only in the full detail.
 
 MT5 tickets and magic numbers are unsigned 64-bit identifiers. Ticket inputs
 accept `1..18446744073709551615`; magic accepts
@@ -245,6 +245,7 @@ If `success=false`, look at `error_code`, and at `remediation`, which names the 
 | `price_moved_beyond_deviation` | The price moved further than you allow before the broker filled the order. Nothing was bought or sold. |
 | `position_changed` | On a netting account, the position changed while the broker asked for a new price, so the order would have done something else, such as opening a new position instead of closing the old one. Nothing was bought or sold. |
 | `order_not_sent` | The order did not leave your computer. |
+| `account_changed` | [Another account is logged in](#if-another-account-is-logged-in) in MetaTrader. If `order_sent=true`, that happened during the call: its requests went to the first account, so look there what has become of them. |
 | `cancelled_before_send` | Only over MCP: the call was cancelled, or had to wait too long for MetaTrader. Nothing was sent. |
 
 Other codes with `order_accepted=false` are refusals of the broker, for example
@@ -565,6 +566,30 @@ is closed.
 
 ---
 
+## If another account is logged in
+
+mtdata trades on the account that is logged in to MetaTrader. If you change that by hand, say from
+demo to real, while an assistant or a server still runs, it notices with its next call:
+
+- **Live requests are refused** with `error_code=account_changed`, until a preview or
+  `trade_account_info` has shown the new account. Only the close of a single ticket and a closer stop
+  go out at once, because a ticket belongs to one account. An order that is on its way at that moment
+  is not sent.
+- **`account` names it** in each preview and each live answer of `trade_place`, `trade_modify`, and
+  `trade_close`: its kind and server, never its number. Compare it with the account that you mean. In
+  a server that several assistants share, the preview of one of them counts for all.
+- **A `wait_event`** that watches orders or positions ends with `account_changed`. It says nothing
+  about your positions on the first account.
+- **The log** of the server has a warning with both accounts.
+
+Each single command is a new program that remembers nothing, so look at `account` in its preview.
+
+**Work on one account only.** Set `MT5_LOGIN` and `MT5_SERVER`, but no password. On any other
+account, mtdata then refuses everything that reads or changes it, and never logs in by itself
+([more](ENV_VARS.md#mt5-connection)).
+
+---
+
 ## Account guardrails
 
 Guardrails are optional pre-trade controls that reject risky orders **before** they reach MT5. Each limit counts as soon as its variable is set; there is nothing else to switch on. `trade_account_info` lists the limits that count in `guardrail_rules`. If that list is empty, nothing is limited. They apply on demo accounts by default; set `MTDATA_TRADE_GUARDRAILS_IGNORE_ON_DEMO=true` only when you intentionally want demo to skip those caps. The kill switch counts there all the same.
@@ -637,7 +662,7 @@ The market moves on after a preview, and the broker has the last word — anothe
 
 ## Live-trade checklist
 
-1. Confirm the account: `mtdata-cli trade_account_info --json` (verify it's the intended demo/live account).
+1. Confirm the account: `mtdata-cli trade_account_info --json` (`account_type` and `server`). Each preview names it again in `account`.
 2. Snapshot context: `mtdata-cli trade_session_context EURUSD --json`.
 3. Configure guardrails in `.env` (allowlist, volume caps, risk %). Restart mtdata, and check with `trade_account_info` that `guardrail_rules` names all of them. An installed package needs to [find that file](ENV_VARS.md#where-the-settings-come-from).
 4. Preview: run the order with `--dry-run true`; inspect `preview_ok`, `blockers`, `warnings`, `candidate_risk`, and `margin_level_after_pct`.

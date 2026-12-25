@@ -44,15 +44,26 @@ no effect. The log, `trade_account_info`, and every order preview point it out.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `MT5_LOGIN` | — | MetaTrader 5 account number |
-| `MT5_PASSWORD` | — | Account password |
-| `MT5_SERVER` | — | Broker server name |
+| `MT5_LOGIN` | — | Number of the account |
+| `MT5_PASSWORD` | — | Its password, if mtdata shall log in itself |
+| `MT5_SERVER` | — | Server of the account |
 | `MT5_TIMEOUT` | `30` | Connection timeout in seconds |
 
-All connection settings are optional if MT5 is already logged in interactively.
-For unattended/headless use, set `MT5_LOGIN`, `MT5_PASSWORD`, and `MT5_SERVER`
-together; a partial credential set is rejected so mtdata cannot silently attach
-to a different saved terminal account. `MT5_TIMEOUT` accepts 1–3600 seconds.
+All of these are optional if MT5 is logged in already. mtdata then works with whatever
+account is [logged in at the moment](TRADING_SAFETY.md#if-another-account-is-logged-in).
+There are two ways to name one:
+
+- **With its password**, mtdata logs in itself, for a computer without a person in front
+  of it: set all three. Each program logs the terminal in when it starts, and so does each
+  single command. If somebody logs in to another account later, a running server leaves
+  the terminal there and refuses everything, until the account is back or you restart
+  mtdata. It logs in again only if MetaTrader was closed or has lost its login.
+- **Without a password**, mtdata never logs in, but works on this account only: set
+  `MT5_LOGIN` and `MT5_SERVER`. On any other account it still reads prices, and refuses
+  everything that reads or changes the account. Choose this if you also trade by hand in
+  the same terminal.
+
+Any other combination is refused as incomplete. `MT5_TIMEOUT` accepts 1–3600 seconds.
 
 ```ini
 MT5_LOGIN=12345678

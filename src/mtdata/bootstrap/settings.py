@@ -429,19 +429,16 @@ class MT5Config:
         return self.server
     
     def credential_state(self) -> str:
-        """Return ``none``, ``complete``, ``partial``, or ``invalid`` credential state."""
+        """What the settings say about the account: ``none``, ``complete``, ``no_password``, ``partial`` or ``invalid``.
+
+        Without a password, mtdata never logs in, but works only with the account that login and server name.
+        """
         if self.problem:
             return "invalid"
-        configured = (
-            self.get_login() is not None,
-            bool(self.password),
-            bool(str(self.server or "").strip()),
-        )
-        if all(configured):
-            return "complete"
-        if any(configured):
-            return "partial"
-        return "none"
+        account = self.get_login() is not None, bool(str(self.server or "").strip())
+        if all(account):
+            return "complete" if self.password else "no_password"
+        return "partial" if any(account) or self.password else "none"
 
     def get_timeout_milliseconds(self) -> int:
         """Return the documented seconds setting in MT5's millisecond unit."""

@@ -11,7 +11,7 @@ def _session(monkeypatch, book, *, portfolio=0, detail="compact", quote=None):
     terminal = SimpleNamespace(ensure_connection=lambda: None, positions_get=lambda **_filters: range(portfolio))
     monkeypatch.setattr(context, "create_trading_gateway", lambda: terminal)
     monkeypatch.setattr(context, "resolve_trading_symbol_request", lambda req, gateway: (req, None))
-    monkeypatch.setattr(context, "trade_account_info", lambda: {
+    monkeypatch.setattr(context, "read_account", lambda: {
         "execution_ready": True, "margin_free": 1000., "equity": 1000., "margin": 0.,
     })
     monkeypatch.setattr(context, "market_ticker", lambda **kw: {

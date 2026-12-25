@@ -9,6 +9,7 @@ import sqlite3
 import time
 from contextlib import suppress
 from functools import lru_cache
+from itertools import takewhile
 from typing import Any, Callable, Dict, List, Optional
 
 from mtdata.bootstrap.settings import trade_guardrails_config
@@ -28,7 +29,14 @@ from mtdata.core.trading.use_cases.common import (
 from mtdata.core.trading.validation import snapshot_unavailable_error
 from mtdata.shared.error_envelope import build_error_payload, normalize_error_payload
 from mtdata.shared.execution_logging import infer_result_success
-from mtdata.utils.mt5 import broker_now_epoch
+from mtdata.utils.mt5 import (
+    Account,
+    accept_account,
+    account_change,
+    broker_now_epoch,
+    moved_during_call,
+    on_one_account,
+)
 from mtdata.utils.quote import positive_quote_value
 from mtdata.utils.time import format_epoch_utc
 
@@ -43,6 +51,11 @@ _LASTING_FIELDS = (
     "error_code", "ambiguous", "order_type", "side", "filled_volume", "price", "ticket", "order", "deal", "result",
     "closed_volume", "net_pnl", "closed_count", "cancelled_count", "new_price", "new_stop_loss", "new_take_profit",
 )
+# What an answer says about the call itself. The account follows after it, before what the request was about.
+_ABOUT_THE_CALL = {
+    "success", "error", "error_code", "request_id", "operation", "preview_ok", "dry_run", "would_send_order", "order_sent",
+    "blockers", "message", "remediation",
+}
 # Nobody knows whether the first call still runs. After a minute, one look for its order is enough.
 _STILL_YOUNG_SECONDS = 60.0
 
@@ -71,9 +84,11 @@ def run_once_per_key(
     and is free again after a clear refusal. Whatever goes wrong after the send, a retry is not sent.
 
     ``mark`` is what tells a new order from all others. If the first answer got lost, ``find_order`` looks for the order.
+
+    All requests of a call go to one account, which the answer names.
     """
     key = _Key(request, operation, shared_store() if store is None else store, gateway, mark, find_order)
-    with watch_sent_requests() as sent:
+    with watch_sent_requests() as sent, on_one_account() as call:
         answer = key.reserve()
         if answer is not None:
             answer = {"success": False, **answer, "order_sent": False, "dry_run": False}
@@ -99,10 +114,13 @@ def run_once_per_key(
                     f"{answer.get('remediation') or WHERE_TO_LOOK} Or repeat the request with the same idempotency_key in a "
                     "moment: nothing is sent then, but mtdata looks for the order again."
                 )
+        if key.live and (moved := moved_during_call()):
+            answer = _on_two_accounts(answer, str(moved), sent=any(sent))
     if answer.get("error"):
         answer = normalize_error_payload(
             answer, default_code=f"{operation}_error", request_id=correlation_id, operation=operation,
         )
+    answer = _name_the_account(answer, call.account, live=key.live)
     answer = _attach_trade_correlation(key.annotate(answer), correlation_id=correlation_id)
     key.settle(answer, traded=any(sent) or _says_that_it_traded(answer))
     _log_trade_correlation(operation=operation, result=answer)
@@ -318,6 +336,34 @@ class _Key:
     def _store(self, answer: Dict[str, Any], mark: Optional[str], **options: Any) -> None:
         answer = copy.deepcopy(answer) | ({"mark": mark} if mark else {})
         self.store.record(self.stored_name, answer, request_signature=self.signature, **options)
+
+
+def _on_two_accounts(answer: Dict[str, Any], moved: str, *, sent: bool) -> Dict[str, Any]:
+    """The answer to a live call during which somebody has logged in to another account."""
+    if not sent:
+        return {
+            **answer, "success": False, "error": f"{moved} Nothing was sent.", "error_code": "account_changed",
+            "remediation": "If you did not expect that, stop and tell the user.",
+        }
+    return {
+        **answer, "success": False, "error_code": "account_changed", "error": (
+            f"{moved} That happened during this call. Its requests went to the first account, and what has become of them "
+            f"there could not be checked to the end. {answer.get('error') or ''}"
+        ).strip(), "remediation": "Look at your positions and orders on the first account before you send anything again.",
+    }
+
+
+def _name_the_account(answer: Dict[str, Any], account: Optional[Account], *, live: bool) -> Dict[str, Any]:
+    """Say on which account this was. Once a preview has shown it to a client, live requests go out there, too."""
+    if account is None:
+        return answer
+    head = dict(takewhile(lambda item: item[0] in _ABOUT_THE_CALL, answer.items()))
+    answer = {**head, "account": str(account), **answer}
+    if (change := account_change()) is not None and answer.get("error_code") != "account_changed":
+        _add_warning(answer, "account_changed", str(change))
+    if not live:
+        accept_account(account)
+    return answer
 
 
 def _store_problem(exc: Exception) -> Dict[str, Any]:

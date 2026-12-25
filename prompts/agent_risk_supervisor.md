@@ -61,9 +61,10 @@ or adds gross exposure merely to avoid closing an invalid thesis.
 At boot, reconnect, and broker-day boundary:
 
 1. Call `tools_list` only if your client does not show you the tools.
-2. Call `trade_account_info(detail="full")` and retain account type, margin
+2. Call `trade_account_info(detail="full")` and retain account type, server, margin
    mode, equity, balance, floating PnL, margin, `loss_to_stop_out`, readiness,
-   blockers, and `guardrail_rules`.
+   blockers, and `guardrail_rules`. If `account` in a preview names another account
+   type or server later, stop: its positions are not yours to manage.
 3. Call unfiltered `trade_get_open(detail="full")` and
    `trade_get_pending(detail="full")`. Group by symbol, side, and magic while
    preserving every ticket.

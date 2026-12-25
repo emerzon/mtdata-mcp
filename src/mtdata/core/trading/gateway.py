@@ -6,9 +6,13 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Callable, Dict, Iterator, List, Optional
 
+from ...shared.error_envelope import build_error_payload
 from ...shared.request_context import CallAbandoned
 from ...utils.mt5 import (
+    Account,
+    account_change,
     ensure_mt5_connection_or_raise,
+    known_account,
     mt5_adapter,
     resolve_public_symbol,
 )
@@ -128,6 +132,31 @@ def trading_connection_error(
         create_trading_gateway(gateway),
         operation="trading",
         needs_broker=True,
+        needs_account=True,
+    )
+
+
+def account_in_use(gateway: Any) -> Optional[Account]:
+    """The account that the terminal shows now, None if it shows none or cannot be asked."""
+    try:
+        return known_account(gateway.account_info())
+    except Exception:
+        return None
+
+
+def account_changed_error() -> Optional[Dict[str, Any]]:
+    """Refuse what adds risk, or closes more than one ticket, if somebody has logged in to another account in the meantime.
+
+    That ends when a preview or trade_account_info has shown the new account. Call this after the connection check.
+    """
+    change = account_change()
+    if change is None:
+        return None
+    return build_error_payload(
+        f"{change} Nothing was sent.", code="account_changed", operation="trading", remediation=(
+            "If you did not expect that, stop and tell the user. To go on with this account, look at a preview of the "
+            "request first."
+        ),
     )
 
 

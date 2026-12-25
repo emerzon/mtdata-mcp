@@ -47,7 +47,7 @@ def get_news_response(*, symbol: Optional[str]) -> Dict[str, Any]:
 def get_session_strip_response(*, symbol: Optional[str]) -> Dict[str, Any]:
     """Sum up the account and the market of the symbol. A section that fails gives its reason and stops no other."""
     from .market_status import market_status
-    from .trading.account import trade_account_info
+    from .trading.account import read_account
     from .trading.positions import trade_get_open
     from .trading.requests import TradeGetOpenRequest
 
@@ -64,7 +64,7 @@ def get_session_strip_response(*, symbol: Optional[str]) -> Dict[str, Any]:
     def pick(full: Dict[str, Any], *names: str) -> Dict[str, Any]:
         return {name: full[name] for name in names if full.get(name) not in (None, "")}
 
-    if account := read("account", trade_account_info):
+    if account := read("account", read_account):
         answer["account"] = pick(account, "server", "company", "equity", "balance", "currency", "is_demo")
     if positions := read("exposure", trade_get_open, request=TradeGetOpenRequest(limit=1)):
         answer["exposure_count"] = positions["pagination"]["total"]

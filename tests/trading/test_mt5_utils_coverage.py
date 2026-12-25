@@ -556,6 +556,7 @@ class TestMT5Connection:
 
     @patch("mtdata.utils.mt5.mt5_config")
     def test_ensure_connection_rejects_mid_session_account_switch(self, cfg, caplog):
+        """The connection stays, because closing it would log in to the configured account with the next call."""
         conn = MT5Connection()
         conn.connected = True
         conn._connection_identity = (12345, "Demo-A")
@@ -568,12 +569,13 @@ class TestMT5Connection:
         )
         _mt5_mock.account_info.return_value = MagicMock(login=67890, server="Demo-B")
         _mt5_mock.shutdown.reset_mock()
+        _mt5_mock.initialize.reset_mock()
 
-        assert conn._ensure_connection() is False
-        assert conn.connected is False
-        assert conn._connection_identity is None
-        _mt5_mock.shutdown.assert_called_once_with()
-        assert "no longer matches the configured account" in caplog.text
+        assert conn._ensure_connection() is conn._ensure_connection() is False
+        assert conn.connected is True
+        _mt5_mock.shutdown.assert_not_called()
+        _mt5_mock.initialize.assert_not_called()
+        assert caplog.text.count("not on the account that MT5_LOGIN and MT5_SERVER name") == 1
         assert "12345" not in caplog.text
         assert "67890" not in caplog.text
 
@@ -592,8 +594,7 @@ class TestMT5Connection:
         _mt5_mock.account_info.return_value = MagicMock(login=12345, server="Demo-B")
 
         assert conn._ensure_connection() is False
-        assert conn.connected is False
-        assert "login/server" in str(conn.last_error)
+        assert "an account at Demo-B, and not on the account that MT5_LOGIN and MT5_SERVER name" in str(conn.last_error)
 
     @patch("mtdata.utils.mt5.mt5_config")
     def test_ensure_connection_no_cred_fail(self, cfg):

@@ -170,6 +170,7 @@ def test_a_key_belongs_to_one_account(broker):
     """After a rehearsal on a demo account, the real one reported success without sending anything."""
     place(**ORDER)
     broker.login, broker.server, broker.demo = 2, "Made-Up-Real", False
+    place(**ORDER, dry_run=True)  # shows the new account, and live orders go there only then.
     second = place(**ORDER)
     assert second.get("duplicate") is None and len(broker.sent) == 2
     assert place(**ORDER)["duplicate"] is True

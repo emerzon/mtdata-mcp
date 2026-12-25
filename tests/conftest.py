@@ -264,6 +264,9 @@ def pytest_runtest_setup(item):
     if "mtdata.utils.mt5" in sys.modules:
         # monkeypatch puts back what it has read from the adapter: functions of the terminal of an earlier test.
         vars(sys.modules["mtdata.utils.mt5"].mt5_adapter).clear()
+        # Nor does the connection remember their accounts: live orders would be refused on another one.
+        connection = sys.modules["mtdata.utils.mt5"].mt5_connection
+        connection.account = connection._shown = None
         sys.modules["mtdata.utils.mt5"].clear_mt5_timestamp_mode_cache()
         # The symbols of its terminal are remembered for some seconds, too.
         sys.modules["mtdata.utils.mt5"].clear_symbol_info_cache()

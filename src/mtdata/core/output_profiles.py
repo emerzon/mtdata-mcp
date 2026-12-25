@@ -1610,6 +1610,7 @@ def _compact_trade_account(payload: MutableMapping[str, Any]) -> None:
         "profit",
         "as_of",
         "readiness_scope",
+        "server",
         "session_note",
         "source",
         "success",

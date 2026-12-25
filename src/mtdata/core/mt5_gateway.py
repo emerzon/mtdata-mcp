@@ -19,6 +19,7 @@ from ..utils.mt5 import (
     broker_connection_warning,
     ensure_mt5_connection_or_raise,
     mt5_adapter,
+    require_own_account,
 )
 
 logger = logging.getLogger(__name__)
@@ -159,15 +160,18 @@ def mt5_connection_error(
     *,
     operation: str = "mt5_ensure_connection",
     needs_broker: bool = False,
+    needs_account: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """Connect to the terminal and return an error payload if that fails.
 
     A terminal without its broker goes on to serve stored data. Set ``needs_broker`` for work that it cannot do
-    then, such as sending orders.
+    then, such as sending orders. ``needs_account`` is for tools that read or change the account.
     """
     try:
         mt5_gateway = gateway if gateway is not None else create_mt5_gateway()
         mt5_gateway.ensure_connection()
+        if needs_account:
+            require_own_account()
     except MT5ConnectionError as exc:
         return build_error_payload(
             str(exc),

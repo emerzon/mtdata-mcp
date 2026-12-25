@@ -12,7 +12,7 @@ from ...bootstrap.settings import trade_guardrails_config
 from ...shared.constants import BROKER_VOLUME_UNIT
 from ...utils.coercion import exact_integer
 from ...utils.market_metadata import build_tick_freshness_context
-from ...utils.mt5 import broker_now
+from ...utils.mt5 import account_change, broker_now
 from ...utils.quote import (
     QUOTE_EXECUTION_SOURCE_AGREEMENT_BASIS,
     compute_spread_metrics,
@@ -22,7 +22,7 @@ from .._mcp_instance import mcp
 from ..market_depth import market_ticker
 from ..market_status import _check_symbol_market_status
 from ..mt5_gateway import mt5_connection_error
-from .account import trade_account_info
+from .account import read_account
 from .book import BookUnavailable, read_open
 from .gateway import create_trading_gateway, resolve_trading_symbol_request
 from .positions import trade_get_open, trade_get_pending
@@ -219,12 +219,13 @@ def _build_trade_ready(
     open_positions_available: bool = True,
     pending_orders_available: bool = True,
     guardrail: Optional[Dict[str, Any]] = None,
+    account_changed: bool = False,
 ) -> Dict[str, Any]:
     """Tell whether a position can be opened now, and what speaks against it.
 
     ``guardrail`` is what mtdata's own settings say about the symbol, from resolve_volume_guardrail.
     """
-    blockers: list[str] = []
+    blockers = ["account_changed"] if account_changed else []
     guardrail = guardrail or {}
     if guardrail.get("blocked"):
         blockers.append("trading_disabled" if guardrail["binding_rule"] == "trading_disabled" else "symbol_blocked")
@@ -637,7 +638,7 @@ def trade_session_context(request: TradeSessionContextRequest) -> Dict[str, Any]
 
     def _run() -> Dict[str, Any]:
         gateway = create_trading_gateway()
-        connection_error = mt5_connection_error(gateway, operation="trade_session_context")
+        connection_error = mt5_connection_error(gateway, operation="trade_session_context", needs_account=True)
         if connection_error is not None:
             return connection_error
         snapshot_started_at = broker_now()
@@ -648,12 +649,11 @@ def trade_session_context(request: TradeSessionContextRequest) -> Dict[str, Any]
         symbol = resolved_request.symbol
 
         # Un-wrap original functions if necessary to bypass double-logging or async mcp wrappers
-        acc_func = getattr(trade_account_info, "__wrapped__", trade_account_info)
         quote_func = getattr(market_ticker, "__wrapped__", market_ticker)
         open_func = getattr(trade_get_open, "__wrapped__", trade_get_open)
         pending_func = getattr(trade_get_pending, "__wrapped__", trade_get_pending)
 
-        account_res = _read_session_section(acc_func) if resolved_request.include_account else None
+        account_res = _read_session_section(read_account) if resolved_request.include_account else None
         full = resolved_request.detail == "full"
         quote_res = _read_session_section(quote_func, symbol=symbol, detail="full" if full else "compact")
         quote_observed_at = broker_now()
@@ -661,7 +661,9 @@ def trade_session_context(request: TradeSessionContextRequest) -> Dict[str, Any]
 
         open_req = TradeGetOpenRequest(symbol=symbol)
         open_res = _read_session_section(open_func, request=open_req)
-        portfolio_positions, warnings = None, []
+        portfolio_positions, warnings, change = None, [], account_change()
+        if change is not None:
+            warnings.append({"code": "account_changed", "message": str(change)})
         try:
             portfolio_positions = len(read_open(gateway, "positions", purpose="count the positions in other symbols"))
         except BookUnavailable as exc:
@@ -788,6 +790,7 @@ def trade_session_context(request: TradeSessionContextRequest) -> Dict[str, Any]
                 open_positions_available=not open_failed,
                 pending_orders_available=not pending_failed,
                 guardrail=resolve_volume_guardrail(trade_guardrails_config, symbol=symbol, account_info=account_res),
+                account_changed=change is not None,
             )
             if payload["trade_ready"].get("execution_preconditions_allow_open") is not None:
                 payload["execution_preconditions_allow_open"] = payload["trade_ready"][

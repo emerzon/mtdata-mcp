@@ -14,12 +14,13 @@ import tempfile
 import threading
 import time
 from contextlib import ExitStack, contextmanager, suppress
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache, partial
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Dict, Iterable, Iterator, Optional, Tuple
+from typing import Any, Dict, Iterable, Iterator, NamedTuple, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 from ..bootstrap.settings import NEW_YORK_PLUS_7, load_timezone, mt5_config
@@ -38,6 +39,7 @@ from ..shared.symbols import (
 )
 from .coercion import exact_integer
 from .freshness import QUOTE_LIVE_SECONDS, forex_closure_window
+from .mt5_enums import account_trade_mode_name
 from .quote import positive_quote_value, tick_epoch
 from .symbol import symbol_suggestions_from_gateway
 from .time import (
@@ -68,6 +70,8 @@ _PC_CLOCK_DRIFT = 0.0005
 # The terminal reconnects to its broker by itself, which every call notices. A new login may help if it was logged out,
 # but can block for MT5_TIMEOUT.
 _BROKER_RETRY_SECONDS = 60.0
+# While somebody logs in to another account, the terminal can show none for a moment. mtdata logs in only if that lasts.
+_LOGGED_OUT_SECONDS = 10.0
 _SYMBOL_VISIBILITY_LOCK_ENV = "MTDATA_SYMBOL_VISIBILITY_LOCK"
 _VISIBILITY_LOCK_TIMEOUT = 15.0
 # While a hidden symbol is switched on, other processes cannot read, and look 20 times a second whether they can again.
@@ -150,6 +154,61 @@ def _symbol_visibility_snapshot_guard() -> Iterator[None]:
         lock.release()
 
 
+class Account(NamedTuple):
+    """An account that the terminal shows. As a text it leaves out the number, which answers must not give away."""
+
+    login: int
+    server: str
+    kind: Optional[str] = None  # demo, contest or real
+
+    def __str__(self) -> str:
+        return ", ".join(filter(None, (self.kind, self.server)))
+
+    def is_same(self, other: "Account") -> bool:
+        return self.login == other.login and self.server.casefold() == other.server.casefold()
+
+    def in_words(self) -> str:
+        return f"{f'a {self.kind}' if self.kind else 'an'} account at {self.server}"
+
+
+class AccountChange(NamedTuple):
+    """Somebody has logged in to another account in the terminal."""
+
+    before: Account
+    now: Account
+
+    def __str__(self) -> str:
+        if str(self.before) == str(self.now):
+            return f"The terminal is now on another {self.now.in_words().partition(' ')[2]}."
+        return f"The terminal is now on {self.now.in_words()}, before it was on {self.before.in_words()}."
+
+
+def known_account(info: Any) -> Optional[Account]:
+    """The account in what ``account_info`` returns, None if the terminal shows none at the moment."""
+    try:
+        login, server = exact_integer(info.login), str(info.server or "").strip()
+    except (AttributeError, ValueError):
+        return None
+    return Account(login, server, account_trade_mode_name(getattr(info, "trade_mode", None))) if login and server else None
+
+
+_call_account: ContextVar[Optional[SimpleNamespace]] = ContextVar("mtdata_call_account", default=None)
+
+
+@contextmanager
+def on_one_account() -> Iterator[SimpleNamespace]:
+    """Send the orders of this block only to the account on which it began, whatever others log in to meanwhile.
+
+    ``account`` of the result is the one that the first look at the connection finds.
+    """
+    call = SimpleNamespace(account=None)
+    token = _call_account.set(call)
+    try:
+        yield call
+    finally:
+        _call_account.reset(token)
+
+
 class MT5Adapter:
     """Thin dynamic adapter around MetaTrader5.
 
@@ -161,6 +220,11 @@ class MT5Adapter:
 
     def _module(self) -> Any:
         return _load_mt5_module()
+
+    def _account_module(self) -> Any:
+        """The package, for what reads or changes the account. Raises if MT5_LOGIN names another one."""
+        mt5_connection.require_own_account()
+        return self._module()
 
     def __dir__(self) -> list[str]:
         try:
@@ -204,28 +268,32 @@ class MT5Adapter:
         return _with_exact_fields(_normalize_object_times(found, mode=clock.mode, ahead=clock.ahead))
 
     def order_send(self, request):
-        module = self._module()
+        module = self._account_module()
         expiration = request.get("expiration")
         if expiration:
             clock = _known_clock(module, request.get("symbol")).for_now()
             on_terminal = _to_server_query_dt(expiration, mode=clock.mode) if clock.ahead is None else expiration + clock.ahead
             request = {**request, "expiration": int(on_terminal)}
         with _mt5_lock:
+            if change := mt5_connection.moved_during_call():
+                return _not_sent(str(change))
             module.terminal_info()  # A call that works clears older errors, so that the error below is of this request.
             cleared = _mt5_error_code(module.last_error()) == 1
             confirm_first_order()
             result = module.order_send(request)
             error = module.last_error() if result is None else None
         if cleared and _mt5_error_code(error) in _NOT_SENT_CODES:
-            return SimpleNamespace(
-                retcode=ORDER_NOT_SENT, comment=str(error[1]), deal=0, order=0, volume=0.0, price=0.0, bid=0.0, ask=0.0,
-                request_id=0,
-            )
+            return _not_sent(str(error[1]))
         return _with_exact_fields(result)
+
+    def order_check(self, request):
+        module = self._account_module()
+        with _mt5_lock:
+            return module.order_check(request)
 
     def _read_open(self, method_name, filters):
         """Read positions or orders. A wrong time must never keep anybody from seeing and closing them."""
-        module = self._module()
+        module = self._account_module()
         clock = _known_clock(module)
         with _mt5_lock:
             rows = getattr(module, method_name)(**filters)
@@ -256,7 +324,7 @@ class MT5Adapter:
 
         Without times, ``position`` asks for all that belong to a position, and ``ticket`` for a past order or its deals.
         """
-        module = self._module()
+        module = self._account_module()
         mode = _terminal_mode(module)
         with _mt5_lock:
             rows = getattr(module, method_name)(*(_to_server_query_dt(bound, mode=mode) for bound in window), **kwargs)
@@ -286,8 +354,9 @@ class MT5Adapter:
         return tuple(deal for deals in answers for deal in deals if deal.order == ticket)
 
     def account_info(self):
+        module = self._account_module()
         with _mt5_lock:
-            return self._module().account_info()
+            return module.account_info()
 
     def terminal_info(self):
         with _mt5_lock:
@@ -387,6 +456,13 @@ class MT5Adapter:
                     return attr(*a, **kw)
             return _locked
         return attr
+
+
+def _not_sent(reason: str) -> SimpleNamespace:
+    """A reply for a request that did not leave this computer."""
+    return SimpleNamespace(
+        retcode=ORDER_NOT_SENT, comment=reason, deal=0, order=0, volume=0.0, price=0.0, bid=0.0, ask=0.0, request_id=0,
+    )
 
 
 mt5_adapter = MT5Adapter()
@@ -1304,6 +1380,12 @@ def _forget_terminal() -> None:
 
 
 class MT5Connection:
+    """The one connection of this process, and the account that it works with.
+
+    ``account`` is the one that the clients of this process have seen. If another one is logged in, live requests are
+    refused until somebody has seen that, see ``account_change``.
+    """
+
     _failures = 0
 
     def __init__(self):
@@ -1313,12 +1395,70 @@ class MT5Connection:
         self.last_error: Optional[str] = None
         self.broker_lost_at: Optional[float] = None
         self._next_attempt = 0.0
+        self.account: Optional[Account] = None
+        self._shown: Optional[Account] = None  # by the terminal, the last time that it showed one
+        self._present: Optional[Account] = None  # None if it showed none at the last look
+        self._logged_out_since: Optional[float] = None
 
     @staticmethod
     def _same_server(configured: Optional[str], connected: Optional[str]) -> bool:
         configured_name = str(configured or "").strip().casefold()
         connected_name = str(connected or "").strip().casefold()
         return bool(configured_name and connected_name == configured_name)
+
+    def _notice(self, info: Any) -> Optional[Account]:
+        """Remember the account that the terminal shows. A moment without one is no change."""
+        self._present = account = known_account(info)
+        if account is None:
+            return None
+        if self._shown is not None and not account.is_same(self._shown):
+            logger.warning("%s", AccountChange(self._shown, account))
+        self._shown, self.account = account, self.account or account
+        if (call := _call_account.get()) is not None and call.account is None:
+            call.account = account
+        return account
+
+    def _look_at_account(self) -> Optional[Account]:
+        """The account that the terminal shows now, whichever MT5_LOGIN names."""
+        info = None
+        with _mt5_lock, suppress(Exception):
+            info = _raw_mt5_module().account_info()
+        return self._notice(info)
+
+    @property
+    def account_change(self) -> Optional[AccountChange]:
+        """The account that was seen last by a client and the one that the terminal shows now, None if it is the same."""
+        before, now = self.account, self._shown
+        return None if before is None or now is None or now.is_same(before) else AccountChange(before, now)
+
+    def accept(self, account: Optional[Account]) -> None:
+        """Go on with an account whose name a client has just seen."""
+        if account is not None:
+            self.account = self._shown = account
+
+    def moved_during_call(self) -> Optional[AccountChange]:
+        """The change if the terminal has moved to another account since the present call began."""
+        began = getattr(_call_account.get(), "account", None)
+        now = self._look_at_account() if began is not None else None
+        return None if now is None or now.is_same(began) else AccountChange(began, now)
+
+    @staticmethod
+    def _is_configured(account: Account) -> bool:
+        return account.is_same(Account(mt5_config.get_login() or 0, str(mt5_config.get_server() or "").strip()))
+
+    @staticmethod
+    def _other_account(account: Account) -> str:
+        return (
+            f"The terminal is on {account.in_words()}, and not on the account that MT5_LOGIN and MT5_SERVER name, so mtdata "
+            "leaves it alone. Log in to that account in MetaTrader, or change these settings and restart mtdata."
+        )
+
+    def require_own_account(self) -> None:
+        """Raise if MT5_LOGIN and MT5_SERVER name another account than the terminal shows, and there is no password to log in."""
+        if mt5_config.credential_state() == "no_password":
+            account = self._look_at_account()
+            if account is not None and not self._is_configured(account):
+                raise MT5ConnectionError(self._other_account(account))
 
     def _reject_connection(self, public_error: str) -> bool:
         try:
@@ -1334,10 +1474,10 @@ class MT5Connection:
     def _read_connection_identity(self) -> tuple[Optional[int], Optional[str]]:
         login: Optional[int] = None
         server: Optional[str] = None
-        try:
-            account_info = mt5.account_info()
-        except Exception:
-            account_info = None
+        account_info = None
+        with _mt5_lock, suppress(Exception):
+            account_info = _raw_mt5_module().account_info()
+        self._notice(account_info)
         if account_info is not None:
             try:
                 login_value = getattr(account_info, "login", None)
@@ -1402,46 +1542,22 @@ class MT5Connection:
             if credential_state == "invalid":
                 return self._reject_connection(str(mt5_config.problem))
             if credential_state == "partial":
-                logger.error(
-                    "Incomplete MT5 credentials. Configure MT5_LOGIN, MT5_PASSWORD, "
-                    "and MT5_SERVER together, or unset all three to use the terminal's "
-                    "saved login."
+                problem = (
+                    "Incomplete MT5 credentials: set MT5_LOGIN and MT5_SERVER together, and MT5_PASSWORD as well if mtdata "
+                    "shall log in itself. Or unset all three to use the login of the terminal."
                 )
-                return self._reject_connection(
-                    "Incomplete MT5 credentials: configure MT5_LOGIN, MT5_PASSWORD, "
-                    "and MT5_SERVER together, or unset all three."
-                )
-            if self.is_connected() or self.broker_lost_at is not None and time.monotonic() < self._next_attempt:
+                logger.error(problem)
+                return self._reject_connection(problem)
+            online = self.is_connected()
+            answers = online or self.broker_lost_at is not None
+            if answers:
                 self._refresh_connection_identity()
-                configured_login = mt5_config.get_login()
-                configured_server = mt5_config.get_server()
-                connected_login = (
-                    self._connection_identity[0]
-                    if self._connection_identity is not None
-                    else None
-                )
-                connected_server = (
-                    self._connection_identity[1]
-                    if self._connection_identity is not None
-                    else None
-                )
-                if (
-                    credential_state == "complete"
-                    and (
-                        configured_login is None
-                        or connected_login is None
-                        or int(connected_login) != int(configured_login)
-                        or not self._same_server(configured_server, connected_server)
-                    )
-                ):
-                    logger.error(
-                        "Connected MT5 account changed and no longer matches the "
-                        "configured account. "
-                        "Refusing to continue on a different account."
-                    )
-                    return self._reject_connection(
-                        "The active MT5 login/server does not match the configured account."
-                    )
+            if answers and credential_state == "complete" and (problem := self._wrong_account()):
+                if self.last_error != problem:
+                    logger.error(problem)
+                self.last_error = problem
+                return False
+            if self._logged_out_since is None and (online or answers and time.monotonic() < self._next_attempt):
                 self.last_error = None
                 return True
             try:
@@ -1485,7 +1601,7 @@ class MT5Connection:
                         return self._initialize_failed()
                     else:
                         logger.debug("Connected to MT5 using terminal's current login")
-                self.connected = True
+                self.connected, self._logged_out_since = True, None
                 if not self.is_connected():
                     self._next_attempt = time.monotonic() + _BROKER_RETRY_SECONDS
                 self._refresh_connection_identity()
@@ -1498,6 +1614,19 @@ class MT5Connection:
                 )
                 self.last_error = _MT5_CONNECTION_FAILURE_MESSAGE
                 return False
+
+    def _wrong_account(self) -> Optional[str]:
+        """Why mtdata does nothing at the moment although it has a password.
+
+        If somebody has logged in to another account by hand, a new login would take the terminal away from them. mtdata
+        logs in only if the terminal is gone, or shows no account for a while.
+        """
+        if self._present is None:
+            self._logged_out_since = self._logged_out_since or time.monotonic()
+            is_new = time.monotonic() - self._logged_out_since < _LOGGED_OUT_SECONDS
+            return "The terminal shows no account at the moment. Try again in some seconds." if is_new else None
+        self._logged_out_since = None
+        return None if self._is_configured(self._present) else self._other_account(self._present)
 
     def disconnect(self):
         with self._lock:
@@ -1522,6 +1651,26 @@ class MT5Connection:
 
 
 mt5_connection = MT5Connection()
+
+
+def account_change() -> Optional[AccountChange]:
+    """What has changed if somebody has logged in to another account since a client last saw which one it is."""
+    return mt5_connection.account_change
+
+
+def accept_account(account: Optional[Account]) -> None:
+    """Work with this account from now on. Call it when an answer has shown the account to a client."""
+    mt5_connection.accept(account)
+
+
+def require_own_account() -> None:
+    """Raise MT5ConnectionError if the settings name another account than the terminal shows."""
+    mt5_connection.require_own_account()
+
+
+def moved_during_call() -> Optional[AccountChange]:
+    """The change if the terminal has moved to another account since the block of ``on_one_account`` began."""
+    return mt5_connection.moved_during_call()
 
 
 def broker_connection_warning() -> Optional[str]:

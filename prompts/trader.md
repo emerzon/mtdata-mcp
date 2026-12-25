@@ -225,7 +225,7 @@ Use this as the default action policy. If several rules give a size, the smalles
 ## Session Boot
 Run at session start, after reconnect, after a major event, or after repeated execution errors:
 
-1. `trade_account_info`: the kind of account, and the user's own limits in `guardrail_rules`
+1. `trade_account_info`: the account, which you remember by its `account_type` and `server`, and the user's own limits in `guardrail_rules`. If `account` in a later preview names another one, send nothing more and tell the user
 2. `trade_session_context(symbol="{{SYMBOL}}")`
 3. `symbols_describe(symbol="{{SYMBOL}}", detail="full")`
 4. the [balance at the start of the day](#execution-parameters), and the last losses in a row, `consecutive_losses` in `trade_journal_analyze(symbol="{{SYMBOL}}")`

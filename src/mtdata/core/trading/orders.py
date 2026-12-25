@@ -14,6 +14,7 @@ from ...utils.time import format_epoch_utc
 from . import comments, validation
 from .gateway import (
     MT5TradingGateway,
+    account_changed_error,
     create_trading_gateway,
     send_order_once,
     trading_connection_error,
@@ -102,8 +103,8 @@ def _place_pending_order(
 
 def _place(send: Callable[..., Dict[str, Any]], gateway: Optional[MT5TradingGateway], **wanted: Any) -> Dict[str, Any]:
     mt5, connection_error = _prepare_order_gateway(gateway)
-    if connection_error is not None:
-        return connection_error
+    if problem := connection_error or account_changed_error():
+        return problem
     # Keep the portfolio snapshot, guardrail decision, and broker submission in
     # one process-wide critical section so concurrent tool calls cannot spend
     # the same exposure or wallet-risk headroom.
