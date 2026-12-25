@@ -158,7 +158,7 @@ class Broker(Terminal):
                 price=row.price_open or 1.1, magic=row.magic,
             )
             left = round(row.volume_current - filled, 8)
-            self.orders[self.orders.index(row)] = row._replace(volume_current=left)
+            self.orders[self.orders.index(row)] = row._replace(volume_current=left, position_id=position or ticket)
             if not left:
                 self._end(ticket, after, "FILLED")
             if entry == "IN" and not any(held.identifier == ticket for held in self.positions):
@@ -306,8 +306,10 @@ class Broker(Terminal):
         return rows or None
 
     def history_deals_get(self, *window, position=None, ticket=None):
-        rows = super().history_deals_get(*window, position=position, ticket=ticket)
-        return rows if ticket is None else self._found(rows)
+        """The documentation of the package says that ``ticket`` is that of an order, but it is that of the deal."""
+        if ticket is None:
+            return super().history_deals_get(*window, position=position)
+        return self._found(tuple(row for row in self._served(self.deals) if row.ticket == ticket))
 
     def history_orders_get(self, *window, position=None, ticket=None):
         """A period selects orders by their end."""

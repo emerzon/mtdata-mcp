@@ -254,7 +254,7 @@ class MT5Adapter:
     def _history_get(self, method_name, window, kwargs):
         """Query past deals or orders between two times. No rows means that nothing happened there.
 
-        Without times, ``position`` asks for all that belong to a position, and ``ticket`` for those of an order.
+        Without times, ``position`` asks for all that belong to a position, and ``ticket`` for a past order or its deals.
         """
         module = self._module()
         mode = _terminal_mode(module)
@@ -269,7 +269,19 @@ class MT5Adapter:
         return self._history_get("history_orders_get", window, kwargs)
 
     def history_deals_get(self, *window, **kwargs):
-        return self._history_get("history_deals_get", window, kwargs)
+        if "ticket" not in kwargs:
+            return self._history_get("history_deals_get", window, kwargs)
+        # The package finds a deal by its own number, although its documentation speaks of that of the order. But a past
+        # order knows its position, and one that has closed two positions by each other knows both.
+        ticket, found = kwargs["ticket"], []
+        orders = self.history_orders_get(ticket=ticket)
+        named = {getattr(order, name, 0) for order in orders or () for name in ("position_id", "position_by_id")}
+        for position in {ticket, *named} - {0}:
+            deals = self._history_get("history_deals_get", (), {"position": position})
+            if orders is None or deals is None:
+                return None
+            found += [deal for deal in deals if deal.order == ticket]
+        return tuple(found)
 
     def account_info(self):
         with _mt5_lock:
