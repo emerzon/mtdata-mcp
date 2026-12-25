@@ -54,6 +54,16 @@ def test_a_quiet_hour_can_stand_out_with_a_move_that_is_usual_in_the_morning(pai
     assert row["range_pct"] == pytest.approx(0.36, abs=0.1)
 
 
+def test_every_checked_bar_has_a_move(market):
+    """Each answer on daily bars told that 499 of 500 were scored, because the bar before them was not loaded."""
+    market = market()
+    market.trade("EURUSD", "D1", days=200)
+    answer = _ask(timeframe="D1", lookback=20, detail="full")
+    assert answer["samples"] == 20
+    assert answer["scored_observations"] == {"return": 20, "volume": 20, "range": 20}
+    assert "scored_observations" not in _ask(timeframe="D1", lookback=20)
+
+
 def test_an_impossible_volume_does_not_hide_others(pair):
     """Brokers can have them: an index had 3.5e16 ticks on 138 days."""
     bars = pair.bars["EURUSD", 16385]

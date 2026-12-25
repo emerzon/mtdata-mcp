@@ -671,7 +671,8 @@ def outliers_detect(
         gateway = create_mt5_gateway(adapter=mt5, ensure_connection_impl=ensure_mt5_connection_or_raise)
         gateway.ensure_connection()
         seconds = TIMEFRAME_SECONDS[timeframe]
-        learned_from = max(bars, history_bars(seconds)) if seconds < 86_400 else bars
+        # The move of the first bar begins at the bar before it.
+        learned_from = min(max(bars + 1, history_bars(seconds) if seconds < 86_400 else 0), MAX_HISTORY_BARS)
         history, fetch_error = _fetch_diagnostic_bars(
             symbol,
             timeframe,
