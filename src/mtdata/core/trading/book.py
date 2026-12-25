@@ -4,13 +4,22 @@ from __future__ import annotations
 
 import time as _stdlib_time
 from contextlib import suppress
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, NamedTuple, Optional
 
 from . import validation
 
-# What the history says about a ticket: closed, filled, gone or seen, and a sentence about it. None if it says nothing.
-# It raises BookUnavailable if the history cannot be read.
-HistoryLookup = Callable[[int, str], Optional[tuple[str, str]]]
+
+class PastTicket(NamedTuple):
+    """What the history says about a ticket."""
+
+    state: str  # closed, filled, gone or seen
+    text: str  # a sentence about it
+    facts: Dict[str, Any] = {}  # what closed a position, at which price, when and with which result
+
+
+# Looks up a ticket of the "positions" or "orders". None if the history says nothing. It raises BookUnavailable if the
+# history cannot be read.
+HistoryLookup = Callable[[int, str], Optional[PastTicket]]
 
 
 class EndCall(Exception):
@@ -89,7 +98,7 @@ def explain_missing(
     It says what has become of the ticket, as far as the terminal knows. Nothing is ever done to another one instead:
     after a reversal, for example, the position that is left has the other direction.
     """
-    checked, state, text = ["positions", "pending_orders"], None, None
+    checked, past = ["positions", "pending_orders"], None
     position = find_open(mt5, "positions", ticket, purpose=purpose, by_identifier=True)
     if position is not None and kind == "positions":
         return _not_this_one(
@@ -114,17 +123,18 @@ def explain_missing(
             )
     if history:
         with suppress(BookUnavailable):
-            state, text = history(ticket, kind) or (None, None)
+            past = history(ticket, kind)
             checked.append("history")
+    state, text, facts = past or PastTicket("unknown", "")
     if state == ("closed" if kind == "positions" else "gone"):
         return {
             "success": True, "result": "already_closed" if kind == "positions" else "already_gone", "no_action": True,
-            "ticket": ticket, "message": f"{text} Nothing was sent.",
+            "ticket": ticket, "message": f"{text} Nothing was sent.", **facts,
         }
     if state in ("filled", "gone"):
         code = "order_already_filled" if state == "filled" else "order_gone"
         return _not_this_one(ticket, code, text, "trade_get_open and trade_get_pending show what there is now.")
-    return validation.ticket_not_found_error(ticket, checked_scopes=checked, note=text)
+    return validation.ticket_not_found_error(ticket, checked_scopes=checked, note=text or None)
 
 
 def _not_this_one(ticket: int, code: str, text: str, remedy: str) -> Dict[str, Any]:

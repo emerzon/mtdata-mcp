@@ -50,6 +50,26 @@ def deal_net_pnl(row: dict[str, Any], *, require_profit: bool) -> float | None:
         return None
 
 
+def brought(deals: list[dict[str, Any]]) -> dict[str, float | None]:
+    """The average price of closing deals, and what they have brought together. None for what a deal does not say."""
+    def total(values: Iterable[Any]) -> float | None:
+        numbers = [coerce_finite_float(value) for value in values]
+        return None if None in numbers else round(math.fsum(numbers), 2)
+
+    return {
+        "price": average_price((deal.get("volume") or 0.0, deal["price"]) for deal in deals if deal.get("price")),
+        **{name: total(deal.get(name) for deal in deals) for name in DEAL_MONEY_FIELDS},
+        "net_pnl": total(deal_net_pnl(deal, require_profit=True) for deal in deals),
+    }
+
+
+def average_price(fills: Iterable[tuple[float, float]]) -> float | None:
+    """The price of several fills, each with its volume."""
+    fills = list(fills)
+    lots = sum(volume for volume, _price in fills)
+    return float(f"{sum(volume * price for volume, price in fills) / lots:.12g}") if lots else None
+
+
 def account_charges(deals: Iterable[Any], *, digits: int) -> dict[str, float]:
     """What the broker booked for the whole account in deals of their own, by kind."""
     charges: dict[str, float] = {}

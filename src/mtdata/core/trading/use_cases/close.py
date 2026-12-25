@@ -298,14 +298,14 @@ def _sum(values: Any) -> Optional[float]:
 def _live(mt5: Any, request: TradeCloseRequest, scope: Scope, history: Optional[HistoryLookup]) -> Dict[str, Any]:
     full, notes = request.detail == "full", {}
     if request.target == "all_exposure":
-        return _flatten(mt5, request, scope, full)
+        return _flatten(mt5, request, scope, history, full)
     run = Run(may_stop=True)
     kind = "orders" if request.target == "pending" else "positions"
     rows = closing.select(mt5, kind, scope, ticket=request.ticket, priority=request.close_priority, history=history)
     if not rows:
         _warn_of_waiting_orders(notes, mt5, request, scope)
         return {"success": True, "no_action": True, "message": _nothing_matches([kind]), **notes}
-    targets = _act(mt5, kind, rows, request, scope, run)
+    targets = _act(mt5, kind, rows, request, scope, run, history)
     if kind == "positions" and request.ticket is None:
         _warn_of_new_positions(notes, mt5, scope, targets)
     _warn_of_waiting_orders(notes, mt5, request, scope)
@@ -321,12 +321,18 @@ def _live(mt5: Any, request: TradeCloseRequest, scope: Scope, history: Optional[
     return {**answer, **notes}
 
 
-def _act(mt5: Any, kind: str, rows: List[Any], request: TradeCloseRequest, scope: Scope, run: Run) -> List[Target]:
-    if kind == "orders":
-        return closing.cancel_orders(mt5, rows, run)
-    return closing.close_positions(
+def _act(
+    mt5: Any, kind: str, rows: List[Any], request: TradeCloseRequest, scope: Scope, run: Run,
+    history: Optional[HistoryLookup],
+) -> List[Target]:
+    targets = closing.cancel_orders(mt5, rows, run) if kind == "orders" else closing.close_positions(
         mt5, rows, scope, run, volume=request.volume, deviation=request.deviation, comment=request.comment,
     )
+    for target in targets:
+        if history and target.result in ("already_closed", "already_gone"):
+            with suppress(Exception):  # The requests are out. Nothing may keep the answer from the user now.
+                target.end = history(target.row.ticket, kind)
+    return targets
 
 
 def close_fill(
@@ -348,10 +354,13 @@ def _one(mt5: Any, target: Target, kind: str, full: bool) -> Dict[str, Any]:
     row = _result(mt5, target, kind, full)
     answer = {"success": target.done, "order_sent": target.sent_at is not None, **row}
     if target.result in ("already_closed", "already_gone"):
-        text = f"The {_WORDS[kind][0]} {target.row.ticket} was gone already." if not target.closed else (
-            f"Something else has closed the rest of position {target.row.ticket}, for example its stop loss."
-        )
-        answer.update({"message": text} if target.done else {"error": text, "error_code": "position_closed"})
+        text = target.end.text if target.end else f"The {_WORDS[kind][0]} {target.row.ticket} was gone already."
+        if target.closed:
+            text = f"Something else has closed the rest. {text}"
+        if target.done:  # The sentence comes before the numbers.
+            answer = {"success": True, "order_sent": answer["order_sent"], "message": text, **answer}
+        else:
+            answer.update(error=text, error_code="position_closed")
         if target.done and not answer["order_sent"]:
             answer["no_action"] = True
     if kind == "positions":
@@ -443,8 +452,8 @@ def _result(mt5: Any, target: Target, kind: str, full: bool) -> Dict[str, Any]:
         )
     else:
         out.update(
-            side=validation._resolve_position_side(row, mt5), closed_volume=target.closed,
-            position_volume_left=target.left, **closing.money(target),
+            side=validation._resolve_position_side(row, mt5), closed_volume=target.closed, position_volume_left=target.left,
+            **(target.end.facts if target.end and not target.closed else closing.money(target)),
         )
         if 0 < target.closed < target.wanted:
             out["unfilled_volume"] = round(target.wanted - target.closed, 8)
@@ -467,7 +476,9 @@ def _result(mt5: Any, target: Target, kind: str, full: bool) -> Dict[str, Any]:
     return out
 
 
-def _flatten(mt5: Any, request: TradeCloseRequest, scope: Scope, full: bool) -> Dict[str, Any]:
+def _flatten(
+    mt5: Any, request: TradeCloseRequest, scope: Scope, history: Optional[HistoryLookup], full: bool,
+) -> Dict[str, Any]:
     """Cancel the orders, close the positions, and look at both lists again. Only this last look decides about success.
 
     The orders go first: one that is filled in the meantime is a position by the time the positions are read. What turns
@@ -494,7 +505,7 @@ def _flatten(mt5: Any, request: TradeCloseRequest, scope: Scope, full: bool) -> 
     for _round in range(2):
         for kind in acted:
             rows = [row for row in listed(kind) if fresh(kind, row.ticket)]
-            acted[kind] += _act(mt5, kind, rows, request, scope, run)
+            acted[kind] += _act(mt5, kind, rows, request, scope, run, history)
         left = {kind: [row.ticket for row in listed(kind)] for kind in acted}
         if not any(fresh(kind, ticket) for kind, tickets in left.items() for ticket in tickets):
             break

@@ -19,11 +19,22 @@ def others_close(broker, ticket, lots):
 # --- all of it
 
 
-def test_a_position_that_was_closed_in_the_meantime_is_no_failure(broker):
+@pytest.mark.parametrize("scope", ["ticket", "positions", "all_exposure"])
+def test_a_position_that_was_closed_in_the_meantime_is_no_failure(broker, scope):
+    """'The position was gone already', with a price and a result of null. The next question was what had closed it."""
     ticket = broker.open(BUY, 0.1, sl=1.09)
+    broker.open(BUY, 0.1)
     broker.replies = [lambda request: (broker.hit_stop(ticket), broker.execute(request))[1]]
-    answer = close(ticket=ticket)
-    assert (answer["success"], answer["result"], answer["closed_volume"]) == (True, "already_closed", 0)
+    answer = close(ticket=ticket) if scope == "ticket" else close(target=scope, **EVERYTHING)
+    row = next(row for row in answer.get("results", answer.get("closed_positions", [answer])) if row["ticket"] == ticket)
+    assert (answer["success"], row["result"], row["closed_volume"]) == (True, "already_closed", 0)
+    assert (row["closed_by"], row["price"], row["net_pnl"], row["closed_at"]) == ("stop_loss", 1.08999, -100.1, "2026-12-22T14:00:00Z")
+    assert "profit" not in row
+    if scope == "ticket":
+        assert "was closed at 2026-12-22T14:00:00Z by its stop loss at 1.08999, with a result of -100.10." in answer["message"]
+        assert list(answer).index("message") < list(answer).index("result")
+    else:
+        assert answer["net_pnl"] == -100.1  # only that of the other position, which this call has closed
 
 
 def test_a_close_while_the_broker_carries_out_the_stop_waits_for_it(broker):
@@ -40,7 +51,8 @@ def test_a_stop_that_closes_the_last_part_is_told_apart_from_the_parts_before(mo
     broker.replies = [lambda request: (broker.execute(request), broker.hit_stop(ticket))[0]]
     answer = close(ticket=ticket)
     assert (answer["success"], answer["closed_volume"], answer["position_volume_left"]) == (True, 5.0, 0)
-    assert "closed the rest" in answer["message"] and not broker.book
+    assert answer["message"].startswith("Something else has closed the rest. Position") and "its stop loss" in answer["message"]
+    assert answer["net_pnl"] == 0.0 and not broker.book  # that of the part that this call has closed
 
 
 def test_a_position_that_is_gone_is_not_closed_a_second_time(broker):

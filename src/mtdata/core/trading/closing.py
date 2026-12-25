@@ -15,7 +15,7 @@ from typing import Any, Callable, Dict, List, NamedTuple, Optional
 
 from ...shared.request_context import cancelled_after_first_order
 from ...utils.coercion import exact_integer
-from ...utils.journal_costs import DEAL_MONEY_FIELDS, deal_net_pnl
+from ...utils.journal_costs import DEAL_MONEY_FIELDS, average_price, brought
 from ...utils.mt5 import ORDER_NOT_SENT, broker_now, broker_now_epoch
 from ...utils.quote import positive_quote_value, quote_age_warning, tick_value
 from . import comments, prepare, time, validation
@@ -23,6 +23,7 @@ from .book import (
     BookUnavailable,
     EndCall,
     HistoryLookup,
+    PastTicket,
     explain_missing,
     find_open,
     in_words,
@@ -268,6 +269,7 @@ class Target:
     problem: Dict[str, Any] = field(default_factory=dict)
     skipped: Optional[str] = None  # why it does not belong to the scope any more
     gone: bool = False  # Something else has closed, filled or cancelled it.
+    end: Optional[PastTicket] = None  # what the history says about that
     left: Optional[float] = None  # lots, or 1 for an order, that the last look has found. None if it could not look.
     result: str = ""
     warnings: List[Dict[str, str]] = field(default_factory=list)
@@ -690,23 +692,10 @@ def _position_of_order(mt5: Any, ticket: int, deals: List[Any]) -> Any:
 
 def money(target: Target) -> Dict[str, Optional[float]]:
     """What the closing deals have brought, and the average price. The values are None as long as a deal is missing."""
-    filled = [(volume, price) for volume, price in target.fills if price]
     if target.closed and abs(_dealt(target) - target.closed) < _TINY:
-        rows = [_trade_row_to_dict(deal) for deal in target.deals]
-        filled = [(row["volume"], row["price"]) for row in rows]
-        nets = [deal_net_pnl(row, require_profit=True) for row in rows]
-        sums = {name: _total(row.get(name) for row in rows) for name in DEAL_MONEY_FIELDS}
-        sums["net_pnl"] = _total(nets)
-    else:
-        sums = dict.fromkeys((*DEAL_MONEY_FIELDS, "net_pnl"))
-    lots = sum(volume for volume, _price in filled)
-    price = float(f"{sum(volume * price for volume, price in filled) / lots:.12g}") if lots else None
-    return {"price": price, **sums}
-
-
-def _total(values: Any) -> Optional[float]:
-    numbers = [validation.coerce_finite_float(value) for value in values]
-    return None if None in numbers else round(math.fsum(numbers), 2)
+        return brought([_trade_row_to_dict(deal) for deal in target.deals])
+    price = average_price((volume, price) for volume, price in target.fills if price)
+    return {"price": price, **dict.fromkeys((*DEAL_MONEY_FIELDS, "net_pnl"))}
 
 
 def unclear_problem(target: Target) -> Dict[str, Any]:

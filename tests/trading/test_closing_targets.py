@@ -55,7 +55,8 @@ def test_a_position_that_is_closed_already_needs_nothing_more(broker):
     broker.wait(3600)
     for answer in both(broker, ticket=ticket):
         assert (answer["success"], answer["result"], answer["no_action"]) == (True, "already_closed", True)
-        assert f"Position {ticket} (long EURUSD) was closed at 2026-12-22T14:00:00Z." in answer["message"]
+        assert f"Position {ticket} (long EURUSD) was closed at 2026-12-22T14:00:00Z by a program at 1.1" in answer["message"]
+        assert (answer["closed_by"], answer["price"], answer["net_pnl"]) == ("expert", 1.1, 0.0)
 
 
 def test_a_partial_close_of_a_closed_position_is_no_success(broker):

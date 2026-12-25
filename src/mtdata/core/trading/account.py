@@ -20,6 +20,7 @@ from ...bootstrap.settings import mt5_config, trade_guardrails_config
 from ...shared.schema import DetailLiteral
 from ...utils.coercion import coerce_finite_float, coerce_optional_bool
 from ...utils.freshness import forex_closure_window
+from ...utils.journal_costs import brought
 from ...utils.mt5 import (
     _symbol_suggestion_suffix,
     account_currency_from_gateway,
@@ -33,7 +34,7 @@ from ...utils.time import _format_time_minimal, format_observation_utc
 from .._mcp_instance import mcp
 from ..mt5_gateway import mt5_connection_error
 from . import safety, validation
-from .book import BookUnavailable
+from .book import BookUnavailable, PastTicket
 from .common import account_context_id
 from .gateway import create_trading_gateway
 from .journal import analyze_journal
@@ -165,32 +166,49 @@ def _run_trade_history_request(request: TradeHistoryRequest) -> Any:
     return out
 
 
-def lookup_trade_ticket_history(ticket: int, kind: str = "positions") -> Optional[tuple[str, str]]:
+# What closed a position, by the exit_trigger of trade_history: closed_by, and how it reads after "by". These are the words
+# of wait_event, apart from manual: it can tell client, mobile and web apart, which the history does not.
+_CLOSED_BY = {
+    "SL": ("stop_loss", "its stop loss"), "TP": ("take_profit", "its target"),
+    "SO": ("stop_out", "a stop-out of the account"), "manual": ("manual", "hand"), "expert": ("expert", "a program"),
+}
+
+
+def lookup_trade_ticket_history(ticket: int, kind: str = "positions") -> Optional[PastTicket]:
     """What the history says about the ticket of a position, or of a pending order ("orders"), however old it is.
 
-    Returns closed for a position whose newest deal has closed it, filled or gone for an order, and seen for anything
-    else, with a sentence about it. None if there is nothing. Raises BookUnavailable if the history cannot be read.
+    The state is closed for a position whose newest deal has closed it, filled or gone for an order, and seen for anything
+    else. None if there is nothing. Raises BookUnavailable if the history cannot be read.
     """
-    def newest(history_kind: str, **filters: Any) -> Optional[Dict[str, Any]]:
-        answer = _run_trade_history_request(TradeHistoryRequest(history_kind=history_kind, limit=1, **filters))
+    def newest(history_kind: str, **filters: Any) -> List[Dict[str, Any]]:
+        """The newest order, or its deals. The broker can fill one order in several deals."""
+        answer = _run_trade_history_request(TradeHistoryRequest(history_kind=history_kind, limit=500, **filters))
         if answer.get("error"):
             raise BookUnavailable(answer)
-        return next(iter(answer.get("items") or ()), None)
+        rows = answer.get("items") or []
+        return [row for row in rows if row.get("order_ticket") == rows[0].get("order_ticket")]
 
-    deal = newest("deals", position_ticket=ticket) if kind == "positions" else None
-    if deal is not None:
-        name = f"Position {ticket} ({' '.join(str(deal[key]) for key in ('position_side', 'symbol') if deal.get(key))})"
-        if deal.get("deal_effect") in ("close", "close_by"):
-            return "closed", f"{name} was closed at {deal.get('fill_time')}."
-        return "seen", f"The newest deal of {name[0].lower()}{name[1:]} is from {deal.get('fill_time')} and has not closed it."
-    order = newest("orders", order_ticket=ticket)
-    if order is None:
-        return None
-    state = str(order.get("state") or "done").lower()
-    name = " ".join(str(order[key]) for key in ("order_type", "symbol") if order.get(key))
-    return "filled" if state == "filled" else "gone", (
-        f"Order {ticket} ({name}) was {state} at {order.get('done_time') or order.get('placed_time')}."
-    )
+    deals = newest("deals", position_ticket=ticket) if kind == "positions" else []
+    if deals:
+        last, end = deals[0], brought(deals)
+        name = f"Position {ticket} ({' '.join(str(last[key]) for key in ('position_side', 'symbol') if last.get(key))})"
+        if last.get("deal_effect") not in ("close", "close_by"):
+            text = f"The newest deal of {name[0].lower()}{name[1:]} is from {last.get('fill_time')} and has not closed it."
+            return PastTicket("seen", text)
+        by, words = _CLOSED_BY.get(last.get("exit_trigger"), (last.get("exit_trigger"), None))
+        text = f"{name} was closed at {last.get('fill_time')}{f' by {words}' if words else ''}"
+        if end["price"] is not None and end["net_pnl"] is not None:
+            text += f" at {end['price']}, with a result of {end['net_pnl']:.2f}"
+        return PastTicket("closed", f"{text}.", {
+            "closed_by": by, "price": end["price"], "net_pnl": end["net_pnl"], "closed_at": last.get("fill_time"),
+        })
+    for order in newest("orders", order_ticket=ticket):
+        state = str(order.get("state") or "done").lower()
+        name = " ".join(str(order[key]) for key in ("order_type", "symbol") if order.get(key))
+        return PastTicket("filled" if state == "filled" else "gone", (
+            f"Order {ticket} ({name}) was {state} at {order.get('done_time') or order.get('placed_time')}."
+        ))
+    return None
 
 
 def _trade_account_payload_for_mode(payload: Dict[str, Any], *, mode: str) -> Dict[str, Any]:
