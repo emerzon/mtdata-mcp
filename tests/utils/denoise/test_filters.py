@@ -104,3 +104,80 @@ def test_ssa_refuses_what_would_fill_the_memory(monkeypatch):
     monkeypatch.setattr("mtdata.utils.denoise.filters.decomposition.svds", lambda *_args, **_options: pytest.fail("ran"))
     with pytest.raises(DenoiseParameterError, match="reduce window"):
         ask(walk(8, 8000), "ssa", "zero_phase", window=4000)
+
+
+def _textbook_kalman(prices, process_var, measurement_var):
+    """The filter and the smoother of Rauch, Tung and Striebel for a price that wanders, from an arbitrary start."""
+    filtered, variance = [prices[0]], [10 * measurement_var]
+    for price in prices[1:]:
+        expected = variance[-1] + process_var
+        gain = expected / (expected + measurement_var)
+        filtered.append(filtered[-1] + gain * (price - filtered[-1]))
+        variance.append((1 - gain) * expected)
+    smoothed = [filtered[-1]]
+    for state, var in zip(filtered[-2::-1], variance[-2::-1]):
+        smoothed.append(state + var / (var + process_var) * (smoothed[-1] - state))
+    return np.array(filtered), np.array(smoothed[::-1])
+
+
+@pytest.mark.parametrize(("process_var", "measurement_var"), [(0.01, 1.0), (3e-7, 2e-6), (5.0, 0.1)])
+def test_kalman_is_the_settled_textbook_filter(process_var, measurement_var):
+    prices = walk(9)
+    given = {"process_var": process_var, "measurement_var": measurement_var}
+    filtered, smoothed = _textbook_kalman(prices, process_var, measurement_var)
+    np.testing.assert_allclose(ask(prices, "kalman", **given)[300:], filtered[300:], rtol=1e-9)
+    np.testing.assert_allclose(ask(prices, "kalman", "zero_phase", **given)[300:], smoothed[300:], rtol=1e-9)
+
+
+def test_kalman_is_an_average_over_20_bars_unless_the_variances_say_otherwise():
+    """With "auto" it was, too, but called itself adaptive. process_var=0.01 left EURUSD as it was and froze BTCUSD."""
+    prices = walk(10)
+    default = ask(prices, "kalman")
+    np.testing.assert_allclose(default, ask(prices, "ema", span=20), atol=0.01 * usual_move(prices))
+    np.testing.assert_array_equal(default, ask(prices, "kalman", q=0.01, r=1))
+    faster = ask(prices, "kalman", process_var=0.1)
+    assert np.abs(faster - prices).mean() < 0.6 * np.abs(default - prices).mean()
+
+
+@pytest.mark.parametrize("mode", ["causal", "zero_phase"])
+def test_robust_kalman_doubts_a_lone_spike_and_believes_a_new_level(mode):
+    prices = walk(11)
+    spike, level = prices.copy(), prices.copy()
+    spike[300] += 20 * usual_move(prices)
+    level[300:] += 20 * usual_move(prices)
+    pushed = {name: np.abs(smooth(spike, name, mode) - smooth(prices, name, mode)).max() for name in ("kalman", "kalman_robust")}
+    assert pushed["kalman_robust"] < 0.3 * pushed["kalman"]
+    away = np.abs(smooth(level, "kalman_robust", mode) - level) / usual_move(prices)
+    assert away[300] > 5 and away[400:500].mean() < 4
+
+
+def test_hampel_replaces_spikes_and_leaves_most_prices_alone():
+    prices, ordinary = walk(12, 3000), {}
+    for mode, most in (("causal", 0.05), ("zero_phase", 0.005)):
+        ordinary[mode] = np.mean(ask(prices, "hampel", mode) != prices)
+        assert ordinary[mode] < most
+        spiked, at = prices.copy(), np.arange(200, 3000, 50)
+        spiked[at] += 20 * usual_move(prices)
+        result = ask(spiked, "hampel", mode)
+        assert np.mean(np.abs(result - prices)[at] < 8 * usual_move(prices)) > 0.95
+
+
+@pytest.mark.parametrize("mode", ["causal", "zero_phase"])
+def test_hampel_finds_a_spike_between_equal_prices(mode):
+    """The spread of the window was zero there, so nothing was ever a spike."""
+    prices = np.ones(60)
+    prices[40] = 2.0
+    assert ask(prices, "hampel", mode).tolist() == [1.0] * 60
+
+
+def test_bilateral_smooths_noise_but_not_jumps_in_every_market():
+    """Its limit was a difference of 0.5: a plain average for EURUSD, and no filter at all for an index."""
+    rng = np.random.default_rng(13)
+    noise = np.concatenate([rng.normal(0, 1, 200), rng.normal(12, 1, 200)])
+    for price, tick in ((1.1, 1e-4), (45_000, 50)):
+        result = (ask(price + tick * noise, "bilateral") - price) / tick
+        assert result[200:].std() < 0.75 * noise[200:].std()
+        assert np.abs(result[200:] - 12).max() < 4
+    weights = np.exp(-0.5 * (np.arange(-6, 1) / 2) ** 2)
+    average = np.convolve(noise, weights[::-1] / weights.sum(), "valid")
+    np.testing.assert_allclose(ask(noise, "bilateral", sigma_r=1e9)[6:], average)

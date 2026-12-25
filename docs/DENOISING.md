@@ -96,12 +96,15 @@ Remove outliers and spikes without excessive smoothing.
 | Method | Description | Parameters |
 |--------|-------------|------------|
 | `median` | Median filter | `window` |
-| `hampel` | Hampel identifier | `window`, `n_sigmas` (default 3.0) |
+| `hampel` | Replaces spikes by the median of the bars around them, and leaves all other prices alone | `window` (default 7), `n_sigmas`: how far from the median a spike is, in usual one-bar changes (default 5) |
 
 **Example (spike removal):**
 ```bash
 --denoise median --denoise-params "window=5"
 ```
+
+At the newest bar nobody can tell a spike from the start of a real move. So a causal filter follows a jump three or
+four bars late.
 
 ### Frequency Filters
 
@@ -133,18 +136,23 @@ Isolate the slow-moving trend component.
 --denoise hp --denoise-params "lamb=1600,causality=zero_phase"
 ```
 
-### Adaptive Filters
+### Kalman Filters
 
-Automatically adjust smoothing based on data.
+They weigh each new price against what the earlier ones let expect.
 
 | Method | Description | Parameters |
 |--------|-------------|------------|
-| `kalman` | Kalman filter | `process_var`, `measurement_var` |
-| `kalman_robust` | Student-t robust Kalman | `process_var`, `measurement_var`, `nu` (default 4) |
+| `kalman` | Kalman filter | `process_var` (default 0.01), `measurement_var` (default 1) |
+| `kalman_robust` | The same, but unexpected prices count less | the same two, `nu` (default 4): the lower, the less they count |
+
+Only the ratio of the two variances matters: how much the price really moves, compared with its noise. With 0.01, the
+filter equals an EMA over 20 bars, with 0.1 one over 6 bars. A lone spike of 20 usual moves pushes `kalman` by 2 moves
+and `kalman_robust` by 0.4. In return, `kalman_robust` takes longer to follow a real jump: after 20 bars, 40% of the way
+is still missing, against 17%.
 
 **Example:**
 ```bash
---denoise kalman --denoise-params "process_var=0.01"
+--denoise kalman --denoise-params "process_var=0.1"
 ```
 
 ### Polynomial / Local Regression
@@ -183,7 +191,7 @@ Split into components and reconstruct smoother parts.
 | Method | Description | Parameters |
 |--------|-------------|------------|
 | `gaussian` | Gaussian kernel smoothing | `sigma` |
-| `bilateral` | Bilateral filter (edge-preserving) | `sigma_s`, `sigma_r` |
+| `bilateral` | Averages noise and lets jumps pass | `sigma_s` in bars, `sigma_r` in usual one-bar changes (both 2 by default) |
 | `whittaker` | Whittaker smoother | `lamb`, `order` |
 | `beta` | Robust beta smoother | `window`, `beta` |
 
@@ -228,8 +236,6 @@ Many filters remember old prices, so their first values depend on where the data
 many earlier bars as each filter needs and leaves them out of the answer. A candle then has the same smoothed price with
 `--limit 20` and `--limit 2000`.
 
-- `kalman` and `kalman_robust` estimate the noise from everything before a value. They get 800 and 3,000 earlier bars.
-  After a price jump, a small difference can remain.
 - If a symbol has too few earlier bars, the warning `denoise_warmup_insufficient` says how many are missing.
 
 ---
@@ -254,7 +260,7 @@ mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 500 --denoise ema --
 
 ### Remove Price Spikes
 ```bash
-mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 500 --denoise hampel --denoise-params "window=7,n_sigmas=3"
+mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 500 --denoise hampel
 ```
 
 ### Smooth RSI Output
@@ -262,9 +268,9 @@ mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 500 --denoise hampel
 mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 500 --indicators "rsi(14)" --denoise ema --denoise-params "columns=rsi_14,when=post_ti,alpha=0.3"
 ```
 
-### Kalman Filter (Adaptive)
+### Kalman Filter
 ```bash
-mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 500 --denoise kalman --denoise-params "process_var=0.01"
+mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 500 --denoise kalman --denoise-params "process_var=0.1"
 ```
 
 ---
@@ -275,7 +281,7 @@ mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 500 --denoise kalman
 |------|---------|
 | Basic EMA smoothing | `--denoise ema --denoise-params "alpha=0.2"` |
 | Spike removal | `--denoise median --denoise-params "window=5"` |
-| Adaptive filter | `--denoise kalman` |
+| Kalman filter | `--denoise kalman` |
 | Overwrite the source column explicitly | `--denoise-params "keep_original=false"` |
 | Post-indicator smoothing | `--denoise-params "when=post_ti"` |
 

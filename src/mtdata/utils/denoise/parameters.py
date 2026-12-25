@@ -34,9 +34,9 @@ _WORKSPACE_BYTES = 256 * 1024**2
 
 _POSITIVE = {
     "alpha", "sigma", "sigma_r", "sigma_s", "truncate", "n_sigmas", "eps", "weight", "rho",
-    "tol", "frac", "threshold_scale", "measurement_var",
+    "tol", "frac", "threshold_scale", "measurement_var", "process_var",
 }
-_NONNEGATIVE = {"lamb", "threshold", "process_var", "initial_cov", "delta"}
+_NONNEGATIVE = {"lamb", "threshold", "delta"}
 _INTERVALS = {"cutoff_ratio": (0., 1.), "beta": (0., 2.)}
 _THRESHOLD_MODES = ("soft", "hard", "greater", "less", "garrote", "garotte")
 _BUTTERWORTH_ALIASES = {

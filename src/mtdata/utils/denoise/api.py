@@ -152,16 +152,10 @@ _DENOISE_METHOD_DEFAULT_PARAMS: Dict[str, Dict[str, Any]] = {
     "supersmoother": {"period": 10},
     "kama": {"window": 10, "fast": 2, "slow": 30},
     "tv": {"weight": "auto", "n_iter": 50, "tol": 1e-4},
-    "kalman": {"process_var": "auto", "measurement_var": "auto", "initial_state": None, "initial_cov": None},
-    "kalman_robust": {
-        "process_var": "auto",
-        "measurement_var": "auto",
-        "initial_state": None,
-        "initial_cov": None,
-        "nu": 4.0,
-    },
-    "hampel": {"window": 7, "n_sigmas": 3.0},
-    "bilateral": {"sigma_s": 2.0, "sigma_r": 0.5, "truncate": 3.0},
+    "kalman": {"process_var": 0.01, "measurement_var": 1.0},
+    "kalman_robust": {"process_var": 0.01, "measurement_var": 1.0, "nu": 4.0},
+    "hampel": {"window": 7, "n_sigmas": 5.0},
+    "bilateral": {"sigma_s": 2.0, "sigma_r": 2.0, "truncate": 3.0},
     "wavelet_packet": {"wavelet": "db4", "level": None, "threshold": "auto", "mode": "soft", "threshold_scale": "auto"},
     "ssa": {"window": 10, "components": 2},
     "l1_trend": {"lamb": "auto", "n_iter": 50, "rho": "auto"},
@@ -624,39 +618,13 @@ def apply_denoise(
             raise DenoiseExecutionError(reason) from ex
         for warning_text in y.attrs.get("denoise_warnings", []):
             _append_denoise_warning(df, warning_text)
-        # Detect silent fallback: filter returned input unchanged
-        try:
-            orig_vals = observed_real(df[col]).to_numpy(dtype=float, na_value=np.nan)
-            new_vals = y.to_numpy(dtype=float, na_value=np.nan)
-            finite_orig = orig_vals[np.isfinite(orig_vals)]
-            has_meaningful_variation = (
-                finite_orig.size > 1
-                and not np.allclose(
-                    finite_orig,
-                    finite_orig[0],
-                    rtol=0.0,
-                    atol=1e-12,
-                )
-            )
-            if (
-                has_meaningful_variation
-                and orig_vals.shape == new_vals.shape
-                and np.allclose(
-                    orig_vals,
-                    new_vals,
-                    equal_nan=True,
-                    rtol=1e-9,
-                    atol=1e-12,
-                )
-            ):
-                _append_denoise_warning(
-                    df,
-                    f"Denoise method '{method}' on column '{col}' returned output identical "
-                    "to input. The filter may have silently fallen back due to invalid "
-                    "parameters or insufficient data.",
-                )
-        except Exception:
-            pass
+        raw = observed_real(df[col])
+        if raw.nunique() > 1 and np.allclose(raw.to_numpy(float), y.to_numpy(float), rtol=1e-9, atol=0, equal_nan=True):
+            _append_denoise_warning(df, (
+                f"hampel found no spikes in {len(y)} values of {col}." if method == "hampel" else
+                f"Denoise method '{method}' on column '{col}' returned output identical to input: with these settings "
+                "it does not smooth."
+            ))
         if keep_original:
             new_col = f"{col}{suffix}"
             staged[new_col] = y

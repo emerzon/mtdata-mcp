@@ -23,13 +23,7 @@ from mtdata.utils.denoise import api as denoise_api
 from mtdata.utils.denoise.api import _run_denoise_handler
 from mtdata.utils.denoise.filters import specialized as specialized_filters
 from mtdata.utils.denoise.filters import wavelet as wavelet_mod
-from mtdata.utils.denoise.filters.specialized import (
-    _bilateral_filter_1d,
-    _hampel_filter,
-    _kalman_filter_1d,
-    _kalman_rts_smoother_1d,
-    _tv_denoise_1d,
-)
+from mtdata.utils.denoise.filters.specialized import _tv_denoise_1d
 from mtdata.utils.denoise.filters.trend import (
     _beta_irls_mean,
     _beta_smooth,
@@ -420,13 +414,6 @@ class TestDenoiseSeriesDispatch:
         zp = denoise_series(s, method="kama", causality="zero_phase")
         _check_basic(zp.values, N)
 
-    def test_kalman_robust(self):
-        s = _make_series(NOISY_SIGNAL)
-        result = denoise_series(s, method="kalman_robust")
-        _check_basic(result.values, N)
-        zp = denoise_series(s, method="kalman_robust", causality="zero_phase")
-        _check_basic(zp.values, N)
-
     def test_savgol_rejects_window_longer_than_series(self):
         pytest.importorskip("scipy.signal")
         s = _make_series(np.array([1.0, 2.0, 3.0, 4.0, 5.0]))
@@ -447,30 +434,6 @@ class TestDenoiseSeriesDispatch:
         )
         _check_basic(result.values, N)
         assert _smoothness(result.values) < _smoothness(NOISY_SIGNAL)
-
-    def test_hampel(self):
-        s = _make_series(NOISY_SIGNAL)
-        result = denoise_series(s, method="hampel", params={"window": 7, "n_sigmas": 3.0})
-        _check_basic(result.values, N)
-
-    def test_bilateral(self):
-        s = _make_series(NOISY_SIGNAL)
-        result = denoise_series(s, method="bilateral", params={"sigma_s": 2.0, "sigma_r": 0.5})
-        _check_basic(result.values, N)
-
-    def test_kalman(self):
-        s = _make_series(NOISY_SIGNAL)
-        result = denoise_series(s, method="kalman")
-        _check_basic(result.values, N)
-
-    def test_kalman_zero_phase_uses_rts_backward_correction(self):
-        x = np.array([0.0, 0.0, 10.0, 10.0], dtype=float)
-        filtered = _kalman_filter_1d(x, process_var=0.1, measurement_var=1.0)
-        smoothed = _kalman_rts_smoother_1d(x, process_var=0.1, measurement_var=1.0)
-
-        assert smoothed[-1] == pytest.approx(filtered[-1])
-        assert smoothed[0] > filtered[0]
-        assert np.all(np.isfinite(smoothed))
 
     def test_tv(self):
         s = _make_series(NOISY_SIGNAL)
@@ -594,32 +557,12 @@ class TestDenoiseSeriesDispatch:
         result = denoise_series(s, method="sma", params={"window": 10}, causality="causal")
         _check_basic(result.values, N)
 
-    def test_kalman_causal(self):
-        s = _make_series(NOISY_SIGNAL)
-        result = denoise_series(s, method="kalman", causality="causal")
-        _check_basic(result.values, N)
-
-    def test_kalman_causal_auto_is_prefix_invariant(self):
-        prefix = pd.Series([1.0, 1.2, 0.9, 1.1, 1.0], name="close")
-        extended = pd.concat(
-            [prefix, pd.Series([100.0, -100.0], name="close")],
-            ignore_index=True,
-        )
-
-        prefix_result = denoise_series(prefix, method="kalman", causality="causal")
-        extended_result = denoise_series(
-            extended, method="kalman", causality="causal"
-        )
-
-        np.testing.assert_allclose(prefix_result, extended_result.iloc[: len(prefix)])
-
     @pytest.mark.parametrize(
         ("method", "params"),
         [
             ("savgol", {"window": 7, "polyorder": 2}),
             ("supersmoother", {"period": 8}),
             ("kama", {"window": 5, "fast": 2, "slow": 20}),
-            ("kalman_robust", {"process_var": 0.01, "measurement_var": 1.0}),
         ],
     )
     def test_new_causal_methods_are_prefix_invariant(self, method, params):
@@ -638,17 +581,6 @@ class TestDenoiseSeriesDispatch:
             prefix_result.to_numpy(dtype=float),
             extended_result.iloc[: len(prefix)].to_numpy(dtype=float),
         )
-
-    def test_kalman_robust_resists_a_spike_more_than_kalman(self):
-        values = np.ones(25, dtype=float)
-        values[12] = 20.0
-        series = pd.Series(values, name="close")
-        params = {"process_var": 0.01, "measurement_var": 1.0}
-        gaussian = denoise_series(series, method="kalman", params=params, causality="causal")
-        robust = denoise_series(
-            series, method="kalman_robust", params={**params, "nu": 4.0}, causality="causal"
-        )
-        assert abs(robust.iloc[12] - 1.0) < abs(gaussian.iloc[12] - 1.0)
 
     def test_causal_denoise_does_not_backfill_leading_missing_values(self):
         series = pd.Series([np.nan, np.nan, 1.0, 1.2, 0.9], name="close")
@@ -902,6 +834,13 @@ class TestApplyDenoise:
         warnings = df.attrs.get("denoise_warnings", [])
         assert any("returned output identical to input" in w for w in warnings)
 
+    def test_hampel_without_spikes_is_no_fault(self):
+        """It said that the settings may be wrong, although a price without spikes stays as it is."""
+        df = pd.DataFrame({"close": 100 + np.sin(np.arange(60) / 5)})
+        apply_denoise(df, {"method": "hampel"})
+        assert df["close_dn"].equals(df["close"].rename("close_dn"))
+        assert df.attrs["denoise_warnings"] == ["hampel found no spikes in 60 values of close."]
+
     def test_constant_series_does_not_trigger_identity_warning(self):
         df = pd.DataFrame({"close": np.ones(20)})
 
@@ -1031,71 +970,6 @@ class TestTvDenoise1d:
 
         with pytest.raises(RuntimeError, match="requires scikit-image"):
             _tv_denoise_1d(NOISY_SIGNAL, weight=0.1, n_iter=50)
-
-
-class TestKalmanFilter1d:
-    def test_basic(self):
-        y = _kalman_filter_1d(NOISY_SIGNAL, process_var=0.01, measurement_var=1.0)
-        _check_basic(y, N)
-        assert _smoothness(y) < _smoothness(NOISY_SIGNAL)
-
-    def test_empty_input(self):
-        y = _kalman_filter_1d(np.array([], dtype=float), process_var=0.01, measurement_var=1.0)
-
-        assert y.shape == (0,)
-
-    def test_with_initial_state(self):
-        y = _kalman_filter_1d(NOISY_SIGNAL, process_var=0.01, measurement_var=1.0,
-                              initial_state=0.0, initial_cov=1.0)
-        _check_basic(y, N)
-
-    def test_low_process_var_smooth(self):
-        y = _kalman_filter_1d(NOISY_SIGNAL, process_var=1e-6, measurement_var=1.0)
-        _check_basic(y, N)
-        assert _smoothness(y) < _smoothness(NOISY_SIGNAL) * 0.1
-
-
-class TestHampelFilter:
-    def test_basic(self):
-        y = _hampel_filter(NOISY_SIGNAL, window=7, n_sigmas=3.0, causality="zero_phase")
-        _check_basic(y, N)
-
-    def test_replaces_outliers(self):
-        rng = np.random.RandomState(123)
-        x = rng.normal(0, 1, 50)
-        x[25] = 50.0  # extreme outlier relative to normal data
-        y = _hampel_filter(x, window=7, n_sigmas=3.0, causality="zero_phase")
-        assert abs(y[25]) < 40.0  # outlier should be pulled toward median
-
-    def test_causal(self):
-        y = _hampel_filter(NOISY_SIGNAL, window=7, n_sigmas=3.0, causality="causal")
-        _check_basic(y, N)
-
-    def test_short_array(self):
-        y = _hampel_filter(np.array([1.0, 2.0]), window=7, n_sigmas=3.0, causality="zero_phase")
-        assert len(y) == 2
-
-
-class TestBilateralFilter1d:
-    def test_basic(self):
-        y = _bilateral_filter_1d(NOISY_SIGNAL, sigma_s=2.0, sigma_r=0.5,
-                                 truncate=3.0, causality="zero_phase")
-        _check_basic(y, N)
-
-    def test_causal(self):
-        y = _bilateral_filter_1d(NOISY_SIGNAL, sigma_s=2.0, sigma_r=0.5,
-                                 truncate=3.0, causality="causal")
-        _check_basic(y, N)
-
-    def test_zero_sigma_returns_input(self):
-        y = _bilateral_filter_1d(NOISY_SIGNAL, sigma_s=0.0, sigma_r=0.5,
-                                 truncate=3.0, causality="zero_phase")
-        np.testing.assert_array_equal(y, NOISY_SIGNAL)
-
-    def test_short_array(self):
-        y = _bilateral_filter_1d(np.array([1.0, 2.0]), sigma_s=2.0, sigma_r=0.5,
-                                 truncate=3.0, causality="zero_phase")
-        assert len(y) == 2
 
 
 class TestSoftThreshold:
@@ -1307,18 +1181,6 @@ class TestGetDenoiseMethodsData:
     def test_schema_version(self):
         data = get_denoise_methods_data()
         assert data["schema_version"] == 2
-
-    def test_auto_numeric_params_expose_union_contract(self):
-        data = get_denoise_methods_data()
-        methods = {entry["method"]: entry for entry in data["methods"]}
-        process_var = next(
-            param
-            for param in methods["kalman"]["params"]
-            if param["name"] == "process_var"
-        )
-
-        assert process_var["type"] == "number_or_auto"
-        assert process_var["allowed_special_values"] == ["auto"]
 
     def test_reports_method_specific_causality_support(self):
         data = get_denoise_methods_data()

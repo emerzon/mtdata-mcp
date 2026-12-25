@@ -721,8 +721,8 @@ Removing random fluctuations ("noise") to reveal the underlying trend ("signal")
 |--------|----------|
 | `ema` | General smoothing |
 | `median` | Spike removal |
-| `kalman` | Adaptive filtering |
-| `kalman_robust` | Adaptive filtering that down-weights spikes |
+| `kalman` | Weighing each price against what was expected |
+| `kalman_robust` | The same, with little weight for spikes |
 | `kama` | Adaptive moving average (fast in trends, slow in chop) |
 | `supersmoother` | Low-lag causal smoother for bar data |
 | `wavelet` | Frequency-based separation |
@@ -783,7 +783,7 @@ A **downsampling** algorithm that keeps a small number of points while preservin
 **In mtdata:** `--simplify lttb` on data tools. See [SIMPLIFICATION.md](SIMPLIFICATION.md).
 
 ### Kalman filter
-A recursive estimator that blends a simple process model with noisy observations — often used as an **adaptive smoother** for price or indicators.
+A recursive estimator that weighs each new observation against what it expected. With fixed variances, as here, it ends up as an exponential moving average whose length follows from their ratio.
 
 **In mtdata:** `--denoise kalman` or `--denoise kalman_robust`. See [DENOISING.md](DENOISING.md).
 

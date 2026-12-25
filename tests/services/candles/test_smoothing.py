@@ -46,4 +46,4 @@ def test_the_first_values_of_a_short_history_are_named_as_unsettled(market):
 
     assert "denoise_warmup_insufficient" in codes(answer)
     before = len(times(market.ask(limit=5000))) - len(answer["data"])
-    assert f"kalman needs 800 bars before the first candle to settle, and MT5 has {before}." in texts(answer)
+    assert f"kalman needs 185 bars before the first candle to settle, and MT5 has {before}." in texts(answer)
