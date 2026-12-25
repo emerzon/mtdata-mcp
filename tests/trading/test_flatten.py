@@ -90,6 +90,44 @@ def test_other_symbols_and_strategies_stay_as_they_are(monkeypatch):
     assert [volume for _side, volume, _sl, _tp in broker.book] == [0.2, 0.3]
 
 
+def test_positions_are_closed_also_if_the_orders_cannot_be_read(broker, monkeypatch):
+    """Nothing at all was closed, although only the list of the orders was missing."""
+    broker.open(BUY, 0.1)
+    monkeypatch.setattr(broker, "orders_get", lambda **_filters: None)
+    answer = close(**EVERYTHING)
+    assert not broker.book and answer["closed_count"] == 1
+    assert (answer["success"], answer["error_code"]) == (False, "orders_snapshot_unavailable")
+
+
+def test_many_orders_do_not_use_up_the_time_for_the_positions(broker):
+    """With a broker that limits the rate, the cancels took all the waiting time, and no position was closed."""
+    for _ in range(4):
+        broker.open(BUY, 0.1)
+    for _ in range(80):
+        place(order_type="BUY_LIMIT", price=1.09, volume=0.01, require_stop_loss=False)
+    times = []
+
+    def at_most_two_in_half_a_second(_request):
+        times[:] = [time for time in times if time > broker.now - 0.5]
+        if len(times) >= 2:
+            return broker.TRADE_RETCODE_TOO_MANY_REQUESTS
+        times.append(broker.now)
+        return 0
+
+    broker.refuses = at_most_two_in_half_a_second
+    start, answer = broker.now, close(**EVERYTHING)
+    assert broker.orders and not broker.book and answer["closed_count"] == 4
+    assert answer["success"] is False and broker.now - start < 35
+
+
+def test_a_list_that_stays_behind_is_named_as_the_reason(broker):
+    """'Not all is gone' stood there, although the broker had confirmed every close."""
+    ticket, broker.lag = broker.open(BUY, 0.1), 60.0
+    answer = close(**EVERYTHING)
+    assert (answer["success"], answer["closed_positions"][0]["result"]) == (False, "closed")
+    assert answer["error"] == f"The terminal still lists position {ticket}."
+
+
 def test_an_account_that_cannot_be_read_afterwards_is_not_called_flat(broker, monkeypatch):
     broker.open(BUY, 0.1)
     broker.on_send = lambda _request: monkeypatch.setattr(broker, "positions_get", lambda **_filters: None)

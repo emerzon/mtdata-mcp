@@ -39,7 +39,9 @@ _TINY = 1e-9  # Volumes are no closer to each other than this unless they are eq
 # These refusals pass after a moment: no quotes, too many requests, and a request that is still being processed.
 _BUSY = {10021, 10024, 10028}
 _MOST_TRIES = 5
-_PATIENCE = 15.0  # Seconds that a whole run may wait because of them. Clients give up after a minute or so.
+# Seconds to wait because of them. Clients give up after a minute or so. Orders and positions have as much each: a broker
+# that is busy with many cancelled orders must not keep the positions open.
+_PATIENCE = 15.0
 # The broker or the terminal has switched off automatic trading. No other request can work then.
 _HOPELESS = {10026, 10027}
 _CLOSED_ALREADY = 10036
@@ -297,15 +299,14 @@ class Target:
 
 
 class Run:
-    """What the requests of one call share: the patience with a busy broker, and whether it makes sense to go on."""
+    """What the requests of one call share: whether it makes sense to go on."""
 
     def __init__(self) -> None:
-        self.patience = _PATIENCE
         self.hopeless: Optional[Dict[str, Any]] = None
 
     def visit(self, targets: List[Target], send: Callable[[Target], Optional[int]]) -> None:
         """Act on one target after the other. What the broker refuses only for the moment gets another turn at the end."""
-        waiting, refused_in_a_row = deque(targets), 0
+        waiting, refused_in_a_row, patience = deque(targets), 0, _PATIENCE
         while waiting:
             target = waiting.popleft()
             if self.hopeless:
@@ -327,12 +328,12 @@ class Run:
                     target.sent_at, target.unclear = target.sent_at or broker_now_epoch(), "unknown"
             if code in _HOPELESS:
                 self.hopeless = target.problem
-            if code not in _BUSY or target.tries >= _MOST_TRIES or self.patience <= 0:
+            if code not in _BUSY or target.tries >= _MOST_TRIES or patience <= 0:
                 refused_in_a_row = 0
                 continue
-            pause = min(0.25 * 2 ** refused_in_a_row, 2.0, self.patience)
+            pause = min(0.25 * 2 ** refused_in_a_row, 2.0, patience)
             refused_in_a_row += 1
-            self.patience -= pause
+            patience -= pause
             _stdlib_time.sleep(pause)
             waiting.append(target)
 

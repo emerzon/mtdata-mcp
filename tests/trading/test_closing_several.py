@@ -88,6 +88,29 @@ def test_a_position_that_does_not_match_any_more_stays_open(broker):
     assert answer["success"] is True and "not in profit" in answer["results"][1]["error"]
 
 
+def test_a_position_that_stays_open_on_purpose_does_not_count_as_closed(broker):
+    """The error said '2 of 3 positions are closed' next to closed_count 1."""
+    broker.open(BUY, 0.1, 1.09)
+    broker.open(BUY, 0.2, 1.0999)
+    broker.open(BUY, 0.3, 1.08)
+
+    def falls(request):
+        done = broker.execute(request)
+        broker.quote(1.0995, 1.0996)
+        return done
+
+    broker.replies = [falls, broker.TRADE_RETCODE_MARKET_CLOSED]
+    answer = close(pnl_filter="profit", **EVERYTHING)
+    assert (answer["closed_count"], answer["skipped_count"], answer["not_closed_count"]) == (1, 1, 1)
+    assert answer["error"].startswith("1 of 3 positions are closed")
+
+
+def test_a_sum_that_misses_a_deal_says_so(broker, three, monkeypatch):
+    monkeypatch.setattr(broker, "history_deals_get", lambda *_args, **_filters: ())
+    answer = close(**EVERYTHING)
+    assert (answer["success"], answer["net_pnl"]) == (True, None) and "trade_history will" in answer["net_pnl_note"]
+
+
 def test_nothing_more_is_sent_once_automatic_trading_is_switched_off(broker, three):
     """Five requests went out, although the first refusal showed that none can work."""
     broker.refuses = lambda _request: broker.TRADE_RETCODE_CLIENT_DISABLES_AT

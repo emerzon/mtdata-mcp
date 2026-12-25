@@ -312,11 +312,20 @@ def _one(mt5: Any, target: Target, kind: str, full: bool) -> Dict[str, Any]:
         answer.update({"message": text} if target.done else {"error": text, "error_code": "position_closed"})
         if target.done and not answer["order_sent"]:
             answer["no_action"] = True
-    if target.closed and kind == "positions":
-        answer["net_pnl_note"] = _NET_PNL_NOTE if row["net_pnl"] is not None else (
-            "The terminal does not show the closing deals yet. trade_history will."
-        )
+    if kind == "positions":
+        answer.update(_net_pnl([row]))
     return answer
+
+
+def _net_pnl(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """What the closing deals have brought together, and what that leaves out. Empty if nothing was closed."""
+    closed = [row["net_pnl"] for row in rows if row["closed_volume"]]
+    if not closed:
+        return {}
+    total = _sum(closed)
+    return {"net_pnl": total, "net_pnl_note": _NET_PNL_NOTE if total is not None else (
+        "The terminal does not show all closing deals yet. trade_history will."
+    )}
 
 
 def _several(mt5: Any, targets: List[Target], kind: str, full: bool) -> Dict[str, Any]:
@@ -328,7 +337,7 @@ def _several(mt5: Any, targets: List[Target], kind: str, full: bool) -> Dict[str
         counts[f"{target.result}_count"] = counts.get(f"{target.result}_count", 0) + 1
     answer: Dict[str, Any] = {"success": not failed, "order_sent": any(target.sent_at is not None for target in targets)}
     if failed:
-        done = len(targets) - len(failed)
+        done = sum(target.done for target in targets)
         answer.update(
             _joint_problem(failed),
             partial_failure=any(target.closed for target in targets),
@@ -338,9 +347,8 @@ def _several(mt5: Any, targets: List[Target], kind: str, full: bool) -> Dict[str
         answer["error"] = f"{how_far} {', '.join(str(target.row.ticket) for target in failed)}. {answer['error']}"
     answer.update(counts)
     rows = [_result(mt5, target, kind, full) for target in targets]
-    if kind == "positions" and any(target.closed for target in targets):
-        answer.update(net_pnl=_sum(row["net_pnl"] for row, target in zip(rows, targets) if target.closed))
-        answer["net_pnl_note"] = _NET_PNL_NOTE
+    if kind == "positions":
+        answer.update(_net_pnl(rows))
     answer["results"] = rows
     return answer
 
@@ -356,8 +364,9 @@ def _joint_problem(failed: List[Target]) -> Dict[str, Any]:
     out = {
         "error": " ".join(reason["error"] for reason in reasons.values()),
         "error_code": first["error_code"] if len(reasons) == 1 else "close_incomplete",
-        "remediation": " ".join(remedies),
     }
+    if remedies:
+        out["remediation"] = " ".join(remedies)
     if any(target.result == "unknown" for target in failed):
         out["ambiguous"] = True
     return out
@@ -424,53 +433,66 @@ def _flatten(mt5: Any, request: TradeCloseRequest, scope: Scope, run: Run, full:
     """
     acted: Dict[str, List[Target]] = {"orders": [], "positions": []}
     left: Dict[str, List[int]] = {}
-    unreadable: Dict[str, Any] = {}
+    unreadable: Dict[str, Dict[str, Any]] = {}
+
+    def listed(kind: str) -> List[Any]:
+        """What is in the scope now. If one list cannot be read, the other kind has to go all the same."""
+        unreadable.pop(kind, None)
+        try:
+            return closing.select(mt5, kind, scope, priority=request.close_priority)
+        except EndCall as end:
+            unreadable[kind] = end.answer
+            return []
 
     def fresh(kind: str, ticket: int) -> bool:
         return all(ticket != target.row.ticket for target in acted[kind])
 
     for _round in range(2):
-        try:
-            for kind in acted:
-                rows = closing.select(mt5, kind, scope, priority=request.close_priority)
-                acted[kind] += _act(mt5, kind, [row for row in rows if fresh(kind, row.ticket)], request, scope, run)
-            left = {kind: [row.ticket for row in closing.select(mt5, kind, scope)] for kind in acted}
-        except EndCall as stop:
-            if not any(acted.values()):
-                raise
-            unreadable = {"error": f"What is left could not be read. {stop}", "error_code": stop.answer["error_code"]}
-        if unreadable or not any(fresh(kind, ticket) for kind, tickets in left.items() for ticket in tickets):
+        for kind in acted:
+            rows = [row for row in listed(kind) if fresh(kind, row.ticket)]
+            acted[kind] += _act(mt5, kind, rows, request, scope, run)
+        left = {kind: [row.ticket for row in listed(kind)] for kind in acted}
+        if not any(fresh(kind, ticket) for kind, tickets in left.items() for ticket in tickets):
             break
     everything = [target for targets in acted.values() for target in targets]
     if not everything:
-        return {"success": True, "no_action": True, "message": _nothing_matches(list(acted))}
+        nothing = {"success": True, "no_action": True, "message": _nothing_matches(list(acted))}
+        return next(iter(unreadable.values()), nothing)
     answer: Dict[str, Any] = {
         "success": not unreadable and not any(left.values()), "target": "all_exposure",
         "order_sent": any(target.sent_at is not None for target in everything),
     }
     if not answer["success"]:
-        failed = [target for target in everything if not (target.done or target.skipped or target.result == "filled")]
-        reasons = [_joint_problem(failed)] if failed else []
         still = [
             f"{_WORDS[kind][0]}{'s' if len(tickets) > 1 else ''} {', '.join(map(str, tickets))}"
             for kind, tickets in left.items() if tickets
         ]
-        where = unreadable or {"error": f"Not all is gone: {' and '.join(still)}.", "error_code": "account_not_flat"}
-        answer.update({"remediation": WHERE_TO_LOOK, **where, **(reasons[0] if reasons else {})}, partial_failure=any(
-            target.closed for target in everything
-        ), error=" ".join(problem["error"] for problem in [where, *reasons]))
-        answer.update({_LEFT[kind]: tickets for kind, tickets in left.items() if tickets})
-    rows = {kind: [_result(mt5, target, kind, full) for target in targets] for kind, targets in acted.items()}
-    for row in rows["orders"]:
+        problems = [
+            {"error": f"What is left could not be read. {problem['error']}", "error_code": problem["error_code"]}
+            for problem in unreadable.values()
+        ]
+        if still:
+            problems.append({"error": f"The terminal still lists {' and '.join(still)}.", "error_code": "account_not_flat"})
+        failed = [target for target in everything if not (target.done or target.skipped or target.result == "filled")]
+        if failed:
+            problems.append(_joint_problem(failed))
+        answer["remediation"] = WHERE_TO_LOOK
+        for problem in problems:  # The last one says the most.
+            answer.update(problem)
+        answer.update(
+            {_LEFT[kind]: tickets for kind, tickets in left.items() if tickets},
+            error=" ".join(problem["error"] for problem in problems),
+            partial_failure=any(target.closed for target in everything),
+        )
+    shown = {kind: [_result(mt5, target, kind, full) for target in targets] for kind, targets in acted.items()}
+    for row in shown["orders"]:
         if row["result"] == "filled":  # It is a position now, and that has a row of its own.
             for name in ("error", "error_code", "remediation"):
                 del row[name]
     for kind, targets in acted.items():
         answer[f"{_WORDS[kind][1]}_count"] = sum(target.result == _WORDS[kind][1] for target in targets)
-    if any(target.closed for target in acted["positions"]):
-        answer["net_pnl"] = _sum(row["net_pnl"] for row in rows["positions"] if row["closed_volume"])
-        answer["net_pnl_note"] = _NET_PNL_NOTE
-    answer.update({_LEGS[kind]: rows[kind] for kind in acted if rows[kind]})
+    answer.update(_net_pnl(shown["positions"]))
+    answer.update({_LEGS[kind]: rows for kind, rows in shown.items() if rows})
     _warn_of_others(answer, request, [target.row for target in everything])
     _note_comment(answer, request, full)
     for target in everything:
