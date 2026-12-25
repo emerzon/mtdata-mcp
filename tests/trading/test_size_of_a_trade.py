@@ -71,9 +71,21 @@ def test_a_volume_that_needs_more_margin_than_there_is_gets_an_error(broker):
     assert answer["position_sizing_error"]["affordable_volume"] == 6.06
     assert answer["position_sizing"]["suggested_volume"] == 0
 
-    broker.margin = 7_000.0  # The margin level is 143% already. 0.5 lots leave it at 132%, 2 lots would at 109%.
-    assert analyze(0.25, direction="long", stop_loss=1.0996)["position_sizing"]["suggested_volume"] == 0.5
-    answer = analyze(1.0, direction="long", stop_loss=1.0996)
+
+@pytest.mark.parametrize("risk_pct, volume, wanted", [(0.25, 0.5, None), (1.0, 1.21, 2.0)])
+def test_if_the_margin_is_stressed_already_a_trade_does_not_make_it_critical(broker, risk_pct, volume, wanted):
+    """With 1% instead of 0.25%, the answer was that even the smallest volume would leave too little free margin."""
+    broker.margin = 7_000.0  # The margin level is 143%. At 120%, it is critical.
+    size = analyze(risk_pct, direction="long", stop_loss=1.0996)["position_sizing"]
+    assert (size["suggested_volume"], size.get("unconstrained_volume")) == (volume, wanted)
+    assert "margin_critical_after" not in codes(preview(volume=volume, stop_loss=1.0996))
+    if wanted:
+        assert "margin_critical_after" in codes(preview(volume=volume + 0.01, stop_loss=1.0996))
+
+
+def test_if_no_volume_leaves_enough_margin_that_is_an_error(broker):
+    broker.margin = 8_330.0
+    answer = analyze(0.05, direction="long", stop_loss=1.0996)
     assert answer["error_code"] == "insufficient_free_margin"
     assert "Even the smallest volume" in answer["error"] and "affordable_volume" not in answer["position_sizing_error"]
 

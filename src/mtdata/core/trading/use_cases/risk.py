@@ -938,15 +938,19 @@ def _size_trade(  # noqa: C901
         return _margin_status_after(account, _margin(gateway, side, request.symbol, lots, entry), lots * loss)
 
     margin, free = _margin(gateway, side, request.symbol, volume, entry), account_number(account, "margin_free")
-    if status_with(volume) not in ("normal", "unknown", assess_margin_stress(account)["status"]):
-        fitting = largest_volume(lambda lots: status_with(lots) == "normal", volume, step=step, minimum=smallest)
+    # An account whose margin is stressed already may stay so, but not become critical.
+    good = {"normal", assess_margin_stress(account)["status"]}
+    if status_with(volume) not in good | {"unknown"}:
+        fitting = largest_volume(lambda lots: status_with(lots) in good, volume, step=step, minimum=smallest)
         if fitting is None or margin > free:
             hint = f" {fitting:g} lots would leave enough free margin." if fitting else ""
             return blocked(
                 "insufficient_free_margin",
                 "The proposed volume requires more margin than the account has available." if margin > free else
-                "Even the smallest volume would leave too little free margin for the loss at the stop.",
-                f"Reduce the requested risk or free account margin, then rerun trade_risk_analyze.{hint}",
+                "Even the smallest volume would bring the account close to a margin call, or leave too little free margin "
+                "for the loss at the stop.",
+                f"Reduce the requested risk or free account margin, then rerun trade_risk_analyze.{hint}" if margin > free else
+                "Close or reduce positions, or add funds.",
                 unconstrained_volume=volume, affordable_volume=fitting, margin_required=round(margin, digits),
                 margin_free=round(free, digits),
             )

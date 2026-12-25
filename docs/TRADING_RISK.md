@@ -82,9 +82,9 @@ why, and `unconstrained_volume` how large it would have been:
 - One of your [limits](ENV_VARS.md#trade-guardrails) allows no more. All of them count, as
   in `trade_place`, also those for the whole account.
 - The broker allows no more in one order, or in one direction.
-- More would take too much margin. The size keeps the margin level above 150%, or more if
-  your broker calls for margin earlier, and leaves enough free margin for the loss at the
-  stop.
+- More would take too much margin. The size keeps the margin level above 150%, or above
+  120% if it is below 150% already, and leaves enough free margin for the loss at the stop.
+  Both limits are higher if your broker calls for margin earlier.
 
 If no volume is left, the error says why. It is also an error if your risk would need more
 margin than you have at all. `affordable_volume` then names a size that keeps the account in
