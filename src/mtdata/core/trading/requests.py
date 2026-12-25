@@ -500,6 +500,8 @@ class TradeHistoryRequest(_SideNormalizedRequest):
                 "because order history has no derived position side. "
                 "Use side=buy or side=sell for order direction."
             )
+        if self.history_kind == "orders" and self.deal_ticket is not None:
+            raise ValueError("deal_ticket is only for history_kind='deals'. Use order_ticket or position_ticket.")
         return self
 
 

@@ -372,7 +372,7 @@ def read_past_trades(
             return PastTrades(
                 frame[frame["matches"]], frame[~frame["matches"]], period, digits, charges=charges, symbol=named.symbol,
             )
-    return PastTrades(None, None, period, digits, _nothing_found(named, period), charges, named.symbol)
+    return PastTrades(None, None, period, digits, _nothing_found(named, period, gateway), charges, named.symbol)
 
 
 def _symbol_name(request: TradeHistoryRequest, rows: List[Any], gateway: Any) -> Optional[str]:
@@ -620,7 +620,7 @@ def _backfill_filled_order_price_open(frame: Any, pd: Any) -> None:
         frame.loc[missing, "price_open"] = current.loc[missing]
 
 
-def _nothing_found(request: TradeHistoryRequest, period: TradePeriod) -> str:
+def _nothing_found(request: TradeHistoryRequest, period: TradePeriod, gateway: Any) -> str:
     kind, side = request.history_kind, request.side
     text = f"No {kind} found"
     if side:
@@ -637,17 +637,17 @@ def _nothing_found(request: TradeHistoryRequest, period: TradePeriod) -> str:
         text += f" with the ticket of {' and '.join(tickets)}"
     if request.magic is not None:
         text += f" with magic {request.magic}"
+    if period.source == "ticket":
+        text += " in all of the history"
+    elif period.minutes:
+        length = f"{period.minutes} minute(s)" if period.source == "minutes_back" else f"{period.minutes // 1440} days"
+        text += f" in the {length} before {request.end}" if request.end else f" in the last {length}"
+    if request.order_ticket is not None and gateway.orders_get(ticket=request.order_ticket):
+        return f"{text}. It is in trade_get_pending; the history has only orders that have ended."
     if period.source == "minutes_back":
-        text += f" in the last {period.minutes} minute(s)"
-        if period.minutes < 30:
-            text += " Note: MT5 history may take up to a few minutes to reflect very recent events."
-    else:
-        text += {
-            "default_lookback": f" in the last {(period.minutes or 0) // 1440} days", "ticket": " in all of the history",
-        }.get(period.source, "")
-        if kind == "deals":
-            text += ". For order creation/cancellation events, use --history-kind orders."
-    return text
+        soon = period.minutes < 30 and not request.end
+        return text + " Note: MT5 history may take up to a few minutes to reflect very recent events." * soon
+    return f"{text}. Orders that were cancelled or have expired are in --history-kind orders." if kind == "deals" else text
 
 
 # --- pages

@@ -237,6 +237,9 @@ class MT5Adapter:
         mode = _terminal_mode(module)
         with _mt5_lock:
             rows = getattr(module, method_name)(*(_to_server_query_dt(bound, mode=mode) for bound in window), **kwargs)
+            # MetaTrader calls the ticket of an order that it does not know, or that is still waiting, invalid (-2).
+            if rows is None and "ticket" in kwargs and _mt5_error_code(module.last_error()) == -2:
+                rows = ()
         return _normalize_object_time_rows(rows, mode=mode)
 
     def history_orders_get(self, *window, **kwargs):

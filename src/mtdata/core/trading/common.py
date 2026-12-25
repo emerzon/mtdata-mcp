@@ -172,7 +172,7 @@ class TradePeriod:
         if self.minutes is not None:
             out["minutes_back_effective"] = self.minutes
         if self.source == "default_lookback":
-            out["note"] = f"Without a period, the last {self.minutes // 1440} days count. Set start, end or minutes_back."
+            out["note"] = f"Without start or minutes_back, the period has {self.minutes // 1440} days."
         return out
 
 

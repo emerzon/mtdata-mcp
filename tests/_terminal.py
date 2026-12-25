@@ -89,6 +89,7 @@ class Terminal(ModuleType):
         self.sent: list[dict] = []
         self.calls: list[str] = []
         self.lookups: list[int | None] = []  # reads of the history: the ticket that was asked for, or None for a period
+        self.error = (1, "Success")
 
     # --- what tests set up
 
@@ -161,7 +162,7 @@ class Terminal(ModuleType):
         return None
 
     def last_error(self):
-        return (1, "Success")
+        return self.error
 
     def terminal_info(self):
         return SimpleNamespace(connected=self.connected, trade_allowed=True, tradeapi_disabled=False)
@@ -256,13 +257,21 @@ class Terminal(ModuleType):
         return tuple(row for row in self._served(rows) if all(getattr(row, key) == value for key, value in filters.items()))
 
     def _past(self, rows, window, position, ticket, order_field):
-        """MetaTrader looks up a position, or an order by its ticket, without dates."""
+        """MetaTrader looks up a position, or an order by its ticket, without dates.
+
+        It answers None if it knows no such order among those that have ended.
+        """
+        self.error = (1, "Success")
         self.lookups.append(position or ticket)
         served = self._served(rows)
         if position is not None:
             return tuple(row for row in served if row.position_id == position)
         if ticket is not None:
-            return tuple(row for row in served if getattr(row, order_field) == ticket)
+            found = tuple(row for row in served if getattr(row, order_field) == ticket)
+            if found or any(order.ticket == ticket for order in self.old_orders):
+                return found
+            self.error = (-2, "Terminal: Invalid params")
+            return None
         start, end = map(_epoch, window)
         return tuple(row for row in served if start <= row.time <= end)
 
