@@ -126,7 +126,7 @@ def test_a_failing_model_is_reported_and_not_asked_again(monkeypatch, failure):
         return failure
 
     execute = _forecasting(monkeypatch, forecast)
-    result = _validate(Broker(_frame()), {"id": "bad", "params": {"lookback": 30}})
+    result = _validate(Broker(_frame()), {"id": "bad", "params": {"lookback": 30}}, detail="full")
     row = result["rankings"][0]
     assert row["evaluation_status"] == "failed"
     assert row["failure_stage"] == "forecast_execution"
@@ -150,7 +150,8 @@ def test_forecasts_look_as_far_ahead_as_a_trade_lasts(monkeypatch):
 def test_the_evaluated_bars_shrink_to_the_forecasts_that_were_made(monkeypatch):
     monkeypatch.setattr(engine, "_QUICK_FORECAST_LIMIT", 50)
     _forecasting(monkeypatch, lambda **settings: {"expected_return": 0.01 if settings["prefetched_df"].index[-1] % 2 else -0.01})
-    result = _validate(Broker(_frame()), {"id": "limited", "horizon": 1, "params": {"lookback": 20}}, barrier={"horizon": 1})
+    limited = {"id": "limited", "horizon": 1, "params": {"lookback": 20}}
+    result = _validate(Broker(_frame()), limited, barrier={"horizon": 1}, detail="full")
     row, = result["rankings"]
     assert row["evaluation_status"] == "complete"
     assert row["forecast_limit"] == 50
@@ -163,7 +164,8 @@ def test_the_evaluated_bars_shrink_to_the_forecasts_that_were_made(monkeypatch):
 
 def test_thresholds_that_are_never_crossed_are_explained(monkeypatch):
     _forecasting(monkeypatch, lambda **_: {"expected_return": 0.0})
-    result = _validate(Broker(_frame()), {"id": "quiet", "horizon": 1, "long_above": 0.01, "short_below": -0.01}, barrier={"horizon": 1})
+    quiet = {"id": "quiet", "horizon": 1, "long_above": 0.01, "short_below": -0.01}
+    result = _validate(Broker(_frame()), quiet, barrier={"horizon": 1}, detail="full")
     row, = result["rankings"]
     assert row["evaluation_status"] == "insufficient_data"
     assert row["insufficient_data_reason"] == "threshold_not_crossed"

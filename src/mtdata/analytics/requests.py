@@ -320,7 +320,7 @@ _REMOVED_VALIDATION_FIELDS = {
     ),
     **dict.fromkeys(
         ("bootstrap_samples", "seed"),
-        "the confidence interval comes from a t distribution instead of random resampling",
+        "the confidence interval is calculated instead of drawn at random",
     ),
 }
 
@@ -371,7 +371,15 @@ class StrategyValidateRequest(BaseModel):
     slippage_bps: SlippageBps = DEFAULT_SLIPPAGE_BPS
     commission_bps_per_side: CommissionBps = None
     include_financing: IncludeFinancing = True
-    significance_alpha: _Real = Field(0.05, gt=0.0, lt=0.5)
+    significance_alpha: _Real = Field(
+        0.025,
+        gt=0.0,
+        lt=0.5,
+        description=(
+            "Largest chance of calling a worthless rule positive, for all candidates together. The more of them are "
+            "tried, the clearer each result has to be."
+        ),
+    )
     min_positive_fold_share: _Real = Field(
         0.8,
         ge=0.0,

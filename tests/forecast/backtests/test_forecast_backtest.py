@@ -46,13 +46,13 @@ def test_random_prices_give_no_reason_to_use_a_method(monkeypatch):
 
 
 def test_a_steady_trend_is_found(monkeypatch):
-    answer = rising(monkeypatch).test(methods=["drift", "ses"])
+    answer = rising(monkeypatch, noise=0.004).test(methods=["drift", "ses"])
     assert answer["recommendation"]["method"] == "drift"
     assert answer["recommendation"]["beats_benchmark"] is True
     drift = _rows(answer)["drift"]
     assert drift["rank"] == 1
     assert drift["verdict"] == "better"
-    assert drift["avg_directional_accuracy"] == 1.0
+    assert 0.7 < drift["avg_directional_accuracy"] < 0.9
     assert drift["trading_result"] == "positive"
 
 

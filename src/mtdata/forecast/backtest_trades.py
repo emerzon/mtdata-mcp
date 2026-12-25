@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 
 from ..analytics.trade_costs import SpreadUnavailable, TradeCostModel
-from ..analytics.trade_performance import mean_return_evidence, performance_metrics
+from ..analytics.trade_performance import judge_trades, performance_metrics
 from ..utils.strategy_execution import MissingFillPrice, SimulatedTrade
 from ..utils.time import bar_close_epoch, format_epoch_utc
 
@@ -110,10 +110,9 @@ def trade_forecasts(
         results.by_method[method] = {
             "metrics_available": True,
             "metrics": performance_metrics(
-                batch.net_returns, timeframe, horizon, model.slippage_bps, symbol=symbol,
-                observed_times=times[first_bar:last_bar + 1], evaluation_bars=len(equity), equity=equity,
+                batch.net_returns, equity, timeframe, symbol=symbol, observed_times=times[first_bar:last_bar + 1],
             ),
-            "evidence": mean_return_evidence(batch.net_returns),
+            "evidence": judge_trades(batch.net_returns)[0],
         }
         results.by_test[method] = {
             trade.entry_idx - 1: {

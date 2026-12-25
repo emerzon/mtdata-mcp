@@ -9,6 +9,7 @@ from scipy import stats
 from mtdata.utils.statistics import (
     correlation_test,
     holm_adjusted,
+    lopsided_mean_test,
     mean_confidence_interval,
     positive_mean_p_value,
     sample_mean,
@@ -49,6 +50,26 @@ def test_one_value_proves_nothing_and_equal_values_leave_no_doubt():
     assert positive_mean_p_value(np.array([1.0])) is None
     assert positive_mean_p_value(np.full(3, 0.5)) == 0.0
     assert positive_mean_p_value(np.zeros(3)) == positive_mean_p_value(np.full(3, -0.5)) == 1.0
+
+
+@pytest.mark.parametrize("draw", [
+    lambda rng: rng.normal(0.0, 1.0, 60),
+    lambda rng: 1.0 - rng.exponential(1.0, 60),  # many small gains and few large losses, zero on average
+    lambda rng: rng.exponential(1.0, 60) - 1.0,
+])
+def test_a_lopsided_mean_is_rarely_called_positive_or_negative_by_chance(draw):
+    """Student's t-test calls the second kind positive in 5.7% of cases, and the third negative."""
+    rng = np.random.default_rng(3)
+    tests = [lopsided_mean_test(draw(rng)) for _ in range(1_500)]
+    # 2.5% are intended on each side.
+    assert np.mean([test.chance_above_zero > 0.975 for test in tests]) == pytest.approx(0.025, abs=0.012)
+    assert np.mean([test.chance_above_zero < 0.025 for test in tests]) == pytest.approx(0.025, abs=0.012)
+    assert all((test.low > 0.0) is (test.chance_above_zero > 0.975) and test.low < test.value < test.high for test in tests)
+
+
+def test_values_that_are_alike_or_very_few_cannot_be_tested():
+    assert lopsided_mean_test(np.array([1.0, 2.0, 3.0])) is None
+    assert lopsided_mean_test(np.full(40, 0.001)) is None
 
 
 def test_p_values_rise_with_the_number_of_tests():

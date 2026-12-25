@@ -45,8 +45,9 @@ def test_every_trade_pays_the_spread_that_the_broker_quoted():
         assert trade["spread_cost_bps"] == pytest.approx(opens[paid_at], abs=1e-3)
         assert trade["cost_bps"] == pytest.approx(trade["spread_cost_bps"] + 2 * 0.2, abs=1e-3)
         assert trade["return_net"] == pytest.approx(trade["return_gross"] - trade["cost_bps"] / 1e4, abs=1e-7)
-    assert result["summary"]["net_return"] == pytest.approx(np.prod([1 + trade["return_net"] for trade in result["trades"]]) - 1)
-    assert result["summary"]["net_return"] < result["summary"]["gross_return"]
+    total = np.prod([1 + trade["return_net"] for trade in result["trades"]]) - 1
+    assert result["summary"]["net_return_pct"] == pytest.approx(100 * total)
+    assert result["summary"]["net_return_pct"] < result["summary"]["gross_return_pct"]
 
 
 def test_fixed_costs_count_on_both_fills():
@@ -89,7 +90,7 @@ def test_a_date_range_gives_the_same_result_as_the_same_bars_by_count(strategy):
 
 def test_a_start_date_without_older_bars_loses_the_first_bars_to_the_indicators():
     bars = bars_from(random_walk(300))
-    result = _run(Broker(bars, spread_bps=1.0), start=_iso(bars["time"].iloc[5]))
+    result = _run(Broker(bars, spread_bps=1.0), start=_iso(bars["time"].iloc[5]), detail="full")
     assert result["summary"]["warmup_bars"] == 20
     assert "The first 15 bars of the period only start the indicators" in result["warnings"][0]
 
@@ -148,14 +149,13 @@ def test_long_only_stays_out_of_falling_markets():
 def test_a_market_that_stands_still_gives_no_trades():
     result = _run(Broker(bars_from([100.0] * 60), spread_bps=1.0), lookback=30)
     assert result["success"] is True
-    assert result["no_action"] is True
-    assert result["message"] == "The strategy generated no trades on the requested history."
+    assert result["evidence"] == {"classification": "inconclusive", "explanation": "The rule made no trades in this period."}
     assert result["summary"]["num_trades"] == 0
-    assert "evidence" not in result
+    assert not {"metrics", "cost_quality"} & set(result)
 
 
 def test_buying_and_holding_is_shown_after_costs():
-    result = _run(Broker(RISING), lookback=30, spread_bps=10.0, slippage_bps=0.0)
+    result = _run(Broker(RISING), lookback=30, spread_bps=10.0, slippage_bps=0.0, detail="full")
     held = RISING["close"].iloc[-1] / RISING["open"].iloc[-30] - 1.0 - 0.001
     assert result["summary"]["buy_and_hold_return_pct"] == pytest.approx(100 * held, abs=1e-6)
 
@@ -165,8 +165,8 @@ def test_the_drawdown_includes_losses_before_a_trade_ends():
     closes = np.concatenate((np.linspace(100, 130, 40), [104.0], np.linspace(130, 160, 23)))
     result = _run(Broker(bars_from(closes), spread_bps=0.0), slow_period=30, lookback=34, detail="full")
     assert [trade["direction"] for trade in result["trades"]] == ["long"]
-    assert result["summary"]["net_return"] > 0
-    assert result["metrics"]["max_drawdown"] == pytest.approx(1 - 104 / 130, abs=0.001)
+    assert result["summary"]["net_return_pct"] > 0
+    assert result["metrics"]["max_drawdown_pct"] == pytest.approx(100 * (1 - 104 / 130), abs=0.1)
     assert result["drawdown_periods"][0]["drawdown_pct"] == pytest.approx(20.0, abs=0.1)
     assert result["drawdown_periods"][0]["recovered"] is True
 
@@ -177,24 +177,46 @@ def test_a_compact_answer_keeps_the_summary_and_drops_the_lists():
     lists = {"trades", "equity_curve", "drawdown_periods", "monthly_breakdown", "trade_distribution"}
     assert lists <= set(full)
     assert not lists & set(compact)
-    assert compact["is_signal"] is False
+    assert full["price_basis"] == "bid"
     assert compact["usage"] == "research_only"
-    assert compact["signal_status"] == "not_actionable"
-    assert compact["price_basis"] == "bid"
-    assert compact["summary"]["sample_status"] == "insufficient_trades"
-    assert compact["sample_guidance"]["code"] == "insufficient_trades"
-    assert "win_rate" not in compact["metrics"]
-    assert compact["parameters"] == {"lookback": 30, "fast_period": 5, "slow_period": 20, "max_hold_bars": None}
-    assert compact["units"]["net_return_pct"] == "percent"
-    assert "avg_directional_accuracy" not in compact["units"]
+    # One trade supports no figures about a typical one, and the verdict says so.
+    assert "metrics" not in compact
+    assert compact["evidence"]["explanation"].startswith("Only 1 trade. At least 30 are needed")
+    assert compact["parameters"] == {"lookback": 30, "fast_period": 5, "slow_period": 20}
 
 
-def test_the_result_says_how_sure_it_is():
-    result = _run(Broker(bars_from(random_walk(2_200)), spread_bps=1.0), lookback=2_000)
+def test_the_answer_begins_with_how_sure_it_is_and_has_each_figure_once():
+    result = _run(Broker(bars_from(random_walk(2_200)), spread_bps=1.0, digits=5), lookback=2_000)
     assert result["summary"]["num_trades"] >= 30
-    assert "sample_guidance" not in result
+    assert list(result)[5:8] == ["evidence", "summary", "metrics"]
     low, high = result["evidence"]["confidence_interval_95_pct"]
-    assert low < result["metrics"]["avg_return_per_trade_pct"] < high
+    assert low < result["evidence"]["avg_return_per_trade_pct"] < high
+    figures = {**result["evidence"], **result["summary"], **result["metrics"]}
+    numbers = {name: value for name, value in figures.items() if isinstance(value, float)}
+    # No figure comes both as a fraction and in percent, and none has more than four digits.
+    assert not {f"{name}_pct" for name in numbers} & set(numbers)
+    assert all(value == float(f"{value:.4g}") for value in numbers.values())
+    assert "units" not in result and "kelly_fraction" not in figures
+    signal = result["last_historical_signal"]
+    assert signal["fast_ma"] == round(signal["fast_ma"], 6)
+
+
+def test_a_rule_that_proves_itself_shows_how_much_to_stake():
+    rng = np.random.default_rng(4)
+    waves = 100 * np.exp(0.05 * np.sin(np.arange(3_200) / 14) + rng.normal(0, 0.01, 3_200))
+    result = _run(Broker(bars_from(waves), spread_bps=1.0), lookback=3_000)
+    assert result["evidence"]["classification"] == "positive"
+    assert 0 < result["metrics"]["half_kelly_fraction"] < result["metrics"]["kelly_fraction"] < 1
+
+
+@pytest.mark.parametrize("period, shown", [
+    ({"lookback": 300}, {"lookback": 300}),
+    ({"lookback": 300, "end": "2024-01-20"}, {"lookback": 300, "end": "2024-01-20"}),
+    ({"start": "2024-01-10", "end": "2024-01-20"}, {"start": "2024-01-10", "end": "2024-01-20"}),
+])
+def test_the_answer_names_only_settings_that_had_an_effect(period, shown):
+    parameters = _run(Broker(bars_from(random_walk(700)), spread_bps=1.0), **period)["parameters"]
+    assert parameters == {**shown, "fast_period": 5, "slow_period": 20}
 
 
 @pytest.mark.parametrize("field, bar, value", [("open", 30, np.nan), ("open", 45, 0.0), ("close", 59, np.inf)])
@@ -260,4 +282,4 @@ def test_months_belong_to_the_utc_calendar():
     assert [row["month"] for row in months] == ["2024-01", "2024-02", "2024-03"]
     assert sum(row["trades"] for row in months) == result["summary"]["num_trades"]
     total = np.prod([1 + row["return_pct"] / 100 for row in months]) - 1
-    assert total == pytest.approx(result["summary"]["net_return"], abs=1e-6)
+    assert 100 * total == pytest.approx(result["summary"]["net_return_pct"], abs=1e-4)

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, Dict, List
 
-from ..analytics.trade_performance import compact_metrics
+from ..analytics.trade_performance import MIN_TRADES
 from ..utils.coercion import exact_integer, round_significant
 from .backtest_runs import MethodRun
 from .backtest_scores import is_ranked
@@ -18,6 +18,8 @@ _SCORES = (
 _TRADING = (
     "trades_observed", "win_rate_pct", "avg_return_per_trade_pct", "cumulative_return_pct", "max_drawdown_pct",
 )
+# Known even if too few trades support the others.
+_CERTAIN = {"trades_observed", "cumulative_return_pct"}
 
 
 def ranked_table(results: Sequence[Mapping[str, Any]], metric: str) -> List[Dict[str, Any]]:
@@ -30,12 +32,13 @@ def ranked_table(results: Sequence[Mapping[str, Any]], metric: str) -> List[Dict
     rank = 0
     for result in results:
         rank += is_ranked(result, metric)
-        metrics = compact_metrics(result.get("metrics"))
+        metrics = result.get("metrics") or {}
+        shown = set(_TRADING) if metrics.get("trades_observed", 0) >= MIN_TRADES else _CERTAIN
         rows.append({
             "rank": rank if is_ranked(result, metric) else None,
             "method": result["method"],
             **{key: result.get(key) for key in _SCORES},
-            **{key: metrics.get(key) for key in _TRADING},
+            **{key: metrics.get(key) if key in shown else None for key in _TRADING},
             "trading_result": (result.get("evidence") or {}).get("classification"),
             "metrics_reason": result.get("metrics_reason"),
             "training_bars": result.get("training_bars"),

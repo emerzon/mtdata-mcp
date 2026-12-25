@@ -7,7 +7,6 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
-from scipy.stats import kurtosis, norm, skew
 
 from mtdata.analytics.requests import StrategyCandidate, StrategyValidateRequest
 
@@ -16,12 +15,8 @@ from ..utils.barriers import (
     observed_exit,
     opening_barrier_order,
 )
+from ..utils.coercion import round_figures
 from ..utils.mt5 import resolve_broker_symbol_name
-from ..utils.statistics import (
-    holm_adjusted,
-    mean_confidence_interval,
-    positive_mean_p_value,
-)
 from ..utils.strategy_execution import (
     MissingFillPrice,
     SimulatedTrade,
@@ -31,7 +26,7 @@ from ..utils.time import bar_close_epoch, format_epoch_utc
 from .engine_common import _rates_with_warmup
 from .strategy_signals import StrategyRules, entry_events
 from .trade_costs import PricedTrades, SpreadUnavailable, TradeCostModel
-from .trade_performance import MIN_ANNUALIZATION_TRADES
+from .trade_performance import judge_trades, percent
 
 _STATE_REVERSAL_STRATEGIES = {"sma_cross", "ema_cross"}
 _MIN_BARS = 200
@@ -267,37 +262,17 @@ def _candidate_trades(
     )
 
 
-def _deflated_sharpe_probability(returns: np.ndarray, trials: int) -> Optional[float]:
-    """Chance that the true Sharpe ratio beats the best of ``trials`` worthless rules."""
-    count, spread = len(returns), float(np.std(returns, ddof=1))
-    if count < 4 or spread <= 1e-12:
-        return None
-    sharpe = float(returns.mean()) / spread
-    luck = 0.0
-    if trials > 1:
-        euler = 0.5772156649015329
-        luck = (1.0 - euler) * norm.ppf(1.0 - 1.0 / trials) + euler * norm.ppf(1.0 - 1.0 / (trials * math.e))
-        luck /= math.sqrt(count)
-    skewness, tails = float(skew(returns, bias=False)), float(kurtosis(returns, fisher=False, bias=False))
-    variance = max(1e-12, 1.0 - skewness * sharpe + (tails - 1.0) / 4.0 * sharpe**2)
-    return float(norm.cdf((sharpe - luck) * math.sqrt(count - 1) / math.sqrt(variance)))
-
-
 def _group(returns: np.ndarray) -> Dict[str, Any]:
     return {
         "trades": len(returns),
-        "net_expectancy": float(returns.mean()) if len(returns) else None,
-        "win_rate": float((returns > 0).mean()) if len(returns) else None,
+        "avg_return_per_trade_pct": percent(returns.mean()) if len(returns) else None,
+        "win_rate_pct": percent((returns > 0).mean()) if len(returns) else None,
     }
 
 
-def _statistics(
-    priced: PricedTrades, df: pd.DataFrame, first: int, edges: np.ndarray, trials: int
-) -> Dict[str, Any]:
-    """Result per trade, how sure it is, and how it held up over time."""
+def _statistics(priced: PricedTrades, df: pd.DataFrame, first: int, edges: np.ndarray) -> Dict[str, Any]:
+    """What the trades of a candidate brought, as a whole and in each period."""
     returns = priced.net_returns
-    spread = float(np.std(returns, ddof=1))
-    sharpe = float(returns.mean()) / spread if spread > 1e-12 else None
     equity = np.concatenate(([1.0], priced.equity_at_closes(df["close"].to_numpy(dtype=float), first)))
     fold_of = np.searchsorted(edges, [trade.entry_idx for trade in priced.trades], side="right") - 1
     times = df["time"].to_numpy(dtype=float)
@@ -312,51 +287,46 @@ def _statistics(
     ]
     long = np.array([trade.direction > 0 for trade in priced.trades])
     losses = returns[returns < 0]
-    interval = mean_confidence_interval(returns)
     return {
-        "trades": len(returns),
-        "net_expectancy": float(returns.mean()),
-        "expectancy_ci_95": None if interval is None else list(interval),
-        "gross_expectancy": float(priced.gross_returns.mean()),
-        "win_rate": float((returns > 0).mean()),
+        **_group(returns),
         "profit_factor": float(returns[returns > 0].sum() / -losses.sum()) if len(losses) else None,
-        "sharpe": sharpe,
-        "mean_return_t_stat": None if sharpe is None else sharpe * math.sqrt(len(returns)),
-        "mean_return_p_value": positive_mean_p_value(returns),
-        "deflated_sharpe_probability": _deflated_sharpe_probability(returns, trials),
-        "max_drawdown": float(1.0 - (equity / np.maximum.accumulate(equity)).min()),
+        "max_drawdown_pct": percent(1.0 - (equity / np.maximum.accumulate(equity)).min()),
         "round_trip_cost_bps": round(float(priced.cost_bps.mean()), 4),
-        "by_direction": {"long": _group(returns[long]), "short": _group(returns[~long])},
+        "positive_fold_share": sum((fold["avg_return_per_trade_pct"] or 0.0) > 0 for fold in folds) / len(folds),
         "folds_with_trades": sum(fold["trades"] > 0 for fold in folds),
-        "positive_fold_share": sum((fold["net_expectancy"] or 0.0) > 0 for fold in folds) / len(folds),
+        "avg_gross_return_per_trade_pct": percent(priced.gross_returns.mean()),
+        "by_direction": {"long": _group(returns[long]), "short": _group(returns[~long])},
         "folds": folds,
     }
 
 
-def _add_holm_p_values(results: Sequence[Dict[str, Any]]) -> None:
-    """Raise the p-values for the number of candidates that were tried."""
-    tested = [item for item in results if item.get("mean_return_p_value") is not None]
-    for item, value in zip(tested, holm_adjusted([item["mean_return_p_value"] for item in tested]), strict=True):
-        item["holm_adjusted_p_value"] = value
+def _judge(rows: Sequence[Dict[str, Any]], priced: Sequence[PricedTrades], request: StrategyValidateRequest, costs_complete: bool) -> None:
+    """Add a verdict to each candidate. A gain only counts after all costs, and if most periods share it."""
+    verdicts = judge_trades(*(batch.net_returns for batch in priced), alpha=request.significance_alpha)
+    for row, found in zip(rows, verdicts, strict=True):
+        evidence = {name: found.pop(name) for name in ("classification", "explanation")}
+        profitable = round(row["positive_fold_share"] * request.n_splits)
+        problem = None
+        if not costs_complete:
+            problem = "but not every cost is known. The warnings say what is missing."
+        elif row["positive_fold_share"] < request.min_positive_fold_share:
+            problem = f"but only {profitable} of {request.n_splits} periods made money. A real edge should show up in most of them."
+        if evidence["classification"] == "positive" and problem:
+            evidence = {
+                "classification": "inconclusive", "explanation": f"The average trade gained more than chance explains, {problem}",
+            }
+        row.update(evidence=evidence, **found)
 
 
-def _evidence(item: Dict[str, Any], request: StrategyValidateRequest, costs_complete: bool) -> Dict[str, Any]:
-    low, high = item["expectancy_ci_95"] or (-math.inf, math.inf)
-    adjusted = item.get("holm_adjusted_p_value")
-    criteria = {
-        "cost_model_complete": costs_complete,
-        "enough_trades": item["trades"] >= MIN_ANNUALIZATION_TRADES,
-        "expectancy_ci_above_zero": low > 0.0,
-        "holm_adjusted_p_at_most_alpha": adjusted is not None and adjusted <= request.significance_alpha,
-        "positive_fold_share_at_least_minimum": item["positive_fold_share"] >= request.min_positive_fold_share,
-    }
-    return {
-        "classification": "positive" if all(criteria.values()) else "negative" if high < 0.0 else "inconclusive",
-        "criteria": criteria,
-        "minimum_trades": MIN_ANNUALIZATION_TRADES,
-        "significance_alpha": request.significance_alpha,
-        "minimum_positive_fold_share": request.min_positive_fold_share,
-    }
+def _verdict(rows: Sequence[Dict[str, Any]]) -> str:
+    """The answer in one sentence."""
+    judged = [row for row in rows if row["evaluation_status"] == "complete"]
+    if len(rows) == 1:
+        return str(judged[0]["evidence"]["explanation"])
+    good = [row["id"] for row in judged if row["evidence"]["classification"] == "positive"]
+    text = f"{len(good) or 'None'} of {len(judged)} rules earned more than chance explains, after costs"
+    left = f" {len(rows) - len(judged)} could not be judged." if len(judged) < len(rows) else ""
+    return f"{text}{': ' if good else ''}{', '.join(good)}.{left}"
 
 
 def _symbol_error(request: StrategyValidateRequest, gateway: Any) -> Optional[Dict[str, Any]]:
@@ -513,14 +483,26 @@ def validate_strategies(request: StrategyValidateRequest, gateway: Any) -> Dict[
     except SpreadUnavailable as exc:
         return exc.payload
     for (row, _), batch in zip(traded, priced):
-        row.update(_statistics(batch, df, first_signal + 1, edges, len(request.candidates)))
-        if request.detail != "full":
-            row.pop("folds")
-    evaluated = [row for row, _ in traded]
-    _add_holm_p_values(evaluated)
-    for row in evaluated:
-        row["evidence"] = _evidence(row, request, costs.complete(*priced))
+        row.update(_statistics(batch, df, first_signal + 1, edges))
+    _judge([row for row, _ in traded], priced, request, costs.complete(*priced))
     return _report(request, df, results, costs, priced, first_signal)
+
+
+# The columns of the short answer, the verdict first. Rows that could not be judged have others, which say why.
+_COLUMNS = (
+    "id", "evidence", "trades", "avg_return_per_trade_pct", "confidence_interval_95_pct", "p_value", "win_rate_pct",
+    "profit_factor", "max_drawdown_pct", "positive_fold_share", "round_trip_cost_bps",
+)
+_ONLY_IN_FULL = {
+    "type", "signal_definition", "outcome_model", "signal_counts", "folds_with_trades", "avg_gross_return_per_trade_pct",
+    "by_direction", "folds",
+}
+
+
+def _ranking(row: Dict[str, Any], *, full: bool) -> Dict[str, Any]:
+    figures = {name: row[name] if full else round_figures(row[name]) for name in _COLUMNS if name in row}
+    others = {name: value for name, value in row.items() if name not in figures and (full or name not in _ONLY_IN_FULL)}
+    return {**figures, **others}
 
 
 def _report(
@@ -549,49 +531,38 @@ def _report(
             notes.append(f"Candidate {row['id']} failed: {row['first_error']['error']}")
         elif row["evaluation_status"] == "insufficient_data" and counts["complete"]:
             notes.append(f"Candidate {row['id']} was not evaluable: {row['insufficient_data_reason']}.")
-    outcome_models = {row.get("outcome_model") for row in results} - {None}
     validation: Dict[str, Any] = {
-        "protocol": "fixed_rules_on_consecutive_periods",
-        "n_splits": request.n_splits,
         "evaluation_start": format_epoch_utc(float(df["time"].iloc[first_signal + 1])),
         "evaluation_end": format_epoch_utc(float(df["time"].iloc[-1])),
-        "bar_timestamp_basis": "open_time",
         "bars_evaluated": evaluated,
-        "bars_before_evaluation": first_signal + 1,
-        "candidate_parameters_reestimated": False,
-        "forecast_models_refit_per_anchor": any(item.type == "forecast_threshold" for item in request.candidates),
-        "completed_candles_only": True,
-        "signal_timing": "completed_bar_close",
-        "execution_timing": "next_bar_open",
+        "n_splits": request.n_splits,
     }
-    if outcome_models:
-        validation["outcome_model"] = outcome_models.pop() if len(outcome_models) == 1 else "mixed"
     if any(row.get("outcome_model") == "barrier" for row in results):
         barrier = request.barrier
-        validation["barrier"] = barrier.model_dump()
+        validation["barrier"] = barrier.model_dump(exclude_none=True)
         if barrier.tp_pct is None or barrier.sl_pct is None:
             typical = _typical_move_pct(df["close"], barrier.horizon).iloc[first_signal:]
             validation["barrier"]["typical_move_pct"] = round(float(typical.median()), 4)
+    rows = sorted(results, key=lambda row: row.get("avg_return_per_trade_pct", -math.inf), reverse=True)
+    full = request.detail == "full"
+    if full:
+        validation.update(
+            bars_before_evaluation=first_signal + 1,
+            bar_timestamp_basis="open_time",
+            signal_timing="completed_bar_close",
+            execution_timing="next_bar_open",
+            forecast_models_refit_per_anchor=any(item.type == "forecast_threshold" for item in request.candidates),
+        )
     payload: Dict[str, Any] = {
         "success": True,
         "symbol": request.symbol,
         "timeframe": request.timeframe,
-        "rankings": sorted(results, key=lambda row: row.get("net_expectancy", -math.inf), reverse=True),
-        "candidate_counts": {"requested": len(results), **counts},
+        **({"verdict": _verdict(rows)} if counts["complete"] else {}),
+        "rankings": [_ranking(row, full=full) for row in rows],
+        **({"candidate_counts": {"requested": len(results), **counts}} if full else {}),
         "validation": validation,
+        **({"cost_quality": costs.quality(*priced)} if counts["complete"] else {}),
         "cost_model": costs.describe(*priced),
-        "units": {
-            "trades": "non_overlapping_positions",
-            "net_expectancy": "return_fraction_per_trade",
-            "gross_expectancy": "return_fraction_per_trade",
-            "expectancy_ci_95": "return_fraction_per_trade",
-            "win_rate": "fraction",
-            "positive_fold_share": "fraction",
-            "max_drawdown": "nonnegative_return_fraction",
-            "sharpe": "mean_net_return_per_trade_divided_by_per_trade_standard_deviation",
-            "mean_return_t_stat": "dimensionless_test_statistic",
-            "round_trip_cost_bps": "basis_points",
-        },
     }
     if notes := [*notes, *costs.warnings(*priced)]:
         payload["warnings"] = notes

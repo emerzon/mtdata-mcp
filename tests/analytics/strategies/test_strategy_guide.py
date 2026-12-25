@@ -11,6 +11,7 @@ from mtdata.analytics.requests import StrategyValidateRequest
 from mtdata.analytics.strategy_backtest import strategy_backtest
 from mtdata.analytics.strategy_signals import StrategyRules
 from mtdata.analytics.strategy_validate import validate_strategies
+from mtdata.analytics.trade_performance import MIN_OPPOSITE_TRADES, MIN_TRADES
 from mtdata.forecast.requests import StrategyBacktestRequest
 
 from ._broker import Broker, bars_from, random_walk
@@ -45,6 +46,8 @@ def test_the_defaults_are_the_documented_ones():
     assert f"on {validation.lookback:,} bars, split into five consecutive periods" in GUIDE
     assert (validation.n_splits, validation.min_positive_fold_share) == (5, 0.8)
     assert f"| {backtest.slippage_bps} bps per fill |" in GUIDE
+    assert f"passes in about {100 * validation.significance_alpha:g}% of tests" in GUIDE
+    assert f"needs at least {MIN_TRADES} trades" in GUIDE and MIN_OPPOSITE_TRADES == 5
     rules = StrategyRules("sma_cross")
     assert f"average of the last {rules.fast_period} closes is above that of the last {rules.slow_period}" in GUIDE
 
@@ -53,7 +56,10 @@ def test_the_defaults_are_the_documented_ones():
 def answers():
     broker = Broker(bars_from(random_walk(900)), spread_bps=1.0)
     costs = {"symbol": "TEST", "commission_bps_per_side": 0.0}
-    rules = [{"id": rule, "type": "builtin_strategy", "strategy": rule} for rule in ("sma_cross", "ema_cross_event")]
+    rules = [
+        {"id": rule, "type": "builtin_strategy", "strategy": rule, "params": {"fast_period": 5, "slow_period": 20}}
+        for rule in ("sma_cross", "ema_cross_event")
+    ]
     return (
         strategy_backtest(StrategyBacktestRequest(lookback=600, fast_period=5, slow_period=20, **costs), broker),
         validate_strategies(StrategyValidateRequest(lookback=600, n_splits=2, candidates=rules, **costs), broker),
@@ -68,7 +74,9 @@ def test_every_explained_field_is_in_the_answer(answers):
         value = backtest
         for name in path.split("."):
             value = value[name]
-    row = validation["rankings"][0]
-    assert {"holm_adjusted_p_value", "deflated_sharpe_probability", "evaluation_status", "evidence"} <= set(row)
+    row = max(validation["rankings"], key=len)  # One that lost more than chance explains has no p-value.
+    assert {"p_value", "evaluation_status", "evidence"} <= set(row)
+    assert set(row["evidence"]) == {"classification", "explanation"} and "verdict" in validation
     assert "cost_model" in backtest and "cost_model" in validation
     assert backtest["cost_quality"] == "observed"
+    assert validation["cost_quality"] == "mixed"  # Nobody knows the spread at an exit inside a bar.

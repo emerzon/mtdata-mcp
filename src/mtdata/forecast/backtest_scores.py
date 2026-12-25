@@ -36,10 +36,6 @@ _BACKTEST_UNITS = {
     "avg_directional_accuracy": "fraction",
     "directional_accuracy_low_95": "fraction",
     "directional_accuracy_high_95": "fraction",
-    "directional_calls_made": "count",
-    "successful_tests": "count",
-    "failed_tests": "count",
-    "num_tests": "count",
 }
 
 

@@ -5,9 +5,11 @@ from __future__ import annotations
 from typing import Any, Dict, List
 
 import numpy as np
+import pandas as pd
 
 from ..forecast.requests import StrategyBacktestRequest
 from ..shared.output_contract import normalize_output_verbosity_detail
+from ..utils.coercion import finite_real, round_figures
 from ..utils.mt5 import symbol_candle_price_basis
 from ..utils.strategy_execution import (
     MissingFillPrice,
@@ -19,11 +21,10 @@ from .engine_common import _rates_with_warmup
 from .strategy_signals import StrategyRules
 from .trade_costs import PricedTrades, SpreadUnavailable, TradeCostModel
 from .trade_performance import (
-    MIN_ANNUALIZATION_TRADES,
     PERFORMANCE_UNITS,
     compact_metrics,
     drawdown_periods,
-    mean_return_evidence,
+    judge_trades,
     monthly_results,
     percent,
     performance_metrics,
@@ -104,37 +105,13 @@ def strategy_backtest(request: StrategyBacktestRequest, gateway: Any = None) -> 
     except SpreadUnavailable as exc:
         return exc.payload
 
-    detail = normalize_output_verbosity_detail(request.detail, default="compact")
     equity = priced.equity_at_closes(closes, first)
-    result = _describe(request, rules, costs, priced, buy_and_hold, times, equity, first)
-    result["last_historical_signal"] = {
-        "signal_status": "historical_observation_only",
-        "time": _format_time_minimal(times[-1]),
-        "direction": _SIDES[int(np.nan_to_num(wanted.iloc[-1]))],
-        "close": float(closes[-1]),
-        **rules.latest(bars["close"].astype(float)),
-    }
-    metrics = performance_metrics(
-        priced.net_returns,
-        request.timeframe,
-        1,
-        request.slippage_bps,
-        symbol=request.symbol,
-        observed_times=times[first:],
-        evaluation_bars=len(equity),
-        equity=equity,
-    )
-    if detail == "full":
-        result["metrics"] = metrics
-        result.update(_details(request, priced, times, equity, first))
-    else:
-        result["metrics"] = compact_metrics(metrics)
-        result["metrics"].pop("sample_notice", None)
-    result["detail"] = detail
+    result = _describe(request, rules, costs, priced, buy_and_hold, bars, wanted, equity, first)
     warnings = [*bars.attrs.get("warnings", ()), *_history_warnings(request, rules, len(equity), warmup), *costs.warnings(priced)]
     if warnings:
         result["warnings"] = warnings
-    result["units"] = reported_units(result, PERFORMANCE_UNITS)
+    if units := reported_units(result, PERFORMANCE_UNITS):
+        result["units"] = units
     return result
 
 
@@ -144,73 +121,86 @@ def _describe(
     costs: TradeCostModel,
     priced: PricedTrades,
     buy_and_hold: PricedTrades,
-    times: np.ndarray,
+    bars: pd.DataFrame,
+    wanted: pd.Series,
     equity: np.ndarray,
     first: int,
 ) -> Dict[str, Any]:
-    count = len(priced.trades)
-    gross_return = float(np.prod(1.0 + priced.gross_returns) - 1.0)
-    net_return = float(equity[-1] - 1.0)
-    bars_held = sum(trade.bars_held for trade in priced.trades)
-    summary: Dict[str, Any] = {
-        "bars_used": len(equity),
-        "warmup_bars": first,
-        "evaluation_start": _format_time_minimal(times[first]),
-        "evaluation_end": _format_time_minimal(times[-1]),
-        "num_trades": count,
-        "long_trades": sum(trade.direction > 0 for trade in priced.trades),
-        "short_trades": sum(trade.direction < 0 for trade in priced.trades),
-        "time_in_market_pct": round(100.0 * bars_held / len(equity), 2),
-        "gross_return": gross_return,
-        "gross_return_pct": percent(gross_return),
-        "net_return": net_return,
-        "net_return_pct": percent(net_return),
+    """The verdict first, then the figures of the whole test and of a typical trade."""
+    times = bars["time"].to_numpy(dtype=float)
+    detail = normalize_output_verbosity_detail(request.detail, default="compact")
+    evidence = judge_trades(priced.net_returns)[0]
+    metrics = performance_metrics(
+        priced.net_returns, equity, request.timeframe, symbol=request.symbol, observed_times=times[first:],
+    )
+    figures: Dict[str, Any] = {
+        "evidence": evidence,
+        "summary": {
+            "evaluation_start": _format_time_minimal(times[first]),
+            "evaluation_end": _format_time_minimal(times[-1]),
+            "bars_used": len(equity),
+            "num_trades": len(priced.trades),
+            "long_trades": sum(trade.direction > 0 for trade in priced.trades),
+            "short_trades": sum(trade.direction < 0 for trade in priced.trades),
+            "time_in_market_pct": round(100.0 * sum(trade.bars_held for trade in priced.trades) / len(equity), 2),
+            "gross_return_pct": percent(np.prod(1.0 + priced.gross_returns) - 1.0),
+            "net_return_pct": percent(equity[-1] - 1.0),
+            "buy_and_hold_return_pct": percent(buy_and_hold.net_returns[0]) if buy_and_hold.trades else None,
+        },
+        "metrics": metrics,
     }
-    if buy_and_hold.trades:
-        summary["buy_and_hold_return_pct"] = percent(buy_and_hold.net_returns[0])
-    result: Dict[str, Any] = {
+    if detail == "full":
+        figures["summary"]["warmup_bars"] = first
+        more = {
+            **_details(request, priced, times, equity, first),
+            "price_basis": symbol_candle_price_basis(costs.symbol_info),
+            "bar_timestamp_basis": "open_time",
+            "timezone": "UTC",
+        }
+    else:
+        # How much to stake is a question for a rule that has proven itself.
+        stakes = ("kelly_fraction", "half_kelly_fraction") if evidence["classification"] == "positive" else ()
+        figures["metrics"] = {**compact_metrics(metrics), **{name: metrics[name] for name in stakes}}
+        figures, more = round_figures(figures), {}
+    return {
         "success": True,
-        "is_signal": False,
-        "usage": "research_only",
         "symbol": request.symbol,
         "timeframe": request.timeframe,
-        "timezone": "UTC",
-        "bar_timestamp_basis": "open_time",
         "strategy": request.strategy,
         "position_mode": request.position_mode,
-        "price_basis": symbol_candle_price_basis(costs.symbol_info),
-        "summary": summary,
+        **{name: values for name, values in figures.items() if values},
+        **({"cost_quality": costs.quality(priced)} if priced.trades else {}),
+        "cost_model": costs.describe(priced),
+        "parameters": _parameters(request, rules),
+        "last_historical_signal": {
+            "time": _format_time_minimal(times[-1]),
+            "direction": _SIDES[int(np.nan_to_num(wanted.iloc[-1]))],
+            "close": float(bars["close"].iloc[-1]),
+            **_latest_indicators(rules, bars, costs.symbol_info),
+        },
+        **more,
+        "usage": "research_only",
+        "detail": detail,
     }
-    if count:
-        result["evidence"] = mean_return_evidence(priced.net_returns)
-        result["cost_quality"] = costs.quality(priced)
-    else:
-        result["no_action"] = True
-        result["message"] = "The strategy generated no trades on the requested history."
-    if count < MIN_ANNUALIZATION_TRADES:
-        summary["sample_status"] = "insufficient_trades"
-        summary["minimum_trades"] = MIN_ANNUALIZATION_TRADES
-        result["sample_guidance"] = {
-            "code": "insufficient_trades",
-            "message": (
-                f"Only {count} trade(s) observed; treat strategy metrics as low-confidence "
-                f"until at least {MIN_ANNUALIZATION_TRADES} trades are available."
-            ),
-            "recommended_action": (
-                "Increase lookback or adjust strategy parameters until the "
-                "reported trade count reaches minimum_trades."
-            ),
-        }
-    result["cost_model"] = costs.describe(priced)
-    result["parameters"] = {
-        "lookback": request.lookback,
-        **{name: getattr(request, name) for name in ("start", "end") if getattr(request, name) is not None},
-        **rules.parameters,
-        "max_hold_bars": request.max_hold_bars,
-        **({"max_hold_reentry_policy": "fresh_signal_required"} if request.max_hold_bars is not None else {}),
+
+
+def _parameters(request: StrategyBacktestRequest, rules: StrategyRules) -> Dict[str, Any]:
+    """The settings that had an effect. With a start, the number of bars has none."""
+    period = {"start": request.start} if request.start else {"lookback": request.lookback}
+    given = {**period, "end": request.end, **rules.parameters, "max_hold_bars": request.max_hold_bars}
+    if request.max_hold_bars is not None:
+        given["max_hold_reentry_policy"] = "fresh_signal_required"
+    return {name: value for name, value in given.items() if value is not None}
+
+
+def _latest_indicators(rules: StrategyRules, bars: pd.DataFrame, symbol_info: Any) -> Dict[str, float]:
+    """Averages have one digit more than prices, because that is how close they are when they cross."""
+    digits = finite_real(getattr(symbol_info, "digits", None))
+    places = {"rsi": 1, "fast_ma": digits, "slow_ma": digits}
+    return {
+        name: value if places[name] is None else round(value, int(places[name]) + 1)
+        for name, value in rules.latest(bars["close"].astype(float)).items()
     }
-    result["signal_status"] = "not_actionable"
-    return result
 
 
 def _history_warnings(

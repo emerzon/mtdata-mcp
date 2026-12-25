@@ -21,6 +21,7 @@ def test_defaults_suit_a_first_run():
     assert request.commission_bps_per_side is None
     assert request.include_financing is True
     assert (request.barrier.horizon, request.barrier.tp_pct, request.barrier.sl_pct) == (12, None, None)
+    assert request.significance_alpha == 0.025
 
 
 def test_the_single_strategy_shortcut_builds_a_candidate():
@@ -56,7 +57,7 @@ def test_forecasts_look_as_far_ahead_as_the_barrier_unless_told_otherwise():
     ({"commission_bps": 0.25}, "commission_bps_per_side"),
     ({"purge_bars": 5}, "purge_bars was removed: .*nothing is trained"),
     ({"embargo_bars": 5}, "embargo_bars was removed"),
-    ({"bootstrap_samples": 500}, "bootstrap_samples was removed: .*t distribution"),
+    ({"bootstrap_samples": 500}, "bootstrap_samples was removed: .*instead of drawn at random"),
     ({"seed": 7}, "seed was removed"),
     ({"barrier": {"horizn": 48}}, "horizn"),
     ({"barrier": {"take_profit": 0.5, "stop_loss": 0.3}}, "take_profit as tp_pct and stop_loss as sl_pct"),

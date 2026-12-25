@@ -30,7 +30,7 @@ def test_a_trade_runs_from_the_next_open_to_the_end_of_the_forecast():
     assert (second["position"], second["entry_price"], second["exit_price"]) == ("short", 104.0, 102.0)
     metrics = results.by_method["theta"]["metrics"]
     assert metrics["trades_observed"] == 2
-    assert metrics["cumulative_return"] == pytest.approx(1.02 * (1 + 2 / 104) - 1)
+    assert metrics["cumulative_return_pct"] == pytest.approx(100 * (1.02 * (1 + 2 / 104) - 1))
     assert results.by_method["theta"]["evidence"]["classification"] == "inconclusive"
 
 
@@ -95,8 +95,8 @@ def test_an_unknown_spread_withholds_all_results():
 def test_the_drawdown_counts_losses_of_open_trades():
     bars = bars_from([100, 100, 90, 120])
     metrics = _trade({"theta": {0: 0.01}}, bars, horizon=3, last_bar=3).by_method["theta"]["metrics"]
-    assert metrics["cumulative_return"] == pytest.approx(0.2)
-    assert metrics["max_drawdown"] == pytest.approx(0.1)
+    assert metrics["cumulative_return_pct"] == pytest.approx(20.0)
+    assert metrics["max_drawdown_pct"] == pytest.approx(10.0)
 
 
 def test_yearly_figures_use_the_whole_tested_period():
@@ -104,8 +104,8 @@ def test_yearly_figures_use_the_whole_tested_period():
     bars = bars_from(100 * np.exp(np.cumsum(rng.normal(0, 0.001, 3_000))))
     signals = {anchor: 0.01 for anchor in range(100, 2_900, 50)}
     metrics = _trade({"theta": signals}, bars, first_bar=101, last_bar=2_999).by_method["theta"]["metrics"]
-    assert metrics["annualization_method"] == "evaluation_duration"
     assert metrics["evaluation_bars"] == 2_899
+    assert metrics["trades_per_year"] == pytest.approx(56 / metrics["evaluation_years"])
 
 
 def test_the_rule_is_described_in_plain_words():

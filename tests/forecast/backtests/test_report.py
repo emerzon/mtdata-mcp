@@ -1,5 +1,6 @@
 """The table and the notes that summarize a backtest."""
 
+import numpy as np
 import pytest
 
 from mtdata.analytics.trade_performance import performance_metrics
@@ -29,7 +30,8 @@ def test_methods_that_missed_test_points_have_no_rank():
 
 
 def test_trading_figures_need_enough_trades():
-    many, few = (performance_metrics([0.01, -0.005] * count, "H1", 1, 0.0) for count in (20, 2))
+    returns = [np.resize([0.01, -0.005], count) for count in (40, 4)]
+    many, few = (performance_metrics(values, np.cumprod(1 + values), "H1") for values in returns)
     evidence = {"classification": "inconclusive"}
     table = ranked_table([
         _result("theta", metrics=many, evidence=evidence),
@@ -38,6 +40,7 @@ def test_trading_figures_need_enough_trades():
     ], "avg_rmse")
     assert [row["trades_observed"] for row in table] == [40, 4, None]
     assert [row["win_rate_pct"] for row in table] == [50.0, None, None]
+    assert table[1]["cumulative_return_pct"] == pytest.approx(100 * (np.prod(1 + returns[1]) - 1), rel=1e-4)
     assert [row["trading_result"] for row in table] == ["inconclusive", "inconclusive", None]
     assert table[2]["metrics_reason"] == "no_trades"
 

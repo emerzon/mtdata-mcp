@@ -3,12 +3,12 @@
 import numpy as np
 import pandas as pd
 import pytest
-from scipy import stats
 
 from mtdata.analytics import strategy_validate as engine
 from mtdata.analytics.requests import StrategyValidateRequest
 from mtdata.analytics.strategy_signals import StrategyRules
 from mtdata.analytics.strategy_validate import validate_strategies
+from mtdata.analytics.trade_performance import judge_trades
 from mtdata.utils.strategy_execution import reversal_trades
 
 from ._broker import MONDAY, Broker, bars_from, random_walk
@@ -21,10 +21,10 @@ def _run(broker, *candidates, **settings):
     return validate_strategies(StrategyValidateRequest(candidates=list(candidates or [CROSS]), **settings), broker)
 
 
-def _waves(count=3_200):
-    """Long, smooth swings that a moving-average cross really can follow."""
+def _waves(count=3_200, noise=0.01):
+    """Long swings that a moving-average cross really can follow, with enough noise that some of its trades lose."""
     rng = np.random.default_rng(4)
-    return bars_from(100 * np.exp(0.05 * np.sin(np.arange(count) / 14) + rng.normal(0, 1e-4, count)))
+    return bars_from(100 * np.exp(0.05 * np.sin(np.arange(count) / 14) + rng.normal(0, noise, count)))
 
 
 def test_the_figures_describe_the_trades_of_the_evaluated_bars():
@@ -36,20 +36,20 @@ def test_the_figures_describe_the_trades_of_the_evaluated_bars():
     signal = StrategyRules("sma_cross", 5, 20).positions(bars["close"]).to_numpy()
     trades = reversal_trades(signal, bars["open"].to_numpy(), bars["close"].to_numpy(), start_signal_idx=299)
     returns = np.array([trade.gross_return for trade in trades]) - 4.0 / 1e4
-    test = stats.ttest_1samp(returns, 0.0, alternative="greater")
     assert row["trades"] == len(returns)
-    assert row["net_expectancy"] == pytest.approx(returns.mean())
-    assert row["gross_expectancy"] == pytest.approx(returns.mean() + 4e-4)
-    assert row["expectancy_ci_95"] == pytest.approx(stats.ttest_1samp(returns, 0.0).confidence_interval(0.95))
-    assert row["mean_return_t_stat"] == pytest.approx(test.statistic)
-    assert row["mean_return_p_value"] == pytest.approx(test.pvalue)
-    assert row["win_rate"] == pytest.approx((returns > 0).mean())
+    assert row["avg_return_per_trade_pct"] == pytest.approx(100 * returns.mean())
+    assert row["avg_gross_return_per_trade_pct"] == pytest.approx(100 * returns.mean() + 0.04)
+    assert row["win_rate_pct"] == pytest.approx(100 * (returns > 0).mean())
+    assert row["profit_factor"] == pytest.approx(returns[returns > 0].sum() / -returns[returns < 0].sum())
     assert row["round_trip_cost_bps"] == pytest.approx(4.0)
+    evidence, = judge_trades(returns)
+    assert row["evidence"] == {name: evidence[name] for name in ("classification", "explanation")}
+    assert row["confidence_interval_95_pct"] == pytest.approx(evidence["confidence_interval_95_pct"])
     assert row["effective_parameters"] == {"fast_period": 5, "slow_period": 20}
 
     folds = row["folds"]
     assert [fold["trades"] for fold in folds] == np.histogram([trade.entry_idx for trade in trades], [300, 500, 700, 900])[0].tolist()
-    assert row["positive_fold_share"] == pytest.approx(np.mean([fold["net_expectancy"] > 0 for fold in folds]))
+    assert row["positive_fold_share"] == pytest.approx(np.mean([fold["avg_return_per_trade_pct"] > 0 for fold in folds]))
     sides = row["by_direction"]
     assert sides["long"]["trades"] + sides["short"]["trades"] == row["trades"]
     assert abs(sides["long"]["trades"] - sides["short"]["trades"]) <= 1
@@ -69,18 +69,49 @@ def test_drawdown_is_measured_at_every_close():
         account += [value * (1 + trade.direction * (closes[bar] / trade.entry_price - 1)) for bar in range(trade.entry_idx, trade.exit_idx)]
         value *= 1 + trade.gross_return
     account = np.array([*account, value])
-    assert row["max_drawdown"] == pytest.approx((1 - account / np.maximum.accumulate(account)).max())
+    assert row["max_drawdown_pct"] == pytest.approx(100 * (1 - account / np.maximum.accumulate(account)).max(), rel=1e-3)
 
 
 def test_a_rule_with_a_real_edge_is_recognized():
     result = _run(Broker(_waves(), spread_bps=1.0), lookback=3_000, n_splits=5)
     row, = result["rankings"]
     assert row["evidence"]["classification"] == "positive"
-    assert all(row["evidence"]["criteria"].values())
     assert row["positive_fold_share"] == 1.0
+    assert row["p_value"] < 0.001
+    assert result["cost_quality"] == "observed"
     assert result["cost_model"]["spread_source"] == "real_quotes"
     assert result["cost_model"]["spread_bps_round_trip"] == pytest.approx(1.0, abs=1e-3)
-    assert "folds" not in row
+
+
+def test_the_answer_begins_with_the_verdict():
+    slow = {**CROSS, "id": "slow", "params": {"fast_period": 5, "slow_period": 120}}
+    failed = {"id": "failed", "type": "forecast_threshold", "method": "no_such_model"}
+    broker = Broker(_waves(), spread_bps=1.0)
+
+    alone = _run(broker, lookback=3_000)
+    assert list(alone)[:4] == ["success", "symbol", "timeframe", "verdict"]
+    assert alone["verdict"] == alone["rankings"][0]["evidence"]["explanation"]
+    both = _run(broker, CROSS, slow, failed, lookback=2_500)
+    assert both["verdict"] == "1 of 2 rules earned more than chance explains, after costs: cross. 1 could not be judged."
+    walk = _run(Broker(bars_from(random_walk(3_200)), spread_bps=1.0), CROSS, slow, lookback=2_500)
+    assert walk["verdict"] == "None of 2 rules earned more than chance explains, after costs."
+
+
+def test_a_short_answer_has_each_figure_once_and_rounded():
+    broker = Broker(bars_from(random_walk(3_200)), spread_bps=1.0)
+    candidate = {"id": "drift", "type": "forecast_threshold", "method": "drift", "long_above": 0.000123456}
+    short, full = (_run(broker, CROSS, candidate, lookback=1_500, detail=detail) for detail in ("compact", "full"))
+    row = next(row for row in short["rankings"] if row["id"] == "cross")
+    assert list(row)[:4] == ["id", "evidence", "trades", "avg_return_per_trade_pct"]
+    for name in ("avg_return_per_trade_pct", "max_drawdown_pct", "profit_factor", "win_rate_pct"):
+        assert len(str(abs(row[name])).replace(".", "").strip("0")) <= 4
+    detailed = next(row for row in full["rankings"] if row["id"] == "cross")
+    assert row.keys() < detailed.keys()
+    assert {"folds", "by_direction", "signal_counts", "avg_gross_return_per_trade_pct"} <= detailed.keys() - row.keys()
+    assert full["candidate_counts"]["complete"] == 2 and "candidate_counts" not in short
+    # Settings are not rounded.
+    settings = next(row["effective_parameters"] for row in short["rankings"] if row["id"] == "drift")
+    assert settings["long_above"] == 0.000123456
 
 
 def test_costs_can_turn_a_worthless_rule_into_a_loser():
@@ -94,16 +125,18 @@ def test_costs_can_turn_a_worthless_rule_into_a_loser():
 def test_too_few_trades_are_never_positive():
     row, = _run(Broker(_waves(800), spread_bps=1.0), lookback=700, n_splits=2)["rankings"]
     assert 10 <= row["trades"] < 30
-    assert row["net_expectancy"] > 0
-    assert row["evidence"]["criteria"]["enough_trades"] is False
+    assert row["avg_return_per_trade_pct"] > 0
     assert row["evidence"]["classification"] == "inconclusive"
+    assert row["evidence"]["explanation"].startswith(f"Only {row['trades']} trades. At least 30 are needed")
 
 
 def test_unknown_overnight_costs_prevent_a_positive_verdict():
     broker = Broker(_waves(), spread_bps=1.0, swap_mode=2, trade_contract_size=None)
-    row, = _run(broker, lookback=3_000)["rankings"]
-    assert row["evidence"]["criteria"]["cost_model_complete"] is False
+    result = _run(broker, lookback=3_000)
+    row, = result["rankings"]
+    assert result["cost_model"]["complete"] is False
     assert row["evidence"]["classification"] == "inconclusive"
+    assert "but not every cost is known" in row["evidence"]["explanation"]
     without, = _run(broker, lookback=3_000, include_financing=False)["rankings"]
     assert without["evidence"]["classification"] == "positive"
 
@@ -116,24 +149,42 @@ def test_a_period_without_trades_does_not_count_as_profitable(monkeypatch):
     row, = _run(Broker(bars), {**CROSS, "strategy": "sma_cross_event"}, lookback=400, n_splits=2, barrier={"horizon": 1}, spread_bps=0.0, detail="full")["rankings"]
     assert [fold["trades"] > 0 for fold in row["folds"]] == [True, False]
     assert (row["folds_with_trades"], row["positive_fold_share"]) == (1, 0.5)
+
+
+def test_a_gain_that_only_few_periods_share_is_not_positive():
+    # After the swings that the rule follows, the price hardly moves, and each trade loses its costs.
+    waves, still = _waves(1_600)["close"], np.random.default_rng(5).normal(0, 2e-4, 1_600)
+    bars = bars_from(np.concatenate((waves, waves.iloc[-1] * np.exp(np.cumsum(still)))))
+    row, = _run(Broker(bars, spread_bps=10.0), lookback=3_000, n_splits=5)["rankings"]
+    assert row["p_value"] < 0.025
     assert row["evidence"]["classification"] == "inconclusive"
-    assert row["evidence"]["criteria"]["positive_fold_share_at_least_minimum"] is False
+    assert "but only 3 of 5 periods made money" in row["evidence"]["explanation"]
+    enough, = _run(Broker(bars, spread_bps=10.0), lookback=3_000, n_splits=5, min_positive_fold_share=0.6)["rankings"]
+    assert enough["evidence"]["classification"] == "positive"
 
 
 def test_more_candidates_make_a_lucky_result_less_convincing():
-    broker = Broker(_waves(), spread_bps=1.0)
-    others = [
+    broker = Broker(_waves(noise=0.015), spread_bps=1.0)
+    lucky, *others = [
         {"id": f"sma{slow}", "type": "builtin_strategy", "strategy": "sma_cross", "params": {"fast_period": 5, "slow_period": slow}}
-        for slow in (60, 90, 120)
+        for slow in (50, 60, 90, 120)
     ]
-    alone, = _run(broker, others[0], lookback=2_500)["rankings"]
-    together = {row["id"]: row for row in _run(broker, CROSS, *others, lookback=2_500)["rankings"]}
-    assert alone["holm_adjusted_p_value"] == alone["mean_return_p_value"]
-    raw = sorted(row["mean_return_p_value"] for row in together.values())
-    adjusted = sorted(row["holm_adjusted_p_value"] for row in together.values())
-    assert adjusted[0] == pytest.approx(min(1.0, 4 * raw[0]))
-    assert all(high >= low for high, low in zip(adjusted, raw))
-    assert together["sma60"]["deflated_sharpe_probability"] < alone["deflated_sharpe_probability"]
+    alone, = _run(broker, lucky, lookback=2_500)["rankings"]
+    together = next(row for row in _run(broker, lucky, *others, lookback=2_500)["rankings"] if row["id"] == "sma50")
+    # The same trades, but a rule that was picked from four has to be clearer.
+    assert together["avg_return_per_trade_pct"] == alone["avg_return_per_trade_pct"]
+    assert together["p_value"] == pytest.approx(4 * alone["p_value"], abs=5e-4)
+    assert (alone["evidence"]["classification"], together["evidence"]["classification"]) == ("positive", "inconclusive")
+
+
+def test_the_accepted_chance_of_a_false_alarm_decides():
+    broker = Broker(bars_from(random_walk(3_200, seed=11)), spread_bps=0.0)
+    verdicts = {}
+    for alpha in (0.001, 0.025, 0.05, 0.4):
+        row, = _run(broker, lookback=3_000, slippage_bps=0.0, significance_alpha=alpha, min_positive_fold_share=0.0)["rankings"]
+        verdicts[alpha] = row["evidence"]["classification"] == "positive"
+        assert verdicts[alpha] == (row["p_value"] <= alpha)
+    assert sorted(verdicts.values()) == list(verdicts.values()) and len(set(verdicts.values())) == 2
 
 
 def test_candidates_are_ranked_by_what_they_earned():
@@ -193,7 +244,10 @@ def test_barriers_do_not_apply_to_strategies_that_reverse(tp_pct, sl_pct):
 
 def test_event_candidates_leave_at_their_barriers():
     candidate = {**CROSS, "strategy": "sma_cross_event"}
-    result = _run(Broker(bars_from(random_walk(900)), spread_bps=1.0), candidate, lookback=700, barrier={"horizon": 6, "tp_pct": 0.3, "sl_pct": 0.3})
+    result = _run(
+        Broker(bars_from(random_walk(900)), spread_bps=1.0), candidate, lookback=700,
+        barrier={"horizon": 6, "tp_pct": 0.3, "sl_pct": 0.3}, detail="full",
+    )
     row, = result["rankings"]
     assert (row["signal_definition"], row["outcome_model"]) == ("cross_event", "barrier")
     assert result["validation"]["barrier"] == {"horizon": 6, "tp_pct": 0.3, "sl_pct": 0.3, "same_bar_policy": "sl_first"}

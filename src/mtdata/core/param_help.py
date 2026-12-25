@@ -875,10 +875,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("labels_triple_barrier", "as_of"): (
         "The same as end, for the newest bars up to a moment. Cannot be combined with start or end."
     ),
-    ("strategy_validate", "significance_alpha"): (
-        "Largest chance of a false alarm to accept, after correcting for the number "
-        "of candidates."
-    ),
     ("tools_list", "include_related"): (
         "Include related-tool recommendations in each catalog row."
     ),
