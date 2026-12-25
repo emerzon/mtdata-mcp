@@ -31,7 +31,7 @@ jobs:
       - name: Install backend and test dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[web,forecast-classical]" pytest ruff
+          python -m pip install -e ".[web,forecast-classical]" pytest pytest-xdist ruff
 
       - name: Lint Python sources and tests
         run: ruff check src tests
@@ -39,8 +39,12 @@ jobs:
       - name: Evaluate public tool schemas
         run: python scripts/schema_evaluate.py
 
+      # One process needed up to 24 of the 30 minutes. These computers have four cores.
       - name: Run backend tests
-        run: python -m pytest tests
+        run: python -m pytest tests -n 4 --dist worksteal
+        env:
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
 
   foundation-smoke:
     name: Foundation forecast smoke (real Torch)

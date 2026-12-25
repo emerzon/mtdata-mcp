@@ -6,10 +6,10 @@ Python code lives in `src/mtdata/`. Runtime setup is in `bootstrap/`; CLI, MCP, 
 
 ## Build, Test, and Development Commands
 
-- `pip install -e ".[web,forecast-classical]" pytest ruff` installs the backend and CI test tools for Python 3.14.
+- `pip install -e ".[web,forecast-classical]" pytest pytest-xdist ruff` installs the backend and CI test tools for Python 3.14.
 - `ruff check src tests` runs Python lint and import-order checks.
 - `python scripts/schema_evaluate.py` validates public tool schemas.
-- `python -m pytest tests` runs the backend suite; pass a test path or `-k expression` for focused work.
+- `python -m pytest tests -n 4` runs the backend suite on four cores; pass a test path or `-k expression` for focused work.
 - `mtdata-webapi` serves the API and built UI locally.
 - From `webui/`, run `npm ci`, `npm run dev`, `npm test`, `npm run typecheck`, and `npm run build` to install, develop, verify, and package the frontend.
 
