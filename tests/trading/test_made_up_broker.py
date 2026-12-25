@@ -345,8 +345,11 @@ def test_only_volume_without_an_opposite_position_needs_margin(broker):
     assert broker.order_check(deal()).retcode == 0
 
 
+# --- netting accounts, which nobody could try
+
+
 def test_on_a_netting_account_a_close_of_too_much_turns_the_position_round(monkeypatch):
-    """Nobody could try it. This is the worst that can happen, so it is what the tools have to expect."""
+    """It is the worst that can happen, so the tools have to expect it."""
     broker = Broker(netting=True).add().install(monkeypatch)
     ticket = broker.open(BUY, 0.2)
     assert broker.order_send(deal(SELL, 0.3, position=ticket)).retcode == 10009
