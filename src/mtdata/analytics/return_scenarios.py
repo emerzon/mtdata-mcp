@@ -35,6 +35,7 @@ DEFAULT_SIMULATIONS = 20_000
 MIN_TAIL_OBSERVATIONS = 5.0
 _FEWEST_WEEKENDS = 4  # Fewer say little about the price gap of the next one.
 _DAY = 86_400
+_WEEK = 7 * _DAY
 # Converts an average absolute return to a standard deviation for normal returns.
 _SIZE_TO_SIGMA = math.sqrt(math.pi / 2)
 
@@ -138,44 +139,57 @@ def holding_period(
 ) -> tuple[str, list[str]]:
     """How long the next shared bars are likely to last, and what to know about them.
 
-    The bars that followed the same moment last week show the coming night or weekend, which is a part of the next bar.
-    With less than a week of history, trading is assumed to go on.
+    They open at the same times as the bars that followed the same moment last week, so a night or weekend can be a part
+    of them. With less than a week of history, trading is assumed to go on.
     """
     starts, ends = (returns.index.get_level_values(level).to_numpy(dtype=float) for level in ("start", "end"))
-    last, week = ends[-1], full_week(ends, ends[-1] + 1)
-    spans = broker_clock(ends) - broker_clock(starts)  # On that clock, no session moves when others change theirs.
-    coming = np.resize(spans[week], horizon) if week else np.full(horizon, TIMEFRAME_SECONDS[timeframe])
-    opens = last + coming.sum()
-    opens += float((broker_clock(last) - last) - (broker_clock(opens) - opens))
-    begins, closes = (bar_close_epoch(opened, timeframe) for opened in (last, opens))
+    clock, seconds = broker_clock(ends), TIMEFRAME_SECONDS[timeframe]  # On the clock, no session moves twice a year.
+    last, now = ends[-1], clock[-1]
+    begins = closes = bar_close_epoch(last, timeframe)
+    week = full_week(ends, last + 1) if seconds < _WEEK else None
+    busy = {symbol for symbol, bars in histories.items() if float(bars["time"].iloc[-1]) > last + _DAY}
+    if week is None:
+        for _ in range(horizon):
+            closes = bar_close_epoch(closes, timeframe)
+    else:
+        past, steps = clock[week], np.arange(horizon)
+        coming = past[steps % len(past)] + _WEEK * ((now - past[0]) // _WEEK + 1 + steps // len(past))
+        pauses = np.diff(coming, prepend=now)
+        opens = last + coming[-1] - now
+        closes = bar_close_epoch(opens + float((now - last) - (broker_clock(opens) - opens)), timeframe)
+        # Those that trade on had more bars last week, from the same moment until as many shared ones had followed.
+        seen, since = min(horizon, len(past)), max(starts[week][0], ends[week][0] - pauses[0])
+        busy |= {
+            symbol for symbol, bars in histories.items()
+            if bars["time"].between(since, ends[week][seen - 1], inclusive="right").sum() > seen
+        }
     until = format_epoch_utc(closes, timespec="minutes")
     text = f"{horizon} {timeframe} bar{'s' if horizon > 1 else ''}, {format_age_seconds(closes - begins)} until {until}"
 
     notes = []
-    seen = min(horizon, len(ends[week])) if week else 0
-    busy = [
-        symbol for symbol, bars in histories.items()
-        if float(bars["time"].iloc[-1]) > last + _DAY
-        or week and bars["time"].between(starts[week][0], ends[week][seen - 1], inclusive="right").sum() > seen
-    ]
     if busy:
         notes.append(
-            f"{', '.join(busy)} also trade{'s' * (len(busy) == 1)} while others are closed. Only bars that all symbols "
+            f"{', '.join(sorted(busy))} also trade{'s' * (len(busy) == 1)} while others are closed. Only bars that all symbols "
             f"share are used: the last one closed at {format_epoch_utc(begins, timespec='minutes')}, and the "
             f"next {f'{horizon} close by' if horizon > 1 else 'one closes at'} {until}."
         )
-    gaps = int((spans > 1.5 * _DAY).sum())
-    if week is None:
+    weekends = int((np.diff(clock) > 1.5 * _DAY).sum())
+    if week is None and seconds < _WEEK:
         notes.append("The history is shorter than a week, so this does not know whether a night or weekend is ahead.")
-    elif gaps < _FEWEST_WEEKENDS and (coming > 1.5 * _DAY).any():
-        notes.append(f"Only {gaps} weekends are in the history, so little is known about the price gap of the next one.")
+    elif week is not None and weekends < _FEWEST_WEEKENDS and (pauses > 1.5 * _DAY).any():
+        notes.append(
+            f"Only {weekends} weekends are in the history, so little is known about the price gap of the next one."
+        )
     return text, notes
 
 
 def too_few_shared_bars(histories: Mapping[str, pd.DataFrame], shared: int, needed: int, timeframe: str) -> Optional[str]:
-    """Explain why symbols that have enough bars of their own share too few. None if that is not the reason."""
-    enough = min(len(bars) for bars in histories.values()) > needed
-    if len(histories) < 2 or not enough or TIMEFRAME_SECONDS[timeframe] >= _DAY:
+    """Explain why symbols that have enough bars of their own share too few. None if a longer history would help."""
+    fewest = min(len(bars) for bars in histories.values())
+    if (
+        len(histories) < 2 or fewest <= needed or TIMEFRAME_SECONDS[timeframe] >= _DAY
+        or shared / fewest * MAX_LOOKBACK >= needed
+    ):
         return None
     return (
         f"{' and '.join(histories)} share only {shared} returns of {timeframe} bars, and {needed} are needed. They trade "

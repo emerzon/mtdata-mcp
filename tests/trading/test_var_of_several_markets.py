@@ -67,6 +67,15 @@ def test_the_holding_period_contains_the_weekend(broker, now, timeframe, horizon
     assert "warnings" not in answer
 
 
+def test_a_holiday_last_week_does_not_move_the_end(broker):
+    """On the Monday after one, the next hour of a US stock seemed to end on Friday."""
+    broker.now = utc("2026-12-14 21:05")  # Five minutes after the close in New York.
+    _hold(broker, "TSLA", 10.0, 400.0, stock_hours)
+    rows = broker.bars["TSLA", CODES["H1"]]
+    broker.bars["TSLA", CODES["H1"]] = rows[rows["time"] // DAY != utc("2026-12-07 00:00") // DAY]
+    assert value_at_risk(timeframe="H1")["summary"]["holding_period"] == "1 H1 bar, 18h 0m until 2026-12-15T15:00Z"
+
+
 def test_a_market_that_trades_on_is_named_with_the_time_that_the_estimate_covers(broker):
     """On a Saturday, the figures for EURUSD and BTCUSD cover two days, although the answer said one hour."""
     broker.now = utc("2026-12-19 12:00")
@@ -89,6 +98,14 @@ def test_markets_that_are_never_open_together_need_daily_bars(broker):
     for name, hours in (("TSLA", stock_hours), ("7203.T", forex_hours)):
         add_prices(broker, name, "D1", "2025-12-01 00:00", "2026-12-23 00:00", hours)
     assert value_at_risk(timeframe="D1")["summary"]["symbols"] == 2
+
+
+def test_markets_that_share_two_hours_a_day_need_a_longer_history(broker):
+    """Daily bars were the advice here, too, and a longer history was said to be of no use."""
+    _hold(broker, "TSLA", 10.0, 400.0, stock_hours)
+    _hold(broker, "SAP.DE", 10.0, 200.0, lambda weekday, hour: weekday < 5 and 10 <= hour < 18)
+    assert "Increase lookback" in value_at_risk(timeframe="H1", lookback=100)["error"]
+    assert value_at_risk(timeframe="H1", lookback=250)["success"]
 
 
 def test_an_estimate_that_knows_no_weekend_says_so(broker):

@@ -628,7 +628,7 @@ def decompose_portfolio_risk(  # noqa: C901
     if len(returns_available) < _MIN_RETURNS:
         return _portfolio_error(
             too_few_shared_bars(histories, len(returns_available), _MIN_RETURNS, request.timeframe)
-            or f"At least {_MIN_RETURNS} aligned returns are required.",
+            or f"At least {_MIN_RETURNS} aligned returns are required, and there are {len(returns_available)}. Increase lookback.",
             "insufficient_data",
             aligned_rows=len(returns_available),
         )

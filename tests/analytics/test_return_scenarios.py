@@ -125,6 +125,17 @@ def test_symbols_with_the_same_hours_are_neither_reloaded_nor_flagged():
     assert holding_period(covered, shared_returns(covered), 1, "H1") == ("1 H1 bar, 1h 0m until 2024-01-09T09:00Z", [])
 
 
+@pytest.mark.parametrize(("timeframe", "opens", "until"), [
+    ("W1", MONDAY - DAY + 7 * DAY * np.arange(60), "2025-03-30T00:00Z"),
+    ("MN1", np.arange("2019-01", "2024-04", dtype="datetime64[M]").astype("datetime64[s]").astype(float), "2024-09-01T00:00Z"),
+])
+def test_weeks_and_months_follow_the_calendar(timeframe, opens, until):
+    """Five months after March once ended in July, because February was as long as each of them."""
+    histories = {"A": _bars(opens, np.ones(len(opens)))}
+    said, notes = holding_period(histories, shared_returns(histories), 5, timeframe)
+    assert said.startswith(f"5 {timeframe} bars, ") and said.endswith(f" until {until}") and notes == []
+
+
 def test_a_shock_is_measured_against_volatility_known_before_it():
     calm = np.tile([-0.01, 0.01], 150)
     shock = 0.20
