@@ -111,7 +111,7 @@ def test_the_methods_that_are_gone_lead_to_the_others(method):
 ])
 def test_former_options_are_explained(option, advice):
     ended = run("regime_detect", "BTCUSD", option, "100", "--json")
-    assert (ended.status, ended.answer["error_code"]) == (2, "cli_invalid_arguments")
+    assert (ended.status, ended.answer["error_code"]) == (2, "invalid_input")
     assert advice in ended.answer["remediation"]
 
 
