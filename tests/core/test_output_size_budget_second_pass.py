@@ -582,8 +582,7 @@ def test_compact_trade_session_context_removes_only_duplicate_state() -> None:
             "trade_mode_allows_opening": True,
             "any_blockers": True,
             "blockers": ["market_closed"],
-            "margin_available_positive": True,
-            "margin_level": 250.0,
+            "margin_stress": {"status": "normal", "margin_level_pct": 250.0, "reasons": [], "loss_to_stop_out": 8_000.0},
             "readiness_scope": "connectivity_account_quote_and_symbol_not_portfolio_risk_approval",
         },
         "open_positions": [{"ticket": 1, "volume": 0.1}],
@@ -623,6 +622,7 @@ def test_compact_trade_session_context_removes_only_duplicate_state() -> None:
         "execution_preconditions_allow_open": False,
         "trade_mode_allows_opening": True,
         "blockers": ["market_closed"],
+        "margin_stress": {"status": "normal", "loss_to_stop_out": 8_000.0},
     }
     assert compact["open_positions"] == raw["open_positions"]
     assert compact["account"] == {

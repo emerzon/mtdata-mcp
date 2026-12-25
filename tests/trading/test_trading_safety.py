@@ -52,14 +52,15 @@ def test_breached_stop_overrun_is_counted_by_explicit_policy() -> None:
 @pytest.mark.parametrize(
     ("broker_trade_allowed", "margin_status", "execution_ready_strict", "fallback", "expected"),
     [
-        (True, "healthy", True, None, True),
-        (True, "elevated", True, None, True),
+        (True, "normal", True, None, True),
+        (True, "stressed", True, None, True),
+        (True, "unknown", True, None, False),
         (True, "critical", True, None, False),
-        (False, "healthy", True, None, False),
-        (True, "healthy", False, None, False),
-        (True, "healthy", None, True, True),
-        (True, "healthy", None, False, False),
-        (None, "healthy", True, None, False),
+        (False, "normal", True, None, False),
+        (True, "normal", False, None, False),
+        (True, "normal", None, True, True),
+        (True, "normal", None, False, False),
+        (None, "normal", True, None, False),
     ],
 )
 def test_new_exposure_allowed_uses_canonical_basis(
@@ -82,26 +83,6 @@ def test_new_exposure_allowed_uses_canonical_basis(
     )
 
 
-def test_stressed_margin_reports_triggering_thresholds() -> None:
-    result = assess_margin_stress(
-        SimpleNamespace(
-            equity=100.0,
-            margin=76.0,
-            margin_free=24.0,
-            margin_level=140.0,
-        )
-    )
-
-    assert result["status"] == "stressed"
-    assert result["margin_level_pct"] == 140.0
-    assert result["margin_level_status"] == "applicable"
-    assert result["reasons"] == [
-        "margin_level_at_or_below_150_pct",
-        "margin_utilization_at_or_above_75_pct",
-        "free_margin_at_or_below_25_pct_of_equity",
-    ]
-
-
 @pytest.mark.parametrize("equity", [0.0, -100.0])
 def test_nonpositive_equity_is_critical(equity: float) -> None:
     result = assess_margin_stress(
@@ -115,23 +96,6 @@ def test_nonpositive_equity_is_critical(equity: float) -> None:
 
     assert result["status"] == "critical"
     assert result["reasons"] == ["equity_at_or_below_zero"]
-
-
-def test_flat_account_marks_margin_level_not_applicable() -> None:
-    result = assess_margin_stress(
-        SimpleNamespace(
-            equity=1000.0,
-            margin=0.0,
-            margin_free=1000.0,
-            margin_level=0.0,
-        )
-    )
-
-    assert result["status"] == "healthy"
-    assert result["margin_level_pct"] is None
-    assert result["margin_level_status"] == "not_applicable"
-    assert result["margin_utilization_pct"] == 0.0
-    assert result["free_margin_pct_of_equity"] == 100.0
 
 
 # ---------------------------------------------------------------------------

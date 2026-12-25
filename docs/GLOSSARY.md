@@ -70,6 +70,12 @@ Forex position sizes are often expressed in **lots** (see: [Lot Size](#lot-size)
 - **Margin** is collateral set aside so you can hold a position larger than your cash.
 - **Leverage** is how large that position can be relative to margin (for example 1:30).
 - Higher leverage makes both gains and losses faster. Demo first.
+- **Margin level** is equity divided by margin, in percent. When it falls to the level of the
+  **margin call**, often 100%, your broker wants more money or smaller positions. At the
+  **stop-out** level, often 50%, it closes positions itself.
+
+**In mtdata:** `trade_account_info` shows how much you can still lose until the stop-out, in
+`loss_to_stop_out`. See [TRADING_SAFETY.md](TRADING_SAFETY.md#account-and-journal-read-only).
 
 See also: [Balance, equity, free margin](#balance-equity-and-free-margin).
 

@@ -188,7 +188,7 @@ def test_trade_account_info_compact_detail_includes_account_fields_without_diagn
     assert out["new_exposure_allowed"] is True
     assert out["broker_trade_allowed"] is True
     assert out["execution_ready_scope"] == "account_and_terminal_enablement"
-    assert out["account_risk_status"] == "healthy"
+    assert out["account_risk_status"] == "normal"
     assert out["trade_expert"] is True
     assert out["execution_ready"] is True
     assert out["symbol_sessions_evaluated"] is False

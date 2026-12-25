@@ -670,8 +670,7 @@ def _check_money(mt5: Any, plan: OrderPlan, account: Any, entry: float, opposite
     if level is None or math.isinf(level):
         return
     plan.shown["margin_level_after_pct"] = round(level, 1)
-    total = equity / level * 100.0
-    after = assess_margin_stress({"equity": equity, "margin": total, "margin_free": equity - total, "margin_level": level})
+    after = assess_margin_stress(account, margin=equity / level * 100.0)
     if after["status"] in ("critical", "stressed"):
         then = " mtdata opens nothing more then, and the broker may close positions soon."
         plan.warn(f"margin_{after['status']}_after", (

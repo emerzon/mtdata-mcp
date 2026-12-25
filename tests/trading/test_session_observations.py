@@ -110,8 +110,6 @@ def test_preconditions_require_observed_account_readiness_and_margin(override, b
     )
     assert ready["execution_preconditions_allow_open"] is False
     assert blocker in ready["blockers"]
-    if blocker == "free_margin_unknown":
-        assert ready["margin_available_positive"] is None
 
 
 @pytest.mark.parametrize("detail", ["compact", "full"])

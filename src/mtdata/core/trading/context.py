@@ -225,8 +225,6 @@ def _build_trade_ready(
         blockers.append("open_positions_unavailable")
     if not pending_orders_available:
         blockers.append("pending_orders_unavailable")
-    margin_free = None
-    margin_level = None
     margin_stress = None
     if (
         not isinstance(account, dict) or account.get("error") not in (None, "")
@@ -236,7 +234,6 @@ def _build_trade_ready(
     else:
         margin_stress = assess_margin_stress(account)
         margin_free = account_number(account, "margin_free")
-        margin_level = margin_stress["margin_level_pct"]
         execution_ready = account.get("execution_ready")
         if execution_ready is False or account.get("execution_ready_strict") is False:
             blockers.append("account_execution_not_ready")
@@ -289,16 +286,11 @@ def _build_trade_ready(
         ),
         "any_blockers": bool(deduped_blockers),
         "blockers": deduped_blockers,
-        "margin_available_positive": margin_free > 0 if margin_free is not None else None,
         "readiness_scope": "connectivity_account_quote_and_symbol_not_portfolio_risk_approval",
         "portfolio_risk_assessed": False,
     }
     if margin_stress is not None:
         result["margin_stress"] = margin_stress
-        if margin_stress["margin_utilization_pct"] is not None:
-            result["margin_utilization_pct"] = margin_stress["margin_utilization_pct"]
-    if margin_level not in (None, ""):
-        result["margin_level"] = margin_level
     if guardrail.get("max_volume") and not guardrail.get("blocked"):
         result["max_volume"] = guardrail["max_volume"]
     if trade_mode_allows_opening is not None:
@@ -520,6 +512,7 @@ def _compact_trade_session_context_payload(payload: Dict[str, Any]) -> Dict[str,
                     "margin",
                     "margin_free",
                     "margin_level",
+                    "margin_mode",
                     "currency",
                     "leverage",
                     "account_type",

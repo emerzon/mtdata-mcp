@@ -1840,7 +1840,7 @@ def run_trade_risk_analyze(  # noqa: C901
             margin_risk_level = (
                 "high" if margin_stress["status"] == "critical"
                 else "moderate" if margin_stress["status"] == "stressed"
-                else "low" if margin_stress["status"] == "healthy" else "unknown"
+                else "low" if margin_stress["status"] == "normal" else "unknown"
             )
             notional_risk_level = (
                 "unknown" if notional_exposure_pct is None or notional_items_included < risk_items_total

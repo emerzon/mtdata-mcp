@@ -118,7 +118,7 @@ def assess_new_exposure_allowed(
     actionable = bool(
         trading_enabled
         and broker_trade_allowed is True
-        and margin_status in ("healthy", "stressed", "elevated")
+        and margin_status in ("normal", "stressed")
         and resolved_execution_ready is True
     )
     return actionable, list(TRADE_ALLOWED_BASIS), resolved_execution_ready
@@ -132,76 +132,67 @@ def account_number(account: Any, key: str) -> Optional[float]:
     return coerce_finite_float(value)
 
 
-def assess_margin_stress(account: Any) -> Dict[str, Any]:
-    """Classify account margin pressure using conservative broker-agnostic bands."""
-    equity = account_number(account, "equity")
-    margin = account_number(account, "margin")
-    margin_free = account_number(account, "margin_free")
-    margin_level = account_number(account, "margin_level")
-    if margin is not None and margin < 0:
-        margin = None
-    if margin == 0 or (margin_level is not None and margin_level <= 0):
-        margin_level = None
+# How close the margin level may come to the broker's margin call before it counts as critical or stressed. Without a
+# higher level of the broker, a call at 100% is assumed, so the bands end at 120% and 150%.
+_CRITICAL_BAND, _STRESSED_BAND = 1.2, 1.5
 
-    def _percent(value: Optional[float]) -> Optional[float]:
-        if value is None or equity is None or equity <= 0:
-            return None
-        return coerce_finite_float(value / equity * 100.0)
 
-    utilization = _percent(margin)
-    free_ratio = _percent(margin_free)
+def margin_mode_name(account: Any) -> Optional[str]:
+    """netting: one position for each symbol. hedging: any number of them. None if the account does not say."""
+    return "hedging" if _account_uses_hedging(account) else "netting" if _account_uses_netting(account) else None
+
+
+def _broker_margin_levels(account: Any, margin: Optional[float]) -> tuple[Optional[float], Optional[float]]:
+    """The margin levels in percent at which the broker calls for more margin, and at which it closes positions."""
+    if isinstance(account, dict):  # The answer of trade_account_info.
+        return account_number(account, "margin_call_level_pct"), account_number(account, "stop_out_level_pct")
+    levels = account_number(account, "margin_so_call"), account_number(account, "margin_so_so")
+    if account_number(account, "margin_so_mode") != 1:
+        return levels
+    # This broker compares the equity with an amount of money.
+    return tuple(None if level is None or not margin else level / margin * 100.0 for level in levels)
+
+
+def assess_margin_stress(account: Any, *, margin: Optional[float] = None) -> Dict[str, Any]:
+    """How far the account is from the level at which the broker closes positions. Another ``margin`` can be assumed."""
+    equity, free, reported = (account_number(account, name) for name in ("equity", "margin_free", "margin_level"))
+    if margin is not None:
+        free, reported = None if equity is None else equity - margin, None
+    else:
+        margin = account_number(account, "margin")
+        margin = None if margin is not None and margin < 0 else margin
+    level = reported if reported is not None and reported > 0 and margin != 0 else None
+    if level is None and margin and equity is not None:
+        level = equity / margin * 100.0
+    call, stop_out = _broker_margin_levels(account, margin)
+    critical, stressed = (band * max(100.0, call or 0.0, stop_out or 0.0) for band in (_CRITICAL_BAND, _STRESSED_BAND))
 
     reasons: List[str] = []
     if equity is not None and equity <= 0:
-        status = "critical"
-        reasons.append("equity_at_or_below_zero")
-    elif margin_free is not None and margin_free <= 0:
-        status = "critical"
-        reasons.append("no_free_margin")
-    elif (
-        (margin_level is not None and 0 < margin_level <= 120.0)
-        or (utilization is not None and utilization >= 90.0)
-        or (free_ratio is not None and free_ratio <= 10.0)
-    ):
-        status = "critical"
-        if margin_level is not None and 0 < margin_level <= 120.0:
-            reasons.append("margin_level_at_or_below_120_pct")
-        if utilization is not None and utilization >= 90.0:
-            reasons.append("margin_utilization_at_or_above_90_pct")
-        if free_ratio is not None and free_ratio <= 10.0:
-            reasons.append("free_margin_at_or_below_10_pct_of_equity")
-    elif utilization is None or free_ratio is None:
-        status = "unknown"
-        reasons.append("incomplete_margin_data")
-    elif (
-        (margin_level is not None and 0 < margin_level <= 150.0)
-        or (utilization is not None and utilization >= 75.0)
-        or (free_ratio is not None and free_ratio <= 25.0)
-    ):
-        status = "stressed"
-        if margin_level is not None and 0 < margin_level <= 150.0:
-            reasons.append("margin_level_at_or_below_150_pct")
-        if utilization is not None and utilization >= 75.0:
-            reasons.append("margin_utilization_at_or_above_75_pct")
-        if free_ratio is not None and free_ratio <= 25.0:
-            reasons.append("free_margin_at_or_below_25_pct_of_equity")
+        status, reasons = "critical", ["equity_at_or_below_zero"]
+    elif free is not None and free <= 0:
+        status, reasons = "critical", ["no_free_margin"]
+    elif level is not None and level <= critical:
+        status, reasons = "critical", [f"margin_level_at_or_below_{critical:g}_pct"]
+    elif None in (equity, margin, free):
+        status, reasons = "unknown", ["incomplete_margin_data"]
+    elif level is not None and level <= stressed:
+        status, reasons = "stressed", [f"margin_level_at_or_below_{stressed:g}_pct"]
     else:
-        status = "healthy"
-    margin_level_applicable = margin != 0
-    return {
-        "status": status,
-        "margin_level_pct": (
-            round(margin_level, 2)
-            if margin_level is not None and margin_level_applicable
-            else None
-        ),
-        "margin_level_status": (
-            "applicable" if margin_level_applicable else "not_applicable"
-        ),
-        "margin_utilization_pct": round(utilization, 2) if utilization is not None else None,
-        "free_margin_pct_of_equity": round(free_ratio, 2) if free_ratio is not None else None,
-        "reasons": reasons,
+        status = "normal"
+    result: Dict[str, Any] = {
+        "status": status, "margin_level_pct": round(level, 2) if level is not None else None, "reasons": reasons,
     }
+    if call is not None:
+        result["margin_call_level_pct"] = round(call, 2)
+    if stop_out is not None:
+        result["stop_out_level_pct"] = round(stop_out, 2)
+        if margin and equity is not None and equity > 0:
+            loss = max(0.0, equity - margin * stop_out / 100.0)
+            result.update(
+                loss_to_stop_out=round(loss, 2), loss_to_stop_out_pct_of_equity=round(loss / equity * 100.0, 1),
+            )
+    return result
 
 
 def _infer_side_from_order_type(value: Any) -> Optional[str]:

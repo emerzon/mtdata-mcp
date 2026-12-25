@@ -58,6 +58,9 @@ from .use_cases.history import _DEFAULT_TRADE_HISTORY_LOOKBACK_DAYS
 
 logger = logging.getLogger(__name__)
 
+_STOP_OUT_FIELDS = (
+    "margin_call_level_pct", "stop_out_level_pct", "loss_to_stop_out", "loss_to_stop_out_pct_of_equity",
+)
 _TRADE_ACCOUNT_COMPACT_KEYS = (
     "success",
     "source",
@@ -81,6 +84,8 @@ _TRADE_ACCOUNT_COMPACT_KEYS = (
     "margin_free",
     "margin_level",
     "margin_level_note",
+    *_STOP_OUT_FIELDS,
+    "margin_mode",
     "units",
     "currency",
     "leverage",
@@ -1253,6 +1258,8 @@ def trade_account_info(
             "readiness_scope": "account_and_terminal_not_symbol_session",
             "new_exposure_allowed": actionable_trade_allowed,
             "guardrail_rules": safety.active_rules(trade_guardrails_config, account_info=info),
+            "margin_mode": safety.margin_mode_name(info),
+            **{key: margin_stress.get(key) for key in _STOP_OUT_FIELDS},
             "account_risk_status": margin_stress.get("status"),
             "account_risk_reasons": margin_stress.get("reasons"),
             "trade_expert": coerce_optional_bool(getattr(info, "trade_expert", None)),

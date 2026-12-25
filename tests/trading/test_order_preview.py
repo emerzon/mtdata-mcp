@@ -25,7 +25,7 @@ def test_a_healthy_preview_is_short_and_says_each_thing_once(broker):
 
 def test_the_full_preview_adds_quote_account_and_limits(broker):
     answer = json_answer("trade_place", **ORDER, detail="full")
-    assert answer["account_state"]["margin_stress"]["status"] == "healthy"
+    assert answer["account_state"]["margin_stress"]["status"] == "normal"
     assert answer["quote_context"]["usable_for_live_trading"] is True
     assert (answer["deviation"], answer["deviation_enforced"], answer["magic"]) == (20, False, 234000)
     assert answer["applied_comment"] == "mtdata order"

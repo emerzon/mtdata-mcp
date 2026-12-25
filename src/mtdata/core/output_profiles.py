@@ -1816,6 +1816,10 @@ def _compact_trade_account(payload: MutableMapping[str, Any]) -> None:
         "margin_free",
         "margin_level",
         "margin_level_note",
+        "margin_mode",
+        "stop_out_level_pct",
+        "loss_to_stop_out",
+        "loss_to_stop_out_pct_of_equity",
         "new_exposure_allowed",
         "profit",
         "as_of",
@@ -2230,18 +2234,11 @@ def _compact_trade_session_context(payload: MutableMapping[str, Any]) -> None:
             "connectivity_account_quote_and_symbol_not_portfolio_risk_approval"
         ):
             compact_ready.pop("readiness_scope", None)
-        account = payload.get("account")
-        if isinstance(account, Mapping):
-            if compact_ready.get("margin_level") == account.get("margin_level"):
-                compact_ready.pop("margin_level", None)
-            try:
-                if (
-                    compact_ready.get("margin_available_positive") is True
-                    and float(account.get("margin_free")) > 0
-                ):
-                    compact_ready.pop("margin_available_positive", None)
-            except (TypeError, ValueError):
-                pass
+        account, margin = payload.get("account"), compact_ready.get("margin_stress")
+        if isinstance(account, Mapping) and isinstance(margin, Mapping):
+            said = {key: margin.get(key) for key in ("margin_level_pct", "reasons")}
+            omit = {key for key, value in said.items() if value in (None, [], account.get("margin_level"))}
+            compact_ready["margin_stress"] = _omit(margin, omit)
         payload["trade_ready"] = compact_ready
         for key in (
             "execution_preconditions_allow_open",
