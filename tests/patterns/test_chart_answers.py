@@ -78,8 +78,8 @@ def test_an_empty_answer_tells_how_to_see_what_is_hidden(classic):
 
     assert (answer["n_patterns"], answer["hidden_patterns"], answer["patterns"]) == (0, 1, [])
     assert answer["note"] == (
-        "No current chart patterns in the searched bars. include_completed=true lists 1 more, which broke over 5 bars "
-        "ago or are far from the price."
+        "No current chart patterns in the searched bars. include_completed=true lists 1 more, which broke 5 or more "
+        "bars ago or are far from the price."
     )
 
 

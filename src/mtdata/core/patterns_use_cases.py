@@ -333,8 +333,8 @@ def _answer(
         out["note"] = f"No {'current ' if hidden else ''}{_LABELS[request.mode]} in the searched bars."
         if hidden:
             out["note"] += (
-                f" include_completed=true lists {hidden} more, which broke over {FRESH_BREAK_BARS} bars ago or are far "
-                "from the price."
+                f" include_completed=true lists {hidden} more, which broke {FRESH_BREAK_BARS} or more bars ago or are "
+                "far from the price."
             )
     if is_scan:
         lost = {(item["timeframe"], item.get("mode")) for item in failed}
