@@ -273,6 +273,9 @@ def create_web_api_app(settings: WebApiRuntimeSettings | None = None) -> FastAPI
                 error = await run_in_threadpool(error_for_exception, exc, operation=_request_operation(request))
                 response = await http_exception_error(request, error)
         response.headers["X-Request-ID"] = request_id
+        if request.url.path.startswith(WEBUI_MOUNT_PATH):
+            # Another website could show the page in a frame that nobody sees, and lead clicks to its buttons.
+            response.headers["Content-Security-Policy"] = "frame-ancestors 'self'"
         return response
 
     origins = list(runtime.cors_origins)
