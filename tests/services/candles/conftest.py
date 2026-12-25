@@ -11,3 +11,10 @@ def market(monkeypatch):
         return Market(now).install(monkeypatch, server_tz="America/New_York+7")
 
     return open_market
+
+
+@pytest.fixture(params=["oldest bar", "error"])
+def before_history(monkeypatch, request):
+    """What MT5 answers for a time before its history."""
+    monkeypatch.setattr(Market, "fails_before_history", request.param == "error")
+    return request.param

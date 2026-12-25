@@ -293,15 +293,22 @@ class MT5Adapter:
         with _mt5_lock:
             return self._module().terminal_info()
 
-    def _copy(self, method_name, symbol, arguments):
-        """Read bars or ticks. ``arguments`` gets a function that puts UTC times on the terminal's clock."""
+    def _copy(self, method_name, symbol, arguments, until=None):
+        """Read bars or ticks. ``arguments`` gets a function that puts UTC times on the terminal's clock.
+
+        For a time before its history, the terminal returns the oldest bar that it has. With ``until``, such rows are
+        left out, so that nobody takes them for what was asked for.
+        """
         module = self._module()
         mode = _terminal_mode(module, symbol)
+        on_terminal = partial(_to_server_query_dt, mode=mode)
         with _mt5_lock:
-            rows = getattr(module, method_name)(symbol, *arguments(partial(_to_server_query_dt, mode=mode)))
+            rows = getattr(module, method_name)(symbol, *arguments(on_terminal))
+        if until is not None and "time" in (getattr(getattr(rows, "dtype", None), "names", None) or ()):
+            rows = rows[rows["time"] <= _epoch_of(on_terminal(until))]
         return _with_exact_prices(_normalize_times_in_struct(rows, mode=mode))
 
-    def _copy_rates(self, method_name, symbol, bars, arguments, attempts=None):
+    def _copy_rates(self, method_name, symbol, bars, arguments, attempts=None, until=None):
         """Read bars, and again if that failed but may work now. Callers need not repeat it.
 
         ``attempts`` is for callers that have other symbols to read, and come back later.
@@ -318,7 +325,7 @@ class MT5Adapter:
             _known_clock(self._module(), symbol)  # This can take seconds, in which others may use the terminal.
             with _mt5_lock:
                 _enforce_read_spacing()
-                rows = self._copy(method_name, symbol, arguments)
+                rows = self._copy(method_name, symbol, arguments, until)
                 if rows is not None:
                     return rows
                 code = _mt5_error_code(self.last_error())
@@ -330,20 +337,28 @@ class MT5Adapter:
             time.sleep(_READ_RETRY_DELAY * attempt)
 
     def copy_rates_from(self, symbol, timeframe, dt_from, count, *, attempts=None):
-        return self._copy_rates("copy_rates_from", symbol, count, lambda raw: (timeframe, raw(dt_from), count), attempts)
+        return self._copy_rates(
+            "copy_rates_from", symbol, count, lambda raw: (timeframe, raw(dt_from), count), attempts, until=dt_from,
+        )
 
     def copy_rates_range(self, symbol, timeframe, dt_from, dt_to):
         span = _to_utc_history_query_dt(dt_to) - _to_utc_history_query_dt(dt_from)
         seconds = next((TIMEFRAME_SECONDS[name] for name, value in TIMEFRAME_MAP.items() if value == timeframe), math.inf)
         return self._copy_rates(
             "copy_rates_range", symbol, span.total_seconds() / seconds,
-            lambda raw: (timeframe, raw(dt_from), raw(dt_to)),
+            lambda raw: (timeframe, raw(dt_from), raw(dt_to)), until=dt_to,
         )
 
     def copy_rates_from_pos(self, symbol, timeframe, start_pos, count):
         return self._copy_rates(
             "copy_rates_from_pos", symbol, start_pos + count, lambda _raw: (timeframe, start_pos, count),
         )
+
+    def oldest_bar_after(self, symbol, timeframe, moment) -> Optional[float]:
+        """When the oldest bar opened, if all of the history is later than a moment. Not every terminal tells that."""
+        rows = self._copy("copy_rates_from", symbol, lambda raw: (timeframe, raw(moment), 1))
+        opened = float(rows["time"][0]) if rows is not None and len(rows) else 0.0
+        return opened if opened > _epoch_of(moment) else None
 
     def copy_ticks_from(self, symbol, dt_from, count, flags):
         return self._copy("copy_ticks_from", symbol, lambda raw: (raw(dt_from), count, flags))
@@ -1082,6 +1097,10 @@ def _to_server_query_dt(dt: Any, *, mode: str) -> Any:
         utc_dt.timestamp() + float(offset_seconds),
         tz=timezone.utc,
     )
+
+
+def _epoch_of(moment: Any) -> float:
+    return moment.timestamp() if isinstance(moment, datetime) else float(moment)
 
 
 def _to_utc_history_query_dt(dt: Any) -> datetime:

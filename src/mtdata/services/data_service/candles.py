@@ -553,7 +553,7 @@ def _fetch_rates_with_warmup(  # noqa: C901
         return rows
 
     def _opened_by(moment: datetime) -> Optional[datetime]:
-        """Return when the last bar up to a moment opened. For a time before its history, MT5 reports an error."""
+        """Return when the last bar up to a moment opened. Before its history, MT5 has none, or reports an error."""
         rows = _read_until(moment, 1)
         if rows is None:
             error = getattr(mt5 if gateway is None else gateway, "last_error", lambda: None)()
@@ -589,7 +589,7 @@ def _fetch_rates_with_warmup(  # noqa: C901
             until = last if last - begin <= span else begin + span
             part = _read_between(begin, until) if begin <= last else pd.DataFrame()
             if until < last and (part is None or not len(part)):
-                # The market was closed, or the history begins later. For a time before it, MT5 reports an error.
+                # The market was closed, or the history begins later. Before it, MT5 has no bars, or reports an error.
                 span = max(span, timedelta(days=10))
                 near = _skip_to_bars(begin, span)
                 until = last if near is None or last - near <= span else near + span

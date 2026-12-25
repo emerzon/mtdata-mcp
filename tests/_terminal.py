@@ -256,11 +256,18 @@ class Terminal(ModuleType):
 
     def copy_rates_from(self, name, timeframe, until, count):
         rows = self._known_bars(name, timeframe)
-        return rows[rows["time"] <= _epoch(until)][-count:].copy()
+        return (rows[rows["time"] <= _epoch(until)][-count:] if self._has_begun(rows, until) else rows[:1]).copy()
 
     def copy_rates_range(self, name, timeframe, start, end):
         rows = self._known_bars(name, timeframe)
+        if not self._has_begun(rows, end):
+            return rows[:1].copy()
         return rows[(rows["time"] >= _epoch(start)) & (rows["time"] <= _epoch(end))].copy()
+
+    @staticmethod
+    def _has_begun(rows, moment) -> bool:
+        """For a time before its history, a real terminal returns the oldest bar that it has."""
+        return bool(len(rows)) and rows["time"][0] <= _epoch(moment)
 
     def _served(self, rows):
         """The rows with times on the terminal's clock, as far as they have happened."""

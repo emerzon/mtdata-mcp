@@ -44,6 +44,8 @@ def quoted(symbol: str, first: float, last: float, minutes: int) -> np.ndarray:
 class Market(Terminal):
     """Loads the bars that a test asks for and hands out what the public tool answers."""
 
+    fails_before_history = False
+
     def __init__(self, now: str = NOW):
         super().__init__(now)
         for name, info in SYMBOLS.items():
@@ -101,8 +103,9 @@ class Market(Terminal):
         self.lagging = max(0, self.lagging - 1)
         self.reads.append((kind, len(rows)))
         known = self.bars.get((name, timeframe), ())
-        # "If the whole interval of requested data is out of the available data on the server, the function returns -1."
-        return None if len(known) and until.timestamp() < known["time"][0] else rows
+        # "If the whole interval of requested data is out of the available data on the server, the function returns -1",
+        # says the documentation. A real terminal returned its oldest bar instead, as the base class does.
+        return None if self.fails_before_history and len(known) and until.timestamp() < known["time"][0] else rows
 
     def copy_rates_from(self, name, timeframe, until, count):
         return self._answer(super().copy_rates_from(name, timeframe, until, count), "from", name, timeframe, until)

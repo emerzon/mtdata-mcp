@@ -164,8 +164,9 @@ Latest-N queries expose `limit_satisfied`. Requests with dates expose
 pages show what was known at the first request, however long you take to read
 them. If MT5 has no candles from the first part of the period or before it, the
 reason is `history_starts_later`, and a warning names the first candle that
-exists. A request with only an end asks for the candles before it, so it is
-complete.
+exists. If the whole period lies before that candle, the answer is empty and
+`note` names it. A request with only an end asks for the candles before it, so
+it is complete.
 
 A timestamp start keeps bars whose open is at or after start. Timestamp ends use
 `end_filter=bar_close` and keep bars whose close is at or before end — fully

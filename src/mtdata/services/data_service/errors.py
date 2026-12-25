@@ -12,7 +12,12 @@ from ...utils.mt5 import (
     get_symbol_info_cached,
     mt5,
 )
-from ...utils.time import PC_CLOCK_TOLERANCE_SECONDS, _format_time_minimal, present
+from ...utils.time import (
+    PC_CLOCK_TOLERANCE_SECONDS,
+    _format_time_minimal,
+    format_epoch_utc,
+    present,
+)
 from ...utils.utils import _utc_epoch_seconds
 from .query import _candle_query_applied, _parse_fetch_datetime_arg
 
@@ -235,6 +240,14 @@ def _build_no_data_error_with_context(
                 "earliest": None,
                 "earliest_status": "not_scanned",
             }
+            ends = _parse_fetch_datetime_arg(end_datetime, end_bound=True, timeframe=timeframe)[0] if end_datetime else None
+            begins = mt5.oldest_bar_after(symbol, mt5_timeframe, ends) if ends else None
+            if begins:
+                first = format_epoch_utc(begins, timespec="minutes")
+                details["available_range"].update(earliest=first, earliest_status="found")
+                details.update(
+                    no_data_reason="history_starts_later", note=f"MT5 has no {timeframe} bars of {symbol} before {first}.",
+                )
 
             if start_datetime:
                 try:

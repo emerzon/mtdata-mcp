@@ -93,6 +93,7 @@ def test_the_full_answer_lists_every_pause(market, timestamp_format):
     assert answer["meta"]["quality"]["bar_spacing"]["session_gap_count"] == 2
 
 
+@pytest.mark.usefixtures("before_history")
 @pytest.mark.parametrize(("start", "first"), [
     ("2005-01-01", "2026-11-01T22:00Z"), ("2026-10-05T12:00Z", "2026-11-01T22:00Z"),
 ])
@@ -107,6 +108,7 @@ def test_a_history_that_starts_later_is_not_the_whole_period(market, start, firs
     assert (answer["range_complete"], answer["range_incomplete_reason"]) == (False, "history_starts_later")
     assert codes(answer) == ["history_starts_later"]
     assert f"MT5 has no bars before {first}. The history of your broker may begin there." in texts(answer)
+    assert "duplicate" not in texts(answer)  # The terminal had returned its oldest bar for every part before it.
 
 
 @pytest.mark.parametrize("limit", [500, 24])
@@ -154,6 +156,7 @@ def test_a_start_in_closed_hours_is_no_late_history(market, symbol, timeframe, s
     assert codes(answer) == []
 
 
+@pytest.mark.usefixtures("before_history")
 @pytest.mark.parametrize("selection", ["first_n", "last_n"])
 def test_the_page_with_the_first_candle_says_that_the_history_starts_later(market, selection):
     market = market()

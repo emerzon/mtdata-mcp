@@ -7,6 +7,7 @@ import pytest
 
 from ._market import CODES, codes, times
 
+pytestmark = pytest.mark.usefixtures("before_history")
 DAYS = {"M5": 90, "H1": 700, "D1": 4000}
 
 
@@ -58,6 +59,18 @@ def test_everything_since_1970_is_a_valid_period(market, timeframe, start):
     answer = market.ask(timeframe=timeframe, start=start, limit=2)
     assert times(answer) == times(market.ask(timeframe=timeframe, limit=20_000))[:2]
     assert "history_starts_later" in codes(answer)
+
+
+def test_a_period_before_the_history_says_when_that_begins(market, before_history):
+    """The answer was only empty, as if nobody had traded."""
+    market = market()
+    market.load("EURUSD", "H1", 51)
+    answer = market.ask(start="2026-03-03", end="2026-03-05")
+    if before_history == "error":
+        assert "history begins after the requested period" in answer["remediation"]
+    else:
+        assert (answer["data"], answer["empty_reason"]) == ([], "history_starts_later")
+        assert answer["note"] == "MT5 has no H1 bars of EURUSD before 2026-11-01T22:00Z."
 
 
 def test_a_terminal_that_does_not_answer_is_not_taken_for_a_missing_history(market, monkeypatch):
