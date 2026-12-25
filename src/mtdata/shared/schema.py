@@ -262,7 +262,6 @@ PARAM_HINTS = {
         "Settings of the detector by name, such as {\"swing_atr\":3} for elliott and harmonic, {\"left_bars\":2} for "
         "fractal or {\"native_multiscale\":true} for classic."
     ),
-    "top_n": "Return the top N rows or candidates.",
     "label_on": "Barrier evaluation basis: close or high_low.",
     "min_ev": "Lowest average result of a TP/SL pair after costs, in the unit of mode.",
     "min_edge": "Lowest win rate minus break-even rate of a TP/SL pair, among trades that reach a level.",
