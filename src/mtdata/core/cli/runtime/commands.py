@@ -284,9 +284,11 @@ def read_settings(param_name: str, value: Any, companion: Optional[str], overrid
     if companion:
         extra = _read_mapping(companion, f"{option}-params")
         given = dict(value or {})
-        # The settings of these two have a place of their own beside the method.
-        own = {**given, **(given.get("params") or {})} if param_name in {"denoise", "dimred"} else given
-        if repeated := [key for key in extra if key in own]:
+        # The settings of a filter or a reduction have a place of their own beside the method.
+        inner = given.get("params") or {}
+        if not isinstance(inner, dict):
+            raise ValueError(f"params in --{option} must be a mapping.")
+        if repeated := [key for key in extra if key in given or key in inner]:
             raise ValueError(f"--{option}-params repeats {', '.join(repeated)} of --{option}. Give it once.")
         if param_name == "denoise":
             from mtdata.utils.denoise.api import apply_denoise_companion_params

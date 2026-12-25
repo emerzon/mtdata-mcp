@@ -576,15 +576,14 @@ def _main() -> int:
     if tool is None:
         report(unknown_command_error(words[0], program), argv)
         return 2
-    parser, func_info = _command_parser(program, command, tool)
-    if {"--help", "-h"} & set(words[1:]):
-        parser.print_help()
-        return 0
-    parser.parse_args(words[1:], args)
-    _apply_session_timeframe(parser, args, func_info)
-    _configure_cli_logging()
-
     try:
+        parser, func_info = _command_parser(program, command, tool)
+        if {"--help", "-h"} & set(words[1:]):
+            parser.print_help()
+            return 0
+        parser.parse_args(words[1:], args)
+        _apply_session_timeframe(parser, args, func_info)
+        _configure_cli_logging()
         return _create_command_handler(func_info, cmd_name=command)(args)
     except Exception as e:
         if _debug_enabled():

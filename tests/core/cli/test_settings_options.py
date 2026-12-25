@@ -137,6 +137,13 @@ def test_settings_of_a_filter_need_its_method(calls) -> None:
     assert ended.answer["error"] == "--denoise needs a method as well, such as --denoise ema."
 
 
+def test_settings_of_a_method_that_are_no_mapping_are_refused(calls) -> None:
+    ended = run(*COMMANDS["denoise"], "--denoise", '{"method":"ema","params":5}', "--denoise-params", "span=5", "--json")
+
+    assert (ended.status, calls) == (2, [])
+    assert ended.answer["error"] == "params in --denoise must be a mapping."
+
+
 def test_companion_settings_of_a_reduction_go_to_its_method(calls) -> None:
     ended = run(*COMMANDS["dimred"], "--features", "future_covariates=hour", "--dimred", "pca", "--dimred-params", "n_components=2")
 

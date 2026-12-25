@@ -1,6 +1,7 @@
 import argparse
 import json
 import logging
+import math
 import types
 from typing import (
     Annotated,
@@ -317,7 +318,10 @@ def _parse_cli_strict_bool_value(value: Any) -> str:
 
 
 def _minutes_of_days(value: str) -> int:
-    return round(float(value) * 1440)
+    minutes = float(value) * 1440
+    if not math.isfinite(minutes):
+        raise ValueError
+    return round(minutes)
 
 
 _minutes_of_days.__name__ = "number"  # argparse names it in its error.

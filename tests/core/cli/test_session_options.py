@@ -112,6 +112,13 @@ def test_a_period_can_be_given_in_days_or_in_minutes(calls, command) -> None:
     assert ended.answer["error"] == "--minutes-back repeats --days. Give it once."
 
 
+@pytest.mark.parametrize("days", ["inf", "nan", "x", "0", "1e9"])
+def test_an_odd_number_of_days_is_refused(calls, days) -> None:
+    ended = run("trade_history", "--days", days, "--json")
+
+    assert (ended.status, ended.answer["error_code"], calls) == (2, "cli_invalid_arguments", [])
+
+
 def test_a_shell_starts_without_loading_the_tools(monkeypatch) -> None:
     loaded = []
     monkeypatch.setattr(api, "discover_tools", lambda *modules: loaded.append(modules) or {})

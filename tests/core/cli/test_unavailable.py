@@ -47,6 +47,23 @@ def test_a_batch_goes_on_with_the_commands_that_still_work(broken_library) -> No
     assert codes[1] != "tool_unavailable"
 
 
+def test_a_batch_goes_on_after_a_command_that_breaks_before_it_runs(monkeypatch) -> None:
+    build = api._command_parser
+
+    def break_for_ticks(program, command, tool):
+        if command == "data_fetch_ticks":
+            raise RuntimeError("a mistake in the program")
+        return build(program, command, tool)
+
+    monkeypatch.setattr(api, "_command_parser", break_for_ticks)
+
+    first, second = run("shell", "--json", stdin="data_fetch_ticks EURUSD\ndenoise_describe ema\n").records
+
+    assert (first["status"], first["result"]["error_code"]) == (1, "unexpected_error")
+    assert "a mistake in the program" in first["result"]["error"]
+    assert second["status"] == 0
+
+
 def test_a_search_in_the_help_reports_it_too(broken_library) -> None:
     ended = run("--help", "forecast", "--json")
 
