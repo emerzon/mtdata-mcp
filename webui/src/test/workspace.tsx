@@ -34,6 +34,8 @@ export async function openWorkspace(changes: Parameters<typeof serve>[0] = {}) {
   const sent = serve({ ...API, ...changes })
   const page = renderPage(<App />)
   await waitFor(() => screen.getByText(String(answers.history.data.length + 1), { selector: 'output' }))
-  const shown = (name: string) => within(screen.getByRole('list', { name })).queryAllByRole('listitem').map((row) => row.textContent)
+  // While a menu is open, the rest of the page is hidden from screen readers.
+  const shown = (name: string) =>
+    within(screen.getByRole('list', { name, hidden: true })).queryAllByRole('listitem', { hidden: true }).map((row) => row.textContent)
   return { ...page, sent, priceLines: () => shown('price lines'), curves: () => shown('curves') }
 }

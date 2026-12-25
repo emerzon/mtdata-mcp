@@ -97,7 +97,6 @@ export function IdeaPanel({
       onClose={onClose}
       layoutBreakpoint={layoutBreakpoint}
       label="Trade idea panel"
-      dismissLabel="Dismiss idea panel"
       closeLabel="Close idea panel"
       header={
         <div>

@@ -56,7 +56,8 @@ describe('a live order', () => {
     const form = await openOrderForm(() => new Promise((resolve) => { answer = resolve }))
     await form.press('Close tools panel')
     await form.press('Levels')
-    await form.user.click(screen.getAllByRole('button', { name: 'Off' })[4]) // open exposure
+    await form.user.click(screen.getByRole('switch', { name: 'Open exposure' }))
+    await form.user.keyboard('{Escape}')
     await waitFor(() => expect(sentTo(form.sent, 'exposure')).toHaveLength(1))
     await form.press('Tools')
     await form.sendLive()

@@ -26,13 +26,13 @@ export function LiveRunNotice({ run }: { run: LiveRun }) {
   if (!request) return null
   if (!outcome) {
     return (
-      <div role="status" className={`${PLACE} ${COLORS.refused}`}>
+      <div role="status" data-keeps-panel className={`${PLACE} ${COLORS.refused}`}>
         {inShort(request)} was sent. What becomes of it appears here.
       </div>
     )
   }
   return (
-    <div role="alert" className={`${PLACE} ${COLORS[outcome.kind]}`}>
+    <div role="alert" data-keeps-panel className={`${PLACE} ${COLORS[outcome.kind]}`}>
       <div className="text-sm font-semibold">{HEADINGS[outcome.kind]}</div>
       <div>{inShort(request)}</div>
       {outcome.message && <p>{outcome.message}</p>}

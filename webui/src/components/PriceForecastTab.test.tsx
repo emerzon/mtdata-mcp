@@ -20,7 +20,7 @@ async function openTab() {
   localStorage.setItem('fc:EURUSD:H1', JSON.stringify({ method: 'holt', horizon: 12 }))
   const sent = serve({ methods: { methods }, models: { models: [] }, 'forecast/price': forecast })
   const { user } = renderPage(
-    <PriceForecastTab symbol="EURUSD" timeframe="H1" onResult={vi.fn()} denoiseOpen={false} onDenoiseOpenChange={vi.fn()} />
+    <PriceForecastTab symbol="EURUSD" timeframe="H1" onResult={vi.fn()} />
   )
   await user.click(await screen.findByRole('button', { name: 'Advanced Options' }))
   await screen.findByLabelText('alpha')

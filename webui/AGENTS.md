@@ -9,16 +9,19 @@ React + Vite + Tailwind single-page app for chart visualization and forecast int
 | `src/App.tsx` | Chart workspace shell — toolbar, chart, status, forecast panel |
 | `src/main.tsx` | React entry (QueryClient + App) |
 | `src/types.ts` | Shared TypeScript types (history, overlays, forecast, models, ready) |
-| `src/styles.css` | Tailwind base + toolbar/panel primitives |
+| `src/styles.css` | Tailwind, and classes of our own in its layer for components, so that utilities beside them win |
 | **API** | |
 | `src/api/client.ts` | Axios client for `/api/v1` (history, tick, forecast, models, health/ready, tools list/invoke) |
 | **Components** | |
 | `src/components/ApiAuthControl.tsx` | In-memory Bearer token (never persisted) |
 | `src/components/ConnectionStatus.tsx` | Non-blocking MT5 readiness chip (`/ready` only) |
-| `src/components/ChartToolbar.tsx` | Responsive toolbar (More overflow + Tools/Forecast entry) |
+| `src/components/ChartToolbar.tsx` | The toolbar above the chart. On phones and tablets, **More** opens a second row |
+| `src/components/ToolbarMenu.tsx` | A button with a small window below it (Radix Popover). It stays on the screen, and a click beside it only closes it |
+| `src/components/LevelsMenu.tsx` | Which price levels, positions and orders are drawn, and the settings of pivots and support/resistance |
+| `src/components/ChartMessages.tsx` | Errors and warnings above the chart |
 | `src/components/ChartWorkspaceStatus.tsx` | Empty / loading / error chart surface |
-| `src/components/DenoiseModal.tsx` | Denoise config modal (Esc to close) |
-| `src/components/WorkspacePanelShell.tsx` | Shared workspace drawer/sheet chrome + Escape/backdrop dismissal |
+| `src/components/DenoiseModal.tsx` | The filter dialog (Radix Dialog), for the chart and for forecasts |
+| `src/components/WorkspacePanelShell.tsx` | Frame of all panels (Radix Dialog): beside the chart, or on phones a sheet over it |
 | `src/components/ForecastPanel.tsx` | Drawer/sheet with one tab each for price (`PriceForecastTab.tsx`), volatility (`VolatilityTab.tsx`) and backtest (`BacktestTab.tsx`) |
 | `src/components/IdeaPanel.tsx` | Preview-only trade-idea compose + send-to-chart |
 | `src/components/RadarPanel.tsx` | Persistent watchlist, with the account and the news above it |
@@ -27,11 +30,10 @@ React + Vite + Tailwind single-page app for chart visualization and forecast int
 | `src/components/ModelsBrowser.tsx` | Discoverable `GET /models` list |
 | `src/components/OHLCChart.tsx` | lightweight-charts candlestick surface |
 | `src/components/fields.tsx` | Labelled fields for all forms: numbers as typed, and one field per parameter of a catalog |
-| `src/components/OverlayControls.tsx` | Pivot method + S/R lookback and related params |
 | **Features** | |
 | `src/features/chart-workspace/useChartWorkspace.ts` | Workspace state: settings, overlays, messages |
 | `src/features/chart-workspace/useBars.ts` | The bars of a chart: newest window, live updates, older pages. Later answers replace earlier ones, and holes are asked for again |
-| `src/features/chart-workspace/toolbarMenus.tsx` | Symbol / TF / timezone / denoise / price-line menus |
+| `src/features/chart-workspace/toolbarMenus.tsx` | Symbol search, timeframe, timezone, filter, and indicators |
 | `src/features/chart-workspace/toolbarIcons.tsx` | Toolbar SVG icons |
 | **Hooks** | |
 | `src/hooks/useForecast.ts` | Methods, pivots, S/R, forecast run, chart overlays |
@@ -49,7 +51,7 @@ React + Vite + Tailwind single-page app for chart visualization and forecast int
 | `src/lib/format.ts` / `decimals.ts` | Percent, money and code words in one form everywhere; decimals of prices and indicators |
 | `src/lib/radarDisplay.ts` | What a row of the watchlist shows |
 | `src/lib/indicatorSpec.ts` | Chart indicator presets, history query, overlay mapping |
-| `src/lib/layout.ts` | Breakpoints + panel placement class helpers |
+| `src/lib/layout.ts` | Breakpoints |
 | `src/lib/toolCatalog.ts` | Catalog filter, param form defaults, invoke shaping, result format |
 | `src/lib/time.ts` / `timeframes.ts` / `storage.ts` | Time formatting, timeframe polling policy, localStorage |
 | `src/api/queries.ts` | Shared timeframe and denoise catalog queries |
@@ -60,13 +62,13 @@ React + Vite + Tailwind single-page app for chart visualization and forecast int
 | `src/test/workspace.tsx` | `openWorkspace` opens the whole page. `components/__mocks__/OHLCChart.tsx` stands in for the canvas |
 | `src/test/fakeChart.ts` | Stands in for `lightweight-charts` and keeps what `OHLCChart` draws |
 | `src/test/answers.json` | Real answers of the API. `tests/core/web_api/test_page_answers.py` writes the file anew and fails once if they change; `answers.ts` checks them against `src/types.ts` |
-| `src/lib/useEscapeKey.ts` | Escape key dismiss hook |
 
 ## CONVENTIONS
 
 - **TypeScript strict mode** — avoid `any` casts.
 - **PascalCase** filenames for components, `camelCase` for hooks/lib.
 - **Tailwind CSS** for styling — no CSS modules.
+- **Radix UI** for everything that opens: it moves the focus, handles Escape and clicks outside, and stays on the screen.
 - **lightweight-charts** for OHLC rendering.
 - **@tanstack/react-query** for server state.
 - **Auth token** is memory-only via `setApiToken` — never `localStorage` / `sessionStorage`.

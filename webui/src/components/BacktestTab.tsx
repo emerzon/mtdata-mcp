@@ -20,20 +20,16 @@ import {
 import { formatSignedPercent } from '../lib/format'
 import { createToolRunGate } from '../lib/toolRunState'
 import { readValues } from '../lib/typedText'
-import { DenoiseModal } from './DenoiseModal'
+import { FilterSetting } from './DenoiseModal'
 import { NumberField, ParameterInputs } from './fields'
 import { ResultFeedbackPanel } from './ResultFeedbackPanel'
 
 export function BacktestTab({
   symbol,
   timeframe,
-  denoiseOpen,
-  onDenoiseOpenChange,
 }: {
   symbol: string
   timeframe: string
-  denoiseOpen: boolean
-  onDenoiseOpenChange: (open: boolean) => void
 }) {
   const { methods, error: methodsError } = useForecastMethods()
 
@@ -184,18 +180,7 @@ export function BacktestTab({
 
       {advanced && (
         <div className="space-y-4 pb-3 border-b border-slate-800">
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-slate-400">
-              Backtest Denoise: <span className="text-slate-300">{denoise?.method || 'None'}</span>
-            </span>
-            <button
-              type="button"
-              className="text-xs text-sky-400 hover:text-sky-300"
-              onClick={() => onDenoiseOpenChange(true)}
-            >
-              Configure
-            </button>
-          </div>
+          <FilterSetting value={denoise} onChange={setDenoise} />
 
           <div>
             <div className="text-xs text-slate-300 mb-1">Shared Parameters</div>
@@ -263,17 +248,6 @@ export function BacktestTab({
       {result && <ResultFeedbackPanel feedback={backtestResultFeedback(result)} />}
 
       {result && <BacktestTable result={result} />}
-
-      <DenoiseModal
-        open={denoiseOpen}
-        title="Backtest Denoising"
-        value={denoise}
-        onClose={() => onDenoiseOpenChange(false)}
-        onApply={(value) => {
-          setDenoise(value)
-          onDenoiseOpenChange(false)
-        }}
-      />
     </div>
   )
 }

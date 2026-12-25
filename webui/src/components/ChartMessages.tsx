@@ -1,0 +1,33 @@
+import { useState } from 'react'
+
+/** What went wrong, or what to know about this chart. The user can put the messages away until others come. */
+export function ChartMessages({ errors, warnings }: { errors: string[]; warnings: string[] }) {
+  const [hidden, setHidden] = useState('')
+  const all = [...errors, ...warnings].join('\n')
+  if (!all || all === hidden) return null
+  const box = 'rounded-lg border px-3 py-2'
+  return (
+    <div className="absolute left-2 top-8 z-10 flex max-w-xl items-start gap-1 pr-2 text-xs">
+      <div className="space-y-1">
+        {errors.length > 0 && (
+          <div role="alert" className={`${box} border-rose-800 bg-rose-950/95 text-rose-100`}>
+            {errors.map((message) => <p key={message}>{message}</p>)}
+          </div>
+        )}
+        {warnings.length > 0 && (
+          <div role="status" className={`${box} border-amber-800 bg-amber-950/95 text-amber-100`}>
+            {warnings.map((message) => <p key={message}>{message}</p>)}
+          </div>
+        )}
+      </div>
+      <button
+        type="button"
+        className="btn min-h-8 min-w-8 bg-slate-800 px-2 py-1 hover:bg-slate-700"
+        aria-label="Hide messages"
+        onClick={() => setHidden(all)}
+      >
+        ×
+      </button>
+    </div>
+  )
+}

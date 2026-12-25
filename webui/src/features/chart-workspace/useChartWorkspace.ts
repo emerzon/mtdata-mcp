@@ -535,3 +535,5 @@ export function useChartWorkspace() {
     },
   }
 }
+
+export type ChartWorkspace = ReturnType<typeof useChartWorkspace>

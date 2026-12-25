@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { ForecastPayload } from '../types'
 import type { LayoutBreakpoint } from '../lib/layout'
 import { BacktestTab } from './BacktestTab'
@@ -29,11 +29,6 @@ export function ForecastPanel({
   layoutBreakpoint = 'desktop',
 }: Props) {
   const [tab, setTab] = useState<Tab>('forecast')
-  const [denoiseOpen, setDenoiseOpen] = useState(false)
-
-  useEffect(() => {
-    if (!open) setDenoiseOpen(false)
-  }, [open])
 
   return (
     <WorkspacePanelShell
@@ -41,9 +36,7 @@ export function ForecastPanel({
       onClose={onClose}
       layoutBreakpoint={layoutBreakpoint}
       label="Forecast panel"
-      dismissLabel="Dismiss forecast panel"
       closeLabel="Close forecast panel"
-      dismissEnabled={!denoiseOpen}
       header={
         <div className="flex gap-1 flex-wrap">
           {(['forecast', 'volatility', 'backtest'] as Tab[]).map((item) => (
@@ -52,10 +45,7 @@ export function ForecastPanel({
               className={`px-3 py-1.5 min-h-9 text-xs font-medium rounded ${
                 tab === item ? 'bg-sky-600 text-white' : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
               }`}
-              onClick={() => {
-                setTab(item)
-                setDenoiseOpen(false)
-              }}
+              onClick={() => setTab(item)}
             >
               {item === 'forecast' ? 'Price' : item === 'volatility' ? 'Volatility' : 'Backtest'}
             </button>
@@ -70,8 +60,6 @@ export function ForecastPanel({
           timeframe={timeframe}
           anchor={anchor}
           onResult={onResult}
-          denoiseOpen={denoiseOpen}
-          onDenoiseOpenChange={setDenoiseOpen}
         />
       )}
       {tab === 'volatility' && <VolatilityTab symbol={symbol} timeframe={timeframe} anchor={anchor} />}
@@ -79,8 +67,6 @@ export function ForecastPanel({
         <BacktestTab
           symbol={symbol}
           timeframe={timeframe}
-          denoiseOpen={denoiseOpen}
-          onDenoiseOpenChange={setDenoiseOpen}
         />
       )}
     </WorkspacePanelShell>

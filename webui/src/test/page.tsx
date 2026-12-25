@@ -10,6 +10,13 @@ import { api } from '../api/client'
 const { jsdom } = globalThis as unknown as { jsdom: { window: Window } }
 vi.stubGlobal('localStorage', jsdom.window.localStorage)
 
+// jsdom has no layout, but the menus ask for sizes.
+vi.stubGlobal('ResizeObserver', class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+})
+
 // A failed search prints its reason, and not the whole page.
 configure({ getElementError: (message) => new Error(message ?? '') })
 

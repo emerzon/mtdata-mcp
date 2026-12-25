@@ -65,7 +65,7 @@ function BarValues({ data, at, decimals, timeZone }: {
   const before = data[index - 1]?.close
   const change = before ? (bar.close / before - 1) * 100 : null
   return (
-    <div className="pointer-events-none absolute left-3 top-16 z-10 flex flex-wrap gap-x-3 text-[11px] text-slate-300">
+    <div className="pointer-events-none absolute left-3 top-2 z-10 flex flex-wrap gap-x-3 pr-16 text-[11px] text-slate-300">
       <span>{formatChartTime(bar.time as Time, timeZone, true)}</span>
       {(['open', 'high', 'low', 'close'] as const).map((name) => (
         <span key={name}>

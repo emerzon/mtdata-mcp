@@ -10,7 +10,7 @@ import {
   withMethodText,
   type ForecastSettings,
 } from '../lib/forecastContracts'
-import { DenoiseModal } from './DenoiseModal'
+import { FilterSetting } from './DenoiseModal'
 import { Field, NumberField, ParameterInputs } from './fields'
 import { ModelsBrowser } from './ModelsBrowser'
 import { ResultFeedbackPanel } from './ResultFeedbackPanel'
@@ -20,15 +20,11 @@ export function PriceForecastTab({
   timeframe,
   anchor,
   onResult,
-  denoiseOpen,
-  onDenoiseOpenChange,
 }: {
   symbol: string
   timeframe: string
   anchor?: number
   onResult: (res: ForecastPayload | null) => void
-  denoiseOpen: boolean
-  onDenoiseOpenChange: (open: boolean) => void
 }) {
   const { methods, error: methodsError } = useForecastMethods()
   const { settings, setSettings } = useForecastSettings(symbol, timeframe)
@@ -117,14 +113,7 @@ export function PriceForecastTab({
             />
           </div>
 
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-slate-400">
-              Forecast Denoise: <span className="text-slate-300">{settings.denoise?.method || 'None'}</span>
-            </span>
-            <button className="text-xs text-sky-400 hover:text-sky-300" onClick={() => onDenoiseOpenChange(true)}>
-              Configure
-            </button>
-          </div>
+          <FilterSetting value={settings.denoise} onChange={(denoise) => change({ denoise })} />
 
           <ModelsBrowser methodFilter={settings.method} compact />
 
@@ -173,17 +162,6 @@ export function PriceForecastTab({
           From Anchor
         </button>
       </div>
-
-      <DenoiseModal
-        open={denoiseOpen}
-        title="Forecast Denoising"
-        value={settings.denoise}
-        onClose={() => onDenoiseOpenChange(false)}
-        onApply={(denoise) => {
-          change({ denoise })
-          onDenoiseOpenChange(false)
-        }}
-      />
     </div>
   )
 }

@@ -88,7 +88,6 @@ export function RadarPanel({
       layoutBreakpoint={layoutBreakpoint}
       side="left"
       label="Watchlist radar"
-      dismissLabel="Dismiss watchlist"
       closeLabel="Close watchlist"
       header={
         <div>

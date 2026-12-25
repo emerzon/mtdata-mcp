@@ -76,8 +76,8 @@ This is not an order.
 | Tools | Search-and-run form for the full tool list (news, reports, orders, …). |
 | Auth | Paste the server's `WEBAPI_AUTH_TOKEN`. It is required for mutation-capable Tools calls, including dry-run previews. It stays in this tab’s memory and clears on reload. |
 
-On a narrow screen, extra controls move under **More**. Press Escape to close
-panels.
+On a narrow screen, some controls stand behind **More**. Panels open beside the chart,
+and on a phone over it. Press Escape or the button again to close them.
 
 ---
 

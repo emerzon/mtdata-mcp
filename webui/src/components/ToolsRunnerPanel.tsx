@@ -154,7 +154,6 @@ export function ToolsRunnerPanel({
       onClose={onClose}
       layoutBreakpoint={layoutBreakpoint}
       label="Tools runner"
-      dismissLabel="Dismiss tools panel"
       closeLabel="Close tools panel"
       header={
         <div>
@@ -165,7 +164,6 @@ export function ToolsRunnerPanel({
         </div>
       }
       bodyClassName="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden"
-      dialogData={{ 'data-tools-runner': '' }}
     >
           <div className="md:w-2/5 border-b md:border-b-0 md:border-r border-slate-800 flex flex-col min-h-0 max-h-[40vh] md:max-h-none">
             <div className="p-3 space-y-2 shrink-0">
