@@ -170,7 +170,6 @@ max-complexity = 25
 [tool.ruff.lint.per-file-ignores]
 "tests/**/*.py" = ["E731", "F401", "F841", "B007", "B017", "B023", "B028"]
 "src/mtdata/**/__init__.py" = ["F401"]
-"src/mtdata/core/regime/api.py" = ["F401"]
 "src/mtdata/core/report/utils.py" = ["F401"]
 "src/mtdata/core/web_api.py" = ["B008"]
 "src/mtdata/core/server.py" = ["F401"]
