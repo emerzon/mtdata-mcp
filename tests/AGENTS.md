@@ -47,6 +47,7 @@ Large modules use subdirectories for organization:
 |-----------|----------|---------------|
 | `tests/core/cli/` | The command line. `_program.py` runs the whole program in this process, from its entry point on, also with a batch from stdin | `test_cli_coverage.py` (6,006 lines) |
 | `tests/core/web_api/` | Routes of the Web API that call the real tools on a made-up broker (`_broker.py`) | made-up rows in `test_web_api_geometry.py` and others |
+| `tests/core/market_scan/` | `market_scan`, `symbols_top_markets` and `market_radar` on the made-up market of the candle tests (`_market.py`), with prices, quotes and spreads that a test sets | `test_symbols_market_scan_coverage.py` (2,866 lines) and `test_market_scan_completeness.py` |
 | `tests/core/mcp_server/` | What an MCP client sends and gets. `_client.py` is a client in this process, connected to the server with all tools | |
 | `tests/patterns/coverage/` | 2 focused files on the engine stock-pattern | `test_patterns_core_coverage.py` (2,461 lines) |
 | `tests/patterns/` | Pattern tests by detector; `_bars.py` draws bars through given turning points, `_market.py` is a terminal with a made-up market whose hours, holes and late bars the tests choose | `test_patterns_business_logic.py` (3,736 lines) |

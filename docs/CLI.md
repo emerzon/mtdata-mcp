@@ -674,7 +674,8 @@ completed close to the current bid. Use
 and live-ranked scans plus the `tight_spread` preset leave out symbols whose
 market is closed, or whose last quote is older than 5 minutes, one-sided, or
 crossed; `quote_eligibility` counts them by reason. Pass
-`--quote-usable-only false` to rank them by their last quotes.
+`--quote-usable-only false` to `market_scan` to rank old quotes as well, behind the
+current ones.
 Other rankings keep such rows by default because their scores use completed
 bars. `quote_usable_for_live_trading` tells whether an order could use the quote:
 for all rows at once if they agree, otherwise in each row. A quote can be good

@@ -48,10 +48,9 @@ Ranking tools keep those apart on purpose:
 - Use bar fields (`close`, RSI, SMA) for “how did this market behave?”
 - Use `bid`, `ask`, `mid`, and `quote_as_of` for “what would I pay *now*?”
 
-If a live quote has no bid or no ask, or its ask lies below its bid, spread-ranked
-scans drop it unless you pass `--quote-usable-only false` to inspect it on purpose.
-A spread of zero is fine: on accounts with raw spreads it is common, and the
-cheapest moment to trade.
+If a live quote has no bid or no ask, or its ask lies below its bid, it has no spread,
+so spread-ranked scans leave the symbol out. A spread of zero is fine: on accounts
+with raw spreads it is common, and the cheapest moment to trade.
 
 Most brokers build bars from bid prices, so buying costs a spread more than the
 chart shows. `data_fetch_candles` names the side in `price_basis` and the currency
@@ -111,7 +110,9 @@ the last trade.
 
 Rankings by spread or live change need a quote. They leave out symbols whose market
 is closed, or whose last quote is older than 5 minutes or lacks a bid or an ask;
-`quote_eligibility` says how many and why. A scan by completed bars keeps them.
+`quote_eligibility` says how many and why. With `--quote-usable-only false`,
+`market_scan` ranks old quotes, too, behind the current ones. A scan by completed
+bars keeps such symbols anyway.
 `quote_usable_for_live_trading` is stricter: it says whether an order could use the
 quote. Symbols that accept only closing orders are left out unless you name them. If
 your broker restricts a symbol, `allowed_direction` says what it allows.
