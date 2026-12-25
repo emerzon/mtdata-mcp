@@ -260,15 +260,16 @@ def _against_default(study: Study, choice: Candidate) -> str:
             f"with these settings than with the default ones. {likely_luck(found['p_value'])}"
         )
     if not study.spaces[method]:
-        return f"{method} has no settings to tune."
-    others = len(study.tried[method]) - 1
+        return f"By default, no other settings of {method} are tried."
+    others, checked = study.tried[method][1:], study.finalists(method)[1:]
     if not others:
         return f"There was no time to try other settings of {method}."
-    best = _best(study.finalists(method)[1:])
+    keep, best = f"Keep the default settings of {method}, because", _best(checked)
     if best is None:
-        return f"Keep the default settings of {method}, because no others made usable forecasts."
+        alike = not checked and any(one.tuning_error is not None for one in others)
+        return f"{keep} {'the others made the same forecasts' if alike else 'no others made usable forecasts'}."
     gain, p_value = -(best.versus_default["error_vs_benchmark_pct"] or 0.0), best.versus_default["p_value"]
-    keep = f"Keep the default settings of {method}, because the {'other choice' if others == 1 else f'best of {others} others'}"
+    keep = f"{keep} the {'other choice' if len(others) == 1 else f'best of {len(others)} others'}"
     if gain <= 0:
         return f"{keep} made no smaller errors at {points} later test points."
     lead = f"{keep} ({settings_text(best.settings)}) made only {gain:g}% smaller errors at {points} later test points"

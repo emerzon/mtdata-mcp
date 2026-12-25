@@ -152,11 +152,28 @@ def test_a_single_other_setting_is_not_called_the_best(monkeypatch):
     assert explanation.startswith("Keep the default settings of holt, because the other choice")
 
 
+def test_settings_that_change_nothing_are_not_checked(monkeypatch):
+    rising(monkeypatch)
+    # Without a rate, the price stays where it is, like with a rate of 0.
+    answer = tune(search_space={"rate": [0, 0.0, 0.0005]}, detail="full")
+    assert [row["settings"] for row in answer["ranked_settings"]] == ["rate=0.0005", "default"]
+    assert answer["tuning_plan"]["settings_tried"] == {"growth": 3}
+    explanation = tune(search_space={"rate": [0]})["recommendation"]["explanation"]
+    assert explanation.startswith("Keep the default settings of growth, because the others made the same forecasts.")
+
+
+def test_settings_that_forecast_alike_are_checked_once(monkeypatch):
+    rising(monkeypatch)
+    # The best five are all different, although two of the seven are copies.
+    rows = tune(search_space={"rate": [0.001, "1e-3", 0.0011, "11e-4", 0.0009, 0.0012, 0.0008]}, detail="full")["ranked_settings"]
+    assert {row["settings"] for row in rows} == {"default", *(f"rate={rate}" for rate in (0.001, 0.0011, 0.0009, 0.0012, 0.0008))}
+
+
 def test_a_method_without_settings_is_only_compared_with_the_benchmark(monkeypatch):
     hourly(monkeypatch)
     answer = tune(methods=["drift"])
     assert answer["recommendation"]["explanation"] == (
-        "drift has no settings to tune. It was not reliably better than assuming that the price stays where it is, "
+        "By default, no other settings of drift are tried. It was not reliably better than assuming that the price stays where it is, "
         "so it gives no direction worth trading."
     )
     assert answer["tuning_plan"]["settings_tried"] == {"drift": 0}
@@ -243,7 +260,7 @@ def test_methods_are_chosen_automatically(monkeypatch):
     rising(monkeypatch)
     answer = tune(methods=None, n_trials=2, steps=4)
     assert set(answer["params_per_method"]) == {"fourier_ols", "holt", "ses", "theta"}
-    assert answer["tuning_plan"]["settings_tried"] == {"fourier_ols": 2, "holt": 1, "ses": 2, "theta": 2}
+    assert answer["tuning_plan"]["settings_tried"] == {"fourier_ols": 2, "holt": 1, "ses": 2, "theta": 0}
     assert answer["tuning_plan"]["chosen_automatically"][:2] == ["methods", "search_space"]
 
 

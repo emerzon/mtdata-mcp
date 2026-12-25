@@ -9,7 +9,12 @@ import pytest
 
 from mtdata.forecast.backtest_engine import check_params
 from mtdata.forecast.exceptions import BacktestRefused
+from mtdata.forecast.forecast import forecast
 from mtdata.forecast.forecast_methods import get_forecast_method_names
+from mtdata.forecast.forecast_registry import (
+    PRETRAINED_METHODS,
+    get_available_forecast_methods,
+)
 from mtdata.forecast.tuning_space import (
     Choices,
     Range,
@@ -23,6 +28,7 @@ from mtdata.forecast.tuning_space import (
 )
 from mtdata.forecast.volatility_catalog import VOLATILITY_METHODS
 from mtdata.utils.utils import parse_kv_or_json
+from tests.forecast.methods._bars import hourly, random_walk
 
 WHOLE = Range(1, 3, whole=True)
 
@@ -40,9 +46,25 @@ def test_methods_know_the_settings_that_are_tried_by_default(quantity):
     assert tunable > 15
 
 
-def test_methods_without_settings_have_nothing_to_try():
-    assert default_space("drift", "price") == {}
-    assert default_space("naive", "price") == {}
+def test_every_default_search_can_change_a_forecast_of_prices():
+    pytest.importorskip("statsforecast")
+    bars = hourly(random_walk(300))
+
+    def ask(method, params):
+        answer = forecast(symbol="TEST", timeframe="H1", method=method, horizon=3, params=params, prefetched_df=bars)
+        return answer["forecast_price"]
+
+    spaces = {method: default_space(method, "price") for method in get_available_forecast_methods() if method not in PRETRAINED_METHODS}
+    without_effect = [
+        method for method, space in spaces.items()
+        if space and not any(ask(method, settings) != ask(method, {}) for settings in extremes(space))
+    ]
+    assert without_effect == []
+
+
+@pytest.mark.parametrize("method", ["naive", "drift", "theta", "ensemble", "ets", "sf_ets", "sf_autoets", "skt_autoets", "sf_holt"])
+def test_methods_without_a_setting_worth_trying_get_no_search(method):
+    assert default_space(method, "price") == {}
     assert extremes({}) == [{}]
 
 
@@ -151,6 +173,7 @@ def test_a_guided_search_comes_closer_and_closer(plan):
 @pytest.mark.parametrize("settings", [
     {"seasonality": 24, "damped": False, "alpha": 0.25, "proxy": "log_r2"},
     {"lags": [1, 2, 24], "max_depth": None, "terms": 2},
+    {"order": [0, 1, 1]},
 ])
 def test_settings_are_written_the_way_params_are_given(settings):
     assert parse_kv_or_json(settings_text(settings)) == settings

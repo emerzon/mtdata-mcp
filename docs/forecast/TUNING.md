@@ -31,7 +31,7 @@ prices by luck, and stop working when it is over.
 To tune other methods, name them:
 
 ```bash
-mtdata-cli forecast_tune_optuna EURUSD --methods "ets arima"
+mtdata-cli forecast_tune_optuna EURUSD --methods "analog sf_arima"
 ```
 
 ---
@@ -150,19 +150,25 @@ tuned method was reliably better than `adaptive`.
 | `ses` | `alpha` from 0.05 to 1 |
 | `holt` | `damped=false` |
 | `holt_winters_add`, `holt_winters_mul` | `seasonality` of 5, 6, 8, 12, 24 or 48 bars, and `damped` |
-| `theta`, `ets`, most `sf_*` methods | a season of 5, 6, 8, 12 or 24 bars, or none |
 | `arima` | `p` and `q` up to 2, `d` up to 1 |
+| `sf_arima` | an `order` of (0,1,1), (1,1,0), (2,1,1) or (2,1,2) |
 | `sarima` | the same, `P` and `Q` up to 1, `seasonality` of 4, 6 or 12 bars |
 | `analog` | `window_size` from 16 to 64, `top_k` from 50 to 400 |
 | `mlf_lightgbm` | `n_estimators` from 25 to 400, `num_leaves` from 3 to 31, `min_child_samples` from 20 to 200 |
 | `mlf_rf` | `min_samples_leaf` from 0.01 to 0.2 |
+| `sf_theta`, `sf_autoarima` and most other `sf_*` methods, `skt_theta`, `skt_naive` | a season of 5, 6, 8, 12 or 24 bars, or none |
 | `chronos3`, `timestral` and other pretrained models | `context_length` from 250 to 4,000 bars |
 | `ewma` (volatility) | `lambda_` from 0.9 to 0.995 |
 | `yang_zhang` and other window methods (volatility) | `window` from 10 to 500 bars |
 | `garch` and its relatives (volatility) | `p` and `q` of 1 or 2, `fit_bars` of 500, 1,000 or 2,000 |
 
-`naive` and `drift` have no settings. The ranges are narrow on purpose: in our tests, a
-search over the one setting that matters found better values than a search over everything.
+The ranges are narrow on purpose: in our tests, a search over the one setting that matters found
+better values than a search over everything.
+
+Some methods get no search unless you [give the settings yourself](#try-your-own-settings).
+`naive` and `drift` have none. `ets`, `sf_ets`, `sf_autoets` and `skt_autoets` decide themselves
+about a season, and nearly always leave out the one that they are given. For `theta` and
+`ensemble`, trying seasons never paid off.
 
 ### Try your own settings
 

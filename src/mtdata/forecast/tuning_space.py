@@ -87,8 +87,8 @@ _PRICE_SPACES: Dict[str, Space] = {
     "holt": {"damped": Choices((False,))},
     "holt_winters_add": {"seasonality": Choices((5, 6, 8, 12, 24, 48)), "damped": _YES_NO},
     "holt_winters_mul": {"seasonality": Choices((5, 6, 8, 12, 24, 48)), "damped": _YES_NO},
-    "ets": {"seasonality": _SEASONS},
     "arima": _ARMA,
+    "sf_arima": {"order": Choices(([0, 1, 1], [1, 1, 0], [2, 1, 1], [2, 1, 2]))},
     "sarima": {**_ARMA, "P": _whole(0, 1), "Q": _whole(0, 1), "seasonality": Choices((4, 6, 12))},
     "analog": {"window_size": _whole(16, 64, log=True), "top_k": _whole(50, 400, log=True)},
     # How closely the trees may follow the past.
@@ -98,6 +98,11 @@ _PRICE_SPACES: Dict[str, Space] = {
         "num_leaves": _whole(3, 31, log=True),
         "min_child_samples": _whole(20, 200, log=True),
     },
+    # They decide themselves about a season, and left out the one that they were given in 412 of 430 price forecasts.
+    **dict.fromkeys(("ets", "sf_ets", "sf_autoets", "skt_autoets"), {}),
+    "sf_holt": {},  # takes the length of a season, but has none
+    # Trying seasons took half of the time of a search, and found nothing better in 145 searches.
+    **dict.fromkeys(("theta", "ensemble"), {}),
     **dict.fromkeys(("nhits", "nbeatsx", "tft", "patchtst"), _NEURAL),
     **dict.fromkeys(PRETRAINED_METHODS, _CONTEXT),
 }

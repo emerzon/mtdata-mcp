@@ -163,8 +163,8 @@ def _study(
         tried = {}
         for method, space in spaces.items():
             others = _search(past, method, space, plan, metric, first, clock.next_deadline(), warnings)
+            _check(past, defaults[method], others, metric, later)
             tried[method] = [defaults[method], *others]
-            _check(past, tried[method], metric, later)
         label, horizon = past.history.label, setup.horizon
         return Study(
             setup=setup,
@@ -273,14 +273,20 @@ def _search(
     return found
 
 
-def _check(past: PastForecasts, tried: List[Candidate], metric: str, anchors: List[int]) -> None:
+def _finalists(default: Candidate, others: List[Candidate]) -> List[Candidate]:
+    """The best settings of the search, without those that forecast exactly like the default or like better ones."""
+    best: List[Candidate] = []
+    for one in sorted((one for one in others if one.tuning_error is not None), key=lambda one: one.tuning_error or 0.0):
+        if len(best) < FINALISTS and all(one.tuning.losses != other.tuning.losses for other in (default, *best)):
+            best.append(one)
+    return best
+
+
+def _check(past: PastForecasts, default: Candidate, others: List[Candidate], metric: str, anchors: List[int]) -> None:
     """Let the best settings forecast from the later test points, and compare them with the default ones."""
-    default = tried[0]
-    usable = [one for one in tried if one.tuning_error is not None]
-    best = sorted(usable, key=lambda one: one.tuning_error or 0.0)[:FINALISTS]
     root = metric == "avg_rmse"
     benchmark = _part(past.benchmark, anchors).losses_by(metric)
-    for one in (default, *(one for one in best if one is not default)):
+    for one in (default, *_finalists(default, others)):
         if one.check is None:
             one.check = past.run(one.method, _complete(past.setup, one.settings), anchors, most_failures=0)
             one.check_error = _error(one.check, metric, past.setup.quantity, len(anchors))
