@@ -361,8 +361,8 @@ def _finish(answer: Dict[str, Any], study: Study, warnings: List[str], full: boo
         answer["warnings"] = list(dict.fromkeys(warnings))
     answer["detail"] = "full" if full else "compact"
     units = backtest_units(setup.quantity)
-    answer["units"] = reported_units(
-        answer,
-        {**units, f"tuning_{metric}": units[metric], "error_vs_default_pct": "percent", "p_value_vs_default": "probability"},
-    )
+    answer["units"] = reported_units(answer, {
+        **{name: units[name] for name in (metric, "error_vs_benchmark_pct", "p_value")},
+        f"tuning_{metric}": units[metric], "error_vs_default_pct": "percent", "p_value_vs_default": "probability",
+    })
     return answer

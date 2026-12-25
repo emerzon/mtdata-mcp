@@ -153,7 +153,7 @@ class _PublicForecastRequest(BaseModel):
     @field_validator(
         "horizon", "lookback", "steps", "spacing", "fast_period", "slow_period",
         "rsi_length", "max_hold_bars", "population", "generations", "n_trials",
-        "n_jobs", "seed", "top_n", "top_k", "n_sims", "bins",
+        "seed", "top_n", "top_k", "n_sims", "bins",
         mode="before", check_fields=False,
     )
     @classmethod
@@ -161,9 +161,9 @@ class _PublicForecastRequest(BaseModel):
         return None if value is None else exact_integer(value)
 
     @field_validator(
-        "slippage_bps", "spread_bps", "commission_bps_per_side", "cost_bps",
+        "slippage_bps", "spread_bps", "commission_bps_per_side",
         "trade_threshold", "oversold", "overbought", "max_search_time_seconds",
-        "timeout", "crossover_rate", "mutation_rate", "min_ev", "min_edge", "min_kelly",
+        "crossover_rate", "mutation_rate", "min_ev", "min_edge", "min_kelly",
         mode="before", check_fields=False,
     )
     @classmethod

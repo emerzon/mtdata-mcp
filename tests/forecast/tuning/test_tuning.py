@@ -54,7 +54,10 @@ def test_the_best_setting_is_found_checked_later_and_recommended(monkeypatch):
     assert (window["tuning_start"], window["tuning_end"]) == (at(300), at(899))
     assert (window["check_start"], window["check_end"]) == (at(900), at(1_499))
     assert answer["ranked_by"] == "avg_rmse"
-    assert answer["units"]["avg_rmse"] == answer["units"]["tuning_avg_rmse"] == "price"
+    assert answer["units"] == {
+        "avg_rmse": "price", "tuning_avg_rmse": "price", "error_vs_benchmark_pct": "percent", "p_value": "probability",
+        "error_vs_default_pct": "percent", "p_value_vs_default": "probability",
+    }
 
 
 def test_the_search_does_not_see_the_prices_of_the_check(monkeypatch):
