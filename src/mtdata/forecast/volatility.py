@@ -51,7 +51,11 @@ from .common import (
 )
 from .common import annualization_context as _annualization_context
 from .forecast_registry import ForecastRegistry
-from .forecast_validation import finite_forecast_array, observed_volatility
+from .forecast_validation import (
+    finite_forecast_array,
+    observed_volatility,
+    zero_phase_note,
+)
 from .requests import (
     DEFAULT_VOLATILITY_PROXY,
     MAX_FORECAST_HORIZON,
@@ -1336,7 +1340,7 @@ def _answer(request: _Request, inputs: _Inputs, estimate: _Estimate) -> Dict[str
     if request.method != "har_rv":
         shared["lookback"] = len(inputs.frame)
     out.update(estimate.details, params_used={**estimate.params_used, **shared}, input_evidence=estimate.evidence)
-    return out
+    return {**out, **zero_phase_note(request.denoise)}
 
 
 def _forecast(request: _Request) -> Dict[str, Any]:

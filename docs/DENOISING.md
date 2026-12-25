@@ -238,10 +238,10 @@ of each filter under `causality`; on the CLI, opt in with
 better than they were at the time. Use them to look back, and not as signals or for
 testing a rule bar by bar.
 
-**Forecasts are the exception.** `forecast_generate`, `forecast_backtest_run` and the tuning
-tools smooth only the bars before the start of each forecast, so they never see the future,
-and a test with such a filter is fair. `denoise_note` in the answer reminds you that the
-newest smoothed values still change when more bars arrive.
+**Forecasts are the exception.** `forecast_generate`, `forecast_volatility_estimate`,
+`forecast_backtest_run` and the tuning tools smooth only the bars before the start of each
+forecast, so they never see the future, and a test with such a filter is fair. `denoise_note`
+in the answer reminds you that the newest smoothed values still change when more bars arrive.
 
 ---
 

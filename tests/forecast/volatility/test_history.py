@@ -233,6 +233,17 @@ def test_denoised_prices_are_disclosed():
     assert result["volatility_per_bar"] < 0.8 * PriceHistory(30).forecast()["volatility_per_bar"]
 
 
+@pytest.mark.parametrize("detail", ["compact", "standard", "full"])
+@pytest.mark.parametrize("method, params", [("adaptive", {}), ("ensemble", {"methods": ["adaptive", "rolling_std"]})])
+def test_a_filter_that_looks_ahead_has_the_same_note_as_in_other_forecasts(method, params, detail):
+    def ask(**settings):
+        denoise = {"method": "savgol", **settings}
+        return PriceHistory(30).forecast(method=method, params=params, denoise=denoise, detail=detail)
+
+    assert "its newest values still change when more bars arrive" in ask(causality="zero_phase")["denoise_note"]
+    assert "denoise_note" not in ask()
+
+
 @pytest.mark.parametrize("method", ["adaptive", "har_rv", "gk"])
 def test_failed_denoising_is_an_error_instead_of_a_silent_fallback(method, monkeypatch):
     def fail(*_args, **_kwargs):
