@@ -1,4 +1,5 @@
-"""The terminal lists a market order until the broker has carried it out, also that of a stop. It is no order that waits."""
+"""The terminal lists a market order until the broker has carried it out, also that of a stop. That is no order that waits,
+unless the broker takes long for it."""
 
 import pytest
 
@@ -40,6 +41,21 @@ def test_the_rest_of_a_partly_filled_market_order_waits(broker, listed):
     """It can still be filled, and be cancelled."""
     listed(state=broker.ORDER_STATE_PARTIAL, volume_current=0.4, position_id=0, reason=0, comment="")
 
+    assert [row["ticket"] for row in json_answer("trade_get_pending")["items"]] == [9_001]
+
+
+@pytest.mark.parametrize("state", ["PLACED", "STARTED"])
+def test_an_order_that_the_broker_has_not_carried_out_yet_is_listed(broker, listed, state):
+    """Orders wait for an auction, or the broker is slow. mtdata says then: look at trade_get_pending before you send it again."""
+    def accept(request):
+        number = {"PLACED": 9_001}.get(state, 0)  # Without a number, nobody can say which order it is.
+        listed(type=BUY, state=getattr(broker, f"ORDER_STATE_{state}"), position_id=0, reason=3, price_open=0.0, comment="")
+        return broker.reply(broker.TRADE_RETCODE_PLACED if number else broker.TRADE_RETCODE_TIMEOUT, request, order=number)
+
+    broker.replies = [accept]
+    answer = place(stop_loss=1.09)
+
+    assert answer["error_code"] in ("order_queued", "order_send_ambiguous")
     assert [row["ticket"] for row in json_answer("trade_get_pending")["items"]] == [9_001]
 
 

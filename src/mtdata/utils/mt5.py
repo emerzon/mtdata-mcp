@@ -77,6 +77,7 @@ _PAUSE_FOR_OTHERS = 0.02
 # switched off, or no way to reach the terminal.
 _NOT_SENT_CODES = frozenset({-2, -8, -10001, -10003, -10004})
 _MARKET_ORDERS = {"BUY": 0, "SELL": 1, "CLOSE_BY": 8}
+_MARKET_ORDER_SECONDS = 3.0  # Longer than a broker needs for one. That of the tests took 0.25 to 0.9 s.
 ORDER_NOT_SENT = 0  # The retcode of such a request. No server uses it.
 
 
@@ -234,19 +235,20 @@ class MT5Adapter:
         return self._read_open("positions_get", kwargs)
 
     def orders_get(self, **kwargs):
-        """Read the orders that wait for a price.
+        """Read the orders that wait.
 
-        The terminal also lists a market order until the broker has carried it out, such as the one behind a stop. Of these
-        only the rest of a partly filled one waits.
+        The terminal also lists a market order while the broker carries it out, such as the one behind a stop. Of these only
+        the rest of a partly filled one waits, and one that takes longer: for an auction, or because the broker is slow.
         """
         rows = self._read_open("orders_get", kwargs)
         if not isinstance(rows, (list, tuple)):
             return rows
         module = self._module()
         market = {getattr(module, f"ORDER_TYPE_{name}", number) for name, number in _MARKET_ORDERS.items()}
-        partial = getattr(module, "ORDER_STATE_PARTIAL", 3)
+        partial, just_now = getattr(module, "ORDER_STATE_PARTIAL", 3), present().timestamp() - _MARKET_ORDER_SECONDS
         return type(rows)(
             row for row in rows if getattr(row, "type", None) not in market or getattr(row, "state", None) == partial
+            or getattr(row, "time_setup", 0) < just_now
         )
 
     def _history_get(self, method_name, window, kwargs):

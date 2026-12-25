@@ -145,6 +145,19 @@ def test_a_number_that_never_was_is_refused_at_once(broker, watcher, accept):
     assert "12345" in answer["error"]
 
 
+@pytest.mark.parametrize("state", ["STARTED", "PLACED"])
+def test_a_market_order_of_a_slow_broker_is_no_unknown_number(broker, state):
+    """trade_place says order_queued then, and names the order. A wait for its fill must not call it unknown, because the
+    order would be sent again."""
+    broker.carries_out = 9.0
+    broker.trade(701, after=5, state=getattr(broker, f"ORDER_STATE_{state}"))
+    broker.wait(0)
+
+    answer = broker.watch(*on(701, "order_filled"))
+
+    assert (answer["event"], answer["order_ticket"], broker.passed) == ("order_filled", 701, 5.0)
+
+
 def test_a_number_that_never_was_is_refused_as_soon_as_the_terminal_answers(broker):
     broker.fail("positions_get", 4)
 
