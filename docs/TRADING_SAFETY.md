@@ -615,9 +615,13 @@ Only the kill switch, the rules for symbols, and the volume caps count for it.
 **Pending orders on such an account** can be filled when the position is gone, for example
 because its stop was hit. The limits therefore count the worse case: a sell limit against
 a long position can open a short one, with a loss up to its own stop. An order that adds
-to the position moves the stop of the whole position when it is filled, so all lots count
-at the new stop. To take a profit without such an order, give the position a target with
-`trade_modify`.
+to the position moves the stop of the whole position when it is filled. So as long as it
+waits, all lots count at its stop, if that is farther away than their own. To take a profit
+without such an order, give the position a target with `trade_modify`.
+
+One case can cost more than the limits say: a sell stop below the stop of a long position,
+or a buy stop above that of a short one. Only the larger of the two losses counts, but both
+can come one after the other, first that of the position and then that of the order.
 
 **Reduce-only** (`MTDATA_TRADE_SAFETY_REDUCE_ONLY`) allows only orders that make a position
 smaller. A pending order counts together with those that wait already: against 1.0 lot, a
