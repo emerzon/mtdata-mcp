@@ -429,6 +429,8 @@ class TradeCloseRequest(_SideNormalizedRequest):
 
 
 class TradeHistoryRequest(_SideNormalizedRequest):
+    symbol_as_written: ClassVar[bool] = True
+
     history_kind: Literal["deals", "orders"] = Field(
         default="deals",
         description=(
@@ -502,6 +504,8 @@ class TradeHistoryRequest(_SideNormalizedRequest):
 
 
 class TradeJournalAnalyzeRequest(_SideNormalizedRequest):
+    symbol_as_written: ClassVar[bool] = True
+
     detail: DetailLiteral = Field(
         default="compact",
         description=(

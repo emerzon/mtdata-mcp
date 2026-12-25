@@ -92,6 +92,9 @@ def _history_gateway() -> Any:
 def _run_trade_history_request(request: TradeHistoryRequest) -> Any:
     gateway = _history_gateway()
     result = run_trade_history(request, gateway=gateway)
+    symbol_input, symbol = request.symbol, result.get("symbol")
+    if symbol:
+        request = request.model_copy(update={"symbol": symbol})
     out = normalize_trade_history_output(
         result,
         request=request,
@@ -110,6 +113,8 @@ def _run_trade_history_request(request: TradeHistoryRequest) -> Any:
             if value not in (None, "", [], {}):
                 out[key] = value
         out["raw_timestamp_mode"] = time_metadata.get("timestamp_mode")
+        if symbol and symbol.casefold() != symbol_input.casefold():
+            out.update(symbol=symbol, symbol_input=symbol_input)
     if (
         isinstance(out, dict)
         and out.get("success") is not False

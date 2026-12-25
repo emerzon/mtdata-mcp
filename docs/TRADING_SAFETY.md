@@ -606,7 +606,8 @@ row also has the number that stays, `position_identifier`; `trade_history` calls
 `trade_history` lists single deals, the last 7 days unless you name a period. Each opening and
 each closing is a row with its `profit`, `commission`, `swap`, and `fee`, and `net_pnl` is their
 sum. With `--position-ticket`, `--order-ticket`, or `--deal-ticket` and no period, it finds a
-trade of any age. It returns 20 rows by default (max 500 per page). If more rows exist, pass its opaque
+trade of any age. `--symbol` also finds symbols that your broker no longer lists, such as a past
+future. The command returns 20 rows by default (max 500 per page). If more rows exist, pass its opaque
 `pagination.next_cursor` back as `--cursor` with the same filters and time
 controls. Cursor pages retain the first page's exact UTC bounds and expire
 after one hour, preventing a moving relative window from skipping records.

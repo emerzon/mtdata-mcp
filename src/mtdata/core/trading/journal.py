@@ -71,6 +71,10 @@ def analyze_journal(request: TradeJournalAnalyzeRequest, *, gateway: Any) -> Dic
     side = validation._trade_side_filter_metadata(request.side, history_kind="deals")
     if side is not None:
         answer["side_filter"] = side
+    if past.symbol:
+        answer["symbol"] = past.symbol
+        if past.symbol.casefold() != request.symbol.casefold():
+            answer["symbol_input"] = request.symbol
     if request.magic is not None:
         answer["magic"] = request.magic
     if request.check_only:

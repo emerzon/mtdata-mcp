@@ -50,3 +50,43 @@ def test_the_journal_warns_about_stop_outs(broker):
     broker.traded("2026-12-20 12:00", -10.0, reason=6)
     broker.traded("2026-12-20 12:00", -10.0, reason=4)
     assert "1 closing deal(s) were stop-outs" in journal()["warnings"][0]
+
+
+@pytest.fixture
+def renamed(broker):
+    """A past future that the broker no longer lists, and symbols that differ only in a dot or in case."""
+    broker.add("GBPUSD").add("US500.cash")
+    for name in ("US500-DEC26", "EURUSD", "US500.cash", "XAUUSD.m", "XAUUSDm", "XAUUSDM"):
+        broker.traded("2026-12-20 12:00", 10.0, symbol=name)
+    return broker
+
+
+@pytest.mark.parametrize("written, name, symbol_input", [
+    ("US500-DEC26", "US500-DEC26", None), ("us500-dec26", "US500-DEC26", None), ("US500/DEC26", "US500-DEC26", "US500/DEC26"),
+    ("eurusd", "EURUSD", None), ("EUR/USD", "EURUSD", "EUR/USD"), ("US500.CASH", "US500.cash", None),
+    ("xauusd.M", "XAUUSD.m", None), ("XAUUSDm", "XAUUSDm", None), ("XAUUSDM", "XAUUSDM", None),
+])
+def test_past_trades_are_found_by_symbol_however_it_is_written(renamed, written, name, symbol_input):
+    """Symbols that the broker has removed were unknown, and so were eurusd and EUR/USD."""
+    answer = history(symbol=written)
+    assert {row["symbol"] for row in answer["items"]} == {name} and len(answer["items"]) == 2
+    assert answer["filters_applied"]["symbol"] == name
+    assert answer.get("symbol_input") == symbol_input
+    result = journal(symbol=written)
+    assert (result["summary"]["closed_deals"], result["symbol"], result.get("symbol_input")) == (1, name, symbol_input)
+
+
+def test_a_symbol_without_deals_is_not_an_unknown_symbol(renamed):
+    answer = history(symbol="gbp/usd")
+    assert answer["items"] == [] and "No deals found for GBPUSD" in answer["message"]
+    for read in (history, journal):
+        for unknown in ("NOPE", "XAU/USDM"):  # The second one fits several names.
+            answer = read(symbol=unknown)
+            assert (answer["success"], answer["error_code"]) == (False, "symbol_not_found")
+            assert answer["error"].endswith("There are no deals of it in this period either.")
+
+
+def test_the_next_page_accepts_the_symbol_as_it_was_written(renamed):
+    first = history(symbol="us500-dec26", limit=1)
+    second = history(symbol="us500-dec26", limit=1, cursor=first["pagination"]["next_cursor"])
+    assert [row["deal_effect"] for row in first["items"] + second["items"]] == ["close", "open"]

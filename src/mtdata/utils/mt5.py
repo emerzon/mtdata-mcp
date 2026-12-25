@@ -1390,19 +1390,18 @@ def resolve_broker_symbol_name(symbol: str, *, gateway: Any = None) -> str:
         ]
     except Exception:
         return query
-    names = [name for name in names if name]
-    case_matches = [name for name in names if name.casefold() == query.casefold()]
-    if len(case_matches) == 1:
-        return case_matches[0]
-    query_compact = _alnum_upper(query)
-    compact_matches = [
-        name
-        for name in names
-        if query_compact and _alnum_upper(name) == query_compact
-    ]
-    if len(compact_matches) == 1:
-        return compact_matches[0]
-    return query
+    return match_symbol_name(query, names) or query
+
+
+def match_symbol_name(query: str, names: Iterable[str]) -> Optional[str]:
+    """The one name that a text means, without regard to case, or else to separators. None if several fit."""
+    names = {name for name in names if name}
+    for spelled in (str.casefold, _alnum_upper):
+        wanted = spelled(query)
+        found = [name for name in names if wanted and spelled(name) == wanted]
+        if len(found) == 1:
+            return found[0]
+    return None
 
 
 def resolve_public_symbol(

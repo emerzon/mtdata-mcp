@@ -35,7 +35,13 @@ from mtdata.utils.journal_costs import (
     account_charges,
     deal_net_pnl,
 )
-from mtdata.utils.mt5 import MT5ConnectionError, broker_now, broker_now_epoch
+from mtdata.utils.mt5 import (
+    MT5ConnectionError,
+    broker_now,
+    broker_now_epoch,
+    match_symbol_name,
+    resolve_broker_symbol_name,
+)
 from mtdata.utils.mt5_enums import (
     deal_entry_action,
     decode_mt5_enum_label,
@@ -327,6 +333,7 @@ class PastTrades:
     period: TradePeriod
     message: Optional[str] = None  # why there are none
     charges: Dict[str, float] = field(default_factory=dict)  # Commission, interest and so on of the whole account.
+    symbol: Optional[str] = None  # the name that the request means
 
 
 def read_past_trades(
@@ -342,9 +349,6 @@ def read_past_trades(
         gateway.ensure_connection()
     except MT5ConnectionError as exc:
         raise EndCall(build_error_payload(str(exc), code="mt5_connection_error", operation="trade_history")) from exc
-    symbol_error = validation._validate_trading_symbol(gateway, request.symbol)
-    if symbol_error is not None:
-        raise EndCall(symbol_error)
     selector = _ticket_selector(request)
     period = period or resolve_trade_period(request, default_days=default_days, by_ticket=selector is not None)
     windows = [period]
@@ -355,12 +359,32 @@ def read_past_trades(
             rows = _ask_terminal(gateway, request.history_kind, **selector)
         else:
             rows = _ask_terminal(gateway, request.history_kind, *period.epochs)
+        named = request.model_copy(update={"symbol": _symbol_name(request, rows, gateway)})
         read = _past_deals if request.history_kind == "deals" else _past_orders
-        frame = read(rows, request, gateway, period)
+        frame = read(rows, named, gateway, period)
         charges = {} if period.source == "ticket" or request.history_kind == "orders" else account_charges(rows)
         if frame is not None and frame["matches"].any():
-            return PastTrades(frame[frame["matches"]], frame[~frame["matches"]], period, charges=charges)
-    return PastTrades(None, None, period, _nothing_found(request, period), charges)
+            return PastTrades(
+                frame[frame["matches"]], frame[~frame["matches"]], period, charges=charges, symbol=named.symbol,
+            )
+    return PastTrades(None, None, period, _nothing_found(named, period), charges, named.symbol)
+
+
+def _symbol_name(request: TradeHistoryRequest, rows: List[Any], gateway: Any) -> Optional[str]:
+    """How the broker or the history writes the symbol. The history also has those that the broker no longer lists."""
+    if not request.symbol:
+        return None
+    names = {str(getattr(row, "symbol", None) or "") for row in rows}
+    if request.symbol in names:
+        return request.symbol
+    listed = resolve_broker_symbol_name(request.symbol, gateway=gateway)
+    error = validation._validate_trading_symbol(gateway, listed)
+    if error is None:
+        return listed
+    found = match_symbol_name(request.symbol, names)
+    if found is None:
+        raise EndCall({**error, "error": f"{error['error']} There are no {request.history_kind} of it in this period either."})
+    return found
 
 
 def _ticket_selector(request: TradeHistoryRequest) -> Optional[Dict[str, int]]:
@@ -445,7 +469,7 @@ def _frame_of(rows: List[Any], request: TradeHistoryRequest, gateway: Any) -> An
     keep = _has_ticket(frame, "position_id", request.position_ticket)
     if request.symbol:
         names = frame["symbol"] if "symbol" in frame.columns else [None] * len(frame)
-        keep &= pd.Series([str(name).upper() == request.symbol.upper() for name in names], index=frame.index)
+        keep &= pd.Series([name == request.symbol for name in names], index=frame.index)
     frame = frame[keep].reset_index(drop=True)
     if not len(frame):
         return None
@@ -677,13 +701,15 @@ def _answer(request: TradeHistoryRequest, gateway: Any) -> Dict[str, Any]:
             period = replace(period, start=state["from_dt"], end=state["to_dt"])
         past = read_past_trades(request, gateway=gateway, period=period)
         if past.message:
-            return {"message": past.message, "period": past.period}
-        if request.detail == "summary":
-            return {
-                "items": [], "total_count": len(past.rows), "period": past.period,
+            answer: Dict[str, Any] = {"message": past.message}
+        elif request.detail == "summary":
+            answer = {
+                "items": [], "total_count": len(past.rows),
                 "summary": _trade_history_period_summary(past.rows, history_kind=request.history_kind),
             }
-        return _page(past, request, state, gateway)
+        else:
+            answer = _page(past, request, state, gateway)
+        return {**answer, "period": past.period, "symbol": past.symbol}
     except EndCall as end:
         return end.answer
     except Exception as exc:
@@ -715,7 +741,7 @@ def _page(past: PastTrades, request: TradeHistoryRequest, state: Optional[Dict[s
     limit, ascending = _normalize_limit(request.limit), request.order == "asc"
     if state is not None or (limit and total > limit):
         if error := _trade_page_identity_error(frame, operation="trade_history"):
-            return error
+            raise EndCall(error)
     if not ascending:  # Undated rows stay last.
         frame = frame.assign(__milliseconds=frame["__milliseconds"].replace(_UNDATED, -1.0))
         frame = frame.sort_values(["__milliseconds", "__ticket"], ascending=False, kind="stable")
@@ -726,7 +752,7 @@ def _page(past: PastTrades, request: TradeHistoryRequest, state: Optional[Dict[s
     remaining = len(frame)
     frame = frame.head(limit) if limit else frame
     rows = _rows_of_page(frame, kind=request.history_kind, gateway=gateway)
-    page: Dict[str, Any] = {"items": rows, "period": period}
+    page: Dict[str, Any] = {"items": rows}
     future = [row["fill_time_future_seconds"] for row in rows if row.get("timestamp_anomaly") is True]
     if future:
         page.update(
