@@ -13,6 +13,7 @@ from mtdata.shared.output_contract import attach_success_guidance, build_paginat
 from mtdata.shared.runtime_metadata import attach_mt5_source
 
 from ..shared.schema import DetailLiteral, SymbolsText, TimeframeLiteral
+from ..utils.quote import compute_spread_metrics
 from ..utils.time import format_datetime_utc, present
 from ._mcp_instance import mcp
 from .tool_calling import call_tool_sync_structured
@@ -175,6 +176,8 @@ def compact_radar_row(row: Any) -> Optional[Dict[str, Any]]:
     if not symbol:
         return None
     compact: Dict[str, Any] = {"symbol": symbol}
+    if row.get("mid") is None:  # The short rows of market_scan leave it out.
+        row = {**row, "mid": compute_spread_metrics(row.get("bid"), row.get("ask"))["mid"]}
     bar_close = row.get("bar_close")
     if bar_close in (None, ""):
         bar_close = row.get("close")
