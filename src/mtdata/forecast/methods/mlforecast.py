@@ -20,7 +20,8 @@ from ..series_traits import season_in_use, wanders
 _LAGS = {"name": "lags", "type": "list", "description": "Past bars to learn from (default: the last 10, and the last season if the history shows one)."}
 _DIFFERENCES = {
     "name": "differences", "type": "int",
-    "description": "Learn from changes (1) or from the values themselves (0) (default: 1 for prices, 0 for returns).",
+    "description": "Learn from changes (1) or from the values themselves (0) (default: 1 for prices, 0 for returns, and "
+                   "for other targets 1 if their values stay away from the average over the horizon).",
 }
 _DEFAULT_MODEL = "sklearn.linear_model.Ridge"
 
@@ -121,16 +122,19 @@ def _lags(params: Dict[str, Any], season: int) -> List[int]:
     return [*range(1, 11), *([season] if season > 10 else [])]
 
 
-def _differences(params: Dict[str, Any], series: pd.Series) -> int:
+def _differences(params: Dict[str, Any], series: pd.Series, horizon: int, quantity: Any) -> int:
     """How often to take differences before a model sees the values.
 
     Trees only repeat averages of values that they have seen, so on prices they pull every
     forecast back to old levels. On past prices of 15 markets, LightGBM made 27% larger
-    errors than the last price, and 2% larger ones when it learned from changes.
+    errors than the last price, and 2% larger ones when it learned from changes. Volume and
+    the size of bars, however, come back to their average within some bars. There, changes made
+    11% and 42% larger errors 12 bars ahead, while values made 50% larger ones for an ATR.
     """
     given = params.get("differences")
     if given is None:
-        return int(wanders(series.to_numpy(dtype=float)))
+        known = {"price": 1, "return": 0}
+        return known[quantity] if quantity in known else int(wanders(series.to_numpy(dtype=float), horizon))
     count = exact_integer(given)
     if count not in (0, 1):
         raise ValueError("differences must be 0 or 1.")
@@ -142,7 +146,8 @@ def _settings_used(model: Any, params: Dict[str, Any]) -> Dict[str, Any]:
     internal_keys = {'symbol', 'timeframe', 'as_of', 'exog_used', 'exog_future'}
     used = {name: value for name, value in params.items() if name not in internal_keys}
     if (series := getattr(model, "ts", None)) is not None:
-        used |= {"lags": list(series.lags), "differences": int(bool(series.target_transforms))}
+        taken = [type(transform).__name__ == "Differences" for transform in series.target_transforms or ()]
+        used |= {"lags": list(series.lags), "differences": int(any(taken))}
     return used
 
 
@@ -200,7 +205,7 @@ class MLForecastMethod(ForecastMethod):
     ) -> TrainResult:
         try:
             from mlforecast import MLForecast
-            from mlforecast.target_transforms import Differences
+            from mlforecast.target_transforms import Differences, LocalStandardScaler
         except ImportError as ex:
             raise RuntimeError(f"Failed to import mlforecast: {ex}")
         from ..common import _create_training_dataframes
@@ -216,10 +221,11 @@ class MLForecastMethod(ForecastMethod):
 
         model = self._get_model(p)
         lags = _lags(p, season_in_use(p, series.values, seasonality))
-        differences = _differences(p, series)
-        mlf = MLForecast(
-            models=[model], freq=1, lags=lags, target_transforms=[Differences([1])] if differences else None,
-        )
+        differences = _differences(p, series, horizon, kwargs.get("quantity"))
+        # Settings such as the epsilon of SVR have the unit of the values. On changes of EURUSD, which are around
+        # 0.0001, SVR learned nothing and made three times the errors of the last price.
+        transforms = [*([Differences([1])] if differences else []), LocalStandardScaler()]
+        mlf = MLForecast(models=[model], freq=1, lags=lags, target_transforms=transforms)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             _mlforecast_fit(mlf, Y_df, X_df)

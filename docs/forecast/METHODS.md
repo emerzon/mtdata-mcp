@@ -229,7 +229,10 @@ mtdata-cli forecast_generate EURUSD --method analog --params "window_size=64"
 
 Models that learn how the next bar follows from the last 10 bars, and from the bars one season
 earlier if the history shows a season. For prices they learn from the changes, because a tree
-cannot forecast a price that it has never seen.
+cannot forecast a price that it has never seen. For volume and other targets that come back to their
+average within the horizon, they learn from the values. `differences=1` or `0` decides it yourself. What
+they learn is brought to the same size first, so settings such as the `epsilon` of SVR mean the same for
+EURUSD and for Bitcoin.
 
 | Method | Key params (default) | Notes |
 |--------|----------------------|-------|

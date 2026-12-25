@@ -24,7 +24,7 @@ def _install(monkeypatch, forecaster):
     """Stand in for the mlforecast package."""
     package, transforms = ModuleType("mlforecast"), ModuleType("mlforecast.target_transforms")
     package.MLForecast = forecaster
-    transforms.Differences = list
+    transforms.Differences, transforms.LocalStandardScaler = list, lambda: "scaled"
     monkeypatch.setitem(sys.modules, "mlforecast", package)
     monkeypatch.setitem(sys.modules, "mlforecast.target_transforms", transforms)
 
@@ -91,7 +91,7 @@ def test_mlforecast_forecast_with_default_lags_exog_and_internal_param_filter(mo
     assert out.params_used == {"custom": 7, "lags": list(range(1, 11)), "differences": 1}
     assert calls["init"]["freq"] == 1
     assert calls["init"]["lags"] == list(range(1, 11))
-    assert calls["init"]["target_transforms"] == [[1]]
+    assert calls["init"]["target_transforms"] == [[1], "scaled"]
     # MLForecast 1.x: historical exog are merged into the train frame
     assert list(calls["fit"]["df"].columns) == ["unique_id", "ds", "y", "x0"]
     assert calls["fit"]["df"]["x0"].tolist() == exog_used[:, 0].tolist()
@@ -402,6 +402,30 @@ def test_price_forecasts_start_at_the_last_price(method):
     levels = method().forecast(prices, 5, 24, {"differences": 0})
     if method is not mlm.GenericMLForecastMethod:
         assert (levels.forecast < 0.95 * prices.iloc[-1]).all()
+
+
+@pytest.mark.parametrize("quantity", ["price", "return"])
+def test_no_model_depends_on_the_unit_of_the_prices(quantity):
+    pytest.importorskip("mlforecast")
+    # SVR ignores errors below 0.1. It took all changes of EURUSD for nothing and ran away from the price.
+    prices = 1.1 * _walk() / 100
+    series = prices if quantity == "price" else np.log(prices).diff().dropna().reset_index(drop=True)
+    small, large = (
+        mlm.GenericMLForecastMethod().forecast(unit * series, 12, 24, {"model": "sklearn.svm.SVR"}, quantity=quantity).forecast
+        for unit in (1, 1e5)
+    )
+    np.testing.assert_allclose(small, large / 1e5, rtol=1e-6)
+    ends_at = small[-1] / prices.iloc[-1] - 1 if quantity == "price" else small.sum()
+    assert abs(ends_at) < 0.004
+
+
+@pytest.mark.parametrize("bars, changes", [(3, 1), (40, 0)])
+def test_other_targets_are_learned_from_changes_only_if_they_stay_away_from_their_average(bars, changes):
+    pytest.importorskip("mlforecast")
+    # An average over 14 bars, like the ATR, keeps its level for some bars, but not for forty.
+    smooth = pd.Series(np.random.default_rng(3).lognormal(0, 0.5, 600)).ewm(alpha=1 / 14).mean()
+    used = [mlm.MLFLightGBM().forecast(smooth, bars, 24, {}, quantity=name).params_used["differences"] for name in ("other", "price")]
+    assert used == [changes, 1]
 
 
 def test_returns_are_learned_as_they_are():

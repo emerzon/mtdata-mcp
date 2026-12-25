@@ -33,6 +33,13 @@ def test_prices_wander_and_returns_do_not():
     assert not wanders(np.full(50, 1.5))
 
 
+def test_an_average_wanders_only_for_some_bars():
+    average = pd.Series(np.random.default_rng(3).lognormal(0, 0.5, 1_000)).ewm(alpha=1 / 14).mean().to_numpy()
+    assert wanders(average) and wanders(average, 3) and not wanders(average, 40)
+    # A tenth of the history is the longest distance that it can tell something about.
+    assert wanders(_prices(), 500)
+
+
 @pytest.mark.parametrize(("timeframe", "season"), [
     ("M1", 1_440), ("M5", 288), ("M15", 96), ("M30", 48), ("H1", 24), ("H4", 6), ("D1", 5), ("W1", 52), ("MN1", 12), ("NOPE", 0),
 ])

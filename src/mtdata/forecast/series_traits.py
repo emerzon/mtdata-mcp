@@ -14,9 +14,15 @@ _LEAST_GAIN = 0.02
 _FEWEST_SEASONS = 3
 
 
-def wanders(values: np.ndarray) -> bool:
-    """Whether the values drift away like prices, instead of scattering around an average like returns."""
-    return len(values) > 1 and bool(np.mean(np.abs(np.diff(values))) < np.mean(np.abs(values - np.mean(values))))
+def wanders(values: np.ndarray, bars: int = 1) -> bool:
+    """Whether a value stays near the one before it like prices, instead of scattering around an average like returns.
+
+    With ``bars``, whether it still does so many bars later. A tenth of the history can answer that at most.
+    """
+    if len(values) < 2:
+        return False
+    bars = max(1, min(bars, len(values) // 10))
+    return bool(np.mean(np.abs(values[bars:] - values[:-bars])) < np.mean(np.abs(values - np.mean(values))))
 
 
 def _bars_until_same_time(observed_times: Any, *, weekday: bool) -> int:
