@@ -11,7 +11,8 @@ def assumed_quotes(entry: dict[str, Any], direction: str) -> tuple[float, float]
     order = BarrierEntry.model_validate(entry)
     if order.type != "hypothetical" and order.type.startswith("buy") != (direction == "long"):
         raise ValueError("Pending order side disagrees with direction.")
-    exit_price = order.price + (-order.spread if direction == "long" else order.spread)
+    spread = order.spread or 0.0
+    exit_price = order.price + (-spread if direction == "long" else spread)
     if exit_price <= 0:
         raise ValueError("Spread exceeds assumed entry.")
     return order.price, exit_price
@@ -30,14 +31,15 @@ def pending_paths(
     buy = order.type.startswith("buy")
     up = order.type in {"sell_limit", "buy_stop"}
     side = 1 if up else -1
-    quote = bid + (order.spread if buy else 0.0)
+    spread = (order.spread or 0.0) if buy else 0.0
+    quote = bid + spread
     if side * (order.price - quote) <= 0:
         raise ValueError("Pending entry must be beyond the starting entry-side quote.")
     cancel = order.invalidation_price
     if cancel is not None and side * (cancel - quote) >= 0:
         raise ValueError("Invalidation must lie on the opposite side of the starting quote.")
     expiry = order.expiry_bars
-    quotes = closes[:, :expiry] * bid + (order.spread if buy else 0.0)
+    quotes = closes[:, :expiry] * bid + spread
     hits = side * (quotes - order.price) >= 0
     cancellations = side * (quotes - cancel) <= 0 if cancel is not None else np.zeros_like(hits)
     first = np.where(hits.any(axis=1), hits.argmax(axis=1), expiry)

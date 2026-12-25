@@ -11,6 +11,7 @@ from mtdata.forecast.barriers_probabilities import (
     forecast_barrier_hit_probabilities,
 )
 from mtdata.forecast.requests import (
+    BarrierEntry,
     ForecastBarrierOptimizeRequest,
     ForecastBarrierProbRequest,
 )
@@ -46,6 +47,17 @@ def _search(**request):
         ForecastBarrierOptimizeRequest(symbol="EURUSD", **request),
         parse_kv_or_json=lambda value: value or {}, barrier_optimize_impl=forecast_barrier_optimize,
     )
+
+
+@pytest.mark.parametrize("tool", [_pair, _search])
+def test_a_client_that_fills_in_all_fields_still_gets_the_present_spread(tool):
+    """The published default was 0, which is a spread of its own: that of an order that costs nothing."""
+    order = {"type": "buy_limit", "price": 1.099, "expiry_bars": 4}
+    fields = {name: field.default for name, field in BarrierEntry.model_fields.items()}
+
+    answer = tool(entry={**fields, **order})
+
+    assert answer["entry"] == {**order, "spread": pytest.approx(0.0001)}
 
 
 def _lines(answer):

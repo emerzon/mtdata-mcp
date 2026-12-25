@@ -742,7 +742,7 @@ class BarrierEntry(BaseModel):
     model_config = ConfigDict(extra="forbid")
     type: Literal["hypothetical", "buy_limit", "sell_limit", "buy_stop", "sell_stop"] = "hypothetical"
     price: FiniteFloat = Field(gt=0)
-    spread: FiniteFloat = Field(default=0, ge=0, description=(
+    spread: Optional[FiniteFloat] = Field(default=None, ge=0, description=(
         "Bid/ask spread in price units. Without it, a waiting order pays that of the present quote."
     ))
     expiry_bars: int = Field(0, ge=0, le=MAX_FORECAST_HORIZON)
