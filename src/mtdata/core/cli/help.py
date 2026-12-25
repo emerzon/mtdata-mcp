@@ -58,7 +58,7 @@ EXAMPLES: Dict[str, Tuple[str, ...]] = {
     "options_expirations": ("AAPL",),
     "options_heston_calibrate": ("AAPL",),
     "outliers_detect": ("EURUSD --method mad", "EURUSD --method zscore --threshold 3"),
-    "patterns_detect": ("BTCUSD --timeframe H1 --mode candlestick", "BTCUSD --timeframe H1 --mode fractal --lookback 300"),
+    "patterns_detect": ("BTCUSD --timeframe H1 --mode classic", "BTCUSD --mode all"),
     "pivot_compute_points": ("BTCUSD --timeframe D1",),
     "portfolio_risk_decompose": ("--method bootstrap_historical", "--method filtered_historical --lookback 1000"),
     "regime_detect": ("BTCUSD --timeframe H1 --method hmm", "BTCUSD --timeframe H1 --method hmm --detail full"),

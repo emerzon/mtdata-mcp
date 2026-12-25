@@ -81,7 +81,7 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Show only the zones above the price (or resistance) or below it (or support)."
     ),
     ("patterns_detect", "include_completed"): (
-        "List breaks of any age, and single trend lines at any distance. By default a break is listed for 5 "
+        "List older breaks, too, and single trend lines at any distance. By default a break is listed for 5 "
         "bars, and a line while the price is within 2 ATR of it. hidden_patterns counts the others."
     ),
     ("patterns_detect", "top_k"): (
