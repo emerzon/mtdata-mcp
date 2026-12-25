@@ -275,13 +275,10 @@ def test_a_waiting_order_of_another_symbol_is_not_cancelled(broker):
     assert not broker.sent
 
 
-@pytest.mark.parametrize("comment, changed", [("time is over", False), ("a comment that is much too long", True)])
-def test_a_comment_that_has_to_be_shortened_is_shown(broker, comment, changed):
-    ticket = broker.open(BUY, 0.1)
-    for answer in (close(ticket=ticket, comment=comment, dry_run=True), close(ticket=ticket, comment=comment)):
-        assert ("comment_changed" in codes(answer)) is changed
-    assert broker.deals[-1].comment == comment[:24]
-    assert "comment_has_no_effect" in codes(close(ticket=waiting(broker), target="pending", comment="x", dry_run=True))
+def test_a_cancel_stores_no_comment(broker):
+    ticket = waiting(broker)
+    for dry_run in (True, False):
+        assert codes(close(ticket=ticket, target="pending", comment="x", dry_run=dry_run)) == ["comment_has_no_effect"]
 
 
 # --- lists that change or make no sense

@@ -386,11 +386,6 @@ def test_run_trade_get_open_logs_finish_event(caplog) -> None:
             gateway=gateway,
             format_time_minimal=lambda ts: f"t{int(ts)}",
             normalize_limit=lambda value: value,
-            comment_row_metadata=lambda comment: {
-                "comment_visible_length": len(comment or ""),
-                "comment_max_length": 31,
-                "comment_may_be_truncated": False,
-            },
         )
 
     assert isinstance(out, list)
@@ -445,7 +440,6 @@ def test_run_trade_get_open_filters_by_magic() -> None:
         gateway=gateway,
         format_time_minimal=lambda ts: f"t{int(ts)}",
         normalize_limit=lambda value: value,
-        comment_row_metadata=lambda comment: {},
     )
 
     assert [row["ticket"] for row in out] == [2]
@@ -512,7 +506,6 @@ def test_run_trade_get_open_filters_losses_and_orders_by_close_priority() -> Non
         gateway=gateway,
         format_time_minimal=lambda ts: f"t{int(ts)}",
         normalize_limit=lambda value: value,
-        comment_row_metadata=lambda comment: {},
     )
 
     assert [row["ticket"] for row in out] == [2, 3]
@@ -563,11 +556,6 @@ def test_run_trade_get_pending_logs_finish_event(caplog) -> None:
             gateway=gateway,
             format_time_minimal=lambda ts: f"t{int(ts)}",
             normalize_limit=lambda value: value,
-            comment_row_metadata=lambda comment: {
-                "comment_visible_length": len(comment or ""),
-                "comment_max_length": 31,
-                "comment_may_be_truncated": False,
-            },
         )
 
     assert isinstance(out, list)
@@ -612,11 +600,6 @@ def test_run_trade_get_open_walks_pages_with_cursor() -> None:
         gateway=gateway,
         format_time_minimal=lambda ts: f"t{int(ts)}",
         normalize_limit=lambda value: value,
-        comment_row_metadata=lambda comment: {
-            "comment_visible_length": len(comment or ""),
-            "comment_max_length": 31,
-            "comment_may_be_truncated": False,
-        },
     )
 
     first = run_trade_get_open(TradeGetOpenRequest(limit=2), **kwargs)
@@ -684,11 +667,6 @@ def test_run_trade_get_pending_walks_pages_with_cursor() -> None:
         gateway=gateway,
         format_time_minimal=lambda ts: f"t{int(ts)}",
         normalize_limit=lambda value: value,
-        comment_row_metadata=lambda comment: {
-            "comment_visible_length": len(comment or ""),
-            "comment_max_length": 31,
-            "comment_may_be_truncated": False,
-        },
     )
 
     first = run_trade_get_pending(TradeGetPendingRequest(limit=2), **kwargs)
@@ -756,11 +734,6 @@ def test_run_trade_get_pending_uses_snake_case_columns() -> None:
         gateway=gateway,
         format_time_minimal=lambda ts: f"t{int(ts)}",
         normalize_limit=lambda value: value,
-        comment_row_metadata=lambda comment: {
-            "comment_visible_length": len(comment or ""),
-            "comment_max_length": 31,
-            "comment_may_be_truncated": False,
-        },
     )
 
     assert out[0]["ticket"] == 31
@@ -827,7 +800,6 @@ def test_run_trade_get_pending_filters_by_magic() -> None:
         gateway=gateway,
         format_time_minimal=lambda ts: f"t{int(ts)}",
         normalize_limit=lambda value: value,
-        comment_row_metadata=lambda comment: {},
     )
 
     assert [row["ticket"] for row in out] == [32]
@@ -873,11 +845,6 @@ def test_run_trade_get_pending_falls_back_to_volume_initial() -> None:
         gateway=gateway,
         format_time_minimal=lambda ts: f"t{int(ts)}",
         normalize_limit=lambda value: value,
-        comment_row_metadata=lambda comment: {
-            "comment_visible_length": len(comment or ""),
-            "comment_max_length": 31,
-            "comment_may_be_truncated": False,
-        },
     )
 
     assert out[0]["ticket"] == 22

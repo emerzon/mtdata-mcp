@@ -109,7 +109,8 @@ def trade_modify(request: TradeModifyRequest) -> dict:
       lost up to it, from the present price or from the entry of a pending order, and
       `result_at_stop` what a position brings there, from the price at which it was opened.
     - `verification_status` is verified once the terminal shows the new values.
-    - MT5 cannot retag an existing ticket; set the comment when placing or closing instead.
+    - The comment of a ticket cannot be changed here. trade_close with `volume` and `comment` gives the
+      rest of a position a new one.
     - Configured trade guardrails can block changes that raise the risk.
     - With an idempotency_key, a repeated request does not act twice.
     - Responses include a correlation_id shared with execution logs.
@@ -154,7 +155,8 @@ def trade_close(request: TradeCloseRequest) -> dict:
       if nothing in the scope is left. It takes no ticket.
     - A live call without a ticket needs `confirm_close_all=true`.
     - Without `magic`, trades of other programs in the scope are closed, too. `by_magic` lists them.
-    - `volume` closes a part of one position, given by its ticket.
+    - `volume` closes a part of one position, given by its ticket. The rest keeps its comment, or gets
+      `comment` if you give one.
     - The age of the quote does not stop a close. A preview is blocked while the market is closed.
     - With an `idempotency_key`, a repeated request does not act twice.
     - Responses include a correlation_id shared with execution logs.

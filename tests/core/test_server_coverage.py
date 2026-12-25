@@ -612,8 +612,8 @@ class TestRecordingToolDecorator:
                     "order_status": "working",
                     "order": 4384151941,
                     "requested_price": 0.8634,
-                    "comment_sanitization": {"requested": "x", "applied": "x"},
-                    "warnings": ["Comment sanitized for broker compatibility: 'x'"],
+                    "sl_tp_result": {"status": "applied"},
+                    "warnings": ["The comment was sent as 'x'."],
                 }
 
             dec(trade_place)
@@ -622,8 +622,8 @@ class TestRecordingToolDecorator:
             assert "order_status: working" in result
             assert "order: 4384151941" in result
             assert "requested_price: 0.8634" in result
-            assert "comment_sanitization:" in result
-            assert any("Comment sanitized for broker compatibility" in line for line in result)
+            assert "sl_tp_result.status: applied" in result
+            assert any("The comment was sent as 'x'." in line for line in result)
         finally:
             tools._ORIG_TOOL_DECORATOR = original
 

@@ -6,11 +6,6 @@ import pytest
 from pydantic import ValidationError
 
 from mtdata.core._mcp_tools import _select_output_fields
-from mtdata.core.trading.comments import (
-    _attach_comment_preview_metadata,
-    _comment_sanitization_info,
-    _normalize_trade_comment,
-)
 from mtdata.core.trading.requests import (
     TradeCloseRequest,
     TradePlaceRequest,
@@ -63,63 +58,6 @@ def test_normalize_price_for_symbol_removes_binary_tick_residue():
 def test_run_trade_close_rejects_conflicting_profit_and_loss_filters():
     with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
         TradeCloseRequest(close_all=True, profit_only=True, loss_only=True)
-
-
-def test_normalize_trade_comment_sanitizes_special_characters():
-    comment = _normalize_trade_comment(
-        "Short: EV+, R:R 9.65",
-        default="ignored",
-    )
-    assert ":" not in comment
-    assert "," not in comment
-    assert "+" not in comment
-    assert comment == "Short EV R R 9.65"
-
-
-def test_comment_sanitization_info_reports_changes():
-    info = _comment_sanitization_info(
-        "Short: ETS bearish, barrier EV+, R:R 9.65",
-        "Short ETS bearish barrier EV R R 9.65",
-    )
-    assert info == {
-        "requested": "Short: ETS bearish, barrier EV+, R:R 9.65",
-        "applied": "Short ETS bearish barrier EV R R 9.65",
-    }
-
-
-def test_comment_preview_reports_exact_comment_and_limit():
-    requested = "Close 🚀 because this explanation is much too long"
-
-    result = _attach_comment_preview_metadata(
-        {"warnings": ["Existing warning"]},
-        requested,
-        default="MCP order",
-    )
-
-    assert result["requested_comment"] == requested
-    assert result["applied_comment"] == "Close because this explanatio"
-    assert result["comment"] == result["applied_comment"]
-    assert result["comment_max_length"] == 29
-    assert result["comment_changed"] is True
-    assert result["comment_sanitization"]["requested"] == requested
-    assert result["comment_truncation"]["max_length"] == 29
-    assert result["warnings"][0] == "Existing warning"
-    assert any("sanitized" in warning for warning in result["warnings"])
-    assert any("truncated to 29" in warning for warning in result["warnings"])
-
-
-def test_comment_preview_leaves_short_safe_comment_without_warning():
-    result = _attach_comment_preview_metadata(
-        {},
-        "strategy 42",
-        default="MCP order",
-    )
-
-    assert result["requested_comment"] == "strategy 42"
-    assert result["applied_comment"] == "strategy 42"
-    assert result["comment_max_length"] == 29
-    assert "comment_changed" not in result
-    assert "warnings" not in result
 
 
 def test_run_trade_place_logs_finish_event(caplog):

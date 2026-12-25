@@ -211,6 +211,20 @@ def parts(lots: float, info: Any) -> int:
     return count
 
 
+def comment_to_send(comment: Optional[str], position: Any, lots: float) -> str:
+    """The comment of an order that closes ``lots`` of a position. Without one from the user, what stays open keeps its own."""
+    if lots < validation._safe_float_attr(position, "volume") - _TINY and not str(comment or "").strip():
+        return comments.fit_comment(str(getattr(position, "comment", None) or ""))
+    return comments._normalize_trade_comment(comment, default="mtdata close")
+
+
+def new_comment_warning(ticket: int, old: str, new: str) -> str:
+    return (
+        f"What stays open of position {ticket} gets the comment '{new}' instead of '{old}', because MetaTrader gives it that "
+        "of the closing order."
+    )
+
+
 def closed_market_problem(symbol: str) -> Optional[Dict[str, Any]]:
     """Only previews are blocked while the market is closed. The broker knows its hours best, so live closes go out."""
     closure = time.market_closure(symbol, broker_now())
@@ -451,7 +465,7 @@ def _send_close(
         "action": mt5.TRADE_ACTION_DEAL, "position": position.ticket, "symbol": position.symbol, "volume": lots,
         "type": validation._safe_int_attr(mt5, f"ORDER_TYPE_{plan.side}", 0 if plan.side == "BUY" else 1),
         "deviation": points,
-        "comment": comments._normalize_close_trade_comment(comment),
+        "comment": comment_to_send(comment, position, lots),
         "type_time": mt5.ORDER_TIME_GTC, "type_filling": validation._candidate_fill_modes(mt5, info)[0],
     }
     if quote.price is not None:
@@ -537,20 +551,25 @@ def _look_at_positions(mt5: Any, targets: List[Target]) -> None:
         if wait:
             _stdlib_time.sleep(wait)
         try:
-            listed = {row.ticket: row.volume for row in read_open(mt5, "positions", purpose="tell what is still open")}
+            listed = {row.ticket: row for row in read_open(mt5, "positions", purpose="tell what is still open")}
         except BookUnavailable:
             listed = None
         numbered = any(target.orders or target.deal_numbers for target in sent)
         deals = recent_deals(mt5, min(target.sent_at for target in sent)) if numbered else []
         for target in sent:
-            target.left = None if listed is None else round(listed.get(target.row.ticket, 0.0), 8)
+            rest = (listed or {}).get(target.row.ticket)
+            target.left = None if listed is None else round(rest.volume, 8) if rest else 0.0
             target.deals = [deal for deal in deals if deal.order in target.orders or deal.ticket in target.deal_numbers]
         if all(_is_settled(target) for target in sent):
             break
     for target in targets:
-        if target.sent_at is None and listed is not None and target.row.ticket not in listed:
+        rest = (listed or {}).get(target.row.ticket)
+        if target.sent_at is None and listed is not None and rest is None:
             target.gone = True
         _judge_position(target)
+        if rest and target.closed and rest.comment != target.row.comment:
+            text = new_comment_warning(target.row.ticket, target.row.comment, rest.comment)
+            target.warn("position_comment_changed", text)
 
 
 def _dealt(target: Target) -> float:

@@ -39,14 +39,14 @@ _TRADE_QUERY_MAX_LIMIT = 500
 
 
 def run_trade_get_open(
-    request: TradeGetOpenRequest, *, gateway: Any, format_time_minimal: Any, normalize_limit: Any, comment_row_metadata: Any,
+    request: TradeGetOpenRequest, *, gateway: Any, format_time_minimal: Any, normalize_limit: Any,
 ) -> Any:
     """The open positions in the order in which they were opened, or by close_priority."""
     return run_logged_operation(
         logger, operation="trade_get_open", symbol=request.symbol, ticket=request.ticket, limit=request.limit,
         func=lambda: _run_trade_query_impl(
             request=request, gateway=gateway, format_time_minimal=format_time_minimal, normalize_limit=normalize_limit,
-            comment_row_metadata=comment_row_metadata, snapshot="positions", fetch_rows=gateway.positions_get,
+            snapshot="positions", fetch_rows=gateway.positions_get,
             no_ticket_message=lambda ticket: f"No position found with ID {ticket}",
             no_symbol_message=lambda symbol: f"No open positions for {symbol}",
             no_rows_message="No open positions", time_source_fields=("time",), build_output=_build_trade_get_open_output,
@@ -56,14 +56,13 @@ def run_trade_get_open(
 
 def run_trade_get_pending(
     request: TradeGetPendingRequest, *, gateway: Any, format_time_minimal: Any, normalize_limit: Any,
-    comment_row_metadata: Any,
 ) -> Any:
     """The pending orders in the order in which they were placed."""
     return run_logged_operation(
         logger, operation="trade_get_pending", symbol=request.symbol, ticket=request.ticket, limit=request.limit,
         func=lambda: _run_trade_query_impl(
             request=request, gateway=gateway, format_time_minimal=format_time_minimal, normalize_limit=normalize_limit,
-            comment_row_metadata=comment_row_metadata, snapshot="orders", fetch_rows=gateway.orders_get,
+            snapshot="orders", fetch_rows=gateway.orders_get,
             no_ticket_message=lambda ticket: f"No pending order found with ID {ticket}",
             no_symbol_message=lambda symbol: f"No pending orders for {symbol}",
             no_rows_message="No pending orders", time_source_fields=("time_setup", "time"),
@@ -346,27 +345,6 @@ def _build_trade_time_columns(
     )
 
 
-def _append_trade_comment_metadata(
-    out_df: Any,
-    *,
-    comment_series: Any,
-    comment_row_metadata: Any,
-) -> None:
-    comment_lengths: List[Any] = []
-    comment_limits: List[Any] = []
-    comment_truncation: List[Any] = []
-    for comment_value in comment_series.reindex(out_df.index).tolist():
-        metadata = comment_row_metadata(comment_value)
-        if not isinstance(metadata, dict):
-            metadata = {}
-        comment_lengths.append(metadata.get("comment_visible_length"))
-        comment_limits.append(metadata.get("comment_max_length"))
-        comment_truncation.append(metadata.get("comment_may_be_truncated"))
-    out_df["comment_visible_length"] = comment_lengths
-    out_df["comment_max_length"] = comment_limits
-    out_df["comment_may_be_truncated"] = comment_truncation
-
-
 def protection_summary(positions: List[Dict[str, Any]]) -> Dict[str, int]:
     """How many positions have no stop loss or no take profit."""
     bare = [(positive_quote_value(row.get("sl")) is None, positive_quote_value(row.get("tp")) is None) for row in positions]
@@ -566,7 +544,6 @@ def _run_trade_query_impl(
     gateway: Any,
     format_time_minimal: Any,
     normalize_limit: Any,
-    comment_row_metadata: Any,
     snapshot: str,
     fetch_rows: Any,
     no_ticket_message: Any,
@@ -658,7 +635,6 @@ def _run_trade_query_impl(
             pd_module=pd_module,
             fmt_time=format_time_minimal,
         )
-        comment_series = _pick_trade_series(df, pd_module, "comment")
         out_df = build_output(
             df=df, gateway=gateway, time_txt=time_txt, pd_module=pd_module, fmt_time=format_time_minimal,
         )
@@ -672,13 +648,6 @@ def _run_trade_query_impl(
                 out_df.index, key=lambda idx: _trade_query_row_key(time_utc.at[idx], out_df.at[idx, "ticket"]),
             )
         out_df = out_df.loc[ordered]
-        detail = str(getattr(request, "detail", "compact") or "compact").strip().lower()
-        if detail == "full":
-            _append_trade_comment_metadata(
-                out_df,
-                comment_series=comment_series,
-                comment_row_metadata=comment_row_metadata,
-            )
         total_count = len(out_df)
         limit_value = normalize_limit(request.limit)
         if limit_value is not None:

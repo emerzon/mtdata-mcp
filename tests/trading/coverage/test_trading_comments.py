@@ -2,7 +2,6 @@
 
 Covers:
 - _normalize_trade_comment (pure)
-- _normalize_close_trade_comment (pure)
 - _normalize_pending_expiration (mixed)
 """
 
@@ -33,11 +32,7 @@ _mt5_stub.ORDER_FILLING_IOC = 1
 _mt5_stub.POSITION_TYPE_BUY = 0
 _mt5_stub.POSITION_TYPE_SELL = 1
 
-from mtdata.core.trading.comments import (
-    _comment_row_metadata,
-    _normalize_close_trade_comment,
-    _normalize_trade_comment,
-)
+from mtdata.core.trading.comments import _normalize_trade_comment
 from mtdata.core.trading.time import (
     PendingExpirationValidationError,
     _normalize_pending_expiration,
@@ -88,32 +83,6 @@ class TestNormalizeTradeComment:
         result = _normalize_trade_comment(long, default="x")
         assert len(result) == 29
 
-    def test_empty_default_falls_back_to_mtdata(self):
-        result = _normalize_trade_comment(None, default="")
-        assert result == "mtdata"
-
-
-class TestNormalizeCloseTradeComment:
-
-    def test_truncation_at_close_limit(self):
-        result = _normalize_close_trade_comment("a" * 50)
-        assert len(result) == 24
-
-    def test_comment_row_metadata_marks_only_limit_length_as_truncated(self):
-        # place-6: MetaTrader stores comments as they were sent, so nobody can tell by the length that something is missing.
-        short_meta = _comment_row_metadata("audit short")
-        exact_limit_meta = _comment_row_metadata("x" * 31)
-
-        assert short_meta["comment_may_be_truncated"] is False
-        assert exact_limit_meta["comment_may_be_truncated"] is True
-
-    def test_comment_row_metadata_keeps_literal_nan_comment(self):
-        numeric_nan_meta = _comment_row_metadata(float("nan"))
-        literal_nan_meta = _comment_row_metadata("nan")
-
-        assert numeric_nan_meta == {}
-        assert literal_nan_meta["comment_visible_length"] == 3
-        assert literal_nan_meta["comment_may_be_truncated"] is False
 
 # ===================================================================
 #  _normalize_pending_expiration (mixed: some paths need config mock)

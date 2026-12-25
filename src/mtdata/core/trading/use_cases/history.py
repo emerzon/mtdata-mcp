@@ -9,7 +9,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from mtdata.core.trading import comments, validation
+from mtdata.core.trading import validation
 from mtdata.core.trading.book import BookUnavailable, EndCall
 from mtdata.core.trading.common import TradePeriod, resolve_trade_period
 from mtdata.core.trading.requests import TradeHistoryRequest
@@ -816,5 +816,4 @@ def _rows_of_page(frame: Any, *, kind: str, gateway: Any) -> List[Dict[str, Any]
         if position is not None:
             row["position_ticket"] = position
         _attach_history_price_currency(row, history_kind=kind, gateway=gateway, cache=currencies)
-        row.update(comments._comment_row_metadata(row.get("comment")))
     return records

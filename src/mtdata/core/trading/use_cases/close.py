@@ -139,7 +139,7 @@ def _preview(
     if request.ticket is None and everything and not request.confirm_close_all:
         answer["required_confirmation"] = _CONFIRM
     _warn_of_others(notes, request, everything)
-    _note_comment(notes, request, full)
+    _note_comment(notes, request, found.get("positions", []), full)
     if everything:
         said = {"blockers": [], "message": "Nothing was sent."}
     else:
@@ -183,6 +183,11 @@ def _position_row(
     }
     if request.volume is not None:
         out["position_volume_left"] = round(held - lots, 8)
+        comment = closing.comment_to_send(request.comment, row, lots)
+        if 0 < lots < held and comment != row.comment:
+            _add_warning(
+                notes, "position_comment_changed", closing.new_comment_warning(row.ticket, row.comment, comment),
+            )
     needed = closing.parts(lots, info)
     if needed > 1:
         out["orders_needed"] = needed
@@ -240,16 +245,15 @@ def _warn_of_others(notes: Dict[str, Any], request: TradeCloseRequest, rows: Lis
     ))
 
 
-def _note_comment(notes: Dict[str, Any], request: TradeCloseRequest, full: bool) -> None:
-    """Say how the comment of the closing deal reads if it is not the one that was asked for."""
-    asked = str(request.comment or "").strip()
-    if asked and request.target == "pending":
+def _note_comment(notes: Dict[str, Any], request: TradeCloseRequest, positions: List[Any], full: bool) -> None:
+    """Say how the comment of the closing deals reads if it is not the one that was asked for."""
+    if request.target == "pending" and str(request.comment or "").strip():
         _add_warning(notes, "comment_has_no_effect", "MetaTrader stores no comment when an order is cancelled.")
-    if request.target == "pending":
+    if not positions:
         return
-    applied = comments._normalize_close_trade_comment(request.comment)
-    if asked and asked != applied:
-        _add_warning(notes, "comment_changed", f"The comment of the close reads '{applied}'.")
+    applied = closing.comment_to_send(request.comment, positions[0], request.volume or math.inf)
+    if change := comments.comment_change(request.comment, applied):
+        _add_warning(notes, "comment_changed", change)
     if full:
         notes["applied_comment"] = applied
 
@@ -272,7 +276,7 @@ def _live(mt5: Any, request: TradeCloseRequest, scope: Scope, history: Optional[
         return {"success": True, "no_action": True, "message": _nothing_matches([kind])}
     targets = _act(mt5, kind, rows, request, scope, run)
     _warn_of_others(notes, request, rows)
-    _note_comment(notes, request, full)
+    _note_comment(notes, request, rows if kind == "positions" else [], full)
     if request.ticket is not None:
         answer = _one(mt5, targets[0], kind, full)
     else:
@@ -501,7 +505,7 @@ def _flatten(mt5: Any, request: TradeCloseRequest, scope: Scope, run: Run, full:
     answer.update(_net_pnl(shown["positions"]))
     answer.update({_LEGS[kind]: rows for kind, rows in shown.items() if rows})
     _warn_of_others(answer, request, [target.row for target in everything])
-    _note_comment(answer, request, full)
+    _note_comment(answer, request, [target.row for target in acted["positions"]], full)
     for target in everything:
         for warning in target.warnings:
             _add_warning(answer, warning["code"], warning["message"])

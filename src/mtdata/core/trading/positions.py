@@ -23,7 +23,7 @@ from ...utils.quote import positive_quote_value
 from ...utils.time import format_datetime_utc, format_epoch_utc
 from ...utils.utils import _normalize_limit
 from .._mcp_instance import mcp
-from . import comments, validation
+from . import validation
 from .common import resolve_trade_period, resolve_trade_quote_context
 from .gateway import create_trading_gateway, resolve_trading_symbol_request
 from .requests import TradeGetOpenRequest, TradeGetPendingRequest
@@ -581,7 +581,6 @@ _TRADE_HISTORY_COMPACT_DEAL_FIELDS = (
     "net_pnl",
     "invalid_money_fields",
     "comment",
-    "comment_truncated",
     "exit_trigger",
     "exit_trigger_price",
     "timestamp_anomaly",
@@ -744,8 +743,6 @@ def _compact_trade_history_row(
             compact["position_side"] = position_side
         if action is not None and position_side is not None:
             compact["position_action"] = f"{action}_{position_side}"
-        if compact.get("comment_may_be_truncated") is True:
-            compact["comment_truncated"] = True
         compact["net_pnl"] = _trade_history_deal_net_pnl(row, money_digits)
         own, compact["magic"] = compact.pop("deal_magic", None), compact.get("attributed_magic", compact.get("magic"))
         if own != compact["magic"]:
@@ -811,11 +808,6 @@ def _full_trade_history_row(
         for key, value in rounded.items()
         if key not in consumed
         and key not in _TRADE_HISTORY_ROW_METADATA_FIELDS
-        and key not in {
-            "comment_visible_length",
-            "comment_max_length",
-            "comment_may_be_truncated",
-        }
         and value is not None
         and not (isinstance(value, str) and not value.strip())
     }
@@ -1047,7 +1039,6 @@ def trade_get_open(
             gateway=gateway,
             format_time_minimal=format_epoch_utc,
             normalize_limit=_normalize_limit,
-            comment_row_metadata=comments._comment_row_metadata,
         )
         account_currency = account_currency_from_gateway(gateway)
         out = _normalize_trade_read_output(
@@ -1109,7 +1100,6 @@ def trade_get_pending(
                 gateway=gateway,
                 format_time_minimal=format_epoch_utc,
                 normalize_limit=_normalize_limit,
-                comment_row_metadata=comments._comment_row_metadata,
             ),
             request=resolved_request,
             kind="pending_orders",

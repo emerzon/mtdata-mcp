@@ -310,11 +310,13 @@ def test_an_order_without_protection_says_so_in_codes(monkeypatch):
     assert [warning["code"] for warning in answer["warnings"]] == ["guardrails_not_configured"]
 
 
-def test_a_warning_without_a_code_of_its_own_gets_none():
-    answer = json_answer("trade_place", **CANDIDATE, order_type="BUY", volume=0.1, comment="a: b", detail="standard")
+def test_a_warning_without_a_code_of_its_own_gets_none(terminal):
+    long_ago = int(terminal.opened) - 30 * 86_400
+    terminal.positions = [row._replace(time=long_ago, time_msc=long_ago * 1000) for row in terminal.positions]
 
-    assert answer["warnings"][0]["message"].startswith("Comment will be sanitized")
-    assert all("code" not in warning for warning in answer["warnings"])
+    (warning,) = json_answer("trade_history")["warnings"]
+
+    assert warning["message"].startswith("The default 7-day history window") and "code" not in warning
 
 
 @pytest.mark.parametrize("detail", ["compact", "full"])

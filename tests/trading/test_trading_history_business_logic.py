@@ -602,7 +602,6 @@ def test_trade_history_compact_omits_parallel_normalized_rows() -> None:
                 "price": 1.2345,
                 "profit": -1.0,
                 "position_id": 33,
-                "comment_visible_length": 8,
             }
         ],
         request=TradeHistoryRequest(history_kind="deals"),
@@ -1355,42 +1354,6 @@ def test_trade_history_rejects_invalid_side_filter() -> None:
         match="side must be BUY, SELL, LONG, or SHORT",
     ):
         TradeHistoryRequest(history_kind="deals", side="flat", detail="full")
-
-
-def test_trade_history_compact_hides_comment_limit_metadata() -> None:
-    mt5, prev = _install_mock_mt5()
-    Deal = namedtuple("Deal", ["ticket", "time", "symbol", "comment"])
-    mt5.history_deals_get.return_value = [
-        Deal(ticket=1, time=1700000000, symbol="BTCUSD", comment="audit short"),
-    ]
-
-    out = trade_history(history_kind="deals", symbol="BTCUSD", __cli_raw=True)
-    if prev is not None:
-        sys.modules["MetaTrader5"] = prev
-
-    row = out["items"][0]
-    assert row["comment"] == "audit short"
-    assert "comment_max_length" not in row
-    assert "comment_visible_length" not in row
-    assert "comment_may_be_truncated" not in row
-
-
-def test_trade_history_compact_flags_possibly_truncated_comment() -> None:
-    mt5, prev = _install_mock_mt5()
-    Deal = namedtuple("Deal", ["ticket", "time", "symbol", "comment"])
-    mt5.history_deals_get.return_value = [
-        Deal(ticket=1, time=1700000000, symbol="BTCUSD", comment="x" * 31),
-    ]
-
-    out = trade_history(history_kind="deals", symbol="BTCUSD", __cli_raw=True)
-    if prev is not None:
-        sys.modules["MetaTrader5"] = prev
-
-    row = out["items"][0]
-    assert row["comment"] == "x" * 31
-    assert row["comment_truncated"] is True
-    assert "comment_max_length" not in row
-    assert "comment_may_be_truncated" not in row
 
 
 def test_trade_history_empty_deals_message_includes_orders_hint() -> None:

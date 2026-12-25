@@ -738,7 +738,6 @@ _DECLARED_OUTPUT_PATHS = {
             "fee",
             "net_pnl",
             "comment",
-            "comment_truncated",
             "exit_trigger",
             "exit_trigger_price",
             "timestamp_anomaly",

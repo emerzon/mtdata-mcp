@@ -23,7 +23,7 @@ def _read(rows, *, pending=False, economics=None, **kwargs):
     return read(
         request(**kwargs), gateway=gateway,
         format_time_minimal=str,
-        normalize_limit=lambda value: value, comment_row_metadata=lambda _: {},
+        normalize_limit=lambda value: value,
     )
 
 
