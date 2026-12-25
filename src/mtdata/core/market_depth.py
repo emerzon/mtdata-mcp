@@ -87,9 +87,12 @@ _MARKET_DEPTH_TICK_UNITS = {"volume": "mt5_tick_volume"}
 _MARKET_DEPTH_SPREAD_UNITS = {
     "spread": "absolute_price",
     "spread_points": UNIT_BROKER_POINTS,
+    "spread_pips": UNIT_PIPS,
     "spread_pct": UNIT_PERCENT,
     "spread_cost_per_lot": "account_currency_per_broker_lot_estimate",
 }
+
+
 def _round_market_ticker_value(value: Any, *, digits: Optional[int]) -> Any:
     if digits is None:
         return value
@@ -304,6 +307,12 @@ def _market_depth_disabled_payload() -> Dict[str, Any]:
     }
 
 
+def _add_spread(out: Dict[str, Any], spread_metrics: Dict[str, Any]) -> None:
+    out["data"].update(spread_metrics)
+    out["capabilities"]["spread_overlay_applied"] = True
+    out["units"].update({name: unit for name, unit in _MARKET_DEPTH_SPREAD_UNITS.items() if name in spread_metrics})
+
+
 def _market_depth_fetch_impl(symbol: str, spread: bool = False, require_dom: bool = False) -> Dict[str, Any]:  # noqa: C901
     """Return DOM if available; otherwise current bid/ask snapshot for `symbol`.
 
@@ -352,22 +361,25 @@ def _market_depth_fetch_impl(symbol: str, spread: bool = False, require_dom: boo
                     bid,
                     ask,
                     point=point,
+                    points_per_pip=_market_ticker_points_per_pip(
+                        symbol_info, symbol=broker_symbol, point=point, digits=digits or 0,
+                    ),
                     tick_size=tick_size,
                     tick_value_money=trade_tick_value,
                     account_currency=spread_cost_currency,
                 )
                 if metrics["spread"] is None:
                     return None
-                return {
-                    key: metrics[key]
-                    for key in (
-                        "spread",
-                        "spread_points",
-                        "spread_pct",
-                        "spread_cost_per_lot",
-                        "pricing_basis",
+                out = {
+                    name: _round_market_ticker_value(metrics[name], digits=decimals)
+                    for name, decimals in (
+                        ("spread", digits), ("spread_points", 4), ("spread_pips", 4), ("spread_pct", 6),
+                        ("spread_cost_per_lot", 6),
                     )
                 }
+                if out["spread_pips"] is None:
+                    del out["spread_pips"]  # Only forex pairs have pips.
+                return {**out, "pricing_basis": metrics["pricing_basis"]}
 
             def _price_display(value: Any) -> Any:
                 if value is None:
@@ -545,9 +557,7 @@ def _market_depth_fetch_impl(symbol: str, spread: bool = False, require_dom: boo
                         if spread_metrics is not None:
                             out["data"]["best_bid"] = best_bid
                             out["data"]["best_ask"] = best_ask
-                            out["data"].update(spread_metrics)
-                            out["capabilities"]["spread_overlay_applied"] = True
-                            out["units"].update(_MARKET_DEPTH_SPREAD_UNITS)
+                            _add_spread(out, spread_metrics)
                 depth_now = broker_now_epoch()
                 depth_tick, quote_metadata = resolve_quote_tick(
                     mt5_gateway,
@@ -627,9 +637,7 @@ def _market_depth_fetch_impl(symbol: str, spread: bool = False, require_dom: boo
                     out["data"].get("ask"),
                 )
                 if spread_metrics is not None:
-                    out["data"].update(spread_metrics)
-                    out["capabilities"]["spread_overlay_applied"] = True
-                    out["units"].update(_MARKET_DEPTH_SPREAD_UNITS)
+                    _add_spread(out, spread_metrics)
             _use_ctz = _use_client_tz()
             tick_time = tick_epoch(tick)
             if tick_time and _use_ctz:
@@ -670,7 +678,7 @@ def market_depth_fetch(symbol: str, spread: bool = False, require_dom: bool = Fa
 
     Set `spread=True` to compute and include bid/ask spread metrics from the DOM
     or fallback quote. Returned spread prices use symbol price units; points use
-    the broker symbol's point size, and pips are included when applicable.
+    the broker symbol's point size, and forex pairs also get pips.
 
     Parameters: symbol, spread, require_dom
     """

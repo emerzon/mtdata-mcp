@@ -782,7 +782,7 @@ def market_snapshot(
       bars (``input_bar_policy=closed_bars_only``)
     - patterns: candlestick mode only, detail=compact, lookback=3, top_k=3
     - regime (opt-in): HMM only, detail=compact (labeled current regime)
-    - forecast (opt-in): Theta only, detail=compact; ``horizon`` applies here only
+    - forecast (opt-in): the default method, detail=standard; ``horizon`` applies here only
 
     Top-level ``detail`` mainly shapes the assembled snapshot envelope: compact
     and summary return section summaries, while standard and full embed the

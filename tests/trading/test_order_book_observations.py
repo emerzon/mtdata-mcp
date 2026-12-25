@@ -6,15 +6,28 @@ import pytest
 from mtdata.core import market_depth
 
 
-def _book(rows, *, require_dom=True):
+def _book(rows, *, require_dom=True, symbol="TEST", digits=2, quote=None):
     with patch.object(market_depth, "create_mt5_gateway") as factory, patch.object(
-        market_depth, "resolve_public_symbol", return_value=("TEST", None),
+        market_depth, "resolve_public_symbol", return_value=(symbol, None),
     ):
         gateway = factory.return_value
-        gateway.symbol_info.return_value = SimpleNamespace(digits=2, point=0.01)
+        gateway.symbol_info.return_value = SimpleNamespace(digits=digits, point=10**-digits)
         gateway.market_book_get.return_value = rows
-        gateway.symbol_info_tick.return_value = None
-        return market_depth._market_depth_fetch_impl("TEST", spread=True, require_dom=require_dom)
+        gateway.symbol_info_tick.return_value = quote
+        return market_depth._market_depth_fetch_impl(symbol, spread=True, require_dom=require_dom)
+
+
+@pytest.mark.parametrize("has_book", [True, False])
+def test_the_spread_of_a_forex_pair_is_also_given_in_pips(has_book):
+    """The tool promised pips and never returned them, and it printed 17 digits of the percentage."""
+    book = [{"type": kind, "price": price, "volume": 1, "volume_real": 1} for kind, price in ((2, 1.07056), (1, 1.07059))]
+    quote = SimpleNamespace(bid=1.07056, ask=1.07059, last=0.0, volume=0, time=1_700_000_000)
+
+    result = _book(book if has_book else [], require_dom=False, symbol="EURUSD", digits=5, quote=quote)
+
+    data = result["data"]
+    assert (data["spread"], data["spread_points"], data["spread_pips"], data["spread_pct"]) == (0.00003, 3.0, 0.3, 0.002802)
+    assert result["units"]["spread_pips"] == "pips"
 
 
 @pytest.mark.parametrize("bad", [

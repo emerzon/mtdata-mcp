@@ -373,7 +373,8 @@ def test_market_depth_tick_fallback_includes_spread_metrics_when_requested() -> 
     assert out["success"] is True
     assert out["data"]["spread"] == 1.0
     assert out["data"]["spread_points"] == 100.0
-    assert abs(out["data"]["spread_pct"] - (100.0 / 100.5)) < 1e-12
+    assert out["data"]["spread_pct"] == 0.995025
+    assert "spread_pips" not in out["data"] and "spread_pips" not in out["units"]
     assert out["data"]["spread_cost_per_lot"] == 100.0
     assert out["capabilities"]["spread_overlay_applied"] is True
     assert out["units"]["spread"] == "absolute_price"

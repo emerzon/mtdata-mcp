@@ -692,12 +692,11 @@ and `gap_vs_usual`. When returned symbols do not share that timestamp, the
 response omits a single `data_as_of`, reports `data_as_of_range`, and sets
 `bar_time_alignment.comparable` and `price_change_comparable` to `false`.
 Treat those rows as separate session windows rather than one clock-aligned
-leaderboard. `symbols_describe` reports the broker's
-native `price_change` field when available. MT5 defines it as the current quote
-relative to the previous trading day's close, so the response identifies that
-distinct live window in `price_change_basis` and `price_change_period`.
-Describe responses also include the live `bid`, `ask`, `mid`, and spread metrics
-used by their freshness and execution-readiness fields.
+leaderboard. `price_change_pct` in `symbols_describe` is another change: from the
+broker's `session_close` to the current quote. If the broker sends no
+`session_close`, it is the broker's own `price_change`. `price_change_basis` says
+which of the two it is. Describe responses also include the live `bid`, `ask`,
+`mid`, and spread metrics used by their freshness and execution-readiness fields.
 
 `market_scan` and `symbols_top_markets` stop after 30 seconds
 (`--scan-budget-seconds`). Then the result has the rows so far,

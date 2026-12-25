@@ -30,7 +30,7 @@ def test_market_snapshot_help_discloses_builtin_section_methods():
     doc = snapshot_mod.market_snapshot.__doc__ or ""
 
     assert "regime (opt-in): HMM only" in doc
-    assert "forecast (opt-in): Theta only" in doc
+    assert "forecast (opt-in): the default method" in doc
     assert "horizon`` applies here only" in doc
     assert "selectable analysis sections" in doc
     assert "detail`` mainly shapes" in doc
