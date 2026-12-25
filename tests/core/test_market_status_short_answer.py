@@ -42,6 +42,16 @@ def test_the_answer_holds_what_a_trader_asks_and_nothing_twice(monkeypatch):
     }
 
 
+def test_a_hidden_symbol_has_the_status_of_a_visible_one(monkeypatch):
+    """It was closed because its quote was old, although MetaTrader only has no quote of a symbol that it does not show."""
+    shown, hidden = (
+        _status(monkeypatch, "2026-12-08 13:20:30", EURUSD={"path": PATHS["EURUSD"], "visible": visible, "every": 5.0})
+        for visible in (True, False)
+    )
+    assert hidden.pop("quote_age_seconds") - shown.pop("quote_age_seconds") < 0.5  # The first quote takes a moment.
+    assert hidden == shown and hidden["can_open_new_positions"] is True
+
+
 @pytest.mark.parametrize(("trade_mode", "status", "can_open", "direction"), [
     (0, "disabled", False, "none"),
     (1, "probably_open", True, "long"),

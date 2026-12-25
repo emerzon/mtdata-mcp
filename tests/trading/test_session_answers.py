@@ -80,6 +80,16 @@ def test_a_closed_market_is_named_with_the_reason(broker, detail, now, status, r
     assert f"market_closed_{reason}" in answer["trade_ready"]["blockers"]
 
 
+def test_a_symbol_outside_of_market_watch_can_be_traded_all_the_same(broker):
+    """It was blocked because its market was not open, next to a live quote. MetaTrader has no quote of hidden symbols."""
+    seen = session()["trade_ready"]
+    broker.symbols["EURUSD"].visible = False
+    answer = session()
+    assert answer["trade_ready"] == seen and seen["readiness_status"] == "ready" and answer["is_session_open"] is True
+    assert place(stop_loss=1.095, dry_run=True)["preview_ok"] is True
+    assert broker.symbols["EURUSD"].visible is False
+
+
 @pytest.mark.parametrize("settings, blocker", [
     ({"BLOCKED_SYMBOLS": "EURUSD"}, "symbol_blocked"), ({"ALLOWED_SYMBOLS": "USDJPY"}, "symbol_blocked"),
     ({"MAX_VOLUME_BY_SYMBOL": "USDJPY:1"}, "symbol_blocked"), ({"MAX_VOLUME": "0"}, "symbol_blocked"),

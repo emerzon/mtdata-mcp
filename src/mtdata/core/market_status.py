@@ -36,6 +36,7 @@ from ..utils.freshness import closed_session_context, next_open_or_close
 from ..utils.market_metadata import build_tick_freshness_context
 from ..utils.mt5 import (
     MT5ConnectionError,
+    _symbol_ready_guard,
     broker_now,
     ensure_mt5_connection_or_raise,
     resolve_broker_symbol_name,
@@ -601,28 +602,18 @@ def _check_symbol_market_status(
     if info is None:
         return {"error": f"Symbol {symbol_name} not found"}
 
-    query_started_utc = broker_now()
     trade_mode = getattr(info, "trade_mode", None)
     mode_status = _symbol_trade_mode_status(mt5_gateway, trade_mode)
-    raw_tick = mt5_gateway.symbol_info_tick(symbol_name)
-    tick, quote_source = resolve_quote_tick(
-        mt5_gateway,
-        symbol_name,
-        raw_tick,
-        now_epoch=query_started_utc.timestamp(),
-    )
-    now_utc = broker_now()
+    with _symbol_ready_guard(symbol_name, info, gateway=mt5_gateway):  # A hidden symbol has no quote.
+        tick, quote_source = resolve_quote_tick(mt5_gateway, symbol_name, now_epoch=broker_now().timestamp())
+        now_utc = broker_now()
+        schedule_status = _infer_symbol_schedule_from_recent_candles(symbol_name, mt5_gateway, now_utc=now_utc)
     tick_status = _symbol_tick_snapshot(
         symbol_name,
         tick,
         now_utc=now_utc,
         source_metadata=quote_source,
         symbol_info=info,
-    )
-    schedule_status = _infer_symbol_schedule_from_recent_candles(
-        symbol_name,
-        mt5_gateway,
-        now_utc=now_utc,
     )
 
     trade_mode_can_open = _coerce_optional_bool(mode_status["can_open_new_positions"])
