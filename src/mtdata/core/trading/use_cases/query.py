@@ -358,6 +358,18 @@ def protection_summary(positions: List[Dict[str, Any]]) -> Dict[str, int]:
     }
 
 
+def stop_loss_warning(positions: List[Dict[str, Any]]) -> Optional[str]:
+    """Name the positions without a stop loss, ten of them at most. A missing target is no danger."""
+    bare = [str(row.get("ticket")) for row in positions if positive_quote_value(row.get("sl")) is None]
+    if len(bare) < 2:
+        return f"Position {bare[0]} has no stop loss, so nothing limits its loss." if bare else None
+    more = f" and {len(bare) - 10} more" if len(bare) > 10 else ""
+    return (
+        f"{len(bare)} of {len(positions)} positions have no stop loss, so nothing limits their loss: "
+        f"{', '.join(bare[:10])}{more}."
+    )
+
+
 def _priority_prefix(frame: Any, length: int) -> str:
     # P&L and notionals move between reads. Only membership on the already
     # delivered side of the boundary matters, not the order within that set.
@@ -679,7 +691,9 @@ def _run_trade_query_impl(
                 "has_more": has_more,
             }
             if snapshot == "positions":
-                pagination["protection_summary"] = protection_summary(ranked.to_dict(orient="records"))
+                everything = ranked.to_dict(orient="records")
+                pagination["protection_summary"] = protection_summary(everything)
+                pagination["protection_warning"] = stop_loss_warning(everything)
             if has_more and records:
                 pagination["truncated"] = True
                 pagination["more_available"] = int(remaining_count - len(records))

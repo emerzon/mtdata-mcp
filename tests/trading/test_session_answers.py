@@ -22,7 +22,7 @@ def test_a_short_position_without_a_stop_is_shown_as_such(broker):
     assert [(row["side"], row["entry_price"], row["sl"], row["tp"]) for row in answer["open_positions"]] == [
         ("SELL", 1.105, None, None), ("BUY", 1.095, 1.09, 1.12),
     ]
-    assert answer["protection_warning"].startswith("1 of 2 open position(s) are missing a stop-loss")
+    assert answer["protection_warning"] == "Position 1001 has no stop loss, so nothing limits its loss."
 
 
 def test_a_stop_limit_order_shows_both_of_its_prices(broker):

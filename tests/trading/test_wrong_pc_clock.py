@@ -59,6 +59,14 @@ def test_quote_tools_show_the_newest_price_as_live(terminal, pc_error):
     assert _names_the_error(status, pc_error)
 
 
+def test_the_account_has_the_time_of_the_broker(terminal, pc_error):
+    """It was behind that of trade_get_open one call before, so an agent took the newer figures for the older ones."""
+    answer = unwrap(account.trade_account_info)()
+
+    assert utc(answer["retrieved_at"][:-1]) == pytest.approx(terminal.now, abs=1.5)
+    assert "session_note" not in answer  # On this Tuesday the forex market is open.
+
+
 def test_a_bar_counts_as_closed_when_its_time_is_over(terminal, pc_error):
     """At 14:00:20 the hour from 13:00 is over, but the minute from 14:00 is not."""
     hours = candles.fetch_history_frame("EURUSD", "H1", 3)

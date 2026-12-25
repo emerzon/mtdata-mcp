@@ -32,7 +32,7 @@ from .use_cases import (
     run_trade_get_pending,
 )
 from .use_cases.history import _DEFAULT_TRADE_HISTORY_LOOKBACK_DAYS
-from .use_cases.query import protection_summary
+from .use_cases.query import protection_summary, stop_loss_warning
 
 logger = logging.getLogger(__name__)
 
@@ -355,16 +355,18 @@ def _attach_trade_volume_units(out: Dict[str, Any]) -> None:
         out["units"] = units
 
 
-def _attach_open_position_protection_summary(out: Dict[str, Any]) -> None:
-    """Count the positions without a stop or target. Of a page, the summary covers all pages already."""
+def _attach_open_position_protection_summary(out: Dict[str, Any]) -> Dict[str, Any]:
+    """Count the positions without a stop or target, and name those without a stop before the rows.
+
+    Of a page, both cover all pages already.
+    """
     items = out.get("items")
     if not isinstance(items, list) or out.get("success") is False:
-        return
-    summary = out.setdefault("protection_summary", protection_summary([row for row in items if isinstance(row, dict)]))
-    if missing := summary["positions_missing_any_protection"]:
-        out["protection_warning"] = (
-            f"{missing} of {summary['positions']} open position(s) are missing a stop-loss, take-profit, or both."
-        )
+        return out
+    rows = [row for row in items if isinstance(row, dict)]
+    out.setdefault("protection_summary", protection_summary(rows))
+    warning = out.pop("protection_warning", None) or stop_loss_warning(rows)
+    return {"success": True, "protection_warning": warning, **out} if warning else out
 
 
 def _normalize_trade_read_output(
@@ -441,6 +443,7 @@ def _normalize_trade_read_output(
                 "snapshot_end",
                 "summary",
                 "protection_summary",
+                "protection_warning",
             ):
                 if key in rows:
                     out[key] = rows.get(key)
@@ -1025,7 +1028,8 @@ def trade_get_open(
     - Rows describe the quote only if it is not good for an order.
     - MT5 can give a position another `ticket`. Then the row also has its `position_identifier`,
       which is the `position_ticket` in trade_history.
-    - `protection_summary` counts all matching positions, not only those of the page.
+    - `protection_warning` names positions without a stop loss, and `protection_summary` counts those
+      without a stop or a target. Both cover all pages.
     - Pages use `limit` (max 500) and `pagination.next_cursor`. The first has the newest positions.
     """
     def _run() -> Dict[str, Any]:
@@ -1048,7 +1052,7 @@ def trade_get_open(
             account_currency=account_currency,
             money_digits=account_money_digits(gateway),
         )
-        _attach_open_position_protection_summary(out)
+        out = _attach_open_position_protection_summary(out)
         _attach_open_position_quote_context(
             out,
             gateway,

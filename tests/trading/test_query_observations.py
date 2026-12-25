@@ -144,7 +144,7 @@ def test_missing_or_overflowing_mark_preserves_measured_contract_units(mark):
 def test_public_position_projection_cannot_turn_invalid_prices_into_protection_or_exposure(bad):
     rows = _read([{"ticket": 1, "sl": bad, "tp": bad, "price_current": bad, "volume": 1.}])
     payload = positions._normalize_trade_read_output(rows, request=TradeGetOpenRequest(), kind="open_positions")
-    positions._attach_open_position_protection_summary(payload)
+    payload = positions._attach_open_position_protection_summary(payload)
     row = payload["items"][0]
     positions._attach_position_exposure(row, SimpleNamespace(trade_contract_size=10., currency_profit="USD"), "USD")
     assert row["sl"] is row["tp"] is None

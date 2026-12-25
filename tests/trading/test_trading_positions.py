@@ -111,7 +111,7 @@ def test_open_position_protection_summary_surfaces_missing_levels():
         ],
     }
 
-    positions._attach_open_position_protection_summary(out)
+    out = positions._attach_open_position_protection_summary(out)
 
     assert out["protection_summary"] == {
         "positions": 3,
@@ -120,7 +120,8 @@ def test_open_position_protection_summary_surfaces_missing_levels():
         "positions_missing_any_protection": 2,
         "fully_unprotected_positions": 1,
     }
-    assert "2 of 3 open position(s)" in out["protection_warning"]
+    assert out["protection_warning"] == "2 of 3 positions have no stop loss, so nothing limits their loss: 1, 2."
+    assert list(out).index("protection_warning") < list(out).index("items")
 
 
 def test_normalize_trade_read_output_compact_empty_keeps_contract_shape():

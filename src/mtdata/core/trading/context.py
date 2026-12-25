@@ -598,9 +598,9 @@ def _compact_trade_session_context_payload(payload: Dict[str, Any]) -> Dict[str,
         if open_positions.get("error") not in (None, ""):
             compact["open_positions"] = _named_failure(open_positions)
         else:
-            compact["open_positions"] = _compact_trade_session_items(open_positions, _POSITION_FIELDS)
             if open_positions.get("protection_warning"):
                 compact["protection_warning"] = open_positions["protection_warning"]
+            compact["open_positions"] = _compact_trade_session_items(open_positions, _POSITION_FIELDS)
             compact["open_positions_count"] = int(open_positions.get("total_count", open_positions["count"]))
             if compact["open_positions_count"] > 0:
                 volume_units["volume"] = BROKER_VOLUME_UNIT

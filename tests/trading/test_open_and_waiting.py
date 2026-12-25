@@ -127,8 +127,27 @@ def test_every_page_counts_the_positions_without_a_stop_of_all_pages(broker):
     assert (len(first["items"]), len(second["items"])) == (50, 10)
     for page in (first, second):
         assert (page["protection_summary"]["positions"], page["protection_summary"]["positions_without_stop_loss"]) == (60, 10)
-        assert page["protection_warning"].startswith("10 of 60 open position(s)")
-    assert "10 of 60 open position(s)" in text_answer("trade_get_open")
+        assert page["protection_warning"].startswith("10 of 60 positions have no stop loss, so nothing limits their loss: 1001, 1002,")
+        assert page["protection_warning"].endswith(" 1010.")  # They are on the second page.
+
+
+@pytest.mark.parametrize("stops, warning", [
+    ([1.09, 1.09], None), ([1.09, 0.0], "Position 1002 has no stop loss, so nothing limits its loss."),
+    ([0.0] * 12, "12 of 12 positions have no stop loss, so nothing limits their loss: 1001, 1002, 1003, 1004, 1005, 1006, "
+                 "1007, 1008, 1009, 1010 and 2 more."),
+])
+def test_positions_without_a_stop_are_named_before_the_rows(broker, stops, warning):
+    """'2 of 2 are missing a stop-loss, take-profit, or both', at the end and without a ticket, also if both had a stop."""
+    for stop in stops:
+        broker.open(BUY, 0.1, sl=stop)
+    answer = json_answer("trade_get_open")
+    assert answer.get("protection_warning") == warning and answer["protection_summary"]["positions_without_take_profit"] == len(stops)
+    text, session = text_answer("trade_get_open"), text_answer("trade_session_context", symbol="EURUSD")
+    if warning:
+        assert text.splitlines()[1] == f"protection_warning: {warning}" or f'"{warning}"' in text.splitlines()[1]
+        assert session.index(warning[:20]) < session.index("open_positions[")
+    else:
+        assert "protection_warning" not in text + session
 
 
 # --- columns

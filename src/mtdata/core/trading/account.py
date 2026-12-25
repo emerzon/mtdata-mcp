@@ -25,6 +25,7 @@ from ...utils.mt5 import (
     _symbol_suggestion_suffix,
     account_currency_from_gateway,
     account_money_digits,
+    broker_now,
     describe_mt5_time_normalization,
     ensure_mt5_connection_or_raise,
     money_digits,
@@ -268,7 +269,7 @@ def trade_account_info(
             terminal_info = mt5.terminal_info()
         except Exception:
             terminal_info = None
-        retrieved_dt = datetime.now(timezone.utc)
+        retrieved_dt = broker_now()
         retrieved_at_epoch = retrieved_dt.timestamp()
         preflight = mt5.build_trade_preflight(
             account_info=info,
