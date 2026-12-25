@@ -87,6 +87,16 @@ def test_every_variant_is_fitted_as_described(mocked, method, expected):
     assert ("o" in settings) is ("o" in expected)
 
 
+@pytest.mark.parametrize("method", ["garch_t", "egarch_t", "gjr_garch_t"])
+def test_the_t_variants_have_no_other_distribution(mocked, method):
+    """They accepted any name, and used the t distribution all the same."""
+    library = mocked([50.0])
+    result = PriceHistory(30).forecast(method=method, params={"dist": "normal"})
+    assert (result["error_code"], result["unknown_keys"]) == ("unknown_parameter", ["dist"])
+    library.assert_not_called()
+    assert PriceHistory(30).forecast(method=method)["params_used"]["dist"] == "studentst"
+
+
 def test_the_fit_sees_returns_of_a_reliable_size(mocked):
     library = mocked([100.0])
     result = PriceHistory(30).forecast(method="garch")

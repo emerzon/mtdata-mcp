@@ -47,11 +47,9 @@ def _garch_params(method: str) -> List[Dict[str, Any]]:
         _param("p", "int", 1, "Number of past shocks in the model."),
         _param("q", "int", 1, "Number of past variances in the model."),
         _param("mean", "str", "Zero", "Average return: 'Zero' or 'Constant'."),
-        _param(
-            "dist", "str", "studentst" if method.endswith("_t") else "normal",
-            "Distribution of the shocks: normal, studentst, skewt or ged.",
-        ),
     ]
+    if not method.endswith("_t"):
+        params.append(_param("dist", "str", "normal", "Distribution of the shocks: normal, studentst, skewt or ged."))
     if method.startswith(("egarch", "gjr_garch")):
         params.append(_param("o", "int", 1, "Number of asymmetry terms, which let falls and rises count differently."))
     return params

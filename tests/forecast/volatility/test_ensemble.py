@@ -73,6 +73,20 @@ def test_other_ways_to_combine(market, aggregator, expected):
     assert result["annualization_formula"] == f"{kind} of the components' volatility_annualized"
 
 
+@pytest.mark.parametrize(("methods", "proxy", "message"), [
+    (None, "squared_return", "None of the combined methods uses a proxy: adaptive"),
+    (["adaptive", "ewma"], "abs_return", "None of the combined methods uses a proxy: adaptive, ewma. Omit proxy"),
+    (["adaptive", "theta"], "nonsense", "Unsupported proxy: nonsense."),
+])
+def test_a_proxy_without_effect_is_refused(market, methods, proxy, message):
+    market.calls.clear()
+    params = {"methods": methods} if methods else None
+    assert message in market.forecast(method="ensemble", proxy=proxy, params=params)["error"]
+    assert market.calls == []
+    used = market.forecast(method="ensemble", proxy="squared_return", params={"methods": ["adaptive", "theta"]})
+    assert used["proxy"] == used["components"][1]["proxy"] == "squared_return"
+
+
 def test_a_failed_method_is_disclosed_and_the_others_are_used():
     result = PriceHistory(20).forecast(method="ensemble", params={"methods": ["adaptive", "har_rv"]})
     assert result["success"] is True

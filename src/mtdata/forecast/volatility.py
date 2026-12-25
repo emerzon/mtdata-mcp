@@ -267,12 +267,13 @@ class _Estimate:
 def _checked_proxy(method: str, proxy: Any) -> Optional[str]:
     """Return the proxy to model, or explain what is wrong with it."""
     if method not in VOLATILITY_PROXY_METHODS:
-        if proxy is not None and method != "ensemble":
+        if proxy is None:
+            return None
+        if method != "ensemble":
             raise _failure(
                 f"Direct volatility method '{method}' does not accept proxy. "
                 "Omit proxy or use arima, sarima, ets, or theta."
             )
-        return None if proxy is None else str(proxy).strip().lower()
     choices = list(VOLATILITY_PROXY_VALUES)
     name = str(proxy or DEFAULT_VOLATILITY_PROXY).strip().lower()
     if name not in choices:
@@ -1444,6 +1445,11 @@ def _ensemble_components(request: _Request) -> Dict[str, Dict[str, Any]]:
         raise _failure("Ensemble method_params must hold one set of parameters for each method name.")
     if unused := sorted(set(own) - set(names)):
         raise _failure(f"Ensemble method_params names methods that are not combined: {', '.join(unused)}")
+    if request.proxy and not set(names) & set(VOLATILITY_PROXY_METHODS):
+        raise _failure(
+            f"None of the combined methods uses a proxy: {', '.join(names)}. Omit proxy, or combine arima, sarima, ets "
+            "or theta."
+        )
     shared = {key: settings[key] for key in ("lookback", "time_of_day") if key in request.given}
     return {name: {**shared, **own.get(name, {})} for name in names}
 
@@ -1520,7 +1526,7 @@ def _combine(  # noqa: PLR0913
     if annualized:
         kind = "weighted mean" if weights else aggregator
         out["annualization_formula"] = f"{kind} of the components' volatility_annualized"
-    if request.proxy and any(name in VOLATILITY_PROXY_METHODS for name in names):
+    if request.proxy:
         out["proxy"] = request.proxy
     if request.settings["expose_components"]:
         out["components"] = rows

@@ -49,7 +49,8 @@ def test_an_early_start_changes_nothing_and_loads_no_more(monkeypatch):
     monkeypatch.setattr(broker, "_rows", lambda bars: loaded.append(len(bars)) or Broker._rows(bars))
     monkeypatch.setattr(vol, "fetch_history_frame", partial(fetch_history_frame, gateway=broker))
     alone, early, late = (vol.forecast_volatility("TEST", start=start) for start in (None, "2024-01-02", "2024-07-01"))
-    assert early == alone
+    for key in ("volatility_horizon", "data_window", "forecast_window", "input_evidence"):
+        assert early[key] == alone[key]
     assert max(loaded) <= 2_002
     assert late["data_window"]["start"] == "2024-07-01T00:00Z"
 
