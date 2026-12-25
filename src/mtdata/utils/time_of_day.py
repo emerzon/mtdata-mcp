@@ -120,23 +120,27 @@ def next_openings(
     weeks_ago = ((last - times[times <= last]) // _WEEK).astype(int)
     if seconds > _DAY or not len(weeks_ago) or weeks_ago[-1] > 0 or last - times[0] < _WEEK:
         return None
-    shown = np.isin(weeks_ago, np.unique(weeks_ago)[:_WEEKS_WITH_HOURS])  # The history can have a hole of months.
-    clock, recent = float(broker_clock([last])[0]), broker_clock(times[:len(shown)][shown])
-    recent = (recent - clock) // seconds * seconds + clock  # Shorter bars show the hours, too.
-    open_at = np.unique(recent % _WEEK)
+    recent = times[:len(weeks_ago)][np.isin(weeks_ago, np.unique(weeks_ago)[:_WEEKS_WITH_HOURS])]  # There can be holes.
+    clock, open_at = float(broker_clock([last])[0]), broker_clock(recent)
+    open_at = np.unique(((open_at - clock) // seconds * seconds + clock) % _WEEK)  # Shorter bars show the hours, too.
     quiet = [
         np.arange(first + seconds, second, seconds)
         for first, second in zip(open_at[:-1], open_at[1:]) if seconds < second - first <= _QUIET_MINUTES
     ] if seconds < _QUIET_MINUTES else []
     open_at = np.sort(np.concatenate([open_at, *quiet]))
 
-    weeks_ahead = np.arange(horizon // len(open_at) + 3)
+    # A holiday with a weekend takes three days, and long bars can have one time a week that is a weekend by now.
+    most = 2 * horizon + 5 * _DAY // seconds
+    weeks_ahead = np.arange(most // len(open_at) + 2)
     coming = (clock // _WEEK * _WEEK + _WEEK * weeks_ahead[:, None] + open_at).ravel()
-    coming = coming[coming > clock][:horizon + 5 * _DAY // seconds]  # A holiday with a weekend takes three days.
+    coming = coming[coming > clock][:most]
     opens = last + coming - clock
     opens += (clock - last) - (broker_clock(opens) - opens)  # The broker may change its clock on the way.
-    if np.mean((recent // _DAY + 3) % 7 >= 5) < 0.05:  # Others trade on weekends, too.
-        opens = opens[~forex_is_closed(opens) & (opens >= (forex_opens_again(last, now) or last))]
+    opens = np.unique(opens[opens > last])  # The hour that clocks skip in spring would come after the next one.
+    # Others trade on weekends, too, and have a seventh of their bars there at least.
+    if np.mean(forex_is_closed(recent[::max(1, 3_600 // seconds)], seconds)) < 0.1:
+        # A bar can begin before the market opens, as that of Sunday 20:00 with a broker that keeps UTC.
+        opens = opens[~forex_is_closed(opens, seconds) & (opens + seconds > (forex_opens_again(last, now) or last))]
     return opens[:horizon]
 
 

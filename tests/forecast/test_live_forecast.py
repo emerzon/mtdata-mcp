@@ -91,6 +91,23 @@ def test_the_rows_leave_out_the_daily_pause(monkeypatch, timeframe, horizon):
     assert "horizon_note" not in answer  # That happens every day.
 
 
+def test_a_forecast_of_a_coin_crosses_the_night_in_which_clocks_change(monkeypatch):
+    """The rows went back by an hour, so there was an error instead of a forecast."""
+    Market("2026-03-08 05:30").install(monkeypatch, server_tz="America/New_York+7").load("BTCUSD", "H1", 60)
+    answer = _ask(symbol="BTCUSD", method="naive")
+    assert [row["time"][11:13] for row in answer["forecast"]] == ["05", "06", "07", "08"]
+
+
+def test_with_a_broker_that_keeps_utc_the_week_begins_before_forex_opens(monkeypatch):
+    """The first H4 bar of a week opens at 20:00 on Sunday. It had no row, and is no placeholder for a closed market."""
+    market = Market("2026-12-18 20:20")
+    market.offset = lambda _epoch: 0.0
+    market.install(monkeypatch, server_tz="UTC").load("EURUSD", "H4", 60)
+    answer = _ask(timeframe="H4", horizon=3, method="naive")
+    assert [row["time"] for row in answer["forecast"]] == ["2026-12-18T20:00Z", "2026-12-20T20:00Z", "2026-12-21T00:00Z"]
+    assert not any("market_status" in row for row in answer["forecast"]) and "closure" not in str(answer.get("warnings"))
+
+
 def test_on_a_holiday_the_rows_begin_when_the_market_opens(monkeypatch):
     """After the early close on Christmas Eve, the first three rows were hours that had passed without a bar."""
     market = Market("2026-12-25 14:00").install(monkeypatch, server_tz="America/New_York+7")

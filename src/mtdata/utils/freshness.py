@@ -133,12 +133,13 @@ def forex_closure_window(now_utc: datetime) -> Optional[tuple[datetime, datetime
 
 
 def forex_opens_again(last: float, now: Optional[float]) -> Optional[float]:
-    """When forex opens again, if it is closed ``now`` and has closed within a day after the last bar opened.
+    """When forex opens again, if it is closed ``now`` and has closed within two days after the last bar opened.
 
-    A market can close some hours before that, as gold does on 24 December. If the last bar is older, bars are missing.
+    A market can close some hours before that, as gold does on 24 December, or a day, as indices do on Good Friday. If
+    the last bar is older, bars are missing.
     """
     closure = None if now is None else forex_closure_window(datetime.fromtimestamp(now, timezone.utc))
-    return closure[1].timestamp() if closure and closure[0].timestamp() - last <= 86_400 else None
+    return closure[1].timestamp() if closure and closure[0].timestamp() - last <= 2 * 86_400 else None
 
 
 @lru_cache(maxsize=50_000)
@@ -147,10 +148,15 @@ def _forex_closed_in(hour: float) -> bool:
     return not _forex_trades_on(_forex_day(datetime.fromtimestamp(3600 * hour, timezone.utc)))
 
 
-def forex_is_closed(epochs: np.ndarray) -> np.ndarray:
-    """Which of these moments lie in a weekend, or on 25 December or 1 January, of the forex calendar."""
-    hours, places = np.unique(np.asarray(epochs, dtype=float) // 3600, return_inverse=True)
-    return np.array([_forex_closed_in(hour) for hour in hours.tolist()], dtype=bool)[places]
+def forex_is_closed(epochs: np.ndarray, seconds: int = 1) -> np.ndarray:
+    """Which bars of so many seconds lie wholly in a weekend, or on 25 December or 1 January, of the forex calendar.
+
+    A closure lasts for a day at least, so it is enough to look at both ends of bars that are not longer.
+    """
+    epochs = np.asarray(epochs, dtype=float)
+    hours, places = np.unique(np.concatenate([epochs, epochs + seconds - 1]) // 3600, return_inverse=True)
+    closed = np.array([_forex_closed_in(hour) for hour in hours.tolist()], dtype=bool)[places]
+    return closed[:len(epochs)] & closed[len(epochs):]
 
 
 def forex_holiday(now_utc: datetime) -> Optional[str]:

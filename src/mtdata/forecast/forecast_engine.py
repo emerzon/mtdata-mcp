@@ -73,7 +73,6 @@ from . import forecast_preprocessing as _forecast_preprocessing
 from .common import (
     _parse_as_of_bound,
     describe_forecast_calendar_treatment,
-    is_standard_weekend_closed_epoch,
     next_times_from_last,
     resolve_forecast_symbol,
     trades_on_weekends,
@@ -151,14 +150,6 @@ logger = logging.getLogger(__name__)
 _TRADED_CLOSE = "__traded_close"
 _FEATURE_CAPABILITY_ERROR_CODE = "feature_consumption_unsupported"
 _FEATURE_ATTESTATION_ERROR_CODE = "feature_consumption_unverified"
-
-
-def _forex_forecast_market_status(epoch: Any) -> str:
-    try:
-        float(epoch)
-    except Exception:
-        return "unknown"
-    return "closed_weekend" if is_standard_weekend_closed_epoch(epoch) else "open"
 
 
 def _forecast_calendar_gap_rows(
@@ -1544,10 +1535,10 @@ def _format_forecast_output(
         and not calendar_timeframe
         and forecast_times
     ):
-        market_status = [_forex_forecast_market_status(epoch) for epoch in future_epochs]
-        weekend_count = sum(1 for status in market_status if status == "closed_weekend")
+        closed = forex_is_closed(future_epochs, tf_secs)
+        weekend_count = int(closed.sum())
         if weekend_count:
-            result["forecast_market_status"] = market_status
+            result["forecast_market_status"] = ["closed_weekend" if at else "open" for at in closed]
             result["open_market_forecast_bars"] = int(len(forecast_times) - weekend_count)
             result["closed_market_forecast_bars"] = weekend_count
             note = (

@@ -170,6 +170,9 @@ def test_after_an_early_close_nothing_opens_before_the_market_does(monkeypatch):
     times, now = _index_hours("2026-12-24T19:00Z"), _opened("2026-12-25T14:00Z")
     assert _said(next_openings(times, 2, HOUR, now=now)) == ["12-27 23:00", "12-28 00:00"]
     assert _said(next_openings(times, 2, HOUR)) == ["12-24 19:00", "12-24 20:00"]
+    # Indices rest on Good Friday, which is no holiday of forex.
+    thursday = _index_hours("2026-12-17T22:00Z")
+    assert _said(next_openings(thursday, 1, HOUR, now=_opened("2026-12-19T12:00Z"))) == ["12-20 23:00"]
     # If the history ends long before the closure, bars are missing, and the next one is still the next one.
     assert _said(next_openings(times[times < _opened("2026-12-22T10:00Z")], 1, HOUR, now=now)) == ["12-22 10:00"]
 
@@ -184,6 +187,48 @@ def test_the_market_opens_at_the_same_time_after_the_clocks_have_changed(monkeyp
     ]
     assert _said(times[-1:]) == ["10-30 20:00"]
     assert _said(next_openings(times, 2, HOUR)) == ["11-01 23:00", "11-02 00:00"]
+
+
+@pytest.mark.parametrize("seconds", [300, HOUR])
+def test_the_hour_that_clocks_skip_in_spring_has_no_rows(monkeypatch, seconds):
+    """New York went from 02:00 to 03:00, at 07:00 UTC. The rows of a coin went back to 06:00, or began with the last bar."""
+    monkeypatch.setattr(mt5_config, "server_tz_name", NEW_YORK_PLUS_7)
+    times = np.arange(_opened("2026-02-01T00:00Z"), _opened("2026-03-08T07:00Z"), seconds)
+    for last in (times[-1], times[-1] - HOUR):
+        np.testing.assert_array_equal(next_openings(times[times <= last], 30, seconds), last + seconds * np.arange(1, 31))
+
+
+@pytest.mark.parametrize(("clock", "seconds", "friday", "said"), [
+    ("UTC", 4 * HOUR, "12-18 20:00", ["12-20 20:00", "12-21 00:00"]), ("UTC", DAY, "12-18 00:00", ["12-20 00:00", "12-21 00:00"]),
+    ("Europe/London", 6 * HOUR, "12-18 18:00", ["12-20 18:00", "12-21 00:00"]),
+    ("Europe/Athens", 4 * HOUR, "12-18 18:00", ["12-20 22:00", "12-21 02:00"]),
+])
+def test_a_bar_can_begin_before_the_market_opens(monkeypatch, clock, seconds, friday, said):
+    """With a broker that keeps UTC, the first H4 bar of a week begins on Sunday at 20:00, two hours before forex opens."""
+    monkeypatch.setattr(mt5_config, "server_tz_name", clock)
+
+    def bars(until):
+        hours = _forex("2026-11-02T00:00Z", until)
+        return np.unique(hours - broker_clock(hours) % seconds)
+
+    times = bars("2026-12-18T22:00Z")
+    assert _said(times[-1:]) == [friday]
+    for now in (None, _opened("2026-12-19T12:00Z")):
+        assert _said(next_openings(times, 2, seconds, now=now)) == said
+    # Christmas is a Friday, so the next bar is that of the next Sunday, too.
+    first, = next_openings(bars("2026-12-24T22:00Z"), 1, seconds, now=_opened("2026-12-25T14:00Z"))
+    assert first == _opened(f"2026-{said[0].replace(' ', 'T')}Z") + WEEK
+
+
+def test_long_horizons_get_all_their_rows(monkeypatch):
+    """In Athens, the week from 25 October began on a Sunday. For four weeks, 60 days had only 52 rows after that."""
+    monkeypatch.setattr(mt5_config, "server_tz_name", "Europe/Athens")
+    zone = load_timezone("Europe/Athens")
+    days = pd.date_range("2026-09-28", "2026-11-18", tz=zone)
+    times = days[(days.weekday < 5) | (days == pd.Timestamp("2026-10-25", tz=zone))].as_unit("s").asi8.astype(float)
+    for known in (times, times[:-1]):  # The last one can be the bar that runs.
+        opens = pd.to_datetime(next_openings(known, 60, DAY, last=times[-1]), unit="s", utc=True).tz_convert(zone)
+        assert len(opens) == 60 and opens.weekday.max() == 4
 
 
 def test_a_minute_without_a_quote_is_no_pause():
