@@ -51,6 +51,17 @@ def server_loop_warning(loop: asyncio.AbstractEventLoop) -> Optional[str]:
     )
 
 
+def crowd_warning(host: str) -> Optional[str]:
+    """Say so if others can end a server that listens to the network, which stops with the loop of ``server_loop``.
+
+    That loop takes 512 to 2,048 connections, depending on who has built Python, and the next one ends the program.
+    """
+    update = _python_that_keeps_listening()
+    if update is None or is_loopback_host(host):
+        return None
+    return f"Everybody in the network can end this server with many open connections. Update Python to {update}."
+
+
 def is_loopback_host(value: Optional[str]) -> bool:
     host = str(value or "").strip().lower()
     if not host:

@@ -232,7 +232,9 @@ network in clear text. Leave them on `127.0.0.1` and use one of these ways:
 In a network that you trust, the server can also listen itself. It then needs
 `FASTMCP_HOST=0.0.0.0`, `FASTMCP_ALLOW_REMOTE=1`, `MCP_ALLOWED_HOSTS` with the
 name or IP address of this computer (`192.168.1.10:*`), and a token of at least
-24 characters.
+24 characters. Update Python to 3.14.11 or later first: with an older one, everybody in
+the network can end the server with many open connections, also without the token. The log
+says so at the start.
 
 ---
 

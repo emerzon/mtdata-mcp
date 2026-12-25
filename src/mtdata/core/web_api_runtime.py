@@ -42,6 +42,7 @@ from ..bootstrap.runtime import (
     WebApiRuntimeSettings,
     _validate_cors_origins,
     came_through_a_proxy,
+    crowd_warning,
     easy_to_guess,
     is_loopback_host,
     load_web_api_runtime_settings,
@@ -552,4 +553,6 @@ def run_webapi(app: FastAPI, settings: WebApiRuntimeSettings | None = None) -> N
             "lets in, can %s.",
             "use all tools, also for live orders" if runtime.auth_token else "read what the API shows, also your account",
         )
+    if warning := crowd_warning(runtime.host):
+        logger.warning(warning)
     uvicorn.run(app, host=runtime.host, port=runtime.port, loop=server_loop())

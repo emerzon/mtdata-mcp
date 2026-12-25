@@ -13,7 +13,8 @@ import uvicorn
 from fastapi.testclient import TestClient
 
 from mtdata.bootstrap import runtime
-from mtdata.core.web_api_runtime import create_web_api_app
+from mtdata.core import server
+from mtdata.core.web_api_runtime import create_web_api_app, run_webapi
 
 
 async def _app(scope, _receive, send):
@@ -38,8 +39,8 @@ def test_a_server_goes_on_listening_after_dropped_connections():
     listener = socket.create_server(("127.0.0.1", 0))
     address = listener.getsockname()
     config = uvicorn.Config(_app, lifespan="off", log_level="critical", loop=runtime.server_loop())
-    server = uvicorn.Server(config)
-    thread = threading.Thread(target=server.run, args=([listener],), daemon=True)
+    running = uvicorn.Server(config)
+    thread = threading.Thread(target=running.run, args=([listener],), daemon=True)
     thread.start()
     try:
         for _ in range(3):
@@ -51,7 +52,7 @@ def test_a_server_goes_on_listening_after_dropped_connections():
             busy.join()
             assert _ask(address, "/").startswith(b"HTTP/1.1 204")
     finally:
-        server.should_exit = True
+        running.should_exit = True
         thread.join(5)
         listener.close()
 
@@ -66,6 +67,19 @@ def test_only_python_versions_with_the_fault_get_another_loop(monkeypatch, versi
 
     assert runtime.server_loop() == ("asyncio:SelectorEventLoop" if update else "auto")
     assert f"update Python to {update}." in warning if update else warning is None
+
+
+@pytest.mark.parametrize("update, host, warned", [
+    ("3.14.11", "0.0.0.0", True), ("3.14.11", "127.0.0.1", False), (None, "0.0.0.0", False),
+])
+def test_the_log_says_that_strangers_can_end_the_server(monkeypatch, caplog, update, host, warned):
+    """With 2,100 connections that sent nothing, the loop failed and the server ended."""
+    monkeypatch.setattr(runtime, "_python_that_keeps_listening", lambda: update)
+    monkeypatch.setattr("uvicorn.run", lambda *_app, **_options: None)
+    token = "x" * 24
+    run_webapi(create_web_api_app(), runtime.WebApiRuntimeSettings(host=host, auth_token=token))
+    server._serve_http(runtime.McpRuntimeSettings("streamable-http", host=host, auth_token=token))
+    assert caplog.text.count("Update Python to 3.14.11") == (2 if warned else 0)
 
 
 @pytest.mark.parametrize("update", ["3.14.11", None])
