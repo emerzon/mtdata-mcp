@@ -104,6 +104,8 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 2. Implement `name`, `category`, `required_packages`, `forecast()` method
 3. Register in `forecast_registry.py` mapping name → class
 4. If new dependency needed, add to appropriate group in `pyproject.toml`
+5. If the method repeats a season, or one of its settings asks for one (such as `seasonal=add`), override `asked_season`.
+   Then enough history is loaded, and volume keeps the hours that are taken out of it otherwise (`sizes.py`)
 
 ## ANTI-PATTERNS
 
