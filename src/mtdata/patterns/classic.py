@@ -58,11 +58,11 @@ def _is_same(first: ClassicPatternResult, latest: ClassicPatternResult, pattern:
 def _scan(chart: Chart, first: int) -> List[ClassicPatternResult]:
     """Patterns as they were visible at each bar from ``first`` on, with the bars that first showed them and their
     break, and what became of them. Only those that the newest bar still shows can be forming."""
-    start = first + 1
-    if chart.count - first > MAX_SCANNED_BARS:
+    start = max(first + 1, MIN_BARS)  # nobody could see a pattern in fewer bars
+    if (searched := chart.count - start + 1) > MAX_SCANNED_BARS:
         raise ValueError(
             f"scan_historical looks at every bar anew, so it can search {MAX_SCANNED_BARS:,} bars at once, not "
-            f"{chart.count - first:,}. Use a shorter lookback or period."
+            f"{searched:,}. Use a shorter lookback or period."
         )
     found: List[List[ClassicPatternResult]] = []  # first and latest version of every pattern
     shown: List[ClassicPatternResult] = []
@@ -83,6 +83,7 @@ def _scan(chart: Chart, first: int) -> List[ClassicPatternResult]:
             status="expired" if latest.breakout_index is None and latest not in shown else latest.status,
         )
         for first, latest in found
+        if latest in shown or latest.end_index >= start - 1  # what ended before the first scanned bar is unknown
     ]
 
 
@@ -101,8 +102,6 @@ def detect_classic_patterns(
             f"Chart patterns need at least {MIN_BARS} bars, got {len(df)}. A shorter timeframe has more."
         )
     chart = Chart(ohlc_arrays(df), cfg, price, smoothed=smoothed_arrays(df))
-    if cfg.scan_historical:
-        first = max(first, MIN_BARS)  # nobody could see a pattern before that
     found = _scan(chart, first) if cfg.scan_historical else _detect(chart)
     recent = [pattern for pattern in found if pattern.end_index >= first]
     return sorted(recent, key=lambda pattern: pattern.end_index, reverse=True)

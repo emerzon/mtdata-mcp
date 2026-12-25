@@ -249,6 +249,15 @@ def test_a_scan_follows_a_shape_that_the_newest_bar_does_not_show_any_more(after
     assert "Ascending Triangle" not in [pattern.name for pattern in detect(frame)]
 
 
+def test_a_scan_of_a_young_market_keeps_the_patterns_of_today():
+    """The scan begins at bar 100, and patterns whose last point came earlier were lost, although they still form."""
+    frame = bars_through(DOUBLE_TOP)
+    scanned_today, = detect(frame, scan_historical=True)
+
+    assert len(frame) == 101 and scanned_today.end_index == 80
+    assert detect(frame) == [scanned_today]
+
+
 # ── Limits and settings ──────────────────────────────────────────────────
 
 
