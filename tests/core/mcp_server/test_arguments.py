@@ -53,6 +53,12 @@ def test_a_former_name_does_not_close_the_winners_too(terminal):
     ("market_ticker", {"symbol": "XRPUSD", "nonsense": 1}, 'error: "Unknown argument: nonsense."'),
     ("trade_risk_analyze", {"risk_pct": 1}, r'risk_pct (use sizing={\"risk_pct\": ...})'),
     ("trade_get_open", {"__cli_raw": True}, "Unknown argument: __cli_raw."),
+    ("symbols_list", {"query": "gold"}, "query (use search_term)"),
+    ("tools_list", {"query": "gold"}, "query (use search)"),
+    ("seasonality_detect", {"symbol": "XRPUSD", "until": "yesterday"}, "until (use as_of)"),
+    # limit is the number of rows in these.
+    ("outliers_detect", {"symbol": "XRPUSD", "bars": 500}, "bars (use lookback)"),
+    ("correlation_matrix", {"symbols": "XRPUSD,ETHUSD", "bars": 500}, "bars (use window_bars)"),
     # Request models explain the names that they had before.
     ("trade_place", {**ORDER, "require_sl_tp": False}, "require_sl_tp (is now called require_stop_loss, and nothing was sent."),
     ("cross_correlation", {"symbols": "XRPUSD,ETHUSD", "bootstrap_samples": 50, "seed": 1}, "bootstrap_samples (was removed. The int"),
@@ -60,6 +66,19 @@ def test_a_former_name_does_not_close_the_winners_too(terminal):
 ])
 def test_the_message_says_what_to_write_instead(name, arguments, advice):
     assert advice in refused(name, **arguments)
+
+
+@pytest.mark.parametrize("names", [("as_of", "end"), ("lookback", "window_bars"), ("entry", "price")])
+def test_the_name_that_a_neighbouring_tool_uses_leads_to_the_right_one(names):
+    """stationarity_test(end=...) was asked whether it meant trend, and most others got no hint at all."""
+    asked = 0
+    for tool in mcp._tool_manager.list_tools():
+        known = tool.parameters["properties"].keys() & set(names)
+        if len(known) == 1:
+            right, wrong = *known, *(set(names) - known)
+            assert f"use {right})" in refused(tool.name, **{wrong: 1})
+            asked += 1
+    assert asked >= 5
 
 
 def test_a_client_that_wants_json_gets_the_refusal_as_json():
