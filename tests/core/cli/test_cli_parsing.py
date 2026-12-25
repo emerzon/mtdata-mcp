@@ -131,20 +131,15 @@ def test_required_symbol_help_does_not_duplicate_existing_marker() -> None:
     assert "(required) (required)" not in help_text
 
 
-def test_disabled_market_depth_parse_error_explains_gate(monkeypatch, capsys):
-    from mtdata.core.cli import api as cli_api
-
+def test_a_disabled_command_says_how_to_enable_it_and_still_names_a_wrong_option(monkeypatch):
     monkeypatch.delenv("MTDATA_ENABLE_MARKET_DEPTH_FETCH", raising=False)
-    monkeypatch.setattr(sys, "argv", ["mtdata-cli", "market_depth_fetch", "--json"])
-    parser = cli_api._CLIArgumentParser(prog="mtdata-cli")
 
-    with pytest.raises(SystemExit, match="2"):
-        parser.error("invalid choice: 'market_depth_fetch'")
+    disabled = run("market_depth_fetch", "EURUSD", "--json")
+    mistyped = run("market_depth_fetch", "EURUSD", "--spred", "--json")
 
-    payload = json.loads(capsys.readouterr().out)
-    assert payload["error_code"] == "feature_disabled"
-    assert payload["details"]["enable_env"] == "MTDATA_ENABLE_MARKET_DEPTH_FETCH"
-    assert "Level 2/DOM" in payload["error"]
+    assert (disabled.status, disabled.answer["error_code"]) == (1, "feature_disabled")
+    assert "MTDATA_ENABLE_MARKET_DEPTH_FETCH=1" in disabled.answer["error"]
+    assert (mistyped.status, mistyped.answer["remediation"]) == (2, "--spred: did you mean --spread?")
 
 
 def test_disabled_market_depth_help_is_available(monkeypatch):

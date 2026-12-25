@@ -31,7 +31,7 @@ def _examples(command: str) -> list[list[str]]:
 def test_every_example_is_a_valid_command(monkeypatch, command) -> None:
     monkeypatch.setattr(api, "_invoke_cli_tool_function", lambda *_args, **_settings: {"success": True})
     if command == "market_depth_fetch":
-        monkeypatch.setenv(api.MARKET_DEPTH_FETCH_ENV, "1")
+        monkeypatch.setenv("MTDATA_ENABLE_MARKET_DEPTH_FETCH", "1")
 
     for words in _examples(command):
         ended = run(*words, "--json")

@@ -32,11 +32,6 @@ from mtdata.shared.request_context import ensure_request_id_scope
 
 from ...bootstrap.settings import load_environment
 from ...bootstrap.tools import bootstrap_tools, cli_tool_module_names
-from ...shared.feature_flags import (
-    MARKET_DEPTH_FETCH_ENV,
-    MARKET_DEPTH_FETCH_FEATURE,
-    feature_enabled,
-)
 from ...shared.tool_policy import LIVE_TRADE_MUTATION_TOOLS, LIVE_TRADE_MUTATION_WARNING
 from ...utils.coercion import parse_bool_like
 from ...utils.security import redact_url_credentials
@@ -281,27 +276,6 @@ class _CLIArgumentParser(argparse.ArgumentParser):
         words = split_global_options(sys.argv[1:])[1]
         command = words[0].replace("-", "_") if words and not words[0].startswith("-") else "cli"
         program = display_program_name(sys.argv[0]) + ("" if command == "cli" else f" {command}")
-        if command == "market_depth_fetch" and not feature_enabled(MARKET_DEPTH_FETCH_FEATURE):
-            report(
-                build_error_payload(
-                    f"market_depth_fetch is disabled; set {MARKET_DEPTH_FETCH_ENV}=1 before starting the CLI. "
-                    "The broker must also provide Level 2/DOM data.",
-                    code="feature_disabled",
-                    operation=command,
-                    remediation=(
-                        f'PowerShell: $env:{MARKET_DEPTH_FETCH_ENV}="1"; bash: export {MARKET_DEPTH_FETCH_ENV}=1. '
-                        "Then restart the CLI; the broker must provide Level 2/DOM data."
-                    ),
-                    details={
-                        "feature": MARKET_DEPTH_FETCH_FEATURE,
-                        "enable_env": MARKET_DEPTH_FETCH_ENV,
-                        "broker_prerequisite": "Level 2/DOM market data",
-                    },
-                ),
-                sys.argv[1:],
-            )
-            self.exit(2)
-
         _start, needs, names = message.partition("the following arguments are required: ")
         missing = [name.split("/")[0].lstrip("-").replace("-", "_") for name in names.split(", ") if name]
         unknown = []
