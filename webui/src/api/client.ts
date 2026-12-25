@@ -306,7 +306,8 @@ export async function composeTradeIdea(body: {
   timeframe?: string
   horizon?: number
   direction?: 'auto' | 'long' | 'short'
-  template?: 'quick' | 'standard'
+  take_profit_pct?: number
+  stop_loss_pct?: number
   risk_pct?: number
   as_of?: string
   detail?: string

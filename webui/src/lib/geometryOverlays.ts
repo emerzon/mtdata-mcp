@@ -6,12 +6,12 @@ import type {
   PriceLineSpec,
   SupportResistanceLevel,
   TradeIdeaPayload,
+  TradePlan,
   VolumeProfileResponse,
 } from '../types'
 
 export type ConfluenceLevel = NonNullable<ConfluenceResponse['levels']>[number]
 export type VolumeProfileLevels = Pick<VolumeProfileResponse, 'poc' | 'vah' | 'val' | 'profile_source'>
-export type IdeaGeometry = NonNullable<TradeIdeaPayload['geometry']>
 
 function line(
   price: number | undefined,
@@ -80,13 +80,21 @@ export function volumeProfilePriceLines(
   ].filter((item): item is PriceLineSpec => item !== null)
 }
 
-export function ideaGeometryPriceLines(geometry: IdeaGeometry | null | undefined): PriceLineSpec[] {
-  if (!geometry) return []
-  return [
-    line(geometry.entry, '#38bdf8', 'Idea entry'),
-    line(geometry.take_profit, '#22c55e', 'Idea TP'),
-    line(geometry.stop_loss, '#ef4444', 'Idea SL'),
-  ].filter((item): item is PriceLineSpec => item !== null)
+/** The sides that an idea plans: the one that was asked for, or both. */
+export function ideaPlans(idea: TradeIdeaPayload | null | undefined): TradePlan[] {
+  if (!idea) return []
+  return idea.plans ?? (idea.entry == null ? [] : [{ ...idea, ...idea.order }])
+}
+
+export function ideaPriceLines(plans: TradePlan[]): PriceLineSpec[] {
+  return plans.flatMap((plan) => {
+    const name = plans.length > 1 ? `Idea ${plan.direction}` : 'Idea'
+    return [
+      line(plan.entry, '#38bdf8', `${name} entry`),
+      line(plan.take_profit, '#22c55e', `${name} TP`),
+      line(plan.stop_loss, '#ef4444', `${name} SL`),
+    ].filter((item): item is PriceLineSpec => item !== null)
+  })
 }
 
 export function exposurePriceLines(

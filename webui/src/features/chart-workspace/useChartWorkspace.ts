@@ -32,7 +32,8 @@ import {
 import {
   confluencePriceLines,
   exposurePriceLines,
-  ideaGeometryPriceLines,
+  ideaPlans,
+  ideaPriceLines,
   pivotPriceLines,
   supportResistancePriceLines,
   volumeProfilePriceLines,
@@ -105,7 +106,7 @@ export function useChartWorkspace() {
   )
   const [metrics, setMetrics] = useState<AnchorMetrics | null>(null)
   const [historyPageError, setHistoryPageError] = useState<string | null>(null)
-  const [ideaGeometry, setIdeaGeometry] = useState<TradeIdeaPayload['geometry'] | null>(null)
+  const [idea, setIdea] = useState<TradeIdeaPayload | null>(null)
   const indicatorsQuery = buildIndicatorsQuery(chartIndicators)
   const indicatorsOhlcv = historyOhlcvForIndicators(chartIndicators)
   const historyContract = JSON.stringify({
@@ -233,7 +234,7 @@ export function useChartWorkspace() {
     confluenceState.reset()
     volumeProfileState.reset()
     exposureState.reset()
-    setIdeaGeometry(null)
+    setIdea(null)
   }, [confluenceState, exposureState, pivotState, srState, volumeProfileState])
 
   const handleSymbolChange = useCallback(
@@ -471,13 +472,13 @@ export function useChartWorkspace() {
       ...supportResistancePriceLines(srState.levels),
       ...confluencePriceLines(confluenceState.data?.levels),
       ...volumeProfilePriceLines(volumeProfileState.data),
-      ...ideaGeometryPriceLines(ideaGeometry),
+      ...ideaPriceLines(ideaPlans(idea)),
       ...exposurePriceLines(exposureState.data?.positions, exposureState.data?.pending),
     ]
   }, [
     confluenceState.data,
     exposureState.data,
-    ideaGeometry,
+    idea,
     isLive,
     pivotState.levels,
     showAsk,
@@ -612,9 +613,7 @@ export function useChartWorkspace() {
     handleConfluenceToggle: confluenceState.toggle,
     handleVolumeProfileToggle: volumeProfileState.toggle,
     handleExposureToggle: exposureState.toggle,
-    handleIdeaResult: (idea: TradeIdeaPayload | null) => {
-      setIdeaGeometry(idea?.geometry ?? null)
-    },
+    handleIdeaResult: setIdea,
     confluenceLevels: confluenceState.data?.levels,
     confluenceLoading: confluenceState.isLoading,
     volumeProfile: volumeProfileState.data,

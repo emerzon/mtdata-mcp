@@ -3,7 +3,8 @@ import { LineStyle } from 'lightweight-charts'
 import {
   confluencePriceLines,
   exposurePriceLines,
-  ideaGeometryPriceLines,
+  ideaPlans,
+  ideaPriceLines,
   pivotPriceLines,
   supportResistancePriceLines,
   volumeProfilePriceLines,
@@ -51,13 +52,31 @@ describe('geometryOverlays', () => {
     ])
   })
 
-  it('maps idea geometry and ignores invalid prices', () => {
-    const lines = ideaGeometryPriceLines({
-      entry: 1.1,
-      take_profit: 1.12,
-      stop_loss: 0,
-    })
-    expect(lines.map((row) => row.title)).toEqual(['Idea entry', 'Idea TP'])
+  it('draws the levels of an order that is ready', () => {
+    const order = { symbol: 'EURUSD', order_type: 'BUY' as const, volume: 0.1, stop_loss: 1.09, take_profit: 1.11 }
+    const lines = ideaPriceLines(ideaPlans({ direction: 'long', entry: 1.1, order }))
+    expect(lines.map((row) => [row.title, row.price])).toEqual([
+      ['Idea entry', 1.1],
+      ['Idea TP', 1.11],
+      ['Idea SL', 1.09],
+    ])
+  })
+
+  it('draws both sides if none was chosen', () => {
+    const plans = [
+      { direction: 'long', entry: 1.1001, stop_loss: 1.09, take_profit: 1.11 },
+      { direction: 'short', entry: 1.1, stop_loss: 1.11, take_profit: 1.09 },
+    ]
+    const titles = ideaPriceLines(ideaPlans({ plans })).map((row) => row.title)
+    expect(titles).toEqual([
+      'Idea long entry', 'Idea long TP', 'Idea long SL', 'Idea short entry', 'Idea short TP', 'Idea short SL',
+    ])
+  })
+
+  it('draws nothing for an idea without prices', () => {
+    expect(ideaPriceLines(ideaPlans({ decision: 'Stand down: the market is closed.' }))).toEqual([])
+    expect(ideaPriceLines(ideaPlans({ entry: 1.1, stop_loss: 0 })).map((row) => row.title)).toEqual(['Idea entry'])
+    expect(ideaPlans(null)).toEqual([])
   })
 
   it('maps read-only exposure without inventing prices', () => {

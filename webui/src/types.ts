@@ -407,43 +407,37 @@ export type BacktestMethodRow = {
   error?: string | null
 }
 
-export type TradeIdeaGate = {
-  status: 'pass' | 'fail' | 'skip'
-  reason?: string
+/** One side of a trade idea. Stop, target and volume are missing if they stand in the order. */
+export type TradePlan = {
+  direction?: string
+  entry?: number
+  stop_loss?: number
+  take_profit?: number
+  volume?: number
+  /** What spread, commission and slippage take of the loss at the stop. */
+  cost_pct_of_risk?: number
 }
 
-export type TradeIdeaPayload = {
+export type TradeIdeaPayload = TradePlan & {
   success?: boolean
   symbol?: string
   timeframe?: string
   horizon?: number
-  template?: string
-  direction?: string
-  suggested_direction?: string
-  actionability?: 'preview_only' | 'research'
-  narrative?: string
-  geometry?: {
-    entry?: number
-    take_profit?: number
-    stop_loss?: number
-    direction?: string
+  /** In words: whether an order is ready, or what speaks against it. */
+  decision?: string
+  order_ready?: boolean
+  blockers?: string[]
+  /** The arguments for trade_place, if nothing speaks against the order. */
+  order?: {
+    symbol: string
+    order_type: 'BUY' | 'SELL'
+    volume: number
+    stop_loss: number
+    take_profit: number
   }
-  sizing?: { suggested_volume?: number; candidate_valid?: boolean }
-  preview?: {
-    dry_run?: boolean
-    preview_ok?: boolean
-    would_send_order?: boolean
-    skipped?: boolean
-    blockers?: unknown[]
-  }
-  gates?: Record<string, TradeIdeaGate>
-  partial_failure?: boolean
-  failed_sections?: string[]
-  section_errors?: Record<string, {
-    reason?: string
-    error_code?: string
-    remediation?: string
-  }>
+  /** One row per side, if no side was given. */
+  plans?: TradePlan[]
+  warnings?: OutputWarningLike[]
   error?: string
 }
 
