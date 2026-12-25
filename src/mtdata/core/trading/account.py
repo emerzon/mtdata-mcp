@@ -200,7 +200,7 @@ def lookup_trade_ticket_history(ticket: int, kind: str = "positions") -> Optiona
         by, words = _CLOSED_BY.get(last.get("exit_trigger"), (last.get("exit_trigger"), None))
         text = f"{name} was closed at {last.get('fill_time')}{f' by {words}' if words else ''}"
         if end["price"] is not None and end["net_pnl"] is not None:
-            text += f" at {end['price']}, with a result of {end['net_pnl']:.2f}"
+            text += f" at {end['price']}. That brought {end['net_pnl']:.2f}"  # Parts of it may have gone before.
         return PastTicket("closed", f"{text}.", {
             "closed_by": by, "price": end["price"], "net_pnl": end["net_pnl"], "closed_at": last.get("fill_time"),
         })

@@ -61,7 +61,7 @@ def _run(request: TradeCloseRequest, gateway: Any, history: Optional[HistoryLook
         except EndCall as end:
             answer = end.answer
             if request.volume is not None and answer.get("result") == "already_closed":  # Not what was asked for.
-                answer = {**answer, "success": False, "error": answer["message"], "error_code": "position_closed"}
+                answer.update(success=False, error=answer.pop("message"), error_code="position_closed")
     return mark_preview_or_live(answer, dry_run=request.dry_run)
 
 
@@ -331,7 +331,9 @@ def _act(
     for target in targets:
         if history and target.result in ("already_closed", "already_gone"):
             with suppress(Exception):  # The requests are out. Nothing may keep the answer from the user now.
-                target.end = history(target.row.ticket, kind)
+                past = history(target.row.ticket, kind)
+                if past and past.state in ("closed", "gone"):  # It can be behind the lists.
+                    target.end = past
     return targets
 
 

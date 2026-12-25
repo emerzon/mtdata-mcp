@@ -32,10 +32,20 @@ def test_a_position_that_was_closed_in_the_meantime_is_no_failure(broker, scope)
     assert (row["closed_by"], row["price"], row["net_pnl"], row["closed_at"]) == ("stop_loss", 1.08999, -100.1, "2026-12-22T14:00:00Z")
     assert "profit" not in row
     if scope == "ticket":
-        assert "was closed at 2026-12-22T14:00:00Z by its stop loss at 1.08999, with a result of -100.10." in answer["message"]
+        assert "was closed at 2026-12-22T14:00:00Z by its stop loss at 1.08999. That brought -100.10." in answer["message"]
         assert list(answer).index("message") < list(answer).index("result")
     else:
         assert answer["net_pnl"] == -100.1  # only that of the other position, which this call has closed
+
+
+def test_a_history_that_is_behind_the_lists_says_nothing_wrong(broker):
+    """The message was 'The newest deal of the position has not closed it', next to result=already_closed."""
+    ticket = place(stop_loss=1.09)["position_ticket"]
+    broker.replies = [lambda request: (broker.hit_stop(ticket), broker.deals.pop(), broker.execute(request))[2]]
+    answer = close(ticket=ticket)
+    assert (answer["success"], answer["result"], answer["message"]) == (
+        True, "already_closed", f"The position {ticket} was gone already.",
+    )
 
 
 def test_a_close_while_the_broker_carries_out_the_stop_waits_for_it(broker):

@@ -65,6 +65,7 @@ def test_a_partial_close_of_a_closed_position_is_no_success(broker):
     close(ticket=ticket)
     for answer in (close(ticket=ticket, volume=0.1, dry_run=True), close(ticket=ticket, volume=0.1)):
         assert (answer["success"], answer["error_code"]) == (False, "position_closed") and "was closed at" in answer["error"]
+        assert "message" not in answer  # The error says it already.
 
 
 def test_a_position_that_the_terminal_does_not_list_yet_is_not_called_closed(broker, monkeypatch):

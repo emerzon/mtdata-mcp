@@ -18,7 +18,7 @@ def test_the_newest_deal_decides_whether_a_position_is_closed(broker):
     broker.wait(3600)
     close(ticket=ticket)
     assert lookup_trade_ticket_history(ticket) == (
-        "closed", f"Position {ticket} (long EURUSD) was closed at 2026-12-22T15:00:00Z by a program at 1.1, with a result of -3.00.",
+        "closed", f"Position {ticket} (long EURUSD) was closed at 2026-12-22T15:00:00Z by a program at 1.1. That brought -3.00.",
         {"closed_by": "expert", "price": 1.1, "net_pnl": -3.0, "closed_at": "2026-12-22T15:00:00Z"},
     )
 
@@ -31,7 +31,7 @@ def test_what_closed_a_position_is_named_with_price_and_result(broker, reason, n
     """'Was closed at 21:08:34' was all, and the next question was whether that had been the stop."""
     ticket = broker.traded("2026-12-22 12:00", -12.5, reason=reason)
     _state, text, facts = lookup_trade_ticket_history(ticket)
-    assert words in text and text.endswith(", with a result of -12.50.")
+    assert words in text and text.endswith(" at 1.1. That brought -12.50.")
     assert (facts["closed_by"], facts["price"], facts["net_pnl"]) == (name, 1.1, -12.5)
 
 
