@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import copy
 from unittest.mock import patch
 
 import numpy as np
@@ -42,13 +43,19 @@ class Market:
         self.requests.append({"need": need, "start": start, "end": end})
         rows = self.frame
         if end:
-            rows = rows[rows["time"] + self.seconds <= pd.Timestamp(end, tz="UTC").timestamp()]
-        rows = rows[rows["time"] >= pd.Timestamp(start, tz="UTC").timestamp()] if start else rows.iloc[-need:]
+            rows = rows[rows["time"] + self.seconds <= pd.Timestamp(end).timestamp()]
+        rows = rows[rows["time"] >= pd.Timestamp(start).timestamp()] if start else rows.iloc[-need:]
         return rows.reset_index(drop=True)
 
     def opened(self, bar: int) -> str:
-        """The time that an answer gives for the bar of this return."""
-        return pd.Timestamp(self.times[bar + 1], unit="s").strftime("%Y-%m-%dT%H:%MZ")
+        """When the bar of this return opened, as requests and answers write it. The newest one is -1."""
+        return pd.Timestamp(self.times[bar + 1 if bar >= 0 else bar], unit="s").strftime("%Y-%m-%dT%H:%MZ")
+
+    def until(self, bar: int) -> Market:
+        """The same market at the time when the bar of this return had just closed."""
+        earlier = copy(self)
+        earlier.frame = self.frame.iloc[:bar + 2 if bar >= 0 else len(self.frame) + bar + 1]
+        return earlier
 
     def ask(self, method: str = "rule_based", **request) -> dict:
         with (

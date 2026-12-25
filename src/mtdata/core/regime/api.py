@@ -280,13 +280,14 @@ def regime_detect(  # noqa: C901
 
     - fetch_limit: Optional bars to fetch/analyze. Negative or method-insufficient
       values are rejected before fetch (`invalid_input`). For recent-history
-      requests, omission tracks the effective lookback plus warmup bars. An explicit
-      start/end range is analyzed in full unless fetch_limit or lookback is supplied.
+      requests, omission tracks the effective lookback plus warmup bars. A range with a
+      start is analyzed in full unless fetch_limit or lookback is supplied.
       For rule_based, an explicit fetch_limit also becomes params.window_bars when
       that parameter and lookback are omitted; at least 20 bars are required.
       Other methods require at least 10 bars.
     - start/end: Optional UTC-compatible analysis window. Without an end, it runs to the
-      latest closed bar. An explicit `fetch_limit` or `lookback` takes its last bars.
+      latest closed bar. An explicit `fetch_limit` or `lookback` takes its last bars. With an
+      end alone, the answer is the one that a request without dates gave at that time.
     - method: Default is 'rule_based' (fast trend/ranging/transition classification).
       Other options: 'bocpd' (Bayesian online change-point; Gaussian), 'pelt' (offline penalized change-point segmentation), 'hmm' (Gaussian hidden Markov model), 'gmm' (i.i.d. Gaussian mixture),
       'ms_ar' (Markov-switching AR), 'clustering' (KMeans/Spectral clusters of rolling features),
@@ -494,10 +495,12 @@ def regime_detect(  # noqa: C901
                 code="invalid_input", operation="regime_detect",
                 details={"parameter": f"params.{key}"},
             ))
-    if p.get("lookback") is not None and p["lookback"] < 1:
-        return _finish(build_error_payload(
-            "params.lookback must be >= 1.", code="invalid_input", operation="regime_detect",
-        ))
+    for key, least in (("lookback", 1), ("window_bars", 20)):
+        if p.get(key) is not None and not least <= p[key] <= MAX_HISTORY_BARS:
+            return _finish(build_error_payload(
+                f"params.{key} must be between {least} and {MAX_HISTORY_BARS:,}.",
+                code="invalid_input", operation="regime_detect", details={"parameter": f"params.{key}"},
+            ))
     if method != "rule_based" and p.get("lookback") is not None:
         lookback = p["lookback"]
     explicit_threshold = (
@@ -640,7 +643,7 @@ def regime_detect(  # noqa: C901
 
         rule_based_config: Optional[Dict[str, Any]] = None
         effective_fetch_limit = _history_fetch_limit(fetch_limit, lookback)
-        full_explicit_range = bool(start or end) and fetch_limit is None and requested_lookback < 0
+        full_explicit_range = bool(start) and fetch_limit is None and requested_lookback < 0
         if needs_rule_based_config:
             efficiency_threshold, efficiency_error = _coerce_param(
                 p,

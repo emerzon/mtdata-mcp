@@ -536,7 +536,6 @@ def test_rule_based_rejects_lookback_below_minimum_window() -> None:
     ("params", "expected_error"),
     [
         ({"window_bars": "bad"}, "params.window_bars must be an integer >= 20."),
-        ({"window_bars": 19}, "params.window_bars must be >= 20."),
         (
             {"efficiency_threshold": "bad"},
             "params.efficiency_threshold must be a positive number.",

@@ -168,11 +168,11 @@ Supported cost models are `l1`, `l2`, `rbf`, `normal`, and `ar`. Set a numeric
 `penalty` for explicit sensitivity or keep `penalty=auto` for a cost-model-aware
 BIC-like default expressed in the selected model's units.
 
-An explicit `--start` / `--end` range is analyzed in full by default. Without
-`--end` it runs to the latest closed bar. Add
-`--fetch-limit` or `--lookback` only when you deliberately want a recent tail
-of that range. Requests without dates keep the timeframe-based recent-history
-default.
+A range with a `--start` is analyzed in full. Without `--end` it runs to the
+latest closed bar. Add `--fetch-limit` or `--lookback` only when you want no more
+than the last bars of that range. With an `--end` alone, you get the answer that
+a request without dates gave at that time. That is the way to test a method on
+the past.
 
 **When to use:**
 - Retrospective structural-break detection
