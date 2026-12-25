@@ -2,14 +2,134 @@
 
 from __future__ import annotations
 
+import ast
+import json
 import re
+from functools import cache
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 from mtdata.bootstrap.tools import bootstrap_tools
 from mtdata.core.schema_attach import get_public_tool_schemas
+from mtdata.core.trading.use_cases.keys import shared_store
+from mtdata.shared.error_envelope import is_wrong_request
+from tests.core._terminal import json_answer
+from tests.trading._broker import BUY, Broker
+from tests.trading.ideas._market import add_bars
 
 ROOT = Path(__file__).resolve().parents[2]
 PROMPTS = ROOT / "prompts"
+
+NAMES = [path.stem for path in sorted(PROMPTS.glob("*.md"))]
+# What the words in capitals stand for, on the broker below. A prompt may not use others without a word.
+VALUES = {
+    "SYMBOL": "EURUSD", "HIGHER_TF": "H4", "PRIMARY_TF": "H1", "EXECUTION_TF": "M15", "TRADING_MODE": "intraday",
+    "ENTRY": 1.083, "STOP": 1.08, "TARGET": 1.09, "VOLUME": 0.05, "TICKET": 1001, "ORDER_TICKET": 1003,
+    "DAY_START": "2026-12-21T22:00:00Z", "true": True, "false": False,
+}
+# What a tool needs if a prompt only names it.
+NEEDED: dict[str, dict[str, Any]] = {
+    "correlation_matrix": {"symbols": "EURUSD,GBPUSD"}, "cross_correlation": {"symbols": "EURUSD,GBPUSD"},
+    "equity_profile": {"symbol": "AAPL"}, "options_chain": {"symbol": "AAPL"}, "indicators_describe": {"name": "rsi"},
+    "forecast_barrier_prob": {"barrier": {"unit": "price", "take_profit": 1.09, "stop_loss": 1.08}},
+    "forecast_backtest_run": {"steps": 5},  # as many are enough here
+    "trade_close": {"ticket": 1001}, "trade_modify": {"ticket": 1001, "stop_loss": 1.081}, "trade_stress_test": {"shock_pct": -2},
+    "trade_place": {"volume": 0.05, "order_type": "BUY", "stop_loss": 1.08}, "wait_event": {"timeframe": "M15"},
+}
+# These need the web, or a setting that is off by default.
+WITHOUT_ANSWER = {"asset_performance", "calendar", "equity_profile", "market_depth_fetch", "options_chain"}
+
+
+def stage(patch: pytest.MonkeyPatch) -> Broker:
+    """EURUSD at 1.0850 with a position and a waiting order, GBPUSD with a position without a stop, and a past."""
+    broker = Broker().add(price=1.085).add("GBPUSD", price=1.25).install(patch)
+    patch.setattr("mtdata.core.data.wait_events.loop.pause", broker.wait)
+    for symbol in ("EURUSD", "GBPUSD"):
+        for timeframe in (1, 5, 15, 16385, 16388, 16408):
+            add_bars(broker, symbol, timeframe)
+    broker.open(BUY, 0.1, 1.084, sl=1.08, tp=1.09)
+    broker.open(BUY, 0.1, 1.24, symbol="GBPUSD", magic=77)
+    broker.orders.append(broker._order(broker._next(), 2, "EURUSD", 0.1, price_open=1.083, sl=1.08, tp=1.09, magic=77))
+    for hour in range(6):
+        broker.traded(f"2026-12-22 0{hour}:30", 10.0 + hour)
+        broker.traded(f"2026-12-21 1{hour}:30", -9.0 - hour)
+    broker.booked(8, -1.5)
+    return broker
+
+
+@cache
+def code_in(name: str) -> list[str]:
+    """The pieces of code in a prompt, blocks first, with real values for its parameters."""
+    text = (PROMPTS / f"{name}.md").read_text(encoding="utf-8")
+    text = text.replace("{{SYMBOL}}", "EURUSD").replace("{{MAX_TOTAL_LOTS}}", "1")
+    block = re.compile(r"```\w*\n(.*?)```", re.S)
+    return [*block.findall(text), *re.findall(r"`([^`]+)`", block.sub("", text))]
+
+
+@cache
+def calls_in(name: str) -> list[tuple[str, dict[str, Any]]]:
+    """The tools that a prompt calls or names, each with its arguments. An example of an order counts as one, too."""
+    bootstrap_tools()
+    schemas, calls = get_public_tool_schemas(), []
+    for code in code_in(name):
+        try:
+            nodes = [node.value for node in ast.parse(code).body if isinstance(node, ast.Expr)]
+        except SyntaxError:
+            continue
+        for node in nodes:
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in schemas:
+                assert not node.args, f"{name}: {code}"
+                tool, given = node.func.id, {keyword.arg: keyword.value for keyword in node.keywords}
+            elif isinstance(node, ast.Dict) and '"order_type"' in code:
+                tool, given = "trade_place", {key.value: value for key, value in zip(node.keys, node.values)}
+            elif isinstance(node, ast.Name) and node.id in schemas:
+                tool, given = node.id, {}
+            else:
+                continue
+            values = {key: eval(compile(ast.Expression(value), name, "eval"), {}, VALUES) for key, value in given.items()}
+            symbol = {"symbol": "EURUSD"} if "symbol" in schemas[tool].get("required", ()) else {}
+            calls.append((tool, {**symbol, **(NEEDED.get(tool, {}) if not given else {}), **values}))
+    return calls
+
+
+@cache
+def _answer(tool: str, arguments: str) -> dict[str, Any]:
+    if "idempotency_key" in arguments:
+        shared_store().clear()
+    with pytest.MonkeyPatch.context() as patch:
+        stage(patch)
+        return json_answer(tool, **json.loads(arguments))
+
+
+def answer_to(tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """What an MCP client gets for a call on a fresh broker."""
+    return _answer(tool, json.dumps(arguments, sort_keys=True, default=str))
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_every_call_in_a_prompt_works(name):
+    """trader.md had three dots for the risk of a trade, and timeframes that nobody could fill in."""
+    refused = {}
+    for tool, arguments in calls_in(name):
+        answer = answer_to(tool, arguments)
+        if not answer.get("success") and (tool not in WITHOUT_ANSWER or is_wrong_request(answer["error_code"])):
+            refused[tool, str(arguments)] = answer.get("error")
+    assert refused == {}
+
+
+def test_trader_sends_its_order_with_the_second_call_and_only_once():
+    """Nothing in trader.md said that an order needs dry_run=false."""
+    preview, live = (arguments for tool, arguments in calls_in("trader") if tool == "trade_place" and "take_profit" in arguments)
+    assert preview.items() < live.items()
+    shared_store().clear()
+    with pytest.MonkeyPatch.context() as patch:
+        broker = stage(patch)
+        assert json_answer("trade_place", **preview)["preview_ok"] is True and broker.sent == []
+        assert json_answer("trade_place", **live)["success"] is True
+        assert json_answer("trade_place", **live)["duplicate"] is True
+        assert len(broker.sent) == 1 and broker.book[-1] == ("BUY", 0.05, 1.08, 1.09)
 
 
 def test_calls_in_prompts_name_arguments_that_the_tools_have():

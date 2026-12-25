@@ -179,10 +179,11 @@ restarts (configurable TTL), not broker-side idempotency.
 
 Before enabling a profile for a symbol and broker day:
 
-1. Run its specified `strategy_backtest` proxy with the default costs. They are
-   the broker's real spreads, so do not add the spread to `slippage_bps`. Check
-   `cost_quality`; set `spread_bps` yourself if it is `estimated`.
-2. Require at least 30 trades, positive net return, profit factor greater than
+1. If the profile names a `strategy_backtest` proxy, run it with the default
+   costs. They are the broker's real spreads, so do not add the spread to
+   `slippage_bps`. Check `cost_quality`; set `spread_bps` yourself if it is
+   `estimated`.
+2. Require of it at least 30 trades, positive net return, profit factor greater than
    1.10, usable drawdown/risk metrics, and an `evidence.classification` other
    than `negative`. Otherwise the profile remains in observe-only mode for that
    symbol.
