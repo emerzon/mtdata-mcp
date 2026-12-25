@@ -11,9 +11,9 @@ follows MetaTrader's help. Nothing takes time unless a test asks for it.
 
 from __future__ import annotations
 
-import math
 import time
 from datetime import datetime, timezone
+from functools import partial
 from types import SimpleNamespace
 from typing import Any, Callable, Optional
 
@@ -95,7 +95,6 @@ class Broker(Refusals):
     def later(self, seconds: float, change: Callable[[], None], ticket: Optional[int] = None) -> None:
         """Let the server do something in so many seconds. Until then it changes nothing else about ``ticket``."""
         self._plans.append((self.now + seconds, ticket, change))
-        self._plans.sort(key=lambda plan: plan[0])
         self._catch_up()
 
     # --- what the market does
@@ -164,21 +163,26 @@ class Broker(Refusals):
         return info.price, getattr(info, "ask", info.price + info.spread_points * info.point)
 
     def _catch_up(self) -> None:
-        """Do what was due by now, each at its own time. Orders whose end has come expire."""
+        """Do what was due by now, one after the other and each at its own time."""
         present = self.now
-        for order in [order for order in self.orders if self._ends(order) <= present]:
-            self.now = self._ends(order)
-            text = datetime.fromtimestamp(self.raw(self.now), timezone.utc).strftime("expired [%Y.%m.%d %H:%M]")
-            self._end_order(order, self.ORDER_STATE_EXPIRED, comment=text)
-        while self._plans and self._plans[0][0] <= present + 1e-6:
-            self.now, _ticket, change = self._plans.pop(0)
+        while due := [plan for plan in (*self._plans, *self._ends()) if plan[0] <= present + 1e-6]:
+            plan = min(due, key=lambda plan: plan[0])
+            self._plans = [other for other in self._plans if other is not plan]
+            self.now, _ticket, change = plan
             change()
         self.now = present
 
-    def _ends(self, order: Any) -> float:
-        """When an order expires. One that lasts for a day shows the start of that day."""
-        by_day = order.type_time in (self.ORDER_TIME_DAY, self.ORDER_TIME_SPECIFIED_DAY)
-        return order.time_expiration + DAY * by_day if order.time_expiration else math.inf
+    def _ends(self) -> list[tuple[float, int, Callable[[], None]]]:
+        """When orders expire. One that lasts for a day shows the start of that day, and one that is being filled stays."""
+        days, busy = (self.ORDER_TIME_DAY, self.ORDER_TIME_SPECIFIED_DAY), {ticket for _at, ticket, _change in self._plans}
+        return [
+            (order.time_expiration + DAY * (order.type_time in days), order.ticket, partial(self._expire, order))
+            for order in self.orders if order.time_expiration and order.ticket not in busy
+        ]
+
+    def _expire(self, order: Any) -> None:
+        text = datetime.fromtimestamp(self.raw(self.now), timezone.utc).strftime("expired [%Y.%m.%d %H:%M]")
+        self._end_order(order, self.ORDER_STATE_EXPIRED, comment=text)
 
     # --- the MetaTrader5 package
 

@@ -272,6 +272,16 @@ def test_a_day_that_is_over_is_no_end(broker):
     assert codes == [10009, 10022]
 
 
+@pytest.mark.parametrize("seconds, takes", [(100, 0.0), (119.9, 0.3)])
+def test_an_order_that_is_filled_before_its_end_does_not_expire(broker, seconds, takes):
+    """Nobody looks at the broker until both would have happened. While an order is being filled, its end does not count."""
+    ticket = broker.order_send(wait_for(type_time=2, expiration=NOW + 120)).order
+    broker.later(seconds, lambda: broker.fill(ticket, takes=takes))
+    broker.wait(600)
+    assert [row.state for row in broker.old_orders if row.ticket == ticket] == [4]
+    assert broker.positions[-1].ticket == ticket and broker.positions[-1].time == broker.now - 600 + seconds + takes
+
+
 def test_all_lists_change_at_once_when_an_order_is_filled(broker):
     broker.fill(WAITING, 1.0899, takes=0.3)
     broker.wait(0.29)
