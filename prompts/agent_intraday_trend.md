@@ -65,9 +65,10 @@ At boot, reconnect, broker-day change, or contract/ownership uncertainty:
 5. Map M15 support/resistance zones, H1/D1 pivots where session-relevant, and
    volume-profile value when reliable data are available.
 6. Run `regime_detect` on H1 or M15. `current_regime.label` says how volatile the
-   market is now, which decides size and distances. `trend.direction` says whether
-   the price went further than chance, but such trends went on in only half of
-   the cases, so it gives no permission by itself.
+   market is now. `volatile` means a smaller size and wider distances for new
+   orders; `calm` never means a larger size. `trend.direction` says whether the
+   price went further than chance, but such trends went on in only half of the
+   cases, so it gives no permission by itself.
 7. Run `strategy_backtest` with `strategy="ema_cross"`, `timeframe="M15"`, at
    least 2000 bars, and its default costs. Apply the shared
    minimum sample, net return, profit factor, and metric gates.
