@@ -81,7 +81,8 @@ class Refusals(Terminal):
         most, steps = info.volume_max, lots / info.volume_step
         fits = lots >= info.volume_min - TINY and abs(steps - round(steps)) < 1e-6
         if held is not None:  # All of a position can be closed, also if that is less than the smallest volume.
-            most, fits = min(most, held.volume), fits or abs(lots - held.volume) < TINY
+            fits = fits or abs(lots - held.volume) < TINY
+            most = most if self.netting else min(most, held.volume)  # On a netting account, more turns it round.
         if lots > most + TINY or not fits:
             return self.TRADE_RETCODE_INVALID_VOLUME
         if info.trade_mode == self.SYMBOL_TRADE_MODE_DISABLED:
