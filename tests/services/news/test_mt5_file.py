@@ -159,9 +159,11 @@ def test_the_clock_of_the_terminal_is_looked_up_before_its_news_are_read(feed, m
 
 
 def test_an_answer_with_headlines_of_the_terminal_says_if_its_clock_is_only_assumed(feed, monkeypatch):
-    monkeypatch.setattr(service, "terminal_clock_warning", lambda: "All times assume UTC.")
+    doubt = {"code": "mt5_clock_assumed", "message": "All times assume UTC."}
+    others = [{"code": code, "message": "Prices are old."} for code in ("mt5_broker_connection_error", "pc_clock_wrong")]
+    monkeypatch.setattr(service, "terminal_warnings", lambda: [others[0], doubt, others[1]])
     feed.mt5 = [mt5_headline("Euro jumps")]
-    assert feed.news("EURUSD")["warnings"] == ["All times assume UTC."]
+    assert feed.news("EURUSD")["warnings"] == [doubt]
     assert "warnings" not in feed.news("EURUSD", source="finviz")
 
 
