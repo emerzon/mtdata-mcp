@@ -1,4 +1,4 @@
-"""Volume and other sizes without their hour.
+"""What is special about volume, true ranges and other sizes: they have usual hours, and are never negative.
 
 Busy and quiet hours come back every day. So what is usual at each hour is taken out of volume, true ranges and the like
 before a method learns from them, and put back into its forecast. Counting the bars of a day does not find the hours
@@ -32,6 +32,47 @@ _LEAST_GAIN = 0.02
 _PRIOR_BARS = 3
 # Whatever is zero more often has no usual size, like the spread of many currencies.
 _MOST_ZEROS = 0.05
+# Within 1,000 bars, real volumes were at most 925 times the median, and true ranges 951 times.
+_BROKEN = 10_000
+# A forecast this many times the largest value of the history comes from a failed model.
+_TOO_LARGE = 10
+
+
+def is_size(series: pd.Series, target: Dict[str, Any]) -> bool:
+    """Whether a custom target is never negative, such as volume, the spread or a true range."""
+    return target["mode"] == "custom" and target["transform"] == "none" and float(series.min()) >= 0
+
+
+def without_broken_values(series: pd.Series) -> Tuple[pd.Series, Optional[str]]:
+    """Replace values that no market can have by the usual one, and say so.
+
+    A broker stored volumes of 1e16 for a few months of an index that has 30,000. One of them is enough to bend the
+    trend line of theta to a forecast of trillions, or of zero.
+    """
+    usual = float(series.median())
+    broken = series > _BROKEN * usual
+    if not usual > 0 or not broken.any():
+        return series, None
+    return series.mask(broken, usual), (
+        f"{int(broken.sum())} of {len(series):,} values are more than {_BROKEN:,} times as large as usual, up to "
+        f"{series.max():.3g}. This looks like broken data, so they count as the usual {usual:.4g}."
+    )
+
+
+def possible_sizes(
+    path: np.ndarray, bounds: Optional[np.ndarray], history: pd.Series,
+) -> Tuple[np.ndarray, Optional[np.ndarray], Optional[str]]:
+    """Raise a forecast and its range to zero where they fall below it, and say so if it is the forecast.
+
+    Raises ValueError if the forecast has nothing to do with the history.
+    """
+    largest = float(history.max())
+    farthest = path[np.argmax(np.abs(path))]
+    if farthest < -largest or farthest > (_TOO_LARGE * largest or np.inf):
+        raise ValueError(f"forecast {farthest:.3g}, but the history has only values from {history.min():.3g} to {largest:.3g}")
+    below = int(np.sum(path < 0))
+    warning = f"{below} of {len(path)} values came out below 0, which is impossible here, so they count as 0." if below else None
+    return np.maximum(path, 0), None if bounds is None else np.maximum(bounds, 0), warning
 
 
 class LearnedSeries(NamedTuple):
@@ -62,7 +103,7 @@ def learned_series(
     find patterns themselves: on 67 points, TimesFM 2.5 did not clearly gain. An ensemble asks for each of its methods.
     """
     unchanged = LearnedSeries(series, seasonality)
-    if target is None or target["mode"] != "custom" or target["transform"] != "none" or target["quantity"] == "price":
+    if target is None or not is_size(series, target) or target["quantity"] == "price":
         return unchanged
     if method in ("ensemble", *PRETRAINED_METHODS) or asked_season(method, params, seasonality) is not None:
         return unchanged
@@ -87,7 +128,7 @@ def usual_by_hour(
     """
     if seconds > _DAY or season < 2 or len(values) < _FEWEST_DAYS * season:
         return None
-    if values.min() < 0 or np.mean(values == 0) > _MOST_ZEROS:
+    if np.mean(values == 0) > _MOST_ZEROS:
         return None
     # Relative to the day around it, a value says the same about its hour in calm and in busy weeks.
     around = pd.Series(values).rolling(season, center=True, min_periods=1).mean().to_numpy()

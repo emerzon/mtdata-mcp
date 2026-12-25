@@ -1,14 +1,17 @@
-"""Volume and other sizes know the hour, also in markets with pauses, short days and missing bars."""
+"""Volume and other sizes: they know the hour, also in markets with pauses, and are never negative."""
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from mtdata.forecast.daily_pattern import usual_by_hour
+from mtdata.forecast.exceptions import ForecastResultError
 from mtdata.forecast.forecast_registry import (
     PRETRAINED_METHODS,
     get_available_forecast_methods,
 )
+from mtdata.forecast.interface import ForecastResult
+from mtdata.forecast.methods.classical import NaiveMethod
+from mtdata.forecast.sizes import usual_by_hour
 from tests.forecast.methods._bars import DAY, HOUR, MONDAY, random_walk
 
 REPEAT_A_SEASON = {"seasonal_naive", "sf_seasonalnaive"}
@@ -158,3 +161,52 @@ def test_daily_bars_know_the_weekday(ask, forecast, weekend, season):
     np.testing.assert_array_equal(
         forecast(bars, "seasonal_naive", timeframe="D1", horizon=season, **VOLUME), bars["tick_volume"].iloc[-season:],
     )
+
+
+# --- what a size cannot be -------------------------------------------------------------
+
+
+@pytest.fixture
+def answers(monkeypatch):
+    """Let naive forecast this path, with a range of 20 around it."""
+
+    def answer(path):
+        path = np.array(path, dtype=float)
+        monkeypatch.setattr(NaiveMethod, "forecast", lambda *_, **__: ForecastResult(path, (path - 20, path + 20), {}))
+
+    return answer
+
+
+VOLUMES = _bars(MONDAY - HOUR * np.arange(300, 0, -1.0), np.random.default_rng(1).integers(100, 1_000, 300).astype(float))
+
+
+def test_values_below_zero_count_as_zero_and_a_warning_says_so(ask, answers):
+    answers([30.0, 10.0, -5.0])
+    # Only volume was kept above zero, but not the spread or the size of bars. Nothing said so.
+    for bars, column in ((VOLUMES, "tick_volume"), (VOLUMES.assign(spread=VOLUMES["tick_volume"]), "spread")):
+        answer = ask(bars, method="naive", target_spec={"column": column}, ci_alpha=0.1)
+        assert [(row["value"], row["lower"], row["upper"]) for row in answer["forecast"]] == [(30, 10, 50), (10, 0, 30), (0, 0, 15)]
+        assert "1 of 3 values came out below 0, which is impossible here, so they count as 0." in answer["warnings"]
+    changes = ask(VOLUMES, method="naive", target_spec={"column": "tick_volume", "transform": "diff"})
+    assert changes["forecast"][-1]["value"] == -5
+
+
+@pytest.mark.parametrize("value", [-1.6e8, 8.5e7])
+def test_a_forecast_that_exploded_is_an_error_and_no_zero(ask, answers, value):
+    answers([900.0, 500.0, value])
+    with pytest.raises(ForecastResultError, match="but the history has only values from 10[0-9] to 99[0-9]. Try another") as refused:
+        ask(VOLUMES, method="naive", **VOLUME)
+    assert f"Method 'naive' forecast {value:.3g}" in str(refused.value)
+
+
+def test_broken_values_do_not_decide_a_forecast(ask, forecast, index):
+    usual = forecast(index, "theta", **VOLUME)
+    volume = index["tick_volume"].astype(float).copy()
+    volume.iloc[[300, 301, 700]] = 1e17
+    answer = ask(_bars(index["time"], volume), method="theta", **VOLUME)
+    # One of them was enough for a forecast of trillions, or of zero.
+    np.testing.assert_allclose([row["value"] for row in answer["forecast"]], usual, rtol=0.05)
+    assert any("3 of 1,000 values are more than 10,000 times as large as usual, up to 1e+17" in str(text) for text in answer["warnings"])
+    # In a stretch of growth, the largest volume of Bitcoin was 925 times the median.
+    volume.iloc[[300, 301, 700]] = 900 * volume.median()
+    assert "broken" not in str(ask(_bars(index["time"], volume), method="theta", **VOLUME).get("warnings"))

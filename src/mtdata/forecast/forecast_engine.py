@@ -81,7 +81,6 @@ from .common import (
 from .common import (
     fetch_history as _fetch_history,
 )
-from .daily_pattern import learned_series
 from .exceptions import StoredModelError, UnknownFeatureColumnError
 from .forecast_validation import (
     attach_denoise_causality_disclosure,
@@ -109,6 +108,12 @@ from .price_range import (
 )
 from .requests import MAX_FORECAST_HORIZON, ModelCacheLiteral, forecast_ci_alpha
 from .series_traits import default_seasonality
+from .sizes import (
+    is_size,
+    learned_series,
+    possible_sizes,
+    without_broken_values,
+)
 
 if TYPE_CHECKING:
     from .interface import ForecastMethod, TrainedModelHandle
@@ -641,6 +646,8 @@ def build_training_spec(
     )
     if len(target_series) < 3:
         raise ValueError(f"Not enough valid data points in column '{base_col}'")
+    if is_size(target_series, target_info):
+        target_series, _ = without_broken_values(target_series)
     coming = _coming_bars(
         symbol, timeframe, int(tf_secs), horizon, last_epoch=float(df["time"].iloc[-1]), times=df["time"], running_bar=None,
     )
@@ -1740,6 +1747,10 @@ def forecast_engine(  # noqa: C901
         if len(target_series) < 3:
             return {"error": f"Not enough valid data points in column '{base_col}'"}
         custom_target = target_info.get("mode") == "custom"
+        size = is_size(target_series, target_info)
+        if size:
+            target_series, broken = without_broken_values(target_series)
+            history_warnings = [*history_warnings, *([broken] if broken else [])]
         last_epoch = float(df["time"].iloc[-1])
         # Bars that the caller has loaded are from any time.
         open_bar = None if prefetched_df is not None else df.attrs.get("running_bar")
@@ -1867,11 +1878,16 @@ def forecast_engine(  # noqa: C901
                     "error_code": "invalid_forecast_path",
                 }
             ci_values = forecast_interval_paths(ci_values, forecast_values) if own_range else None
-            if target_info.get("quantity") == "volume":
-                # Models know nothing about units, but there is no negative volume.
-                forecast_values = np.maximum(forecast_values, 0.0)
-                ci_values = None if ci_values is None else np.maximum(ci_values, 0.0)
             metadata = _merge_engine_diagnostics(metadata, engine_diagnostics)
+            if size:
+                try:
+                    forecast_values, ci_values, raised = possible_sizes(forecast_values, ci_values, target_series)
+                except ValueError as exc:
+                    return {"error": f"Method '{method}' {exc}. Try another method.", "error_code": "invalid_forecast_path"}
+                if raised:
+                    _warn(metadata, raised)
+                if members := metadata.get("components"):
+                    metadata["components"] = {name: np.maximum(path, 0).tolist() for name, path in members.items()}
             if isinstance(features, dict) and features:
                 _, attestation_error = validated_feature_usage(
                     metadata,

@@ -81,7 +81,7 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 | `model_cache.py` | Large pretrained models in the memory of this program |
 | `target_builder.py` | Forecast target construction |
 | `series_traits.py` | Whether a history wanders like prices, and whether it repeats itself after a season |
-| `daily_pattern.py` | Takes the usual size of each hour out of volume and other sizes before a method learns, and puts it back |
+| `sizes.py` | What is special about volume, true ranges and other sizes: they have usual hours, and are never negative |
 
 ### methods/ — Model Implementations
 

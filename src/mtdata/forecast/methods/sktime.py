@@ -29,8 +29,9 @@ _SKTIME_ESTIMATOR_NAMESPACE = "sktime.forecasting."
 logger = logging.getLogger(__name__)
 
 _DEFAULTS: Dict[str, Dict[str, Any]] = {
-    # Without this, it does not choose anything.
-    "AutoETS": {"auto": True},
+    # Without auto, it does not choose anything. Errors that grow with the value led to volumes of minus 100 million
+    # in 15 of 1,059 histories of H1 and H4, and additive ones alone made 2 to 6% smaller errors in half the time.
+    "AutoETS": {"auto": True, "additive_only": True},
     # With a season, it repeats old prices from the same time of day.
     "NaiveForecaster": {"sp": 1},
 }

@@ -91,7 +91,7 @@ def training_context(
         "denoise": json_safe(denoise),
         "features": json_safe(features or {}),
         "target_spec": json_safe(target_spec),
-        # A model of values without their hour cannot go on with others, see daily_pattern.py.
+        # A model of values without their hour cannot go on with others, see sizes.py.
         "without_hours": without_hours,
         "dimred": {"method": str(dimred_method), "params": json_safe(dimred_params or {})} if dimred_method else None,
         "exog_columns": int(exog.shape[1]) if exog is not None and exog.ndim > 1 else 0,

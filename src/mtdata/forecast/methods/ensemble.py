@@ -10,7 +10,6 @@ import pandas as pd
 
 from ...utils.coercion import UNPARSED_BOOL, parse_bool_like
 from ..common import _normalize_weights
-from ..daily_pattern import LearnedSeries, learned_series
 from ..forecast_registry import ForecastRegistry, license_notes
 from ..forecast_validation import (
     ensemble_cv_window,
@@ -21,6 +20,7 @@ from ..forecast_validation import (
 )
 from ..interface import ForecastCallContext, ForecastMethod, ForecastResult
 from ..lookback import default_training_bars
+from ..sizes import LearnedSeries, learned_series
 
 
 def _member_season(params: Dict[str, Any], seasonality: int) -> int:

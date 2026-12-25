@@ -46,6 +46,12 @@ def test_auto_ets_really_chooses_its_parts():
     assert estimator(estimator=AUTO_ETS, estimator_params={"auto": False}).auto is False
 
 
+def test_auto_ets_tries_only_errors_that_cannot_explode():
+    # Those that grow with the value led to volumes of minus 100 million, which the answer showed as zero.
+    assert estimator("skt_autoets").additive_only is True
+    assert estimator(estimator=AUTO_ETS, estimator_params={"additive_only": False}).additive_only is False
+
+
 def test_the_naive_method_repeats_the_last_price():
     prices = daily()
     answer = ForecastRegistry.get("skt_naive").forecast(prices, 5, 24, {})

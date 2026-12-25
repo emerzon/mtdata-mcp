@@ -329,7 +329,7 @@ use a [foundation model](#foundation-models-pretrained) instead.
 | `statsforecast` | `model_name=AutoARIMA`, `season_length=auto` | Any model of the library by its class name |
 | `sf_*` | one model per name, for example `sf_autoets`; `season_length=auto` | Only models that suit prices have a name of their own |
 | `sktime` | `estimator=ThetaForecaster`, `estimator_params`, `seasonality=auto` | Any forecaster of the library by its class path |
-| `skt_theta` / `skt_naive` / `skt_autoets` | one estimator per name; `estimator_params`, `seasonality=auto` | |
+| `skt_theta` / `skt_naive` / `skt_autoets` | one estimator per name; `estimator_params`, `seasonality=auto` | `skt_autoets` tries only errors that do not grow with the value, because the others can explode; `additive_only=false` allows them. `skt_naive` cannot forecast returns |
 
 - Models that fit one value for every bar of the season (`sf_autoarima`, `sf_autoets`, `sf_ets`,
   `sf_mstl`, `skt_autoets`) need minutes for a long one. They leave a season of more than 24 bars

@@ -24,3 +24,10 @@ def test_what_never_moved_stays_where_it_is(forecast, method):
     np.testing.assert_allclose(forecast(flat, method), 3.75, rtol=1e-9)
     np.testing.assert_allclose(forecast(flat, method, quantity="return"), 0, atol=1e-9)
     np.testing.assert_allclose(forecast(flat, method, target_spec={"column": "tick_volume"}), 500, rtol=1e-9)
+    # Most forex brokers report no traded volume.
+    nothing = {"target_spec": {"column": "real_volume"}}
+    if method in ("mc_gbm", "hmm_mc"):
+        with pytest.raises(ForecastResultError, match="values above 0|strictly positive"):
+            forecast(flat.assign(real_volume=0), method, **nothing)
+        return
+    np.testing.assert_array_equal(forecast(flat.assign(real_volume=0), method, **nothing), 0)
