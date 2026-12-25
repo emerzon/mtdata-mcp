@@ -3,11 +3,11 @@
 This is the shared operating reference for the short-term trading profiles in
 this directory.
 
-The live tool registry, not this file, is the source of truth. At session boot
-call `tools_list()` for an overview, or `tools_list(search="cancel order")` to
-find a tool for a task. The input schema of a tool is in your tool list and in
-`tools_list(search="trade_place", detail="full")`. Do not request that for all
-tools, and do not guess at new or removed interfaces.
+The live tool registry, not this file, is the source of truth. Your client shows
+you the tools with their input schemas. If it does not, `tools_list()` gives an
+overview, and `tools_list(search="trade_place", detail="full")` the schema of one
+tool. `tools_list(search="cancel order")` finds a tool for a task. Do not guess at
+new or removed interfaces.
 
 ## Operating Principles
 

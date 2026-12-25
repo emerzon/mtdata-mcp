@@ -127,9 +127,9 @@ Apply interventions in this order:
    undefined risk, weakest thesis, highest stress contribution, highest
    concentration, and worst liquidity.
 4. **Margin danger:** close what has the largest notional and the largest loss
-   first, as `trade_get_open(close_priority="largest_first")` lists it. Do not
-   close one side of a hedge in the same symbol: the other side then needs more
-   margin. A hedge that consumes margin is not the first remedy.
+   first (`notional_account` and `net_profit` in `trade_get_open`), but not one
+   side of a hedge in the same symbol: the other side then needs more margin. A
+   hedge that consumes margin is not the first remedy.
 5. **Event/session danger:** cancel entries, tighten or reduce when justified,
    and close positions whose profiles do not permit the hold.
 6. **Geometry repair:** move protection only from current raw structure and a
@@ -187,7 +187,8 @@ A proxy hedge is exceptional. Require every item below:
    risk cap, and not create a new symbol concentration breach.
 9. Give the hedge its own structural stop, target/unwind condition, maximum
    holding time, `HEDGE_MAGIC`, comment linking it to source tickets (at most 29
-   characters), and a stable idempotency key. Size it through `trade_risk_analyze` and preview it.
+   characters), and a stable idempotency key. Size it through
+   `trade_risk_analyze` and preview it.
 10. After live placement, verify both legs and immediately re-run portfolio
     risk, VaR/CVaR, and the same stress scenarios. If measured risk does not
     improve, the proxy relationship changes, one market closes, or source risk
