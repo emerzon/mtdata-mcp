@@ -89,6 +89,15 @@ def test_a_part_is_not_closed_if_the_position_has_become_smaller(broker, refusal
     assert "has only 0.07 lots now, not 0.12" in answer["error"] and len(broker.sent) == 1
 
 
+def test_a_part_whose_rest_is_closed_right_after_it_leaves_nothing_open(broker):
+    ticket = broker.open(BUY, 0.3, sl=1.09)
+    broker.on_send = lambda _request: broker.hit_stop(ticket)
+    answer = close(ticket=ticket, volume=0.1)
+    assert (answer["success"], answer["result"], answer["closed_volume"], answer["position_volume_left"]) == (
+        True, "closed", 0.1, 0,
+    )
+
+
 def test_a_close_in_parts_follows_a_position_that_becomes_smaller(monkeypatch):
     broker = Broker(equity=1e6).add(volume_max=5.0).install(monkeypatch)
     ticket = broker.open(BUY, 19.0)
@@ -121,7 +130,7 @@ def test_a_partial_close_that_somebody_else_makes_unnecessary_is_not_called_a_cl
 
 
 @pytest.mark.parametrize("request_, success, result, left", [
-    ({}, False, "partly_closed", 0.3), ({"volume": 0.1}, True, "closed", 0.6),
+    ({}, False, "partly_closed", 0.3), ({"volume": 0.1}, True, "reduced", 0.6),
 ])
 def test_what_an_order_adds_during_the_close_is_still_open(monkeypatch, request_, success, result, left):
     """On a netting account. The answer was success=true and position_volume_left=0."""

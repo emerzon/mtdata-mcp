@@ -113,7 +113,7 @@ Alignment guide:
 - `trade_close(ticket=...)` closes one position. A pending order needs `trade_close(ticket=..., target="pending")`.
 - Use `trade_close(ticket=..., volume=...)` only for partial closes of an open position. `position_volume_left` is what stays open.
 - `trade_close(symbol="{{SYMBOL}}")` means all positions in the symbol, also those of other programs, which `by_magic` lists. Add `target="all_exposure"` to cancel the pending orders as well. The live call without a ticket needs `confirm_close_all=true`.
-- After a live `trade_close`, `result` says for each ticket what happened. `partly_closed` leaves a smaller position open, and `unknown` or `queued` may still be carried out: look before you send it again.
+- After a live `trade_close`, `result` says for each ticket what happened. `closed` means that nothing of it is open any more, `reduced` that the part you asked for is closed and the rest stays open. After `partly_closed` more stays open than you wanted, and `unknown` or `queued` may still be carried out: look before you send it again.
 
 ## Execution Failure Recovery
 If `trade_place`, `trade_modify`, or `trade_close` reports an error, rejection, or unclear result:

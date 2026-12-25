@@ -41,7 +41,8 @@ def test_after_a_partial_close_every_reader_sees_what_is_left(broker):
     """remaining_volume was 0 in JSON and 0.75 in the text of MCP: the rest of the order, and that of the position."""
     ticket = broker.open(BUY, 1.0)
     answer = close(ticket=ticket, volume=0.25)
-    assert (answer["success"], answer["closed_volume"], answer["position_volume_left"]) == (True, 0.25, 0.75)
+    assert (answer["success"], answer["result"]) == (True, "reduced")  # It was 'closed', as if nothing was open any more.
+    assert (answer["closed_volume"], answer["position_volume_left"]) == (0.25, 0.75)
     assert "unfilled_volume" not in answer and broker.book == [("BUY", 0.75, 0.0, 0.0)]
     text = text_answer("trade_close", ticket=ticket, volume=0.25, dry_run=False)
     assert "position_volume_left: 0.5" in text and "remaining_volume" not in text

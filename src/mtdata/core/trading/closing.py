@@ -275,10 +275,8 @@ class Target:
     @property
     def done(self) -> bool:
         """Whether what was asked for is the case. Whoever wants to keep a part open is not served if all is gone."""
-        good = ("closed", "cancelled") if self.wanted < self.held - _TINY else (
-            "closed", "cancelled", "already_closed", "already_gone",
-        )
-        return self.result in good
+        gone = () if self.wanted < self.held - _TINY else ("already_closed", "already_gone")
+        return self.result in ("closed", "reduced", "cancelled", *gone)
 
     def slippage(self, mt5: Any, price: Optional[float]) -> Optional[float]:
         """How many points the fill was worse than the first quote. Below zero it was better."""
@@ -632,14 +630,14 @@ def _judge_position(target: Target) -> None:
             ))
         target.left = None if target.unclear else promised
     if target.closed > target.wanted - _TINY:
-        target.result = "closed"
+        target.result = "reduced" if target.left else "closed"
     elif target.left == 0:
         target.result = "already_closed"  # Nothing is left, but by none of these requests.
     elif target.unclear:
         target.result = target.unclear
     else:
         target.result = "partly_closed" if target.closed else "not_closed"
-    if target.result in ("closed", "already_closed"):
+    if target.result in ("closed", "reduced", "already_closed"):
         target.problem = {}
 
 

@@ -225,9 +225,10 @@ is the baseline risk warning for leveraged short-horizon operation.
 - `trade_close` closes positions, and cancels pending orders only with
   `target=pending`. `target=all_exposure` does both and reports success only if
   nothing in the scope is left; `positions_left` and `pending_orders_left` name
-  the rest. `result` says what became of each ticket: after `partly_closed`
-  manage the smaller position, and after `unknown` or `queued` the request may
-  still be carried out.
+  the rest. `result` says what became of each ticket: `closed` leaves nothing of
+  it open, and `reduced` the rest that you wanted to keep. After `partly_closed`
+  more is open than you wanted: manage it. After `unknown` or `queued` the request
+  may still be carried out.
 - Without `magic`, a bulk close also takes positions of other programs and of
   people. `by_magic` in the preview lists them.
 - `ticket_changed` names the new ticket of a position. After a reversal it has

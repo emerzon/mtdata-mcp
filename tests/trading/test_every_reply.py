@@ -105,8 +105,9 @@ def test_a_close_closes_once_and_the_answer_is_true(monkeypatch, reply, target, 
         assert answer["success"] is (left == expected), answer
         for row in rows:  # Whatever the answer claims to be closed or open has to be the case.
             volume = next((held.volume for held in broker.positions if held.ticket == row["ticket"]), 0.0)
-            if row["result"] in ("closed", "partly_closed", "not_closed"):
+            if row["result"] in ("closed", "reduced", "partly_closed", "not_closed"):
                 assert row["position_volume_left"] == pytest.approx(volume), row
+                assert row["result"] != "closed" or volume == 0, row
             else:
                 assert row["result"] == "unknown" and not answer["success"] and answer["ambiguous"] is True, row
 

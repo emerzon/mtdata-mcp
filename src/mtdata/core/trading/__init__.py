@@ -150,7 +150,8 @@ def trade_close(request: TradeCloseRequest) -> dict:
     `side` or `magic`, or everything with `close_all=true`. `target=positions` (default) never
     cancels pending orders, and `target=pending` only cancels those.
 
-    - `result` says what became of each ticket.
+    - `result` says what became of each ticket: `closed` leaves nothing of it open, `reduced` the rest
+      of a position of which you closed a part.
     - `target=all_exposure` cancels the orders first, then closes the positions, and succeeds only
       if nothing in the scope is left. It takes no ticket.
     - A live call without a ticket needs `confirm_close_all=true`.
