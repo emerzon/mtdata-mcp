@@ -24,7 +24,7 @@ export function epochFormatter(
   options: Intl.DateTimeFormatOptions
 ): (epochSeconds: number) => string {
   if (timeZone !== NEW_YORK_PLUS_7) {
-    const format = new Intl.DateTimeFormat(undefined, { ...options, timeZone })
+    const format = new Intl.DateTimeFormat('en-GB', { ...options, timeZone })
     return (epochSeconds) => format.format(epochSeconds * 1000)
   }
   // Take what a clock in New York shows, add seven hours and format that as if it were UTC.
@@ -33,18 +33,9 @@ export function epochFormatter(
     dateStyle: 'short',
     timeStyle: 'medium',
   })
-  const format = new Intl.DateTimeFormat(undefined, { ...options, timeZone: 'UTC' })
+  const format = new Intl.DateTimeFormat('en-GB', { ...options, timeZone: 'UTC' })
   return (epochSeconds) => {
     const wallClock = Date.parse(`${newYork.format(epochSeconds * 1000).replace(' ', 'T')}Z`)
     return format.format(wallClock + 7 * 3_600_000)
   }
-}
-
-export function formatEpochTime(epochSeconds: number, timeZone: string): string {
-  return epochFormatter(timeZone, {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hourCycle: 'h23',
-  })(epochSeconds)
 }

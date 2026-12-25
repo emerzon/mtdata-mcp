@@ -21,7 +21,7 @@ import {
   forecastResultFeedback,
   mapCompactForecastToSeries,
 } from '../../lib/compactForecast'
-import { epochFormatter } from '../../lib/time'
+import { barClock, knownZone } from '../../lib/barClock'
 import { chartWorkspaceLivePollMs } from '../../lib/timeframes'
 import { priceDecimals } from '../../lib/decimals'
 import { liveQuotePriceLines } from '../../lib/chartPriceLines'
@@ -132,23 +132,17 @@ export function useChartWorkspace() {
     [bars, histDataResponse?.price_precision]
   )
 
-  const serverTimeZone = useMemo(() => {
-    const candidate = histDataResponse?.server_timezone
-      ?? histDataResponse?.meta?.runtime?.timezone?.server?.tz
-    if (!candidate) return undefined
-    try {
-      epochFormatter(candidate, {})(0)
-      return candidate
-    } catch {
-      return undefined
-    }
-  }, [histDataResponse])
+  const serverTimeZone = knownZone(histDataResponse?.server_timezone, histDataResponse?.server_utc_offset_seconds)
   const localTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
   const displayTimeZone = timezoneMode === 'server'
     ? serverTimeZone ?? 'UTC'
     : timezoneMode === 'local'
       ? localTimeZone
       : 'UTC'
+  const clock = useMemo(
+    () => barClock(timeframe, displayTimeZone, serverTimeZone ?? 'UTC'),
+    [displayTimeZone, serverTimeZone, timeframe]
+  )
   const handleAnchorSelect = useCallback(
     (utcTime: number) => {
       setAnchor(utcTime)
@@ -429,7 +423,7 @@ export function useChartWorkspace() {
       confluenceState.error ? `Confluence: ${confluenceState.error}` : null,
       volumeProfileState.error ? `Volume profile: ${volumeProfileState.error}` : null,
       exposureState.error ? `Exposure: ${exposureState.error}` : null,
-      timezoneMode === 'server' && !serverTimeZone
+      timezoneMode === 'server' && histDataResponse && !serverTimeZone
         ? 'Exchange timezone unavailable; set MT5_SERVER_TZ, for example to America/New_York+7.'
         : null,
       ...missingIndicatorMessages(
@@ -469,7 +463,7 @@ export function useChartWorkspace() {
     showLast,
     isLive,
     timezoneMode,
-    displayTimeZone,
+    clock,
     chartDenoise,
     chartIndicators,
     indicatorsActive: chartIndicatorsActive(chartIndicators),

@@ -7,12 +7,13 @@ import {
   ISeriesApi,
   LineSeries,
   LineStyle,
+  TickMarkType,
   Time,
 } from 'lightweight-charts'
 import { useEffect, useRef, useState } from 'react'
 import { decimalsForSize, priceFormat } from '../lib/decimals'
 import { formatSignedPercent } from '../lib/format'
-import { epochFormatter } from '../lib/time'
+import { barClock, type BarClock } from '../lib/barClock'
 import type { HistoryBar, ChartOverlay, PriceLineSpec } from '../types'
 
 export type OHLCChartProps = {
@@ -27,37 +28,18 @@ export type OHLCChartProps = {
   overlays?: ChartOverlay[]
   priceLines?: PriceLineSpec[]
   anchorTime?: number
-  timeZone?: string
+  clock?: BarClock
 }
 
-const chartTimeFormatters = new Map<string, (epochSeconds: number) => string>()
-
-function formatChartTime(time: Time, timeZone: string, detailed: boolean): string {
-  const epoch = Number(time)
-  if (!Number.isFinite(epoch)) return String(time)
-  const key = `${timeZone}:${detailed ? 'detailed' : 'tick'}`
-  let formatter = chartTimeFormatters.get(key)
-  if (!formatter) {
-    formatter = epochFormatter(timeZone, {
-      month: 'short',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: detailed ? '2-digit' : undefined,
-      hourCycle: 'h23',
-    })
-    chartTimeFormatters.set(key, formatter)
-  }
-  return formatter(epoch)
-}
+const UTC_CLOCK = barClock('H1', 'UTC', 'UTC')
 
 /** The values of one bar in words, since an axis can only be read roughly. */
-function BarValues({ data, at, decimals, timeZone }: {
+function BarValues({ data, at, decimals, clock }: {
   data: HistoryBar[]
   /** When the bar under the crosshair opened. Without one, the newest bar counts. */
   at: number | null
   decimals: number
-  timeZone: string
+  clock: BarClock
 }) {
   const index = at === null ? data.length - 1 : data.findIndex((bar) => Math.floor(bar.time) === Math.floor(at))
   const bar = data[index]
@@ -66,7 +48,7 @@ function BarValues({ data, at, decimals, timeZone }: {
   const change = before ? (bar.close / before - 1) * 100 : null
   return (
     <div className="pointer-events-none absolute left-3 top-2 z-10 flex flex-wrap gap-x-3 pr-16 text-[11px] text-slate-300">
-      <span>{formatChartTime(bar.time as Time, timeZone, true)}</span>
+      <span>{clock.label(bar.time)}</span>
       {(['open', 'high', 'low', 'close'] as const).map((name) => (
         <span key={name}>
           <span className="capitalize text-slate-400">{name}</span> {bar[name].toFixed(decimals)}
@@ -86,7 +68,7 @@ export function OHLCChart({
   overlays,
   priceLines,
   anchorTime,
-  timeZone = 'UTC',
+  clock = UTC_CLOCK,
 }: OHLCChartProps) {
   const [hovered, setHovered] = useState<number | null>(null)
   const [isAtStart, setIsAtStart] = useState(false)
@@ -95,9 +77,6 @@ export function OHLCChart({
   const candleRef = useRef<ISeriesApi<'Candlestick'> | null>(null)
   const anchorRef = useRef<ISeriesApi<'Candlestick'> | null>(null)
   const priceLinesRef = useRef<IPriceLine[]>([])
-  const timeZoneRef = useRef(timeZone)
-  timeZoneRef.current = timeZone
-
   const dataRef = useRef(data)
   const onStartReachedRef = useRef(onStartReached)
   const onAnchorRef = useRef(onAnchor)
@@ -114,17 +93,12 @@ export function OHLCChart({
     const chart = createChart(ref.current, {
       autoSize: true,
       layout: { background: { color: '#0f172a' }, textColor: '#a3b3c7' },
-      localization: {
-        timeFormatter: (time: Time) => formatChartTime(time, timeZoneRef.current, true),
-      },
       grid: { vertLines: { color: '#1f2937' }, horzLines: { color: '#1f2937' } },
       crosshair: { mode: 1 },
       rightPriceScale: { borderColor: '#1f2937' },
       timeScale: {
         borderColor: '#1f2937',
         timeVisible: true,
-        secondsVisible: true,
-        tickMarkFormatter: (time: Time) => formatChartTime(time, timeZoneRef.current, false),
       },
     })
 
@@ -171,14 +145,10 @@ export function OHLCChart({
 
   useEffect(() => {
     apiRef.current?.applyOptions({
-      localization: {
-        timeFormatter: (time: Time) => formatChartTime(time, timeZoneRef.current, true),
-      },
-      timeScale: {
-        tickMarkFormatter: (time: Time) => formatChartTime(time, timeZoneRef.current, false),
-      },
+      localization: { timeFormatter: (time: Time) => clock.label(Number(time)) },
+      timeScale: { tickMarkFormatter: (time: Time, type: TickMarkType) => clock.tick(Number(time), type) },
     })
-  }, [timeZone])
+  }, [clock])
 
   useEffect(() => {
     candleRef.current?.applyOptions({ priceFormat: priceFormat(decimals) })
@@ -195,12 +165,6 @@ export function OHLCChart({
       close: b.close,
     }))
     series.setData(points)
-
-    if (apiRef.current && data.length >= 2) {
-      const dt = Math.abs(Math.floor(data[1].time) - Math.floor(data[0].time))
-      const secondsVisible = dt < 60
-      apiRef.current.applyOptions({ timeScale: { timeVisible: true, secondsVisible } })
-    }
   }, [data])
 
   useEffect(() => {
@@ -419,7 +383,7 @@ export function OHLCChart({
   return (
     <div className="relative h-full w-full">
       <div className="h-full w-full" ref={ref} />
-      <BarValues data={data} at={hovered} decimals={decimals} timeZone={timeZone} />
+      <BarValues data={data} at={hovered} decimals={decimals} clock={clock} />
       {isAtStart && startNote && (
         <div role="status" className="pointer-events-none absolute bottom-10 left-16 z-10 text-xs text-slate-300">
           {startNote}

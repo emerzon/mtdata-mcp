@@ -9,7 +9,6 @@ import {
 } from '../features/chart-workspace/toolbarMenus'
 import type { ChartWorkspace } from '../features/chart-workspace/useChartWorkspace'
 import type { LayoutBreakpoint } from '../lib/layout'
-import { formatEpochTime } from '../lib/time'
 import { ApiAuthControl } from './ApiAuthControl'
 import { ConnectionStatus } from './ConnectionStatus'
 import { LevelsMenu } from './LevelsMenu'
@@ -56,7 +55,7 @@ export function ChartToolbar({ workspace, isLoading, layoutBreakpoint, openPanel
       {symbol && isDesktop && <span className="px-2 text-xs text-slate-400">{workspace.bars.length} bars</span>}
       {anchor !== undefined && (
         <span className="px-2 text-xs text-amber-400">
-          Anchor: {formatEpochTime(anchor, workspace.displayTimeZone)}
+          Anchor: {workspace.clock.label(anchor)}
           <button
             type="button"
             className="ml-1 px-1.5 py-1 text-slate-300 hover:text-slate-100"

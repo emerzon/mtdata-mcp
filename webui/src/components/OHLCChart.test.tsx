@@ -1,16 +1,17 @@
 // @vitest-environment jsdom
 import { act, screen } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { barClock } from '../lib/barClock'
 import { answers } from '../test/answers'
-import { charts, library } from '../test/fakeChart'
+import { charts } from '../test/fakeChart'
 import { renderPage } from '../test/page'
 import type { ChartOverlay } from '../types'
 import { OHLCChart, type OHLCChartProps } from './OHLCChart'
 
-vi.mock('lightweight-charts', () => library)
+vi.mock('lightweight-charts', async () => (await import('../test/fakeChart')).library)
 
 const bars = answers.history.data
-const draw = (props: Partial<OHLCChartProps> = {}) => <OHLCChart data={bars} decimals={5} timeZone="UTC" {...props} />
+const draw = (props: Partial<OHLCChartProps> = {}) => <OHLCChart data={bars} decimals={5} {...props} />
 const curve = (name: string, pane: ChartOverlay['pane'], ...values: number[]): ChartOverlay => ({
   name, pane, label: name, points: values.map((value, index) => ({ time: bars[index].time, value })),
 })
@@ -59,5 +60,18 @@ describe('the first bar on the chart', () => {
     expect(screen.getByText('Start of the available history')).toBeTruthy()
     act(() => chart.showRange({ from: bars[5].time, to: bars[50].time }))
     expect(screen.queryByText('Start of the available history')).toBeNull()
+  })
+})
+
+describe('times on the chart', () => {
+  it('follow the chosen clock, and daily bars the broker', () => {
+    const { rerender } = renderPage(draw({ clock: barClock('H1', 'UTC', 'Europe/Athens') }))
+    const chart = charts.at(-1)!
+    const crosshair = () => (chart.options.localization as { timeFormatter: (time: number) => string }).timeFormatter
+    const monday = Date.parse('2026-12-20T22:00:00Z') / 1000
+    expect(crosshair()(monday)).toBe('Sun, 20 Dec 2026, 22:00')
+    rerender(draw({ clock: barClock('D1', 'UTC', 'Europe/Athens') }))
+    expect(crosshair()(monday)).toBe('Mon, 21 Dec 2026')
+    expect(screen.getByText(barClock('D1', 'UTC', 'Europe/Athens').label(bars.at(-1)!.time))).toBeTruthy()
   })
 })

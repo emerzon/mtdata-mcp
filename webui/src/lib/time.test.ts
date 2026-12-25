@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { epochFormatter, formatEpochTime, toUtcSec } from './time'
+import { epochFormatter, toUtcSec } from './time'
 
 describe('toUtcSec', () => {
   it('passes through finite epoch seconds', () => {
@@ -18,7 +18,10 @@ describe('toUtcSec', () => {
   })
 })
 
-describe('formatEpochTime', () => {
+describe('epochFormatter', () => {
+  const formatEpochTime = (epoch: number, zone: string) =>
+    epochFormatter(zone, { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })(epoch)
+
   it('formats epoch seconds in the requested IANA timezone', () => {
     // 2024-06-01 12:00:00 UTC
     const epoch = Date.parse('2024-06-01T12:00:00Z') / 1000

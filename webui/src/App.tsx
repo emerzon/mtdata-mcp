@@ -79,7 +79,7 @@ export default function App() {
             anchorTime={workspace.anchor}
             overlays={workspace.chartOverlays}
             priceLines={workspace.priceLines}
-            timeZone={workspace.displayTimeZone}
+            clock={workspace.clock}
           />
           {chartStatus.kind === 'ready' && (
             <ChartMessages errors={workspace.workspaceErrors} warnings={workspace.workspaceWarnings} />

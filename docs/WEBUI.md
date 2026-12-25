@@ -63,7 +63,7 @@ This is not an order.
 | Control | What it is for |
 |---------|----------------|
 | Symbol search | Choose the instrument MetaTrader 5 knows (EURUSD, XAUUSD, …). |
-| Timezone | How timestamps are *shown*: UTC, your computer local time, or the broker server clock. |
+| Timezone | How times are *shown*: on your computer's clock (**Local**), the broker's (**Exchange**), or in UTC. Bars of a day and longer always carry the date of the broker's day. |
 | Timeframe | How big each candle is (`M5`, `H1`, `D1`, …). |
 | Reload | Fetch the chart again. |
 | Pivot / S-R | Draw formula pivot levels and data-driven support/resistance. **Levels** also toggles confluence zones, volume-profile POC/VAH/VAL, and read-only open/pending exposure. A profile line "from M1 bars" is an estimate from one-minute bars. |

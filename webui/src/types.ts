@@ -33,23 +33,6 @@ export type HistoryBar = {
   [column: string]: number | string | boolean | undefined
 }
 
-export type RuntimeTimezoneMeta = {
-  utc?: {
-    tz?: string | null
-    now?: string
-  }
-  server?: {
-    source?: string
-    tz?: string | null
-    offset_seconds?: number
-    now?: string
-  }
-  client?: {
-    tz?: string | null
-    now?: string
-  }
-}
-
 export type OutputWarning = {
   code?: string
   message: string
@@ -91,11 +74,6 @@ export type HistoryResponse = {
   denoise_columns?: string[]
   denoise_overwrote_columns?: string[]
   denoise_live_safe?: boolean
-  meta?: {
-    runtime?: {
-      timezone?: RuntimeTimezoneMeta
-    }
-  }
 }
 
 /** Past turning points at about the same price. `range` means that the zone contains the price. */

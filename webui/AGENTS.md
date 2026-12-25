@@ -53,7 +53,8 @@ React + Vite + Tailwind single-page app for chart visualization and forecast int
 | `src/lib/indicatorSpec.ts` | Chart indicator presets, history query, overlay mapping |
 | `src/lib/layout.ts` | Breakpoints |
 | `src/lib/toolCatalog.ts` | Catalog filter, param form defaults, invoke shaping, result format |
-| `src/lib/time.ts` / `timeframes.ts` / `storage.ts` | Time formatting, timeframe polling policy, localStorage |
+| `src/lib/barClock.ts` | How times and dates of bars are written, on the axis and elsewhere |
+| `src/lib/time.ts` / `timeframes.ts` / `storage.ts` | Times in requests and zones, timeframe polling policy, localStorage |
 | `src/api/queries.ts` | Shared timeframe and denoise catalog queries |
 | **Tests** | |
 | `src/**/*.test.ts` | Pure helpers, without a page |
