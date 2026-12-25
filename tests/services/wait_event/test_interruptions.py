@@ -40,6 +40,16 @@ def test_a_terminal_that_was_closed_and_started_again_loses_nothing(broker):
     assert (broker.watch("sl_hit")["event"], broker.passed) == ("sl_hit", 12.0)
 
 
+def test_a_symbol_that_another_program_hides_is_shown_again(broker):
+    """Tools hide a symbol when they are done with it, and then MetaTrader has no quote of it any more."""
+    broker.path("EURUSD", {0: 1.0840, 8: 1.0855})
+    broker.happen(3, lambda: broker.symbol_select("EURUSD", False))
+
+    answer = broker.watch(TOUCH)
+
+    assert (answer["status"], broker.passed) == ("matched", 8.0)
+
+
 def test_an_event_that_is_read_right_before_a_failure_is_not_forgotten(broker):
     """The deals come first and the ticks after them. If the ticks fail, the deals must still count at the next look."""
     broker.close(600, after=4.9, reason="SL")

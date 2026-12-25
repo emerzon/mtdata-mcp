@@ -210,6 +210,10 @@ class _Wait:
                 if checked is None or failing_since or time.monotonic() - checked >= _CONNECTION_CHECK_SECONDS:
                     self.gateway.ensure_connection()
                     checked = time.monotonic()
+                if failing_since:
+                    # Another program may have hidden a symbol, and then MetaTrader has no quote of it.
+                    for symbol in {spec.symbol for spec in self.specs} - {None}:
+                        self.gateway.symbol_select(symbol, True)
                 events, status = self._look(now)
             except TooManyTicks as exc:
                 return self._answer("error", error=str(exc), error_code="wait_event_tick_retention_cap")

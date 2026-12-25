@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections import Counter
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from typing import Any, Callable
 
 import numpy as np
@@ -209,7 +210,14 @@ class Broker(Terminal):
         rows["time_msc"] += ahead * 1000
         return rows
 
+    def _info(self, name):
+        if self.symbols[name].visible:
+            return super()._info(name)
+        return SimpleNamespace(**{**vars(self.symbols[name]), "time": 0, "bid": 0.0, "ask": 0.0})
+
     def symbol_info_tick(self, name):
+        if name in self.symbols and not self.symbols[name].visible:
+            return None  # MetaTrader has quotes of the symbols in Market Watch only.
         if name not in self.tapes or not self.answers:
             return super().symbol_info_tick(name)
         rows = self._told(name, self.now)
