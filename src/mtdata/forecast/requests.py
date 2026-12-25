@@ -830,7 +830,11 @@ class ForecastBarrierProbRequest(_PublicForecastRequest):
     )
     sigma: Optional[FiniteFloat] = Field(
         None, gt=0.0,
-        description="Your own annual volatility as a fraction, 0.1 for 10%. Default: recent volatility at the coming hours.",
+        description=(
+            "Your own yearly volatility as a fraction, 0.1 for 10%, such as volatility_annualized of "
+            "forecast_volatility_estimate. It stands for an average bar and is scaled to the coming hours. Default: recent "
+            "volatility, scaled in the same way."
+        ),
     )
     slippage_bps: AssumedSlippageBps = None
     commission_bps_per_side: CommissionBps = None
