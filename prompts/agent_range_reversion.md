@@ -61,7 +61,9 @@ At boot, reconnect, broker-day change, or contract/ownership ambiguity:
    because the price then went further than random steps do. `none` is the usual
    answer and does not mean that price turns at a boundary. If
    `current_regime.label` is `volatile`, trade smaller, because noise reaches
-   stops sooner.
+   stops sooner. Then run `regime_detect(method="bocpd", detail="summary")` on
+   M15. A `current_regime.since` within the last 50 bars is a recent change
+   point.
 6. Run `outliers_detect` if an apparent boundary is based on a shock bar.
 7. Use `stationarity_test(target="log_price")` only as secondary research.
    Mixed or non-stationary price evidence weakens the range but stationary

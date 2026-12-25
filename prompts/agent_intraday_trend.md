@@ -178,7 +178,8 @@ rolling validation. Neither can create a setup.
   event risk enters the blackout, the order becomes stale, or the target room
   disappears.
 - Exit on structural invalidation. Reduce or close when M5/M15 follow-through
-  fails, the volatility changes, or costs make the remaining reward uneconomic.
+  fails, the market turns `volatile`, or costs make the remaining reward
+  uneconomic.
 - A trade that makes no meaningful progress within 6 completed M15 bars must be
   closed or explicitly revalidated; it cannot silently become a swing.
 - Flat the profile before the broker session close unless the symbol is truly

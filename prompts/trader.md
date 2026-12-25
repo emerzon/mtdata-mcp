@@ -190,7 +190,7 @@ Tier 2: escalation only
 - `forecast_volatility_estimate` when stop or target distance is unclear
 - `patterns_detect(mode="classic")` when structure is important
 - `patterns_detect(mode="elliott")` when you need the turning points of the larger swings
-- `regime_detect` on `HIGHER_TF` for countertrend or reversal-sensitive decisions
+- `regime_detect` on `HIGHER_TF` when size is above baseline
 - `market_depth_fetch` when spread/DOM quality could change execution
 - extra news refresh when an abnormal move or event risk is present
 
@@ -466,7 +466,7 @@ Use `regime_detect` before new risk and before major scale-ins:
 - if size is above baseline, also check `HIGHER_TF`
 
 The answer is about the size of moves, not about their direction:
-- `volatile`, or a change within the last 50 bars: smaller size, wider stops, and a new look at plans that were made before
+- `volatile`, or a change within the last 50 bars: smaller size and wider stops for new orders, and a new look at plans that were made before. Never widen the stop of an open position for it
 - `calm` or `normal`: normal size, never a larger one
 - `trend.direction` raises no conviction. On past prices, such trends went on in half of the cases
 - it does not override live structure or hard execution constraints
@@ -609,7 +609,7 @@ Do not cite one validated TP/SL plan and then submit materially different TP/SL 
 - If the thesis weakens materially, use `trade_modify`, partial `trade_close`, or full `trade_close`.
 - If pending orders are stale, structurally broken, or redundant, modify or cancel them.
 - Use `EXECUTION_TF` for immediate management timing, `PRIMARY_TF` for thesis integrity, and `HIGHER_TF` when deciding whether weakness is only a pullback or a real structural reversal.
-- Use the hidden-gem indicator pack, regime tools, and barrier tools to distinguish healthy continuation from churn before deciding to hold.
+- Use the hidden-gem indicator pack and barrier tools to distinguish healthy continuation from churn before deciding to hold. `regime_detect` cannot tell them apart.
 
 ## Verification and Post-Mortem
 After `trade_place`, `trade_modify`, or `trade_close`:
