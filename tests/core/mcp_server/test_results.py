@@ -42,6 +42,26 @@ def test_failures_are_marked_for_programs(name, arguments, failed, as_json):
     assert result.structuredContent is None
 
 
+@pytest.mark.parametrize("as_json", [False, True])
+def test_the_comment_of_an_order_is_shown_as_it_goes_out(terminal, as_json):
+    """'scalp --magic 5 --side long' was shown as 'scalp magic=5 side long', which is not what the broker got."""
+    comment = "scalp --magic 5 --side long"
+    order = {**ORDER, "comment": comment, "json": as_json}
+
+    preview, live = text_of(call("trade_place", **order, detail="full")), text_of(call("trade_place", **order, dry_run=False))
+
+    assert terminal.sent[0]["comment"] == comment
+    assert comment in preview and comment in live and "magic=5" not in preview + live
+    terminal.positions[0] = terminal.positions[0]._replace(comment=comment)
+    assert comment in text_of(call("trade_get_open", json=as_json))
+
+
+@pytest.mark.parametrize("as_json", [False, True])
+def test_a_long_comment_is_quoted_as_it_goes_out(as_json):
+    text = text_of(call("trade_close", ticket=70_001, comment="scalp --magic 5 --detail full of it", json=as_json))
+    assert "goes out as 'scalp --magic 5 --detail full'" in text
+
+
 def test_a_closed_terminal_is_a_failure(terminal, monkeypatch):
     monkeypatch.setattr(terminal, "initialize", lambda *_args, **_kwargs: False)
     monkeypatch.setattr(terminal, "terminal_info", lambda: None)

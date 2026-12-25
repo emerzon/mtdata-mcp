@@ -1,16 +1,24 @@
-"""Texts about tools, written for callers that pass arguments by name instead of command line flags."""
+"""Texts about tools, written for callers that pass arguments by name instead of command line flags, and the reverse."""
 
 from __future__ import annotations
 
 import itertools
 import re
-from typing import Any, Mapping
+from functools import lru_cache
+from typing import Any, Container, Mapping
 
 MOST_CHARACTERS = 400  # Of one published text. Longer ones are refused by the schema check, not cut.
 
 # A flag, and the word after it: its value, or the next word of a sentence.
 _FLAG = re.compile(r"(?<![\w-])--([a-z][a-z_-]*[a-z])(?:([ =])(?!--)(<[^>]*>|[\w.*%|+-]*\w%?)(?![=\w]))?")
 _COMMAND = re.compile(r'mtdata-cli [^\n,"]*')
+_QUOTED = re.compile(r"((?<!\w)'[^'\n]*'(?!\w))")  # It can repeat what the user wrote, such as the comment of an order.
+# An argument in a sentence. In type=price_touch_level,symbol=EURUSD the names are keys of one value.
+_ARGUMENT = re.compile(r"(?<![\w,=-])([a-z][a-z0-9_]*)=([\w.*%|+-]*[\w%])")
+# The fields of an answer in which mtdata gives advice. All others hold data.
+_ADVICE = re.compile(
+    r"error|message|remediation|required_confirmation|warnings?|usage|example|(?:[a-z_]+_)?(?:hint|note|guidance)"
+)
 _END_OF_SENTENCE = re.compile(r"(?<!e\.g)(?<!i\.e)[.!?](?= |$)")
 # Lists and tables of parameters that follow the prose of a docstring, or the line that announces them.
 _NO_PROSE = re.compile(r"[-*] |-{3,}|.*:$|(?:Parameters|Args|Returns)\b")
@@ -39,7 +47,7 @@ def _words(node: Any, definitions: Mapping[str, Any]) -> set[str]:
 
 
 def as_arguments(text: str) -> str:
-    """Write the flags of a text as arguments: --as-of as as_of, and --detail full as detail=full."""
+    """Write the flags of a text as arguments: --as-of as as_of, and --detail full as detail=full. What is quoted stays."""
     def argument(match: re.Match[str], in_command: bool = False) -> str:
         flag, sign, value = match.groups()
         name = flag.replace("-", "_")
@@ -53,8 +61,40 @@ def as_arguments(text: str) -> str:
         )
         return f"{name}={value}" if is_value else f"{name} {value}"
 
-    text = _COMMAND.sub(lambda command: _FLAG.sub(lambda flag: argument(flag, in_command=True), command[0]), text)
-    return _FLAG.sub(argument, text.replace("mtdata-cli ", ""))
+    pieces = _QUOTED.split(text)
+    for position in range(0, len(pieces), 2):  # The others are quoted.
+        piece = _COMMAND.sub(
+            lambda command: _FLAG.sub(lambda flag: argument(flag, in_command=True), command[0]), pieces[position],
+        )
+        pieces[position] = _FLAG.sub(argument, piece.replace("mtdata-cli ", ""))
+    return "".join(pieces)
+
+
+def advice_as_arguments(answer: Any, *, is_advice: bool = False) -> Any:
+    """Write the flags in the advice of an answer as arguments, for clients that have no command line."""
+    if isinstance(answer, dict):
+        return {
+            name: advice_as_arguments(value, is_advice=is_advice or _gives_advice(name))
+            if isinstance(value, (str, dict, list)) else value
+            for name, value in answer.items()
+        }
+    if isinstance(answer, list):
+        return [advice_as_arguments(value, is_advice=is_advice) for value in answer]
+    return as_arguments(answer) if is_advice and isinstance(answer, str) else answer
+
+
+@lru_cache(maxsize=4096)
+def _gives_advice(name: Any) -> bool:
+    return _ADVICE.fullmatch(str(name)) is not None
+
+
+def as_flags(text: str, names: Container[str]) -> str:
+    """Write the arguments of a text as flags for the command line: detail=full as --detail full, if it knows the name."""
+    def flag(match: re.Match[str]) -> str:
+        name, value = match.groups()
+        return f"--{name.replace('_', '-')} {value}" if name in names else match.group()
+
+    return _ARGUMENT.sub(flag, text)
 
 
 def summary(docstring: str) -> str:

@@ -291,6 +291,21 @@ class TestListAndInvoke:
         assert "safety" in details
         assert "hint" in details
 
+    @pytest.mark.parametrize("arguments, words", [
+        ({"symbol": "EURUSD"}, "Look at the preview with dry_run=true, and pass confirm_close_all=true"),
+        ({}, "pass close_all=true for an account-wide operation, or specify ticket, symbol"),
+    ])
+    def test_advice_names_arguments_and_not_options_of_the_command_line(self, arguments, words):
+        """A web client was told to pass '--confirm-close-all true'."""
+        with pytest.raises(HTTPException) as exc:
+            invoke_tool_for_webapi("trade_close", arguments={**arguments, "dry_run": False}, confirm=True)
+        assert words in str(exc.value.detail) and "--" not in str(exc.value.detail)
+        if arguments:
+            assert exc.value.detail["required_confirmation"] == "confirm_close_all=true"
+
+    def test_the_catalog_warns_in_the_words_of_the_web_api(self):
+        assert "when dry_run=false" in tool_safety_meta("trade_place")["warning"]
+
     def test_forecast_training_requires_confirm(self):
         with pytest.raises(HTTPException) as exc:
             invoke_tool_for_webapi(

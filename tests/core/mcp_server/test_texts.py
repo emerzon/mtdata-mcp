@@ -143,9 +143,36 @@ def test_the_schema_check_finds_texts_that_do_not_fit(text, code):
     ("Omit --order to keep it, or --order=-volume.", "Omit order to keep it, or order=-volume."),
     ("Rates--unknown rose --", "Rates--unknown rose --"),
     ("pip install --upgrade x", "pip install --upgrade x"),
+    ("mtdata's own: '--detail full' goes out. Give --detail full.", "mtdata's own: '--detail full' goes out. Give detail=full."),
 ])
 def test_flags_become_arguments(text, expected):
     assert tool_texts.as_arguments(text) == expected
+
+
+def test_only_advice_is_translated_and_no_data():
+    data = {"comment": "--detail full", "title": "Rates --detail full", "broker_message": "--detail full", "count": 3}
+    said = {name: "Give --detail full." for name in (
+        "error", "message", "remediation", "hint", "detail_hint", "lookback_note", "point_in_time_guidance", "example",
+    )}
+    answer = {
+        **data, **said, "items": [data, said], "warnings": ["Give --detail full.", {"code": "x", "message": "Give --detail full."}],
+        "usage": {"cli": "--detail full"}, "remediation": {"next_steps": ["Give --detail full."]},
+    }
+    done = {**data, **dict.fromkeys(said, "Give detail=full.")}
+    assert tool_texts.advice_as_arguments(answer) == {
+        **done, "items": [data, dict.fromkeys(said, "Give detail=full.")],
+        "warnings": ["Give detail=full.", {"code": "x", "message": "Give detail=full."}],
+        "usage": {"cli": "detail=full"}, "remediation": {"next_steps": ["Give detail=full."]},
+    }
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("`dry_run=false` sends it, close_all=true all.", "`--dry-run false` sends it, --close-all true all."),
+    ("With detail=full.", "With --detail full."),
+    ("Give type=price_touch_level,symbol=EURUSD or kind=tp_sl.", "Give type=price_touch_level,symbol=EURUSD or kind=tp_sl."),
+])
+def test_arguments_become_flags_on_help_pages(text, expected):
+    assert tool_texts.as_flags(text, {"dry_run", "close_all", "detail", "symbol"}) == expected
 
 
 def test_hints_name_arguments_and_not_flags(monkeypatch):

@@ -38,6 +38,7 @@ from ...utils.security import redact_url_credentials
 from .._mcp_server import advice_on_name
 from .._mcp_tools import get_tool_functions, shape_public_tool_output
 from ..output_serialization import dumps_json
+from ..tool_texts import as_flags
 from . import io_safety as cli_io
 from . import quick_answer, report, say_aborted
 from .catalog import (
@@ -477,8 +478,8 @@ def _shell_parser(program: str) -> _CLIArgumentParser:
 def _command_parser(program: str, command: str, tool: ToolInfo) -> tuple[_CLIArgumentParser, Dict[str, Any]]:
     """The parser of one command, and what is known of its parameters."""
     func_info = parameters_of(tool)
-    meta = tool.get("meta") or {}
-    summary = textwrap.fill(meta.get("description") or first_line(func_info["doc"]), 100)
+    meta, names = tool.get("meta") or {}, {param["name"] for param in func_info["params"]}
+    summary = textwrap.fill(as_flags(meta.get("description") or first_line(func_info["doc"]), names), 100)
     if command in LIVE_TRADE_MUTATION_TOOLS:
         summary += f"\n\n{LIVE_TRADE_MUTATION_WARNING}"
     if command in EXAMPLES:
@@ -495,6 +496,8 @@ def _command_parser(program: str, command: str, tool: ToolInfo) -> tuple[_CLIArg
     _add_tool_command_arguments(
         parser, cmd_name=command, func_info=func_info, param_docs=meta.get("param_docs")
     )
+    for action in parser._actions:
+        action.help = action.help and as_flags(action.help, names)
     return parser, func_info
 
 

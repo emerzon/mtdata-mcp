@@ -48,6 +48,7 @@ from ._mcp_tools import (
 from .schema_attach import get_public_tool_schema
 from .tool_calling import resolve_sync_tool_result, unwrap_tool_callable
 from .tool_search import find_tools
+from .tool_texts import advice_as_arguments, as_arguments
 from .trading.gateway import watch_sent_requests
 from .web_api_errors import (
     error_for_exception,
@@ -198,7 +199,7 @@ def tool_safety_meta(name: str) -> Dict[str, Any]:
     if key in INTENTIONAL_OMIT_TOOLS:
         meta["omit_rationale"] = INTENTIONAL_OMIT_TOOLS[key]
     if key in LIVE_TRADE_MUTATION_TOOLS:
-        meta["warning"] = LIVE_TRADE_MUTATION_WARNING
+        meta["warning"] = as_arguments(LIVE_TRADE_MUTATION_WARNING)
     elif key in MUTATING_TOOLS:
         meta["warning"] = (
             "This tool mutates stored state (models/tasks). "
@@ -438,7 +439,7 @@ def _run_tool(name: str, call: Callable[[], Any]) -> Dict[str, Any]:
             "ambiguous": True,
             "execution_status": "unverified",
         }
-    return result
+    return advice_as_arguments(result)
 
 
 def _task_goes_on(result: Any) -> Any:

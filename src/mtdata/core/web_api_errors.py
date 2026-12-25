@@ -14,6 +14,7 @@ from ..shared.error_envelope import normalize_error_payload
 from ..shared.execution_logging import infer_result_success
 from ..utils.denoise import DenoiseCausalityError, DenoiseColumnError
 from ..utils.mt5 import MT5ConnectionError, MT5TimestampConfigurationError
+from .tool_texts import advice_as_arguments
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +60,7 @@ def http_error(
     answer = failure if isinstance(failure, dict) else {"error": str(failure)}
     if details:
         answer = {**answer, "details": details}
-    payload = normalize_error_payload(answer, default_code=code, operation=operation)
+    payload = advice_as_arguments(normalize_error_payload(answer, default_code=code, operation=operation))
     status = status or http_status_for_error(payload)
     logger.log(
         logging.ERROR if status >= 500 else logging.WARNING,
@@ -132,4 +133,4 @@ def require_success(result: Any, *, operation: str) -> Dict[str, Any]:
     if not infer_result_success(result):
         reason = result.get("error") or result.get("message") or "The tool failed without naming a reason."
         raise http_error({**result, "error": str(reason)}, operation=operation)
-    return result
+    return advice_as_arguments(result)

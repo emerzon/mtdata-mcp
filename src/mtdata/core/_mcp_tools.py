@@ -62,7 +62,7 @@ from ..utils.coercion import UNPARSED_BOOL, coerce_scalar, parse_bool_like
 from ..utils.minimal_output import format_result_minimal
 from .output_profiles import apply_public_output_profile
 from .output_serialization import dumps_json, sanitize_json
-from .tool_texts import as_arguments
+from .tool_texts import advice_as_arguments
 
 _ORIG_TOOL_DECORATOR: Any = None
 _REGISTRY_UNSET = object()
@@ -1356,7 +1356,7 @@ def mcp_result(answer: Any, *, as_json: bool) -> CallToolResult:
             for name in answer["related_tools"]
         ]}
     return CallToolResult(
-        content=[TextContent(type="text", text=as_arguments(answer_text(answer, as_json=as_json)))],
+        content=[TextContent(type="text", text=answer_text(advice_as_arguments(answer), as_json=as_json))],
         isError=not infer_result_success(answer),
     )
 

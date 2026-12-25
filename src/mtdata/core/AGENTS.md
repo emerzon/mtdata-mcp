@@ -110,7 +110,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `schema_attach.py` | Schema attachment helpers |
 | `param_help.py` | What parameters mean, for all transports, and the forms that only the command line has |
 | `tool_search.py` | Finds tools by category, or with a question in plain words |
-| `tool_texts.py` | Published texts: `--as-of` becomes `as_of`, summaries of docstrings, at most 400 characters |
+| `tool_texts.py` | Published texts: `--as-of` becomes `as_of`, also in the advice of answers, but never in their data; the reverse for help pages; summaries of docstrings, at most 400 characters |
 | `../shared/error_envelope.py` | Standardized error response format |
 | `../shared/execution_logging.py` | Execution/query logging |
 | `../shared/output_contract.py` | Transport-independent output detail and pagination |

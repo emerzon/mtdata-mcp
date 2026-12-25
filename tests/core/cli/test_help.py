@@ -44,12 +44,15 @@ def test_help_after_a_command_gives_its_page(ask, words) -> None:
 
 @pytest.mark.parametrize("command", known_command_names())
 def test_every_page_has_a_short_usage_line_and_one_spelling_of_each_option(command) -> None:
+    """trade_close explained `dry_run=false` and `close_all=true`, which are no options."""
     page = _outside(f"{command} --help")
 
     usage = page.partition("\n\n")[0]
     assert usage.startswith(f"usage: mtdata-cli {command} ") and usage.endswith("[options]")
     assert "\n" not in usage
     assert re.findall(r"--[a-z-]+_[a-z_]+", page) == []
+    options = {option.replace("-", "_") for option in re.findall(r"^  --([a-z-]+)", page, re.MULTILINE)}
+    assert options.isdisjoint(re.findall(r"(?<![\w,=-])([a-z_]+)=\w", page))
 
 
 @pytest.mark.parametrize(("command", "usage", "first"), [
