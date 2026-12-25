@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import time as _stdlib_time
 from contextlib import suppress
+from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, NamedTuple, Optional
 
+from ...bootstrap.settings import mt5_config
 from . import validation
+
+_DAY_SECONDS = 86_400
 
 
 class PastTicket(NamedTuple):
@@ -70,6 +74,20 @@ def find_open(mt5: Any, kind: str, ticket: int, *, purpose: str, by_identifier: 
             if found:
                 return found[0]
     return None
+
+
+def order_end(kind: Any, stored: float) -> float:
+    """When a pending order ends, in UTC seconds, from its ``type_time`` and ``time_expiration``. Zero stays zero.
+
+    For orders that end with a day (ORDER_TIME_DAY is 1, ORDER_TIME_SPECIFIED_DAY 3), MetaTrader stores the start of this
+    day on the broker's clock. The day has 23 or 25 hours if that clock changes to or from summer time.
+    """
+    if kind not in (1, 3) or not stored:
+        return stored
+    begins, ends = (
+        mt5_config.get_time_offset_seconds(datetime.fromtimestamp(at, timezone.utc)) for at in (stored, stored + _DAY_SECONDS)
+    )
+    return stored + _DAY_SECONDS + begins - ends
 
 
 def in_words(mt5: Any, kind: str, row: Any) -> str:

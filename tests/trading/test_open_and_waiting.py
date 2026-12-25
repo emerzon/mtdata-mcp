@@ -2,6 +2,7 @@
 
 import pytest
 
+from tests._terminal import utc
 from tests.core._terminal import json_answer, text_answer
 from tests.trading._broker import BUY, SELL, Broker, close, place
 
@@ -40,6 +41,40 @@ def test_an_order_shows_when_it_was_placed(broker):
     broker.now += DAY
     (row,) = rows("trade_get_pending")
     assert row["placed_time"] == OPENED and "time" not in row
+
+
+@pytest.mark.parametrize("now, expiration, end", [
+    ("2026-12-24 04:15", "DAY", "2026-12-24T22:00:00Z"), ("2026-12-24 22:30", "DAY", "2026-12-25T22:00:00Z"),
+    ("2026-12-24 04:15", "2026-12-27", "2026-12-27T22:00:00Z"), ("2026-12-24 04:15", "2 hours", "2026-12-24T06:15:00Z"),
+])
+def test_an_order_for_the_day_ends_after_it_was_placed(monkeypatch, now, expiration, end):
+    """MetaTrader stores the start of the day, so the order seemed to have ended before it was placed."""
+    days = 15 if expiration != "2026-12-27" else 8  # a broker that knows only dates
+    broker = Broker(now).add(expiration_mode=days).install(monkeypatch)
+    place(order_type="BUY_LIMIT", price=1.09, stop_loss=1.08, expiration=expiration)
+    (row,) = rows("trade_get_pending")
+    assert row["expiration"] == end
+    assert json_answer("trade_session_context", symbol="EURUSD")["pending_orders"][0]["expiration"] == end
+    broker.wait(utc(end[:-1]) - broker.now - 1)
+    assert len(rows("trade_get_pending")) == 1
+    broker.wait(2)
+    assert not broker.orders  # The made-up broker has ended it then.
+
+
+@pytest.mark.parametrize("now, end", [
+    ("2026-03-07 23:00", "2026-03-08T21:00:00Z"), ("2026-10-31 23:00", "2026-11-01T22:00:00Z"),
+])
+def test_a_day_on_which_the_clock_of_the_broker_changes_has_23_or_25_hours(broker, now, end):
+    broker.now = utc(now)
+    place(order_type="BUY_LIMIT", price=1.09, stop_loss=1.08, expiration="DAY")
+    assert rows("trade_get_pending")[0]["expiration"] == end
+
+
+@pytest.mark.parametrize("kind, shown", [("GTC", "GTC"), ("DAY", "DAY")])
+def test_an_order_without_a_stored_end_shows_its_kind(broker, kind, shown):
+    place(order_type="BUY_LIMIT", price=1.09, stop_loss=1.08)
+    broker.orders[0] = broker.orders[0]._replace(type_time=getattr(broker, f"ORDER_TIME_{kind}"), time_expiration=0)
+    assert rows("trade_get_pending")[0]["expiration"] == shown
 
 
 def test_positions_come_in_the_order_in_which_they_were_opened(broker):

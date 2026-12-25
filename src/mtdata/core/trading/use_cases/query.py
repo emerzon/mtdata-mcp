@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from mtdata.core.trading import validation
+from mtdata.core.trading.book import order_end
 from mtdata.core.trading.requests import TradeGetOpenRequest, TradeGetPendingRequest
 from mtdata.core.trading.use_cases.common import (
     _epoch_series_to_utc_and_text,
@@ -465,17 +466,16 @@ def _build_trade_get_pending_output(
 
     def expiration_text(raw: Any, mode: Any) -> Optional[str]:
         try:
-            epoch = exact_integer(raw)
+            epoch, code = exact_integer(raw), mt5_enum_code(mode)
             if epoch == 0:
                 # Legacy snapshots omit type_time. A day order may also have
                 # a zero expiration, but expires at the end of the session.
-                code = mt5_enum_code(mode)
                 label = validation._canonical_enum_token(mode).removeprefix("ORDER_TIME_") if isinstance(mode, str) else ""
                 if mode is None or code == gtc or label == "GTC":
                     return "GTC"
                 return "DAY" if code == day or label == "DAY" else None
             if 0 < epoch < 253402300800:
-                return fmt_time(float(epoch))
+                return fmt_time(order_end(code, float(epoch)))
         except (ValueError, TypeError, OverflowError, OSError):
             pass
         return None
