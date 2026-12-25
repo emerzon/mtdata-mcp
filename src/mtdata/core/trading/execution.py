@@ -148,7 +148,8 @@ def _check(mt5: Any, change: _Change, dry_run: bool) -> Optional[Dict[str, Any]]
     if plan.problems:
         return {**prepare.refusal(plan.problems), "ticket": row.ticket, "symbol": plan.symbol}
     if dry_run:
-        return {"success": True, "blockers": [], "message": "Nothing was sent.", **_describe(mt5, change, change.after)}
+        text = "Nothing was sent. Repeat the call with --dry-run false to send it."
+        return {"success": True, "blockers": [], "message": text, **_describe(mt5, change, change.after)}
     return None
 
 

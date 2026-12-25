@@ -129,7 +129,10 @@ def _describe(plan: OrderPlan, request: TradePlaceRequest) -> Dict[str, Any]:
         "would_send_order": False,
         **(refusal(plan.problems) if plan.problems else {
             "blockers": [],
-            "message": "Nothing was sent. The broker has not seen this order: it decides about margin, levels and fill.",
+            "message": (
+                "Nothing was sent. The broker has not seen this order: it decides about margin, levels and fill. "
+                "Repeat the call with --dry-run false to send it."
+            ),
         }),
         "symbol": plan.symbol,
         "order_type": plan.order_type,

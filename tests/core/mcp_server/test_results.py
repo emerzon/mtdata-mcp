@@ -72,6 +72,13 @@ def test_numbers_and_booleans_of_numpy_stay_what_they_are(monkeypatch):
     assert (answer["success"], answer["open"], answer["count"], answer["rates"]) == (True, False, 5, [0, 1, 2])
 
 
+@pytest.mark.parametrize("tool, arguments", [("trade_place", ORDER), ("trade_modify", {"ticket": 70_001, "stop_loss": 1.06})])
+def test_a_preview_that_is_fine_says_how_to_send_it(terminal, tool, arguments):
+    """'success: true' and 'Nothing was sent.', without a word about the switch."""
+    assert "Repeat the call with dry_run=false to send it." in text_of(call(tool, **arguments))
+    assert terminal.sent == []
+
+
 def test_a_refused_live_order_is_a_failure(terminal):
     trade_guardrails_config.activate_fail_closed("test")  # conftest puts the limits back.
 
