@@ -61,8 +61,10 @@ token, also if `model_cache=reuse` keeps the model that they train in the
 
 While no token is configured, the API answers only requests that name this computer:
 `localhost`, `127.0.0.1`, or `[::1]`, on any port. A website that you open
-could otherwise point its own name at your computer and read your account.
-Such a request gets HTTP 403 with `error_code=web_api_foreign_site`. If your
+could otherwise point its own name at your computer and read your account, or
+keep the terminal busy with an address of the API that it shows as an image.
+Such a request gets HTTP 403 with `error_code=web_api_foreign_site`, and so does
+a link on another website that leads straight to an address of the API. If your
 own page runs elsewhere, list its address in `CORS_ORIGINS`. To call the API by
 another name, such as that of your PC, set a token.
 

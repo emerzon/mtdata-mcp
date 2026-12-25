@@ -39,9 +39,21 @@ def test_other_websites_read_nothing(broker, client, headers):
     assert "WEBAPI_AUTH_TOKEN" in answer["remediation"]
 
 
+@pytest.mark.parametrize("page", [{"referer": "https://attacker.example/page"}, {}])
+def test_an_image_on_another_website_makes_the_api_do_nothing(broker, client, page):
+    """Browsers send no origin for it. The site could not read the answer, but keep the terminal and all threads busy."""
+    response = client.get("/api/v1/history?symbol=BTCUSD", headers={
+        "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "image", **page,
+    })
+    assert (response.status_code, response.json()["error_code"]) == (403, "web_api_foreign_site")
+    assert page.get("referer", "another website") in response.json()["error"]
+
+
 @pytest.mark.parametrize("headers", [
     {}, {"host": "localhost:8000"}, {"host": "[::1]:8000"}, {"host": "127.0.0.2"}, {"origin": "http://localhost:5174"},
-    {"origin": "http://127.0.0.1:8000"},
+    {"origin": "http://127.0.0.1:8000"}, {"sec-fetch-site": "same-origin"}, {"sec-fetch-site": "none"},
+    {"sec-fetch-site": "cross-site", "origin": "http://localhost:5174"},
+    {"sec-fetch-site": "cross-site", "referer": "http://localhost:5174/"},
 ])
 def test_programs_and_pages_of_this_computer_need_no_token(broker, client, headers):
     """Vite takes the next free port, so pages of this computer count on every port."""

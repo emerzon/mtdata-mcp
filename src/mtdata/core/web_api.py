@@ -186,6 +186,9 @@ def _foreign_site(request: Request, own_origins: Sequence[str]) -> Optional[str]
     read every answer. Only the address in the request tells.
     """
     origin = request.headers.get("origin")
+    # For an image or a link, browsers send no origin. The site cannot read the answer then, but the work would be done.
+    if origin is None and request.headers.get("sec-fetch-site") == "cross-site":
+        origin = request.headers.get("referer") or "another website"
     for address in (f"http://{request.headers.get('host', '')}", origin):
         if address is None or address in own_origins:
             continue
