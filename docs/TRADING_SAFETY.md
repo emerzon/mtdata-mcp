@@ -420,7 +420,7 @@ says it for each position or order:
 | `partly_closed` | The market, or the broker, took only a part, or an order added to the position meanwhile. `unfilled_volume` is what is missing. |
 | `not_closed`, `not_cancelled` | `error` names the reason, for example that the market is closed. |
 | `filled` | The order became a position before it could be cancelled. |
-| `queued`, `unknown` | The broker has not confirmed it, and MetaTrader still lists it. It may still be carried out, so look before you send it again. |
+| `queued`, `unknown` | The broker has not confirmed it, or only a part of it, and MetaTrader still lists it. It may still be carried out, so look before you send it again. |
 | `skipped` | Since it was chosen, it does not fit `--pnl-filter` any more, so it stays open. |
 
 After each run mtdata reads the lists of the terminal again, for up to a second and a half,

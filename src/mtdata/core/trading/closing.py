@@ -49,7 +49,7 @@ _CLOSED_ALREADY = 10036
 # The lists of the terminal follow the broker with a delay. They are read until they show what was done, or for 1.5 s.
 _LOOKS = (0.0, 0.1, 0.2, 0.4, 0.8)
 _UNCLEAR = {
-    "queued": ("order_queued", "The broker has taken the request, but not carried it out yet."),
+    "queued": ("order_queued", "The broker has taken the request, but not finished it yet."),
     "unknown": ("order_send_ambiguous", "MetaTrader gave no clear answer, so the request may still be carried out."),
 }
 
@@ -406,10 +406,35 @@ def _send_close(
         target.problem = quote.problem
         return None
     plan = prepare.OrderPlan(position.symbol, prepare._OPPOSITE[side], lots, info=info)
+    target.quoted = target.quoted or quote.price
+    stopped: Dict[str, Any] = {}
+
+    def allowed_points(price: Optional[float], both: Dict[str, float]) -> Optional[int]:
+        """The deviation for the next request, or None if the price has moved too far already.
+
+        One that the user has set counts from the first quote, so that several tries do not add up. Without one, getting
+        out counts more than the price, and each try starts from the newest quote.
+        """
+        points = prepare._allowed_slippage(plan, deviation, both)
+        if deviation is None or not target.quoted or plan.shown["deviation_enforced"] is False:
+            return points
+        worse = max(0.0, _slippage(plan, target.quoted, price) or 0.0)
+        if worse <= points + 1e-6:
+            return int(points - worse)
+        stopped.update(error_code="price_moved_beyond_deviation", error=(
+            f"The price moved from {target.quoted} to {price} before the broker closed position {position.ticket}. "
+            f"That is more than the {deviation} points that deviation allows."
+        ), remediation="Leave out --deviation, or allow more.")
+        return None
+
+    points = allowed_points(quote.price, quote.both)
+    if points is None:
+        target.problem = stopped
+        return None
     request = {
         "action": mt5.TRADE_ACTION_DEAL, "position": position.ticket, "symbol": position.symbol, "volume": lots,
         "type": validation._safe_int_attr(mt5, f"ORDER_TYPE_{plan.side}", 0 if plan.side == "BUY" else 1),
-        "deviation": prepare._allowed_slippage(plan, deviation, quote.both),
+        "deviation": points,
         "comment": comments._normalize_close_trade_comment(comment),
         "type_time": mt5.ORDER_TIME_GTC, "type_filling": validation._candidate_fill_modes(mt5, info)[0],
     }
@@ -418,15 +443,9 @@ def _send_close(
     magic = validation._safe_int_magic(getattr(position, "magic", None))
     if magic is not None:
         request["magic"] = magic
-    target.quoted = target.quoted or quote.price
-    stopped: Dict[str, Any] = {}
 
     def look_again(request: Dict[str, Any], refusal: Any) -> bool:
-        """Before another try: is the position still the same, and what is its price now?
-
-        A deviation that the user has set counts from the first quote, so that several tries do not add up. Without one,
-        getting out counts more than the price, and each try starts from the newest quote.
-        """
+        """Before another try: is the position still the same, and what is its price now?"""
         now = find_open(mt5, "positions", position.ticket, purpose=f"close position {position.ticket}")
         if now is None or now.volume != position.volume:
             stopped.update(error_code="position_changed", error=(
@@ -442,20 +461,10 @@ def _send_close(
             price = positive_quote_value(getattr(refusal, "bid" if side == "BUY" else "ask", None)) or price
         if price is not None:
             request["price"] = price
-        if deviation is None:
-            request["deviation"] = prepare._allowed_slippage(plan, None, new.both)
-            return True
-        worse = max(0.0, _slippage(plan, quote.price, price) or 0.0) if quote.price else 0.0
-        if worse > deviation + 1e-6:
-            stopped.update(error_code="price_moved_beyond_deviation", error=(
-                f"The price moved from {quote.price} to {price} before the broker closed position "
-                f"{position.ticket}. That is more than the {deviation} points that deviation allows."
-            ), remediation="Leave out --deviation, or allow more.")
-            return False
-        request["deviation"] = int(deviation - worse)
-        return True
+        request["deviation"] = allowed_points(price, new.both)
+        return request["deviation"] is not None
 
-    reply, last_error, attempts, _request = _send_order_with_fill_mode_retry(
+    reply, last_error, attempts, sent = _send_order_with_fill_mode_retry(
         mt5, request, symbol_info=info, price_refresh=look_again,
     )
     target.attempts += attempts
@@ -473,6 +482,8 @@ def _send_close(
         else:
             target.closed = round(target.closed + fill["filled_volume"], 8)
             target.fills.append((fill["filled_volume"], fill["price"]))
+            if fill["unfilled_volume"] and sent["type_filling"] == validation._safe_int_attr(mt5, "ORDER_FILLING_RETURN", 2):
+                target.unclear = "queued"  # With this way of filling, the rest stays in the market.
     elif stopped:
         target.problem.update(stopped)
     return code
@@ -651,4 +662,6 @@ def _total(values: Any) -> Optional[float]:
 def unclear_problem(target: Target) -> Dict[str, Any]:
     """Error and code for a request whose outcome nobody knows."""
     code, text = _UNCLEAR[target.unclear]
+    if target.closed:
+        text = f"Only {target.closed:g} of {target.wanted:g} lots are closed so far. {text}"
     return {"error": text, "error_code": code}

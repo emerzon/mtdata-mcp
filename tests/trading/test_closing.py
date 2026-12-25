@@ -276,6 +276,28 @@ def test_a_market_that_cannot_take_everything_closes_a_part(broker):
     assert "Only 6 of 10 lots" in answer["error"] and broker.book[0][1] == 4.0
 
 
+@pytest.mark.parametrize("later", [True, False])
+def test_a_rest_that_stays_in_the_market_is_not_closed_a_second_time(broker, later):
+    """The advice was to close the rest, while the order for it was still working. On a netting account that opens a position."""
+    broker.strict, ticket = False, broker.open(BUY, 1.0)
+
+    def a_part_first(request):
+        reply = broker.execute(request, volume=0.4, retcode=broker.TRADE_RETCODE_DONE_PARTIAL)
+        if later:
+            broker.execute({**request, "volume": 0.6})
+            broker.deals[-1] = broker.deals[-1]._replace(order=reply.order)
+        return reply
+
+    broker.replies = [broker.TRADE_RETCODE_INVALID_FILL, broker.TRADE_RETCODE_INVALID_FILL, a_part_first]
+    answer = close(ticket=ticket)
+    assert broker.sent[-1]["type_filling"] == broker.ORDER_FILLING_RETURN
+    if later:
+        assert (answer["success"], answer["closed_volume"], answer["position_volume_left"]) == (True, 1.0, 0)
+    else:
+        assert (answer["success"], answer["error_code"], answer["closed_volume"]) == (False, "order_queued", 0.4)
+        assert "Only 0.4 of 1 lots are closed so far" in answer["error"] and "before you send it again" in answer["remediation"]
+
+
 def test_a_symbol_that_only_knows_fill_or_kill_gets_that_first(monkeypatch):
     broker = Broker().add(filling_mode=1).install(monkeypatch)
     close(ticket=broker.open(BUY, 0.1))
@@ -389,6 +411,32 @@ def test_a_limit_of_the_user_counts_from_the_first_quote(monkeypatch):
     answer = close(ticket=ticket, deviation=50)
     assert [request["deviation"] for request in broker.sent] == [50, 30]
     assert (answer["error_code"], answer["order_sent"]) == ("price_moved_beyond_deviation", True) and broker.book
+
+
+def test_a_limit_of_the_user_holds_for_all_tries_of_a_close(monkeypatch):
+    """It counted anew after each pause for a busy broker, so a limit of 50 points let the price fall by 60."""
+    broker = Broker().add(trade_exemode=INSTANT).install(monkeypatch)
+    ticket = broker.open(BUY, 0.1)
+
+    def busy(request):
+        broker.quote(round(request["price"] - 0.0003, 5), 1.1001)
+        return broker.reply(broker.TRADE_RETCODE_TOO_MANY_REQUESTS, request)
+
+    broker.replies = [busy, busy]
+    answer = close(ticket=ticket, deviation=50)
+    assert [request["deviation"] for request in broker.sent] == [50, 20]
+    assert (answer["error_code"], answer["order_sent"]) == ("price_moved_beyond_deviation", True) and broker.book
+
+
+def test_a_limit_that_the_broker_ignores_stops_no_close(broker):
+    ticket = broker.open(BUY, 0.1)
+
+    def busy(request):
+        broker.quote(1.09, 1.0901)
+        return broker.reply(broker.TRADE_RETCODE_TOO_MANY_REQUESTS, request)
+
+    broker.replies = [busy]
+    assert close(ticket=ticket, deviation=5)["success"] is True
 
 
 @pytest.mark.parametrize("deviation, prices", [(None, [1.1, 1.0999]), (20, [1.1, 1.0999]), (5, [1.1])])
