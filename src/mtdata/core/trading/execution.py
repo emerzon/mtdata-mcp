@@ -577,7 +577,10 @@ def _check_guardrails(mt5: Any, change: _Change) -> None:
     details = {name: value for name, value in block.items() if name not in ("success", "error", "error_code")}
     rule = f" ({block['guardrail_rule']})" if block.get("guardrail_rule") else ""
     text = f"Change blocked by guardrails{rule}: {' '.join(block['violations'])}" if block.get("violations") else block["error"]
-    change.plan.refuse(block.get("error_code") or "trade_guardrail_blocked", text, **details)
+    way_out = f"You can still cancel it with trade_close --ticket {change.row.ticket} --target pending."
+    change.plan.refuse(
+        block.get("error_code") or "trade_guardrail_blocked", text, way_out if change.kind == "orders" else None, **details,
+    )
 
 
 def _broken_limit(mt5: Any, change: _Change, limits: TradeLimits) -> Optional[Dict[str, Any]]:
@@ -650,12 +653,14 @@ def _evaluate_order_modify_guardrails(
     mt5: Any, change: _Change, limits: TradeLimits, *, current_stop_loss: Optional[float],
     candidate_stop_loss: Optional[float],
 ) -> Optional[Dict[str, Any]]:
-    """Refuse a change that raises the risk of a pending order beyond the limits.
+    """Hold a pending order to the limits if a change raises its risk, or moves it to another price, limit or end.
 
-    An order that had no stop is only checked against the kill switch and the rules for symbols, and not at all if it
-    just gets one.
+    A moved order can be filled with the next quote, so it counts like a new one. Only the limits on lots and risk do not
+    stop a change that lowers the risk. Without a stop before and after, every change minds the kill switch and the rules
+    for symbols. A closer stop, or the first one, always works.
     """
     info, entry = change.plan.info, change.entry(change.after)
+    moved = bool({"price", "stop_limit_price", "expiration"} & {*change.wanted})
     risk_increased = pending_order_risk_increased(
         symbol_info=info,
         side=change.side,
@@ -666,16 +671,13 @@ def _evaluate_order_modify_guardrails(
         candidate_stop_loss=candidate_stop_loss,
         gateway=mt5,
     )
-    first_stop = candidate_stop_loss is not None and all(
-        change.same(change.before, change.after, name) for name in ("price", "stop_limit_price", "expiration")
-    )
-    if not (risk_increased or current_stop_loss is None and not first_stop):
+    if not (risk_increased or moved or current_stop_loss is candidate_stop_loss is None):
         return None
     account_info = _account(mt5)
     checked: Dict[str, Any] = {
         "enforce_safety_policy": False, "enforce_account_risk": False, "enforce_wallet_risk": False,
     }
-    if risk_increased:
+    if risk_increased or moved:
         positions, pending_orders, snapshot_error = load_guardrail_book_snapshots(mt5, limits, account_info=account_info)
         if snapshot_error is not None:
             return snapshot_error
@@ -687,6 +689,8 @@ def _evaluate_order_modify_guardrails(
             "existing_positions": positions, "existing_pending_orders": _rows_except(pending_orders, change.row.ticket),
             "margin_level_after": prepare.level_after(account_info, *need), "pending": True, "gateway": mt5,
         }
+        if not risk_increased and _stop_change(change, change.after) == "tightened":
+            checked["enforce_wallet_risk"], limits = False, limits.model_copy(update={"max_total_exposure_lots": None})
     return evaluate_trade_guardrails(
         limits,
         symbol=change.plan.symbol,

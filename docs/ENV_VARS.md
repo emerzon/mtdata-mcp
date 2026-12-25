@@ -252,12 +252,12 @@ Trainings that `forecast_train` and `forecast_generate --async-mode true` start,
 
 ## Trade Guardrails
 
-Optional pre-trade controls that can block `trade_place` and risk-increasing pending-order modifications before MT5 submission.
+Optional limits that can block `trade_place`, and changes with `trade_modify` that raise the risk or move a pending order, before anything goes to MT5.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `MTDATA_TRADE_GUARDRAILS_IGNORE_ON_DEMO` | `false` | When `true`, configured guardrails are skipped for demo accounts. Leave unset so demo rehearsals use the same caps as live. Answers then warn of a limit that would have stopped the order on a real account. `MTDATA_TRADING_ENABLED=0` counts on every account. |
-| `MTDATA_TRADING_ENABLED` | `true` | Set to `0` / `false` to block all new trade placements via mtdata. A blank value blocks them, too. |
+| `MTDATA_TRADING_ENABLED` | `true` | Set to `0` / `false` to block all new orders via mtdata. A blank value blocks them, too. Waiting orders can be cancelled and get a closer stop, but no other price or end. |
 | `MTDATA_TRADE_ALLOWED_SYMBOLS` | — | Comma-separated allowlist of tradable symbols, e.g. `EURUSD,BTCUSD,XAUUSD`. When set, symbols outside the list are blocked. |
 | `MTDATA_TRADE_BLOCKED_SYMBOLS` | — | Comma-separated blocklist of symbols that mtdata must refuse. Write them as your broker does: `US500` does not block `US500.cash`. `trade_account_info` names those that your broker does not list. |
 | `MTDATA_TRADE_MAX_VOLUME` | — | Global max order volume cap. Its old name, `MTDATA_TRADE_SAFETY_MAX_VOLUME`, still counts. |
@@ -284,7 +284,7 @@ Notes:
   lacks a quantifiable stop-loss or valid broker tick metadata.
 - Each limit counts as soon as it is set; there is no switch for all of them. A limit of `0` allows nothing.
 - [Orders on accounts with one position per symbol](TRADING_SAFETY.md#account-guardrails): what only reduces a position passes the limits on the risk of the account.
-- `trade_modify` guardrails apply only to pending-order changes and position SL changes that increase risk; `trade_close` minds no limit. Risk-increasing modifications still apply symbol allowlist, blocklist, and the list in the per-symbol volume map, but no volume caps, because the volume stays.
+- `trade_modify` minds the limits if a change raises the risk or moves a pending order, but not the volume caps, because the volume stays ([details](TRADING_SAFETY.md#trade_modify)). `trade_close` minds no limit.
 
 ```ini
 # Example trade guardrail setup

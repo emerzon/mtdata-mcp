@@ -426,7 +426,17 @@ If MetaTrader does not hand out its positions or orders, mtdata reads them two m
 times and then answers `positions_snapshot_unavailable` or `orders_snapshot_unavailable`.
 That says nothing about your trade: it may well be open.
 
-Guardrails apply to `trade_modify` only if a change **raises** the money that can be lost at the stop. Moving a stop closer, giving a position or order its first stop, or setting the target of a position always works. Risk-increasing changes mind the limits and the lists of symbols, but not the caps for the volume, because it stays. A pending order without a stop minds the kill switch and the lists of symbols with every other change.
+**Which changes your [guardrails](#account-guardrails) stop.** Moving a stop closer, giving a
+position or order its first stop, or setting the target of a position always works. These changes
+have to respect the limits:
+
+- A stop that is further away than before, or gone. The caps for the volume do not count, because
+  the volume stays.
+- A pending order with another price, limit leg, or end. The next quote may fill it, so it counts
+  like a new order: with trading switched off, a blocked symbol, or too much open loss, you can only
+  cancel it. If the change lowers the loss at the stop, the limits on lots and risk do not stop it.
+- Any change that leaves a pending order without a stop. It minds the kill switch and the lists of
+  symbols.
 
 ---
 

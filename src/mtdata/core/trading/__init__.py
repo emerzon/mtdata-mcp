@@ -111,7 +111,8 @@ def trade_modify(request: TradeModifyRequest) -> dict:
     - `verification_status` is verified once the terminal shows the new values.
     - The comment of a ticket cannot be changed here. trade_close with `volume` and `comment` gives the
       rest of a position a new one.
-    - Configured trade guardrails can block changes that raise the risk.
+    - Configured trade guardrails can block changes that raise the risk, or that give a pending order
+      another price or end.
     - With an idempotency_key, a repeated request does not act twice.
     - Responses include a correlation_id shared with execution logs.
     """
