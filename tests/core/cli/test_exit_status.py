@@ -140,7 +140,7 @@ def terminal(monkeypatch) -> Terminal:
     "market_status --venue nonsense",
     "outliers_detect XRPUSD --as-of nonsense",
     "patterns_detect XRPUSD --config foo=1",
-    "patterns_detect XRPUSD --mode fractal --last-n-bars 5",
+    "patterns_detect XRPUSD --mode fractal --robust-only true",
     "regime_detect XRPUSD --method hmm --params n_states=1",
     "regime_detect XRPUSD --params foo",
     "report_generate XRPUSD --include-sections nonsense",

@@ -10,8 +10,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 import numpy as np
 import pandas as pd
 
-# Bars to load before the first searched one. The detectors compare a candle with the ten before it or more.
-WARMUP_BARS = 30
+# The detectors compare a candle with the ten before it or more.
 _MIN_BARS = 11
 
 # How many bars each pattern has

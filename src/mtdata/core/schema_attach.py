@@ -956,10 +956,6 @@ def _patch_patterns_detect_schema(schema: Dict[str, Any]) -> None:
     _append_schema_rules(
         schema,
         {
-            "if": _explicit_value("mode", "all"),
-            "then": {"properties": {"lookback": {"minimum": 150}}},
-        },
-        {
             "if": {"required": ["engine"]},
             "then": {
                 "required": ["mode"],
@@ -971,12 +967,6 @@ def _patch_patterns_detect_schema(schema: Dict[str, Any]) -> None:
             "then": {
                 "required": ["mode"],
                 "properties": {"mode": {"const": "classic"}},
-            },
-        },
-        {
-            "if": {"required": ["last_n_bars"]},
-            "then": {
-                "properties": {"mode": {"enum": ["candlestick", "all"]}}
             },
         },
     )

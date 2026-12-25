@@ -453,7 +453,7 @@ Use `patterns_detect` deliberately:
 - `mode="elliott"` for the start and end prices of larger swings, used sparingly
 
 Recommended usage:
-- candlestick: recent-only on `EXECUTION_TF`, e.g. `last_n_bars=5`, `top_k=5`. The rows are names of shapes, newest first, with the direction that textbooks give them. They say nothing about the next move.
+- candlestick: recent-only on `EXECUTION_TF`, e.g. `lookback=5`, `top_k=5`. The rows are names of shapes, newest first, with the direction that textbooks give them. They say nothing about the next move.
 - classic: `detail="compact"` on `PRIMARY_TF`; use `config={"native_multiscale": true}` when structure matters. The rows are the shapes that are still forming, latest first. Add `include_completed=true` to see recent breaks.
 - elliott: omit timeframe to scan H1, H4 and D1, or run it on `HIGHER_TF`
 

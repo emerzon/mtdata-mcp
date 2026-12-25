@@ -222,8 +222,8 @@ _CLI_NEAR_MISS_REMEDIATIONS: Dict[tuple[str, str], str] = {
         "--direction belongs to trade_idea_compose."
     ),
     ("patterns_detect", "--limit"): (
-        "patterns_detect does not take --limit. Use --lookback for history bars "
-        "and --top-k to cap result rows."
+        "patterns_detect does not take --limit. Use --top-k for the number of rows "
+        "and --lookback for how many bars back they may be."
     ),
     ("patterns_detect", "--pattern"): (
         "patterns_detect does not take --pattern. Use --mode to choose the detector "

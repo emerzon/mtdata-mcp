@@ -119,7 +119,7 @@ following:
   minutes have elapsed since the event. Unscheduled event-driven disorder also
   blocks entries.
 
-`patterns_detect(mode="candlestick", last_n_bars=5, robust_only=true)` may
+`patterns_detect(mode="candlestick", lookback=5, robust_only=true)` may
 refine an entry at a mapped level. `market_depth_fetch` may refine execution
 only when enabled and supported. Neither is required and neither creates a
 setup.

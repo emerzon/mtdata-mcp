@@ -41,13 +41,11 @@ _FULL_DETAIL_KEYS = (
 
 class _Bars:
     """Times, prices and distances of the analysed bars, rounded and formatted for rows. Distances run from
-    ``price``, or from the last close if there is no newer price. ``skipped`` bars before these count in the
-    indices of the rows."""
+    ``price``, or from the last close if there is no newer price."""
 
-    def __init__(self, df: pd.DataFrame, price: Optional[float] = None, skipped: int = 0) -> None:
+    def __init__(self, df: pd.DataFrame, price: Optional[float] = None) -> None:
         _, high, low, close = ohlc_arrays(df)
         self.count = len(df)
-        self.skipped = skipped
         self.atr = median_atr_share(high, low, close) * float(close[-1])
         self._newest_price = float(close[-1]) if price is None else price
         self._digits = df.attrs.get("price_digits")
@@ -77,7 +75,7 @@ class _Bars:
         return [
             {
                 "label": label,
-                "index": swing.index + self.skipped,
+                "index": swing.index,
                 "date": self.opened(swing.index),
                 "price": self.price(swing.price),
                 "confirmation_date": None if swing.confirmed_at is None else self.closed(swing.confirmed_at),
@@ -86,8 +84,11 @@ class _Bars:
         ]
 
 
-def candlestick_rows(df: pd.DataFrame, names: Sequence[str], first: int = 0) -> List[Dict[str, Any]]:
-    """One row per pattern that ends at bar ``first`` or later. ``end_price`` is the close of its last bar."""
+# All rows are about patterns whose last event, the end or the break, is at bar df.attrs["first"] or later.
+
+
+def candlestick_rows(df: pd.DataFrame, names: Sequence[str]) -> List[Dict[str, Any]]:
+    """One row per pattern. ``end_price`` is the close of its last bar."""
     bars = _Bars(df)
     close = df["close"].to_numpy(dtype=float)
     return [
@@ -99,19 +100,18 @@ def candlestick_rows(df: pd.DataFrame, names: Sequence[str], first: int = 0) -> 
             "end_price": bars.price(close[pattern.end_index]),
             "age_bars": bars.age(pattern.end_index),
         }
-        for pattern in detect_candlestick_patterns(df, names, first)
+        for pattern in detect_candlestick_patterns(df, names, df.attrs.get("first", 0))
     ]
 
 
 def chart_rows(
     df: pd.DataFrame, config: ClassicDetectorConfig, price: Optional[float] = None
 ) -> List[Dict[str, Any]]:
-    """One row per chart pattern among the newest ``max_bars`` bars. ``distance_atr`` runs from the last close or a
-    newer ``price`` to the price whose break matters: the trigger or the nearest line."""
-    searched = df.iloc[-config.max_bars :]
-    bars = _Bars(searched, price, len(df) - len(searched))
+    """One row per chart pattern. ``distance_atr`` runs from the last close or a newer ``price`` to the price whose
+    break matters: the trigger or the nearest line."""
+    bars = _Bars(df, price)
     rows = []
-    for pattern in detect_classic_patterns(searched, config, price):
+    for pattern in detect_classic_patterns(df, config, price, df.attrs.get("first", 0)):
         labels, swings = zip(*pattern.points)
         row: Dict[str, Any] = {
             "name": pattern.name,
@@ -134,9 +134,9 @@ def chart_rows(
                 if value is not None
             )
         row.update(
-            start_index=pattern.start_index + bars.skipped,
-            end_index=pattern.end_index + bars.skipped,
-            confirmed_at_index=pattern.confirmed_at_index + bars.skipped,
+            start_index=pattern.start_index,
+            end_index=pattern.end_index,
+            confirmed_at_index=pattern.confirmed_at_index,
             confirmation_date=bars.closed(pattern.confirmed_at_index),
             points=bars.points(labels, swings),
         )
@@ -150,6 +150,8 @@ def elliott_rows(df: pd.DataFrame, config: ElliottWaveConfig) -> List[Dict[str, 
     rows = []
     for wave in detect_elliott_waves(df, config):
         first, last = wave.swings[0], wave.swings[-1]
+        if last.index < df.attrs.get("first", 0):
+            continue
         row: Dict[str, Any] = {
             "name": wave.name,
             "direction": wave.direction,
@@ -176,6 +178,8 @@ def harmonic_rows(
     rows = []
     for pattern in detect_harmonic_patterns(df, config, price):
         first, last = pattern.swings[0], pattern.swings[-1]
+        if last.index < df.attrs.get("first", 0):
+            continue
         target, second_target = pattern.target_prices
         row: Dict[str, Any] = {
             "name": pattern.name,
@@ -211,6 +215,8 @@ def fractal_rows(
     bars = _Bars(df, price)
     rows = []
     for level in detect_fractal_patterns(df, config):
+        if (level.index if level.broken_at is None else level.broken_at) < df.attrs.get("first", 0):
+            continue
         row: Dict[str, Any] = {
             "name": "resistance" if level.kind == "high" else "support",
             "status": "active" if level.broken_at is None else "broken",
@@ -320,7 +326,7 @@ def wave_response(
     facts = {}
     for timeframe, (df, _) in found.items():
         bars = _Bars(df)
-        facts[timeframe] = {"searched_bars": bars.count}
+        facts[timeframe] = {"searched_bars": bars.count - df.attrs.get("first", 0)}
         if request.mode != "candlestick":
             facts[timeframe]["atr"] = float(f"{bars.atr:.3g}")
         if swing_atr is not None:
@@ -349,8 +355,6 @@ def wave_response(
         if request.mode == "classic" and not request.include_completed:
             label = "forming " + label
         out["note"] = f"No {label} in the {searched} bars searched."
-        if any(own["searched_bars"] >= request.lookback for own in facts.values()):
-            out["note"] += " A longer lookback covers more history."
     warnings = [
         f"{timeframe}: {warning}" if scan else str(warning)
         for timeframe, (df, _) in found.items()
@@ -360,7 +364,6 @@ def wave_response(
         out["warnings"] = warnings
     if failed_timeframes:
         out["failed_timeframes"] = failed_timeframes
-    out["lookback"] = request.lookback
     if scan:
         out["timeframe_findings"] = [
             {"timeframe": timeframe, "n_patterns": len(found[timeframe][1]), **own} for timeframe, own in facts.items()

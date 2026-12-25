@@ -1,5 +1,6 @@
 import logging
 from dataclasses import replace
+from functools import partial
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -8,12 +9,11 @@ import pandas as pd
 from mtdata.shared.output_contract import attach_completed_bar_input_policy
 from mtdata.shared.runtime_metadata import run_mt5_logged_operation
 
-from ..patterns.candlestick import WARMUP_BARS
 from ..patterns.classic import ClassicDetectorConfig as _ClassicCfg
 from ..patterns.classic import (
     validate_classic_detector_config as _validate_classic_detector_config,
 )
-from ..patterns.common import data_quality_warnings
+from ..patterns.common import WINDOW_BARS, data_quality_warnings
 from ..patterns.elliott import ElliottWaveConfig as _ElliottCfg
 from ..patterns.ensemble import merge_classic_ensemble as _merge_classic_ensemble
 from ..patterns.fractal import FractalDetectorConfig as _FractalCfg
@@ -24,7 +24,7 @@ from ..patterns.harmonic import HarmonicDetectorConfig as _HarmonicCfg
 from ..patterns.harmonic import (
     validate_harmonic_detector_config as _validate_harmonic_detector_config,
 )
-from ..services.data_service.candles import fetch_history_frame
+from ..services.data_service import fetch_history_frame, history_with_warmup
 from ..services.data_service.query import _parse_fetch_datetime_arg
 from ..shared.constants import TIMEFRAME_MAP, TIMEFRAME_SECONDS
 from ..utils.coercion import UNPARSED_BOOL, exact_integer, parse_bool_like
@@ -42,7 +42,11 @@ from ..utils.utils import to_float_np as __to_float_np
 from ..utils.volume_profile import annotate_level_confluence
 from ._mcp_instance import mcp
 from .mt5_gateway import create_mt5_gateway, mt5_connection_error
-from .patterns_requests import PatternsDetectRequest
+from .patterns_requests import (
+    DEFAULT_LOOKBACK,
+    MAX_LOOKBACK,
+    PatternsDetectRequest,
+)
 from .patterns_support import (
     _build_stock_pattern_frame,
     _index_pos_for_timestamp,
@@ -170,41 +174,48 @@ def _denoise_bars(
 def _load_bars(
     symbol: str,
     timeframe: str,
-    limit: int,
+    lookback: Optional[int],
     denoise: Optional[Dict[str, Any]] = None,
     start: Optional[str] = None,
     end: Optional[str] = None,
+    before: int = WINDOW_BARS,
 ) -> Tuple[Optional[pd.DataFrame], Optional[Dict[str, Any]]]:
-    """The newest ``limit`` closed bars of the period, with bars before them that show the candlestick detectors how
-    large candles usually are. ``attrs["warmup_bars"]`` counts these."""
-    since = None
-    if start:
-        since, error = _parse_fetch_datetime_arg(start, timeframe=timeframe)
-        if error or since is None:
-            return None, {"error": error or "Invalid start time."}
+    """The closed bars whose patterns are listed, and ``before`` earlier ones that show the detectors where long
+    patterns began. ``attrs["first"]`` is the place of the first one that counts."""
+    fetch = partial(fetch_history_frame, symbol, timeframe)
+    warnings_out: List[str] = []
     try:
-        df = fetch_history_frame(symbol, timeframe, limit + WARMUP_BARS, end=end)
+        if start and lookback is None:
+            df, first = history_with_warmup(fetch, 1, before, start=start, end=end)
+            if len(df) - first > MAX_LOOKBACK:
+                raise ValueError(
+                    f"The period has {len(df) - first:,} {timeframe} bars, and at most {MAX_LOOKBACK:,} are searched. "
+                    "Use a shorter period or a longer timeframe."
+                )
+        else:
+            wanted = lookback or DEFAULT_LOOKBACK
+            df, first = history_with_warmup(fetch, wanted, before, end=end)
+            if len(df) < wanted:
+                warnings_out.append(f"MT5 has only {len(df)} {timeframe} bars of {symbol}, not {wanted}.")
+            if start:
+                since, error = _parse_fetch_datetime_arg(start, timeframe=timeframe)
+                if since is None:
+                    raise ValueError(error)
+                earlier = int((df["time"] < since.timestamp()).sum())
+                if earlier < first:
+                    warnings_out.append(f"Only the last {wanted} bars since {start} are searched, because of lookback.")
+                first = max(first, earlier)
     except (RuntimeError, ValueError) as exc:
         return None, {"error": str(exc)}
-    warnings_out = list(df.attrs.get("warnings") or [])
-    warmup = max(0, len(df) - limit)
-    if since is not None:
-        earlier = int((df["time"] < since.timestamp()).sum())
-        if earlier < warmup:
-            warnings_out.append(
-                f"Only the last {limit} bars were searched, not all since {start}: lookback and last_n_bars limit them."
-            )
-        warmup = max(warmup, earlier)
-    if warmup >= len(df):
+    if first >= len(df):
         return None, {"error": f"No closed {timeframe} bars for {symbol} in the requested time range."}
+    warnings_out = list(df.attrs.get("warnings") or []) + warnings_out
     if denoise:
         _denoise_bars(df, denoise, symbol, timeframe, warnings_out)
-    warnings_out += data_quality_warnings(
-        df.iloc[warmup:], symbol=symbol, timeframe_seconds=float(TIMEFRAME_SECONDS[timeframe])
-    )
+    warnings_out += data_quality_warnings(df, symbol=symbol, timeframe_seconds=float(TIMEFRAME_SECONDS[timeframe]))
     df.attrs.update(
         warnings=list(dict.fromkeys(warnings_out)),
-        warmup_bars=warmup,
+        first=first,
         timeframe=timeframe,
         price_digits=symbol_price_digits_optional(get_symbol_info_cached(symbol)),
     )
@@ -417,7 +428,7 @@ def _run_classic_engine_stock_pattern(
         end_ts = res.get("end")
         s_idx = _index_pos_for_timestamp(sp_df.index, start_ts)
         e_idx = _index_pos_for_timestamp(sp_df.index, end_ts)
-        if s_idx is None or e_idx is None or e_idx < s_idx:
+        if s_idx is None or e_idx is None or e_idx < max(s_idx, df.attrs.get("first", 0)):
             continue
 
         details = {
@@ -635,7 +646,7 @@ def _track_pattern_data_deps(
             if isinstance(effective_spec, dict):
                 denoise_outcome.setdefault("spec", dict(effective_spec))
                 denoise_outcome["applied"] = True
-        opens = frame["time"].iloc[frame.attrs["warmup_bars"] :]
+        opens = frame["time"].iloc[frame.attrs["first"] :]
         _record_pattern_observation(
             request, freshness_by_timeframe, timeframe, opens.iloc[-1], first_bar_epoch=opens.iloc[0],
         )
@@ -746,12 +757,13 @@ def patterns_detect(
         - "summary": the same rows as compact; for mode="all" only the number of patterns
         - "full": every pattern with its turning points
     
-    lookback : int, optional (default=150)
-        Maximum number of historical bars to analyze after applying any time window
+    lookback : int, optional
+        How many bars ago a listed pattern may have ended or broken: 150 by default, or
+        all bars since `start`. The detectors always see 300 bars more, so the same chart
+        has the same patterns whatever the number.
 
     start/end : str, optional
-        UTC-compatible analysis window. If only `end` is supplied, the most recent
-        `lookback` bars ending at `end` are used.
+        List only patterns of this period (UTC).
     
     Candlestick Mode Parameters:
     ----------------------------
@@ -767,10 +779,6 @@ def patterns_detect(
         How many rows summary, compact and standard show. Full detail returns
         every row.
 
-    last_n_bars : int, optional
-        Candlestick mode only. Restrict detections to patterns that occur in the
-        most recent N bars.
-    
     Classic/Elliott Mode Parameters:
     ---------------------------------
     denoise : dict, optional
@@ -818,9 +826,7 @@ def patterns_detect(
     
     include_completed : bool, optional (default=False)
         Include chart patterns that have broken out and broken fractal levels.
-        Candlestick mode always scans closed-bar detections; use
-        `last_n_bars` to restrict their recency. Harmonic and Elliott modes
-        always return both states.
+        Harmonic and Elliott modes always return both states.
 
     allow_partial : bool, optional (default=True)
         In `mode="all"`, retain usable detector/timeframe results after some
@@ -848,7 +854,7 @@ def patterns_detect(
     patterns_detect(symbol="EURUSD", mode="all", timeframe="H4")
     
     # Detect candlestick patterns only
-    patterns_detect(symbol="EURUSD", mode="candlestick", timeframe="M15", last_n_bars=5)
+    patterns_detect(symbol="EURUSD", mode="candlestick", timeframe="M15", lookback=5)
     
     # Detect classic chart patterns
     patterns_detect(symbol="GBPUSD", mode="classic", lookback=500)

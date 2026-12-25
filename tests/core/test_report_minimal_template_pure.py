@@ -361,9 +361,12 @@ def test_template_basic_forwards_context_indicators_param() -> None:
     ) as mock_attach_multi_timeframes:
         from mtdata.core.report_templates.basic import template_basic
 
-        template_basic("EURUSD", 12, None, {"context_indicators": "ema(20),rsi(14)"})
+        template_basic(
+            "EURUSD", 12, None, {"context_indicators": "ema(20),rsi(14)", "patterns_extra_modes": "classic"}
+        )
 
     assert requested_indicators == ["ema(20),rsi(14)"]
-    assert requested_pattern_kwargs[0]["lookback"] == 120
-    assert "limit" not in requested_pattern_kwargs[0]
+    assert [(kwargs["mode"], kwargs["lookback"]) for kwargs in requested_pattern_kwargs] == [
+        ("candlestick", 5), ("classic", 120),
+    ]
     assert mock_attach_multi_timeframes.call_args.kwargs["context_indicators"] == "ema(20),rsi(14)"

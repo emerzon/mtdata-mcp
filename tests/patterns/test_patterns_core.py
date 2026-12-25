@@ -138,15 +138,10 @@ def test_a_historical_request_names_its_window_and_no_age(ask):
     assert not (set(AGE) - {"data_as_of"}) & set(out)
 
 
-def test_patterns_detect_candlestick_rejects_non_positive_last_n_bars():
-    with pytest.raises(ValidationError, match="last_n_bars"):
-        PatternsDetectRequest(
-            symbol="EURUSD",
-            timeframe="H1",
-            mode="candlestick",
-            detail="full",
-            last_n_bars=0,
-        )
+@pytest.mark.parametrize("lookback", [0, 20_001])
+def test_a_lookback_out_of_range_is_refused(lookback):
+    with pytest.raises(ValidationError, match="lookback"):
+        PatternsDetectRequest(symbol="EURUSD", lookback=lookback)
 
 
 def test_select_classic_engines_uses_registry(monkeypatch):
@@ -180,7 +175,3 @@ def test_apply_config_to_obj_rejects_invalid_bool_strings():
     assert cfg.scan_historical is False
     assert invalid == ["scan_historical"]
 
-
-def test_patterns_detect_all_mode_rejects_insufficient_history() -> None:
-    with pytest.raises(ValueError, match="requires lookback >= 150"):
-        PatternsDetectRequest(symbol="EURUSD", mode="all", lookback=1)

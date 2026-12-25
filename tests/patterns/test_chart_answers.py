@@ -6,7 +6,6 @@ import numpy as np
 import pytest
 
 from mtdata.core import patterns as core_patterns
-from mtdata.core.patterns_requests import PatternsDetectRequest
 from tests.patterns._bars import bars_through, random_bars
 from tests.patterns.test_chart_shapes import DOUBLE_TOP, RECTANGLE, TRIANGLE
 from tests.patterns.test_wave_answers import FORECAST_WORDS, all_keys, atr_of, time_of
@@ -89,51 +88,17 @@ def test_the_latest_event_comes_first(classic, detail):
 @pytest.mark.parametrize("mode", ["classic", "all"])
 def test_a_longer_lookback_keeps_prices_and_dates_of_the_same_patterns(ask, mode):
     """Beyond 1,500 bars targets and stops once came from bars far in the past."""
-    frame = random_bars(2_000, 11)
+    frame = random_bars(3_000, 11)
     answers = [
-        ask({"H1": bars}, mode=mode, timeframe="H1", lookback=len(bars), detail="full", include_completed=True)
-        for bars in (frame.iloc[-1_500:].reset_index(drop=True), frame)
+        ask({"H1": frame}, mode=mode, timeframe="H1", lookback=lookback, detail="full", include_completed=True)
+        for lookback in (1_000, 2_500)
     ]
     short, long = ((answer if mode == "classic" else answer["classic"])["patterns"] for answer in answers)
+    recent = [row for row in long if (row.get("breakout_date") or row["end_date"]) > time_of(frame, 2_000)]
 
-    assert len(short) > 1
+    assert len(short) > 1 and len(long) > len(short)
     for key in ("name", "status", "start_date", "breakout_date", "trigger_price", "target_price", "distance_atr"):
-        assert [row.get(key) for row in short] == [row.get(key) for row in long]
-    assert "warnings" not in answers[0]
-    assert answers[1]["warnings"] == [
-        "Only the newest 1500 bars were searched for chart patterns: max_bars in config limits them."
-    ]
-
-
-@pytest.mark.parametrize(
-    "options, loaded",
-    [({"lookback": 200}, 200), ({"lookback": 5_000}, 1_500), ({"lookback": 5_000, "config": {"max_bars": 400}}, 400)],
-)
-def test_no_more_bars_are_loaded_than_are_searched(monkeypatch, options, loaded):
-    asked = []
-
-    def fetch(symbol, timeframe, limit, denoise, **_):
-        asked.append(limit)
-        frame = random_bars(limit, 1)
-        frame.attrs["warmup_bars"] = 0
-        return frame, None
-
-    monkeypatch.setattr(core_patterns, "ensure_mt5_connection_or_raise", lambda: None)
-    monkeypatch.setattr(core_patterns, "_load_bars", fetch)
-    request = PatternsDetectRequest(symbol="EURUSD", mode="classic", **options)
-    answer = core_patterns.patterns_detect(request=request, __cli_raw=True)
-
-    assert asked == [loaded] and answer["searched_bars"] == loaded
-
-
-@pytest.mark.parametrize("mode", ["classic", "all"])
-def test_a_lookback_beyond_the_history_leaves_nothing_out(ask, mode):
-    """The answer once said that only 1,500 bars had been searched, although there were no more."""
-    answer = ask({"H1": bars_through([(0, 5.0), (199, 5.0)])}, mode=mode, timeframe="H1", lookback=5_000)
-
-    assert "max_bars" not in str(answer["warnings"])
-    if mode == "classic":
-        assert answer["note"] == "No forming chart patterns in the 200 H1 bars searched."
+        assert [row.get(key) for row in short] == [row.get(key) for row in recent]
 
 
 def test_too_few_bars_are_an_error_that_says_how_many_are_needed(ask, classic):
@@ -142,10 +107,7 @@ def test_too_few_bars_are_an_error_that_says_how_many_are_needed(ask, classic):
     scan = ask({"W1": random_bars(99, 1, timeframe="W1")}, mode="all", timeframe="W1")
 
     assert answer["success"] is False
-    assert answer["error"] == (
-        "Chart patterns need at least 100 bars, got 99. "
-        "Use a longer lookback or time window, or a shorter timeframe."
-    )
+    assert answer["error"] == "Chart patterns need at least 100 bars, got 99. A shorter timeframe has more."
     assert scan["success"] is True and scan["partial_failure"] is True
     assert scan["failed_items"] == [{"section": "classic", "timeframe": "W1", "error": answer["error"]}]
 
@@ -216,9 +178,7 @@ def test_flat_prices_are_an_empty_answer_and_no_error(classic):
     answer = classic(bars_through([(0, 5.0), (199, 5.0)]))
 
     assert answer["n_patterns"] == 0
-    assert answer["note"] == (
-        "No forming chart patterns in the 200 H1 bars searched. A longer lookback covers more history."
-    )
+    assert answer["note"] == "No forming chart patterns in the 200 H1 bars searched."
 
 
 # ── Several searches at once ─────────────────────────────────────────────

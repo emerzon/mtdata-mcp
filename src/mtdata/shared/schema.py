@@ -241,7 +241,6 @@ PARAM_HINTS = {
     "bucket_seconds": "Resample bucket size in seconds.",
     "lookback": "Historical bars to use.",
     "min_bars": "Exclude grouped rows with fewer than this many bars.",
-    "last_n_bars": "Restrict pattern checks to the most recent N bars.",
     "list_mode": "List mode (symbols or groups).",
     "search_mode": "Symbol search mode: auto, name, description, group, exact, or all.",
     "include_account": "Include account snapshot fields in the session context.",
@@ -258,11 +257,6 @@ PARAM_HINTS = {
     "whitelist": "Comma-separated pattern names to include.",
     "universe": "Symbol scan universe: visible (fast default) or all (includes hidden tradable symbols and may be slower).",
     "series_time": "Series timestamp format (string or epoch).",
-    "include_completed": (
-        "Include chart patterns that have broken out and broken fractal levels. "
-        "Candlestick mode always scans closed-bar detections; use last_n_bars "
-        "to restrict their recency. Harmonic and Elliott modes always return both states."
-    ),
     "include_series": "Include raw series in output.",
     "config": (
         "Settings of the detector by name, such as {\"swing_atr\":3} for elliott and harmonic, {\"left_bars\":2} for "

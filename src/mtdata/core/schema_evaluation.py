@@ -142,7 +142,7 @@ _SIMPLIFIED_PARAMETERS: Mapping[str, tuple[frozenset[str], frozenset[str]]] = {
         ),
         frozenset({"barrier"}),
     ),
-    "patterns_detect": (frozenset({"include_confirmed"}), frozenset()),
+    "patterns_detect": (frozenset({"include_confirmed", "last_n_bars"}), frozenset()),
     "trade_close": (
         frozenset({"profit_only", "loss_only"}),
         frozenset({"pnl_filter"}),

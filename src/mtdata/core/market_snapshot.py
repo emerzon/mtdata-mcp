@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 
 _DEFAULT_SECTIONS = ("quote", "status", "levels", "patterns")
 _DEFAULT_FORECAST_HORIZON = 8
-_SNAPSHOT_PATTERN_LAST_N_BARS = 3
+_SNAPSHOT_PATTERN_BARS = 3
 _VALID_SECTIONS = frozenset(
     {
         "quote",
@@ -730,9 +730,8 @@ def _call_section(name: str, symbol: str, timeframe: str, horizon: int, detail: 
                 timeframe=timeframe,
                 mode="candlestick",
                 detail="summary",
-                lookback=150,
+                lookback=_SNAPSHOT_PATTERN_BARS,
                 top_k=3,
-                last_n_bars=_SNAPSHOT_PATTERN_LAST_N_BARS,
             )
         if name == "regime":
             from .regime import regime_detect
@@ -781,8 +780,7 @@ def market_snapshot(
       (full status detail when snapshot ``detail`` is standard/full)
     - levels: support/resistance with that tool's defaults, from completed
       bars (``input_bar_policy=closed_bars_only``)
-    - patterns: candlestick mode only, detail=summary, lookback=150, top_k=3,
-      last_n_bars=3
+    - patterns: candlestick mode only, detail=summary, lookback=3, top_k=3
     - regime (opt-in): HMM only, detail=compact (labeled current regime)
     - forecast (opt-in): Theta only, detail=compact; ``horizon`` applies here only
 

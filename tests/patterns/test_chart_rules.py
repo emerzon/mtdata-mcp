@@ -4,12 +4,10 @@ from __future__ import annotations
 
 from dataclasses import replace
 from functools import cache
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from mtdata.core.patterns_use_cases import _apply_classic_age_limit
 from mtdata.patterns.classic import ClassicDetectorConfig, detect_classic_patterns
 from mtdata.patterns.common import median_atr_share, ohlc_arrays
 from tests.patterns._bars import bars, bars_through, random_bars
@@ -257,22 +255,17 @@ def test_a_scan_follows_a_shape_that_the_newest_bar_does_not_show_any_more(after
 def test_a_pattern_may_neither_be_too_long_nor_too_old():
     broken = [*DOUBLE_TOP[:-1], (105, 98.0), (160, 97.0)]
 
-    assert [pattern.name for pattern in detect(bars_through(broken))] == ["Double Top"]
+    pattern, = detect(bars_through(broken))
+    assert (pattern.name, pattern.breakout_index) == ("Double Top", 99)
     assert detect(bars_through(broken), max_pattern_span_bars=39) == []
-    assert detect(bars_through(broken), max_pattern_age_bars=30) == []
+    assert detect_classic_patterns(bars_through(broken), first=99) == [pattern]
+    assert detect_classic_patterns(bars_through(broken), first=100) == []
 
 
-@pytest.mark.parametrize(
-    "timeframe, bars_back", [("M5", 400), ("H1", 400), ("D1", 180), ("W1", 30), ("MN1", 30)]
-)
-def test_the_last_event_of_a_pattern_may_be_half_a_year_old(timeframe, bars_back):
-    limits = SimpleNamespace(max_pattern_age_bars=None)
-    _apply_classic_age_limit(limits, {}, timeframe)
-    assert limits.max_pattern_age_bars == bars_back
-
-    chosen = SimpleNamespace(max_pattern_age_bars=7)
-    _apply_classic_age_limit(chosen, {"max_pattern_age_bars": 7}, timeframe)
-    assert chosen.max_pattern_age_bars == 7
+def test_a_search_of_the_past_takes_a_limited_number_of_bars():
+    """It looks at every bar anew, and without a limit it would run for minutes."""
+    with pytest.raises(ValueError, match=r"can search 1,500 bars at once, not 1,501\. Use a shorter lookback or period\."):
+        detect_classic_patterns(random_bars(1_801, 0), ClassicDetectorConfig(scan_historical=True), first=300)
 
 
 @pytest.mark.parametrize(
@@ -286,7 +279,6 @@ def test_the_last_event_of_a_pattern_may_be_half_a_year_old(timeframe, bars_back
         ({"min_height_atr": -6.0}, "min_height_atr must be a number above 0, got -6.0"),
         ({"max_consolidation_bars": -5}, "max_consolidation_bars must be at least 1, got -5"),
         ({"max_pattern_span_bars": 0}, "max_pattern_span_bars must be at least 1, got 0"),
-        ({"max_bars": 99}, "max_bars must be at least 100, got 99"),
     ],
 )
 def test_senseless_settings_are_refused(settings, problem):

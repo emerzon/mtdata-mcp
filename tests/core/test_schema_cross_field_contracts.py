@@ -545,12 +545,6 @@ SCHEMA_CONTRACT_CASES = [
         {"symbol": "EURUSD", "engine": "native"},
     ),
     (
-        "patterns-last-bars-mode",
-        "patterns_detect",
-        {"symbol": "EURUSD", "mode": "all", "last_n_bars": 3},
-        {"symbol": "EURUSD", "mode": "harmonic", "last_n_bars": 3},
-    ),
-    (
         "regime-threshold-method",
         "regime_detect",
         {"symbol": "EURUSD", "method": "bocpd", "threshold": 0.5},

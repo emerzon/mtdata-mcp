@@ -37,7 +37,7 @@ def test_market_snapshot_help_discloses_builtin_section_methods():
     assert "assembled_at" in doc
     assert "quote_as_of" in doc
     assert "top-level `timezone` is `UTC`" in doc
-    assert "lookback=150" in doc
+    assert "lookback=3" in doc
     assert "input_bar_policy=closed_bars_only" in doc
     assert "full status detail" in doc
 
@@ -1115,10 +1115,8 @@ def test_snapshot_patterns_section_requests_recent_candlestick_triggers(monkeypa
 
     assert result == {"success": True, "top_patterns": []}
     assert captured["func_name"] == "patterns_detect"
-    assert captured["kwargs"]["lookback"] == 150
+    assert captured["kwargs"]["lookback"] == captured["kwargs"]["top_k"] == 3
     assert "limit" not in captured["kwargs"]
-    assert captured["kwargs"]["top_k"] == 3
-    assert captured["kwargs"]["last_n_bars"] == 3
     assert captured["kwargs"]["detail"] == "summary"
 
 

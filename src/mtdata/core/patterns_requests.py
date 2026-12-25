@@ -4,10 +4,16 @@ from typing import Any, Dict, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from ..shared.schema import DenoiseSpecInput, TimeframeLiteral
+from ..shared.schema import (
+    DenoiseSpecInput,
+    TimeframeLiteral,
+    reject_removed_field,
+)
 from ..utils.coercion import exact_integer
 from ..utils.utils import validate_historical_range
 
+DEFAULT_LOOKBACK = 150
+MAX_LOOKBACK = 20_000
 PatternsDetailLiteral = Literal["compact", "standard", "summary", "full"]
 PatternModeLiteral = Literal["candlestick", "classic", "harmonic", "fractal", "elliott", "all"]
 
@@ -19,12 +25,21 @@ class PatternsDetectRequest(BaseModel):
     timeframe: Optional[TimeframeLiteral] = None
     mode: PatternModeLiteral = "candlestick"
     detail: PatternsDetailLiteral = "compact"
-    lookback: int = Field(
-        150,
+    lookback: Optional[int] = Field(
+        None,
         ge=1,
-        le=20_000,
-        description="Historical bars fetched for pattern analysis.",
+        le=MAX_LOOKBACK,
+        description=(
+            f"How many bars ago a listed pattern may have ended or broken: {DEFAULT_LOOKBACK} by default, or all bars "
+            "since start. Earlier bars are always searched, too, so the same chart has the same patterns whatever the "
+            "number."
+        ),
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _removed_names(cls, values: Any) -> Any:
+        return reject_removed_field(values, field_name="last_n_bars", replacement="lookback")
 
     @field_validator("mode", mode="before")
     @classmethod
@@ -49,7 +64,6 @@ class PatternsDetectRequest(BaseModel):
         ge=1,
         description="How many rows summary, compact and standard show. Full detail returns every row.",
     )
-    last_n_bars: Optional[int] = Field(None, ge=1)
 
     @field_validator("symbol")
     @classmethod
@@ -58,7 +72,7 @@ class PatternsDetectRequest(BaseModel):
             raise ValueError("symbol is required")
         return value.strip()
 
-    @field_validator("lookback", "top_k", "last_n_bars", mode="before")
+    @field_validator("lookback", "top_k", mode="before")
     @classmethod
     def _whole_count(cls, value: Any) -> Optional[int]:
         return None if value is None else exact_integer(value)
@@ -112,9 +126,4 @@ class PatternsDetectRequest(BaseModel):
         issue = validate_historical_range(self.start, self.end)
         if issue is not None:
             raise ValueError(str(issue.get("error") or "Invalid historical range."))
-        if self.mode == "all" and self.lookback < 150:
-            raise ValueError(
-                "mode='all' requires lookback >= 150; use a single pattern mode "
-                "for smaller analysis windows"
-            )
         return self

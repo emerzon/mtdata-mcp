@@ -9,22 +9,23 @@ import pytest
 from mtdata.patterns.candlestick import (
     CURATED,
     PATTERN_BARS,
-    WARMUP_BARS,
     _listed,
     detect_candlestick_patterns,
     select_patterns,
 )
 from tests.patterns._bars import START, random_bars
 
+BEFORE = 30  # calm bars that show the detectors how large a candle usually is
 
-def candles(*rows, before=WARMUP_BARS):
+
+def candles(*rows, before=BEFORE):
     """Bars from ``(open, high, low, close)`` after calm ones of one point around 100 that alternate in colour."""
     calm = [(100.0, 101.0, 99.5, 100.5), (100.5, 101.0, 99.5, 100.0)] * (before // 2)
     frame = pd.DataFrame([*calm, *rows], columns=["open", "high", "low", "close"], dtype=float)
     return frame.assign(time=START + 3600.0 * np.arange(len(frame)))
 
 
-def found(frame, *names, first=WARMUP_BARS):
+def found(frame, *names, first=BEFORE):
     return [
         (pattern.name, pattern.direction, pattern.start_index, pattern.end_index)
         for pattern in detect_candlestick_patterns(frame, list(names) or None, first)
@@ -50,7 +51,7 @@ def test_only_existing_patterns_are_curated():
     ],
 )
 def test_an_engulfing_candle_covers_the_one_before(rows, direction):
-    assert ("ENGULFING", direction, WARMUP_BARS, WARMUP_BARS + 1) in found(candles(*rows))
+    assert ("ENGULFING", direction, BEFORE, BEFORE + 1) in found(candles(*rows))
 
 
 @pytest.mark.parametrize("name", ["DRAGONFLYDOJI", "TAKURI"])
@@ -66,8 +67,8 @@ def test_a_harami_is_no_inside_bar_as_well():
     """The library signs the inside bar by its colour, here against the direction of the harami."""
     frame = candles((99.0, 103.2, 98.8, 103.0), (101.0, 101.9, 100.7, 101.5))
 
-    assert ("INSIDE", "neutral", WARMUP_BARS, WARMUP_BARS + 1) in found(frame, "inside")
-    names = [name for name, _, _, end in found(frame) if end == WARMUP_BARS + 1]
+    assert ("INSIDE", "neutral", BEFORE, BEFORE + 1) in found(frame, "inside")
+    names = [name for name, _, _, end in found(frame) if end == BEFORE + 1]
     assert "HARAMI" in names and "INSIDE" not in names
 
 
@@ -84,7 +85,7 @@ def test_a_candle_without_a_direction_is_listed_once_and_only_if_nothing_else_is
     assert [row[:2] for row in found(candles(long_legged), *names)] == [("RICKSHAWMAN", "neutral")]
     # The same candle after a larger one is a harami cross
     after_a_large_one = candles((98.0, 103.2, 97.8, 103.0), long_legged)
-    assert [row[0] for row in found(after_a_large_one, *names, "haramicross") if row[3] == WARMUP_BARS + 1] == ["HARAMICROSS"]
+    assert [row[0] for row in found(after_a_large_one, *names, "haramicross") if row[3] == BEFORE + 1] == ["HARAMICROSS"]
 
 
 def test_a_modified_hikkake_begins_four_bars_back():
@@ -93,7 +94,7 @@ def test_a_modified_hikkake_begins_four_bars_back():
     )
 
     assert found(inside_twice_then_a_false_break, "hikkakemod") == [
-        ("HIKKAKEMOD", "bullish", WARMUP_BARS, WARMUP_BARS + 3)
+        ("HIKKAKEMOD", "bullish", BEFORE, BEFORE + 3)
     ]
 
 
@@ -104,7 +105,7 @@ def test_a_confirmation_belongs_to_the_pattern_that_it_confirms():
     rows = found(candles(*hikkake, quiet, confirmation), "hikkake")
 
     assert rows == [
-        ("HIKKAKE", "bullish", WARMUP_BARS, WARMUP_BARS + 4), ("HIKKAKE", "bullish", WARMUP_BARS, WARMUP_BARS + 2),
+        ("HIKKAKE", "bullish", BEFORE, BEFORE + 4), ("HIKKAKE", "bullish", BEFORE, BEFORE + 2),
     ]
 
 
@@ -123,8 +124,8 @@ def test_later_bars_do_not_take_a_pattern_away(seed):
 def test_the_first_searched_bars_show_the_same_as_with_a_long_history(seed):
     """Without earlier bars more than half of the patterns on the first eleven bars were missing."""
     frame = random_bars(300, seed)
-    window = frame.iloc[200 - WARMUP_BARS : 224].reset_index(drop=True)
-    shift = 200 - WARMUP_BARS
+    window = frame.iloc[200 - BEFORE : 224].reset_index(drop=True)
+    shift = 200 - BEFORE
 
     alone = {(name, direction, start + shift, end + shift) for name, direction, start, end in found(window)}
     assert alone == {row for row in found(frame) if 200 <= row[3] < 224} != set()

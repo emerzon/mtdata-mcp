@@ -54,7 +54,7 @@ EVENINGSTAR,bearish,"2026-12-22T10:00Z","2026-12-22T12:00Z",1.07001,1
 Most of the time you want the last few candles only, or only the well-known patterns:
 
 ```bash
-mtdata-cli patterns_detect EURUSD --mode candlestick --last-n-bars 5
+mtdata-cli patterns_detect EURUSD --mode candlestick --lookback 5
 mtdata-cli patterns_detect EURUSD --mode candlestick --robust-only true
 ```
 
@@ -120,7 +120,7 @@ Double Bottom,bullish,forming,"2026-12-16T20:00Z","2026-12-18T23:00Z",6.2,1.0657
 
 Patterns that broke are only counted, in `completed_patterns_hidden`. Add
 `--include-completed true` to see them. Lines and the shapes made of lines stay for 8 bars after
-the break, the others for up to half a year (30 to 400 bars).
+the break, the others as long as `--lookback` reaches.
 
 | Pattern | What it looks like |
 |---------|--------------------|
@@ -163,8 +163,8 @@ the same bars in random order showed nearly as many, 0.80 per request instead of
   `native_multiscale=true` searches with several sizes at once and names in
   `native_scale_factors` which of them found the pattern.
 - `scan_historical=true` also lists the patterns of the past. Each has the state that it reached in
-  the end, or `expired` if it never broke. Add `--include-completed true`, and expect a few
-  seconds of work.
+  the end, or `expired` if it never broke. Add `--include-completed true`. It can search 1,500 bars
+  at once and needs about ten seconds for 1,000.
 
 **For backtests:** a scan of the past looks at every bar with nothing but the bars before it.
 `confirmation_date` (with `--detail full`) is the close of the bar that first showed the pattern,
@@ -278,9 +278,8 @@ them, as if by a coin. Use the start and end prices as reference levels, not as 
 The mode counts waves of one size. It does not look for waves inside waves, and it names no
 current wave and no next target.
 
-**For backtests:** the swing size comes from all bars of the window, so later bars can change an
-older count. A request that ends at the bar that confirmed a count finds the same one in about
-three of four cases. So ask again with `--end` for every point in time instead of using
+**For backtests:** the swing size comes from the newest 300 bars, so later bars can change an
+older count. So ask again with `--end` for every point in time instead of using
 `confirmation_date`.
 
 ### Fractal Levels
@@ -341,12 +340,11 @@ mtdata-cli patterns_detect EURUSD --timeframe H1 --mode fractal --config '{"left
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `--mode` | `candlestick` | Pattern type: all, candlestick, classic, harmonic, fractal, elliott |
-| `--lookback` | 150 | How many bars are searched. `mode=all` needs at least 150 and reads that many of every timeframe. Chart patterns need at least 100, and only the newest 1,500 are searched for them (`max_bars`). |
+| `--lookback` | 150, or all bars since `--start` | How many bars ago a listed pattern may have ended or broken. It changes nothing else: 300 earlier bars are always searched, too, so that long patterns are found, and the same chart has the same patterns whatever the number. |
 | `--robust-only` | false | Search only well-known candlestick patterns of two bars or more. Candlestick and all modes only. |
 | `--whitelist` | — | Comma-separated list of specific patterns |
 | `--top-k` | `3` | How many rows summary, compact and standard show. `--detail full` returns all of them. In fractal mode it counts the levels on each side of the price. |
-| `--last-n-bars` | — | Candlestick patterns only: search only the last bars |
-| `--start`, `--end` | — | A time window. The newest `--lookback` bars in it are searched. If that leaves out its beginning, the answer warns, and `effective_start` names the first searched bar. |
+| `--start`, `--end` | — | List only the patterns of this period, at most 20,000 bars. `effective_start` and `effective_end` name its first and last bar. |
 | `--include-completed` | false | Also show chart patterns that broke out and fractal levels that are broken |
 | `--config` | — | Settings of the detector, see the section of each mode |
 
@@ -376,9 +374,9 @@ See [DENOISING.md](../DENOISING.md).
 
 ### Filtering Patterns
 
-**By age and length:** A chart pattern may be 250 bars long at most (`max_pattern_span_bars`), and
-its break or last turning point at most half a year old, but 30 to 400 bars
-(`max_pattern_age_bars`). Both are settings in `--config`.
+**By age and length:** `--lookback` says how many bars ago the break or the last point of a pattern
+may be. Chart patterns and wave counts may be 250 bars long at most (`max_pattern_span_bars` in
+`--config`).
 
 **By name:**
 ```bash

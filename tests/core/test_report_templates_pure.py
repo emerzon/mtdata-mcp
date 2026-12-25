@@ -1571,7 +1571,7 @@ class TestTemplateBasic:
         # Odds of reaching a level need the real size of price moves.
         assert "denoise" not in barrier_call
         pattern_call = next(kwargs for name, kwargs in called if name == "patterns_detect")
-        assert pattern_call["last_n_bars"] == 5
+        assert pattern_call["lookback"] == 5
 
 
 # ===== template_advanced (mocked) ============================================

@@ -10,6 +10,8 @@ from ..common import DEFAULT_SWING_ATR, Swing
 
 # Fewer bars hold too few swings for these shapes.
 MIN_BARS = 100
+# A search for the patterns of the past looks at every bar anew, which takes 15 seconds or more for so many.
+MAX_SCANNED_BARS = 1500
 
 
 @dataclass
@@ -24,8 +26,6 @@ class ClassicDetectorConfig:
     max_consolidation_bars: int = 60  # longest pause after a pole
     breakout_lookback_bars: int = 8  # a line that broke earlier is not listed
     max_pattern_span_bars: int = 250  # from the first point to the break or to the newest bar
-    max_pattern_age_bars: int = 300  # since the break or the last point
-    max_bars: int = 1500  # newest bars that are analysed
     scan_historical: bool = False  # look for older patterns, too, as every bar showed them at the time
 
 
@@ -73,9 +73,7 @@ def validate_classic_detector_config(cfg: ClassicDetectorConfig) -> List[str]:
         problems.append(
             f"tolerance_atr must be less than half of swing_atr ({cfg.swing_atr:g}), got {cfg.tolerance_atr:g}"
         )
-    for name in ("max_consolidation_bars", "breakout_lookback_bars", "max_pattern_span_bars", "max_pattern_age_bars"):
+    for name in ("max_consolidation_bars", "breakout_lookback_bars", "max_pattern_span_bars"):
         if getattr(cfg, name) < 1:
             problems.append(f"{name} must be at least 1, got {getattr(cfg, name)}")
-    if cfg.max_bars < MIN_BARS:
-        problems.append(f"max_bars must be at least {MIN_BARS}, got {cfg.max_bars}")
     return problems

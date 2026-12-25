@@ -19,7 +19,7 @@ BROKEN = {"name": "resistance", "status": "broken", "level_price": 1.0800}
 def ask(levels, profile, *, config=None, detail="full", **request):
     """Fractal answer for these rows and this profile, or a function that computes one."""
     bars = bars_through([(0, 1.08), (149, 1.09)])
-    bars.attrs["warmup_bars"] = 0
+    bars.attrs["first"] = 0
     deps = replace(
         _patterns_detect_deps(),
         load_bars=lambda *_, **__: (bars, None),

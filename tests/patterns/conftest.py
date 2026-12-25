@@ -19,19 +19,21 @@ def ask(monkeypatch):
     """
 
     def _ask(frames, freshness=None, **request):
-        def load(symbol, timeframe, count, end=None):
+        def load(symbol, timeframe, count, start=None, end=None):
             frame = frames[timeframe]
             if isinstance(frame, str):
                 raise RuntimeError(frame)
             if end is not None:
-                frame = frame[frame["time"] < pd.Timestamp(end, tz="UTC").timestamp()]
+                frame = frame[frame["time"] < pd.to_datetime(end, utc=True).timestamp()]
+            if start is not None:
+                return frame[frame["time"] >= pd.to_datetime(start, utc=True).timestamp()].reset_index(drop=True)
             return frame.iloc[-count:].reset_index(drop=True)
 
         monkeypatch.setattr(core_patterns, "ensure_mt5_connection_or_raise", lambda: None)
         monkeypatch.setattr(core_patterns, "fetch_history_frame", load)
         monkeypatch.setattr(core_patterns, "completed_bar_freshness_fields", lambda *_, **__: dict(freshness or {}))
-        longest = max((len(frame) for frame in frames.values() if not isinstance(frame, str)), default=0)
-        request = PatternsDetectRequest(symbol="EURUSD", **{"lookback": max(150, longest), **request})
+        longest = max((len(frame) for frame in frames.values() if not isinstance(frame, str)), default=None)
+        request = PatternsDetectRequest(symbol="EURUSD", **{"lookback": longest, **request})
         return core_patterns.patterns_detect(request=request, __cli_raw=True)
 
     return _ask

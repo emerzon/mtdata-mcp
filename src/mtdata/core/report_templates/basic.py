@@ -891,28 +891,22 @@ def template_basic(  # noqa: C901
         extra_name = str(extra_mode).strip()
         if extra_name and extra_name not in pattern_modes:
             pattern_modes.append(extra_name)
-    last_n_bars = p.get('patterns_last_n_bars', 5 if pattern_mode == 'candlestick' else None)
-    try:
-        last_n_value = int(last_n_bars) if last_n_bars is not None else None
-    except Exception:
-        last_n_value = None
     detections: List[Dict[str, Any]] = []
     pattern_errors: List[Dict[str, str]] = []
     if report_section_enabled(p, 'patterns'):
         for mode_name in pattern_modes:
-            pattern_kwargs: Dict[str, Any] = {
-                "symbol": symbol,
-                "timeframe": tf,
-                "mode": mode_name,
-                "detail": "compact",
-                "lookback": int(p.get("patterns_limit", 120)),
-                "start": start,
-                "end": end,
-                "top_k": int(p.get("patterns_top_k", 5)),
-            }
-            if last_n_value is not None and mode_name == "candlestick":
-                pattern_kwargs["last_n_bars"] = last_n_value
-            pats = _get_raw_result(patterns_detect, **pattern_kwargs)
+            pats = _get_raw_result(
+                patterns_detect,
+                symbol=symbol,
+                timeframe=tf,
+                mode=mode_name,
+                detail="compact",
+                # Nearly every bar has a candlestick pattern, and old ones say nothing
+                lookback=p.get("patterns_last_n_bars", 5) if mode_name == "candlestick" else p.get("patterns_limit", 120),
+                start=start,
+                end=end,
+                top_k=int(p.get("patterns_top_k", 5)),
+            )
             if "error" in pats:
                 pattern_errors.append(
                     {"mode": mode_name, "error": str(pats.get("error") or "pattern detection failed")}

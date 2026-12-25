@@ -33,6 +33,7 @@ _mt5_stub = Terminal()
     ("trade_get_open --loss_only", "--loss_only: use --pnl-filter=loss."),
     ("forecast_backtest_run EURUSD --target return", "--target: was removed; use --quantity."),
     ("forecast_tune_optuna EURUSD --as-of 2026-12-01", "--as-of: was removed; use --end."),
+    ("patterns_detect EURUSD --last-n-bars 5", "--last-n-bars: was removed; use --lookback."),
     ("market_ticker EURUSD --verbose", "Run 'mtdata-cli market_ticker --help' to inspect valid arguments."),
 ])
 def test_an_unknown_option_leads_to_the_one_that_was_meant(command, advice) -> None:

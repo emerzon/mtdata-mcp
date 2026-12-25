@@ -214,7 +214,7 @@ def test_default_toon_parse_errors_use_structured_stdout_envelope(
             "patterns_detect",
             "unrecognized arguments: --limit 100",
             ["mtdata-cli", "patterns_detect", "--limit", "100"],
-            "Use --lookback for history bars",
+            "Use --top-k for the number of rows",
         ),
         (
             "patterns_detect",
@@ -1281,15 +1281,10 @@ class TestResolveParamKwargs:
             ("volatility_term_structure", "horizons", "horizons in bars"),
             ("market_relative_strength", "weights", "matching --horizons"),
             ("market_relative_strength", "limit", "ranked symbols"),
-            (
-                "patterns_detect",
-                "include_completed",
-                "Candlestick mode always scans closed-bar detections",
-            ),
+            ("patterns_detect", "include_completed", "that have broken out"),
             ("patterns_detect", "top_k", "Full detail returns every row"),
             ("options_chain", "limit", "option contracts"),
             ("volume_profile_levels", "lookback", "Bars of the timeframe to cover"),
-            ("patterns_detect", "lookback", "Historical bars to scan for patterns"),
             ("forecast_generate", "lookback", "1,000 bars"),
             ("cointegration_test", "limit", "compact/summary output uses 10"),
             ("outliers_detect", "limit", "anomalous bars"),
@@ -1687,17 +1682,6 @@ class TestResolveParamKwargs:
 
         assert kwargs["help"] == "Correlation coefficient: pearson or spearman."
         assert "forecast_list_methods" not in kwargs["help"]
-
-    def test_patterns_detect_lookback_help_omits_forecast_defaults(self):
-        kwargs, _ = _resolve_param_kwargs(
-            {"name": "lookback", "type": int, "required": False, "default": None},
-            None,
-            cmd_name="patterns_detect",
-        )
-
-        assert "Historical bars to scan for patterns" in kwargs["help"]
-        assert "theta" not in kwargs["help"].lower()
-        assert "fourier" not in kwargs["help"].lower()
 
     @pytest.mark.parametrize(
         ("param_name", "expected"),

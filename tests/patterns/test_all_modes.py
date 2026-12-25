@@ -55,7 +55,7 @@ def test_one_timeframe_can_be_chosen(ask, frames):
     [
         ({"breakout_basiz": "high_low"}, {"classic", "harmonic", "elliott", "fractal"}),
         ({"right_bars": "oops"}, {"fractal"}),
-        ({"max_bars": 0}, {"classic"}),
+        ({"min_height_atr": 0}, {"classic"}),
         ({"candlestick": {"min_strength": 0.5}}, {"candlestick"}),
     ],
 )

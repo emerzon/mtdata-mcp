@@ -15,7 +15,7 @@ from mtdata.patterns.elliott import ElliottWaveConfig
 from mtdata.patterns.ensemble import merge_classic_ensemble
 
 
-@pytest.mark.parametrize("name", ["lookback", "top_k", "last_n_bars"])
+@pytest.mark.parametrize("name", ["lookback", "top_k"])
 def test_pattern_counts_require_whole_observations(name):
     for value in (True, "1.00000000000000001"):
         with pytest.raises(ValueError):
@@ -36,7 +36,7 @@ def _classic(**options):
 @pytest.fixture
 def detectors():
     frame = pd.DataFrame({**dict.fromkeys(("open", "high", "low", "close"), [1., 2., 3.]), "time": [10, 20, 30]})
-    frame.attrs["warmup_bars"] = 0
+    frame.attrs["first"] = 0
     return replace(
         _patterns_detect_deps(), load_bars=Mock(return_value=(frame, None)),
         run_classic_engine=Mock(return_value=([], None)),
@@ -181,14 +181,14 @@ def test_combined_scan_reads_the_requested_history_of_every_timeframe(all_modes)
 
 def test_scoped_detector_settings_preserve_independent_timeframe_defaults(all_modes):
     output = run_patterns_detect(_all(timeframe="W1", config={
-        "classic": {"native_multiscale": True, "max_pattern_age_bars": 31},
+        "classic": {"native_multiscale": True, "tolerance_atr": 0.4},
         "elliott": {"swing_atr": 2, "max_pattern_span_bars": 43},
     }), all_modes)
     assert not output["failed_count"]
     classic, options = all_modes.run_classic_engine.call_args.args[-2:]
     elliott = all_modes.format_elliott_patterns.call_args.args[1]
     assert options["native_multiscale"]
-    assert classic.max_pattern_age_bars == 31
+    assert classic.tolerance_atr == 0.4
     assert elliott.max_pattern_span_bars == 43 and classic.max_pattern_span_bars == 250
     assert elliott.swing_atr == 2.0
 

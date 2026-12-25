@@ -159,22 +159,12 @@ def test_a_scan_goes_on_without_a_timeframe_that_fails(ask):
     assert failed["success"] is False and set(failed["failed_timeframes"]) == {"H1", "H4", "D1"}
 
 
-@pytest.mark.parametrize("timeframe", ["H1", None])
-def test_a_history_that_is_too_short_is_named_with_and_without_a_timeframe(ask, timeframe):
-    frames = {name: bars_through(WAVES, timeframe=name) for name in ("H1", "H4", "D1")}
-    answer = ask(frames, mode="elliott", timeframe=timeframe)
-
-    assert answer["recommended_min_bars"] == 150
-    assert answer["data_quality"]["status"] == "insufficient_history"
-    assert "short history misses many" in answer["data_quality"]["note"]
-
-
 def test_an_empty_answer_names_the_bars_that_were_searched(ask):
     frame = bars_through([(0, 100.0), (199, 150.0)])
     answer = ask({"H1": frame}, mode="elliott", timeframe="H1", lookback=200)
 
     assert answer["n_patterns"] == 0 and answer["searched_bars"] == 200
-    assert answer["note"] == "No Elliott waves in the 200 H1 bars searched. A longer lookback covers more history."
+    assert answer["note"] == "No Elliott waves in the 200 H1 bars searched."
 
 
 def test_prices_have_the_digits_of_the_symbol(ask, monkeypatch):
@@ -279,14 +269,13 @@ def test_a_harmonic_request_without_a_timeframe_uses_hourly_bars(ask):
     answer = ask({"H1": bars_through([*ABCD, (84, 134.0)])}, mode="harmonic")
 
     assert answer["timeframe"] == "H1" and answer["searched_bars"] == 85
-    assert answer["recommended_min_bars"] == 120
     assert ask({"H1": "No data"}, mode="harmonic")["error"] == "No data"
 
 
 def test_an_empty_harmonic_answer_names_the_bars_that_were_searched(ask):
     answer = ask({"H1": bars_through([(0, 100.0), (199, 150.0)])}, mode="harmonic")
 
-    assert answer["note"] == "No harmonic patterns in the 200 H1 bars searched. A longer lookback covers more history."
+    assert answer["note"] == "No harmonic patterns in the 200 H1 bars searched."
 
 
 # ── Fractal levels ───────────────────────────────────────────────────────
@@ -437,6 +426,4 @@ def test_a_closed_market_does_not_hide_why_an_answer_is_empty(ask):
     answer = ask({"H1": bars_through([(0, 5.0), (199, 5.0)])}, mode="elliott", timeframe="H1", freshness=closed)
 
     assert closed["note"] == "Market is closed; showing the latest completed session bar."
-    assert answer["note"] == (
-        "No Elliott waves in the 200 H1 bars searched. A longer lookback covers more history. " + closed["note"]
-    )
+    assert answer["note"] == "No Elliott waves in the 200 H1 bars searched. " + closed["note"]

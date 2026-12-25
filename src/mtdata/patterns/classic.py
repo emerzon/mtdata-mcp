@@ -8,6 +8,7 @@ from typing import List, Optional, Set, Tuple
 import pandas as pd
 
 from .classic_impl.config import (
+    MAX_SCANNED_BARS,
     MIN_BARS,
     ClassicDetectorConfig,
     ClassicPatternResult,
@@ -54,10 +55,15 @@ def _is_same(first: ClassicPatternResult, latest: ClassicPatternResult, pattern:
     return 2 * len(turns & known) > min(len(turns), len(known))
 
 
-def _scan(chart: Chart) -> List[ClassicPatternResult]:
-    """Patterns as they were visible at each bar within the age limit, with the bars that first showed them and their
+def _scan(chart: Chart, first: int) -> List[ClassicPatternResult]:
+    """Patterns as they were visible at each bar from ``first`` on, with the bars that first showed them and their
     break, and what became of them. Only those that the newest bar still shows can be forming."""
-    start = max(MIN_BARS, chart.count - chart.cfg.max_pattern_age_bars)
+    start = first + 1
+    if chart.count - first > MAX_SCANNED_BARS:
+        raise ValueError(
+            f"scan_historical looks at every bar anew, so it can search {MAX_SCANNED_BARS:,} bars at once, not "
+            f"{chart.count - first:,}. Use a shorter lookback or period."
+        )
     found: List[List[ClassicPatternResult]] = []  # first and latest version of every pattern
     shown: List[ClassicPatternResult] = []
     for end in range(start, chart.count + 1):
@@ -81,20 +87,22 @@ def _scan(chart: Chart) -> List[ClassicPatternResult]:
 
 
 def detect_classic_patterns(
-    df: pd.DataFrame, cfg: Optional[ClassicDetectorConfig] = None, price: Optional[float] = None
+    df: pd.DataFrame, cfg: Optional[ClassicDetectorConfig] = None, price: Optional[float] = None, first: int = 0
 ) -> List[ClassicPatternResult]:
-    """Chart patterns of completed bars, latest event first. A ``price`` from after the last bar can touch a target or
-    end a pattern, too. Raises ``ValueError`` for settings without sense and for fewer than ``MIN_BARS`` bars."""
+    """Chart patterns of completed bars that broke or had their last turning point at bar ``first`` or later, latest
+    first. A ``price`` from after the last bar can touch a target or end a pattern, too. Raises ``ValueError`` for
+    settings without sense and for fewer than ``MIN_BARS`` bars."""
     cfg = cfg or ClassicDetectorConfig()
     problems = validate_classic_detector_config(cfg)
     if problems:
         raise ValueError(problems[0])
     if len(df) < MIN_BARS:
         raise ValueError(
-            f"Chart patterns need at least {MIN_BARS} bars, got {len(df)}. "
-            "Use a longer lookback or time window, or a shorter timeframe."
+            f"Chart patterns need at least {MIN_BARS} bars, got {len(df)}. A shorter timeframe has more."
         )
     chart = Chart(*ohlc_arrays(df), cfg, price)
-    found = _scan(chart) if cfg.scan_historical else _detect(chart)
-    recent = [pattern for pattern in found if pattern.end_index >= chart.count - cfg.max_pattern_age_bars]
+    if cfg.scan_historical:
+        first = max(first, MIN_BARS)  # nobody could see a pattern before that
+    found = _scan(chart, first) if cfg.scan_historical else _detect(chart)
+    recent = [pattern for pattern in found if pattern.end_index >= first]
     return sorted(recent, key=lambda pattern: pattern.end_index, reverse=True)

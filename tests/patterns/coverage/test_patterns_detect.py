@@ -25,13 +25,6 @@ def _call_patterns_detect(**kwargs):
 
 # ── patterns_detect (main tool) ──────────────────────────────────────────
 
-def test_patterns_detect_request_default_lookback_is_recent_window():
-    request = PatternsDetectRequest(symbol="EURUSD")
-    assert request.lookback == 150
-    assert "limit" not in PatternsDetectRequest.model_fields
-    assert request.mode == "candlestick"
-
-
 def test_patterns_detect_denoise_schema_uses_shared_spec():
     denoise_schema = PatternsDetectRequest.model_json_schema()["properties"]["denoise"]
     assert {"type": "string"} in denoise_schema["anyOf"]
@@ -89,10 +82,10 @@ class TestPatternsDetect:
             symbol="EURUSD",
             mode="classic",
             timeframe="H1",
-            config={"max_bars": 0},
+            config={"max_pattern_span_bars": 0},
         )
         assert result["error_code"] == "invalid_parameter"
-        assert result["error"] == "Invalid classic config: max_bars must be at least 100, got 0"
+        assert result["error"] == "Invalid classic config: max_pattern_span_bars must be at least 1, got 0"
         mock_fetch.assert_not_called()
 
     @patch("mtdata.core.patterns._load_bars", side_effect=RuntimeError("boom"))
@@ -142,7 +135,7 @@ class TestPatternsDetect:
     @patch("mtdata.core.patterns._load_bars")
     def test_classic_invalid_engine(self, mock_fetch, mock_engine):
         df = random_bars(200, 42)
-        df.attrs["warmup_bars"] = 0
+        df.attrs["first"] = 0
         mock_fetch.return_value = (df, None)
         with pytest.raises(ValueError, match="engine"):
             _call_patterns_detect(
@@ -156,7 +149,7 @@ class TestPatternsDetect:
     @patch("mtdata.core.patterns._load_bars")
     def test_classic_all_engines_error(self, mock_fetch, mock_engine):
         df = random_bars(200, 42)
-        df.attrs["warmup_bars"] = 0
+        df.attrs["first"] = 0
         mock_fetch.return_value = (df, None)
         mock_engine.return_value = ([], "engine error")
         result = _call_patterns_detect(symbol="EURUSD", mode="classic", timeframe="H1")

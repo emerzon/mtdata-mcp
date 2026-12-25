@@ -82,8 +82,7 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ),
     ("patterns_detect", "include_completed"): (
         "Include chart patterns that have broken out and broken fractal levels. "
-        "Candlestick mode always scans closed-bar detections; use --last-n-bars "
-        "to restrict their recency. Harmonic and Elliott modes always return both states."
+        "Harmonic and Elliott modes always return both states."
     ),
     ("patterns_detect", "top_k"): (
         "How many rows summary, compact and standard show, for fractals the levels on each side "
@@ -307,9 +306,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ),
     ("volume_profile_levels", "lookback"): (
         "Bars of the timeframe to cover; needs --timeframe and defaults to 200."
-    ),
-    ("patterns_detect", "lookback"): (
-        "Historical bars to scan for patterns after applying any start/end window."
     ),
     ("regime_detect", "lookback"): (
         "Number of recent observations to analyze when fetch_limit is omitted, "

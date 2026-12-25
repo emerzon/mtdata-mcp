@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from unittest.mock import MagicMock
 
 import pytest
 
-from mtdata.core import patterns as core_patterns
 from mtdata.core.patterns_requests import PatternsDetectRequest
-from mtdata.patterns.candlestick import WARMUP_BARS, detect_candlestick_patterns
+from mtdata.patterns.candlestick import detect_candlestick_patterns
 from tests.patterns._bars import random_bars
 
 
@@ -64,19 +62,19 @@ def test_no_row_and_no_field_reads_like_a_forecast(ask, frame, detail):
 
 
 def test_the_last_bars_can_be_searched_alone(ask, frame):
-    answer = ask({"H1": frame}, last_n_bars=5, detail="full")
+    answer = ask({"H1": frame}, lookback=5, detail="full")
 
     assert answer["searched_bars"] == 5 and answer["first_bar_open"] == time_of(frame, 395).replace("Z", ":00Z")
     assert {row["age_bars"] for row in answer["patterns"]} <= set(range(5))
     assert answer["patterns"] == [row for row in ask({"H1": frame}, detail="full")["patterns"] if row["age_bars"] < 5]
-    nothing = ask({"H1": frame}, last_n_bars=5, whitelist="kicking")
+    nothing = ask({"H1": frame}, lookback=5, whitelist="kicking")
     assert nothing["note"] == "No candlestick patterns in the 5 H1 bars searched."
 
 
 def test_a_start_keeps_earlier_bars_for_the_detectors_only(ask, frame):
     """A window with a start had no bars before it, and its first eleven bars lost most of their patterns."""
     start = time_of(frame, 380)
-    answer = ask({"H1": frame}, start=start, detail="full")
+    answer = ask({"H1": frame}, start=start, lookback=None, detail="full")
 
     assert answer["searched_bars"] == 20 and answer["effective_start"] == start.replace("Z", ":00Z")
     assert answer["patterns"] == [row for row in ask({"H1": frame}, detail="full")["patterns"] if row["age_bars"] < 20]
@@ -88,9 +86,7 @@ def test_a_window_that_is_cut_says_so(ask, frame):
     answer = ask({"H1": frame}, start=time_of(frame, 100), lookback=50)
 
     assert answer["searched_bars"] == 50 and answer["effective_start"] == time_of(frame, 350).replace("Z", ":00Z")
-    assert answer["warnings"] == [
-        f"Only the last 50 bars were searched, not all since {time_of(frame, 100)}: lookback and last_n_bars limit them."
-    ]
+    assert answer["warnings"] == [f"Only the last 50 bars since {time_of(frame, 100)} are searched, because of lookback."]
 
 
 def test_a_start_after_the_last_bar_is_an_error(ask, frame):
@@ -129,12 +125,12 @@ def test_curated_patterns_come_without_a_warning(ask, frame):
     assert answer["n_patterns"] > 50 and "warnings" not in answer
 
 
-def test_the_series_belongs_to_the_searched_bars(ask, frame):
+def test_the_series_has_all_bars_that_a_pattern_can_have(ask, frame):
     """This option was once ignored without a word."""
     answer = ask({"H1": frame}, include_series=True, lookback=40)
 
-    assert answer["series_time"] == [time_of(frame, index) for index in range(360, 400)]
-    assert answer["series_close"] == pytest.approx(frame["close"].iloc[360:].tolist())
+    assert answer["series_time"] == [time_of(frame, index) for index in range(60, 400)]
+    assert answer["series_close"] == pytest.approx(frame["close"].iloc[60:].tolist())
 
 
 def test_smoothing_that_fails_is_not_claimed(ask, frame):
@@ -146,24 +142,17 @@ def test_smoothing_that_fails_is_not_claimed(ask, frame):
     assert ask({"H1": frame}, denoise={"method": "ema"})["denoise_applied"] is True
 
 
-def test_only_the_needed_bars_are_loaded(monkeypatch, frame):
-    """A start some years back once made the terminal send all bars since then."""
-    load = MagicMock(side_effect=lambda symbol, timeframe, count, end=None: frame.iloc[-count:].reset_index(drop=True))
-    monkeypatch.setattr(core_patterns, "fetch_history_frame", load)
-
-    core_patterns._load_bars("EURUSD", "H1", 100, start="2020-01-01", end="2024-02-01")
-
-    load.assert_called_once_with("EURUSD", "H1", 100 + WARMUP_BARS, end="2024-02-01")
-
-
 def test_an_error_of_the_broker_is_the_answer(ask):
     assert ask({"H1": "No connection"})["error"] == "No connection"
 
 
-def test_the_score_and_the_gap_are_no_parameters_any_more():
-    for name in ("min_strength", "min_gap"):
-        with pytest.raises(ValueError, match=name):
-            PatternsDetectRequest(symbol="EURUSD", **{name: 1})
+@pytest.mark.parametrize(
+    "name, advice", [("min_strength", "Extra inputs"), ("min_gap", "Extra inputs"), ("last_n_bars", "use lookback")]
+)
+def test_parameters_that_are_gone(name, advice):
+    with pytest.raises(ValueError, match=advice) as refused:
+        PatternsDetectRequest(symbol="EURUSD", **{name: 1})
+    assert name in str(refused.value)
 
 
 def test_curated_patterns_exist_for_candlesticks_only(ask, frame):
