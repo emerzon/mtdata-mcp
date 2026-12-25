@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMemo, useState } from 'react'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { getErrorMessage, getTool, invokeTool, listTools, toolRunError } from '../api/client'
+import { sessionStripQuery } from '../api/queries'
+import type { LiveRun } from '../hooks/useLiveRun'
 import {
   defaultParamValues,
+  effectiveDryRun,
   filterToolCatalog,
   formatToolResult,
   humanizeIdentifier,
@@ -16,7 +19,6 @@ import {
   type ToolParamValues,
 } from '../lib/toolCatalog'
 import type { LayoutBreakpoint } from '../lib/layout'
-import { createToolRunGate } from '../lib/toolRunState'
 import { WorkspacePanelShell } from './WorkspacePanelShell'
 
 type Props = {
@@ -26,6 +28,23 @@ type Props = {
   /** Prefill symbol into forms that expose a symbol field */
   symbol?: string
   timeframe?: string
+  /** Sends requests that trade, and keeps their outcome outside this panel. */
+  live: LiveRun
+}
+
+/** Where a live request goes. */
+function AccountLine({ symbol }: { symbol: string }) {
+  const { data } = useQuery(sessionStripQuery(symbol))
+  const account = data?.account
+  if (!account) return <p className="text-amber-200">The account is not known.</p>
+  return (
+    <p>
+      {account.server} ·{' '}
+      <strong className={account.is_demo ? 'text-emerald-300' : 'text-rose-300'}>
+        {account.is_demo ? 'Demo account' : 'Real account'}
+      </strong>
+    </p>
+  )
 }
 
 export function ToolOmissionNotice({ tool }: { tool: ToolCatalogEntry }) {
@@ -48,28 +67,17 @@ export function ToolsRunnerPanel({
   layoutBreakpoint = 'desktop',
   symbol = '',
   timeframe = 'H1',
+  live,
 }: Props) {
-  const queryClient = useQueryClient()
   const [search, setSearch] = useState('')
   const [category, setCategory] = useState('')
   const [selectedName, setSelectedName] = useState<string | null>(null)
-  const [values, setValues] = useState<ToolParamValues>({})
+  const [drafts, setDrafts] = useState<Record<string, ToolParamValues>>({})
   const [confirm, setConfirm] = useState(false)
-  const [isRunning, setIsRunning] = useState(false)
-  const [runError, setRunError] = useState<string | null>(null)
-  const [resultText, setResultText] = useState<string | null>(null)
-  const selectedNameRef = useRef<string | null>(selectedName)
-  selectedNameRef.current = selectedName
-  const runGateRef = useRef(createToolRunGate())
-  const abandonRun = useCallback(() => {
-    runGateRef.current.invalidate()
-    setIsRunning(false)
-    setConfirm(false)
-  }, [])
-  const closePanel = useCallback(() => {
-    abandonRun()
-    onClose()
-  }, [abandonRun, onClose])
+  const run = useMutation({
+    mutationFn: (request: { tool: string; args: Record<string, unknown>; confirm: boolean; content: string }) =>
+      invokeTool(request.tool, { arguments: request.args, confirm: request.confirm }),
+  })
 
   const catalogQuery = useQuery({
     queryKey: ['tools-catalog'],
@@ -98,69 +106,42 @@ export function ToolsRunnerPanel({
     [selected?.input_schema]
   )
 
-  useEffect(() => {
-    if (!selected?.name) return
-    abandonRun()
+  const formKey = `${selectedName}|${symbol}|${timeframe}`
+  const presets = useMemo(() => {
     const next = defaultParamValues(fields)
     if (symbol && 'symbol' in next && !next.symbol) next.symbol = symbol
     if (timeframe && 'timeframe' in next && !next.timeframe) next.timeframe = timeframe
-    setValues(next)
+    return next
+  }, [fields, symbol, timeframe])
+  const values = drafts[formKey] ?? presets
+  const change = (changes: ToolParamValues) => {
+    setDrafts((previous) => ({ ...previous, [formKey]: { ...values, ...changes } }))
     setConfirm(false)
-    setRunError(null)
-    setResultText(null)
-  }, [selected?.name, fields, symbol, timeframe, abandonRun])
+  }
 
-  useEffect(() => {
-    if (!open) abandonRun()
-  }, [open, abandonRun])
+  const args = shapeInvokeArguments(fields, values)
+  const trades = toolChangesTradingState(selected)
+  const isLive = trades && effectiveDryRun(fields, values) !== true
+  // An answer is shown only beside the settings that it belongs to. A preview also holds for the live request.
+  const { dry_run: _mode, ...settings } = args
+  const content = JSON.stringify([selectedName, trades ? settings : args])
+  const isAnswer = run.variables?.content === content
+  const response = isAnswer ? run.data : undefined
+  const isRunning = isAnswer && run.isPending
+  const runError = response ? toolRunError(response) : isAnswer && run.error ? getErrorMessage(run.error) : null
+  const previewed = trades && response !== undefined && runError === null
 
-  useEffect(() => () => runGateRef.current.invalidate(), [])
-
-  const onSelect = useCallback((name: string) => {
-    abandonRun()
-    selectedNameRef.current = name
-    setSelectedName(name)
-    setRunError(null)
-    setResultText(null)
-  }, [abandonRun])
-
-  const run = useCallback(async () => {
-    if (!selected?.name || !toolIsRunnable(selected)) return
-    const runIdentity = runGateRef.current.begin(selected.name)
-    setIsRunning(true)
-    setRunError(null)
-    setResultText(null)
-    try {
-      const argumentsPayload = shapeInvokeArguments(fields, values)
-      const response = await invokeTool(selected.name, {
-        arguments: argumentsPayload,
-        confirm,
-      })
-      if (!runGateRef.current.isCurrent(runIdentity, selectedNameRef.current)) return
-      if (toolChangesTradingState(selected)) {
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: ['exposure'], refetchType: 'active' }),
-          queryClient.invalidateQueries({ queryKey: ['session-strip'], refetchType: 'active' }),
-        ])
-      }
-      if (!runGateRef.current.isCurrent(runIdentity, selectedNameRef.current)) return
-      setRunError(toolRunError(response))
-      setResultText(formatToolResult(response.result ?? response))
-    } catch (error) {
-      if (!runGateRef.current.isCurrent(runIdentity, selectedNameRef.current)) return
-      setRunError(getErrorMessage(error))
-    } finally {
-      if (runGateRef.current.isCurrent(runIdentity, selectedNameRef.current)) {
-        setIsRunning(false)
-        setConfirm(false)
-      }
+  const submit = () => {
+    if (!selected?.name) return
+    setConfirm(false)
+    if (isLive) {
+      live.send({ tool: selected.name, args })
+      run.reset()
+      change({ dry_run: 'true' })
+    } else {
+      run.mutate({ tool: selected.name, args, confirm, content })
     }
-  }, [selected, fields, values, confirm, queryClient])
-
-  const onFieldChange = useCallback((name: string, value: string) => {
-    setValues((prev) => ({ ...prev, [name]: value }))
-    setConfirm(false)
-  }, [])
+  }
 
   const needsConfirm = invocationNeedsConfirmation(selected, fields, values)
   const runnable = toolIsRunnable(selected)
@@ -170,7 +151,7 @@ export function ToolsRunnerPanel({
   return (
     <WorkspacePanelShell
       open={open}
-      onClose={closePanel}
+      onClose={onClose}
       layoutBreakpoint={layoutBreakpoint}
       label="Tools runner"
       dismissLabel="Dismiss tools panel"
@@ -232,7 +213,10 @@ export function ToolsRunnerPanel({
                             ? 'bg-slate-800/80 border-sky-500 text-sky-200'
                             : 'border-transparent text-slate-300 hover:bg-slate-800/50'
                         }`}
-                        onClick={() => onSelect(tool.name)}
+                        onClick={() => {
+                          setSelectedName(tool.name)
+                          setConfirm(false)
+                        }}
                       >
                         <div className="font-medium truncate">{tool.name}</div>
                         <div className="text-[10px] text-slate-500 truncate">
@@ -288,7 +272,7 @@ export function ToolsRunnerPanel({
                 {selected.safety?.warning && (
                   <div
                     className="text-xs text-amber-200 bg-amber-950/40 border border-amber-800 rounded-lg px-3 py-2"
-                    role="alert"
+                    role="note"
                   >
                     {selected.safety.warning}
                   </div>
@@ -335,7 +319,7 @@ export function ToolsRunnerPanel({
                       <input
                         className="mt-0.5 w-full bg-slate-800 text-slate-200 text-xs rounded px-2 py-1.5 border border-slate-700"
                         value={values[field.name] ?? ''}
-                        onChange={(event) => onFieldChange(field.name, event.target.value)}
+                        onChange={(event) => change({ [field.name]: event.target.value })}
                         placeholder={field.default !== undefined && field.default !== null ? String(field.default) : ''}
                         disabled={!runnable || isRunning}
                       />
@@ -344,28 +328,37 @@ export function ToolsRunnerPanel({
                 </div>
 
                 {needsConfirm && (
-                  <label className="flex items-start gap-2 text-xs text-amber-200 bg-amber-950/30 border border-amber-900 rounded-lg px-3 py-2">
-                    <input
-                      type="checkbox"
-                      className="mt-0.5"
-                      checked={confirm}
-                      onChange={(event) => setConfirm(event.target.checked)}
-                      disabled={isRunning}
-                    />
-                    <span>
-                      I understand this tool can mutate trading or stored state, and I confirm running
-                      it with the parameters above.
-                    </span>
-                  </label>
+                  <div className="space-y-2 rounded-lg border border-amber-900 bg-amber-950/30 px-3 py-2 text-xs text-amber-200">
+                    {isLive && <AccountLine symbol={symbol} />}
+                    {isLive && !previewed && (
+                      <p>Run a preview of exactly these settings first: set Dry Run to true and run the tool.</p>
+                    )}
+                    {isLive && live.request && <p>First confirm that you have seen what became of the last request.</p>}
+                    <label className="flex items-start gap-2">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5"
+                        checked={confirm}
+                        onChange={(event) => setConfirm(event.target.checked)}
+                        disabled={isRunning}
+                      />
+                      <span>
+                        I understand this tool can mutate trading or stored state, and I confirm running it with the
+                        parameters above.
+                      </span>
+                    </label>
+                  </div>
                 )}
 
                 <button
                   type="button"
                   className="w-full bg-sky-600 hover:bg-sky-500 text-white text-sm font-medium py-2 rounded-lg disabled:opacity-50"
-                  disabled={!runnable || isRunning || (needsConfirm && !confirm)}
-                  onClick={() => void run()}
+                  disabled={
+                    !runnable || isRunning || (needsConfirm && !confirm) || (isLive && (!previewed || !!live.request))
+                  }
+                  onClick={submit}
                 >
-                  {isRunning ? 'Running…' : needsConfirm ? 'Run with confirmation' : 'Run tool'}
+                  {isRunning ? 'Running…' : isLive ? 'Send live' : trades ? 'Preview' : needsConfirm ? 'Run with confirmation' : 'Run tool'}
                 </button>
 
                 {runError && (
@@ -374,11 +367,11 @@ export function ToolsRunnerPanel({
                   </div>
                 )}
 
-                {resultText !== null && (
+                {response && (
                   <div className="space-y-1">
                     <div className={`text-xs font-medium ${runError ? 'text-amber-300' : 'text-emerald-300'}`}>Result</div>
                     <pre className="text-[11px] text-slate-200 bg-slate-950 border border-slate-800 rounded-lg p-3 overflow-auto max-h-72 whitespace-pre-wrap break-words">
-                      {resultText}
+                      {formatToolResult(response.result ?? response)}
                     </pre>
                   </div>
                 )}

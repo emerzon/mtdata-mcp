@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { getErrorMessage, getNews, getRadar, getSessionStrip } from '../api/client'
+import { getErrorMessage, getNews, getRadar } from '../api/client'
+import { sessionStripQuery } from '../api/queries'
 import type { LayoutBreakpoint } from '../lib/layout'
 import { WorkspacePanelShell } from './WorkspacePanelShell'
 import { loadJSON, saveJSON } from '../lib/storage'
@@ -85,8 +86,7 @@ export function RadarPanel({
     persist(normalizeWatchlist(last ? [last, ...symbols] : symbols))
   }, [radarQuery.data, symbol, watchlist.length])
   const sessionQuery = useQuery({
-    queryKey: ['session-strip', symbol],
-    queryFn: () => getSessionStrip(symbol || undefined),
+    ...sessionStripQuery(symbol),
     enabled: open,
     refetchInterval: 60_000,
   })

@@ -426,14 +426,56 @@ export async function getTool(toolName: string, signal?: AbortSignal): Promise<T
 
 export async function invokeTool(
   toolName: string,
-  body: { arguments?: Record<string, unknown>; confirm?: boolean }
+  body: { arguments?: Record<string, unknown>; confirm?: boolean },
+  /** The server sends a live order with the same key only once. */
+  idempotencyKey?: string
 ): Promise<ToolInvokeResponse> {
   const { data } = await api.post<ToolInvokeResponse>(
     `tools/${encodeURIComponent(toolName)}/invoke`,
     {
       arguments: body.arguments ?? {},
       confirm: Boolean(body.confirm),
-    }
+    },
+    { headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {} }
   )
   return data
+}
+
+export type LiveOutcome = {
+  /**
+   * `check`: carried out, but not as it should be. `refused`: nothing was carried out.
+   * `unclear`: nobody can say whether it was carried out.
+   */
+  kind: 'done' | 'check' | 'refused' | 'unclear'
+  message?: string
+  /** What to do now. */
+  advice?: string
+  /** What else the answer says. */
+  details?: Record<string, unknown>
+}
+
+type LiveAnswer = { success?: boolean; ambiguous?: boolean; error?: string; message?: string; remediation?: string }
+
+/** Send a request that trades, and tell what became of it. */
+export async function invokeLive(
+  toolName: string,
+  args: Record<string, unknown>,
+  idempotencyKey: string
+): Promise<LiveOutcome> {
+  try {
+    const answer = (await invokeTool(toolName, { arguments: args, confirm: true }, idempotencyKey)).result as LiveAnswer
+    const { success, error, message, remediation, ...details } = answer
+    return {
+      kind: answer.ambiguous ? 'unclear' : success === false ? 'check' : 'done',
+      message: error ?? message,
+      advice: remediation,
+      details,
+    }
+  } catch (error) {
+    // The API gives each refusal a body of its own. Anything else comes from a proxy, or nothing has come back.
+    const answer = axios.isAxiosError<LiveAnswer>(error) ? error.response?.data : undefined
+    return answer?.success === false
+      ? { kind: 'refused', message: getErrorMessage(error), advice: answer.remediation }
+      : { kind: 'unclear', message: `The answer got lost: ${getErrorMessage(error)}` }
+  }
 }

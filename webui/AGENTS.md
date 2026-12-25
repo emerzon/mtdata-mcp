@@ -23,6 +23,7 @@ React + Vite + Tailwind single-page app for chart visualization and forecast int
 | `src/components/IdeaPanel.tsx` | Preview-only trade-idea compose + send-to-chart |
 | `src/components/RadarPanel.tsx` | Persistent watchlist, with the account and the news above it |
 | `src/components/ToolsRunnerPanel.tsx` | Schema-driven discovery + invoke for all MCP tools |
+| `src/components/LiveRunNotice.tsx` | What became of the last live order, until the user has seen it |
 | `src/components/ModelsBrowser.tsx` | Discoverable `GET /models` list |
 | `src/components/OHLCChart.tsx` | lightweight-charts candlestick surface |
 | `src/components/OverlayControls.tsx` | Pivot method + S/R lookback and related params |
@@ -33,6 +34,7 @@ React + Vite + Tailwind single-page app for chart visualization and forecast int
 | **Hooks** | |
 | `src/hooks/useForecast.ts` | Methods, pivots, S/R, forecast run, chart overlays |
 | `src/hooks/useGeometry.ts` | Confluence, volume-profile, and exposure overlay toggles |
+| `src/hooks/useLiveRun.ts` | Sends requests that trade, one at a time and each with its own key. Lives in `App`, so that no closed panel loses an outcome |
 | `src/lib/geometryOverlays.ts` | Price-line mapping for idea / confluence / VP / exposure |
 | `src/lib/watchlist.ts` | Persist, seed, and reorder the local watchlist |
 | `src/hooks/useViewportBreakpoint.ts` | mobile / tablet / desktop from window width |

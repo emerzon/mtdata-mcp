@@ -4,9 +4,11 @@ import { ChartToolbar } from './components/ChartToolbar'
 import { ChartWorkspaceStatusView } from './components/ChartWorkspaceStatus'
 import { ForecastPanel } from './components/ForecastPanel'
 import { IdeaPanel } from './components/IdeaPanel'
+import { LiveRunNotice } from './components/LiveRunNotice'
 import { RadarPanel } from './components/RadarPanel'
 import { ToolsRunnerPanel } from './components/ToolsRunnerPanel'
 import { useChartWorkspace } from './features/chart-workspace/useChartWorkspace'
+import { useLiveRun } from './hooks/useLiveRun'
 import { useViewportBreakpoint } from './hooks/useViewportBreakpoint'
 import { resolveChartWorkspaceStatus } from './lib/workspaceStatus'
 
@@ -17,6 +19,7 @@ export default function App() {
   const [ideaAutoKey, setIdeaAutoKey] = useState(0)
   const workspace = useChartWorkspace()
   const layoutBreakpoint = useViewportBreakpoint()
+  const liveRun = useLiveRun()
 
   const chartStatus = useMemo(
     () =>
@@ -198,7 +201,9 @@ export default function App() {
           layoutBreakpoint={layoutBreakpoint}
           symbol={workspace.symbol}
           timeframe={workspace.timeframe}
+          live={liveRun}
         />
+        <LiveRunNotice run={liveRun} />
       </main>
     </div>
   )

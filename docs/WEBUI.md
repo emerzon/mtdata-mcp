@@ -108,12 +108,28 @@ fill the form, and run.
 - Research tools (candles, news, forecasts, reports) do not need a confirm tick.
 - Mutation-capable order/model/task tools require `WEBAPI_AUTH_TOKEN` on the
   server and the same value in **Auth**, including for dry-run previews.
-- Order changes (`trade_place`, `trade_modify`, `trade_close`) and a few
-  destructive model/task tools require **confirm** only for a live run
-  (`dry_run=false`, or a mutating tool with no preview). A dry-run preview
-  does not need the tick. Changing any parameter or running the tool clears
-  confirmation, so a later live submit needs a fresh acknowledgment.
-- Prefer a demo account. See [Trading safety](TRADING_SAFETY.md).
+- A few tools that delete or cancel something ask for a tick before they run.
+  Every change of a field clears it.
+- An answer disappears when you change a field, because it belonged to the old settings.
+
+### Orders
+
+`trade_place`, `trade_modify`, and `trade_close` start as a **preview**, which sends
+nothing. Prefer a demo account, and read [Trading safety](TRADING_SAFETY.md) first.
+To send a request for real:
+
+1. Press **Preview** and read what it says.
+2. Set **Dry Run** to `false`. The box above the button now names the account, and says
+   whether it is a demo or a real one.
+3. Tick the box and press **Send live**. The button works only after a preview of exactly
+   the same settings.
+
+What became of the request stands at the top of the page until you press **I have seen
+this**, even if you close the panel meanwhile. The form is back at preview then.
+
+If the answer gets lost, your order may have been carried out all the same. Look at your
+positions and orders first, then press **Ask again**. The server says what became of the
+request and never carries it out twice. A request that never arrived is sent then.
 
 ### Do not run these from the browser
 

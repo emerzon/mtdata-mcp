@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render } from '@testing-library/react'
+import { cleanup, configure, render } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AxiosError, type InternalAxiosRequestConfig } from 'axios'
 import type { ReactNode } from 'react'
@@ -9,6 +9,9 @@ import { api } from '../api/client'
 // Node 25 and newer have a localStorage of their own, which hides the one of the page.
 const { jsdom } = globalThis as unknown as { jsdom: { window: Window } }
 vi.stubGlobal('localStorage', jsdom.window.localStorage)
+
+// A failed search prints its reason, and not the whole page.
+configure({ getElementError: (message) => new Error(message ?? '') })
 
 export type SentRequest = {
   method: string
