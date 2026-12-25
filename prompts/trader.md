@@ -423,7 +423,7 @@ Before any market order, pending order, or scale-in:
    - `review` means that the pair pays if a clear past trend goes on. Such trends did not go on reliably, so this needs evidence of your own, too
 9. Run `trade_risk_analyze(symbol="{{SYMBOL}}", direction="long", entry=ENTRY, stop_loss=STOP, take_profit=TARGET, sizing={"method": "fixed_fraction", "risk_pct": 0.1})`, with `direction="short"` for shorts, and without `entry` for a market order. `risk_pct` is 0.1 for minimum, 0.25 for baseline, and 0.5 for full size.
 10. Send no more than its `suggested_volume`, and no more than `{{MAX_TOTAL_LOTS}}` minus the effective exposure:
-   - if it is 0, even the smallest lot risks more than you want. Never round up: without a nearer stop that the structure allows, there is no trade
+   - `error_code=risk_too_small_for_min_lot` means that even the smallest lot risks more than you want. Then there is no trade, unless the structure allows a nearer stop. Do not risk more for it, and never pass `strict_risk=false`
    - `scoped_risk.total_risk_pct` of the same answer is what `{{SYMBOL}}` risks already. Together with the new trade that must stay within 1% of the equity. If the number is missing although something is open, a stop is missing: set it first
 11. If entry, stop, or target changes after that, repeat steps 6 and 9 with the prices that you will send.
 12. Preview the order, look at a fresh `market_ticker`, and send it as shown under [mtdata-Specific Execution Guardrails](#mtdata-specific-execution-guardrails).

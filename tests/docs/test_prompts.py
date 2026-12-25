@@ -257,6 +257,14 @@ def test_every_prompt_has_the_risk_limits_of_the_playbook(name):
     assert all(0.0 < size <= 0.5 for size in sizes)
 
 
+def test_trader_knows_the_answer_if_the_smallest_lot_risks_too_much():
+    """The answer advises to risk more, or to accept that lot. trader.md spoke of a volume of 0, which it does not have."""
+    size = next(arguments for _, arguments in calls_in("trader") if "sizing" in arguments)
+    answer = answer_to("trade_risk_analyze", {**size, "stop_loss": 0.9})
+    assert answer["success"] is False and "suggested_volume" not in fields_of(answer)
+    assert f"error_code={answer['error_code']}" in code_in("trader")
+
+
 @pytest.mark.parametrize("name", ["trader", "agent_risk_supervisor"])
 def test_the_loss_of_the_day_counts_from_midnight_at_the_broker(name):
     """From midnight UTC, two hours are missing."""
