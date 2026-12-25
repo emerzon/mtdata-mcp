@@ -222,7 +222,17 @@ def test_few_labels_are_said_to_be_few(pair):
     answer = _ask(lookback=50)
     assert answer["summary"]["independent_outcomes"] < 15
     assert "separate outcomes. Use a longer lookback" in texts(answer)
+    assert answer["verdict"].endswith("These are too few labels to say more.")
+    assert "avg_result_range_pct" not in answer["summary"]
     assert "separate outcomes" not in texts(_ask())
+
+
+def test_ranges_allow_for_a_shared_future():
+    """Each label shares its future with the next eleven. With Newey-West errors, 13% of such ranges missed the truth."""
+    moves = pd.DataFrame(np.random.default_rng(1).standard_normal((161, 400)))
+    ranges = moves.rolling(12).mean().iloc[11:].apply(barrier_labels._range, horizon=12, result_type="expand")
+    assert 0.02 < np.mean((ranges.iloc[0] > 0) | (ranges.iloc[1] < 0)) < 0.08
+    assert barrier_labels._range(moves[0].iloc[:107], horizon=12) is None
 
 
 def test_timeouts_say_how_far_the_price_usually_moves(pair):
