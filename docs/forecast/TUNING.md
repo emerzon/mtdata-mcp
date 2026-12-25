@@ -52,7 +52,7 @@ mtdata-cli forecast_tune_optuna EURUSD --methods "analog sf_arima"
 | `method`, `params` | What to forecast with. A method is named only if it beat the simplest forecast. `params` is empty for the default settings. |
 | `settings` | `tuned` if `params` has other settings than the default ones, otherwise `default` |
 | `beats_benchmark` | Whether the method was reliably better than the simplest forecast. If not, don't trade its direction, however well it is tuned. |
-| `params_per_method` | The settings to use for each method that you tuned, whether it beat the simplest forecast or not. `{}` stands for the default ones. |
+| `params_per_method` | The settings to use for each method that you tuned, whether it beat the simplest forecast or not. Methods that keep the default ones are left out, or have `{}` with `--json`. |
 
 If other settings are recommended, pass them on to a live forecast with `--params`, and keep
 everything else as in the search: timeframe, horizon and lookback.
