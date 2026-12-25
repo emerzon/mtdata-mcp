@@ -8,9 +8,41 @@ from mtdata.forecast.forecast_registry import (
     PRETRAINED_METHODS,
     get_available_forecast_methods,
 )
-from tests.forecast.methods._bars import hourly
+from tests.forecast.methods._bars import hourly, random_walk
 
 METHODS = [name for name in get_available_forecast_methods() if name not in PRETRAINED_METHODS]
+PRICES = random_walk()
+VOLUMES = 500 * (1 + (np.arange(400) % 24 > 11)) * np.random.default_rng(3).lognormal(0, 0.2, 400)
+MOVE = np.diff(np.log(PRICES)).std()
+TARGETS = {
+    "price": {}, "return": {"quantity": "return"}, "log_return": {"target_spec": {"column": "close", "transform": "log_return"}},
+    "volume": {"target_spec": {"column": "tick_volume"}},
+}
+# What cannot work has to say why.
+_ONLY_THE_LAST = "would repeat the last return for every bar. Use method naive."
+REFUSED = {
+    ("analog", 30): "at least 10 are needed. Use a longer history", ("skt_naive", "return"): _ONLY_THE_LAST,
+    ("skt_naive", "log_return"): _ONLY_THE_LAST,
+}
+
+
+@pytest.mark.parametrize("bars, horizon", [(400, 100), (30, 1)])
+@pytest.mark.parametrize("method", METHODS)
+def test_a_forecast_stays_near_what_has_happened(forecast, method, bars, horizon):
+    away = 4 * MOVE * np.array([-1, 1])
+    near = {
+        "price": PRICES[-1] * np.exp(away * np.sqrt(horizon)), "return": away, "log_return": away,
+        "volume": (VOLUMES.min(), VOLUMES.max()),
+    }
+    for name, target in TARGETS.items():
+        settings = {"lookback": bars, "horizon": horizon, **target}
+        if reason := REFUSED.get((method, bars)) or REFUSED.get((method, name)):
+            with pytest.raises(ForecastResultError, match=reason):
+                forecast(hourly(PRICES, VOLUMES), method, **settings)
+            continue
+        path = forecast(hourly(PRICES, VOLUMES), method, **settings)
+        lowest, highest = near[name]
+        assert len(path) == horizon and lowest <= path.min() and path.max() <= highest, (name, path)
 
 
 @pytest.mark.parametrize("method", METHODS)
