@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from ..analytics.trade_performance import reported_units
 from ..shared.output_contract import normalize_output_verbosity_detail
@@ -77,6 +77,10 @@ class Study:
         return sorted((one for one in found if one is not None), key=lambda one: one.error_vs_benchmark)
 
 
+# The settings to use for a method, and the study that found them.
+Choice = Tuple[Candidate, Study]
+
+
 def _best(candidates: Sequence[Candidate]) -> Optional[Candidate]:
     usable = [one for one in candidates if one.check_error is not None]
     return min(usable, key=lambda one: one.check_error or 0.0, default=None)
@@ -113,9 +117,8 @@ def tuning_answer(study: Study, plan: SearchPlan, *, automatic: List[str], detai
         "quantity": setup.quantity,
     }
     if choices:
-        answer["recommendation"] = _recommendation(study, choices[0])
-        if len(choices) > 1:
-            answer["params_per_method"] = {one.method: one.settings for one in choices}
+        answer["recommendation"] = _recommendation([(one, study) for one in choices])
+        answer["params_per_method"] = {one.method: one.settings for one in choices}
     answer["benchmark"] = {**BENCHMARKS[setup.quantity], metric: _shown(study.benchmark_error)}
     answer["ranked_by"] = metric
     answer["ranked_settings"] = _table([
@@ -178,8 +181,11 @@ def hints_answer(
         "quantity": setup.quantity,
     }
     if ranked:
-        best, study = ranked[0]
-        answer["recommendation"] = {"timeframe": best.timeframe, **_recommendation(study, best)}
+        choice = _recommendation(ranked)
+        # If nothing beats the benchmark, it is luck which timeframe comes first.
+        answer["recommendation"] = {
+            **({"timeframe": _leader(ranked)[0].timeframe} if choice["beats_benchmark"] else {}), **choice,
+        }
     answer["benchmark"] = dict(BENCHMARKS[setup.quantity])
     answer["ranked_by"] = "error_vs_benchmark_pct"
     answer["hints"] = _table([
@@ -236,32 +242,57 @@ def _problem(run: Optional[MethodRun], error: Optional[float] = None) -> Optiona
     return str(run.failures[0]["error"]) if error is None and run is not None and run.failures else None
 
 
-def _recommendation(study: Study, choice: Candidate) -> Dict[str, Any]:
-    setup = study.setup
-    if (setup.denoise or {}).get("causality") == "zero_phase":
-        return recommend(setup.quantity, [], study.check_points, uses_future_prices=True)
+def _leader(ranked: Sequence[Choice]) -> Choice:
+    """The best choice that beats the benchmark, or just the best one if none does."""
+    return next((pair for pair in ranked if pair[0].versus_benchmark["verdict"] == "better"), ranked[0])
+
+
+def _recommendation(ranked: Sequence[Choice]) -> Dict[str, Any]:
+    """Name a method only if it beats the benchmark, as a backtest does, and say which settings to use."""
+    best, study = _leader(ranked)
+    zero_phase = (study.setup.denoise or {}).get("causality") == "zero_phase"
+    row = {"method": best.method, **best.versus_benchmark}
+    found = recommend(study.setup.quantity, [row], study.check_points, uses_future_prices=zero_phase)
+    beats = found["beats_benchmark"]
+    on_settings = _against_default(study, best) if beats or len(ranked) == 1 else _settings_to_keep(ranked)
     return {
-        "method": choice.method,
-        "params": choice.settings,
-        "settings": "tuned" if choice.settings else "default",
-        "beats_benchmark": choice.versus_benchmark["verdict"] == "better",
-        "explanation": f"{_against_default(study, choice)} {_against_benchmark(study, choice)}",
+        "method": found["method"],
+        "params": best.settings if beats else {},
+        "settings": "tuned" if beats and best.settings else "default",
+        "beats_benchmark": beats,
+        "explanation": f"{found['explanation']} {on_settings}",
     }
 
 
+def _settings_to_keep(ranked: Sequence[Choice]) -> str:
+    if tuned := [f"{one.method} on {one.timeframe} ({settings_text(one.settings)})" for one, _ in ranked if one.settings]:
+        return f"Keep the default settings, except for {', '.join(tuned)}."
+    if all(len(study.tried[one.method]) == 1 for one, study in ranked):
+        return "No other settings were tried."
+    return "Keep the default settings of all methods, because no others were reliably better."
+
+
 def _against_default(study: Study, choice: Candidate) -> str:
+    """Say why to use these settings of a method, and not others."""
     method, points, found = choice.method, study.check_points, choice.versus_default
+    others, checked = study.tried[method][1:], study.finalists(method)[1:]
     if choice.settings and not found:
-        return f"{method} fails too often with its default settings. These did best at {points} later test points."
+        return (
+            f"{method} fails too often with its default settings. Of the others, {settings_text(choice.settings)} did best "
+            f"at {points} later test points."
+        )
     points = len(study.finalists(method)[0].check.losses)  # Where the default settings failed, nothing can be compared.
     if choice.settings:
-        return (
-            f"At {points} later test points, the errors of {method} were {-found['error_vs_benchmark_pct']:g}% smaller "
-            f"with these settings than with the default ones. {likely_luck(found['p_value'])}"
+        text = (
+            f"With {settings_text(choice.settings)}, the errors of {method} were {-found['error_vs_benchmark_pct']:g}% "
+            f"smaller at {points} later test points than with the default settings. {likely_luck(found['p_value'])}"
         )
+        if len(checked) == 1:
+            return text
+        # In six such cases, the errors of the next 100 forecasts were 5% smaller on average, and not 11%.
+        return f"{text} Expect less than that, because it is the best of {len(checked)} checked settings."
     if not study.spaces[method]:
         return f"By default, no other settings of {method} are tried."
-    others, checked = study.tried[method][1:], study.finalists(method)[1:]
     if not others:
         return f"There was no time to try other settings of {method}."
     keep, best = f"Keep the default settings of {method}, because", _best(checked)
@@ -276,26 +307,6 @@ def _against_default(study: Study, choice: Candidate) -> str:
     if p_value is not None and p_value <= SIGNIFICANCE:
         return f"{lead}, which is too little to matter."
     return f"{lead}, and luck can explain that{'' if p_value is None else f' (p-value {p_value:.2g})'}."
-
-
-def _against_benchmark(study: Study, choice: Candidate) -> str:
-    found = choice.versus_benchmark
-    if found["verdict"] == "same_as_benchmark":
-        return "This is the benchmark itself."
-    if found["verdict"] == "better":
-        also = "also " if choice.settings else ""
-        return (
-            f"The errors were {also}{-found['error_vs_benchmark_pct']:g}% smaller than those of the benchmark. "
-            f"{likely_luck(found['p_value'])}"
-        )
-    if choice.settings:
-        compared = f"But {choice.method} was still"
-    else:
-        compared = f"With them, {choice.method} was" if study.spaces[choice.method] else "It was"
-    compared += " worse than" if found["verdict"] == "worse" else " not reliably better than"
-    if study.setup.quantity == "volatility":
-        return f"{compared} adaptive, the default method."
-    return f"{compared} assuming that the price stays where it is, so it gives no direction worth trading."
 
 
 def _comparisons(candidate: Candidate) -> Dict[str, Any]:

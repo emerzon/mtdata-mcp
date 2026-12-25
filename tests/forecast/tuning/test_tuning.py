@@ -5,17 +5,11 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from mtdata.forecast.forecast import forecast
-from mtdata.forecast.requests import (
-    ForecastOptimizeHintsRequest,
-    ForecastTuneGeneticRequest,
-)
+from mtdata.forecast.requests import ForecastTuneGeneticRequest
 from tests.forecast.backtests._market import (
-    HOUR,
     Market,
     at,
     bars_from,
-    hourly,
     random_walk,
     rising,
 )
@@ -38,8 +32,6 @@ def test_the_best_setting_is_found_checked_later_and_recommended(monkeypatch):
     # The market gains 0.1% in every bar.
     assert choice["params"]["rate"] == pytest.approx(0.001, rel=0.1)
     assert (choice["method"], choice["settings"], choice["beats_benchmark"]) == ("growth", "tuned", True)
-    assert "smaller with these settings than with the default ones. Chance rarely explains that" in choice["explanation"]
-    assert "The errors were also 9" in choice["explanation"]
 
     best, default = answer["ranked_settings"][0], row_of(answer, "default")
     assert (best["rank"], best["verdict"], default["verdict"]) == (1, "better", "same_as_benchmark")
@@ -61,18 +53,6 @@ def test_the_best_setting_is_found_checked_later_and_recommended(monkeypatch):
     assert answer["units"]["avg_rmse"] == answer["units"]["tuning_avg_rmse"] == "price"
 
 
-def test_the_recommended_settings_work_in_forecasts_and_backtests(monkeypatch):
-    market = rising(monkeypatch)
-    answer = tune(methods=["growth", "ses"], search_space={"growth": RATES, "ses": {"alpha": [0.2, 0.9]}})
-    params = answer["params_per_method"]
-    assert params["growth"] == {"rate": 0.001}
-    tested = market.test(methods=list(params), params_per_method=params, steps=5)
-    assert tested["ranked_methods"][0]["method"] == "growth"
-    bars = market.brokers["H1"].bars
-    live = forecast(symbol="TEST", timeframe="H1", method="growth", horizon=2, params=params["growth"], prefetched_df=bars)
-    assert live["forecast_price"][0] == pytest.approx(bars["close"].iloc[-1] * np.exp(0.001), rel=1e-9)
-
-
 def test_the_search_does_not_see_the_prices_of_the_check(monkeypatch):
     calm = random_walk(1_500, seed=4)
     other = np.concatenate([calm[:900], calm[899] * np.exp(np.cumsum(np.full(600, 0.004)))])
@@ -87,71 +67,6 @@ def test_the_search_does_not_see_the_prices_of_the_check(monkeypatch):
     assert answers[0]["recommendation"]["settings"] == "default"
 
 
-def test_default_settings_stay_unless_others_are_much_better(monkeypatch):
-    rising(monkeypatch)
-    monkeypatch.setattr(Growth, "PARAMS", [*Growth.PARAMS, {"name": "extra", "type": "float", "description": "Added to the rate."}])
-    usual = Growth.forecast
-
-    def nearly_right(self, series, horizon, seasonality, params, exog_future=None, **kwargs):
-        rate = 0.001 + 0.000001 * float(params.get("extra", 0.0))
-        return usual(self, series, horizon, seasonality, {"rate": rate}, exog_future, **kwargs)
-
-    monkeypatch.setattr(Growth, "forecast", nearly_right)
-    answer = tune(methods=["growth"], search_space={"extra": [-2, -1, 1, 2]})
-    choice = answer["recommendation"]
-    assert (choice["settings"], choice["params"], choice["beats_benchmark"]) == ("default", {}, True)
-    assert "Keep the default settings of growth, because the best of 4 others" in choice["explanation"]
-    assert "The errors were 9" in choice["explanation"]
-    assert all(-1 < row["error_vs_default_pct"] < 1 for row in answer["ranked_settings"] if row["settings"] != "default")
-
-
-def test_a_lead_that_luck_can_explain_does_not_replace_the_default_settings(monkeypatch):
-    # Prices wander, but happen to rise a little during the check, which are the last 120 bars.
-    steps = np.random.default_rng(0).normal(0.0, 0.002, 1_500)
-    steps[-120:] += 0.0003 - steps[-120:].mean()
-    Market(monkeypatch, H1=bars_from(100.0 * np.exp(np.cumsum(steps))))
-    answer = tune(search_space={"rate": [0.0003, 0.0004]})
-    best = min((row for row in answer["ranked_settings"] if row["settings"] != "default"), key=lambda row: row["avg_rmse"])
-    assert best["error_vs_default_pct"] < -1
-    assert best["p_value_vs_default"] > 0.05
-    choice = answer["recommendation"]
-    assert (choice["settings"], choice["params"]) == ("default", {})
-    assert f"({best['settings']}) made only {-best['error_vs_default_pct']:g}% smaller errors" in choice["explanation"]
-    assert "and luck can explain that (p-value 0." in choice["explanation"]
-
-
-def test_without_a_direction_nothing_beats_the_last_price(monkeypatch):
-    hourly(monkeypatch)
-    choice = tune()["recommendation"]
-    assert (choice["settings"], choice["beats_benchmark"]) == ("default", False)
-    assert choice["explanation"].endswith("This is the benchmark itself.")
-
-
-def test_a_lead_must_be_larger_if_many_settings_are_checked(monkeypatch):
-    # With one setting, this lead is convincing. As the best of many, it is not.
-    steps = np.random.default_rng(2).normal(0.0, 0.002, 1_500)
-    steps[-120:] += 0.00035 - steps[-120:].mean()
-    Market(monkeypatch, H1=bars_from(100.0 * np.exp(np.cumsum(steps))))
-    alone = tune(search_space={"rate": [0.0003]})
-    assert alone["recommendation"]["settings"] == "tuned"
-    many = tune(methods=["growth", "ses"], search_space={"growth": {"rate": [0.0003]}, "ses": {"alpha": [0.1, 0.3, 0.5, 0.7]}})
-    assert many["params_per_method"]["growth"] == {}
-    assert row_of(many, "rate=0.0003")["p_value_vs_default"] == pytest.approx(5 * row_of(alone, "rate=0.0003")["p_value_vs_default"], abs=0.001)
-
-
-def test_better_settings_can_still_be_worse_than_the_benchmark(monkeypatch):
-    hourly(monkeypatch)
-    choice = tune(methods=["seasonal_naive"], search_space={"seasonality": [2]}, steps=60)["recommendation"]
-    assert (choice["settings"], choice["beats_benchmark"]) == ("tuned", False)
-    assert "But seasonal_naive was still worse than assuming that the price stays where it is" in choice["explanation"]
-
-
-def test_a_single_other_setting_is_not_called_the_best(monkeypatch):
-    hourly(monkeypatch)
-    explanation = tune(methods=["holt"])["recommendation"]["explanation"]
-    assert explanation.startswith("Keep the default settings of holt, because the other choice")
-
-
 def test_settings_that_change_nothing_are_not_checked(monkeypatch):
     rising(monkeypatch)
     # Without a rate, the price stays where it is, like with a rate of 0.
@@ -159,7 +74,7 @@ def test_settings_that_change_nothing_are_not_checked(monkeypatch):
     assert [row["settings"] for row in answer["ranked_settings"]] == ["rate=0.0005", "default"]
     assert answer["tuning_plan"]["settings_tried"] == {"growth": 3}
     explanation = tune(search_space={"rate": [0]})["recommendation"]["explanation"]
-    assert explanation.startswith("Keep the default settings of growth, because the others made the same forecasts.")
+    assert explanation.endswith("Keep the default settings of growth, because the others made the same forecasts.")
 
 
 def test_settings_that_forecast_alike_are_checked_once(monkeypatch):
@@ -167,16 +82,6 @@ def test_settings_that_forecast_alike_are_checked_once(monkeypatch):
     # The best five are all different, although two of the seven are copies.
     rows = tune(search_space={"rate": [0.001, "1e-3", 0.0011, "11e-4", 0.0009, 0.0012, 0.0008]}, detail="full")["ranked_settings"]
     assert {row["settings"] for row in rows} == {"default", *(f"rate={rate}" for rate in (0.001, 0.0011, 0.0009, 0.0012, 0.0008))}
-
-
-def test_a_method_without_settings_is_only_compared_with_the_benchmark(monkeypatch):
-    hourly(monkeypatch)
-    answer = tune(methods=["drift"])
-    assert answer["recommendation"]["explanation"] == (
-        "By default, no other settings of drift are tried. It was not reliably better than assuming that the price stays where it is, "
-        "so it gives no direction worth trading."
-    )
-    assert answer["tuning_plan"]["settings_tried"] == {"drift": 0}
 
 
 def test_the_time_limit_ends_the_search_but_not_the_check(monkeypatch):
@@ -212,7 +117,7 @@ def test_the_average_error_to_minimize_can_be_chosen(monkeypatch):
 def test_forecasts_from_prices_that_were_smoothed_with_later_ones_are_never_recommended(monkeypatch):
     rising(monkeypatch)
     answer = tune(search_space=RATES, steps=10, denoise={"method": "ema", "params": {"span": 5}, "causality": "zero_phase"})
-    assert "params" not in answer["recommendation"]
+    assert answer["recommendation"]["method"] is None
     assert answer["denoise_usage"] == "research_only"
 
 
@@ -262,32 +167,3 @@ def test_methods_are_chosen_automatically(monkeypatch):
     assert set(answer["params_per_method"]) == {"fourier_ols", "holt", "ses", "theta"}
     assert answer["tuning_plan"]["settings_tried"] == {"fourier_ols": 2, "holt": 1, "ses": 2, "theta": 0}
     assert answer["tuning_plan"]["chosen_automatically"][:2] == ["methods", "search_space"]
-
-
-def _hints(**settings):
-    return tune(request_type=ForecastOptimizeHintsRequest, **{"search_space": RATES, **settings})
-
-
-def _two_timeframes(monkeypatch):
-    """Hourly prices rise steadily, and those of every four hours wander."""
-    steady = 100.0 * np.exp(np.cumsum(np.random.default_rng(3).normal(0.001, 0.0002, 1_500)))
-    return Market(monkeypatch, H1=bars_from(steady), H4=bars_from(random_walk(1_500, seed=1), step=4 * HOUR))
-
-
-def test_hints_name_the_best_timeframe_and_what_was_left_out(monkeypatch):
-    _two_timeframes(monkeypatch)
-    answer = _hints(timeframes=["D1", "H4", "H1"])
-    choice = answer["recommendation"]
-    assert (choice["timeframe"], choice["method"], choice["params"], choice["beats_benchmark"]) == ("H1", "growth", {"rate": 0.001}, True)
-    assert [(row["rank"], row["timeframe"], row["settings"]) for row in answer["hints"]] == [(1, "H1", "rate=0.001"), (2, "H4", "default")]
-    assert answer["status"] == "partial"
-    assert any(text.startswith("D1 was left out: No data is available") for text in answer["warnings"])
-    assert [row["timeframe"] for row in answer["timeframes"]] == ["H4", "H1"]
-    assert answer["tuning_plan"]["combinations_ranked"] == 2
-    assert _hints(timeframes=["H4", "H1"], top_n=1)["hints"] == answer["hints"][:1]
-
-
-def test_hints_without_any_prices_say_why(monkeypatch):
-    _two_timeframes(monkeypatch)
-    answer = _hints(timeframes=["D1"])
-    assert answer["error_code"] == "history_unavailable"

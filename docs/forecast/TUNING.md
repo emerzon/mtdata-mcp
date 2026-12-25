@@ -38,20 +38,21 @@ mtdata-cli forecast_tune_optuna EURUSD --methods "analog sf_arima"
 
 ## Read the answer
 
-**`recommendation` comes first, because it is the answer.** It names the method with the
-smallest errors in the check, and the settings to use. A typical `explanation`:
+**`recommendation` comes first, because it is the answer.** On EURUSD it usually says:
 
-> Keep the default settings of theta, because the best of 6 others (seasonality=12)
-> made only 0.33% smaller errors at 50 later test points, and luck can explain that (p-value 1).
-> With them, theta was not reliably better than assuming that the price stays where it is,
-> so it gives no direction worth trading.
+> No method was reliably better than assuming that the price stays where it is, so none of them
+> gives a direction worth trading. Keep the default settings of all methods, because no others
+> were reliably better.
+
+`method` is then `naive`, which stands for that simplest forecast, as in a
+[backtest](BACKTESTING.md#read-the-answer).
 
 | Field | Meaning |
 |-------|---------|
-| `settings` | `tuned` if other settings were reliably better than the default ones, otherwise `default` |
-| `params` | The settings to use. It is empty for the default ones. |
-| `beats_benchmark` | Whether the method was then reliably better than the simplest forecast: that the price stays where it is. If not, don't trade its direction, however well it is tuned. |
-| `params_per_method` | The settings to use for each method, if you tuned several |
+| `method`, `params` | What to forecast with. A method is named only if it beat the simplest forecast. `params` is empty for the default settings. |
+| `settings` | `tuned` if `params` has other settings than the default ones, otherwise `default` |
+| `beats_benchmark` | Whether the method was reliably better than the simplest forecast. If not, don't trade its direction, however well it is tuned. |
+| `params_per_method` | The settings to use for each method that you tuned, whether it beat the simplest forecast or not. `{}` stands for the default ones. |
 
 If other settings are recommended, pass them on to a live forecast with `--params`, and keep
 everything else as in the search: timeframe, horizon and lookback.
@@ -68,6 +69,10 @@ the best others, with the smallest error in the check first.
 
 Other settings replace the default ones only if their errors in the check were at least 1%
 smaller, and if luck rarely explains that (a p-value of at most 0.05).
+
+Expect less than the check shows, because it picks the best of up to five settings. In six cases
+with such a proof, the errors of the next 100 forecasts were 5% smaller on average, and not 11%.
+In half of them, they were not smaller at all.
 
 ### Why so strict?
 
@@ -105,9 +110,9 @@ mtdata-cli forecast_optimize_hints EURUSD
 ```
 
 This runs the same search on one-hour, four-hour and daily bars, which takes about half a
-minute, and names the best timeframe, method and settings. Prices move further on longer
-timeframes, so errors in price units can't be compared. The ranking therefore uses the error in
-relation to the simplest forecast.
+minute, and ranks timeframes, methods and settings. Prices move further on longer timeframes, so
+errors in price units can't be compared. The ranking therefore uses the error in relation to the
+simplest forecast. `recommendation` names a timeframe only if a method beat that forecast on it.
 
 Choose other timeframes with `--timeframes M15 H1`, and the number of rows with `--top-n`.
 

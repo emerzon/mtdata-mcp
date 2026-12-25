@@ -984,10 +984,10 @@ def forecast_tune_optuna(request: ForecastTuneOptunaRequest) -> Dict[str, Any]:
     """Find better settings for forecast methods, and check them on later prices.
 
     Tries settings at the first half of the past test points. The best ones and
-    the default settings then compete at the later half, because most settings
-    that look good in a search are no better afterwards. `recommendation` names the
-    method and the params for `forecast_generate`, and says whether they beat the
-    simplest forecast. On most markets the default settings are hard to beat.
+    the default settings then compete at the later half. `recommendation` names a
+    method and its params only if they beat the simplest forecast, which is rare.
+    `params_per_method` has the settings to use for each method. Most settings that
+    look good in a search are no better afterwards, so the default ones usually stay.
     """
     return _run_tuning_operation("forecast_tune_optuna", request)
 
@@ -1008,8 +1008,8 @@ def forecast_optimize_hints(request: ForecastOptimizeHintsRequest) -> Dict[str, 
 
     Runs the search of forecast_tune_optuna on each timeframe. Errors are shown
     relative to the simplest forecast (the price stays where it is), because prices
-    move further on longer timeframes. `recommendation` names the best timeframe,
-    method and params, and says whether they beat that forecast.
+    move further on longer timeframes. `recommendation` names a timeframe, method and
+    params only if they beat that forecast.
     """
     return _run_tuning_operation("forecast_optimize_hints", request)
 

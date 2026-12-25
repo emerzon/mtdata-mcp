@@ -51,7 +51,7 @@ def test_better_settings_are_found_although_the_default_ones_fail_once(monkeypat
     _fails_at(monkeypatch, rising(monkeypatch), IN_THE_CHECK[3], only_default=True)
     choice = tune(search_space=RATES)["recommendation"]
     assert (choice["settings"], choice["params"]) == ("tuned", {"rate": 0.001})
-    assert choice["explanation"].startswith("At 9 later test points, the errors of growth were 9")
+    assert "% smaller at 9 later test points than with the default settings" in choice["explanation"]
 
 
 def test_a_test_point_at_which_all_settings_fail_does_not_end_the_search(monkeypatch):
@@ -95,7 +95,8 @@ def test_settings_that_fail_later_on_are_not_recommended(monkeypatch):
 
     monkeypatch.setattr(Growth, "forecast", fails_at_high_prices)
     answer = tune(search_space=RATES, detail="full")
-    assert answer["recommendation"]["explanation"].startswith("Keep the default settings of growth, because no others")
+    explanation = answer["recommendation"]["explanation"]
+    assert explanation.endswith("Keep the default settings of growth, because no others made usable forecasts.")
     failed = row_of(answer, "rate=0.001")
     assert (failed["rank"], failed["verdict"]) == (None, "failed")
     assert failed["error"].endswith("The price is too high.")
@@ -117,7 +118,7 @@ def test_a_method_without_working_settings_does_not_stop_the_others(monkeypatch)
     monkeypatch.setattr(Growth, "needs_a_rate", True)
     monkeypatch.setattr(Growth, "highest_rate", 0.0)
     answer = tune(methods=["growth", "ses"], search_space={"growth": RATES}, steps=10)
-    assert (answer["success"], answer["status"], answer["recommendation"]["method"]) == (True, "partial", "ses")
+    assert (answer["success"], answer["status"], answer["params_per_method"]) == (True, "partial", {"ses": {}})
 
     answer = tune(search_space=RATES, steps=10)
     assert (answer["success"], answer["error_code"]) == (False, "forecast_tuning_no_successful_settings")
