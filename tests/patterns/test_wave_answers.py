@@ -195,7 +195,7 @@ def test_the_swing_size_can_be_chosen(ask):
     usual = ask({"H1": frame}, mode="elliott", timeframe="H1")
     larger = ask({"H1": frame}, mode="elliott", timeframe="H1", config={"swing_atr": 14})
 
-    assert usual["atr"] == larger["atr"] == pytest.approx(atr_of(frame), rel=0.01)
+    assert usual["usual_bar_range"] == larger["usual_bar_range"] == pytest.approx(atr_of(frame), rel=0.01)
     assert (usual["n_patterns"], larger["n_patterns"]) == (2, 0)
 
 
@@ -220,8 +220,8 @@ def test_an_open_harmonic_pattern_measures_its_levels_from_the_last_close(ask):
         "end_price": 130.0,
         "target_price": 149.1,
         "invalidation_price": pytest.approx(130.0 - 130.0 / 134.0 * atr / 2),
-        "target_distance_atr": round((149.1 - 134.0) / atr, 1),
-        "invalidation_distance_atr": round((134.0 - 130.0 + atr / 2) / atr, 1),
+        "target_distance_bar_ranges": round((149.1 - 134.0) / atr, 1),
+        "invalidation_distance_bar_ranges": round((134.0 - 130.0 + atr / 2) / atr, 1),
     }
 
 
@@ -232,7 +232,7 @@ def test_a_finished_harmonic_pattern_has_no_distances_and_follows_the_open_ones(
     assert (wide["end_price"], wide["status"]) == (130.0, "completed")
     assert (small["end_price"], small["status"]) == (136.0, "target reached")
     assert small["end_date"] > wide["end_date"]
-    assert wide["target_distance_atr"] > 0 and small["target_distance_atr"] is None
+    assert wide["target_distance_bar_ranges"] > 0 and small["target_distance_bar_ranges"] is None
 
 
 def test_full_detail_of_a_harmonic_pattern_adds_ratios_zone_and_points(ask):
@@ -289,7 +289,7 @@ def test_a_level_tells_its_distance_and_when_it_was_known(ask):
         "end_date": time_of(frame, 121),  # opens at the low that bar 120 closed at
         "age_bars": 9,
         "level_price": 100.0,
-        "distance_atr": round(8.0 / atr, 1),
+        "distance_bar_ranges": round(8.0 / atr, 1),
         "breakout_date": None,
         "confirmation_date": time_of(frame, 123, closed=True),
     }

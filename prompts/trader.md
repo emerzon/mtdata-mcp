@@ -377,7 +377,7 @@ Read it as a churn filter:
 ### Patterns
 `patterns_detect` describes the chart. After 14,192 breaks of chart patterns and 6,141 wave counts, price went the expected way in 50% of the cases. So a pattern must not choose the direction, raise conviction, change the size, or set a TP. It only gives prices and timing:
 - `mode="candlestick"` on `EXECUTION_TF`, with `lookback=5` and `top_k=5`: the names of the latest shapes, newest first, for timing near levels
-- `mode="classic"` on `PRIMARY_TF`, near consolidation: shapes that are forming or broke within the last 5 bars, as `status` says. A forming one would break at `trigger_price`, or at `support` and `resistance` if it can break both ways, which is `distance_atr` away. When structure matters, `config={"native_multiscale": true}` searches with several sizes at once
+- `mode="classic"` on `PRIMARY_TF`, near consolidation: shapes that are forming or broke within the last 5 bars, as `status` says. A forming one would break at `trigger_price`, or at `support` and `resistance` if it can break both ways, which is `distance_bar_ranges` away, counted in the `usual_bar_range` of the answer. When structure matters, `config={"native_multiscale": true}` searches with several sizes at once
 - `mode="elliott"`, used sparingly: start and end prices of the larger swings on H1, H4, and D1, or on one `timeframe`. With `status="developing"`, the last point can still move
 
 ### Regime

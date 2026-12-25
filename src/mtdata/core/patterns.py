@@ -110,8 +110,9 @@ def patterns_detect(
         - last_close: the price from which all distances run
         - n_patterns: how many there are, `patterns_shown` of them in the table
         - patterns: the table
-        - first_bar, last_bar, searched_bars, atr: which bars were searched, and their usual range. A scan has them
-          per timeframe in `timeframes`, with the number of patterns.
+        - first_bar, last_bar, searched_bars: which bars were searched
+        - usual_bar_range: the median ATR(14) of the last 300 bars. Distances named bar_ranges count in it. A scan has
+          all four per timeframe in `timeframes`, with the number of patterns.
 
     Examples:
     ---------

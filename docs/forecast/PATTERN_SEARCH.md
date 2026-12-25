@@ -38,14 +38,14 @@ Every mode answers with the same kind of table, the latest pattern first:
 ```
 last_close: 1.12256
 n_patterns: 3
-patterns[3]{name,direction,status,start_date,end_date,age_bars,trigger_price,support,distance_atr,target_price,invalidation_price}:
+patterns[3]{name,direction,status,start_date,end_date,age_bars,trigger_price,support,distance_bar_ranges,target_price,invalidation_price}:
   Ascending Support Line,bearish,broke down 2 bars ago,"2026-10-14T15:00Z","2026-10-19T07:00Z",29,null,1.12175,0.7,null,null
   Double Bottom,bullish,forming,"2026-10-18T21:00Z","2026-10-19T07:00Z",29,1.12347,null,0.8,1.12887,1.11748
   Head and Shoulders,bearish,forming,"2026-10-15T02:00Z","2026-10-19T04:00Z",32,1.11714,null,4.5,1.10853,1.12407
 first_bar: "2026-10-12T07:00Z"
 last_bar: "2026-10-20T12:00Z"
 searched_bars: 150
-atr: 0.00119
+usual_bar_range: 0.00119
 ```
 
 | Field | Meaning |
@@ -57,9 +57,9 @@ atr: 0.00119
 | `status` | What became of the pattern so far. The section of each mode explains the words. |
 | `start_date`, `end_date` | When the first and the last bar of the pattern opened. All times are UTC. |
 | `age_bars` | Bars since the last one. 0 is the latest closed bar. |
-| `distance_atr` | How far the price is from the one that matters, in average bar ranges ([ATR](../GLOSSARY.md#atr-average-true-range)). 1 is as far as an average bar reaches from its low to its high. |
+| `distance_bar_ranges` | How far the price is from the one that matters, counted in `usual_bar_range`. 1 is as far as a usual bar reaches from its low to its high. |
 | `first_bar`, `last_bar`, `searched_bars` | The bars whose patterns are listed |
-| `atr` | The average bar range as a price, from the latest 300 bars |
+| `usual_bar_range` | The usual range of a bar as a price: the median [ATR(14)](../GLOSSARY.md#atr-average-true-range) of the latest 300 bars. The `atr` of [`support_resistance_levels`](../LEVELS.md) is that of the last bars, which can be half or twice as much. On this page, ATR always means the usual one |
 
 `null` means that a column has nothing to say about this pattern. The answer counts closed bars only, and all prices
 are real ones.
@@ -92,7 +92,7 @@ This searches M30, H1, H4, D1 and W1 with every mode. The table then names mode 
 shows the first three of each mode, so the answer stays on one page. Four of its rows:
 
 ```
-patterns[19]{mode,timeframe,name,direction,status,start_date,end_date,age_bars,start_price,end_price,level_price,trigger_price,distance_atr,target_price,invalidation_price}:
+patterns[19]{mode,timeframe,name,direction,status,start_date,end_date,age_bars,start_price,end_price,level_price,trigger_price,distance_bar_ranges,target_price,invalidation_price}:
   candlestick,H1,HARAMI,bullish,null,"2026-12-22T12:00Z","2026-12-22T13:00Z",0,null,1.06953,null,null,null,null,null
   fractal,H1,resistance,null,active,null,"2026-12-22T10:00Z",3,null,null,1.07196,null,1.7,null,null
   classic,M30,Double Top,bearish,forming,"2026-12-21T14:30Z","2026-12-22T10:00Z",8,null,null,null,1.06748,3.3,1.063,1.07234
@@ -102,7 +102,7 @@ patterns[19]{mode,timeframe,name,direction,status,start_date,end_date,age_bars,s
 A second table counts the patterns of each timeframe:
 
 ```
-timeframes[5]{timeframe,candlestick,classic,harmonic,elliott,fractal,first_bar,last_bar,searched_bars,atr}:
+timeframes[5]{timeframe,candlestick,classic,harmonic,elliott,fractal,first_bar,last_bar,searched_bars,usual_bar_range}:
   M30,158,3,0,1,9,"2026-12-17T11:30Z","2026-12-22T14:00Z",150,0.000762
   H1,156,1,2,2,11,"2026-12-14T08:00Z","2026-12-22T13:00Z",150,0.00114
   ...
@@ -186,7 +186,7 @@ shoulders would be.
 | `end_date` | The last turning point. The pattern itself goes on until it breaks. |
 | `trigger_price` | The price that has to give way. Of a double top it is the low between the two tops. A close more than half an ATR beyond it completes the pattern. |
 | `support`, `resistance` | Channels, rectangles and single lines can break either way, so they have the prices of their lines instead: at the latest bar, or at the bar that broke them |
-| `distance_atr` | From the last close to the trigger or to the nearest line |
+| `distance_bar_ranges` | From the last close to the trigger or to the nearest line |
 | `target_price` | As far beyond the trigger as the pattern is high, or as the first move of a flag is long. Chart books call it the measured move. |
 | `invalidation_price` | Here the shape is void. That is half an ATR beyond the tops, the right shoulder, the turn of a rounding or the line on the other side. The handle of a cup may give back half of the cup. |
 
@@ -276,7 +276,7 @@ mtdata-cli patterns_detect EURUSD --mode harmonic
 Open patterns come first, then the finished ones, each latest first:
 
 ```
-patterns[2]{name,direction,status,start_date,end_date,age_bars,end_price,target_price,target_distance_atr,invalidation_price,invalidation_distance_atr}:
+patterns[2]{name,direction,status,start_date,end_date,age_bars,end_price,target_price,target_distance_bar_ranges,invalidation_price,invalidation_distance_bar_ranges}:
   ABCD,bearish,unconfirmed,"2026-10-29T13:00Z","2026-11-02T09:00Z",1,1.1237,1.11986,0.4,1.12428,3.5
   Shark,bearish,target reached,"2026-10-26T02:00Z","2026-10-30T01:00Z",32,1.12147,1.11727,null,1.12324,null
 ```
@@ -287,7 +287,7 @@ patterns[2]{name,direction,status,start_date,end_date,age_bars,end_price,target_
 | `end_price` | Price of the last point. Only later bars prove that it was the extreme, so nobody can trade there. |
 | `target_price` | Here the price has taken back 38.2% of the last leg |
 | `invalidation_price` | Half an ATR beyond the pattern. Here the shape is void. |
-| `target_distance_atr`, `invalidation_distance_atr` | How far both prices are from the last close, in ATR |
+| `target_distance_bar_ranges`, `invalidation_distance_bar_ranges` | How far both prices are from the last close, in `usual_bar_range` |
 
 | Status | Meaning |
 |--------|---------|
@@ -383,7 +383,7 @@ The rows show the levels above the price and then those below it, nearest first,
 those that broke within the last five bars:
 
 ```
-patterns[6]{name,status,end_date,age_bars,level_price,distance_atr}:
+patterns[6]{name,status,end_date,age_bars,level_price,distance_bar_ranges}:
   resistance,active,"2026-12-21T14:00Z",23,1.07184,2
   resistance,active,"2026-12-22T10:00Z",3,1.07196,2.1
   resistance,active,"2026-12-18T10:00Z",51,1.0728,2.9
@@ -397,7 +397,7 @@ patterns[6]{name,status,end_date,age_bars,level_price,distance_atr}:
 | `name` | `resistance` is a high above the price, `support` a low below it |
 | `status` | `active` until a bar closes beyond the level, then for example `broke up 2 bars ago` |
 | `end_date` | The bar that made the high or low. Nobody could know the level before two more bars had closed. |
-| `level_price`, `distance_atr` | The level, and how far it is from the last close |
+| `level_price`, `distance_bar_ranges` | The level, and how far it is from the last close |
 
 `--top-k` is the number of levels on each side of the price, and of recent breaks. Highs and lows from before the last
 150 bars are not listed. If older ones matter to you, look further back, for example with `--lookback 1000`.

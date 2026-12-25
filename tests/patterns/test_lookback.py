@@ -21,7 +21,7 @@ def test_the_same_chart_has_the_same_patterns_whatever_the_lookback(market, mode
 
     for lookback in (100, 150, 300, 700):
         short = market.detect(mode=mode, timeframe="H1", lookback=lookback, detail="full", include_completed=True)
-        assert short["atr"] == long["atr"]
+        assert short["usual_bar_range"] == long["usual_bar_range"]
         assert short["patterns"] == [row for row in long["patterns"] if is_since(row, short["first_bar"])]
     assert 0 < short["n_patterns"] < long["n_patterns"]
 

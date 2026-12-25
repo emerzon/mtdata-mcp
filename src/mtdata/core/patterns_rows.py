@@ -28,8 +28,9 @@ Row = Dict[str, Any]
 # more keys, which only sort and choose them.
 COLUMNS = (
     "mode", "timeframe", "name", "direction", "status", "start_date", "end_date", "age_bars", "start_price", "end_price",
-    "level_price", "trigger_price", "support", "resistance", "distance_atr", "target_price", "target_distance_atr",
-    "invalidation_price", "invalidation_distance_atr", "source_engines", "native_scale_factors", "volume_profile_level",
+    "level_price", "trigger_price", "support", "resistance", "distance_bar_ranges", "target_price",
+    "target_distance_bar_ranges", "invalidation_price", "invalidation_distance_bar_ranges", "source_engines",
+    "native_scale_factors", "volume_profile_level",
 )
 FULL_DETAIL_COLUMNS = (
     "breakout_date", "confirmation_date", "target_price_2", "zone_low", "zone_high", "ratios", "expected_ratios", "points",
@@ -54,7 +55,7 @@ class _Bars:
         return None if value is None else round(float(value), 8 if self._digits is None else self._digits)
 
     def distance(self, price: float) -> Optional[float]:
-        """From the newest price, in ATR."""
+        """From the newest price, in usual bar ranges."""
         return round(abs(price - self._newest_price) / self.atr, 1) if self.atr else None
 
     def age(self, index: int) -> int:
@@ -115,8 +116,8 @@ def candlestick_rows(df: pd.DataFrame, names: Sequence[str]) -> List[Row]:
 
 
 def chart_rows(df: pd.DataFrame, config: ClassicDetectorConfig, price: Optional[float] = None) -> List[Row]:
-    """One row per chart pattern. ``distance_atr`` runs from the last close or a newer ``price`` to the price whose
-    break matters: the trigger or the nearest line."""
+    """One row per chart pattern. ``distance_bar_ranges`` runs from the last close or a newer ``price`` to the price
+    whose break matters: the trigger or the nearest line."""
     bars = _Bars(df, price)
     rows = []
     for pattern in detect_classic_patterns(df, config, price, bars.first):
@@ -139,7 +140,7 @@ def chart_rows(df: pd.DataFrame, config: ClassicDetectorConfig, price: Optional[
             "trigger_price": bars.price(pattern.trigger_price),
             "support": bars.price(pattern.support),
             "resistance": bars.price(pattern.resistance),
-            "distance_atr": distance,
+            "distance_bar_ranges": distance,
             "target_price": bars.price(pattern.target_price),
             "invalidation_price": bars.price(pattern.invalidation_price),
             "breakout_date": bars.closed(broken),
@@ -192,9 +193,9 @@ def harmonic_rows(df: pd.DataFrame, config: HarmonicDetectorConfig, price: Optio
             **bars.span(first.index, last.index),
             "end_price": bars.price(last.price),
             "target_price": bars.price(target),
-            "target_distance_atr": None if finished else bars.distance(target),
+            "target_distance_bar_ranges": None if finished else bars.distance(target),
             "invalidation_price": bars.price(pattern.invalidation_price),
-            "invalidation_distance_atr": None if finished else bars.distance(pattern.invalidation_price),
+            "invalidation_distance_bar_ranges": None if finished else bars.distance(pattern.invalidation_price),
             "confirmation_date": bars.closed(last.confirmed_at),
             "target_price_2": bars.price(second_target),
             "zone_low": bars.price(pattern.zone[0]),
@@ -223,7 +224,7 @@ def fractal_rows(df: pd.DataFrame, config: FractalDetectorConfig, price: Optiona
             "end_date": bars.opened(level.index),
             "age_bars": bars.age(level.index),
             "level_price": bars.price(level.price),
-            "distance_atr": bars.distance(level.price),
+            "distance_bar_ranges": bars.distance(level.price),
             "breakout_date": bars.closed(broken),
             "confirmation_date": bars.closed(level.confirmed_at),
             **bars.order(event, hidden=broken is not None and bars.is_old(broken)),
@@ -278,11 +279,14 @@ def table(rows: List[Row], *, full: bool, without: Collection[str] = ()) -> List
 
 
 def window(df: pd.DataFrame) -> Row:
-    """The bars whose patterns are listed, and their usual range, in which all distances count."""
+    """The bars whose patterns are listed, and the usual range of a bar, in which all distances count.
+
+    It is not called ATR, because the ATR(14) of the level tools and of the indicator is that of the last bars.
+    """
     bars = _Bars(df)
     return {
         "first_bar": bars.opened(bars.first),
         "last_bar": bars.opened(len(df) - 1),
         "searched_bars": len(df) - bars.first,
-        "atr": float(f"{bars.atr:.3g}"),
+        "usual_bar_range": float(f"{bars.atr:.3g}"),
     }
