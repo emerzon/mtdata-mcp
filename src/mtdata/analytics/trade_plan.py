@@ -26,10 +26,12 @@ from ..utils.coercion import round_significant
 # level one typical move away was reached first in 26% (exact odds: 27%), one 1.5 moves away in 12% (10%), one 2 moves
 # away in 5% (3%), and one 3 moves away in 1.4% (0.1%).
 _EXACT_UP_TO = 1.5
+# Where prices move in jumps, they are too low for near exits as well: below 1% for 58 levels, of which 12 were reached.
+_SMALLEST_EXACT = 0.01
 # Share of past periods in which the price came this many typical moves far in one direction. Counted in the earlier half
 # of 84,497 periods of 1 to 48 bars on 14 markets from M1 to D1. In the later half, it differed by 0.4 points at most.
-_DISTANCES = (0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0)
-_REACHED = (0.76, 0.56, 0.39, 0.27, 0.18, 0.12, 0.054, 0.027, 0.013, 0.005)
+_DISTANCES = (0.0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0, 4.0)
+_REACHED = (1.0, 0.76, 0.56, 0.39, 0.27, 0.18, 0.12, 0.054, 0.027, 0.013, 0.005)
 
 
 @dataclass(frozen=True)
@@ -87,15 +89,15 @@ class SidePlan:
         result = self.outlook.model.score(self.take_profit, self.stop_loss, **self.costs.trade)
         needed = {"breakeven_win_rate": round(float(result.metrics()["breakeven_win_rate"][0]), 3)}
         target, stop = (self.outlook.distance(level, start) for level in (self.take_profit, self.stop_loss))
-        if max(target, stop) > _EXACT_UP_TO:
-            return {**needed, "odds": (
-                f"In past periods of this length, the price came as far as the target ({target:.1f} typical moves) in "
-                f"{_reached(target)} of all cases, and as far as the stop ({stop:.1f}) in {_reached(stop)}."
-            )}
         first = {
             name: round_significant(float(chance[0]), 2)
             for name, chance in (("prob_tp_first", result.prob_tp), ("prob_sl_first", result.prob_sl))
         }
+        if max(target, stop) > _EXACT_UP_TO or min(first.values()) < _SMALLEST_EXACT:
+            return {**needed, "odds": (
+                f"In past periods of this length, the price came as far as the target ({target:.1f} typical moves) in "
+                f"{_reached(target)} of all cases, and as far as the stop ({stop:.1f}) in {_reached(stop)}."
+            )}
         return {**needed, **first, "prob_no_hit": round(max(0.0, 1.0 - sum(first.values())), 2)}
 
 

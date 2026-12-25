@@ -138,8 +138,8 @@ one minute to one day:
 | 3 typical moves | 0.1% | 1.4% |
 
 Prices make large moves more often than the calculation expects. So the odds are given as numbers
-up to 1.5 typical moves. If an exit is further away, the answer says in `odds` how often past
-prices came that far instead.
+only up to 1.5 typical moves, and never below 1%. For all other exits, the answer says in `odds` how
+often past prices came that far instead.
 
 They know no trend, and so they are the same for both sides. `forecast_barrier_prob` shows what a
 trend would change ([Barriers](BARRIER_FUNCTIONS.md)).

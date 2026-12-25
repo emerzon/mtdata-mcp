@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import replace
+from typing import Optional
 
 import numpy as np
 import pandas as pd
@@ -20,9 +21,12 @@ def _bars(count: int = 2_500, move: float = MOVE) -> pd.DataFrame:
     return pd.DataFrame({"time": 1_704_067_200 + 3_600.0 * np.arange(count), "close": closes})
 
 
-def _plan(target: float, stop: float, *, spread: float = 0.0, fees: float = 0.0, long: bool = True) -> SidePlan:
+def _plan(
+    target: float, stop: float, *, spread: float = 0.0, fees: float = 0.0, long: bool = True,
+    bars: Optional[pd.DataFrame] = None,
+) -> SidePlan:
     """Exits and spread in typical moves, fees in percent of the price."""
-    outlook = Outlook.from_bars(_bars(), "BTCUSD", "H1", 12)
+    outlook = Outlook.from_bars(_bars() if bars is None else bars, "BTCUSD", "H1", 12)
     move, sign = outlook.typical_move, 1 if long else -1
     entry = 100.0
     costs = replace(quoted_costs(entry, entry * (1 - sign * spread * move), "live_quote"), commission=fees)
@@ -79,7 +83,7 @@ def test_an_exit_inside_the_spread_has_no_odds():
 @pytest.mark.parametrize("target, stop, target_text, stop_text", [
     (2.0, 1.0, "(2.0 typical moves) in about 5%", "(1.0) in about 27%"),
     (1.0, 3.0, "(1.0 typical moves) in about 27%", "(3.0) in about 1%"),
-    (0.1, 9.0, "(0.1 typical moves) in about 76%", "(9.2) in less than 1%"),
+    (0.1, 9.0, "(0.1 typical moves) in about 90%", "(9.2) in less than 1%"),
 ])
 def test_far_exits_get_a_sentence_instead_of_numbers(target, stop, target_text, stop_text):
     odds = _plan(target, stop).odds()
@@ -87,6 +91,17 @@ def test_far_exits_get_a_sentence_instead_of_numbers(target, stop, target_text, 
     assert not any(name.startswith("prob_") for name in odds)
     assert target_text in odds["odds"] and stop_text in odds["odds"]
     assert odds["breakeven_win_rate"] == pytest.approx(stop / (stop + target), abs=0.02)
+
+
+def test_near_exits_are_not_out_of_reach_of_a_price_that_moves_in_jumps():
+    """The exact odds count on many small moves instead, and said 0.00000002."""
+    moves = np.where(np.arange(2_500) % 50, 0.0, 0.01) * np.random.default_rng(3).choice([-1, 1], 2_500)
+    bars = _bars().assign(close=100.0 * np.exp(np.cumsum(moves)))
+
+    odds = _plan(1.0, 1.0, bars=bars).odds()
+
+    assert "prob_tp_first" not in odds
+    assert "(1.0 typical moves) in about 27%" in odds["odds"]
 
 
 @pytest.mark.parametrize("bars, reason", [
