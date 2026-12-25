@@ -30,6 +30,7 @@ from mtdata.utils.quote import positive_quote_value
 from mtdata.utils.time import format_datetime_utc, parse_iso_utc
 
 _FORECAST_DIRECTION_MIN_THRESHOLD_PCT = 0.05
+# Lists of the engine, one value per bar. The answer has them as rows instead.
 _FORECAST_PARALLEL_SERIES_KEYS = (
     "forecast_epoch",
     "forecast_time",
@@ -50,6 +51,8 @@ _FORECAST_PARALLEL_SERIES_KEYS = (
     "lower",
     "upper",
 )
+
+
 def _format_forecast_time_utc(value: Any) -> Any:
     if value in (None, "") or isinstance(value, bool):
         return value
@@ -565,9 +568,8 @@ _FORECAST_FIRST = (
     "last_observation_time", "last_price", "last_target", "forecast", "forecast_vs_last_price",
     "ci_status", "ci_alpha", "interval_method",
 )
-# Shown only with full detail: other forms of the rows, and fixed texts about the format.
+# Shown only with full detail: technical details, and fixed texts about the format.
 _FORECAST_FULL_ONLY = frozenset({
-    *_FORECAST_PARALLEL_SERIES_KEYS,
     "base_col", "bar_timestamp_basis", "ci", "ci_available", "data_as_of", "diagnostics", "fit_diagnostics",
     "forecast_anchor", "forecast_from", "forecast_start_epoch", "forecast_start_gap_bars", "forecast_start_gap_note",
     "forecast_start_time", "forecast_step_seconds", "forecast_time_semantics", "forecast_value_semantics",
@@ -680,7 +682,7 @@ def _apply_forecast_generate_detail(
     payload.setdefault("success", True)
 
     order = [key for key in _FORECAST_FIRST if key in payload]
-    order += [key for key in payload if key not in _FORECAST_FIRST and key != "warnings"]
+    order += [key for key in payload if key not in (*_FORECAST_FIRST, *_FORECAST_PARALLEL_SERIES_KEYS, "warnings")]
     answer = {key: payload[key] for key in [*order, "warnings"] if payload.get(key) not in (None, "", [], {})}
     detail = _requested_detail_label(getattr(request, "detail", "compact"))
     if detail == "full":

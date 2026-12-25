@@ -61,9 +61,6 @@ def test_return_forecast_explains_per_bar_and_cumulative_log_returns(detail, dig
         assert [row["price"] for row in rows] == [round(value, digits) for value in prices]
         assert [row["lower_return"] for row in rows] == lower
         assert [row["upper_return"] for row in rows] == upper
-    if detail == "full":
-        assert result["lower"] == result["lower_return"] == lower
-        assert result["upper"] == result["upper_return"] == upper
     assert payload["lower"] == lower
     assert payload["forecast_price"] == prices.tolist()
 
@@ -76,14 +73,15 @@ def test_price_interval_aliases_still_use_price_precision(digits):
         {
             "quantity": "price",
             "digits": digits,
+            "forecast_price": [100.0],
             "lower_price": lower,
             "upper_price": upper,
             "lower": lower,
             "upper": upper,
             "ci_status": "available",
         },
-        ForecastGenerateRequest(symbol="TEST", quantity="price", detail="full"),
+        ForecastGenerateRequest(symbol="TEST", quantity="price", horizon=1, detail="full"),
     )
-    assert result["lower"] == result["lower_price"] == [round(lower[0], digits)]
-    assert result["upper"] == result["upper_price"] == [round(upper[0], digits)]
+    assert result["forecast"][0]["lower_price"] == round(lower[0], digits)
+    assert result["forecast"][0]["upper_price"] == round(upper[0], digits)
     assert "return_unit" not in result

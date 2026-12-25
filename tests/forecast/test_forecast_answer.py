@@ -73,13 +73,19 @@ def test_standard_detail_says_how_the_forecast_was_made():
     assert not {"forecast_price", "forecast_epoch", "diagnostics", "series"} & set(answer)
 
 
-def test_full_detail_adds_the_same_values_as_lists():
-    answer = _answer(detail="full")
-    assert answer["forecast_price"] == [1.05, 1.0501, 1.0502]
-    assert answer["forecast_epoch"] == ENGINE["forecast_epoch"]
-    assert answer["forecast"] == _answer()["forecast"]
-    assert answer["row_key"] == "forecast"
-    assert "series" not in answer
+@pytest.mark.parametrize("found", [
+    {}, {"range_check": {"inside_pct": 91.2, "width_factor": 0.97}}, {"best_matches": [{"similarity": 0.8}]},
+    {"ensemble": {"weights": {"naive": 1.0}}}, {"warnings": ["Something is odd."]},
+])
+def test_full_detail_has_every_field_of_the_short_answer_and_repeats_no_row(found):
+    short, full = _answer(**found), _answer(detail="full", **found)
+    assert full["data_window"]["history_bars_used"] == short.pop("history_bars_used")
+    assert short.pop("forecast_vs_last_price").items() <= full["forecast_vs_last_price"].items()
+    assert short.items() <= full.items()
+    assert full["row_key"] == "forecast"
+    # The engine has one list per column of the rows.
+    lists = {"forecast_time", "forecast_epoch", "forecast_bar_states", "forecast_price", "lower_price", "upper_price", "series"}
+    assert not lists & set(full)
 
 
 def test_the_summary_has_the_two_ends_instead_of_all_bars():

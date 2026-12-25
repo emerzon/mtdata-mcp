@@ -1579,7 +1579,7 @@ def test_forecast_list_methods_theta_supports_ci_from_interval_resolver(monkeypa
     assert by_full["drift"]["supports_ci"] is False
 
 
-def test_forecast_generate_full_retains_interval_series(monkeypatch):
+def test_forecast_generate_full_has_the_range_in_its_rows(monkeypatch):
     raw = _unwrap(cf.forecast_generate)
     monkeypatch.setattr(
         cf,
@@ -1609,9 +1609,7 @@ def test_forecast_generate_full_retains_interval_series(monkeypatch):
         )
     )
 
-    assert out["lower_price"] == [99.0, 99.5]
-    assert out["upper_price"] == [101.0, 102.5]
-    assert out["forecast"][0]["lower_price"] == 99.0
+    assert [(row["lower_price"], row["upper_price"]) for row in out["forecast"]] == [(99.0, 101.0), (99.5, 102.5)]
 
 
 def test_forecast_list_library_models_derives_pretrained_models_from_capabilities(monkeypatch):

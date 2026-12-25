@@ -39,7 +39,7 @@ history_bars_used: 1000
 
 The short answer has what you need to use the forecast. `--detail standard` adds how it was
 made: settings of the method, the history window and the state of the last bar. `full` adds all
-technical details and the same values as lists, and `summary` shows only the first and the last bar.
+technical details, and `summary` shows only the first and the last bar.
 
 Forecast row `time` is the target bar's **open timestamp**, while `value` is
 the predicted **bar close** and `lower_price` / `upper_price` its 90% range. `bar_state` is `forming` when that target bar is
@@ -113,7 +113,7 @@ request fails and says so.
 
 | Parameter | Default | Description |
 |-----------|---------|-------------|
-| `--detail` | `compact` | `compact`: forecast, range and direction. `standard`: also how it was made. `full`: also the raw series. `summary`: only the first and last bar |
+| `--detail` | `compact` | `compact`: forecast, range and direction. `standard`: also how it was made. `full`: also all technical details. `summary`: only the first and last bar |
 
 ### Uncertainty
 | Parameter | Default | Description |
@@ -147,7 +147,7 @@ stored model in `model_info`, with the time of the last bar that it learned from
 
 `forecast_generate` can model different target quantities:
 
-- `price` (default): forecasts the future **close price** (output includes `forecast_price`).
+- `price` (default): forecasts the future **close price**.
 - `return`: forecasts **per-bar log returns** (`ln(close_t / close_{t-1})`). Output identifies `return_unit=log_return` and includes a reconstructed price path when possible. Convert one bar to a simple return with `expm1(return)`; convert the full horizon with `expm1(sum(returns))`. For example, a log return of `0.1` is a simple return of about **10.517%**, not 10%.
 - `volatility`: forecasts **how far the price may move**, like [`forecast_volatility_estimate`](VOLATILITY.md). It takes the methods and `--params` of that tool. The default is `adaptive`.
 
@@ -380,7 +380,6 @@ skill: forecasts of volume and of the size of bars got a few percent better with
 | `forecast_vs_last_price` | `horizon_delta_pct` is the change until the last bar in percent. `direction` is `bullish` or `bearish` only if the range confirms it, otherwise `neutral` or a `point_estimate_direction` with the reason for the doubt |
 | `trust_level`, `trust_blockers` | Shown if something speaks against using the forecast: too little history, old data, or no range |
 | `params_used`, `data_window` | Settings of the method and history window, with `--detail standard` |
-| `forecast_price`, `lower_price`, … | The same values as lists, with `--detail full` |
 
 ---
 
