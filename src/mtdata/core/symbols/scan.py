@@ -658,6 +658,7 @@ def _read_catalog() -> tuple[Any, Optional[List[Any]]]:
         symbols = gateway.symbols_get()
     return gateway, None if symbols is None else list(symbols)
 
+
 # --- symbols_top_markets
 
 # The leaderboards of rank_by=all.
