@@ -149,8 +149,8 @@ def volatility_rates_cache() -> Iterator[None]:
 def loaded_volatility_bars(symbol: str, frames: Mapping[str, pd.DataFrame]) -> Iterator[None]:
     """Let forecasts as of a past time use bars that are already loaded, by timeframe.
 
-    Repeated forecasts spend nearly all of their time on loading the same bars. A
-    forecast that needs earlier bars than these still loads its own.
+    Repeated forecasts spend nearly all of their time on loading the same bars. A forecast that needs earlier bars than
+    these still loads its own, unless the attribute ``no_older_bars`` says that MT5 has none.
     """
     token = _LOADED_BARS.set({(symbol, timeframe): frame for timeframe, frame in frames.items()})
     try:
@@ -160,15 +160,15 @@ def loaded_volatility_bars(symbol: str, frames: Mapping[str, pd.DataFrame]) -> I
 
 
 def _loaded_bars_until(symbol: str, timeframe: str, as_of: str, count: int) -> Optional[pd.DataFrame]:
-    """The newest ``count`` loaded bars that had closed by then, or None if fewer are loaded."""
+    """The newest ``count`` loaded bars that had closed by then, or None if MT5 may have more than are loaded."""
     frame = (_LOADED_BARS.get() or {}).get((symbol, timeframe))
     parsed = None if frame is None else _parse_fetch_datetime_arg(as_of, timeframe=timeframe, end_bound=True)[0]
     if frame is None or parsed is None:
         return None
     closed = closed_bar_count(frame["time"], timeframe, bar_completion_cutoff(as_of, parsed).timestamp())
-    if closed < count:
+    if closed < count and not frame.attrs.get("no_older_bars"):
         return None
-    bars = frame.iloc[closed - count:closed].reset_index(drop=True)
+    bars = frame.iloc[max(0, closed - count):closed].reset_index(drop=True)
     bars.attrs = {key: value for key, value in frame.attrs.items() if key == "warnings"}
     return bars
 

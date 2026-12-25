@@ -261,12 +261,15 @@ def _load_history(setup: BacktestSetup, training: int) -> History:
     try:
         if setup.anchors is not None:
             count, end = _span_of_anchors(setup, setup.anchors[1])
-            bars, first = fetch(min(count + training, MAX_HISTORY_BARS), end=end), 0
+            wanted = min(count + training, MAX_HISTORY_BARS)
+            bars, first = fetch(wanted, end=end), 0
             if count > len(bars) >= MAX_HISTORY_BARS and bars["time"].iloc[0] > min(setup.anchors[1]):
                 raise too_many_bars("The period from the first to the last test point has")
+            _note_the_start(bars, len(bars) < wanted)
         else:
             count = ((setup.steps or setup.default_steps) - 1) * (setup.spacing or horizon) + horizon
             bars, first = history_with_warmup(fetch, count, training, start=setup.start, end=setup.end)
+            _note_the_start(bars, first < training)
     except (NoHistory, RuntimeError) as exc:
         raise BacktestRefused({"error": str(exc), "error_code": "history_unavailable"}) from exc
 
@@ -282,6 +285,14 @@ def _load_history(setup: BacktestSetup, training: int) -> History:
             spacing=setup.spacing, default_steps=setup.default_steps, fill=setup.start is not None,
         )
     return History(bars, anchors, spacing, horizon, setup.timeframe)
+
+
+def _note_the_start(bars: pd.DataFrame, fewer: bool) -> None:
+    """Remember if MT5 returned fewer bars than wanted, so that no forecast asks for them again.
+
+    A warning can mean that MT5 is still loading bars.
+    """
+    bars.attrs["no_older_bars"] = fewer and not bars.attrs.get("warnings")
 
 
 def _span_of_anchors(setup: BacktestSetup, epochs: List[float]) -> Tuple[int, Optional[str]]:
@@ -477,6 +488,7 @@ def _volatility_frames(setup: BacktestSetup, history: History, needed: Mapping[s
             frames[timeframe] = _fetch_history(setup.symbol, timeframe, count, end=format_epoch_utc(last))
         except (NoHistory, RuntimeError):
             continue  # every forecast then loads its own bars and reports what is wrong
+        _note_the_start(frames[timeframe], len(frames[timeframe]) < count)
     return frames
 
 

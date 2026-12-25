@@ -2,6 +2,7 @@
 
 import math
 from datetime import datetime, timedelta
+from functools import partial
 from unittest.mock import patch
 
 import numpy as np
@@ -79,6 +80,37 @@ def test_bars_are_loaded_once_and_give_the_same_forecasts(monkeypatch):
             )
             assert row["forecast_sigma"] == alone["volatility_horizon"]
             assert row["training_bars_used"] == alone["data_window"]["bars_used"]
+
+
+@pytest.mark.parametrize("window", [{}, {"end": at(1_300)}, {"start": at(900)}, {"anchors": [at(850), at(900)]}])
+def test_a_short_history_is_loaded_once_too(monkeypatch, window):
+    """If the broker has fewer bars than a method would like, each forecast once asked for them again."""
+    market = hourly(monkeypatch, 1_400)
+    settings = {} if "anchors" in window else {"steps": 4}
+    answer = market.test(quantity="volatility", methods=["ewma", "parkinson"], detail="full", **settings, **window)
+    assert answer["status"] == "complete"
+    # A start needs one request for its period, and one for the bars before it.
+    assert len(market.requests) == (2 if "start" in window else 1)
+    for method in ("ewma", "parkinson"):
+        for row in answer["results"][method]["details"]:
+            alone = volatility.forecast_volatility(
+                "TEST", "H1", 12, method=method, as_of=_after(row["anchor"], hours=1).isoformat(), detail="full",
+            )
+            assert row["forecast_sigma"] == alone["volatility_horizon"]
+
+
+def test_bars_that_mt5_is_still_loading_are_asked_for_again(monkeypatch):
+    market = hourly(monkeypatch, 1_400)
+    monkeypatch.setattr(backtest_engine, "_fetch_history", partial(_still_loading, market.fetch))
+    answer = market.test(quantity="volatility", methods=["ewma"], steps=3)
+    assert answer["status"] == "complete"
+    assert len(market.requests) > 3
+
+
+def _still_loading(fetch, *args, **bounds):
+    bars = fetch(*args, **bounds)
+    bars.attrs["warnings"] = ["The newest bars are still missing."]
+    return bars
 
 
 def test_daily_forecasts_of_har_rv_need_few_enough_bars(monkeypatch):
