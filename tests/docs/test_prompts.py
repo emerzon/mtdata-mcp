@@ -258,7 +258,7 @@ def test_every_prompt_has_the_risk_limits_of_the_playbook(name):
 
 
 def test_trader_knows_the_answer_if_the_smallest_lot_risks_too_much():
-    """The answer advises to risk more, or to accept that lot. trader.md spoke of a volume of 0, which it does not have."""
+    """The answer also tells how to risk more. trader.md spoke of a volume of 0, which it does not have."""
     size = next(arguments for _, arguments in calls_in("trader") if "sizing" in arguments)
     answer = answer_to("trade_risk_analyze", {**size, "stop_loss": 0.9})
     assert answer["success"] is False and "suggested_volume" not in fields_of(answer)

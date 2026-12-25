@@ -1082,6 +1082,8 @@ def test_trade_risk_analyze_blocks_min_volume_risk_overshoot_by_default(
     assert (out["success"], out["candidate_valid"], out["candidate_status"]) == (False, False, "blocked")
     assert (out["error_code"], out["geometry_valid"], out["sizing_eligible"]) == ("risk_too_small_for_min_lot", True, False)
     assert out["error"] == "The smallest volume, 0.1 lots, risks 0.2% of the equity, and 0.1% is wanted."
+    # Risking more stood there as an equal choice, also for an agent with a fixed limit.
+    assert out["remediation"].startswith("Skip the trade. Only if you really want to risk that much, ")
     assert "--strict-risk false" in out["remediation"]
 
 

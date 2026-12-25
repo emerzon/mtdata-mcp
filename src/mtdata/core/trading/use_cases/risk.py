@@ -901,7 +901,8 @@ def _size_trade(  # noqa: C901
             if request.strict_risk:
                 return blocked(
                     "risk_too_small_for_min_lot", text,
-                    "Skip the trade, risk more, or accept the smallest volume with --strict-risk false.",
+                    "Skip the trade. Only if you really want to risk that much, ask for a higher risk, or accept the smallest "
+                    "volume with --strict-risk false.",
                     min_viable_volume=smallest, min_viable_risk_currency=round(volume * loss, digits),
                     min_viable_risk_pct=round(risked, 2),
                 )
