@@ -1716,6 +1716,12 @@ def fetch_history_frame(  # noqa: C901
     rows_before_quality = int(len(df))
     df, history_warnings = validate_and_clean_ohlcv_frame(df, epoch_col="time")
     rows_after_quality = int(len(df))
+    if _symbol_category(info or info_before) in ("stocks", "etfs"):
+        # Before the forming bar is left out: on the day of a split, only that one has the new price.
+        attrs = df.attrs
+        df, split_factor, splits = undo_splits(df)
+        df.attrs = {**attrs, "split_factor": split_factor}
+        history_warnings += splits
     newest_bars_missing = diagnostics.get("newest_bars_missing")
     if "late_bars" in diagnostics:
         history_warnings.append(diagnostics["late_bars"])
@@ -1742,11 +1748,6 @@ def fetch_history_frame(  # noqa: C901
     elif oldest_only:
         df = df.iloc[:requested_count]
     df = df.reset_index(drop=True)
-    if _symbol_category(info or info_before) in ("stocks", "etfs"):
-        attrs = df.attrs
-        df, split_factor, splits = undo_splits(df)
-        df.attrs = {**attrs, "split_factor": split_factor}
-        history_warnings += splits
 
     # Retain evidence of rejected bars within the requested observation window.
     # A normal gap in trading hours is not evidence of a dropped observation.

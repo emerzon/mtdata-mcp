@@ -87,6 +87,16 @@ def test_a_period_and_the_bars_before_it_have_the_same_level(market, start):
     assert len([note for note in frame.attrs["warnings"] if "divided by 5" in note]) == 1
 
 
+def test_on_the_day_of_the_split_older_prices_fit_the_quote(market):
+    """The daily bar with the jump is not complete yet, and forecasts would have started from five times the price."""
+    market("TSLA.NAS", "Stocks", 0.2).now = utc("2026-11-16 15:30")
+    frame = fetch_history_frame("TSLA.NAS", "D1", 20)
+    assert frame["close"].iloc[-1] == pytest.approx(100, rel=0.001)
+    assert frame["time"].iloc[-1] < utc("2026-11-15 00:00")
+    note, = frame.attrs["warnings"]
+    assert note.startswith("On 2026-11-16, ") and note.endswith("Older prices are divided by 5 here.")
+
+
 def test_a_moment_before_the_split_does_not_know_it(market):
     market("TSLA.NAS", "Stocks", 0.2)
     frame = fetch_history_frame("TSLA.NAS", "D1", 20, as_of="2026-11-10")
