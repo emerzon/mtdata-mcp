@@ -1484,7 +1484,6 @@ def _compact_microstructure(payload: MutableMapping[str, Any]) -> None:
         for key in (
             "invalid_partial_quote_ticks",
             "locked_quote_ticks",
-            "spread_ticks_excluded",
         ):
             if compact_quality.get(key) == 0:
                 compact_quality.pop(key, None)

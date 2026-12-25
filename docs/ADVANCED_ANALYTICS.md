@@ -12,9 +12,33 @@ You do not need a second data vendor — these read the connected MetaTrader 5 t
 
 ## Tick microstructure
 
-`market_microstructure_analyze` measures spread distributions, quote-update
-intensity, gaps, mid-price volatility, and liquidity-stress windows.
-Its compact spread summary marks one-sided and inverted latest quotes as
+`market_microstructure_analyze` says how wide the spread of a symbol is, how often
+its quotes change, how long they pause, and how much its price moves:
+
+```bash
+mtdata-cli market_microstructure_analyze EURUSD --minutes-back 60 --json
+```
+
+The `spread` in the summary has these numbers, in pips for forex pairs and in
+points for other symbols:
+
+| Field | Meaning |
+|-------|---------|
+| `latest`, `recent_5m_median` | The spread now, and the usual one of the last five minutes. |
+| `window_median`, `window_p95` | Half and 95% of all quotes in the window had this spread or a smaller one. |
+| `window_mean` | The average over all quotes. Busy minutes have many, so this is close to what you pay in busy hours. |
+| `window_mean_by_time` | The average over the time, in which each quote counts for as long as it lasted, but a minute at most. This is what you pay at a random moment. Over a whole day it can be several times as high, because spreads widen when little happens. |
+| `regime` | `wider_than_window` or `tighter_than_window` if the latest spread is at least twice or at most half the median, and at least a point away from it. |
+
+A spread of zero is a normal quote on accounts with raw spreads, so it counts. Quotes
+without a bid or an ask, or with an ask below the bid, are left out;
+`quote_coverage` tells how many are left.
+
+With `--detail standard` you also get `liquidity_events`: up to ten minutes (or pieces
+of `--bucket-seconds`) in which the median spread was at least twice as wide as usual,
+and by a point or more. The list is empty if there were none.
+
+The short summary marks one-sided and inverted latest quotes as
 unsafe rather than treating them as unusually tight execution spreads. For the
 default live window, a non-executable final stream update is reconciled with the
 same current-quote policy used by `market_ticker`. The summary keeps that raw
@@ -30,10 +54,6 @@ The window can be as long as you like: MetaTrader only has to load its newest
 `--max-ticks` ticks (50,000 by default, 200,000 at most). An hour of most symbols
 has far fewer. If a window has more, such as a busy hour of Bitcoin,
 `data_quality.truncated` is true and a warning says since when the numbers count.
-
-```bash
-mtdata-cli market_microstructure_analyze EURUSD --minutes-back 60 --json
-```
 
 The result identifies the feed as `quote_only`, `trade_ticks`, or
 `trade_volume`. Volume-impact metrics are omitted unless the broker supplies

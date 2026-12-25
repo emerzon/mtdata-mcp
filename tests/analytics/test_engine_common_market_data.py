@@ -174,8 +174,8 @@ def test_tick_frame_uses_canonical_bounds_deduplication_and_tail_limit(
             "epoch": 1002.0,
             "bid": 1.2,
             "ask": 1.2,
-            "spread_quality": "one_sided_update",
-            "spread_valid": False,
+            "spread_quality": "two_sided",
+            "spread_valid": True,
         },
         {
             "epoch": 1003.0,

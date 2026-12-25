@@ -456,7 +456,6 @@ def test_compact_portfolio_risk_keeps_unmodeled_proposal_status() -> None:
                     "retained": 900,
                     "invalid_partial_quote_ticks": 0,
                     "locked_quote_ticks": 0,
-                    "spread_ticks_excluded": 0,
                     "truncated": False,
                 },
                 "window": {

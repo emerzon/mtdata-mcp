@@ -439,38 +439,14 @@ def fetch_tick_frame(
         return empty_tick_frame(), truncated
     frame = pd.DataFrame(ticks[-requested_limit:])
     frame["epoch"] = frame["time_msc"] / 1000.0
-
-    flag_values = frame["flags"].astype(np.int64)
-    one_sided_update = ((flag_values & int(TickFlag.BID)) != 0) != ((flag_values & int(TickFlag.ASK)) != 0)
-    two_sided_quote = (frame["bid"] > 0) & (frame["ask"] > frame["bid"])
-    incomplete_one_sided_update = one_sided_update & ~two_sided_quote
-    locked_quote = (frame["bid"] > 0) & (frame["ask"] == frame["bid"])
-    inverted_quote = (
-        (frame["bid"] > 0)
-        & (frame["ask"] > 0)
-        & (frame["ask"] < frame["bid"])
-    )
+    # A tick is a complete snapshot, whichever side its flags name, and a spread of zero is an everyday one.
+    bid, ask = frame["bid"], frame["ask"]
     frame["spread_quality"] = np.select(
-        [incomplete_one_sided_update, locked_quote, inverted_quote],
-        ["one_sided_update", "locked", "inverted"],
-        default="two_sided",
+        [(bid <= 0) | (ask <= 0), ask < bid], ["one_sided", "inverted"], default="two_sided",
     )
-    frame.loc[
-        (frame["bid"] <= 0) | (frame["ask"] <= 0),
-        "spread_quality",
-    ] = "one_sided"
-    frame["spread_valid"] = two_sided_quote
-    frame["spread_sample_eligible"] = two_sided_quote
-    frame["mid"] = np.where(
-        two_sided_quote,
-        frame["bid"] + (frame["ask"] - frame["bid"]) / 2.0,
-        np.nan,
-    )
-    frame["spread"] = np.where(
-        np.isfinite(frame["mid"]),
-        frame["ask"] - frame["bid"],
-        np.nan,
-    )
+    frame["spread_valid"] = frame["spread_quality"] == "two_sided"
+    frame["mid"] = (bid + (ask - bid) / 2.0).where(frame["spread_valid"])
+    frame["spread"] = (ask - bid).where(frame["spread_valid"])
     frame.attrs["resolved_symbol"] = resolved_symbol
     return frame.reset_index(drop=True), truncated
 

@@ -241,22 +241,20 @@ def test_microstructure_distinguishes_trade_volume_from_quote_proxy() -> None:
     assert definitions[
         "mid_log_return_realized_volatility_observed_window"
     ]["annualized"] is False
-    assert all("start" in item and "end" in item for item in result["liquidity_events"])
-    assert all("start_epoch" not in item for item in result["liquidity_events"])
 
 
 def test_microstructure_full_windows_are_chronological_but_events_are_ranked() -> None:
     gateway = FakeGateway()
-    gateway.tick_rows = _ticks(120, real_volume=True)
+    gateway.tick_rows = _ticks(240, real_volume=True)
     for index, row in enumerate(gateway.tick_rows):
-        if index >= 90:
-            row["ask"] = row["bid"] + 0.0005
+        if index >= 180:
+            row["ask"] = row["bid"] + (0.0003 if index < 210 else 0.0005)
 
     result = analyze_microstructure(
         MarketMicrostructureRequest(
             symbol="EURUSD",
             minutes_back=60,
-            bucket_seconds=10,
+            bucket_seconds=30,
             detail="full",
         ),
         gateway,
@@ -265,9 +263,10 @@ def test_microstructure_full_windows_are_chronological_but_events_are_ranked() -
     starts = [row["start_epoch"] for row in result["windows"]]
     assert starts == sorted(starts)
     assert result["windows_order"] == "chronological"
-    assert result["liquidity_events_order"] == "spread_p95_desc_then_ticks_desc"
-    event_spreads = [row["spread_p95"] for row in result["liquidity_events"]]
-    assert event_spreads == sorted(event_spreads, reverse=True)
+    assert result["liquidity_events_order"] == "spread_median_desc"
+    assert [row["spread_median"] for row in result["liquidity_events"]] == pytest.approx([0.0005, 0.0003])
+    assert all("start" in item and "end" in item for item in result["liquidity_events"])
+    assert all("start_epoch" not in item for item in result["liquidity_events"])
     first_window = result["windows"][0]
     first_mids = np.asarray(
         [
@@ -361,9 +360,6 @@ def test_microstructure_compact_output_omits_research_events() -> None:
         "quote_coverage",
         "invalid_partial_quote_ticks",
         "locked_quote_ticks",
-        "executable_spread_ticks",
-        "spread_ticks_excluded",
-        "executable_spread_coverage",
         "latest_raw_update_quality",
         "truncated",
         "retained",
@@ -383,7 +379,7 @@ def test_microstructure_spread_distribution_excludes_non_executable_snapshots() 
         mid = (row["bid"] + row["ask"]) / 2.0
         if index < 30:
             row["bid"] = mid
-            row["ask"] = mid
+            row["ask"] = mid - 0.00001
             row["flags"] = 6
         elif index < 40:
             row["bid"] = mid - 0.000005
@@ -400,8 +396,8 @@ def test_microstructure_spread_distribution_excludes_non_executable_snapshots() 
     )
 
     assert result["summary"]["spread"]["window_median"] == pytest.approx(0.8)
-    assert result["data_quality"]["executable_spread_ticks"] == 30
-    assert result["data_quality"]["spread_ticks_excluded"] == 30
+    assert result["data_quality"]["quote_coverage"] == 0.5
+    assert result["data_quality"]["invalid_partial_quote_ticks"] == 30
 
 
 def test_microstructure_compact_discloses_latest_tail_coverage() -> None:
@@ -669,31 +665,28 @@ def test_microstructure_uses_completed_session_window_when_weekend_is_closed(
     assert any("completed-session" in warning for warning in result["warnings"])
 
 
-def test_tick_frame_marks_locked_quotes_as_unusable() -> None:
+def test_tick_frame_judges_quotes_by_their_prices_whatever_side_was_updated() -> None:
     gateway = FakeGateway()
     gateway.tick_rows = [
         {"time": 1, "bid": 1.1, "ask": 1.1, "flags": 2},
         {"time": 2, "bid": 1.1, "ask": 1.1002, "flags": 2},
-        {"time": 3, "bid": 1.2, "ask": 1.2, "flags": 6},
+        {"time": 3, "bid": 1.2, "ask": 1.1, "flags": 2},
+        {"time": 4, "bid": 1.2, "ask": 0.0, "flags": 6},
     ]
 
     frame, _ = _tick_frame(
         gateway,
         "EURUSD",
         datetime.fromtimestamp(0, tz=timezone.utc),
-        datetime.fromtimestamp(3, tz=timezone.utc),
+        datetime.fromtimestamp(4, tz=timezone.utc),
         100,
     )
 
-    assert bool(frame.iloc[0]["spread_valid"]) is False
-    assert frame.iloc[0]["spread_quality"] == "one_sided_update"
-    assert math.isnan(frame.iloc[0]["mid"])
-    assert math.isnan(frame.iloc[0]["spread"])
-    assert bool(frame.iloc[1]["spread_valid"]) is True
-    assert bool(frame.iloc[1]["spread_sample_eligible"]) is True
-    assert frame.iloc[1]["spread_quality"] == "two_sided"
-    assert frame.iloc[1]["spread"] == pytest.approx(0.0002)
-    assert frame.iloc[2]["spread_quality"] == "locked"
+    assert frame["spread_quality"].tolist() == ["two_sided", "two_sided", "inverted", "one_sided"]
+    assert frame["spread_valid"].tolist() == [True, True, False, False]
+    assert frame["spread"].tolist()[:2] == pytest.approx([0.0, 0.0002])
+    assert frame["mid"].tolist()[:2] == pytest.approx([1.1, 1.1001])
+    assert frame.loc[2:, ["mid", "spread"]].isna().all(axis=None)
 
 
 def test_microstructure_reconciles_latest_crossed_update_with_live_quote() -> None:

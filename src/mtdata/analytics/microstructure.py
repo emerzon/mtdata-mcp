@@ -31,7 +31,7 @@ from ..utils.quote import (
     tick_epoch,
     tick_value,
 )
-from ..utils.statistics import decimal_weighted_mean, sample_median
+from ..utils.statistics import decimal_weighted_mean
 from ..utils.tick_flags import TRADE_FLAGS
 from ..utils.time import format_datetime_utc, format_epoch_utc
 from ..utils.utils import (
@@ -64,6 +64,61 @@ def _classify_trade_sides(
 
 
 
+def _spread_statistics(spreads: pd.Series, epochs: pd.Series) -> Dict[str, Any]:
+    """Describe the spreads of the quotes. ``mean`` counts each quote once.
+
+    ``mean_by_time`` counts it for as long as it was valid, but a minute at most, so that breaks do not count.
+    Spreads are wide when little happens, so only this one says what to expect at any time.
+    """
+    seconds = epochs.diff().shift(-1).clip(upper=60.0).fillna(0.0)
+    by_time = float(np.average(spreads, weights=seconds)) if seconds.sum() > 0 else None
+    counted = _percentiles(spreads)
+    return {"mean": counted.pop("mean"), "mean_by_time": by_time, **counted}
+
+
+def _spread_regime(spread: float, usual: float, step: float) -> str:
+    """Compare a spread with the usual one: at least twice or at most half of it, and at least a point away.
+
+    With raw spreads the usual one is often zero, and everything is a multiple of that.
+    """
+    if spread != usual and abs(spread - usual) >= step * (1 - 1e-6):
+        if spread >= 2 * usual * (1 - 1e-6):
+            return "wider_than_window"
+        if spread <= usual / 2 * (1 + 1e-6):
+            return "tighter_than_window"
+    return "near_window_median"
+
+
+def _time_buckets(millis: pd.Series, quotes: pd.DataFrame, seconds: int) -> List[Dict[str, Any]]:
+    """Describe the window in pieces of so many seconds, in the order of time."""
+    bucket = (millis - millis.iloc[0]) // (1000 * seconds)
+    of_quote = bucket.loc[quotes.index]
+    ticks, spreads = millis.groupby(bucket), quotes["spread"].groupby(of_quote)
+    returns = quotes["mid_return"].where(of_quote.diff() == 0).groupby(of_quote)
+    table = pd.DataFrame({
+        "first": ticks.first(), "last": ticks.last(), "ticks": ticks.size(), "quotes": spreads.size(),
+        "observations": returns.count(), "median": spreads.median(), "p95": spreads.quantile(0.95),
+        "deviation": returns.std(ddof=0),
+    })
+    return [
+        {
+            "bucket": int(number),
+            "start": format_epoch_utc(row.first / 1000, timespec="auto"),
+            "end": format_epoch_utc(row.last / 1000, timespec="auto"),
+            "start_epoch": row.first / 1000,
+            "end_epoch": row.last / 1000,
+            "ticks": int(row.ticks),
+            "quotes": int(row.quotes) if row.quotes > 0 else 0,
+            "mid_return_observations": int(row.observations) if row.observations > 0 else 0,
+            "ticks_per_second": (row.ticks - 1) * 1000 / (row.last - row.first) if row.last > row.first else None,
+            "spread_median": finite_real(row.median),
+            "spread_p95": finite_real(row.p95),
+            "mid_log_return_std_per_quote_update": finite_real(row.deviation) if row.observations > 1 else None,
+        }
+        for number, row in zip(table.index, table.itertuples(index=False))
+    ]
+
+
 def _volume_impact(signed: pd.Series, returns: pd.Series) -> Dict[str, Any]:
     """Estimate the through-origin slope and mean impact in actual volume units."""
     valid = signed.notna() & signed.ne(0) & returns.notna()
@@ -94,8 +149,6 @@ def _microstructure_latest_quote(
     """Return execution quote state while retaining the final raw update state."""
     raw_epoch = float(latest_tick["epoch"])
     raw_quality = str(latest_tick["spread_quality"])
-    if raw_quality == "locked":  # A spread of zero is a valid quote, although the statistics leave it out.
-        raw_quality = "two_sided"
     out: Dict[str, Any] = {
         "bid": latest_tick.get("bid"),
         "ask": latest_tick.get("ask"),
@@ -307,7 +360,6 @@ def analyze_microstructure(  # noqa: C901
     real_share = float(real_mask.sum() / trade_count) if trade_count else 0.0
     tier = "trade_volume" if trade_count and real_share >= 0.80 else "trade_ticks" if trade_count else "quote_only"
     q = df.loc[quote_mask].copy()
-    spread_q = df.loc[df["spread_sample_eligible"]].copy()
     # MT5 reports millisecond ticks. Subtract integers to preserve exact
     # bucket boundaries and distinguish a short burst from zero elapsed time.
     millis = (df["epoch"] * 1000).round().astype(np.int64)
@@ -336,38 +388,13 @@ def analyze_microstructure(  # noqa: C901
         if requested_duration > 0.0
         else 100.0
     )
-    bucket = elapsed_ms // (1000 * int(request.bucket_seconds))
-    windows: List[Dict[str, Any]] = []
-    for bucket_id, part in df.groupby(bucket):
-        pq = part[np.isfinite(part["mid"])]
-        psq = part[part["spread_sample_eligible"]]
-        bucket_start_epoch = float(part["epoch"].iloc[0])
-        bucket_end_epoch = float(part["epoch"].iloc[-1])
-        span_ms = int(millis.at[part.index[-1]] - millis.at[part.index[0]])
-        bucket_mid_returns = _log_price_returns(pq["mid"])
-        windows.append({
-            "bucket": int(bucket_id),
-            "start": format_epoch_utc(bucket_start_epoch, timespec="auto"),
-            "end": format_epoch_utc(bucket_end_epoch, timespec="auto"),
-            "start_epoch": bucket_start_epoch,
-            "end_epoch": bucket_end_epoch,
-            "ticks": int(len(part)),
-            "mid_return_observations": int(bucket_mid_returns.notna().sum()),
-            "ticks_per_second": (len(part) - 1) * 1000 / span_ms if span_ms else None,
-            "spread_median": sample_median(psq["spread"].to_numpy()) if len(psq) else None,
-            "spread_p95": float(psq["spread"].quantile(0.95)) if len(psq) else None,
-            "mid_log_return_std_per_quote_update": (
-                float(np.nanstd(bucket_mid_returns)) if len(pq) > 2 else None
-            ),
-        })
-    windows.sort(key=lambda item: (float(item["start_epoch"]), int(item["bucket"])))
     summary: Dict[str, Any] = {
         "feed_tier": tier,
         "ticks": int(len(df)),
         "duration_seconds": duration,
         "ticks_per_second": tick_rate,
         "tick_rate_basis": "broker_tick_updates_per_second",
-        "spread": _percentiles(spread_q["spread"]),
+        "spread": _spread_statistics(q["spread"], q["epoch"]),
         "quote_gap_seconds": _percentiles(q["dt"].dropna()),
         "mid_return_observations": int(q["mid_return"].notna().sum()),
         "mid_log_return_realized_volatility_observed_window": (
@@ -381,9 +408,9 @@ def analyze_microstructure(  # noqa: C901
         for key, unit in (("spread_points", point), ("spread_pips", point * (points_per_pip or 0))):
             if unit <= 0 or not np.isfinite(unit):
                 continue
-            converted = spread_q["spread"] / unit
-            if np.isfinite(converted).all() and (converted > 0).all():
-                summary[key] = _percentiles(converted)
+            converted = q["spread"] / unit
+            if np.isfinite(converted).all():
+                summary[key] = _spread_statistics(converted, q["epoch"])
     applicability = {
         "quote_metrics": bool(len(q) >= 20),
         "trade_direction_metrics": tier in {"trade_ticks", "trade_volume"},
@@ -408,26 +435,6 @@ def analyze_microstructure(  # noqa: C901
                 impact.get("broker_tick_signed_volume_impact_slope") is not None
                 and impact.get("broker_tick_abs_return_per_real_volume") is not None
             )
-    p95 = summary["spread"].get("p95")
-    ranked_event_windows = sorted(
-        windows,
-        key=lambda item: (-(item.get("spread_p95") or -1.0), -item["ticks"]),
-    )
-    event_windows = [
-        item
-        for item in ranked_event_windows
-        if p95 is not None
-        and item.get("spread_p95") is not None
-        and item["spread_p95"] >= p95
-    ][:10]
-    events = [
-        {
-            key: value
-            for key, value in item.items()
-            if key not in {"start_epoch", "end_epoch"}
-        }
-        for item in event_windows
-    ]
     warnings = []
     if completed_session_context is not None:
         warnings.append(
@@ -459,15 +466,8 @@ def analyze_microstructure(  # noqa: C901
         "quote_coverage": float(quote_mask.mean()),
         "trade_tick_coverage": float(trade_mask.mean()),
         "real_volume_trade_coverage": real_share,
-        "invalid_partial_quote_ticks": int(
-            df["spread_quality"].isin(
-                {"one_sided", "one_sided_update", "inverted"}
-            ).sum()
-        ),
-        "locked_quote_ticks": int((df["spread_quality"] == "locked").sum()),
-        "executable_spread_ticks": int(df["spread_sample_eligible"].sum()),
-        "spread_ticks_excluded": int((~df["spread_sample_eligible"]).sum()),
-        "executable_spread_coverage": float(df["spread_sample_eligible"].mean()),
+        "invalid_partial_quote_ticks": int((~df["spread_valid"]).sum()),
+        "locked_quote_ticks": int((df["spread"] == 0).sum()),
         "latest_raw_update_quality": str(df["spread_quality"].iloc[-1]),
         "truncated": truncated,
         "retained": "latest" if truncated else "complete_window",
@@ -480,26 +480,12 @@ def analyze_microstructure(  # noqa: C901
         "observed_end_epoch": float(df["epoch"].iloc[-1]),
     }
     if request.detail in {"compact", "summary"}:
-        spread_key = (
-            "spread_pips"
-            if "spread_pips" in summary
-            else "spread_points"
-            if "spread_points" in summary
-            else "spread"
-        )
-        spread_unit = {
-            "spread_pips": "fx_pips",
-            "spread_points": "broker_points",
-            "spread": "absolute_price",
-        }[spread_key]
+        spread_key, unit, spread_unit = next(option for option in (
+            ("spread_pips", point * (points_per_pip or 0), "fx_pips"),
+            ("spread_points", point, "broker_points"),
+            ("spread", 1.0, "absolute_price"),
+        ) if option[0] in summary)
         spread_stats = summary[spread_key]
-        if spread_key == "spread_pips":
-            spread_series = spread_q["spread"] / (point * float(points_per_pip))
-        elif spread_key == "spread_points":
-            spread_series = spread_q["spread"] / point
-        else:
-            spread_series = spread_q["spread"]
-        spread_series = pd.to_numeric(spread_series, errors="coerce")
         latest_tick = df.iloc[-1]
         raw_update_epoch = float(latest_tick["epoch"])
         latest_quote = _microstructure_latest_quote(
@@ -516,47 +502,18 @@ def analyze_microstructure(  # noqa: C901
         )
         latest_spread_quality = str(latest_quote["spread_quality"])
         latest_quote_epoch = float(latest_quote["epoch"])
-        latest_spread = None
+        latest_spread = latest_to_window_ratio = None
         if latest_spread_quality == "two_sided":
-            latest_absolute_spread = float(latest_quote["ask"]) - float(
-                latest_quote["bid"]
-            )
-            if spread_key == "spread_pips":
-                latest_spread = latest_absolute_spread / (point * float(points_per_pip))
-            elif spread_key == "spread_points":
-                latest_spread = latest_absolute_spread / point
-            else:
-                latest_spread = latest_absolute_spread
-        recent_mask = spread_q["epoch"] >= raw_update_epoch - 300.0
-        recent_spreads = spread_series.loc[recent_mask].dropna()
-        recent_median = (
-            sample_median(recent_spreads.to_numpy()) if len(recent_spreads) else None
-        )
-        window_median = spread_stats.get("median")
-        latest_to_window_ratio = (
-            float(latest_spread) / float(window_median)
-            if latest_spread_quality == "two_sided"
-            and latest_spread is not None
-            and window_median is not None
-            and float(window_median) > 0
-            and len(spread_q) >= 20
-            else None
-        )
-        spread_regime = (
-            "unreliable_quote"
-            if latest_spread_quality != "two_sided"
-            else "wider_than_window"
-            if latest_to_window_ratio is not None
-            and latest_to_window_ratio >= 2.0 - 1e-9
-            else "tighter_than_window"
-            if latest_to_window_ratio is not None
-            and latest_to_window_ratio <= 0.5 + 1e-9
-            else "near_window_median"
-            if latest_to_window_ratio is not None
-            else "insufficient_two_sided_history"
-            if latest_spread_quality == "two_sided" and len(spread_q) < 20
-            else "unknown"
-        )
+            latest_spread = (float(latest_quote["ask"]) - float(latest_quote["bid"])) / unit
+        recent_spreads = q.loc[q["epoch"] >= raw_update_epoch - 300.0, "spread"] / unit
+        window_median = spread_stats["median"]
+        if latest_spread is None:
+            spread_regime = "unreliable_quote"
+        elif len(q) < 20:
+            spread_regime = "insufficient_two_sided_history"
+        else:
+            spread_regime = _spread_regime(latest_spread, window_median, 0.0 if spread_key == "spread" else point / unit)
+            latest_to_window_ratio = latest_spread / window_median if window_median > 0 else None
         if latest_quote.get("reconciled"):
             warnings.append(
                 "The final raw tick-stream update was not executable; latest spread "
@@ -568,10 +525,9 @@ def analyze_microstructure(  # noqa: C901
                 "Latest analyzed quote is not a valid two-sided quote; do not "
                 "use it for execution."
             )
-        if len(spread_q) < 20:
+        if len(q) < 20:
             warnings.append(
-                "Fewer than 20 executable two-sided spread samples were available; "
-                "the latest-to-window comparison was omitted."
+                "Fewer than 20 ticks have a valid bid and ask, so the latest spread is not compared with the usual one."
             )
         if spread_regime in {"wider_than_window", "tighter_than_window"}:
             warnings.append(
@@ -597,7 +553,11 @@ def analyze_microstructure(  # noqa: C901
                     "raw_update_as_of": format_epoch_utc(
                         float(latest_quote["raw_update_epoch"]), timespec="auto",
                     ),
-                    "recent_5m_median": _round_execution_stat(recent_median),
+                    "recent_5m_median": _round_execution_stat(
+                        recent_spreads.median() if len(recent_spreads) else None
+                    ),
+                    "window_mean": _round_execution_stat(spread_stats["mean"]),
+                    "window_mean_by_time": _round_execution_stat(spread_stats["mean_by_time"]),
                     "window_median": _round_execution_stat(window_median),
                     "window_p95": _round_execution_stat(spread_stats.get("p95")),
                     "latest_to_window_median_ratio": _round_execution_stat(
@@ -627,9 +587,6 @@ def analyze_microstructure(  # noqa: C901
                     "quote_coverage",
                     "invalid_partial_quote_ticks",
                     "locked_quote_ticks",
-                    "executable_spread_ticks",
-                    "spread_ticks_excluded",
-                    "executable_spread_coverage",
                     "latest_raw_update_quality",
                     "truncated",
                     "retained",
@@ -647,6 +604,16 @@ def analyze_microstructure(  # noqa: C901
         if symbol_input:
             compact_result["symbol_input"] = symbol_input
         return compact_result
+    buckets = _time_buckets(millis, q, request.bucket_seconds)
+    usual_spread = summary["spread"]["median"]
+    wide = [
+        row for row in buckets
+        if row["quotes"] >= 20 and _spread_regime(row["spread_median"], usual_spread, point) == "wider_than_window"
+    ]
+    events = [
+        {key: value for key, value in row.items() if key not in {"start_epoch", "end_epoch"}}
+        for row in sorted(wide, key=lambda row: -row["spread_median"])[:10]
+    ]
     result = {
         "success": True,
         "symbol": symbol,
@@ -654,8 +621,8 @@ def analyze_microstructure(  # noqa: C901
         "window": window_metadata,
         "summary": summary,
         "liquidity_events": events,
-        "liquidity_events_order": "spread_p95_desc_then_ticks_desc",
-        **({"windows": windows} if request.detail == "full" else {}),
+        "liquidity_events_order": "spread_median_desc",
+        **({"windows": buckets} if request.detail == "full" else {}),
         **({"windows_order": "chronological"} if request.detail == "full" else {}),
         "data_quality": data_quality,
         "method_applicability": applicability,
