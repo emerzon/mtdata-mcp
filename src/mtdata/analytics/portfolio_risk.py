@@ -885,7 +885,7 @@ def decompose_portfolio_risk(  # noqa: C901
         )
     periods = [holding_period(histories, returns, horizon, request.timeframe) for horizon in request.horizon_bars]
     warnings_out += next((notes for _, notes in periods if notes), [])
-    warnings_out += history_warnings(histories)
+    warnings_out += history_warnings(histories, lookback, request.timeframe)
     data_start, data_end = (
         format_epoch_utc(bar_close_epoch(opened, request.timeframe)) for opened in (returns.index[0][0], returns.index[-1][1])
     )

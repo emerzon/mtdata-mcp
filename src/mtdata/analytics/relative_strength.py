@@ -38,7 +38,7 @@ from ..utils.time import bar_close_epoch, format_epoch_utc
 from ..utils.time_of_day import broker_clock
 from .engine_common import _mapping
 from .market_scan import _PAUSES_FOR_LATE_BARS
-from .return_scenarios import cover_same_period, history_warnings, shared_returns
+from .return_scenarios import cover_same_period, loader_warnings, shared_returns
 
 _DAY = 86_400
 # Newest bars that end within this many seconds, or one bar, are of the same time. Calm symbols lack some minutes.
@@ -357,7 +357,7 @@ def rank_relative_strength(request: MarketRelativeStrengthRequest, gateway: Any)
     late = [symbol for symbol, bars in compared.items() if bars.attrs.get("newest_bars_missing") == "many"]
     if late:
         warnings.append(f"Recent bars may still be loading, so try again in a few seconds: {_names(late)}.")
-    warnings += history_warnings({symbol: bars for symbol, bars in compared.items() if symbol not in late})
+    warnings += loader_warnings({symbol: bars for symbol, bars in compared.items() if symbol not in late})
     busiest = max(int((bars["time"] > returns.index[0][0]).sum()) for bars in compared.values())
     if len(returns) < 0.9 * busiest:
         warnings.append(

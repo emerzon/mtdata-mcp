@@ -73,7 +73,7 @@ def test_a_market_that_trades_on_is_named_with_the_time_that_the_estimate_covers
     _hold(broker, "EURUSD", 0.1, 1.1, forex_hours)
     broker.symbols["EURUSD"].last_quote = utc("2026-12-18 21:59")
     _hold(broker, "BTCUSD", 1.0, 60_000.0, all_hours)
-    answer = value_at_risk(timeframe="H1")
+    answer = value_at_risk(timeframe="H1", lookback=700)
     assert answer["summary"]["holding_period"] == "1 H1 bar, 2d 1h until 2026-12-20T23:00Z"
     warning, = answer["warnings"]
     assert warning.startswith("BTCUSD also trades while others are closed.")

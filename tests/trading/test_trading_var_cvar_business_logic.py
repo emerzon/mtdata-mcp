@@ -612,7 +612,7 @@ def test_overlapping_windows_are_not_counted_as_independent_evidence() -> None:
     gateway = _book({"EURUSD": _random_prices(2, 501)})
 
     def quality(**fields):
-        out = _ask(gateway, horizon_bars=24, detail="full", **fields)
+        out = _ask(gateway, horizon_bars=24, lookback=501, detail="full", **fields)
         assert out["success"] is True, out
         return out["summary"]["sample_quality"], out.get("warnings", [])
 
@@ -650,6 +650,14 @@ def test_more_bars_are_learned_from_on_short_timeframes() -> None:
     assert out["summary"]["lookback"] == 16_128
     with pytest.raises(ValidationError, match="less than or equal to 20000"):
         TradeVarCvarRequest(lookback=20_001)
+
+
+def test_a_history_that_is_much_shorter_than_wanted_is_named() -> None:
+    """MetaTrader answers with the bars that it has so far. The estimate once used a fraction of them without a word."""
+    gateway = _book({"EURUSD": _random_prices(2, 501)})
+    warning, = _ask(gateway)["warnings"]
+    assert warning.startswith("MT5 has only 501 H1 bars of EURUSD, not 2,000.")
+    assert "warnings" not in _ask(gateway, lookback=550)
 
 
 def test_default_history_supports_a_99_percent_estimate() -> None:

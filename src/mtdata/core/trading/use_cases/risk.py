@@ -3926,7 +3926,7 @@ def run_trade_var_cvar_calculate(  # noqa: C901
     )
     if sample_warning:
         var_warnings.append(sample_warning)
-    var_warnings += [*period_notes, *history_warnings(histories)]
+    var_warnings += [*period_notes, *history_warnings(histories, lookback, timeframe_value)]
 
     kind = "simulated" if filtered else "observed"
     summary: Dict[str, Any] = {

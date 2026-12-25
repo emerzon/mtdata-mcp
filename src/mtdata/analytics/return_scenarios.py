@@ -115,13 +115,22 @@ def shared_returns(histories: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
     return returns.dropna()
 
 
-def history_warnings(histories: Mapping[str, pd.DataFrame]) -> list[str]:
+def loader_warnings(histories: Mapping[str, pd.DataFrame]) -> list[str]:
     """Collect the problems that were found while loading, with their symbols."""
     return [
         warning if symbol in warning else f"{symbol}: {warning}"
         for symbol, bars in histories.items()
         for warning in bars.attrs.get("warnings", ())
     ]
+
+
+def history_warnings(histories: Mapping[str, pd.DataFrame], lookback: int, timeframe: str) -> list[str]:
+    """Name symbols with much less history than wanted, and the problems that were found while loading."""
+    return [
+        f"MT5 has only {len(bars):,} {timeframe} bars of {symbol}, not {lookback:,}. The history of your broker may begin "
+        "there, or MT5 is still loading older bars."
+        for symbol, bars in histories.items() if len(bars) < 0.9 * lookback
+    ] + loader_warnings(histories)
 
 
 def holding_period(
