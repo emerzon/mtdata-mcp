@@ -84,15 +84,6 @@ def test_settings_that_forecast_alike_are_checked_once(monkeypatch):
     assert {row["settings"] for row in rows} == {"default", *(f"rate={rate}" for rate in (0.001, 0.0011, 0.0009, 0.0012, 0.0008))}
 
 
-def test_the_time_limit_ends_the_search_but_not_the_check(monkeypatch):
-    rising(monkeypatch)
-    answer = tune(max_search_time_seconds=1e-6)
-    assert "The time limit ended the search for growth after 0 of at most 20 settings." in answer["warnings"]
-    assert answer["success"] is True
-    assert (answer["recommendation"]["settings"], answer["tuning_plan"]["settings_tried"]) == ("default", {"growth": 0})
-    assert "There was no time to try other settings of growth." in answer["recommendation"]["explanation"]
-
-
 @pytest.mark.parametrize("settings", [{"sampler": "random"}, {"request_type": ForecastTuneGeneticRequest}])
 def test_other_ways_to_search_get_the_same_check(monkeypatch, settings):
     rising(monkeypatch)

@@ -663,8 +663,8 @@ class _TuningRequest(_RollingWindowForecastRequest):
     seed: int = Field(42, ge=0, le=4_294_967_295, description="Repeats the same search.")
     max_search_time_seconds: Optional[float] = Field(
         None, gt=0.0, description=(
-            "Stop searching after this time, for example 30 if your client gives up after 60 s. The check of the "
-            "best settings follows and is not limited."
+            "Stop searching after this time, for example 30 if your client gives up after 60 s. Forecasts with the "
+            "default settings and the check of the best ones take more time, which is not limited."
         ),
     )
     denoise: DenoiseSpecInput = None

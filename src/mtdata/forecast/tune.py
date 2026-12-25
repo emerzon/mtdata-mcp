@@ -11,7 +11,8 @@ from __future__ import annotations
 import itertools
 import math
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 from .backtest_engine import (
@@ -38,6 +39,7 @@ from .tuning_space import (
     SettingsSearch,
     Space,
     extremes,
+    number_of_settings,
     read_search_space,
     settings_text,
 )
@@ -57,16 +59,24 @@ _POINTS_PER_FAILURE = 10
 
 
 class _Clock:
-    """Divides the search time evenly among the searches that are left."""
+    """Divides the search time evenly among the searches that are left. Only searches use it up, not the checks."""
 
     def __init__(self, seconds: Optional[float], searches: int) -> None:
-        self.end = math.inf if seconds is None else time.monotonic() + seconds
+        self.left = math.inf if seconds is None else seconds
         self.searches = searches
 
-    def next_deadline(self) -> float:
-        now, left = time.monotonic(), max(self.searches, 1)
+    @contextmanager
+    def search(self) -> Iterator[float]:
+        """Time a search, and say when it has to end."""
+        start = time.monotonic()
+        yield start + self.left / self.searches
+        self.left -= time.monotonic() - start
         self.searches -= 1
-        return now + max(self.end - now, 0.0) / left
+
+
+def _searches(spaces: Dict[str, Space]) -> int:
+    """Methods without other settings to try need no time."""
+    return sum(map(bool, spaces.values()))
 
 
 def run_forecast_tuning(request: TuningRequest) -> Dict[str, Any]:
@@ -76,7 +86,7 @@ def run_forecast_tuning(request: TuningRequest) -> Dict[str, Any]:
     plan = _search_plan(request)
     try:
         metric, spaces = _read_search(request)
-        study = _study(request, request.timeframe, metric, spaces, plan, _Clock(plan.seconds, len(spaces)))
+        study = _study(request, request.timeframe, metric, spaces, plan, _Clock(plan.seconds, _searches(spaces)))
     except BacktestRefused as refused:
         return refused.payload
     _judge([study])
@@ -92,12 +102,13 @@ def _tune_timeframes(request: ForecastOptimizeHintsRequest) -> Dict[str, Any]:
         metric, spaces = _read_search(request)
     except BacktestRefused as problem:
         return problem.payload
-    clock = _Clock(plan.seconds, len(spaces) * len(request.timeframes))
+    clock = _Clock(plan.seconds, _searches(spaces) * len(request.timeframes))
     for timeframe in request.timeframes:
         try:
             studies.append(_study(request, timeframe, metric, spaces, plan, clock))
         except BacktestRefused as problem:
             refused[timeframe] = problem.payload
+            clock.searches -= _searches(spaces)  # The others share its time.
     if not studies:
         return next(iter(refused.values()))
     _judge(studies)
@@ -162,7 +173,10 @@ def _study(
         defaults, warnings = _default_settings(past, spaces, metric, first, later)
         tried = {}
         for method, space in spaces.items():
-            others = _search(past, method, space, plan, metric, first, clock.next_deadline(), warnings)
+            others: List[Candidate] = []
+            if space:
+                with clock.search() as deadline:
+                    others = _search(past, method, space, plan, metric, first, deadline, warnings)
             _check(past, defaults[method], others, metric, later)
             tried[method] = [defaults[method], *others]
         label, horizon = past.history.label, setup.horizon
@@ -258,9 +272,8 @@ def _search(
             run = past.run(method, _complete(setup, settings), in_time, most_failures=0)
             error = _error(run, metric, setup.quantity, len(anchors))
             if time.monotonic() >= deadline and not run.failures and error is None:
-                warnings.append(
-                    f"The time limit ended the search for {method} after {len(tried)} of at most {plan.trials} settings."
-                )
+                most = min(plan.trials, number_of_settings(space))
+                warnings.append(f"The time limit ended the search for {method} after {len(tried)} of at most {most} settings.")
                 break
             tried[name] = Candidate(setup.timeframe, method, settings, run, error)
         search.learn(tried[name].tuning_error)
