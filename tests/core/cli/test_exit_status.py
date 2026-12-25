@@ -21,7 +21,8 @@ CODE_NAMES = {"code", "error_code", "default_code", "fallback_code"}
 WRONG_REQUESTS = """
     ambiguous_local_time asset_performance_symbol_mismatch asset_performance_universe_mismatch barrier_invalid
     barrier_parameters_missing calendar_invalid_view candidate_limit_exceeded candidate_universe_too_large
-    cli_background_process_required cli_invalid_output_format cli_unknown_command close_scope_required confirmation_required conflicting_lookback conflicting_protection_fields
+    cli_background_process_required cli_invalid_output_format cli_unknown_command close_scope_required
+    confirmation_required conflicting_lookback conflicting_protection_fields
     conflicting_time_controls contradictory_filters data_fetch_candles_invalid_cursor data_fetch_candles_invalid_date
     data_fetch_candles_unsupported_date_range data_fetch_ticks_invalid_cursor data_fetch_ticks_invalid_date
     data_fetch_ticks_invalid_date_range denoise_close_required denoise_column_not_found denoise_invalid

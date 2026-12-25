@@ -317,11 +317,18 @@ def test_a_position_that_was_opened_during_the_close_is_named(broker, three, who
     assert f"position {ticket} (BUY 0.2 EURUSD)" in answer["warnings"][0]["message"] and "5" not in answer["warnings"][0]["message"]
 
 
+def test_a_position_that_turns_into_a_profit_during_the_close_is_no_new_one(broker):
+    ticket, _later = broker.open(BUY, 0.1, 1.09), broker.open(BUY, 0.1, 1.11)
+    broker.on_send = lambda _request: broker.quote(1.12, 1.1201)
+    answer = close(symbol="EURUSD", pnl_filter="profit", confirm_close_all=True)
+    assert results(answer) == {ticket: "closed"} and "warnings" not in answer
+
+
 @pytest.mark.parametrize("scope, count", [({"symbol": "EURUSD"}, 2), ({"magic": 234000}, 2), ({"magic": 7}, 0),
                                           ({"symbol": "EURUSD", "pnl_filter": "profit"}, 0), ({"ticket": 1003}, 0)])
 def test_orders_that_go_on_waiting_are_named_before_and_after_a_close(broker, waiting, scope, count):
     broker.open(BUY, 0.1, ticket=1003)
-    for dry_run in (True, False):
+    for dry_run in (True, False, False):  # The last time, no position is open.
         answer = close(confirm_close_all=True, dry_run=dry_run, **scope)
         assert codes(answer) == ["orders_still_waiting"] * bool(count), answer
         if count:

@@ -63,3 +63,13 @@ def test_names_that_only_the_command_line_knows_are_explained_to_the_others(tool
     (status, web), mcp = over_http(tool, arguments), json_answer(tool, **arguments)
     assert status == 422 and web["error"] == mcp["error"] == f"Unknown argument: {advice}."
     assert web["error_code"] == mcp["error_code"] == "invalid_input" and set(web["valid_arguments"]) < set(mcp["valid_arguments"])
+
+
+def test_a_preview_names_what_a_live_call_needs_in_the_words_of_its_client():
+    """A web client read '--confirm-close-all true'."""
+    over_mcp = json_answer("trade_close", symbol="XRPUSD")
+    web = invoke_tool_for_webapi("trade_close", arguments={"symbol": "XRPUSD"})["result"]
+    command_line = run("trade_close", "--symbol", "XRPUSD", "--json").answer
+    assert over_mcp["success"] is web["success"] is command_line["success"] is True
+    assert over_mcp["required_confirmation"] == web["required_confirmation"] == "confirm_close_all=true"
+    assert command_line["required_confirmation"] == "--confirm-close-all true"

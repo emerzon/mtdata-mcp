@@ -88,15 +88,25 @@ def test_a_full_close_goes_on_with_what_another_program_leaves(broker, scope):
     assert (row["result"], row["closed_volume"], row["position_volume_left"], row["net_pnl"]) == ("closed", 0.07, 0, 0.7)
 
 
-@pytest.mark.parametrize("busy", ["TOO_MANY_REQUESTS", "REQUOTE"])
-def test_no_try_closes_more_than_what_is_left_of_the_position(broker, busy):
+@pytest.mark.parametrize("refusal", [
+    "TOO_MANY_REQUESTS", "REQUOTE", "PRICE_CHANGED", "INVALID_FILL", "INVALID", "INVALID_VOLUME", "INVALID_CLOSE_VOLUME",
+])
+def test_no_try_closes_more_than_what_is_left_of_the_position(broker, refusal):
     """On a netting account, the volume of the first try would have opened a position in the other direction."""
     ticket = broker.open(BUY, 1.0)
     others_close(broker, ticket, 0.6)
-    broker.replies = [getattr(broker, f"TRADE_RETCODE_{busy}")]
+    broker.replies = [getattr(broker, f"TRADE_RETCODE_{refusal}")]
     answer = close(ticket=ticket)
     assert [request["volume"] for request in broker.sent] == [1.0, 0.4]
     assert (answer["success"], answer["result"], answer["closed_volume"]) == (True, "closed", 0.4)
+
+
+def test_a_refusal_that_was_overcome_is_not_named(broker):
+    ticket, broker.depth = broker.open(BUY, 10.0), 6.0
+    others_close(broker, ticket, 1.0)
+    answer = close(ticket=ticket)
+    assert [request["volume"] for request in broker.sent] == [10.0, 9.0]
+    assert answer["error"] == f"Only 6 of 9 lots of position {ticket} were closed."
 
 
 @pytest.mark.parametrize("refusal", ["INVALID_VOLUME", "TOO_MANY_REQUESTS", "REQUOTE"])

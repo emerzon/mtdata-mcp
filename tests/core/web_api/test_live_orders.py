@@ -61,6 +61,7 @@ def test_an_executed_order_without_protection_is_no_bad_request(broker, trade):
     assert answer["success"] is False
     assert (answer["result"]["success"], answer["result"]["execution_status"]) == (False, "complete")
     assert answer["result"]["error_code"] == "protection_not_verified" and answer["result"]["warnings"]
+    assert "stop_loss=1000.0 take_profit=1100.0 dry_run=false" in answer["result"]["remediation"]  # and no options such as --stop-loss
 
 
 @pytest.mark.parametrize("lost", [TIMEOUT, ConnectionError("pipe closed")])
