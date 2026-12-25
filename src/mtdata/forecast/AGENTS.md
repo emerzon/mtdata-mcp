@@ -8,16 +8,16 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 
 | File | Lines | Purpose |
 |------|-------|---------|
-| `forecast_engine.py` | 2077 | Main orchestrator: prep → run → post-process |
+| `forecast_engine.py` | 2042 | Main orchestrator: prep → run → post-process |
 | `price_range.py` | 67 | Range around price and return forecasts, from recent volatility |
 | `range_check.py` | 64 | Tests that range on past forecasts and corrects its width (`forecast_conformal_intervals`) |
-| `forecast_preprocessing.py` | 879 | Data cleaning, normalization, feature extraction |
+| `forecast_preprocessing.py` | 601 | Data cleaning, normalization, feature extraction |
 | `forecast_validation.py` | 611 | Input validation and sanity checks |
 | `lookback.py` | — | How much history a method learns from, unless the request says so |
 | `forecast_methods.py` | 208 | Method dispatch helpers |
 | `forecast.py` | 190 | High-level forecast convenience functions |
 | `use_cases/` | — | Forecast use-case orchestration (`compact`, `generate`, `barriers`, `barrier_answers`, `sktime_index`) |
-| `requests.py` | 1075 | Forecast request models |
+| `requests.py` | 1069 | Forecast request models |
 
 ### Method Registry
 
@@ -56,7 +56,7 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 | `backtest.py` | 238 | Forecast backtest: request and answer. Trading rules are tested in `analytics/strategy_backtest.py` |
 | `backtest_engine.py` | 513 | Settings, history and repeated forecasts at past points in time, for the backtest and for tuning |
 | `backtest_anchors.py` | 206 | Which past points in time are tested |
-| `backtest_runs.py` | 237 | One forecast per method and test point, with the prices that followed |
+| `backtest_runs.py` | 240 | One forecast per method and test point, with the prices that followed |
 | `backtest_scores.py` | 209 | Errors, comparison with the benchmark, verdicts, recommendation |
 | `backtest_trades.py` | 133 | The trades that the forecasts would have led to, at real costs |
 | `backtest_report.py` | 102 | Table of methods and units |

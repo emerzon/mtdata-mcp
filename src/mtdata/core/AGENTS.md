@@ -24,7 +24,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `screener.py` | — | Equity screener |
 | `asset_performance.py` | — | Delayed cross-asset performance context |
 | `finviz/` | — | Internal Finviz adapters (not MCP-catalogued): news, calendar, screen, fundamentals, insider, markets |
-| `indicators.py` | 988 | Indicator computation tools |
+| `indicators.py` | 839 | Indicator computation tools |
 | `market_depth.py` | 1116 | Market depth tools |
 | `market_snapshot.py` | — | Unified market snapshot tools |
 | `market_status.py` | — | Market/session status tools |
