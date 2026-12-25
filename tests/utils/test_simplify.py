@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from mtdata.shared.constants import TIMEFRAME_SECONDS
 from mtdata.utils import simplify
 from mtdata.utils.simplify import (
     choose_rows,
@@ -190,9 +191,20 @@ def test_a_number_of_points_becomes_a_usual_length():
     assert all(len(merged) <= points for points, (merged, _) in lengths.items())
 
 
+def test_many_years_fit_into_a_few_rows():
+    """The longest period had 364 days, so 500 weeks came back as 10 rows where 2 were asked for."""
+    weeks = candles(walk(7), seconds=604_800, start=pd.Timestamp("2016-01-03", tz="UTC").timestamp())
+    for points in (2, 3, 6):
+        merged, _ = simplify_rows(weeks, {"mode": "resample", "points": points}, bar_seconds=604_800)
+        assert 1 <= len(merged) <= points and merged["tick_volume"].sum() == weeks["tick_volume"].sum()
+
+
 def test_a_length_that_does_not_fit_the_bars_is_refused():
     with pytest.raises(ValueError, match="bucket_seconds=5400 does not fit bars of 3600 seconds. Use a multiple of 3600"):
         short(candles(walk(8)), mode="resample", bucket_seconds=5400)
+    months = candles(walk(8, 24), seconds=30 * 86_400)
+    with pytest.raises(ValueError, match="cannot merge months, which differ in length. Use select or approximate"):
+        simplify_rows(months, {"mode": "resample", "bucket_seconds": 7_776_000}, bar_seconds=TIMEFRAME_SECONDS["MN1"])
 
 
 @pytest.mark.parametrize(("closes", "rows"), [

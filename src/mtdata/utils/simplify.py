@@ -24,7 +24,8 @@ _VOLUMES = ("tick_volume", "real_volume", "volume", "volume_real")
 # Lengths of merged bars in seconds. Those of less than a day fill it evenly.
 _LENGTHS = (
     1, 2, 3, 5, 10, 15, 20, 30, *(60 * minutes for minutes in (1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30)),
-    *(3600 * hours for hours in (1, 2, 3, 4, 6, 8, 12)), *(_DAY * days for days in (1, 2, 3, 7, 14, 28, 91, 182, 364)),
+    *(3600 * hours for hours in (1, 2, 3, 4, 6, 8, 12)),
+    *(_DAY * days for days in (1, 2, 3, 7, 14, 28, 91, 182, 364, 728, 1_820, 3_640, 18_200)),
 )
 _WITH_POINTS = ("select", "approximate", "resample")
 _LETTERS = "abcdefghijklmnopqrstuvwxyz"
@@ -174,6 +175,8 @@ def _part_is_cut(missing: np.ndarray, clock: np.ndarray, at: int) -> bool:
 
 def _resample(df: pd.DataFrame, spec: Dict[str, Any], bar_seconds: Optional[int]) -> Result:
     """Merge the rows of equal periods. Like the candles of MT5, they count from midnight on the broker's clock."""
+    if bar_seconds == TIMEFRAME_SECONDS["MN1"]:
+        raise ValueError("simplify.mode=resample cannot merge months, which differ in length. Use select or approximate.")
     opened = pd.to_datetime(df["__epoch"], unit="s", utc=True)
     zone = _broker_calendar_timezone(opened.iloc[0].to_pydatetime())
     clock = (opened.dt.tz_convert(zone).dt.tz_localize(None) - pd.Timestamp(0)).dt.total_seconds().to_numpy()

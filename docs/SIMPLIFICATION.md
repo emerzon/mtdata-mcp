@@ -94,7 +94,8 @@ mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 500 --simplify resam
 ```
 
 `bucket_seconds` is the length of the new candles, a multiple of the length of the loaded ones. With `points` or `ratio`
-instead, mtdata takes the shortest usual length (2 hours, 3 hours, …) that gives at most so many rows.
+instead, mtdata takes the shortest usual length (2 hours, 3 hours, …) that gives at most so many rows. Monthly candles
+cannot be merged, because months differ in length.
 
 The periods count from midnight on your broker's clock, and weeks from Sunday, as in MetaTrader. The first and the last
 row often lack some of their candles: `partial_rows` names them. If MetaTrader has a timeframe of that length, a
