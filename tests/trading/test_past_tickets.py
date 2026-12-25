@@ -23,9 +23,10 @@ def test_a_ticket_is_found_whatever_its_age(broker, old):
         assert "period_start" not in answer
         (row,) = history(history_kind=kind, order_ticket=exit_.order)["items"]
         assert row[number] == tickets[1]
-    assert set(broker.lookups) == {ticket, exit_.order}  # without reading any other trade
     (row,) = history(deal_ticket=exit_.ticket)["items"]
-    assert row["position_ticket"] == ticket
+    assert (row["position_ticket"], row["profit"]) == (ticket, -30.0)
+    # Without reading any other trade. For a deal, all of the history was read.
+    assert set(broker.lookups) == {ticket, exit_.order, exit_.ticket}
 
 
 def test_a_period_counts_for_tickets_too(broker, old):
@@ -82,7 +83,7 @@ def test_a_ticket_of_a_deal_finds_no_orders(broker):
 
 @pytest.mark.parametrize("request_, words", [
     ({"end": "2026-12-10"}, "in the 7 days before 2026-12-10."), ({"end": "2026-12-10", "minutes_back": 20}, "in the 20 minute(s) before 2026-12-10"),
-    ({}, "in the last 7 days."), ({"minutes_back": 20}, "in the last 20 minute(s) Note: "),
+    ({}, "in the last 7 days."), ({"minutes_back": 20}, "in the last 20 minute(s)."),
 ])
 def test_an_empty_answer_names_the_period_that_was_read(broker, request_, words):
     """With an end in the past, it spoke of the last days."""

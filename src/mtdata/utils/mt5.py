@@ -269,10 +269,12 @@ class MT5Adapter:
         return self._history_get("history_orders_get", window, kwargs)
 
     def history_deals_get(self, *window, **kwargs):
+        """``ticket`` means the order of the deals, ``deal`` the number of a deal itself."""
+        if "deal" in kwargs:  # That is what the package means by ticket, although its documentation speaks of the order.
+            return self._history_get("history_deals_get", (), {"ticket": kwargs["deal"]})
         if "ticket" not in kwargs:
             return self._history_get("history_deals_get", window, kwargs)
-        # The package finds a deal by its own number, although its documentation speaks of that of the order. But a past
-        # order knows its position, and one that has closed two positions by each other knows both.
+        # A past order knows its position, and one that has closed two positions by each other knows both.
         ticket = kwargs["ticket"]
         orders = self.history_orders_get(ticket=ticket)
         named = {getattr(order, name, 0) for order in orders or () for name in ("position_id", "position_by_id")}

@@ -268,7 +268,9 @@ def test_trade_history_cursor_keeps_equal_millisecond_tickets_complete() -> None
 
     assert tickets == [13, 12, 11]
     assert len(cursors) == 3
-    assert bounds[0] == bounds[1] == bounds[2]
+    # The first page also looks a day ahead. The others end where the first one did, whatever has happened since.
+    start, end = bounds[0]
+    assert bounds[1] == bounds[2] == (start, end - 86_400)
 
 
 def test_trade_history_cursor_rejects_filter_mismatch_and_expiry() -> None:
@@ -551,7 +553,8 @@ def test_trade_history_orders_normalizes_setup_and_done_times() -> None:
     assert out["timezone"] == "UTC"
 
 
-def test_trade_history_orders_backfills_filled_zero_open_price() -> None:
+def test_a_market_order_has_no_price_of_its_own() -> None:
+    """The price of the market at that moment passed for it, which was not the price of the fill in 121 of 269 orders."""
     mt5, prev = _install_mock_mt5()
     Order = namedtuple(
         "Order",
@@ -582,7 +585,7 @@ def test_trade_history_orders_backfills_filled_zero_open_price() -> None:
         sys.modules["MetaTrader5"] = prev
 
     assert out["success"] is True
-    assert out["items"][0]["price_open"] == 77474.01
+    assert "price_open" not in out["items"][0]
     assert out["items"][0]["price_current"] == 77474.01
 
 
@@ -1306,7 +1309,7 @@ def test_trade_history_without_range_uses_full_history_start() -> None:
 
     assert out["success"] is True
     from_dt, to_dt = mt5.history_deals_get.call_args.args[:2]
-    assert abs((to_dt - from_dt) - (7 * 24 * 60 * 60)) < 1.0
+    assert abs((to_dt - from_dt) - (8 * 24 * 60 * 60)) < 1.0  # One day ahead, in case the clocks differ.
     assert to_dt >= from_dt
 
 
@@ -1368,9 +1371,8 @@ def test_trade_history_empty_deals_message_includes_orders_hint() -> None:
     assert "--history-kind orders" in out["message"]
 
 
-def test_trade_history_small_window_empty_orders_message_includes_propagation_note() -> (
-    None
-):
+def test_an_empty_answer_does_not_blame_a_delay() -> None:
+    """MetaTrader has a deal with the reply to the order."""
     mt5, prev = _install_mock_mt5()
     mt5.history_orders_get.return_value = []
 
@@ -1378,10 +1380,7 @@ def test_trade_history_small_window_empty_orders_message_includes_propagation_no
     if prev is not None:
         sys.modules["MetaTrader5"] = prev
 
-    assert out["message"].startswith("No orders found")
-    assert (
-        "may take up to a few minutes to reflect very recent events" in out["message"]
-    )
+    assert out["message"] == "No orders found in the last 5 minute(s)."
 
 
 def test_trade_history_minutes_back_empty_deals_message_mentions_window_not_orders() -> None:
@@ -1513,7 +1512,7 @@ def test_trade_history_computes_epochs_without_signature_error(history_kind: str
     assert "error" not in out
     assert isinstance(captured["from_dt"], (int, float))
     assert isinstance(captured["to_dt"], (int, float))
-    assert float(captured["to_dt"]) - float(captured["from_dt"]) == 60 * 60
+    assert float(captured["to_dt"]) - float(captured["from_dt"]) == pytest.approx(25 * 60 * 60)
     assert "No " in out["message"]
 
 

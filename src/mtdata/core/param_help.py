@@ -956,8 +956,7 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "How many seconds after a fill the price is looked up again, to see whether it went the way of the trade."
     ),
     ("trade_history", "order"): (
-        "Sort history by event time: desc returns newest activity first; asc returns "
-        "oldest first."
+        "desc returns the latest deals first, or the orders that ended last. asc returns the oldest first."
     ),
     ("trade_stress_test", "include_unshocked"): (
         "Include open positions whose symbol has no matching explicit or wildcard shock."

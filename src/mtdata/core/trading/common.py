@@ -156,10 +156,12 @@ class TradePeriod:
     end: datetime
     source: str
     minutes: Optional[int] = None  # its length, unless the request has a start
+    until_now: bool = False
 
     @property
     def epochs(self) -> tuple[float, float]:
-        return as_utc(self.start).timestamp(), as_utc(self.end).timestamp()
+        """What to ask MetaTrader for. It searches by whole seconds, and a deal of this moment can be in the next one."""
+        return as_utc(self.start).timestamp(), as_utc(self.end).timestamp() + 86_400 * self.until_now
 
     def describe(self) -> Dict[str, Any]:
         """What an answer says about it."""
@@ -189,9 +191,9 @@ def resolve_trade_period(request: Any, *, default_days: int, by_ticket: bool = F
         }
     if problem is not None:
         raise EndCall(problem)
-    end = now.replace(tzinfo=None)
-    if request.end:
-        end = min(end, _parse_end_datetime(request.end, now=now))
+    end, until_now = now.replace(tzinfo=None), True
+    if request.end and (wanted := _parse_end_datetime(request.end, now=now)) < end:
+        end, until_now = wanted, False
     if request.start:
         start = _parse_start_datetime(request.start, now=now)
         if start > end:  # A slow PC clock allows a start that is a few minutes ahead.
@@ -199,12 +201,12 @@ def resolve_trade_period(request: Any, *, default_days: int, by_ticket: bool = F
                 "success": False, "error": f"{format_datetime_utc(start)} is in the future, so there are no trades yet.",
                 "error_code": "future_date_range",
             })
-        return TradePeriod(start, end, "explicit_range")
+        return TradePeriod(start, end, "explicit_range", until_now=until_now)
     if by_ticket:
-        return TradePeriod(datetime(1970, 1, 1), end, "ticket")
+        return TradePeriod(datetime(1970, 1, 1), end, "ticket", until_now=until_now)
     given = request.minutes_back is not None
-    minutes = request.minutes_back if given else default_days * 1440
-    return TradePeriod(end - timedelta(minutes=minutes), end, "minutes_back" if given else "default_lookback", minutes)
+    minutes, source = (request.minutes_back, "minutes_back") if given else (default_days * 1440, "default_lookback")
+    return TradePeriod(end - timedelta(minutes=minutes), end, source, minutes, until_now)
 
 
 def _trade_mode_text(mt5: Any, account_info: Any) -> Optional[str]:

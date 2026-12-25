@@ -499,7 +499,7 @@ class TradeHistoryRequest(_SideNormalizedRequest):
     )
     order: Literal["desc", "asc"] = Field(
         default="desc",
-        description="History time order. desc returns newest activity first.",
+        description="desc returns the latest deals first, or the orders that ended last. asc returns the oldest first.",
     )
 
     @model_validator(mode="after")

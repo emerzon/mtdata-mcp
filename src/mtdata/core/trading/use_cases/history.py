@@ -344,8 +344,7 @@ def read_past_trades(
 ) -> PastTrades:
     """Read everything that matches a request at once. ``period`` is that of an earlier page.
 
-    Without a period, MetaTrader is asked for the ticket of a position or order itself, however old it is. It cannot
-    look up deals, so these are searched in all of the history if the last days have none.
+    Without a period, MetaTrader is asked for the ticket itself, however old it is.
     """
     try:
         gateway.ensure_connection()
@@ -354,24 +353,20 @@ def read_past_trades(
     selector = _ticket_selector(request)
     period = period or resolve_trade_period(request, default_days=default_days, by_ticket=selector is not None)
     digits = account_money_digits(gateway)
-    windows = [period]
-    if period.source == "default_lookback" and request.deal_ticket is not None:
-        windows.append(TradePeriod(_BEFORE_ALL_TRADES, period.end, "ticket"))
-    for period in windows:
-        if period.source == "ticket" and selector:
-            rows = _ask_terminal(gateway, request.history_kind, **selector)
-        else:
-            rows = _ask_terminal(gateway, request.history_kind, *period.epochs)
-        named = request.model_copy(update={"symbol": _symbol_name(request, rows, gateway)})
-        read = _past_deals if request.history_kind == "deals" else _past_orders
-        frame = read(rows, named, gateway, period)
-        with_charges = period.source != "ticket" and request.history_kind == "deals"
-        charges = account_charges(rows, digits=digits) if with_charges else {}
-        if frame is not None and frame["matches"].any():
-            return PastTrades(
-                frame[frame["matches"]], frame[~frame["matches"]], period, digits, charges=charges, symbol=named.symbol,
-            )
-    return PastTrades(None, None, period, digits, _nothing_found(named, period, gateway), charges, named.symbol)
+    if period.source == "ticket":
+        rows = _ask_terminal(gateway, request.history_kind, **selector)
+    else:
+        rows = _ask_terminal(gateway, request.history_kind, *period.epochs)
+    named = request.model_copy(update={"symbol": _symbol_name(request, rows, gateway)})
+    read = _past_deals if request.history_kind == "deals" else _past_orders
+    frame = read(rows, named, gateway, period)
+    with_charges = period.source != "ticket" and request.history_kind == "deals"
+    charges = account_charges(rows, digits=digits) if with_charges else {}
+    if frame is None or not frame["matches"].any():
+        return PastTrades(None, None, period, digits, _nothing_found(named, period, gateway), charges, named.symbol)
+    return PastTrades(
+        frame[frame["matches"]], frame[~frame["matches"]], period, digits, charges=charges, symbol=named.symbol,
+    )
 
 
 def _symbol_name(request: TradeHistoryRequest, rows: List[Any], gateway: Any) -> Optional[str]:
@@ -395,9 +390,8 @@ def _ticket_selector(request: TradeHistoryRequest) -> Optional[Dict[str, int]]:
     """How to ask MetaTrader for everything that belongs to one ticket, unless the request names a period."""
     if request.start or request.end or request.minutes_back:
         return None
-    if request.position_ticket is not None:
-        return {"position": request.position_ticket}
-    return None if request.order_ticket is None else {"ticket": request.order_ticket}
+    named = {"position": request.position_ticket, "ticket": request.order_ticket, "deal": request.deal_ticket}
+    return next(({name: ticket} for name, ticket in named.items() if ticket is not None), None)
 
 
 def _ask_terminal(gateway: Any, kind: str, *window: float, **selector: int) -> List[Any]:
@@ -429,9 +423,10 @@ def _past_orders(rows: List[Any], request: TradeHistoryRequest, gateway: Any, _p
         _has_ticket(frame, "magic", request.magic) & _has_ticket(frame, "ticket", request.order_ticket)
         & _is_on_side(frame, request)
     )
-    frame["at"] = _show_times(frame, "time_setup", "time")
-    _show_times(frame, "time_done")
-    _backfill_filled_order_price_open(frame, pd)
+    placed, done = _show_times(frame, "time_setup", "time"), _show_times(frame, "time_done")
+    frame["at"] = done.fillna(placed)  # MetaTrader, too, looks for past orders by their end.
+    if "price_open" in frame.columns:  # MetaTrader has zero for market orders. Their deals have the price.
+        frame["price_open"] = frame["price_open"].where(pd.to_numeric(frame["price_open"], errors="coerce") != 0, None)
     return _in_order(frame)
 
 
@@ -605,20 +600,6 @@ def _exit_trigger(row: Dict[str, Any]) -> tuple[Optional[str], Optional[float], 
     return trigger, price if named == trigger else None, "mt5_reason" if trigger else None
 
 
-def _backfill_filled_order_price_open(frame: Any, pd: Any) -> None:
-    if not {"price_open", "price_current", "state"}.issubset(frame.columns):
-        return
-    opened = pd.to_numeric(frame["price_open"], errors="coerce")
-    current = pd.to_numeric(frame["price_current"], errors="coerce")
-    missing = (
-        frame["state"].astype(str).str.lower().str.contains("filled", na=False)
-        & (opened.isna() | opened.eq(0)) & current.notna() & current.ne(0)
-    )
-    if missing.any():
-        frame["price_open"] = opened.astype(float)
-        frame.loc[missing, "price_open"] = current.loc[missing]
-
-
 def _nothing_found(request: TradeHistoryRequest, period: TradePeriod, gateway: Any) -> str:
     kind, side = request.history_kind, request.side
     text = f"No {kind} found"
@@ -644,8 +625,7 @@ def _nothing_found(request: TradeHistoryRequest, period: TradePeriod, gateway: A
     if request.order_ticket is not None and gateway.orders_get(ticket=request.order_ticket):
         return f"{text}. It is in trade_get_pending; the history has only orders that have ended."
     if period.source == "minutes_back":
-        soon = period.minutes < 30 and not request.end
-        return text + " Note: MT5 history may take up to a few minutes to reflect very recent events." * soon
+        return f"{text}."
     return f"{text}. Orders that were cancelled or have expired are in --history-kind orders." if kind == "deals" else text
 
 
@@ -703,7 +683,7 @@ def _answer(request: TradeHistoryRequest, gateway: Any) -> Dict[str, Any]:
             request, default_days=_DEFAULT_TRADE_HISTORY_LOOKBACK_DAYS, by_ticket=_ticket_selector(request) is not None,
         )
         if state is not None:
-            period = replace(period, start=state["from_dt"], end=state["to_dt"])
+            period = replace(period, start=state["from_dt"], end=state["to_dt"], until_now=False)
         past = read_past_trades(request, gateway=gateway, period=period)
         if past.message:
             answer: Dict[str, Any] = {"message": past.message}
