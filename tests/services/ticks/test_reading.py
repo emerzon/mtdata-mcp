@@ -146,6 +146,30 @@ def test_the_newest_ticks_do_not_depend_on_the_pc_clock(monkeypatch, pc_error, q
     assert broker.reads["copy_ticks_range"] == 1
 
 
+@pytest.mark.parametrize("request_, expected", [
+    ({}, [-20, -10, 0]), ({"start": "10 minutes ago"}, [-600, -590, -580]),
+    ({"start": "10 minutes ago", "selection": "last_n"}, [-20, -10, 0]),
+])
+@pytest.mark.parametrize("age", [0.0, 30.0, 3_600.0, 6 * DAY])
+def test_an_old_quote_hides_no_newer_ticks(broker, request_, expected, age):
+    """MetaTrader can go on to show the last quote that it got before a symbol was hidden."""
+    broker.tape("EURUSD", np.arange(-7 * DAY, 60.0, 10.0), 1.1)
+    broker.tape("BTCUSD", np.arange(-60.0, 60.0), 60_000.0)
+    read = broker.symbol_info_tick
+
+    def quote(name):
+        now, broker.now = broker.now, broker.now - (age if name == "EURUSD" else 0.0)
+        try:
+            return read(name)
+        finally:
+            broker.now = now
+
+    broker.symbol_info_tick = quote
+
+    assert seconds(broker, broker.ticks(**request_, limit=3)) == expected
+    assert broker.reads["copy_ticks_range"] + broker.reads["copy_ticks_from"] <= 2
+
+
 def test_a_terminal_that_is_still_loading_is_asked_again(broker):
     broker.path("EURUSD", {0: 1.1})
     read, answers = broker.copy_ticks_range, iter([0, 0])

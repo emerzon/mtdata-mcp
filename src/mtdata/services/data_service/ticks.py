@@ -302,6 +302,18 @@ def first_ticks(source: Any, symbol: str, first: int, count: int, last: int, *, 
         size *= 4
 
 
+def _quote_time_if_newest(symbol: str) -> Optional[float]:
+    """Return the time of the last quote if no tick is newer: in a closed market nobody has to search for the last tick.
+
+    MetaTrader can still hold an old quote of a symbol, for example if the symbol has been hidden for a while.
+    """
+    quoted = tick_epoch(mt5.symbol_info_tick(symbol))
+    if quoted is None or broker_now_epoch() - quoted <= TIMESTAMP_FUTURE_TOLERANCE_SECONDS:
+        return quoted
+    after, now = round(quoted * 1000) + 1, round(broker_now_epoch() * 1000)
+    return None if len(first_ticks(mt5, symbol, after, 1, now, attempts=FETCH_RETRY_ATTEMPTS)) else quoted
+
+
 def _milliseconds(moment: datetime, *, up: bool = False) -> int:
     """Return a time in whole milliseconds, never before 1970. ``up`` rounds to the next one."""
     since = as_utc(moment) - datetime(1970, 1, 1, tzinfo=dt_timezone.utc)
@@ -314,13 +326,13 @@ def _read_page(
 ) -> tuple[np.ndarray, Dict[str, Any], Optional[int]]:
     """Read a page of ticks. Return also what the next page needs to know, and from when on ticks can be read."""
     at, known = resume or (None, 0)
+    quoted = None
     if end is not None:
-        last, quoted = _milliseconds(end), None
+        last = _milliseconds(end)
     else:
-        # A closed market has its newest ticks at the last quote. Those that come meanwhile belong to them.
-        quoted = tick_epoch(mt5.symbol_info_tick(symbol))
+        quoted = None if forward else _quote_time_if_newest(symbol)
         end = datetime.fromtimestamp(quoted or broker_now_epoch(), dt_timezone.utc)
-        last = _milliseconds(end) + TIMESTAMP_FUTURE_TOLERANCE_SECONDS * 1000
+        last = _milliseconds(end) + TIMESTAMP_FUTURE_TOLERANCE_SECONDS * 1000  # Ticks that come meanwhile belong to it.
     begin = 0 if start is None else _milliseconds(start, up=True)
     wanted = known + limit + 1  # One more tells whether there is another page.
     if forward:

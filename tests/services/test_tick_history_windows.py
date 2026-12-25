@@ -19,7 +19,8 @@ def history(monkeypatch):
 
     def fetch(provider, **kwargs):
         events = provider()
-        monkeypatch.setattr(MT5Adapter, "copy_ticks_range", lambda *args: events)
+        for name in ("copy_ticks_range", "copy_ticks_from"):
+            monkeypatch.setattr(MT5Adapter, name, lambda *args: events)
         monkeypatch.setattr(MT5Adapter, "symbol_info_tick", lambda *args: events[-1])
         return ticks.fetch_ticks("TEST", force_utc=True, **kwargs)
 
