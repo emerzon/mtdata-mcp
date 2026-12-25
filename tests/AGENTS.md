@@ -67,12 +67,12 @@ Large modules use subdirectories for organization:
 | `tests/forecast/methods/` | What single methods answer through the public forecast on made-up bars (`_bars.py`). `ask` gives the answer and `forecast` the path. `test_every_method.py` runs all of them on the same histories | |
 | `tests/forecast/backtests/` | 9 focused forecast backtest files on made-up markets (`_market.py`) | `test_backtest_extended.py` and seven more |
 | `tests/forecast/training/` | Training jobs and stored models, with a made-up method that real workers know (`_made_up.py`) and a second program (`_program.py`) | `test_task_manager.py`, `test_engine_integration.py` and more |
-| `tests/forecast/tuning/` | 3 focused files on the search for better settings, with a method whose best setting is known (`_growth.py`) | `test_tune_business_logic.py` and two more |
+| `tests/forecast/tuning/` | 6 focused files on the search for better settings, with a method whose best setting is known (`_growth.py`). For the time limit, a made-up clock moves on with each forecast | `test_tune_business_logic.py` and two more |
 | `tests/options/` | Option chains, prices and calibration. `_providers.py` stands in for Yahoo and Tradier below `requests`, and `_formulas.py` holds closed formulas to compare QuantLib with | `test_options_service.py` (1,458 lines), `test_quantlib_tools.py` and seven more |
 | `tests/levels/` | Tests of pivots, support/resistance, confluence and volume profiles on a made-up terminal behind the real loader (`_terminal.py`) | `test_support_resistance_pure.py`, `test_confluence_levels_tool.py` and four more |
 | `tests/analytics/execution/` | `trade_execution_quality` on the made-up broker of the trading tests, with quotes and fills at given seconds (`_desk.py`) | `test_execution_observations.py` and parts of `tests/core/test_analytics_business_logic.py` |
 | `tests/analytics/strategies/` | 9 focused strategy test files on a made-up broker (`_broker.py`) that serves bars, quotes and deals | `test_strategy_backtest_business_logic.py` and six more |
-| `tests/docs/` | Guides and prompts against the program. `test_forecast_guides.py` runs every `forecast_generate` that the guides show. `test_prompts.py` runs every call in `prompts/` on the made-up broker and looks up every option and field that they name. If one of them fails after a change of a tool, correct the text | |
+| `tests/docs/` | Guides and prompts against the program. `test_forecast_guides.py` runs every `forecast_generate` that the guides show, and `test_tuning_guide.py` every command of the tuning guide. `test_prompts.py` runs every call in `prompts/` on the made-up broker and looks up every option and field that they name. If one of them fails after a change of a tool, correct the text | |
 
 ## CONFTEST FIXTURES
 
