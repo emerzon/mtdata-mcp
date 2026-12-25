@@ -345,7 +345,9 @@ def close_fill(
         rows = closing.select(mt5, "positions", scope, ticket=ticket)
     except EndCall as end:
         return end.answer
-    targets = closing.close_positions(mt5, rows, scope, Run(), volume=volume, deviation=deviation, comment=comment)
+    part = volume if volume < validation._safe_float_attr(rows[0], "volume") - 1e-9 else None
+    # Without a part, all goes that is there, also if somebody else makes the position smaller right now.
+    targets = closing.close_positions(mt5, rows, scope, Run(), volume=part, deviation=deviation, comment=comment)
     return _one(mt5, targets[0], "positions", full=False)
 
 

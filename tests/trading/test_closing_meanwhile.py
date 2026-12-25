@@ -2,6 +2,7 @@
 
 import pytest
 
+from mtdata.core.trading.use_cases.close import close_fill
 from tests.trading._broker import BUY, Broker, close, codes, place
 
 EVERYTHING = {"close_all": True, "confirm_close_all": True}
@@ -122,6 +123,14 @@ def test_a_close_in_parts_follows_a_position_that_becomes_smaller(monkeypatch):
     answer = close(ticket=ticket)
     assert [request["volume"] for request in broker.sent] == [5.0] * 4 and not broker.book
     assert (answer["success"], answer["result"], answer["closed_volume"]) == (True, "closed", 15.0)
+
+
+def test_a_position_without_its_stop_goes_also_if_others_have_closed_a_part(broker):
+    """trade_place closes what it cannot protect. It named the volume of the order, and what was left stayed open."""
+    ticket = broker.open(BUY, 0.3)
+    others_close(broker, ticket, 0.1)
+    answer = close_fill(ticket=ticket, volume=0.3, symbol="EURUSD", side="BUY", magic=234000, comment="no stop")
+    assert (answer["success"], answer["result"], answer["closed_volume"]) == (True, "closed", 0.2) and not broker.book
 
 
 @pytest.mark.parametrize("code, times", [("INVALID", 1), ("INVALID_VOLUME", 1), ("REQUOTE", 4)])
