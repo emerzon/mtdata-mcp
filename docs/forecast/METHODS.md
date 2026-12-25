@@ -90,9 +90,11 @@ The `sf_*` and `skt_*` families are convenience aliases that pin a specific mode
 Without `--lookback` or `--start`, a forecast learns from the latest **1,000 bars**. There are
 five exceptions:
 
-- Weekly and monthly charts use five years, because 1,000 of their bars would be decades.
+- Weekly charts use five years, because 1,000 of their bars would be decades. Monthly charts use 100
+  bars, about eight years. `theta` and `fourier_ols` ask for 300 bars on both charts, and so does the
+  default method `ensemble`, which uses them. If your broker has fewer, they take what there is.
 - `analog` searches the latest 5,000 bars, and 3,652 on daily charts. That is ten years of crypto and 14
-  years of markets that rest on weekends.
+  years of markets that rest on weekends. On weekly charts it uses ten years, and on monthly ones 300 bars.
 - [Foundation models](#foundation-models-pretrained) see the latest 4,000 bars, but not more than
   five years, because they recognize the pattern of a whole week. On volume, that made the errors
   of `chronos3` and `timestral` 4 to 6% smaller 48 bars ahead, and 0 to 3% smaller 12 bars ahead.

@@ -394,8 +394,8 @@ class SARIMAMethod(ARIMAMethod):
         {"name": "d", "type": "int", "description": "Differencing order (default: 1)."},
         {"name": "q", "type": "int", "description": "MA order (default: 1)."},
         {"name": "P", "type": "int", "description": "Seasonal AR order (default: 0)."},
-        {"name": "D", "type": "int", "description": "Seasonal differencing order (default: 1 with a season)."},
-        {"name": "Q", "type": "int", "description": "Seasonal MA order (default: 1 with a season)."},
+        {"name": "D", "type": "int", "description": "Seasonal differencing order (default: 1 if P, D and Q are all omitted)."},
+        {"name": "Q", "type": "int", "description": "Seasonal MA order (default: 1 if P, D and Q are all omitted)."},
         _SEASONALITY,
         _ARIMA_TREND,
     ]
