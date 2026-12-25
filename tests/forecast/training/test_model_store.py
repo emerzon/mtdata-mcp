@@ -186,6 +186,7 @@ def test_model_that_cannot_be_removed_completely_disappears_from_the_listing(sto
 
 
 def test_many_threads_save_and_read_without_an_error(store):
+    store._lock.timeout = 60  # Takes 0.3 s, but on a fully loaded computer one thread waited longer than the usual 10 s.
     store.save("m", "S_H1", "p", b"model 0")
     errors = []
 
