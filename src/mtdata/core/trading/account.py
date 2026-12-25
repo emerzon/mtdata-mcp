@@ -405,8 +405,8 @@ def trade_journal_analyze(request: TradeJournalAnalyzeRequest) -> Dict[str, Any]
     """Show what closed positions brought, and whether luck alone explains the result.
 
     Without a period, the last 30 days count. Win rate, averages and `expectancy` count positions
-    from opening to closing, sums all closing deals. `assessment` says in one sentence whether
-    the result differs from luck.
+    from opening to closing, sums the closing deals of the period. `assessment` says in one
+    sentence whether the result differs from luck.
 
     - `win_rate_pct_range` and `expectancy_range` hold the true value in 95 of 100 cases.
     - Costs of opening count with the part that is closed, also if the position was opened

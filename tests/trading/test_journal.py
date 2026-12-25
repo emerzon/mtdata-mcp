@@ -36,6 +36,21 @@ def test_a_position_counts_when_nothing_is_left_of_it(broker):
     assert (summary["net_pnl"], summary["wins"], summary["win_rate_pct"], summary["expectancy"]) == (5.0, 0, 0.0, -5.0)
 
 
+def test_a_position_counts_with_the_parts_that_were_closed_before_the_period(broker):
+    """+50 in November and -10 today are a profit, and no losing trade."""
+    ticket = broker.traded("2026-11-10 12:00", 50.0, volume=0.2)
+    broker._record_deal(broker._next(), broker._next(), SELL, 1, ticket, 0.1, 1.1, 0, "EURUSD", "", profit=-10.0)
+    broker.wait(60)
+    for filters in ({}, {"magic": 234000}, {"side": "long"}, {"symbol": "EURUSD"}):
+        answer = journal(detail="full", **filters)
+        summary = answer["summary"]
+        assert (summary["closed_positions"], summary["wins"], summary["expectancy"]) == (1, 1, 40.0)
+        assert (summary["closed_deals"], summary["net_pnl"], summary["gross_profit"]) == (1, -10.0, 0.0)
+        assert _nets(answer) == [-10.0]
+        assert [(row["net_pnl"], row["closed_deals"]) for row in answer["best_trades"]] == [(40.0, 2)]
+    assert journal(deal_ticket=broker.deals[-1].ticket)["summary"]["expectancy"] == -10.0
+
+
 def test_a_reversal_ends_one_trade_and_starts_the_next(monkeypatch):
     """All trades of a netting position have the same number. Ten round trips looked like one."""
     broker = Broker(netting=True).add().install(monkeypatch)

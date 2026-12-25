@@ -620,11 +620,12 @@ of the other deals.
 `trade_journal_analyze` shows what your closed positions brought in the last 30 days, or in the
 period that you name:
 
-- `net_pnl`, `gross_profit`, `gross_loss`, and `profit_factor` add up all closing deals, with
-  their share of the costs of opening.
+- `net_pnl`, `gross_profit`, `gross_loss`, and `profit_factor` add up the closing deals of the
+  period, with their share of the costs of opening.
 - `win_rate_pct`, `avg_win`, `avg_loss`, and `expectancy` (the average result) count whole
-  positions, from opening to closing. A position that you closed in three parts is one trade.
-  MetaTrader's own report counts three, so its win rate can differ.
+  positions, from opening to closing. A position that you closed in three parts is one trade, and
+  a part that you closed before the period belongs to it. MetaTrader's own report counts three
+  trades, so its win rate can differ.
 - If only a part of a position is closed, the part is in the sums, but not in the averages.
   `partly_closed_positions` says how many there are.
 - `win_rate_pct_range` and `expectancy_range` show how much chance may have changed these

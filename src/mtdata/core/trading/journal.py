@@ -25,7 +25,7 @@ _DEFAULT_DAYS = 30
 _FILTERS = ("symbol", "magic", "position_ticket", "deal_ticket")
 _EXITS = ("close", "close_by", "reverse")
 _RANKED = 5
-_BASIS = "Win rate, averages and expectancy count positions from opening to closing. Sums cover all closing deals."
+_BASIS = "Win rate, averages and expectancy count positions from opening to closing. Sums cover the closing deals of the period."
 _UNITS = {
     "volume": "broker_lot",
     "win_rate": "fraction",
@@ -45,8 +45,9 @@ _UNITS = {
 class _Trade:
     """A position from its opening until nothing is left of it. A reversal ends one trade and starts another."""
 
-    exits: List[Dict[str, Any]]  # its closing deals that count, the oldest first
-    net: float
+    exits: List[Dict[str, Any]]  # its closing deals in the period, the oldest first
+    parts: List[Dict[str, Any]]  # the same, and those before the period
+    net: float  # of all parts
     ended: bool
 
 
@@ -59,13 +60,14 @@ def analyze_journal(request: TradeJournalAnalyzeRequest, *, gateway: Any) -> Dic
     digits = past.digits
     rows = _deals(past)
     still_open = _follow_positions(rows, digits)
-    exits, warnings = _exits(rows, request, digits)
-    parts: Dict[Any, List[Dict[str, Any]]] = {}
-    for row in exits:
-        parts.setdefault(row["_trade"], []).append(row)
+    closings, warnings = _closings(rows, request, digits)
+    exits = [row for row in closings if row["counts"]]
+    positions: Dict[Any, List[Dict[str, Any]]] = {}
+    for row in exits if request.deal_ticket else closings:
+        positions.setdefault(row["_trade"], []).append(row)
     trades = [
-        _Trade(closing, _sum((row["net_pnl"] for row in closing), digits), key not in still_open)
-        for key, closing in parts.items()
+        _Trade(counted, parts, _sum((row["net_pnl"] for row in parts), digits), key not in still_open)
+        for key, parts in positions.items() if (counted := [row for row in parts if row["counts"]])
     ]
     ended = [trade for trade in trades if trade.ended]
     answer: Dict[str, Any] = {"success": True, **past.period.describe()}
@@ -178,24 +180,23 @@ def _follow_positions(rows: List[Dict[str, Any]], digits: int) -> Set[Tuple[int,
     }
 
 
-def _exits(
+def _closings(
     rows: List[Dict[str, Any]], request: TradeJournalAnalyzeRequest, digits: int,
 ) -> Tuple[List[Dict[str, Any]], List[str]]:
-    """The closing deals that count, with their results, and what had to be left out."""
-    exits, future, unknown = [], 0, 0
+    """All closing deals with their results, and what had to be left out. ``counts`` marks those that were asked for."""
+    closings, future, unknown = [], 0, 0
     for row in rows:
-        if not row["matches"] or row["_action"] not in _EXITS or not row.get("symbol"):
+        if row["_action"] not in _EXITS or not row.get("symbol"):
             continue
         direction = trade_direction(row.get("type"))
         row["side"] = {"BUY": "short", "SELL": "long"}.get(direction, "unknown")  # A sale closes a long position.
-        if request.side is not None and request.side not in (direction, row["side"].upper()):
-            continue
+        row["counts"] = row["matches"] and request.side in (None, direction, row["side"].upper())
         if row.get("timestamp_anomaly") is True:
-            future += 1
+            future += row["counts"]
             continue
         net = deal_net_pnl(row, require_profit=True)
         if net is None:
-            unknown += 1
+            unknown += row["counts"]
             continue
         costs = row.get("_entry_costs")
         row["exit_net_pnl"] = round(net, digits)
@@ -204,15 +205,15 @@ def _exits(
         for name in DEAL_MONEY_FIELDS:
             row[name] = round_finite(row.get(name), digits, on_invalid="none")
         row["exit_trigger"] = row.get("exit_trigger") or "Unspecified"
-        exits.append(row)
+        closings.append(row)
     warnings = []
-    if stop_outs := sum(row["exit_trigger"] == "SO" for row in exits):
+    if stop_outs := sum(row["counts"] and row["exit_trigger"] == "SO" for row in closings):
         warnings.append(f"{stop_outs} closing deal(s) were stop-outs: the broker closed positions because margin ran out.")
     if future:
         warnings.append(f"{future} closing deal(s) with a time in the future are left out.")
     if unknown:
         warnings.append(f"{unknown} closing deal(s) are left out, because MetaTrader gives no valid profit or costs for them.")
-    return exits, warnings
+    return closings, warnings
 
 
 def _cost_coverage(exits: List[Dict[str, Any]], digits: int) -> Dict[str, Any]:
@@ -315,6 +316,6 @@ def _trade_row(trade: _Trade) -> Dict[str, Any]:
     out = {
         "position_ticket": last["_position"], "deal_ticket": None if last["_position"] else last.get("ticket"),
         "symbol": last["symbol"], "side": last["side"], "fill_time": last.get("time"), "exit_trigger": last["exit_trigger"],
-        "closed_deals": len(trade.exits), "net_pnl": trade.net,
+        "closed_deals": len(trade.parts), "net_pnl": trade.net,
     }
     return {name: value for name, value in out.items() if value is not None}

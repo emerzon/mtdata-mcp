@@ -27,7 +27,7 @@ def test_the_short_answer_says_what_is_counted_and_what_it_is_worth(broker):
     assert list(answer) == ["success", "period_start", "period_end", "currency", "summary", "assessment", "basis", "source"]
     assert answer["assessment"].startswith("Only 1 of 2 position(s) lost money.")
     assert "30 or more closed positions tell more than these 2." in answer["assessment"]
-    assert "count positions" in answer["basis"] and "all closing deals" in answer["basis"]
+    assert "count positions" in answer["basis"] and "the closing deals of the period" in answer["basis"]
     assert (answer["summary"]["win_rate_pct"], answer["summary"]["win_rate_pct_range"]) == (50.0, [9.5, 90.5])
     assert not {"win_rate", "sample_notice", "expectancy_range"} & answer["summary"].keys()
     assert not any(word in str(answer) for word in ("robust", "usable", "higher"))
