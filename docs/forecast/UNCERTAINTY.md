@@ -225,8 +225,8 @@ between the data that you train on and those that you test on, or the model know
   newest are listed.
 - **Spread:** charts show the [bid](../GLOSSARY.md#spread), at which you sell. A long trade buys at the close plus the
   spread, and a short one buys back with the spread on top. Bars hold only their lowest spread, so real costs are higher.
-  `--spread-bps 1` charges a fixed one of 0.01%, and `0` none. Commission and slippage are not included. Entries whose stop
-  is closer than the spread have no label.
+  On four-hour and daily bars it is often zero, and a warning says so. `--spread-bps 1` charges a fixed one of 0.01%, and
+  `0` none. Commission and slippage are not included. Entries whose stop is closer than the spread have no label.
 - **Fills:** a target is filled at its level, and a stop at its level or at the open of a bar that starts beyond it. With
   `--label-on close` only closes count, and a trade ends at the close that lies beyond a level.
 - **Both levels in one bar:** the bar does not tell which came first. The stop counts, unless the bar opened beyond the

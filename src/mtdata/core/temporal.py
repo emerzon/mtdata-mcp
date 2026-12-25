@@ -399,6 +399,10 @@ def temporal_analyze(
         bars = describe_bars(
             frame, seconds=request.seconds, calendar=calendar, timezone=request.zone, point=symbol_price_point(info),
         ).iloc[first:]
+        # A wide spread shows in the lowest one of an hour, but not in that of longer bars.
+        spread_can_hide = calendar == "fx" and request.seconds <= 3_600 and not bars.get(
+            "spread_pct", bars["near_wide_spread"],
+        ).any()
         bars = _filtered(bars, request)
         if bars.empty:
             return _refuse(
@@ -429,6 +433,11 @@ def temporal_analyze(
                 )
             findings[by] = _findings(table, by, request)
             warnings += _group_warnings(table, by, left_out, request)
+            if spread_can_hide and findings[by]["best"] and (by in _BY_THE_CLOCK or request.parts_of_days):
+                warnings.append(
+                    f"{findings[by]['best']} may have risen only because the spread narrowed, which these bars do not hold. "
+                    "Forex brokers widen it at 17:00 in New York: the bid falls, and returns an hour later."
+                )
             rows += [{**({"dimension": by} if request.group_by == "all" else {}), **_shown(row, request)} for row in table]
 
         shown = rows[request.offset:][:request.limit]

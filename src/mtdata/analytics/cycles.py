@@ -72,6 +72,8 @@ def find_cycles(
     values = values[len(values) % 2 == 0:]  # With an even number, a period of two bars cannot be tested.
     ranks = rankdata(values, nan_policy="omit")
     ranks = np.where(np.isnan(ranks), np.nanmean(ranks), ranks)
+    if ranks.min() == ranks.max():
+        return []
     n = len(ranks)
     power, chances = _chances(ranks, shortest, longest)
     alike = acf(ranks, nlags=longest, fft=True)

@@ -174,6 +174,12 @@ def test_missing_values_count_as_ordinary_ones():
     assert _found(values) == [24]
 
 
+@pytest.mark.filterwarnings("error")
+def test_values_that_never_change_have_no_cycle():
+    """Bars of a single quote have no range."""
+    assert _found(np.zeros(500)) == []
+
+
 def test_days_and_weeks_are_counted_in_bars():
     hourly = np.arange(0, 60 * 86_400, 3_600.0)
     weekdays = hourly[(hourly // 86_400 % 7) < 5]

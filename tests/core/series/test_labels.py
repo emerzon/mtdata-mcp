@@ -130,6 +130,14 @@ def test_tiny_percentages_are_written_out(market):
     assert "e-0" not in verdict
 
 
+def test_bars_without_a_spread_are_named(market):
+    """The lowest spread of four hours of EURUSD is zero, so the trades seemed to have paid one."""
+    market = market()
+    market.trade("EURUSD", "H4", days=400, spread=0)
+    assert "The bars hold no spread, so none is charged." in texts(_ask(timeframe="H4"))
+    assert "hold no spread" not in texts(_ask(timeframe="H4", spread_bps=0))
+
+
 def test_absolute_levels_label_every_entry_that_lies_between_them(pair):
     """The first bar decided for all: if its price lay outside, there was only an error, without the time of the bar."""
     known = pair._known_bars("EURUSD", 16385)["close"][:-1]

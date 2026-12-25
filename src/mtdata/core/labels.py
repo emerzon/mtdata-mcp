@@ -74,13 +74,17 @@ def _count(name: str, value: Any) -> Optional[int]:
 
 
 def _spreads(bars: pd.DataFrame, point: Optional[float], spread_bps: Optional[float]) -> Optional[np.ndarray]:
-    """What a round trip pays at each bar, in units of the price: the lowest spread of the bar, or a fixed share."""
+    """What a round trip pays at each bar, in units of the price: the lowest spread of the bar, or a fixed share.
+
+    None means that no bar holds one. The lowest spread of four hours or a day is often zero.
+    """
     closes = bars["close"].to_numpy(dtype=float)
     if spread_bps is not None:
         return closes * spread_bps / 10_000
     if not point or "spread" not in bars:
         return None
-    return observed_real(bars["spread"]).fillna(0).to_numpy(dtype=float) * point
+    spreads = observed_real(bars["spread"]).fillna(0).to_numpy(dtype=float) * point
+    return spreads if spreads.any() else None
 
 
 def _levels(barrier: Optional[BarrierPairSpec], symbol: str, direction: str, moves: np.ndarray) -> Levels:

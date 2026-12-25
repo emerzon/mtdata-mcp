@@ -75,12 +75,23 @@ def test_hours_with_a_wide_spread_say_nothing_about_returns(market, group_by):
     assert set(groups(answer, "wide_spread").values()) == {True}
 
 
+def test_a_best_hour_of_bars_without_spreads_comes_with_a_warning(market):
+    """Some brokers keep no spreads. Then nothing tells the return of the bid at 18:00 from a rise of the price."""
+    market = market()
+    market.trade("EURUSD", "H1", days=90, size=1e-5, spread=around_the_close)
+    market.bars["EURUSD", 16385]["spread"] = 0
+    answer = temporal_analyze(symbol="EURUSD", **NEW_YORK)
+    assert answer["best"] == "18:00"
+    assert "18:00 may have risen only because the spread narrowed, which these bars do not hold" in texts(answer)
+
+
 def test_an_hour_that_really_rises_is_found(market):
     market = market()
     market.trade("EURUSD", "H1", "M5", days=100, drift=lambda local: 3e-5 * (local.hour == 10))
     for timeframe in ("H1", "M5"):
         answer = temporal_analyze(symbol="EURUSD", timeframe=timeframe, **NEW_YORK)
         assert answer["best"] == "10:00"
+        assert "warnings" not in answer
         # Twelve steps of 0.003% each, whatever the bars.
         assert groups(answer, "avg_return_pct")["10:00"] == pytest.approx(0.036, abs=0.02)
         assert answer["verdict"].startswith("10:00 rose by 0.0")
