@@ -187,5 +187,6 @@ def test_the_price_that_was_asked_for_can_replace_the_quote(desk, asked, request
     answer = report(detail="full", **request_)
 
     assert answer["items"][0].get("benchmark") == benchmark
+    assert ("slippage of market orders cannot be told" in answer["message"]) is (benchmark is None)
     named = any("compared with the price that they asked for" in warning for warning in answer.get("warnings", ()))
     assert named is ("benchmark_fallback" in request_)

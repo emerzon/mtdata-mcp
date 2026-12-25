@@ -258,14 +258,15 @@ def _summary(
     frame: pd.DataFrame, orders: Dict[Any, Dict[str, Any]], request: TradeExecutionQualityRequest, digits: int,
 ) -> Dict[str, Any]:
     market = frame[frame["kind"] == "market"]
+    measured = market["slippage_bps"].dropna()
     out: Dict[str, Any] = {}
     if missing := int(frame["quote_age_seconds"].isna().sum()):
         out["fills_without_quote"] = missing
         if missing == len(frame):
             out["status"] = "no_quotes_for_fills"
+            unknown = "the spread" if len(measured) == len(market) else "the spread and the slippage of market orders"
             out["message"] = (
-                f"There are no quotes around these {missing} fills. Their fees are known, and the slippage of pending "
-                "orders, stops and targets, but not that of market orders."
+                f"No quotes were found for these {missing} fills, so {unknown} cannot be told. Their fees count all the same."
             )
     out["costs"] = _costs(frame, digits)
     if rebates := _sum(frame["rebate"], digits):
@@ -278,7 +279,7 @@ def _summary(
         for kind in ("market", "pending", "stop", "target", "forced", "unknown")
         if len(rows := frame[frame["kind"] == kind])
     ]
-    if len(measured := market["slippage_bps"].dropna()):
+    if len(measured):
         out["price_improvement_pct"] = round(100.0 * float((measured < 0).mean()), 1)
     if len(latency := market["duration_ms"].dropna()):
         out["market_order_latency_ms"] = _median_to_max(latency, 0)

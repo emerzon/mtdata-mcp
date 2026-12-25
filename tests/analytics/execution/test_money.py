@@ -52,7 +52,7 @@ def test_without_any_quotes_the_fills_are_still_there(desk):
     answer = report()
 
     assert (answer["fills"], answer["status"]) == (5, "no_quotes_for_fills")
-    assert "no quotes around these 5 fills" in answer["message"]
+    assert "No quotes were found for these 5 fills, so the spread and the slippage of market orders" in answer["message"]
     assert _costs(answer)["commission_and_fees"]["amount"] == 2.5
     assert "warnings" not in answer or not answer["warnings"]
 
