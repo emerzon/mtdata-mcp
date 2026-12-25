@@ -570,8 +570,8 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "gap-up, or gap-down. Explicit filter flags override preset defaults."
     ),
     ("market_scan", "rank_by"): (
-        "Ranking metric. Default abs_price_change_pct uses completed-bar closes, "
-        "not live bid/ask. Use abs_live_price_change_pct to rank by executable quotes. "
+        "Ranking metric. Default abs_price_change_pct is the change of the last complete bar. "
+        "Use abs_live_price_change_pct for the running bar: the bid against the last complete close. "
         "market_scan is the filtered screener; symbols_top_markets is the unfiltered "
         "leaderboard; market_radar is a named-watchlist quote board."
     ),

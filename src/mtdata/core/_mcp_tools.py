@@ -672,7 +672,7 @@ _DECLARED_OUTPUT_PATHS = {
             "spread_valid", "quote_as_of", "quote_usable_for_live_trading", "quote_stale",
             "quote_age_seconds", "quote_time", "quote_freshness_reason", "quote_source_state",
             "quote_timestamp_in_future", "quote_timestamp_skew_seconds", "quote_timestamp_warning",
-            "quote_timestamp_ahead_of_wall_clock", "direction_divergence",
+            "quote_timestamp_ahead_of_wall_clock",
         )
     ),
     "patterns_detect": frozenset(

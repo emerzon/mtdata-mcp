@@ -60,7 +60,6 @@ _ROW_KEYS = (
     "bar_freshness",
     "price_change_pct",
     "live_price_change_pct",
-    "direction_divergence",
     "rsi",
     "sma",
     "sma_distance_pct",

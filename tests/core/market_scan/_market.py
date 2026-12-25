@@ -43,12 +43,13 @@ class ScanMarket(Market):
         rows["close"], rows["open"] = prices, np.r_[prices[:1], prices[:-1]]
         rows["high"], rows["low"] = np.maximum(rows["open"], rows["close"]), np.minimum(rows["open"], rows["close"])
 
-    def quote(self, name: str, bid: float, *, points: float = 10) -> None:
-        self.symbols[name].price, self.symbols[name].spread_in_points = bid, points
+    def quote(self, name: str, bid: float, *, points: float = 10, last: float = 0.0) -> None:
+        vars(self.symbols[name]).update(price=bid, spread_in_points=points, last_price=last)
 
     def _ticks(self, name, epochs) -> np.ndarray:
-        rows, info = super()._ticks(name, epochs), self.symbols[name]
-        rows["ask"] = rows["bid"] + getattr(info, "spread_in_points", 10) * info.point
+        rows, info = super()._ticks(name, epochs), vars(self.symbols[name])
+        rows["ask"] = rows["bid"] + info.get("spread_in_points", 10) * info["point"]
+        rows["last"] = info.get("last_price", 0.0)
         return rows
 
     def scan(self, **arguments) -> dict:

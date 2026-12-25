@@ -198,8 +198,8 @@ def test_market_scan_live_rank_changes_public_leaderboard(
     ]
     mock_tick.side_effect = lambda symbol: {
         "CLOSED_BAR_LEADER": SimpleNamespace(
-            bid=99.49,
-            ask=99.51,
+            bid=95.09,
+            ask=95.11,
             time=now - 1.0,
         ),
         "LIVE_LEADER": SimpleNamespace(
@@ -229,7 +229,7 @@ def test_market_scan_live_rank_changes_public_leaderboard(
         "CLOSED_BAR_LEADER",
     ]
     assert result["ranking"] == "largest_abs_live_price_change_pct"
-    assert result["ranking_basis"] == "previous_completed_close_to_live_quote_mid"
+    assert result["ranking_basis"] == "latest_completed_close_to_live_bid"
     assert result["quote_usable_only"] is True
 
 
@@ -957,26 +957,6 @@ def test_market_scan_signal_price_change_uses_previous_close(monkeypatch):
     }
 
 
-def test_market_scan_live_change_discloses_forming_bar_reversal() -> None:
-    from mtdata.core.symbols import _attach_market_scan_live_change
-
-    row = {
-        "previous_close": 100.0,
-        "close": 105.0,
-        "price_change_pct": 5.0,
-        "mid": 98.0,
-    }
-
-    _attach_market_scan_live_change(row)
-
-    assert row["price_change_pct"] == 5.0
-    assert row["live_price_change_pct"] == -2.0
-    assert row["live_price_change_basis"] == (
-        "previous_completed_close_to_live_quote_mid"
-    )
-    assert row["direction_divergence"] == "bar_up_live_down"
-
-
 def test_market_scan_rsi_is_independent_of_generic_lookback(monkeypatch):
     from mtdata.core import symbols as symbols_mod
 
@@ -1342,9 +1322,7 @@ class TestSymbolsTopMarkets:
         assert result["price_change_basis"] == (
             "previous_completed_close_to_latest_completed_close"
         )
-        assert result["live_price_change_basis"] == (
-            "previous_completed_close_to_live_quote_mid"
-        )
+        assert result["live_price_change_basis"] == "latest_completed_close_to_live_bid"
         assert result["price_change_period"] == {
             "bars": 1,
             "timeframe": "H1",
@@ -1353,9 +1331,7 @@ class TestSymbolsTopMarkets:
         assert result["data"][0]["bid"] == 1.0448
         assert result["data"][0]["ask"] == 1.045
         assert result["data"][0]["mid"] == 1.0449
-        assert result["data"][0]["live_price_change_pct"] == pytest.approx(
-            -5.009091
-        )
+        assert result["data"][0]["live_price_change_pct"] == pytest.approx(-0.019139)
         assert result["units"]["live_price_change_pct"] == (
             "percent (1.0 = 1%)"
         )
@@ -2188,9 +2164,7 @@ class TestMarketScan:
         assert result["data_as_of"]
         assert "only 1 symbols were available" in result["note"]
         assert result["units"]["price_change_pct"] == "percent (1.0 = 1%)"
-        assert result["live_price_change_basis"] == (
-            "previous_completed_close_to_live_quote_mid"
-        )
+        assert result["live_price_change_basis"] == "latest_completed_close_to_live_bid"
         assert result["units"]["spread_pips"] == (
             "pips (forex_only; null when not applicable)"
         )

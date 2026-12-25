@@ -667,8 +667,8 @@ mtdata-cli market_scan EURUSD,GBPUSD,USDJPY --rsi-below 35 --max-spread-pct 0.03
 `close` separate from the current executable quote. When a quote is available,
 rows expose `bid`, `ask`, `mid`, and `quote_as_of`; use those fields for a live
 mark and the bar fields for ranking and indicator context. Price-change rows
-also expose `live_price_change_pct`, measured from the previous completed close
-to the current midpoint, so a forming-bar reversal is explicit. Use
+also have `live_price_change_pct`, the change of the running bar: from the last
+completed close to the current bid. Use
 `--rank-by live_price_change_pct` for gainers or
 `--rank-by abs_live_price_change_pct` for two-sided live movers. Spread-ranked
 and live-ranked scans plus the `tight_spread` preset exclude quotes that are not

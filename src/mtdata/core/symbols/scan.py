@@ -80,6 +80,7 @@ from ...utils.mt5 import (
     broker_now_epoch,
     ensure_mt5_connection_or_raise,
     mt5,
+    symbol_candle_price_basis,
     symbol_price_digits_optional,
 )
 from ...utils.mt5_enums import symbol_trade_mode_name
@@ -431,6 +432,7 @@ def _build_market_scan_spread_row(
         {
             "bid": _market_scan_round(bid, digits=digits),
             "ask": _market_scan_round(ask, digits=digits),
+            "last": _market_scan_round(positive_quote_value(tick_value(tick, "last")), digits=digits),
             "_price_digits": digits,
             "mid": mid,
             "quote_as_of": quote_freshness.get("tick_time"),
@@ -741,6 +743,7 @@ _MARKET_SCAN_UNITS = {
     "bid": "price",
     "ask": "price",
     "mid": "price",
+    "last": "price",
     "close": "price",
     "bar_close": "price",
     "previous_close": "price",
@@ -764,9 +767,14 @@ _MARKET_SCAN_UNITS = {
     "bar_age_hours": "hours",
 }
 
-def _market_scan_ranking_basis(rank_by: str) -> str:
+def _live_change_basis(rows: List[Dict[str, Any]]) -> str:
+    bases = {row["live_price_change_basis"] for row in rows if row.get("live_price_change_basis")}
+    return bases.pop() if len(bases) == 1 else "latest_completed_close_to_live_price"
+
+
+def _market_scan_ranking_basis(rank_by: str, rows: List[Dict[str, Any]]) -> str:
     if rank_by in {"live_price_change_pct", "abs_live_price_change_pct"}:
-        return "previous_completed_close_to_live_quote_mid"
+        return _live_change_basis(rows)
     if rank_by in {"spread_pct", "spread"}:
         return "live_quote_bid_ask"
     return "completed_bar_metric"
@@ -778,22 +786,14 @@ def _attach_market_scan_rank_gap_warning(
     rank_by = str(payload.get("rank_by") or "")
     if rank_by not in {"price_change_pct", "abs_price_change_pct"}:
         return
-    for row in rows:
-        if row.get("quote_usable_for_live_trading") is not True:
-            continue
-        close = positive_quote_value(row.get("close"))
-        mid = positive_quote_value(row.get("mid"))
-        if close is None or mid is None:
-            continue
-        midpoint = Decimal(str(mid))
-        if abs(Decimal(str(close)) - midpoint) >= midpoint * Decimal("0.0015"):
-            break
-    else:
+    if not any(
+        row.get("quote_usable_for_live_trading") is True and abs(row.get("live_price_change_pct") or 0.0) >= 0.15
+        for row in rows
+    ):
         return
     warning = (
-        "Ranking uses completed-bar close (price_change_pct). At least one close "
-        "differs from the live midpoint by 0.15% or more. Use --rank-by "
-        "abs_live_price_change_pct to rank by midpoint moves."
+        "Ranked by the last complete bar. At least one price has moved by 0.15% or more since then. "
+        "Use --rank-by abs_live_price_change_pct to rank by the running bar."
     )
     existing = payload.get("warnings")
     if isinstance(existing, list):
@@ -1120,27 +1120,17 @@ def _namespace_market_scan_quote_freshness(row: Dict[str, Any]) -> None:
     row["price_as_of"] = row.get("time")
     row["price_freshness"] = row.get("bar_freshness")
 
-def _attach_market_scan_live_change(row: Dict[str, Any]) -> None:
-    previous_close = positive_quote_value(row.get("previous_close"))
-    live_mid = positive_quote_value(row.get("mid"))
-    if previous_close is None or live_mid is None:
-        return
-    row["live_price_change_pct"] = _scan_return_pct(live_mid, previous_close)
-    row["live_price_change_basis"] = (
-        "previous_completed_close_to_live_quote_mid"
-    )
-    bar_change = _market_scan_float(row.get("price_change_pct"))
-    live_change = _market_scan_float(row.get("live_price_change_pct"))
-    if (
-        bar_change is not None
-        and live_change is not None
-        and bar_change != 0.0
-        and live_change != 0.0
-        and (bar_change > 0) != (live_change > 0)
-    ):
-        bar_dir = "up" if bar_change > 0 else "down"
-        live_dir = "up" if live_change > 0 else "down"
-        row["direction_divergence"] = f"bar_{bar_dir}_live_{live_dir}"
+def _attach_market_scan_live_change(row: Dict[str, Any], symbol: Any) -> None:
+    """Add the change of the running bar: from the close of the last complete bar to the present price.
+
+    Bars consist of bid prices, or of trades. A midpoint would add half the spread to the change of every symbol.
+    """
+    of_trades = symbol_candle_price_basis(symbol) == "last_trade" and row.get("last") is not None
+    side = "last" if of_trades else "bid"
+    change = _scan_return_pct(positive_quote_value(row.get(side)), positive_quote_value(row.get("close")))
+    if change is not None:
+        row["live_price_change_pct"] = change
+        row["live_price_change_basis"] = f"latest_completed_close_to_live_{side}"
 
 def _market_scan_quote_exclusion_reason(row: Dict[str, Any]) -> str:
     if isinstance(row.get("quote_source_conflict"), dict):
@@ -1188,11 +1178,11 @@ _TOP_MARKETS_COMPACT_BAR_HEADERS = [
     "bid",
     "ask",
     "mid",
+    "last",
     "bar_close",
     "tick_volume",
     "price_change_pct",
     "live_price_change_pct",
-    "direction_divergence",
 ]
 
 _TOP_MARKETS_COMPACT_HEADERS = [
@@ -1203,13 +1193,13 @@ _TOP_MARKETS_COMPACT_HEADERS = [
     "bid",
     "ask",
     "mid",
+    "last",
     "bar_close",
     "spread_pct",
     "spread_points",
     "tick_volume",
     "price_change_pct",
     "live_price_change_pct",
-    "direction_divergence",
 ]
 
 _TOP_MARKETS_FULL_BASE_HEADERS = [
@@ -1284,11 +1274,11 @@ _TOP_MARKETS_FULL_BAR_HEADERS = [
     "bid",
     "ask",
     "mid",
+    "last",
     "tick_volume",
     "real_volume",
     "price_change_pct",
     "live_price_change_pct",
-    "direction_divergence",
     "live_price_change_basis",
 ]
 
@@ -2025,8 +2015,8 @@ def symbols_top_markets(  # noqa: C901
     `live_tick` (quote time) for spread rankings, otherwise the selected
     `timeframe`'s completed-bar time. Volume and price-change rankings use
     the most recent completed bar on `timeframe`. Live change rankings require
-    a usable live quote and measure its midpoint against the previous completed
-    close. Uses compact leaderboard rows by default. Set
+    a usable live quote and measure the running bar: the bid against the close of
+    the last completed bar. Uses compact leaderboard rows by default. Set
     `detail="full"` for the expanded row shape and collection metadata. Use
     Large universes are scanned globally within `scan_budget_seconds`; a result
     that exhausts the budget is explicitly partial. Set the budget to 0 to wait
@@ -2252,7 +2242,7 @@ def symbols_top_markets(  # noqa: C901
                     elif bar_row is not None:
                         combined_bar_row = dict(spread_row or {})
                         combined_bar_row.update(bar_row)
-                        _attach_market_scan_live_change(combined_bar_row)
+                        _attach_market_scan_live_change(combined_bar_row, symbol)
                         if rank_kind in {"all", "volume"}:
                             if combined_bar_row.get("tick_volume") is None:
                                 _record_issue("volume", symbol_name, "Tick-volume data is unavailable.")
@@ -2610,9 +2600,7 @@ def symbols_top_markets(  # noqa: C901
                 out["price_change_basis"] = (
                     "previous_completed_close_to_latest_completed_close"
                 )
-                out["live_price_change_basis"] = (
-                    "previous_completed_close_to_live_quote_mid"
-                )
+                out["live_price_change_basis"] = _live_change_basis(ranked_price_bars)
                 out["price_change_period"] = {
                     "bars": 1,
                     "timeframe": timeframe,
@@ -2654,9 +2642,7 @@ def symbols_top_markets(  # noqa: C901
             out["price_change_basis"] = (
                 "previous_completed_close_to_latest_completed_close"
             )
-            out["live_price_change_basis"] = (
-                "previous_completed_close_to_live_quote_mid"
-            )
+            out["live_price_change_basis"] = _live_change_basis(ranked_price_bars)
             out["price_change_period"] = {
                 "bars": 1,
                 "timeframe": timeframe,
@@ -2839,7 +2825,7 @@ def market_scan(  # noqa: C901
     Pass `symbols` for one instrument or a comma-separated list. `price_change_pct`
     is the return from the previous completed bar close to the latest completed
     bar close. Use `live_price_change_pct` or `abs_live_price_change_pct` to rank
-    from the previous completed close to the current quote midpoint. `data` is
+    by the running bar: the bid against the close of the last completed bar. `data` is
     the canonical flat row payload. Compact detail is the
     default; use
     `detail="full"` when you also want the explicit `columns` ordering hint
@@ -3354,7 +3340,7 @@ def market_scan(  # noqa: C901
                 row = dict(spread_row)
                 row.update(signal_row)
                 _namespace_market_scan_quote_freshness(row)
-                _attach_market_scan_live_change(row)
+                _attach_market_scan_live_change(row, symbol_obj)
                 metric_error = _market_scan_missing_required_metric(
                     row,
                     rank_by=rank_by_value,
@@ -3455,6 +3441,7 @@ def market_scan(  # noqa: C901
                 "bid",
                 "ask",
                 "mid",
+                "last",
                 "quote_age_seconds",
                 "quote_age_anchor",
                 "quote_age_metric",
@@ -3487,7 +3474,6 @@ def market_scan(  # noqa: C901
                 "price_point",
                 "price_change_pct",
                 "live_price_change_pct",
-                "direction_divergence",
                 "live_price_change_basis",
                 "gap_pct",
                 "tick_volume",
@@ -3514,13 +3500,13 @@ def market_scan(  # noqa: C901
                 "quote_timestamp_warning",
                 "bid",
                 "ask",
+                "last",
                 "spread_quality",
                 "quote_source_state",
                 "quote_usable_for_live_trading",
                 "quote_usable_for_live_trading_basis",
                 "price_change_pct",
                 "live_price_change_pct",
-                "direction_divergence",
                 "spread_pips",
                 "spread_pct",
             ]
@@ -3656,10 +3642,8 @@ def market_scan(  # noqa: C901
                     "excluded_examples": quote_eligibility_examples,
                 },
                 "price_change_basis": "previous_completed_close_to_latest_completed_close",
-                "live_price_change_basis": (
-                    "previous_completed_close_to_live_quote_mid"
-                ),
-                "ranking_basis": _market_scan_ranking_basis(rank_by_value),
+                "live_price_change_basis": _live_change_basis(matched_rows),
+                "ranking_basis": _market_scan_ranking_basis(rank_by_value, matched_rows),
                 "price_change_period": {
                     "bars": 1,
                     "timeframe": timeframe,

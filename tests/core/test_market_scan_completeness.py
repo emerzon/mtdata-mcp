@@ -67,8 +67,9 @@ def test_scan_and_leaderboard_choose_winner_before_rounding(scan_prices):
 @pytest.mark.parametrize("usable", [True, False])
 def test_scan_gap_warning_compares_raw_returned_prices_only(monkeypatch, scan_prices, detail, usable):
     scan_prices.update(AAA=[100, 100.15], BBB=[100, 100.14999999])
+    bids = {"AAA": 100.300225, "BBB": 100.3}  # 0.15% and a little less above the last close
     monkeypatch.setattr(scan, "_build_market_scan_spread_row", lambda symbol, *a, **kw: (
-        {"symbol": symbol.name, "mid": 100, "usable_for_live_trading": usable}, None,
+        {"symbol": symbol.name, "bid": bids[symbol.name], "usable_for_live_trading": usable}, None,
     ))
     for offset in (0, 1):
         result = _get_market_scan()(limit=1, offset=offset, detail=detail)
@@ -214,7 +215,7 @@ def test_unverified_visibility_and_activation_errors_are_local(monkeypatch, scan
 @pytest.mark.parametrize("usable", [False, None])
 def test_live_leaderboard_requires_explicit_quote_readiness(scan_prices, monkeypatch, usable):
     monkeypatch.setattr(scan, "_build_market_scan_spread_row", lambda symbol, *a, **kw: (
-        {"symbol": symbol.name, "mid": 199 if symbol.name == "AAA" else 102,
+        {"symbol": symbol.name, "bid": 199 if symbol.name == "AAA" else 102,
          "usable_for_live_trading": usable if symbol.name == "AAA" else True}, None,
     ))
     result = _get_symbols_top_markets()(rank_by="live_price_change", universe="visible")

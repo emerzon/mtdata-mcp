@@ -218,23 +218,6 @@ def test_market_radar_keeps_compact_clock_skew_evidence() -> None:
     assert row["quote_timestamp_skew_seconds"] == 3.0
 
 
-def test_compact_radar_row_keeps_bar_vs_live_direction_divergence() -> None:
-    row = compact_radar_row(
-        {
-            "symbol": "EURUSD",
-            "bid": 1.1,
-            "ask": 1.2,
-            "price_change_pct": -0.02,
-            "live_price_change_pct": 0.02,
-            "direction_divergence": "bar_down_live_up",
-            "quote_usable_for_live_trading": True,
-        }
-    )
-
-    assert row is not None
-    assert row["direction_divergence"] == "bar_down_live_up"
-
-
 def test_compact_radar_row_drops_quote_source_conflict_blob() -> None:
     row = compact_radar_row(
         {
@@ -410,7 +393,7 @@ def test_market_radar_preserves_scan_bar_comparability(detail: str) -> None:
                 "previous_completed_close_to_latest_completed_close"
             ),
             "live_price_change_basis": (
-                "previous_completed_close_to_live_quote_mid"
+                "latest_completed_close_to_live_bid"
             ),
             "data_as_of_range": {
                 "oldest": "2026-08-19T19:00:00Z",

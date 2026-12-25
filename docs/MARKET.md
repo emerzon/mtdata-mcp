@@ -78,10 +78,13 @@ mtdata-cli market_radar --symbols EURUSD,GBPUSD,XAUUSD --timeframe H1 --json
 `symbols_top_markets` ranks. `market_scan` **filters** (spread caps, RSI
 bands, and similar). Price-change ranks compare the previous completed close
 with the latest completed close over exactly one requested timeframe bar.
-Each compact row includes that bar's `time` and `live_price_change_pct`, which
-compares the previous completed close with the current quote midpoint. A
-forming-bar leaderboard can use `--rank-by live_price_change_pct` for gainers
-or `--rank-by abs_live_price_change_pct` for two-sided movers. Those live modes
+Each compact row includes that bar's `time` and `live_price_change_pct`: how far
+the running bar has come since, from the last completed close to the current bid.
+On `D1` that is the change of today. Most brokers build bars from bid prices, so a
+wide spread doesn't look like a rise; bars built from trades are compared with the
+last trade. To rank by the running bar, use `--rank-by live_price_change_pct` for
+gainers or `--rank-by abs_live_price_change_pct` for moves in both directions. Right
+after a new bar has begun, these changes are small. Those live modes
 exclude quotes that are not usable for live trading by default. A mixed-session
 result omits a single `data_as_of` and exposes `data_as_of_range` plus
 `bar_time_alignment.comparable=false`.
