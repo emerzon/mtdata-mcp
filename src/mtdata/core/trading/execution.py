@@ -345,7 +345,9 @@ def _outcome(mt5: Any, change: _Change, reply: Any, last_error: Any) -> Dict[str
     if shown is not None and all(change.same(shown, change.after, name) for name in change.after):
         out = {**head, **_describe(mt5, change, shown), "verification_status": "verified", **said}
         return {**out, "no_change": True} if unchanged else out
-    moved = shown is not None and not all(change.same(shown, change.before, name) for name in shown)
+    wanted = [name for name in change.after if not change.same(change.before, change.after, name)]
+    # Somebody else can have changed what this request leaves alone. That says nothing about it.
+    moved = shown is not None and any(not change.same(shown, change.before, name) for name in wanted)
     if unclear or unchanged and not moved:
         seen = "cannot be read now" if shown is None else "does not show the change"
         problem: Dict[str, Any] = {

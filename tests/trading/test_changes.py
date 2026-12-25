@@ -221,6 +221,20 @@ def test_values_that_do_not_show_up_within_a_second_are_not_called_verified(brok
     assert 0.5 < broker.now - start < 2
 
 
+def test_a_change_by_somebody_else_does_not_verify_this_one(broker):
+    """While the terminal lagged behind, a target that another program had moved made the old stop 'adjusted by the broker'."""
+    ticket, broker.lag = position(broker), 60.0
+
+    def meanwhile(request):
+        broker._change(ticket, tp=1.13)
+        return broker.execute(request)
+
+    broker.replies = [meanwhile]
+    answer = modify(ticket, stop_loss=1.097)
+    assert (answer["success"], answer["verification_status"], answer["new_stop_loss"]) == (True, "pending", 1.097)
+    assert "broker_adjusted" not in answer
+
+
 def test_an_end_that_the_broker_moves_is_shown_with_the_one_asked_for(broker):
     ticket = order(broker)
     broker.replies = [lambda request: broker.execute({**request, "expiration": request["expiration"] + 60})]
