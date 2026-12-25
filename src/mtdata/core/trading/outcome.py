@@ -30,12 +30,16 @@ def order_numbers(mt5: Any, symbol: str) -> set[Optional[int]]:
 def look_up_order(
     mt5: Any, request: Dict[str, Any], *, sent_at: float, order: Optional[int] = None,
     known: Optional[Collection[Optional[int]]] = None, not_before: Optional[float] = None, once: bool = False,
+    own_levels: Optional[Dict[str, float]] = None,
 ) -> tuple[Any, Optional[str]]:
     """Find an order in the deals, positions and pending orders. Return it like a reply of the broker, and how it was found.
 
     With the number of the order, or mtdata's own mark in the comment, the match is certain. Without a mark it has to be the
     only order that is not among the ``known`` ones from before, or was not placed before a time, and all that was asked for
     has to agree. Another copy of the same program can use the same comment and magic number.
+
+    ``own_levels`` are the stop and target that the order asks for itself, if ``request`` has been made again later. It has
+    those of the netting position of today then, which an order takes over if it adds to one, but not if it has opened it.
     """
     how = (
         "its order number" if order else "its mark in the comment" if known is None
@@ -45,7 +49,7 @@ def look_up_order(
     for wait in _WAITS[:1] if once else _WAITS:
         if wait:
             _stdlib_time.sleep(wait)
-        found = _find(mt5, request, sent_at, order, known, not_before) or found
+        found = _find(mt5, request, sent_at, order, known, not_before, own_levels) or found
         if found is not None and found.retcode == mt5.TRADE_RETCODE_DONE:
             break  # As long as only a part is filled, the rest can follow in another deal.
     return found, how if found is not None else None
@@ -85,7 +89,7 @@ def _order_number(row: Any) -> Optional[int]:
 
 def _find(
     mt5: Any, request: Dict[str, Any], sent_at: float, order: Optional[int], known: Optional[Collection[Optional[int]]],
-    not_before: Optional[float],
+    not_before: Optional[float], own_levels: Optional[Dict[str, float]],
 ) -> Any:
     side = "SELL" if request["type"] % 2 else "BUY"
 
@@ -98,7 +102,7 @@ def _find(
             and getattr(row, "symbol", None) == request["symbol"]
             and validation._safe_int_magic(getattr(row, "magic", None)) == request["magic"]
             and str(getattr(row, "comment", "") or "") == request["comment"]
-            and (known is None or _is_same_order(mt5, request, row, number, not_before))
+            and (known is None or _is_same_order(mt5, request, row, number, not_before, own_levels))
         )
 
     def from_request(rows: Any) -> List[Any]:
@@ -130,12 +134,17 @@ def _find(
     return None
 
 
-def _is_same_order(mt5: Any, request: Dict[str, Any], row: Any, number: Optional[int], not_before: Optional[float]) -> bool:
+def _is_same_order(
+    mt5: Any, request: Dict[str, Any], row: Any, number: Optional[int], not_before: Optional[float],
+    own_levels: Optional[Dict[str, float]],
+) -> bool:
     """Compare volume and prices. A deal and a position do not have those of their order, but the history does."""
     order = row if hasattr(row, "volume_initial") else next(iter(mt5.history_orders_get(ticket=number) or ()), None)
     if order is None or not_before and validation._time_sort_key(order, ("time_setup_msc", "time_setup")) < not_before:
         return False
-    asked = {"volume_initial": request["volume"], "sl": request.get("sl"), "tp": request.get("tp")}
+    has_opened = own_levels is not None and validation._safe_int_ticket(getattr(order, "position_id", None)) == number
+    levels = own_levels if has_opened else request
+    asked = {"volume_initial": request["volume"], "sl": levels.get("sl"), "tp": levels.get("tp")}
     if request["action"] == mt5.TRADE_ACTION_PENDING:
         # A program that places several orders gives them different prices. Once the trigger of a stop limit order is
         # reached, it is a limit order at its second price.

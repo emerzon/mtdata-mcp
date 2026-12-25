@@ -184,6 +184,34 @@ def test_an_order_whose_program_was_killed_is_found_by_the_next_one(broker, monk
     assert stored["status"] == "complete"
 
 
+BARE = {"require_stop_loss": False, "comment": "grid bot", "idempotency_key": "k"}
+
+
+@pytest.mark.parametrize("netting", [False, True])
+def test_a_position_that_a_neighbour_has_just_opened_is_not_the_lost_order(broker, netting):
+    """On a netting account, the lost order was looked for with the stop of the position that is open now: the neighbour's."""
+    broker.netting, broker.replies = netting, [LOST]
+    place(**BARE)
+    broker.execute({**broker.sent[0], "sl": 1.08})
+    assert repeated(broker, place, **BARE)["error_code"] == "order_send_ambiguous"
+
+
+@pytest.mark.parametrize("stop_before, stop_later", [(None, 1.08), (1.095, None)])
+def test_on_a_netting_account_a_lost_order_is_found_although_it_shows_no_stop_of_its_own(broker, stop_before, stop_later):
+    """If it opens a position, that can get a stop later. If it adds to one, it takes over the stop that is there."""
+    broker.netting = True
+    if stop_before:
+        broker.open(BUY, 0.2, sl=stop_before)
+    interrupt(broker)
+    with pytest.raises(KeyboardInterrupt):
+        place(**BARE)
+    broker.on_send = None
+    if stop_later:
+        assert modify(broker.positions[0].ticket, stop_loss=stop_later)["success"] is True
+    answer = repeated(broker, place, **BARE)
+    assert answer["success"] is True and f"with the stop loss {stop_before or stop_later}" in answer["message"]
+
+
 def test_a_request_that_is_still_running_says_since_when(broker):
     answers = []
     broker.meanwhile(lambda: answers.append(place(**ORDER)))
