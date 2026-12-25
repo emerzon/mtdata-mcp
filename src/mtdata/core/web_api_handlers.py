@@ -8,6 +8,7 @@ from mtdata.shared.output_contract import ensure_common_meta
 
 from ..forecast.forecast_methods import get_forecast_methods_payload
 from ..shared.constants import DEFAULT_ROW_LIMIT
+from ..shared.schema import removed_filter_text
 from ..utils.coercion import UNPARSED_BOOL, parse_bool_like
 from ..utils.denoise import DenoiseCausalityError, split_denoise_companion_params
 from ..utils.denoise.parameters import require_filter_inputs
@@ -367,7 +368,8 @@ def get_history_response(  # noqa: C901
         methods = {method["method"]: method for method in get_denoise_methods()["methods"]}
         if denoise_method_val not in methods:
             raise http_error(
-                f"Unknown denoise method: {denoise_method_val}. Valid names are: {', '.join(methods)}.",
+                removed_filter_text(denoise_method_val)
+                or f"Unknown denoise method: {denoise_method_val}. Valid names are: {', '.join(methods)}.",
                 code="denoise_params_invalid",
                 operation="get_history",
             )

@@ -50,8 +50,8 @@ def test_robust_kalman_initial_covariance_does_not_see_later_observations(params
 @pytest.mark.parametrize("method,key", [
     ("sma", "window"), ("ema", "span"), ("kama", "fast"), ("median", "window"),
     ("savgol", "polyorder"), ("supersmoother", "period"), ("butterworth", "order"),
-    ("butterworth", "padlen"), ("beta", "n_iter"), ("loess", "it"), ("vmd", "K"),
-    ("ssa", "components"), ("wavelet", "level"), ("stl", "period"), ("eemd", "trials"),
+    ("butterworth", "padlen"), ("beta", "n_iter"), ("loess", "it"),
+    ("ssa", "components"), ("wavelet", "level"), ("stl", "period"), ("emd", "max_imfs"),
 ])
 @pytest.mark.parametrize("value", [True, np.bool_(True), 2.5, "3.00000000000000001", float("inf")])
 def test_counts_are_exact_even_for_short_or_unavailable_filters(method, key, value):
@@ -62,10 +62,9 @@ def test_counts_are_exact_even_for_short_or_unavailable_filters(method, key, val
 
 
 @pytest.mark.parametrize("method,params", [
-    ("hampel", {"window": 2}), ("preaverage", {"window": 1}), ("kama", {"fast": 31}),
+    ("hampel", {"window": 2}), ("kama", {"fast": 31}),
     ("savgol", {"polyorder": 11}), ("stl", {"period": 12, "low_pass": 9}),
-    ("stl", {"period": 7, "seasonal": 4}), ("vmd", {"dc": 2}), ("vmd", {"init": 3}),
-    ("lms", {"order": 0}), ("rls", {"order": -1}), ("tv", {"n_iter": 0}),
+    ("stl", {"period": 7, "seasonal": 4}), ("whittaker", {"order": 0}), ("tv", {"n_iter": 0}),
 ])
 def test_invalid_windows_and_counts_do_not_silently_select_different_parameters(method, params):
     with pytest.raises(DenoiseParameterError):
@@ -73,9 +72,9 @@ def test_invalid_windows_and_counts_do_not_silently_select_different_parameters(
 
 
 @pytest.mark.parametrize("method,key", [
-    ("savgol", "window"), ("savgol", "polyorder"), ("rls", "order"), ("whittaker", "order"),
-    ("butterworth", "order"), ("butterworth", "padlen"), ("lms", "order"), ("hampel", "window"),
-    ("beta", "n_iter"), ("preaverage", "window"), ("loess", "it"), ("stl", "period"),
+    ("savgol", "window"), ("savgol", "polyorder"), ("whittaker", "order"),
+    ("butterworth", "order"), ("butterworth", "padlen"), ("hampel", "window"),
+    ("beta", "n_iter"), ("loess", "it"), ("stl", "period"),
 ])
 def test_filter_allocation_limits_are_published_and_checked_during_normalization(method, key):
     methods = {row["method"]: row for row in get_denoise_methods_data()["methods"]}
@@ -102,8 +101,7 @@ def test_exact_decimal_window_and_fractional_ssa_energy_are_distinct_controls():
 
 @pytest.mark.parametrize("method,key", [
     ("kalman", "r"), ("kalman_robust", "nu"), ("ema", "alpha"), ("hampel", "n_sigmas"),
-    ("gaussian", "sigma"), ("lms", "mu"), ("rls", "lambda"), ("butterworth", "cutoff"),
-    ("vmd", "tau"), ("tv", "weight"), ("wavelet", "threshold"),
+    ("gaussian", "sigma"), ("butterworth", "cutoff"), ("tv", "weight"), ("wavelet", "threshold"),
 ])
 @pytest.mark.parametrize("value", [True, np.bool_(True), 1 + 0j, np.array([1.]), np.nan, np.inf])
 def test_denoise_coefficients_reject_nonreal_or_nonscalar_controls(method, key, value):
@@ -112,9 +110,8 @@ def test_denoise_coefficients_reject_nonreal_or_nonscalar_controls(method, key, 
 
 
 @pytest.mark.parametrize("method,key,value", [
-    ("loess", "frac", 1.01), ("loess", "delta", -1), ("rls", "delta", 0),
-    ("lms", "bias", "false"), ("stl", "robust", 1), ("lms", "mu", 2.0),
-    ("rls", "lambda", 0.1), ("lowpass_fft", "cutoff_ratio", -1), ("bilateral", "sigma_r", 0),
+    ("loess", "frac", 1.01), ("loess", "delta", -1), ("stl", "robust", 1), ("stl", "robust", "false"),
+    ("lowpass_fft", "cutoff_ratio", -1), ("bilateral", "sigma_r", 0),
     ("hampel", "n_sigmas", -1), ("butterworth", "cutoff", [0.8, 0.2]), ("beta", "eps", 0),
 ])
 def test_out_of_domain_coefficients_are_not_clamped_or_interpreted_by_truthiness(method, key, value):
@@ -144,8 +141,7 @@ def test_catalog_and_execution_agree_when_a_backend_is_unavailable(monkeypatch, 
 @pytest.mark.parametrize("spec", [
     {"method": "kalman", "r": 2, "measurement_var": 1},
     {"method": "kalman", "q": 2, "params": {"process_var": 1}},
-    {"method": "rls", "params": {"lambda": 0.95, "lam": 0.99}},
-    {"method": "vmd", "K": 2, "k": 3, "causality": "zero_phase"},
+    {"method": "hp", "params": {"lambda": 0.95, "lamb": 0.99}, "causality": "zero_phase"},
 ])
 def test_conflicting_filter_aliases_are_not_order_dependent(spec):
     with pytest.raises(DenoiseParameterError, match="only one"):
@@ -171,7 +167,7 @@ def test_string_false_overwrites_the_intended_column_only():
 
 @pytest.mark.parametrize("method,name", [
     ("stl", "component"), ("gaussian", "mode"), ("savgol", "mode"),
-    ("preaverage", "space"), ("wavelet", "mode"), ("wavelet_packet", "mode"),
+    ("wavelet", "mode"), ("wavelet_packet", "mode"),
 ])
 def test_method_choices_are_declared_and_validated_before_dispatch(method, name):
     row = next(row for row in get_denoise_methods_data()["methods"] if row["method"] == method)

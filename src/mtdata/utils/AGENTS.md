@@ -7,7 +7,7 @@ Shared numerical and formatting helpers imported by `core/`, `forecast/`, `patte
 | File | Lines | Purpose |
 |------|-------|---------|
 | `indicators.py` | — | 193 technical indicators (pandas-ta; optional TA-Lib oracle backend) |
-| `denoise/` | package | 10+ signal filters: wavelet, EMD, VMD, Kalman, Savgol, LOESS, etc. `history.py` says how many earlier bars each one needs |
+| `denoise/` | package | 24 filters, from moving averages to wavelets and EMD. `history.py` says how many earlier bars each one needs |
 | `simplify.py` | 951 | Price series simplification/compression |
 | `dimred.py` | 445 | Dimension reduction (PCA, t-SNE, UMAP wrappers) |
 | `minimal_output.py` | 109 | Compact output formatting for CLI/MCP responses |

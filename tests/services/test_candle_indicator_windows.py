@@ -41,8 +41,6 @@ def test_incomplete_stl_preset_is_rejected_before_history_access():
 
 
 @pytest.mark.parametrize("method,params,mode,needed", [
-    ("lms", {"order": 10}, "causal", 11),
-    ("rls", {"order": 10}, "causal", 11),
     ("whittaker", {"order": 3}, "zero_phase", 4),
     ("stl", {"period": 12}, "zero_phase", 24),
     ("ssa", {"window": 12}, "zero_phase", 24),

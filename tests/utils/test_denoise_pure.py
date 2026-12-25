@@ -23,14 +23,9 @@ from mtdata.utils.denoise import api as denoise_api
 from mtdata.utils.denoise.api import _run_denoise_handler
 from mtdata.utils.denoise.filters import specialized as specialized_filters
 from mtdata.utils.denoise.filters import wavelet as wavelet_mod
-from mtdata.utils.denoise.filters.adaptive import (
-    _adaptive_lms_filter,
-    _adaptive_rls_filter,
-)
 from mtdata.utils.denoise.filters.decomposition import (
     _coerce_mode_indices,
     _ssa_denoise,
-    _vmd_denoise,
 )
 from mtdata.utils.denoise.filters.specialized import (
     _bilateral_filter_1d,
@@ -149,11 +144,6 @@ class TestNormalizeDenoiseSec:
         assert out["method"] == "kalman_robust"
         assert out["params"]["nu"] == 4.0
 
-    def test_string_preaverage(self):
-        out = normalize_denoise_spec("preaverage")
-        assert out["method"] == "preaverage"
-        assert out["params"]["space"] == "level"
-
     def test_string_tv(self):
         out = normalize_denoise_spec({"method": "tv", "causality": "zero_phase"})
         assert out["method"] == "tv"
@@ -177,14 +167,6 @@ class TestNormalizeDenoiseSec:
     def test_string_l1_trend(self):
         out = normalize_denoise_spec({"method": "l1_trend", "causality": "zero_phase"})
         assert out["method"] == "l1_trend"
-
-    def test_string_lms(self):
-        out = normalize_denoise_spec("lms")
-        assert out["method"] == "lms"
-
-    def test_string_rls(self):
-        out = normalize_denoise_spec("rls")
-        assert out["method"] == "rls"
 
     def test_string_beta(self):
         out = normalize_denoise_spec("beta")
@@ -214,21 +196,9 @@ class TestNormalizeDenoiseSec:
         out = normalize_denoise_spec({"method": "wavelet_packet", "causality": "zero_phase"})
         assert out["method"] == "wavelet_packet"
 
-    def test_string_vmd(self):
-        out = normalize_denoise_spec({"method": "vmd", "causality": "zero_phase"})
-        assert out["method"] == "vmd"
-
     def test_string_emd(self):
         out = normalize_denoise_spec({"method": "emd", "causality": "zero_phase"})
         assert out["method"] == "emd"
-
-    def test_string_eemd(self):
-        out = normalize_denoise_spec({"method": "eemd", "causality": "zero_phase"})
-        assert out["method"] == "eemd"
-
-    def test_string_ceemdan(self):
-        out = normalize_denoise_spec({"method": "ceemdan", "causality": "zero_phase"})
-        assert out["method"] == "ceemdan"
 
     def test_dict_spec(self):
         out = normalize_denoise_spec({"method": "ema", "params": {"span": 20}})
@@ -315,7 +285,6 @@ class TestNormalizeDenoiseSec:
             ("l1_trend", "lamb", 4.0),
             ("whittaker", "lamb", 12.0),
             ("tv", "weight", 0.3),
-            ("rls", "lambda_", 0.98),
         ],
     )
     def test_public_lambda_alias_overrides_method_default(
@@ -324,11 +293,7 @@ class TestNormalizeDenoiseSec:
         canonical_key,
         value,
     ):
-        spec = {"method": method, "lambda": value}
-        if method != "rls":
-            spec["causality"] = "zero_phase"
-
-        out = normalize_denoise_spec(spec)
+        out = normalize_denoise_spec({"method": method, "lambda": value, "causality": "zero_phase"})
 
         assert out["params"][canonical_key] == value
         assert "lambda" not in out["params"]
@@ -521,19 +486,6 @@ class TestDenoiseSeriesDispatch:
         zp = denoise_series(s, method="kalman_robust", causality="zero_phase")
         _check_basic(zp.values, N)
 
-    def test_preaverage(self):
-        s = _make_series(np.abs(NOISY_SIGNAL) + 1.0)
-        result = denoise_series(s, method="preaverage", params={"window": 8})
-        _check_basic(result.values, N)
-        zp = denoise_series(
-            s, method="preaverage", params={"window": 8}, causality="zero_phase"
-        )
-        _check_basic(zp.values, N)
-        logged = denoise_series(
-            s, method="preaverage", params={"window": 8, "space": "log"}
-        )
-        _check_basic(logged.values, N)
-
     def test_savgol_rejects_window_longer_than_series(self):
         pytest.importorskip("scipy.signal")
         s = _make_series(np.array([1.0, 2.0, 3.0, 4.0, 5.0]))
@@ -647,53 +599,15 @@ class TestDenoiseSeriesDispatch:
         )
         _check_basic(result.values, N)
 
-    def test_lms(self):
-        s = _make_series(NOISY_SIGNAL)
-        result = denoise_series(s, method="lms", params={"order": 5})
-        _check_basic(result.values, N)
-
-    def test_rls(self):
-        s = _make_series(NOISY_SIGNAL)
-        result = denoise_series(s, method="rls", params={"order": 5})
-        _check_basic(result.values, N)
-
     def test_beta(self):
         s = _make_series(NOISY_SIGNAL)
         result = denoise_series(s, method="beta", params={"window": 9, "beta": 1.3})
-        _check_basic(result.values, N)
-
-    def test_vmd(self):
-        pytest.importorskip("vmdpy")
-        s = _make_series(NOISY_SIGNAL)
-        result = denoise_series(s, method="vmd", causality="zero_phase")
         _check_basic(result.values, N)
 
     def test_emd(self):
         pytest.importorskip("PyEMD")
         s = _make_series(NOISY_SIGNAL)
         result = denoise_series(s, method="emd", causality="zero_phase")
-        _check_basic(result.values, N)
-
-    def test_eemd(self):
-        pytest.importorskip("PyEMD")
-        s = _make_series(NOISY_SIGNAL)
-        result = denoise_series(
-            s,
-            method="eemd",
-            params={"trials": 10, "random_state": 42},
-            causality="zero_phase",
-        )
-        _check_basic(result.values, N)
-
-    def test_ceemdan(self):
-        pytest.importorskip("PyEMD")
-        s = _make_series(NOISY_SIGNAL)
-        result = denoise_series(
-            s,
-            method="ceemdan",
-            params={"trials": 10, "random_state": 42},
-            causality="zero_phase",
-        )
         _check_basic(result.values, N)
 
     def test_emd_missing_backend_raises(self, monkeypatch):
@@ -789,7 +703,6 @@ class TestDenoiseSeriesDispatch:
             ("supersmoother", {"period": 8}),
             ("kama", {"window": 5, "fast": 2, "slow": 20}),
             ("kalman_robust", {"process_var": 0.01, "measurement_var": 1.0}),
-            ("preaverage", {"window": 6}),
         ],
     )
     def test_new_causal_methods_are_prefix_invariant(self, method, params):
@@ -828,17 +741,6 @@ class TestDenoiseSeriesDispatch:
 
         assert result.iloc[:2].isna().all()
         np.testing.assert_allclose(result.iloc[2:], suffix)
-
-    def test_lms_causal(self):
-        s = _make_series(NOISY_SIGNAL)
-        result = denoise_series(s, method="lms", causality="causal")
-        _check_basic(result.values, N)
-
-    def test_rls_causal(self):
-        s = _make_series(NOISY_SIGNAL)
-        result = denoise_series(s, method="rls", causality="causal")
-        _check_basic(result.values, N)
-
 
 # ======================================================================
 # 3. apply_denoise – DataFrame level
@@ -1393,38 +1295,6 @@ class TestBetaSmooth:
         assert len(y) == 2
 
 
-class TestAdaptiveLmsFilter:
-    def test_basic(self):
-        y = _adaptive_lms_filter(NOISY_SIGNAL, order=5, mu=0.5)
-        _check_basic(y, N)
-
-    def test_zero_mu_returns_input(self):
-        y = _adaptive_lms_filter(NOISY_SIGNAL, order=5, mu=0.0)
-        np.testing.assert_array_equal(y, NOISY_SIGNAL)
-
-    def test_no_bias(self):
-        y = _adaptive_lms_filter(NOISY_SIGNAL, order=5, mu=0.5, use_bias=False)
-        _check_basic(y, N)
-
-    def test_with_leak(self):
-        y = _adaptive_lms_filter(NOISY_SIGNAL, order=5, mu=0.5, leak=0.01)
-        _check_basic(y, N)
-
-
-class TestAdaptiveRlsFilter:
-    def test_basic(self):
-        y = _adaptive_rls_filter(NOISY_SIGNAL, order=5, lam=0.99, delta=1.0)
-        _check_basic(y, N)
-
-    def test_no_bias(self):
-        y = _adaptive_rls_filter(NOISY_SIGNAL, order=5, lam=0.99, delta=1.0, use_bias=False)
-        _check_basic(y, N)
-
-    def test_invalid_lambda_returns_input(self):
-        y = _adaptive_rls_filter(NOISY_SIGNAL, order=5, lam=1.5, delta=1.0)
-        np.testing.assert_array_equal(y, NOISY_SIGNAL)
-
-
 class TestSsaDenoise:
     def test_basic(self):
         y = _ssa_denoise(NOISY_SIGNAL, window=30, components=2)
@@ -1567,46 +1437,6 @@ class TestModeIndexCoercion:
         assert _coerce_mode_indices("0, 2") == [0, 2]
 
 
-class TestVmdDenoise:
-    def test_basic(self):
-        pytest.importorskip("vmdpy")
-        y = _vmd_denoise(NOISY_SIGNAL, alpha=2000.0, tau=0.0, k=3, dc=0,
-                         init=1, tol=1e-7, keep_modes=None, drop_modes=[-1],
-                         keep_ratio=None)
-        _check_basic(y, N)
-
-    def test_keep_modes(self):
-        pytest.importorskip("vmdpy")
-        y = _vmd_denoise(NOISY_SIGNAL, alpha=2000.0, tau=0.0, k=3, dc=0,
-                         init=1, tol=1e-7, keep_modes=[0, 1], drop_modes=None,
-                         keep_ratio=None)
-        _check_basic(y, N)
-
-    def test_keep_ratio(self):
-        pytest.importorskip("vmdpy")
-        y = _vmd_denoise(NOISY_SIGNAL, alpha=2000.0, tau=0.0, k=3, dc=0,
-                         init=1, tol=1e-7, keep_modes=None, drop_modes=None,
-                         keep_ratio=0.9)
-        _check_basic(y, N)
-
-    def test_transposed_mode_fallback_uses_matching_axis(self, monkeypatch):
-        import mtdata.utils.denoise.filters.decomposition as decomp_mod
-
-        monkeypatch.setattr(
-            decomp_mod,
-            "_VMD",
-            lambda *args, **kwargs: (
-                np.vstack([np.linspace(0.0, 1.0, 8), np.linspace(1.0, 2.0, 8)]).T,
-                None,
-                None,
-            ),
-        )
-        x = np.linspace(1.0, 2.0, 8)
-        y = _vmd_denoise(x, alpha=2000.0, tau=0.0, k=2, dc=0, init=1, tol=1e-7, keep_modes=[0], drop_modes=None, keep_ratio=None)
-        assert len(y) == len(x)
-        assert np.all(np.isfinite(y))
-
-
 # ======================================================================
 # 6. get_denoise_methods_data
 # ======================================================================
@@ -1683,7 +1513,7 @@ class TestGetDenoiseMethodsData:
         assert methods["wavelet"]["requires_causality_opt_in"] is True
         assert methods["savgol"]["supports"]["causality"] == ["causal", "zero_phase"]
         assert methods["savgol"]["requires_causality_opt_in"] is False
-        for name in ("supersmoother", "kama", "kalman_robust", "preaverage"):
+        for name in ("supersmoother", "kama", "kalman_robust"):
             assert methods[name]["supports"]["causality"] == ["causal", "zero_phase"]
             assert methods[name]["requires_causality_opt_in"] is False
 

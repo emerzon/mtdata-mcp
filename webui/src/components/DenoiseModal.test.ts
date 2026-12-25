@@ -54,7 +54,7 @@ describe('DenoiseModal metadata readiness', () => {
   })
 
   it('blocks unavailable methods even if the saved mode is explicit', () => {
-    const markup = renderModal({ method: 'vmd', causality: 'zero_phase' }, [])
+    const markup = renderModal({ method: 'removed_filter', causality: 'zero_phase' }, [])
     expect(markup).toContain('This method is unavailable')
     expect(markup).toMatch(/<button[^>]*disabled=""[^>]*>Apply<\/button>/)
   })

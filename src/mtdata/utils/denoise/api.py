@@ -7,6 +7,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 import numpy as np
 import pandas as pd
 
+from ...shared.schema import removed_filter_text
 from ..ohlcv import observed_real, select_ohlcv_volume
 from . import filters
 from .base import DenoiseExecutionError, DenoiseParameterError, get_filter, list_filters
@@ -159,24 +160,18 @@ _DENOISE_METHOD_DEFAULT_PARAMS: Dict[str, Dict[str, Any]] = {
         "initial_cov": None,
         "nu": 4.0,
     },
-    "preaverage": {"window": 10, "space": "level"},
     "hampel": {"window": 7, "n_sigmas": 3.0},
     "bilateral": {"sigma_s": 2.0, "sigma_r": 0.5, "truncate": 3.0},
     "wavelet_packet": {"wavelet": "db4", "level": None, "threshold": "auto", "mode": "soft", "threshold_scale": "auto"},
     "ssa": {"window": 10, "components": 2},
     "l1_trend": {"lamb": "auto", "n_iter": 50, "rho": "auto"},
-    "lms": {"order": 5, "mu": "auto", "eps": 1e-6, "leak": 0.0, "bias": True},
-    "rls": {"order": 5, "lambda_": "auto", "delta": 1.0, "bias": True},
     "beta": {"window": 9, "beta": 1.3, "n_iter": 20, "eps": 1e-6},
-    "vmd": {"alpha": 2000.0, "tau": 0.0, "k": 5, "dc": 0, "init": 1, "tol": 1e-7, "keep_modes": None, "drop_modes": None, "keep_ratio": "auto"},
     "loess": {"frac": 0.2, "it": 0, "delta": 0.0},
     "stl": {"period": None, "seasonal": None, "trend": None, "low_pass": None, "robust": False, "component": "trend"},
     "whittaker": {"lamb": 1000.0, "order": 2},
     "gaussian": {"sigma": 2.0, "truncate": 4.0, "mode": "nearest"},
     "wavelet": {"wavelet": "db4", "level": None, "threshold": "auto", "mode": "soft"},
     "emd": {"drop_imfs": [0], "keep_imfs": None, "max_imfs": "auto"},
-    "eemd": {"drop_imfs": [0], "keep_imfs": None, "max_imfs": "auto", "noise_strength": 0.2, "trials": 100, "random_state": None},
-    "ceemdan": {"drop_imfs": [0], "keep_imfs": None, "max_imfs": "auto", "noise_strength": 0.2, "trials": 100, "random_state": None},
 }
 
 _DENOISE_METHOD_DESCRIPTIONS: Dict[str, str] = {
@@ -193,24 +188,18 @@ _DENOISE_METHOD_DESCRIPTIONS: Dict[str, str] = {
     "tv": "Total variation denoising.",
     "kalman": "1D Kalman filter smoothing.",
     "kalman_robust": "Student-t robust 1D Kalman filter.",
-    "preaverage": "Jacod-style pre-averaging of increments.",
     "hampel": "Hampel outlier suppression filter.",
     "bilateral": "Edge-preserving bilateral smoothing.",
     "wavelet_packet": "Wavelet packet threshold denoising.",
     "ssa": "Singular spectrum analysis denoising.",
     "l1_trend": "L1 trend filtering.",
-    "lms": "Adaptive least-mean-squares filter.",
-    "rls": "Adaptive recursive least-squares filter.",
     "beta": "Robust beta smoother.",
-    "vmd": "Variational mode decomposition denoising.",
     "loess": "Local polynomial regression smoothing.",
     "stl": "Seasonal-trend decomposition with LOESS.",
     "whittaker": "Whittaker smoother.",
     "gaussian": "Gaussian kernel smoothing.",
     "wavelet": "Wavelet threshold denoising.",
     "emd": "Empirical mode decomposition denoising.",
-    "eemd": "Ensemble empirical mode decomposition denoising.",
-    "ceemdan": "Complete ensemble empirical mode decomposition denoising.",
 }
 
 _DENOISE_METHOD_SUPPORTS = {
@@ -226,14 +215,11 @@ _DENOISE_METHOD_CAUSALITY_SUPPORT = {
     "kalman": ("causal", "zero_phase"),
     "hampel": ("causal", "zero_phase"),
     "bilateral": ("causal", "zero_phase"),
-    "lms": ("causal", "zero_phase"),
-    "rls": ("causal", "zero_phase"),
     "beta": ("causal", "zero_phase"),
     "savgol": ("causal", "zero_phase"),
     "supersmoother": ("causal", "zero_phase"),
     "kama": ("causal", "zero_phase"),
     "kalman_robust": ("causal", "zero_phase"),
-    "preaverage": ("causal", "zero_phase"),
     "lowpass_fft": ("zero_phase",),
     "wavelet": ("zero_phase",),
     "wavelet_packet": ("zero_phase",),
@@ -245,10 +231,7 @@ _DENOISE_METHOD_CAUSALITY_SUPPORT = {
     "stl": ("zero_phase",),
     "tv": ("zero_phase",),
     "ssa": ("zero_phase",),
-    "vmd": ("zero_phase",),
     "emd": ("zero_phase",),
-    "eemd": ("zero_phase",),
-    "ceemdan": ("zero_phase",),
 }
 
 
@@ -393,10 +376,8 @@ def _denoise_availability(name: str, causality: str) -> tuple[bool, str]:
         return (filters.wavelet._pywt is not None, 'PyWavelets')
     if name == 'tv':
         return (filters.specialized._denoise_tv_chambolle is not None, 'scikit-image')
-    if name in {'emd', 'eemd', 'ceemdan'}:
+    if name == 'emd':
         return (find_spec("PyEMD") is not None, 'EMD-signal')
-    if name == 'vmd':
-        return (find_spec("vmdpy") is not None, 'vmdpy')
     if name == "butterworth":
         signal = filters.spectral
         apply = signal._filtfilt if causality == "zero_phase" else signal._lfilter
@@ -438,10 +419,9 @@ def consume_denoise_warnings(df: pd.DataFrame) -> List[str]:
 def _resolve_denoise_handler(method: str, causality: str):
     handler = get_filter(method)
     if handler is None:
-        available = sorted(list_filters().keys())
-        raise ValueError(
-            f"Unknown denoise method '{method}'. Available methods: {', '.join(available)}."
-        )
+        raise ValueError(removed_filter_text(method) or (
+            f"Unknown denoise method '{method}'. Available methods: {', '.join(sorted(list_filters()))}."
+        ))
     available, requires = _denoise_availability(method, str(causality or "causal").strip().lower())
     if not available:
         raise RuntimeError(
@@ -738,14 +718,12 @@ def _normalize_denoise_param_aliases(
     """Map the public ``lambda`` spelling to each filter's implementation key."""
     out = dict(values)
     aliases = {"kalman": {"q": "process_var", "r": "measurement_var"},
-               "kalman_robust": {"q": "process_var", "r": "measurement_var"},
-               "vmd": {"K": "k"}, "rls": {"lam": "lambda_"}}.get(method, {})
+               "kalman_robust": {"q": "process_var", "r": "measurement_var"}}.get(method, {})
     target = {
         "hp": "lamb",
         "l1_trend": "lamb",
         "whittaker": "lamb",
         "tv": "weight",
-        "rls": "lambda_",
     }.get(method)
     if target:
         aliases["lambda"] = target
@@ -793,7 +771,7 @@ def _validated_denoise_params(method: str, params: Any) -> Dict[str, Any]:
         except (TypeError, ValueError) as exc:
             raise DenoiseParameterError(method, "wavelet", raw, "a discrete PyWavelets wavelet name") from exc
         normalized["wavelet"] = name
-    if method in {"vmd", "emd", "eemd", "ceemdan"}:
+    if method == "emd":
         validate_selection(method, normalized)
     if method == "ema":
         filters.moving_average.ema_alpha(normalized)

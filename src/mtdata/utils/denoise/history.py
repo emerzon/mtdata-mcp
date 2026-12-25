@@ -24,7 +24,7 @@ def _settling_bars(loss: float) -> int:
 def filter_history(method: str, params: Dict[str, Any], causality: str) -> tuple[int, int]:  # noqa: C901
     """Return how many bars a filter needs before the first value that counts, and how many it needs to run at all.
 
-    ``params`` are normalized. ``preaverage`` never settles: its first bars shift all later values.
+    ``params`` are normalized.
     """
     centered = causality == "zero_phase"
     if method == "ema":
@@ -41,21 +41,14 @@ def filter_history(method: str, params: Dict[str, Any], causality: str) -> tuple
         return _KALMAN_BARS[method], 0
     if method == "kama":
         return 10 * params["window"], 0
-    if method in {"lms", "rls", "whittaker"}:
-        # The adaptive predictor needs a full lag vector before its first
-        # estimate. An order-d difference also needs d+1 observations.
-        order = params["order"]
-        settled = 0
-        if method == "lms":
-            settled = max(50, 10 * order)
-        elif method == "rls":
-            settled = _settling_bars(1 - (0.99 if params["lambda_"] == "auto" else params["lambda_"]))
-        return max(order, settled), order + 1
+    if method == "whittaker":
+        # An order-d difference needs d+1 observations.
+        return params["order"], params["order"] + 1
     if method in {"sma", "median", "hampel", "beta"}:
         return params["window"] // 2 if centered else params["window"] - 1, 0
-    if method in {"savgol", "preaverage"}:
+    if method == "savgol":
         width = params["window"] | 1
-        return (width - 1, width) if method == "savgol" and centered else (params["window"], 0)
+        return (width - 1, width) if centered else (params["window"], 0)
     if method == "gaussian":
         return int(params["sigma"] * params["truncate"] + 0.5), 0
     if method == "bilateral":

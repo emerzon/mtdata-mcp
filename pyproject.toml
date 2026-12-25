@@ -41,9 +41,7 @@ dependencies = [
     "scikit-learn>=1.7.2,<1.10",
     "scikit-image>=0.26.0",
     "PyWavelets>=1.9.0",
-    # Before 1.10.5, all trials of eemd draw the same noise, which then stays in the result.
     "EMD-signal>=1.10.5",
-    "vmdpy>=0.2",
     # Picks the rows that keep the shape of a chart.
     "tsdownsample>=0.1.5.1",
     # ruptures 1.1.x currently excludes real 3.14.x via requires_python / lacks cp314 wheels

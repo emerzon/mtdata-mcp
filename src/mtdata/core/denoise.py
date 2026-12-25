@@ -11,6 +11,7 @@ from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.execution_logging import run_logged_operation
 from mtdata.shared.output_contract import build_pagination_meta, normalize_output_detail
 
+from ..shared.schema import removed_filter_text
 from ..utils.coercion import exact_integer
 from ..utils.denoise import get_denoise_methods_data
 from ._mcp_instance import mcp
@@ -220,7 +221,7 @@ def denoise_describe(method: str) -> Dict[str, Any]:
                         )
                 return {"success": True, "method": described}
         return build_error_payload(
-            f"Unknown denoise method {method!r}.",
+            removed_filter_text(method) or f"Unknown denoise method {method!r}.",
             code="denoise_method_unknown",
             operation="denoise_describe",
             details={"available_methods": [row.get("method") for row in methods]},

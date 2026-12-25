@@ -1148,19 +1148,16 @@ def _denoise_history_context(
 def _filter_start_warning(context: Dict[str, Any], bars_before: int) -> Optional[Dict[str, Any]]:
     """Say if smoothed values depend on where the loaded data begin."""
     method, needed = context["method"], context["warmup_bars"]
-    if method == "preaverage":
-        code, message = "denoise_level_shifted", (
-            "preaverage adds up price changes from the first loaded bar on, so its whole curve shifts if limit or start "
-            "changes. Use its shape, not its level."
-        )
-    elif bars_before < needed:
-        code, message = "denoise_warmup_insufficient", (
+    if bars_before >= needed:
+        return None
+    return {
+        "code": "denoise_warmup_insufficient",
+        "scope": "candles",
+        "message": (
             f"{method} needs {needed} bars before the first candle to settle, and MT5 has {bars_before}. "
             "The first smoothed values depend on where the data begin."
-        )
-    else:
-        return None
-    return {"code": code, "scope": "candles", "message": message}
+        ),
+    }
 
 
 def _apply_stage_denoise(

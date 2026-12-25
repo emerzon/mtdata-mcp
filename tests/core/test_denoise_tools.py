@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+import pandas as pd
+import pytest
+
 from mtdata.core import denoise as denoise_core
 from mtdata.core._mcp_tools import shape_public_tool_output
+from mtdata.core.data import data_fetch_candles
+from mtdata.utils.denoise import denoise_series
 
 
 def _raw_list_methods():
@@ -163,10 +168,10 @@ def test_denoise_list_methods_filters_for_causal_available_core_only(monkeypatch
             "supports": {"causality": ["zero_phase"]},
         },
         {
-            "method": "vmd",
+            "method": "emd",
             "available": False,
-            "requires": "vmdpy",
-            "params": ["k"],
+            "requires": "EMD-signal",
+            "params": ["drop_imfs"],
             "supports": {"causality": ["zero_phase"]},
         },
     ]
@@ -186,3 +191,16 @@ def test_denoise_list_methods_filters_for_causal_available_core_only(monkeypatch
     assert result["causality"] == "causal"
     assert result["core_only"] is True
     assert result["methods"][0]["method"] == "ema"
+
+
+@pytest.mark.parametrize(("name", "instead"), [
+    ("eemd", "emd"), ("ceemdan", "emd"), ("vmd", "butterworth or hp"), ("lms", "kalman"), ("rls", "kalman"),
+    ("preaverage", "ema or the indicator wma"),
+])
+def test_a_removed_filter_names_its_replacement(name, instead):
+    said = f"The filter {name} was removed; use {instead}."
+    assert denoise_core.denoise_describe(method=name.upper(), json=True)["error"] == said
+    for denoise in (name, {"method": name, "causality": "zero_phase"}):
+        assert said in data_fetch_candles(symbol="EURUSD", denoise=denoise, json=True)["error"]
+    with pytest.raises(ValueError, match=said):
+        denoise_series(pd.Series([1.0, 2.0, 4.0]), name)

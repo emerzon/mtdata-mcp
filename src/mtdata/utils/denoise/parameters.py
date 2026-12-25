@@ -7,18 +7,18 @@ from .base import DenoiseParameterError
 
 _INTEGER_MINIMUMS = {
     "span": 1, "window": 1, "period": 2, "order": 1, "polyorder": 0, "padlen": 0,
-    "fast": 1, "slow": 1, "level": 1, "it": 0, "n_iter": 1, "trials": 1,
-    "seasonal": 3, "trend": 3, "low_pass": 3, "max_imfs": 1, "random_state": 0,
-    "k": 1, "init": 0, "dc": 0, "components": 1,
+    "fast": 1, "slow": 1, "level": 1, "it": 0, "n_iter": 1,
+    "seasonal": 3, "trend": 3, "low_pass": 3, "max_imfs": 1,
+    "components": 1,
 }
-_WINDOW_MINIMUMS = {"preaverage": 2, "ssa": 2, "savgol": 3, "hampel": 3, "beta": 3}
-_NULLABLE_COUNTS = {"padlen", "level", "seasonal", "trend", "low_pass", "random_state", "components"}
+_WINDOW_MINIMUMS = {"ssa": 2, "savgol": 3, "hampel": 3, "beta": 3}
+_NULLABLE_COUNTS = {"padlen", "level", "seasonal", "trend", "low_pass", "components"}
 # A single context window is limited to the public candle history budget.
-# Dense solves, adaptive covariance updates and iterative fits need lower caps.
+# Dense solves and iterative fits need lower caps.
 _MAX_HISTORY = 100_000
 COUNT_LIMITS = {
     **{(method, "window"): _MAX_HISTORY for method in (
-        "sma", "median", "kama", "preaverage", "hampel", "beta", "ssa",
+        "sma", "median", "kama", "hampel", "beta", "ssa",
     )},
     **{(method, "period"): _MAX_HISTORY for method in ("stl", "supersmoother")},
     **{(method, "n_iter"): 1_000 for method in ("tv", "beta", "l1_trend")},
@@ -26,26 +26,18 @@ COUNT_LIMITS = {
     ("butterworth", "padlen"): _MAX_HISTORY,
     ("butterworth", "order"): 32,
     ("whittaker", "order"): 16,
-    ("lms", "order"): 4_096,
-    ("rls", "order"): 256,
     ("savgol", "window"): 4_095,
     ("savgol", "polyorder"): 12,
     ("wavelet_packet", "level"): 16,  # 65,536 terminal nodes
-    ("vmd", "k"): 256,
-    ("eemd", "trials"): 1_000,
-    ("ceemdan", "trials"): 1_000,
 }
 _WORKSPACE_BYTES = 256 * 1024**2
 
 _POSITIVE = {
     "alpha", "sigma", "sigma_r", "sigma_s", "truncate", "n_sigmas", "eps", "weight", "rho",
-    "tol", "frac", "keep_ratio", "threshold_scale", "measurement_var",
+    "tol", "frac", "threshold_scale", "measurement_var",
 }
-_NONNEGATIVE = {"tau", "lamb", "noise_strength", "threshold", "process_var", "initial_cov"}
-_INTERVALS = {
-    "cutoff_ratio": (0., 1.), "beta": (0., 2.), "leak": (0., 1.),
-    "lambda_": (0.9, 0.999), "mu": (1e-4, 1.5),
-}
+_NONNEGATIVE = {"lamb", "threshold", "process_var", "initial_cov", "delta"}
+_INTERVALS = {"cutoff_ratio": (0., 1.), "beta": (0., 2.)}
 _THRESHOLD_MODES = ("soft", "hard", "greater", "less", "garrote", "garotte")
 _BUTTERWORTH_ALIASES = {
     "l": "low", "lp": "low", "lowpass": "low",
@@ -55,7 +47,6 @@ _BUTTERWORTH_ALIASES = {
 }
 PARAMETER_CHOICES = {
     ("butterworth", "btype"): ("low", "high", "bandpass", "bandstop"),
-    ("preaverage", "space"): ("level", "log"),
     ("stl", "component"): ("trend", "seasonal", "resid", "trend+seasonal", "trend_seasonal", "trend+resid", "trend_resid"),
     ("savgol", "mode"): ("interp", "mirror", "constant", "nearest", "wrap"),
     ("gaussian", "mode"): ("nearest", "reflect", "constant", "mirror", "wrap", "grid-mirror", "grid-constant", "grid-wrap"),
@@ -96,7 +87,7 @@ def validate_scalars(method: str, params: dict[str, Any], defaults: dict[str, An
             if not isinstance(raw, bool):
                 raise DenoiseParameterError(method, name, raw, "true or false")
             continue
-        if name in _INTEGER_MINIMUMS or name in {"keep_imfs", "drop_imfs", "keep_modes", "drop_modes"}:
+        if name in _INTEGER_MINIMUMS or name in {"keep_imfs", "drop_imfs"}:
             continue
         if isinstance(default, str) and default != "auto":
             continue
@@ -119,7 +110,7 @@ def validate_scalars(method: str, params: dict[str, Any], defaults: dict[str, An
             raise DenoiseParameterError(method, name, raw, "a positive number")
         if name in _NONNEGATIVE and value < 0:
             raise DenoiseParameterError(method, name, raw, "a nonnegative number")
-        if name in {"frac", "keep_ratio"} and value > 1:
+        if name == "frac" and value > 1:
             raise DenoiseParameterError(method, name, raw, "a fraction in (0, 1]")
         if name in _INTERVALS:
             low, high = _INTERVALS[name]
@@ -127,10 +118,6 @@ def validate_scalars(method: str, params: dict[str, Any], defaults: dict[str, An
                 raise DenoiseParameterError(method, name, raw, f"{low} <= {name} <= {high}")
         if name == "nu" and value < 1:
             raise DenoiseParameterError(method, name, raw, "nu >= 1")
-        if name == "delta":
-            minimum = 1e-6 if method == "rls" else 0.
-            if value < minimum:
-                raise DenoiseParameterError(method, name, raw, f"delta >= {minimum}")
         params[name] = value
 
     if method in {"bilateral", "gaussian"}:
@@ -160,8 +147,7 @@ def validate_counts(method: str, params: dict[str, Any]) -> None:
         minimum = _INTEGER_MINIMUMS[name]
         if name == "window":
             minimum = _WINDOW_MINIMUMS.get(method, minimum)
-        maximum = {"init": 2, "dc": 1, "random_state": 2**32 - 1}.get(name, 2**31 - 1)
-        maximum = COUNT_LIMITS.get((method, name), maximum)
+        maximum = COUNT_LIMITS.get((method, name), 2**31 - 1)
         try:
             value = exact_integer(raw)
         except ValueError:
@@ -199,44 +185,20 @@ def mode_indices(value: Any) -> list[int] | None:
 
 
 def validate_selection(method: str, params: dict[str, Any]) -> None:
-    family = "modes" if method == "vmd" else "imfs"
-    keep, drop = f"keep_{family}", f"drop_{family}"
-    for name in (keep, drop):
-        if name in params:
-            try:
-                params[name] = mode_indices(params[name])
-            except ValueError as exc:
-                raise DenoiseParameterError(method, name, params[name], "distinct integer indices") from exc
-    if params.get(keep) and params.get(drop):
-        raise DenoiseParameterError(method, keep, params[keep], f"omit {drop} when specifying {keep}")
-    if (params.get(keep) or params.get(drop)) and params.get("keep_ratio") not in (None, "auto"):
-        raise DenoiseParameterError(method, "keep_ratio", params["keep_ratio"], "omit when selecting modes explicitly")
+    for name in ("keep_imfs", "drop_imfs"):
+        try:
+            params[name] = mode_indices(params[name])
+        except ValueError as exc:
+            raise DenoiseParameterError(method, name, params[name], "distinct integer indices") from exc
+    if params["keep_imfs"] and params["drop_imfs"]:
+        raise DenoiseParameterError(method, "keep_imfs", params["keep_imfs"], "omit drop_imfs when specifying keep_imfs")
 
 
-def validate_decomposition_workspace(method: str, size: int, **controls: int) -> None:
-    """Bound the major backend arrays, including full-SVD fallback storage."""
-    if method == "vmd":
-        # vmdpy retains 500 iterations of complex spectra and dual variables
-        # on the mirrored, even-length signal, plus the frequency history.
-        key = "k"
-        modes = controls[key]
-        length = 2 * (size + size % 2)
-        estimate = 500 * (16 * length * (modes + 1) + 8 * modes)
-    elif method == "ssa":
-        key = "window"
-        window = controls[key]
-        estimate = 4 * 8 * window * (size - window + 1)
-    else:
-        # PyEMD retains per-trial IMFs. CEEMDAN also decomposes the noise
-        # independently of the requested reconstruction rank.
-        key = "trials"
-        modes = controls["max_imfs"] + 1
-        if method == "ceemdan":
-            modes = max(modes, size.bit_length() + 1)
-        estimate = 2 * 8 * size * modes * controls[key]
-    if estimate > _WORKSPACE_BYTES:
+def validate_ssa_workspace(size: int, window: int) -> None:
+    """Bound the major arrays, including full-SVD fallback storage."""
+    if 4 * 8 * window * (size - window + 1) > _WORKSPACE_BYTES:
         raise DenoiseParameterError(
-            method, key, controls[key],
+            "ssa", "window", window,
             f"estimated workspace <= {_WORKSPACE_BYTES // 1024**2} MiB for {size} samples; "
-            f"reduce {key} or request fewer samples",
+            "reduce window or request fewer samples",
         )

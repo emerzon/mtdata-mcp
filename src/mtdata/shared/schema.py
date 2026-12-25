@@ -401,27 +401,33 @@ _DENOISE_METHODS = (
     "tv",          # total variation denoising
     "kalman",      # 1D Kalman filter smoothing
     "kalman_robust",  # Student-t robust Kalman
-    "preaverage",  # Jacod-style pre-averaging
     "hampel",      # Hampel outlier filter
     "bilateral",   # bilateral smoothing
     "wavelet_packet", # wavelet packet denoise
     "ssa",         # singular spectrum analysis
     "l1_trend",    # L1 trend filtering
-    "lms",         # adaptive LMS filter
-    "rls",         # adaptive RLS filter
     "beta",        # beta-IRLS smoothing
-    "vmd",         # variational mode decomposition
     "loess",       # LOESS/LOWESS smoothing
     "stl",         # seasonal-trend decomposition
     "whittaker",   # Whittaker smoothing
     "gaussian",    # Gaussian kernel smoothing
-    "wavelet",     # wavelet shrinkage (PyWavelets optional)
-    "emd",         # empirical mode decomposition (PyEMD optional)
-    "eemd",        # ensemble EMD (PyEMD optional)
-    "ceemdan",     # complementary EEMD with adaptive noise (PyEMD optional)    
+    "wavelet",     # wavelet shrinkage
+    "emd",         # empirical mode decomposition
 )
 
 DenoiseMethodLiteral = Literal[_DENOISE_METHODS]  # type: ignore
+
+# Filters that are gone, and what to use instead.
+_REMOVED_FILTERS = {
+    "eemd": "emd", "ceemdan": "emd", "lms": "kalman", "rls": "kalman", "vmd": "butterworth or hp",
+    "preaverage": "ema or the indicator wma",
+}
+
+
+def removed_filter_text(method: Any) -> Optional[str]:
+    """Name the replacement for a filter that is gone."""
+    name = str(method or "").strip().lower()
+    return f"The filter {name} was removed; use {_REMOVED_FILTERS[name]}." if name in _REMOVED_FILTERS else None
 
 class DenoiseSpec(TypedDict, total=False):
     method: DenoiseMethodLiteral  # type: ignore
@@ -435,11 +441,10 @@ class DenoiseSpec(TypedDict, total=False):
 
 def normalize_denoise_input(value: Any) -> Any:
     """Accept a preset name or a DenoiseSpec object at public request boundaries."""
-    if value is None or isinstance(value, dict):
-        return value
     if isinstance(value, str):
-        normalized = value.strip()
-        return {"method": normalized} if normalized else None
+        value = {"method": value.strip()} if value.strip() else None
+    if isinstance(value, dict) and (gone := removed_filter_text(value.get("method"))):
+        raise ValueError(gone)
     return value
 
 

@@ -196,6 +196,13 @@ def test_wrong_input_is_422(broker, client, path, wrong):
     assert _ask(client, path, **wrong).status_code == 422
 
 
+@pytest.mark.parametrize("path", ["/history", "/forecast/price", "data_fetch_candles"])
+def test_a_removed_filter_names_its_replacement(broker, client, path):
+    response = _ask(client, path, **{"denoise_method" if path == "/history" else "denoise": "vmd"})
+    assert response.status_code == 422
+    assert "The filter vmd was removed; use butterworth or hp." in response.json()["error"]
+
+
 @pytest.mark.parametrize(("path", "wrong"), [("/radar", "rank_by"), ("/history", "timeframe")])
 def test_the_text_names_the_field_and_the_choices(client, path, wrong):
     response = _ask(client, path, **{wrong: "nonsense"})

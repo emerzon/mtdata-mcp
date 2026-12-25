@@ -12,46 +12,6 @@ from mtdata.utils.denoise.base import DenoiseExecutionError, DenoiseParameterErr
 from mtdata.utils.denoise.filters import decomposition
 
 
-@pytest.mark.parametrize("method", ["eemd", "ceemdan"])
-def test_seeded_ensemble_noise_repeats_and_responds_to_strength_and_seed(method):
-    pytest.importorskip("PyEMD")
-    t = np.linspace(0, 6 * np.pi, 96)
-    signal = pd.Series(np.cos(t) + 0.3 * np.sin(4 * t))
-
-    def run(seed, strength):
-        return denoise_series(signal, method, {
-            "trials": 4, "max_imfs": 3, "random_state": seed, "noise_strength": strength,
-        }, "zero_phase")
-
-    reference = run(0, 0.02)
-    pd.testing.assert_series_equal(reference, run(0, 0.02), check_exact=True)
-    assert not np.allclose(reference, run(1, 0.02))
-    assert not np.allclose(reference, run(0, 0.2))
-
-
-def test_vmd_odd_input_preserves_the_last_observation_and_its_timestamp():
-    pytest.importorskip("vmdpy")
-    series = pd.Series(np.sin(np.arange(65) / 4), index=pd.date_range("2024-01-01", periods=65))
-    params = {"k": 3, "keep_modes": [0]}
-    filtered = denoise_series(series, "vmd", params, "zero_phase")
-    assert filtered.index.equals(series.index)
-    assert not np.allclose(filtered, series)
-    extended = pd.Series(np.append(series.to_numpy(), series.iloc[-1]))
-    np.testing.assert_allclose(filtered, denoise_series(extended, "vmd", params, "zero_phase").iloc[:-1])
-    series.iloc[-1] += 2
-    assert filtered.iloc[-1] != pytest.approx(denoise_series(series, "vmd", params, "zero_phase").iloc[-1])
-
-
-@pytest.mark.parametrize("modes", [
-    None, np.ones((2, 7)), np.ones((1, 8)), np.zeros((2, 8), dtype=complex),
-    np.ones((2, 8), dtype=bool), np.full((2, 8), np.inf),
-])
-def test_malformed_vmd_output_cannot_be_replaced_by_raw_input(monkeypatch, modes):
-    monkeypatch.setattr(decomposition, "_VMD", lambda *args: (modes, None, None))
-    with pytest.raises(DenoiseExecutionError, match="VMD"):
-        decomposition._vmd_denoise(np.arange(8.), 100., 0., 2, 0, 1, 1e-7, None, None, 0.9)
-
-
 def test_short_emd_output_cannot_broadcast_into_a_full_residual(monkeypatch):
     class ShortEMD:
         def emd(self, values, max_imf):
@@ -64,13 +24,12 @@ def test_short_emd_output_cannot_broadcast_into_a_full_residual(monkeypatch):
 
 
 @pytest.mark.parametrize("params", [
-    {"keep_modes": [0, 0]}, {"drop_modes": [False]}, {"keep_modes": [1, "bad"]},
-    {"keep_modes": "1, 2.1"}, {"drop_modes": []}, {"keep_modes": 0, "drop_modes": 1},
-    {"drop_modes": 0, "keep_ratio": 0.5},
+    {"keep_imfs": [0, 0]}, {"drop_imfs": [False]}, {"keep_imfs": [1, "bad"]},
+    {"keep_imfs": "1, 2.1"}, {"drop_imfs": []}, {"keep_imfs": 0, "drop_imfs": 1},
 ])
 def test_mode_selection_rejects_ambiguous_or_lossy_parameters(params):
     with pytest.raises(DenoiseParameterError):
-        normalize_denoise_spec({"method": "vmd", "params": params, "causality": "zero_phase"})
+        normalize_denoise_spec({"method": "emd", "params": params, "causality": "zero_phase"})
 
 
 def test_emd_relative_indices_resolve_against_actual_output_count(monkeypatch):
@@ -111,23 +70,6 @@ def test_series_and_frame_use_the_advertised_ssa_defaults():
     np.testing.assert_allclose(frame.close_dn, expected)
     period = next(p for p in methods["stl"]["params"] if p["name"] == "period")
     assert period["required"] and period["minimum"] == 2
-
-
-@pytest.mark.parametrize("scale", [1e-250, 1., 1e250])
-def test_vmd_energy_uses_final_iteration_and_relative_mode_strength(monkeypatch, scale):
-    modes = np.array([[2.] * 8, [3.] * 8]) * scale
-    frequencies = np.array([[0., 0.01], [0.4, 0.2]])
-    monkeypatch.setattr(decomposition, "_VMD", lambda *args: (modes, None, frequencies))
-    with np.errstate(over="raise", invalid="raise"):
-        result = decomposition._vmd_denoise(np.arange(8.), 100., 0., 2, 0, 1, 1e-7, None, None, 0.6)
-    np.testing.assert_array_equal(result, modes[1])
-
-
-@pytest.mark.parametrize("frequencies", [None, [], [0.1], [0., np.nan], [True, False]])
-def test_vmd_cannot_rank_modes_without_final_frequencies(monkeypatch, frequencies):
-    monkeypatch.setattr(decomposition, "_VMD", lambda *args: (np.ones((2, 8)), None, frequencies))
-    with pytest.raises(DenoiseExecutionError, match="frequency"):
-        decomposition._vmd_denoise(np.arange(8.), 100., 0., 2, 0, 1, 1e-7, None, None, 0.8)
 
 
 @pytest.mark.parametrize("method", ["wavelet", "wavelet_packet"])
@@ -184,20 +126,13 @@ def test_packet_tree_budget_is_exposed_and_enforced_before_execution():
         })
 
 
-@pytest.mark.parametrize("method,backend,params,size", [
-    ("vmd", "_VMD", {"k": 20}, 1001),
-    ("ssa", "_truncated_svd", {"window": 4000}, 8000),
-    ("eemd", "_EEMD", {"trials": 500}, 5000),
-    ("ceemdan", "_CEEMDAN", {"trials": 500, "max_imfs": 1}, 5000),
-])
-def test_decomposition_workspace_checked_before_backend_allocation(method, backend, params, size, monkeypatch):
-    monkeypatch.setattr(decomposition, backend, lambda *a, **kw: pytest.fail("unexpected allocation"))
-    if method == "ssa":
-        monkeypatch.setattr(np.linalg, "svd", lambda *a, **kw: pytest.fail("unexpected dense fallback"))
-    frame = pd.DataFrame({"close": np.arange(size, dtype=float)})
-    spec = {"method": method, "params": params, "causality": "zero_phase"}
+def test_ssa_workspace_is_checked_before_anything_is_allocated(monkeypatch):
+    monkeypatch.setattr(decomposition, "_truncated_svd", lambda *a, **kw: pytest.fail("unexpected allocation"))
+    monkeypatch.setattr(np.linalg, "svd", lambda *a, **kw: pytest.fail("unexpected dense fallback"))
+    frame = pd.DataFrame({"close": np.arange(8000, dtype=float)})
+    spec = {"method": "ssa", "params": {"window": 4000}, "causality": "zero_phase"}
     with pytest.raises(DenoiseParameterError, match="workspace"):
         apply_denoise(frame, spec)
     assert list(frame.columns) == ["close"]
     with pytest.raises(DenoiseParameterError, match="workspace"):
-        denoise_series(frame.close, method, params, "zero_phase")
+        denoise_series(frame.close, "ssa", spec["params"], "zero_phase")

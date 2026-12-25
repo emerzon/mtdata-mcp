@@ -12,7 +12,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[3]
 ANALYSIS = (
     "matplotlib", "numba", "pandas_ta_classic", "PyEMD", "pywt", "ruptures", "scipy", "skimage", "sklearn", "statsmodels",
-    "tsdownsample", "vmdpy",
+    "tsdownsample",
 )
 _PROGRAM = """
 import io, json, sys
@@ -75,7 +75,7 @@ def test_bars_load_no_libraries_for_indicators_filters_and_words_like_yesterday(
     [(status, answer, _sent)], loaded = _run("data_fetch_candles XRPUSD --limit 3 --start 2026-12-01")
 
     assert (status, len(answer["data"])) == (0, 3)
-    assert loaded.isdisjoint({"dateparser", "matplotlib", "pandas_ta_classic", "PyEMD", "vmdpy"})
+    assert loaded.isdisjoint({"dateparser", "matplotlib", "pandas_ta_classic", "PyEMD"})
 
 
 def test_an_indicator_says_which_library_is_broken() -> None:

@@ -41,7 +41,7 @@ mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 200 --denoise median
 The default package declares the denoising libraries used by the method catalog:
 
 - `statsmodels`: used by LOESS and STL
-- `PyWavelets`, `vmdpy`, `EMD-signal`: used by wavelet, VMD, and EMD-family methods
+- `PyWavelets`, `EMD-signal`: used by the wavelet methods and EMD
 
 Tip: `GET /api/denoise/methods` (see [WEB_API.md](WEB_API.md)) reports availability and required packages for the current environment.
 
@@ -141,8 +141,6 @@ Automatically adjust smoothing based on data.
 |--------|-------------|------------|
 | `kalman` | Kalman filter | `process_var`, `measurement_var` |
 | `kalman_robust` | Student-t robust Kalman | `process_var`, `measurement_var`, `nu` (default 4) |
-| `lms` | Least Mean Squares | `mu`, `order`, `eps`, `leak` |
-| `rls` | Recursive Least Squares | `delta`, `lambda_`, `order` |
 
 **Example:**
 ```bash
@@ -171,12 +169,9 @@ Split into components and reconstruct smoother parts.
 |--------|-------------|------------|
 | `stl` | Seasonal-Trend decomposition | required `period` (at least 2 and shorter than the series), `component` (default `trend`) |
 | `ssa` | Singular Spectrum Analysis | `window` |
-| `vmd` | Variational Mode Decomposition | `k`, `alpha`, `drop_modes` |
 | `wavelet` | Wavelet denoising | `wavelet`, `level` |
 | `wavelet_packet` | Wavelet packet denoising | `wavelet`, `level` |
 | `emd` | Empirical Mode Decomposition | `drop_imfs` |
-| `eemd` | Ensemble EMD | `drop_imfs`, `noise_strength` |
-| `ceemdan` | Complete EEMD with Adaptive Noise | `drop_imfs` |
 
 **Example:**
 ```bash
@@ -191,7 +186,6 @@ Split into components and reconstruct smoother parts.
 | `bilateral` | Bilateral filter (edge-preserving) | `sigma_s`, `sigma_r` |
 | `whittaker` | Whittaker smoother | `lamb`, `order` |
 | `beta` | Robust beta smoother | `window`, `beta` |
-| `preaverage` | Jacod-style pre-averaging of increments | `window` (default 10), `space` (`level` or `log`) |
 
 ---
 
@@ -213,10 +207,10 @@ Split into components and reconstruct smoother parts.
 **Critical for backtesting:** Some filters use future data to smooth each point (zero-phase filtering). This looks great on charts but creates unrealistic results.
 
 **Causal-capable filters** (default to past-only processing):
-- `ema`, `sma`, `median`, `butterworth`, `kalman`, `kalman_robust`, `hampel`, `bilateral`, `lms`, `rls`, `beta`, `savgol`, `supersmoother`, `kama`, `preaverage`
+- `ema`, `sma`, `median`, `butterworth`, `kalman`, `kalman_robust`, `hampel`, `bilateral`, `beta`, `savgol`, `supersmoother`, `kama`
 
 **Non-causal-only filters** (use past and future):
-- `lowpass_fft`, `wavelet`, `wavelet_packet`, `hp`, `whittaker`, `l1_trend`, `gaussian`, `loess`, `stl`, `tv`, `ssa`, `vmd`, `emd`, `eemd`, `ceemdan`
+- `lowpass_fft`, `wavelet`, `wavelet_packet`, `hp`, `whittaker`, `l1_trend`, `gaussian`, `loess`, `stl`, `tv`, `ssa`, `emd`
 
 Causal-capable filters and the public `denoise_series` helper default to causal
 operation. Non-causal-only presets are rejected unless the request explicitly
@@ -237,9 +231,6 @@ many earlier bars as each filter needs and leaves them out of the answer. A cand
 - `kalman` and `kalman_robust` estimate the noise from everything before a value. They get 800 and 3,000 earlier bars.
   After a price jump, a small difference can remain.
 - If a symbol has too few earlier bars, the warning `denoise_warmup_insufficient` says how many are missing.
-- `preaverage` never settles. It adds up smoothed price changes from the first loaded bar on, so its whole curve shifts
-  by up to several bar ranges when the limit or the start changes. Use its shape, not its level. The warning
-  `denoise_level_shifted` reminds you.
 
 ---
 
@@ -249,7 +240,6 @@ many earlier bars as each filter needs and leaves them out of the answer. A cand
 |------------|-------------------|
 | General high-frequency noise | `ema`, `sma` |
 | Spikes/outliers | `median`, `hampel` |
-| Microstructure noise | `preaverage`, `kalman_robust`, `kalman` |
 | Seasonal patterns | `stl` |
 | Unknown/complex | Start with `ema`, try `kalman` or `kama` |
 
