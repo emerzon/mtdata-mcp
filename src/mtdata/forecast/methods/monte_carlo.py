@@ -172,4 +172,4 @@ def _phases(moves: np.ndarray, states: int, name: str) -> Dict[str, Any]:
         # How long a phase lasts is a guess if it has hardly ever ended.
         if bars * end >= _FEWEST_ENDS:
             phase["average_bars"] = round_significant(float(1 / end), 2)
-    return {"market_phases": [phases[index] for index in np.argsort(fitted["sigma"])]}
+    return {"market_phases": phases}

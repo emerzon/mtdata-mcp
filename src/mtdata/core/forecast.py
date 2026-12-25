@@ -190,7 +190,7 @@ def _forecast_payload_may_use_gpu(operation: str, payload: Dict[str, Any]) -> bo
         )
 
         if operation == "forecast_generate":
-            # Without a method, this library picks one of its own. Otherwise it is an ensemble, whose parts can need a GPU.
+            # Without a method, this library picks one of its own. Of the other defaults, only an ensemble can need a GPU.
             pretrained = str(payload.get("library") or "").strip().lower() == "pretrained"
             method = PRETRAINED_METHODS[0] if pretrained else payload.get("method") or DEFAULT_FORECAST_METHOD
             return forecast_method_may_use_gpu(method, payload.get("params"))
