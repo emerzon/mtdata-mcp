@@ -5,6 +5,7 @@ import re
 import shlex
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from mtdata.core.temporal import temporal_analyze
@@ -23,6 +24,7 @@ def _guide(name: str, section: str = "") -> str:
 TEMPORAL = _guide("TEMPORAL.md")
 STRENGTH = _guide("ADVANCED_ANALYTICS.md", "Relative strength")
 LABELS = _guide("forecast/UNCERTAINTY.md", "What came after each past bar")
+CYCLES = _guide("TIME_SERIES_DIAGNOSTICS.md", "Does anything repeat?")
 
 
 def _commands(*guides: str) -> list[str]:
@@ -36,6 +38,8 @@ def pairs(market, monkeypatch):
     for symbol in ("EURUSD", "US500"):
         market.trade(symbol, "H1", days=100, spread=around_the_close)
         market.trade(symbol, "D1", days=4_300, spread=around_the_close)
+        volumes = market.bars[symbol, 16385]["tick_volume"]
+        volumes[:] = np.random.default_rng(1).lognormal(7, 0.5, len(volumes))
     for number, symbol in enumerate(("GBPUSD", "AUDUSD", "USDJPY", "USDCHF", "USDCAD")):
         market.trade(symbol, "H1", days=30, like="EURUSD", seed=number)
     market.trade("TSLA.NAS", "H1", days=60)
@@ -43,7 +47,7 @@ def pairs(market, monkeypatch):
 
 
 @pytest.mark.parametrize("line", _commands(
-    TEMPORAL, STRENGTH, LABELS, _guide("SAMPLE-TRADE-ADVANCED.md", "6) Labeling"),
+    TEMPORAL, STRENGTH, LABELS, _guide("SAMPLE-TRADE-ADVANCED.md", "6) Labeling"), CYCLES,
 ))
 def test_every_command_works(pairs, line):
     ended = run(*shlex.split(line)[1:])
@@ -83,3 +87,15 @@ def test_every_named_field_of_the_labels_exists(pairs):
     shown = re.findall(r"^ *(\w+)[:\[]", sample, re.MULTILINE) + re.search(r"\{(.+),\.\.\.\}", sample).group(1).split(",")
     assert set(shown) <= names
     assert {name for name in re.findall(r"`([a-z]+_[a-z_]+)`", LABELS) if name != "labels_triple_barrier"} <= names
+
+
+def test_every_explained_field_of_a_cycle_exists(pairs):
+    from mtdata.core.diagnostics import seasonality_detect
+
+    def lively(local):
+        return np.where(local.hour.isin((3, 4, 8, 9, 10, 11)), 5e-4, 2e-4)
+
+    pairs.trade("EURUSD", "H1", days=180, size=lively)
+    answer = seasonality_detect(symbol="EURUSD", target="range", json=True)
+    assert set(_explained(CYCLES)) == answer["items"][0].keys()
+    assert re.search(r"typical: \*(.+?)\*", CYCLES, re.DOTALL).group(1) == seasonality_detect(symbol="EURUSD", json=True)["verdict"]

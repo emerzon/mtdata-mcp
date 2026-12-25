@@ -11,12 +11,13 @@ from typing import Annotated, Any, Dict, List, Literal, Optional
 import numpy as np
 import pandas as pd
 from pydantic import Field
-from scipy.signal import find_peaks, periodogram
 
 from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.output_contract import normalize_output_verbosity_detail
 from mtdata.shared.runtime_metadata import run_mt5_logged_operation
 
+from ..analytics.cycles import calendar_periods, duration, find_cycles
+from ..analytics.time_groups import near_wide_spread
 from ..forecast.common import annualization_context, trades_on_weekends
 from ..services.data_service import NoHistory, fetch_history_frame
 from ..services.data_service.query import (
@@ -27,13 +28,15 @@ from ..shared.constants import MAX_HISTORY_BARS, TIMEFRAME_MAP, TIMEFRAME_SECOND
 from ..shared.schema import DetailLiteral, TimeframeLiteral
 from ..shared.symbols import is_probably_forex_symbol
 from ..utils.bar_completion import closed_bar_count
-from ..utils.coercion import exact_integer, finite_real
+from ..utils.coercion import exact_integer, finite_real, round_significant
 from ..utils.mt5 import (
     broker_now,
     ensure_mt5_connection_or_raise,
+    get_symbol_info_cached,
     mt5,
     resolve_public_symbol,
     symbol_price_digits_optional,
+    symbol_price_point,
 )
 from ..utils.ohlcv import (
     observed_bar_range,
@@ -50,7 +53,6 @@ from .mt5_gateway import create_mt5_gateway
 from .output_metadata import bar_freshness
 
 logger = logging.getLogger(__name__)
-_CALENDAR_ALIAS_RELATIVE_TOLERANCE = 0.01
 
 
 def _fetch_diagnostic_bars(
@@ -189,6 +191,10 @@ def _close_changes(frame: pd.DataFrame, *, log: bool) -> pd.Series:
     return changes.mask(np.diff(rejected, prepend=rejected[:1]) > 0)
 
 
+def _volumes(frame: pd.DataFrame) -> tuple[Optional[str], Optional[pd.Series]]:
+    return select_bar_volume(frame, ("real_volume", "tick_volume"), allow_flat_ticks=True)
+
+
 def _diagnostic_series(frame: pd.DataFrame, target: str, *, allow_gaps: bool = False) -> pd.Series:
     target_value = str(target or "close").strip().lower()
     close = observed_real(frame["close"]).astype(float)
@@ -196,14 +202,21 @@ def _diagnostic_series(frame: pd.DataFrame, target: str, *, allow_gaps: bool = F
         values = close
     elif target_value == "log_price":
         values = np.log(close.where(close > 0))
-    elif target_value in {"return", "log_return"}:
-        values = _close_changes(frame, log=target_value == "log_return")
+    elif target_value in {"return", "log_return", "volatility"}:
+        values = _close_changes(frame, log=target_value != "return")
+        values = values.abs() if target_value == "volatility" else values
     elif target_value == "diff":
         values = close.diff()
+    elif target_value == "range":
+        values = observed_bar_range(frame) / close
+    elif target_value == "volume":
+        _, values = _volumes(frame)
+        if values is None:
+            raise ValueError("The bars hold no volume.")
     else:
-        raise ValueError("target must be one of: close, log_price, return, log_return, diff.")
+        raise ValueError("target must be one of: close, log_price, return, log_return, diff, volatility, range, volume.")
     values = pd.Series(values, dtype=float).replace([np.inf, -np.inf], np.nan)
-    if target_value in {"return", "log_return", "diff"}:
+    if target_value in {"return", "log_return", "diff", "volatility"}:
         values = values.iloc[1:]  # No lag exists for the baseline price.
     rejected = [epoch for epoch in frame.attrs.get("invalid_candle_epochs", ()) if epoch < frame["time"].iloc[-1]]
     unusable = [*rejected, *frame.loc[values.index[values.isna()], "time"]]
@@ -215,138 +228,14 @@ def _diagnostic_series(frame: pd.DataFrame, target: str, *, allow_gaps: bool = F
     return values.dropna()
 
 
-_SEASONALITY_QUALITY_THRESHOLDS = {
-    "very_weak": "score < 0.05",
-    "weak": "0.05 <= score < 0.10",
-    "moderate": "0.10 <= score < 0.25",
-    "strong": "score >= 0.25",
-}
-_SEASONALITY_SMALL_SAMPLE = 100
-
-
-def _seasonality_normalized_score(
-    acf: float,
-    spectral_strength: float,
-    *,
-    samples: int,
-    positive_frequency_bins: int,
-) -> float:
-    """Composite seasonality score with sample-size-aware components."""
-    n = max(1, int(samples))
-    acf_se = 1.0 / math.sqrt(n)
-    acf_excess = max(0.0, float(acf) - acf_se)
-    acf_strength = min(1.0, acf_excess / max(1e-12, 1.0 - acf_se))
-    bins = max(1, int(positive_frequency_bins))
-    expected_share = 1.0 / float(bins)
-    spectral_excess = max(0.0, float(spectral_strength) - expected_share)
-    spectral_strength_adj = min(
-        1.0,
-        spectral_excess / max(1e-12, 1.0 - expected_share),
-    )
-    return 0.55 * acf_strength + 0.45 * spectral_strength_adj
-
-
-def _seasonality_signal_quality(
-    score: float,
-    acf: float = 0.0,
-    spectral_strength: float = 0.0,
-    *,
-    samples: int = 0,
-) -> str:
-    del spectral_strength
-    signal = float(score)
-    if signal < 0.05:
-        label = "very_weak"
-    elif signal < 0.10:
-        label = "weak"
-    elif signal < 0.25:
-        label = "moderate"
-    else:
-        label = "strong"
-    n = int(samples or 0)
-    if n > 0 and n < _SEASONALITY_SMALL_SAMPLE and label in {"moderate", "strong"}:
-        acf_critical = 1.96 / math.sqrt(n)
-        if float(acf) <= acf_critical:
-            return "weak"
-    return label
-
-
-def _format_period_duration(duration_seconds: float) -> str:
-    if duration_seconds % 86_400 == 0:
-        return f"{duration_seconds / 86_400:g} days"
-    if duration_seconds >= 86_400:
-        return f"{duration_seconds / 86_400:.2f} days"
-    if duration_seconds % 3_600 == 0:
-        return f"{duration_seconds / 3_600:g} hours"
-    if duration_seconds >= 3_600:
-        return f"{duration_seconds / 3_600:.2f} hours"
-    return f"{duration_seconds / 60:g} minutes"
-
-
-def _seasonality_period_context(
-    period_bars: int,
-    timeframe: str,
-    *,
-    observed_times: Any = None,
-) -> Dict[str, Any]:
-    seconds_per_bar = int(TIMEFRAME_SECONDS.get(str(timeframe).upper(), 0) or 0)
-    nominal_seconds = max(0, int(period_bars) * seconds_per_bar)
-    if nominal_seconds <= 0:
-        return {}
-    observed_durations = np.asarray([], dtype=float)
-    try:
-        epochs = pd.to_numeric(pd.Series(observed_times), errors="coerce").to_numpy(
-            dtype=float
-        )
-        epochs = epochs[np.isfinite(epochs)]
-        if len(epochs) > int(period_bars):
-            observed_durations = epochs[int(period_bars) :] - epochs[: -int(period_bars)]
-            observed_durations = observed_durations[
-                np.isfinite(observed_durations) & (observed_durations > 0)
-            ]
-    except Exception:
-        observed_durations = np.asarray([], dtype=float)
-
-    if observed_durations.size:
-        duration_seconds = float(np.median(observed_durations))
-        basis = "median_observed_timestamp_lag"
-    else:
-        duration_seconds = float(nominal_seconds)
-        basis = "nominal_timeframe_seconds"
-    duration_seconds_out: int | float = (
-        int(round(duration_seconds))
-        if math.isclose(duration_seconds, round(duration_seconds), abs_tol=1e-9)
-        else round(duration_seconds, 3)
-    )
-    aliases = {
-        86_400: "calendar_day",
-        604_800: "calendar_week",
-        2_592_000: "30_day_month",
-    }
-    nearest = min(aliases, key=lambda value: abs(value - duration_seconds))
-    out: Dict[str, Any] = {
-        "period_duration": _format_period_duration(duration_seconds),
-        "period_duration_seconds": duration_seconds_out,
-        "period_duration_basis": basis,
-        "nominal_period_duration": _format_period_duration(float(nominal_seconds)),
-        "nominal_period_duration_seconds": nominal_seconds,
-    }
-    if observed_durations.size:
-        minimum = float(np.min(observed_durations))
-        maximum = float(np.max(observed_durations))
-        out["period_duration_observed_range"] = {
-            "min_seconds": int(round(minimum)),
-            "max_seconds": int(round(maximum)),
-            "min": _format_period_duration(minimum),
-            "max": _format_period_duration(maximum),
-            "pairs": int(observed_durations.size),
-        }
-    if (
-        abs(nearest - duration_seconds) / nearest
-        <= _CALENDAR_ALIAS_RELATIVE_TOLERANCE
-    ):
-        out["calendar_alias"] = aliases[nearest]
-    return out
+def _without_spread_moves(moves: pd.Series, frame: pd.DataFrame, symbol: str, timeframe: str) -> pd.Series:
+    """Leave out moves near the widest spread of the day. Bars hold bids, which fall when it widens and then return."""
+    seconds, point = TIMEFRAME_SECONDS[timeframe], symbol_price_point(get_symbol_info_cached(symbol))
+    if seconds >= 86_400 or not point or "spread" not in frame:
+        return moves
+    spreads = 100 * point * observed_real(frame["spread"]) / observed_real(frame["close"])
+    near = near_wide_spread(spreads, frame["time"].to_numpy(dtype=float), seconds)
+    return moves.mask(pd.Series(near, index=frame.index).loc[moves.index])
 
 
 def _critical_values(values: Any) -> Dict[str, float]:
@@ -561,12 +450,33 @@ def stationarity_test(
     )
 
 
+_CYCLE_NAMES = {
+    "close": "Price changes", "diff": "Price changes", "volatility": "Volatility", "range": "The range of the bars",
+    "volume": "Volume",
+}
+
+
+def _cycle_verdict(target: str, rows: List[Dict[str, Any]], of_ranges: List[Dict[str, Any]]) -> str:
+    def lengths(found: List[Dict[str, Any]]) -> str:
+        return " and ".join(f"{row['period_bars']} bars ({row['period_duration']})" for row in found)
+
+    name = _CYCLE_NAMES.get(target, "Returns")
+    verb = "have" if name.endswith("s") and target != "range" else "has"
+    if rows:
+        return f"{name} {verb} {'a cycle' if len(rows) == 1 else 'cycles'} of {lengths(rows)}."
+    if of_ranges:
+        return f"{name} {verb} no cycle beyond chance, but volatility has one of {lengths(of_ranges[:1])}."
+    return f"{name} {verb} no cycle beyond chance in this window."
+
+
 @mcp.tool()
 def seasonality_detect(
     symbol: str,
     timeframe: TimeframeLiteral = "H1",
-    lookback: Annotated[int, Field(ge=31, le=MAX_HISTORY_BARS)] = 1000,
-    target: Literal["close", "log_price", "return", "log_return", "diff"] = "log_return",
+    # On M15, 1,000 bars are ten days. In 14 markets, they showed the daily cycle of volatility in 27% of the windows of
+    # an older half of the bars and in 34% of those of the newer half, and 3,000 bars in 79 and 86%.
+    lookback: Annotated[int, Field(ge=31, le=MAX_HISTORY_BARS)] = 3000,
+    target: Literal["close", "log_price", "return", "log_return", "diff", "volatility", "range", "volume"] = "log_return",
     min_period: Annotated[int, Field(ge=2)] = 2,
     max_period: Annotated[Optional[int], Field(ge=2)] = None,
     min_cycles: Annotated[int, Field(ge=2)] = 3,
@@ -575,7 +485,14 @@ def seasonality_detect(
     as_of: Optional[str] = None,
     detail: DetailLiteral = "compact",
 ) -> Dict[str, Any]:
-    """Detect dominant seasonal periods using autocorrelation and spectral power."""
+    """Find out whether returns, volatility, range or volume repeat after a fixed number of bars, such as every day.
+
+    items holds only cycles that chance would hardly produce, the strongest first. Returns almost never have one. If they
+    have none, verdict also says whether volatility has. temporal_analyze shows which hours or weekdays are the busy ones.
+    """
+
+    def _refuse(message: str, code: str = "invalid_parameter") -> Dict[str, Any]:
+        return build_error_payload(message, code=code, operation="seasonality_detect")
 
     def _run() -> Dict[str, Any]:
         try:
@@ -585,23 +502,13 @@ def seasonality_detect(
             cycles = exact_integer(min_cycles)
             count = exact_integer(top_n)
         except ValueError:
-            return build_error_payload(
-                "lookback, min_period, max_period, min_cycles and top_n must be integers.",
-                code="invalid_parameter", operation="seasonality_detect",
-            )
+            return _refuse("lookback, min_period, max_period, min_cycles and top_n must be integers.")
         if bars < 31:
-            return {
-                "error": (
-                    "lookback must be at least 31; seasonality preprocessing "
-                    "requires 30 analyzed observations."
-                )
-            }
+            return _refuse("lookback must be at least 31, which leaves 30 changes from bar to bar.")
         if lower < 2 or cycles < 2 or count < 1:
-            return {"error": "min_period >= 2, min_cycles >= 2, and top_n >= 1 are required."}
+            return _refuse("min_period >= 2, min_cycles >= 2, and top_n >= 1 are required.")
         if upper is not None and upper < lower:
-            return build_error_payload(
-                "max_period must be at least min_period.", code="invalid_parameter", operation="seasonality_detect",
-            )
+            return _refuse("max_period must be at least min_period.")
         gateway = create_mt5_gateway(adapter=mt5, ensure_connection_impl=ensure_mt5_connection_or_raise)
         gateway.ensure_connection()
         frame, fetch_error = _fetch_diagnostic_bars(
@@ -614,160 +521,64 @@ def seasonality_detect(
         )
         if fetch_error:
             return fetch_error if isinstance(fetch_error, dict) else {"error": fetch_error}
-        preprocessing = "none"
-        analyzed_target = target
-        if target in {"close", "log_price"}:
-            preprocessing = "first_difference_for_stationarity"
-            analyzed_target = "diff" if target == "close" else "log_return"
+        analyzed_target = {"close": "diff", "log_price": "log_return"}.get(target, target)
         try:
             series = _diagnostic_series(frame, analyzed_target)
         except ValueError as exc:
-            return build_error_payload(str(exc), code="invalid_series", operation="seasonality_detect")
+            return _refuse(str(exc), "invalid_series")
         n = int(len(series))
         upper = min(upper, n // cycles) if upper is not None else n // cycles
         if upper < lower or n < 30:
-            return {"error": "Insufficient samples for the requested period and cycle constraints."}
-        centered = centered_observations(series.to_numpy(dtype=float))
-        variance = float(np.dot(centered, centered))
-        if variance == 0.0:
-            return {"error": "Cannot detect seasonality in a constant series."}
-        periods = np.arange(lower, upper + 1, dtype=int)
-        acf_scores = np.asarray(
-            [float(np.dot(centered[lag:], centered[:-lag]) / variance) for lag in periods],
-            dtype=float,
-        )
-        frequencies, powers = periodogram(centered, detrend="linear", scaling="spectrum")
-        spectral_by_period: Dict[int, float] = {}
-        positive = frequencies > 0
-        for frequency, power in zip(
-            frequencies[positive],
-            powers[positive],
-            strict=False,
-        ):
-            period = int(round(1.0 / float(frequency)))
-            if lower <= period <= upper:
-                spectral_by_period[period] = max(spectral_by_period.get(period, 0.0), float(power))
-        total_spectral_power = float(np.sum(powers[positive]))
-        positive_bin_count = int(np.count_nonzero(positive))
-        positive_acf = np.maximum(acf_scores, 0.0)
-        peak_idx, _ = find_peaks(positive_acf)
-        candidates = set(int(periods[index]) for index in peak_idx)
-        # The output limit must not change which periods compete on the
-        # composite score. A lower-power bin may have much stronger ACF.
-        candidates.update(spectral_by_period)
-        if not candidates:
-            candidates.update(map(int, periods))
-        rows: List[Dict[str, Any]] = []
-        for period in candidates:
-            acf_value = float(acf_scores[period - lower])
-            spectral_strength = (
-                float(spectral_by_period.get(period, 0.0) / total_spectral_power)
-                if total_spectral_power > 0
-                else 0.0
+            return _refuse(
+                f"{n} values are too few to see {cycles} cycles of {lower} bars. Use a longer lookback.", "insufficient_data",
             )
-            score = _seasonality_normalized_score(
-                acf_value,
-                spectral_strength,
-                samples=n,
-                positive_frequency_bins=positive_bin_count,
-            )
-            row: Dict[str, Any] = {
-                "period_bars": int(period),
-                "score": score,
-                "acf": round(acf_value, 6),
-                "spectral_strength": round(spectral_strength, 6),
-                "signal_quality": _seasonality_signal_quality(
-                    score,
-                    acf_value,
-                    spectral_strength,
-                    samples=n,
-                ),
-                "cycles_observed": round(n / float(period), 2),
-            }
-            if spectral_strength == 0.0:
-                row["spectral_strength_note"] = (
-                    "no_periodogram_power_at_this_rounded_period"
-                )
-            rows.append(row)
-        rows.sort(key=lambda row: (-float(row["score"]), int(row["period_bars"])))
-        rows = rows[:count]
-        observed_times = frame.loc[series.index, "time"]
-        for row in rows:
-            row["quality_statistic"] = row["score"] = round(row["score"], 6)
-            row.update(_seasonality_period_context(
-                row["period_bars"], timeframe, observed_times=observed_times,
-            ))
+        if series.min() == series.max():
+            return _refuse("These values never change, so there is no cycle to look for.", "invalid_series")
+        times = frame.loc[series.index, "time"].to_numpy(dtype=float)
+        search = dict(shortest=lower, longest=upper, calendar=calendar_periods(times), most=count)
+
+        def described(values: pd.Series) -> List[Dict[str, Any]]:
+            return [
+                {
+                    "period_bars": row["period_bars"],
+                    "period_duration": duration(times, row["period_bars"]),
+                    "autocorrelation": round(row["autocorrelation"], 3),
+                    "p_value": round_significant(row["p_value"], 2),
+                    "cycles_observed": round(row["cycles_observed"], 1),
+                }
+                for row in find_cycles(values, **search)
+            ]
+
+        of_ranges: List[Dict[str, Any]] = []
+        if analyzed_target in {"return", "log_return", "diff"}:
+            moves = _without_spread_moves(series, frame, frame.attrs.get("symbol", symbol), timeframe)
+            rows = described(moves)
+            if not rows:
+                of_ranges = described(_diagnostic_series(frame, "range", allow_gaps=True).reindex(series.index))
+        else:
+            rows = described(series)
         out: Dict[str, Any] = {
             "success": True,
             "symbol": symbol,
             "timeframe": timeframe,
             "target": target,
             "analyzed_target": analyzed_target,
-            "preprocessing": preprocessing,
+            "verdict": _cycle_verdict(target, rows, of_ranges),
+            "dominant_period_bars": rows[0]["period_bars"] if rows else None,
+            "items": rows,
             "samples": n,
             "search_range_bars": {"min": lower, "max": upper},
-            "items": rows,
-            "count": len(rows),
-            "dominant_period_bars": rows[0]["period_bars"] if rows else None,
-            "score_formula": (
-                "0.55*max(0, acf - 1/sqrt(n))/(1 - 1/sqrt(n)) + "
-                "0.45*max(0, spectral_share - 1/bins)/(1 - 1/bins); "
-                "range 0-1, higher = stronger seasonality"
-            ),
-            "quality_statistic": "score",
-            "quality_formula": (
-                "0.55*max(0, acf - 1/sqrt(n))/(1 - 1/sqrt(n)) + "
-                "0.45*max(0, spectral_share - 1/bins)/(1 - 1/bins); "
-                "range 0-1, higher = stronger seasonality"
-            ),
-            "quality_thresholds": dict(_SEASONALITY_QUALITY_THRESHOLDS),
             **_diagnostic_history_metadata(
                 frame, timeframe=timeframe, include_incomplete=include_incomplete
             ),
         }
-        if rows:
-            out["signal_quality"] = rows[0].get("signal_quality")
-            if out["signal_quality"] in {"very_weak", "weak"}:
-                out["detection_status"] = "not_detected"
-                out["dominant_period_bars"] = None
-                out["quality_note"] = (
-                    "The highest-scoring period is weak; treat it as exploratory, not confirmed seasonality."
-                )
-            elif rows[0].get("signal_quality") == "strong":
-                out["detection_status"] = "detected"
-            else:
-                out["detection_status"] = "candidate"
-            if all("spectral_strength_note" in row for row in rows):
-                out["spectral_strength_note"] = (
-                    "All returned periods have zero spectral strength; ranking is driven by autocorrelation only."
-                )
-            if n < _SEASONALITY_SMALL_SAMPLE:
-                out["small_sample"] = True
-                out["small_sample_note"] = (
-                    f"Only {n} observations; labels are capped unless "
-                    "autocorrelation exceeds the 95% sampling bound."
-                )
-        else:
-            out["detection_status"] = "not_detected"
-            out["dominant_period_bars"] = None
         if frame.attrs.get("warnings"):
             out["warnings"] = list(frame.attrs["warnings"])
         if normalize_output_verbosity_detail(detail, default="compact") == "full":
-            out["method"] = {
-                "acf_weight": 0.55,
-                "periodogram_weight": 0.45,
-                "spectral_component": (
-                    "excess of candidate_power / total_positive_frequency_power "
-                    "over the equal-bin share 1/bins"
-                ),
-                "acf_component": "max(0, acf - 1/sqrt(n)) scaled to [0, 1]",
-                "minimum_cycles": cycles,
-                "signal_quality": (
-                    "Labels use the sample-size-normalized composite score. "
-                    "Moderate/strong require a significant positive "
-                    "autocorrelation when samples < 100."
-                ),
-            }
+            out["method"] = (
+                "Periodogram of the ranks. p_value is the first term of Fisher's test for a peak, against the 40 nearest "
+                "frequencies and times the number of periods in the search range."
+            )
         return out
 
     return run_mt5_logged_operation(
@@ -905,9 +716,7 @@ def outliers_detect(
             session_gap_mask = epochs.diff() > (float(expected_bar_seconds) * 1.5)
         volume_col: Optional[str] = None
         if "volume" in requested:
-            volume_col, volumes = select_bar_volume(
-                frame, ("real_volume", "tick_volume"), allow_flat_ticks=True,
-            )
+            volume_col, volumes = _volumes(frame)
             if volumes is None:
                 return build_error_payload(
                     "Fetched bars do not contain usable volume data.",

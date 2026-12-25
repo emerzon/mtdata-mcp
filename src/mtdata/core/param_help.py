@@ -330,10 +330,11 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "rule_based and return for other methods."
     ),
     ("seasonality_detect", "target"): (
-        "Series to search: close, log_price, return, log_return or diff (change from bar to bar)."
+        "Series to search: return, log_return, close, log_price or diff (all changes from bar to bar), volatility (size of "
+        "the change), range (high minus low) or volume."
     ),
     ("seasonality_detect", "lookback"): (
-        "Historical bars used to detect seasonal periods; must be at least 31."
+        "Newest closed bars to search, 3,000 by default. A daily cycle needs some weeks of bars to stand out."
     ),
     ("outliers_detect", "lookback"): (
         "Historical bars scored for anomalous return, volume, and range."
@@ -396,8 +397,7 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "such as stray bars of a weekend. 0 keeps all."
     ),
     ("seasonality_detect", "max_period"): (
-        "Maximum candidate seasonal period in bars; defaults from available samples and "
-        "--min-cycles."
+        "Longest cycle to look for, as a period in bars. By default all that fit --min-cycles times into the bars."
     ),
     ("causal_discover_signals", "symbols"): (
         "MT5 symbols, as a list or separated by commas (e.g. EURUSD,GBPUSD); one symbol "
@@ -917,12 +917,9 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Omit positions without safe marks or sufficient history and report them; "
         "false fails closed when any position is unusable."
     ),
-    ("seasonality_detect", "min_period"): (
-        "Smallest candidate seasonal period, measured in observed bars."
-    ),
-    ("seasonality_detect", "min_cycles"): (
-        "Minimum complete cycles required for a candidate seasonal period."
-    ),
+    ("seasonality_detect", "min_period"): "Shortest cycle to look for, in bars.",
+    ("seasonality_detect", "min_cycles"): "How many times a cycle must fit into the bars.",
+    ("seasonality_detect", "top_n"): "Most cycles to list. There are rarely more than two.",
     ("strategy_validate", "strategy"): (
         "Single built-in strategy shortcut. Use candidates for parameterized or "
         "mixed validation sets."

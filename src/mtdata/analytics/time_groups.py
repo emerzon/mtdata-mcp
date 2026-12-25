@@ -53,7 +53,7 @@ def trading_days(times: np.ndarray, calendar: str, timezone: Any, *, whole_days:
     return utc.tz_convert(timezone).tz_localize(None).normalize()
 
 
-def _near_wide_spread(spreads: pd.Series, times: np.ndarray, seconds: int) -> np.ndarray:
+def near_wide_spread(spreads: pd.Series, times: np.ndarray, seconds: int) -> np.ndarray:
     """Mark the bars of hours with an unusually wide spread, and those of the hours before and after them.
 
     Bars hold bid prices. The bid falls when the spread widens, and returns when it narrows. That looks like a loss
@@ -83,7 +83,7 @@ def describe_bars(
     }, index=frame.index)
     if seconds < _DAY:
         # What happens while the market rests belongs to no hour. After a pause, a bar counts from its own open. The
-        # first one of a forex week is left out, because it opens with a very wide spread: see _near_wide_spread.
+        # first one of a forex week is left out, because it opens with a very wide spread: see near_wide_spread.
         pause = np.diff(times, prepend=np.nan) - seconds
         inside = paired_returns(close.to_numpy(), observed_real(frame["open"]).to_numpy(), log=True)
         bars["move_without_pause"] = bars["move"].mask(pause >= _PAUSE, inside)
@@ -99,7 +99,7 @@ def describe_bars(
     if point and "spread" in frame:
         bars["spread_pct"] = observed_real(frame["spread"]) * point * percent
         if seconds < _DAY:
-            bars["near_wide_spread"] = _near_wide_spread(bars["spread_pct"], times, seconds)
+            bars["near_wide_spread"] = near_wide_spread(bars["spread_pct"], times, seconds)
     source, volumes = select_bar_volume(frame, ("real_volume", "tick_volume"), allow_flat_ticks=True)
     if volumes is not None:
         bars["volume"] = volumes

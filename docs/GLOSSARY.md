@@ -766,9 +766,9 @@ mtdata combines them into a short `conclusion`: `stationary`, `non_stationary`, 
 `log(price_t / price_{t-1})` — a standard transform for modeling and correlation. Closer to stationary than raw prices; additive over time.
 
 ### Autocorrelation / seasonality (periodogram)
-**Autocorrelation** measures how much today’s value relates to lags of itself. A **periodogram** looks for cyclic strength by frequency. Together they suggest candidate seasonal periods (e.g. 24 bars on H1 ≈ daily).
+**Autocorrelation** measures how much a value resembles an earlier one, such as that of 24 bars ago. A **periodogram** measures how strong waves of each length are. Together they show whether a series repeats, for example every 24 bars on H1, which is a day.
 
-**In mtdata:** `seasonality_detect`. Confirm on held-out history; peaks are not proof of a tradable calendar edge.
+**In mtdata:** `seasonality_detect`. Volatility and volume repeat every day in most markets, returns do not. See [Does anything repeat?](TIME_SERIES_DIAGNOSTICS.md#does-anything-repeat)
 
 ### Outlier scores (MAD, IQR, z-score)
 Ways to flag extreme bars:

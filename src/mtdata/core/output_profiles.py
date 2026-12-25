@@ -1030,44 +1030,10 @@ def _compact_model_inventory(
 def _compact_seasonality(payload: MutableMapping[str, Any]) -> None:
     if payload.get("analyzed_target") == payload.get("target"):
         payload.pop("analyzed_target", None)
-    if payload.get("preprocessing") in {None, "", "none"}:
-        payload.pop("preprocessing", None)
-    analysis_window = payload.get("analysis_window")
-    if isinstance(analysis_window, Mapping):
-        if analysis_window.get("period_start") not in (None, ""):
-            payload["period_start"] = analysis_window["period_start"]
-        if analysis_window.get("period_end") not in (None, ""):
-            payload["period_end"] = analysis_window["period_end"]
-        if analysis_window.get("timezone") not in (None, ""):
-            payload["timezone"] = analysis_window["timezone"]
-        if analysis_window.get("bars_used") not in (None, ""):
-            payload.setdefault("window_bars", analysis_window["bars_used"])
-    _drop_keys(
-        payload,
-        {
-            "analysis_window",
-            "count",
-            "forming_candle_status",
-            "quality_formula",
-            "quality_statistic",
-            "quality_thresholds",
-            "score_formula",
-        },
-    )
-    items = payload.get("items")
-    if isinstance(items, list):
-        row_omit = {
-            "nominal_period_duration_seconds",
-            "period_duration_seconds",
-            "quality_statistic",
-            "spectral_strength_note",
-        }
-        payload["items"] = [
-            {key: value for key, value in row.items() if key not in row_omit}
-            if isinstance(row, Mapping)
-            else row
-            for row in items
-        ]
+    window = payload.pop("analysis_window", None)
+    if isinstance(window, Mapping):
+        payload.update({name: window[name] for name in ("period_start", "period_end") if window.get(name)})
+    payload.pop("forming_candle_status", None)
 
 
 def _compact_volatility_term_structure(payload: MutableMapping[str, Any]) -> None:

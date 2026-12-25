@@ -508,7 +508,7 @@ of trainings is in `~/.mtdata/forecast/jobs.sqlite`.
 | Command | Description |
 |---------|-------------|
 | `stationarity_test` | Run ADF, KPSS, and optional Phillips-Perron tests |
-| `seasonality_detect` | Rank dominant periods using autocorrelation and spectral peaks |
+| `seasonality_detect` | [Find cycles](TIME_SERIES_DIAGNOSTICS.md#does-anything-repeat) in returns, volatility, range or volume |
 | `outliers_detect` | Detect anomalous return, volume, and range bars |
 | `volatility_term_structure` | Compare realized volatility across rolling horizons and historical percentiles |
 

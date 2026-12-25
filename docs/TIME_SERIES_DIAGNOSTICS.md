@@ -22,17 +22,42 @@ ADF and PP use a unit-root null hypothesis, while KPSS uses a stationarity null.
 The minimum lookback is 20 observations after preprocessing: return and
 difference targets therefore require at least 21 input bars.
 
-## Automatic Seasonality
+## Does anything repeat?
 
-`seasonality_detect` combines autocorrelation peaks with a periodogram and ranks candidate periods in bars.
+`seasonality_detect` looks for cycles: do prices, the size of their moves, or the volume repeat after a fixed number of
+bars?
 
 ```bash
-mtdata-cli seasonality_detect EURUSD --timeframe H1 --lookback 1000 --target log_return --min-period 2 --max-period 168 --json
+mtdata-cli seasonality_detect EURUSD --timeframe H1 --json
 ```
 
-The dominant period is exploratory evidence, not proof of a stable calendar effect. Confirm it on separate history.
-Seasonality requires at least 31 input bars so its default preprocessing leaves
-30 analyzed observations.
+The `verdict` for EURUSD is typical: *Returns have no cycle beyond chance, but volatility has one of 24 bars (1 day).*
+Prices do not rise every n-th hour. But a market wakes up and falls asleep at the same hours every day, so calm and lively
+bars do repeat. [temporal_analyze](TEMPORAL.md) shows which hours these are.
+
+Without `--target`, the tool searches the returns. You can also search `volatility` (the size of a move), `range` (from
+high to low) or `volume`:
+
+```bash
+mtdata-cli seasonality_detect EURUSD --timeframe H1 --target volume --json
+```
+
+`items` lists the cycles that were found, the strongest one first:
+
+| Field | Meaning |
+|-------|---------|
+| `period_bars`, `period_duration` | Length of the cycle. An index can need only 23 hourly bars for a day, because it pauses for an hour |
+| `autocorrelation` | How alike two bars are that lie one cycle apart: 0 is unrelated, 1 is the same |
+| `p_value` | How likely bars without a cycle would show one as clear as this. Only cycles below 0.05 are listed |
+| `cycles_observed` | How many times the cycle fits into the bars |
+
+If you miss a cycle that you expect, use a longer `--lookback`. On M15, 1,000 bars are only ten days, too few to tell a
+daily rhythm from a market that happens to calm down.
+
+**How it is tested:** the tool measures how strong waves of every length are (a *periodogram*), and asks with Fisher's test
+whether one of them stands out from waves of similar length. Slow changes of volatility raise all long waves alike, so they
+are not mistaken for a cycle. For returns, bars next to the widest spread of the day are left out: the
+[bid](GLOSSARY.md#spread) falls when the spread widens and returns when it narrows, and that repeats every evening.
 
 ## Bar Outliers
 
