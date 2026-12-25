@@ -422,7 +422,7 @@ def _last_volume_change(df: Any, opened: Any, pd_module: Any, fmt_time: Any) -> 
     """When a part of a position was closed or added. MetaTrader calls it the time of the last change."""
     changed = _build_trade_time_columns(df, time_source_fields=("time_update",), pd_module=pd_module, fmt_time=fmt_time)[1]
     later = [None if text == first else text for text, first in zip(changed, opened)]
-    return {"last_volume_change": pd_module.Series(later, index=df.index, dtype=object)} if any(later) else {}
+    return {"last_volume_change": _text_column(later, df.index, pd_module)} if any(later) else {}
 
 
 def _build_trade_get_open_output(
