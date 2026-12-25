@@ -26,7 +26,7 @@ _REFUSALS = {
     10015: Refusal("invalid_price", "the price is not allowed", "Check the price against the current quote."),
     10016: Refusal(
         "invalid_stops", "stop loss or target are not allowed",
-        "They may be on the wrong side of the price or too close to it. The preview shows the smallest distance.",
+        "They may be on the wrong side of the price or too close to it. Look at the preview with new levels.",
     ),
     10017: Refusal("symbol_trading_disabled", "trading is switched off", _ASK_BROKER),
     10018: Refusal("market_closed", "the market is closed", "trade_session_context says when it opens."),

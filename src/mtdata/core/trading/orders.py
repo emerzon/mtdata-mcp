@@ -17,7 +17,7 @@ from .gateway import (
     trading_connection_error,
 )
 from .outcome import deals_of, look_up_order, order_numbers, recent_deals
-from .prepare import _OPPOSITE, OrderPlan, prepare_order, refusal
+from .prepare import _OPPOSITE, OrderPlan, name_the_quote, prepare_order, refusal
 from .protection import protect_fill
 from .refusals import explain_refusal
 
@@ -332,7 +332,7 @@ def _submit(
             **said,
         }
     if not validation._retcode_is_accepted(mt5, retcode):
-        return None, {**explain_refusal(retcode, broker_text), **said}
+        return None, name_the_quote(mt5, plan, {**explain_refusal(retcode, broker_text), **said})
     return _Sent(reply, request, attempts, sent_at, None), None
 
 

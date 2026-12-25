@@ -65,12 +65,50 @@ def test_the_freeze_level_does_not_stop_new_orders(monkeypatch):
     assert len(broker.sent) == 1
 
 
-def test_a_stop_typed_as_a_distance_is_no_protection(broker):
-    """SELL EURUSD with stop_loss=50 was sent and called protected. The loss there would be 489,000 USD."""
-    order = {"order_type": "SELL", "stop_loss": 50, "take_profit": 0.5}
+@pytest.mark.parametrize("order, words", [
+    ({"stop_loss": 0.005}, "stop_loss 0.005 is 99% below the bid 1.1,"),
+    ({"stop_loss": 50}, "stop_loss 50.0 is 45 times the bid 1.1,"),
+    ({"order_type": "SELL", "stop_loss": 50}, "stop_loss 50.0 is 45 times the ask 1.1001,"),
+    ({"order_type": "BUY_LIMIT", "price": 1.09, "stop_loss": 0.21}, "stop_loss 0.21 is 81% below the entry price 1.09,"),
+])
+def test_a_stop_typed_as_a_distance_is_no_protection(monkeypatch, order, words):
+    """It was only compared with the equity, so it passed if the position was small compared with the account."""
+    broker = Broker(equity=1_000_000.0).add().install(monkeypatch)
     for answer in (preview(**order), place(**order)):
-        assert answer["error_code"] == "stop_loss_exceeds_equity" and "489,000" in answer["error"]
+        assert answer["blockers"] == ["stop_loss_too_far"] and words in answer["error"]
+        assert "not its distance" in answer["remediation"] and "require_stop_loss=false" in answer["remediation"]
     assert not broker.sent
+    assert place(stop_loss=0.44)["protection_status"] == "protected"  # 60% away can be meant.
+
+
+def test_a_stop_that_costs_more_than_the_account_is_no_protection(broker):
+    for answer in (preview(volume=1.0, stop_loss=0.9), place(volume=1.0, stop_loss=0.9)):
+        assert answer["blockers"] == ["stop_loss_exceeds_equity"]
+        assert "20,010 would be lost, more than the 10,000 in the account" in answer["error"]
+    assert not broker.sent
+
+
+def test_a_target_typed_as_a_distance_is_named(broker):
+    """SELL BTCUSD with target 500 at a price of 49,470 went out without a word."""
+    order = {"order_type": "SELL", "stop_loss": 1.105, "take_profit": 0.02}
+    for answer in (preview(**order), place(**order)):
+        assert answer["success"] is True and "take_profit_too_far" in codes(answer)
+    assert "take_profit 0.02 is 98% below the ask 1.1001, so it will hardly ever be reached" in str(answer["warnings"])
+    wrong_side = preview(stop_loss=1.095, take_profit=0.02)
+    assert (wrong_side["error_code"], wrong_side["remediation"]) == (
+        "invalid_take_profit", "Give the price of the target, not its distance.",
+    )
+
+
+@pytest.mark.parametrize("order, words", [
+    ({"stop_loss": 1.095}, "The bid is 1.0949 now and has reached stop_loss 1.095."),
+    ({"order_type": "SELL", "stop_loss": 1.12, "take_profit": 1.095}, "The ask is 1.095 now and has reached take_profit 1.095."),
+])
+def test_a_level_that_the_price_has_passed_by_now_is_named(broker, order, words):
+    """The answer pointed to a smallest distance that the preview would show. It was zero, so no preview showed it."""
+    broker.meanwhile(lambda: broker.quote(1.0949, 1.095))
+    answer = place(**order)
+    assert answer["error_code"] == "invalid_stops" and words in answer["error"] and not broker.book
 
 
 def test_an_order_needs_a_stop_but_no_target(broker):

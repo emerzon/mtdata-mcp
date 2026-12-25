@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import math
+from contextlib import suppress
 from dataclasses import dataclass, field
 from statistics import median
-from typing import Any, Dict, List, Optional
+from typing import Any, Collection, Dict, List, Optional
 
 from ...bootstrap.settings import trade_guardrails_config
 from ...shared.market_units import forex_points_per_pip
@@ -19,7 +20,12 @@ from ...utils.mt5 import (
     describe_mt5_time_normalization,
 )
 from ...utils.mt5_enums import symbol_filling_modes
-from ...utils.quote import compute_spread_metrics, resolve_quote_tick, tick_value
+from ...utils.quote import (
+    compute_spread_metrics,
+    positive_quote_value,
+    resolve_quote_tick,
+    tick_value,
+)
 from ...utils.time import format_epoch_utc
 from . import comments, common, time, validation
 from .safety import (
@@ -48,6 +54,10 @@ _EXPIRATIONS = {
 # between two ticks in at most 1.1% of the cases for each of 15 symbols (31% for BTCUSD with 20 points), measured on
 # the later half of 99,000 M1 bars each.
 _LEAST_DEVIATION = 20
+# A stop below the fifth part of the price, or above five times of it, is most likely a distance that was typed instead of
+# a price. In the daily bars of 14 symbols, a wide stop (three daily ranges) is less than a fifth of the price on 92% of the
+# days. The price fell below a fifth within 30 days on 10 of 53,559 days, all because of stock splits.
+_FAR = 5
 
 
 @dataclass
@@ -63,6 +73,7 @@ class OrderPlan:
     held_volume: float = 0.0  # of the netting position before the order
     levels: Dict[str, float] = field(default_factory=dict)  # stop and target that the order asks for
     kept_levels: Dict[str, float] = field(default_factory=dict)  # those that it takes over from the netting position
+    changes: Optional[Collection[str]] = None  # The names of the new values, if this is the change of a ticket.
     request: Dict[str, Any] = field(default_factory=dict)
     tagged: bool = False  # the comment is mtdata's own, with a mark that identifies the order
     expiration_shown: Dict[str, str] = field(default_factory=dict)
@@ -100,6 +111,11 @@ class OrderPlan:
 
     def refuse(self, code: str, text: str, remedy: Optional[str] = None, **details: Any) -> None:
         self.problems.append({"error_code": code, "error": text, "remediation": remedy, **details})
+
+    def is_new(self, name: str) -> bool:
+        """Whether this request sets ``stop_loss`` or ``take_profit``, and does not only leave it as it is."""
+        level = {"stop_loss": "sl", "take_profit": "tp"}[name]
+        return level in self.levels and (self.changes is None or name in self.changes)
 
     def warn(self, code: str, text: str) -> None:
         self.warnings.append({"code": code, "message": text})
@@ -525,8 +541,9 @@ def _check_levels(plan: OrderPlan, entry: Optional[float], quote: Dict[str, floa
     position has already, see ``check_change``.
     """
     name = plan.quote_side
+    spread = quote["ask"] - quote["bid"] if quote.get("ask") and quote.get("bid") else None
     if not plan.pending:
-        check_stop_and_target(plan, quote[name], name, entry)
+        check_stop_and_target(plan, quote[name], name, entry, spread)
         return
     sign = 1 if plan.side == "BUY" else -1
     trigger, limit = plan.request["price"], plan.request["stoplimit"]
@@ -539,25 +556,74 @@ def _check_levels(plan: OrderPlan, entry: Optional[float], quote: Dict[str, floa
         plan.refuse("invalid_stop_limit_price", (
             f"stop_limit_price {limit} must not be {'above' if sign > 0 else 'below'} price {trigger} for {plan.order_type}."
         ))
-    check_stop_and_target(plan, entry, "entry price", entry)
+    check_stop_and_target(plan, entry, "entry price", entry, spread)
 
 
-def check_stop_and_target(plan: OrderPlan, closes_at: float, name: str, entry: Optional[float] = None) -> None:
+def check_stop_and_target(
+    plan: OrderPlan, closes_at: float, name: str, entry: Optional[float] = None, spread: Optional[float] = None,
+) -> None:
     """Measure stop and target from the price that would close the position now, or from the entry of a pending order.
 
     A target of a new order also has to lie beyond ``entry``, not just within the spread.
     """
     sign = 1 if plan.side == "BUY" else -1
     sl, tp = plan.sent_levels.get("sl"), plan.sent_levels.get("tp")
-    if sl is not None:
+    far_stop, far_target = (
+        _far_from(level, closes_at) if level is not None and plan.is_new(what) else None
+        for what, level in (("stop_loss", sl), ("take_profit", tp))
+    )
+    if far_stop:
+        none = "set require_stop_loss=false" if plan.changes is None else "pass clear_stop_loss=true"
+        plan.refuse(
+            "stop_loss_too_far", f"stop_loss {sl} is {far_stop} the {name} {closes_at}, so it would protect nothing.",
+            f"Give the price of the stop, not its distance. If you want no stop, {none}.",
+        )
+    elif sl is not None:
         _check_distance(plan, "invalid_stop_loss", "stop_loss", sl, closes_at, name, -sign)
+        distance = sign * (closes_at - sl)
+        if spread is not None and plan.is_new("stop_loss") and 0 < distance <= spread + _tolerance(plan):
+            digits = validation._safe_int_attr(plan.info, "digits", 5)
+            plan.warn("stop_within_spread", (
+                f"The stop lies {distance:.{digits}f} from the {name}, and the spread is {spread:.{digits}f}, so "
+                + ("it can be hit as soon as the order is filled, for more than the risk that is shown."
+                   if plan.pending else "the next quotes can hit it.")
+            ))
+    advice = "Give the price of the target, not its distance." if far_target else None
     if tp is not None and entry is not None and sign * (tp - entry) <= _tolerance(plan):
         plan.refuse("invalid_take_profit", (
             f"take_profit {tp} must be {'above' if sign > 0 else 'below'} the entry price {entry} for {plan.order_type}, "
             "or it closes the trade with a loss."
-        ), _move_first(plan))
+        ), advice or _move_first(plan))
     elif tp is not None:
         _check_distance(plan, "invalid_take_profit", "take_profit", tp, closes_at, name, sign)
+        if far_target:
+            plan.warn("take_profit_too_far", (
+                f"take_profit {tp} is {far_target} the {name} {closes_at}, so it will hardly ever be reached. {advice}"
+            ))
+
+
+def _far_from(level: float, price: float) -> Optional[str]:
+    """How far a level lies from the price if that is too far to be meant, in words such as '98% below'."""
+    if price <= 0 or price / _FAR <= level <= price * _FAR:
+        return None
+    return f"{min(99, round(100 - level / price * 100))}% below" if level < price else f"{level / price:,.0f} times"
+
+
+def name_the_quote(
+    mt5: Any, plan: OrderPlan, refused: Dict[str, Any], names: Collection[str] = ("stop_loss", "take_profit"),
+) -> Dict[str, Any]:
+    """Say which of the levels in ``names`` the price has passed, if the broker has refused them although they were right."""
+    sign, price = 1 if plan.side == "BUY" else -1, None
+    if refused["error_code"] == "invalid_stops" and not plan.pending:
+        with suppress(Exception):  # The request is out. Nothing may keep its answer from the user now.
+            price = positive_quote_value(tick_value(mt5.symbol_info_tick(plan.symbol), plan.quote_side))
+    for name, level, towards in (("stop_loss", plan.sent_levels.get("sl"), sign), ("take_profit", plan.sent_levels.get("tp"), -sign)):
+        if price and level is not None and name in names and towards * (price - level) <= _tolerance(plan):
+            return {
+                **refused, "error": f"{refused['error']} The {plan.quote_side} is {price} now and has reached {name} {level}.",
+                "remediation": "Look whether the trade still makes sense at this price, and choose new levels.",
+            }
+    return refused
 
 
 def check_change(plan: OrderPlan, current: Dict[str, Any], tick: Any) -> None:
@@ -634,24 +700,13 @@ def _check_money(mt5: Any, plan: OrderPlan, account: Any, entry: float, opposite
             (protection.get("sl"), plan.side, "risk"), (protection.get("tp"), _OPPOSITE[plan.side], "reward"),
         )
     )
-    share = risk / equity * 100.0 if risk is not None and equity and equity > 0 else None
+    share = judge_loss(plan, risk, equity)
     plan.shown["candidate_risk"] = {name: value for name, value in {
         "risk_currency": round_finite(risk, 2) if risk is not None else None,
         "risk_pct_of_equity": round_finite(share, 2) if share is not None else None,
         "reward_currency": round_finite(reward, 2) if reward is not None else None,
         "reward_risk_ratio": round(reward / risk, 2) if risk and reward else None,
     }.items() if value is not None} or None
-    if share is not None and share > 100.0 and plan.levels.get("sl"):
-        plan.refuse(
-            "stop_loss_exceeds_equity",
-            f"stop_loss {plan.levels['sl']} is a price. The loss there would be {risk:,.0f}, more than the {equity:,.0f} "
-            "in the account, so the broker would close the position long before.",
-            "Give the price of the stop, not its distance, or a smaller volume.",
-        )
-    elif share is not None and round(share, 1) > DEFAULT_KELLY_MAX_RISK_PCT:
-        plan.warn("high_risk", (
-            f"The stop would cost {share:.1f}% of the equity. {DEFAULT_KELLY_MAX_RISK_PCT:g}% is a common limit for one trade."
-        ))
     if plan.reduces:
         return
     margin, freed = margin_need(mt5, plan, entry, opposite)
@@ -683,6 +738,28 @@ def _check_money(mt5: Any, plan: OrderPlan, account: Any, entry: float, opposite
         plan.warn(f"margin_{after['status']}_after", (
             f"With this order the margin level falls to {level:.0f}%.{then if after['status'] == 'critical' else ''}"
         ))
+
+
+def judge_loss(plan: OrderPlan, loss: Optional[float], equity: Optional[float]) -> Optional[float]:
+    """Refuse a new stop at which more than the whole account would be lost, and warn if it costs more than usual.
+
+    Return the loss in percent of the equity, None if that is not known.
+    """
+    if loss is None or not equity or equity <= 0:
+        return None
+    share, too_far = loss / equity * 100.0, any(one["error_code"] == "stop_loss_too_far" for one in plan.problems)
+    if share > 100.0 and "sl" in plan.levels and not too_far:
+        plan.refuse(
+            "stop_loss_exceeds_equity",
+            f"At stop_loss {plan.levels['sl']}, {loss:,.0f} would be lost, more than the {equity:,.0f} in the account. So the "
+            "broker would close the position long before.",
+            "Use a closer stop" + (" or a smaller volume." if plan.changes is None else "."),
+        )
+    elif round(share, 1) > DEFAULT_KELLY_MAX_RISK_PCT and not too_far:
+        plan.warn("high_risk", (
+            f"The stop would cost {share:.1f}% of the equity. {DEFAULT_KELLY_MAX_RISK_PCT:g}% is a common limit for one trade."
+        ))
+    return share
 
 
 def margin_need(

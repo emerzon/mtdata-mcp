@@ -538,11 +538,13 @@ Even with guardrails off, mtdata checks each order before it goes out, in a prev
 - **Quote** — bid and ask from the last 60 seconds, and not two clearly different quotes for the same moment. A pending order may go out while the market is closed; you get a warning then, because the broker may refuse it.
 - **Pending price side** — `buy_limit` must not sit above the ask, `buy_stop` not below the ask, `sell_limit` not below the bid, `sell_stop` not above the bid. If your broker demands a smallest distance, it counts here, too. Otherwise a price exactly at the market is fine: a `buy_limit` at the ask is filled with the next quote, unless the price has risen by then. That caps your price, which `--deviation` cannot do where brokers fill at their own price.
 - **Stop and target** — on the right side of the price, and at least the broker's minimum distance (`trade_stops_level`) away from it. The error names the nearest price that works. A target between bid and ask is refused, because it would close the trade with a loss.
-- **Loss at the stop** — more than the equity of the account is refused: such a "price" is usually a distance. Above 2% you get a warning.
+- **A stop that protects nothing** — both levels are prices, not distances. A stop below a fifth of the price, or above five times the price, is refused with `stop_loss_too_far`, because most likely somebody has typed a distance. A target that far away gets the warning `take_profit_too_far`.
+- **A stop inside the spread** — is allowed, but the next quotes can hit it. The warning `stop_within_spread` names both numbers.
+- **Loss at the stop** — more than the equity of the account is refused, because the broker would close the position long before. Above 2% you get the warning `high_risk`.
 - **Margin** — an order that needs more than the free margin is refused. A warning tells if the margin level would become dangerous.
 - **Filling mode** — mtdata resolves a broker-compatible filling mode for market fills and closes.
 
-Changes of positions and orders follow the same rules for prices. In addition the broker freezes them while the market is within `trade_freeze_level` points of their present stop, target, or entry price.
+Changes of positions and orders follow the same rules for prices, and for the loss at a stop that is new or further away. In addition the broker freezes them while the market is within `trade_freeze_level` points of their present stop, target, or entry price.
 
 The preview of a market order also warns if the spread is more than five times its usual width of the last day.
 

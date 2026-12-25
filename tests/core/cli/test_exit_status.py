@@ -54,7 +54,7 @@ WRONG_REQUESTS = """
     options_unsupported_symbol parameter_dependency_missing position_sizing_inputs_missing price_not_allowed
     protection_clear_requires_flag report_end_in_future report_execution_gate_invalid_threshold
     report_sections_not_found research_capability_unsupported selection_unsupported_for_end_only
-    stop_limit_price_not_allowed symbol_required too_many_symbols trade_history_invalid_cursor
+    stop_limit_price_not_allowed stop_loss_too_far symbol_required too_many_symbols trade_history_invalid_cursor
     trade_idea_as_of_in_future trade_idea_invalid_as_of trade_query_invalid_cursor unknown_config_key
     unknown_feature_column unsupported_detector unsupported_method
     unsupported_metric unsupported_quantity_method unsupported_volatility_method volatility_season_too_long

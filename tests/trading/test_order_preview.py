@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from tests.core._terminal import json_answer, text_answer
-from tests.trading._broker import BUY, Broker, preview
+from tests.trading._broker import BUY, Broker, codes, preview
 
 ORDER = {"symbol": "EURUSD", "volume": 0.1, "order_type": "BUY", "stop_loss": 1.095, "take_profit": 1.11}
 
@@ -55,6 +55,20 @@ def test_a_spread_far_above_the_usual_one_is_named(monkeypatch, spread, usual, w
     assert bool(messages) is warned
     if spread == 46 and warned:
         assert "The spread is 46 points, usually it is 1. This order costs about 45.00 more" in messages[0]
+
+
+@pytest.mark.parametrize("order, inside, outside, words", [
+    ({"order_type": "BUY"}, 1.0999, 1.09989, "0.00010 from the bid, and the spread is 0.00010, so the next quotes can hit it"),
+    ({"order_type": "SELL"}, 1.1002, 1.10021, "0.00010 from the ask"),
+    ({"order_type": "BUY_LIMIT", "price": 1.09}, 1.0899, 1.08989, "0.00010 from the entry price"),
+    ({"order_type": "SELL_STOP", "price": 1.09}, 1.0901, 1.09011, "as soon as the order is filled"),
+])
+def test_a_stop_that_the_spread_alone_can_reach_is_named(broker, order, inside, outside, words):
+    """A waiting order was filled and stopped out 1.3 s later, for twice the risk that the preview had shown."""
+    warned, fine = (preview(**order, stop_loss=stop) for stop in (inside, outside))
+    (message,) = [row["message"] for row in warned["warnings"] if row["code"] == "stop_within_spread"]
+    assert warned["preview_ok"] is True and words in message
+    assert "stop_within_spread" not in codes(fine)
 
 
 def test_without_bars_there_is_no_comparison(broker):

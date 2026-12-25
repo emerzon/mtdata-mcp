@@ -211,7 +211,8 @@ _WRONG_REQUEST = re.compile(
     "invalid|unknown|unsupported|unverified|conflicting|contradictory|incompatible|mismatch|duplicate|too_many|too_large"
     "|too_long|required|requires|forbidden|future|local_time|parameters?_missing|inputs_missing|missing_forecast_parameter"
     "|parameter_dependency|no_modification_fields|empty_symbol_selector|_infer|noncausal_denoise|candidate_limit"
-    "|(indicator|column|sections|filter)_not_found|missing_stop_loss|price_not_allowed|expiration_not_allowed"
+    "|(indicator|column|sections|filter)_not_found|missing_stop_loss|stop_loss_too_far|price_not_allowed"
+    "|expiration_not_allowed"
 )
 # These have such a word, but name what is wrong with prices, the account, the terminal or a result.
 _NOT_THE_REQUEST = frozenset({

@@ -85,6 +85,34 @@ def test_the_risk_of_a_stop_limit_order_counts_from_its_limit(broker):
     }
 
 
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_a_new_stop_that_protects_nothing_is_refused_as_for_a_new_order(monkeypatch, dry_run):
+    """A typing error moved the stop to where four times the account would be lost, and the preview said yes."""
+    broker = Broker().add().install(monkeypatch)
+    ticket = position(broker)
+    for stop, code, words in (
+        (0.005, "stop_loss_too_far", "clear_stop_loss=true"), (0.9, "stop_loss_exceeds_equity", "Use a closer stop."),
+    ):
+        answer = modify(ticket, stop_loss=stop, dry_run=dry_run)
+        assert (answer["success"], answer["blockers"]) == (False, [code]) and words in answer["remediation"]
+    broker._change(ticket, sl=0.005)  # It can be there already, and must not stop anybody from moving the target.
+    assert modify(ticket, take_profit=1.13, dry_run=dry_run)["success"] is True
+
+
+@pytest.mark.parametrize("before, stop_loss, warned", [
+    (1.095, 1.098, False), (1.095, 1.09, True), (0.0, 1.09, True), (1.0, 1.05, False), (0.0, 1.098, False),
+])
+def test_a_stop_that_costs_much_is_named_if_it_costs_more_than_before(broker, before, stop_loss, warned):
+    answer = modify(position(broker, volume=0.5, sl=before), stop_loss=stop_loss)
+    assert answer["success"] is True and ("high_risk" in codes(answer)) is warned
+
+
+def test_a_new_stop_inside_the_spread_is_named(broker):
+    ticket = position(broker)
+    assert "stop_within_spread" in codes(modify(ticket, stop_loss=1.09995))
+    assert "stop_within_spread" not in codes(modify(ticket, take_profit=1.13))
+
+
 def test_a_price_that_is_rounded_is_shown(monkeypatch):
     """The answer pretended that the user had asked for the rounded price."""
     broker = Broker().add(

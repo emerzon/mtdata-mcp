@@ -142,6 +142,8 @@ def _check(mt5: Any, change: _Change, dry_run: bool) -> Optional[Dict[str, Any]]
         plan.refuse(*reached)
     else:
         prepare.check_change(plan, {"price": change.before["price"]} if change.kind == "orders" else change.before, tick)
+    if not plan.problems and _stop_change(change, change.after) in ("added", "widened"):
+        prepare.judge_loss(plan, _loss_at_stop(mt5, change, change.after), account_number(_account(mt5), "equity"))
     if plan.problems:
         return {**prepare.refusal(plan.problems), "ticket": row.ticket, "symbol": plan.symbol}
     if dry_run:
@@ -281,7 +283,9 @@ def _prepare(
     }
     if row.ticket != number:
         plan.warn("ticket_changed", f"Position {number} now has the ticket {row.ticket}.")
-    return _Change(kind, row, side, volume, plan, before, after)
+    change = _Change(kind, row, side, volume, plan, before, after)
+    plan.changes = change.wanted
+    return change
 
 
 def _remaining_volume(order: Any) -> float:
@@ -447,7 +451,9 @@ def _outcome(mt5: Any, change: _Change, reply: Any, last_error: Any) -> Dict[str
                 "success": False, "error_code": reached[0], "error": reached[1], "remediation": reached[2],
                 "order_accepted": False, **tail,
             }
-        return {**explain_refusal(code, text, f"change {change.name}"), **tail}
+        return prepare.name_the_quote(
+            mt5, plan, {**explain_refusal(code, text, f"change {change.name}"), **tail}, change.wanted,
+        )
 
     head = {"success": True, "order_sent": True}
     shown, wanted = None if row is None else _values(change.kind, row), change.wanted
