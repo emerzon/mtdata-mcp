@@ -177,7 +177,7 @@ def test_a_position_that_does_not_say_its_side_is_left_alone(broker):
 
 
 def test_a_level_that_stays_has_to_keep_its_distance_as_well(monkeypatch):
-    """The broker checks both levels of a request, also the one that is not changed."""
+    """Both levels go out in one request, so both are checked."""
     broker = Broker().add(trade_stops_level=30).install(monkeypatch)
     answer = modify(position(broker, sl=1.0999), take_profit=1.13)
     assert (answer["error_code"], broker.sent) == ("invalid_stop_loss", [])
@@ -338,6 +338,16 @@ def test_a_preview_is_no_yes_while_the_terminal_cannot_trade(broker, kind):
 def test_a_blocked_preview_names_every_reason(broker):
     answer = modify(position(broker), stop_loss=1.2, take_profit=1.0, dry_run=True)
     assert answer["blockers"] == ["invalid_stop_loss", "invalid_take_profit"] and not broker.sent
+
+
+@pytest.mark.parametrize("side, missing, success", [(BUY, "ask", True), (BUY, "bid", False), (SELL, "bid", True)])
+def test_a_stop_can_be_moved_while_the_other_side_of_the_quote_is_missing(broker, side, missing, success):
+    """Only the price that would close the position says whether a stop is possible."""
+    ticket = position(broker, side)
+    broker.quote(**{"bid": 1.1, "ask": 1.1001, missing: 0.0})
+    answer = modify(ticket, stop_loss=1.097 if side == BUY else 1.103)
+    assert (answer["success"], len(broker.sent)) == (success, int(success))
+    assert success or answer["error_code"] == "quote_unavailable" and "There is no bid" in answer["error"]
 
 
 def test_an_old_quote_does_not_keep_anybody_from_moving_a_stop(monkeypatch):

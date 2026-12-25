@@ -561,13 +561,12 @@ def check_change(plan: OrderPlan, current: Dict[str, Any], tick: Any) -> None:
 
     As long as the market is within the freeze level of one of those, the broker allows no change.
     """
-    bid, ask = validation._tick_bid_ask(tick)
-    if not bid or not ask:
+    quote, name = dict(zip(("bid", "ask"), validation._tick_bid_ask(tick))), plan.quote_side
+    if (quote[name] or 0.0) <= 0:
         plan.refuse(
-            "quote_unavailable", f"There is no current quote for {plan.symbol}, so the new prices cannot be checked.",
+            "quote_unavailable", f"There is no {name} for {plan.symbol} at present, so the new prices cannot be checked.",
         )
         return
-    quote, name = {"bid": bid, "ask": ask}, plan.quote_side
     points = max(0, validation._safe_int_attr(plan.info, "trade_freeze_level", 0))
     distance = points * validation._safe_float_attr(plan.info, "point")
     for what, price in current.items():
