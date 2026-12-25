@@ -47,6 +47,34 @@ def test_a_spread_that_widens_at_the_close_makes_nothing_else_the_best(market, g
     )
 
 
+@pytest.mark.parametrize("group_by", ["dow", "month"])
+def test_the_evenings_of_all_days_do_not_bring_the_spread_back(market, group_by):
+    """Over a whole day, the bid falls and returns. In hours that begin after its fall, it only returns: eight of nine real
+    pairs had a best weekday from 18:00 to 23:00."""
+    market = market()
+    market.trade("EURUSD", "H1", days=900, size=1e-5, spread=around_the_close)
+
+    answer = temporal_analyze(
+        symbol="EURUSD", group_by=group_by, time_range="18:00-23:00", lookback=15_000, detail="full", **NEW_YORK,
+    )
+
+    assert answer["best"] is None, answer["verdict"]
+    assert max(map(abs, groups(answer, "avg_return_pct").values())) < 0.005
+    assert abs(answer["overall"]["avg_return_pct"]) < 0.005
+    assert "the move on one trading day within time_range, without what happened over nights" in answer["return_definition"]
+
+
+@pytest.mark.parametrize("group_by", ["hour", "dow"])
+def test_hours_with_a_wide_spread_say_nothing_about_returns(market, group_by):
+    market = market()
+    market.trade("EURUSD", "H1", days=100, spread=around_the_close)
+    answer = temporal_analyze(symbol="EURUSD", group_by=group_by, time_range="16:00-19:00", **NEW_YORK)
+    assert answer["verdict"] == (
+        "Nothing can be said about returns: at these times, they only show how the spread widens and narrows."
+    )
+    assert set(groups(answer, "wide_spread").values()) == {True}
+
+
 def test_an_hour_that_really_rises_is_found(market):
     market = market()
     market.trade("EURUSD", "H1", "M5", days=100, drift=lambda local: 3e-5 * (local.hour == 10))

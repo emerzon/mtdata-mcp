@@ -108,10 +108,16 @@ def describe_bars(
     return bars
 
 
-def _moves_per_day(bars: pd.DataFrame, column: str, *, log: bool) -> pd.Series:
-    """The move of each trading day, in percent. The index has the day."""
-    sums = bars[column].dropna().groupby(bars["day"]).sum().round(12)  # A price that falls and returns has not moved.
-    return 100.0 * (sums if log else np.expm1(sums))
+def _moves_per_day(bars: pd.DataFrame, *, by_clock: bool, log: bool) -> tuple[pd.Series, bool]:
+    """The move of each trading day in percent, by the day, and whether it only shows how the spread changes.
+
+    ``by_clock`` is for bars that are parts of days. Whole days count from close to close, where the spread cancels out.
+    """
+    near = bars["near_wide_spread"].to_numpy() if by_clock else np.zeros(len(bars), dtype=bool)
+    wide = bool(np.mean(near) >= 0.5)
+    moves = bars["move_without_pause" if by_clock else "move"][wide | ~near].dropna()
+    sums = moves.groupby(bars["day"]).sum().round(12)  # A price that falls and returns has not moved.
+    return 100.0 * (sums if log else np.expm1(sums)), wide
 
 
 def _figures(bars: pd.DataFrame, moves: pd.Series) -> dict[str, Any]:
@@ -133,9 +139,9 @@ def _figures(bars: pd.DataFrame, moves: pd.Series) -> dict[str, Any]:
     return {name: value for name, value in figures.items() if value is not None and math.isfinite(value)}
 
 
-def summarize(bars: pd.DataFrame, *, log: bool = False) -> dict[str, Any]:
+def summarize(bars: pd.DataFrame, *, log: bool = False, parts_of_days: bool = False) -> dict[str, Any]:
     """Describe all bars together, with one move per trading day."""
-    return _figures(bars, _moves_per_day(bars, "move", log=log))
+    return _figures(bars, _moves_per_day(bars, by_clock=parts_of_days, log=log)[0])
 
 
 def _label(by: str, key: Any) -> str:
@@ -147,15 +153,15 @@ def _label(by: str, key: Any) -> str:
 
 
 def compare_groups(
-    bars: pd.DataFrame, by: str, *, log: bool = False, min_bars: int = 0,
+    bars: pd.DataFrame, by: str, *, log: bool = False, min_bars: int = 0, parts_of_days: bool = False,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Describe each hour, session, weekday or month, and how likely chance alone would make it look so good.
 
     ``p_value`` allows for the number of groups. Groups with too few days have none, nor do those whose moves only
     show how the spread widens and narrows. The latter are marked with ``wide_spread``. The second result names the
-    groups that were left out because of ``min_bars``.
+    groups that were left out because of ``min_bars``. ``parts_of_days`` says that the bars are those of some hours only.
     """
-    by_clock = by in ("hour", "session")
+    by_clock = parts_of_days or by in ("hour", "session")
     order = SESSIONS.index if by == "session" else None
     rows, judged, left_out = [], [], []
     for key in sorted(bars[by].unique(), key=order):
@@ -163,9 +169,7 @@ def compare_groups(
         if len(group) < min_bars:
             left_out.append(_label(by, key))
             continue
-        near = group["near_wide_spread"] if by_clock else np.zeros(len(group), dtype=bool)
-        wide = np.mean(near) >= 0.5
-        moves = _moves_per_day(group if wide else group[~near], "move_without_pause" if by_clock else "move", log=log)
+        moves, wide = _moves_per_day(group, by_clock=by_clock, log=log)
         row = {"group": _label(by, key), **_figures(group, moves)}
         if by == "month":
             row["years"] = moves.index.year.nunique()

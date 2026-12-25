@@ -71,10 +71,7 @@ _BY_THE_CLOCK = ("hour", "session")
 # Default windows in days, of 260 bars at least, which are 20 weeks of each month, and 20,000 at most.
 _DEFAULT_DAYS = {"dow": 210, "hour": 60, "session": 60, "month": 730, "all": 365}
 _FEWEST_BARS, _MOST_BARS = 260, 20_000
-_COMPACT_FIELDS = (
-    "group", "days", "avg_return_pct", "up_days_pct", "volatility_pct", "avg_range_pct", "median_volume",
-    "avg_spread_pct", "wide_spread",
-)
+_ONLY_IN_LONGER_ANSWERS = ("median_return_pct", "p_value", "years")
 
 
 def _refuse(message: str, code: str = "invalid_input") -> Dict[str, Any]:
@@ -85,6 +82,7 @@ def _refuse(message: str, code: str = "invalid_input") -> Dict[str, Any]:
 class _Request:
     """The checked arguments, with defaults filled in."""
 
+    timeframe: str
     seconds: int
     group_by: str
     lookback: int
@@ -104,6 +102,15 @@ class _Request:
         if self.group_by != "all":
             return [self.group_by]
         return [name for name in _NOUNS if not _has_no_groups(name, self.seconds)]
+
+    @property
+    def counted(self) -> str:
+        """What each group has one value for. A week or a month is no trading day."""
+        return "trading days" if self.seconds <= _DAY else "bars"
+
+    @property
+    def parts_of_days(self) -> bool:
+        return self.minutes is not None and self.seconds < _DAY
 
 
 def _has_no_groups(by: str, seconds: int) -> bool:
@@ -183,7 +190,7 @@ def _read_request(
     bars = _count("lookback", lookback, 1)
     zone, zone_source = _time_zone(timezone)
     return _Request(
-        seconds=seconds, group_by=by,
+        timeframe=timeframe, seconds=seconds, group_by=by,
         lookback=bars or min(_MOST_BARS, max(_FEWEST_BARS, days * _DAY // seconds)),
         first_bars=bool(start and not end and bars),
         weekday=_number_of("day_of_week", day_of_week, WEEKDAYS, 0), month=_number_of("month", month, MONTHS, 1),
@@ -213,25 +220,30 @@ def _filtered(bars: pd.DataFrame, request: _Request) -> pd.DataFrame:
     return bars
 
 
-def _rounded(row: Dict[str, Any], fields: Optional[Tuple[str, ...]] = None) -> Dict[str, Any]:
+def _shown(row: Dict[str, Any], request: _Request) -> Dict[str, Any]:
+    hidden = {"days"} if request.counted == "bars" else {"bars"} if request.detail == "compact" else set()
+    if request.detail == "compact":
+        hidden.update(_ONLY_IN_LONGER_ANSWERS)
     out = {
         name: round_significant(value, 2 if name == "p_value" else 3) if isinstance(value, float) else value
-        for name, value in row.items() if fields is None or name in fields
+        for name, value in row.items() if name not in hidden
     }
     if out.get("median_volume", 0) >= 100:
         out["median_volume"] = int(out["median_volume"])
     return out
 
 
-def _verdict(rows: List[Dict[str, Any]], by: str) -> str:
+def _verdict(rows: List[Dict[str, Any]], by: str, request: _Request) -> str:
     """Say whether a group rose by more than chance explains.
 
     In 466 windows of 14 markets, 28 groups passed this test. In the next window, they rose by a quarter as much.
     """
     noun, judged = _NOUNS[by], [row for row in rows if "p_value" in row]
+    if not judged and all(row.get("wide_spread") for row in rows):
+        return "Nothing can be said about returns: at these times, they only show how the spread widens and narrows."
     if not judged:
         years = f" from {MIN_YEARS} years" if by == "month" else ""
-        return f"Nothing can be said about returns: a judgement needs at least {MIN_DAYS} trading days{years} per {noun}."
+        return f"Nothing can be said about returns: a judgement needs at least {MIN_DAYS} {request.counted}{years} per {noun}."
     best = best_group(rows)
     if best is None:
         needed = detectable_average(rows)
@@ -246,16 +258,16 @@ def _verdict(rows: List[Dict[str, Any]], by: str) -> str:
     )
 
 
-def _findings(rows: List[Dict[str, Any]], by: str) -> Dict[str, Any]:
+def _findings(rows: List[Dict[str, Any]], by: str, request: _Request) -> Dict[str, Any]:
     best = best_group(rows)
-    out = {"verdict": _verdict(rows, by), "best": best["group"] if best else None}
+    out = {"verdict": _verdict(rows, by, request), "best": best["group"] if best else None}
     ranged = sorted((row for row in rows if row.get("avg_range_pct")), key=lambda row: row["avg_range_pct"])
     if len(ranged) > 1:
         out.update(most_active=ranged[-1]["group"], quietest=ranged[0]["group"])
     return out
 
 
-def _group_warnings(rows: List[Dict[str, Any]], by: str, left_out: List[str]) -> List[str]:
+def _group_warnings(rows: List[Dict[str, Any]], by: str, left_out: List[str], request: _Request) -> List[str]:
     found = []
     if any(row.get("wide_spread") for row in rows):
         found.append(
@@ -265,7 +277,7 @@ def _group_warnings(rows: List[Dict[str, Any]], by: str, left_out: List[str]) ->
     few = [f"{row['group']} ({row['days']})" for row in rows if not row.get("wide_spread") and "p_value" not in row]
     if few and any("p_value" in row for row in rows):
         years = f", or came up in fewer than {MIN_YEARS} years" if by == "month" else ""
-        found.append(f"Not judged, because they have fewer than {MIN_DAYS} trading days{years}: {', '.join(few)}.")
+        found.append(f"Not judged, because they have fewer than {MIN_DAYS} {request.counted}{years}: {', '.join(few)}.")
     if left_out:
         found.append(f"Left out, because they have too few bars: {', '.join(left_out)}. min_bars=0 shows them.")
     return found
@@ -290,24 +302,30 @@ def _window_warnings(
     return []
 
 
-def _return_definition(dimensions: List[str], calendar: str, clock: str) -> str:
+def _return_definition(request: _Request, dimensions: List[str], calendar: str, clock: str) -> str:
     """Say what the returns contain."""
-    by_the_clock = [_NOUNS[name] for name in dimensions if name in _BY_THE_CLOCK]
-    by_day = [_NOUNS[name] for name in dimensions if name not in _BY_THE_CLOCK]
+    def each(names: List[str]) -> str:
+        return f"For each {' and '.join(_NOUNS[name] for name in names)}:"
+
+    if request.seconds >= _DAY:
+        return (
+            f"{each(dimensions)} the move of one {request.timeframe} bar from close to close. So it contains the move over "
+            "the night or weekend before it."
+        )
+    by_the_clock = [name for name in dimensions if name in _BY_THE_CLOCK or request.parts_of_days]
+    by_day = [name for name in dimensions if name not in by_the_clock]
     parts = []
     if by_the_clock:
+        within = " within time_range" if request.parts_of_days else ""
         parts.append(
-            f"For each {' and '.join(by_the_clock)}: the move on one trading day, without what happened over nights and "
-            "weekends."
+            f"{each(by_the_clock)} the move on one trading day{within}, without what happened over nights and weekends."
         )
     if by_day:
         days = {
             "fx": "ends at 17:00 in New York, and contains the move over the night or weekend before it",
             "equity": "is one of the broker's clock, and contains the move over the night or weekend before it",
         }
-        parts.append(
-            f"For each {' and '.join(by_day)}: the move of one trading day, which {days.get(calendar, f'is one of {clock}')}."
-        )
+        parts.append(f"{each(by_day)} the move of one trading day, which {days.get(calendar, f'is one of {clock}')}.")
     return " ".join(parts)
 
 
@@ -332,8 +350,8 @@ def temporal_analyze(
 ) -> Dict[str, Any]:
     """Compare the hours, sessions, weekdays or months of a symbol: range, volume, spread and return of each.
 
-    most_active and quietest go by the range. Ranges, volume and spreads repeat from week to week. Returns hardly do:
-    verdict says whether any group rose by more than chance explains, and only then does best name it.
+    most_active and quietest go by the range. Ranges, volume and spreads repeat from week to week, but returns hardly do.
+    So best names a group only if it rose by more than chance explains, and verdict says whether one did.
 
     A return is the move of a group on one trading day. That of an hour or session leaves out what happens over nights
     and weekends. That of a weekday or month contains it, and it counts for the day on which it ends.
@@ -397,21 +415,21 @@ def temporal_analyze(
         if len(dimensions) > 1 and bars.groupby("month")["year"].nunique().min() < MIN_YEARS:
             dimensions.remove("month")
             warnings.append(f"Months are left out, because the window does not hold each of them in {MIN_YEARS} years.")
+        returns: Dict[str, bool] = {"log": return_mode == "log", "parts_of_days": request.parts_of_days}
         rows: List[Dict[str, Any]] = []
         findings: Dict[str, Any] = {}
         for by in dimensions:
             least = request.min_bars
             if least is None:
                 least = int(0.25 * bars[by].value_counts().median()) if by == "dow" else 0
-            table, left_out = compare_groups(bars, by, log=return_mode == "log", min_bars=least)
+            table, left_out = compare_groups(bars, by, min_bars=least, **returns)
             if not table:
                 return _refuse(
                     f"No {_NOUNS[by]} has {least} bars. Lower min_bars or use a longer lookback.", "insufficient_data",
                 )
-            findings[by] = _findings(table, by)
-            warnings += _group_warnings(table, by, left_out)
-            fields = _COMPACT_FIELDS if request.detail == "compact" else None
-            rows += [{**({"dimension": by} if request.group_by == "all" else {}), **_rounded(row, fields)} for row in table]
+            findings[by] = _findings(table, by, request)
+            warnings += _group_warnings(table, by, left_out, request)
+            rows += [{**({"dimension": by} if request.group_by == "all" else {}), **_shown(row, request)} for row in table]
 
         shown = rows[request.offset:][:request.limit]
         clock = timezone_label(request.zone)
@@ -429,8 +447,8 @@ def temporal_analyze(
             **({"pagination": build_pagination_meta(
                 total=len(rows), returned=len(shown), offset=request.offset, limit=request.limit,
             )} if (request.limit or request.offset) and request.detail != "summary" else {}),
-            **({"overall": _rounded(summarize(bars, log=return_mode == "log"))} if request.detail != "compact" else {}),
-            "return_definition": _return_definition(dimensions, calendar, clock),
+            **({"overall": _shown(summarize(bars, **returns), request)} if request.detail != "compact" else {}),
+            "return_definition": _return_definition(request, dimensions, calendar, clock),
             "timezone": clock,
             "start": _format_datetime_minute_explicit(opened.iloc[0].to_pydatetime()),
             "end": _format_datetime_minute_explicit(opened.iloc[1].to_pydatetime()),

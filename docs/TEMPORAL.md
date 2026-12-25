@@ -120,7 +120,7 @@ midnight.
 | Field | Meaning |
 |-------|---------|
 | `group` | Hour, session, weekday or month |
-| `days` | Trading days on which the group had a price |
+| `days` | Trading days on which the group had a price. For W1 and MN1, `bars` counts the weeks or months instead |
 | `avg_return_pct` | Its average move per trading day, in percent |
 | `up_days_pct` | On how many of these days it rose. Days without a change do not count |
 | `volatility_pct` | Usual size of these moves (standard deviation) |
@@ -141,7 +141,8 @@ on M5 and on H1.
   bar counts from its own open: a price jump over night does not belong to the first hour of a stock. The first bar of a
   forex week is left out, because it opens with a very wide spread.
 - **Weekdays and months** count from close to close, with nights and weekends. The move over a weekend belongs to
-  Monday. So the returns of all days add up to the change of the price.
+  Monday. So the returns of all days add up to the change of the price. With `--time-range`, they contain only the chosen
+  hours, and leave out the rest and wide spreads as hours do.
 
 A bar belongs to the session of its middle. The hourly bar of 09:00 in New York is one of the time in which London and
 New York are open, because stocks open at 09:30.

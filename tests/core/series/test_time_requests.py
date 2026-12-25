@@ -8,6 +8,7 @@ import pytest
 
 from mtdata.core import temporal
 from mtdata.core.temporal import temporal_analyze
+from mtdata.core.tool_texts import summary
 from tests.services.candles._market import texts
 
 from ._market import groups
@@ -104,6 +105,11 @@ def test_a_summary_has_the_findings_without_the_table(pair):
     assert {"verdict", "best", "most_active", "quietest", "overall"} <= set(answer)
 
 
+def test_the_published_summary_warns_of_returns():
+    """It ended after the first sentence, because the line after it announced something with a colon."""
+    assert "best names a group only if it rose by more than chance explains" in summary(temporal_analyze.__doc__)
+
+
 def test_sessions_are_explained_with_the_clock_of_the_answer(pair):
     answer = _ask(group_by="session", timezone="Europe/London")
     assert answer["session_definition"]["calendar"] == "fx"
@@ -140,6 +146,29 @@ def test_months_need_two_years(pair):
     assert set(groups(_ask(timeframe="D1", group_by="month", lookback=600), "years").values()) == {None}
     years = groups(_ask(timeframe="D1", group_by="month", lookback=600, detail="full"), "years")
     assert years["Jan"] == 2 and years["Dec"] == 3
+
+
+def test_weekly_bars_are_no_trading_days(market):
+    market = market()
+    market.trade("BTCUSD", "W1", days=2_000)
+    answer = _ask("BTCUSD", timeframe="W1", detail="full")
+    assert groups(answer, "bars")["Jan"] >= 20 and "days" not in answer["groups"][0]
+    assert answer["overall"]["bars"] == 260 and "days" not in answer["overall"]
+    assert "the move of one W1 bar from close to close" in answer["return_definition"]
+    few = _ask("BTCUSD", timeframe="W1", lookback=120)
+    assert "bars" in few["groups"][0]
+    assert "a judgement needs at least 20 bars from 2 years per month" in few["verdict"]
+
+
+def test_daily_bars_follow_the_clock_of_the_broker_and_not_that_of_the_reader(market):
+    market = market()
+    market.trade("BTCUSD", "D1", days=400)
+    here, there = (_ask("BTCUSD", timeframe="D1", timezone=zone) for zone in ("UTC", "Asia/Tokyo"))
+    assert here["groups"] == there["groups"]
+    assert here["return_definition"] == there["return_definition"] == (
+        "For each weekday: the move of one D1 bar from close to close. So it contains the move over the night or weekend "
+        "before it."
+    )
 
 
 def test_min_bars_leaves_groups_out_of_every_table(pair):
