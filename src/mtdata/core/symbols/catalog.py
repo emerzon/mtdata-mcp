@@ -100,6 +100,7 @@ from ..mt5_gateway import create_mt5_gateway
 
 logger = logging.getLogger("mtdata.core.symbols")
 
+
 def _rounded(value: Any, digits: Optional[int]) -> Any:
     return value if value is None or digits is None else round(float(value), digits)
 
