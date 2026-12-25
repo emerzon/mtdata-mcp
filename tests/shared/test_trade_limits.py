@@ -4,7 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from mtdata.bootstrap.settings import TradeGuardrailsRuntimeConfig
-from mtdata.shared.trade_limits import TRADE_SETTINGS, TradeLimits, read_trade_limits
+from mtdata.shared.trade_limits import ORDER_SETTINGS, TradeLimits, read_trade_limits
 
 
 @pytest.fixture
@@ -22,7 +22,7 @@ def test_every_setting_reaches_its_limit(settings):
         BLOCKED_SYMBOLS="US500.cash", MAX_VOLUME=" 1.5 ", MAX_VOLUME_BY_SYMBOL="EURUSD:0.5, btcusd=0.03",
         SAFETY_REQUIRE_STOP_LOSS="TRUE", SAFETY_MAX_DEVIATION="20", SAFETY_REDUCE_ONLY="y", MIN_MARGIN_LEVEL_PCT="200",
         MAX_FLOATING_LOSS="1e3", MAX_TOTAL_EXPOSURE_LOTS="3", MAX_RISK_PCT_OF_EQUITY="1.25", MAX_RISK_PCT_OF_BALANCE="2",
-        MAX_RISK_PCT_OF_FREE_MARGIN="3",
+        MAX_RISK_PCT_OF_FREE_MARGIN="3", MTDATA_ORDER_MAGIC="18446744073709551615",
     )
     assert read_trade_limits().model_dump() == {
         "trading_enabled": False, "guardrails_ignore_on_demo": True,
@@ -30,9 +30,9 @@ def test_every_setting_reaches_its_limit(settings):
         "max_volume_by_symbol": {"EURUSD": 0.5, "BTCUSD": 0.03}, "safety_max_volume": None, "safety_require_stop_loss": True,
         "safety_max_deviation": 20, "safety_reduce_only": True, "min_margin_level_pct": 200.0, "max_floating_loss": 1000.0,
         "max_total_exposure_lots": 3.0, "max_risk_pct_of_equity": 1.25, "max_risk_pct_of_balance": 2.0,
-        "max_risk_pct_of_free_margin": 3.0, "problem": None, "wrong_names": [],
+        "max_risk_pct_of_free_margin": 3.0, "order_magic": 2**64 - 1, "problem": None, "wrong_names": [],
     }
-    assert len(TRADE_SETTINGS) == 18
+    assert len(ORDER_SETTINGS) == 19
 
 
 @pytest.mark.parametrize("name, value, reason", [
@@ -42,13 +42,25 @@ def test_every_setting_reaches_its_limit(settings):
     ("SAFETY_MAX_DEVIATION", "-1", "greater than or equal to 0"), ("MAX_VOLUME_BY_SYMBOL", "EURUSD:inf", "finite"),
     ("MAX_VOLUME_BY_SYMBOL", "EURUSD:-1", "greater"), ("MAX_VOLUME_BY_SYMBOL", "EURUSD 0.5", "write it like EURUSD:0.5"),
     ("MAX_VOLUME_BY_SYMBOL", ":0.5", "write it like"), ("MTDATA_TRADING_ENABLED", "", "is blank"),
-    ("MTDATA_TRADING_ENABLED", "maybe", "valid boolean"),
+    ("MTDATA_TRADING_ENABLED", "maybe", "valid boolean"), ("MTDATA_ORDER_MAGIC", "abc", "valid integer"),
+    ("MTDATA_ORDER_MAGIC", "-5", "greater than or equal to 0"), ("MTDATA_ORDER_MAGIC", "18446744073709551616", "less than"),
 ])
 def test_a_value_that_cannot_be_read_is_named(settings, name, value, reason):
     settings(**{name: value})
     full = name if name.startswith("MTDATA") else f"MTDATA_TRADE_{name}"
     with pytest.raises(ValueError, match=f"{full}.*({reason})"):
         read_trade_limits()
+
+
+@pytest.mark.parametrize("name, value, field, read", [
+    ("MTDATA_TRADING_ENABLED", "1 ", "trading_enabled", True), ("MTDATA_TRADING_ENABLED", " off ", "trading_enabled", False),
+    ("SAFETY_REDUCE_ONLY", "true ", "safety_reduce_only", True), ("SAFETY_MAX_DEVIATION", " 10 ", "safety_max_deviation", 10),
+    ("MTDATA_ORDER_MAGIC", "77 ", "order_magic", 77), ("MTDATA_ORDER_MAGIC", " ", "order_magic", 234000),
+])
+def test_spaces_around_a_value_mean_nothing(settings, name, value, field, read):
+    """In a Windows prompt, 'set MTDATA_TRADING_ENABLED=1 && mtdata-cli ...' sets '1 ', which blocked all orders."""
+    settings(**{name: value})
+    assert getattr(read_trade_limits(), field) == read
 
 
 def test_a_failed_reload_keeps_all_limits(settings):
@@ -72,12 +84,13 @@ def test_only_limits_count_as_limits(settings):
     )
     limits = read_trade_limits()
     assert (limits.is_enabled(), limits.rules) == (False, [])
-    assert limits.wrong_names == ["MTDATA_TRADE_MAX_LOTS is no setting of mtdata, so it limits nothing. docs/ENV_VARS.md lists the limits."]
+    assert limits.wrong_names == ["MTDATA_TRADE_MAX_LOTS is no setting of mtdata, so it has no effect. docs/ENV_VARS.md lists the limits."]
 
 
 @pytest.mark.parametrize("name, known", [
     ("MTDATA_TRADE_MAX_RISK_PCT", "MAX_RISK_PCT_OF_EQUITY"), ("MTDATA_TRADE_REQUIRE_STOP_LOSS", "SAFETY_REQUIRE_STOP_LOSS"),
     ("MTDATA_TRADE_MAX-VOLUME", "MAX_VOLUME"), ("MTDATA_TRADING_MAX_VOLUME", "MAX_VOLUME"), ("MTDATA_TRADING_ENABLE", "MTDATA_TRADING_ENABLED"),
+    ("MTDATA_ORDER_MAGC", "MTDATA_ORDER_MAGIC"),
 ])
 def test_a_name_with_a_typing_error_is_told_the_right_one(settings, name, known):
     settings(**{name: "0"})

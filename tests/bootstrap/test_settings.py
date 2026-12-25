@@ -62,6 +62,8 @@ def test_a_program_does_not_start_with_a_wrong_account_or_clock(env_file, monkey
     "MTDATA_TRADE_MAX_VOLUME=0,5", "MTDATA_TRADE_SAFETY_REDUCE_ONLY=maybe", "MTDATA_TRADING_ENABLED=",
     # A negative minimum of the margin level switched the rule off.
     "MTDATA_TRADE_MIN_MARGIN_LEVEL_PCT=-200", "MTDATA_TRADE_MAX_FLOATING_LOSS=-0.01", "MTDATA_TRADE_SAFETY_MAX_DEVIATION=-1",
+    # Orders went out under the number 234000 instead, and only the log said so.
+    "MTDATA_ORDER_MAGIC=abc", "MTDATA_ORDER_MAGIC=-5",
 ])
 def test_a_limit_that_cannot_be_read_blocks_orders_and_is_named(env_file, monkeypatch, line):
     terminal = connect(monkeypatch, _mt5_stub)
@@ -76,7 +78,10 @@ def test_a_limit_that_cannot_be_read_blocks_orders_and_is_named(env_file, monkey
     assert terminal.sent == []
 
 
-@pytest.mark.parametrize("line", ["MTDATA_TRADE_MAX_VOLUME 0.05", "MTDATA_TRADE_MAX_VOLUME: 0.05", "export MTDATA_TRADING_ENABLED 0"])
+@pytest.mark.parametrize("line", [
+    "MTDATA_TRADE_MAX_VOLUME 0.05", "MTDATA_TRADE_MAX_VOLUME: 0.05", "export MTDATA_TRADING_ENABLED 0", "MTDATA_TRADING_ENABLED",
+    "MTDATA_ORDER_MAGIC 77",
+])
 def test_a_line_without_an_equals_sign_blocks_orders_and_is_named(env_file, monkeypatch, line):
     """It was only logged, without the name, and nothing was limited."""
     terminal = connect(monkeypatch, _mt5_stub)
@@ -108,7 +113,7 @@ def test_a_misspelled_limit_is_pointed_out_and_does_not_count(env_file, monkeypa
     assert live["guardrails_enabled"] is False and account["guardrail_rules"] == []
     for answer in (preview, live, account):
         (said,) = [row["message"] for row in answer["warnings"] if row["code"] == "wrong_setting_name"]
-        assert "MTDATA_TRADE_MAX_RISK_PCT_EQUITY is no setting of mtdata, so it limits nothing." in said
+        assert "MTDATA_TRADE_MAX_RISK_PCT_EQUITY is no setting of mtdata, so it has no effect." in said
         assert "Did you mean MTDATA_TRADE_MAX_RISK_PCT_OF_EQUITY?" in said and "MTDATA_TRADE_LOTS is no setting" in said
     assert "guardrails_not_configured" in [row["code"] for row in live["warnings"]]
     assert "MTDATA_TRADE_MAX_RISK_PCT_EQUITY is no setting" in caplog.text

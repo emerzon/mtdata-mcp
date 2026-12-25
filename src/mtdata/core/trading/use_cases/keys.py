@@ -9,7 +9,7 @@ import sqlite3
 from functools import lru_cache
 from typing import Any, Callable, Dict, Optional
 
-from mtdata.bootstrap.settings import mt5_config
+from mtdata.bootstrap.settings import trade_guardrails_config
 from mtdata.core.trading.common import account_context_id
 from mtdata.core.trading.gateway import trading_connection_error, watch_sent_requests
 from mtdata.core.trading.idempotency import (
@@ -203,7 +203,7 @@ def _signature(request: Any) -> str:
     """What makes a request the same as an earlier one. How much detail the answer has does not matter."""
     wanted = request.model_dump(mode="json", exclude={"idempotency_key", "detail"})
     if "order_type" in wanted and wanted.get("magic") is None:
-        wanted["magic"] = mt5_config.order_magic
+        wanted["magic"] = trade_guardrails_config.order_magic
     return json.dumps(wanted, sort_keys=True, separators=(",", ":"))
 
 

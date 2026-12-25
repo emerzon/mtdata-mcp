@@ -108,8 +108,6 @@ def test_empty_policy_returns_none():
     assert _evaluate_safety_policy(policy, volume=100.0, side="BUY") is None
 
 
-
-
 # ---------------------------------------------------------------------------
 # require_stop_loss
 # ---------------------------------------------------------------------------

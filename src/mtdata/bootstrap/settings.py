@@ -13,8 +13,8 @@ from typing import Any, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ..shared.trade_limits import (
-    TRADE_SETTING,
-    TRADE_SETTINGS,
+    ORDER_SETTING,
+    ORDER_SETTINGS,
     TradeLimits,
     describe_wrong_name,
     read_trade_limits,
@@ -239,13 +239,13 @@ def _env_offset_minutes() -> int:
     return minutes
 
 
-def _broken_trade_lines(path: Path) -> dict[str, str]:
-    """Lines of a settings file that name a trade setting, but cannot be read, such as MTDATA_TRADE_MAX_VOLUME 0.5."""
+def _broken_order_lines(path: Path) -> dict[str, str]:
+    """Lines of a settings file that name a setting for orders, but have no "=", such as MTDATA_TRADE_MAX_VOLUME 0.5."""
     from dotenv.parser import parse_stream
 
     with path.open(encoding="utf-8") as stream:
-        broken = [line.original.string.strip() for line in parse_stream(stream) if line.error]
-    return {found[0]: text for text in broken if not text.startswith("#") and (found := TRADE_SETTING.search(text))}
+        broken = [line.original.string.strip() for line in parse_stream(stream) if line.error or line.key and line.value is None]
+    return {found[0]: text for text in broken if not text.startswith("#") and (found := ORDER_SETTING.search(text))}
 
 
 class TradeGuardrailsRuntimeConfig:
@@ -306,7 +306,7 @@ def load_environment(*, force: bool = False) -> bool:
                         del os.environ[name]
                 loaded = load_dotenv(env_path, override=force)
                 broken = {
-                    name: line for name, line in _broken_trade_lines(env_path).items() if not os.environ.get(name, "").strip()
+                    name: line for name, line in _broken_order_lines(env_path).items() if not os.environ.get(name, "").strip()
                 }
             except (OSError, UnicodeDecodeError) as exc:
                 raise ValueError(f"The settings in {env_path} could not be read; save the file as UTF-8. {exc}") from None
@@ -324,7 +324,7 @@ def load_environment(*, force: bool = False) -> bool:
             except Exception as exc:
                 guardrails_obj.activate_fail_closed(str(exc))
             for name, line in broken.items():
-                if name in TRADE_SETTINGS:
+                if name in ORDER_SETTINGS:
                     guardrails_obj.activate_fail_closed(f"The line {line!r} in {env_path} cannot be read. Write {name}=VALUE.")
                 else:
                     guardrails_obj.wrong_names.append(describe_wrong_name(name))
@@ -363,7 +363,6 @@ class MT5Config:
         self.time_offset_minutes = 0
         self.broker_time_check_enabled = False
         self.broker_time_check_ttl_seconds = 60
-        self.order_magic = 234000
         try:
             self.reload_from_env(warn_if_timezone_missing=warn_if_timezone_missing)
         except ValueError:
@@ -410,15 +409,7 @@ class MT5Config:
                 ttl_raw,
             )
         self.broker_time_check_ttl_seconds = max(0, ttl_seconds)
-        magic_raw = os.getenv("MTDATA_ORDER_MAGIC")
-        magic_value = get_int_env("MTDATA_ORDER_MAGIC", 234000)
-        if magic_value < 0 or magic_value > (1 << 64) - 1:
-            _LOGGER.warning(
-                "MTDATA_ORDER_MAGIC=%r is outside the MT5 ulong range; using default 234000.",
-                magic_raw,
-            )
-            magic_value = 234000
-        self.order_magic = int(magic_value)
+
     def get_login(self) -> Optional[int]:
         """Get login as integer if available"""
         return self._login_value

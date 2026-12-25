@@ -61,8 +61,6 @@ def test_without_bars_there_is_no_comparison(broker):
     assert "warnings" not in preview(stop_loss=1.095, take_profit=1.11)
 
 
-
-
 def test_a_preview_names_the_position_that_it_would_change(monkeypatch):
     broker = Broker(netting=True).add().install(monkeypatch)
     broker.open(BUY, 0.5, sl=1.095)

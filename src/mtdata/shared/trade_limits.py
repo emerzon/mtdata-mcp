@@ -1,4 +1,4 @@
-"""The limits that the user sets for all orders. docs/ENV_VARS.md explains each of them."""
+"""The limits that the user sets for all orders, and their magic number. docs/ENV_VARS.md explains each setting."""
 
 from __future__ import annotations
 
@@ -17,8 +17,9 @@ from pydantic import (
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 _PREFIX = "MTDATA_TRADE_"
-_SWITCH = "MTDATA_TRADING_ENABLED"
-TRADE_SETTING = re.compile(r"MTDATA_TRAD[^\s=:]*")  # Also what has a typing error, such as MTDATA_TRADE_MAX-VOLUME.
+_SWITCH, _MAGIC = "MTDATA_TRADING_ENABLED", "MTDATA_ORDER_MAGIC"
+# Whatever looks like a setting for orders, also with a typing error, such as MTDATA_TRADE_MAX-VOLUME.
+ORDER_SETTING = re.compile(r"MTDATA_(?:TRAD|ORDER)[^\s=:]*")
 # Names of the past, and what to say about them.
 _OLD_NAMES = {
     f"{_PREFIX}SAFETY_MAX_VOLUME": f"is now called {_PREFIX}MAX_VOLUME. It still counts, but please rename it.",
@@ -50,13 +51,16 @@ class TradeLimits(BaseSettings):
     max_risk_pct_of_equity: Optional[_Limit] = None
     max_risk_pct_of_balance: Optional[_Limit] = None
     max_risk_pct_of_free_margin: Optional[_Limit] = None
+    order_magic: Annotated[int, Field(ge=0, lt=2**64)] = Field(234000, validation_alias=_MAGIC)
     problem: Optional[str] = None  # Why trading is blocked, if a setting could not be read.
     wrong_names: _Names = []  # What to say about settings that have no effect, or another name now.
 
     @model_validator(mode="before")
     @classmethod
-    def _drop_blanks(cls, values: dict[str, Any]) -> dict[str, Any]:
-        return {name: value for name, value in values.items() if not isinstance(value, str) or value.strip()}
+    def _strip(cls, values: dict[str, Any]) -> dict[str, Any]:
+        """A blank value counts as not set. ``set NAME=1 && program`` on Windows leaves a space after the 1."""
+        values = {name: value.strip() if isinstance(value, str) else value for name, value in values.items()}
+        return {name: value for name, value in values.items() if value != ""}
 
     @field_validator("allowed_symbols", "blocked_symbols", mode="before")
     @classmethod
@@ -93,9 +97,10 @@ class TradeLimits(BaseSettings):
         return not self.trading_enabled or bool(self.rules)
 
 
-_NO_LIMITS = {"trading_enabled", "guardrails_ignore_on_demo", "safety_max_volume", "problem", "wrong_names"}
-TRADE_SETTINGS = {_SWITCH, f"{_PREFIX}IDEMPOTENCY_DB", f"{_PREFIX}IDEMPOTENCY_TTL_SECONDS"} | {
-    _PREFIX + name.upper() for name in TradeLimits.model_fields if name not in ("trading_enabled", "problem", "wrong_names")
+_NO_LIMITS = {"trading_enabled", "guardrails_ignore_on_demo", "safety_max_volume", "order_magic", "problem", "wrong_names"}
+ORDER_SETTINGS = {f"{_PREFIX}IDEMPOTENCY_DB", f"{_PREFIX}IDEMPOTENCY_TTL_SECONDS"} | {
+    str(field.validation_alias or _PREFIX + name.upper()) for name, field in TradeLimits.model_fields.items()
+    if name not in ("problem", "wrong_names")
 }
 
 
@@ -103,14 +108,14 @@ def read_trade_limits() -> TradeLimits:
     """Read all limits from the environment. Raises ValueError with the name of a setting that cannot be read."""
     if not os.environ.get(_SWITCH, "1").strip():
         raise ValueError(f"{_SWITCH} is blank. Set 1 to allow orders or 0 to block them, or remove it.")
-    given = [name for name, value in sorted(os.environ.items()) if value.strip() and TRADE_SETTING.fullmatch(name)]
-    wrong = [name for name in given if name in _OLD_NAMES or name not in TRADE_SETTINGS]
+    given = [name for name, value in sorted(os.environ.items()) if value.strip() and ORDER_SETTING.fullmatch(name)]
+    wrong = [name for name in given if name in _OLD_NAMES or name not in ORDER_SETTINGS]
     try:
         return TradeLimits(problem=None, wrong_names=[describe_wrong_name(name) for name in wrong])
     except ValidationError as exc:
         error = exc.errors()[0]
         field = str(error["loc"][0])
-        name = field if field in TRADE_SETTINGS else _PREFIX + field.upper()
+        name = field if field in ORDER_SETTINGS else _PREFIX + field.upper()
         reason = error["msg"].removeprefix("Value error, ")
         raise ValueError(f"Invalid {name}={os.environ.get(name)!r}: {reason}.") from None
 
@@ -119,7 +124,7 @@ def describe_wrong_name(name: str) -> str:
     """Point out a name that is most likely a limit with a typing error, or one of the past."""
     if name in _OLD_NAMES:
         return f"{name} {_OLD_NAMES[name]}"
-    similar = get_close_matches(name, TRADE_SETTINGS, 1, cutoff=0.83)  # Below, it takes MAX_LOTS for MAX_FLOATING_LOSS.
-    return f"{name} is no setting of mtdata, so it limits nothing. " + (
+    similar = get_close_matches(name, ORDER_SETTINGS, 1, cutoff=0.83)  # Below, it takes MAX_LOTS for MAX_FLOATING_LOSS.
+    return f"{name} is no setting of mtdata, so it has no effect. " + (
         f"Did you mean {similar[0]}?" if similar else "docs/ENV_VARS.md lists the limits."
     )

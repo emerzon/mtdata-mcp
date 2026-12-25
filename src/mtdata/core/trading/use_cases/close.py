@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, List, Optional
 
-from mtdata.bootstrap.settings import mt5_config
+from mtdata.bootstrap.settings import trade_guardrails_config
 from mtdata.core.trading import closing, comments, validation
 from mtdata.core.trading.book import EndCall, HistoryLookup, unknown_side
 from mtdata.core.trading.closing import Run, Scope, Target
@@ -219,7 +219,7 @@ def _warn_of_others(notes: Dict[str, Any], request: TradeCloseRequest, rows: Lis
     groups: Dict[Any, List[Any]] = {}
     for row in rows:
         groups.setdefault(validation._safe_int_magic(getattr(row, "magic", None)), []).append(row)
-    own = mt5_config.order_magic
+    own = trade_guardrails_config.order_magic
     others = len(rows) - len(groups.get(own, ()))
     if request.ticket is not None or request.magic is not None or not others:
         return

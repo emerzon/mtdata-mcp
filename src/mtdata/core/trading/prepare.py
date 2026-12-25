@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from statistics import median
 from typing import Any, Dict, List, Optional
 
-from ...bootstrap.settings import mt5_config, trade_guardrails_config
+from ...bootstrap.settings import trade_guardrails_config
 from ...shared.market_units import forex_points_per_pip
 from ...utils.coercion import coerce_optional_bool, round_finite
 from ...utils.freshness import QUOTE_ORDER_MAX_AGE_SECONDS, format_age_seconds
@@ -793,7 +793,7 @@ def _build_request(
         "type": validation._safe_int_attr(mt5, f"ORDER_TYPE_{plan.order_type}", _ORDER_TYPE_CODES[plan.order_type]),
         "price": plan.request.get("price") if plan.pending else entry,
         "deviation": deviation,
-        "magic": magic if magic is not None else _configured_order_magic(),
+        "magic": magic if magic is not None else trade_guardrails_config.order_magic,
         "comment": comments._normalize_trade_comment(comment, default=text),
         "type_time": mt5.ORDER_TIME_GTC,
         "type_filling": validation._safe_int_attr(mt5, *(("ORDER_FILLING_RETURN", 2) if plan.pending else fills_at_once)),
@@ -849,13 +849,6 @@ def _set_expiration(mt5: Any, plan: OrderPlan, request: Dict[str, Any], expirati
             f"No quote shows at present which clock MetaTrader keeps. The order ends at {format_epoch_utc(ends)} if mtdata "
             f"assumes the right one, and {other}."
         ))
-
-
-def _configured_order_magic() -> int:
-    configured = validation._safe_int_magic(getattr(mt5_config, "order_magic", None))
-    if configured is None:
-        raise ValueError(f"MTDATA_ORDER_MAGIC must be a whole number between 0 and {validation.MT5_UINT64_MAX}.")
-    return int(configured)
 
 
 def _points_per_pip(plan: OrderPlan) -> Optional[float]:

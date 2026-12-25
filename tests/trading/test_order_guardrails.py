@@ -254,8 +254,6 @@ def test_a_loss_is_named_in_the_currency_of_the_account(broker, limits, monkeypa
     assert f"Floating loss of 1,800.00 {currency} exceeds the limit of 500.00 {currency}." in preview(stop_loss=1.095)["error"]
 
 
-
-
 @pytest.mark.parametrize("held, volume, level", [(0.0, 8.0, 114), (0.5, 7.5, 114), (0.0, 3.1, 293)])
 @pytest.mark.parametrize("order", [{"stop_loss": 1.099}, {"order_type": "BUY_LIMIT", "price": 1.0999, "stop_loss": 1.0989}])
 def test_the_margin_level_counts_with_the_new_order(broker, limits, held, volume, level, order):
