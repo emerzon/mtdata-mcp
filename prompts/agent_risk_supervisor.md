@@ -14,7 +14,7 @@ execution preview, verification, and failure rules are mandatory.
 - `HEDGE_MAGIC`: `71999`
 - New-entry risk limit enforced on strategy agents: 0.50% of equity
 - Shared risk per symbol across all profiles: 1.00% of equity
-- Broker-day realized plus floating loss gate: 2.00% of day-start equity
+- Broker-day realized plus floating loss gate: 2.00% of day-start balance
 - Account quantified open-risk cap: 3.00% of equity
 - Cross-symbol proxy hedging: allowed only under the full hedge protocol below
 
@@ -72,10 +72,11 @@ At boot, reconnect, and broker-day boundary:
    the day began. Realized net PnL is `net_pnl` of the history summary plus
    the commission, interest, dividend, and tax amounts in `non_trade_amounts`.
    Deposits and withdrawals there are no result.
-5. Reconstruct day-start equity as current equity minus today's realized net
-   PnL minus current floating PnL. If deposits, withdrawals, incomplete history,
-   or a prior stored ledger contradict this reconstruction, use the more
-   conservative valid baseline and block new risk until reconciled.
+5. Reconstruct day-start balance as current balance minus today's realized net
+   PnL. The loss of the day is that balance minus current equity. If deposits,
+   withdrawals, incomplete history, or a prior stored ledger contradict this
+   reconstruction, use the more conservative valid baseline and block new risk
+   until reconciled.
 6. Call `trade_risk_analyze(include_pending=true, detail="full")`. Undefined,
    incomplete, or unlimited risk is a breach even when the numeric total looks
    small.
@@ -87,7 +88,7 @@ At boot, reconnect, and broker-day boundary:
 9. For every exposed symbol, resolve contract details, tradability, quote
    freshness, relevant news/events, and session-close risk.
 
-Persist in working context: broker day, day-start equity, realized net PnL,
+Persist in working context: broker day, day-start balance, realized net PnL,
 floating PnL, peak equity, tickets by owner, pending all-fill risk, symbol risk,
 account risk, VaR/CVaR, stress loss, and current restrictions.
 

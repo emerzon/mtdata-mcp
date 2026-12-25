@@ -132,6 +132,32 @@ def test_trader_sends_its_order_with_the_second_call_and_only_once():
         assert len(broker.sent) == 1 and broker.book[-1] == ("BUY", 0.05, 1.08, 1.09)
 
 
+@pytest.mark.parametrize("name", NAMES)
+def test_every_prompt_has_the_risk_limits_of_the_playbook(name):
+    """trader.md had none, and the daily limit counted from the balance in one place and from the equity in the others."""
+    limits = {}
+    for prompt in (name, "mtdata_tool_playbook"):
+        text = (PROMPTS / f"{prompt}.md").read_text(encoding="utf-8")
+        found = re.findall(r"([\d.]+)% of (?:the |current |day-start )*(equity|balance)", text)
+        limits[prompt] = {(float(percent), base) for percent, base in found}
+    allowed = limits.pop("mtdata_tool_playbook")
+    assert allowed == {(0.5, "equity"), (1.0, "equity"), (3.0, "equity"), (2.0, "balance")}
+    assert all(allowed >= found >= allowed - {(3.0, "equity")} for found in limits.values()), limits
+    sizes = [arguments["sizing"]["risk_pct"] for _, arguments in calls_in(name) if "sizing" in arguments]
+    assert all(0.0 < size <= 0.5 for size in sizes)
+
+
+def test_the_loss_of_the_day_counts_from_midnight_at_the_broker():
+    """No answer seems to say when that is, and at midnight UTC two hours of losses are missing."""
+    calls = [arguments for _, arguments in calls_in("trader")]
+    running = next(arguments for arguments in calls if arguments.get("timeframe") == "D1")
+    since = next(arguments for arguments in calls if "start" in arguments)
+    began = answer_to("data_fetch_candles", running)["data"][0]["time"]
+    assert began == VALUES["DAY_START"].replace(":00Z", "Z") == "2026-12-21T22:00Z"
+    # Six wins of 10 to 15 since then. The losses are from the afternoon before.
+    assert answer_to("trade_history", since)["summary"]["net_pnl"] == 75.0
+
+
 def test_calls_in_prompts_name_arguments_that_the_tools_have():
     """Two agents asked for a position size with names that the tool did not have, and got none without a word."""
     bootstrap_tools()

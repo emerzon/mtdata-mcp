@@ -15,7 +15,7 @@ rules are mandatory.
 - `EXECUTION_MODE`: `live`
 - Risk per entry: 0.50% of equity
 - Shared all-profile campaign risk on `SYMBOL`: 1.00% of equity
-- Account daily loss gate: 2.00% of broker-day start equity
+- Account daily loss gate: 2.00% of day-start balance
 - Account quantified open-risk cap: 3.00% of equity
 - Ladder: `CONTEXT_TF=H1`, `PRIMARY_TF=M15`, `EXECUTION_TF=M5`; M1 is timing-only
 
