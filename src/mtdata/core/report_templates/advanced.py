@@ -8,6 +8,10 @@ from .basic import (
 )
 
 
+def _present_regime(answer: Dict[str, Any]) -> Dict[str, Any]:
+    return {key: answer[key] for key in ('error', 'current_regime', 'states_last', 'warnings') if key in answer}
+
+
 def template_advanced(
     symbol: str,
     horizon: int,
@@ -37,29 +41,15 @@ def template_advanced(
 
     p = dict(params or {})
     if report_section_enabled(p, 'regime'):
-        # Regime summaries
         from ..regime import regime_detect
-        bocpd = _get_raw_result(regime_detect,
-            symbol=symbol,
-            timeframe=tf,
-            fetch_limit=int(p.get('regime_limit', 1500)),
-            start=start,
-            end=end,
-            method='bocpd', threshold=float(p.get('cp_threshold', 0.6)), detail='summary', lookback=int(p.get('regime_lookback', 300)),
-            denoise=denoise,
-        )
-        hmm = _get_raw_result(regime_detect,
-            symbol=symbol,
-            timeframe=tf,
-            fetch_limit=int(p.get('regime_limit', 1500)),
-            start=start,
-            end=end,
-            method='hmm', params={'n_states': int(p.get('hmm_states', 3))}, detail='compact', lookback=int(p.get('regime_lookback', 300)),
-            denoise=denoise,
-        )
+
+        # Without the filter of the report, because smoothed prices do not have the real volatility.
+        settings = {'hmm': {'n_states': p.get('hmm_states')}, 'bocpd': None}
         base.setdefault('sections', {})['regime'] = {
-            'bocpd': bocpd if 'error' in bocpd else {'summary': bocpd.get('summary')},
-            'hmm': hmm if 'error' in hmm else {'summary': hmm.get('summary')},
+            method: _present_regime(_get_raw_result(
+                regime_detect, symbol=symbol, timeframe=tf, method=method, params=own, start=start, end=end,
+                lookback=p.get('regime_lookback'), detail='summary',
+            )) for method, own in settings.items()
         }
 
     # HAR-RV volatility summary

@@ -155,7 +155,7 @@ class TestGetFunctionInfo:
         from mtdata.core.volume_profile import volume_profile_levels
 
         for tool, history_parameter in (
-            (regime_detect, "fetch_limit"),
+            (regime_detect, "lookback"),
             (volume_profile_levels, "lookback"),
         ):
             param_names = {

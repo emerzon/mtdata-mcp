@@ -61,7 +61,7 @@ def test_the_text_leaves_out_the_jargon_of_pydantic(client, name, arguments, tex
 @pytest.mark.parametrize(("name", "arguments"), [
     ("market_status", {"detail": "FULL"}), ("seasonality_detect", {"timeframe": "h1"}),
     ("temporal_analyze", {"group_by": "HOUR"}), ("stationarity_test", {"lookback": "300", "include_incomplete": "yes"}),
-    ("regime_detect", {"method": "Rule_Based", "denoise": {"method": "EMA"}}),
+    ("regime_detect", {"method": "HMM", "denoise": {"method": "EMA"}}),
     ("regime_detect", {"method": "rule_based", "params": '{"window_bars": 50}'}),
 ])
 def test_another_spelling_of_a_choice_or_number_works(broker, client, name, arguments):
@@ -72,25 +72,25 @@ def test_another_spelling_of_a_choice_or_number_works(broker, client, name, argu
 def test_a_filter_by_name_is_the_filter_as_an_object(broker, client):
     """As a text the filter was ignored over HTTP, and the answer said that it had been applied."""
     def regime(**denoise):
-        answer = _call(client, "regime_detect", symbol="BTCUSD", method="rule_based", **denoise)
+        answer = _call(client, "regime_detect", symbol="BTCUSD", method="hmm", **denoise)
         assert answer.status_code == 200, answer.text
         return answer.json()["result"]["current_regime"]
 
     by_name = regime(denoise="ema")
     assert by_name == regime(denoise={"method": "ema"}) != regime()
-    over_mcp = get_tool_functions()["regime_detect"](symbol="BTCUSD", method="rule_based", denoise="ema", json=True)
+    over_mcp = get_tool_functions()["regime_detect"](symbol="BTCUSD", method="hmm", denoise="ema", json=True)
     assert by_name == over_mcp["current_regime"]
 
 
 def test_settings_of_a_filter_are_not_dropped(broker, client):
     """The model of the MCP server drops keys that it does not know. A tool must see them, to use or to refuse them."""
     def regime(**denoise):
-        return _call(client, "regime_detect", symbol="BTCUSD", method="rule_based", denoise=denoise)
+        return _call(client, "regime_detect", symbol="BTCUSD", method="hmm", denoise=denoise)
 
     beside = regime(method="ema", alpha=0.01).json()["result"]["current_regime"]
     assert beside == regime(method="ema", params={"alpha": 0.01}).json()["result"]["current_regime"]
     refused = regime(method="ema", lenght=3)
-    assert refused.status_code == 400 and "lenght" in refused.json()["error"]
+    assert refused.status_code == 422 and "lenght" in refused.json()["error"]
 
 
 @pytest.mark.parametrize(("given", "seconds"), [({}, 45), ({"max_search_time_seconds": 200}, 200)])

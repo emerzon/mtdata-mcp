@@ -387,7 +387,7 @@ mtdata/
 │   ├── core/           # Tool registry, server, CLI logic, all MCP tool modules
 │   │   ├── cli/        # Dynamic CLI (argparse) + parsing/, runtime/ subpackages
 │   │   ├── data/       # `data_fetch_*` and `wait_event` tools
-│   │   ├── regime/     # Regime detection (HMM, BOCPD, MS-AR)
+│   │   ├── regime/     # Calm and volatile markets
 │   │   ├── report/     # `report_generate` runtime
 │   │   ├── report_templates/  # Per-style report templates
 │   │   └── trading/    # `trade_*` tools and account / risk modules

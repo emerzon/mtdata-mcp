@@ -451,28 +451,6 @@ def test_full_analysis_moves_processing_and_request_under_meta() -> None:
     assert result["meta"]["units"] == {"score": "ratio"}
 
 
-def test_compact_regime_keeps_calibration_confidence() -> None:
-    result = shape_public_tool_output(
-        {
-            "success": True,
-            "symbol": "EURUSD",
-            "method": "hmm",
-            "calibration": {
-                "confidence": (
-                    "model or heuristic assignment score, not historical hit rate"
-                ),
-                "note": "Regime labels describe observed state.",
-            },
-        },
-        tool_name="regime_detect",
-        detail="compact",
-    )
-
-    assert result["calibration"] == {
-        "confidence": "model or heuristic assignment score, not historical hit rate"
-    }
-
-
 def test_compact_barrier_optimize_does_not_warn_quote_not_live_when_quote_is_live() -> None:
     result = shape_public_tool_output(
         {

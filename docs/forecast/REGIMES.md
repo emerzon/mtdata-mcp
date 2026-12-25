@@ -1,395 +1,227 @@
-# Regime detection
+# Tell calm from volatile markets
 
 **Audience:** User
 
-Markets switch **behavior modes** — trending, ranging, or high-volatility. A tactic that works in one mode often fails in another. `regime_detect` tries to label the current mode so you can **wait**, **shrink size**, or **pick a different tool** — not so it can place an order for you.
+Some weeks a price hardly moves, and in others it jumps. Such phases are called *regimes*. `regime_detect` tells you how
+volatile a market is now compared with the time before, whether its price really trends, and when that changed. Use the
+answer to choose the size of a position and the distance of a stop. It does not tell you where the price goes next.
 
-`rule_based` returns `trending`, `ranging`, or `transition`. HMM/GMM and similar methods use numeric or volatility-ranked states (`low_vol` / `high_vol`), not a named `stress` label. Elevated BOCPD transition probability is the usual stand-down signal when the statistical regime may have just changed.
+**Dense terms:** [Regime](../GLOSSARY.md#regime) · [Volatility](../GLOSSARY.md#volatility) · [HMM](../GLOSSARY.md#hidden-markov-model-hmm) · [BOCPD](../GLOSSARY.md#change-point-detection-bocpd) · [PELT](../GLOSSARY.md#pelt-change-point-detection) · [GARCH](../GLOSSARY.md#garch-generalized-autoregressive-conditional-heteroskedasticity)
 
-The method names below look dense. Each one has a one-line “plain idea” in the [glossary](../GLOSSARY.md#regime). Start with `hmm` (two quiet/loud states) or `bocpd` (“did something just change?”).
-
-**Dense terms (friendly defs):** [Regime](../GLOSSARY.md#regime) · [HMM](../GLOSSARY.md#hidden-markov-model-hmm) · [BOCPD](../GLOSSARY.md#change-point-detection-bocpd) · [PELT](../GLOSSARY.md#pelt-change-point-detection) · [MS-AR](../GLOSSARY.md#markov-switching-ar-ms-ar) · [GMM](../GLOSSARY.md#gaussian-mixture-gmm) · [Filtered vs smoothed](../GLOSSARY.md#filtered-vs-smoothed-inference)
-
-**Related:** [Glossary](../GLOSSARY.md) · [Forecasting](../FORECAST.md) · [Advanced playbook](../SAMPLE-TRADE-ADVANCED.md) · [Sample trade](../SAMPLE-TRADE.md)
+**Related:** [Glossary](../GLOSSARY.md) · [Volatility](VOLATILITY.md) · [Barriers](../BARRIER_FUNCTIONS.md) · [Sample trade](../SAMPLE-TRADE.md) · [Advanced playbook](../SAMPLE-TRADE-ADVANCED.md)
 
 ---
 
-## Why regimes matter
+## Quick start
 
-Markets cycle through distinct behavioral phases:
+Is EURUSD calm or volatile now, and does it trend?
 
-| Regime | Characteristics | Strategy Implication |
-|--------|-----------------|---------------------|
-| **Low Volatility / Ranging** | Price oscillates in a band | Mean reversion works; trend-following fails |
-| **Trending** | Directional momentum | Trend-following works; mean reversion fails |
-| **High Volatility / Crisis** | Large unpredictable swings | Reduce size or stay out |
-
-A strategy that profits in one regime may lose in another. Regime detection helps you:
-1. **Filter trades:** Only enter when conditions match your strategy
-2. **Adjust sizing:** Reduce risk in unfavorable regimes
-3. **Detect breakouts:** Identify when the market is transitioning
-
----
-
-## Methods
-
-### 1. Hidden Markov Model (HMM)
-
-**What it does:** Classifies each bar into one of N hidden "states" based on return and volatility patterns.
-
-**How it works:**
-1. Assumes the market switches between N underlying states
-2. Each state has characteristic mean return and volatility
-3. Uses observed data to estimate which state is currently active
-
-The implementation is a Gaussian HMM with an estimated transition matrix.
-`params.inference=filtered` is the default and uses observations through each
-bar under parameters fitted on the requested window. Use
-`params.inference=smoothed` only for retrospective segmentation because it uses
-later observations. A state change is emitted only after the new raw state has
-persisted for `min_regime_bars` consecutive observations. This is a causal
-confirmation delay, not a promise that every emitted run will contain that many
-rows; a still-unconfirmed terminal candidate is reported in `warnings`.
-Posterior probabilities remain the model's pre-confirmation values, so their
-argmax can temporarily differ from the confirmed state during that delay;
-`params_used.state_probability_alignment` makes this explicit.
-Model parameters are still fitted on the requested analysis window, and canonical
-state IDs are ordered by full-window state means. Historical canonical IDs are
-therefore retrospective labels; use rolling `--end` cutoffs for point-in-time tests.
-Compact and full responses preserve this distinction in
-`historical_labels_are_retrospective`, `historical_label_scope`, and
-`point_in_time_guidance`.
-
-Return direction labels use one shared statistical rule across state models,
-BOCPD, and PELT: bullish or bearish requires the estimated mean to be at least
-1.96 standard errors from zero. State-model labels use the state's dispersion
-and observed bar count; without enough evidence the label remains neutral.
-
-**Example:**
 ```bash
-mtdata-cli regime_detect EURUSD --timeframe H1 --method hmm --params "n_states=2"
+mtdata-cli regime_detect EURUSD --timeframe H1
 ```
 
-`params` is method-specific and strict. Unknown keys fail with the selected
-method's valid key list, so `n_statez=3` cannot silently fall back to the
-two-state HMM default. `all` accepts the keys of every method, then passes each
-one only the keys it consumes.
-
-**Output:**
 ```
-summary:
-  last_state: 0
-  state_shares:
-    0: 0.623
-    1: 0.377
-  state_sigma:
-    0: 0.000303   # Low volatility state
-    1: 0.000739   # High volatility state
-```
-
-**Interpretation:**
-- **State 0:** Low volatility (σ = 0.0003) — ranging/quiet market
-- **State 1:** High volatility (σ = 0.0007) — trending/active market
-- Currently in State 0 (low volatility)
-
-State IDs are ordered by ascending mean return, not by volatility. The example's
-State 0 happens to be the low-volatility state; always use
-`state_sigma[last_state]` to read the current state's fitted volatility.
-
-**Parameters:**
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `n_states` | 2 | Number of regimes to detect |
-| `inference` | `filtered` | `filtered` for live interpretation or `smoothed` for retrospective segmentation |
-
-**When to use:**
-- Ongoing regime classification
-- Filtering strategies by market type
-- Multi-day to multi-week analysis
-
----
-
-### 2. Change-Point Detection (BOCPD)
-
-**What it does:** Detects moments when the market's statistical properties changed.
-
-**How it works:**
-- Bayesian Online Change Point Detection
-- Estimates probability that each bar marks a regime transition
-- Doesn't classify regimes—just detects when changes occur
-
-**Example:**
-```bash
-mtdata-cli regime_detect EURUSD --timeframe H1 --method bocpd --threshold 0.5
-```
-
-**Output:**
-```
+success: true
+symbol: EURUSD
+timeframe: H1
+method: rule_based
 current_regime:
-  latest_transition_probability: 0.471
-  transition_risk: elevated
-transition_summary:
-  max_transition_probability: 0.471
-  recent_change_points_count: 0
-  raw_change_points_count: 0
-  accepted_change_points_count: 0
-  rejected_change_points_count: 0
+  label: calm
+  volatility_pct: 0.058
+  percentile: 26
+trend:
+  direction: none
+  move_pct: -0.725
+  score: -0.8
+  by_chance_pct: 41
+  bars: 160
+data_as_of: "2026-12-23T07:00:00Z"
+source.provider: mt5
 ```
 
-**Interpretation:**
-- `latest_transition_probability: 0.471` — 47% probability that a regime change just occurred
-- `max_transition_probability` is the maximum probability inside `lookback`
-- Below threshold (0.5), so not flagged as a change point
-- Higher probabilities indicate likely structural breaks
-- Invariant: `raw_change_points_count = accepted_change_points_count + rejected_change_points_count`. `rejected_change_points_count` is the number of raw candidates filtered out, not the accepted remainder.
+| Field | Meaning | Here |
+|-------|---------|------|
+| `label` | `calm`, `normal` or `volatile`: the lowest, middle or highest third of the time before | calm |
+| `volatility_pct` | How far the price typically moves in one bar, measured over the last 20 bars, in percent | 0.058%, or about 7 [pips](../GLOSSARY.md#pip) |
+| `percentile` | How many percent of the stretches of 20 bars among the 500 bars before were calmer | 26 |
+| `trend.move_pct` | How far the price went in the last 160 bars, in percent | down 0.7% |
+| `trend.score` | That move compared with the typical distance of random steps of the same sizes | 0.8 times as far |
+| `trend.by_chance_pct` | How often random steps go at least as far | 41% |
+| `trend.direction` | `up` or `down` if the score is 2 or more, which random steps reach in about 5% of the cases | no trend |
 
-**Parameters:**
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `threshold` | auto | Probability cutoff to flag a change point. Omit it for automatic asset/timeframe calibration; any supplied number, including `0.5`, is fixed. |
-| `lookback` | timeframe-based | Recent window used for BOCPD summary statistics in compact/summary detail. `limit` controls the detection history. |
-
-**When to use:**
-- Detecting breakouts
-- Alerting on market structure changes
-- Invalidating stale forecasts
+So the price fell by 0.7% in a week, but random steps go that far in two of five cases. Nothing here speaks for a trend.
 
 ---
 
-### 3. PELT Change-Point Detection
+## What to do with it
 
-**What it does:** Segments the return series at structural breaks using the Pruned Exact Linear Time algorithm from `ruptures`.
+**Choose the size of a position.** Calm and volatile phases tend to last for a while. We looked at 14 markets from M5 to
+D1, in earlier and in later years:
 
-```bash
-mtdata-cli regime_detect EURUSD --timeframe H1 --method pelt --params "model=rbf penalty=auto min_size=5 jump=1"
-```
+| Now | The next 24 bars were volatile | The next 24 bars were calm |
+|-----|--------------------------------|----------------------------|
+| `volatile` | in 43 to 58% of the cases | in 15 to 27% |
+| `calm` | in 11 to 24% | in 46 to 63% |
 
-Supported cost models are `l1`, `l2`, `rbf`, `normal`, and `ar`. Set a numeric
-`penalty` for explicit sensitivity or keep `penalty=auto` for a cost-model-aware
-BIC-like default expressed in the selected model's units.
+By chance, each number would be about 33%. In a volatile phase, a stop at the same distance is hit sooner, so trade
+smaller and set stops wider. For distances in price, ask [`forecast_volatility_estimate`](VOLATILITY.md). For the odds of
+a stop and a target, use the [barrier tools](../BARRIER_FUNCTIONS.md).
 
-A range with a `--start` is analyzed in full. Without `--end` it runs to the
-latest closed bar. Add `--fetch-limit` or `--lookback` only when you want no more
-than the last bars of that range. With an `--end` alone, you get the answer that
-a request without dates gave at that time. That is the way to test a method on
-the past.
+**Do not take it as a signal to buy or to sell.** After a trend beyond chance, the next 24 bars went on in its direction
+in 52% of 555 cases. That is a coin toss. After a window without a trend, prices did not swing back, either.
 
-**When to use:**
-- Retrospective structural-break detection
-- Segmenting history before fitting forecasts
-- Confirming breaks suggested by BOCPD
+**Be careful after a change.** If the volatility has just changed, forecasts and stops that were made before it fit the
+market less well.
 
 ---
 
-### 4. Markov-Switching AR (MS-AR)
+## Since when?
 
-**What it does:** Combines HMM with autoregressive modeling. Each regime has its own AR parameters.
+The method `hmm` finds the calm and the volatile phases of the last 500 bars:
 
-**Example:**
-```bash
-mtdata-cli regime_detect EURUSD --timeframe H1 --method ms_ar --params "n_states=2 order=1"
-```
-
-Use `n_states` to choose the number of regimes.
-Like HMM, MS-AR defaults to filtered probabilities. Set
-`params.inference=smoothed` only for retrospective analysis.
-The reported probability rows are the model's pre-confirmation posterior values.
-When `min_regime_bars` delays a candidate transition, their argmax can therefore
-temporarily differ from the emitted confirmed `state`; `params_used.state_probability_alignment`
-records this contract. Fitted `intercept`, `ar_coefficients`, and
-`innovation_volatility` values are reported in canonical regime order.
-
-**When to use:**
-- When regime changes affect both mean and autocorrelation structure
-- Academic research contexts
-
----
-
-### 5. Clustering (`clustering`)
-
-**What it does:** Groups bars into regimes using distance-based clustering (e.g. KMeans on return/volatility features). Does not assume a hidden Markov structure.
-
-The scaler, optional PCA, cluster model, and canonical state ordering are fitted
-on the full requested window. Clustering output is descriptive; reproduce live
-behavior with rolling `--end` cutoffs. `min_regime_bars` confirmation itself is
-causal and reports a terminal candidate that is still awaiting confirmation.
-
-**Example:**
-```bash
-mtdata-cli regime_detect EURUSD --timeframe H1 --method clustering --params "n_states=3"
-```
-
-Use `n_states` to choose the number of regimes; legacy aliases are ignored.
-
-### 6. Gaussian mixture (`gmm`)
-
-`gmm` is independent Gaussian soft clustering. It has no transition matrix or
-Markov persistence and must not be interpreted as an HMM state filter.
-
-**When to use:**
-- Exploratory regime discovery without a parametric model
-- When HMM convergence is unstable
-
----
-
-## Practical Strategies
-
-### Strategy 1: Regime Filter
-
-Only enter trend-following trades when HMM detects high-volatility state:
-
-```bash
-# Check current regime
-mtdata-cli regime_detect EURUSD --timeframe H1 --method hmm --params "n_states=2"
-
-# If state_sigma shows current state is high-volatility:
-#   → Enable trend-following entries
-# If current state is low-volatility:
-#   → Disable trend-following or switch to mean reversion
-```
-
-### Strategy 2: Change-Point Alert
-
-Monitor for regime transitions and reduce exposure when detected:
-
-```bash
-# Check for recent change points
-mtdata-cli regime_detect EURUSD --timeframe H1 --method bocpd --threshold 0.6 --lookback 24
-
-# If transition_summary.max_transition_probability >= 0.6:
-#   → Tighten stops
-#   → Reduce position size
-#   → Consider closing positions
-```
-
-### Strategy 3: Regime-Conditional Barrier Analysis
-
-The [barrier tools](../BARRIER_FUNCTIONS.md) follow the current volatility by themselves, so the levels they
-try are narrower in quiet times and wider in busy ones:
-
-```bash
-mtdata-cli forecast_barrier_optimize EURUSD --timeframe H1 --horizon 12
-```
-
----
-
-## Output Contract
-
-### Compact TOON Output (Default)
 ```bash
 mtdata-cli regime_detect EURUSD --timeframe H1 --method hmm
 ```
-Shows the current regime plus the last `max_regimes` segment rows (start, end,
-duration, state). Standard output uses the same segment cap; `detail=full`
-returns the complete segment history.
 
-### JSON Output
-```bash
-mtdata-cli regime_detect EURUSD --timeframe H1 --method hmm --json
 ```
-Returns structured JSON for programmatic use.
+current_regime:
+  label: calm
+  since: "2026-12-22T21:00Z"
+  bars: 10
+  volatility_pct: 0.0365
+  volatility_vs_window: 0.5
+  typical_bars: 6
+  volatile_probability: 0.32
+states_last: true
+total_regimes: 32
+previous_regimes[3]{start,end,bars,label}:
+  "2026-12-18T12:00Z","2026-12-21T16:00Z",29,volatile
+  "2026-12-21T17:00Z","2026-12-22T12:00Z",20,calm
+  "2026-12-22T13:00Z","2026-12-22T20:00Z",8,volatile
+note: Earlier labels were found with all bars of the window. Set end to a past time to see what was said then.
+bars_analyzed: 500
+```
 
-Canonical fields for successful compact/full JSON responses:
+| Field | Meaning |
+|-------|---------|
+| `volatility_pct` | How far the price typically moves per bar in this kind of phase |
+| `volatility_vs_window` | The same compared with the whole window: 0.5 is half as much |
+| `typical_bars` | How long such a phase usually lasts |
+| `volatile_probability` | How likely the newest bar belongs to the volatile kind. It moves before the label does |
+| `states_last` | `false` means that calm and volatile bars take turns, but form no phases that last. Then the label says little about the next bar |
 
-| Field | Applies to | Notes |
-|-------|------------|-------|
-| `method` | all methods | Actual implementation method. `hmm` and `gmm` are distinct. |
-| `current_regime` | all methods | Uses `regime_id`, `label`, `since`, `bars`, and `regime_confidence` when those concepts apply. Rule-based output instead marks `classification_scope=aggregate_window` and boundary/persistence as `not_estimated`. BOCPD also includes transition-oriented fields such as `status` and `transition_risk`. |
-| `classification_window` | rule-based | Exact start, end, and bar count used for the aggregate classification. These bounds are not a detected regime onset or duration. |
-| `transition_summary` | BOCPD | Recent-window transition maximum, accepted/raw/filtered change-point counts, activity, and calibration status. Raw `cp_prob` requires `detail=full` with `include_series=true`. |
-| `regimes` | segmentation methods | Uses `start`, `end`, `bars`, and `regime_confidence` consistently where regime confidence applies. Omitted for rule-based classification. |
-| `regime_info` | state/rule methods | Describes regime labels and statistics. Clustering labels are derived from return/volatility when available instead of opaque `regime_N` names. |
-| `reliability` | all methods | Always includes `confidence`, `reliability_label`, and `source`; method-specific diagnostics may add more fields. |
-| `historical_label_scope` | full-window fitted methods | Marks historical labels as retrospective; use `point_in_time_guidance` for rolling `--end` evaluation. |
-| `warnings` | as needed | Explains accepted parameters that do not apply to the selected method. |
+A new phase becomes the label only after some bars, 4 on H1, so that single bars do not count. Until then, a warning
+names the phase that is on its way.
 
-`current_regime.regime_confidence` and `regimes[].regime_confidence` are the canonical regime-confidence keys. Reliability diagnostics keep their own `reliability.confidence` field.
+`no_regimes_found` means that one kind of bars describes the window as well as two.
 
-**Method-specific meaning of `regime_confidence`:**
+---
 
-| Method | Meaning |
-|--------|---------|
-| `hmm`, `gmm`, `ms_ar`, `clustering`, … | Average posterior probability of the assigned state over the segment (classification confidence). |
-| `bocpd` | Segment **stability**: `1 - mean(change-point probability)` over bars in the segment. High values mean low internal CP mass (stable stretch). Boundary evidence is separate: `transition_prob_at_start` and `avg_transition_prob`. |
+## Did it just change?
 
-Do not treat BOCPD `regime_confidence` as "how sure we are of a bullish/bearish label"; BOCPD segments are change-point intervals, and bias labels (when present) come from post-change return statistics.
+`bocpd` looks for the last lasting change of the volatility:
 
-Volatility words in state labels (`low_vol`, `high_vol`, `quiet`, and
-`volatile`) rank the fitted states within that run. They are not absolute
-thresholds and should not be compared across symbols or timeframes. Use the
-numeric `volatility` / `volatility_pct` fields for quantitative comparisons.
-
-### Parameter applicability
-
-Use `n_states` as the canonical state-count parameter for HMM/GMM, MS-AR, and clustering.
-
-`threshold` only applies to BOCPD change-point detection. If supplied for non-BOCPD methods, the tool reports a warning rather than silently changing confidence filtering.
-
-For `rule_based`, use `params.window_bars` to choose the analysis window. The
-method classifies the aggregate window; it does not detect when that label began,
-how long it has persisted, historical segments, or a per-bar state series. Read
-the bounds from `classification_window`, not as regime onset/duration.
-`params.efficiency_threshold` is calibrated to a 160-bar reference window. The
-detector scales the effective threshold by the square root of the actual window
-length and reports it as `params_used.effective_efficiency_threshold`, keeping
-the rule comparable when less or more history is analyzed.
-`lookback`, `min_regime_bars`, `max_regimes`, and `include_series` do not add
-segmentation semantics; inapplicable uses are reported in `warnings`.
-
-#### Clustering reliability
-
-The `clustering` method learns regimes in its scaled feature space (after PCA
-when dimensionality reduction is active), not from the one-dimensional return
-series alone. Its `reliability.source` is `feature_cluster_separation`, and
-`feature_variance_ratio` reports the share of total feature-space variance
-explained by the final labels. `reliability.confidence` is the corresponding
-bounded score.
-
-The scaler, PCA transform, and clusters are fitted over the full analysis
-window. Treat the resulting labels and reliability as retrospective. For
-live-style evaluation or backtests, roll the window and advance `--end` rather
-than fitting once on the complete history.
-
-#### GARCH
-
-The `garch` method fits one GARCH model and tells how volatile the next bar is expected to be. `percentile` compares that
-with all bars of the window: the lowest third is `calm`, the middle one `normal` and the highest one `volatile`.
+```bash
+mtdata-cli regime_detect EURUSD --timeframe H1 --method bocpd
+```
 
 ```
 current_regime:
   label: normal
-  volatility_pct: 0.0673
-  percentile: 53
+  since: "2026-12-11T17:00Z"
+  bars: 182
+  volatility_pct: 0.0675
+  percentile: 47
+total_regimes: 3
+previous_regimes[2]{start,end,bars,label,volatility_pct,percentile}:
+  "2026-11-24T11:00Z","2026-12-10T08:00Z",286,normal,0.0637,39
+  "2026-12-10T09:00Z","2026-12-11T16:00Z",32,volatile,0.14,99
+note: A change to twice or half the volatility shows here 15 to 35 bars after it happened.
+bars_analyzed: 500
 ```
 
-Here a typical move is 0.0673% per bar, and 53% of the bars were calmer. The model has no phases, so there is no start
-date. `params` takes `p_order` and `q_order`, both 1 by default.
+The volatility more than doubled on 10 December and came back a day later. `no_change_found` means that it stayed about
+the same in the whole window.
 
-### Richer Sections
+A single extreme bar is not a change. A lasting one shows only after some bars, and a small one later than a large one.
+Below H1, returns are compared with what is usual at their time of day, so the start of a session is no change either.
+
+---
+
+## Look at the past
+
+With `--end`, you get the answer that the tool gave at that time. That is the way to test a method, because it cannot see
+what came later:
+
 ```bash
-mtdata-cli regime_detect EURUSD --timeframe H1 --method hmm --detail full --json
+mtdata-cli regime_detect EURUSD --timeframe H1 --method hmm --end 2026-08-20T12:00:00Z
 ```
-Adds supported richer sections such as metadata and diagnostics.
+
+With `--start`, all bars since then are analysed, and the default method measures the trend over the whole period.
 
 ---
 
-## Quick Reference
+## Deeper detail
 
-| Task | Command |
-|------|---------|
-| Classify regimes (2 states) | `mtdata-cli regime_detect EURUSD --method hmm --params "n_states=2"` |
-| Classify regimes (3 states) | `mtdata-cli regime_detect EURUSD --method hmm --params "n_states=3"` |
-| Cluster return distributions without Markov persistence | `mtdata-cli regime_detect EURUSD --method gmm --params "n_states=2"` |
-| Detect change points | `mtdata-cli regime_detect EURUSD --method bocpd --threshold 0.5` |
-| Segment structural breaks | `mtdata-cli regime_detect EURUSD --method pelt --params "model=rbf penalty=auto"` |
-| Markov-switching AR | `mtdata-cli regime_detect EURUSD --method ms_ar --params "n_states=2"` |
-| Clustering | `mtdata-cli regime_detect EURUSD --method clustering --params "n_states=3"` |
+### Which method?
+
+| Method | Question | Settings in `--params` |
+|--------|----------|------------------------|
+| `rule_based` | How volatile is it now, and is there a trend? The default. | `window_bars` (160): bars of the trend |
+| `hmm` | Which phase is this, since when, and do phases last? | `n_states` (2), `inference` (`filtered`), `maxiter` (80) |
+| `gmm` | Like `hmm`, but blind to the order of the bars | `n_states` (2) |
+| `ms_ar` | Like `hmm`, for returns that also follow the previous one | `n_states` (2), `order` (1), `inference`, `maxiter` (100) |
+| `clustering` | Which kind of market do the last 20 bars resemble? | `n_states` (2), `window_size` (20), `algorithm` (`kmeans` or `spectral`), `affinity`, `use_pca`, `n_components` (3) |
+| `garch` | How volatile is the next bar expected to be? | `p_order` (1), `q_order` (1) |
+| `bocpd` | When did the volatility change last? | `hazard_lambda` (250): expected bars between changes |
+| `pelt` | The same, judged with all bars at once | `penalty`: higher finds fewer changes. Without it, 3 × ln(bars) |
+| `all` | What does each of them say? | those of all methods |
+
+No method knew more about the volatility of the next 24 bars than the last 20 bars did. So the default is a good
+choice, and the others are for the questions that it cannot answer.
+
+- `n_states` is a maximum for `hmm` and `gmm`. They use fewer if the bars do not support more. With three states, the
+  middle one is called `normal`.
+- `algorithm=spectral` takes at most 5,000 bars, because it compares each one with all others.
+- `inference=smoothed` lets later bars change the state of earlier ones. Leave it at `filtered` for anything live.
+- `garch` has no phases. Its `percentile` compares the volatility after the newest bar with that of all bars.
+- `all` shows a table with one row per method. `votes` counts how many of them call the market calm, normal or volatile.
+  A method that fails is named in `warnings`, and the others still answer.
+
+### How many bars?
+
+`--lookback` sets the number of bars to analyse. By default, these are 500 from H1 to H4, 1,000 from H6 to D1, 500 on W1
+and MN1, and between 800 (M30) and 3,000 (M1) on shorter bars. More are not better everywhere: 1,000 daily bars described
+the next 50 better than 200 did, but on H1, 1,000 bars did no better than 500. Months are usually too few to find phases
+that last.
+
+`--min-regime-bars` sets after how many bars a new phase counts, for `hmm`, `gmm`, `ms_ar`, `clustering` and `pelt`. The
+default falls from 30 on M1 to 4 on H1 and 2 from H6 on.
+
+### How much detail?
+
+| `--detail` | What you get |
+|------------|--------------|
+| `summary` | The present regime only |
+| `compact` | Also the last three phases or changes. `--max-regimes` sets how many |
+| `full` | Also all earlier ones, the states with their average returns, and the settings. `--include-series true` adds a value for every bar |
+
+The average return of a state is mostly chance. Its `t_value` is no proof of a direction, because the states were
+formed from the same returns.
+
+### Good to know
+
+- Below H1, the label of the default method also follows the hours of the day: many nights are calm.
+- With `--denoise`, the answer describes the smoothed prices, whose volatility is lower. `rule_based` refuses filters,
+  because a smoothed price looks like a trend even if there is none.
+- If a filter fails, the answer is an error. It never falls back to the raw prices.
+- Volatility is compared within one symbol and timeframe. What is `calm` on one chart can be `volatile` on another.
 
 ---
 
-## See Also
+## See also
 
-- [GLOSSARY.md](../GLOSSARY.md) — Term definitions
-- [FORECAST.md](../FORECAST.md) — Price forecasting
-- [VOLATILITY.md](VOLATILITY.md) — Volatility estimation
-- [BARRIER_FUNCTIONS.md](../BARRIER_FUNCTIONS.md) — TP/SL analysis
+- [Volatility](VOLATILITY.md): how far a price may move, in numbers
+- [Barrier tools](../BARRIER_FUNCTIONS.md): the odds of reaching a target before a stop
+- [Backtesting](BACKTESTING.md): how to compare forecasts on history
+- [Glossary](../GLOSSARY.md)

@@ -156,19 +156,22 @@ Interpretation shortcuts:
 
 ---
 
-## 7) Regime detection (gatekeeper)
+## 7) Calm or volatile?
 
-Change-points (BOCPD):
-
-```bash
-mtdata-cli regime_detect EURUSD --timeframe H1 --fetch-limit 1500 --method bocpd --threshold 0.6 --lookback 300 --json
-```
-
-Regime labels (HMM):
+How volatile is the market now, and does the price trend beyond chance?
 
 ```bash
-mtdata-cli regime_detect EURUSD --timeframe H1 --fetch-limit 1500 --method hmm --params "n_states=3" --lookback 300 --json
+mtdata-cli regime_detect EURUSD --timeframe H1 --json
 ```
+
+Has the volatility changed lately?
+
+```bash
+mtdata-cli regime_detect EURUSD --timeframe H1 --method bocpd --json
+```
+
+In a `volatile` market, trade smaller and set stops wider. The answer gives no direction
+(see [Regimes](forecast/REGIMES.md)).
 
 ---
 
@@ -243,7 +246,7 @@ A pragmatic decision checklist:
 
 - Forecast direction: do multiple methods agree on the sign of the next `horizon` bars?
 - Volatility: is projected volatility within your risk budget?
-- Regime: are you trading in a regime your strategy is designed for?
+- Regime: does the size fit the present volatility, and has it just changed?
 - Barriers: which trend does the TP/SL pair need to pay its costs, and do you have a reason to expect it?
 - Patterns: at which price would the shape on the chart break (optional)? They say nothing about the direction.
 

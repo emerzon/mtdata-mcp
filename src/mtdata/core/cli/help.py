@@ -61,7 +61,7 @@ EXAMPLES: Dict[str, Tuple[str, ...]] = {
     "patterns_detect": ("BTCUSD --timeframe H1 --mode classic", "BTCUSD --mode all"),
     "pivot_compute_points": ("BTCUSD --timeframe D1",),
     "portfolio_risk_decompose": ("--method bootstrap_historical", "--method filtered_historical --lookback 1000"),
-    "regime_detect": ("BTCUSD --timeframe H1 --method hmm", "BTCUSD --timeframe H1 --method hmm --detail full"),
+    "regime_detect": ("BTCUSD --timeframe H1", "BTCUSD --timeframe H1 --method hmm --detail full"),
     "report_generate": ("EURUSD --template minimal", "EURUSD --template basic --detail standard"),
     "screener": ("--list-filters",),
     "strategy_validate": (

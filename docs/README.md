@@ -71,7 +71,7 @@ How we write these pages: [STYLE.md](STYLE.md) (Contributor).
 | [forecast/TUNING.md](forecast/TUNING.md) | User | Would other settings have forecast better? |
 | [STRATEGY_TESTING.md](STRATEGY_TESTING.md) | User | Trade a rule on past prices and see whether it beat chance |
 | [forecast/VOLATILITY.md](forecast/VOLATILITY.md) | User | How much price tends to move |
-| [forecast/REGIMES.md](forecast/REGIMES.md) | User | Trending / ranging / transition; HMM/BOCPD states |
+| [forecast/REGIMES.md](forecast/REGIMES.md) | User | Is the market calm or volatile now, and since when? |
 | [TIME_SERIES_DIAGNOSTICS.md](TIME_SERIES_DIAGNOSTICS.md) | User | Health checks for price history: extreme bars, volatility, cycles, random walks |
 | [forecast/UNCERTAINTY.md](forecast/UNCERTAINTY.md) | User | The range around a forecast, and past outcomes of trades |
 | [BARRIER_FUNCTIONS.md](BARRIER_FUNCTIONS.md) | User | Take-profit / stop-loss hit odds |

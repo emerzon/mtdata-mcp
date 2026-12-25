@@ -538,6 +538,7 @@ def _shape_analysis_info(
         out["timezone"] = payload.get("timezone")  # The hours in its rows need it.
     if payload.get("data_as_of") not in (None, "") and tool_name in {
         "forecast_volatility_estimate",
+        "regime_detect",
         "seasonality_detect",
         "volatility_term_structure",
     }:
@@ -1092,45 +1093,6 @@ def _compact_pattern_payload(payload: MutableMapping[str, Any]) -> None:
     )
 
 
-def _compact_regime_payload(payload: MutableMapping[str, Any]) -> None:
-    if payload.get("requested_target") in (None, "", "auto", payload.get("target")):
-        payload.pop("requested_target", None)
-    if payload.get("effective_target") == payload.get("target"):
-        payload.pop("effective_target", None)
-    if payload.get("signal_status") and payload.get("is_signal") is False:
-        payload.pop("is_signal", None)
-    if payload.get("usage") == "information_only":
-        payload.pop("usage", None)
-    calibration = payload.get("calibration")
-    compact_calibration = None
-    if isinstance(calibration, Mapping):
-        confidence = calibration.get("confidence")
-        if confidence not in (None, "", [], {}):
-            compact_calibration = {"confidence": confidence}
-    _drop_keys(
-        payload,
-        {
-            "analysis_window",
-            "assumed_closure_end",
-            "assumed_closure_seconds",
-            "assumed_closure_start",
-            "calibration",
-            "data_as_of_epoch",
-            "forming_candle_status",
-            "latest_bar_complete",
-        },
-    )
-    if compact_calibration:
-        payload["calibration"] = compact_calibration
-    current = payload.get("current_regime")
-    if isinstance(current, Mapping):
-        compact = dict(current)
-        for key in ("boundary_status", "persistence_status"):
-            if compact.get(key) == "not_estimated":
-                compact.pop(key, None)
-        payload["current_regime"] = compact
-
-
 def _compact_support_resistance(payload: MutableMapping[str, Any]) -> None:
     _drop_keys(payload, {"detail", "forming_candle_status", "latest_bar_complete", "price_precision"})
 
@@ -1604,8 +1566,6 @@ def _compact_analysis_token_payload(
         _compact_volatility_term_structure(payload)
     elif tool_name == "patterns_detect":
         _compact_pattern_payload(payload)
-    elif tool_name == "regime_detect":
-        _compact_regime_payload(payload)
     elif tool_name == "support_resistance_levels":
         _compact_support_resistance(payload)
     elif tool_name == "symbols_describe":

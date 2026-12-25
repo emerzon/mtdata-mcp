@@ -3,14 +3,14 @@
 **Audience:** User
 
 Builds on the [basic sample trade](SAMPLE-TRADE.md) (one barrier pair via
-`forecast_barrier_prob`) with **regime filters**, **tested forecast ranges**,
+`forecast_barrier_prob`) with a look at the **market regime**, **tested forecast ranges**,
 **HAR-RV volatility**, **a search for TP/SL levels**, and **disciplined
 risk/execution gates**. Modular by design: run each block, inspect the output,
 and only continue when your own thresholds (calibrated via backtests) say so.
 
 **Not financial advice.** Use a demo account for any execution steps. See [TRADING_SAFETY.md](TRADING_SAFETY.md).
 
-**Dense terms used below:** [BOCPD](GLOSSARY.md#change-point-detection-bocpd) · [HMM](GLOSSARY.md#hidden-markov-model-hmm) · [HAR-RV](GLOSSARY.md#har-rv-heterogeneous-autoregressive-realized-volatility) · [Conformal](GLOSSARY.md#conformal-intervals) · [Kelly](GLOSSARY.md#kelly-criterion) · [VaR](GLOSSARY.md#var-value-at-risk) · [Edge](GLOSSARY.md#edge)
+**Dense terms used below:** [Regime](GLOSSARY.md#regime) · [HAR-RV](GLOSSARY.md#har-rv-heterogeneous-autoregressive-realized-volatility) · [Conformal](GLOSSARY.md#conformal-intervals) · [Kelly](GLOSSARY.md#kelly-criterion) · [VaR](GLOSSARY.md#var-value-at-risk) · [Edge](GLOSSARY.md#edge)
 
 **Related:** [Sample trade](SAMPLE-TRADE.md) · [CLI](CLI.md) · [Barriers](BARRIER_FUNCTIONS.md) · [Regimes](forecast/REGIMES.md) · [Glossary](GLOSSARY.md)
 
@@ -32,30 +32,32 @@ and only continue when your own thresholds (calibrated via backtests) say so.
 
 ---
 
-## 1) Regime & Break Detection (Gatekeeper)
+## 1) Is the market calm or volatile?
 
-Detect structural breaks and label regimes so you avoid trading through hostile phases.
+Volatile phases need smaller positions and wider stops, and a change of volatility makes older plans wrong.
 
-1.1 BOCPD change‑points (returns)
+1.1 Now, compared with the last 500 bars
 
 ```bash
-mtdata-cli regime_detect EURUSD --timeframe H1 --fetch-limit 1500 --method bocpd --threshold 0.6 --lookback 24 --json
+mtdata-cli regime_detect EURUSD --timeframe H1 --json
 ```
 
-- Gate: if `transition_summary.max_transition_probability >= 0.6` → stand down or reduce size; retrain/recalibrate models.
+- `current_regime.label` is `calm`, `normal` or `volatile`. Reduce the size in a `volatile` market.
+- `trend.direction` is `none` unless the price went further than random steps do. It is no reason to trade by itself:
+  such trends went on in only half of the cases.
 
-1.2 HMM‑lite regimes (returns)
+1.2 The last change
 
 ```bash
-mtdata-cli regime_detect EURUSD --timeframe H1 --fetch-limit 1500 --method hmm --params "n_states=3" --lookback 300 --json
+mtdata-cli regime_detect EURUSD --timeframe H1 --method bocpd --json
 ```
 
-- Derive a simple regime tag: {trend‑lowvol, trend‑highvol, range} from `state` and `state_probabilities`.
-- Gate: trade only when regime in {trend‑lowvol, trend‑midvol}; reduce risk in range/highvol.
+- If `current_regime.since` is only a few dozen bars ago, check stops, targets and forecasts that you made before.
 
-Optional: MS‑AR(1) (statsmodels)
+Optional: calm and volatile phases, and how long they usually last
+
 ```bash
-mtdata-cli regime_detect EURUSD --timeframe H1 --fetch-limit 1500 --method ms_ar --params "n_states=2 order=1" --json
+mtdata-cli regime_detect EURUSD --timeframe H1 --method hmm --json
 ```
 
 ---
@@ -83,7 +85,7 @@ mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 300 --indicators "em
 ```
 
 - Context: price vs EMA(20/50), RSI near extremes, MACD momentum slope.
-- Gate: prefer longs if price > EMA(20)>EMA(50) and regime=trend.
+- Gate: prefer longs if price > EMA(20)>EMA(50).
 
 ---
 
@@ -191,19 +193,19 @@ above. See [Test a forecast method](forecast/BACKTESTING.md).
 ## 9) Trade Plans (Examples)
 
 Plan A – Breakout with pullback filter
-- Gates: regime in {trend}, cp_prob<0.6, price>EMA(20)>EMA(50), target not far outside the forecast range; assess the pivot separately.
+- Gates: no change of volatility in the last days, price>EMA(20)>EMA(50), target not far outside the forecast range; assess the pivot separately.
 - Targets: TP=0.40%, SL=0.80% (from optimizer); time stop at 12 bars.
 - Size: fixed-fraction entry-to-stop risk sized by `trade_risk_analyze`, within account caps; use HAR-RV and portfolio VaR as additional context.
 
-Plan B – Mean‑reversion in range regime (reduced size)
-- Gates: regime=range & low cp_prob; RSI>70 near R1 or <30 near S1.
+Plan B – Mean‑reversion in a range (reduced size)
+- Gates: `trend.direction` is `none`, the market is not `volatile`; RSI>70 near R1 or <30 near S1.
 - Smaller size; tighter SL and 0.20–0.30% TP. Inspect payoff-weighted results after costs, including no-hit outcomes; a positive TP-minus-SL probability difference alone is insufficient.
 
 ---
 
 ## 10) Monitoring & Drift Handling
 
-- Update BOCPD and HMM twice per session; stand down on cp spikes.
+- Ask `regime_detect` twice per session; reduce the size if the market has become `volatile`.
 - Refresh HAR‑RV daily (intraday M5 RV aggregation).
 - Re‑grid the barrier optimizer monthly. Forecast ranges adapt by themselves.
 - Track realized vs. forecast errors; trigger re‑training on degradation.
@@ -212,7 +214,7 @@ Plan B – Mean‑reversion in range regime (reduced size)
 
 ## TL;DR – Advanced Flow
 
-1) Filter: regime & cp_prob gates.
+1) Check whether the market is calm or volatile, and whether that has just changed.
 2) Calibrate risk with HAR‑RV; set budget.
 3) Denoise + quick TI context (EMA/RSI/MACD).
 4) Forecast with a tested range; compare your target with it.
@@ -228,6 +230,6 @@ Plan B – Mean‑reversion in range regime (reduced size)
 - [SAMPLE-TRADE.md](SAMPLE-TRADE.md) — Basic workflow (start here if new)
 - [FORECAST.md](FORECAST.md) — Forecasting methods guide
 - [BARRIER_FUNCTIONS.md](BARRIER_FUNCTIONS.md) — Barrier analytics reference
-- [forecast/REGIMES.md](forecast/REGIMES.md) — Regime detection details
+- [forecast/REGIMES.md](forecast/REGIMES.md) — Calm and volatile markets
 - [forecast/VOLATILITY.md](forecast/VOLATILITY.md) — Volatility estimation methods
 - [forecast/UNCERTAINTY.md](forecast/UNCERTAINTY.md) — The range around a forecast

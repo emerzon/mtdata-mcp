@@ -31,7 +31,6 @@ Files mirror `src/mtdata/` module structure with suffix indicating scope:
 | `test_report_*` | Report generation | 5 |
 | `test_data_*` | Data service | 2 |
 | `test_patterns_*` | Pattern detection | 9, and more in `tests/patterns/` |
-| `test_regime_*` | Regime detection | 13 |
 | `test_volatility_*` | Volatility | 5, and `tests/forecast/volatility/` |
 | `test_indicators_*` | Indicators | 3 |
 | `test_denoise_*` | Denoising | 3 |
@@ -47,6 +46,7 @@ Large modules use subdirectories for organization:
 |-----------|----------|---------------|
 | `tests/core/cli/` | The command line. `_program.py` runs the whole program in this process, from its entry point on, also with a batch from stdin | `test_cli_coverage.py` (6,006 lines) |
 | `tests/core/web_api/` | Routes of the Web API that call the real tools on a made-up broker (`_broker.py`) | made-up rows in `test_web_api_geometry.py` and others |
+| `tests/core/regime/` | `regime_detect` on markets whose volatility is known for every bar (`_market.py`). `market.ask("hmm", ...)` is a request, `market.until(bar)` the same market at an earlier time | `test_regime_core_coverage.py` (1,594 lines) and twelve more |
 | `tests/core/market_scan/` | `market_scan`, `symbols_top_markets` and `market_radar` on the made-up market of the candle tests (`_market.py`), with prices, quotes and spreads that a test sets | `test_symbols_market_scan_coverage.py` (2,866 lines) and `test_market_scan_completeness.py` |
 | `tests/core/series/` | Tools for the statistics of a series on markets with known effects. In `_market.py`, `trade(...)` gives a symbol a random walk, and a test adds a drift, a larger size or a wider spread at some time of the day. Checks that effects are found, and that none are invented | `tests/utils/test_temporal_pure.py` (1,414 lines), `test_labels_coverage.py` (1,056 lines) and nine more |
 | `tests/core/mcp_server/` | What an MCP client sends and gets. `_client.py` is a client in this process, connected to the server with all tools | |

@@ -43,6 +43,7 @@ _KNOWN_AS = {
     **dict.fromkeys(("ticker", "instrument", "pair"), ("symbol", "symbols")),
     **dict.fromkeys(("tf", "interval"), ("timeframe", "timeframes")),
     **dict.fromkeys(("bars", "count"), ("limit", "lookback")),
+    "fetch_limit": ("lookback",),
     "from": ("start",),
     "to": ("end",),
 }

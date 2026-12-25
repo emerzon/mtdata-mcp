@@ -295,8 +295,8 @@ pages. It is explicitly `null`, never silently omitted, when a bounded provider
 or cursor probe cannot determine the complete collection size.
 
 Public `limit` parameters cap the returned rows, including candles and ticks.
-Historical samples used only for analysis are named `lookback`, `fetch_limit`, or
-`window_bars` so generic paging controls cannot silently shrink an analytical window.
+Historical samples used only for analysis are named `lookback` or `window_bars`,
+so generic paging controls cannot silently shrink an analytical window.
 
 ```json
 {
@@ -483,7 +483,7 @@ non-nominal. `detail=full` places the basis and measured ages under
   research outputs: they expose `execution_blockers` when an input fails but do
   not publish the execution-sounding readiness boolean.
 
-Historical detection outputs from `patterns_detect`, `regime_detect`,
+Historical detection outputs from `patterns_detect`,
 `support_resistance_levels`, and `confluence_levels` disclose their repaint
 boundary with `input_bar_policy: closed_bars_only`,
 `latest_bar_complete: true`, and `forming_candle_status: excluded`. Level tools

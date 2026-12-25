@@ -10,12 +10,15 @@ from scipy.stats import norm, percentileofscore
 
 from ..forecast.volatility_models import fit_garch, garch_path, garch_scale
 
+# Not tuned. On 14 markets from M5 to D1, in earlier and in later years, the next 24 bars were volatile in 43 to 58% of the
+# cases after a volatile stretch and in 11 to 24% after a calm one. By chance, it would be a third.
 RECENT_BARS = 20
 EARLIER_BARS = 500
 FEWEST_RETURNS = 60
 FEWEST_GARCH_RETURNS = 100
 # With random signs, the returns of 14 markets from M5 to D1 reached this score in 3 to 6% of the windows of 160 bars.
 TREND_SCORE = 2.0
+LEVELS = ("calm", "normal", "volatile")
 
 
 class Level(NamedTuple):
@@ -27,7 +30,7 @@ class Level(NamedTuple):
     @property
     def name(self) -> str:
         """The lowest third is calm, the highest is volatile."""
-        return ("calm", "normal", "volatile")[min(2, int(3 * self.percentile / 100))]
+        return LEVELS[min(2, int(3 * self.percentile / 100))]
 
 
 class Trend(NamedTuple):

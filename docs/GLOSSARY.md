@@ -16,8 +16,8 @@ Jump straight to dense concepts that show up in tools and docs:
 
 | Concept | Plain idea | Jump |
 |---------|------------|------|
-| **BOCPD** | “Did the market just change regime?” (change-point prob) | [BOCPD](#change-point-detection-bocpd) |
-| **HMM / GMM / MS-AR / PELT** | Label or segment market “modes” | [HMM](#hidden-markov-model-hmm) · [GMM](#gaussian-mixture-gmm) · [MS-AR](#markov-switching-ar-ms-ar) · [PELT](#pelt-change-point-detection) |
+| **BOCPD** | “When did the volatility change last?” | [BOCPD](#change-point-detection-bocpd) |
+| **HMM / GMM / MS-AR / PELT** | Tell calm from volatile phases | [HMM](#hidden-markov-model-hmm) · [GMM](#gaussian-mixture-gmm) · [MS-AR](#markov-switching-ar-ms-ar) · [PELT](#pelt-change-point-detection) |
 | **Kelly** | How large a bet maximizes long-run growth (often use a fraction) | [Kelly](#kelly-criterion) |
 | **Edge / EV** | Win-rate advantage vs dollar expectation | [Edge](#edge) · [EV](#ev-expected-value) |
 | **VaR / CVaR** | Statistical loss thresholds for open risk | [VaR](#var-value-at-risk) · [CVaR](#cvar-conditional-var--expected-shortfall) |
@@ -244,89 +244,81 @@ mtdata-cli forecast_conformal_intervals EURUSD --timeframe H1 --method theta --h
 ## Regime Detection
 
 ### Regime
-The current "behavior mode" of the market. Different regimes require different strategies.
+A phase of the market with its own behavior. The kind of phase that lasts, and that a tool can recognize, is the size of
+the moves: a market is calm, normal or volatile for a while.
 
-**Common regimes:**
-| Regime | Characteristics | Strategy Implication |
-|--------|-----------------|---------------------|
-| **Low Volatility / Ranging** | Price oscillates in a narrow band | Mean reversion works well |
-| **Trending** | Price moves directionally | Trend-following works well |
-| **High Volatility / Crisis** | Large, unpredictable swings | Reduce position sizes |
+| Regime | What it looks like | What it means for you |
+|--------|--------------------|-----------------------|
+| **Calm** | Small moves | A stop can be closer |
+| **Volatile** | Large moves, in both directions | Trade smaller and set stops wider |
+
+Whether prices rise or fall is no such phase: on past prices, a trend went on about as often as it ended.
+
+**In mtdata:** `regime_detect`. See [forecast/REGIMES.md](forecast/REGIMES.md).
 
 ### Hidden Markov Model (HMM)
-Assumes the market flips between a few **hidden states** you never observe directly. The implementation fits the selected one-dimensional target (returns by default, or price), then infers each state's mean, volatility, and transition probabilities.
+Assumes that the market switches between a few **hidden states** that you never see directly, and that each state lasts for
+a while. From the returns, the model estimates how volatile each state is, how long it usually lasts, and which one is
+likely now.
 
-**Friendly picture:** Like labeling weather as Calm / Stormy without a perfect sensor — you only see rain intensity, and the model estimates the label.
-
-In `regime_detect`, `hmm` is a **Gaussian HMM**. Prefer [filtered inference](#filtered-vs-smoothed-inference) for live use; smoothed is retrospective. **`gmm` is not an HMM** (no transitions).
-
-**Output:** State IDs (0, 1, …), probabilities, and per-state σ / μ — you name the states by reading those stats (the model will not say “bull”).
+**Friendly picture:** Like telling calm from stormy weather by the waves alone.
 
 **Example:**
 ```bash
-mtdata-cli regime_detect EURUSD --timeframe H1 --method hmm --params "n_states=2"
+mtdata-cli regime_detect EURUSD --timeframe H1 --method hmm
 ```
 
-**Interpretation:**
-- State 0: Low volatility (σ = 0.0003) → quiet / ranging
-- State 1: High volatility (σ = 0.0008) → active / stressed
+The answer names the present phase (`calm` or `volatile`), since when it lasts, and whether phases last at all in these
+bars. The direction of the price is not part of it.
 
-**In mtdata:** `regime_detect --method hmm`; barrier sim `hmm_mc`. See [forecast/REGIMES.md](forecast/REGIMES.md).
+**In mtdata:** `regime_detect --method hmm`; barrier sim `hmm_mc`. See [forecast/REGIMES.md](forecast/REGIMES.md#since-when).
 
 ### Change-Point Detection (BOCPD)
-**Bayesian Online Change-Point Detection** answers a simpler question than HMM: *“Did the market’s statistical behavior just change?”* — not *“which named regime are we in?”*
+**Bayesian Online Change-Point Detection** answers a simpler question than an HMM: *“When did the volatility change last?”*
+It goes through the bars one by one and keeps track of where the present stretch most likely began.
 
-Think of it as a smoke alarm for structure: it raises a **transition probability** (0–1) that the recent bars no longer match the recent past (mean/vol shifts, breaks). High probability → stand down, shrink size, or retrain — not “buy” or “sell” by itself.
-
-**Output (typical):** `latest_transition_probability`, `transition_summary.max_transition_probability`, change-point counts, and (at full detail) a series of probabilities.
-
-**When to use:**
-- Gate trades after a suspected breakout or news shock
-- Invalidate stale forecasts when the series “feels different”
-- Cross-check with PELT or HMM labels
+A lasting change shows some 15 to 35 bars after it happened. A single extreme bar is no change. A recent change is a
+reason to check stops and forecasts, but no signal to buy or to sell.
 
 **Example:**
 ```bash
-mtdata-cli regime_detect EURUSD --timeframe H1 --method bocpd --threshold 0.5
+mtdata-cli regime_detect EURUSD --timeframe H1 --method bocpd
 ```
 
-Omit `--threshold` when you want automatic asset/timeframe calibration; a fixed number (including `0.5`) is treated as fixed.
-
-**In mtdata:** `regime_detect --method bocpd`. Deep dive: [forecast/REGIMES.md](forecast/REGIMES.md).
+**In mtdata:** `regime_detect --method bocpd`. See [forecast/REGIMES.md](forecast/REGIMES.md#did-it-just-change).
 
 ### PELT (change-point detection)
-**Pruned Exact Linear Time** segments a series at structural breaks (from the `ruptures` library). Unlike BOCPD’s online “probability right now,” PELT is often used to **cut history into regimes** for retrospective analysis.
-
-**When to use:** Segment history before fitting forecasts; confirm breaks BOCPD flagged.
+**Pruned Exact Linear Time** looks for the same changes as BOCPD, but with all bars at once. It cuts the history where the
+stretches between the cuts fit best (with the library `ruptures`). Use it to divide history into stretches of similar
+volatility.
 
 **Example:**
 ```bash
-mtdata-cli regime_detect EURUSD --timeframe H1 --method pelt --params "model=rbf penalty=auto min_size=5"
+mtdata-cli regime_detect EURUSD --timeframe H1 --method pelt
 ```
 
 **In mtdata:** `regime_detect --method pelt`. See [forecast/REGIMES.md](forecast/REGIMES.md).
 
 ### Markov-Switching AR (MS-AR)
-Combines **regime switches** with an **autoregressive** model: each state has its own AR dynamics (how past returns map to the next bar), not only a mean/vol label.
-
-**When to use:** When autocorrelation as well as volatility changes by regime; research-style workflows.
+Like an HMM, but in each state the returns also follow the previous ones in their own way (an *autoregressive* model). It is
+slower and rarely says more.
 
 **Example:**
 ```bash
-mtdata-cli regime_detect EURUSD --timeframe H1 --method ms_ar --params "n_states=2 order=1"
+mtdata-cli regime_detect EURUSD --timeframe H1 --method ms_ar
 ```
 
-**In mtdata:** `regime_detect --method ms_ar`. Defaults to filtered inference (live-oriented); `inference=smoothed` is retrospective.
+**In mtdata:** `regime_detect --method ms_ar`.
 
 ### Gaussian Mixture (GMM)
-Soft clustering of the selected one-dimensional target (returns by default, or price) into Gaussian components **without** a Markov transition matrix. Volatility is each component's fitted sigma; it is not a separate input feature. Bars are assigned by similarity to the components, not by “how long we stay in a state.”
-
-**Do not** read GMM output as an HMM filter — no persistence model is assumed.
+Tells calm from volatile bars **without** looking at their order. An HMM knows that a calm bar is usually followed by
+another one; a mixture does not.
 
 **In mtdata:** `regime_detect --method gmm`.
 
 ### Clustering (regimes)
-Distance-based grouping (e.g. K-means style) on return/volatility features. Descriptive exploration when parametric HMM/MS-AR fits are unstable.
+Groups windows of 20 bars that look alike, by features such as the size of their moves. The groups are named by their
+volatility.
 
 **In mtdata:** `regime_detect --method clustering`.
 

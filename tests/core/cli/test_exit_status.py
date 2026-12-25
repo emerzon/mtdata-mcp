@@ -46,7 +46,7 @@ WRONG_REQUESTS = """
     invalid_offset invalid_ohlcv_selector invalid_parameter invalid_pending_expiration invalid_pending_price
     invalid_price invalid_proposed_trade_volume invalid_request invalid_search_space invalid_sizing_method
     invalid_sl_for_direction invalid_stop_limit_price invalid_stop_loss invalid_stops invalid_symbol
-    invalid_take_profit invalid_target invalid_ticket invalid_timeframe invalid_tp_for_direction
+    invalid_take_profit invalid_ticket invalid_timeframe invalid_tp_for_direction
     invalid_trade_candidate invalid_transform invalid_trend invalid_valuation_date invalid_venue
     invalid_volatility_method invalid_volatility_proxy invalid_volume market_snapshot_invalid_horizon
     market_ticker_invalid_price_field missing_forecast_parameter missing_stop_loss news_symbol_required

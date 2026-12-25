@@ -84,7 +84,7 @@ def report_generate(
               timeframe, methods, context_limit/context_tail, backtest_steps/backtest_spacing,
               barrier_method/search_profile/grid_style/TP-SL grid keys, patterns_mode/patterns_limit,
               extra_timeframes/pivot_timeframes, and advanced regime keys
-              (regime_limit, regime_lookback, cp_threshold, hmm_states).
+              (regime_lookback, hmm_states).
     - denoise: pass-through to candles, forecast, backtest, and volatility.
     - max_runtime: cooperative wall-clock budget in seconds. Static section
       estimates are advisory and do not omit work; new sub-tools stop after the

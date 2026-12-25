@@ -733,6 +733,20 @@ def resolve_denoise_base_col(
     return base_col
 
 
+class DenoiseFailed(ValueError):
+    """The filter left the closes as they were."""
+
+
+def filtered_closes(df: pd.DataFrame, spec: Dict[str, Any]) -> Tuple[pd.Series, List[str]]:
+    """The closes after a filter, and the warnings of the filter. Raises if the closes would be the raw ones."""
+    column = resolve_denoise_base_col(df, spec, base_col="close")
+    application = df.attrs.get("denoise_last_application") or {}
+    notes = consume_denoise_warnings(df)
+    if column not in application.get("added_columns", ()) and "close" not in application.get("overwrote_columns", ()):
+        raise DenoiseFailed(notes[-1] if notes else "The filter was applied to other columns, but not to close.")
+    return df[column], notes
+
+
 def _denoise_base_defaults(default_when: str = "pre_ti") -> Dict[str, Any]:
     """Get base defaults for denoise spec."""
     base = deepcopy(_DENOISE_BASE_DEFAULTS)

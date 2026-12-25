@@ -227,7 +227,7 @@ def test_default_toon_parse_errors_use_structured_stdout_envelope(
             "regime_detect",
             "unrecognized arguments: --limit 100",
             ["mtdata-cli", "regime_detect", "--limit", "100"],
-            "Use --fetch-limit",
+            "Use --lookback",
         ),
         (
             "trade_risk_analyze",
@@ -1777,21 +1777,21 @@ class TestResolveParamKwargs:
             None,
             cmd_name="causal_discover_signals",
         )
-        regime_fetch_limit_kwargs, _ = _resolve_param_kwargs(
-            {"name": "fetch_limit", "type": int, "required": False, "default": 100},
+        regime_lookback_kwargs, _ = _resolve_param_kwargs(
+            {"name": "lookback", "type": int, "required": False, "default": None},
             None,
             cmd_name="regime_detect",
         )
 
         assert "Price transform" in transform_kwargs["help"]
         assert transform_kwargs["help"] != "transform parameter"
-        assert "Minimum bars a detected regime must span" in min_regime_kwargs["help"]
+        assert "Bars that a new phase must last before it counts" in min_regime_kwargs["help"]
         assert min_regime_kwargs["help"] != "min_regime_bars parameter"
         assert "Max correlation pair rows" in correlation_limit_kwargs["help"]
         assert "Historical bars per symbol" in correlation_window_kwargs["help"]
         assert causal_limit_kwargs["help"] == "Max causal link rows to return."
         assert "Historical bars per symbol" in causal_window_kwargs["help"]
-        assert "max_regimes" in regime_fetch_limit_kwargs["help"]
+        assert "500 from H1 to H4" in regime_lookback_kwargs["help"]
 
     def test_stationarity_trend_help_describes_adf_deterministic_term(self):
         kwargs, _ = _resolve_param_kwargs(

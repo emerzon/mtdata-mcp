@@ -42,8 +42,9 @@ def test_the_loader_can_stop_after_the_first_bars(bars):
 def test_a_regime_is_the_present_one(bars):
     answer = regime_detect(symbol="EURUSD", timeframe="H1", start=START, json=True, detail="full")
     assert answer["success"], answer
-    assert answer["analysis_window"]["effective_start"] == "2026-10-01T00:00Z"
-    assert answer["analysis_window"]["effective_end"] == "2026-12-22T14:00Z"
+    assert answer["trend"]["bars"] == answer["analysis_window"]["bars"] == len(fetch_history_frame("EURUSD", "H1", 5, start=START)) - 1
+    # The first return is that of the second bar.
+    assert (answer["analysis_window"]["start"], answer["analysis_window"]["end"]) == ("2026-10-01T01:00Z", "2026-12-22T14:00Z")
 
 
 def test_labels_reach_the_newest_bars(bars):

@@ -557,34 +557,10 @@ SCHEMA_CONTRACT_CASES = [
         {"symbol": "EURUSD", "engine": "native"},
     ),
     (
-        "regime-threshold-method",
+        "regime-fewest-bars",
         "regime_detect",
-        {"symbol": "EURUSD", "method": "bocpd", "threshold": 0.5},
-        {"symbol": "EURUSD", "threshold": 0.5},
-    ),
-    (
-        "regime-threshold-bounds",
-        "regime_detect",
-        {"symbol": "EURUSD", "method": "bocpd", "threshold": 1.0},
-        {"symbol": "EURUSD", "method": "bocpd", "threshold": 1.1},
-    ),
-    (
-        "regime-default-history-minimum",
-        "regime_detect",
-        {"symbol": "EURUSD", "fetch_limit": 20},
-        {"symbol": "EURUSD", "fetch_limit": 19},
-    ),
-    (
-        "regime-non-rule-history-minimum",
-        "regime_detect",
-        {"symbol": "EURUSD", "method": "bocpd", "fetch_limit": 10},
-        {"symbol": "EURUSD", "method": "bocpd", "fetch_limit": 9},
-    ),
-    (
-        "regime-price-target",
-        "regime_detect",
-        {"symbol": "EURUSD", "target": "price"},
-        {"symbol": "EURUSD", "method": "hmm", "target": "price"},
+        {"symbol": "EURUSD", "lookback": 20},
+        {"symbol": "EURUSD", "lookback": 19},
     ),
     (
         "temporal-timeframe-group",

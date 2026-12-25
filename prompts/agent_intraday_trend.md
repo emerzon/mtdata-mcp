@@ -64,8 +64,10 @@ At boot, reconnect, broker-day change, or contract/ownership uncertainty:
    - M5: `ema(20),rsi(14),atr(14),mfi(14)`.
 5. Map M15 support/resistance zones, H1/D1 pivots where session-relevant, and
    volume-profile value when reliable data are available.
-6. Run `regime_detect(method="rule_based")` on H1 or M15. Escalate to HMM or a
-   change-point method only if ambiguity can change permission.
+6. Run `regime_detect` on H1 or M15. `current_regime.label` says how volatile the
+   market is now, which decides size and distances. `trend.direction` says whether
+   the price went further than chance, but such trends went on in only half of
+   the cases, so it gives no permission by itself.
 7. Run `strategy_backtest` with `strategy="ema_cross"`, `timeframe="M15"`, at
    least 2000 bars, and its default costs. Apply the shared
    minimum sample, net return, profit factor, and metric gates.
@@ -109,8 +111,8 @@ Require all:
 - H1/H4 structure is aligned or at least not strongly opposed.
 - M5 retests the broken zone without a completed close back through the
   invalidation side, then prints a completed continuation trigger.
-- Regime and volatility permit expansion; the breakout is not directly into
-  the next opposing zone.
+- The present volatility leaves room for the target; the breakout is not
+  directly into the next opposing zone.
 
 ### Trend Pullback
 
@@ -176,7 +178,7 @@ rolling validation. Neither can create a setup.
   event risk enters the blackout, the order becomes stale, or the target room
   disappears.
 - Exit on structural invalidation. Reduce or close when M5/M15 follow-through
-  fails, regime changes, or costs make the remaining reward uneconomic.
+  fails, the volatility changes, or costs make the remaining reward uneconomic.
 - A trade that makes no meaningful progress within 6 completed M15 bars must be
   closed or explicitly revalidated; it cannot silently become a swing.
 - Flat the profile before the broker session close unless the symbol is truly
@@ -187,7 +189,7 @@ rolling validation. Neither can create a setup.
 
 ```text
 STATE: <state> | SYMBOL: <symbol> | MAGIC: <magic>
-REGIME: <H4/H1/M15 classification> | SETUP: <breakout_retest, trend_pullback, or none>
+REGIME: <calm, normal, or volatile on H1/M15> | SETUP: <breakout_retest, trend_pullback, or none>
 RISK: <entry risk, shared symbol risk, account risk, daily loss>
 ACTION: <tool action or observe>
 VERIFICATION: <confirmed broker state or not applicable>

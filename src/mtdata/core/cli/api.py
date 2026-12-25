@@ -231,9 +231,14 @@ _CLI_NEAR_MISS_REMEDIATIONS: Dict[tuple[str, str], str] = {
         "family, and --whitelist to filter candlestick detector names."
     ),
     ("regime_detect", "--limit"): (
-        "regime_detect does not take --limit. Use --fetch-limit for bars fetched "
-        "or the model-fit window, and --lookback for the summary window."
+        "regime_detect does not take --limit. Use --lookback for the number of bars, and --max-regimes for the number of "
+        "earlier regimes to list."
     ),
+    ("regime_detect", "--threshold"): (
+        "--threshold is gone. bocpd judges a change by all bars since then, not by the newest one alone, so leave this "
+        "option out."
+    ),
+    ("regime_detect", "--target"): "--target is gone. All methods look at returns, so leave this option out.",
     ("trade_risk_analyze", "--volume"): (
         "trade_risk_analyze computes suggested_volume from --sizing and --stop-loss. "
         "Use trade_place --volume to preview a specific lot size."

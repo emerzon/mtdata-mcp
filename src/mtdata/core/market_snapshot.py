@@ -617,35 +617,7 @@ def _snapshot_summary_payload(sections: Dict[str, Any]) -> Dict[str, Any]:  # no
         if isinstance(rows, list) and rows:
             out["patterns"] = rows
     if isinstance(regime, dict):
-        compact_regime = {
-            key: regime[key]
-            for key in ("current_regime", "regime", "label", "probabilities", "confidence")
-            if key in regime
-        }
-        current = regime.get("current_regime")
-        if isinstance(current, dict):
-            for key in (
-                "label",
-                "state_label_canonical",
-                "window_bias",
-                "trend_strength",
-                "regime_confidence",
-            ):
-                if current.get(key) not in (None, ""):
-                    compact_regime.setdefault(key, current[key])
-        regime_summary = regime.get("summary")
-        if isinstance(regime_summary, dict):
-            for source_key, output_key in (
-                ("last_state", "state"),
-                ("state_shares", "state_shares"),
-            ):
-                if regime_summary.get(source_key) is not None:
-                    compact_regime[output_key] = regime_summary[source_key]
-        reliability = regime.get("reliability")
-        if isinstance(reliability, dict):
-            for key in ("reliability_label", "confidence"):
-                if reliability.get(key) is not None:
-                    compact_regime[key] = reliability[key]
+        compact_regime = {key: regime[key] for key in ("current_regime", "states_last") if key in regime}
         if compact_regime:
             out["regime"] = compact_regime
     if isinstance(forecast, dict):
@@ -781,7 +753,7 @@ def market_snapshot(
     - levels: support/resistance with that tool's defaults, from completed
       bars (``input_bar_policy=closed_bars_only``)
     - patterns: candlestick mode only, detail=compact, lookback=3, top_k=3
-    - regime (opt-in): HMM only, detail=compact (labeled current regime)
+    - regime (opt-in): HMM only, detail=compact (calm or busy phase, and since when)
     - forecast (opt-in): the default method, detail=standard; ``horizon`` applies here only
 
     Top-level ``detail`` mainly shapes the assembled snapshot envelope: compact

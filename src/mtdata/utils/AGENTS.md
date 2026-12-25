@@ -21,7 +21,6 @@ Shared numerical and formatting helpers imported by `core/`, `forecast/`, `patte
 | `mt5_enums.py` | — | MT5 enum definitions |
 | `barriers.py` | — | Barrier calculation helpers |
 | `market_metadata.py` | — | Market metadata helpers |
-| `regime_heuristics.py` | — | Regime detection helpers |
 | `symbol.py` | — | Symbol normalization/lookup |
 | `ohlcv.py` | — | Cleaning of bars, and the one choice between traded and tick volume |
 | `utils.py` | — | General-purpose helpers, and the one reader of dates: "Dec 4" and "last week" are whole periods, "2 days ago" is a moment |

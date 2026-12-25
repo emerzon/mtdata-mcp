@@ -16,7 +16,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `denoise.py` | — | Denoising catalog tools |
 | `trading/` | — | Trading tool entry points |
 | `patterns.py` | 134 | Pattern detection tools |
-| `regime/` | — | Regime detection: `api.py` (MCP entry), `detect.py` (method bodies), `summarize.py`, `payload.py`, `smoothing.py` |
+| `regime/` | — | `regime_detect`: `api.py` (the tool, and which bars it reads), `settings.py` (what each method may be told, default histories), `answers.py` (what each method says). The measures are in `analytics/market_state.py`, `volatility_phases.py` and `volatility_changes.py` |
 | `temporal.py` | 483 | Compares hours, sessions, weekdays and months. The statistics are in `analytics/time_groups.py` |
 | `causal/` | — | Causal analysis tools (discover, correlation, cross, cointegration) |
 | `calendar.py` | — | Provider-agnostic economic/earnings calendar |

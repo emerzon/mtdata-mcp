@@ -57,9 +57,11 @@ At boot, reconnect, broker-day change, or contract/ownership ambiguity:
 4. Map the M15 range with `support_resistance_levels` (`touches`, `status`,
    `crossings`) and volume-profile POC/VAH/VAL when the volume source is usable.
    The map shows where price turned, not that it will turn there again.
-5. Run `regime_detect(method="rule_based")` on M15. If raw structure and the
-   rule-based result disagree, use HMM or a change-point method to decide
-   whether to block; do not average the labels into confidence.
+5. Run `regime_detect` on M15. Block if `trend.direction` is `up` or `down`,
+   because the price then went further than random steps do. `none` is the usual
+   answer and does not mean that price turns at a boundary. If
+   `current_regime.label` is `volatile`, trade smaller, because noise reaches
+   stops sooner.
 6. Run `outliers_detect` if an apparent boundary is based on a shock bar.
 7. Use `stationarity_test(target="log_price")` only as secondary research.
    Mixed or non-stationary price evidence weakens the range but stationary
@@ -172,7 +174,7 @@ Do not immediately fade the first break back toward the old range.
 
 ```text
 STATE: <state> | SYMBOL: <symbol> | MAGIC: <magic>
-REGIME: <H1/M15 classification> | RANGE: <bounds, width, and validity>
+REGIME: <calm, normal, or volatile on M15, and trend.direction> | RANGE: <bounds, width, and validity>
 SETUP: <boundary_rejection, sweep_reclaim, or none>
 RISK: <entry risk, shared symbol risk, account risk, daily loss>
 ACTION: <tool action or observe>

@@ -981,49 +981,6 @@ def _patch_patterns_detect_schema(schema: Dict[str, Any]) -> None:
     )
 
 
-def _patch_regime_detect_schema(schema: Dict[str, Any]) -> None:
-    params, _required = _schema_params(schema)
-    fetch_limit = params.get("fetch_limit")
-    if isinstance(fetch_limit, dict):
-        fetch_limit["minimum"] = 10
-    min_regime_bars = params.get("min_regime_bars")
-    if isinstance(min_regime_bars, dict):
-        min_regime_bars["minimum"] = 1
-    threshold = params.get("threshold")
-    if isinstance(threshold, dict):
-        threshold.update({"minimum": 0.0, "maximum": 1.0})
-    _append_schema_rules(
-        schema,
-        {
-            "if": _explicit_value("target", "price"),
-            "then": {"properties": {"method": {"const": "rule_based"}}},
-        },
-        {
-            "if": {"required": ["threshold"]},
-            "then": {
-                "required": ["method"],
-                "properties": {
-                    "method": {"enum": ["bocpd", "all"]}
-                }
-            },
-        },
-        {
-            "if": {
-                "anyOf": [
-                    {"not": {"required": ["method"]}},
-                    _explicit_enum("method", ("rule_based", "all")),
-                ]
-            },
-            "then": {
-                "properties": {
-                    "fetch_limit": {"minimum": 20},
-                    "lookback": {"minimum": 20},
-                }
-            },
-        },
-    )
-
-
 def _patch_temporal_analyze_schema(schema: Dict[str, Any]) -> None:
     params, _required = _schema_params(schema)
     min_bars = params.get("min_bars")
@@ -1399,7 +1356,6 @@ _TOOL_SCHEMA_PATCHERS: Dict[str, tuple[_SchemaPatcher, ...]] = {
     "options_barrier_price": (_patch_options_barrier_price_schema,),
     "patterns_detect": (_patch_patterns_detect_schema,),
     "pivot_compute_points": (_patch_pivot_compute_points_schema,),
-    "regime_detect": (_patch_regime_detect_schema,),
     "report_generate": (_patch_report_generate_schema,),
     "screener": (_patch_screener_schema,),
     "stationarity_test": (_patch_stationarity_schema,),

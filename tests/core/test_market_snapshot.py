@@ -719,7 +719,7 @@ def test_market_snapshot_compact_defaults_to_lean_snapshot(monkeypatch):
 def test_market_snapshot_compact_keeps_requested_regime_and_forecast(monkeypatch):
     def fake_call_section(name, symbol, timeframe, horizon, detail):
         if name == "regime":
-            return {"success": True, "current_regime": "trend_up", "confidence": 0.8}
+            return {"success": True, "current_regime": {"label": "calm"}, "states_last": True, "note": "..."}
         if name == "forecast":
             return {
                 "success": True,
@@ -738,10 +738,7 @@ def test_market_snapshot_compact_keeps_requested_regime_and_forecast(monkeypatch
         symbol="EURUSD", sections="regime,forecast", detail="compact"
     )
 
-    assert result["snapshot"]["regime"] == {
-        "current_regime": "trend_up",
-        "confidence": 0.8,
-    }
+    assert result["snapshot"]["regime"] == {"current_regime": {"label": "calm"}, "states_last": True}
     assert result["snapshot"]["forecast"] == {
         "method": "theta",
         "forecast": [1.1, 1.2],
@@ -749,50 +746,6 @@ def test_market_snapshot_compact_keeps_requested_regime_and_forecast(monkeypatch
         "trust_level": "degraded",
         "trust_blockers": ["prediction_interval_unavailable"],
         "calendar_treatment": "continuous",
-    }
-
-
-def test_market_snapshot_compact_projects_hmm_regime_fields(monkeypatch):
-    def fake_call_section(name, symbol, timeframe, horizon, detail):
-        assert name == "regime"
-        return {
-            "success": True,
-            "method": "hmm",
-            "current_regime": {
-                "label": "bullish_steady",
-                "state_label_canonical": "bullish",
-                "regime_confidence": 0.81,
-            },
-            "summary": {
-                "last_state": 2,
-                "state_shares": {"0": 0.25, "2": 0.75},
-            },
-            "reliability": {
-                "reliability_label": "medium",
-                "confidence": 0.72,
-            },
-        }
-
-    monkeypatch.setattr(snapshot_mod, "_call_section", fake_call_section)
-
-    result = _raw_market_snapshot(
-        symbol="EURUSD", sections="regime", detail="compact"
-    )
-
-    assert result["sections_summarized"] == ["regime"]
-    assert result["snapshot"]["regime"] == {
-        "current_regime": {
-            "label": "bullish_steady",
-            "state_label_canonical": "bullish",
-            "regime_confidence": 0.81,
-        },
-        "label": "bullish_steady",
-        "state_label_canonical": "bullish",
-        "regime_confidence": 0.81,
-        "state": 2,
-        "state_shares": {"0": 0.25, "2": 0.75},
-        "reliability_label": "medium",
-        "confidence": 0.72,
     }
 
 

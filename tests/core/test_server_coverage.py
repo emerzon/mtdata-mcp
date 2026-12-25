@@ -1107,18 +1107,16 @@ class TestMcpToolSchemas:
         assert "enum" in props["timeframe"]
         assert props["method"]["type"] == "string"
         assert props["method"]["enum"] == [
-            "bocpd",
-            "pelt",
+            "rule_based",
             "hmm",
             "gmm",
             "ms_ar",
             "clustering",
             "garch",
-            "rule_based",
+            "bocpd",
+            "pelt",
             "all",
         ]
-        assert props["target"]["type"] == "string"
-        assert props["target"]["enum"] == ["return", "price", "auto"]
         assert props["detail"]["type"] == "string"
         assert "compact" in props["detail"]["enum"]
         assert props["json"]["type"] == "boolean"

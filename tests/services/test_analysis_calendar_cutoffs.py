@@ -4,14 +4,13 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import pytest
 
-from mtdata.core.regime.api import _fetch_history as regime_history
 from mtdata.forecast.common import fetch_history as forecast_history
 from mtdata.forecast.volatility import fetch_history_frame as volatility_history
 from mtdata.services.data_service import candles, query
 from mtdata.utils.time import bar_close_epoch
 
 
-@pytest.mark.parametrize("fetch", [forecast_history, volatility_history, regime_history])
+@pytest.mark.parametrize("fetch", [forecast_history, volatility_history])
 @pytest.mark.parametrize("timeframe,opens,date", [
     ("W1", ["2026-08-15T21:00Z", "2026-08-22T21:00Z", "2026-08-29T21:00Z"], "2026-08-24"),
     ("MN1", ["2026-06-30T21:00Z", "2026-07-31T21:00Z", "2026-08-31T21:00Z"], "2026-08-01"),

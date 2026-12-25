@@ -217,7 +217,6 @@ PARAM_HINTS = {
     "adapter": "Optional forecast adapter-family filter, such as statsforecast or sktime.",
     "transform": "Preprocessing transform applied before analysis, such as log_return, pct, diff, level, or log_level depending on the tool.",
     "min_overlap": "Minimum overlapping transformed samples required for each pair before a pairwise statistic is calculated.",
-    "min_regime_bars": "Minimum bars a detected regime must span; shorter runs are merged to reduce noisy state flicker.",
     "library": "Forecast library/group (e.g. native, statsforecast, sktime).",
     "horizon": (
         "Forecast horizon in bars, counted from the open of the current forming bar unless as_of or a historical range "
@@ -313,7 +312,6 @@ PARAM_HINTS = {
     "max_tick_window_days": "Maximum raw-tick lookback window in days for volume profile.",
     "max_ticks": "Maximum raw ticks fetched for volume profile.",
     "max_m1_bars": "Maximum M1 bars fetched when using M1-bar volume-profile approximation.",
-    "max_regimes": "Maximum regime summary rows to return in compact output.",
     "core_only": "Return only methods implemented by the core package.",
 }
 

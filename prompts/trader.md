@@ -342,7 +342,7 @@ Priority:
 1. Execution safety, exposure, spread, and live account context
 2. Raw price structure
 3. Core indicator pack
-4. Regime and change-point context
+4. Volatility regime, for size and distances only
 5. Forecast and barrier quality
 6. Patterns
 7. Optional depth/news/fundamental context
@@ -461,14 +461,15 @@ Patterns describe the chart. They are no evidence for a direction and no reason 
 
 ### Regime
 Use `regime_detect` before new risk and before major scale-ins:
-- `method="hmm", detail="compact"` on `PRIMARY_TF` for current regime state
-- `method="bocpd", detail="summary"` on `PRIMARY_TF` for recent change-point risk
-- if size is above baseline, the trade is countertrend, or reversal risk is elevated, also check regime on `HIGHER_TF`
+- without a method on `PRIMARY_TF`: `current_regime.label` is `calm`, `normal` or `volatile`, compared with the last 500 bars
+- `method="bocpd", detail="summary"` on `PRIMARY_TF`: `current_regime.since` is the last lasting change of the volatility. It shows some 15 to 35 bars after it happened
+- if size is above baseline, also check `HIGHER_TF`
 
-Treat regime as context:
-- supportive regime increases conviction
-- adverse or freshly unstable regime reduces size and increases caution
-- regime alone does not override obvious live structure or hard execution constraints
+The answer is about the size of moves, not about their direction:
+- `volatile`, or a change within the last 50 bars: smaller size, wider stops, and a new look at plans that were made before
+- `calm` or `normal`: normal size, never a larger one
+- `trend.direction` raises no conviction. On past prices, such trends went on in half of the cases
+- it does not override live structure or hard execution constraints
 
 ### Forecast
 Do not blindly assume one forecast method is available or best.

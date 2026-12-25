@@ -12,7 +12,8 @@ from mtdata.core.regime import api
 from mtdata.shared.constants import TIMEFRAME_SECONDS
 
 LAST_OPEN = 1_766_400_000  # Monday, 2025-12-22 10:40 UTC, rounded down to the grid of each timeframe
-STATISTICAL = ("hmm", "gmm", "ms_ar", "clustering", "garch", "bocpd", "pelt")
+PHASED = ("hmm", "gmm", "ms_ar", "clustering")
+STATISTICAL = (*PHASED, "garch", "bocpd", "pelt")
 
 
 def steps(*parts: tuple[int, float]) -> np.ndarray:
@@ -36,16 +37,19 @@ class Market:
         self.frame = pd.DataFrame({"time": self.times.astype(float), "close": closes})
         for column in ("open", "high", "low"):
             self.frame[column] = closes
-        self.requests: list[dict] = []
+        self.attributes: dict = {}
+        self.loaded: list[int] = []
 
-    def fetch(self, symbol, timeframe, need, as_of=None, *, start=None, end=None, **_options) -> pd.DataFrame:
+    def fetch(self, _symbol, _timeframe, count, *, start=None, end=None, **_options) -> pd.DataFrame:
         """Stand in for the loader: the newest bars before the end, or with a start all bars of the period."""
-        self.requests.append({"need": need, "start": start, "end": end})
         rows = self.frame
         if end:
             rows = rows[rows["time"] + self.seconds <= pd.Timestamp(end).timestamp()]
-        rows = rows[rows["time"] >= pd.Timestamp(start).timestamp()] if start else rows.iloc[-need:]
-        return rows.reset_index(drop=True)
+        rows = rows[rows["time"] >= pd.Timestamp(start).timestamp()] if start else rows.iloc[-count:]
+        self.loaded.append(len(rows))
+        rows = rows.reset_index(drop=True)
+        rows.attrs.update(self.attributes)
+        return rows
 
     def opened(self, bar: int) -> str:
         """When the bar of this return opened, as requests and answers write it. The newest one is -1."""
@@ -57,13 +61,16 @@ class Market:
         earlier.frame = self.frame.iloc[:bar + 2 if bar >= 0 else len(self.frame) + bar + 1]
         return earlier
 
-    def ask(self, method: str = "rule_based", **request) -> dict:
+    def ask(self, method: str = "rule_based", *, freshness: dict | None = None, **request) -> dict:
         with (
-            patch.object(api, "_fetch_history", self.fetch),
+            patch.object(api, "fetch_history_frame", self.fetch),
             patch.object(api, "ensure_mt5_connection_or_raise", lambda: None),
             patch.object(api, "resolve_public_symbol", lambda symbol, gateway=None: (symbol, None)),
-            patch.object(api, "completed_bar_freshness_fields", lambda *_args, **_options: {}),
+            patch.object(api, "completed_bar_freshness_fields", lambda *_args, **_options: freshness or {}),
         ):
-            return api.regime_detect(
-                symbol="BTCUSD", timeframe=self.timeframe, method=method, json=True, **request,
-            )
+            return api.regime_detect(symbol="BTCUSD", timeframe=self.timeframe, method=method, json=True, **request)
+
+
+def warnings(answer: dict) -> str:
+    """All warnings of an answer in one text."""
+    return " ".join(warning["message"] for warning in answer.get("warnings", []))

@@ -23,7 +23,8 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Settings of the method by name, such as {\"halflife\":24} for ewma or {\"days\":60} for har_rv."
     ),
     ("regime_detect", "params"): (
-        "Settings of the method by name, such as {\"n_states\":3} for hmm or {\"window_bars\":100} for rule_based."
+        "Settings of the method by name, such as {\"n_states\":3} for hmm, gmm, ms_ar or clustering, {\"window_bars\":100} "
+        "for rule_based, {\"hazard_lambda\":100} for bocpd or {\"penalty\":10} for pelt."
     ),
     ("forecast_train", "wait"): (
         "Wait until the training has ended. By default the answer comes at once, and forecast_task_wait "
@@ -320,18 +321,22 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("volume_profile_levels", "lookback"): (
         "Bars of the timeframe to cover; needs --timeframe and defaults to 200."
     ),
+    ("regime_detect", "method"): (
+        "rule_based (default) compares the last 20 bars with the 500 before and tests for a trend. hmm, gmm, ms_ar and "
+        "clustering find the calm and the busy phases, garch tells what to expect of the next bar, bocpd and pelt find the "
+        "last change. all runs every method."
+    ),
     ("regime_detect", "lookback"): (
-        "Number of recent observations to analyze when fetch_limit is omitted, "
-        "and the summary window when fetch_limit is provided. Extra history may "
-        "be fetched for feature warmup but is excluded from model fitting."
+        "Bars to analyse. Defaults to 500 from H1 to H4, 1000 from H6 to D1, and more on shorter bars. For rule_based, "
+        "these are the bars of the trend, by default 160. With a start, all bars since then count if you leave it out."
     ),
-    ("regime_detect", "threshold"): (
-        "BOCPD-only change-point probability threshold (0-1). Rejected for hmm, "
-        "pelt, and other non-BOCPD methods; omit it or pass --method bocpd."
+    ("regime_detect", "min_regime_bars"): (
+        "Bars that a new phase must last before it counts, for hmm, gmm, ms_ar, clustering and pelt. "
+        "Defaults to 4 on H1, 2 on D1 and more on shorter bars."
     ),
-    ("regime_detect", "target"): (
-        "Series to look at. rule_based reads prices and all other methods read returns, "
-        "so leave it out. They refuse price."
+    ("regime_detect", "max_regimes"): "How many earlier regimes the short answer lists. detail=full lists all.",
+    ("regime_detect", "include_series"): (
+        "Add a value for every bar to detail=full: the state and its probabilities, or the expected move for garch."
     ),
     ("seasonality_detect", "target"): (
         "Series to search: return, log_return, close, log_price or diff (all changes from bar to bar), volatility (size of "
@@ -659,13 +664,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Bars to analyze. By default as many as 60 days have around the clock for hours and sessions, 210 for weekdays, "
         "730 for months and 365 for all of them, but between 260 and 20,000. With --start and no end, only so many bars "
         "after the start. No effect with both."
-    ),
-    ("regime_detect", "fetch_limit"): (
-        "Bars fetched for regime detection. Rejected if negative or below the "
-        "method minimum (20 for rule_based, 10 otherwise). For non-rule methods "
-        "this also becomes the model-fit window when provided; lookback is then "
-        "only the summary window. Defaults to the effective lookback plus warmup "
-        "bars. Use max_regimes to cap compact and standard regime segment rows."
     ),
     ("symbols_list", "limit"): "Max symbols or groups to return.",
     ("symbols_top_markets", "rank_by"): (

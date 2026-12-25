@@ -160,7 +160,7 @@ def switching_autoregression(returns: np.ndarray, count: int, order: int, infere
 
 
 def clusters(
-    returns: np.ndarray, count: int, window: int, *, algorithm: str = "kmeans", affinity: str = "nearest_neighbors",
+    returns: np.ndarray, count: int, window: int, algorithm: str = "kmeans", affinity: str = "nearest_neighbors",
     components: Optional[int] = 3,
 ) -> Phases:
     """Kinds of windows of the last bars, by nine features of the returns in them. The first windows are incomplete."""

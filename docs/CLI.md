@@ -315,7 +315,7 @@ Available timeframes: `M1`, `M2`, `M3`, `M4`, `M5`, `M6`, `M10`, `M12`, `M15`, `
 Pass method-specific parameters with `--params`:
 ```bash
 mtdata-cli forecast_volatility_estimate EURUSD --method ewma --params "lambda_=0.94"
-mtdata-cli regime_detect EURUSD --method hmm --params "n_states=3"
+mtdata-cli regime_detect EURUSD --method rule_based --params "window_bars=300"
 ```
 
 Format: `key=value key2=value2` (space-separated), `key=value,key2=value2`
@@ -502,7 +502,7 @@ of trainings is in `~/.mtdata/forecast/jobs.sqlite`.
 | `forecast_barrier_backtest` | [Check TP/SL calibration on completed bars](BARRIER_FUNCTIONS.md#validate-probabilities-on-history) |
 | `forecast_barrier_optimize` | Search for TP/SL levels and judge the best pair |
 | `labels_triple_barrier` | [What came first after each past bar](forecast/UNCERTAINTY.md#what-came-after-each-past-bar): target, stop or neither |
-| `regime_detect` | Detect market regimes and change points |
+| `regime_detect` | Is the market calm or volatile, since when, and does it trend? |
 
 ### Time-Series Diagnostics
 | Command | Description |
@@ -978,11 +978,12 @@ mtdata-cli patterns_detect EURUSD --mode candlestick --robust-only true
 # Harmonic Fibonacci-ratio patterns
 mtdata-cli patterns_detect EURUSD --mode harmonic
 
-# Regime detection
-mtdata-cli regime_detect EURUSD --method hmm --params "n_states=2"
+# How volatile is the market now, and does it trend?
+mtdata-cli regime_detect EURUSD
 
-# Change-point detection
-mtdata-cli regime_detect EURUSD --method bocpd --threshold 0.5
+# Calm and volatile phases, and the last change of volatility
+mtdata-cli regime_detect EURUSD --method hmm
+mtdata-cli regime_detect EURUSD --method bocpd
 ```
 
 ### Compare Cross-Symbol Relationships (Exploratory)

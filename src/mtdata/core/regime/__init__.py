@@ -1,9 +1,5 @@
-"""Public regime detection package."""
+"""How volatile a market is, whether its price trends, and when that changed."""
 
-from . import methods
 from .api import regime_detect
 
-__all__ = [
-    "methods",
-    "regime_detect",
-]
+__all__ = ["regime_detect"]

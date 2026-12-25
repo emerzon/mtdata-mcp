@@ -194,7 +194,7 @@ class ReportGenerateRequest(BaseModel):
             "Settings of the sections by name: timeframe, context_limit, context_tail, methods, backtest_steps, "
             "backtest_spacing, patterns_limit, top_k, barrier_method, search_profile, grid_style, "
             "tp_min/tp_max/tp_steps, sl_min/sl_max/sl_steps, extra_timeframes, pivot_timeframes, spread_max_ticks, "
-            "spread_max_pips. For template=advanced also regime_limit, regime_lookback, cp_threshold and hmm_states."
+            "spread_max_pips. For template=advanced also regime_lookback and hmm_states."
         ),
     )
     detail: DetailLiteral = "compact"
