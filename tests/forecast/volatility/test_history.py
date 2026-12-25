@@ -219,6 +219,13 @@ def test_a_large_move_that_markets_really_make_counts_fully():
     assert "warnings" not in result
 
 
+def test_an_extreme_move_that_hardly_counts_any_more_is_not_worth_a_warning():
+    frame = PriceHistory(400, weekends=False).bars("D1")
+    size = np.log(frame["close"]).diff().std()
+    frame.loc[frame.index[-200]:, "open":] *= np.exp(15 * size)
+    assert "warnings" not in frame_forecast(frame, "D1")
+
+
 def test_denoised_prices_are_disclosed():
     result = PriceHistory(30).forecast(denoise={"method": "ema", "params": {"span": 5}})
     assert any("understates the real volatility" in text for text in result["warnings"])
