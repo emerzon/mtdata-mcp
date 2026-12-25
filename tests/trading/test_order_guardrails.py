@@ -54,7 +54,7 @@ def test_a_change_that_the_limits_refuse_does_not_count_as_sent(broker, limits, 
     monkeypatch.setenv("MTDATA_TRADING_ENABLED", "0")
     limits()
     answer = modify(held, stop_loss=1.08)
-    assert (answer["guardrail_rule"], answer["order_sent"], answer["would_send_order"]) == ("trading_disabled", False, False)
+    assert (answer["guardrail_rule"], answer["order_sent"]) == ("trading_disabled", False)
     assert not broker.sent
 
 

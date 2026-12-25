@@ -69,6 +69,16 @@ def in_words(mt5: Any, kind: str, row: Any) -> str:
     return f"pending order {row.ticket} ({name} {row.volume_current:g} {row.symbol} at {row.price_open})"
 
 
+def unknown_side(kind: str, ticket: int) -> Dict[str, Any]:
+    if kind == "positions":
+        return {
+            "error": f"Position {ticket} does not say whether it is long or short.", "error_code": "unknown_position_side",
+        }
+    return {
+        "error": f"The type of pending order {ticket} is not known.", "error_code": "unsupported_pending_order_type",
+    }
+
+
 def explain_missing(
     mt5: Any, kind: str, ticket: int, *, purpose: str, history: Optional[HistoryLookup] = None,
 ) -> Dict[str, Any]:

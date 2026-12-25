@@ -13,6 +13,7 @@ from .account import (
     trade_history,
     trade_journal_analyze,
 )
+from .book import explain_missing
 from .context import trade_session_context
 from .execution import _modify_pending_order, _modify_position
 from .gateway import create_trading_gateway, resolve_trading_symbol_request
@@ -98,31 +99,41 @@ def trade_modify(request: TradeModifyRequest) -> dict:
     """Change the levels, price or expiration of a position or pending order, or preview that, which is the default.
 
     What you leave out stays; clear_stop_loss and clear_take_profit remove a level.
-    `dry_run=false` sends the change, and the answer compares requested and applied levels.
-    If a live call ends without an answer, look at trade_get_open, or repeat it with the same
+    `dry_run=false` sends the change, and the answer shows the levels before and after. If a
+    live call ends without an answer, look at trade_get_open, or repeat it with the same
     idempotency_key.
 
-    MT5 cannot retag an existing ticket; set the comment when placing or closing instead.
-    Risk-increasing pending-order and position-protection changes can be
-    blocked by configured trade guardrails, while close/reduce flows remain
-    allowed.
-    With an idempotency_key, a repeated request does not act twice.
-    Responses include a correlation_id shared with execution logs.
+    - `stop_change` says whether the stop is tightened or widened, and `risk_to_stop` what can
+      be lost up to it, from the present price or from the entry of a pending order.
+    - `verification_status` is verified once the terminal shows the new values.
+    - MT5 cannot retag an existing ticket; set the comment when placing or closing instead.
+    - Configured trade guardrails can block changes that raise the risk.
+    - With an idempotency_key, a repeated request does not act twice.
+    - Responses include a correlation_id shared with execution logs.
     """
     correlation_id = new_request_id()
+
+    def _run() -> dict:
+        gateway = create_trading_gateway()
+        return run_trade_modify(
+            request,
+            normalize_pending_expiration=time._normalize_pending_expiration,
+            modify_pending_order=_modify_pending_order,
+            modify_position=_modify_position,
+            explain_missing=lambda kind: explain_missing(
+                gateway, kind, request.ticket, purpose=f"change {request.ticket}", history=lookup_trade_ticket_history,
+            ),
+            gateway=gateway,
+            correlation_id=correlation_id,
+        )
+
     return run_mt5_logged_operation(
         logger,
         operation="trade_modify",
         correlation_id=correlation_id,
         ticket=request.ticket,
-        func=lambda: run_trade_modify(
-            request,
-            normalize_pending_expiration=time._normalize_pending_expiration,
-            modify_pending_order=_modify_pending_order,
-            modify_position=_modify_position,
-            gateway=create_trading_gateway(),
-            correlation_id=correlation_id,
-        ),
+        dry_run=request.dry_run,
+        func=_run,
     )
 
 
@@ -130,11 +141,12 @@ def trade_modify(request: TradeModifyRequest) -> dict:
 def trade_close(request: TradeCloseRequest) -> dict:
     """Close positions or cancel pending orders, or preview that, which is the default.
 
-    `dry_run=false` sends the requests, and `result` says what became of each ticket. Select by
-    `ticket`, `symbol`, `side` or `magic`, or everything with `close_all=true`. `target=positions`
-    (default) never cancels pending orders, and `target=pending` only cancels those. If a live call
-    ends without an answer, look at trade_get_open, or repeat it with the same idempotency_key.
+    `dry_run=false` sends the requests. If a live call ends without an answer, look at
+    trade_get_open, or repeat it with the same idempotency_key. Select by `ticket`, `symbol`,
+    `side` or `magic`, or everything with `close_all=true`. `target=positions` (default) never
+    cancels pending orders, and `target=pending` only cancels those.
 
+    - `result` says what became of each ticket.
     - `target=all_exposure` cancels the orders first, then closes the positions, and succeeds only
       if nothing in the scope is left. It takes no ticket.
     - A live call without a ticket needs `confirm_close_all=true`.

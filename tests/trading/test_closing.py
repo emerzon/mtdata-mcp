@@ -53,7 +53,7 @@ def test_a_short_answer_names_everything_once(broker):
     assert not {"attempts", "retcode", "comment", "volume"} & answer.keys()
     full = close(ticket=ticket, detail="full")
     assert full["attempts"][0]["retcode"] == broker.TRADE_RETCODE_DONE
-    assert (full["entry_price"], full["quoted_price"], full["slippage_points"]) == (1.1, 1.1, 0)
+    assert (full["entry_price"], full["quoted_price"], str(full["slippage_points"])) == (1.1, 1.1, "0.0")
 
 
 def test_the_result_counts_swap_and_commission(broker):

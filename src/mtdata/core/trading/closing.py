@@ -16,7 +16,7 @@ from ...utils.coercion import exact_integer
 from ...utils.journal_costs import DEAL_MONEY_FIELDS, deal_net_pnl
 from ...utils.mt5 import ORDER_NOT_SENT, broker_now, broker_now_epoch
 from ...utils.quote import positive_quote_value, quote_age_warning, tick_value
-from . import comments, common, prepare, time, validation
+from . import comments, prepare, time, validation
 from .book import (
     BookUnavailable,
     EndCall,
@@ -25,6 +25,7 @@ from .book import (
     find_open,
     in_words,
     read_open,
+    unknown_side,
 )
 from .gateway import send_order_once, watch_sent_requests
 from .orders import _send_order_with_fill_mode_retry, _slippage
@@ -182,12 +183,6 @@ def _invalid_volume(text: str) -> Dict[str, Any]:
     }
 
 
-def unknown_side(ticket: int) -> Dict[str, Any]:
-    return {
-        "error": f"Position {ticket} does not say whether it is long or short.", "error_code": "unknown_position_side",
-    }
-
-
 def next_part(lots: float, info: Any) -> float:
     """What the next order closes. A position can be larger than the largest order that the broker takes."""
     most = positive_quote_value(getattr(info, "volume_max", None))
@@ -206,18 +201,6 @@ def parts(lots: float, info: Any) -> int:
     while lots > _TINY:
         lots, count = round(lots - next_part(lots, info), 8), count + 1
     return count
-
-
-def terminal_problem(mt5: Any) -> Optional[Dict[str, Any]]:
-    """Why the terminal could send nothing at present. Only previews ask. A live request goes out: the broker decides."""
-    preflight = mt5.build_trade_preflight()
-    if preflight.get("execution_ready_strict", True):
-        return None
-    return {
-        "error": " ".join(preflight.get("execution_blockers") or ["The terminal is not ready to trade."]),
-        "error_code": "execution_not_ready",
-        "remediation": " ".join(common._build_trade_preflight_guidance(preflight)),
-    }
 
 
 def closed_market_problem(symbol: str) -> Optional[Dict[str, Any]]:
@@ -384,7 +367,7 @@ def _close(
             target.gone = not target.closed
             return None
         if side is None:
-            target.problem = unknown_side(ticket)
+            target.problem = unknown_side("positions", ticket)
             return None
         reason = scope.excludes(mt5, "positions", position)
         if validation._resolve_position_side(position, mt5) != side:

@@ -733,7 +733,6 @@ def ticket_not_found_error(
         "error_code": "ticket_not_found",
         "ticket": ticket,
         "checked_scopes": scopes,
-        "suggestion": _TICKET_NOT_FOUND_GUIDANCE,
         "remediation": _TICKET_NOT_FOUND_GUIDANCE,
     }
 

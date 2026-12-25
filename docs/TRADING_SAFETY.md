@@ -287,39 +287,66 @@ mtdata-cli trade_place EURUSD --volume 0.10 --order-type BUY_STOP_LIMIT --price 
 
 ## `trade_modify`
 
-Modifies an existing order/position by ticket.
+Changes the stop, the target, the price, or the end of a position or pending order, by its
+ticket. What you leave out stays as it is.
 
-At least one of `price`, `stop_limit_price`, `stop_loss`, `take_profit`,
-`clear_stop_loss`, `clear_take_profit`, or `expiration` must be supplied. An
-explicit value that already matches the live object is a successful
-idempotent no-change request; omitting every modification field is an error.
-MT5 does not support changing an existing ticket's comment; set the comment
-at place or close time. Passing `0` for `--stop-loss` or `--take-profit`
-is rejected; use `--clear-stop-loss true` or `--clear-take-profit true` to
-remove protection.
+```bash
+mtdata-cli trade_get_open --json
+
+# What would a tighter stop change?
+mtdata-cli trade_modify --ticket 123456789 --stop-loss 1.0860 --dry-run true
+
+# Move it
+mtdata-cli trade_modify --ticket 123456789 --stop-loss 1.0860 --dry-run false
+```
 
 | Flag | Default | Notes |
 |------|---------|-------|
 | `ticket` | — | **Required** |
-| `--price` | — | New pending-order price |
-| `--stop-limit-price` | — | New limit leg for an existing stop-limit order |
-| `--stop-loss` | — | New stop-loss price. Zero is rejected |
-| `--take-profit` | — | New take-profit price. Zero is rejected |
-| `--clear-stop-loss` | `false` | Explicitly remove the stop-loss |
-| `--clear-take-profit` | `false` | Explicitly remove the take-profit |
+| `--stop-loss`, `--take-profit` | — | New prices. `0` is refused, so that no typing error removes a stop |
+| `--clear-stop-loss`, `--clear-take-profit` | `false` | Set `true` to remove the stop or the target |
+| `--price` | — | New price of a pending order |
+| `--stop-limit-price` | — | New limit leg of a stop-limit order |
 | `--expiration` | — | New end of a pending order, as for `trade_place` but without `DAY`; `GTC` removes it |
 | `--idempotency-key` | — | The same as for `trade_place` |
-| `--dry-run` | `true` | Preview by default; set `false` explicitly for a live modification |
+| `--dry-run` | `true` | Set `false` explicitly for a live change |
+| `--detail` | `compact` | `full` adds the reply of the broker, such as `retcode` |
 
-```bash
-mtdata-cli trade_get_open --json
-mtdata-cli trade_modify --ticket 123456789 --stop-loss 1.0860 --take-profit 1.0980 --dry-run true
-```
+At least one new value is needed. If the position or order has all of them already, nothing
+is sent, and the answer says `no_change=true`. MetaTrader cannot change the comment of a
+ticket; give one when you place or close.
+
+**What the answer shows.** Preview and live answer have the old and the new value of
+everything that changes, for example `previous_stop_loss` and `new_stop_loss`.
+
+- `stop_change` is `tightened`, `widened`, `added`, `removed`, or `unchanged`.
+- `risk_to_stop` is the money that can be lost up to the stop, before and after the change,
+  also as a share of your equity. For a position it counts from the present price, for a
+  pending order from its entry.
+- The warnings `stop_widened` and `stop_removed` tell you that more can be lost than before.
+  A single wrong digit can move a stop far away, so look twice.
+- If a price does not fit the steps of the symbol, mtdata sends the nearest one, and the
+  warning `price_rounded` names both.
+
+**What became of a live change.** The terminal follows the broker with a short delay, so
+mtdata looks for the new values for up to a second:
+
+- `verification_status=verified`: the terminal shows them. If the broker has set other
+  values than you wanted, `broker_adjusted=true`, and yours are in `requested_stop_loss`
+  and the like.
+- `verification_status=pending`: the broker has accepted the change, but the terminal does
+  not show it yet. Do not send it again; look at `trade_get_open` in a moment.
+- `error_code=order_send_ambiguous`: the reply of the broker got lost, and the change is not
+  visible. It may still be carried out.
+
+If there is nothing to change any more, `error_code` says why: `position_closed` (for
+example at its stop, with the time), `order_already_filled` (the order has become a
+position), or `order_gone`. `ticket_not_found` means that the terminal knows no such ticket,
+also not from the last seven days.
 
 If MetaTrader does not hand out its positions or orders, mtdata reads them two more
 times and then answers `positions_snapshot_unavailable` or `orders_snapshot_unavailable`.
-That says nothing about your trade: it may well be open. `ticket_not_found` means that
-both lists were read and neither has the ticket.
+That says nothing about your trade: it may well be open.
 
 Guardrails apply to `trade_modify` only for pending-order changes and SL changes that **increase** risk; risk-reducing changes stay allowed. Risk-increasing modifications still apply symbol allowlist, blocklist, and volume-map rules. Pending orders with no stop-loss still apply the kill switch and symbol rules on price or expiration changes.
 

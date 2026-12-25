@@ -53,9 +53,13 @@ def test_a_waiting_order_can_be_changed_while_the_positions_cannot_be_read(broke
     assert modify(order, stop_loss=1.075)["success"] is True and broker.orders[0].sl == 1.075
 
 
-def test_a_ticket_is_only_unknown_if_both_lists_were_read(broker):
-    answer = modify(4711, stop_loss=1.09)
-    assert (answer["error_code"], answer["checked_scopes"]) == ("ticket_not_found", ["positions", "pending_orders"])
+@pytest.mark.parametrize("change", [{"stop_loss": 1.09}, {"price": 1.09}])
+def test_a_ticket_is_only_unknown_if_everything_was_read(broker, change):
+    answer = modify(4711, **change)
+    assert (answer["error_code"], answer["checked_scopes"]) == (
+        "ticket_not_found", ["positions", "pending_orders", "history"],
+    )
+    assert "trade_get_open or trade_get_pending" in answer["remediation"]
 
 
 @pytest.mark.parametrize("name", LISTS)

@@ -109,7 +109,7 @@ Alignment guide:
 - For `trade_place`, keep `require_stop_loss=true`: it refuses an order without a `stop_loss`. Orders should normally include a `take_profit`, too.
 - On a netting account, leave `stop_loss` and `take_profit` out of an order that adds to a position. The position keeps its own; move them with `trade_modify`.
 - Unprotected-position recovery after a failed SL/TP attach is always on; do not send `auto_close_on_sl_tp_fail` (it is not a request field).
-- `trade_modify` always operates by `ticket`.
+- `trade_modify` always operates by `ticket`. Its preview shows the stop before and after; a `stop_widened` or `stop_removed` warning means that more can be lost, so send such a change only if you want exactly that. After the live call, `verification_status="pending"` means accepted but not visible yet: look again, and do not send it twice.
 - `trade_close(ticket=...)` closes one position. A pending order needs `trade_close(ticket=..., target="pending")`.
 - Use `trade_close(ticket=..., volume=...)` only for partial closes of an open position. `position_volume_left` is what stays open.
 - `trade_close(symbol="{{SYMBOL}}")` means all positions in the symbol, also those of other programs, which `by_magic` lists. Add `target="all_exposure"` to cancel the pending orders as well. The live call without a ticket needs `confirm_close_all=true`.

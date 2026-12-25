@@ -116,7 +116,10 @@ def patch_gateway(mock_mt5):
             ensure_connection_impl=lambda: None,
         )
 
-    with patch("mtdata.core.trading.execution.create_trading_gateway", side_effect=_build_gateway):
+    with (
+        patch("mtdata.core.trading.execution.create_trading_gateway", side_effect=_build_gateway),
+        patch("mtdata.core.trading.execution._stdlib_time.sleep"),
+    ):
         yield mock_mt5
 
 
@@ -239,7 +242,7 @@ def test_modify_pending_order_allows_tighter_stop_on_blocked_symbol(
     result = _modify_pending_order(ticket=100, price=1.1000, stop_loss=1.0995)
 
     assert result["success"] is True
-    assert result["pending_order_ticket"] == 100
+    assert result["ticket"] == 100
 
 
 def test_modify_position_blocks_blocked_symbol(
@@ -278,7 +281,7 @@ def test_modify_pending_order_allows_tighter_stop_loss(
     result = _modify_pending_order(ticket=100, price=1.1000, stop_loss=1.0995)
 
     assert result["success"] is True
-    assert result["pending_order_ticket"] == 100
+    assert result["ticket"] == 100
 
 
 def test_modify_buy_stop_limit_uses_buy_side_risk_logic(
@@ -323,12 +326,12 @@ def test_modify_stop_limit_preserves_second_price_when_omitted(
         )
     )
 
-    result = _modify_pending_order(ticket=100, take_profit=1.12)
+    result = _modify_pending_order(ticket=100, take_profit=1.13)
 
     request = patch_gateway.order_send.call_args.args[0]
     assert request["price"] == pytest.approx(1.1010)
     assert request["stoplimit"] == pytest.approx(1.1008)
-    assert result["applied_stop_limit_price"] == pytest.approx(1.1008)
+    assert result["stop_limit_price"] == pytest.approx(1.1008)
 
 
 def test_modify_pending_order_ignores_guardrails_for_demo_account(
@@ -350,7 +353,7 @@ def test_modify_pending_order_ignores_guardrails_for_demo_account(
     result = _modify_pending_order(ticket=100, price=1.1000, stop_loss=1.0940)
 
     assert result["success"] is True
-    assert result["pending_order_ticket"] == 100
+    assert result["ticket"] == 100
 
 
 def test_modify_position_ignores_stop_loss_required_for_demo_account(
@@ -383,8 +386,6 @@ def test_modify_position_ignores_stop_loss_required_for_demo_account(
     result = _evaluate_position_modify_guardrails(
         patch_gateway,
         position=position,
-        resolved_ticket=200,
-        requested_ticket=200,
         side="BUY",
         symbol_info=patch_gateway.symbol_info("EURUSD"),
         current_stop_loss=1.0990,
@@ -472,7 +473,7 @@ def test_modify_position_allows_tighter_stop_loss(
     result = _modify_position(ticket=200, stop_loss=1.0995)
 
     assert result["success"] is True
-    assert result["position_ticket"] == 200
+    assert result["ticket"] == 200
 
 
 def test_modify_position_marks_missing_broker_response_ambiguous(
@@ -497,7 +498,7 @@ def test_modify_position_marks_missing_broker_response_ambiguous(
 
     assert result["error_code"] == "order_send_ambiguous"
     assert result["ambiguous"] is True
-    assert result["position_ticket"] == 200
+    assert result["ticket"] == 200
 
 
 def test_modify_pending_marks_missing_broker_response_ambiguous(
@@ -515,7 +516,7 @@ def test_modify_pending_marks_missing_broker_response_ambiguous(
 
     assert result["error_code"] == "order_send_ambiguous"
     assert result["ambiguous"] is True
-    assert result["pending_order_ticket"] == 100
+    assert result["ticket"] == 100
 
 
 def test_position_modify_wallet_risk_uses_current_mark(
@@ -545,8 +546,6 @@ def test_position_modify_wallet_risk_uses_current_mark(
         result = _evaluate_position_modify_guardrails(
             patch_gateway,
             position=position,
-            resolved_ticket=200,
-            requested_ticket=200,
             side="BUY",
             symbol_info=patch_gateway.symbol_info("EURUSD"),
             current_stop_loss=1.1080,
@@ -580,8 +579,6 @@ def test_position_modify_does_not_apply_reduce_only_policy(
         result = _evaluate_position_modify_guardrails(
             patch_gateway,
             position=position,
-            resolved_ticket=200,
-            requested_ticket=200,
             side="BUY",
             symbol_info=patch_gateway.symbol_info("EURUSD"),
             current_stop_loss=1.1080,

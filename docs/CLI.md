@@ -851,9 +851,9 @@ mtdata-cli trade_place EURUSD --volume 0.01 --order-type BUY --stop-loss 1.00 --
 
 Every `trade_place`, `trade_modify`, and `trade_close` response includes a
 string `request_id` and matching `correlation_id`. The same correlation value
-appears in execution logs; live broker results expose MT5's numeric identifier
-separately as `mt5_request_id`. Dry runs that do not reach MT5 omit that broker
-field. Idempotent replays expose both the current `correlation_id` and the original invocation's
+appears in execution logs. A live `trade_place`, and a live `trade_modify` with
+`--detail full`, also show the number that MetaTrader gave the request, as
+`mt5_request_id`. Idempotent replays expose both the current `correlation_id` and the original invocation's
 `original_correlation_id`.
 
 For account-level safety, configure trade guardrails in [ENV_VARS.md](ENV_VARS.md#trade-guardrails) before moving from preview to live execution.

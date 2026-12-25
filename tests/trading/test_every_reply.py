@@ -4,7 +4,7 @@ import itertools
 
 import pytest
 
-from tests.trading._broker import BUY, SELL, Broker, close, place
+from tests.trading._broker import BUY, SELL, Broker, close, modify, place
 
 ACCOUNTS = {"hedging": (False, None), "netting": (True, None), "netting, long": (True, BUY), "netting, short": (True, SELL)}
 ORDERS = {
@@ -116,4 +116,34 @@ def test_a_close_closes_once_and_the_answer_is_true(monkeypatch, reply, target, 
         assert [volume for _side, volume, _sl, _tp in broker.book] == left and len(broker.sent) == requests
         assert again.get("duplicate") or again["error_code"] == "idempotency_request_in_progress"
     elif answer.get("ambiguous") is None:  # A clear refusal frees the key.
+        assert again.get("duplicate") is None and len(broker.sent) > requests
+
+
+@pytest.mark.parametrize("lag", [0.0, 0.5, 60.0])
+@pytest.mark.parametrize("change", [{"stop_loss": 1.095}, {"price": 1.096}])
+@pytest.mark.parametrize("reply", sorted({*CARRIED_OUT, *NOT_CARRIED_OUT} - {"partial", "requote first"}))
+def test_a_change_is_sent_once_and_the_answer_is_true(monkeypatch, reply, change, lag):
+    broker = Broker().add().install(monkeypatch)
+    waiting = "price" in change
+    ticket = place(order_type="BUY_LIMIT", **ORDERS["BUY_LIMIT"])["order"] if waiting else broker.open(BUY, 1.0, sl=1.09)
+    broker.lag, broker.replies = lag, scripted(broker, reply)
+    try:
+        answer = modify(ticket, **change, idempotency_key=f"{reply} {change} {lag}")
+    except KeyboardInterrupt:
+        answer = {"success": False, "ambiguous": True}
+    done = reply in CARRIED_OUT
+    assert (broker.orders[0].price_open if waiting else broker.book[0][2]) == (
+        change.get("price", 1.095) if done else 1.095 if waiting else 1.09
+    )
+    if answer["success"]:
+        assert done and answer["verification_status"] == ("pending" if lag > 1 else "verified"), answer
+    else:
+        assert answer.get("ambiguous") is True or not done, answer
+
+    requests = len(broker.sent)
+    again = modify(ticket, **change, idempotency_key=f"{reply} {change} {lag}")
+    if done or answer.get("ambiguous"):
+        assert again.get("duplicate") or again["error_code"] == "idempotency_request_in_progress"
+        assert len(broker.sent) == requests
+    else:  # A clear refusal frees the key.
         assert again.get("duplicate") is None and len(broker.sent) > requests

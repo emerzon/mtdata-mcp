@@ -242,6 +242,8 @@ class Broker(Terminal):
             if action == self.TRADE_ACTION_MODIFY:
                 self.orders.append(waiting._replace(
                     price_open=request["price"], sl=request.get("sl", 0.0), tp=request.get("tp", 0.0),
+                    price_stoplimit=request.get("stoplimit", 0.0), type_time=request["type_time"],
+                    time_expiration=int(self._to_utc(request.get("expiration", 0))),
                 ))
             return self.reply(done, request, order=waiting.ticket)
         return self.reply(self.TRADE_RETCODE_INVALID, request)

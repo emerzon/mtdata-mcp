@@ -325,6 +325,18 @@ def _build_trade_preflight(mt5: Any, account_info: Any = None, terminal_info: An
     }
 
 
+def terminal_problem(mt5: Any) -> Optional[Dict[str, Any]]:
+    """Why the terminal could send nothing at present. Only previews ask. A live request goes out: the broker decides."""
+    preflight = mt5.build_trade_preflight()
+    if preflight.get("execution_ready_strict", True):
+        return None
+    return {
+        "error": " ".join(preflight.get("execution_blockers") or ["The terminal is not ready to trade."]),
+        "error_code": "execution_not_ready",
+        "remediation": " ".join(_build_trade_preflight_guidance(preflight)),
+    }
+
+
 def _build_trade_preflight_guidance(preflight: Optional[Dict[str, Any]]) -> List[str]:
     """Translate preflight blockers into concise next-step guidance."""
     if not isinstance(preflight, dict):

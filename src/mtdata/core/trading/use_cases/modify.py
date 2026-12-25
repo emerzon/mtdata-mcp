@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 from mtdata.core.trading import validation
+from mtdata.core.trading.book import EndCall
 from mtdata.core.trading.idempotency import TradeIdempotencyStoreProtocol
 from mtdata.core.trading.requests import TradeModifyRequest
 from mtdata.core.trading.use_cases.common import (
     _attach_live_guardrail_status,
-    _attach_trade_attempt_markers,
     _invalid_pending_expiration_payload,
     logger,
+    mark_preview_or_live,
 )
 from mtdata.core.trading.use_cases.keys import run_once_per_key
 from mtdata.shared.error_envelope import normalize_error_payload
@@ -21,6 +22,9 @@ from mtdata.shared.execution_logging import (
     log_operation_finish,
     log_operation_start,
 )
+
+# What the broker has answered. After a success only detail=full shows it.
+_REPLY_FIELDS = ("retcode", "retcode_name", "broker_message", "mt5_request_id")
 
 
 def run_trade_modify(
@@ -43,6 +47,7 @@ def _modify(
     normalize_pending_expiration: Any,
     modify_pending_order: Any,
     modify_position: Any,
+    explain_missing: Optional[Callable[[str], Dict[str, Any]]] = None,
     correlation_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     started_at = time.perf_counter()
@@ -59,14 +64,9 @@ def _modify(
         *,
         pending: Optional[bool] = None,
     ) -> Dict[str, Any]:
-        result = _attach_trade_attempt_markers(result, dry_run=request.dry_run)
-        if (
-            request.dry_run
-            and result.get("success") is True
-            and not str(result.get("error") or "").strip()
-            and result.get("preview_ok") is not False
-        ):
-            result.setdefault("preview_ok", True)
+        result = mark_preview_or_live(result, dry_run=request.dry_run)
+        if request.detail != "full" and result["success"]:
+            result = {name: value for name, value in result.items() if name not in _REPLY_FIELDS}
         if correlation_id and str(result.get("error") or "").strip():
             result = normalize_error_payload(
                 result,
@@ -74,7 +74,8 @@ def _modify(
                 request_id=correlation_id,
                 operation="trade_modify",
             )
-        result = _attach_live_guardrail_status(result, dry_run=request.dry_run)
+        if result.get("stop_change") in ("widened", "removed"):  # Limits only matter to changes that raise the risk.
+            result = _attach_live_guardrail_status(result, dry_run=request.dry_run)
         log_operation_finish(
             logger,
             operation="trade_modify",
@@ -189,14 +190,7 @@ def _modify(
             dry_run=bool(request.dry_run),
         )
         if validation.is_ticket_not_found(result):
-            return _finish(
-                validation.ticket_not_found_error(
-                    request.ticket,
-                    checked_scopes=["pending_orders"],
-                    note="Note: price/expiration only apply to pending orders.",
-                ),
-                pending=True,
-            )
+            result = _what_became_of_it(result, "orders", explain_missing)
         return _finish(result, pending=True)
 
     position_result = modify_position(
@@ -219,12 +213,24 @@ def _modify(
         if unreadable and validation.is_ticket_not_found(pending_result):
             return _finish(position_result)  # Nobody knows whether the position exists.
         if validation.is_ticket_not_found(pending_result):
-            return _finish(
-                validation.ticket_not_found_error(
-                    request.ticket,
-                    checked_scopes=["positions", "pending_orders"],
-                ),
-                pending=None,
-            )
+            pending_result = _what_became_of_it(pending_result, "positions", explain_missing)
         return _finish(pending_result, pending=True)
     return _finish(position_result, pending=False)
+
+
+def _what_became_of_it(
+    answer: Dict[str, Any], kind: str, explain_missing: Optional[Callable[[str], Dict[str, Any]]],
+) -> Dict[str, Any]:
+    """Say why there is nothing to change: closed, cancelled, filled, or never known."""
+    try:
+        answer = explain_missing(kind) if explain_missing else answer
+    except EndCall as end:
+        return end.answer
+    if answer.get("success") is True:  # It ended, which is fine for a close, but not for a change.
+        return {
+            "success": False, "error": answer["message"], "ticket": answer["ticket"],
+            "error_code": "position_closed" if answer["result"] == "already_closed" else "order_gone",
+        }
+    if answer.get("error_code") == "order_already_filled":
+        answer = {**answer, "remediation": "Of a position, only stop_loss and take_profit can be changed."}
+    return answer

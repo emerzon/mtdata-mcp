@@ -232,6 +232,17 @@ def _attach_trade_attempt_markers(
     return out
 
 
+def mark_preview_or_live(answer: Dict[str, Any], *, dry_run: bool) -> Dict[str, Any]:
+    """Say first whether it worked, and whether anything was sent. For trade_modify and trade_close."""
+    ok = answer.get("success") is True
+    if not dry_run:
+        return {"success": ok, "dry_run": False, "order_sent": False, **answer}
+    return {
+        "success": ok, "preview_ok": ok, "dry_run": True, "would_send_order": False,
+        "blockers": [] if ok else [answer.get("error_code")], **answer,
+    }
+
+
 def _standardize_trade_operation_payload(
     result: Dict[str, Any],
     *,

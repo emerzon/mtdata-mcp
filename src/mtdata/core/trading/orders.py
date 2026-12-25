@@ -189,7 +189,7 @@ def _slippage(plan: OrderPlan, quoted: float, price: Optional[float]) -> Optiona
     point = validation._safe_float_attr(plan.info, "point") or 0.0
     if not price or point <= 0:
         return None
-    return round((price - quoted) / point * (1 if plan.side == "BUY" else -1), 1)
+    return round((price - quoted) / point * (1 if plan.side == "BUY" else -1), 1) + 0.0  # never -0.0
 
 
 def _price_from_lists(

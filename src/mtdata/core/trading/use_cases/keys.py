@@ -36,7 +36,7 @@ _DECISIVE_FIELDS = (
     "error", "error_code", "ambiguous", "retcode_name", "execution_status", "order_status", "result", "requested_volume",
     "filled_volume", "unfilled_volume", "price", "ticket", "position_ticket", "order", "deal", "protection_status",
     "closed_volume", "position_volume_left", "net_pnl", "closed_count", "cancelled_count", "positions_left",
-    "pending_orders_left", "order_sent",
+    "pending_orders_left", "new_price", "new_stop_loss", "new_take_profit", "order_sent",
 )
 
 

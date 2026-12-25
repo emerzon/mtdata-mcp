@@ -7,13 +7,23 @@ from typing import Any, Dict, List, Optional
 
 from mtdata.bootstrap.settings import mt5_config
 from mtdata.core.trading import closing, comments, validation
-from mtdata.core.trading.book import BookUnavailable, EndCall, HistoryLookup
+from mtdata.core.trading.book import (
+    BookUnavailable,
+    EndCall,
+    HistoryLookup,
+    unknown_side,
+)
 from mtdata.core.trading.closing import Run, Scope, Target
+from mtdata.core.trading.common import terminal_problem
 from mtdata.core.trading.gateway import create_trading_gateway, trading_connection_error
 from mtdata.core.trading.idempotency import TradeIdempotencyStoreProtocol
 from mtdata.core.trading.prepare import OrderPlan, _allowed_slippage, refusal
 from mtdata.core.trading.requests import TradeCloseRequest
-from mtdata.core.trading.use_cases.common import _add_warning, open_result
+from mtdata.core.trading.use_cases.common import (
+    _add_warning,
+    mark_preview_or_live,
+    open_result,
+)
 from mtdata.core.trading.use_cases.keys import WHERE_TO_LOOK, run_once_per_key
 from mtdata.utils.mt5 import broker_now_epoch
 from mtdata.utils.quote import positive_quote_value
@@ -56,13 +66,7 @@ def _run(request: TradeCloseRequest, gateway: Any, history: Optional[HistoryLook
             answer = end.answer
             if request.volume is not None and answer.get("result") == "already_closed":  # Not what was asked for.
                 answer = {**answer, "success": False, "error": answer["message"], "error_code": "position_closed"}
-    ok = answer.get("success") is True
-    if not request.dry_run:
-        return {"success": ok, "dry_run": False, "order_sent": False, **answer}
-    return {
-        "success": ok, "preview_ok": ok, "dry_run": True, "would_send_order": False,
-        "blockers": [] if ok else [answer.get("error_code")], **answer,
-    }
+    return mark_preview_or_live(answer, dry_run=request.dry_run)
 
 
 def _contradiction(request: TradeCloseRequest) -> Optional[Dict[str, Any]]:
@@ -120,7 +124,7 @@ def _preview(
     problems: List[Dict[str, Any]] = []
     answer: Dict[str, Any] = {"target": request.target}
     notes: Dict[str, Any] = {}
-    if any(found.values()) and (problem := closing.terminal_problem(mt5)):
+    if any(found.values()) and (problem := terminal_problem(mt5)):
         problems.append(problem)
     for kind, rows in found.items():
         totals: Dict[str, Any] = {}
@@ -170,7 +174,7 @@ def _position_row(
 ) -> Dict[str, Any]:
     side, info = validation._resolve_position_side(row, mt5), mt5.symbol_info(row.symbol)
     lots, problem = closing.lots_to_close(row, request.volume, info)
-    problem = closing.unknown_side(row.ticket) if side is None else problem
+    problem = unknown_side("positions", row.ticket) if side is None else problem
     if problem:
         problems.append(problem)
     result, held = open_result(row), validation._safe_float_attr(row, "volume")
