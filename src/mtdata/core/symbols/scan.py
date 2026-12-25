@@ -237,7 +237,7 @@ def _select_market_scan_symbols(
         if missing:
             tradable_symbols = [s for s in by_name.values() if _takes_orders(s)]
             suggestions = []
-            for requested in missing:
+            for requested in missing[:5]:  # Each takes 0.1 s among 6,000 symbols.
                 suggestions.extend(symbol_suggestions(tradable_symbols, requested))
                 if len(suggestions) >= 5:
                     break

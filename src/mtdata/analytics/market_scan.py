@@ -449,7 +449,7 @@ class Board:
     def hides_better_rows(self, end: int) -> bool:
         """Whether a row after the first ``end`` ones has a better value, and is there only because its data are old."""
         shown, hidden = ([self.rank(row) for row in rows] for rows in (self.rows[:end], self.rows[end:]))
-        return bool(shown) and any(rank < max(shown) for rank in hidden)
+        return bool(shown and hidden) and min(hidden) < max(shown)
 
 
 def rank_symbols(
