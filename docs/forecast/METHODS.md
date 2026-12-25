@@ -139,7 +139,8 @@ methods that know seasons look for a pattern of one day (one week on daily chart
 ones), and use it only if the history shows it.
 
 Give a season yourself with `seasonality` (or `season_length` for StatsForecast), counted in bars:
-24 is one day on H1, and 0 or 1 is none. The method then counts bars and does not look at the hours. Most
+24 is one day on H1, and 0 or 1 is none. The method then counts bars and does not look at the hours. For
+volume, settings of the pattern itself, such as `terms` and `gamma`, only count together with a season. Most
 methods need to see the season at least twice in the history. Those that choose their own parts, such as
 `ets`, `skt_autoets`, `sf_autoets` and `sf_autoarima`, still leave it out if it explains too little;
 `seasonal=add` makes `ets` keep it. `seasonality` in `params_used` is the season that the method really
