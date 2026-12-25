@@ -106,6 +106,9 @@ forecast-timesfm = [
 ]
 web = [
     "fastapi>=0.141.1",
+    # Before 1.1.0, a request for a file below /app could make Windows send the login of the user to any computer
+    # (CVE-2026-48818). FastAPI also accepts older versions, and pip keeps an installed one.
+    "starlette>=1.1.0",
     "uvicorn[standard]>=0.52.4",
 ]
 news-embeddings = [
@@ -133,6 +136,9 @@ all = [
     "timesfm[torch]>=3.0.1,<4",
     "safetensors>=0.5.3",
     "fastapi>=0.141.1",
+    # Before 1.1.0, a request for a file below /app could make Windows send the login of the user to any computer
+    # (CVE-2026-48818). FastAPI also accepts older versions, and pip keeps an installed one.
+    "starlette>=1.1.0",
     "uvicorn[standard]>=0.52.4",
     "sentence-transformers>=5.7.0,<7",
 ]
