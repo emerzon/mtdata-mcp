@@ -222,15 +222,16 @@ _WRONG_REQUEST = re.compile(
     "invalid|unknown|unsupported|unverified|conflicting|contradictory|incompatible|mismatch|duplicate|too_many|too_large"
     "|too_long|required|requires|forbidden|future|local_time|parameters?_missing|inputs_missing|missing_forecast_parameter"
     "|parameter_dependency|no_modification_fields|empty_symbol_selector|_infer|noncausal_denoise|candidate_limit"
-    "|(indicator|column|sections|filter)_not_found"
+    "|(indicator|column|sections|filter)_not_found|missing_stop_loss|price_not_allowed|expiration_not_allowed"
 )
 # These have such a word, but name what is wrong with prices, the account, the terminal or a result.
 _NOT_THE_REQUEST = frozenset({
     "data_shape_invalid", "fill_volume_unverified", "invalid_account_equity", "invalid_calculated_volume",
     "invalid_forecast_history", "invalid_forecast_path", "invalid_market_quote", "invalid_pending_order_volume",
     "invalid_series", "invalid_spread", "invalid_target_tickets", "invalid_tick_configuration",
-    "invalid_volatility_estimate", "invalid_volume_configuration", "margin_mode_unknown", "protection_unverified",
-    "regime_invalid_fit", "regime_invalid_history", "required_quote_side_missing", "unsupported_pending_order_type",
+    "invalid_volatility_estimate", "invalid_volume_configuration", "margin_mode_unknown", "margin_unknown",
+    "regime_invalid_fit", "regime_invalid_history", "required_quote_side_missing", "too_many_pending_orders",
+    "too_many_positions", "too_many_requests", "unknown_position_side", "unsupported_pending_order_type",
     "volatility_component_invalid",
 })
 
