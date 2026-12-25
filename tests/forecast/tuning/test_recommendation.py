@@ -89,6 +89,15 @@ def test_a_lead_that_luck_can_explain_does_not_replace_the_default_settings(monk
     )
 
 
+def test_a_sure_lead_can_be_too_small(monkeypatch):
+    rising(monkeypatch, noise=0.0)
+    choice = tune(search_space={"rate": [0.000005]})["recommendation"]
+    assert choice["settings"] == "default"
+    assert choice["explanation"].endswith(
+        "the other choice (rate=5e-06) made only 0.5% smaller errors at 10 later test points, which is too little to matter."
+    )
+
+
 def test_a_lead_must_be_larger_if_many_settings_are_checked(monkeypatch):
     # With one setting, this lead is convincing. As the best of many, it is not.
     steps = np.random.default_rng(2).normal(0.0, 0.002, 1_500)
@@ -152,7 +161,7 @@ def test_better_settings_of_a_method_that_beats_nothing_are_still_named(monkeypa
 
 
 @pytest.mark.parametrize("methods, about_settings", [
-    (["holt"], "Keep the default settings of holt, because the other choice "),
+    (["holt"], "Keep the default settings of holt, because the other choice (damped=false) made no smaller errors at 10 later test"),
     (["drift"], "By default, no other settings of drift are tried."),
     (["holt", "drift"], "Keep the default settings of all methods, because no others were reliably better."),
     (["naive", "drift"], "No other settings were tried."),
