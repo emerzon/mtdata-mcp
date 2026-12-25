@@ -198,7 +198,7 @@ def test_a_stock_split_does_not_count_as_a_real_move(method, timeframe, bars_ago
 
 @pytest.mark.parametrize("method", ["adaptive", "har_rv"])
 def test_a_stock_split_is_not_expected_again_one_week_later(method):
-    """HAR-RV expects of each hour what is usual for it. The split of last week once passed for that: twelve times too much."""
+    """HAR-RV expects of each hour what is usual for it. The split of last week once passed for that."""
     history = PriceHistory(300, session=(14, 21), weekends=False)
     before = history.forecast("H1", 35, method, symbol="TSLA.NAS")
     opened = history.frame["time"]

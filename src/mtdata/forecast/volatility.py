@@ -1209,8 +1209,8 @@ _NOT_IN_SHORT = (
     "annualization_basis", "annualization_formula", "bars_per_year", "data_window", "last_bar_open",
     "last_observation_close_time", "volatility_horizon_annualized", "volatility_measure", "volatility_unit",
     # A warning says that the market is closed, and forecast_window when it opens again.
-    "assumed_closure_end", "assumed_closure_seconds", "assumed_closure_start", "freshness_timeframe", "market_venue", "note",
-    "session_calendar",
+    "assumed_closure_end", "assumed_closure_seconds", "assumed_closure_start", "freshness_timeframe", "market_venue",
+    "note", "session_calendar",
 )
 _ONLY_IN_FULL = (
     "denoise_used", "denoise_application", "fit_diagnostics", "input_evidence", "params_explained", "params_used",

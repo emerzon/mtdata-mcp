@@ -64,7 +64,9 @@ def test_the_short_answer_does_not_describe_a_closed_market(monkeypatch, method)
     """A warning says that the market is closed. Five more lines repeated that on every weekend."""
     history = PriceHistory(82, weekends=False)  # until Friday, 2024-03-22
     monkeypatch.setattr(vol, "broker_now_epoch", lambda: 1_711_281_600.0)  # Sunday, 12:00 UTC
-    short, standard = (history.forecast(method=method, symbol="EURUSD", detail=detail) for detail in ("compact", "standard"))
+    short, standard = (
+        history.forecast(method=method, symbol="EURUSD", detail=detail) for detail in ("compact", "standard")
+    )
     more = {"assumed_closure_start", "assumed_closure_end", "assumed_closure_seconds", "note"}
     assert more <= set(standard) and not more & set(short) and "freshness_timeframe" not in short
     assert short["market_status"] == standard["market_status"] == "closed"

@@ -199,7 +199,7 @@ def test_a_split_is_cut_even_if_it_came_over_a_weekend():
 
 
 def test_news_inside_a_session_count_more_than_a_gap_of_that_size():
-    """After news, prices really move more for a while. Forecasts were too low when moves of nine times the usual size were cut."""
+    """After news, prices really move more for a while. Forecasts were too low when such moves were cut like a split."""
     times = _bars(12, _index)
     squares = np.ones(len(times) - 1)
     night = np.flatnonzero(np.diff(times) > HOUR)[-1]

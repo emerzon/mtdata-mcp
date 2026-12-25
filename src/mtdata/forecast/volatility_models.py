@@ -54,8 +54,8 @@ def usual_variances(
 ) -> UsualVariances:
     """Learn how much the price usually moves in each bar. ``times`` starts with the bar before the first return.
 
-    An extreme return, such as a stock split, shall count only in part. ``warning`` says so if it would otherwise
-    raise the default forecast noticeably.
+    An extreme return, such as a stock split, has an ``excess``, so that it counts only in part. ``warning`` names it if
+    it would otherwise raise the default forecast noticeably.
     """
     squares, previous, opened = returns**2, times[:-1], times[1:]
     limited = limit_extremes(squares, previous, opened, seconds)
@@ -67,10 +67,11 @@ def usual_variances(
         weights = recency_weights(len(returns), horizon) / past
         if weights @ squares > _WORTH_A_WARNING**2 * (weights @ limited):
             worst = int(np.argmax(weights * (squares - limited)))
+            size, moment = 100 * np.expm1(returns[worst]), _format_time_minimal(opened[worst])
             warning = (
-                f"The price moved by {100 * np.expm1(returns[worst]):+.3g}% at {_format_time_minimal(opened[worst])}, far more "
-                "than usual. Only a part of that counts here, because this one move would dominate the result. If it was "
-                "a stock split or a wrong price, leave it out with a later start or a smaller lookback."
+                f"The price moved by {size:+.3g}% at {moment}, far more than usual. Only a part of that counts here, "
+                "because this one move would dominate the result. If it was a stock split or a wrong price, leave it out "
+                "with a later start or a smaller lookback."
             )
     return UsualVariances(past, ahead, excess, usual is not None, warning)
 
