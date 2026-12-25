@@ -213,7 +213,7 @@ def test_values_below_zero_count_as_zero_and_a_warning_says_so(ask, answers):
     for bars, column in ((VOLUMES, "tick_volume"), (VOLUMES.assign(spread=VOLUMES["tick_volume"]), "spread")):
         answer = ask(bars, method="naive", target_spec={"column": column}, ci_alpha=0.1)
         assert [(row["value"], row["lower"], row["upper"]) for row in answer["forecast"]] == [(30, 10, 50), (10, 0, 30), (0, 0, 15)]
-        assert "1 of 3 values came out below 0, which is impossible here, so they count as 0." in answer["warnings"]
+        assert "1 of 3 values came out below 0, where the history never was, so they count as 0." in answer["warnings"]
     changes = ask(VOLUMES, method="naive", target_spec={"column": "tick_volume", "transform": "diff"})
     assert changes["forecast"][-1]["value"] == -5
 

@@ -72,7 +72,7 @@ def possible_sizes(
     if farthest < -largest or farthest > (_TOO_LARGE * largest or np.inf):
         raise ValueError(f"forecast {farthest:.3g}, but the history has only values from {history.min():.3g} to {largest:.3g}")
     below = int(np.sum(path < -1e-9 * largest))  # less is only rounding
-    warning = f"{below} of {len(path)} values came out below 0, which is impossible here, so they count as 0." if below else None
+    warning = f"{below} of {len(path)} values came out below 0, where the history never was, so they count as 0." if below else None
     return np.maximum(path, 0), None if bounds is None else np.maximum(bounds, 0), warning
 
 
