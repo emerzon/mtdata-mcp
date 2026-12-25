@@ -89,14 +89,15 @@ mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 300 --indicators "em
 
 ## 4) Forecast with a tested range
 
-Every forecast has a range. This command also checks how well that range held for 50 past
+Every forecast has a range. This command also checks how well that range held for up to 200 past
 forecasts of the same method, and corrects its width:
 
 ```bash
 mtdata-cli forecast_conformal_intervals EURUSD --timeframe H1 --method fourier_ols --horizon 12
 ```
 
-- `range_check.inside_pct` should be close to `expected_pct`. If it is far off, expect surprises.
+- `range_check.inside_pct` should be close to `expected_pct`: 87 to 92% are normal for a 90% range.
+  If it is far off, expect surprises.
 - Do not look for a direction here. The present price always lies inside the usual range, so the
   trade needs another reason. See [How sure is a forecast?](forecast/UNCERTAINTY.md#direction)
 - Use the range to judge distances: a target far outside is out of reach in most cases.

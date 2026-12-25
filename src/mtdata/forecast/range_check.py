@@ -1,9 +1,9 @@
 """Did the range of a method hold in the past, and how wide should it have been?
 
-On past prices of 15 markets, correcting the width with the errors of 50 past forecasts made
-the 90% ranges of ordinary methods 1 to 2% worse, because the errors are partly chance.
-For a method that errs much more than prices move, it paid off: 2% better for the seasonal
-naive method over 12 bars, 8% for a single bar.
+On past prices of 15 markets, correcting the width with the errors of past forecasts made the 90%
+ranges of ordinary methods a little worse, because the errors are partly chance: 1 to 2.5% with 50
+forecasts, 0 to 0.6% with 200. For a method that errs much more than prices move, it paid off:
+the ranges of the seasonal naive method got 1 to 9% better with 50 forecasts, and 1 to 11% with 200.
 """
 
 import math
@@ -11,8 +11,21 @@ from typing import Any, Dict, Iterable
 
 import numpy as np
 
+from ..shared.constants import DEFAULT_FORECAST_METHOD
+from .forecast_registry import QUICK_METHODS
+
 # Corrections from 10 past forecasts made ranges 8% worse, from 20 forecasts 3.5%.
 FEWEST_TESTS = 20
+_USUAL_TESTS, _MOST_TESTS = 50, 200
+# Old bars take time to load, so tests of long horizons cover no more than this many, or 50 forecasts.
+_TESTED_BARS = 10_000
+
+
+def how_many_tests(method: str, params: Any, spacing: int) -> int:
+    """Past forecasts that show how well a range holds. 200 of them take a few seconds with a fast method."""
+    if method in QUICK_METHODS or (method == DEFAULT_FORECAST_METHOD and not params):
+        return min(_MOST_TESTS, max(_USUAL_TESTS, _TESTED_BARS // spacing))
+    return _USUAL_TESTS
 
 
 def check_range(tests: Iterable[Dict[str, Any]], alpha: float) -> Dict[str, Any]:

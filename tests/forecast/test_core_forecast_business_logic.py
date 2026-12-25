@@ -1724,7 +1724,8 @@ def test_forecast_conformal_intervals_request_defaults_and_spacing_validation():
     request = ForecastConformalIntervalsRequest(symbol="EURUSD")
 
     assert request.horizon == 12
-    assert request.steps == 50
+    # Omitted, there are as many as the speed of the method and the history allow.
+    assert request.steps is None
     # Omitted, it follows the horizon, so that no horizon is refused by default.
     assert request.spacing is None
     assert ForecastConformalIntervalsRequest(symbol="EURUSD", horizon=48).spacing is None

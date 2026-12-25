@@ -9,7 +9,7 @@ from mtdata.forecast import backtest_engine, forecast_engine
 from mtdata.forecast.backtest_runs import MethodRun
 from mtdata.forecast.exceptions import ForecastError
 from mtdata.forecast.forecast import forecast
-from mtdata.forecast.range_check import check_range, corrected_range
+from mtdata.forecast.range_check import check_range, corrected_range, how_many_tests
 from mtdata.forecast.requests import ForecastConformalIntervalsRequest
 from mtdata.forecast.use_cases import run_forecast_conformal_intervals
 
@@ -77,7 +77,7 @@ def _ask(rows, live=LIVE, **settings):
     request = ForecastConformalIntervalsRequest(symbol="EURUSD", horizon=2, **settings)
     forecast = Mock(return_value=live)
     answer = run_forecast_conformal_intervals(
-        request, test_past_ranges=lambda request, method: MethodRun(rows=dict(enumerate(rows))), forecast_impl=forecast,
+        request, test_past_ranges=lambda request, method: (MethodRun(rows=dict(enumerate(rows))), []), forecast_impl=forecast,
     )
     return answer, forecast.call_args.kwargs
 
@@ -102,6 +102,18 @@ def test_too_few_past_forecasts_leave_the_usual_range():
     assert answer["warnings"] == [
         "8 past forecasts are too few to correct the range, so it is the usual one. Set steps to 20 or more."
     ]
+
+
+@pytest.mark.parametrize("settings, advice", [
+    ({"steps": 5}, "Set steps to 20 or more."),
+    ({"steps": 30, "ci_alpha": 0.01}, "Set steps to 50 or more."),  # 99 prices, two from each forecast
+    ({"method": "arima", "ci_alpha": 0.005}, "Set steps to 100 or more."),
+    ({"ci_alpha": 0.001}, "For ci_alpha=0.001, 500 would be needed. Set it to 0.0025 or more."),
+    ({}, "so it is the usual one."),  # As many as there are bars for, so nothing helps.
+])
+def test_the_advice_for_too_few_past_forecasts_can_be_followed(settings, advice):
+    answer, _ = _ask(_tests(np.full((settings.get("steps", 12), 2), 0.02)), **settings)
+    assert answer["warnings"][0].endswith(advice)
 
 
 def test_failed_forecasts_are_counted_and_explained():
@@ -149,6 +161,38 @@ def test_past_forecasts_end_before_the_new_one_starts(monkeypatch, settings, spa
     assert (past.get("end"), live["as_of"]) == (end, end)
 
 
+@pytest.mark.parametrize("method, params, spacing, tests", [
+    ("ensemble", None, 12, 200), ("theta", {"seasonality": 24}, 12, 200), ("naive", None, 100, 100), ("naive", None, 500, 50),
+    ("arima", None, 12, 50), ("ensemble", {"methods": ["arima"]}, 12, 50),
+])
+def test_fast_methods_are_tested_more_often_unless_that_takes_too_many_bars(method, params, spacing, tests):
+    assert how_many_tests(method, params, spacing) == tests
+
+
+@pytest.mark.parametrize("bars, tests", [(4_000, 200), (2_000, 162), (700, 54)])
+def test_as_many_past_forecasts_are_made_as_there_are_bars_for(monkeypatch, bars, tests):
+    answer = _live(monkeypatch, hourly(monkeypatch, bars), method="naive")
+    assert answer["range_check"]["past_forecasts"] == tests
+    note = f"Only {tests} test points fit into the available history. More of them would give a clearer result."
+    assert [note] * (tests < 200) == [text for text in answer.get("warnings", []) if "test points" in text]
+
+
+def test_the_start_is_the_first_bar_of_the_past_forecasts(monkeypatch):
+    """The new forecast used to learn from the bars since the start only, and the past ones from those before it."""
+    market = hourly(monkeypatch, 3_000)
+    window = {"start": at(2_300), "end": at(2_800), "detail": "full"}
+    answer = _live(monkeypatch, market, method="naive", **window)
+    assert answer["range_check"]["past_forecasts"] == 500 // 12
+    assert answer["last_observation_time"] == at(2_800).replace(":00:00Z", ":00Z")
+    assert answer["data_window"]["history_bars_used"] == 1_000
+    assert "trust_blockers" not in answer
+    # A distance that is not given spreads them over the whole period, so that a longer one is tested as a whole.
+    spread = _live(monkeypatch, market, method="naive", steps=20, **window)
+    assert spread["range_check"]["past_forecasts"] == 20
+    first = market.requests[-3]
+    assert first["start"] == at(2_300)
+
+
 def test_past_ranges_are_those_that_a_forecast_would_have_shown(monkeypatch):
     # The hours differ, and the method alone sees less than a week.
     moves = np.random.default_rng(1).normal(0, 0.0002, 9_000) * (1 + 4 * (np.arange(9_000) // 12 % 24 == 14))
@@ -167,6 +211,6 @@ def test_past_ranges_are_those_that_a_forecast_would_have_shown(monkeypatch):
 
 
 def test_a_request_without_enough_history_is_refused(monkeypatch):
-    answer = _live(monkeypatch, hourly(monkeypatch, 300), method="naive")
+    answer = _live(monkeypatch, hourly(monkeypatch, 55), method="naive")
     assert answer["success"] is False
-    assert "50" in answer["error"]
+    assert answer["error_code"] == "forecast_backtest_insufficient_history"

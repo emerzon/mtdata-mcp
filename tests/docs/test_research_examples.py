@@ -67,7 +67,7 @@ def test_documented_rolling_windows_are_valid(command, payload):
     if command == "forecast_conformal_intervals":
         from mtdata.forecast.range_check import FEWEST_TESTS
 
-        assert request.steps >= FEWEST_TESTS
+        assert request.steps is None or request.steps >= FEWEST_TESTS
 
 
 def test_documented_web_backtest_body_validates():

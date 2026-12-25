@@ -3,9 +3,13 @@ from __future__ import annotations
 import logging
 import math
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
-from mtdata.forecast.backtest_engine import past_forecasts, read_setup
+from mtdata.forecast.backtest_engine import (
+    automatic_steps_warnings,
+    past_forecasts,
+    read_setup,
+)
 from mtdata.forecast.backtest_runs import MethodRun
 from mtdata.forecast.capabilities import (
     registered_method_name,
@@ -23,9 +27,15 @@ from mtdata.forecast.forecast_validation import (
     forecast_method_resolution_error,
     forecast_parameter_error,
 )
-from mtdata.forecast.range_check import FEWEST_TESTS, check_range, corrected_range
+from mtdata.forecast.range_check import (
+    FEWEST_TESTS,
+    check_range,
+    corrected_range,
+    how_many_tests,
+)
 from mtdata.forecast.requests import (
     DEFAULT_VOLATILITY_PROXY,
+    MAX_BACKTEST_STEPS,
     VOLATILITY_PROXY_METHODS,
     VOLATILITY_PROXY_VALUES,
     ForecastConformalIntervalsRequest,
@@ -274,17 +284,33 @@ def run_forecast_generate(  # noqa: C901
         raise
 
 
-def _test_past_ranges(request: ForecastConformalIntervalsRequest, method: str) -> MethodRun:
-    """Forecast with a range from many past points in time."""
+def _automatic_steps(request: ForecastConformalIntervalsRequest, method: str) -> int:
+    return how_many_tests(method, request.params, request.spacing or request.horizon)
+
+
+def _test_past_ranges(request: ForecastConformalIntervalsRequest, method: str) -> Tuple[MethodRun, List[str]]:
+    """Forecast with a range from many past points in time. Also says why there are fewer than usual."""
     setup = read_setup(
         request.symbol, request.timeframe, request.horizon, "price", [method],
         params_per_method={method: dict(request.params or {})}, denoise=request.denoise,
-        lookback=request.lookback, steps=request.steps, spacing=request.spacing or request.horizon,
+        lookback=request.lookback, steps=request.steps, spacing=request.spacing,
         start=request.start, end=request.end or request.as_of,
         features=None, dimred_method=None, dimred_params=None, ci_alpha=request.ci_alpha,
+        automatic_steps=_automatic_steps(request, method),
     )
     with past_forecasts(setup, setup.params.items()) as past:
-        return past.run(method, setup.params[method])
+        return past.run(method, setup.params[method]), automatic_steps_warnings(setup, past.history)
+
+
+def _too_few_tests(request: ForecastConformalIntervalsRequest, method: str, tests: int) -> str:
+    """Why the range could not be corrected, and what helps."""
+    problem = f"{tests} past forecasts are too few to correct the range, so it is the usual one."
+    needed = max(FEWEST_TESTS, math.ceil((1 / request.ci_alpha - 1) / request.horizon))
+    if needed > MAX_BACKTEST_STEPS:
+        possible = math.ceil(1e4 / (MAX_BACKTEST_STEPS * request.horizon + 1)) / 1e4
+        return f"{problem} For ci_alpha={request.ci_alpha:g}, {needed} would be needed. Set it to {possible:g} or more."
+    wanted = request.steps or _automatic_steps(request, method)
+    return f"{problem} Set steps to {needed} or more." if wanted < needed else problem
 
 
 def run_forecast_conformal_intervals(
@@ -301,7 +327,7 @@ def run_forecast_conformal_intervals(
         return method_error
     method = (find_forecast_method_row(request.method) or {}).get("method", request.method)
     try:
-        run = test_past_ranges(request, method)
+        run, warnings = test_past_ranges(request, method)
     except BacktestRefused as refused:
         return refused.payload
     tests = [row for row in run.rows.values() if row["success"] and "lower_price" in row and "horizon_used" not in row]
@@ -309,15 +335,11 @@ def run_forecast_conformal_intervals(
         reason = run.failures[0]["error"] if run.failures else "none of them had a range"
         raise ForecastError(f"The range could not be tested on past forecasts: {reason}")
     check = check_range(tests, request.ci_alpha)
-    warnings = []
     if len(tests) < len(run.rows):
         why = f": {run.failures[0]['error']}" if run.failures else ", because their prices are not complete."
         warnings.append(f"{len(run.rows) - len(tests)} of {len(run.rows)} past forecasts could not be used{why}")
     if "width_factor" not in check:
-        warnings.append(
-            f"{len(tests)} past forecasts are too few to correct the range, so it is the usual one. "
-            f"Set steps to {max(FEWEST_TESTS, math.ceil(1 / request.ci_alpha / request.horizon))} or more."
-        )
+        warnings.append(_too_few_tests(request, method, len(tests)))
 
     def forecast_with_checked_range(**kwargs: Any) -> Dict[str, Any]:
         payload = raise_if_error_result(forecast_impl(**kwargs))
@@ -325,8 +347,9 @@ def run_forecast_conformal_intervals(
             payload = corrected_range(payload, check["width_factor"])
         return {**payload, "range_check": check, "warnings": [*(payload.get("warnings") or []), *warnings]}
 
+    # Like the past forecasts, the new one learns from the bars before it, so start is not its first bar to learn from.
     shared = {name: getattr(request, name) for name in (
-        "symbol", "timeframe", "horizon", "lookback", "as_of", "start", "end", "params", "ci_alpha", "denoise", "detail",
+        "symbol", "timeframe", "horizon", "lookback", "as_of", "end", "params", "ci_alpha", "denoise", "detail",
     )}
     return run_forecast_generate(
         ForecastGenerateRequest(method=method, **shared), forecast_impl=forecast_with_checked_range, log_events=False,

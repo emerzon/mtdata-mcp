@@ -107,8 +107,9 @@ class BacktestSetup:
     dimred_params: Optional[Dict[str, Any]]
     # Chance of a price outside the range, if the ranges are tested, too.
     ci_alpha: Optional[float] = None
-    # How often the automatic number of test points is needed.
+    # How often the automatic number of test points is needed, or another number.
     rounds: int = 1
+    automatic_steps: Optional[int] = None
     warnings: List[str] = field(default_factory=list)
 
     @property
@@ -123,7 +124,7 @@ class BacktestSetup:
     @property
     def default_steps(self) -> int:
         """Automatic number of test points."""
-        return self.rounds * (DEFAULT_SLOW_STEPS if self.slow_methods else DEFAULT_STEPS)
+        return self.automatic_steps or self.rounds * (DEFAULT_SLOW_STEPS if self.slow_methods else DEFAULT_STEPS)
 
 
 def read_setup(

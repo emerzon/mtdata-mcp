@@ -108,11 +108,11 @@ better than simply repeating the last one. A flat line with a good range is an h
 
 ## Did the range hold in the past? (`forecast_conformal_intervals`)
 
-This tool makes 50 forecasts from past points in time and looks at the prices that followed.
+This tool makes 200 forecasts from past points in time and looks at the prices that followed.
 Then it gives the new forecast a range that is as wide as it should have been.
 
 ```bash
-mtdata-cli forecast_conformal_intervals EURUSD --timeframe H1 --method theta --horizon 12
+mtdata-cli forecast_conformal_intervals EURUSD --timeframe H1 --method seasonal_naive --horizon 12
 ```
 
 The answer is a normal forecast plus this block:
@@ -120,29 +120,32 @@ The answer is a normal forecast plus this block:
 ```
 interval_method: past_errors
 range_check:
-  past_forecasts: 50
-  past_prices: 600
-  inside_pct: 91.2
-  expected_pct: 90.0
-  width_factor: 0.97
+  past_forecasts: 200
+  past_prices: 2400
+  inside_pct: 92.9
+  expected_pct: 90
+  width_factor: 0.91
 ```
 
 - `inside_pct` says how many of the past prices ended inside the usual range. Compare it with
-  `expected_pct`. A few points of difference are normal, because prices that follow each other
-  move together.
-- `width_factor` is the correction: with 0.97, the new range is 3% narrower than usual.
+  `expected_pct`, but do not expect the same number, because prices that follow each other move
+  together. For a range that is right, 87 to 92% are normal with 200 past forecasts, and 84 to
+  94% with 50.
+- `width_factor` is the correction: with 0.91, the new range is 9% narrower than usual.
 
 **When it helps.** Use it for a method that errs much more or less than the market moves, such
-as `seasonal_naive`, where the corrected 90% ranges were 2 to 8% better on past prices of 15
+as `seasonal_naive`, where the corrected 90% ranges were 1 to 11% better on past prices of 15
 markets. For ordinary methods, the usual range is at least as good and needs no test: the
-correction made it 1 to 2% worse, because 50 forecasts always contain some chance.
+correction made it up to 0.6% worse, because past forecasts always contain some chance. With 50
+of them instead of 200, it was 1 to 2.5%.
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `--method` | Forecasting method | theta |
+| `--method` | Forecasting method | `ensemble` |
 | `--horizon` | Bars to forecast | 12 |
-| `--steps` | Past forecasts. With fewer than 20, the range is tested but not corrected | 50 |
-| `--spacing` | Bars between two past forecasts, at least the horizon | same as `--horizon` |
+| `--steps` | Past forecasts. With fewer than 20, the range is tested but not corrected | 200 with a fast method and 50 with others, fewer for horizons above 50 bars or a short history |
+| `--spacing` | Bars between two past forecasts, at least the horizon | same as `--horizon`, or spread over the whole period after `--start` |
+| `--start`, `--end` | Period of the past forecasts. The new one starts at its end and learns from the bars right before it, like each of them | the newest bars |
 | `--ci-alpha` | Chance that a price ends outside the range | 0.1 |
 
 The name comes from *conformal prediction*, the idea of learning a range from past errors. In

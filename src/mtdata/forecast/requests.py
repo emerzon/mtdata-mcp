@@ -570,22 +570,35 @@ class ForecastConformalIntervalsRequest(_RollingWindowForecastRequest):
     method: str = DEFAULT_FORECAST_METHOD
     horizon: int = Field(12, ge=1, le=MAX_FORECAST_HORIZON)
     as_of: Optional[str] = None
-    start: Optional[str] = None
-    end: Optional[str] = None
+    start: Optional[str] = Field(
+        None,
+        description=(
+            "First bar of the past forecasts (UTC). The history that they learn from lies before it, and that of the "
+            "new forecast before its end."
+        ),
+    )
+    end: Optional[str] = Field(
+        None, description="End of the past forecasts, and where the new one starts (UTC). Omit it for now.",
+    )
     lookback: Optional[int] = Field(
         None,
         ge=1,
         le=MAX_HISTORY_BARS,
         description="Bars that each forecast learns from.",
     )
-    steps: int = Field(
-        50,
-        ge=1,
-        le=MAX_BACKTEST_STEPS,
-        description="Past forecasts to test the range with. With fewer than 20, the range is not corrected.",
+    steps: Optional[Annotated[int, Field(ge=1, le=MAX_BACKTEST_STEPS)]] = Field(
+        None,
+        description=(
+            "Past forecasts to test the range with. Omit it for 200 with a fast method and 50 with others, or as many as "
+            "fit into the history. With fewer than 20, the range is not corrected."
+        ),
     )
     spacing: Optional[Annotated[int, Field(ge=1, le=MAX_BACKTEST_SPACING)]] = Field(
-        None, description="Bars between two past forecasts, at least horizon. Omit it for horizon."
+        None,
+        description=(
+            "Bars from one past forecast to the next, at least horizon. Omit it for horizon, or to spread them over the "
+            "whole period after start."
+        ),
     )
     ci_alpha: float = Field(
         DEFAULT_CI_ALPHA,
