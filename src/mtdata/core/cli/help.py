@@ -42,7 +42,7 @@ EXAMPLES: Dict[str, Tuple[str, ...]] = {
     ),
     "forecast_optimize_hints": ("EURUSD --timeframes H1 H4 --quantity volatility",),
     "forecast_train": ("EURUSD --method skt_naive",),
-    "forecast_tune_genetic": ("EURUSD --methods fourier_ols",),
+    "forecast_tune_genetic": ("EURUSD --methods analog",),
     "forecast_tune_optuna": (
         """EURUSD --methods fourier_ols --search-space '{"seasonality": {"min": 8, "max": 48}}'""",
     ),
