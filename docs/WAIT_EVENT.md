@@ -190,8 +190,9 @@ want to be woken only now and then.
 - What is unusual already when the wait begins counts again only after it was usual.
 - After a pause, such as a weekend, a move is measured from the last price before it. So
   an opening gap counts.
-- `volume_spike` counts ticks if the broker reports no traded volume. The answer says so
-  (`volume_source`).
+- `volume_spike` counts ticks if the broker reports no traded volume, like most forex
+  brokers. The answer says so (`volume_source`). Take a `window` of minutes then, because 50
+  ticks are always 50 ticks.
 - mtdata keeps at most 500,000 ticks of a symbol. If a busy symbol has more in the time
   that you want to compare, the wait ends with `wait_event_tick_retention_cap`. Then use a
   shorter window or `baseline_window`.

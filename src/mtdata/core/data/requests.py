@@ -668,7 +668,7 @@ class VolumeSpikeEventSpec(_ComparisonSpec):
 
     type: Literal["volume_spike"]
     source: Literal["auto", "tick_count", "volume", "volume_real"] = Field(
-        "auto", description="auto counts ticks if the broker reports no traded volume."
+        "auto", description="auto counts ticks if the broker reports no traded volume. That needs a window of minutes."
     )
 
 

@@ -8,7 +8,6 @@ from .candles import (
     too_many_bars,
 )
 from .ticks import (
-    TICK_FIELDS,
     fetch_first_quotes,
     fetch_tick_frame,
     fetch_ticks,
@@ -26,5 +25,9 @@ __all__ = [
     "fetch_tick_frame",
     "fetch_ticks",
     "history_with_warmup",
+    "newest_ticks",
+    "read_ticks",
+    "tick_array",
     "too_many_bars",
+    "without_repeated_quotes",
 ]
