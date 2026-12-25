@@ -182,12 +182,14 @@ def _position_row(
         "lots": lots, "lots_net_profit": None if result is None or not held else result * lots / held,
     }
     if request.volume is not None:
-        out["position_volume_left"] = round(held - lots, 8)
+        out["position_volume_left"] = left = round(held - lots, 8)
         comment = closing.comment_to_send(request.comment, row, lots)
         if 0 < lots < held and comment != row.comment:
             _add_warning(
                 notes, "position_comment_changed", closing.new_comment_warning(row.ticket, row.comment, comment),
             )
+        if not problem and (text := closing.small_rest_warning(row.ticket, left, info)):
+            _add_warning(notes, "rest_below_smallest_volume", text)
     needed = closing.parts(lots, info)
     if needed > 1:
         out["orders_needed"] = needed

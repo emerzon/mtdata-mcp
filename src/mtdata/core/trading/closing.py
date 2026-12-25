@@ -164,23 +164,31 @@ def quote_to_close(mt5: Any, symbol: str, side: Optional[str], info: Any) -> Quo
 def lots_to_close(position: Any, volume: Optional[float], info: Any) -> tuple[float, Optional[Dict[str, Any]]]:
     """The volume to close, all of it if none is given, and what is wrong with it.
 
-    The largest volume of an order does not count here: a larger one is closed in parts, and what stays open is no order.
+    The largest volume of an order does not count here, because a larger one is closed in parts. The smallest one counts for
+    a part, but not for all of a position, nor for what stays open: brokers allow both (tried on a demo account).
     """
     held = positive_quote_value(getattr(position, "volume", None))
     if held is None:
         return 0.0, _invalid_volume(f"Position {position.ticket} has no valid volume.")
-    if volume is None:
+    if volume is None or abs(volume - held) < _TINY:
         return held, None
     lots, problem = validation._validate_volume(volume, info, one_order=False)
     if problem:
         return 0.0, _invalid_volume(f"{problem[0].upper()}{problem[1:]}.")
-    if lots > held + _TINY:
+    if lots > held:
         return 0.0, _invalid_volume(f"Position {position.ticket} has only {held:g} lots, not {lots:g}.")
-    rest = round(held - lots, 8)
-    _, problem = validation._validate_volume(rest, info, one_order=False) if rest > _TINY else (None, None)
-    if problem:
-        return 0.0, _invalid_volume(f"{rest:g} lots would stay open, which the broker does not allow: {problem}.")
     return lots, None
+
+
+def small_rest_warning(ticket: int, rest: float, info: Any) -> Optional[str]:
+    """What to say if so little of a position stays open that no part of it can be closed."""
+    least = positive_quote_value(getattr(info, "volume_min", None))
+    if least is None or not _TINY < rest < least - _TINY:
+        return None
+    return (
+        f"{rest:g} lots of position {ticket} stay open. That is less than the smallest volume of an order, {least:g}, so they "
+        "can only be closed all at once."
+    )
 
 
 def _invalid_volume(text: str) -> Dict[str, Any]:
@@ -570,6 +578,8 @@ def _look_at_positions(mt5: Any, targets: List[Target]) -> None:
         if rest and target.closed and rest.comment != target.row.comment:
             text = new_comment_warning(target.row.ticket, target.row.comment, rest.comment)
             target.warn("position_comment_changed", text)
+        if target.closed and (text := small_rest_warning(target.row.ticket, target.left or 0.0, target.info)):
+            target.warn("rest_below_smallest_volume", text)
 
 
 def _dealt(target: Target) -> float:

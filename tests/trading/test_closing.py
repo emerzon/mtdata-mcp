@@ -95,14 +95,22 @@ def test_a_volume_that_does_not_fit_is_refused_in_the_preview_too(broker, volume
     assert not broker.sent
 
 
-def test_what_would_stay_open_has_to_be_a_volume_that_the_broker_allows(monkeypatch):
-    # close-1: real brokers take any rest, and so does the made-up one. Only mtdata refuses it.
-    broker = Broker().add(volume_min=0.1).install(monkeypatch)
-    ticket = broker.open(BUY, 1.0)
+@pytest.mark.parametrize("rest", [None, 0.04])
+def test_less_than_the_smallest_volume_may_stay_open_and_be_closed_as_a_whole(monkeypatch, rest):
+    """'0.04 lots would stay open, which the broker does not allow', although real brokers do."""
+    broker = Broker().add(volume_min=0.05).install(monkeypatch)
+    ticket = broker.open(BUY, 0.12)
     for dry_run in (True, False):
-        answer = close(ticket=ticket, volume=0.95, dry_run=dry_run)
-        assert answer["error_code"] == "invalid_volume" and "0.05 lots would stay open" in answer["error"]
-    assert not broker.sent
+        answer = close(ticket=ticket, volume=0.08, dry_run=dry_run)
+        assert (answer["success"], answer["position_volume_left"], codes(answer)) == (True, 0.04, ["rest_below_smallest_volume"])
+        assert "0.04 lots" in answer["warnings"][0]["message"] and "0.05" in answer["warnings"][0]["message"]
+    for dry_run in (True, False):
+        answer = close(ticket=ticket, volume=0.03, dry_run=dry_run)
+        assert (answer["success"], answer["error_code"], len(broker.sent)) == (False, "invalid_volume", 1)
+    for dry_run in (True, False):
+        answer = close(ticket=ticket, volume=rest, dry_run=dry_run)
+        assert answer["success"] is True and "warnings" not in answer
+    assert not broker.book
 
 
 # --- a position that is larger than the largest order
