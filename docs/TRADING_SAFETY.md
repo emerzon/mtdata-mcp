@@ -564,10 +564,10 @@ adding risk. Full detail retains the component aliases and basis diagnostics.
 `stop_out_level_pct`, your broker closes positions. `loss_to_stop_out` is the money that you
 can still lose until then, also as a share of your equity. `account_risk_status` is `critical`
 up to 120% and `stressed` up to 150%, or earlier if your broker calls for margin above 100% or
-leaves open profit out of your free margin. mtdata opens nothing while it is critical. `normal` says nothing about how fast the level can
-fall: with a leverage of 1:500, a level of 155% reached a stop-out at 50% within five days in
-80 of 100 tries on past prices of EURUSD, and with 1:100 in 22. `margin_mode` is `netting` if
-each symbol has one position, and `hedging` otherwise.
+leaves open profit out of your free margin. mtdata opens nothing while it is critical. `normal`
+says nothing about how fast the level can fall: with a leverage of 1:500, a level of 155% reached
+a stop-out at 50% within five days in 80 of 100 tries on past prices of EURUSD, and with 1:100
+in 22. `margin_mode` is `netting` if each symbol has one position, and `hedging` otherwise.
 
 `trade_session_context` shows one symbol: its quote, your positions and orders in
 it, and in `trade_ready` whether you could open something now. If not,
@@ -607,7 +607,8 @@ row also has the number that stays, `position_identifier`; `trade_history` calls
 `trade_history` lists single deals, the last 7 days unless you name a period. Each opening and
 each closing is a row with its `profit`, `commission`, `swap`, and `fee`, and `net_pnl` is their
 sum. With `--position-ticket`, `--order-ticket`, or `--deal-ticket` and no period, it finds a
-trade of any age. `--symbol` also finds symbols that your broker no longer lists, such as a past
+trade of any age. An order that is still waiting is in `trade_get_pending`: the history has only
+orders that have ended. `--symbol` also finds symbols that your broker no longer lists, such as a past
 future. The command returns 20 rows by default (max 500 per page). If more rows exist, pass its opaque
 `pagination.next_cursor` back as `--cursor` with the same filters and time
 controls. Cursor pages retain the first page's exact UTC bounds and expire
