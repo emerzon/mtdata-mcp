@@ -85,14 +85,12 @@ def finer_bars_ahead(
     """
     if seconds <= _DAY and times[-1] < start - _WEEK:
         return usual[:0]
-    found = full_week(times, start) if seconds <= _DAY else None
-    if found is None:
+    week = full_week(times, start) if seconds <= _DAY else None
+    if week is None:
         # Weeks and months contain every hour, so average bars can stand for theirs. Less than a week is too little
         # for HAR-RV in any case.
         return np.ones(round(len(times) * horizon * seconds / (times[-1] - times[0])))
-    week, weeks = found
-    since_start = broker_clock(times[week]) - broker_clock([start]) + weeks * _WEEK
-    _, bar = np.unique(since_start // seconds, return_inverse=True)
+    _, bar = np.unique((broker_clock(times[week]) - broker_clock([start])) // seconds, return_inverse=True)
     repeats, rest = divmod(horizon, int(bar.max()) + 1)
     return np.concatenate((np.tile(usual[week], repeats), usual[week][bar < rest]))
 

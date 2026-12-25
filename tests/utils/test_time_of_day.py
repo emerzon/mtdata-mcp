@@ -114,11 +114,11 @@ def test_after_a_week_with_missing_bars_an_older_one_is_repeated(now, missing):
 def test_the_newest_full_week_counts():
     times = _bars(6, _stock)
     until = times[-1] + 1
-    assert full_week(times, until) == (slice(len(times) - 35, len(times)), 1)
+    assert full_week(times, until) == slice(len(times) - 35, len(times))
     # A few missing minutes do not make a week incomplete.
     minutes = _bars(3, _always, MINUTE)
     minutes = np.delete(minutes, np.arange(1, 90) - 5_000)
-    assert full_week(minutes, minutes[-1] + 1)[1] == 1
+    assert full_week(minutes, minutes[-1] + 1).stop == len(minutes)
     assert full_week(times[-34:], until) is None
 
 

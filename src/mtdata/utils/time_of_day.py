@@ -74,12 +74,11 @@ def limit_extremes(squares: np.ndarray, previous: Any, times: Any, seconds: int)
     return limited
 
 
-def full_week(times: np.ndarray, start: float) -> Optional[tuple[slice, int]]:
-    """The past bars that show what comes after ``start``, and how many weeks before it they begin.
+def full_week(times: np.ndarray, start: float) -> Optional[slice]:
+    """The past bars that show what comes after ``start``, or None with less than a week of history.
 
     These are the bars of last week, because they reflect the symbol's sessions, breaks and weekend. If a holiday or a
-    hole in the history has left fewer of them than usual, an older week of the last four serves. The result is None
-    with less than a week of history.
+    hole in the history has left fewer of them than usual, an older week of the last four serves.
     """
     starts = start - _WEEK * np.arange(5)
     ahead = broker_clock(starts) - starts
@@ -87,15 +86,15 @@ def full_week(times: np.ndarray, start: float) -> Optional[tuple[slice, int]]:
     bars = -np.diff(first)[first[1:] > 0]
     if not bars.size:
         return None
-    weeks = 1 + int(np.argmax(bars >= 0.99 * bars.max()))
-    return slice(first[weeks], first[weeks - 1]), weeks
+    week = int(np.argmax(bars >= 0.99 * bars.max()))
+    return slice(first[week + 1], first[week])
 
 
 def slots_ahead(slots: np.ndarray, times: Any, horizon: int) -> Optional[np.ndarray]:
     """Slots of the coming bars, or None with less than a week of history."""
     times = np.asarray(times, dtype=float)
     week = full_week(times, times[-1] + 1)
-    return None if week is None else np.resize(slots[week[0]], horizon)
+    return None if week is None else np.resize(slots[week], horizon)
 
 
 def slot_profile(sizes: np.ndarray, slots: np.ndarray) -> np.ndarray:
