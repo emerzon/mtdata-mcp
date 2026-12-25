@@ -82,15 +82,39 @@ def test_a_failed_read_of_the_last_session_is_an_answer_too(monkeypatch):
     assert (answer["success"], answer["error_code"]) == (False, "tick_unavailable")
 
 
-def test_fills_without_ticks_are_told_to_have_no_quote(broker):
-    broker.path("EURUSD", {0: 1.1})
-    broker.fail("copy_ticks_range", 1_000)
-    broker.deal(-60.0, 700, side="buy", entry="IN", volume=1.0, position=700)
-    broker.order(700, "BUY", placed=-61.0)
-    broker.finish(700, -60.0, "FILLED")
+@pytest.mark.parametrize("removed", [False, True])
+def test_fills_without_ticks_are_told_to_have_no_quote(broker, removed):
+    """Brokers remove symbols, but the fills stay in the history. One of them stopped the analysis of all others."""
+    read = broker.copy_ticks_range
+    for ticket, symbol in ((700, "EURUSD"), (701, "GONE")):
+        broker.path(symbol, {0: 1.1})
+        broker.deal(-60.0, ticket, side="buy", entry="IN", volume=1.0, position=ticket, symbol=symbol)
+        broker.order(ticket, "BUY", placed=-61.0, symbol=symbol)
+        broker.finish(ticket, -60.0, "FILLED")
     broker.wait(0.0)
+    if removed:
+        del broker.symbols["GONE"], broker.tapes["GONE"]
+    broker.copy_ticks_range = lambda name, *args: None if name == "GONE" else read(name, *args)
 
     answer = call_tool_sync_structured(trade_execution_quality, minutes_back=60)
 
-    assert answer["summary"]["fills"] == 0
-    assert answer["data_quality"]["benchmark"]["arrival_quote_coverage"] == 0
+    assert (answer["summary"]["fills"], answer["data_quality"]["skipped"]["unbenchmarked"]) == (1, 1)
+    assert answer["data_quality"]["benchmark"]["arrival_quote_coverage"] == 0.5
+
+
+def test_a_symbol_whose_ticks_cannot_be_read_does_not_hold_up_the_analysis(broker):
+    """A failed read takes a second with its repetitions, and a removed symbol can have hundreds of fills."""
+    broker.path("EURUSD", {0: 1.1})
+    for number in range(20):
+        at = -60.0 - 600 * number
+        broker.deal(at, 700 + number, side="buy", entry="IN", volume=1.0, position=700 + number)
+        broker.order(700 + number, "BUY", placed=at - 1)
+        broker.finish(700 + number, at, "FILLED")
+    broker.wait(0.0)
+    asked = []
+    broker.copy_ticks_range = lambda *args: asked.append(args)
+
+    answer = call_tool_sync_structured(trade_execution_quality, minutes_back=600)
+
+    assert answer["data_quality"]["skipped"]["unbenchmarked"] == 20
+    assert len(asked) == 9 and broker.passed < 3

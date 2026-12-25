@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -135,10 +136,12 @@ class _ExecutionTickCache:
     """Cache bounded quote chunks so nearby fills share broker reads."""
 
     _CHUNK_SECONDS = 300
+    _MOST_FAILURES = 3  # Then the broker has removed the symbol, or the terminal does not answer any more.
 
     def __init__(self, gateway: Any) -> None:
         self.gateway = gateway
         self.frames: Dict[Tuple[str, int], pd.DataFrame] = {}
+        self.failures: Counter[str] = Counter()
         self.queries = 0
         self.cache_hits = 0
         self.truncated_chunks = 0
@@ -170,19 +173,15 @@ class _ExecutionTickCache:
                 chunk_end_dt = chunk_start_dt + timedelta(
                     seconds=self._CHUNK_SECONDS
                 )
-                try:
-                    frame, truncated = _tick_frame(
-                        self.gateway,
-                        symbol,
-                        chunk_start_dt,
-                        chunk_end_dt,
-                        50_000,
-                    )
-                except TicksUnavailable:  # The fills of this time stay without a quote.
-                    frame, truncated = empty_tick_frame(), False
+                frame = empty_tick_frame()  # Without ticks, the fills of this time stay without a quote.
+                if self.failures[symbol] < self._MOST_FAILURES:
+                    self.queries += 1
+                    try:
+                        frame, truncated = _tick_frame(self.gateway, symbol, chunk_start_dt, chunk_end_dt, 50_000)
+                        self.truncated_chunks += int(truncated)
+                    except TicksUnavailable:
+                        self.failures[symbol] += 1
                 self.frames[key] = frame
-                self.queries += 1
-                self.truncated_chunks += int(truncated)
             else:
                 self.cache_hits += 1
             frames.append(frame)

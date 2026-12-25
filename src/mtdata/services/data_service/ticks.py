@@ -421,7 +421,7 @@ def fetch_tick_frame(
         ready_kwargs["gateway"] = gateway
     with _symbol_ready_guard(resolved_symbol, **ready_kwargs) as (error, _info):
         if error:
-            raise RuntimeError(error)
+            raise TicksUnavailable(error)
         source = mt5 if gateway is None else gateway
         try:
             first, last = _milliseconds(start, up=True), min(_milliseconds(end), int(now * 1000))
