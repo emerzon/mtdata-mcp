@@ -15,7 +15,6 @@ import pytest
 from mtdata.bootstrap.tools import bootstrap_tools
 from mtdata.core.schema_attach import get_public_tool_schemas
 from mtdata.core.trading.use_cases.keys import shared_store
-from mtdata.shared.error_envelope import is_wrong_request
 from tests.core._terminal import json_answer
 from tests.trading._broker import BUY, Broker
 from tests.trading.ideas._market import add_bars
@@ -32,18 +31,18 @@ VALUES = {
 # What a tool needs if a prompt only names it.
 NEEDED: dict[str, dict[str, Any]] = {
     "correlation_matrix": {"symbols": "EURUSD,GBPUSD"}, "cross_correlation": {"symbols": "EURUSD,GBPUSD"},
-    "equity_profile": {"symbol": "AAPL"}, "options_chain": {"symbol": "AAPL"}, "indicators_describe": {"name": "rsi"},
     "forecast_barrier_prob": {"barrier": {"unit": "price", "take_profit": 1.09, "stop_loss": 1.08}},
+    "indicators_describe": {"name": "rsi"}, "trade_stress_test": {"shock_pct": -2}, "wait_event": {"timeframe": "M15"},
     "trade_close": {"ticket": 1001}, "trade_modify": {"ticket": 1001, "stop_loss": 1.081},
-    "trade_place": {"volume": 0.05, "order_type": "BUY", "stop_loss": 1.08}, "trade_stress_test": {"shock_pct": -2},
-    "wait_event": {"timeframe": "M15"},
+    "trade_place": {"volume": 0.05, "order_type": "BUY", "stop_loss": 1.08},
 }
 FASTER = {"forecast_backtest_run": {"steps": 5}}  # Its answer has the same fields as after 50.
-# These need the web, or a setting that is off by default.
-WITHOUT_ANSWER = {"asset_performance", "calendar", "equity_profile", "market_depth_fetch", "options_chain"}
+# These need the web, or a setting that is off by default. They are not called.
+WITHOUT_ANSWER = {"asset_performance", "calendar", "equity_profile", "market_depth_fetch", "news", "options_chain"}
 # Words of the prompts' own: states, setups, and what an agent reports.
 OWN = {
-    "armed", "blocked", "breach", "candidate", "cooldown", "emergency", "healthy", "observe", "range_valid", "boundary_test",
+    "armed", "blocked", "boundary_test", "breach", "candidate", "cooldown", "emergency", "healthy", "observe",
+    "range_valid",
     "boundary_rejection", "breakout_retest", "liquidity_momentum_continuation", "sweep_reclaim", "trend_pullback",
     "bearish", "bullish", "mixed", "none", "unclear", "intraday", "scalp", "swing", "warning",
 }
@@ -76,6 +75,10 @@ def code_in(name: str) -> list[str]:
     return [*block.findall(text), *re.findall(r"`([^`]+)`", block.sub("", text))]
 
 
+def value_of(code: ast.expr) -> Any:
+    return eval(compile(ast.Expression(code), "a prompt", "eval"), {}, VALUES)
+
+
 @cache
 def calls_in(name: str) -> list[tuple[str, dict[str, Any]]]:
     """The tools that a prompt calls or names, each with its arguments. An example of an order counts as one, too."""
@@ -96,7 +99,7 @@ def calls_in(name: str) -> list[tuple[str, dict[str, Any]]]:
                 tool, given = node.id, {}
             else:
                 continue
-            values = {key: eval(compile(ast.Expression(value), name, "eval"), {}, VALUES) for key, value in given.items()}
+            values = {key: value_of(value) for key, value in given.items()}
             symbol = {"symbol": "EURUSD"} if "symbol" in schemas[tool].get("required", ()) else {}
             calls.append((tool, {**symbol, **values} if given else default_arguments(tool)))
     return calls
@@ -135,7 +138,7 @@ def options_in(name: str) -> tuple[dict[str, list[Any]], set[str]]:
         if re.match(r"[a-z]\w*=", code):
             for word in ast.parse(f"f({code})", mode="eval").body.keywords:
                 bare = isinstance(word.value, ast.Name) and word.value.id not in VALUES  # as in result=closed
-                value = word.value.id if bare else eval(compile(ast.Expression(word.value), name, "eval"), {}, VALUES)
+                value = word.value.id if bare else value_of(word.value)
                 if word.arg in parameters:
                     options.setdefault(word.arg, []).append(value)
                 else:
@@ -161,8 +164,9 @@ def test_every_call_in_a_prompt_works(name):
     """trader.md had three dots for the risk of a trade, and timeframes that nobody could fill in."""
     refused = {}
     for tool, arguments in calls_in(name):
-        answer = answer_to(tool, arguments)
-        if not answer.get("success") and (tool not in WITHOUT_ANSWER or is_wrong_request(answer["error_code"])):
+        if tool in WITHOUT_ANSWER:
+            jsonschema.validate(arguments, {**get_public_tool_schemas()[tool], "additionalProperties": False})
+        elif not (answer := answer_to(tool, arguments)).get("success"):
             refused[tool, str(arguments)] = answer.get("error")
     assert refused == {}
 
@@ -187,7 +191,9 @@ def test_an_agent_finds_every_field_that_its_prompt_names(name):
     A field has to be in the answer to a call of the prompt, or of the playbook, which all follow. What only a refused
     order or another special case shows has to stand in a guide.
     """
-    calls, schemas = calls_in(name) + calls_in("mtdata_tool_playbook"), get_public_tool_schemas()
+    calls = [call for call in calls_in(name) + calls_in("mtdata_tool_playbook") if call[0] not in WITHOUT_ANSWER]
+    calls.append(("trade_place", {"symbol": "EURUSD", "volume": 0.05, "order_type": "BUY"}))  # is refused without a stop
+    schemas = get_public_tool_schemas()
     found = {word for tool, arguments in calls for word in words_of(answer_to(tool, arguments))}
     known = {*schemas, *words_of([*schemas.values()]), *re.findall(r"[a-z]\w*", " ".join(packs_in(name)))}
     unknown = options_in(name)[1] - found - known - OWN
