@@ -14,6 +14,7 @@ from mtdata.core.data.wait_events.account import (
     LEVEL_EVENTS_BY_REASON,
     AccountNews,
     Event,
+    OtherAccount,
     tickets_of,
 )
 from mtdata.core.data.wait_events.boundary import closed_candles
@@ -130,14 +131,25 @@ class _Wait:
             self._sleep(lambda: self.request.max_wait_seconds - self.waited)
             return self._answer("completed")
         if self.needs_terminal:
-            problem = mt5_connection_error(self.gateway) or self._note_account() or self._find_symbols()
+            of_account = any(spec.type in {*ACCOUNT_EVENT_TYPES, *DISTANCE_EVENTS} for spec in self.specs)
+            problem = (
+                mt5_connection_error(self.gateway, needs_account=of_account) or self._note_account() or self._find_symbols()
+            )
             if problem:
                 return problem
             closures = self._closures()
             if closures is not None:
                 return self._market_closed(closures)
         if self.specs:
-            return self._watch()
+            try:
+                return self._watch()
+            except OtherAccount as change:
+                return self._answer(
+                    "error", error=f"{change} So this wait cannot tell what happens to your orders and positions.",
+                    error_code="account_changed", remediation=(
+                        "Do not take them for closed. If you did not expect another account, stop and tell the user."
+                    ),
+                )
         self._sleep(lambda: self.ends - self.now().timestamp())
         return self._at_the_end_of_the_candle()
 
@@ -261,6 +273,8 @@ class _Wait:
                         self.gateway.symbol_select(symbol, True)
                     checked = time.monotonic()
                 events, status = self._look(now)
+            except OtherAccount:
+                raise
             except TooManyTicks as exc:
                 return self._answer("error", error=str(exc), error_code="wait_event_tick_retention_cap")
             except NoTrades as exc:
@@ -453,10 +467,14 @@ class _Wait:
         if self.specs:
             # Reading the candle takes a second or two. The next wait cannot tell what happens to orders and positions
             # meanwhile, because it has happened before.
-            with suppress(Exception):
+            try:
                 self.account.read(self.now())
                 news = self.account.news()
                 events = [*events, *(event for spec in self.specs for event in news if event.fits(spec))]
+            except OtherAccount:
+                raise
+            except Exception:  # The candle is there all the same.
+                pass
         return self._answer("matched" if events else "boundary_reached", events=events, **facts)
 
     def _timeout(self) -> Dict[str, Any]:

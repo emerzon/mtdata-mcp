@@ -252,6 +252,9 @@ want to be woken only now and then.
   order is filled or cancelled, the position is closed, or the one that you want to see
   opened is open already. With `accept_preexisting=true` that is a match if it is what you
   ask for. A ticket that never was is refused (`error_code=ticket_not_found`).
+- If somebody logs in to another account in MetaTrader, a wait for orders or positions
+  ends with `error_code=account_changed`. That says nothing about your positions, which
+  [stay open on the first account](TRADING_SAFETY.md#if-another-account-is-logged-in).
 - `position_opened` is a position that was not there when the wait began and is
   still open.
 - `position_closed` means that nothing of the position is left. When only a part

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 
 from mtdata.utils.coercion import round_significant
+from mtdata.utils.mt5 import Account, AccountChange, known_account
 from mtdata.utils.mt5_enums import (
     deal_entry_action,
     decode_mt5_enum_label,
@@ -50,6 +51,10 @@ LEVEL_EVENTS_BY_REASON = {"stop_loss": "sl_hit", "take_profit": "tp_hit"}
 
 class NoAnswer(RuntimeError):
     """MetaTrader has returned nothing at all. An empty list would be an answer."""
+
+
+class OtherAccount(RuntimeError):
+    """Somebody has logged in to another account. What the terminal lists now says nothing about the first one."""
 
 
 @dataclass
@@ -135,6 +140,7 @@ class AccountNews:
         self._closed: set = set()
         self._ends: Dict[int, Event] = {}
         self._unexplained: set = set()
+        self._account: Optional[Account] = None
 
         self.read(started)
         first, self.open_orders, self.open_positions = self._answer, self._answer.orders, self._answer.positions
@@ -216,6 +222,18 @@ class AccountNews:
         self._answer = SimpleNamespace(**{
             kind: self._ask(kind, *windows[kind]) if kind in self._reads else [] for kind in _CLOCKS
         })
+        if self._reads:
+            self._check_account()
+
+    def _check_account(self) -> None:
+        """Make sure that all of this was read from the account on which the wait began."""
+        account, first = known_account(self._gateway.account_info()), self._account
+        if first is None:
+            self._account = account
+        elif account is None:
+            raise NoAnswer("MetaTrader shows no account at the moment.")
+        elif not account.is_same(first):
+            raise OtherAccount(str(AccountChange(first, account)))
 
     def _ask(self, kind: str, *window: datetime, **number: int) -> List[Any]:
         names = {"deals": "history_deals_get", "past_orders": "history_orders_get"}
