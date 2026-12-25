@@ -635,8 +635,9 @@ period that you name:
   five positions with a loss and five with a profit: before that, nobody can tell how large
   they get.
 - `--detail standard`, `summary`, and `full` add tables by symbol, side, and reason of closing.
-  Look at ten groups, and in 40 of 100 cases at least one of them looks good or bad by luck
-  alone. `breakdowns_note` says it for your number of groups.
+  If parts of a position were closed for different reasons, it counts as one position for the
+  last of them, and each deal for its own. Look at ten groups, and in 40 of 100 cases at least
+  one of them looks good or bad by luck alone. `breakdowns_note` says it for your number of groups.
 
 The costs of opening are looked up, also if you opened the position before the period. If
 MetaTrader no longer has that deal, `entry_cost_coverage` and a warning say so. Some brokers book

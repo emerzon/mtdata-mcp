@@ -55,6 +55,22 @@ def test_groups_that_are_left_out_are_added_up(many_symbols):
     assert len(journal(detail="standard", breakdown_limit=14)["breakdowns"]["by_symbol"]) == 14
 
 
+def test_each_reason_of_closing_has_the_deals_that_it_closed(broker):
+    """Two targets and a stop in one position were three deals by the stop, which had made a profit."""
+    ticket = broker.traded("2026-12-20 12:00", 10.0, 20.0, -4.0, volume=0.3, reason=5)
+    broker.deals[-1] = broker.deals[-1]._replace(reason=4)
+    broker.traded("2026-12-20 13:00", 7.0, volume=0.2, reason=4)
+    answer = journal(detail="full")
+    rows = {row["exit_trigger"]: row for row in answer["breakdowns"]["by_exit_trigger"]}
+    assert [(name, row["closed_deals"], row["net_pnl"]) for name, row in rows.items()] == [("TP", 2, 30.0), ("SL", 2, 3.0)]
+    # The position itself counts once, for what closed the last part of it.
+    assert [(row["closed_positions"], row["expectancy"], row.get("partly_closed_positions")) for row in rows.values()] == [
+        (0, None, None), (1, 26.0, 1),
+    ]
+    assert (answer["best_trades"][0]["position_ticket"], answer["best_trades"][0]["exit_trigger"]) == (ticket, "SL")
+    assert (answer["summary"]["closed_positions"], answer["summary"]["partly_closed_positions"]) == (1, 1)
+
+
 @pytest.mark.parametrize("detail, tables", [
     ("compact", None), ("standard", ["by_symbol"]), ("summary", ["by_symbol", "by_side"]),
     ("full", ["by_symbol", "by_side", "by_exit_trigger"]),

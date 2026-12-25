@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
-from typing import Any, Dict, Iterable, List, Set, Tuple
+from dataclasses import dataclass, replace
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from ...utils.coercion import coerce_finite_float, round_finite
 from ...utils.journal_costs import DEAL_MONEY_FIELDS, EntryCostPool, deal_net_pnl
@@ -48,7 +48,7 @@ class _Trade:
     exits: List[Dict[str, Any]]  # its closing deals in the period, the oldest first
     parts: List[Dict[str, Any]]  # the same, and those before the period
     net: float  # of all parts
-    ended: bool
+    ended: Optional[bool]  # False if a part is still open, None if it counts in another group
 
 
 def analyze_journal(request: TradeJournalAnalyzeRequest, *, gateway: Any) -> Dict[str, Any]:
@@ -237,8 +237,8 @@ def _metrics(trades: List[_Trade], digits: int) -> Dict[str, Any]:
     profit, loss = _sum((net for net in deals if net > 0), digits), _sum((-net for net in deals if net < 0), digits)
     win_rate, win_range, average_range = found["win_rate"], found["win_rate_range"], found["expectancy_range"]
     out: Dict[str, Any] = {"closed_positions": len(ended), "closed_deals": len(deals)}
-    if len(ended) < len(trades):
-        out["partly_closed_positions"] = len(trades) - len(ended)
+    if still_open := sum(trade.ended is False for trade in trades):
+        out["partly_closed_positions"] = still_open
     out.update(
         wins=found["wins"], losses=found["losses"], flats=found["flats"],
         win_rate=round(win_rate, 4) if ended else None,
@@ -260,8 +260,13 @@ def _breakdowns(trades: List[_Trade], request: TradeJournalAnalyzeRequest, digit
     tables, most = {}, 0
     for name in names.get(request.detail, ()):
         groups: Dict[str, List[_Trade]] = {}
-        for trade in trades:
-            groups.setdefault(trade.exits[-1][name], []).append(trade)
+        for trade in trades:  # Parts can be closed for different reasons. The position counts for the last one.
+            deals: Dict[str, List[Dict[str, Any]]] = {}
+            for row in trade.exits:
+                deals.setdefault(row[name], []).append(row)
+            for label, exits in deals.items():
+                last = exits[-1] is trade.exits[-1]
+                groups.setdefault(label, []).append(replace(trade, exits=exits, ended=trade.ended if last else None))
         rows = [{name: label, **_metrics(group, digits)} for label, group in groups.items()]
         rows.sort(key=lambda row: (-abs(row["net_pnl"]), -row["closed_deals"], str(row[name])))
         shown, rest = rows[:request.breakdown_limit], rows[request.breakdown_limit:]
