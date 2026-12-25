@@ -212,7 +212,8 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --method hmm_mc
 - `hmm_mc` lists the `market_phases` with their volatility per bar, how likely each one is
   now, and how many bars it lasts on average (`average_bars`). Moves are compared with what is usual
   at their hour, so a busy afternoon is no wild phase. If a phase has hardly ever ended, nobody can
-  tell how long it lasts, and `average_bars` is missing. Many daily charts show only one phase.
+  tell how long it lasts, and `average_bars` is missing. Some histories show only one phase,
+  and the answer says so.
 
 For the chance that a price level is reached, use the
 [barrier tools](../BARRIER_FUNCTIONS.md), which know these and other models.
