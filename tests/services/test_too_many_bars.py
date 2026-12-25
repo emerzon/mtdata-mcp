@@ -5,7 +5,13 @@ import pytest
 
 import mtdata.services.data_service as data_service
 from mtdata.core.data import data_fetch_candles
-from mtdata.core.diagnostics import outliers_detect, stationarity_test
+from mtdata.core.diagnostics import (
+    outliers_detect,
+    seasonality_detect,
+    stationarity_test,
+    volatility_term_structure,
+)
+from mtdata.core.labels import labels_triple_barrier
 from mtdata.core.temporal import temporal_analyze
 from mtdata.shared.constants import MAX_BARS_PER_READ, MAX_HISTORY_BARS
 from mtdata.utils import mt5
@@ -56,6 +62,11 @@ def test_the_adapter_refuses_before_it_asks_the_terminal(terminal, read):
     lambda: stationarity_test(symbol="BTCUSD", timeframe="M1", lookback=5_000_000, json=True),
     lambda: outliers_detect(symbol="BTCUSD", timeframe="M1", lookback=5_000_000, json=True),
     lambda: temporal_analyze(symbol="BTCUSD", timeframe="M1", lookback=5_000_000, json=True),
+    lambda: seasonality_detect(symbol="BTCUSD", timeframe="M1", lookback=5_000_000, json=True),
+    lambda: volatility_term_structure(symbol="BTCUSD", timeframe="M1", lookback=5_000_000, json=True),
+    lambda: labels_triple_barrier(symbol="BTCUSD", timeframe="M1", lookback=5_000_000, json=True),
+    lambda: labels_triple_barrier(symbol="BTCUSD", timeframe="M1", start="2024-01-01", json=True),
+    lambda: temporal_analyze(symbol="BTCUSD", timeframe="M1", start="2024-01-01", json=True),
 ])
 def test_tools_say_that_a_request_is_too_large(terminal, request_):
     answer = request_()

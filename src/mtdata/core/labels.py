@@ -247,10 +247,11 @@ def labels_triple_barrier(
         name, symbol_input = resolve_public_symbol(symbol, gateway=gateway)
         info = get_symbol_info_cached(name)
         only_first = bool(start and not end and wanted)
-        count = min((wanted or _DEFAULT_LABELS) + bars_ahead, MAX_HISTORY_BARS)
+        labeled = wanted or _DEFAULT_LABELS
+        count = max(labeled, min(labeled + bars_ahead, MAX_HISTORY_BARS))  # Too many labels are refused, not cut.
         try:
             bars, first = history_with_warmup(
-                partial(fetch_history_frame, name, timeframe), count, min(WARMUP, MAX_HISTORY_BARS - count),
+                partial(fetch_history_frame, name, timeframe), count, max(0, min(WARMUP, MAX_HISTORY_BARS - count)),
                 start=start, end=end or as_of, only_first=only_first,
             )
         except NoHistory as exc:
