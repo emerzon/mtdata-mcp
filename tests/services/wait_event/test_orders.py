@@ -166,6 +166,99 @@ def test_a_deal_that_closes_a_position_is_no_filled_order(broker, entry, reason)
     assert broker.watch("order_filled", seconds=10)["error_code"] == "wait_event_timeout"
 
 
+@pytest.mark.parametrize("entry", ["OUT", "INOUT", "OUT_BY"])
+@pytest.mark.parametrize("wanted", [{}, {"order_ticket": 700}])
+def test_a_pending_order_that_closes_or_turns_a_position_is_filled_too(broker, entry, wanted):
+    """Only deals that open a position counted. On a netting account a limit order often closes one."""
+    broker.position(600)
+    broker.order(700, "SELL_LIMIT")
+    broker.fill(700, after=5, entry=entry, position=600)
+
+    event = broker.watch({"type": "order_filled", **wanted}, seconds=10)
+
+    assert (event["order_ticket"], event["position_ticket"], broker.passed) == (700, 600, 5.0)
+
+
+def test_an_order_that_is_asked_for_by_number_is_filled_whatever_it_does(broker):
+    broker.position(600)
+    broker.happen(5, lambda: broker.deal(5, 702, side="sell", entry="OUT", volume=1.0, position=600))
+
+    assert broker.watch({"type": "order_filled", "order_ticket": 702}, seconds=10)["order_ticket"] == 702
+
+
+@pytest.mark.parametrize("state", ["canceled", "expired", "rejected"])
+def test_an_order_that_ends_without_being_filled_counts_as_cancelled(broker, state):
+    broker.order(700, volume=1.0)
+    broker.fill(700, after=3, volume=0.4)
+    broker.finish(700, after=5, state=state.upper())
+
+    event = broker.watch("order_cancelled")
+
+    assert (event["state"], broker.passed) == (state.replace("canceled", "cancelled"), 5.0)
+    assert (event["volume"], event["filled_volume"]) == (1.0, 0.4)
+
+
+@pytest.mark.parametrize("after", [5.0, -5.0])
+@pytest.mark.parametrize("watcher, state, told", [
+    ("order_filled", "CANCELED", "was cancelled"), ("order_filled", "EXPIRED", "has expired"),
+    ("order_filled", "REJECTED", "was rejected"), ("order_cancelled", "FILLED", "was filled"),
+    ("pending_near_fill", "CANCELED", "was cancelled"),
+])
+def test_a_wait_for_an_order_ends_when_the_order_has_ended_otherwise(broker, watcher, state, told, after):
+    """It went on to its end, and then advised to wait longer."""
+    broker.order(700, volume=1.0)
+    broker.finish(700, after=after, state=state)
+    broker.wait(0)
+
+    answer = broker.watch({"type": watcher, "order_ticket": 700, **({"distance": 0.0} if "near" in watcher else {})})
+
+    assert (answer["error_code"], answer["order_ticket"], broker.passed) == ("wait_event_order_ended", 700, max(after, 0.0))
+    assert answer["event_time_utc"] == broker.time(after)
+    assert f"Order 700 {told} at {broker.time(after)}, so there will be no {watcher}." == answer["error"]
+
+
+@pytest.mark.parametrize("deal_known", [True, False])
+def test_an_order_that_was_filled_right_before_the_wait_ends_it(broker, deal_known):
+    """That is normal after a slow answer. If the deal is still on its way to the terminal, it is news."""
+    broker.order(700)
+    broker.fill(700, after=-1)
+    broker.wait(0)
+    if not deal_known:
+        deal = broker.deals.pop()
+        broker.happen(3, lambda: broker.deals.append(deal))
+
+    answer = broker.watch({"type": "order_filled", "order_ticket": 700})
+
+    assert answer["status"] == ("order_ended" if deal_known else "matched")
+    assert broker.passed == (0.0 if deal_known else 3.0)
+
+
+def test_the_rest_of_an_order_can_still_come_after_its_final_state(broker):
+    """The terminal can learn of the state first and of the deal later."""
+    broker.order(700, volume=1.0)
+    broker.fill(700, after=-60, volume=0.4)
+    broker.fill(700, after=5, volume=0.6)
+    history = broker.history_deals_get
+    broker.history_deals_get = lambda *args, **kwargs: tuple(
+        deal for deal in history(*args, **kwargs) if deal.volume == 0.4 or broker.passed >= 8
+    )
+    broker.wait(0)
+
+    assert broker.watch({"type": "order_filled", "order_ticket": 700})["volume"] == 1.0
+    assert broker.passed == 8.0
+
+
+def test_a_wait_goes_on_while_another_watcher_can_still_see_something(broker):
+    broker.order(700)
+    broker.order(701)
+    broker.finish(700, after=3)
+    broker.fill(701, after=6)
+
+    answer = broker.watch({"type": "order_filled", "order_ticket": 700}, {"type": "order_filled", "order_ticket": 701})
+
+    assert (answer["order_ticket"], broker.passed) == (701, 6.0)
+
+
 def test_a_filled_order_is_not_cancelled(broker):
     broker.order(700)
     broker.fill(700, after=5)

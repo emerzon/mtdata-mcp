@@ -213,6 +213,9 @@ class _Wait:
                 failing_since, looked = None, now
                 if events:
                     return self._answer(status, events=events)
+                ends = [self.account.ended(spec) for spec in self.specs]
+                if all(ends):
+                    return self._order_ended(ends[0])
                 if is_over:
                     return self._at_the_end_of_the_candle() if self.ends else self._timeout()
             left = self._left(now)
@@ -390,6 +393,15 @@ class _Wait:
             facts.update(_describe_closures(closed))
             facts["error"] += f" {facts.pop('closed_text')}"
         return self._answer("timeout", **facts)
+
+    def _order_ended(self, end: Event) -> Dict[str, Any]:
+        state, facts = end.facts["state"], _event_facts(end)
+        how = "has expired" if state == "expired" else f"was {state}"
+        return self._answer(
+            "order_ended", error=f"Order {end.order} {how} at {facts.get('event_time_utc')}, so there will be no {end.type}.",
+            error_code="wait_event_order_ended", remediation="Look at your orders and positions before you wait again.",
+            **{name: facts.get(name) for name in ("order_ticket", "state", "event_time_utc", "filled_volume")},
+        )
 
     def _market_closed(self, closures: Mapping[str, Dict[str, Any]]) -> Dict[str, Any]:
         facts = _describe_closures(closures)

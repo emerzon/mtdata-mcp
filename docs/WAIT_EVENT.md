@@ -212,6 +212,14 @@ want to be woken only now and then.
 - `stop_threat` and `pending_near_fill` always answer at once if the price is close
   already, because there may be no second warning before the stop is hit.
 - If something was true already, `status` is `already_satisfied` instead of `matched`.
+- `order_filled` means that all of the order is filled. A pending order that closes or
+  turns a position counts, too. A stop loss or a take profit does not: that is `sl_hit`
+  or `tp_hit`.
+- `order_cancelled` also covers orders that have expired or were rejected. `state` says
+  which, and `filled_volume` how much was filled before.
+- If you name an `order_ticket`, the wait also ends when this order cannot do it any more,
+  for example because it has expired. That is a failure with
+  `error_code=wait_event_order_ended`, the `state` of the order, and the time.
 - `position_opened` is a position that was not there when the wait began and is
   still open.
 - `position_closed` means that nothing of the position is left. When only a part

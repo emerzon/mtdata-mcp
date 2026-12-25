@@ -99,6 +99,9 @@ class AccountNews:
         self._gateway = gateway
         self._started = started
         self._reads = {name for spec in specs for name in _READS.get(spec.type, ())}
+        self._watched = {spec.order_ticket for spec in specs if getattr(spec, "order_ticket", None)}
+        if self._watched:
+            self._reads.add("past_orders")
         self._numbers: Dict[str, set] = {"deals": set(), "past_orders": set()}
         self._orders: Dict[int, Any] = {}
         self._fills: Dict[int, List[Any]] = {}
@@ -122,6 +125,9 @@ class AccountNews:
             self._filled[row.ticket] = _volume(row.volume_initial - row.volume_current)
         self._positions = {self._identity(row): row for row in first.positions}
         self._largest = {identity: row.volume for identity, row in self._positions.items()}
+        self._filled_before = {deal.order for deal in first.deals} & {
+            row.ticket for row in first.past_orders if self._final_state(row) == "filled"
+        }
         self._new(first)
 
     def existing(self) -> List[Event]:
@@ -130,6 +136,16 @@ class AccountNews:
             *(self._order_event("order_created", row, _moment(row, "time_setup")) for row in self.open_orders),
             *(self._opened(row) for row in self.open_positions),
         ]
+
+    def ended(self, spec: Any) -> Optional[Event]:
+        """Return the end of the watched order if what the watcher waits for cannot happen any more."""
+        order = self._orders.get(getattr(spec, "order_ticket", None))
+        state = None if order is None else self._final_state(order)
+        if state is None or spec.type not in ("order_filled", "order_cancelled", "pending_near_fill"):
+            return None
+        if spec.type == "order_filled" and state == "filled" and order.ticket not in self._filled_before:
+            return None  # Its deal is still on its way.
+        return self._order_event(spec.type, order, _moment(order, "time_done"), state=state)
 
     def news(self) -> List[Event]:
         """Compare what was read with the last look."""
@@ -177,13 +193,16 @@ class AccountNews:
 
     # --- orders
 
-    def _order_event(self, kind: str, row: Any, at: Optional[float], **facts: Any) -> Event:
+    def _type_name(self, row: Any) -> str:
         name = decode_mt5_enum_label(self._gateway, row.type, prefix="ORDER_TYPE_") or str(row.type)
+        return name.upper().replace(" ", "_")
+
+    def _order_event(self, kind: str, row: Any, at: Optional[float], **facts: Any) -> Event:
         side = side_of(row)
         return Event(
             kind, row.symbol, at, side=side, magic=row.magic, order=row.ticket, facts={
-                "order_ticket": row.ticket, "order_type": name.upper().replace(" ", "_"), "side": side,
-                "volume": row.volume_initial, "price": row.price_open, **facts,
+                "order_ticket": row.ticket, "order_type": self._type_name(row), "side": side, "volume": row.volume_initial,
+                "filled_volume": _volume(row.volume_initial - row.volume_current) or None, "price": row.price_open, **facts,
             },
         )
 
@@ -200,8 +219,8 @@ class AccountNews:
         events += self._fill_events(deals)
         for row in past_orders:
             state = self._final_state(row)
-            if state == "cancelled":
-                events.append(self._order_event("order_cancelled", row, _moment(row, "time_done")))
+            if state not in (None, "filled"):
+                events.append(self._order_event("order_cancelled", row, _moment(row, "time_done"), state=state))
         return events
 
     def _final_state(self, row: Any) -> Optional[str]:
@@ -213,10 +232,13 @@ class AccountNews:
         return None
 
     def _fill_events(self, deals: List[Any]) -> List[Event]:
-        """Tell which orders are filled completely. A stop loss that closes a position is no order that anybody waits for."""
+        """Tell which orders are filled completely. A pending order can also close or turn a position."""
         completed: Dict[int, None] = {}
         for deal in deals:
-            if deal_entry_action(deal.entry) == "open":
+            # A stop loss closes a position with a market order of its own, and nobody waits for that one.
+            order = self._orders.get(deal.order)
+            is_awaited = deal.order in self._watched or order and self._type_name(order).endswith(("_LIMIT", "_STOP"))
+            if is_awaited or deal_entry_action(deal.entry) == "open":
                 self._fills.setdefault(deal.order, []).append(deal)
                 self._filled[deal.order] = _volume(self._filled.get(deal.order, 0.0) + deal.volume)
                 completed[deal.order] = None

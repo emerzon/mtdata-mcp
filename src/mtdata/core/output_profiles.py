@@ -950,9 +950,9 @@ def _compact_wait_error(payload: Mapping[str, Any]) -> Dict[str, Any]:
     return {
         key: payload[key]
         for key in (
-            "success", "status", "error", "error_code", "request_id", "symbol", "symbols", "details", "waited_seconds",
-            "max_wait_seconds", "market_status", "market_status_reason", "assumed_closure_end", "last_look_utc",
-            "mt5_error", "remediation", "hint", "warnings",
+            "success", "status", "error", "error_code", "request_id", "symbol", "symbols", "order_ticket", "state",
+            "event_time_utc", "filled_volume", "details", "waited_seconds", "max_wait_seconds", "market_status",
+            "market_status_reason", "assumed_closure_end", "last_look_utc", "mt5_error", "remediation", "hint", "warnings",
         )
         if payload.get(key) not in (None, "", [], {})
     }
