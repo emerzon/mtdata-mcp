@@ -78,15 +78,16 @@ def full_week(times: np.ndarray, start: float) -> Optional[slice]:
     """The past bars that show what comes after ``start``, or None with less than a week of history.
 
     These are the bars of last week, because they reflect the symbol's sessions, breaks and weekend. If a holiday or a
-    hole in the history has left fewer of them than usual, an older week of the last four serves.
+    hole in the history has left fewer of them than usual, an older week serves: one of the last four that have bars.
     """
-    starts = start - _WEEK * np.arange(5)
+    starts = start - _WEEK * np.arange(1 + max(0, start - times[0]) // _WEEK)
     ahead = broker_clock(starts) - starts
     first = np.searchsorted(times, starts + ahead[0] - ahead)
-    bars = -np.diff(first)[first[1:] > 0]
-    if not bars.size:
+    bars = -np.diff(first)
+    traded = np.flatnonzero(bars)[:4]
+    if not traded.size:
         return None
-    week = int(np.argmax(bars >= 0.99 * bars.max()))
+    week = traded[np.argmax(bars[traded] >= 0.99 * bars[traded].max())]
     return slice(first[week + 1], first[week])
 
 

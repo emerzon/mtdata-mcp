@@ -92,7 +92,7 @@ def test_the_first_weekend_leans_on_the_nights():
     assert 3 < first < 7
 
 
-THURSDAY = 5 * WEEK + 3 * DAY
+THURSDAY = 11 * WEEK + 3 * DAY
 
 
 @pytest.mark.parametrize(("now", "missing"), [
@@ -100,6 +100,7 @@ THURSDAY = 5 * WEEK + 3 * DAY
     pytest.param(THURSDAY + DAY + 18 * HOUR, (THURSDAY - 6 * DAY + 17 * HOUR, THURSDAY - 5 * DAY), id="early close"),
     pytest.param(THURSDAY + 16 * HOUR, (THURSDAY - 9 * DAY, THURSDAY - 2 * DAY), id="hole in the history"),
     pytest.param(THURSDAY + 16 * HOUR, (THURSDAY - 2 * WEEK, THURSDAY - WEEK + DAY), id="two weeks"),
+    pytest.param(THURSDAY + 16 * HOUR, (THURSDAY - 6 * WEEK, THURSDAY - DAY), id="longer than a month"),
 ])
 def test_after_a_week_with_missing_bars_an_older_one_is_repeated(now, missing):
     """The bar after a holiday contains its gap. It once stood for an ordinary bar one week later."""
@@ -107,7 +108,7 @@ def test_after_a_week_with_missing_bars_an_older_one_is_repeated(now, missing):
         since = day * DAY + hour * HOUR
         return _stock(day, hour) & ~((since >= missing[0]) & (since < missing[1]))
 
-    times = _bars(6, _with_a_hole, until=now)
+    times = _bars(12, _with_a_hole, until=now)
     assert (_expected(times, _sizes(times, 10.0), 2) < 2).all()
 
 
@@ -120,6 +121,9 @@ def test_the_newest_full_week_counts():
     minutes = np.delete(minutes, np.arange(1, 90) - 5_000)
     assert full_week(minutes, minutes[-1] + 1).stop == len(minutes)
     assert full_week(times[-34:], until) is None
+    # Holidays in three weeks in a row.
+    shortened = times[~np.isin((times - MONDAY) // DAY, [3 * 7 + 2, 4 * 7 + 2, 5 * 7 + 2])]
+    assert full_week(shortened, until) == slice(2 * 35, 3 * 35)
 
 
 @pytest.mark.parametrize(("weeks", "seconds", "hours"), [(12, HOUR, 12), (100, DAY, 0)])

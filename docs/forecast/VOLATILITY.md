@@ -222,7 +222,7 @@ break of minutes, a night, or a weekend. Hours are those of your broker's clock,
 most sessions stay where they are when New York changes its clocks.
 
 What lies ahead is taken from last week, so breaks and weekends are where the symbol has
-them. After a week with a holiday or missing bars, one of the three weeks before it serves.
+them. After a week with a holiday or missing bars, the newest full week before it serves.
 
 This adjustment needs at least a week of history. On D1 bars it only allows for the calm
 weekends of markets that never close, and on longer bars it has no effect.
