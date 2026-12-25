@@ -73,13 +73,13 @@ mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 1500 --indicators "e
 Denoise before indicators (smoother inputs):
 
 ```bash
-mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 1500 --indicators "rsi(14),ema(50)" --denoise ema --denoise-params "columns=close,when=pre_ti,alpha=0.2,keep_original=true" --json
+mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 1500 --indicators "rsi(14),ema(50)" --denoise ema --denoise-params "alpha=0.2" --json
 ```
 
 Denoise after indicators (smoother signals):
 
 ```bash
-mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 1500 --indicators "rsi(14)" --denoise ema --denoise-params "columns=rsi_14,when=post_ti,alpha=0.3,keep_original=true" --json
+mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 1500 --indicators "rsi(14)" --denoise ema --denoise-params "when=post_ti,alpha=0.3" --json
 ```
 
 ---

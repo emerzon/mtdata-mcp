@@ -33,7 +33,7 @@ Files mirror `src/mtdata/` module structure with suffix indicating scope:
 | `test_patterns_*` | Pattern detection | 9, and more in `tests/patterns/` |
 | `test_volatility_*` | Volatility | 5, and `tests/forecast/volatility/` |
 | `test_indicators_*` | Indicators | 3 |
-| `test_denoise_*` | Denoising | 3 |
+| `denoise/` | Denoising | 5 |
 | `test_web_api_*` | Web API | 3 |
 | `test_cli_*` | CLI | 6+ (`tests/core/cli/`) |
 | `test_server_*` | MCP server | 2 |
@@ -60,6 +60,7 @@ Large modules use subdirectories for organization:
 | `tests/services/news/` | Ranked news on made-up providers with a fixed clock (`_feed.py`), labelled headlines (`_labelled.py`) and built `news.dat` files (`_file.py`) | `test_unified_news_business_logic.py` and `test_news_observations.py` |
 | `tests/services/candles/` | Candle requests through the public tool on a made-up market with weekends, nights, pauses and a moving clock (`_market.py`). `market.ask(...)` is a request, `market.reads` what the terminal had to load | new; checks properties, such as "the pages add up to the period" |
 | `tests/services/coverage/` | 6 focused data-service test files | `test_data_service_coverage.py` (2,992 lines) |
+| `tests/utils/denoise/` | The filters. `test_properties.py` asks every filter for the same properties: a constant and a straight line stay, units do not matter, causal ones know no later bars. `test_filters.py` compares single ones with definitions and libraries | `test_denoise_*.py` in `tests/utils/` |
 | `tests/forecast/barriers/` | Focused barrier test files on made-up prices. The `market` fixture sets the bars and the quote that every barrier tool sees | `test_forecast_barriers.py` (2,723 lines) |
 | `tests/forecast/volatility/` | 12 focused volatility test files on simulated markets of known volatility | `test_volatility_coverage.py` (2,643 lines) |
 | `tests/forecast/methods/` | What single methods answer through the public forecast on made-up bars (`_bars.py`). `ask` gives the answer and `forecast` the path. `test_every_method.py` runs all of them on the same histories | |

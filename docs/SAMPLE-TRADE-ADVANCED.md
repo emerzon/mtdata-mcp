@@ -83,7 +83,7 @@ mtdata-cli forecast_volatility_estimate EURUSD --timeframe H1 --horizon 12 --met
 Pull data with light denoising and a few TIs for situational awareness (no heavy feature stacks in this flow).
 
 ```bash
-mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 300 --indicators "ema(20),ema(50),rsi(14),macd(12,26,9)" --denoise ema --denoise-params "columns=close,when=pre_ti,alpha=0.2,keep_original=true" --json
+mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 300 --indicators "ema(20),ema(50),rsi(14),macd(12,26,9)" --denoise ema --denoise-params "alpha=0.2" --json
 ```
 
 - Context: price vs EMA(20/50), RSI near extremes, MACD momentum slope.
