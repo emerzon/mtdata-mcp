@@ -278,7 +278,7 @@ _PRICE_INDICATOR = re.compile(
     r"cpr_(?:tc|pivot|bc|[rs]\d)|[el]decay|ht_trendline|lrb?|tsf|mmar|rainbow|pmax_[a-z]|psar[ls]|sarext|supert[ls]?)(?:_|$)"
 )
 # Their level depends on where the data begin. Only small changes count, and rounding could swallow them.
-_RUNNING_TOTAL = re.compile(r"(?:ado?|obve?|nvi|pvi|pvt|wad)(?:_|$)")
+_RUNNING_TOTAL = re.compile(r"(?:ad|obve?|nvi|pvi|pvt|wad)(?:_|$)")
 
 
 def _split_added_columns(columns: List[str], suffix: str) -> Tuple[frozenset[str], frozenset[str]]:

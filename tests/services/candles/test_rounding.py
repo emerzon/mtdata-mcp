@@ -67,7 +67,7 @@ def test_expensive_symbols_keep_all_digits_of_a_price(market):
         assert any(value != round(value, 1) for value in values)
     assert max(abs(row["obv_dn"]) for row in rows) > 1000
     assert all(row["obv_dn"] == int(row["obv_dn"]) for row in rows)
-    assert any(row["ado_dn"] != float(f"{row['ado_dn']:.6g}") for row in rows)
+    assert any(row["ad_dn"] != float(f"{row['ad_dn']:.6g}") for row in rows)
 
 
 def test_the_statistics_of_a_cheap_coin_keep_their_digits(market):

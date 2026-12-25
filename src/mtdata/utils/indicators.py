@@ -505,6 +505,18 @@ def _resolve_indicator_volume_series(
     return volumes
 
 
+def _series_read(params: Dict[str, inspect.Parameter]) -> List[str]:
+    """Name the columns of bars that an indicator reads.
+
+    An optional open turns ad, adosc, cmf and psl into variants: close minus open in place of the position of the close
+    between low and high. On 21% of the bars, cmf then has the opposite sign of what every other program shows.
+    """
+    return [
+        name for name in _INDICATOR_SERIES_NAMES
+        if name in params and not (name == "open_" and params[name].default is not inspect.Parameter.empty)
+    ]
+
+
 def _resolve_indicator_series_inputs(
     df: pd.DataFrame,
     indicator_name: str,
@@ -512,7 +524,7 @@ def _resolve_indicator_series_inputs(
     *,
     volume_series: Optional[pd.Series] = None,
 ) -> Dict[str, pd.Series]:
-    required = [name for name in _INDICATOR_SERIES_NAMES if name in params]
+    required = _series_read(params)
     resolved: Dict[str, pd.Series] = {}
     missing: List[str] = []
 
