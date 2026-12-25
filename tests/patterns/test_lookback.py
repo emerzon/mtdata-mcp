@@ -17,7 +17,7 @@ def is_since(row, first_bar):
 def test_the_same_chart_has_the_same_patterns_whatever_the_lookback(market, mode):
     """Of the recent chart patterns only a quarter was the same with 150 and 300 bars."""
     market = market(NOW, ("H1", 120))
-    long = market.detect(mode=mode, timeframe="H1", lookback=1_200, detail="full", include_completed=True)
+    long = market.detect(mode=mode, timeframe="H1", lookback=1_700, detail="full", include_completed=True)
 
     for lookback in (100, 150, 300, 700):
         short = market.detect(mode=mode, timeframe="H1", lookback=lookback, detail="full", include_completed=True)

@@ -19,7 +19,7 @@ from tests.patterns._bars import bars_through
 MODES = ("candlestick", "classic", "harmonic", "elliott", "fractal")
 NOW = "2026-12-22 15:30:20"
 FILTERS = [
-    {"method": "ema", "params": {"span": 8}}, "median", {"method": "savgol", "causality": "zero_phase"},
+    None, {"method": "ema", "params": {"span": 8}}, "median", {"method": "savgol", "causality": "zero_phase"},
 ]
 
 

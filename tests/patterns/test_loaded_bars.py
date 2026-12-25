@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import pytest
 
+from mtdata.core._mcp_tools import shape_public_tool_output
+from tests._terminal import HOUR
+
 MODES = ("candlestick", "classic", "harmonic", "elliott", "fractal")
 SCANNED = (("M30", 30), ("H1", 60), ("H4", 200), ("D1", 900), ("W1", 4500))
 
@@ -75,6 +78,46 @@ def test_a_weekly_chart_is_not_called_old(market, mode):
 
     assert bars["last_bar"] == "2026-12-12T22:00Z" and answer["data_stale"] is False
     assert "warnings" not in answer
+
+
+@pytest.mark.parametrize("symbol", ["US500", "TSLA.NAS", "BTCUSD"])
+@pytest.mark.parametrize("mode", ["candlestick", "all"])
+def test_nights_weekends_and_daily_breaks_are_no_missing_bars(market, symbol, mode):
+    """Every answer about a stock or an index once warned of gaps and called its data degraded."""
+    answer = market("2026-12-22 19:35:20", *SCANNED, symbol=symbol).detect(mode=mode)
+
+    assert "warnings" not in answer and answer["data_stale"] is False
+
+
+def test_on_a_weekend_the_answer_names_the_closed_market_and_keeps_its_own_note(market):
+    """The note about the weekend once took the place of the one about missing or hidden patterns."""
+    market = market("2026-12-19 11:20:00", ("H1", 60))
+    raw = market.detect(mode="harmonic", timeframe="H1", config={"pattern_types": ["crab"]})
+    answer = shape_public_tool_output(raw, tool_name="patterns_detect", detail="compact")
+
+    assert answer["note"] == "No harmonic patterns in the searched bars."
+    assert answer["last_bar"] == "2026-12-18T21:00Z"
+    assert [warning["code"] for warning in answer["warnings"]] == ["market_closed"]
+
+
+@pytest.mark.parametrize("mode, age", [("candlestick", 0), ("fractal", 2)])
+def test_a_new_bar_changes_nothing_about_the_earlier_ones(market, mode, age):
+    """Candlestick patterns of the newest bar vanished with the next bars and came back later."""
+    market = market("2026-12-21 12:00:20", ("H1", 60))
+
+    def found():
+        answer = market.detect(mode=mode, timeframe="H1", start="2026-12-17", detail="full", include_completed=True)
+        rows = [row for row in answer["patterns"] if row["end_date"] >= answer["first_bar"]]
+        facts = ("name", "direction", "end_date", "end_price", "level_price", "confirmation_date")
+        return {tuple(row.get(fact) for fact in facts): row["age_bars"] for row in rows}
+
+    known = found()
+    for _ in range(24):
+        market.wait(HOUR)
+        now = found()
+        assert known.keys() <= now.keys()
+        assert {now[row] for row in now.keys() - known.keys()} <= {age}
+        known = now
 
 
 @pytest.mark.parametrize("mode", MODES)
