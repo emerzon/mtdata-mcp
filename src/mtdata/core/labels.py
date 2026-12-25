@@ -107,9 +107,10 @@ def _nothing_labeled(barrier: Optional[BarrierPairSpec], closes: np.ndarray, spr
             f"{closes.min():g} to {closes.max():g}. unit=price means levels, not distances, and for a short trade the "
             "target is the lower one."
         )
+    spread = round_significant(100 * float(np.mean(spreads / closes)), 2)
     return (
-        f"No entry has room between its levels. The spread is {round_significant(100 * float(np.mean(spreads / closes)), 2):g}% of "
-        "the price on average. Set levels that are farther away than that, or spread_bps to leave it out."
+        f"No entry has room between its levels. The spread is {spread:g}% of the price on average. Set levels that are "
+        "farther away than that, or spread_bps to leave it out."
     )
 
 
@@ -120,18 +121,20 @@ def _verdict(summary: Dict[str, Any]) -> str:
     if summary["avg_result_range_pct"] is None:
         return f"{found}. These are too few labels to say more."
     low, high = summary["avg_result_range_pct"]
-    found += f" (95% range {round_significant(low, 2):g}% to {round_significant(high, 2):g}%). "
+    found += (
+        f" (95% range {round_significant(low, 2):g}% to {round_significant(high, 2):g}%). "
+        f"The spread alone costs {round_significant(spread, 2):g}%, so "
+    )
     if low <= -spread <= high:
-        return found + f"The spread alone costs {round_significant(spread, 2):g}%, so this shows no direction beyond chance."
-    way = "with" if average > -spread else "against"
-    return found + f"The spread alone costs {round_significant(spread, 2):g}%, so the price moved {way} these trades in this period."
+        return found + "this shows no direction beyond chance."
+    return found + f"the price moved {'with' if average > -spread else 'against'} these trades in this period."
 
 
 def _cautions(summary: Dict[str, Any]) -> List[str]:
     """Reasons to trust the numbers less, with what to do about them."""
     found = []
-    timeouts, usual, outcomes = summary["counts"]["timeout"] / summary["labels"], summary["usual_move_pct"], summary["independent_outcomes"]
-    if timeouts >= 0.8:
+    usual, outcomes = summary["usual_move_pct"], summary["independent_outcomes"]
+    if (timeouts := summary["counts"]["timeout"] / summary["labels"]) >= 0.8:
         found.append(
             f"{timeouts:.0%} of the labels are timeouts, so they say little."
             + (f" The usual move over the horizon is {round_significant(usual, 2):g}%." if usual else "")
@@ -217,7 +220,7 @@ def labels_triple_barrier(
                 remediation="Use as_of or end for the newest bars up to a moment, or start and end for a period.",
             )
         try:
-            pair = barrier if barrier is None or isinstance(barrier, BarrierPairSpec) else BarrierPairSpec.model_validate(barrier)
+            pair = None if barrier is None else BarrierPairSpec.model_validate(barrier)
         except ValueError as exc:
             return _refuse(f"barrier cannot be used: {exc}", "barrier_invalid", example=(
                 "{\"unit\":\"pct\",\"take_profit\":0.5,\"stop_loss\":0.5}"
@@ -252,14 +255,15 @@ def labels_triple_barrier(
         entries = range(first, len(bars) - bars_ahead)
         if not len(entries):
             return _refuse(
-                f"A label needs its bar and {bars_ahead} after it, but there are only {len(bars) - first} bars.", "insufficient_data",
-                remediation="Use a shorter horizon or a longer period.",
+                f"A label needs its bar and {bars_ahead} after it, but there are only {len(bars) - first} bars.",
+                "insufficient_data", remediation="Use a shorter horizon or a longer period.",
             )
 
         warnings: List[str] = list(bars.attrs.get("warnings", ()))
         if only_first and len(entries) == wanted:
             warnings.append(
-                f"Only the first {wanted:,} bars since start are labeled, because lookback is set. Omit it to go on until now."
+                f"Only the first {wanted:,} bars since start are labeled, because lookback is set. Omit it to go on until "
+                "now."
             )
         elif start and end and wanted:
             warnings.append("lookback has no effect together with start and end: all bars between them are labeled.")
@@ -276,15 +280,19 @@ def labels_triple_barrier(
             labels = label_bars(bars, entries, _levels(pair, name, side, moves), **settings)
         except ValueError as exc:
             return _refuse(str(exc), "barrier_invalid")
-        unknown = int(np.isnan(moves[entries.start:entries.stop]).sum()) if pair is None else 0
-        if labels.empty:
+        window = slice(entries.start, entries.stop)
+        unknown = int(np.isnan(moves[window]).sum()) if pair is None else 0
+        if unknown == len(entries):
             return _refuse(
-                "There are too few bars before these to know the usual move. Set barrier, or label later bars."
-                if unknown == len(entries) else _nothing_labeled(pair, closes[entries.start:entries.stop], spreads[entries.start:entries.stop]),
-                "insufficient_data" if unknown == len(entries) else "barrier_invalid",
+                "There are too few bars before these to know the usual move. Set barrier, or label later bars.",
+                "insufficient_data",
             )
+        if labels.empty:
+            return _refuse(_nothing_labeled(pair, closes[window], spreads[window]), "barrier_invalid")
         if unknown:
-            warnings.append(f"The first {unknown:,} bars have no label, because too few bars before them show the usual move.")
+            warnings.append(
+                f"The first {unknown:,} bars have no label, because too few bars before them show the usual move."
+            )
         if without_room := len(entries) - unknown - len(labels):
             warnings.append(
                 f"{without_room:,} of {len(entries):,} bars have no label, because their price or the spread leaves no room "

@@ -47,7 +47,6 @@ from ..utils.ohlcv import (
     paired_returns,
     select_bar_volume,
 )
-from ..utils.stationarity import kpss_is_stationary as _kpss_is_stationary  # noqa: F401
 from ..utils.stationarity import stationarity_result
 from ..utils.statistics import centered_observations
 from ..utils.time import bar_close_epoch, format_datetime_utc, format_epoch_utc
@@ -270,7 +269,8 @@ def _stationarity_verdict(target: str, conclusion: str) -> str:
                       "mean. Test log_price for that.",
         "mixed": "The tests disagree, which happens to 4 in 100 series of random changes. It can also mean that a trend "
                  "began or ended in this window.",
-        "non_stationary": "Changes from bar to bar are hardly ever like that. Look for a break or for errors in this window.",
+        "non_stationary": "Changes from bar to bar are hardly ever like that. Look for a break or for errors in this "
+                          "window.",
     }[conclusion]
 
 
@@ -300,7 +300,9 @@ def stationarity_test(
         try:
             bars = exact_integer(lookback)
         except ValueError:
-            return build_error_payload("lookback must be an integer.", code="invalid_parameter", operation="stationarity_test")
+            return build_error_payload(
+                "lookback must be an integer.", code="invalid_parameter", operation="stationarity_test",
+            )
         if bars < minimum_lookback:
             return {
                 "error": (
@@ -540,7 +542,8 @@ def seasonality_detect(
         upper = min(upper, n // cycles) if upper is not None else n // cycles
         if upper < lower or n < 30:
             return _refuse(
-                f"{n} values are too few to see {cycles} cycles of {lower} bars. Use a longer lookback.", "insufficient_data",
+                f"{n} values are too few to see {cycles} cycles of {lower} bars. Use a longer lookback.",
+                "insufficient_data",
             )
         if series.min() == series.max():
             return _refuse("These values never change, so there is no cycle to look for.", "invalid_series")
@@ -693,7 +696,8 @@ def outliers_detect(
             data["volume"] = volumes
         try:
             score_frame = outlier_scores(
-                {name: data[name] for name in requested}, history["time"], seconds, bars, str(method or "mad").strip().lower(),
+                {name: data[name] for name in requested}, history["time"], seconds, bars,
+                str(method or "mad").strip().lower(),
             )
         except ValueError as exc:
             return build_error_payload(str(exc), code="invalid_parameter", operation="outliers_detect")
@@ -808,7 +812,7 @@ def outliers_detect(
             result["session_gap_outliers"] = int(gap_flagged)
             warnings_out.append(
                 f"Of the {total} bars, {gap_flagged} with session_gap contain what happened in the pause before them: "
-                + ("a holiday, or missing history." if seconds >= 86_400 else "a night, a weekend, a holiday, or missing history.")
+                + ("" if seconds >= 86_400 else "a night, a weekend, ") + "a holiday, or missing history."
             )
         if warnings_out:
             result["warnings"] = warnings_out

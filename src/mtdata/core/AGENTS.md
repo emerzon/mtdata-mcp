@@ -12,7 +12,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `forecast.py` | 2053 | Forecast generation, backtest and tuning tools |
 | `forecast_tasks.py` | — | Forecast training/task/model-store tools |
 | `analytics.py` | — | Advanced analytics, strategy validation, portfolio risk |
-| `diagnostics.py` | — | Time-series diagnostics tools |
+| `diagnostics.py` | — | Health checks for price history. The statistics are in `analytics/cycles.py`, `bar_outliers.py` and `volatility_cones.py`, and in `utils/stationarity.py` |
 | `denoise.py` | — | Denoising catalog tools |
 | `trading/` | — | Trading tool entry points |
 | `patterns.py` | 134 | Pattern detection tools |
@@ -30,7 +30,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `market_status.py` | — | Market/session status tools |
 | `options.py`, `options_use_cases.py` | — | Options tools and checks of their input; which contracts to show and how good the quotes are |
 | `symbols/` | — | Symbol listing/search/scan tools; `analytics/market_scan.py` reads and ranks the symbols |
-| `labels.py` | 1438 | Labeling tools |
+| `labels.py` | 1438 | What came first after each past bar. The trades are in `analytics/barrier_labels.py` |
 | `pivot.py` | 655 | Pivot, support/resistance and confluence tools |
 | `volume_profile.py` | — | Volume profile tools |
 | `level_inputs.py` | — | What the level tools share: live price, bars, checks and errors |

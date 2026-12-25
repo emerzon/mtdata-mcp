@@ -374,7 +374,8 @@ def rank_relative_strength(request: MarketRelativeStrengthRequest, gateway: Any)
     closed = partial(bar_close_epoch, timeframe=request.timeframe)
     if not request.as_of and now - closed(last) > 2 * seconds:
         warnings.append(
-            f"The newest bar that all of them have closed {format_age_seconds(now - closed(last))} ago. A market may be closed."
+            f"The newest bar that all of them have closed {format_age_seconds(now - closed(last))} ago. A market may be "
+            "closed."
         )
     if not_live := [symbol for symbol, quote in quotes.items() if not request.as_of and quote["spread_pct"] is None]:
         warnings.append(f"No live quote: {_names(not_live)}.")
@@ -388,13 +389,17 @@ def rank_relative_strength(request: MarketRelativeStrengthRequest, gateway: Any)
         "compared_with": benchmark or "the common move of the others",
         "window": {
             "until": format_epoch_utc(closed(last), timespec="minutes"),
-            "since": {str(horizon): format_epoch_utc(closed(starts[-horizon]), timespec="minutes") for horizon in request.horizons},
+            "since": {
+                str(horizon): format_epoch_utc(closed(starts[-horizon]), timespec="minutes") for horizon in request.horizons
+            },
         },
         # Half of the pairs with the dollar rise when it falls, so for forex a share of rising symbols says nothing.
         **({"breadth": _breadth(rows)} if len(rows) > 1 and not all(map(is_probably_forex_symbol, quotes)) else {}),
     }
     if request.detail in ("standard", "full") and skipped:
-        answer["skipped"] = [{"symbol": symbol, "reason": failures.get(symbol, reason)} for symbol, reason in skipped.items()]
+        answer["skipped"] = [
+            {"symbol": symbol, "reason": failures.get(symbol, reason)} for symbol, reason in skipped.items()
+        ]
     if warnings:
         answer["warnings"] = warnings
     return answer

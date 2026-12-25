@@ -9,6 +9,7 @@ import pandas as pd
 import pytest
 
 from mtdata.core import diagnostics
+from mtdata.utils.stationarity import kpss_is_stationary
 
 
 @pytest.mark.parametrize("bound, p, alpha", [("smaller", 0.01, 0.005), ("greater", 0.1, 0.2)])
@@ -42,7 +43,7 @@ def test_an_answer_leaves_out_what_the_library_plans_for_later_versions():
 
 
 def test_kpss_rejects_at_exact_critical_value():
-    assert diagnostics._kpss_is_stationary(
+    assert kpss_is_stationary(
         p_value=0.05, statistic=0.463, critical_values={"5%": 0.463}, alpha=0.05,
     ) is False
 
@@ -65,7 +66,7 @@ def test_invalid_estimates_do_not_vote_or_escape_as_nonfinite_numbers():
 
 
 def test_bad_kpss_table_entry_falls_back_to_valid_p_value():
-    assert diagnostics._kpss_is_stationary(
+    assert kpss_is_stationary(
         p_value=0.08, statistic=0.2, critical_values={"5%": np.nan}, alpha=0.05,
     ) is True
 

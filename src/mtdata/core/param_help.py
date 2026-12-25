@@ -599,8 +599,8 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Bars to label, 2,000 by default. With --start and no end, only so many bars after the start. No effect with both."
     ),
     ("labels_triple_barrier", "barrier"): (
-        "Take-profit and stop-loss, such as {\"unit\":\"pct\",\"take_profit\":0.5,\"stop_loss\":0.5}. pct, pips and ticks are "
-        "distances from the entry, price means absolute levels. A tick is the trade tick of the broker, 0.1 pip "
+        "Take-profit and stop-loss, such as {\"unit\":\"pct\",\"take_profit\":0.5,\"stop_loss\":0.5}. pct, pips and ticks "
+        "are distances from the entry, price means absolute levels. A tick is the trade tick of the broker, 0.1 pip "
         "on typical 5-digit FX. By default, both are 0.75 times the usual move over the horizon."
     ),
     ("labels_triple_barrier", "horizon"): (

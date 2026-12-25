@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 
 import mtdata.core.diagnostics as diagnostics
+from mtdata.utils.stationarity import kpss_is_stationary
 
 _READ = "mtdata.services.data_service.candles._mt5_copy_rates_from"
 
@@ -278,7 +279,7 @@ def test_stationarity_test_preserves_small_p_value(monkeypatch):
 
 
 def test_kpss_boundary_p_value_is_not_stationary():
-    assert diagnostics._kpss_is_stationary(
+    assert kpss_is_stationary(
         p_value=0.01,
         statistic=2.328755,
         critical_values={"1%": 0.216, "5%": 0.146},
@@ -287,7 +288,7 @@ def test_kpss_boundary_p_value_is_not_stationary():
 
 
 def test_kpss_p_value_equal_to_alpha_rejects_stationarity():
-    assert diagnostics._kpss_is_stationary(
+    assert kpss_is_stationary(
         p_value=0.05,
         statistic=0.5,
         critical_values=None,
@@ -296,7 +297,7 @@ def test_kpss_p_value_equal_to_alpha_rejects_stationarity():
 
 
 def test_kpss_p_value_above_alpha_is_stationary():
-    assert diagnostics._kpss_is_stationary(
+    assert kpss_is_stationary(
         p_value=0.1,
         statistic=0.1,
         critical_values={"5%": 0.463},

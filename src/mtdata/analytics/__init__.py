@@ -13,6 +13,8 @@ Implementation is split by engine:
 - ``relative_strength`` — ``rank_relative_strength``
 - ``market_scan`` — ``scan_symbols`` and ``rank_symbols``, for all tools that scan the market
 - ``time_groups`` — what happens at each hour, session, weekday or month, and what of it is more than chance
+- ``cycles``, ``bar_outliers``, ``volatility_cones`` — the statistics of the diagnostic tools
+- ``barrier_labels`` — what came first after each past bar, the target or the stop
 
 ``engines`` re-exports the public functions and the helpers tests import.
 """

@@ -35,7 +35,8 @@ MONTHS = (
 )
 SESSIONS = ("asia", "london", "london_ny_overlap", "ny", "off_session", "off_hours")
 # Hours whose spread is this many times that of the median hour and larger by this many percent of the price. In nine
-# forex pairs on M1 to H1 that was the hour after 17:00 in New York only, and no hour of an index, a stock or three coins.
+# forex pairs on M1 to H1, that was the hour after 17:00 in New York in all of 144 windows of 3,000 bars, and a second hour
+# at night in 6. In 80 windows of an index, a stock and three coins, it was once the first hour of the stock.
 _WIDE_SPREAD, _WIDER_BY_PCT = 3.0, 0.005
 
 

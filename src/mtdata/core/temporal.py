@@ -271,14 +271,22 @@ def _group_warnings(rows: List[Dict[str, Any]], by: str, left_out: List[str]) ->
     return found
 
 
-def _window_warnings(request: _Request, timeframe: str, used: int, days: int, *, lookback: Any, start: Any, end: Any) -> List[str]:
+def _window_warnings(
+    request: _Request, timeframe: str, used: int, days: int, *, lookback: Any, start: Any, end: Any,
+) -> List[str]:
     """Say when a default or a combination of arguments covers something else than one may expect."""
     if request.first_bars and used == request.lookback:
-        return [f"Only the first {used:,} {timeframe} bars since start are used, because lookback is set. Omit it to go on until now."]
+        return [
+            f"Only the first {used:,} {timeframe} bars since start are used, because lookback is set. Omit it to go on until "
+            "now."
+        ]
     if lookback is not None and start and end:
         return ["lookback has no effect together with start and end: all bars between them are used."]
     if lookback is None and not start and request.lookback == _MOST_BARS:
-        return [f"The default of {used:,} {timeframe} bars covers {days} trading days. Set a larger lookback for more, or use longer bars."]
+        return [
+            f"The default of {used:,} {timeframe} bars covers {days} trading days. Set a larger lookback for more, or use "
+            "longer bars."
+        ]
     return []
 
 
@@ -289,7 +297,8 @@ def _return_definition(dimensions: List[str], calendar: str, clock: str) -> str:
     parts = []
     if by_the_clock:
         parts.append(
-            f"For each {' and '.join(by_the_clock)}: the move on one trading day, without what happened over nights and weekends."
+            f"For each {' and '.join(by_the_clock)}: the move on one trading day, without what happened over nights and "
+            "weekends."
         )
     if by_day:
         days = {
@@ -374,11 +383,15 @@ def temporal_analyze(
         ).iloc[first:]
         bars = _filtered(bars, request)
         if bars.empty:
-            return _refuse(f"{name} has no closed {timeframe} bars that match. Widen the window or the filters.", "insufficient_data")
+            return _refuse(
+                f"{name} has no closed {timeframe} bars that match. Widen the window or the filters.", "insufficient_data",
+            )
 
         warnings = [
             *frame.attrs.get("warnings", ()),
-            *_window_warnings(request, timeframe, len(frame) - first, bars["day"].nunique(), lookback=lookback, start=start, end=end),
+            *_window_warnings(
+                request, timeframe, len(frame) - first, bars["day"].nunique(), lookback=lookback, start=start, end=end,
+            ),
         ]
         dimensions = request.dimensions
         if len(dimensions) > 1 and bars.groupby("month")["year"].nunique().min() < MIN_YEARS:
@@ -392,7 +405,9 @@ def temporal_analyze(
                 least = int(0.25 * bars[by].value_counts().median()) if by == "dow" else 0
             table, left_out = compare_groups(bars, by, log=return_mode == "log", min_bars=least)
             if not table:
-                return _refuse(f"No {_NOUNS[by]} has {least} bars. Lower min_bars or use a longer lookback.", "insufficient_data")
+                return _refuse(
+                    f"No {_NOUNS[by]} has {least} bars. Lower min_bars or use a longer lookback.", "insufficient_data",
+                )
             findings[by] = _findings(table, by)
             warnings += _group_warnings(table, by, left_out)
             fields = _COMPACT_FIELDS if request.detail == "compact" else None
