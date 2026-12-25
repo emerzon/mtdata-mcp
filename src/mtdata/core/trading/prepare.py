@@ -533,7 +533,8 @@ def _check_levels(plan: OrderPlan, entry: Optional[float], quote: Dict[str, floa
     if not entry or not trigger:
         return
     better = plan.order_type in ("BUY_LIMIT", "SELL_LIMIT")  # A limit waits for a better price, a stop for a worse one.
-    _check_distance(plan, "invalid_pending_price", "price", trigger, quote[name], name, -sign if better else sign)
+    direction = -sign if better else sign
+    _check_distance(plan, "invalid_pending_price", "price", trigger, quote[name], name, direction, may_touch=True)
     if limit and sign * (trigger - limit) < -_tolerance(plan):
         plan.refuse("invalid_stop_limit_price", (
             f"stop_limit_price {limit} must not be {'above' if sign > 0 else 'below'} price {trigger} for {plan.order_type}."
@@ -591,16 +592,23 @@ def _tolerance(plan: OrderPlan) -> float:
 
 
 def _check_distance(
-    plan: OrderPlan, code: str, what: str, value: float, reference: float, name: str, direction: int,
+    plan: OrderPlan, code: str, what: str, value: float, reference: float, name: str, direction: int, *,
+    may_touch: bool = False,
 ) -> None:
-    """Refuse a price on the wrong side of another one, or closer to it than the broker allows."""
+    """Refuse a price on the wrong side of another one, or closer to it than the broker allows.
+
+    An entry price ``may_touch`` the market if no distance is asked for: the order then waits for the next quote. That caps
+    the price, which market orders cannot do at brokers with market execution.
+    """
     points = max(0, validation._safe_int_attr(plan.info, "trade_stops_level", 0))
     distance = points * validation._safe_float_attr(plan.info, "point")
     plan.shown["min_distance_points"] = points or None
-    gap = direction * (value - reference)
-    if gap <= _tolerance(plan):
-        side = "above" if direction > 0 else "below"
-        plan.refuse(code, f"{what} {value} must be {side} the {name} {reference} for {plan.order_type}.", _move_first(plan))
+    gap, may_touch = direction * (value - reference), may_touch and not points
+    if gap < -_tolerance(plan) if may_touch else gap <= _tolerance(plan):
+        side = "above" if (direction > 0) != may_touch else "below"
+        plan.refuse(code, (
+            f"{what} {value} must {'not ' if may_touch else ''}be {side} the {name} {reference} for {plan.order_type}."
+        ), _move_first(plan))
     elif gap < distance - _tolerance(plan):
         nearest = round(reference + direction * distance, 10)
         plan.refuse(code, (

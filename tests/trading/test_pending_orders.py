@@ -25,11 +25,28 @@ def test_an_accepted_order_waits_and_is_not_called_filled(broker, kind):
     assert not broker.book and "price" not in {name for name, value in answer.items() if value is not None}
 
 
-@pytest.mark.parametrize("kind, price", [("BUY_LIMIT", 1.105), ("BUY_LIMIT", 1.1001), ("SELL_LIMIT", 1.095), ("BUY_STOP", 1.095),
-                                         ("SELL_STOP", 1.105), ("SELL_STOP", 1.1)])
-def test_an_entry_on_the_wrong_side_of_the_market_is_refused(broker, kind, price):
-    answer = place(order_type=kind, **{**ORDERS[kind], "price": price, "take_profit": None})
-    assert answer["error_code"] == "invalid_pending_price" and str(price) in answer["error"] and not broker.sent
+@pytest.mark.parametrize("kind, price, words", [
+    ("BUY_LIMIT", 1.10011, "not be above the ask 1.1001"), ("SELL_LIMIT", 1.09999, "not be below the bid 1.1"),
+    ("BUY_STOP", 1.10009, "not be below the ask 1.1001"), ("SELL_STOP", 1.10001, "not be above the bid 1.1"),
+    ("BUY_STOP_LIMIT", 1.10009, "not be below the ask 1.1001"),
+])
+def test_an_entry_on_the_wrong_side_of_the_market_is_refused(broker, kind, price, words):
+    levels = ORDERS.get(kind) or {**ORDERS["BUY_STOP"], "stop_limit_price": 1.1}
+    answer = place(order_type=kind, **{**levels, "price": price, "take_profit": None})
+    assert answer["error_code"] == "invalid_pending_price" and f"price {price} must {words}" in answer["error"] and not broker.sent
+
+
+@pytest.mark.parametrize("kind", ORDERS)
+def test_an_entry_exactly_at_the_market_waits_for_the_next_quote(monkeypatch, kind):
+    """Where brokers fill market orders at their own price, a limit at the ask is the way to cap it. It was refused."""
+    price = 1.1001 if "BUY" in kind else 1.1
+    for distance, taken in ((0, True), (10, False)):
+        broker = Broker().add(trade_stops_level=distance).install(monkeypatch)
+        for call in (preview, place):
+            answer = call(order_type=kind, **{**ORDERS[kind], "price": price})
+            assert answer["success"] is taken, answer
+        assert len(broker.orders) == taken
+    assert f"price {price} must be " in answer["error"] and answer["error_code"] == "invalid_pending_price"
 
 
 @pytest.mark.parametrize("kind, wrong, code", [
