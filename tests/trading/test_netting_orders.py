@@ -147,6 +147,23 @@ def test_a_position_that_turned_round_without_its_stop_is_closed_as_a_whole(brok
     assert answer["protection_status"] == "auto_closed_after_sl_tp_fail" and not broker.book
 
 
+def test_what_others_add_to_a_position_without_its_stop_stays_open(monkeypatch):
+    """mtdata closed its own lots, but said that it could not, and advised to close the position, so also those of others."""
+    broker = Broker(netting=True).add().install(monkeypatch)
+    broker.takes_levels = False
+
+    def refuse_after_another_order(request):
+        broker.execute({**broker.sent[0], "volume": 0.2, "magic": 5, "comment": "other"})
+        return broker.reply(broker.TRADE_RETCODE_INVALID_STOPS, request)
+
+    broker.replies = [broker.execute, refuse_after_another_order]
+    answer = place(stop_loss=1.095)
+    assert broker.book == [("BUY", 0.2, 0.0, 0.0)] and "remediation" not in answer
+    assert (answer["success"], answer["protection_status"]) == (False, "auto_closed_after_sl_tp_fail")
+    assert "so mtdata closed the 0.1 lots of the order again at 1.1" in answer["error"]
+    assert answer["error"].endswith("The 0.2 lots that somebody else has added stay open.")
+
+
 def meanwhile(broker, volume, **changes):
     """Another program trades the symbol at the same moment."""
     def reply(request):

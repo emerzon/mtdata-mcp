@@ -238,11 +238,18 @@ def _close_if_unprotected(answer: Dict[str, Any], request: TradePlaceRequest, cl
     answer.update(
         auto_close_result=closed, error_code="protection_not_applied" if status == "failed" else "protection_not_verified",
     )
-    if closed.get("result") in ("closed", "already_closed"):
+    if closed.get("result") in ("closed", "reduced", "already_closed"):
         price = f" at {closed['price']}" if closed.get("price") else ""
         profit = f", with a result of {closed['net_pnl']:.2f}" if closed.get("net_pnl") is not None else ""
-        how = f"so mtdata closed it again{price}{profit}" if closed["result"] == "closed" else "and it is closed already"
+        # On a netting account, others can have added to the position in the meantime. Their part stays open.
+        others = closed["position_volume_left"] if closed["result"] == "reduced" else 0.0
+        what = f"the {closed['closed_volume']:g} lots of the order" if others else "it"
+        how = "and it is closed already" if closed["result"] == "already_closed" else (
+            f"so mtdata closed {what} again{price}{profit}"
+        )
         said.append(f"The position did not get the {levels} of its order, {how}. {why}".strip())
+        if others:
+            said.append(f"The {others:g} lots that somebody else has added stay open.")
         answer.update(error=" ".join(said), protection_status="auto_closed_after_sl_tp_fail")
         return answer
     said.append(
