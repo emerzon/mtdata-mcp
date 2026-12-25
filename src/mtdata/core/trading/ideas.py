@@ -77,7 +77,9 @@ class _Idea:
         self.reasons.append(" ".join(filter(None, (answer.get("error"), answer.get("remediation")))))
 
     def warn(self, code: str, text: str) -> None:
-        self.warnings.append({"code": code, "message": text})
+        warning = {"code": code, "message": text}
+        if warning not in self.warnings:  # The same can be true for both sides.
+            self.warnings.append(warning)
 
     def answer(self) -> Dict[str, Any]:
         """The decision first, then the plan."""
@@ -323,9 +325,12 @@ def _size(idea: _Idea, side: str, plan: "SidePlan") -> Dict[str, Any]:
     sizing = answer.get("position_sizing") or {}
     if answer.get("sizing_eligible") and sizing.get("suggested_volume"):
         idea.details.setdefault("sizing", {})[side] = sizing
-        return {
-            "volume": sizing["suggested_volume"], "risk_currency": sizing["risk_currency"], "risk_pct": sizing["risk_pct"],
-        }
+        volume = sizing["suggested_volume"]
+        if more := sizing.get("unconstrained_volume"):
+            idea.warn("volume_limited", (
+                f"The volume is {volume:g} lots, although the risk would allow {more:g}. {' '.join(sizing['sizing_notes'])}"
+            ))
+        return {"volume": volume, "risk_currency": sizing["risk_currency"], "risk_pct": sizing["risk_pct"]}
     if sizing.get("status") == "risk_too_small_for_min_lot":
         idea.refuse(sizing["status"], (
             f"The smallest lot risks {sizing['min_viable_risk_pct']:g}% of the equity "
@@ -474,7 +479,8 @@ def trade_idea_compose(request: TradeIdeaComposeRequest) -> Dict[str, Any]:
 
     - direction=auto plans both sides in `plans`, and chooses none.
     - `decision` says in words what speaks against the order, and `blockers` in codes.
-    - The volume counts what open positions and waiting orders of the symbol risk already.
+    - The volume counts what open positions and waiting orders of the symbol risk already. If a limit makes it smaller, a
+      warning says which one.
     - `cost_pct_of_risk` is what spread, commission and slippage take of the loss at the stop.
     - `breakeven_win_rate` is how often the target has to come first, among the trades that reach an exit.
     - `forecast` is information. The plan does not depend on it.

@@ -267,6 +267,31 @@ def test_the_volume_keeps_the_limit_for_the_risk_of_the_account(market, limits):
     assert 0.05 < answer["risk_pct"] <= 0.1
 
 
+@pytest.mark.parametrize("side", ["auto", "long"])
+def test_a_limit_that_makes_the_volume_smaller_is_named_once(market, limits, side):
+    """The order looked as if it risked the 1% that was asked for."""
+    limits(MAX_RISK_PCT_OF_EQUITY="0.1")
+
+    warning, = [row for row in compose(direction=side, risk_pct=1)["warnings"] if row["code"] == "volume_limited"]
+
+    assert warning["message"].startswith("The volume is 0.02 lots, although the risk would allow 0.26. At their stops, all")
+    assert "MTDATA_TRADE_MAX_RISK_PCT_OF_EQUITY allows 0.1%" in warning["message"]
+
+
+def test_each_side_names_its_own_limit(market):
+    market.symbols["EURUSD"].volume_limit = 0.05  # in one direction
+    market.open(BUY, 0.02, sl=1.0995)
+
+    texts = [row["message"] for row in compose()["warnings"] if row["code"] == "volume_limited"]
+
+    assert [text.split(",")[0] for text in texts] == ["The volume is 0.03 lots", "The volume is 0.05 lots"]
+    assert texts[0].endswith("0.03 are left.") and texts[1].endswith("0.05 are left.")
+
+
+def test_a_volume_without_a_limit_needs_no_explanation(market):
+    assert "volume_limited" not in {row["code"] for row in compose(risk_pct=1)["warnings"]}
+
+
 def test_a_refused_preview_gives_its_reasons_and_exit_status_1(market):
     market.symbols["EURUSD"].order_mode = 126  # Only pending orders
 
