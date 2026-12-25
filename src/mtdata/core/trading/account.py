@@ -28,12 +28,7 @@ from ...utils.mt5 import (
     mt5_adapter,
 )
 from ...utils.mt5_enums import deal_entry_action, decode_mt5_enum_label
-from ...utils.time import (
-    _format_time_minimal,
-    _format_time_minimal_local,
-    _use_client_tz,
-    format_observation_utc,
-)
+from ...utils.time import _format_time_minimal, format_observation_utc
 from ...utils.utils import (
     _normalize_limit,
     _parse_end_datetime,
@@ -130,9 +125,6 @@ def _run_trade_history_request(request: TradeHistoryRequest) -> Any:
     result = run_trade_history(
         request,
         gateway=gateway,
-        use_client_tz=_use_client_tz,
-        format_time_minimal=_format_time_minimal,
-        format_time_minimal_local=_format_time_minimal_local,
         # The adapter normalizes both native and broker-clock history rows to UTC.
         mt5_epoch_to_utc=float,
         parse_end_datetime=_parse_end_datetime,
@@ -142,7 +134,6 @@ def _run_trade_history_request(request: TradeHistoryRequest) -> Any:
         normalize_ticket_filter=validation._normalize_ticket_filter,
         normalize_minutes_back=validation._normalize_minutes_back,
         decode_mt5_enum_label=decode_mt5_enum_label,
-        mt5_config=mt5_config,
     )
     out = normalize_trade_history_output(
         result,

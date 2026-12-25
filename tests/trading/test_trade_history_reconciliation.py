@@ -97,7 +97,6 @@ def test_origin_magic_keeps_manual_exit_in_history_and_journal() -> None:
                 "mtdata.core.trading.account.ensure_mt5_connection_or_raise",
                 return_value=None,
             ),
-            patch("mtdata.core.trading.account._use_client_tz", lambda: False),
         ):
             history = _unwrap(_trade_history_tool)(
                 request=TradeHistoryRequest(

@@ -34,7 +34,11 @@ from mtdata.utils.continuation import (
 from mtdata.utils.journal_costs import DEAL_MONEY_FIELDS, deal_net_pnl
 from mtdata.utils.mt5 import MT5ConnectionError
 from mtdata.utils.mt5_enums import deal_entry_action, mt5_enum_code, trade_direction
-from mtdata.utils.time import _format_datetime_second_explicit, format_datetime_utc
+from mtdata.utils.time import (
+    _format_datetime_second_explicit,
+    format_datetime_utc,
+    format_epoch_utc,
+)
 from mtdata.utils.utils import _utc_epoch_seconds, validate_historical_range
 
 from ....utils.mt5 import broker_now, broker_now_epoch
@@ -327,9 +331,6 @@ def run_trade_history(  # noqa: C901
     request: TradeHistoryRequest,
     *,
     gateway: Any,
-    use_client_tz: Any,
-    format_time_minimal: Any,
-    format_time_minimal_local: Any,
     mt5_epoch_to_utc: Any,
     parse_end_datetime: Any,
     parse_start_datetime: Any,
@@ -338,7 +339,6 @@ def run_trade_history(  # noqa: C901
     normalize_ticket_filter: Any,
     normalize_minutes_back: Any,
     decode_mt5_enum_label: Any,
-    mt5_config: Any,
 ) -> Any:
     import pandas as pd
 
@@ -409,38 +409,6 @@ def run_trade_history(  # noqa: C901
 
     def _get_history():  # noqa: C901
         try:
-            use_client_tz_value = use_client_tz()
-            client_tz_resolved = False
-            client_tz_lookup_failed = False
-            client_tz_obj: Any = None
-
-            def _resolve_client_timezone() -> tuple[Any, bool]:
-                nonlocal client_tz_lookup_failed, client_tz_obj, client_tz_resolved
-                if not client_tz_resolved:
-                    client_tz_resolved = True
-                    try:
-                        client_tz_obj = mt5_config.get_client_tz()
-                    except Exception:
-                        client_tz_lookup_failed = True
-                return client_tz_obj, client_tz_lookup_failed
-
-            def _format_trade_history_timestamp(epoch_seconds: float) -> str:
-                if use_client_tz_value:
-                    client_timezone, lookup_failed = _resolve_client_timezone()
-                    if lookup_failed:
-                        return format_time_minimal_local(epoch_seconds)
-                    if client_timezone is not None:
-                        return _format_datetime_second_explicit(
-                            datetime.fromtimestamp(
-                                epoch_seconds,
-                                tz=timezone.utc,
-                            ).astimezone(client_timezone)
-                        )
-                return _format_datetime_second_explicit(
-                    datetime.fromtimestamp(epoch_seconds, tz=timezone.utc)
-                )
-
-            fmt_time = _format_trade_history_timestamp
             trigger_pattern = re.compile(
                 r"\[(sl|tp)\s+([+-]?\d+(?:\.\d+)?)\]", re.IGNORECASE
             )
@@ -453,7 +421,7 @@ def run_trade_history(  # noqa: C901
                     _trade_event_seconds(df, col, *fallback, pd_module=pd),
                     pd_module=pd,
                     mt5_epoch_to_utc=mt5_epoch_to_utc,
-                    fmt_time=fmt_time,
+                    fmt_time=format_epoch_utc,
                 )
                 if col in df.columns or utc.notna().any():
                     df[col] = text
@@ -1006,19 +974,10 @@ def run_trade_history(  # noqa: C901
                 for row in records
                 if isinstance(row, dict) and row.get("timestamp_anomaly") is True
             )
-            timezone_label = "UTC"
-            if use_client_tz_value:
-                tz_obj, lookup_failed = _resolve_client_timezone()
-                if lookup_failed:
-                    timezone_label = "client_local"
-                else:
-                    timezone_label = str(
-                        getattr(tz_obj, "zone", None) or tz_obj or "client_local"
-                    )
             price_currency_cache: Dict[str, Optional[str]] = {}
             for row in records:
                 if isinstance(row, dict):
-                    row["timezone"] = timezone_label
+                    row["timezone"] = "UTC"
                     if kind == "deals":
                         if "deal_ticket" not in row and row.get("ticket") not in (None, ""):
                             row["deal_ticket"] = row.get("ticket")

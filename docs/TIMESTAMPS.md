@@ -177,7 +177,9 @@ offset; epoch values are UTC Unix seconds. Full detail keeps the source clock as
 datetimes, including nested diagnostics and training windows, to UTC.
 Trade-history payloads expose the same `raw_time_basis`, `time_basis`,
 `raw_timestamp_mode`, and `time_normalization` fields, including when no symbol
-filter was supplied.
+filter was supplied. All trading tools show UTC times, whatever `CLIENT_TZ` is, so
+a trade has the same time in `trade_get_open` and `trade_history`, and a date
+filter such as `--start 2026-12-20 --end 2026-12-20` returns rows of that date.
 
 When a broker changes its clock, one hour of broker time occurs twice in autumn
 and one does not exist in spring. See [Clock changes](#clock-changes).

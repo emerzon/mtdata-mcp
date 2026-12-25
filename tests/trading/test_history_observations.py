@@ -22,7 +22,6 @@ def test_history_converts_broker_seconds_and_milliseconds_exactly_once(monkeypat
     monkeypatch.setattr(mt5.mt5_config, "time_offset_minutes", 180)
     with (
         patch.object(account, "ensure_mt5_connection_or_raise"),
-        patch.object(account, "_use_client_tz", return_value=False),
     ):
         result = account._run_trade_history_request(TradeHistoryRequest(detail="full", minutes_back=120))
     row = result["items"][0]
@@ -33,7 +32,6 @@ def test_history_converts_broker_seconds_and_milliseconds_exactly_once(monkeypat
 def _history(rows, **request):
     with (
         patch.object(account, "create_trading_gateway") as create,
-        patch.object(account, "_use_client_tz", return_value=False),
     ):
         create.return_value.history_deals_get.return_value = [
             SimpleNamespace(**{"symbol": "TEST", "time": 1_704_110_400, **row}) for row in rows

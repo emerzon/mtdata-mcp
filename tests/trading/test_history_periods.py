@@ -2,7 +2,10 @@
 
 import pytest
 
-from tests.trading._broker import history, journal
+from mtdata.bootstrap.settings import mt5_config
+from mtdata.core.trading import trade_get_open
+from mtdata.core.trading.requests import TradeGetOpenRequest
+from tests.trading._broker import BUY, history, journal
 
 
 @pytest.fixture
@@ -49,3 +52,19 @@ def test_both_tools_name_the_same_period(broker):
         assert past["period_end"] == analysed["period_end"]
         if bounds:  # Without any, each tool has its own default.
             assert past["period_start"] == analysed["period_start"]
+
+
+def test_all_views_of_a_trade_show_the_same_time(broker, monkeypatch):
+    """The history followed the time zone of the PC, so the same trade had two times, and the rows of 21 December
+    could be dated 20 December."""
+    monkeypatch.setattr(mt5_config, "client_tz_name", "America/Chicago")
+    broker.traded("2026-12-21 01:30", 5.0, opened="2026-12-21 00:30")
+    ticket = broker.open(BUY, 0.1)
+    broker._record_deal(ticket, 9, 0, 0, ticket, 0.1, 1.1, 0, "EURUSD", "")
+
+    day = history(start="2026-12-21", end="2026-12-21", order="asc", detail="full")
+    assert (day["period_start"], day["period_end"]) == ("2026-12-21T00:00:00Z", "2026-12-21T23:59:59Z")
+    assert [row["fill_time"][:10] for row in day["items"]] == ["2026-12-21"] * 4
+    held = trade_get_open(request=TradeGetOpenRequest(), __cli_raw=True)["items"][0]
+    assert history(position_ticket=ticket)["items"][0]["fill_time"] == held["open_time"] == "2026-12-22T14:00:00Z"
+    assert history(history_kind="orders")["timezone"] == "UTC"

@@ -91,8 +91,7 @@ def test_trade_history_deals_normalizes_time_to_utc_string() -> None:
         Deal(ticket=1, time=1700000000, symbol="EURUSD")
     ]
 
-    with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-        out = trade_history(history_kind="deals", __cli_raw=True)
+    out = trade_history(history_kind="deals", __cli_raw=True)
     if prev is not None:
         sys.modules["MetaTrader5"] = prev
 
@@ -122,14 +121,13 @@ def test_trade_history_filters_magic_before_pagination() -> None:
     ]
 
     try:
-        with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-            out = trade_history(
-                history_kind="deals",
-                magic=3001,
-                limit=1,
-                detail="full",
-                __cli_raw=True,
-            )
+        out = trade_history(
+            history_kind="deals",
+            magic=3001,
+            limit=1,
+            detail="full",
+            __cli_raw=True,
+        )
     finally:
         if prev is not None:
             sys.modules["MetaTrader5"] = prev
@@ -150,8 +148,7 @@ def test_trade_history_default_page_returns_twenty_rows() -> None:
     ]
 
     try:
-        with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-            out = trade_history(history_kind="deals", __cli_raw=True)
+        out = trade_history(history_kind="deals", __cli_raw=True)
     finally:
         if prev is not None:
             sys.modules["MetaTrader5"] = prev
@@ -171,7 +168,6 @@ def test_trade_history_flags_future_broker_fill_timestamp() -> None:
     ]
 
     with (
-        patch("mtdata.core.trading.account._use_client_tz", lambda: False),
         patch("mtdata.core.trading.use_cases.history.time.time", return_value=1_700_000_000.0),
     ):
         out = trade_history(history_kind="deals", __cli_raw=True)
@@ -196,20 +192,19 @@ def test_trade_history_cursor_survives_insertions_and_removals() -> None:
         Deal(ticket=4, time=1700000180, symbol="EURUSD"),
     ]
 
-    with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-        first = trade_history(history_kind="deals", limit=2, __cli_raw=True)
-        cursor = first["pagination"]["next_cursor"]
-        mt5.history_deals_get.return_value = [
-            Deal(ticket=1, time=1700000000, symbol="EURUSD"),
-            Deal(ticket=2, time=1700000060, symbol="EURUSD"),
-            Deal(ticket=5, time=1700000240, symbol="EURUSD"),
-        ]
-        second = trade_history(
-            history_kind="deals",
-            limit=2,
-            cursor=cursor,
-            __cli_raw=True,
-        )
+    first = trade_history(history_kind="deals", limit=2, __cli_raw=True)
+    cursor = first["pagination"]["next_cursor"]
+    mt5.history_deals_get.return_value = [
+        Deal(ticket=1, time=1700000000, symbol="EURUSD"),
+        Deal(ticket=2, time=1700000060, symbol="EURUSD"),
+        Deal(ticket=5, time=1700000240, symbol="EURUSD"),
+    ]
+    second = trade_history(
+        history_kind="deals",
+        limit=2,
+        cursor=cursor,
+        __cli_raw=True,
+    )
 
     assert first["success"] is True
     assert [item["deal_ticket"] for item in first["items"]] == [4, 3]
@@ -230,13 +225,12 @@ def test_trade_history_cursor_survives_insertions_and_removals() -> None:
     }
     assert not {"total_count", "offset", "limit", "has_more"} & second.keys()
 
-    with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-        ascending = trade_history(
-            history_kind="deals",
-            limit=2,
-            order="asc",
-            __cli_raw=True,
-        )
+    ascending = trade_history(
+        history_kind="deals",
+        limit=2,
+        order="asc",
+        __cli_raw=True,
+    )
     if prev is not None:
         sys.modules["MetaTrader5"] = prev
     assert [item["deal_ticket"] for item in ascending["items"]] == [1, 2]
@@ -255,20 +249,19 @@ def test_trade_history_cursor_keeps_equal_millisecond_tickets_complete() -> None
         cursors = [None]
         tickets = []
         bounds = []
-        with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-            for _ in range(3):
-                page = trade_history(
-                    history_kind="deals",
-                    limit=1,
-                    cursor=cursors[-1],
-                    __cli_raw=True,
-                )
-                tickets.append(page["items"][0]["deal_ticket"])
-                call = mt5.history_deals_get.call_args
-                bounds.append(call.args[:2])
-                next_cursor = page["pagination"].get("next_cursor")
-                if next_cursor:
-                    cursors.append(next_cursor)
+        for _ in range(3):
+            page = trade_history(
+                history_kind="deals",
+                limit=1,
+                cursor=cursors[-1],
+                __cli_raw=True,
+            )
+            tickets.append(page["items"][0]["deal_ticket"])
+            call = mt5.history_deals_get.call_args
+            bounds.append(call.args[:2])
+            next_cursor = page["pagination"].get("next_cursor")
+            if next_cursor:
+                cursors.append(next_cursor)
     finally:
         if prev is not None:
             sys.modules["MetaTrader5"] = prev
@@ -288,21 +281,18 @@ def test_trade_history_cursor_rejects_filter_mismatch_and_expiry() -> None:
 
     try:
         with (
-            patch("mtdata.core.trading.account._use_client_tz", lambda: False),
             patch("mtdata.core.trading.use_cases.history.time.time", return_value=1_000.0),
         ):
             first = trade_history(history_kind="deals", limit=1, __cli_raw=True)
         cursor = first["pagination"]["next_cursor"]
-        with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-            mismatch = trade_history(
-                history_kind="deals",
-                limit=1,
-                order="asc",
-                cursor=cursor,
-                __cli_raw=True,
-            )
+        mismatch = trade_history(
+            history_kind="deals",
+            limit=1,
+            order="asc",
+            cursor=cursor,
+            __cli_raw=True,
+        )
         with (
-            patch("mtdata.core.trading.account._use_client_tz", lambda: False),
             patch("mtdata.core.trading.use_cases.history.time.time", return_value=4_601.0),
         ):
             expired = trade_history(
@@ -332,16 +322,15 @@ def test_trade_history_sorts_same_second_deals_by_millisecond_time() -> None:
         Deal(ticket=12, time=1_700_000_000, time_msc=1_700_000_000_367, symbol="EURUSD"),
     ]
 
-    with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-        descending = trade_history(
-            history_kind="deals", limit=3, order="desc", detail="full", __cli_raw=True
-        )
-        latest = trade_history(
-            history_kind="deals", limit=1, order="desc", detail="full", __cli_raw=True
-        )
-        ascending = trade_history(
-            history_kind="deals", limit=3, order="asc", detail="full", __cli_raw=True
-        )
+    descending = trade_history(
+        history_kind="deals", limit=3, order="desc", detail="full", __cli_raw=True
+    )
+    latest = trade_history(
+        history_kind="deals", limit=1, order="desc", detail="full", __cli_raw=True
+    )
+    ascending = trade_history(
+        history_kind="deals", limit=3, order="asc", detail="full", __cli_raw=True
+    )
     if prev is not None:
         sys.modules["MetaTrader5"] = prev
 
@@ -361,13 +350,12 @@ def test_trade_history_sorts_same_second_orders_by_setup_milliseconds() -> None:
         Order(22, 1_700_000_000, 1_700_000_000_400, 1_700_000_001, "EURUSD"),
     ]
 
-    with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-        descending = trade_history(
-            history_kind="orders", limit=3, order="desc", detail="full", __cli_raw=True
-        )
-        ascending = trade_history(
-            history_kind="orders", limit=3, order="asc", detail="full", __cli_raw=True
-        )
+    descending = trade_history(
+        history_kind="orders", limit=3, order="desc", detail="full", __cli_raw=True
+    )
+    ascending = trade_history(
+        history_kind="orders", limit=3, order="asc", detail="full", __cli_raw=True
+    )
     if prev is not None:
         sys.modules["MetaTrader5"] = prev
 
@@ -527,8 +515,7 @@ def test_trade_history_deals_accept_simplenamespace_rows() -> None:
         SimpleNamespace(ticket=1, time=1700000000, symbol="EURUSD")
     ]
 
-    with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-        out = trade_history(history_kind="deals", __cli_raw=True)
+    out = trade_history(history_kind="deals", __cli_raw=True)
     if prev is not None:
         sys.modules["MetaTrader5"] = prev
 
@@ -547,8 +534,7 @@ def test_trade_history_orders_normalizes_setup_and_done_times() -> None:
         Order(ticket=1, time_setup=1700000000, time_done=1700003600, symbol="EURUSD")
     ]
 
-    with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-        out = trade_history(history_kind="orders", __cli_raw=True)
+    out = trade_history(history_kind="orders", __cli_raw=True)
     if prev is not None:
         sys.modules["MetaTrader5"] = prev
 
@@ -591,8 +577,7 @@ def test_trade_history_orders_backfills_filled_zero_open_price() -> None:
         )
     ]
 
-    with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-        out = trade_history(history_kind="orders", __cli_raw=True)
+    out = trade_history(history_kind="orders", __cli_raw=True)
     if prev is not None:
         sys.modules["MetaTrader5"] = prev
 
@@ -788,13 +773,12 @@ def test_trade_history_summary_aggregates_without_row_tape() -> None:
     ]
 
     try:
-        with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-            out = trade_history(
-                history_kind="deals",
-                detail="summary",
-                limit=1,
-                __cli_raw=True,
-            )
+        out = trade_history(
+            history_kind="deals",
+            detail="summary",
+            limit=1,
+            __cli_raw=True,
+        )
     finally:
         if prev is not None:
             sys.modules["MetaTrader5"] = prev
@@ -863,8 +847,7 @@ def test_trade_history_filters_rows_by_symbol_even_if_mt5_returns_mixed_rows() -
         Deal(ticket=2, time=1700003600, symbol="XAUUSD"),
     ]
 
-    with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-        out = trade_history(history_kind="deals", symbol="BTCUSD", __cli_raw=True)
+    out = trade_history(history_kind="deals", symbol="BTCUSD", __cli_raw=True)
     if prev is not None:
         sys.modules["MetaTrader5"] = prev
 
@@ -888,38 +871,37 @@ def test_trade_history_distinguishes_fill_and_position_side_filters() -> None:
         Deal(ticket=4, time=1700000180, symbol="EURUSD", type=0, entry=1),
     ]
 
-    with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-        long_out = trade_history(
-            history_kind="deals",
-            side="long",
-            detail="full",
-            __cli_raw=True,
-        )
-        short_out = trade_history(
-            history_kind="deals",
-            side="short",
-            detail="full",
-            __cli_raw=True,
-        )
-        buy_out = trade_history(
-            history_kind="deals",
-            side="buy",
-            detail="full",
-            __cli_raw=True,
-        )
-        sell_out = trade_history(
-            history_kind="deals",
-            side="sell",
-            detail="full",
-            __cli_raw=True,
-        )
-        long_page = trade_history(
-            history_kind="deals",
-            side="long",
-            detail="full",
-            limit=1,
-            __cli_raw=True,
-        )
+    long_out = trade_history(
+        history_kind="deals",
+        side="long",
+        detail="full",
+        __cli_raw=True,
+    )
+    short_out = trade_history(
+        history_kind="deals",
+        side="short",
+        detail="full",
+        __cli_raw=True,
+    )
+    buy_out = trade_history(
+        history_kind="deals",
+        side="buy",
+        detail="full",
+        __cli_raw=True,
+    )
+    sell_out = trade_history(
+        history_kind="deals",
+        side="sell",
+        detail="full",
+        __cli_raw=True,
+    )
+    long_page = trade_history(
+        history_kind="deals",
+        side="long",
+        detail="full",
+        limit=1,
+        __cli_raw=True,
+    )
     if prev is not None:
         sys.modules["MetaTrader5"] = prev
 
@@ -1013,8 +995,7 @@ def test_trade_history_filters_orders_by_side_prefix() -> None:
         Order(ticket=12, time_setup=1700003600, symbol="EURUSD", type=5),
     ]
 
-    with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-        out = trade_history(history_kind="orders", side="sell", detail="full", __cli_raw=True)
+    out = trade_history(history_kind="orders", side="sell", detail="full", __cli_raw=True)
     if prev is not None:
         sys.modules["MetaTrader5"] = prev
 
@@ -1044,8 +1025,7 @@ def test_trade_history_deals_decodes_enum_codes_to_labels() -> None:
         Deal(ticket=1, time=1700000000, symbol="EURUSD", type=0, entry=0, reason=0)
     ]
 
-    with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-        out = trade_history(history_kind="deals", __cli_raw=True)
+    out = trade_history(history_kind="deals", __cli_raw=True)
     if prev is not None:
         sys.modules["MetaTrader5"] = prev
 
@@ -1072,8 +1052,7 @@ def test_trade_history_deals_reports_closed_position_side() -> None:
         Deal(ticket=1, time=1700000000, symbol="EURUSD", type=1, entry=1)
     ]
 
-    with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-        out = trade_history(history_kind="deals", __cli_raw=True)
+    out = trade_history(history_kind="deals", __cli_raw=True)
     if prev is not None:
         sys.modules["MetaTrader5"] = prev
 
@@ -1104,8 +1083,7 @@ def test_trade_history_deals_extracts_exit_trigger_from_comment() -> None:
         )
     ]
 
-    with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-        out = trade_history(history_kind="deals", __cli_raw=True)
+    out = trade_history(history_kind="deals", __cli_raw=True)
     if prev is not None:
         sys.modules["MetaTrader5"] = prev
 
@@ -1134,8 +1112,7 @@ def test_trade_history_full_reports_comment_exit_trigger_source() -> None:
         )
     ]
 
-    with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-        out = trade_history(history_kind="deals", detail="full", __cli_raw=True)
+    out = trade_history(history_kind="deals", detail="full", __cli_raw=True)
     if prev is not None:
         sys.modules["MetaTrader5"] = prev
 
@@ -1165,8 +1142,7 @@ def test_trade_history_deals_extracts_exit_trigger_from_reason_when_comment_miss
         )
     ]
 
-    with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-        out = trade_history(history_kind="deals", detail="full", __cli_raw=True)
+    out = trade_history(history_kind="deals", detail="full", __cli_raw=True)
     if prev is not None:
         sys.modules["MetaTrader5"] = prev
 
@@ -1210,8 +1186,7 @@ def test_trade_history_deals_drops_non_informative_noise_columns() -> None:
         )
     ]
 
-    with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-        out = trade_history(history_kind="deals", __cli_raw=True)
+    out = trade_history(history_kind="deals", __cli_raw=True)
     if prev is not None:
         sys.modules["MetaTrader5"] = prev
 
@@ -1255,8 +1230,7 @@ def test_trade_history_deals_keeps_fee_when_non_zero() -> None:
         )
     ]
 
-    with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-        out = trade_history(history_kind="deals", __cli_raw=True)
+    out = trade_history(history_kind="deals", __cli_raw=True)
     if prev is not None:
         sys.modules["MetaTrader5"] = prev
 
@@ -1271,8 +1245,7 @@ def test_trade_history_replaces_non_finite_values_with_none() -> None:
         Deal(ticket=1, time=1700000000, symbol="EURUSD", profit=float("nan"))
     ]
 
-    with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-        out = trade_history(history_kind="deals", __cli_raw=True)
+    out = trade_history(history_kind="deals", __cli_raw=True)
     if prev is not None:
         sys.modules["MetaTrader5"] = prev
 
@@ -1293,9 +1266,6 @@ def test_run_trade_history_logs_finish_event(caplog) -> None:
         out = run_trade_history(
             TradeHistoryRequest(history_kind="deals"),
             gateway=gateway,
-            use_client_tz=lambda: False,
-            format_time_minimal=lambda ts: f"t{int(ts)}",
-            format_time_minimal_local=lambda ts: f"lt{int(ts)}",
             mt5_epoch_to_utc=lambda ts: ts,
             parse_end_datetime=lambda value: None,
             parse_start_datetime=lambda value: None,
@@ -1304,7 +1274,6 @@ def test_run_trade_history_logs_finish_event(caplog) -> None:
             normalize_ticket_filter=lambda value, name: (None, None),
             normalize_minutes_back=lambda value: (None, None),
             decode_mt5_enum_label=lambda gateway, value, prefix=None: None,
-            mt5_config=SimpleNamespace(get_client_tz=lambda: "UTC"),
         )
 
     assert isinstance(out, list)
@@ -1312,38 +1281,6 @@ def test_run_trade_history_logs_finish_event(caplog) -> None:
         "event=finish operation=trade_history success=True" in record.message
         for record in caplog.records
     )
-
-
-def test_run_trade_history_resolves_client_timezone_once_per_request() -> None:
-    Deal = namedtuple("Deal", ["ticket", "time", "symbol"])
-    gateway = SimpleNamespace(
-        ensure_connection=lambda: None,
-        history_deals_get=lambda from_dt, to_dt, symbol=None: [
-            Deal(ticket=1, time=1700000000, symbol="EURUSD"),
-            Deal(ticket=2, time=1700000060, symbol="EURUSD"),
-        ],
-    )
-    mt5_config = SimpleNamespace(get_client_tz=MagicMock(return_value=timezone.utc))
-
-    out = run_trade_history(
-        TradeHistoryRequest(history_kind="deals"),
-        gateway=gateway,
-        use_client_tz=lambda: True,
-        format_time_minimal=lambda ts: f"t{int(ts)}",
-        format_time_minimal_local=lambda ts: f"lt{int(ts)}",
-        mt5_epoch_to_utc=lambda ts: ts,
-        parse_end_datetime=lambda value: None,
-        parse_start_datetime=lambda value: None,
-        normalize_limit=lambda value: value,
-        comment_row_metadata=lambda comment: {},
-        normalize_ticket_filter=lambda value, name: (None, None),
-        normalize_minutes_back=lambda value: (None, None),
-        decode_mt5_enum_label=lambda gateway, value, prefix=None: None,
-        mt5_config=mt5_config,
-    )
-
-    assert len(out) == 2
-    mt5_config.get_client_tz.assert_called_once_with()
 
 
 def test_trade_history_filters_deals_by_position_ticket() -> None:
@@ -1354,10 +1291,9 @@ def test_trade_history_filters_deals_by_position_ticket() -> None:
         Deal(ticket=2, time=1700003600, symbol="BTCUSD", position_id=222),
     ]
 
-    with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-        out = trade_history(
-            history_kind="deals", symbol="BTCUSD", position_ticket=222, __cli_raw=True
-        )
+    out = trade_history(
+        history_kind="deals", symbol="BTCUSD", position_ticket=222, __cli_raw=True
+    )
     if prev is not None:
         sys.modules["MetaTrader5"] = prev
 
@@ -1374,8 +1310,7 @@ def test_trade_history_without_range_uses_full_history_start() -> None:
         Deal(ticket=1, time=1700000000, symbol="EURUSD")
     ]
 
-    with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-        out = trade_history(history_kind="deals", __cli_raw=True)
+    out = trade_history(history_kind="deals", __cli_raw=True)
     if prev is not None:
         sys.modules["MetaTrader5"] = prev
 
@@ -1391,8 +1326,7 @@ def test_trade_history_surfaces_mt5_history_exception_with_actionable_hint() -> 
         "<built-in function history_deals_get> returned a result with an exception set"
     )
 
-    with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-        out = trade_history(history_kind="deals", __cli_raw=True)
+    out = trade_history(history_kind="deals", __cli_raw=True)
     if prev is not None:
         sys.modules["MetaTrader5"] = prev
 
@@ -1460,8 +1394,7 @@ def test_trade_history_compact_hides_comment_limit_metadata() -> None:
         Deal(ticket=1, time=1700000000, symbol="BTCUSD", comment="audit short"),
     ]
 
-    with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-        out = trade_history(history_kind="deals", symbol="BTCUSD", __cli_raw=True)
+    out = trade_history(history_kind="deals", symbol="BTCUSD", __cli_raw=True)
     if prev is not None:
         sys.modules["MetaTrader5"] = prev
 
@@ -1479,8 +1412,7 @@ def test_trade_history_compact_flags_possibly_truncated_comment() -> None:
         Deal(ticket=1, time=1700000000, symbol="BTCUSD", comment="x" * 31),
     ]
 
-    with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-        out = trade_history(history_kind="deals", symbol="BTCUSD", __cli_raw=True)
+    out = trade_history(history_kind="deals", symbol="BTCUSD", __cli_raw=True)
     if prev is not None:
         sys.modules["MetaTrader5"] = prev
 
@@ -1495,8 +1427,7 @@ def test_trade_history_empty_deals_message_includes_orders_hint() -> None:
     mt5, prev = _install_mock_mt5()
     mt5.history_deals_get.return_value = []
 
-    with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-        out = trade_history(history_kind="deals", __cli_raw=True)
+    out = trade_history(history_kind="deals", __cli_raw=True)
     if prev is not None:
         sys.modules["MetaTrader5"] = prev
 
@@ -1510,8 +1441,7 @@ def test_trade_history_small_window_empty_orders_message_includes_propagation_no
     mt5, prev = _install_mock_mt5()
     mt5.history_orders_get.return_value = []
 
-    with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-        out = trade_history(history_kind="orders", minutes_back=5, __cli_raw=True)
+    out = trade_history(history_kind="orders", minutes_back=5, __cli_raw=True)
     if prev is not None:
         sys.modules["MetaTrader5"] = prev
 
@@ -1525,8 +1455,7 @@ def test_trade_history_minutes_back_empty_deals_message_mentions_window_not_orde
     mt5, prev = _install_mock_mt5()
     mt5.history_deals_get.return_value = []
 
-    with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-        out = trade_history(history_kind="deals", minutes_back=60, __cli_raw=True)
+    out = trade_history(history_kind="deals", minutes_back=60, __cli_raw=True)
     if prev is not None:
         sys.modules["MetaTrader5"] = prev
 
@@ -1557,9 +1486,6 @@ def test_trade_history_queries_minutes_back_as_absolute_mt5_epoch_window() -> No
             minutes_back=60,
         ),
         gateway=gateway,
-        use_client_tz=lambda: False,
-        format_time_minimal=lambda ts: f"t{int(ts)}",
-        format_time_minimal_local=lambda ts: f"lt{int(ts)}",
         mt5_epoch_to_utc=lambda ts: ts,
         parse_end_datetime=lambda value: parsed_end if value == "2026-03-01 11:00" else None,
         parse_start_datetime=lambda value: parsed_end if value == "2026-03-01 11:00" else None,
@@ -1568,10 +1494,6 @@ def test_trade_history_queries_minutes_back_as_absolute_mt5_epoch_window() -> No
         normalize_ticket_filter=lambda value, name: (None, None),
         normalize_minutes_back=lambda value: (value, None),
         decode_mt5_enum_label=lambda gateway, value, prefix=None: None,
-        mt5_config=SimpleNamespace(
-            get_client_tz=lambda: "UTC",
-            get_time_offset_seconds=lambda at_time=None: 3 * 60 * 60,
-        ),
     )
 
     assert captured["from_dt"] == datetime(
@@ -1598,9 +1520,6 @@ def test_trade_history_deals_include_quote_price_currency() -> None:
     raw = run_trade_history(
         TradeHistoryRequest(history_kind="deals", minutes_back=60),
         gateway=gateway,
-        use_client_tz=lambda: False,
-        format_time_minimal=lambda ts: f"t{int(ts)}",
-        format_time_minimal_local=lambda ts: f"lt{int(ts)}",
         mt5_epoch_to_utc=lambda ts: ts,
         parse_end_datetime=lambda value: None,
         parse_start_datetime=lambda value: None,
@@ -1609,10 +1528,6 @@ def test_trade_history_deals_include_quote_price_currency() -> None:
         normalize_ticket_filter=lambda value, name: (None, None),
         normalize_minutes_back=lambda value: (value, None),
         decode_mt5_enum_label=lambda gateway, value, prefix=None: None,
-        mt5_config=SimpleNamespace(
-            get_client_tz=lambda: "UTC",
-            get_time_offset_seconds=lambda at_time=None: 0,
-        ),
     )
     out = normalize_trade_history_output(
         raw,
@@ -1642,9 +1557,6 @@ def test_trade_history_says_when_quote_currency_is_unavailable() -> None:
     raw = run_trade_history(
         TradeHistoryRequest(history_kind="deals", minutes_back=60),
         gateway=gateway,
-        use_client_tz=lambda: False,
-        format_time_minimal=lambda ts: f"t{int(ts)}",
-        format_time_minimal_local=lambda ts: f"lt{int(ts)}",
         mt5_epoch_to_utc=lambda ts: ts,
         parse_end_datetime=lambda value: None,
         parse_start_datetime=lambda value: None,
@@ -1653,10 +1565,6 @@ def test_trade_history_says_when_quote_currency_is_unavailable() -> None:
         normalize_ticket_filter=lambda value, name: (None, None),
         normalize_minutes_back=lambda value: (value, None),
         decode_mt5_enum_label=lambda gateway, value, prefix=None: None,
-        mt5_config=SimpleNamespace(
-            get_client_tz=lambda: "UTC",
-            get_time_offset_seconds=lambda at_time=None: 0,
-        ),
     )
     out = normalize_trade_history_output(
         raw,
@@ -1689,9 +1597,6 @@ def test_trade_history_computes_epochs_without_signature_error(history_kind: str
     out = run_trade_history(
         TradeHistoryRequest(history_kind=history_kind, minutes_back=60),
         gateway=gateway,
-        use_client_tz=lambda: False,
-        format_time_minimal=lambda ts: f"t{int(ts)}",
-        format_time_minimal_local=lambda ts: f"lt{int(ts)}",
         mt5_epoch_to_utc=lambda ts: ts,
         parse_end_datetime=lambda value: None,
         parse_start_datetime=lambda value: None,
@@ -1700,10 +1605,6 @@ def test_trade_history_computes_epochs_without_signature_error(history_kind: str
         normalize_ticket_filter=lambda value, name: (None, None),
         normalize_minutes_back=lambda value: (value, None),
         decode_mt5_enum_label=lambda gateway, value, prefix=None: None,
-        mt5_config=SimpleNamespace(
-            get_client_tz=lambda: "UTC",
-            get_time_offset_seconds=lambda at_time=None: 3 * 60 * 60,
-        ),
     )
 
     assert "unexpected keyword argument" not in str(out.get("error") or "")
@@ -1721,8 +1622,7 @@ def test_trade_journal_analyze_reaches_history_without_epoch_signature_error() -
     mt5.account_info.return_value = SimpleNamespace(currency="USD")
 
     try:
-        with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-            out = trade_journal_analyze(minutes_back=43200, __cli_raw=True)
+        out = trade_journal_analyze(minutes_back=43200, __cli_raw=True)
     finally:
         if prev is not None:
             sys.modules["MetaTrader5"] = prev
@@ -1867,8 +1767,7 @@ def test_trade_history_empty_message_uses_enveloped_contract() -> None:
     mt5, prev = _install_mock_mt5()
     mt5.history_deals_get.return_value = []
 
-    with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-        out = trade_history(history_kind="deals", __cli_raw=True)
+    out = trade_history(history_kind="deals", __cli_raw=True)
     if prev is not None:
         sys.modules["MetaTrader5"] = prev
 
@@ -2890,19 +2789,18 @@ def test_trade_journal_position_side_filter_never_returns_opposite_exits() -> No
         Deal(2, 1700000060, "EURUSD", 0, 1, -5.0, -0.5, 0.0, 0.0, 0.1),
     ]
 
-    with patch("mtdata.core.trading.account._use_client_tz", lambda: False):
-        long_out = trade_journal_analyze(
-            side="long",
-            detail="full",
-            limit=10,
-            __cli_raw=True,
-        )
-        short_out = trade_journal_analyze(
-            side="short",
-            detail="full",
-            limit=10,
-            __cli_raw=True,
-        )
+    long_out = trade_journal_analyze(
+        side="long",
+        detail="full",
+        limit=10,
+        __cli_raw=True,
+    )
+    short_out = trade_journal_analyze(
+        side="short",
+        detail="full",
+        limit=10,
+        __cli_raw=True,
+    )
     if prev is not None:
         sys.modules["MetaTrader5"] = prev
 
