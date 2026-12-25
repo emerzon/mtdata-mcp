@@ -4,6 +4,7 @@ import atexit
 import logging
 import os
 import sys
+from contextlib import suppress
 from typing import Any, TextIO
 
 import anyio
@@ -161,13 +162,21 @@ def _disconnect_mt5():
 
 
 def _warm_windows_joblib_cpu_cache() -> None:
-    """Resolve joblib CPU topology before MCP tools enter worker threads."""
+    """Tell joblib the number of cores before MCP tools enter worker threads.
+
+    By itself it starts a PowerShell to find out, which took 5 s here. psutil knows the same number at once.
+    """
     if os.name != "nt":
         return
 
     try:
         import joblib
+        import psutil
 
+        with suppress(ImportError):  # A later joblib may keep it elsewhere, and then looks for itself as before.
+            from joblib.externals.loky.backend import context
+
+            context.physical_cores_cache = psutil.cpu_count(logical=False)
         joblib.cpu_count(only_physical_cores=True)
     except Exception:
         logger.warning("Could not warm joblib CPU topology cache.", exc_info=True)

@@ -1158,7 +1158,25 @@ class TestJoblibCpuCacheWarmup:
 
         mock_cpu_count.assert_not_called()
 
-    def test_warms_physical_core_cache_on_windows(self, monkeypatch):
+    def test_joblib_starts_no_process_to_count_the_cores(self, monkeypatch):
+        """Each start of the server waited 5 seconds for a PowerShell, which loads the profile of the user first."""
+        import joblib
+        import psutil
+        from joblib.externals.loky.backend import context
+
+        from mtdata.core import server
+
+        started = MagicMock(side_effect=OSError)
+        monkeypatch.setattr(server.os, "name", "nt")
+        monkeypatch.setattr(context, "physical_cores_cache", None)
+        monkeypatch.setattr(context.subprocess, "run", started)
+
+        server._warm_windows_joblib_cpu_cache()
+
+        assert joblib.cpu_count(only_physical_cores=True) == psutil.cpu_count(logical=False)
+        started.assert_not_called()
+
+    def test_a_joblib_that_keeps_the_number_elsewhere_is_asked_as_before(self, monkeypatch):
         from mtdata.core import server
 
         mock_cpu_count = MagicMock(return_value=8)
