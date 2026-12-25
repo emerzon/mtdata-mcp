@@ -19,6 +19,7 @@ from .backtest_engine import (
     BacktestSetup,
     PastForecasts,
     automatic_steps_warnings,
+    is_slow,
     past_forecasts,
     read_methods,
     read_setup,
@@ -162,7 +163,11 @@ def _study(
 ) -> Study:
     setup = read_setup(
         request.symbol, timeframe, request.horizon, request.quantity, list(spaces),
-        params_per_method={method: extremes(space)[0] for method, space in spaces.items()},
+        params_per_method={
+            # If any settings are slow, there are fewer test points.
+            method: max(extremes(space), key=lambda settings: is_slow(method, settings, request.quantity))
+            for method, space in spaces.items()
+        },
         denoise=request.denoise, lookback=request.lookback, steps=request.steps, spacing=request.spacing,
         start=request.start, end=request.end, features=request.features, dimred_method=request.dimred_method,
         dimred_params=request.dimred_params, rounds=2,

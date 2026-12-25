@@ -27,6 +27,7 @@ from ..shared.constants import (
     TIMEFRAME_SECONDS,
 )
 from ..shared.validators import invalid_timeframe_error
+from ..utils.coercion import finite_real
 from ..utils.denoise import normalize_denoise_spec as _normalize_denoise_spec
 from ..utils.time import bar_close_epoch, format_epoch_utc
 from .backtest_anchors import (
@@ -111,17 +112,22 @@ class BacktestSetup:
 
     @property
     def slow_methods(self) -> List[str]:
-        if self.quantity == "volatility":
-            return []
-        return [
-            method for method, params in self.params.items()
-            if any(is_slow_method(name) for name in (method, *listed_methods(params.get("methods"))))
-        ]
+        return [method for method, params in self.params.items() if is_slow(method, params, self.quantity)]
 
     @property
     def default_steps(self) -> int:
         """Automatic number of test points."""
         return self.automatic_steps or self.rounds * (DEFAULT_SLOW_STEPS if self.slow_methods else DEFAULT_STEPS)
+
+
+def is_slow(method: str, params: Params, quantity: str) -> bool:
+    """Whether a forecast with these settings takes about half a second or more."""
+    if quantity != "volatility":
+        return any(is_slow_method(name) for name in (method, *listed_methods(params.get("methods"))))
+    # sarima takes 0.1 s without a season, 0.3 s with one of 12 bars, and 1.0 to 1.4 s with 24.
+    order = params.get("seasonal_order")
+    season = order[-1] if isinstance(order, (list, tuple)) and order else params.get("seasonality")
+    return method == "sarima" and (finite_real(season) or 0) > 12
 
 
 def read_setup(

@@ -227,9 +227,10 @@ hangs on a few large moves. To see what trading on a method would have earned af
 
 ### Slow methods
 
-For methods that need about half a second or more for a forecast, such as LightGBM, the default is
-20 test points instead of 100. Ten of them check the settings, so only a large lead counts.
-Raise `--steps` if you have the time.
+For methods that need about half a second or more for a forecast, such as `sarima` and
+`sf_autoarima`, the default is 20 test points instead of 100. Ten of them check the settings, so
+only a large lead counts. Raise `--steps` if you have the time. For volatility, only `sarima` is slow,
+and only with a season of more than 12 bars. The search tries one of 24 by default.
 
 ### If something fails
 

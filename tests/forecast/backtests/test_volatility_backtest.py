@@ -223,6 +223,18 @@ def test_a_proxy_for_a_method_that_takes_none_is_refused_before_prices_are_loade
     assert (answer["error_code"], market.requests) == ("unknown_parameter", [])
 
 
+@pytest.mark.parametrize("params, steps", [
+    ({}, 50), ({"seasonality": 12}, 50), ({"seasonality": 24}, 10), ({"seasonal_order": [0, 1, 1, 24]}, 10),
+])
+def test_only_a_long_season_makes_sarima_slow(monkeypatch, params, steps):
+    # It takes a tenth of a second for a forecast without a season, and more than one with a day of hours.
+    market = Market(monkeypatch, H1=bars_from(random_walk(3_000)))
+    monkeypatch.setattr(backtest_engine, "forecast_volatility", lambda **_: {"success": True, "volatility_horizon": 0.01})
+    answer = market.test(quantity="volatility", methods=["sarima"], params=params)
+    assert answer["backtest_plan"]["steps"] == steps
+    assert any("because sarima takes long" in text for text in answer.get("warnings", [])) is (steps == 10)
+
+
 def test_one_bad_forecast_only_costs_its_own_test_point(monkeypatch):
     answer, _ = _with(monkeypatch, [{"volatility_horizon": -0.2}, {"volatility_horizon": 0.01}], steps=2)
     result = answer["results"]["ewma"]

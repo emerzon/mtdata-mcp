@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
+from mtdata.forecast import backtest_engine
 from mtdata.forecast.requests import (
     ForecastOptimizeHintsRequest,
     ForecastTuneGeneticRequest,
@@ -164,6 +165,14 @@ def test_volatility_methods_compete_with_the_default_method(monkeypatch):
     assert (answer["ranked_by"], answer["benchmark"]["method"]) == ("avg_qlike", "adaptive")
     assert answer["tuning_plan"]["settings_tried"] == {"ewma": 2}
     assert {row["settings"].split("=")[0] for row in answer["ranked_settings"]} == {"default", "lambda_"}
+
+
+@pytest.mark.parametrize("season, points", [([6, 12], 50), ([6, 24], 10)])
+def test_one_slow_setting_is_enough_for_fewer_test_points(monkeypatch, season, points):
+    Market(monkeypatch, H1=bars_from(random_walk(4_000)))
+    monkeypatch.setattr(backtest_engine, "forecast_volatility", lambda **_: {"success": True, "volatility_horizon": 0.01})
+    answer = tune(methods=["sarima"], search_space={"seasonality": season}, quantity="volatility", steps=None)
+    assert answer["tuning_plan"]["tuning_points"] == answer["tuning_plan"]["check_points"] == points
 
 
 def test_methods_are_chosen_automatically(monkeypatch):
