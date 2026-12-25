@@ -292,9 +292,9 @@ def _load_history(setup: BacktestSetup, training: int) -> History:
 def _note_the_start(bars: pd.DataFrame, fewer: bool) -> None:
     """Remember if MT5 returned fewer bars than wanted, so that no forecast asks for them again.
 
-    A warning can mean that MT5 is still loading bars.
+    If the newest bars are missing, it is still loading, and there may be more.
     """
-    bars.attrs["no_older_bars"] = fewer and not bars.attrs.get("warnings")
+    bars.attrs["no_older_bars"] = fewer and bars.attrs.get("newest_bars_missing") != "many"
 
 
 def _span_of_anchors(setup: BacktestSetup, epochs: List[float]) -> Tuple[int, Optional[str]]:

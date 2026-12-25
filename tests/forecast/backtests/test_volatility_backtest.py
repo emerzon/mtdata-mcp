@@ -2,7 +2,6 @@
 
 import math
 from datetime import datetime, timedelta
-from functools import partial
 from unittest.mock import patch
 
 import numpy as np
@@ -99,18 +98,23 @@ def test_a_short_history_is_loaded_once_too(monkeypatch, window):
             assert row["forecast_sigma"] == alone["volatility_horizon"]
 
 
-def test_bars_that_mt5_is_still_loading_are_asked_for_again(monkeypatch):
+@pytest.mark.parametrize("found, again", [
+    ({"newest_bars_missing": "many", "warnings": ["Recent bars may still be loading."]}, True),
+    ({"newest_bars_missing": None, "warnings": ["On 2026-08-31, the price fell to 20% overnight, as after a stock split."]}, False),
+])
+def test_only_bars_that_mt5_is_still_loading_are_asked_for_again(monkeypatch, found, again):
+    """A stock split stays in the history forever, so the note about it is no reason to ask."""
     market = hourly(monkeypatch, 1_400)
-    monkeypatch.setattr(backtest_engine, "_fetch_history", partial(_still_loading, market.fetch))
+
+    def fetch(*args, **bounds):
+        bars = market.fetch(*args, **bounds)
+        bars.attrs.update(found)
+        return bars
+
+    monkeypatch.setattr(backtest_engine, "_fetch_history", fetch)
     answer = market.test(quantity="volatility", methods=["ewma"], steps=3)
     assert answer["status"] == "complete"
-    assert len(market.requests) > 3
-
-
-def _still_loading(fetch, *args, **bounds):
-    bars = fetch(*args, **bounds)
-    bars.attrs["warnings"] = ["The newest bars are still missing."]
-    return bars
+    assert (len(market.requests) > 3) is again
 
 
 def test_daily_forecasts_of_har_rv_need_few_enough_bars(monkeypatch):
