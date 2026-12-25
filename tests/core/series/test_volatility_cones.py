@@ -64,8 +64,9 @@ def test_the_cone_agrees_with_the_rank(pair):
 
 
 def test_only_charts_below_a_day_are_adjusted(pair):
-    assert _ask()["time_of_day_adjusted"] is True
-    assert "time_of_day_adjusted" not in _ask(timeframe="D1")
+    hours, days = _ask(), _ask(timeframe="D1", horizons="5", lookback=200)
+    assert hours["time_of_day_adjusted"] is True and hours["compared_with"] == "the last 3,000 bars"
+    assert "time_of_day_adjusted" not in days and days["compared_with"] == "the last 200 bars"
     assert "time_of_day_adjusted" not in _ask(lookback=100, horizons="4")  # Less than a week shows no daily rhythm.
 
 

@@ -95,7 +95,8 @@ One of its rows, for the last 20 hours:
 
 On charts below D1, rank and cone allow for the **time of day** (`time_of_day_adjusted`). Nights are calm and the New York
 morning is lively on every day. Without that, the last five hours would rank high at 11:00 and low at 19:00 in New York on
-ordinary days.
+ordinary days. [`regime_detect`](forecast/REGIMES.md) compares with fewer bars (`compared_with`) and at any time of day. So
+it can call the same bars volatile although they are usual for their hour.
 
 ### Deeper detail
 

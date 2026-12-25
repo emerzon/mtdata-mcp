@@ -998,6 +998,7 @@ def volatility_term_structure(
                 "recent_move_pct is how far the price usually goes in so many bars at the pace of the last ones. The next "
                 "hours can be far livelier or calmer: for stops and targets, ask forecast_volatility_estimate."
             ),
+            "compared_with": f"the last {len(frame):,} bars",
             **({"time_of_day_adjusted": True} if usual is not None else {}),
             "units": {
                 "recent_move_pct": "percent of the price over the horizon",
