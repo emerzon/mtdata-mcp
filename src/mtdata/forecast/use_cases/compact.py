@@ -350,10 +350,8 @@ def _annotate_forecast_generate_quality(payload: Dict[str, Any]) -> Dict[str, An
     if context:
         out["forecast_vs_last_price"] = context
     short_history = str(out.get("forecast_reliability") or "").strip().lower() == "low"
-    # A filter that looks ahead spoils new data, too, and a closed market has no newer ones.
-    unusable = out.get("history_policy_reason") or (
-        "market_closed" if out.get("market_status") == "closed" else "history_freshness_policy_not_met"
-    )
+    # A closed market has no newer prices.
+    unusable = "market_closed" if out.get("market_status") == "closed" else "history_freshness_policy_not_met"
     blockers = [name for name, blocked in (
         (_SHORT_HISTORY, short_history),
         (unusable, forecast_history_blocked(out)),

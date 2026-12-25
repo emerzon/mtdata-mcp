@@ -156,12 +156,14 @@ def test_the_range_covers_only_the_time_that_is_left(market, method, params):
 
 
 @pytest.mark.parametrize("detail", ["compact", "summary", "standard", "full"])
-def test_a_filter_that_looks_ahead_does_not_make_new_bars_old(market, detail):
+def test_a_filter_that_looks_ahead_makes_no_forecast_unusable(market, detail):
+    """It smooths only the bars before the forecast, so there is nothing to look at from the future."""
     market()
     answer = _ask(method="naive", denoise={"method": "savgol", "causality": "zero_phase"}, detail=detail)
-    assert answer["trust_blockers"] == ["zero_phase_denoise_uses_future_observations"]
-    # The other warning was data_stale, although the last bar had closed half an hour before.
-    assert [warning.get("code") for warning in answer["warnings"]] == [None]
+    assert answer.get("trust_level", "adequate") == "adequate"
+    assert not {"trust_blockers", "warnings"} & set(answer)
+    assert "its newest values still change when more bars arrive" in answer["denoise_note"]
+    assert "denoise_note" not in _ask(method="naive", denoise={"method": "savgol"}, detail=detail)
 
 
 def test_a_large_move_of_the_running_bar_widens_the_range(market):

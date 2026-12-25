@@ -11,8 +11,9 @@ import numpy as np
 from ..utils.coercion import exact_integer, finite_real
 from .forecast_methods import get_forecast_method_names, get_forecast_methods_snapshot
 
-_ZERO_PHASE_DENOISE_WARNING = (
-    "Zero-phase denoise uses future observations and is not usable for live trading."
+_ZERO_PHASE_NOTE = (
+    "This filter also uses the bars after each point, so its newest values still change when more bars arrive. "
+    "No forecast sees prices from after its start."
 )
 
 
@@ -130,30 +131,10 @@ def forecast_parameter_error(method: str, params: Dict[str, Any]) -> Optional[Di
     )
 
 
-def attach_denoise_causality_disclosure(
-    payload: Dict[str, Any],
-    denoise_spec: Any,
-) -> None:
-    if not isinstance(denoise_spec, dict):
-        return
-    method = str(denoise_spec.get("method") or "").strip().lower()
-    if not method or method == "none":
-        return
-    causality = str(denoise_spec.get("causality") or "causal").strip().lower()
-    payload["denoise_causality"] = causality
-    payload["denoise_live_safe"] = causality != "zero_phase"
-    if causality != "zero_phase":
-        return
-
-    payload["denoise_usage"] = "research_only"
-    payload["history_policy_ok"] = False
-    payload["history_policy_reason"] = "zero_phase_denoise_uses_future_observations"
-    warnings = payload.get("warnings")
-    if not isinstance(warnings, list):
-        warnings = []
-    if _ZERO_PHASE_DENOISE_WARNING not in warnings:
-        warnings.append(_ZERO_PHASE_DENOISE_WARNING)
-    payload["warnings"] = warnings
+def zero_phase_note(denoise: Any) -> Dict[str, str]:
+    """What to say about a filter that looks ahead. Each forecast smooths only the bars that it knows, also in tests."""
+    looks_ahead = isinstance(denoise, dict) and denoise.get("causality") == "zero_phase" and denoise.get("method") != "none"
+    return {"denoise_note": _ZERO_PHASE_NOTE} if looks_ahead else {}
 
 
 def finite_forecast_array(values: Any, shape: tuple[int, ...]) -> Optional[np.ndarray]:
@@ -285,8 +266,6 @@ def forecast_history_blocked(payload: Dict[str, Any]) -> bool:
     window = payload.get("data_window")
     return (
         payload.get("history_policy_ok") is False
-        or payload.get("denoise_live_safe") is False
-        or payload.get("denoise_usage") == "research_only"
         or payload.get("last_price_stale") is True
         or payload.get("last_observation_stale") is True
         or payload.get("data_stale") is True

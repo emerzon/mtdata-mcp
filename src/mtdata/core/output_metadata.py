@@ -271,9 +271,6 @@ class FreshnessObservation:
     ) -> Optional[FreshnessObservation]:
         if payload.get("mark_freshness_status") == "not_applicable":
             return None
-        if payload.get("history_policy_reason") == "zero_phase_denoise_uses_future_observations":
-            # A filter that looks ahead makes a history unusable, but not old.
-            payload = {key: value for key, value in payload.items() if key != "history_policy_ok"}
         found = LEGACY_FRESHNESS_FIELDS & payload.keys()
         if not found or (found <= _MARKET_STATUS_FIELDS and payload.get("market_status") != "closed"):
             return None

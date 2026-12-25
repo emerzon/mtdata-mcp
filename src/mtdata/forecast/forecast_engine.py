@@ -84,13 +84,13 @@ from .common import (
 )
 from .exceptions import StoredModelError, UnknownFeatureColumnError
 from .forecast_validation import (
-    attach_denoise_causality_disclosure,
     finite_forecast_array,
     forecast_count,
     forecast_interval_paths,
     forecast_method_resolution_error,
     format_invalid_method_error,
     validated_feature_usage,
+    zero_phase_note,
 )
 from .interface import (
     ArtifactCompatibilityError,
@@ -2006,7 +2006,7 @@ def forecast_engine(  # noqa: C901
                         symbol=symbol,
                     )
                 )
-            attach_denoise_causality_disclosure(result, dn_spec_used)
+            result.update(zero_phase_note(dn_spec_used))
             return result
 
         try:

@@ -187,8 +187,6 @@ def test_a_lookback_is_mentioned_only_if_there_were_too_few_bars():
     ({"last_price_stale": True}, "history_freshness_policy_not_met"),
     ({"history_policy_ok": False, "market_status": "closed", "note": "Market is closed.", "assumed_closure_seconds": 172800},
      "market_closed"),
-    ({"history_policy_ok": False, "history_policy_reason": "zero_phase_denoise_uses_future_observations"},
-     "zero_phase_denoise_uses_future_observations"),
 ])
 def test_a_history_that_cannot_be_used_live_says_why(state, reason):
     answer = _answer(**state)

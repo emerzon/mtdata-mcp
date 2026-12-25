@@ -19,7 +19,7 @@ from .backtest_scores import (
     likely_luck,
     recommend,
 )
-from .forecast_validation import attach_denoise_causality_disclosure
+from .forecast_validation import zero_phase_note
 from .tuning_space import Params, SearchPlan, Space, settings_text
 
 
@@ -256,9 +256,8 @@ def _leader(ranked: Sequence[Choice]) -> Choice:
 def _recommendation(ranked: Sequence[Choice]) -> Dict[str, Any]:
     """Name a method only if it beats the benchmark, as a backtest does, and say which settings to use."""
     best, study = _leader(ranked)
-    zero_phase = (study.setup.denoise or {}).get("causality") == "zero_phase"
     row = {"method": best.method, **best.versus_benchmark}
-    found = recommend(study.setup.quantity, [row], study.check_points, uses_future_prices=zero_phase)
+    found = recommend(study.setup.quantity, [row], study.check_points)
     beats = found["beats_benchmark"]
     on_settings = _against_default(study, best) if beats or len(ranked) == 1 else _settings_to_keep(ranked)
     return {
@@ -357,10 +356,9 @@ def _shown(value: Any) -> Any:
 def _finish(answer: Dict[str, Any], study: Study, warnings: List[str], full: bool) -> Dict[str, Any]:
     setup, metric = study.setup, study.metric
     if setup.denoise:
-        answer["denoise_used"] = setup.denoise
+        answer.update(denoise_used=setup.denoise, **zero_phase_note(setup.denoise))
     if warnings:
         answer["warnings"] = list(dict.fromkeys(warnings))
-    attach_denoise_causality_disclosure(answer, setup.denoise)
     answer["detail"] = "full" if full else "compact"
     units = backtest_units(setup.quantity)
     answer["units"] = reported_units(

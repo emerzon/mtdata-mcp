@@ -837,14 +837,7 @@ def test_forecast_engine_applies_denoise_to_prefetched_raw_history(monkeypatch):
     assert out["success"] is True
     assert out["base_col"] == "close_dn"
     assert out["denoise_applied"] is True
-    assert out["denoise_causality"] == "zero_phase"
-    assert out["denoise_live_safe"] is False
-    assert out["denoise_usage"] == "research_only"
-    assert out["history_policy_ok"] is False
-    assert out["history_policy_reason"] == (
-        "zero_phase_denoise_uses_future_observations"
-    )
-    assert any("uses future observations" in warning for warning in out["warnings"])
+    assert "newest values still change when more bars arrive" in out["denoise_note"]
     assert captured["series_name"] == "close_dn"
     assert captured["last_value"] == float(df["close"].iloc[-1] * 10.0)
 

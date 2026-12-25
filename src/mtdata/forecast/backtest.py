@@ -36,7 +36,7 @@ from .backtest_scores import (
 )
 from .backtest_trades import TradingResults, trade_forecasts, trade_rule
 from .exceptions import BacktestRefused
-from .forecast_validation import attach_denoise_causality_disclosure
+from .forecast_validation import zero_phase_note
 from .requests import ForecastBacktestRequest
 
 Quantity = Literal["price", "return", "volatility"]
@@ -153,7 +153,6 @@ def _answer(
     if answer["success"]:
         answer["recommendation"] = recommend(
             quantity, [row for row in ranked if row["status"] == "complete"], reference["successful_tests"],
-            uses_future_prices=(setup.denoise or {}).get("causality") == "zero_phase",
         )
     else:
         method, result = next(iter(results.items()))
@@ -193,10 +192,9 @@ def _answer(
         if quality := history.bars.attrs.get("history_quality"):
             answer["history_quality"] = quality
     if setup.denoise:
-        answer["denoise_used"] = setup.denoise
+        answer.update(denoise_used=setup.denoise, **zero_phase_note(setup.denoise))
     if warnings:
         answer["warnings"] = list(dict.fromkeys(warnings))
-    attach_denoise_causality_disclosure(answer, setup.denoise)
     answer["detail"] = "full" if full else "compact"
     answer["units"] = reported_units(answer, backtest_units(quantity))
     return answer

@@ -773,7 +773,7 @@ Ways to flag extreme bars:
 **In mtdata:** `outliers_detect`. See [Which bars stand out?](TIME_SERIES_DIAGNOSTICS.md#which-bars-stand-out)
 
 ### Causal vs non-causal filters
-A **causal** filter uses only past (and present) data — safe for live trading and honest backtests. A **non-causal** (zero-phase) filter uses future bars to smooth, which looks great on charts but **leaks** future information.
+A **causal** filter uses only past (and present) data — safe for live trading and honest backtests. A **non-causal** (zero-phase) filter uses future bars to smooth, which looks great on charts but **leaks** future information. Forecasts can use both, because they smooth only the bars before their start.
 
 **In mtdata:** See [DENOISING.md](DENOISING.md); `denoise_list_methods` reports causality.
 

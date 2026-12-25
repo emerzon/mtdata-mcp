@@ -234,8 +234,14 @@ operation. Non-causal-only presets are rejected unless the request explicitly
 sets `causality=zero_phase`. For a causal-capable filter such as Butterworth,
 request `causality=zero_phase` explicitly. `denoise_list_methods` lists the modes
 of each filter under `causality`; on the CLI, opt in with
-`--denoise-params causality=zero_phase`. Use zero-phase methods only for
-retrospective analysis, not backtesting or live trading.
+`--denoise-params causality=zero_phase`. On past bars, zero-phase values look
+better than they were at the time. Use them to look back, and not as signals or for
+testing a rule bar by bar.
+
+**Forecasts are the exception.** `forecast_generate`, `forecast_backtest_run` and the tuning
+tools smooth only the bars before the start of each forecast, so they never see the future,
+and a test with such a filter is fair. `denoise_note` in the answer reminds you that the
+newest smoothed values still change when more bars arrive.
 
 ---
 

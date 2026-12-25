@@ -342,16 +342,27 @@ def test_wanted_test_points_that_do_not_exist_are_refused(monkeypatch):
     assert requests == []
 
 
-def test_a_filter_that_sees_the_future_gets_no_recommendation(monkeypatch):
-    denoise = {"method": "ema", "causality": "zero_phase"}
-    answer = rising(monkeypatch).test(methods=["drift"], steps=20, denoise=denoise)
-    assert answer["recommendation"]["method"] is None
-    assert answer["denoise_causality"] == "zero_phase"
-    assert answer["denoise_live_safe"] is False
-    assert answer["denoise_usage"] == "research_only"
-    assert any("uses future observations" in warning for warning in answer["warnings"])
+@pytest.mark.parametrize("quantity, method, field", [("price", "theta", "forecast"), ("volatility", "ewma", "forecast_sigma")])
+def test_a_filter_that_looks_ahead_sees_nothing_after_the_test_point(monkeypatch, quantity, method, field):
+    # As in a live forecast, the filter gets the bars up to the test point, so the errors are honest.
+    closes, denoise = random_walk(1_100), {"method": "butterworth", "causality": "zero_phase"}
+    jump = np.where(np.arange(len(closes)) > 1_050, 1.5, 1.0)
+    first, second = (
+        Market(monkeypatch, H1=bars_from(prices)).test(
+            quantity=quantity, methods=[method], anchors=[at(1_050)], denoise=denoise, detail="full",
+        )["results"][method]["details"][0]
+        for prices in (closes, closes * jump)
+    )
+    assert first[field] == second[field]
+
+
+def test_a_filter_that_looks_ahead_is_judged_like_any_other_setting(monkeypatch):
+    answer = rising(monkeypatch).test(methods=["drift"], steps=20, denoise={"method": "ema", "causality": "zero_phase"})
+    assert answer["recommendation"]["method"] == "drift"
+    assert "its newest values still change when more bars arrive" in answer["denoise_note"]
+    assert "warnings" not in answer
     causal = rising(monkeypatch).test(methods=["drift"], steps=20, denoise={"method": "ema", "causality": "causal"})
-    assert causal["recommendation"]["method"] == "drift"
+    assert causal["recommendation"]["method"] == "drift" and "denoise_note" not in causal
 
 
 def test_full_detail_shows_every_forecast_and_its_trade(monkeypatch):

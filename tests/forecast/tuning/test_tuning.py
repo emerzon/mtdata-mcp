@@ -109,11 +109,12 @@ def test_the_average_error_to_minimize_can_be_chosen(monkeypatch):
     assert tune(search_space=RATES, metric="avg_qlike")["error_code"] == "unsupported_metric"
 
 
-def test_forecasts_from_prices_that_were_smoothed_with_later_ones_are_never_recommended(monkeypatch):
+def test_settings_are_recommended_with_a_filter_that_looks_ahead_too(monkeypatch):
+    # Each forecast smooths only the bars that it knows, like a live one.
     rising(monkeypatch)
     answer = tune(search_space=RATES, steps=10, denoise={"method": "ema", "params": {"span": 5}, "causality": "zero_phase"})
-    assert answer["recommendation"]["method"] is None
-    assert answer["denoise_usage"] == "research_only"
+    assert (answer["recommendation"]["method"], answer["recommendation"]["params"]) == ("growth", {"rate": 0.001})
+    assert "No forecast sees prices from after its start." in answer["denoise_note"]
 
 
 def test_prices_are_loaded_once_for_all_methods_and_settings(monkeypatch):

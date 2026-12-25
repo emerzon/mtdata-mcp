@@ -25,9 +25,13 @@ _DENOISE_METHOD_DEFAULT_LIMIT = 30
 _CAUSALITY_NOTES = {
     True: (
         "causal uses only earlier bars, as live signals need. zero_phase uses later bars, too: it has no delay, but "
-        "past values know the future, so it is for looking back only."
+        "past values know the future, so it is for looking back, and for forecasts, which smooth only the bars before "
+        "their start."
     ),
-    False: "Uses later bars, so past values know the future. Not for live signals or backtests.",
+    False: (
+        "Uses later bars, so past values know the future. Not for live signals or for testing a trading rule. Forecasts "
+        "can use it, because they smooth only the bars before their start."
+    ),
 }
 
 

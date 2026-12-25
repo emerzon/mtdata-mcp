@@ -143,19 +143,8 @@ def likely_luck(p_value: float) -> str:
     return f"Chance rarely explains that (p-value {f'{p_value:g}' if p_value else 'below 0.0001'})."
 
 
-def recommend(
-    quantity: str, ranked: Sequence[Mapping[str, Any]], test_points: int, *, uses_future_prices: bool = False
-) -> Dict[str, Any]:
+def recommend(quantity: str, ranked: Sequence[Mapping[str, Any]], test_points: int) -> Dict[str, Any]:
     """Name the method to use, given the rows of the complete methods from best to worst."""
-    if uses_future_prices:
-        return {
-            "method": None,
-            "beats_benchmark": False,
-            "explanation": (
-                "The denoising looks at later prices, so a live forecast cannot reach these errors. "
-                "Repeat the test with a causal filter before you choose a method."
-            ),
-        }
     benchmark = BENCHMARKS[quantity]
     better = next((row for row in ranked if row.get("verdict") == "better"), None)
     if better is not None:

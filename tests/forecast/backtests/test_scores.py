@@ -138,12 +138,6 @@ def test_without_a_better_method_the_simplest_forecast_is_recommended(quantity, 
     assert "One test point" in recommend(quantity, [_row("theta")], 1)["explanation"]
 
 
-def test_a_filter_that_sees_the_future_gives_no_recommendation():
-    chosen = recommend("price", [_row("theta", "better")], 50, uses_future_prices=True)
-    assert chosen["method"] is None
-    assert chosen["beats_benchmark"] is False
-
-
 def test_direction_accuracy_shows_how_little_a_few_calls_prove():
     few = directional_accuracy([True] * 4 + [False])
     assert few["avg_directional_accuracy"] == 0.8

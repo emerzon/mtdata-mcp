@@ -221,9 +221,9 @@ points.
 ### Smoothed prices
 
 `--denoise ema` smooths the prices before each forecast. Run the same test without it to
-see whether that helps. A filter with `causality=zero_phase` looks at later prices, which a
-live forecast cannot do. Its results are marked as research only, and there is no
-recommendation.
+see whether that helps. Each forecast smooths only the bars up to its test point, as a live
+forecast does. So the test is fair for filters with `causality=zero_phase`, too, although they
+[look ahead](../DENOISING.md#avoiding-look-ahead-bias) on a chart.
 
 ### All fields with `--detail full`
 
