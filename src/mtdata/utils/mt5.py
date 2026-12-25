@@ -1098,10 +1098,6 @@ def _mt5_copy_rates_from_pos(symbol: str, timeframe, start_pos: int, count: int)
     return mt5.copy_rates_from_pos(symbol, timeframe, start_pos, count)
 
 
-def _mt5_copy_ticks_range(symbol: str, from_dt_utc: datetime, to_dt_utc: datetime, flags: int):
-    return mt5.copy_ticks_range(symbol, from_dt_utc, to_dt_utc, flags)
-
-
 def _forget_terminal() -> None:
     """Drop everything that was learned about a terminal, because another one may answer now."""
     clear_symbol_info_cache()

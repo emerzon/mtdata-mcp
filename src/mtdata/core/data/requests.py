@@ -482,47 +482,10 @@ class DataFetchCandlesRequest(_DetailNormalizedRequest):
 
 class DataFetchTicksRequest(_DetailNormalizedRequest):
     symbol: str
-    limit: int = Field(
-        DATA_FETCH_TICKS_DEFAULT_LIMIT,
-        ge=1,
-        le=DATA_FETCH_TICKS_MAX_LIMIT,
-        description=(
-            "Max ticks to return. Unbounded and end-only queries select the latest "
-            f"ticks (default {DATA_FETCH_TICKS_DEFAULT_LIMIT}, a recent snapshot). "
-            "A start-only query selects the earliest ticks at or after start and "
-            f"also defaults to a {DATA_FETCH_TICKS_DEFAULT_LIMIT}-tick page. "
-            "A fully bounded start/end range returns the latest matching ticks "
-            f"(default {DATA_FETCH_TICKS_DEFAULT_LIMIT}), whether the limit is "
-            "omitted or set explicitly. The response echoes requested_limit "
-            "and sets limit_reached=true when the cap is hit; this does not assert "
-            "that another page exists."
-        ),
-    )
-    start: Optional[str] = Field(
-        None,
-        description=(
-            "Historical start. Tick retrieval is limited to the 30 days ending "
-            "at end (or now). Truncated responses set history_window_truncated, "
-            "history_window_limit_days, and effective_start."
-        ),
-    )
-    end: Optional[str] = Field(
-        None,
-        description=(
-            "Historical end (UTC). The lookback floor is 30 days before this "
-            "instant, or 30 days before now when end is omitted."
-        ),
-    )
-    selection: Optional[Literal["first_n", "last_n"]] = Field(
-        None,
-        description=(
-            "Which end of a bounded tick range to keep when limit truncates the "
-            "result. first_n keeps the earliest ticks; last_n keeps the latest. "
-            "Start-only queries support either direction. Omit to use the default: "
-            "last_n when end is set and first_n for start-only queries. End-only "
-            "queries cannot use first_n."
-        ),
-    )
+    limit: int = Field(DATA_FETCH_TICKS_DEFAULT_LIMIT, ge=1, le=DATA_FETCH_TICKS_MAX_LIMIT)
+    start: Optional[str] = None
+    end: Optional[str] = None
+    selection: Optional[Literal["first_n", "last_n"]] = None
     cursor: Optional[str] = Field(
         None,
         description=(

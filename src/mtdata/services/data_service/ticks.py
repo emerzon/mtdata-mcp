@@ -1,11 +1,11 @@
 import math
 import time
-from contextlib import nullcontext, suppress
+from contextlib import nullcontext
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 from decimal import Decimal
 from numbers import Real
-from typing import Any, Dict, Iterable, List, Literal, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Literal, Optional, Tuple
 
 import numpy as np
 import pandas as pd
@@ -22,9 +22,9 @@ from ...shared.market_units import forex_points_per_pip
 from ...shared.schema import SimplifySpec
 from ...utils.coercion import exact_integer
 from ...utils.coercion import finite_real as _finite_or_none
+from ...utils.freshness import TIMESTAMP_FUTURE_TOLERANCE_SECONDS
 from ...utils.market_metadata import build_tick_freshness_context
 from ...utils.mt5 import (
-    _mt5_copy_ticks_range,
     _symbol_info_from_source,
     broker_now_epoch,
     describe_mt5_time_normalization,
@@ -47,10 +47,10 @@ from ...utils.mt5 import (
 from ...utils.mt5 import (
     symbol_price_point as _symbol_price_point,
 )
-from ...utils.ohlcv import observed_real
 from ...utils.quote import (
     canonical_quote_midpoint,
     canonical_quote_spread,
+    compute_spread_metrics,
     enforce_quote_execution_readiness,
     positive_quote_value,
     tick_epoch,
@@ -78,20 +78,17 @@ from ...utils.time import (
     as_utc,
     display_timezone_label,
     format_epoch_utc,
+    present,
 )
 from ...utils.utils import (
-    _iana_timezone_datetime_issue,
-    _parse_end_datetime,
-    _parse_start_datetime,
     _table_from_rows,
-    _utc_epoch_seconds,
 )
 from .candles import (
     _round_price_value,
     _round_row_price_columns,
 )
 from .errors import _future_start_error, attach_empty_range_weekend_context
-from .query import _DATE_FORMAT_HINT
+from .query import _parse_fetch_datetime_arg
 
 _TICK_COUNT_EVENT_BASIS = "mt5_copy_ticks_all_records"
 
@@ -196,62 +193,12 @@ def _tick_spread_points(spread: Any, price_point: Optional[float]) -> Optional[f
     return round(spread_value / price_point, 4)
 
 
-def _ticks_lookback_days() -> int:
-    return max(1, int(TICKS_LOOKBACK_DAYS))
-
-
-def _tick_volume(value: Any) -> float:
-    volume = _finite_or_none(value)
-    return volume if volume is not None and volume >= 0 else float("nan")
-
-
 def _tick_spread_pct(spread: Any, mid: Any) -> Optional[float]:
     spread_value = _finite_or_none(spread)
     mid_value = _finite_or_none(mid)
     if spread_value is None or mid_value is None or mid_value <= 0.0:
         return None
     return round((spread_value / mid_value) * 100.0, 6)
-
-
-def _newest_tick_bound(symbol: str) -> datetime:
-    """End a query for the newest ticks no earlier than the newest quote, whatever the PC clock says."""
-    quoted = None
-    with suppress(Exception):
-        quoted = tick_epoch(mt5.symbol_info_tick(symbol))
-    return datetime.fromtimestamp(max(broker_now_epoch(), quoted or 0.0), tz=dt_timezone.utc)
-
-
-def _fetch_ticks_range_with_retry(
-    symbol: str,
-    from_date: datetime,
-    to_date: datetime,
-    *,
-    gateway: Any = None,
-    retry: bool = True,
-) -> Any:
-    ticks = None
-    attempts = FETCH_RETRY_ATTEMPTS if retry else 1
-    tick_source = gateway if gateway is not None else mt5
-    for attempt in range(attempts):
-        if gateway is None:
-            ticks = _mt5_copy_ticks_range(
-                symbol,
-                from_date,
-                to_date,
-                mt5.COPY_TICKS_ALL,
-            )
-        else:
-            ticks = gateway.copy_ticks_range(
-                symbol,
-                from_date,
-                to_date,
-                getattr(tick_source, "COPY_TICKS_ALL", 0),
-            )
-        if ticks is not None and len(ticks) > 0:
-            break
-        if attempt < attempts - 1:
-            time.sleep(FETCH_RETRY_DELAY)
-    return ticks
 
 
 def tick_array(rows: Any) -> np.ndarray:
@@ -281,36 +228,116 @@ def _tick_fields(row: Any) -> tuple:
     )
 
 
-def read_ticks(source: Any, symbol: str, first: int, last: int) -> np.ndarray:
+def without_repeated_quotes(ticks: np.ndarray) -> np.ndarray:
+    """Leave out quotes that are there twice. Equal trades of one millisecond are real: one large order fills many."""
+    if len(ticks) < 2:
+        return ticks
+    raw = ticks.view(np.dtype((np.void, ticks.dtype.itemsize)))
+    repeated = np.r_[False, raw[1:] == raw[:-1]]
+    is_trade = ((ticks["flags"] & TRADE_FLAGS) > 0) & ((ticks["volume"] > 0) | (ticks["volume_real"] > 0))
+    return ticks[~repeated | is_trade]
+
+
+def _ask_for_ticks(read: Callable[[], Any], symbol: str, *, attempts: int, retry_empty: bool = False) -> Any:
+    """Ask MetaTrader, and again if it fails. Raises LookupError if it goes on failing."""
+    for left in range(attempts - 1, -1, -1):
+        rows = read()
+        if rows is not None and (len(rows) or not retry_empty):
+            return rows
+        if left:
+            time.sleep(FETCH_RETRY_DELAY)
+    if rows is None:
+        raise LookupError(f"MetaTrader did not return the ticks of {symbol}.")
+    return rows
+
+
+def read_ticks(
+    source: Any, symbol: str, first: int, last: int, *, attempts: int = 1, retry_empty: bool = False,
+) -> np.ndarray:
     """Read the ticks between two times in milliseconds, both included. Raises LookupError if MetaTrader fails."""
     # MetaTrader is not reliable for parts of a second, so ask for whole ones and cut.
     begin, end = (datetime.fromtimestamp(second, dt_timezone.utc) for second in (first // 1000, -(-last // 1000)))
-    rows = source.copy_ticks_range(symbol, begin, end, getattr(source, "COPY_TICKS_ALL", -1))
-    if rows is None:
-        raise LookupError(f"MetaTrader did not return the ticks of {symbol}.")
-    ticks = tick_array(rows)
+    flags = getattr(source, "COPY_TICKS_ALL", -1)
+    ticks = tick_array(_ask_for_ticks(
+        lambda: source.copy_ticks_range(symbol, begin, end, flags), symbol, attempts=attempts, retry_empty=retry_empty,
+    ))
     return ticks[(ticks["time_msc"] >= first) & (ticks["time_msc"] <= last)]
 
 
-def newest_ticks(source: Any, symbol: str, last: int, count: int, first: int) -> tuple[np.ndarray, int]:
-    """Return the last ``count`` ticks until a time, and from when on they were looked for.
+def newest_ticks(
+    source: Any, symbol: str, last: int, count: int, first: int, *, attempts: int = 1, retry_empty: bool = False,
+) -> tuple[np.ndarray, int]:
+    """Return the last ``count`` ticks between two times, and from when on they were looked for.
 
     The span grows until there are enough ticks, because a day of a busy symbol has millions. The terminal searches for a
     long time where the broker has no ticks, and answers no other program meanwhile. So this stops after a slow answer
-    without ticks, and after some seconds in all.
+    without ticks, and after some seconds in all. ``retry_empty`` is for a time in which there was a quote: if the newest
+    minute has no ticks then, the terminal is still loading them.
     """
     parts: List[np.ndarray] = []
     span, until, found = _FIRST_SPAN_MS, last, 0
     deadline = time.monotonic() + _LONGEST_SEARCH_SECONDS
     while True:
         asked, begin = time.monotonic(), max(first, until - span)
-        parts.append(read_ticks(source, symbol, begin, until))
+        parts.append(read_ticks(source, symbol, begin, until, attempts=attempts, retry_empty=retry_empty and not parts))
         answered = time.monotonic()
         found += len(parts[-1])
         nothing_older = not len(parts[-1]) and answered - asked > _SLOW_QUOTE_SECONDS
         if found >= count or begin <= first or nothing_older or answered > deadline:
             return np.concatenate(parts[::-1])[-count:], begin
         until, span = begin - 1, span * 4
+
+
+def first_ticks(source: Any, symbol: str, first: int, count: int, last: int, *, attempts: int = 1) -> np.ndarray:
+    """Return the first ``count`` ticks between two times. MetaTrader itself skips pauses and years without ticks."""
+    begin, flags = datetime.fromtimestamp(first // 1000, dt_timezone.utc), getattr(source, "COPY_TICKS_ALL", -1)
+    size = count + 100  # The second in which the time lies can have earlier ticks.
+    while True:
+        ticks = tick_array(_ask_for_ticks(
+            lambda: source.copy_ticks_from(symbol, begin, size, flags), symbol, attempts=attempts,  # noqa: B023
+        ))
+        wanted = ticks[(ticks["time_msc"] >= first) & (ticks["time_msc"] <= last)]
+        if len(wanted) >= count or len(ticks) < size or ticks["time_msc"][-1] > last:
+            return wanted[:count]
+        size *= 4
+
+
+def _milliseconds(moment: datetime, *, up: bool = False) -> int:
+    """Return a time in whole milliseconds, never before 1970. ``up`` rounds to the next one."""
+    since = as_utc(moment) - datetime(1970, 1, 1, tzinfo=dt_timezone.utc)
+    return max(0, -(-since // timedelta(milliseconds=1)) if up else since // timedelta(milliseconds=1))
+
+
+def _read_page(
+    symbol: str, *, start: Optional[datetime], end: Optional[datetime], limit: int, forward: bool,
+    resume: Optional[Tuple[int, int]],
+) -> tuple[np.ndarray, Dict[str, Any], Optional[int]]:
+    """Read a page of ticks. Return also what the next page needs to know, and from when on ticks can be read."""
+    at, known = resume or (None, 0)
+    if end is not None:
+        last, quoted = _milliseconds(end), None
+    else:
+        # A closed market has its newest ticks at the last quote. Those that come meanwhile belong to them.
+        quoted = tick_epoch(mt5.symbol_info_tick(symbol))
+        end = datetime.fromtimestamp(quoted or broker_now_epoch(), dt_timezone.utc)
+        last = _milliseconds(end) + TIMESTAMP_FUTURE_TOLERANCE_SECONDS * 1000
+    begin = 0 if start is None else _milliseconds(start, up=True)
+    wanted = known + limit + 1  # One more tells whether there is another page.
+    if forward:
+        floor = searched = begin
+        ticks = first_ticks(mt5, symbol, begin if at is None else at, wanted, last, attempts=FETCH_RETRY_ATTEMPTS)[known:]
+    else:
+        floor = max(begin, _milliseconds(end) - TICKS_LOOKBACK_DAYS * 86_400_000)
+        ticks, searched = newest_ticks(
+            mt5, symbol, last if at is None else at, wanted, floor, attempts=FETCH_RETRY_ATTEMPTS, retry_empty=bool(quoted),
+        )
+        ticks = ticks[:len(ticks) - known]
+    page = {"has_more": len(ticks) > limit or bool(len(ticks)) and searched > floor, "gave_up": searched > floor}
+    ticks = ticks[:limit] if forward else ticks[-limit:]
+    if len(ticks):
+        edge = int(ticks["time_msc"][-1 if forward else 0])
+        page["resume"] = (edge, int((ticks["time_msc"] == edge).sum()) + (known if edge == at else 0))
+    return ticks, page, floor if floor > begin else None
 
 
 def _empty_analysis_tick_frame() -> pd.DataFrame:
@@ -334,14 +361,6 @@ def _empty_analysis_tick_frame() -> pd.DataFrame:
     )
 
 
-def _provider_tick_bounds(start: datetime, end: datetime) -> tuple[datetime, datetime]:
-    """Enclose the exact window in whole seconds supported by MT5."""
-    upper = end.replace(microsecond=0)
-    if end.microsecond:
-        upper += timedelta(seconds=1)
-    return start.replace(microsecond=0), upper
-
-
 def fetch_tick_frame(
     symbol: str,
     start: datetime,
@@ -361,8 +380,7 @@ def fetch_tick_frame(
     start, end = as_utc(start), as_utc(end)
     if start > end:
         raise ValueError("start must be before or equal to end.")
-    start_epoch = start.timestamp()
-    end_epoch = min(end.timestamp(), broker_now_epoch())
+    now = broker_now_epoch()
 
     resolved_symbol = (
         resolve_broker_symbol_name(symbol)
@@ -380,56 +398,23 @@ def fetch_tick_frame(
     with _symbol_ready_guard(resolved_symbol, **ready_kwargs) as (error, _info):
         if error:
             raise RuntimeError(error)
-        rows = _fetch_ticks_range_with_retry(
-            resolved_symbol,
-            *_provider_tick_bounds(start, end),
-            gateway=gateway,
-            retry=retry,
-        )
-
-    if rows is None:
-        tick_source = gateway if gateway is not None else mt5
-        last_error = getattr(tick_source, "last_error", lambda: None)()
-        raise RuntimeError(
-            f"Failed to get tick history for {resolved_symbol}: {last_error}"
-        )
-    if isinstance(rows, pd.DataFrame):
-        frame = rows.copy()
-    else:
-        # In heterogeneous records one complex field must not promote every
-        # otherwise real observation in that column to a complex scalar.
-        frame = pd.DataFrame(rows, dtype=None if isinstance(rows, np.ndarray) else object)
-    if frame.empty:
+        source = mt5 if gateway is None else gateway
+        try:
+            ticks = read_ticks(
+                source, resolved_symbol, _milliseconds(start, up=True), min(_milliseconds(end), int(now * 1000)),
+                attempts=FETCH_RETRY_ATTEMPTS if retry else 1, retry_empty=end.timestamp() > now - 60,
+            )
+        except LookupError as exc:
+            last_error = getattr(source, "last_error", lambda: None)()
+            raise RuntimeError(f"Failed to get tick history for {resolved_symbol}: {last_error}") from exc
+    for name in ("bid", "ask", "last", "volume", "volume_real"):
+        ticks[name][~(ticks[name] >= 0)] = 0.0
+    ticks = without_repeated_quotes(ticks)
+    if not len(ticks):
         return _empty_analysis_tick_frame(), False
-
-    time_msc = observed_real(frame.get("time_msc", pd.Series(index=frame.index, dtype=float)))
-    epoch = observed_real(frame.get("time", pd.Series(index=frame.index, dtype=float)))
-    valid_ms = (time_msc >= 1) & (time_msc < 253_402_300_800_000)
-    frame["epoch"] = epoch.where(epoch > 0).where(~valid_ms, time_msc / 1000.0)
-    frame = frame.loc[
-        np.isfinite(frame["epoch"])
-        & (frame["epoch"] >= start_epoch)
-        & (frame["epoch"] <= end_epoch)
-    ]
-    if frame.empty:
-        return _empty_analysis_tick_frame(), False
-
-    frame = frame.copy()
-    frame["flags"] = frame["flags"].map(tick_flag_bits) if "flags" in frame else 0
-    fields = ("bid", "ask", "last", "volume", "volume_real")
-    for column in fields:
-        if column in frame:
-            values = observed_real(frame[column]).astype(float)
-            frame[column] = values.where(values >= 0, 0.0)
-        else:
-            frame[column] = 0.0
-    frame = frame.sort_values("epoch", kind="stable").drop_duplicates(
-        subset=["epoch", *fields, "flags"],
-        keep="last",
-    )
-    truncated = len(frame) > requested_limit
-    if truncated:
-        frame = frame.tail(requested_limit).copy()
+    truncated = len(ticks) > requested_limit
+    frame = pd.DataFrame(ticks[-requested_limit:])
+    frame["epoch"] = frame["time_msc"] / 1000.0
 
     flag_values = frame["flags"].astype(np.int64)
     one_sided_update = ((flag_values & int(TickFlag.BID)) != 0) != ((flag_values & int(TickFlag.ASK)) != 0)
@@ -519,154 +504,6 @@ def fetch_first_quotes(
             if nothing_older or missed >= _MAX_MISSED_QUOTES or answered > deadline:
                 break
     return quotes
-
-
-def _fetch_recent_ticks_backwards(
-    symbol: str,
-    *,
-    to_date: datetime,
-    limit: int,
-    min_from_date: Optional[datetime] = None,
-) -> Any:
-    """Fetch the most recent ticks in bounded backward ranges to avoid huge queries."""
-    if limit <= 0:
-        return []
-    if min_from_date is not None:
-        min_is_aware = min_from_date.tzinfo is not None and min_from_date.utcoffset() is not None
-        to_is_aware = to_date.tzinfo is not None and to_date.utcoffset() is not None
-        if min_is_aware != to_is_aware:
-            to_date = to_date.replace(tzinfo=min_from_date.tzinfo if min_is_aware else None)
-
-    chunk_days = 1
-    max_lookback_days = _ticks_lookback_days()
-    budget_floor = to_date - timedelta(days=max_lookback_days)
-    effective_floor = (
-        max(min_from_date, budget_floor)
-        if min_from_date is not None
-        else budget_floor
-    )
-    cursor_end = to_date
-    lookback_days_used = 0
-    collected: List[Any] = []
-
-    while True:
-        chunk_from = cursor_end - timedelta(days=chunk_days)
-        if chunk_from < effective_floor:
-            chunk_from = effective_floor
-
-        overlaps_newer_range = cursor_end != to_date
-        exact_bounded_window = min_from_date is not None
-        # MT5 range retrieval is unreliable for fractional datetime bounds.
-        # For an explicitly bounded window, query the enclosing whole seconds,
-        # then enforce the advertised inclusive millisecond bounds.
-        provider_start, provider_end = (
-            _provider_tick_bounds(chunk_from, cursor_end)
-            if exact_bounded_window else (chunk_from, cursor_end)
-        )
-        ticks_candidate = _fetch_ticks_range_with_retry(
-            symbol,
-            provider_start,
-            provider_end,
-        )
-        if ticks_candidate is None:
-            # A missing chunk makes both the page and its event offset unknown.
-            return None
-        candidate_rows = list(ticks_candidate)
-        if exact_bounded_window:
-            chunk_start_epoch = float(_utc_epoch_seconds(chunk_from))
-            chunk_end_epoch = float(_utc_epoch_seconds(cursor_end))
-            candidate_rows = [
-                tick
-                for tick in candidate_rows
-                if (tick_epoch_value := tick_epoch(tick)) is not None
-                and chunk_start_epoch <= tick_epoch_value <= chunk_end_epoch
-            ]
-        if overlaps_newer_range and candidate_rows:
-            boundary_epoch = float(_utc_epoch_seconds(cursor_end))
-            candidate_rows = [
-                tick
-                for tick in candidate_rows
-                if (
-                    (tick_epoch_value := tick_epoch(tick)) is None
-                    or tick_epoch_value < boundary_epoch
-                )
-            ]
-        if candidate_rows:
-            # The provider can return unordered records. Select the latest
-            # after stable ordering, so ties retain their broker event order.
-            candidate_rows.sort(key=lambda tick: tick_epoch(tick) or float("-inf"))
-            collected = candidate_rows[-(limit - len(collected)):] + collected
-            if len(collected) >= limit:
-                break
-
-        chunk_span_days = max(
-            1,
-            int(math.ceil((cursor_end - chunk_from).total_seconds() / 86_400.0)),
-        )
-        lookback_days_used += chunk_span_days
-        if chunk_from <= effective_floor or lookback_days_used >= max_lookback_days:
-            break
-
-        cursor_end = chunk_from
-        chunk_days = min(
-            chunk_days * 2,
-            max(1, max_lookback_days - lookback_days_used),
-        )
-
-    return collected
-
-
-def _fetch_ticks_forward(
-    symbol: str,
-    *,
-    from_date: datetime,
-    to_date: datetime,
-    limit: int,
-) -> Any:
-    """Fetch the earliest ticks from an inclusive start without loading a huge range."""
-    if limit <= 0 or from_date > to_date:
-        return []
-    from_is_aware = from_date.tzinfo is not None and from_date.utcoffset() is not None
-    to_is_aware = to_date.tzinfo is not None and to_date.utcoffset() is not None
-    if from_is_aware != to_is_aware:
-        to_date = to_date.replace(tzinfo=from_date.tzinfo if from_is_aware else None)
-
-    cursor_start = from_date
-    chunk_seconds = 3600.0
-    collected: List[Any] = []
-    while cursor_start <= to_date and len(collected) < limit:
-        cursor_end = min(to_date, cursor_start + timedelta(seconds=chunk_seconds))
-        # MT5 range retrieval is not reliable for fractional datetime bounds.
-        # Query an enclosing whole-second superset, then enforce the exact
-        # advertised inclusive bounds from each tick's millisecond epoch.
-        ticks_candidate = _fetch_ticks_range_with_retry(
-            symbol,
-            *_provider_tick_bounds(cursor_start, cursor_end),
-        )
-        if ticks_candidate is None:
-            return None
-        boundary_epoch = float(_utc_epoch_seconds(cursor_start))
-        chunk_end_epoch = float(_utc_epoch_seconds(cursor_end))
-        # The provider's enclosing second can overlap the next chunk. Assign
-        # the boundary to the earlier chunk, preserving every same-ms event.
-        candidate_rows = [
-            tick
-            for tick in ticks_candidate
-            if (tick_epoch_value := tick_epoch(tick)) is not None
-            and boundary_epoch <= tick_epoch_value <= chunk_end_epoch
-            and (cursor_start == from_date or tick_epoch_value > boundary_epoch)
-        ]
-        collected.extend(candidate_rows)
-        if len(collected) >= limit:
-            break
-        if cursor_end >= to_date:
-            break
-        cursor_start = cursor_end
-        if not collected:
-            chunk_seconds = min(chunk_seconds * 2.0, 7 * 86_400.0)
-
-    collected.sort(key=lambda tick: tick_epoch(tick) or float("-inf"))
-    return collected[:limit]
 
 
 def _observed_tick_flags_decoded(flags: List[int]) -> Dict[str, List[str]]:
@@ -795,8 +632,7 @@ def fetch_ticks(  # noqa: C901
     time_as_epoch: bool = False,
     format: Literal["summary", "rows", "full_rows"] = "summary",
     range_selection: Optional[Literal["first_n", "last_n"]] = None,
-    page_offset: int = 0,
-    probe_more: bool = False,
+    resume: Optional[Tuple[int, int]] = None,
     force_utc: bool = False,
 ) -> Dict[str, Any]:
     """Fetch tick data and return either a summary (default) or raw rows.
@@ -807,29 +643,29 @@ def fetch_ticks(  # noqa: C901
         - "summary" (default): spread range and mean, latest quote and event counts.
         - "rows": return tick rows as structured data.
         - "full_rows": return rows with per-tick epoch, mid, spread, and gap fields.
+    resume : the millisecond at which the page before ended, and how many ticks of it are known
     """
     try:
         try:
             effective_limit = exact_integer(limit)
-            effective_offset = exact_integer(page_offset)
         except ValueError:
-            return {"error": "limit and page_offset must be whole numbers of ticks."}
-        if effective_offset < 0:
-            return {"error": "page_offset must be nonnegative."}
-        fetch_limit = effective_limit + effective_offset + int(bool(probe_more))
+            return {"error": "limit must be a whole number of ticks."}
         normalized_range_selection = str(
-            range_selection or ("last_n" if end else "first_n")
+            range_selection or ("last_n" if end or not start else "first_n")
         ).strip().lower()
         if normalized_range_selection not in {"first_n", "last_n"}:
             return {"error": "range_selection must be first_n or last_n."}
-        if end and not start and normalized_range_selection == "first_n":
-            return {
-                "error": "range_selection=first_n is not supported for end-only tick queries."
-            }
-        history_window_truncated = False
-        history_window_floor: Optional[datetime] = None
+        if not start and normalized_range_selection == "first_n":
+            return {"error": "range_selection=first_n is not supported for tick queries without a start."}
         if effective_limit <= 0:
             return {"error": "limit must be greater than 0."}
+        from_date, problem = _parse_fetch_datetime_arg(start) if start else (None, None)
+        problem = problem or from_date and _future_start_error(start, from_date, 0)
+        to_date, end_problem = _parse_fetch_datetime_arg(end, end_bound=True) if end else (None, None)
+        if problem or end_problem:
+            return {"error": problem or end_problem}
+        if from_date and to_date and from_date > to_date:
+            return {"error": "start must be before or equal to end."}
         # Ensure symbol is ready; remember original visibility to restore later
         symbol = resolve_broker_symbol_name(symbol)
         _info_before = get_symbol_info_cached(symbol)
@@ -854,110 +690,30 @@ def fetch_ticks(  # noqa: C901
             # Normalized params only. This is an output shape selector, not the
             # shared compact/full detail enum.
             output_mode = str(format or "summary").strip().lower()
-            if start:
-                from_date = _parse_start_datetime(start)
-                if not from_date:
-                    issue = _iana_timezone_datetime_issue(start)
-                    if issue is not None:
-                        return {"error": f"{issue['error']} {issue['remediation']}"}
-                    return {"error": f"Could not parse start date {start!r}. {_DATE_FORMAT_HINT}"}
-                future_error = _future_start_error(start, from_date, 0)
-                if future_error:
-                    return {"error": future_error}
-                if end:
-                    to_date = _parse_end_datetime(end)
-                    if not to_date:
-                        issue = _iana_timezone_datetime_issue(end)
-                        if issue is not None:
-                            return {"error": f"{issue['error']} {issue['remediation']}"}
-                        return {"error": f"Could not parse end date {end!r}. {_DATE_FORMAT_HINT}"}
-                    if from_date > to_date:
-                        return {"error": "start must be before or equal to end."}
-                    max_lookback_days = _ticks_lookback_days()
-                    history_window_floor = to_date - timedelta(days=max_lookback_days)
-                    history_window_truncated = from_date < history_window_floor
-                    effective_from_date = max(from_date, history_window_floor)
-                    if normalized_range_selection == "last_n":
-                        ticks = _fetch_recent_ticks_backwards(
-                            symbol,
-                            to_date=to_date,
-                            limit=fetch_limit,
-                            min_from_date=effective_from_date,
-                        )
-                    else:
-                        ticks = _fetch_ticks_forward(
-                            symbol,
-                            from_date=effective_from_date,
-                            to_date=to_date,
-                            limit=fetch_limit,
-                        )
-                else:
-                    max_lookback_days = _ticks_lookback_days()
-                    history_to_date = _newest_tick_bound(symbol)
-                    if from_date.tzinfo is None or from_date.utcoffset() is None:
-                        history_to_date = history_to_date.replace(tzinfo=None)
-                    history_window_floor = history_to_date - timedelta(
-                        days=max_lookback_days
-                    )
-                    history_window_truncated = from_date < history_window_floor
-                    effective_from_date = max(from_date, history_window_floor)
-                    if normalized_range_selection == "last_n":
-                        ticks = _fetch_recent_ticks_backwards(
-                            symbol,
-                            to_date=history_to_date,
-                            limit=fetch_limit,
-                            min_from_date=effective_from_date,
-                        )
-                    else:
-                        ticks = _fetch_ticks_forward(
-                            symbol,
-                            from_date=effective_from_date,
-                            to_date=history_to_date,
-                            limit=fetch_limit,
-                        )
-            else:
-                # End-only requests are historical backward queries anchored
-                # at the supplied endpoint, not aliases for "latest".
-                if end:
-                    to_date = _parse_end_datetime(end)
-                    if not to_date:
-                        issue = _iana_timezone_datetime_issue(end)
-                        if issue is not None:
-                            return {"error": f"{issue['error']} {issue['remediation']}"}
-                        return {
-                            "error": (
-                                f"Could not parse end date {end!r}. "
-                                f"{_DATE_FORMAT_HINT}"
-                            )
-                        }
-                else:
-                    to_date = _newest_tick_bound(symbol)
-                ticks = _fetch_recent_ticks_backwards(
-                    symbol,
-                    to_date=to_date,
-                    limit=fetch_limit,
-                    min_from_date=to_date - timedelta(days=_ticks_lookback_days()) if end else None,
+            try:
+                ticks, page, history_floor = _read_page(
+                    symbol, start=from_date, end=to_date, limit=effective_limit,
+                    forward=normalized_range_selection == "first_n", resume=resume,
                 )
+            except LookupError:
+                return {"error": f"Failed to get ticks for {symbol}: {mt5.last_error()}"}
         # visibility handled by _symbol_ready_guard
-        
-        if ticks is None:
-            return {"error": f"Failed to get ticks for {symbol}: {mt5.last_error()}"}
-        
-        page_has_more = False
-        page_source_returned = len(ticks)
-        if probe_more:
-            fetched_ticks = list(ticks)
-            if normalized_range_selection == "last_n":
-                page_end = max(0, len(fetched_ticks) - effective_offset)
-                page_start = max(0, page_end - effective_limit)
-                page_has_more = page_start > 0
-                ticks = fetched_ticks[page_start:page_end]
-            else:
-                page_start = effective_offset
-                page_end = page_start + effective_limit
-                page_has_more = len(fetched_ticks) > page_end
-                ticks = fetched_ticks[page_start:page_end]
-            page_source_returned = len(ticks)
+        history_window_truncated = history_floor is not None and bool(start)
+        effective_start = format_epoch_utc((history_floor or 0) / 1000, timespec="microseconds")
+
+        def _tell_lookback_limit(payload: Dict[str, Any]) -> None:
+            if not history_window_truncated:
+                return
+            payload.update(
+                history_window_truncated=True, history_window_limit_days=TICKS_LOOKBACK_DAYS,
+                history_window_floor=effective_start, effective_start=effective_start,
+            )
+            payload["query_applied"].update(
+                requested_start=str(start), start=effective_start, effective_start=effective_start,
+            )
+            warning = f"Only the {TICKS_LOOKBACK_DAYS} days before the end can be read, so back to {effective_start}."
+            if warning not in payload.setdefault("warnings", []):
+                payload["warnings"].append(warning)
 
         # Generate tabular format with dynamic column filtering
         if len(ticks) == 0:
@@ -979,36 +735,16 @@ def fetch_ticks(  # noqa: C901
                     "mode": "historical" if start or end else "latest",
                     "start": start,
                     "end": end,
-                    "selection": (
-                        normalized_range_selection
-                        if start and end
-                        else "first_n"
-                        if start
-                        else "last_n"
-                    ),
+                    "selection": normalized_range_selection,
                 },
-                "_tick_page": {
-                    "offset": effective_offset,
-                    "source_returned": 0,
-                    "has_more": page_has_more,
-                },
+                "_tick_page": {"has_more": False, "source_returned": 0},
             }
-            if history_window_truncated:
-                empty_payload["history_window_truncated"] = True
-                empty_payload["history_window_limit_days"] = _ticks_lookback_days()
-                if history_window_floor is not None:
-                    effective_start = format_epoch_utc(
-                        _utc_epoch_seconds(history_window_floor), timespec="microseconds"
-                    )
-                    empty_payload["history_window_floor"] = effective_start
-                    empty_payload["effective_start"] = effective_start
-                    empty_payload["query_applied"]["requested_start"] = str(start)
-                    empty_payload["query_applied"]["start"] = effective_start
-                    empty_payload["query_applied"]["effective_start"] = effective_start
-                empty_payload["warnings"] = [
-                    "Tick history retrieval stopped at the configured lookback "
-                    "budget before reaching the requested start."
-                ]
+            _tell_lookback_limit(empty_payload)
+            oldest = to_date or from_date
+            if page["gave_up"] or oldest and present() - oldest > timedelta(days=TICKS_LOOKBACK_DAYS):
+                empty_payload["note"] = (
+                    "MetaTrader returned no ticks for this time. The broker may not keep them that far back."
+                )
             return attach_empty_range_weekend_context(
                 empty_payload,
                 symbol=symbol,
@@ -1022,57 +758,21 @@ def fetch_ticks(  # noqa: C901
 
         # Extract shared tick columns once so summary, simplification,
         # and row rendering can all reuse the same values.
-        _epochs: List[float] = []
-        bids: List[float] = []
-        asks: List[float] = []
-        effective_bids: List[Optional[float]] = []
-        effective_asks: List[Optional[float]] = []
-        lasts: List[float] = []
-        flags: List[int] = []
-        volumes: List[float] = []
-        volumes_real: List[float] = []
-        trade_events: List[bool] = []
-        quote_types: List[str] = []
-        for tick in ticks:
-            tick_time = tick_epoch(tick)
-            if tick_time is None:
-                raise ValueError("tick timestamp unavailable")
-            _epochs.append(tick_time)
-            bid_value = positive_quote_value(_tick_field_value(tick, "bid"))
-            ask_value = positive_quote_value(_tick_field_value(tick, "ask"))
-            bid = float("nan") if bid_value is None else bid_value
-            ask = float("nan") if ask_value is None else ask_value
-            flag_value = tick_flag_bits(_tick_field_value(tick, "flags"))
-            bids.append(bid)
-            asks.append(ask)
-            last_value = positive_quote_value(_tick_field_value(tick, "last"))
-            lasts.append(float("nan") if last_value is None else last_value)
-            flags.append(flag_value)
-            effective_bids.append(None if bid_value is None else bid)
-            effective_asks.append(None if ask_value is None else ask)
-            if bid_value is None and ask_value is not None:
-                quote_types.append("ask_only")
-            elif ask_value is None and bid_value is not None:
-                quote_types.append("bid_only")
-            elif bid_value is None and ask_value is None:
-                quote_types.append("no_quote")
-            else:
-                quote_types.append("bid_ask")
-            volume_value = _tick_volume(_tick_field_value(tick, "volume"))
-            volume_real_value = _tick_volume(_tick_field_value(tick, "volume_real"))
-            volumes.append(volume_value)
-            volumes_real.append(volume_real_value)
-            trade_events.append(
-                bool(flag_value & TRADE_FLAGS)
-                and (
-                    (last_value is not None and last_value > 0.0)
-                    or (math.isfinite(volume_value) and volume_value > 0.0)
-                    or (
-                        math.isfinite(volume_real_value)
-                        and volume_real_value > 0.0
-                    )
-                )
-            )
+        def _column(name: str, known: np.ndarray) -> List[float]:
+            return np.where(known & np.isfinite(ticks[name]), ticks[name], np.nan).tolist()
+
+        _epochs: List[float] = (ticks["time_msc"] / 1000.0).tolist()
+        bids, asks, lasts = (_column(name, ticks[name] > 0) for name in ("bid", "ask", "last"))
+        volumes, volumes_real = (_column(name, ticks[name] >= 0) for name in ("volume", "volume_real"))
+        effective_bids, effective_asks = ([_finite_or_none(value) for value in side] for side in (bids, asks))
+        flags: List[int] = ticks["flags"].tolist()
+        has_bid, has_ask = np.isfinite(bids), np.isfinite(asks)
+        quote_types: List[str] = np.select(
+            [has_bid & has_ask, has_bid, has_ask], ["bid_ask", "bid_only", "ask_only"], default="no_quote",
+        ).tolist()
+        trade_events: List[bool] = (
+            ((ticks["flags"] & TRADE_FLAGS) > 0) & ((ticks["last"] > 0) | (ticks["volume"] > 0) | (ticks["volume_real"] > 0))
+        ).tolist()
 
         has_last = any(math.isfinite(value) for value in lasts)
         finite_volumes = [v for v in volumes if math.isfinite(v)]
@@ -1203,7 +903,7 @@ def fetch_ticks(  # noqa: C901
         # Update flags identify changes, not missing sides. Use the same
         # coherent snapshots for rows, summary statistics and resampling.
         spread_sample_eligible_flags = [
-            bid is not None and ask is not None and ask > bid
+            bid is not None and ask is not None and ask >= bid
             for bid, ask in zip(effective_bids, effective_asks, strict=True)
         ]
         midpoints = [
@@ -1224,7 +924,8 @@ def fetch_ticks(  # noqa: C901
         # Subtract the broker's decimal clocks before converting the elapsed
         # interval to float. Two nearby Unix floats can lose part of a millisecond.
         duration_seconds = float(Decimal(str(_epochs[-1])) - Decimal(str(_epochs[0])))
-        tick_rate_per_second = original_count / duration_seconds if duration_seconds > 0 else None
+        # Between n ticks lie n - 1 pauses.
+        tick_rate_per_second = (original_count - 1) / duration_seconds if duration_seconds > 0 else None
         if full_rows:
             tick_gap_ms: List[Optional[float]] = [None]
             previous = Decimal(str(_epochs[0]))
@@ -1304,10 +1005,7 @@ def fetch_ticks(  # noqa: C901
             warnings_list = payload.get("warnings")
             if not isinstance(warnings_list, list):
                 warnings_list = []
-            warning = (
-                "Spread statistics exclude incomplete quote snapshots; "
-                "zero-spread counts include complete locked quote snapshots."
-            )
+            warning = f"{incomplete_quote_count} of {original_count} ticks have no bid or no ask, so they have no spread."
             if warning not in warnings_list:
                 warnings_list.append(warning)
             payload["warnings"] = warnings_list
@@ -1327,11 +1025,7 @@ def fetch_ticks(  # noqa: C901
             payload["warnings"] = warnings_list
 
         def _add_tick_context_fields(payload: Dict[str, Any]) -> None:
-            payload["_tick_page"] = {
-                "offset": effective_offset,
-                "source_returned": int(page_source_returned),
-                "has_more": bool(page_has_more),
-            }
+            payload["_tick_page"] = {"source_returned": original_count, "has_more": page["has_more"], "resume": page["resume"]}
             payload["spread_statistics_basis"] = "valid_two_sided_quote_snapshots"
             if quote_only_feed:
                 payload["feed_tier"] = "quote_only"
@@ -1362,26 +1056,7 @@ def fetch_ticks(  # noqa: C901
                     "selection": "last_n",
                     "order": "ascending",
                 }
-            if history_window_truncated:
-                payload["history_window_truncated"] = True
-                payload["history_window_limit_days"] = _ticks_lookback_days()
-                if history_window_floor is not None:
-                    effective_start = format_epoch_utc(
-                        _utc_epoch_seconds(history_window_floor), timespec="microseconds"
-                    )
-                    payload["history_window_floor"] = effective_start
-                    payload["effective_start"] = effective_start
-                    if start:
-                        query_applied["requested_start"] = str(start)
-                        query_applied["start"] = effective_start
-                        query_applied["effective_start"] = effective_start
-                warning = (
-                    "Tick history retrieval stopped at the configured lookback "
-                    "budget before reaching the requested start."
-                )
-                warnings = payload.setdefault("warnings", [])
-                if warning not in warnings:
-                    warnings.append(warning)
+            _tell_lookback_limit(payload)
             last_quote = payload.get("last_quote")
             payload["data_window"] = {
                 "start": df_ticks["time"].iloc[0],
@@ -1392,28 +1067,8 @@ def fetch_ticks(  # noqa: C901
                 last_quote["quote_scope"] = (
                     "historical_sample" if start or end else "latest_sample"
                 )
-            if isinstance(last_quote, dict) and price_point is not None:
-                spread_value = _finite_or_none(last_quote.get("spread"))
-                if spread_value is not None:
-                    last_quote["spread_points"] = round(spread_value / price_point, 4)
-                    if points_per_pip is not None:
-                        last_quote["spread_pips"] = round(
-                            spread_value / price_point / points_per_pip,
-                            4,
-                        )
-            if isinstance(last_quote, dict):
-                spread_pct = _tick_spread_pct(
-                    last_quote.get("spread"),
-                    last_quote.get("mid"),
-                )
-                if spread_pct is not None:
-                    last_quote["spread_pct"] = spread_pct
             payload.update(time_normalization)
-            doubtful = sum(
-                bool(tick["time_ambiguous"])
-                for tick in ticks
-                if "time_ambiguous" in (getattr(getattr(tick, "dtype", None), "names", None) or ())
-            )
+            doubtful = int(ticks["time_ambiguous"].sum())
             if doubtful:
                 payload.setdefault("warnings", []).append(
                     f"The broker's clock was set back or forward: the times of {doubtful} ticks may be an hour too late."
@@ -1429,79 +1084,21 @@ def fetch_ticks(  # noqa: C901
                 symbol_info=_info or _info_before,
             )
             payload.update(freshness_context)
-            quote_for_gate = last_quote
-            if (
-                isinstance(quote_for_gate, dict)
-                and quote_for_gate.get("spread_valid") is True
-            ):
-                enforce_quote_execution_readiness(
-                    payload,
-                    bid=quote_for_gate.get("bid"),
-                    ask=quote_for_gate.get("ask"),
-                )
-            elif (
-                isinstance(quote_for_gate, dict)
-                and quote_for_gate.get("spread_valid") is not True
-            ):
-                payload["usable_for_live_trading"] = False
-                payload["usable_for_live_trading_basis"] = (
-                    "quote_age_market_session_and_positive_spread"
-                )
-                blockers = list(payload.get("execution_blockers") or [])
-                blocker = f"latest_quote_{last_quote.get('spread_quality') or 'invalid'}"
-                if blocker not in blockers:
-                    blockers.append(blocker)
-                payload["execution_blockers"] = blockers
-                warning = (
-                    "Latest quote is not executable because it lacks a positive "
-                    "two-sided spread."
-                )
-                warnings_list = list(payload.get("warnings") or [])
-                if warning not in warnings_list:
-                    warnings_list.append(warning)
-                payload["warnings"] = warnings_list
+            enforce_quote_execution_readiness(payload, bid=effective_bids[-1], ask=effective_asks[-1])
+            blocker = f"latest_quote_{payload['spread_quality']}"
+            if not payload["spread_valid"] and blocker not in payload.setdefault("execution_blockers", []):
+                payload["execution_blockers"].append(blocker)
 
-        def _last_snapshot_quote(frame: pd.DataFrame) -> Dict[str, Any]:
-            bid = _finite_or_none(frame["bid"].iloc[-1])
-            ask = _finite_or_none(frame["ask"].iloc[-1])
-            spread_valid = bool(
-                bid is not None and ask is not None and float(ask) > float(bid)
-            )
-            two_sided = bid is not None and ask is not None
-            spread = (
-                canonical_quote_spread(bid, ask)
-                if two_sided and float(ask) >= float(bid)
-                else None
-            )
-            mid = (
-                canonical_quote_midpoint(bid, ask)
-                if two_sided and float(ask) >= float(bid)
-                else None
-            )
-            spread_quality = (
-                "two_sided"
-                if spread_valid
-                else "locked"
-                if two_sided and float(ask) == float(bid)
-                else "inverted"
-                if two_sided
-                else "one_sided"
-            )
-            return {
-                "bid": bid,
-                "ask": ask,
-                "mid": mid,
-                "spread": spread,
-                "spread_valid": spread_valid,
-                "spread_quality": spread_quality,
-                "spread_basis": (
-                    "quote_snapshot"
-                    if spread_valid
-                    else "quote_snapshot_locked"
-                    if spread_quality == "locked"
-                    else "unavailable"
-                ),
-            }
+        def _last_snapshot_quote() -> Dict[str, Any]:
+            bid, ask = effective_bids[-1], effective_asks[-1]
+            spread = compute_spread_metrics(bid, ask, point=price_point, points_per_pip=points_per_pip)
+            quote = {"bid": bid, "ask": ask}
+            quote.update({name: spread[name] for name in ("mid", "spread", "spread_valid", "spread_quality")})
+            quote["spread_basis"] = "quote_snapshot" if spread["spread_valid"] else "unavailable"
+            for name, digits in (("spread_points", 4), ("spread_pips", 4), ("spread_pct", 6)):
+                if spread[name] is not None:
+                    quote[name] = round(spread[name], digits)
+            return quote
 
         def _compact_summary_from_ticks() -> Dict[str, Any]:
             df_stats = df_ticks
@@ -1540,7 +1137,7 @@ def fetch_ticks(  # noqa: C901
                         else {"available": False}
                     )
                 },
-                "last_quote": _last_snapshot_quote(df_stats),
+                "last_quote": _last_snapshot_quote(),
             }
             if price_digits >= 0:
                 out["price_precision"] = int(price_digits)

@@ -319,7 +319,7 @@ def analyze_microstructure(  # noqa: C901
     )
     elapsed_ms = millis - millis.iloc[0]
     duration = float(elapsed_ms.iloc[-1]) / 1000
-    tick_rate = len(df) / duration if duration > 0 else None
+    tick_rate = (len(df) - 1) / duration if duration > 0 else None
     requested_duration = max(0.0, float((end - start).total_seconds()))
     temporal_coverage_pct = (
         min(100.0, (duration / requested_duration) * 100.0)
@@ -343,7 +343,7 @@ def analyze_microstructure(  # noqa: C901
             "end_epoch": bucket_end_epoch,
             "ticks": int(len(part)),
             "mid_return_observations": int(bucket_mid_returns.notna().sum()),
-            "ticks_per_second": len(part) * 1000 / span_ms if span_ms else None,
+            "ticks_per_second": (len(part) - 1) * 1000 / span_ms if span_ms else None,
             "spread_median": sample_median(psq["spread"].to_numpy()) if len(psq) else None,
             "spread_p95": float(psq["spread"].quantile(0.95)) if len(psq) else None,
             "mid_log_return_std_per_quote_update": (

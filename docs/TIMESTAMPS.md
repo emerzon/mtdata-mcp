@@ -276,10 +276,18 @@ session/weekend handling.
 
 ### Paging tick history
 
-Tick ranges with an end default to `last_n`. Each page is chronological, and
-the cursor moves toward older events (`continuation_direction=reverse`).
-Pass `--selection first_n` with a start and end for forward backfills.
-Full responses include clock details under `meta.time`; `pagination` stays at the root.
+If you ask for a period with a start and an end, `pagination.next_cursor` leads to
+the next page. The newest ticks come first, and the cursor leads back in time
+(`continuation_direction=reverse`); within a page, the rows are in the order of time.
+With `--selection first_n`, the pages go forward. The cursor marks the last tick that
+you got, so ticks that arrive meanwhile change nothing. A cursor from an older version
+of mtdata is refused: start again without one.
+
+The newest ticks of a period are only looked for in the 30 days before its end. With a
+start alone, or with `--selection first_n`, there is no such limit. How far back ticks go
+at all is up to your broker. If MetaTrader finds none, the answer is empty and its `note`
+says so. It stops looking after about eight seconds, because the terminal answers no
+other program meanwhile.
 
 
 ### Pending-order expiration

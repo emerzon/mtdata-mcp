@@ -26,8 +26,6 @@ from mtdata.services.data_service.candles import (
 from mtdata.services.data_service.errors import _build_no_data_error_with_context
 from mtdata.services.data_service.ticks import (
     _compact_tick_summary,
-    _fetch_recent_ticks_backwards,
-    _fetch_ticks_forward,
 )
 from mtdata.utils.time import bar_close_epoch
 
@@ -85,97 +83,6 @@ def test_candle_freshness_diagnostics_discloses_tolerated_skew() -> None:
     assert diagnostics["timestamp_ahead_of_wall_clock"] is True
     assert diagnostics.get("timestamp_in_future") is not True
     assert diagnostics["timestamp_skew_seconds"] == 8.0
-
-
-def test_recent_tick_chunks_overlap_without_duplicate_boundary_ticks(monkeypatch) -> None:
-    start = datetime(2026, 3, 1, tzinfo=timezone.utc)
-    boundary = datetime(2026, 3, 2, tzinfo=timezone.utc)
-    end = datetime(2026, 3, 3, tzinfo=timezone.utc)
-    calls = []
-
-    def fake_fetch(symbol, from_date, to_date):
-        calls.append((from_date, to_date))
-        boundary_tick = {"time_msc": int(boundary.timestamp() * 1000)}
-        if len(calls) == 1:
-            return [boundary_tick]
-        return [
-            {"time_msc": int((start.timestamp() + 3600) * 1000)},
-            boundary_tick,
-        ]
-
-    monkeypatch.setattr(
-        "mtdata.services.data_service.ticks._fetch_ticks_range_with_retry",
-        fake_fetch,
-    )
-
-    result = _fetch_recent_ticks_backwards(
-        "EURUSD",
-        to_date=end,
-        limit=10,
-        min_from_date=start,
-    )
-
-    assert calls[1][1] == calls[0][0] == boundary
-    assert [row["time_msc"] for row in result].count(int(boundary.timestamp() * 1000)) == 1
-
-
-def test_forward_tick_filter_treats_naive_query_bounds_as_utc(monkeypatch) -> None:
-    start = datetime(2026, 1, 1, 12, 0)
-    end = datetime(2026, 1, 1, 13, 0)
-    tick_epoch = start.replace(tzinfo=timezone.utc).timestamp() + 60.0
-
-    monkeypatch.setattr(
-        "mtdata.services.data_service.ticks._fetch_ticks_range_with_retry",
-        lambda symbol, from_date, to_date: [{"time": tick_epoch}],
-    )
-
-    result = _fetch_ticks_forward(
-        "EURUSD",
-        from_date=start,
-        to_date=end,
-        limit=1,
-    )
-
-    assert result == [{"time": tick_epoch}]
-
-
-def test_forward_tick_fetch_encloses_fractional_bounds_then_filters_exactly(
-    monkeypatch,
-) -> None:
-    start = datetime(2026, 8, 13, 20, 0, 0, 108_000, tzinfo=timezone.utc)
-    end = datetime(2026, 8, 13, 20, 0, 0, 110_000, tzinfo=timezone.utc)
-    containing_epoch = start.replace(microsecond=109_000).timestamp()
-    before_epoch = start.replace(microsecond=107_000).timestamp()
-    after_epoch = start.replace(microsecond=111_000).timestamp()
-    calls = []
-
-    def fake_fetch(symbol, from_date, to_date):
-        calls.append((from_date, to_date))
-        return [
-            {"time_msc": int(before_epoch * 1000)},
-            {"time_msc": int(containing_epoch * 1000)},
-            {"time_msc": int(after_epoch * 1000)},
-        ]
-
-    monkeypatch.setattr(
-        "mtdata.services.data_service.ticks._fetch_ticks_range_with_retry",
-        fake_fetch,
-    )
-
-    result = _fetch_ticks_forward(
-        "EURUSD",
-        from_date=start,
-        to_date=end,
-        limit=10,
-    )
-
-    assert calls == [
-        (
-            start.replace(microsecond=0),
-            start.replace(microsecond=0) + timedelta(seconds=1),
-        )
-    ]
-    assert result == [{"time_msc": int(containing_epoch * 1000)}]
 
 
 def test_candle_freshness_diagnostics_rounds_machine_age() -> None:

@@ -232,6 +232,7 @@ _CANDLE_COMPACT_OMIT = frozenset(
 _TICK_COMPACT_OMIT = frozenset(
     {
         "as_of_basis",
+        "ask_update_count",
         "bid_update_count",
         "count",
         "data_quality",
@@ -2726,6 +2727,10 @@ def _shape_ticks(payload: Mapping[str, Any], *, detail: str) -> Dict[str, Any]:
     source = SourceContext.from_payload(payload)
     for key in LEGACY_FRESHNESS_FIELDS | LEGACY_TIME_FIELDS | _TICK_COMPACT_OMIT:
         out.pop(key, None)
+    if detail == "summary" and "data" not in payload:
+        out["count"] = payload.get("count")
+        if isinstance(quote := payload.get("last_quote"), Mapping):
+            out["last_quote"] = {name: quote.get(name) for name in ("time", "bid", "ask", "spread")}
     if out.get("valid_spread_sample_pct") == 100:
         out.pop("valid_spread_sample_pct", None)
     out.pop("meta", None)

@@ -85,8 +85,8 @@ Every fresh event or completed M1 bar:
 1. Refresh `trade_session_context`, full-account open/pending exposure, and this
    magic's tickets.
 2. Refresh `market_ticker`. When entry, stop, target, or fill quality matters,
-   call `data_fetch_ticks(limit=200, detail="standard")` and compare live spread
-   with recent median spread.
+   call `data_fetch_ticks(limit=200, detail="summary")` and compare the live spread
+   with the mean of these ticks (`stats.spread.mean`).
 3. Fetch the newest completed M1 candles. Refresh M5 only on a new M5 close or
    when M1 behavior contradicts the stored thesis. Refresh M15 only on a new
    M15 close or apparent regime break.

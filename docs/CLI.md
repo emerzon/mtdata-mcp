@@ -449,7 +449,7 @@ the last 20 before `--end`.
 | `market_scan` | Filter MT5 symbols by spread, price change, volume, RSI, and SMA |
 | `market_radar` | Compact watchlist scan (quote, spread, change, freshness; max 20 names) |
 | `data_fetch_candles` | Fetch OHLCV candles with optional indicators |
-| `data_fetch_ticks` | Fetch tick data (historical window capped at 30 days before `--end`) |
+| `data_fetch_ticks` | Fetch ticks: the newest, the first ones after `--start`, or those of a period ([paging](TIMESTAMPS.md#paging-tick-history)) |
 | `market_depth_fetch` | Get order book (DOM) — requires `MTDATA_ENABLE_MARKET_DEPTH_FETCH=1` |
 | `market_ticker` | Get current bid/ask/spread snapshot |
 | `market_snapshot` | Unified pre-trade snapshot (quote, levels, patterns; optional regime/forecast sections) |
@@ -819,10 +819,9 @@ mtdata-cli wait_event EURUSD --timeframe H1 --watch-for '[]' --json
 mtdata-cli wait_event EURUSD --max-wait-seconds 30 --watch-for order_filled --json
 ```
 
-The first command is boundary-only. The second can return early when an order
-fills and otherwise times out after 30 seconds. Choose exactly one horizon:
-`timeframe` for a candle boundary or `max_wait_seconds` for a duration. Boundary
-mode keeps its safety budget and polling cadence internal.
+The first command waits for the end of the candle. The second one ends when an order is
+filled, and fails if none is within 30 seconds. Give either `--timeframe` or
+`--max-wait-seconds`, not both.
 
 ### Place Orders
 `trade_place` requires `symbol`, `volume`, and `order_type`.

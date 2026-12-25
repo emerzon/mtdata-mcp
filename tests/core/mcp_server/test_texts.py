@@ -38,7 +38,7 @@ def offered():
     ("labels_triple_barrier", "barrier", ["pips", "A tick is the trade tick of the broker, 0.1 pip"]),
     ("forecast_barrier_optimize", "params", ["tp_min=20", "sl_steps", "rr_min", "optimizer=optuna"]),
     ("report_generate", "params", ["context_limit", "backtest_steps", "hmm_states"]),
-    ("data_fetch_ticks", "limit", ["History reaches back 30 days", "otherwise the latest"]),
+    ("data_fetch_ticks", "limit", ["in the 30 days before its end", "effective_start"]),
 ])
 def test_long_texts_reach_the_client(offered, tool, parameter, words):
     """Everything after 180 characters was cut, among it units and the names of the settings."""

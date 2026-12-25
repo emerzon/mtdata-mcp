@@ -90,6 +90,18 @@ def test_a_volume_spike_takes_the_traded_volume_if_there_is_any(broker, flags, v
     assert (answer["volume_source"], answer["ratio"], broker.passed) == (source, 2.0, 6.5)
 
 
+def test_equal_trades_of_one_millisecond_all_count_but_a_quote_that_is_there_twice_does_not(broker):
+    """One large order against many equal ones makes several equal trades. They were counted as one."""
+    seconds = np.r_[np.arange(-900.0, 5), [5.0] * 10, 6.0]
+    broker.tape("EURUSD", seconds, 1.1, volume=1, flags=24)
+    trades = broker.watch({"type": "volume_spike", "threshold_value": 1.1, **MINUTE}, seconds=10)
+    assert trades["success"] and trades["current_window_volume"] == 69
+
+    broker.start = broker.now
+    broker.tape("EURUSD", seconds, 1.1)
+    assert broker.watch({"type": "tick_count_spike", "threshold_value": 1.1, **MINUTE}, seconds=10)["status"] == "timeout"
+
+
 def test_quotes_that_only_repeat_the_last_trade_add_no_volume(broker):
     """MetaTrader copies price and volume of the last trade into every later quote."""
     seconds = np.arange(-900.0, 60.0)

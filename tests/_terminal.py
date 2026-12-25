@@ -205,6 +205,11 @@ class Terminal(ModuleType):
         epochs = np.arange(np.ceil(first / step) * step, min(last, newest) + 1e-6, step)
         return self._ticks(name, epochs)
 
+    def copy_ticks_from(self, name, start, count, _flags):
+        step, newest = self.symbols[name].every, self._quoted(name)
+        first = np.ceil((_epoch(start) - self.offset(self.now)) / step) * step
+        return self._ticks(name, first + step * np.arange(max(0, min(count, (newest + 1e-6 - first) // step + 1))))
+
     def _known_bars(self, name, timeframe):
         rows = self.bars.get((name, timeframe), np.zeros(0, RATES))
         return rows[rows["time"] <= self.raw(self.now)]

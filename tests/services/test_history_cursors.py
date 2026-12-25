@@ -9,13 +9,14 @@ from mtdata.utils.continuation import encode_continuation_cursor
 
 BOUNDS = dict(symbol="TEST", start="2025-01-01", end="2025-01-02")
 TICK_PAGE = dict(
-    v=2, **BOUNDS, selection="first_n", offset=3,
+    v=3, **BOUNDS, selection="first_n", offset=3, at=1_735_689_600_500, known=2,
     resolved_start="2025-01-01T00:00:00.000000Z", resolved_end="2025-01-02T23:59:59.999999Z",
 )
 
 
 @pytest.mark.parametrize("change", [
-    {"selection": "last_n"}, {"offset": True}, {"offset": 0}, {"offset": 3.1},
+    {"selection": "last_n"}, {"offset": True}, {"offset": 0}, {"offset": 3.1}, {"at": None}, {"at": -1}, {"known": 0},
+    {"v": 2}, {"symbol": "OTHER"}, {"start": None},
     {"v": 1, "timeframe": "H1", "resume_start": "2025-01-01T12:00:00.000001Z"},
     {"resolved_start": None}, {"resolved_start": "yesterday"}, {"resolved_end": []},
     {"resolved_end": "2024-12-31T23:59:59.999999Z"},
@@ -30,9 +31,7 @@ def test_invalid_tick_continuation_never_reaches_gateway(change):
     assert result["error_code"] == "data_fetch_ticks_invalid_cursor"
 
 
-@pytest.mark.parametrize("version", [1, 2])
-def test_omitted_tick_selection_inherits_cursor_direction(version):
-    payload = dict(v=version, **BOUNDS, selection="first_n", offset=3) if version == 1 else TICK_PAGE
+def test_omitted_tick_selection_inherits_cursor_direction():
     calls = []
 
     def provider(**kwargs):
@@ -40,12 +39,12 @@ def test_omitted_tick_selection_inherits_cursor_direction(version):
         return {"success": True, "count": 0, "data": []}
 
     run_data_fetch_ticks(
-        DataFetchTicksRequest(**BOUNDS, cursor=encode_continuation_cursor(payload)),
+        DataFetchTicksRequest(**BOUNDS, cursor=encode_continuation_cursor(TICK_PAGE)),
         gateway=SimpleNamespace(ensure_connection=lambda: None),
         fetch_ticks_impl=provider,
     )
     assert calls[0]["range_selection"] == "first_n"
-    assert calls[0]["page_offset"] == 3
+    assert calls[0]["resume"] == (1_735_689_600_500, 2)
     assert calls[0]["end"] == TICK_PAGE["resolved_end"]
 
 
@@ -68,7 +67,7 @@ def test_current_day_reverse_tick_pages_freeze_the_first_read_cutoff():
         calls.append(kwargs)
         return {
             "success": True, "count": 1, "data": [{"time": kwargs["end"]}],
-            "_tick_page": {"source_returned": 1, "has_more": len(calls) == 1},
+            "_tick_page": {"source_returned": 1, "has_more": len(calls) == 1, "resume": (1_735_689_600_500, 1)},
         }
 
     before = datetime.now(timezone.utc)

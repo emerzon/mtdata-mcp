@@ -15,6 +15,7 @@ from .ticks import (
     newest_ticks,
     read_ticks,
     tick_array,
+    without_repeated_quotes,
 )
 
 __all__ = [

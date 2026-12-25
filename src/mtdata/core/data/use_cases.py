@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
@@ -1910,63 +1910,47 @@ def _freeze_tick_bound(value: Any, *, end: bool) -> Optional[str]:
     return format_datetime_utc(parsed, timespec="microseconds")
 
 
-def _encode_tick_cursor(
-    request: DataFetchTicksRequest,
-    *,
-    selection: str,
-    offset: int,
-    resolved_start: Optional[str] = None,
-    resolved_end: Optional[str] = None,
-) -> str:
-    cursor_payload = {
-        "v": 2,
-        "symbol": request.symbol,
-        "start": request.start,
-        "end": request.end,
-        "resolved_start": resolved_start,
-        "resolved_end": resolved_end,
-        "selection": selection,
-        "offset": int(offset),
-    }
-    return encode_continuation_cursor(cursor_payload)
+@dataclass(frozen=True)
+class _TickCursor:
+    """Where a page of ticks ended. A number of ticks would not do, because new ticks shift it."""
 
+    selection: str
+    resolved_start: Optional[str]
+    resolved_end: Optional[str]
+    offset: int = 0
+    resume: Optional[tuple[int, int]] = None  # the last millisecond, and how many ticks of it are known
 
-def _decode_tick_cursor(
-    cursor: str,
-    request: DataFetchTicksRequest,
-) -> tuple[str, int, Optional[str], Optional[str]]:
-    decoded = decode_continuation_cursor(
-        cursor,
-        invalid_message="cursor is not a valid tick continuation token",
-        unsupported_version_message="cursor uses an unsupported tick continuation version",
-        expected_versions={1, 2},
-    )
-    if any(key in decoded for key in ("timeframe", "resume_start", "resume_end")):
-        raise ValueError("cursor is not a tick continuation token")
-    for key, expected in (
-        ("symbol", request.symbol),
-        ("start", request.start),
-        ("end", request.end),
-    ):
-        if decoded.get(key) != expected:
-            raise ValueError(f"cursor does not match the request {key}")
-    selection = str(decoded.get("selection") or "")
-    if selection not in {"first_n", "last_n"}:
-        raise ValueError("cursor has an invalid tick selection direction")
-    if request.selection is not None and selection != request.selection:
-        raise ValueError("cursor does not match the request selection direction")
-    offset = decoded.get("offset")
-    if type(offset) is not int or offset <= 0:
-        raise ValueError("cursor has an invalid tick page offset")
-    if decoded["v"] == 1:
-        return selection, offset, None, None
-    resolved_start = decoded.get("resolved_start")
-    resolved_end = decoded.get("resolved_end")
-    start = _cursor_instant(resolved_start, "tick start")
-    end = _cursor_instant(resolved_end, "tick end")
-    if start > end:
-        raise ValueError("cursor has a reversed tick range")
-    return selection, offset, resolved_start, resolved_end
+    def encode(self, request: DataFetchTicksRequest) -> str:
+        at, known = self.resume or (0, 0)
+        return encode_continuation_cursor({
+            "v": 3, "symbol": request.symbol, "start": request.start, "end": request.end, "selection": self.selection,
+            "resolved_start": self.resolved_start, "resolved_end": self.resolved_end, "offset": self.offset, "at": at,
+            "known": known,
+        })
+
+    @classmethod
+    def decode(cls, request: DataFetchTicksRequest) -> "_TickCursor":
+        decoded = decode_continuation_cursor(
+            request.cursor,
+            invalid_message="cursor is not a valid tick continuation token",
+            unsupported_version_message="cursor comes from another version of mtdata",
+            expected_versions={3},
+        )
+        for key, expected in (("symbol", request.symbol), ("start", request.start), ("end", request.end)):
+            if decoded.get(key) != expected:
+                raise ValueError(f"cursor does not match the request {key}")
+        selection = decoded.get("selection")
+        if selection not in ("first_n", "last_n"):
+            raise ValueError("cursor has an invalid tick selection direction")
+        if request.selection is not None and selection != request.selection:
+            raise ValueError("cursor does not match the request selection direction")
+        numbers = [decoded.get(key) for key in ("offset", "at", "known")]
+        if any(type(number) is not int or number <= 0 for number in numbers):
+            raise ValueError("cursor has an invalid tick position")
+        start, end = decoded.get("resolved_start"), decoded.get("resolved_end")
+        if _cursor_instant(start, "tick start") > _cursor_instant(end, "tick end"):
+            raise ValueError("cursor has a reversed tick range")
+        return cls(selection, start, end, numbers[0], (numbers[1], numbers[2]))
 
 
 def _run_data_fetch_ticks_impl(
@@ -1998,16 +1982,9 @@ def _run_data_fetch_ticks_impl(
         effective_limit if effective_limit is not None else request.limit
     )
     limit_explicit = "limit" in getattr(request, "model_fields_set", set())
-    if requested_selection in {"first_n", "last_n"}:
-        range_selection = requested_selection
-    else:
-        range_selection = (
-            "last_n"
-            if request.end
-            else "first_n"
-        )
-    page_offset = 0
-    resolved_start = resolved_end = None
+    # Without a start there is nothing to begin with, so that is always about the newest ticks.
+    selection = requested_selection or ("last_n" if request.end else "first_n") if request.start else "last_n"
+    page = _TickCursor(selection, None, None)
     if request.cursor:
         if not request.start or not request.end:
             return build_error_payload(
@@ -2017,10 +1994,7 @@ def _run_data_fetch_ticks_impl(
                 remediation="Reuse the cursor with the original start and end values.",
             )
         try:
-            range_selection, page_offset, resolved_start, resolved_end = _decode_tick_cursor(
-                request.cursor,
-                request,
-            )
+            page = _TickCursor.decode(request)
         except ValueError as exc:
             return build_error_payload(
                 str(exc),
@@ -2028,36 +2002,36 @@ def _run_data_fetch_ticks_impl(
                 operation="data_fetch_ticks",
                 remediation=(
                     "Use next_cursor from the preceding page without changing "
-                    "symbol, start, end, or selection."
+                    "symbol, start, end, or selection, or start again without a cursor."
                 ),
             )
     # Revalidating the moving expressions can invalidate a valid frozen range
     # (e.g. start="1 hour ago" with a fixed end on the following page).
     range_request = request
-    if resolved_start is not None and resolved_end is not None:
-        range_request = request.model_copy(update={"start": resolved_start, "end": resolved_end})
+    if request.cursor:
+        range_request = request.model_copy(update={"start": page.resolved_start, "end": page.resolved_end})
     range_error = _historical_range_error(range_request, operation="data_fetch_ticks")
     if range_error is not None:
         return range_error
     connection_error = _ensure_gateway_connection(gateway)
     if connection_error is not None:
         return connection_error
-    if resolved_start is None:
-        resolved_start = _freeze_tick_bound(request.start, end=False)
-    if resolved_end is None:
-        resolved_end = _freeze_tick_bound(request.end, end=True)
+    if not request.cursor:
+        page = replace(
+            page, resolved_start=_freeze_tick_bound(request.start, end=False),
+            resolved_end=_freeze_tick_bound(request.end, end=True),
+        )
     result = fetch_ticks_impl(
         symbol=request.symbol,
         limit=applied_limit,
-        start=resolved_start or request.start,
-        end=resolved_end or request.end,
+        start=page.resolved_start or request.start,
+        end=page.resolved_end or request.end,
         simplify=request.simplify,
         time_as_epoch=not _iso_timestamp_requested(request.timestamp_format),
         force_utc=_force_utc_timestamps(request.timestamp_format),
         format=_TICK_DETAIL_FORMATS.get(request.detail, "summary"),
-        range_selection=range_selection,
-        page_offset=page_offset,
-        probe_more=bool(request.start and request.end),
+        range_selection=page.selection,
+        resume=page.resume,
     )
     result = _normalize_tick_query_error(
         result,
@@ -2091,10 +2065,7 @@ def _run_data_fetch_ticks_impl(
         request=request,
         requested_limit=applied_limit,
         limit_explicit=limit_explicit,
-        selection=range_selection,
-        page_offset=page_offset,
-        resolved_start=resolved_start,
-        resolved_end=resolved_end,
+        page=page,
     )
     return attach_mt5_source(result, gateway=gateway)
 
@@ -2264,10 +2235,7 @@ def _attach_tick_pagination(
     request: DataFetchTicksRequest,
     requested_limit: int,
     limit_explicit: bool = True,
-    selection: str,
-    page_offset: int,
-    resolved_start: Optional[str] = None,
-    resolved_end: Optional[str] = None,
+    page: _TickCursor,
 ) -> None:
     """Attach evidence-based pagination for bounded tick queries."""
     if not isinstance(payload, dict) or payload.get("error"):
@@ -2295,10 +2263,10 @@ def _attach_tick_pagination(
             payload["query_applied"] = query_applied
         query_applied["limit"] = limit_value
         query_applied["limit_source"] = "user" if limit_explicit else "default"
-        if resolved_start:
-            query_applied["resolved_start"] = resolved_start
-        if resolved_end:
-            query_applied["resolved_end"] = resolved_end
+        if page.resolved_start:
+            query_applied["resolved_start"] = page.resolved_start
+        if page.resolved_end:
+            query_applied["resolved_end"] = page.resolved_end
         if not limit_explicit:
             query_applied["default_limit"] = limit_value
             payload["default_limit"] = limit_value
@@ -2310,9 +2278,7 @@ def _attach_tick_pagination(
     if not isinstance(returned, int):
         returned = 0
     has_more = page_info.get("has_more") is True
-    offset = page_info.get("offset", page_offset)
-    if not isinstance(offset, int) or offset < 0:
-        offset = page_offset
+    offset = page.offset
     pagination: Dict[str, Any] = {
         "total": None if has_more else offset + source_returned,
         "returned": returned,
@@ -2320,20 +2286,16 @@ def _attach_tick_pagination(
         "limit": limit_value,
         "has_more": has_more,
         "more_available": None,
-        "selection": selection,
-        "continuation_direction": "forward" if selection == "first_n" else "reverse",
+        "selection": page.selection,
+        "continuation_direction": "forward" if page.selection == "first_n" else "reverse",
     }
     if source_returned != returned:
         pagination["source_events_returned"] = source_returned
     if has_more:
         pagination["total_lower_bound"] = offset + source_returned + 1
-        pagination["next_cursor"] = _encode_tick_cursor(
-            request,
-            selection=selection,
-            offset=offset + source_returned,
-            resolved_start=resolved_start,
-            resolved_end=resolved_end,
-        )
+        pagination["next_cursor"] = replace(
+            page, offset=offset + source_returned, resume=page_info.get("resume"),
+        ).encode(request)
         payload["truncated"] = True
         data_window = payload.get("data_window")
         if isinstance(data_window, dict):
@@ -2531,8 +2493,7 @@ def _compact_tick_row(
         bid is not None
         and ask is not None
         and numeric_spread is not None
-        and ask > bid
-        and numeric_spread > 0.0
+        and ask >= bid
     )
     compact["spread_snapshot_valid"] = spread_valid
     eligible = _tick_row_spread_sample_eligible(row, snapshot_valid=spread_valid)

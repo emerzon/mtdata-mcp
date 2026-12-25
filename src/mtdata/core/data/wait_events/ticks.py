@@ -8,7 +8,12 @@ from typing import Any, Optional
 import numpy as np
 
 from mtdata.core.data.requests import WAIT_EVENT_MAX_TICKS
-from mtdata.services.data_service import newest_ticks, read_ticks, tick_array
+from mtdata.services.data_service import (
+    newest_ticks,
+    read_ticks,
+    tick_array,
+    without_repeated_quotes,
+)
 from mtdata.utils.freshness import TIMESTAMP_FUTURE_TOLERANCE_SECONDS
 
 HISTORY_SECONDS = 60.0  # A crossing of the last minute counts if accept_preexisting is set.
@@ -40,7 +45,7 @@ class SymbolTicks:
             gateway, symbol, self._first - 1, max(1, count - len(rows)), self._first - _LONGEST_SEARCH_MS,
         )
         quote = self._quote(now)
-        self.rows = np.concatenate([older, rows]) if len(older) or len(rows) else quote
+        self.rows = without_repeated_quotes(np.concatenate([older, rows])) if len(older) or len(rows) else quote
         self.live = self._unless_known(quote)
         # The first answer can come seconds after the start. What has happened in between is new. A PC clock that is some
         # seconds fast looks right, but the last quote is not later than the present of the broker.
@@ -57,7 +62,8 @@ class SymbolTicks:
         # The history is read again from the last second on, in case not all of it had arrived.
         begin = int(self.rows["time_msc"][-1]) // 1000 * 1000 if len(self.rows) else self._first
         fresh = read_ticks(self._gateway, self.symbol, begin, self._last(now))
-        self.rows = np.concatenate([self.rows[:np.searchsorted(self.rows["time_msc"], begin)], fresh])
+        known = self.rows[:np.searchsorted(self.rows["time_msc"], begin)]
+        self.rows = np.concatenate([known, without_repeated_quotes(fresh)])
         self.live = self._unless_known(quote)
 
     def _last(self, now: float) -> int:

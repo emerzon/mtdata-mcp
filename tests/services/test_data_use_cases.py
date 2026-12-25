@@ -665,7 +665,7 @@ def test_run_data_fetch_candles_compact_flags_stale_latest_data():
 
 def test_latest_candles_inherit_stale_quote_readiness(monkeypatch):
     tuesday = 5 * 86_400.0  # 1970-01-06, forex is open
-    monkeypatch.setattr("mtdata.core.data.use_cases.time.time", lambda: tuesday + 10_000.0)
+    monkeypatch.setattr("time.time", lambda: tuesday + 10_000.0)
     monkeypatch.setattr(
         "mtdata.core.data.use_cases.resolve_quote_tick",
         lambda *_args, **_kwargs: (SimpleNamespace(time=tuesday + 1_000.0), {}),
@@ -699,7 +699,7 @@ def test_latest_candles_inherit_stale_quote_readiness(monkeypatch):
 
 
 def test_latest_n_candles_always_emit_quote_freshness_keys(monkeypatch):
-    monkeypatch.setattr("mtdata.core.data.use_cases.time.time", lambda: 10_000.0)
+    monkeypatch.setattr("time.time", lambda: 10_000.0)
     monkeypatch.setattr(
         "mtdata.core.data.use_cases.resolve_quote_tick",
         lambda *_args, **_kwargs: (SimpleNamespace(time=10_000.0), {}),
@@ -736,7 +736,7 @@ def test_latest_candles_use_resolved_symbol_for_quote_freshness(monkeypatch):
         requested_symbols.append(symbol)
         return SimpleNamespace(time=10_000.0), {}
 
-    monkeypatch.setattr("mtdata.core.data.use_cases.time.time", lambda: 10_000.0)
+    monkeypatch.setattr("time.time", lambda: 10_000.0)
     monkeypatch.setattr(
         "mtdata.core.data.use_cases.resolve_quote_tick",
         resolve_tick,
@@ -762,7 +762,7 @@ def test_latest_candles_use_resolved_symbol_for_quote_freshness(monkeypatch):
 
 
 def test_include_incomplete_without_forming_bar_still_marks_stale_quote(monkeypatch):
-    monkeypatch.setattr("mtdata.core.data.use_cases.time.time", lambda: 10_000.0)
+    monkeypatch.setattr("time.time", lambda: 10_000.0)
     monkeypatch.setattr(
         "mtdata.core.data.use_cases.resolve_quote_tick",
         lambda *_args, **_kwargs: (SimpleNamespace(time=1_000.0), {}),
@@ -848,7 +848,7 @@ def test_run_data_fetch_candles_closed_market_keeps_absolute_staleness():
 
 
 def test_run_data_fetch_candles_forming_bar_labels_market_tick_freshness(monkeypatch):
-    monkeypatch.setattr("mtdata.core.data.use_cases.time.time", lambda: 1_700_000_100.0)
+    monkeypatch.setattr("time.time", lambda: 1_700_000_100.0)
     request = DataFetchCandlesRequest(
         symbol="EURUSD",
         timeframe="H1",
@@ -890,7 +890,7 @@ def test_run_data_fetch_candles_forming_bar_labels_market_tick_freshness(monkeyp
 
 
 def test_run_data_fetch_candles_forming_bar_marks_stale_when_tick_is_old(monkeypatch):
-    monkeypatch.setattr("mtdata.core.data.use_cases.time.time", lambda: 1_700_000_100.0)
+    monkeypatch.setattr("time.time", lambda: 1_700_000_100.0)
     request = DataFetchCandlesRequest(
         symbol="EURUSD",
         timeframe="H1",
@@ -929,7 +929,7 @@ def test_run_data_fetch_candles_forming_bar_marks_stale_when_tick_is_old(monkeyp
 
 def test_run_data_fetch_candles_forming_bar_flags_future_tick(monkeypatch):
     monkeypatch.setattr(
-        "mtdata.core.data.use_cases.time.time",
+        "time.time",
         lambda: 1_700_000_100.0,
     )
     request = DataFetchCandlesRequest(
@@ -1830,11 +1830,7 @@ def test_run_data_fetch_ticks_bounded_default_uses_latest_small_page():
             "count": 20,
             "tick_count": 20,
             "data": [{} for _ in range(20)],
-            "_tick_page": {
-                "offset": kwargs["page_offset"],
-                "source_returned": 20,
-                "has_more": True,
-            },
+            "_tick_page": {"source_returned": 20, "has_more": True, "resume": (1_786_734_600_000, 1)},
             "query_applied": {
                 "mode": "historical",
                 "selection": "last_n",
@@ -1879,11 +1875,7 @@ def test_run_data_fetch_ticks_explicit_default_limit_keeps_last_n_anchor():
             "count": 20,
             "tick_count": 20,
             "data": [{} for _ in range(20)],
-            "_tick_page": {
-                "offset": kwargs["page_offset"],
-                "source_returned": 20,
-                "has_more": True,
-            },
+            "_tick_page": {"source_returned": 20, "has_more": True, "resume": (1_786_734_600_000, 1)},
             "query_applied": {
                 "mode": "historical",
                 "selection": "last_n",
@@ -1952,7 +1944,7 @@ def test_run_data_fetch_ticks_start_only_uses_small_default_page():
     assert result["requested_limit"] == 20
     assert result["query_applied"]["default_limit"] == 20
     assert result["limit_reached"] is True
-    assert observed["probe_more"] is False
+    assert observed["resume"] is None
     assert "pagination" not in result
 
 
@@ -1961,18 +1953,13 @@ def test_run_data_fetch_ticks_cursor_continues_same_millisecond_events():
 
     def _fetch(**kwargs):
         calls.append(kwargs)
-        offset = kwargs["page_offset"]
-        returned = 2 if offset == 0 else 1
+        returned = 1 if kwargs["resume"] else 2
         return {
             "success": True,
             "count": returned,
             "tick_count": returned,
             "data": [{"time": "same"}] * returned,
-            "_tick_page": {
-                "offset": offset,
-                "source_returned": returned,
-                "has_more": offset == 0,
-            },
+            "_tick_page": {"source_returned": returned, "has_more": returned == 2, "resume": (1_735_689_600_000, 2)},
             "query_applied": {"selection": "first_n"},
         }
 
@@ -1996,9 +1983,9 @@ def test_run_data_fetch_ticks_cursor_continues_same_millisecond_events():
         fetch_ticks_impl=_fetch,
     )
 
-    assert calls[0]["page_offset"] == 0
+    assert calls[0]["resume"] is None
     assert calls[0]["range_selection"] == "last_n"
-    assert calls[1]["page_offset"] == 2
+    assert calls[1]["resume"] == (1_735_689_600_000, 2)
     assert calls[1]["range_selection"] == "last_n"
     assert second["pagination"]["returned"] == 1
     assert second["pagination"]["has_more"] is False
@@ -2015,11 +2002,7 @@ def test_run_data_fetch_ticks_cursor_freezes_relative_bounds():
             "count": 2,
             "tick_count": 2,
             "data": [{"time": "a"}, {"time": "b"}],
-            "_tick_page": {
-                "offset": kwargs["page_offset"],
-                "source_returned": 2,
-                "has_more": kwargs["page_offset"] == 0,
-            },
+            "_tick_page": {"source_returned": 2, "has_more": not kwargs["resume"], "resume": (1_735_689_600_000, 2)},
             "query_applied": {"selection": "first_n"},
         }
 
@@ -2054,7 +2037,7 @@ def test_run_data_fetch_ticks_cursor_freezes_relative_bounds():
     assert calls[1]["end"] == first_end
     assert first["query_applied"]["resolved_start"] == first_start
     assert second["query_applied"]["resolved_end"] == first_end
-    assert calls[1]["page_offset"] == 2
+    assert calls[1]["resume"] == (1_735_689_600_000, 2)
 
 
 def test_run_data_fetch_ticks_exact_bounded_page_has_no_next_cursor():
@@ -2109,18 +2092,13 @@ def test_run_data_fetch_ticks_simplified_pagination_counts_returned_rows():
     assert result["pagination"]["has_more"] is True
 
 
-def test_compact_tick_row_marks_locked_quote_spread_unavailable():
+def test_compact_tick_row_shows_a_spread_of_zero_like_any_other():
     row, spread_sample = _compact_tick_row(
         {"time": "2026-07-17T01:53:23Z", "bid": 1.14396, "ask": 1.14396},
     )
 
-    assert "spread" not in row
-    assert row["spread_snapshot_valid"] is False
-    assert "spread_sample_eligible" not in row
-    assert "spread_valid" not in row
-    assert "spread_basis" not in row
-    assert "mid" not in row
-    assert spread_sample is None
+    assert (row["spread"], row["mid"], row["spread_snapshot_valid"], spread_sample) == (0.0, 1.14396, True, 0.0)
+    assert not {"spread_sample_eligible", "spread_valid", "spread_basis"} & set(row)
 
 
 def test_compact_tick_row_uses_snapshot_eligibility_over_delta_metadata():
@@ -2614,8 +2592,8 @@ def test_run_data_fetch_ticks_compact_quality_uses_valid_spreads_not_field_prese
             "count": 4,
             "feed_tier": "quote_only",
             "data": [
-                {"time": "t1", "bid": 1.1, "ask": 1.1},
-                {"time": "t2", "bid": 1.10001, "ask": 1.10001},
+                {"time": "t1", "bid": 1.1, "ask": 1.0999},
+                {"time": "t2", "bid": 1.10001, "ask": 1.09999},
                 {"time": "t3", "bid": 1.10002, "ask": 1.10012},
                 {"time": "t4", "bid": 1.10003, "ask": None},
             ],
@@ -2651,7 +2629,7 @@ def test_run_data_fetch_ticks_compact_quality_uses_valid_spreads_not_field_prese
     )
 
 
-def test_run_data_fetch_ticks_compact_downgrades_one_locked_spread_in_three():
+def test_run_data_fetch_ticks_compact_downgrades_one_crossed_quote_in_three():
     result = run_data_fetch_ticks(
         DataFetchTicksRequest(symbol="EURUSD", limit=3, detail="compact"),
         gateway=SimpleNamespace(ensure_connection=lambda: None),
@@ -2662,7 +2640,7 @@ def test_run_data_fetch_ticks_compact_downgrades_one_locked_spread_in_three():
             "feed_tier": "quote_only",
             "data": [
                 {"time": "t1", "bid": 1.15860, "ask": 1.15861},
-                {"time": "t2", "bid": 1.15860, "ask": 1.15860},
+                {"time": "t2", "bid": 1.15860, "ask": 1.15850},
                 {"time": "t3", "bid": 1.15859, "ask": 1.15860},
             ],
             "data_quality": {
@@ -2671,7 +2649,6 @@ def test_run_data_fetch_ticks_compact_downgrades_one_locked_spread_in_three():
                 "total_ticks": 3,
                 "valid_spread_sample_count": 2,
                 "spread_ticks_excluded": 1,
-                "zero_spread_ticks": 1,
                 "incomplete_quote_status": "info",
             },
         },
@@ -2718,7 +2695,7 @@ def test_run_data_fetch_ticks_summary_keeps_live_usability_verdicts():
     assert result["execution_blockers"] == ["latest_quote_locked"]
 
 
-def test_run_data_fetch_ticks_compact_does_not_infer_mid_outside_locked_quote():
+def test_run_data_fetch_ticks_compact_does_not_infer_mid_of_a_crossed_quote():
     result = run_data_fetch_ticks(
         DataFetchTicksRequest(symbol="EURUSD", limit=2, detail="compact"),
         gateway=SimpleNamespace(ensure_connection=lambda: None),
@@ -2731,14 +2708,13 @@ def test_run_data_fetch_ticks_compact_does_not_infer_mid_outside_locked_quote():
                 {
                     "time": "t2",
                     "bid": 1.1001,
-                    "ask": 1.1001,
+                    "ask": 1.1,
                     "flags_decoded": ["bid"],
                 },
             ],
         },
     )
 
-    assert result["data"][1]["bid"] == result["data"][1]["ask"]
     assert "mid" not in result["data"][1]
     assert "mid_inferred" not in result["data"][1]
 

@@ -240,11 +240,14 @@ def data_fetch_ticks(
 ) -> Dict[str, Any]:
     """Fetch tick data for a symbol.
 
-    By default (`detail="compact"`), returns tick rows plus compact descriptive
-    stats over the fetched ticks.
+    By default (`detail="compact"`), returns a row for each tick with its time, bid,
+    ask, mid and spread. `detail="summary"` returns no rows, but the number of ticks,
+    how many came per second, the spread, and the last quote. `detail="standard"` and
+    `detail="full"` return rows with all columns.
 
-    Use `detail="summary"` or `detail="standard"` for stats-only payloads.
-    Use `detail="full"` to return raw tick rows as structured data.
+    Without dates, the newest ticks are returned. If there are more ticks between a
+    start and an end than `limit`, `pagination.next_cursor` leads to the next page.
+
     `simplify` only applies to row output. Use a dict such as
     {"method": "lttb", "points": 100} or pass true/"on"/"default" for
     default simplification; false/"off" disables it.

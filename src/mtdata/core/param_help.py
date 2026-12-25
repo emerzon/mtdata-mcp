@@ -47,8 +47,8 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "or UTC epoch seconds."
     ),
     ("data_fetch_ticks", "selection"): (
-        "Range snapshot anchor: last_n returns the newest matching ticks; first_n "
-        "returns the oldest. Omit for last_n."
+        "Which ticks to return if there are more than limit: first_n the oldest, last_n the newest. Left out, a start "
+        "alone gives the oldest from there on, and everything else the newest."
     ),
     ("data_fetch_ticks", "start"): (
         "Inclusive range start (dateparser). Days, weeks, months and years begin at "
@@ -162,9 +162,8 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "bar is omitted; full detail also includes counts and booleans."
     ),
     ("data_fetch_ticks", "limit"): (
-        "Ticks to return (default 20, maximum 50000). With --start alone these are the earliest "
-        "ticks, otherwise the latest, also for a range with --start and --end. History reaches back 30 days "
-        "from --end or now. If it was cut there, the answer has history_window_truncated and effective_start."
+        "Ticks to return (default 20, maximum 50000). The newest ticks of a period are only looked for in the 30 days "
+        "before its end. If it is longer, the answer has history_window_truncated and effective_start."
     ),
     ("market_status", "symbol"): (
         "Broker symbol for MT5 session/tradability status. If omitted, the "

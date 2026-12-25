@@ -32,7 +32,7 @@ def test_subsecond_bucket_rates_match_observed_tick_duration():
     result = _analyze(range(1, 22))
     window = result["windows"][0]
     assert result["summary"]["duration_seconds"] == 0.02
-    assert window["ticks_per_second"] == result["summary"]["ticks_per_second"] == 1050
+    assert window["ticks_per_second"] == result["summary"]["ticks_per_second"] == 1000  # one per millisecond
     assert pd.Timestamp(window["end"]) - pd.Timestamp(window["start"]) == pd.Timedelta(milliseconds=20)
 
 

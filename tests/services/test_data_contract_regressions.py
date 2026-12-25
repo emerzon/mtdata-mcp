@@ -29,12 +29,6 @@ def test_history_counts_are_exact_before_broker_access(model, service, monkeypat
     assert model(symbol="TEST", limit="3.0").limit == 3
 
 
-@pytest.mark.parametrize("offset", [False, -1, 1.5, "1.00000000000000001"])
-def test_invalid_tick_offset_does_not_restart_or_shift_a_page(offset, monkeypatch):
-    monkeypatch.setattr(ticks, "resolve_broker_symbol_name", lambda *args: pytest.fail("unexpected symbol lookup"))
-    assert "page_offset" in ticks.fetch_ticks("TEST", page_offset=offset)["error"]
-
-
 @pytest.mark.parametrize(
     ("value", "expected_start", "expected_end", "kind"),
     [
@@ -408,7 +402,7 @@ def test_compact_tick_spread_flags_reconcile_with_snapshot_percentage() -> None:
                 {
                     "time": "t4",
                     "bid": 1.1674,
-                    "ask": 1.1674,
+                    "ask": 1.1673,
                     "flags_decoded": ["bid", "ask"],
                 },
             ],

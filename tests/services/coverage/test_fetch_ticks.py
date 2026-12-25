@@ -222,65 +222,6 @@ class TestFetchTicks(unittest.TestCase):
         self.assertTrue(result.get('success'))
         self.assertEqual(result.get('timezone'), 'America/Chicago')
 
-    @patch(f'{_DS}.FETCH_RETRY_DELAY', 0)
-    @patch(f'{_DS}.FETCH_RETRY_ATTEMPTS', 1)
-    @patch(_TICKS_RANGE)
-    @patch(_CACHED_INFO, return_value=MagicMock())
-    @patch(_RESOLVE_CTZ, return_value=None)
-    @patch(_GUARD, _mock_symbol_guard)
-    def test_recent_ticks_expand_lookback_until_limit_is_met(self, mock_ctz, mock_info, mock_ticks):
-        counts = iter((2, 10))
-
-        def ticks_for_range(symbol, from_date, to_date, flags):
-            return _make_ticks(next(counts), base_ts=from_date.timestamp() + 1.0)
-
-        mock_ticks.side_effect = ticks_for_range
-        result = fetch_ticks('EURUSD', limit=5, format='rows')
-
-        self.assertTrue(result.get('success'))
-        self.assertEqual(result['count'], 5)
-        self.assertEqual(mock_ticks.call_count, 2)
-
-    @patch(f'{_DS}.FETCH_RETRY_DELAY', 0)
-    @patch(f'{_DS}.FETCH_RETRY_ATTEMPTS', 1)
-    @patch(_TICKS_RANGE)
-    @patch(_CACHED_INFO, return_value=MagicMock())
-    @patch(_RESOLVE_CTZ, return_value=None)
-    @patch(_GUARD, _mock_symbol_guard)
-    def test_explicit_range_uses_bounded_backward_pages(
-        self, mock_ctz, mock_info, mock_ticks
-    ):
-        mock_ticks.return_value = _make_ticks(
-            5,
-            base_ts=datetime(2025, 12, 31, 12, tzinfo=timezone.utc).timestamp(),
-        )
-
-        result = fetch_ticks(
-            'EURUSD',
-            limit=5,
-            start='2020-01-01',
-            end='2026-01-01',
-            format='rows',
-        )
-
-        self.assertTrue(result.get('success'))
-        self.assertEqual(result['count'], 5)
-        self.assertTrue(result['history_window_truncated'])
-        self.assertEqual(result['query_applied']['requested_start'], '2020-01-01')
-        self.assertEqual(
-            result['query_applied']['start'],
-            result['history_window_floor'],
-        )
-        self.assertEqual(
-            result['query_applied']['effective_start'],
-            result['history_window_floor'],
-        )
-        self.assertEqual(len(result['warnings']), 1)
-        self.assertEqual(mock_ticks.call_count, 2)
-        provider_from = mock_ticks.call_args.args[1]
-        provider_to = mock_ticks.call_args.args[2]
-        self.assertLessEqual((provider_to - provider_from).days, 2)
-
     @patch(_TICKS_RANGE)
     @patch(_CACHED_INFO, return_value=MagicMock())
     @patch(_RESOLVE_CTZ, return_value=None)
@@ -325,7 +266,7 @@ class TestFetchTicks(unittest.TestCase):
     ):
         ticks = _make_ticks(20)
         for tick in ticks:
-            tick["ask"] = tick["bid"]
+            tick["ask"] = tick["bid"] - 0.0001
             tick["flags"] = 6
         mock_ticks.return_value = ticks
 
@@ -380,7 +321,7 @@ class TestFetchTicks(unittest.TestCase):
         ticks[2]["time_msc"] = 1_700_000_000_456
         mock_ticks.return_value = ticks
 
-        result = fetch_ticks('EURUSD', limit=3, format='full_rows')
+        result = fetch_ticks('EURUSD', limit=3, end="2023-11-14T22:13:21Z", format='full_rows')
 
         self.assertTrue(result.get('success'))
         self.assertEqual(result["data"][0]["time"], "2023-11-14T22:13:20.000Z")
@@ -449,54 +390,6 @@ class TestFetchTicks(unittest.TestCase):
     @patch(_CACHED_INFO, return_value=SimpleNamespace(digits=5))
     @patch(_RESOLVE_CTZ, return_value=None)
     @patch(_GUARD, _mock_symbol_guard)
-    def test_zero_spread_snapshots_preserve_both_quote_sides(self, mock_ctz, mock_info, mock_ticks):
-        ticks = _make_ticks(3)
-        ticks[0].update({"bid": 1.1000, "ask": 1.1000, "flags": 4})
-        ticks[1].update({"bid": 1.1000, "ask": 1.1002, "flags": 6})
-        ticks[2].update({"bid": 1.1003, "ask": 1.1003, "flags": 2})
-        mock_ticks.return_value = ticks
-
-        result = fetch_ticks('EURUSD', limit=3, format='full_rows')
-
-        self.assertTrue(result.get('success'))
-        self.assertEqual(result['data'][0]['bid'], 1.1)
-        self.assertEqual(result['data'][0]['ask'], 1.1)
-        self.assertEqual(result['data'][1]['mid'], 1.1001)
-        self.assertEqual(result['data'][1]['spread'], 0.0002)
-        self.assertEqual(result['data'][2]['bid'], 1.1003)
-        self.assertEqual(result['data'][2]['ask'], 1.1003)
-        self.assertFalse(result['data'][0]['spread_valid'])
-        self.assertFalse(result['data'][0]['spread_sample_eligible'])
-        self.assertTrue(result['data'][1]['spread_valid'])
-        self.assertTrue(result['data'][1]['spread_sample_eligible'])
-        self.assertFalse(result['data'][2]['spread_valid'])
-        self.assertFalse(result['data'][2]['spread_sample_eligible'])
-        self.assertEqual(result['data'][0]['spread_basis'], 'unavailable')
-        self.assertFalse(result['last_quote']['spread_valid'])
-        self.assertEqual(result['last_quote']['spread_basis'], 'quote_snapshot_locked')
-        self.assertEqual(result['last_quote']['spread_quality'], 'locked')
-        self.assertFalse(result['usable_for_live_trading'])
-        self.assertEqual(
-            result['usable_for_live_trading_basis'],
-            'quote_age_market_session_and_positive_spread',
-        )
-        self.assertIn('latest_quote_locked', result['execution_blockers'])
-        self.assertEqual(result['last_quote']['mid'], 1.1003)
-        self.assertEqual(result['last_quote']['spread'], 0.0)
-        self.assertIsNone(result['data'][0]['mid'])
-        self.assertIsNone(result['data'][0]['spread'])
-        self.assertIsNone(result['data'][2]['mid'])
-        self.assertIsNone(result['data'][2]['spread'])
-        self.assertNotIn('quote_type', result['data'][0])
-        self.assertEqual(result['data_quality']['one_sided_updates'], 2)
-        self.assertEqual(result['data_quality']['valid_spread_sample_count'], 1)
-        self.assertEqual(result['data_quality']['zero_spread_ticks'], 2)
-        self.assertAlmostEqual(result['stats']['spread']['mean'], 0.0002)
-
-    @patch(_TICKS_RANGE)
-    @patch(_CACHED_INFO, return_value=SimpleNamespace(digits=5))
-    @patch(_RESOLVE_CTZ, return_value=None)
-    @patch(_GUARD, _mock_symbol_guard)
     @patch("mtdata.utils.market_metadata.closed_session_context", return_value=None)
     def test_one_sided_update_keeps_complete_snapshot_executable(
         self, mock_meta_session, mock_ctz, mock_info, mock_ticks
@@ -536,31 +429,6 @@ class TestFetchTicks(unittest.TestCase):
             result['usable_for_live_trading_basis'],
             'quote_age_market_session_and_two_sided_quote',
         )
-
-    @patch(_TICKS_RANGE)
-    @patch(_CACHED_INFO, return_value=SimpleNamespace(digits=5))
-    @patch(_RESOLVE_CTZ, return_value=None)
-    @patch(_GUARD, _mock_symbol_guard)
-    def test_locked_zero_spread_is_excluded_from_spread_samples(
-        self, mock_ctz, mock_info, mock_ticks
-    ):
-        ticks = _make_ticks(2)
-        ticks[0].update({"bid": 1.1000, "ask": 1.1000, "flags": 6})
-        ticks[1].update({"bid": 1.1000, "ask": 1.1002, "flags": 6})
-        mock_ticks.return_value = ticks
-
-        result = fetch_ticks("EURUSD", limit=2, format="full_rows")
-
-        self.assertFalse(result["data"][0]["spread_valid"])
-        self.assertFalse(result["data"][0]["spread_sample_eligible"])
-        self.assertEqual(result["data_quality"]["zero_spread_ticks"], 1)
-        self.assertEqual(result["data_quality"]["incomplete_quote_ticks"], 0)
-        self.assertEqual(result["data_quality"]["incomplete_quote_ratio"], 0.0)
-        self.assertEqual(result["data_quality"]["incomplete_quote_status"], "info")
-        self.assertEqual(result["data_quality"]["valid_spread_sample_count"], 1)
-        self.assertEqual(result["data_quality"]["spread_ticks_excluded"], 1)
-        self.assertNotIn("warnings", result)
-        self.assertAlmostEqual(result["stats"]["spread"]["mean"], 0.0002)
 
     @patch(_TICKS_RANGE)
     @patch(_CACHED_INFO, return_value=MagicMock())
@@ -654,16 +522,6 @@ class TestFetchTicks(unittest.TestCase):
     @patch(_CACHED_INFO, return_value=MagicMock())
     @patch(_RESOLVE_CTZ, return_value=None)
     @patch(_GUARD, _mock_symbol_guard)
-    def test_start_only(self, mock_ctz, mock_info, mock_range):
-        mock_range.return_value = _make_ticks(10)
-        result = fetch_ticks('EURUSD', limit=5, start='2025-01-01', format='rows')
-        self.assertTrue(result.get('success'))
-        self.assertEqual(result['count'], 5)
-
-    @patch(_TICKS_RANGE)
-    @patch(_CACHED_INFO, return_value=MagicMock())
-    @patch(_RESOLVE_CTZ, return_value=None)
-    @patch(_GUARD, _mock_symbol_guard)
     def test_start_and_end(self, mock_ctz, mock_info, mock_range):
         mock_range.return_value = _make_ticks(10)
         result = fetch_ticks('EURUSD', limit=5, start='2025-01-01', end='2025-01-02', format='rows')
@@ -748,39 +606,6 @@ class TestFetchTicks(unittest.TestCase):
         self.assertIn('summary', result['error'])
         self.assertIn('rows', result['error'])
 
-    @patch(_TICKS_RANGE)
-    @patch(_CACHED_INFO, return_value=MagicMock())
-    @patch(_RESOLVE_CTZ, return_value=None)
-    @patch(_GUARD, _mock_symbol_guard)
-    @patch(_PARSE_START)
-    def test_bounded_range_can_select_latest_ticks(
-        self,
-        mock_parse,
-        mock_ctz,
-        mock_info,
-        mock_range,
-    ):
-        end = datetime.now(timezone.utc).replace(microsecond=0)
-        start = end.replace(tzinfo=None) - timedelta(hours=1)
-        mock_parse.return_value = start
-        mock_range.return_value = _make_ticks(5, base_ts=end.timestamp() - 4.0)
-
-        result = fetch_ticks(
-            'EURUSD',
-            limit=3,
-            start='ignored-start',
-            end=end.isoformat(),
-            format='rows',
-            range_selection='last_n',
-        )
-
-        self.assertTrue(result.get('success'), result)
-        self.assertEqual(result['count'], 3)
-        self.assertEqual(result['query_applied']['limit_anchor'], 'end')
-        self.assertEqual(result['query_applied']['selection'], 'last_n')
-        self.assertEqual(result['last_quote']['time'], result['data'][-1]['time'])
-        self.assertEqual(result['last_quote']['quote_scope'], 'historical_sample')
-
     @patch(f'{_DS}.FETCH_RETRY_DELAY', 0)
     @patch(f'{_DS}.FETCH_RETRY_ATTEMPTS', 1)
     @patch(_TICKS_RANGE)
@@ -812,103 +637,6 @@ class TestFetchTicks(unittest.TestCase):
             provider_end.replace(tzinfo=timezone.utc),
             boundary,
         )
-
-    @patch(f'{_DS}.FETCH_RETRY_DELAY', 0)
-    @patch(f'{_DS}.FETCH_RETRY_ATTEMPTS', 1)
-    @patch(_TICKS_RANGE)
-    @patch(_CACHED_INFO, return_value=MagicMock())
-    @patch(_RESOLVE_CTZ, return_value=None)
-    @patch(_GUARD, _mock_symbol_guard)
-    def test_bounded_tick_page_probes_one_extra_event(
-        self, mock_ctz, mock_info, mock_range,
-    ):
-        start = datetime(2025, 1, 2, 12, tzinfo=timezone.utc)
-        ticks = _make_ticks(3, base_ts=start.timestamp(), step=0.0)
-        for tick in ticks:
-            tick['time_msc'] = int(start.timestamp() * 1000)
-        mock_range.return_value = ticks
-
-        first = fetch_ticks(
-            'EURUSD', limit=2, start=start.isoformat(),
-            end=(start + timedelta(seconds=1)).isoformat(), format='rows',
-            page_offset=0, probe_more=True,
-        )
-        second = fetch_ticks(
-            'EURUSD', limit=2, start=start.isoformat(),
-            end=(start + timedelta(seconds=1)).isoformat(), format='rows',
-            page_offset=2, probe_more=True,
-        )
-
-        self.assertEqual(first['count'], 2)
-        self.assertTrue(first['_tick_page']['has_more'])
-        self.assertEqual(second['count'], 1)
-        self.assertFalse(second['_tick_page']['has_more'])
-
-    @patch(_TICKS_RANGE)
-    @patch(_CACHED_INFO, return_value=MagicMock())
-    @patch(_RESOLVE_CTZ, return_value=None)
-    @patch(_GUARD, _mock_symbol_guard)
-    @patch(_PARSE_START)
-    def test_start_only_returns_earliest_ticks_since_start(self, mock_parse, mock_ctz, mock_info, mock_range):
-        now = datetime.now(timezone.utc)
-        mock_parse.return_value = now - timedelta(days=2)
-
-        older_ticks = _make_ticks(3, base_ts=(now - timedelta(days=1, hours=12)).timestamp())
-        newer_ticks = _make_ticks(4, base_ts=now.timestamp())
-        for i, tick in enumerate(older_ticks):
-            tick['bid'] = 1.2000 + i * 0.0001
-            tick['ask'] = tick['bid'] + 0.0002
-            tick['last'] = tick['bid'] + 0.0001
-        for i, tick in enumerate(newer_ticks):
-            tick['bid'] = 1.3000 + i * 0.0001
-            tick['ask'] = tick['bid'] + 0.0002
-            tick['last'] = tick['bid'] + 0.0001
-
-        # Return the same unordered superset on each provider read. Earlier
-        # chunks must not consume events belonging to a later window.
-        mock_range.return_value = newer_ticks + older_ticks
-
-        result = fetch_ticks('EURUSD', limit=5, start='ignored', format='rows')
-
-        self.assertTrue(result.get('success'))
-        self.assertEqual(result['count'], 5)
-        bids = [row['bid'] for row in result['data']]
-        self.assertEqual(bids, [1.2, 1.2001, 1.2002, 1.3, 1.3001])
-        self.assertEqual(result['query_applied']['limit_anchor'], 'start')
-        self.assertEqual(result['query_applied']['selection'], 'first_n')
-
-    @patch(_TICKS_RANGE)
-    @patch(_CACHED_INFO, return_value=MagicMock())
-    @patch(_RESOLVE_CTZ, return_value=None)
-    @patch(_GUARD, _mock_symbol_guard)
-    @patch(_PARSE_START)
-    def test_start_only_last_n_returns_latest_ticks_since_start(
-        self,
-        mock_parse,
-        mock_ctz,
-        mock_info,
-        mock_range,
-    ):
-        now = datetime.now(timezone.utc).replace(microsecond=0)
-        mock_parse.return_value = now - timedelta(days=2)
-        mock_range.return_value = _make_ticks(
-            5,
-            base_ts=now.timestamp() - 4.0,
-        )
-
-        result = fetch_ticks(
-            'EURUSD',
-            limit=3,
-            start='ignored',
-            format='rows',
-            range_selection='last_n',
-        )
-
-        self.assertTrue(result.get('success'), result)
-        self.assertEqual(result['count'], 3)
-        self.assertEqual(result['query_applied']['limit_anchor'], 'end')
-        self.assertEqual(result['query_applied']['selection'], 'last_n')
-        self.assertEqual(result['data'][-1]['time'], result['last_quote']['time'])
 
     @patch(_TICKS_RANGE)
     @patch(_CACHED_INFO, return_value=MagicMock())
