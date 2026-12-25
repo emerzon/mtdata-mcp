@@ -30,6 +30,7 @@ from ..forecast.requests import (
     ForecastVolatilityEstimateRequest,
     StrategyBacktestRequest,
 )
+from ..shared.constants import DEFAULT_FORECAST_METHOD
 from ..shared.schema import DetailLiteral
 from ..utils.coercion import exact_integer
 from ..utils.coercion import is_explicit_false as _is_explicit_false
@@ -189,9 +190,9 @@ def _forecast_payload_may_use_gpu(operation: str, payload: Dict[str, Any]) -> bo
         )
 
         if operation == "forecast_generate":
-            # Without a method, this library picks one of its own.
+            # Without a method, this library picks one of its own. Otherwise it is an ensemble, whose parts can need a GPU.
             pretrained = str(payload.get("library") or "").strip().lower() == "pretrained"
-            method = PRETRAINED_METHODS[0] if pretrained else payload.get("method")
+            method = PRETRAINED_METHODS[0] if pretrained else payload.get("method") or DEFAULT_FORECAST_METHOD
             return forecast_method_may_use_gpu(method, payload.get("params"))
 
         if operation == "forecast_backtest_run":

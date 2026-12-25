@@ -11,6 +11,7 @@ import pytest
 from mtdata.core import forecast as core_forecast
 from mtdata.forecast import gpu_runtime
 from mtdata.forecast.exceptions import StoredModelError
+from mtdata.forecast.requests import ForecastGenerateRequest
 from mtdata.shared.runtime_metadata import attach_mt5_source
 from mtdata.utils import mt5
 from tests._terminal import Terminal
@@ -53,19 +54,23 @@ def built_for_gpu(monkeypatch):
     ({"method": "pretrained:timesfm3"}, True),
     ({"method": "chronos2", "params": {"device": "cuda:1"}}, True),
     ({"method": "chronos2", "params": {"device": "cpu"}}, False),
-    # Without a method, the library picks one of its own.
-    ({"library": "pretrained", "method": "ensemble", "params": {}}, True),
-    ({"library": "pretrained", "method": "ensemble", "params": {"device": "cpu"}}, False),
+    # Without a method, the library picks one of its own, and otherwise it is an ensemble.
+    ({"library": "pretrained", "params": {}}, True),
+    ({"library": "pretrained", "params": {"device": "cpu"}}, False),
+    ({"params": {"methods": ["theta", "pretrained:timesfm"]}}, True),
+    ({}, False),
+    ({"quantity": "volatility"}, False),
     ({"method": "ensemble", "params": {"methods": ["theta", "pretrained:timesfm"]}}, True),
     ({"method": "ensemble", "params": {"methods": "theta,timesfm", "method_params": {"timesfm": {"device": "CPU"}}}}, False),
     ({"method": "ensemble"}, False),
     ({"library": "native", "method": "theta", "params": {}}, False),
 ])
 def test_only_what_may_use_a_gpu_gets_its_own_process(built_for_gpu, monkeypatch, request_, isolated):
-    assert core_forecast._should_isolate_forecast_operation("forecast_generate", request_) is isolated
+    payload = core_forecast._model_payload(ForecastGenerateRequest(symbol="EURUSD", **request_))
+    assert core_forecast._should_isolate_forecast_operation("forecast_generate", payload) is isolated
     # Its own process gives the memory of the GPU back. Without a GPU, it only costs seconds.
     monkeypatch.setattr(gpu_runtime, "_pytorch_is_built_for_a_gpu", lambda: False)
-    assert not core_forecast._should_isolate_forecast_operation("forecast_generate", request_)
+    assert not core_forecast._should_isolate_forecast_operation("forecast_generate", payload)
 
 
 @pytest.mark.parametrize("version_file, gpu", [
