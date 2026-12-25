@@ -38,15 +38,12 @@ class DenoiseColumnError(ValueError):
 
     def __init__(self, columns: List[str], *, available: Optional[List[str]] = None) -> None:
         self.columns = [str(column) for column in columns if str(column).strip()]
-        self.available = [str(column) for column in (available or []) if str(column).strip()]
-        missing = ", ".join(self.columns)
-        available_text = ", ".join(self.available[:12]) if self.available else ""
-        suffix = f" Available columns: {available_text}." if available_text else ""
-        super().__init__(
-            f"Denoise column(s) not found: {missing}.{suffix} "
-            "Use lowercase names from indicators_describe / data_fetch_candles, "
-            "for example rsi_14."
-        )
+        self.available = [
+            str(column) for column in (available or [])
+            if not str(column).startswith("_") and str(column).casefold() not in _CLOCK_COLUMNS
+        ]
+        known = f" Available: {', '.join(self.available[:20])}." if self.available else ""
+        super().__init__(f"Denoise column(s) not found: {', '.join(self.columns)}.{known}")
 
 
 _logger = logging.getLogger(__name__)
@@ -407,55 +404,39 @@ def _normalize_denoise_causality(method: str, causality: str) -> str:
 
 def _run_denoise_handler(
     s: pd.Series,
-    handler,
+    handler: Callable[..., Any],
     params: Dict[str, Any],
     causality: str,
 ) -> pd.Series:
-    # Materialize a writable contiguous buffer
+    """Run a filter from the first value on. Gaps after it are bridged for the filter and stay gaps in the result."""
+    name = str(getattr(s, "name", "") or "<unnamed>")
     numeric = observed_real(s).astype(float)
-    missing_mask = numeric.isna()
-    prepared = numeric.ffill() if causality == "causal" else numeric.ffill().bfill()
-    first_valid_position = 0
-    if causality == "causal":
-        valid_positions = np.flatnonzero(prepared.notna().to_numpy())
-        if valid_positions.size:
-            first_valid_position = int(valid_positions[0])
-            prepared = prepared.iloc[first_valid_position:]
-    x = np.array(prepared.to_numpy(copy=True), dtype=float, copy=True, order='C')
-    if x.size == 0 or not np.isfinite(x).any():
-        series_name = str(getattr(s, "name", "") or "<unnamed>")
-        raise ValueError(f"Series '{series_name}' contains no finite values for denoise")
-    result = handler(prepared, x, params, causality)
+    known = numeric.notna().to_numpy()
+    if not known.any():
+        raise ValueError(f"Series '{name}' contains no finite values for denoise")
+    first = int(known.argmax())
+    prepared = numeric.iloc[first:].ffill()
+    result = prepared  # One or two prices are too few to smooth.
+    if len(prepared) >= 3:
+        result = handler(prepared, np.array(prepared, dtype=float), params, causality)
     if not isinstance(result, pd.Series):
-        if np.shape(result) != x.shape:
+        if np.shape(result) != prepared.shape:
             raise DenoiseExecutionError("Denoise output must have one value per input observation.")
         result = pd.Series(result, index=prepared.index)
     if not result.index.equals(prepared.index):
         raise DenoiseExecutionError("Denoise output does not match the input observation index.")
-    checked = observed_real(result)
-    if (checked.isna() & ~missing_mask.iloc[first_valid_position:]).any():
+    smoothed = np.full(len(s), np.nan)
+    smoothed[first:] = observed_real(result).to_numpy(dtype=float)
+    if np.isnan(smoothed[known]).any():
         raise DenoiseExecutionError("Denoise output must contain finite real values at observed positions.")
-    checked.attrs.update(result.attrs)
-    result = checked
-    if first_valid_position:
-        suffix_result = result
-        result = pd.Series(np.nan, index=s.index, name=s.name, dtype=float)
-        result.iloc[first_valid_position:] = suffix_result.to_numpy(dtype=float)
-        result.attrs.update(suffix_result.attrs)
-    if bool(missing_mask.any()):
-        result = result.copy()
-        result.loc[missing_mask] = np.nan
-        warnings_out = result.attrs.get("denoise_warnings")
-        if not isinstance(warnings_out, list):
-            warnings_out = []
-        warning_text = (
-            f"Series '{getattr(s, 'name', '') or '<unnamed>'}' contained non-finite values. "
+    smoothed[~known] = np.nan
+    out = pd.Series(smoothed, index=s.index, name=s.name)
+    if not known[first:].all():
+        out.attrs["denoise_warnings"] = [
+            f"Series '{name}' contained non-finite values. "
             "Denoise imputed them internally and restored those positions to NaN in the output."
-        )
-        if warning_text not in warnings_out:
-            warnings_out.append(warning_text)
-        result.attrs["denoise_warnings"] = warnings_out
-    return result
+        ]
+    return out
 
 
 def denoise_series(
@@ -474,9 +455,6 @@ def denoise_series(
     require_filter_inputs(method, params)
     handler = _resolve_denoise_handler(method)
     causality = _normalize_denoise_causality(method, causality)
-    n = len(s)
-    if n < 3:
-        return s
     return _run_denoise_handler(s, handler, params, causality)
 
 

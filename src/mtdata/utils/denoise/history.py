@@ -1,7 +1,7 @@
-"""How many earlier bars a filter needs, so that its values do not depend on where the loaded data begin."""
+"""How many bars a filter needs, so that its values do not depend on where the loaded data begin."""
 
 import math
-from typing import Any, Dict
+from typing import Any, Dict, NamedTuple
 
 import numpy as np
 from scipy.signal import butter
@@ -12,6 +12,22 @@ from .filters.specialized import kalman_weight
 
 # The first loaded value may keep this share of its weight.
 _SEED_WEIGHT = 1e-8
+# These filters judge their window as a whole, for example by the noise in it. With 1,000 bars instead of 4,000, the
+# newest 20 values of wavelet, emd, tv and l1_trend differed by up to 2 average bar ranges in 95 stored windows. So they
+# always get the same window up to the last bar.
+_WHOLE_WINDOW = {"emd", "l1_trend", "lowpass_fft", "ssa", "stl", "tv", "wavelet", "wavelet_packet"}
+WINDOW_BARS = 2000
+
+
+class History(NamedTuple):
+    """Bars that a filter needs before the first value that counts, and at least to run at all.
+
+    ``window`` is set for filters that have to get the same number of bars each time, counted from the last one.
+    """
+
+    before: int
+    least: int = 0
+    window: int = 0
 
 
 def _settling_bars(loss: float) -> int:
@@ -19,45 +35,50 @@ def _settling_bars(loss: float) -> int:
     return math.ceil(math.log(_SEED_WEIGHT) / math.log1p(-loss)) if loss < 1 else 0
 
 
-def filter_history(method: str, params: Dict[str, Any], causality: str) -> tuple[int, int]:  # noqa: C901
-    """Return how many bars a filter needs before the first value that counts, and how many it needs to run at all.
+def _curve_memory(params: Dict[str, Any]) -> int:
+    """How far a change of one price reaches along Whittaker's curve."""
+    order = params.get("order", 2)
+    return math.ceil(
+        -math.log(_SEED_WEIGHT) * params["lamb"] ** (1 / (2 * order)) / math.sin(math.pi / (2 * order))
+    ) + order
 
-    ``params`` are normalized.
-    """
+
+def filter_history(method: str, params: Dict[str, Any], causality: str) -> History:  # noqa: C901
+    """Say how many bars a filter needs. ``params`` are normalized."""
     centered = causality == "zero_phase"
+    if method in _WHOLE_WINDOW or method == "loess" and params["it"]:
+        least, whole = 0, WINDOW_BARS
+        if method == "stl":  # It averages each season over ``seasonal`` periods, half of them later ones.
+            least = params["period"] + 1
+            whole = max(whole, 2 * (params["seasonal"] or 7) * params["period"])
+        elif method == "ssa":
+            least, whole = params["window"] + 1, max(whole, 2 * params["window"])
+        elif method == "loess":
+            whole = max(whole, 2 * params["window"])
+        return History(0, least, whole)
     if method == "ema":
-        return _settling_bars(ema_alpha(params)), 0
+        return History(_settling_bars(ema_alpha(params)))
+    if method == "kalman":
+        return History(_settling_bars(kalman_weight(params)))
+    if method == "kalman_robust":  # Off by 1e-4 bar ranges at most in 206 stored windows, compared with 3,200 bars.
+        return History(_settling_bars(kalman_weight(params)) + USUAL_BARS)
     if method == "supersmoother":
-        return _settling_bars(-math.expm1(-math.sqrt(2) * math.pi / params["period"])), 0
+        return History(_settling_bars(-math.expm1(-math.sqrt(2) * math.pi / params["period"])))
     if method == "butterworth":
         poles = butter(params["order"], params["cutoff"], btype=params["btype"], output="zpk")[1]
         padding = 0
         if centered:
             padding = 1 + (3 * (len(poles) + 1) if params["padlen"] is None else params["padlen"])
-        return max(_settling_bars(1 - float(np.abs(poles).max())), padding), padding
-    if method == "kalman":
-        return _settling_bars(kalman_weight(params)), 0
-    if method == "kalman_robust":  # Off by 1e-4 bar ranges at most in 206 stored windows, compared with 3,200 bars.
-        return _settling_bars(kalman_weight(params)) + USUAL_BARS, 0
-    if method == "kama":
-        return 10 * params["window"], 0
-    if method == "whittaker":
-        # An order-d difference needs d+1 observations.
-        return params["order"], params["order"] + 1
-    if method == "hampel":
-        return params["window"] + USUAL_BARS, 0
-    if method in {"sma", "median", "beta"}:
-        return params["window"] // 2 if centered else params["window"] - 1, 0
+        return History(max(_settling_bars(1 - float(np.abs(poles).max())), padding), padding)
+    if method == "kama":  # It hardly moves while a price goes back and forth, and then forgets nothing.
+        return History(10 * max(params["window"], params["slow"]))
+    if method in {"hp", "whittaker"}:
+        return History(_curve_memory(params), params.get("order", 2) + 1)
     if method == "savgol":
         width = params["window"] | 1
-        return (width - 1, width) if centered else (params["window"], 0)
+        return History(width - 1, width) if centered else History(params["window"])
     if method == "gaussian":
-        return int(params["sigma"] * params["truncate"] + 0.5), 0
+        return History(int(params["sigma"] * params["truncate"] + 0.5))
     if method == "bilateral":
-        return max(1, round(params["sigma_s"] * params["truncate"])) + USUAL_BARS, 0
-    if method in {"stl", "ssa"}:
-        # Aim for two cycles (STL) or a full-width trajectory (SSA). Both
-        # backends need more history than the requested period/window.
-        width = params["period"] if method == "stl" else params["window"]
-        return 2 * width - 1, max(4 if method == "ssa" else 3, width + 1)
-    return 0, 0
+        return History(max(1, round(params["sigma_s"] * params["truncate"])) + USUAL_BARS)
+    return History(params["window"] + (USUAL_BARS if method in {"beta", "hampel"} else 0))

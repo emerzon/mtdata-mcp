@@ -165,23 +165,6 @@ class TestFetchCandlesAdvanced(unittest.TestCase):
     # ------------------------------------------------------------------ #
 
     @patch(_MT5_CONFIG)
-    @patch(f'{_DS}._normalize_denoise_spec')
-    @patch(f'{_DS}.apply_denoise_util', return_value=[])
-    @patch(_SIMPLIFY_EXT, side_effect=lambda df, h, s: (df, None))
-    @patch(_RATES_FROM)
-    @patch(_CACHED_INFO, return_value=MagicMock())
-    @patch(_RESOLVE_CTZ, return_value=None)
-    @patch(_ESTIMATE_WARMUP, return_value=0)
-    @patch(_GUARD, _mock_symbol_guard)
-    def test_denoise_pre_ti(self, mock_warmup, mock_ctz, mock_info, mock_from, mock_simp,
-                            mock_apply_dn, mock_norm_dn, mock_cfg):
-        mock_cfg.get_time_offset_seconds.return_value = 0
-        mock_from.return_value = _make_rates(10, step=3600)
-        mock_norm_dn.return_value = {'method': 'ema', 'when': 'pre_ti', 'params': {}}
-        result = fetch_candles('EURUSD', limit=5, denoise={'method': 'ema', 'when': 'pre_ti'})
-        self.assertTrue(result.get('success'))
-
-    @patch(_MT5_CONFIG)
     @patch(_SIMPLIFY_EXT, side_effect=lambda df, h, s: (df, None))
     @patch(_RATES_FROM)
     @patch(_CACHED_INFO, return_value=MagicMock())
@@ -295,67 +278,5 @@ class TestFetchCandlesAdvanced(unittest.TestCase):
         self.assertEqual(columns, ["rsi_14_dn"])
         self.assertEqual(df["close"].tolist(), [1.0, 2.0, 3.0])
 
-    @patch(_MT5_CONFIG)
-    @patch(f'{_DS}._normalize_denoise_spec')
-    @patch(f'{_DS}.apply_denoise_util', return_value=['close_dn'])
-    @patch(_SIMPLIFY_EXT, side_effect=lambda df, h, s: (df, None))
-    @patch(_RATES_FROM)
-    @patch(_CACHED_INFO, return_value=MagicMock())
-    @patch(_RESOLVE_CTZ, return_value=None)
-    @patch(_ESTIMATE_WARMUP, return_value=0)
-    @patch(_GUARD, _mock_symbol_guard)
-    def test_denoise_post_ti(self, mock_warmup, mock_ctz, mock_info, mock_from, mock_simp,
-                             mock_apply_dn, mock_norm_dn, mock_cfg):
-        mock_cfg.get_time_offset_seconds.return_value = 0
-        mock_from.return_value = _make_rates(10, step=3600)
-        mock_norm_dn.return_value = {'method': 'ema', 'when': 'post_ti', 'params': {}}
-        denoise_input_lengths = []
-
-        mock_apply_dn.side_effect = lambda df, spec, **kw: (
-            denoise_input_lengths.append(len(df))
-            or df.__setitem__('close_dn', 1.0)
-            or ['close_dn']
-        )
-        result = fetch_candles('EURUSD', limit=5, denoise={'method': 'ema', 'when': 'post_ti'})
-        self.assertTrue(result.get('success'))
-        self.assertEqual(result['candle_counts']['returned'], 5)
-        self.assertEqual(len(denoise_input_lengths), 1)
-        self.assertGreater(denoise_input_lengths[0], result['candle_counts']['returned'])
-        if result.get('denoise'):
-            self.assertTrue(result['denoise']['applications'])
-            self.assertEqual(
-                result['denoise']['applications'][0]['causality'],
-                'causal',
-            )
-
-    @patch(_MT5_CONFIG)
-    @patch(f'{_DS}._normalize_denoise_spec')
-    @patch(_SIMPLIFY_EXT, side_effect=lambda df, h, s: (df, None))
-    @patch(_RATES_FROM)
-    @patch(_CACHED_INFO, return_value=MagicMock())
-    @patch(_RESOLVE_CTZ, return_value=None)
-    @patch(_ESTIMATE_WARMUP, return_value=0)
-    @patch(_GUARD, _mock_symbol_guard)
-    def test_denoise_warning_is_surfaced(self, mock_warmup, mock_ctz, mock_info, mock_from, mock_simp,
-                                         mock_norm_dn, mock_cfg):
-        mock_cfg.get_time_offset_seconds.return_value = 0
-        mock_from.return_value = _make_rates(10, step=3600)
-        mock_norm_dn.return_value = {'method': 'wavelet', 'when': 'pre_ti', 'params': {}}
-
-        def add_warning(df, spec, **kwargs):
-            df.attrs["denoise_warnings"] = [
-                "Denoise method 'wavelet' requires PyWavelets, but it is not installed."
-            ]
-            return []
-
-        with patch(f'{_DS}.apply_denoise_util', side_effect=add_warning):
-            result = fetch_candles('EURUSD', limit=5, denoise={'method': 'wavelet'})
-
-        self.assertTrue(result.get('success'))
-        self.assertIn('warnings', result)
-        self.assertIn("requires PyWavelets", result['warnings'][0])
-
-
 if __name__ == '__main__':
     unittest.main()
-

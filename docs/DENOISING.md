@@ -49,26 +49,32 @@ Tip: `GET /api/denoise/methods` (see [WEB_API.md](WEB_API.md)) reports availabil
 
 ## When to Apply: Pre vs Post Indicators
 
-### Pre-Indicator (`when=pre_ti`)
-Add a suffixed denoised price series, then calculate indicators on the smoothed
-values while retaining broker OHLC in the canonical columns. Indicators derived
-from those smoothed inputs use the same suffix (`rsi_14_dn`, for example), so
-they cannot be mistaken for indicators calculated from the raw `close` column.
+### Pre-Indicator (`when=pre_ti`, the default)
+Smooth the prices first, then calculate the indicators from them. The real
+prices stay in their columns. The smoothed close is `close_dn`, and indicators
+of smoothed prices have the same ending (`rsi_14_dn`, for example), so that
+nobody takes them for ordinary ones.
 
 **Use when:** You want smoother inputs for trend estimation.
 
 ```bash
-mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 200 --indicators "rsi(14)" --denoise ema --denoise-params "columns=close,when=pre_ti,alpha=0.2"
+mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 200 --indicators "rsi(14)" --denoise ema --denoise-params "alpha=0.2"
 ```
 
+If an indicator reads more than the close, as `atr` does, all four prices are
+smoothed. A smoothed close trails behind, and between raw highs and lows it would
+make an ATR 40% too large. `denoise_columns` in the answer names what was smoothed.
+
 ### Post-Indicator (`when=post_ti`)
-Calculate indicators on raw data, then smooth the indicator output.
+Calculate indicators from real prices, then smooth the indicators.
 
 **Use when:** You want to keep raw price intact but reduce indicator noise.
 
 ```bash
-mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 200 --indicators "rsi(14)" --denoise ema --denoise-params "columns=rsi_14,when=post_ti,alpha=0.3"
+mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 200 --indicators "rsi(14)" --denoise ema --denoise-params "when=post_ti,alpha=0.3"
 ```
+
+`columns=rsi_14` smooths only this one. Then you can leave `when` out.
 
 ---
 
@@ -201,7 +207,7 @@ Split into components and reconstruct smoother parts.
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `columns` | Which columns to denoise | `close` |
+| `columns` | What to smooth: `close`, `ohlc`, or the name of an indicator column | the close, all four prices if an indicator needs them, or with `post_ti` the indicators |
 | `when` | `pre_ti` or `post_ti` | `pre_ti` |
 | `causality` | `causal` or explicitly opted-in `zero_phase` | `causal` |
 | `keep_original` | Keep original column and add an `_dn` suffix; set `false` to overwrite explicitly | `true` |
@@ -236,6 +242,10 @@ Many filters remember old prices, so their first values depend on where the data
 many earlier bars as each filter needs and leaves them out of the answer. A candle then has the same smoothed price with
 `--limit 20` and `--limit 2000`.
 
+- `emd`, `l1_trend`, `lowpass_fft`, `ssa`, `stl`, `tv`, and the wavelets judge all their bars as a whole, for example by
+  the noise in them. They always get the last 2,000 bars, or more if you ask for more. Beyond that number, the limit
+  matters a little.
+- With `zero_phase`, a candle also depends on the bars after it, so its smoothed price changes when new ones arrive.
 - If a symbol has too few earlier bars, the warning `denoise_warmup_insufficient` says how many are missing.
 
 ---
@@ -265,7 +275,7 @@ mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 500 --denoise hampel
 
 ### Smooth RSI Output
 ```bash
-mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 500 --indicators "rsi(14)" --denoise ema --denoise-params "columns=rsi_14,when=post_ti,alpha=0.3"
+mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 500 --indicators "rsi(14)" --denoise ema --denoise-params "when=post_ti,alpha=0.3"
 ```
 
 ### Kalman Filter
@@ -283,7 +293,7 @@ mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 500 --denoise kalman
 | Spike removal | `--denoise median --denoise-params "window=5"` |
 | Kalman filter | `--denoise kalman` |
 | Overwrite the source column explicitly | `--denoise-params "keep_original=false"` |
-| Post-indicator smoothing | `--denoise-params "when=post_ti"` |
+| Smooth the indicators | `--denoise-params "when=post_ti"` |
 
 ---
 

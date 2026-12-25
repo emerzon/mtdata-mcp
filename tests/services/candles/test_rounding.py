@@ -61,7 +61,7 @@ def test_expensive_symbols_keep_all_digits_of_a_price(market):
     market = market()
     market.load("BTCUSD", "H1", 90)
     rows = market.ask("BTCUSD", limit=200, indicators="supertrend(7,3),donchian,kc,obv,ad", denoise={"method": "sma"})["data"]
-    for name in ("supert_7_3_dn", "dcm_20_20", "kcbe_20_2_dn", "close_dn"):
+    for name in ("supert_7_3_dn", "dcm_20_20_dn", "kcbe_20_2_dn", "close_dn"):
         values = [row[name] for row in rows]
         assert all(value == round(value, 2) for value in values)
         assert any(value != round(value, 1) for value in values)

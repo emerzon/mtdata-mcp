@@ -8,7 +8,7 @@ import warnings
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 from functools import partial
-from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
@@ -72,6 +72,7 @@ from ...utils.indicators import (
     _find_unknown_ta_indicators,
     _parse_ti_specs,
     indicator_engine_provenance,
+    prices_read,
 )
 from ...utils.market_metadata import (
     FRESHNESS_ANCHOR_QUERY_EXPECTED_END,
@@ -1091,57 +1092,49 @@ def _validate_ohlcv_selection(ohlcv: Optional[str]) -> Optional[str]:
     )
 
 
-def _append_denoise_application(
-    denoise_apps: List[Dict[str, Any]],
-    source_spec: Any,
-    *,
-    default_when: str,
-    default_causality: str,
-    default_keep_original: bool,
-    added_columns: List[str],
-    overwritten_columns: List[str],
-    ohlc_geometry_repaired: int = 0,
-) -> None:
-    if not added_columns and not overwritten_columns:
-        return
-    try:
-        denoise_meta = dict(source_spec or {})
-        columns = denoise_meta.get('columns', 'close')
-        keep_original = bool(denoise_meta.get('keep_original', default_keep_original))
-        application = {
-            'method': str(denoise_meta.get('method', 'none')).lower(),
-            'when': str(denoise_meta.get('when', default_when)).lower(),
-            'causality': str(denoise_meta.get('causality', default_causality)),
-            'keep_original': keep_original,
-            'columns': columns,
-            'params': denoise_meta.get('params') or {},
-            'added_columns': added_columns,
-            'overwrote_columns': overwritten_columns,
-        }
-        if ohlc_geometry_repaired > 0:
-            application['ohlc_geometry_repaired'] = int(ohlc_geometry_repaired)
-        denoise_apps.append(application)
-    except Exception:
-        pass
+_BAR_COLUMNS = {
+    "open", "high", "low", "close", "volume", "tick_volume", "real_volume", "spread", "spread_low", "spread_low_points",
+}
 
 
-def _denoise_history_context(
-    denoise: Optional[DenoiseSpec],
-) -> Optional[Dict[str, Any]]:
-    """Say how many bars a filter needs before the first returned candle, and how many at all."""
-    normalized = _normalize_denoise_spec(denoise, default_when="pre_ti")
-    if not normalized:
+def _read_filter(denoise: Optional[DenoiseSpec], ti_spec: Optional[str]) -> Optional[Dict[str, Any]]:
+    """Settle when a filter runs and what it smooths, where the request leaves that open. ``columns`` None stands for
+    the indicators."""
+    spec = _normalize_denoise_spec(denoise, default_when="pre_ti")
+    if not spec or spec["method"] == "none":
         return None
-    method = str(normalized.get("method") or "none").strip().lower()
-    params = dict(normalized.get("params") or {})
+    given = denoise if isinstance(denoise, dict) else {}
+    if given.get("columns") is not None:
+        names = {str(name).lower() for name in spec["columns"]} if isinstance(spec["columns"], list) else set()
+        if ti_spec and given.get("when") is None and not names <= _BAR_COLUMNS:
+            spec["when"] = "post_ti"  # Bars have no such column, but the indicators may.
+    elif spec["when"] == "post_ti":
+        if not ti_spec:
+            raise DenoiseParameterError(
+                spec["method"], "when", "post_ti",
+                "pre_ti. With post_ti it smooths indicators, and none is requested",
+            )
+        spec["columns"] = None
+    elif ti_spec and prices_read(ti_spec) != {"close"}:
+        # An ATR from raw highs and lows around a smoothed close, which trails behind, was 40% too large.
+        spec["columns"] = "ohlc"
+    return spec
+
+
+def _denoise_history_context(spec: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Say how many bars a filter needs before the first returned candle, how many at all, and whether always the same
+    number up to the last one."""
+    if not spec:
+        return None
+    method, params, causality = spec["method"], spec["params"], spec["causality"]
     require_filter_inputs(method, params)
-    causality = str(normalized.get("causality") or "causal").strip().lower()
-    warmup_bars, minimum_bars = filter_history(method, params, causality)
+    history = filter_history(method, params, causality)
     return {
         "method": method,
         "causality": causality,
-        "warmup_bars": min(warmup_bars, MAX_HISTORY_BARS),
-        "minimum_bars": minimum_bars,
+        "warmup_bars": min(history.before, MAX_HISTORY_BARS),
+        "minimum_bars": history.least,
+        **({"window_bars": min(history.window, MAX_HISTORY_BARS)} if history.window else {}),
     }
 
 
@@ -1160,55 +1153,68 @@ def _filter_start_warning(context: Dict[str, Any], bars_before: int) -> Optional
     }
 
 
+def _keep_window(
+    df: pd.DataFrame, page: pd.DataFrame, context: Dict[str, Any], bars_before: int,
+) -> pd.DataFrame:
+    """Keep as many bars as a filter wants that judges them as a whole, or as the page needs with ``bars_before`` it.
+
+    Always the same number up to the last one gives a candle the same smoothed price at every limit.
+    """
+    if "window_bars" not in context or page.empty:
+        return df
+    needed = len(df) - df.index.get_loc(page.index[0]) + bars_before
+    return df.iloc[-max(context["window_bars"], needed):].copy()
+
+
+def _mixed_prices_warning(columns: Sequence[str]) -> Dict[str, Any]:
+    return {
+        "code": "indicator_of_mixed_prices",
+        "scope": "candles",
+        "message": (
+            f"{', '.join(columns)}: calculated from smoothed and raw prices of the same bar, so the values are "
+            "distorted. An atr is too large, for example. Smooth columns=ohlc, or leave columns out."
+        ),
+    }
+
+
 def _apply_stage_denoise(
     df: pd.DataFrame,
     headers: List[str],
-    denoise: Optional[DenoiseSpec],
+    spec: Optional[Dict[str, Any]],
     denoise_apps: List[Dict[str, Any]],
     *,
     when: str,
-    require_explicit_when: bool = False,
+    ti_cols: Sequence[str] = (),
+    named: bool = True,
 ) -> None:
-    if not denoise:
+    """Run the filter if this is its stage. Unless the request ``named`` the columns, only the smoothed close is shown."""
+    if not spec or spec["when"] != when:
         return
-    if require_explicit_when and not (
-        isinstance(denoise, dict) and denoise.get("when") not in (None, "")
-    ):
-        return
-
-    normalized = _normalize_denoise_spec(denoise, default_when=when)
-    if not normalized or str(normalized.get("when", when)).lower() != when:
-        return
-    added_columns = apply_denoise_util(df, normalized)
-    last_application = df.attrs.get("denoise_last_application")
-    overwritten_columns = (
-        list(last_application.get("overwrote_columns") or [])
-        if isinstance(last_application, dict)
-        else []
-    )
-    ohlc_geometry_repaired = (
-        int(last_application.get("ohlc_geometry_repaired") or 0)
-        if isinstance(last_application, dict)
-        else 0
-    )
-    _extend_unique_headers(headers, added_columns)
-    _append_denoise_application(
-        denoise_apps,
-        normalized,
-        default_when=when,
-        default_causality="causal",
-        default_keep_original=True,
-        added_columns=added_columns,
-        overwritten_columns=overwritten_columns,
-        ohlc_geometry_repaired=ohlc_geometry_repaired,
-    )
+    if spec["columns"] is None:
+        spec = {**spec, "columns": [
+            name for name in ti_cols
+            if pd.api.types.is_numeric_dtype(df[name]) and not pd.api.types.is_bool_dtype(df[name])
+            # One leg of supertrend is empty at any time, and lines through its gaps mean nothing.
+            and df[name].loc[df[name].first_valid_index():].notna().all()
+        ]}
+    added = apply_denoise_util(df, spec)
+    done = df.attrs.get("denoise_last_application") or {}
+    overwritten = list(done.get("overwrote_columns") or [])
+    shown = added if named or when == "post_ti" else [name for name in added if name == f"close{spec['suffix']}"]
+    _extend_unique_headers(headers, shown)
+    if added or overwritten:
+        application = {key: spec[key] for key in ("method", "when", "causality", "keep_original", "columns", "params")}
+        application.update(added_columns=added, overwrote_columns=overwritten)
+        if done.get("ohlc_geometry_repaired"):
+            application["ohlc_geometry_repaired"] = done["ohlc_geometry_repaired"]
+        denoise_apps.append(application)
 
 
 def _apply_indicator_stage(
     df: pd.DataFrame,
     headers: List[str],
     ti_spec: Optional[str],
-    denoise: Optional[DenoiseSpec],
+    spec: Optional[Dict[str, Any]],
 ) -> List[str]:
     ti_cols: List[str] = []
     if not ti_spec:
@@ -1218,9 +1224,8 @@ def _apply_indicator_stage(
 
     # A suffix alone is not evidence that this stage created a column.
     # The pre-TI application records its outputs only after a successful run.
-    spec = _normalize_denoise_spec(denoise, default_when="pre_ti")
     application = df.attrs.get("denoise_last_application") or {}
-    pre_ti = spec and spec["method"] != "none" and spec["when"] == "pre_ti"
+    pre_ti = spec and spec["when"] == "pre_ti"
     added = set(application.get("added_columns", ())) if pre_ti else set()
     overwritten = set(application.get("overwrote_columns", ())) if pre_ti else set()
     suffix = str((spec or {}).get("suffix") or "_dn")
@@ -1262,6 +1267,11 @@ def _apply_indicator_stage(
         if filtered.intersection(inputs.get(column, filtered))
     }
     df.attrs["indicator_inputs_denoised"] = bool(affected)
+    prices = {"open", "high", "low", "close"}
+    mixed = {
+        display for column, display in zip(ti_cols, display_names)
+        if prices & filtered & set(inputs.get(column, ())) and prices & set(inputs.get(column, ())) - filtered
+    }
     ti_cols = display_names
     if denoised_sources and affected:
         rename_map: Dict[str, str] = {}
@@ -1282,6 +1292,7 @@ def _apply_indicator_stage(
                 renamed_columns.append(column)
         df.columns = [rename_map.get(column, column) for column in df.columns]
         ti_cols = renamed_columns
+    df.attrs["indicators_of_mixed_prices"] = [new for old, new in zip(display_names, ti_cols) if old in mixed]
     for attribute in ("rsi_scales", "indicator_backends"):
         metadata = df.attrs.get(attribute)
         if metadata:
@@ -1808,30 +1819,6 @@ def fetch_candles(  # noqa: C901
     ti_spec = None
     rate_fetch_diagnostics: Dict[str, Any] = {}
     try:
-        denoise_history_context = None
-        if denoise:
-            try:
-                denoise_history_context = _denoise_history_context(denoise)
-            except DenoiseCausalityError as exc:
-                return {
-                    "success": False,
-                    "error_code": "denoise_non_causal_requires_opt_in",
-                    "error": (
-                        f"Denoise method '{exc.method}' requires explicit zero-phase "
-                        "opt-in because it uses future bars."
-                    ),
-                    "operation": "data_fetch_candles",
-                    "remediation": (
-                        "Set denoise causality to zero_phase only for retrospective "
-                        "analysis (CLI: --denoise-params causality=zero_phase). "
-                        "Do not use zero-phase output for live signals or forward tests."
-                    ),
-                    "details": {
-                        "method": exc.method,
-                        "required_causality": "zero_phase",
-                        "uses_future_bars": True,
-                    },
-                }
         query_started_at = time.perf_counter()
         # Backward/compat mappings to internal variable names used in implementation
         try:
@@ -1851,6 +1838,68 @@ def fetch_candles(  # noqa: C901
         if ohlcv_error is not None:
             return {"error": ohlcv_error}
         
+        try:
+            ti_spec = _normalize_indicator_spec(ti)
+        except ValueError as exc:
+            return _indicator_validation_error(str(exc), received=ti)
+        indicator_syntax_error = _indicator_param_syntax_error(ti_spec)
+        if indicator_syntax_error:
+            return _indicator_validation_error(
+                indicator_syntax_error,
+                received=ti,
+            )
+        # Determine warmup bars if technical indicators requested
+        unknown_indicators = _find_unknown_ta_indicators(ti_spec or "")
+        if unknown_indicators:
+            return build_error_payload(
+                (
+                    "Unknown indicator(s): "
+                    + ", ".join(unknown_indicators)
+                    + ". Parameters use name(params) syntax, e.g. rsi(14) or "
+                    "macd(12,26,9); use indicators_list to view valid indicator names."
+                ),
+                code="indicator_not_found",
+                operation="data_fetch_candles",
+                remediation=(
+                    "Use indicators_list to inspect canonical names, then retry "
+                    "--indicators with name(params) syntax."
+                ),
+                related_tools=["indicators_list"],
+                valid_values={"catalog": "indicators_list"},
+                example="rsi(14)",
+                details={"unknown_indicators": unknown_indicators},
+            )
+        indicator_warmup_bars = _estimate_warmup_bars(ti_spec)
+        if ti_spec and any(name == "vwap" for name, _, _ in _parse_ti_specs(ti_spec)):
+            # A broker-local day may gain an hour at the DST transition.
+            # Even a one-row M1 display needs the entire session prefix.
+            bar_seconds = TIMEFRAME_SECONDS.get(timeframe)
+            if bar_seconds and bar_seconds < 86400:
+                indicator_warmup_bars = max(indicator_warmup_bars, math.ceil(25 * 3600 / bar_seconds))
+        columns_named = isinstance(denoise, dict) and denoise.get("columns") is not None
+        try:
+            filter_spec = _read_filter(denoise, ti_spec)
+            denoise_history_context = _denoise_history_context(filter_spec)
+        except DenoiseCausalityError as exc:
+            return {
+                "success": False,
+                "error_code": "denoise_non_causal_requires_opt_in",
+                "error": (
+                    f"Denoise method '{exc.method}' requires explicit zero-phase "
+                    "opt-in because it uses future bars."
+                ),
+                "operation": "data_fetch_candles",
+                "remediation": (
+                    "Set denoise causality to zero_phase only for retrospective "
+                    "analysis (CLI: --denoise-params causality=zero_phase). "
+                    "Do not use zero-phase output for live signals or forward tests."
+                ),
+                "details": {
+                    "method": exc.method,
+                    "required_causality": "zero_phase",
+                    "uses_future_bars": True,
+                },
+            }
         # Ensure symbol is ready; remember original visibility to restore later
         symbol = resolve_broker_symbol_name(symbol)
         _info_before = get_symbol_info_cached(symbol)
@@ -1862,45 +1911,9 @@ def fetch_candles(  # noqa: C901
             price_point = _symbol_price_point(_info, _info_before)
             price_basis = _symbol_candle_price_basis(_info, _info_before)
 
-            try:
-                ti_spec = _normalize_indicator_spec(ti)
-            except ValueError as exc:
-                return _indicator_validation_error(str(exc), received=ti)
-            indicator_syntax_error = _indicator_param_syntax_error(ti_spec)
-            if indicator_syntax_error:
-                return _indicator_validation_error(
-                    indicator_syntax_error,
-                    received=ti,
-                )
-            # Determine warmup bars if technical indicators requested
-            unknown_indicators = _find_unknown_ta_indicators(ti_spec or "")
-            if unknown_indicators:
-                return build_error_payload(
-                    (
-                        "Unknown indicator(s): "
-                        + ", ".join(unknown_indicators)
-                        + ". Parameters use name(params) syntax, e.g. rsi(14) or "
-                        "macd(12,26,9); use indicators_list to view valid indicator names."
-                    ),
-                    code="indicator_not_found",
-                    operation="data_fetch_candles",
-                    remediation=(
-                        "Use indicators_list to inspect canonical names, then retry "
-                        "--indicators with name(params) syntax."
-                    ),
-                    related_tools=["indicators_list"],
-                    valid_values={"catalog": "indicators_list"},
-                    example="rsi(14)",
-                    details={"unknown_indicators": unknown_indicators},
-                )
-            indicator_warmup_bars = _estimate_warmup_bars(ti_spec)
-            if ti_spec and any(name == "vwap" for name, _, _ in _parse_ti_specs(ti_spec)):
-                # A broker-local day may gain an hour at the DST transition.
-                # Even a one-row M1 display needs the entire session prefix.
-                bar_seconds = TIMEFRAME_SECONDS.get(timeframe)
-                if bar_seconds and bar_seconds < 86400:
-                    indicator_warmup_bars = max(indicator_warmup_bars, math.ceil(25 * 3600 / bar_seconds))
-            denoise_warmup_bars = denoise_history_context["warmup_bars"] if denoise_history_context else 0
+            denoise_warmup_bars = 0
+            if denoise_history_context:
+                denoise_warmup_bars = denoise_history_context.get("window_bars", denoise_history_context["warmup_bars"])
             # Each stage needs usable values from its predecessor. In
             # particular, post-TI smoothing cannot count indicator NaNs as
             # part of its history, and pre-TI windows need their own seed.
@@ -2024,40 +2037,26 @@ def fetch_candles(  # noqa: C901
                     f"{minimum_denoise_bars} bars are available, or omit --denoise."
                 ),
             }
-        _apply_stage_denoise(df, headers, denoise, denoise_apps, when="pre_ti")
-        denoise_warnings.extend(consume_denoise_warnings(df))
+        page = partial(
+            _trim_df_to_target, start_datetime=start_datetime, end_datetime=end_datetime, candles=candles,
+            timeframe=timeframe, range_selection=range_selection, include_forming=include_forming,
+        )
+        # Both stages need the bars before the first candle of the answer, so these go last.
+        if filter_spec and filter_spec["when"] == "pre_ti":
+            df = _keep_window(df, page(df, copy_rows=False), denoise_history_context, indicator_warmup_bars)
+            _apply_stage_denoise(df, headers, filter_spec, denoise_apps, when="pre_ti", named=columns_named)
         try:
-            ti_cols = _apply_indicator_stage(df, headers, ti_spec, denoise)
+            ti_cols = _apply_indicator_stage(df, headers, ti_spec, filter_spec)
         except ValueError as exc:
             return _indicator_validation_error(str(exc), received=ti_spec)
+        if mixed := df.attrs.get("indicators_of_mixed_prices"):
+            ti_warnings.append(_mixed_prices_warning(mixed))
+        if filter_spec and filter_spec["when"] == "post_ti":
+            df = _keep_window(df, page(df, copy_rows=False), denoise_history_context, 0)
+            _apply_stage_denoise(df, headers, filter_spec, denoise_apps, when="post_ti", ti_cols=ti_cols)
         denoise_warnings.extend(consume_denoise_warnings(df))
-
-        # Post-indicator filters need the fetched warmup rows just as the
-        # indicators do.  Apply them before selecting the requested target
-        # window so their initial state is not anchored at the first returned
-        # candle.
-        _apply_stage_denoise(
-            df,
-            headers,
-            denoise,
-            denoise_apps,
-            when="post_ti",
-            require_explicit_when=True,
-        )
-        denoise_warnings.extend(consume_denoise_warnings(df))
-
-        # Filter out warmup region to return the intended target window only
         loaded_epochs = df["__epoch"]
-        df = _trim_df_to_target(
-            df,
-            start_datetime,
-            end_datetime,
-            candles,
-            copy_rows=True,
-            timeframe=timeframe,
-            range_selection=range_selection,
-            include_forming=include_forming,
-        )
+        df = page(df)
         rows_after_target_trim = int(len(df))
         page_opens = df["__epoch"].iloc[[0, -1]].tolist() if len(df) else None
         if missing_values := _missing_values_warning(df, ti_cols):
@@ -2148,7 +2147,7 @@ def fetch_candles(  # noqa: C901
         ti_added_cols = [str(c) for c in ti_cols if isinstance(c, str)]
         smoothed = [column for application in denoise_apps for column in application["added_columns"]]
         added_prices, measures = _split_added_columns(
-            [*ti_added_cols, *smoothed], str((denoise or {}).get("suffix") or "_dn"),
+            [*ti_added_cols, *smoothed], filter_spec["suffix"] if filter_spec else "_dn",
         )
         payload = _candle_table_from_frame(
             df,
@@ -2455,7 +2454,7 @@ def fetch_candles(  # noqa: C901
                     if indicator_inputs_denoised
                     else "raw_ohlcv"
                 )
-                suffix = str((denoise or {}).get("suffix") or "_dn")
+                suffix = filter_spec["suffix"] if filter_spec else "_dn"
                 if indicator_inputs_denoised and any(str(column).endswith(suffix) for column in ti_cols):
                     payload["indicator_column_suffix"] = suffix
             if "post_ti" in denoise_stages:
@@ -2517,8 +2516,8 @@ def fetch_candles(  # noqa: C901
             "error": str(exc),
             "operation": "data_fetch_candles",
             "remediation": (
-                "Use lowercase indicator column names from the candle "
-                "response or indicators_describe, for example rsi_14."
+                "Name columns of the answer, such as close or rsi_14. Indicators can be smoothed "
+                "with when=post_ti only, which is the default for their columns."
             ),
             "details": {
                 "missing_columns": list(exc.columns),

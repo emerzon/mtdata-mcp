@@ -118,7 +118,7 @@ def test_historical_filter_keeps_warmup_but_cannot_read_past_the_last_requested_
     rates["close"][11:] = rates["high"][11:] = 1e7
     result, _ = _fetch(
         rates, limit=5, **bounds,
-        denoise={"method": "sma", "when": stage, "window": 3, "causality": "zero_phase"},
+        denoise={"method": "sma", "when": stage, "window": 3, "causality": "zero_phase", "columns": "close"},
     )
     assert result["success"], result
     assert [row["time"] for row in result["data"]] == list(rates["time"][6:11])
@@ -213,10 +213,10 @@ def test_requested_talib_backend_is_required_and_reported(monkeypatch):
 def test_preexisting_suffixed_close_cannot_supply_an_indicator(denoise):
     frame = pd.DataFrame.from_records(_history(12))
     frame["close_dn"] = 5000.
-    applications = []
-    candles._apply_stage_denoise(frame, [], denoise, applications, when="pre_ti")
+    spec = candles._read_filter(denoise, "sma(3)")
+    candles._apply_stage_denoise(frame, [], spec, [], when="pre_ti")
     expected = frame.close.rolling(3).mean()
-    columns = candles._apply_indicator_stage(frame, [], "sma(3)", denoise)
+    columns = candles._apply_indicator_stage(frame, [], "sma(3)", spec)
     np.testing.assert_allclose(frame[columns[0]], expected, equal_nan=True)
     assert frame.close_dn.eq(5000).all()
 

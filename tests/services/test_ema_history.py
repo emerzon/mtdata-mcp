@@ -12,7 +12,7 @@ from mtdata.utils.denoise.filters.moving_average import ema_alpha
 
 @pytest.mark.parametrize("params", [{"span": 10}, {"alpha": 0.3}, {"alpha": 1.0}])
 def test_ema_settling_history_is_independent_of_display_length(params):
-    context = candles._denoise_history_context({"method": "ema", "params": params})
+    context = candles._denoise_history_context(candles._read_filter({"method": "ema", "params": params}, None))
     warmup = context["warmup_bars"]
     close = 100 + np.sin(np.arange(1000) / 4) + np.arange(1000) * 0.03
     values = []

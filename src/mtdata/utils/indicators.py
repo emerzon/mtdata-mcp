@@ -557,6 +557,18 @@ def _resolve_indicator_series_inputs(
     return resolved
 
 
+def prices_read(ti_spec: str) -> set[str]:
+    """Which of open, high, low and close the requested indicators read."""
+    read: set[str] = set()
+    for name, args, kwargs in _parse_ti_specs(ti_spec):
+        if name == "vwap":
+            read |= {"high", "low", "close"}
+        else:
+            _func, params, _explicit = _prepare_ta_indicator_parameters(name, args, kwargs)
+            read |= {series.removesuffix("_") for series in _series_read(params)}
+    return read - {"volume"}
+
+
 def _broker_session_vwap(
     df: pd.DataFrame,
     *,

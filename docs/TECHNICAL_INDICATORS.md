@@ -186,12 +186,12 @@ Smooth noisy indicator outputs to reduce false signals:
 
 **Smooth RSI after calculation:**
 ```powershell
-mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 200 --indicators "rsi(14)" --denoise ema --denoise-params "columns=rsi_14,when=post_ti,alpha=0.3"
+mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 200 --indicators "rsi(14)" --denoise ema --denoise-params "when=post_ti,alpha=0.3"
 ```
 
 **Smooth price before calculating indicators:**
 ```powershell
-mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 200 --indicators "rsi(14)" --denoise ema --denoise-params "columns=close,when=pre_ti,alpha=0.2"
+mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 200 --indicators "rsi(14)" --denoise ema --denoise-params "alpha=0.2"
 ```
 
 See [DENOISING.md](DENOISING.md) for more options.
