@@ -320,6 +320,25 @@ def test_portfolio_isolates_unusable_return_histories(portfolio, monkeypatch, pa
         assert failures[0]["returns_available"] == 99
 
 
+@pytest.mark.parametrize("partial", [False, True])
+def test_a_symbol_that_trades_no_more_does_not_take_the_others_back_to_its_last_day(portfolio, monkeypatch, partial):
+    original = portfolio_risk._rates
+    portfolio.positions_get = lambda: [{"symbol": symbol, "type": 0, "volume": 1} for symbol in ("A", "HALTED")]
+
+    def history(gateway, symbol, timeframe, count):
+        bars = original(gateway, symbol, timeframe, 500)
+        return bars.iloc[:-150] if symbol == "HALTED" else bars
+
+    monkeypatch.setattr(portfolio_risk, "_rates", history)
+    result = portfolio_risk.decompose_portfolio_risk(PortfolioRiskDecomposeRequest(allow_partial=partial), portfolio)
+    assert result["success"] is partial
+    failure, = result["data_quality"]["history_failures"] if partial else result["failures"]
+    assert failure["symbol"] == "HALTED" and failure["last_bar_closed"].startswith("2023-11-29")
+    if partial:
+        assert result["data_quality"]["symbols_modeled"] == ["A"]
+        assert result["model_context"]["aligned_returns"] == 499
+
+
 def test_symbols_are_compared_over_the_same_time_when_one_did_not_trade(portfolio, monkeypatch):
     original = portfolio_risk._rates
     portfolio.positions_get = lambda: [{"symbol": symbol, "type": 0, "volume": 1} for symbol in ("A", "B")]

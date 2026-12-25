@@ -24,7 +24,7 @@ from ..utils.quote import (
     tick_epoch,
     tick_value,
 )
-from ..utils.time import format_epoch_utc
+from ..utils.time import bar_close_epoch, format_epoch_utc
 from .engine_common import (
     _mapping,
     _rates,
@@ -37,6 +37,7 @@ from .return_scenarios import (
     filter_history,
     history_warnings,
     shared_returns,
+    stopped_trading,
     value_changes,
     window_returns,
 )
@@ -600,11 +601,20 @@ def decompose_portfolio_risk(  # noqa: C901
                 "returns_required": _MIN_RETURNS,
                 "reason": "insufficient completed return history",
             })
+    for symbol, opened in (stopped_trading(histories) if histories else {}).items():
+        del histories[symbol]
+        history_failures.append({
+            "symbol": symbol,
+            "stage": "return_history",
+            "last_bar_closed": format_epoch_utc(bar_close_epoch(opened, request.timeframe)),
+            "reason": "no bars since then, for longer than in any pause before, so it seems to trade no more",
+        })
     if history_failures and not request.allow_partial:
         return _portfolio_error(
             "One or more material positions lacked sufficient return history.",
             "portfolio_pricing_incomplete",
             failures=history_failures,
+            remediation="Set allow_partial=true to leave these positions out.",
         )
     if not histories:
         return _portfolio_error(

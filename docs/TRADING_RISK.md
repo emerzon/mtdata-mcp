@@ -196,6 +196,12 @@ included symbol must have usable history. The tool returns
 `portfolio_var_incomplete` instead of silently calculating a smaller portfolio
 when any position lacks valuation inputs or any symbol history is unavailable.
 
+One exception: a symbol that seems to trade no more, such as a halted stock or an
+expired contract. Its last bar is more than five days older than those of your other
+symbols, and older than after any pause before. It would take the volatility of the
+whole portfolio back to that day, so it is left out. `omitted_symbols` and the first
+warning name it: what it can lose is not in the figures.
+
 ### Choosing a method
 
 - **`filtered_historical`** is the default. Markets alternate between calm and

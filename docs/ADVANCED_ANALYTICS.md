@@ -245,7 +245,8 @@ mtdata-cli portfolio_risk_decompose --timeframe H1 --horizon-bars 1,5 --confiden
 The default fails closed if a material position cannot be priced safely. Use
 `--allow-partial true` only when an explicitly partial portfolio result is
 acceptable. Fail-closed coverage includes both live sensitivity pricing and
-the completed return history required by the scenario model. Partial results
+the completed return history required by the scenario model, which a symbol
+without bars for weeks no longer has. Partial results
 set `partial_failure=true` and list omissions in `data_quality`. A missing
 margin estimate is `null`; a reported zero is a broker observation.
 

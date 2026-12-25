@@ -44,7 +44,7 @@ from mtdata.utils.barriers import normalize_trade_direction
 from mtdata.utils.coercion import exact_integer
 from mtdata.utils.mt5 import MT5ConnectionError
 from mtdata.utils.quote import positive_quote_value, resolve_quote_tick, tick_value
-from mtdata.utils.time import format_epoch_utc
+from mtdata.utils.time import bar_close_epoch, format_epoch_utc
 
 from ....utils.mt5 import broker_now_epoch
 
@@ -850,6 +850,7 @@ def _shape_trade_var_cvar_payload(
             "message",
             "scope",
             "symbol",
+            "omitted_symbols",
             "portfolio_hint",
             "mark_usability_status",
             "unusable_marks",
@@ -3576,6 +3577,7 @@ def run_trade_var_cvar_calculate(  # noqa: C901
         filter_history,
         history_warnings,
         shared_returns,
+        stopped_trading,
         value_changes,
         window_returns,
     )
@@ -3972,6 +3974,19 @@ def run_trade_var_cvar_calculate(  # noqa: C901
             }
         )
 
+    var_warnings: List[str] = []
+    stopped = stopped_trading(histories)
+    for symbol, opened in stopped.items():
+        del histories[symbol]
+        worth = symbol_exposures.pop(symbol)["gross_notional"]
+        since = format_epoch_utc(bar_close_epoch(opened, timeframe_value))
+        var_warnings.append(
+            f"{symbol} has had no {timeframe_value} bar since {str(since)[:10]} and is left out. What its position worth "
+            f"{worth:,.0f} {currency or ''} can lose is not in these figures.".replace("  ", " ")
+        )
+    position_exposures = [row for row in position_exposures if row["symbol"] not in stopped]
+    positions = [position for position in positions if position.symbol not in stopped]
+
     histories = cover_same_period(histories, lookback, bar_seconds, load_history)
     returns_available = shared_returns(histories)
     aligned_returns = returns_available.tail(lookback - 1)
@@ -4024,7 +4039,6 @@ def run_trade_var_cvar_calculate(  # noqa: C901
             }
         )
 
-    var_warnings: List[str] = []
     try:
         var_value, cvar_value, threshold = _calculate_var_cvar_from_pnl(
             pnl_values, warnings_out=var_warnings,
@@ -4189,6 +4203,8 @@ def run_trade_var_cvar_calculate(  # noqa: C901
         "positions": position_exposures,
         "worst_observations": worst_observations,
     }
+    if stopped:
+        result["omitted_symbols"] = sorted(stopped)
     if var_warnings:
         result["warnings"] = var_warnings
     if request.symbol:

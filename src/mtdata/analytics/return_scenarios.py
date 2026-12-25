@@ -38,6 +38,18 @@ def default_lookback(seconds: int) -> int:
     return min(MAX_LOOKBACK, max(2_000, 8 * 7 * 86_400 // seconds))
 
 
+def stopped_trading(histories: Mapping[str, pd.DataFrame]) -> dict[str, float]:
+    """Symbols that seem to trade no more, and when their last bar opened.
+
+    They are behind the others by more than five days, and by more than any pause in their own history. Only bars that
+    all symbols share are used, so a halted stock would take the volatility of all others back to its last day.
+    """
+    last = {symbol: float(bars["time"].iloc[-1]) for symbol, bars in histories.items()}
+    pauses = {symbol: float(np.diff(bars["time"]).max(initial=0)) for symbol, bars in histories.items()}
+    newest = max(last.values())
+    return {symbol: end for symbol, end in last.items() if newest - end > max(5 * 86_400, pauses[symbol])}
+
+
 def cover_same_period(
     histories: Mapping[str, pd.DataFrame],
     count: int,
