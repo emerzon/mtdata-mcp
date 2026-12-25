@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import time
 import warnings
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -62,9 +63,14 @@ def _open_market_session(monkeypatch):
 
 
 def _now() -> int:
-    import time
-
     return int(time.time())
+
+
+@pytest.fixture(autouse=True)
+def _same_second_for_a_whole_test(monkeypatch):
+    """Bars that end a second later than those of the other symbols are not compared with them."""
+    moment = _now()
+    monkeypatch.setitem(globals(), "_now", lambda: moment)
 
 
 def _ticks(count: int = 200, *, start: int | None = None, real_volume: bool = False):
