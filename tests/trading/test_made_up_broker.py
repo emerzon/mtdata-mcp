@@ -123,6 +123,16 @@ def test_replies_are_those_of_the_real_broker(broker, name):
     assert reply.request_id == (2 if seconds else 0)  # The waiting order of the fixture was the first one.
 
 
+@pytest.mark.parametrize("request_, happens, code", [
+    (deal(SELL, 0.3, position=HELD), is_stopped, 10036), (levels(1.08), is_stopped, 10036), (change(1.08), is_filled, 10013),
+])
+def test_a_stop_or_a_fill_can_overtake_a_request(broker, request_, happens, code):
+    """The server needs 0.25 s to carry out what it has accepted. One 10036 of the real broker came in that time."""
+    broker.takes_time = True
+    broker.later(0.2, lambda: happens(0.0)(broker))
+    assert broker.order_send(request_).retcode == code and len(broker.deals) == 1
+
+
 @pytest.mark.parametrize("wrong, name", [
     ({"comment": "x" * 30}, "comment"), ({"comment": EMOJI * 15}, "comment"), ({"comment": None}, "comment"),
     ({"comment": 5}, "comment"), ({"price": 1}, "price"),

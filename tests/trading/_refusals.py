@@ -30,19 +30,8 @@ class Refusals(Terminal):
 
     def _refusal(self, request: dict, *, at_server: bool) -> int:
         """The code with which the terminal refuses a request at once, or the server when it gets there, or 0."""
-        action, row = request["action"], None
-        for name, kind in (("position", "positions"), ("position_by", "positions"), ("order", "orders")):
-            if name not in request:
-                continue
-            if at_server and request[name] in {ticket for _at, ticket, _change in self._plans}:
-                return self.TRADE_RETCODE_FROZEN
-            rows = getattr(self, kind) if at_server else self._listed(kind)
-            row = next((row for row in rows if row.ticket == request[name]), None)
-            if row is None and at_server and kind == "positions":
-                return self.TRADE_RETCODE_POSITION_CLOSED
-            if row is None or kind == "orders" and row.type in (BUY, SELL):
-                return self.TRADE_RETCODE_INVALID
-        if at_server and (code := self.refuses(request)):
+        action, (code, row) = request["action"], self._named(request, at_server=at_server)
+        if code or at_server and (code := self.refuses(request)):
             return code
         if at_server and action == self.TRADE_ACTION_DEAL and not self.market_open:
             return self.TRADE_RETCODE_MARKET_CLOSED
@@ -52,6 +41,22 @@ class Refusals(Terminal):
         if code := self._broken_rule(request, row, info):
             return code
         return self.TRADE_RETCODE_INVALID_EXPIRATION if at_server and self._wrong_end(request, row, info) else 0
+
+    def _named(self, request: dict, *, at_server: bool) -> tuple[int, Any]:
+        """The position or waiting order that a request is about. A code says that it is gone, or being carried out."""
+        row = None
+        for name, kind in (("position", "positions"), ("position_by", "positions"), ("order", "orders")):
+            if name not in request:
+                continue
+            if at_server and request[name] in {ticket for _at, ticket, _change in self._plans}:
+                return self.TRADE_RETCODE_FROZEN, None
+            rows = getattr(self, kind) if at_server else self._listed(kind)
+            row = next((row for row in rows if row.ticket == request[name]), None)
+            if row is None and at_server and kind == "positions":
+                return self.TRADE_RETCODE_POSITION_CLOSED, None
+            if row is None or kind == "orders" and row.type in (BUY, SELL):
+                return self.TRADE_RETCODE_INVALID, None
+        return 0, row
 
     def _broken_rule(self, request: dict, row: Any, info: Any) -> int:
         """What settings, quote or margin forbid. ``row`` is the position or waiting order that is meant."""

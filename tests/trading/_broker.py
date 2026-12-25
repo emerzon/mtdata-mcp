@@ -302,6 +302,8 @@ class Broker(Refusals):
         action, done = request["action"], retcode or self.TRADE_RETCODE_DONE
         if action != self.TRADE_ACTION_REMOVE:
             self._spend(0.25)
+            if overtaken := self._named(request, at_server=True)[0]:  # A stop or a fill was faster.
+                return self.reply(overtaken, request)
         if self.lag:
             lists = {name: list(getattr(self, name)) for name in ("positions", "orders", "deals", "old_orders")}
             self._shown.append((self.now + self.lag, lists))
