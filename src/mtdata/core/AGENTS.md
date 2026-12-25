@@ -17,7 +17,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `trading/` | — | Trading tool entry points |
 | `patterns.py` | 134 | Pattern detection tools |
 | `regime/` | — | Regime detection: `api.py` (MCP entry), `detect.py` (method bodies), `ensemble.py`, `summarize.py`, `payload.py`, `smoothing.py` |
-| `temporal.py` | 1910 | Compares hours, sessions, weekdays and months. The statistics are in `analytics/time_groups.py` |
+| `temporal.py` | 483 | Compares hours, sessions, weekdays and months. The statistics are in `analytics/time_groups.py` |
 | `causal/` | — | Causal analysis tools (discover, correlation, cross, cointegration) |
 | `calendar.py` | — | Provider-agnostic economic/earnings calendar |
 | `equity_profile.py` | — | US-issuer dossier |
@@ -30,7 +30,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `market_status.py` | — | Market/session status tools |
 | `options.py`, `options_use_cases.py` | — | Options tools and checks of their input; which contracts to show and how good the quotes are |
 | `symbols/` | — | Symbol listing/search/scan tools; `analytics/market_scan.py` reads and ranks the symbols |
-| `labels.py` | 1438 | What came first after each past bar. The trades are in `analytics/barrier_labels.py` |
+| `labels.py` | 334 | What came first after each past bar. The trades are in `analytics/barrier_labels.py` |
 | `pivot.py` | 655 | Pivot, support/resistance and confluence tools |
 | `volume_profile.py` | — | Volume profile tools |
 | `level_inputs.py` | — | What the level tools share: live price, bars, checks and errors |
