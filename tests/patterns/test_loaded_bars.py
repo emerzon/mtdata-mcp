@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from mtdata.bootstrap.settings import mt5_config
 from mtdata.core._mcp_tools import shape_public_tool_output
 from tests._terminal import HOUR
 
@@ -137,6 +138,19 @@ def test_only_closed_bars_are_searched(market, mode):
     assert market.detect(mode=mode, timeframe="H1")["last_bar"] == "2026-12-22T14:00Z"
     for end, last in (("2026-12-15T12:30Z", "2026-12-15T11:00Z"), ("2026-12-15T13:00Z", "2026-12-15T12:00Z")):
         assert market.detect(mode=mode, timeframe="H1", end=end)["last_bar"] == last
+
+
+@pytest.mark.parametrize("period", [
+    {"start": "2026-11-02"}, {"start": "2026-11-02", "lookback": 5}, {"end": "2026-11-20"}, {"end": "2026-11-20", "start": "2026-11-02"},
+])
+def test_a_date_on_daily_bars_needs_the_clock_of_the_broker(market, monkeypatch, period):
+    """The days of the broker begin at other times. Some of these errors advised to write the date as it was written."""
+    market = market("2026-12-22 15:30:20", ("D1", 900))
+    monkeypatch.setattr(mt5_config, "server_tz_name", None)
+    answer = market.detect(timeframe="D1", **period)
+
+    assert "Set MT5_SERVER_TZ" in answer["error"] and answer["error_code"] == "history_unavailable"
+    assert answer["remediation"].startswith("Fix the cause named in the error.")
 
 
 def test_a_symbol_may_be_written_as_in_the_newspaper(market):

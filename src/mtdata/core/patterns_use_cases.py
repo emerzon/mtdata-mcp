@@ -114,7 +114,7 @@ def _candlestick_names(request: PatternsDetectRequest) -> Tuple[List[str], List[
 def _moment(text: str, timeframe: str, *, is_end: bool = False) -> datetime:
     moment, problem = _parse_fetch_datetime_arg(text, end_bound=is_end, timeframe=timeframe)
     if moment is None:
-        raise PatternsError(problem or f"Invalid time: {text}.", code="invalid_datetime")
+        raise RuntimeError(problem)
     return moment
 
 
