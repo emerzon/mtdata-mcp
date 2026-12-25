@@ -7,6 +7,7 @@ import pytest
 
 import mtdata.forecast.capabilities as caps
 from mtdata.forecast.exceptions import ForecastError
+from mtdata.forecast.methods import sktime
 
 
 def test_registered_capabilities_expose_standardized_adapter_metadata():
@@ -47,12 +48,8 @@ def test_library_capabilities_use_standardized_schema_for_dynamic_models(monkeyp
     assert "forecast_volatility_estimate" in stats_caps[0]["notes"]
     assert "get their range from recent volatility" in stats_caps[0]["notes"]
 
-    sktime_caps = caps.get_library_capabilities(
-        "sktime",
-        discover_sktime_forecasters=lambda: {
-            "thetaforecaster": ("ThetaForecaster", "sktime.forecasting.theta.ThetaForecaster"),
-        },
-    )
+    monkeypatch.setattr(sktime, "FORECASTERS", {"ThetaForecaster": "sktime.forecasting.theta.ThetaForecaster"})
+    sktime_caps = caps.get_library_capabilities("sktime")
     assert sktime_caps[0]["execution"]["method"] == "sktime"
     assert sktime_caps[0]["selector"]["value"] == "sktime.forecasting.theta.ThetaForecaster"
     assert sktime_caps[0]["supports"]["ci"] is True
@@ -67,12 +64,7 @@ def test_sktime_capabilities_reflect_declared_missing_dependencies(monkeypatch):
         lambda _path: (False, ("pmdarima",), ("pmdarima",)),
     )
 
-    rows = caps.get_library_capabilities(
-        "sktime",
-        discover_sktime_forecasters=lambda: {
-            "arima": ("ARIMA", "sktime.forecasting.arima._pmdarima.ARIMA"),
-        },
-    )
+    rows = caps.get_library_capabilities("sktime")
 
     assert rows[0]["available"] is False
     assert rows[0]["requires"] == ["pmdarima"]

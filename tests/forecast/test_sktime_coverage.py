@@ -158,13 +158,8 @@ class TestGenericSktimeGetEstimator:
 
     def test_invalid_estimator_path(self):
         m = GenericSktimeMethod()
-        with pytest.raises(ValueError, match="must be inside sktime.forecasting"):
+        with pytest.raises(ValueError, match="not among the sktime forecasters"):
             m._get_estimator(12, {"estimator": "nonexistent.module.Class"})
-
-    def test_bad_rsplit(self):
-        m = GenericSktimeMethod()
-        with pytest.raises(ValueError, match="must be inside sktime.forecasting"):
-            m._get_estimator(12, {"estimator": "NoDotsHere"})
 
 
 # ===========================================================================

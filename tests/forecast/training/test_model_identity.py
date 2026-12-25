@@ -82,6 +82,8 @@ def test_model_id_of_an_answer_fits_the_same_request(tools, request_):
 @pytest.mark.parametrize("library, names, setting, name", [
     ("statsforecast", ["Theta", "theta", "THETA"], "model_name", "Theta"),
     ("mlforecast", ["Ridge", "ridge", "sklearn.linear_model.Ridge"], "model", "sklearn.linear_model.Ridge"),
+    ("sktime", ["ThetaForecaster", "theta", "sktime.forecasting.theta.ThetaForecaster"], "estimator",
+     "sktime.forecasting.theta.ThetaForecaster"),
 ])
 def test_the_spelling_of_a_model_makes_no_other_model(tools, store, library, names, setting, name):
     for spelling in names:

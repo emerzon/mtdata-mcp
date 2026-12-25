@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import difflib
 import importlib
 import inspect
 import logging
 import warnings
+from contextlib import suppress
 from typing import Any, Dict, List, Optional
 
 import numpy as np
@@ -25,8 +27,41 @@ except Exception:
     _HAS_SKTIME = False
 
 _SKTIME_IMPORT_ERROR = "sktime is not installed; install it to enable sktime-based forecast methods."
-_SKTIME_ESTIMATOR_NAMESPACE = "sktime.forecasting."
 logger = logging.getLogger(__name__)
+
+# The forecasters that calculate from the history alone, by their module. Others of the library run a text from their
+# settings as Python, load models or files, ask a web service, or need other estimators. A request can come from an
+# assistant that follows a hostile text, so read what a class does with its settings before you add it.
+FORECASTERS: Dict[str, str] = {
+    name: f"sktime.forecasting.{module}.{name}"
+    for module, names in {
+        "arar": "ARARForecaster",
+        "arch": "StatsForecastARCH StatsForecastGARCH",
+        "arima": "ARIMA AutoARIMA StatsModelsARIMA",
+        "arps_dca": "ArpsExponential ArpsHarmonic ArpsHyperbolic",
+        "auto_reg": "AutoREG",
+        "bats": "BATS",
+        "croston": "Croston",
+        "dynamic_factor": "DynamicFactor",
+        "ets": "AutoETS",
+        "exp_smoothing": "ExponentialSmoothing",
+        "mapa": "MAPAForecaster",
+        "naive": "NaiveForecaster",
+        "sarimax": "SARIMAX",
+        "statsforecast": "StatsForecastADIDA StatsForecastAutoARIMA StatsForecastAutoCES StatsForecastAutoETS "
+                         "StatsForecastAutoTBATS StatsForecastAutoTheta StatsForecastMSTL",
+        "structural": "UnobservedComponents",
+        "tbats": "TBATS",
+        "theta": "ThetaForecaster ThetaModularForecaster",
+        "trend": "PolynomialTrendForecaster SplineTrendForecaster STLForecaster TrendForecaster",
+        "tsb": "TSB",
+        "var": "VAR",
+        "var_reduce": "VARReduce",
+        "varmax": "VARMAX",
+        "vecm": "VECM",
+    }.items()
+    for name in names.split()
+}
 
 _DEFAULTS: Dict[str, Dict[str, Any]] = {
     # Without auto, it does not choose anything. Errors that grow with the value led to volumes of minus 100 million
@@ -43,16 +78,32 @@ _FITS_EVERY_SEASON_BAR = frozenset({
 
 
 def _validated_estimator_path(value: Any) -> str:
-    """Return a normalized sktime forecaster path or reject unsafe imports."""
-    estimator_path = str(value or "").strip()
-    if not estimator_path:
-        return "sktime.forecasting.theta.ThetaForecaster"
-    if not estimator_path.startswith(_SKTIME_ESTIMATOR_NAMESPACE):
-        raise ValueError(
-            f"Estimator '{estimator_path}' is not allowed for the sktime method. "
-            "Estimator paths must be inside sktime.forecasting."
-        )
-    return estimator_path
+    """The path of an allowed forecaster, given by its path, its name, or a start of its name that fits no other.
+
+    Refuses everything else before anything is imported.
+    """
+    from ..forecast_validation import suggest_forecast_methods
+
+    wanted = str(value or "ThetaForecaster").strip()
+    # Lists of older versions named private modules, such as naive._naive.
+    path = ".".join(part for part in wanted.split(".") if not part.startswith("_"))
+    if path in FORECASTERS.values():
+        return path
+    names = {name.lower(): name for name in FORECASTERS}
+    query = "".join(filter(str.isalnum, wanted.rpartition(".")[2].lower()))
+    if "." not in wanted:
+        starts = [name for key, name in names.items() if key.startswith(query)]
+        found = names.get(query) or names.get(f"{query}forecaster") or (starts[0] if len(starts) == 1 else None)
+        if found:
+            return FORECASTERS[found]
+    short = {key.removesuffix("forecaster"): name for key, name in names.items()}
+    similar = [short[key] for key in suggest_forecast_methods(query.removesuffix("forecaster"), list(short), limit=3)]
+    similar = similar or [names[key] for key in difflib.get_close_matches(query, names, cutoff=0.9)]
+    advice = f"Did you mean {' or '.join(similar)}? " if similar else ""
+    raise ValueError(
+        f"'{wanted}' is not among the sktime forecasters that mtdata runs. {advice}"
+        "forecast_list_library_models lists them all."
+    )
 
 
 def _requires_fh_in_fit(estimator: Any) -> bool:
@@ -126,11 +177,12 @@ def _suited_to(y: pd.Series, estimator: Any, params: Dict[str, Any], quantity: A
 
 
 def _settings_used(estimator: Any, params: Dict[str, Any]) -> Dict[str, Any]:
-    """The given settings, and the season that the estimator really has, or 0 for none."""
-    season = getattr(estimator, "sp", None) or 0
-    if type(estimator).__name__ == "AutoETS" and estimator._fitted_forecaster.model.seasonal is None:
+    """The given settings, with the forecaster that ran, and the season that it really has, or 0 for none."""
+    name, season = type(estimator).__name__, getattr(estimator, "sp", None) or 0
+    if name == "AutoETS" and estimator._fitted_forecaster.model.seasonal is None:
         season = 0  # It tried one and left it out.
-    return {**params, "seasonality": 0 if season == 1 else season}
+    ran = {"estimator": FORECASTERS.get(name, name)} if "estimator" in params else {}
+    return {**params, **ran, "seasonality": 0 if season == 1 else season}
 
 
 class SktimeMethod(ForecastMethod):
@@ -151,9 +203,12 @@ class SktimeMethod(ForecastMethod):
     def _get_estimator(self, seasonality: int, params: Dict[str, Any]):
         raise NotImplementedError
 
-    def _class_name(self, params: Dict[str, Any]) -> str:
+    def _estimator_path(self, params: Dict[str, Any]) -> str:
         """The estimator that a request chooses, known without importing it."""
-        return str(params.get("estimator") or getattr(self, "CAPABILITY_SELECTOR_VALUE", "")).rpartition(".")[2]
+        return _validated_estimator_path(params.get("estimator") or getattr(self, "CAPABILITY_SELECTOR_VALUE", None))
+
+    def _class_name(self, params: Dict[str, Any]) -> str:
+        return self._estimator_path(params).rpartition(".")[2]
 
     # ------------------------------------------------------------------
     # Train / predict lifecycle
@@ -257,7 +312,10 @@ class GenericSktimeMethod(SktimeMethod):
     CAPABILITY_SELECTOR_MODE = "dotted_path"
 
     PARAMS: List[Dict[str, Any]] = [
-        {"name": "estimator", "type": "str", "description": "Fully qualified class path."},
+        {
+            "name": "estimator", "type": "str",
+            "description": "Forecaster from forecast_list_library_models, by its name or full path (default: ThetaForecaster).",
+        },
         {"name": "estimator_params", "type": "dict", "description": "Settings of the estimator, for example {\"deseasonalize\": false}."},
         {
             "name": "seasonality", "type": "int",
@@ -284,52 +342,29 @@ class GenericSktimeMethod(SktimeMethod):
             return seasonality
         return super().asked_season(params, seasonality)
 
+    def training_fingerprint(
+        self, horizon: int, seasonality: int, params: Dict[str, Any], **settings: Any,
+    ) -> Dict[str, Any]:
+        if not getattr(self, "CAPABILITY_SELECTOR_VALUE", None):
+            # A name, a path and no name at all for the default are no different models.
+            params = {**params, "estimator": self._estimator_path(params)}
+        return super().training_fingerprint(horizon, seasonality, params, **settings)
+
     def _estimator_class(self, params: Dict[str, Any]) -> type:
-        estimator_path = _validated_estimator_path(
-            params.get('estimator') or getattr(self, "CAPABILITY_SELECTOR_VALUE", None)
-        )
+        path = self._estimator_path(params)
         if not _HAS_SKTIME:
             raise ImportError(_SKTIME_IMPORT_ERROR)
-            
-        # Import dynamically
+        module, _, class_name = path.rpartition(".")
+        # With any forecaster, sktime 1.0 and later import modules that need torch. That is cheaper and safer if torch
+        # was imported before.
+        with suppress(Exception):
+            import torch  # noqa: F401
         try:
-            module_path, class_name = estimator_path.rsplit('.', 1)
-            # sktime 1.0+ forecasting package eagerly imports torch-backed
-            # aliases (e.g. cinn) when any sktime.forecasting.* module loads.
-            # Prefer a successful torch import first so that path is cheap/safe.
-            if module_path.startswith("sktime.forecasting"):
-                try:
-                    import torch  # noqa: F401
-                except Exception:
-                    pass
             with warnings.catch_warnings():
                 warnings.filterwarnings("ignore", category=DeprecationWarning)
-                warnings.filterwarnings(
-                    "ignore",
-                    message=r".*swigvarlink.*",
-                    category=DeprecationWarning,
-                )
-                module = importlib.import_module(module_path)
-            estimator_cls = getattr(module, class_name)
-        except (ValueError, ImportError, AttributeError) as e:
-            raise ValueError(f"Could not import sktime estimator '{estimator_path}': {e}")
-
-        try:
-            from sktime.forecasting.base import BaseForecaster
-
-            is_forecaster = isinstance(estimator_cls, type) and issubclass(
-                estimator_cls,
-                BaseForecaster,
-            )
-        except (ImportError, TypeError) as exc:
-            raise ValueError(
-                f"Could not validate sktime estimator '{estimator_path}': {exc}"
-            ) from exc
-        if not is_forecaster:
-            raise ValueError(
-                f"Estimator '{estimator_path}' is not a sktime BaseForecaster."
-            )
-        return estimator_cls
+                return getattr(importlib.import_module(module), class_name)
+        except (ImportError, AttributeError) as exc:
+            raise ValueError(f"Could not import sktime estimator '{path}': {exc}") from exc
 
     def _get_estimator(self, seasonality: int, params: Dict[str, Any]):
         estimator_cls = self._estimator_class(params)

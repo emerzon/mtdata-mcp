@@ -16,6 +16,7 @@ from mtdata.core._mcp_tools import _select_output_fields
 from mtdata.forecast import barriers_shared
 from mtdata.forecast import use_cases as forecast_use_cases
 from mtdata.forecast.exceptions import ForecastError, StoredModelError
+from mtdata.forecast.methods import sktime
 from mtdata.forecast.requests import (
     ForecastBacktestRequest,
     ForecastBarrierOptimizeRequest,
@@ -28,7 +29,6 @@ from mtdata.forecast.requests import (
     ForecastVolatilityEstimateRequest,
 )
 from mtdata.forecast.use_cases import compact as forecast_compact
-from mtdata.forecast.use_cases import sktime_index as forecast_sktime_index
 from mtdata.shared.constants import DEFAULT_FORECAST_METHOD, DEFAULT_TARGET_METHOD
 from mtdata.utils.mt5 import MT5ConnectionError
 
@@ -77,156 +77,6 @@ def test_unusable_stored_model_says_what_to_do_instead_of_listing_methods() -> N
     assert "forecast_list_methods" not in result["related_tools"]
 
 
-def test_normalize_forecaster_name_and_resolve_variants(monkeypatch):
-    monkeypatch.setattr(
-        forecast_sktime_index,
-        "_registered_sktime_forecasters",
-        lambda: {},
-    )
-    monkeypatch.setattr(
-        forecast_sktime_index,
-        "_load_sktime_forecaster_index",
-        lambda: {},
-    )
-    monkeypatch.setattr(
-        forecast_sktime_index,
-        "_discover_sktime_forecasters",
-        lambda: {
-            "thetaforecaster": ("ThetaForecaster", "sktime.forecasting.theta.ThetaForecaster"),
-            "naiveforecaster": ("NaiveForecaster", "sktime.forecasting.naive.NaiveForecaster"),
-        },
-    )
-
-    assert forecast_use_cases._normalize_forecaster_name("Theta-Forecaster v2") == "thetaforecasterv2"
-    assert cf._resolve_sktime_forecaster("theta") == (
-        "ThetaForecaster",
-        "sktime.forecasting.theta.ThetaForecaster",
-    )
-    assert cf._resolve_sktime_forecaster("naive_fore") == (
-        "NaiveForecaster",
-        "sktime.forecasting.naive.NaiveForecaster",
-    )
-    assert cf._resolve_sktime_forecaster("") is None
-
-
-def test_resolve_registered_sktime_class_skips_recursive_discovery(monkeypatch):
-    monkeypatch.setattr(
-        forecast_sktime_index,
-        "_registered_sktime_forecasters",
-        lambda: {
-            "naiveforecaster": (
-                "NaiveForecaster",
-                "sktime.forecasting.naive.NaiveForecaster",
-            ),
-        },
-    )
-    monkeypatch.setattr(
-        forecast_sktime_index,
-        "_load_sktime_forecaster_index",
-        lambda: {},
-    )
-    monkeypatch.setattr(
-        forecast_sktime_index,
-        "_discover_sktime_forecasters",
-        lambda: pytest.fail("recursive discovery must not run for an exact class"),
-    )
-
-    assert cf._resolve_sktime_forecaster("NaiveForecaster") == (
-        "NaiveForecaster",
-        "sktime.forecasting.naive.NaiveForecaster",
-    )
-
-
-def test_resolve_sktime_class_reuses_persistent_index(monkeypatch):
-    monkeypatch.setattr(
-        forecast_sktime_index,
-        "_registered_sktime_forecasters",
-        lambda: {},
-    )
-    monkeypatch.setattr(
-        forecast_sktime_index,
-        "_load_sktime_forecaster_index",
-        lambda: {
-            "ararforecaster": (
-                "ARARForecaster",
-                "sktime.forecasting.trend.ARARForecaster",
-            ),
-        },
-    )
-    monkeypatch.setattr(
-        forecast_sktime_index,
-        "_discover_sktime_forecasters",
-        lambda: pytest.fail("persistent exact lookup must not rediscover sktime"),
-    )
-
-    assert cf._resolve_sktime_forecaster("ARARForecaster") == (
-        "ARARForecaster",
-        "sktime.forecasting.trend.ARARForecaster",
-    )
-
-
-def test_sktime_forecaster_index_round_trip(tmp_path, monkeypatch):
-    index_path = tmp_path / "sktime-index.json"
-    monkeypatch.setattr(
-        forecast_sktime_index,
-        "_sktime_forecaster_index_path",
-        lambda: index_path,
-    )
-    mapping = {
-        "naiveforecaster": (
-            "NaiveForecaster",
-            "sktime.forecasting.naive.NaiveForecaster",
-        ),
-    }
-
-    forecast_use_cases._store_sktime_forecaster_index(mapping)
-
-    assert forecast_use_cases._load_sktime_forecaster_index() == mapping
-
-
-def test_discover_sktime_forecasters_uses_registry_and_skips_required_ctors(monkeypatch):
-    forecast_sktime_index._discover_sktime_forecasters.cache_clear()
-    monkeypatch.setattr(
-        forecast_sktime_index,
-        "_store_sktime_forecaster_index",
-        lambda _mapping: None,
-    )
-
-    class ThetaForecaster:
-        def __init__(self, sp=1):
-            self.sp = sp
-
-    class NeedsArgForecaster:
-        def __init__(self, required):
-            self.required = required
-
-    class BaseDeepNetworkPyTorch:
-        def __init__(self):
-            pass
-
-    fake_registry = ModuleType("sktime.registry")
-
-    def fake_all_estimators(*, estimator_types, return_names):
-        assert estimator_types == "forecaster"
-        assert return_names is True
-        return [
-            ("ThetaForecaster", ThetaForecaster),
-            ("NeedsArgForecaster", NeedsArgForecaster),
-            ("_PrivateForecaster", ThetaForecaster),
-        ]
-
-    fake_registry.all_estimators = fake_all_estimators
-    monkeypatch.setitem(sys.modules, "sktime.registry", fake_registry)
-
-    mapping = cf._discover_sktime_forecasters()
-
-    assert mapping == {
-        "thetaforecaster": ("ThetaForecaster", f"{ThetaForecaster.__module__}.ThetaForecaster"),
-    }
-    assert "basedeepnetworkpytorch" not in mapping
-    forecast_sktime_index._discover_sktime_forecasters.cache_clear()
-
-
 def test_forecast_generate_routes_by_library_and_validates_inputs(monkeypatch):
     raw = _unwrap(cf.forecast_generate)
     captured = {}
@@ -236,11 +86,6 @@ def test_forecast_generate_routes_by_library_and_validates_inputs(monkeypatch):
         return {"ok": True, "method": kwargs["method"], "params": kwargs["params"]}
 
     monkeypatch.setattr(cf, "_forecast_impl", fake_forecast_impl)
-    monkeypatch.setattr(
-        cf,
-        "_resolve_sktime_forecaster",
-        lambda q: ("ThetaForecaster", "sktime.forecasting.theta.ThetaForecaster") if q == "theta" else None,
-    )
 
     with pytest.raises(Exception):
         ForecastGenerateRequest(symbol="EURUSD", horizon=0)
@@ -250,7 +95,7 @@ def test_forecast_generate_routes_by_library_and_validates_inputs(monkeypatch):
     assert out["error"] == "method is required for library=statsforecast"
 
     out = raw(request=ForecastGenerateRequest(symbol="EURUSD", library="sktime", method="unknown"))
-    assert "Unknown sktime forecaster" in out["error"]
+    assert "'unknown' is not among the sktime forecasters" in out["error"]
 
     captured.clear()
     out = raw(
@@ -342,7 +187,7 @@ def test_forecast_generate_routes_by_library_and_validates_inputs(monkeypatch):
     out = raw(request=ForecastGenerateRequest(symbol="EURUSD", library="sktime", method="theta", params={}))
     assert out["ok"] is True
     assert captured["method"] == "sktime"
-    assert captured["params"]["estimator"] == "sktime.forecasting.theta.ThetaForecaster"
+    assert captured["params"]["estimator"] == "theta"
 
     out = raw(request=ForecastGenerateRequest(symbol="EURUSD", library="sktime", method="skt_theta", params={}))
     assert out["ok"] is True
@@ -479,7 +324,6 @@ def test_run_forecast_generate_logs_finish_event(caplog):
         result = forecast_use_cases.run_forecast_generate(
             ForecastGenerateRequest(symbol="EURUSD", timeframe="H1", library="native", method="theta"),
             forecast_impl=lambda **kwargs: {"ok": True, "method": kwargs["method"]},
-            resolve_sktime_forecaster=lambda query: None,
         )
     assert result["ok"] is True
     assert any(
@@ -507,7 +351,6 @@ def test_run_forecast_generate_routes_date_range_to_impl(monkeypatch):
             quantity="volatility",
         ),
         forecast_impl=fake_forecast_impl,
-        resolve_sktime_forecaster=lambda _query: None,
     )
 
     assert result["success"] is True
@@ -531,7 +374,6 @@ def test_run_forecast_generate_routes_volatility_proxy_to_impl():
             proxy="abs_return",
         ),
         forecast_impl=fake_forecast_impl,
-        resolve_sktime_forecaster=lambda _query: None,
     )
 
     assert result["success"] is True
@@ -553,7 +395,6 @@ def test_run_forecast_generate_defaults_general_volatility_proxy():
             quantity="volatility",
         ),
         forecast_impl=fake_forecast_impl,
-        resolve_sktime_forecaster=lambda _query: None,
     )
 
     assert result["success"] is True
@@ -767,14 +608,7 @@ def test_forecast_list_library_models_and_list_methods(monkeypatch):
     stats_mod.models = models_mod
 
     monkeypatch.setitem(sys.modules, "statsforecast", stats_mod)
-    monkeypatch.setattr(
-        cf,
-        "_discover_sktime_forecasters",
-        lambda: {
-            "thetaforecaster": ("ThetaForecaster", "sktime.forecasting.theta.ThetaForecaster"),
-            "naiveforecaster": ("NaiveForecaster", "sktime.forecasting.naive.NaiveForecaster"),
-        },
-    )
+    monkeypatch.setattr(sktime, "FORECASTERS", {name: sktime.FORECASTERS[name] for name in ("ThetaForecaster", "NaiveForecaster")})
 
     raw_list_models = _unwrap(cf.forecast_list_library_models)
     out_native = raw_list_models("native", detail="full")

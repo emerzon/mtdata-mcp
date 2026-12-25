@@ -16,7 +16,7 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 | `lookback.py` | — | How much history a method learns from, unless the request says so |
 | `forecast_methods.py` | 208 | Method dispatch helpers |
 | `forecast.py` | 185 | High-level forecast convenience functions |
-| `use_cases/` | — | Forecast use-case orchestration (`compact`, `generate`, `barriers`, `barrier_answers`, `sktime_index`) |
+| `use_cases/` | — | Forecast use-case orchestration (`compact`, `generate`, `barriers`, `barrier_answers`) |
 | `requests.py` | 1073 | Forecast request models |
 
 ### Method Registry
@@ -90,7 +90,7 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 | `classical.py` | — | Theta, naive, seasonal naive | core |
 | `ets_arima.py` | 423 | ETS, ARIMA, auto-ARIMA | forecast-classical |
 | `statsforecast.py` | — | StatsForecast wrappers | forecast-classical |
-| `sktime.py` | — | sktime model wrappers | forecast-classical |
+| `sktime.py` | — | sktime model wrappers, and the fixed list of forecasters that a request may choose | forecast-classical |
 | `mlforecast.py` | — | Ridge, trees and other regressors that learn from past bars | forecast-classical |
 | `neural.py` | — | Neural network models. Reported as not available, see `UNAVAILABLE_REASON` | — |
 | `pretrained.py` | — | Chronos, TimesFM, Timestral: one base class and a thin adapter per library | forecast-foundation, forecast-timesfm |
@@ -110,6 +110,8 @@ Price forecasting pipeline: preprocessing → method selection → execution →
 ## ANTI-PATTERNS
 
 - **Never** re-normalize already-normalized time data — see `common.py` comment.
+- **Never** import or build a class by a name from a request, unless a fixed list has it. Some classes of the libraries
+  run a text from their settings, or unpickle a file (`FORECASTERS` in `methods/sktime.py`).
 - **Never** import all methods eagerly — some have heavy deps (torch, QuantLib). Use lazy imports.
 - Methods that need torch import it only when they forecast. The registry checks installed versions from their metadata, without loading them.
 - **Never** build the identity of a stored model by hand. `TrainingSpec` in `training.py` describes a training for `forecast_generate`, `forecast_train` and the workers alike.

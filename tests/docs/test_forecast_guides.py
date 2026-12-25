@@ -8,7 +8,6 @@ import numpy as np
 import pytest
 
 from mtdata.core.forecast import forecast_list_library_models
-from mtdata.forecast import use_cases
 from mtdata.forecast.methods import pretrained
 from tests.core._terminal import Terminal, connect
 from tests.core.cli._program import run
@@ -52,9 +51,6 @@ def test_a_command_of_the_guides_works(command):
 
 
 @pytest.mark.parametrize("library", ["native", "statsforecast", "sktime", "mlforecast", "pretrained"])
-def test_the_commands_that_the_list_of_models_shows_work(monkeypatch, library):
-    # Looking for all forecasters of sktime takes ten seconds.
-    theta = ("ThetaForecaster", "sktime.forecasting.theta.ThetaForecaster")
-    monkeypatch.setattr(use_cases, "_discover_sktime_forecasters", lambda: {"thetaforecaster": theta})
+def test_the_commands_that_the_list_of_models_shows_work(library):
     for command in forecast_list_library_models(library=library, limit=1, json=True)["usage"]:
         _works(command.removeprefix("mtdata-cli "))
