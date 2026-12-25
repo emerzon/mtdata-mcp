@@ -67,7 +67,9 @@ class PriceHistory:
         jumps = np.where(bars, np.random.default_rng(seed).normal(0, size, len(self.frame)), 0.0)
         self.frame.loc[:, "open":] = self.frame.loc[:, "open":].mul(np.exp(np.cumsum(jumps)), axis=0)
 
-    def fetch(self, symbol, timeframe, need, as_of=None, *, start=None, end=None, include_incomplete=False):
+    def fetch(
+        self, symbol, timeframe, need, as_of=None, *, start=None, end=None, include_incomplete=False, range_selection=None,
+    ):
         """Stand in for the history loader: the newest bars, or with a start all bars of the period."""
         self.calls.append({"timeframe": timeframe, "need": need, "as_of": as_of, "start": start, "end": end})
         bars = self.bars(timeframe)
@@ -77,7 +79,7 @@ class PriceHistory:
             bars = bars[bars["time"] + TIMEFRAME_SECONDS[timeframe] <= closed]
         if start:
             bars = bars[bars["time"] >= _parse_start_datetime(start).replace(tzinfo=timezone.utc).timestamp()]
-        bars = (bars if start else bars.iloc[-need:]).reset_index(drop=True)
+        bars = (bars if start and range_selection != "last_n" else bars.iloc[-need:]).reset_index(drop=True)
         bars.attrs["warnings"] = self.warnings
         return bars
 

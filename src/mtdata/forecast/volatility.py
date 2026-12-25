@@ -21,12 +21,18 @@ from ..services.data_service.query import (
     _parse_fetch_datetime_arg,
     bar_completion_cutoff,
 )
-from ..shared.constants import CALENDAR_TIMEFRAMES, TIMEFRAME_MAP, TIMEFRAME_SECONDS
+from ..shared.constants import (
+    CALENDAR_TIMEFRAMES,
+    MAX_HISTORY_BARS,
+    TIMEFRAME_MAP,
+    TIMEFRAME_SECONDS,
+)
 from ..shared.schema import DenoiseSpec, DetailLiteral, TimeframeLiteral
 from ..shared.validators import (
     invalid_timeframe_error,
     unsupported_timeframe_seconds_error,
 )
+from ..utils.bar_completion import closed_bar_count
 from ..utils.coercion import exact_integer, finite_real
 from ..utils.denoise import apply_denoise, effective_denoise_base_col
 from ..utils.denoise import normalize_denoise_spec as _normalize_denoise_spec
@@ -159,11 +165,7 @@ def _loaded_bars_until(symbol: str, timeframe: str, as_of: str, count: int) -> O
     parsed = None if frame is None else _parse_fetch_datetime_arg(as_of, timeframe=timeframe, end_bound=True)[0]
     if frame is None or parsed is None:
         return None
-    cutoff = bar_completion_cutoff(as_of, parsed).timestamp()
-    times = frame["time"].to_numpy(dtype=float)
-    closed = int(np.searchsorted(times, cutoff))
-    if closed and bar_close_epoch(times[closed - 1], timeframe) > cutoff:
-        closed -= 1
+    closed = closed_bar_count(frame["time"], timeframe, bar_completion_cutoff(as_of, parsed).timestamp())
     if closed < count:
         return None
     bars = frame.iloc[closed - count:closed].reset_index(drop=True)
@@ -402,7 +404,7 @@ def _fetch_mt5_rates_guarded(
     end: Optional[str] = None,
     timeframe: Optional[str] = None,
 ) -> tuple[Optional[Any], Optional[str]]:
-    """Load the newest ``count`` closed bars. Returns the bars, or None and the reason."""
+    """Load the newest ``count`` closed bars, but none before ``start``. Returns the bars, or None and the reason."""
     if as_of and (start or end):
         return None, "as_of cannot be combined with start/end."
     if problem := _range_error(start, end):
@@ -417,6 +419,7 @@ def _fetch_mt5_rates_guarded(
     try:
         rates = fetch_history_frame(
             symbol, str(timeframe), count, as_of, start=start, end=end, include_incomplete=False,
+            range_selection="last_n" if start else None,
         )
     except (RuntimeError, ValueError) as exc:
         return None, str(exc)
@@ -527,7 +530,9 @@ def _har_timeframe(request: _Request) -> str:
     """Timeframe of the short bars that HAR-RV measures variance with."""
     asked = request.settings["rv_timeframe"]
     if asked is None:
-        return "M5" if request.seconds >= TIMEFRAME_SECONDS["M5"] else "M1"
+        # For days, M15 bars did as well as M5 bars on 490 past dates of seven symbols (error -0.9 to +0.7%), and a test
+        # of two years needs only a third as many of them.
+        return "M15" if request.seconds >= _DAY else "M5" if request.seconds >= TIMEFRAME_SECONDS["M5"] else "M1"
     name = str(asked).strip().upper()
     if name not in TIMEFRAME_MAP:
         raise _failure(f"Invalid rv_timeframe: {name}")
@@ -549,7 +554,7 @@ def _bars_to_load(request: _Request, timeframe: str) -> int:
     """Bars that show both the current level and how each hour usually behaves."""
     settings, seconds = request.settings, int(TIMEFRAME_SECONDS[timeframe])
     if request.method == "har_rv":
-        return max(_FEWEST_BARS, settings["days"] * _DAY // seconds) + 1
+        return min(max(_FEWEST_BARS, settings["days"] * _DAY // seconds) + 1, MAX_HISTORY_BARS)
     if settings["lookback"] is not None:
         return settings["lookback"]
     returns = max(settings.get("window") or 0, settings.get("fit_bars") or 0, _bootstrap_returns(request))
@@ -591,6 +596,22 @@ def _bootstrap_returns(request: _Request) -> int:
     return max(101, 5 * request.horizon + 2) if request.method.startswith("egarch") and request.horizon > 1 else 0
 
 
+def _missing_days(request: _Request, frame: pd.DataFrame, timeframe: str) -> List[str]:
+    """Say so if HAR-RV learns from clearly fewer days than it should."""
+    days, covered = request.settings["days"], float(np.ptp(frame["time"])) / _DAY
+    if request.start or covered >= 0.9 * days:
+        return []
+    found = f"Only {covered:.0f} of {days} days of {timeframe} bars"
+    if len(frame) < 0.9 * MAX_HISTORY_BARS:
+        return [f"{found} are available."]
+    if "days" not in request.given:
+        return []  # The default means as far back as possible.
+    return [
+        f"{found} are used, because mtdata loads at most {MAX_HISTORY_BARS:,} bars at once. "
+        "A longer rv_timeframe reaches further back."
+    ]
+
+
 def _load(request: _Request) -> _Inputs:
     """Load the bars, and learn how much the price usually moves at each hour."""
     har = request.method == "har_rv"
@@ -603,6 +624,7 @@ def _load(request: _Request) -> _Inputs:
     if har and len(frame):
         opened = frame["time"].to_numpy(dtype=float)
         frame = frame.loc[opened >= opened[-1] - request.settings["days"] * _DAY].reset_index(drop=True)
+        warnings += _missing_days(request, frame, timeframe)
     if len(frame) < _FEWEST_BARS:
         raise _short_history(request, _FEWEST_BARS - 1, max(0, len(frame) - 1), "Use more bars.")
     if request.denoise:

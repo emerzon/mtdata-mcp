@@ -156,7 +156,7 @@ Settings that belong to one method go into `--params`, as in
 | `rolling_std` | Plain standard deviation of the latest bars | `window` (100) |
 | `parkinson`, `gk`, `rs`, `yang_zhang` | Estimates from the open, high, low and close of each bar, and the gap before it | `window` (100) |
 | `realized_kernel` | Like `rolling_std`, but corrects for prices that bounce between bid and ask | `window` (150), `bandwidth` (1), `kernel` |
-| `har_rv` | Mixes the volatility of the last hour, day, week, month and half-year, measured with M5 bars | `days` (180), `rv_timeframe`, `window_w` (5), `window_m` (22) |
+| `har_rv` | Mixes the volatility of the last hour, day, week, month and half-year, measured with short bars | `days` (180), `rv_timeframe`, `window_w` (5), `window_m` (22) |
 | `garch`, `egarch`, `gjr_garch`, `figarch`, and `garch_t`, `egarch_t`, `gjr_garch_t` | Statistical models in which wild and calm phases come in clusters. Need the `arch` package. | `fit_bars` (2000), `p`, `q`, `o`, `mean`, `dist` |
 | `arima`, `sarima`, `ets`, `theta` | General forecasters that predict the size of the coming moves | their usual ones, and `--proxy` |
 | `ensemble` | Average of several methods | `methods`, `aggregator`, `weights` |
@@ -195,7 +195,7 @@ Only closed bars are used. `data_as_of` is the time at which the last of them cl
 and `last_bar_open` is the time at which it opened. The horizon starts right after it,
 so with an `--as-of` in the middle of an H4 bar, that bar is the first one of the
 forecast. `forecast_window` lists the first and last bar covered, and skips weekends
-for forex. All methods share this window, including `har_rv`, which measures with M5
+for forex. All methods share this window, including `har_rv`, which measures with short
 bars but forecasts bars of the timeframe that you asked for.
 
 Every return between neighbouring bars counts, including the jump over a night, a
@@ -234,9 +234,9 @@ trading sessions, the number of bars per day is counted from the bars.
 
 ### HAR-RV
 
-`har_rv` measures variance with short bars: M5 by default, or M1 for forecasts of M1 to
-M4 bars. Choose others with `rv_timeframe`, which must be intraday and not longer than
-the timeframe of the forecast. The weights of the hour, day, week, month and the whole
+`har_rv` measures variance with short bars: M5 by default, M15 for forecasts of D1 and
+longer bars, and M1 for those of M1 to M4 bars. Choose others with `rv_timeframe`, which
+must be intraday and not longer than the timeframe of the forecast. The weights of the hour, day, week, month and the whole
 history come from a regression on the past `days`. They are never negative and add up
 to one, so the forecast always lies between the levels that it mixes. In full detail,
 `params_used.average_weights` shows them.
@@ -247,7 +247,10 @@ share of variance that remains when moves are measured over an hour (or over one
 the forecast, if that is shorter). The forecast is reduced to that share.
 
 `har_rv` counts its history in `days` and therefore refuses `--lookback`. An earlier
-`--start` does not add days, and a later one leaves fewer.
+`--start` does not add days, and a later one leaves fewer. It loads at most 100,000 short
+bars, because MT5 answers no other program while it downloads old ones. That is about a
+year of M5 bars, or 70 to 100 days of M1 bars. A warning says so if there are clearly
+fewer days than you asked for.
 
 ### GARCH models
 

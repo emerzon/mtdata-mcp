@@ -20,7 +20,12 @@ import pandas as pd
 
 from ..services.data_service import NoHistory, history_with_warmup, too_many_bars
 from ..services.data_service.query import _parse_fetch_datetime_arg
-from ..shared.constants import MAX_HISTORY_BARS, TIMEFRAME_MAP, TIMEFRAME_SECONDS
+from ..shared.constants import (
+    MAX_BARS_PER_READ,
+    MAX_HISTORY_BARS,
+    TIMEFRAME_MAP,
+    TIMEFRAME_SECONDS,
+)
 from ..shared.validators import invalid_timeframe_error
 from ..utils.denoise import normalize_denoise_spec as _normalize_denoise_spec
 from ..utils.time import bar_close_epoch, format_epoch_utc
@@ -458,9 +463,18 @@ def _volatility_frames(setup: BacktestSetup, history: History, needed: Mapping[s
     for timeframe, count in needed.items():
         if timeframe == setup.timeframe:
             continue
-        extra = int((last - first) // TIMEFRAME_SECONDS[timeframe]) + 2
+        count += int((last - first) // TIMEFRAME_SECONDS[timeframe]) + 2
+        if count > MAX_BARS_PER_READ:
+            raise BacktestRefused({
+                "error": (
+                    f"The test needs {count:,} {timeframe} bars for har_rv, but mtdata loads at most {MAX_BARS_PER_READ:,} at "
+                    "once, because the terminal answers no program while it downloads old ones."
+                ),
+                "error_code": "history_request_too_large",
+                "remediation": "Use fewer steps or a smaller spacing, or set a longer rv_timeframe for har_rv.",
+            })
         try:
-            frames[timeframe] = _fetch_history(setup.symbol, timeframe, count + extra, end=format_epoch_utc(last))
+            frames[timeframe] = _fetch_history(setup.symbol, timeframe, count, end=format_epoch_utc(last))
         except (NoHistory, RuntimeError):
             continue  # every forecast then loads its own bars and reports what is wrong
     return frames

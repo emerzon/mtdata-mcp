@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from mtdata.forecast import volatility as vol
+from mtdata.shared.constants import MAX_HISTORY_BARS
 
 from ._helpers import DAY, PriceHistory
 
@@ -16,19 +17,46 @@ def market():
     return PriceHistory(100)
 
 
-@pytest.mark.parametrize(("timeframe", "short"), [("H1", "M5"), ("D1", "M5"), ("M5", "M5")])
+@pytest.mark.parametrize(("timeframe", "short"), [("H1", "M5"), ("D1", "M15"), ("W1", "M15"), ("M5", "M5")])
 def test_short_bars_are_chosen_to_fit_the_timeframe(market, timeframe, short):
+    market.calls.clear()
     result = market.forecast(timeframe, 2, "har_rv")
     assert result["params_used"]["rv_timeframe"] == short
     assert result["timeframe"] == timeframe
-    # The forecast needs M5 bars, and the last bar of the requested timeframe.
+    # The forecast needs the short bars, and the last bar of the requested timeframe.
     assert {call["timeframe"] for call in market.calls} == {short, timeframe}
-    market.calls.clear()
 
 
-def test_one_minute_forecasts_use_one_minute_bars():
-    history = PriceHistory(40, seconds=60, size=1e-4)
-    assert history.forecast("M1", 5, "har_rv")["params_used"]["rv_timeframe"] == "M1"
+@pytest.fixture(scope="module")
+def minutes():
+    return PriceHistory(72, seconds=60, size=1e-4)
+
+
+@pytest.mark.parametrize("method", ["har_rv", "ensemble"])
+def test_one_minute_forecasts_stay_below_the_limit_of_bars(minutes, method):
+    """Half a year of minutes is more than the terminal should be asked for. The default once was."""
+    minutes.calls.clear()
+    result = minutes.forecast("M1", 5, method, detail="standard")
+    assert result["success"] is True and "warnings" not in result
+    assert result["data_window"]["bars_used"] > 90_000 or method == "ensemble"
+    assert max(call["need"] for call in minutes.calls) == MAX_HISTORY_BARS
+
+
+def test_a_history_that_is_too_short_for_the_days_is_disclosed(minutes, market):
+    asked = minutes.forecast("M1", 5, "har_rv", params={"days": 100})
+    assert asked["params_used"]["rv_timeframe"] == "M1"
+    assert asked["warnings"] == [
+        "Only 69 of 100 days of M1 bars are used, because mtdata loads at most 100,000 bars at once. "
+        "A longer rv_timeframe reaches further back.",
+    ]
+    for days in (180, 3_650):
+        assert market.forecast(horizon=2, method="har_rv", params={"days": days})["warnings"] == [
+            f"Only 100 of {days} days of M5 bars are available.",
+        ]
+    assert max(call["need"] for call in market.calls) == MAX_HISTORY_BARS
+    # A few missing days make no difference, and those before a start are not missing.
+    assert "warnings" not in market.forecast(horizon=2, method="har_rv", params={"days": 105})
+    assert "warnings" not in market.forecast(horizon=2, method="har_rv", start="2024-02-01")
 
 
 def test_answer_describes_the_short_bars_and_the_mix(market):

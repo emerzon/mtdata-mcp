@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from mtdata.forecast import backtest_engine, volatility
+from mtdata.shared.constants import MAX_HISTORY_BARS
 
 from ._market import HOUR, MONDAY, Market, at, bars_from, hourly, random_walk
 
@@ -78,6 +79,28 @@ def test_bars_are_loaded_once_and_give_the_same_forecasts(monkeypatch):
             )
             assert row["forecast_sigma"] == alone["volatility_horizon"]
             assert row["training_bars_used"] == alone["data_window"]["bars_used"]
+
+
+def test_daily_forecasts_of_har_rv_need_few_enough_bars(monkeypatch):
+    """The five-minute bars of a default test over two years were more than the terminal should be asked for."""
+    days = 700
+    market = Market(
+        monkeypatch,
+        D1=bars_from(random_walk(days), step=24 * HOUR),
+        M15=bars_from(random_walk(days * 96, step=0.0005), step=HOUR // 4),
+    )
+    answer = market.test(quantity="volatility", methods=["har_rv"], timeframe="D1", steps=30)
+    assert answer["status"] == "complete"
+    (request,) = [request for request in market.requests if request["timeframe"] != "D1"]
+    assert request["timeframe"] == "M15" and request["count"] < MAX_HISTORY_BARS
+
+
+def test_a_test_that_needs_too_many_short_bars_is_refused(monkeypatch):
+    market = Market(monkeypatch, H12=bars_from(random_walk(2_500), step=12 * HOUR))
+    answer = market.test(quantity="volatility", methods=["har_rv"], timeframe="H12", steps=100)
+    assert answer["error_code"] == "history_request_too_large"
+    assert "M5 bars for har_rv" in answer["error"] and "longer rv_timeframe" in answer["remediation"]
+    assert [request["timeframe"] for request in market.requests] == ["H12"]
 
 
 def test_har_rv_gets_its_shorter_bars(monkeypatch):

@@ -156,3 +156,15 @@ def test_ensembles_with_har_rv_refuse_a_lookback(params):
 ])
 def test_har_rv_settings_are_checked_before_prices_are_read(params, message):
     assert message in _refused("har_rv", params=params)["error"]
+
+
+@pytest.mark.parametrize(("method", "params", "limits"), [
+    # One model with 500 past shocks kept a computer busy for minutes, and nobody could cancel it.
+    ("garch", {"p": 500}, "garch p must be an integer between 0 and 20."),
+    ("egarch_t", {"q": 21}, "egarch_t q must be an integer between 0 and 20."),
+    ("gjr_garch", {"o": 10**9}, "gjr_garch o must be an integer between 0 and 20."),
+    ("garch", {"fit_bars": 50_000_000}, "garch fit_bars must be an integer between 100 and 100,000."),
+    ("rolling_std", {"window": 50_000_000}, "rolling_std window must be an integer between 2 and 100,000."),
+])
+def test_settings_that_would_block_the_program_are_refused(method, params, limits):
+    assert _refused(method, params=params)["error"] == limits

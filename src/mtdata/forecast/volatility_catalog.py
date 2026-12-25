@@ -3,6 +3,7 @@
 import difflib
 from typing import Any, Dict, List, Mapping, Optional
 
+from ..shared.constants import MAX_HISTORY_BARS
 from ..shared.validators import unknown_mapping_keys_error
 from ..utils.coercion import UNPARSED_BOOL, exact_integer, finite_real, parse_bool_like
 from .forecast_registry import (
@@ -77,9 +78,12 @@ _DIRECT_METHODS: Dict[str, tuple[str, List[Dict[str, Any]]]] = {
     "har_rv": ("HAR model: mixes the realized variance of the last hour, day, week, month and all history.", [
         _param(
             "rv_timeframe", "str", None,
-            "Short bars used to measure realized variance. M5 by default, or M1 for timeframes below M5.",
+            "Short bars used to measure realized variance. By default M5, but M15 for D1 and longer, and M1 below M5.",
         ),
-        _param("days", "int", 180, "Calendar days of short bars used to fit the model."),
+        _param(
+            "days", "int", 180,
+            f"Calendar days of short bars used to fit the model, as far back as {MAX_HISTORY_BARS:,} bars reach.",
+        ),
         _param("window_w", "int", 5, "Trading days in the weekly average."),
         _param("window_m", "int", 22, "Trading days in the monthly average."),
     ]),
@@ -193,13 +197,13 @@ def describe_methods(*, arch_available: bool) -> Dict[str, Any]:
     return {"methods": methods}
 
 
-def _whole_number(method: str, params: Dict[str, Any], key: str, minimum: int) -> None:
+def _whole_number(method: str, params: Dict[str, Any], key: str, minimum: int, maximum: int) -> None:
     try:
         params[key] = exact_integer(params[key])
     except ValueError:
         params[key] = None
-    if params[key] is None or not minimum <= params[key] <= 10**9:
-        raise ValueError(f"{method} {key} must be an integer >= {minimum}.")
+    if params[key] is None or not minimum <= params[key] <= maximum:
+        raise ValueError(f"{method} {key} must be an integer between {minimum} and {maximum:,}.")
 
 
 def _flag(params: Dict[str, Any], key: str) -> None:
@@ -209,13 +213,16 @@ def _flag(params: Dict[str, Any], key: str) -> None:
 
 
 def _check_values(method: str, params: Dict[str, Any]) -> None:
-    minimums = {
-        "window": 2 if method in ("rolling_std", "yang_zhang", "realized_kernel") else 1,
-        "bandwidth": 1, "window_w": 2, "window_m": 3, "days": 1, "fit_bars": GARCH_MIN_RETURNS, "p": 0, "q": 0, "o": 0,
+    limits = {
+        "window": (2 if method in ("rolling_std", "yang_zhang", "realized_kernel") else 1, MAX_HISTORY_BARS),
+        "fit_bars": (GARCH_MIN_RETURNS, MAX_HISTORY_BARS), "bandwidth": (1, MAX_HISTORY_BARS),
+        "days": (1, 10_000), "window_w": (2, 10_000), "window_m": (3, 10_000),
+        # A fit takes about 0.4 s with 20 past shocks, 3 s with 60, and hours with a typing error.
+        "p": (0, 20), "q": (0, 20), "o": (0, 20),
     }
     if method not in VOLATILITY_PROXY_METHODS:
-        for key in minimums.keys() & params.keys():
-            _whole_number(method, params, key, minimums[key])
+        for key in limits.keys() & params.keys():
+            _whole_number(method, params, key, *limits[key])
     for key in {"time_of_day", "expose_components"} & params.keys():
         _flag(params, key)
     if method == "har_rv" and not params["window_w"] < params["window_m"]:

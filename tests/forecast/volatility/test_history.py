@@ -2,6 +2,7 @@
 
 import re
 from datetime import datetime, timezone
+from functools import partial
 
 import numpy as np
 import pandas as pd
@@ -9,6 +10,8 @@ import pytest
 
 from mtdata.forecast import volatility as vol
 from mtdata.forecast.volatility_models import recency_weights
+from mtdata.services.data_service import fetch_history_frame
+from tests.analytics.strategies._broker import Broker
 
 from ._helpers import (
     DAY,
@@ -39,11 +42,16 @@ def test_history_grows_with_the_requested_window(method, params, bars):
     assert history.calls[0]["need"] == bars
 
 
-def test_a_start_alone_means_everything_from_then_until_now():
-    history = PriceHistory(200, size=lambda times: np.where(times < times[-1] - 30 * DAY, 1e-3, 3e-3))
-    result = history.forecast(start="2024-01-02")
-    assert result["volatility_per_bar"] == pytest.approx(3e-3 * 12**0.5, rel=0.1)
-    assert result["data_window"]["end"] == history.forecast()["data_window"]["end"]
+def test_an_early_start_changes_nothing_and_loads_no_more(monkeypatch):
+    """Only the latest bars are used, so the years before them stay in the terminal."""
+    broker = Broker(PriceHistory(200, size=waves).bars("H1").assign(tick_volume=1, spread=0, real_volume=0))
+    loaded = []
+    monkeypatch.setattr(broker, "_rows", lambda bars: loaded.append(len(bars)) or Broker._rows(bars))
+    monkeypatch.setattr(vol, "fetch_history_frame", partial(fetch_history_frame, gateway=broker))
+    alone, early, late = (vol.forecast_volatility("TEST", start=start) for start in (None, "2024-01-02", "2024-07-01"))
+    assert early == alone
+    assert max(loaded) <= 2_002
+    assert late["data_window"]["start"] == "2024-07-01T00:00Z"
 
 
 @pytest.mark.parametrize("bound", ["as_of", "end"])
