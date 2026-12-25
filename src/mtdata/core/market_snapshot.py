@@ -753,7 +753,7 @@ def market_snapshot(
     - levels: support/resistance with that tool's defaults, from completed
       bars (``input_bar_policy=closed_bars_only``)
     - patterns: candlestick mode only, detail=compact, lookback=3, top_k=3
-    - regime (opt-in): HMM only, detail=compact (calm or busy phase, and since when)
+    - regime (opt-in): HMM only, detail=compact (calm or volatile phase, and since when)
     - forecast (opt-in): the default method, detail=standard; ``horizon`` applies here only
 
     Top-level ``detail`` mainly shapes the assembled snapshot envelope: compact

@@ -111,7 +111,7 @@ bars_analyzed: 500
 | `states_last` | `false` means that calm and volatile bars take turns, but form no phases that last. Then the label says little about the next bar |
 
 A new phase becomes the label only after some bars, 4 on H1, so that single bars do not count. Until then, a warning
-names the phase that is on its way.
+names the phase that is on its way. `since` is when the label changed, so the phase itself began a few bars earlier.
 
 `no_regimes_found` means that one kind of bars describes the window as well as two.
 
@@ -169,15 +169,15 @@ With `--start`, all bars since then are analysed, and the default method measure
 |--------|----------|------------------------|
 | `rule_based` | How volatile is it now, and is there a trend? The default. | `window_bars` (160): bars of the trend |
 | `hmm` | Which phase is this, since when, and do phases last? | `n_states` (2), `inference` (`filtered`), `maxiter` (80) |
-| `gmm` | Like `hmm`, but blind to the order of the bars | `n_states` (2) |
-| `ms_ar` | Like `hmm`, for returns that also follow the previous one | `n_states` (2), `order` (1), `inference`, `maxiter` (100) |
+| `gmm` | Do the last few bars together look calm or volatile, whatever came before them? | `n_states` (2) |
+| `ms_ar` | Like `hmm`, for returns that also follow the previous one. Its label is nearly always the same | `n_states` (2), `order` (1), `inference`, `maxiter` (100) |
 | `clustering` | Which kind of market do the last 20 bars resemble? | `n_states` (2), `window_size` (20), `algorithm` (`kmeans` or `spectral`), `affinity`, `use_pca`, `n_components` (3) |
 | `garch` | How volatile is the next bar expected to be? | `p_order` (1), `q_order` (1) |
 | `bocpd` | When did the volatility change last? | `hazard_lambda` (250): expected bars between changes |
 | `pelt` | The same, judged with all bars at once | `penalty`: higher finds fewer changes. Without it, 3 × ln(bars) |
 | `all` | What does each of them say? | those of all methods |
 
-No method knew more about the volatility of the next 24 bars than the last 20 bars did. So the default is a good
+No method clearly knew more about the volatility of the next 24 bars than the last 20 bars did. So the default is a good
 choice, and the others are for the questions that it cannot answer.
 
 - `n_states` is a maximum for `hmm` and `gmm`. They use fewer if the bars do not support more. With three states, the
@@ -195,8 +195,8 @@ and MN1, and between 800 (M30) and 3,000 (M1) on shorter bars. More are not bett
 the next 50 better than 200 did, but on H1, 1,000 bars did no better than 500. Few brokers have enough monthly bars to
 find phases that last, and a warning says so.
 
-`--min-regime-bars` sets after how many bars a new phase counts, for `hmm`, `gmm`, `ms_ar`, `clustering` and `pelt`. The
-default falls from 30 on M1 to 4 on H1 and 2 from H6 on.
+`--min-regime-bars` sets after how many bars a new phase counts, for `hmm`, `ms_ar`, `clustering` and `pelt`. `gmm` judges
+so many of the last bars together. The default falls from 30 on M1 to 4 on H1 and 2 from H6 on.
 
 ### How much detail?
 
@@ -214,7 +214,7 @@ formed from the same returns.
 - Below H1, the label of the default method also follows the hours of the day: many nights are calm.
 - With `--denoise`, the answer describes the smoothed prices, whose volatility is lower. `rule_based` refuses filters,
   because a smoothed price looks like a trend even if there is none.
-- If a filter fails, the answer is an error. It never falls back to the raw prices.
+- If a filter fails, the answer is an error, not one for the raw prices. If it changes nothing, a warning says so.
 - Volatility is compared within one symbol and timeframe. What is `calm` on one chart can be `volatile` on another.
 
 ---

@@ -331,8 +331,8 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "these are the bars of the trend, by default 160. With a start, all bars since then count if you leave it out."
     ),
     ("regime_detect", "min_regime_bars"): (
-        "Bars that a new phase must last before it counts, for hmm, gmm, ms_ar, clustering and pelt. "
-        "Defaults to 4 on H1, 2 on D1 and more on shorter bars."
+        "Bars that a new phase must last before it counts, for hmm, ms_ar, clustering and pelt. gmm judges so many bars "
+        "together. Defaults to 4 on H1, 2 on D1 and more on shorter bars."
     ),
     ("regime_detect", "max_regimes"): "How many earlier regimes the short answer lists. detail=full lists all.",
     ("regime_detect", "include_series"): (

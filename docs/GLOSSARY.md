@@ -312,7 +312,7 @@ mtdata-cli regime_detect EURUSD --timeframe H1 --method ms_ar
 
 ### Gaussian Mixture (GMM)
 Tells calm from volatile bars **without** looking at their order. An HMM knows that a calm bar is usually followed by
-another one; a mixture does not.
+another one; a mixture does not. So it judges the last few bars together.
 
 **In mtdata:** `regime_detect --method gmm`.
 

@@ -281,7 +281,7 @@ Read `brier_skill` first: above zero, the odds were better than the usual freque
 | `garch` | +2% | 0.1 s |
 | `heston` | +2% | 0.1 s |
 | `mc_gbm` | +3% | 0.05 s |
-| `hmm_mc` | +3% | 0.2 s |
+| `hmm_mc` | +3% | 0.4 s |
 | `jump_diffusion` | +4% | 0.05 s |
 | `bootstrap` | +5% | 0.05 s |
 
