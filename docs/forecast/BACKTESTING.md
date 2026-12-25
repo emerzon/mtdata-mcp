@@ -119,7 +119,7 @@ There is no stop loss in these trades. To test targets and stops, use
 | forecast further ahead | `--horizon 24` |
 | test a certain period | `--start 2026-01-01 --end 2026-06-30` |
 | get a clearer result | `--steps 100` (at most 200) |
-| change the settings of one method | `--params-per-method '{"fourier_ols": {"terms": 2}}'` |
+| change the settings of one method | `--params-per-method '{"ses": {"alpha": 0.5}}'` |
 | change a setting that all tested methods know | `--methods "ses holt" --params "alpha=0.5"` |
 | let every method learn from the last 1,000 bars | `--lookback 1000` |
 | see each forecast and trade | `--detail full --json` |

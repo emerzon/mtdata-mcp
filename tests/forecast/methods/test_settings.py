@@ -43,6 +43,15 @@ def test_a_season_that_does_not_fit_twice_is_refused(forecast, method):
     assert np.isfinite(forecast(BARS, method, params={"seasonality": 48})).all()
 
 
+@pytest.mark.parametrize("params", [{"terms": 2}, {"terms": "5"}, {"terms": 2, "trend": True}])
+def test_a_number_of_waves_is_used_although_prices_show_no_pattern(forecast, params):
+    # The answer was the last price twelve times, and with a trend a straight line.
+    path = forecast(BARS, "fourier_ols", params=params)
+    assert not np.allclose(np.diff(path, 2), 0, atol=1e-9)
+    np.testing.assert_array_equal(path, forecast(BARS, "fourier_ols", params={**params, "seasonality": 24}))
+    assert np.ptp(forecast(BARS, "fourier_ols", params={"terms": 0})) == 0
+
+
 @pytest.mark.parametrize("method, params, message", [
     ("arima", {"order": "1,0"}, "order must be 3 whole numbers from 0, such as [1, 1, 1]"),
     ("sarima", {"seasonal_order": "0,1,1"}, "seasonal_order must be 4 whole numbers from 0, such as [0, 1, 1, 24]"),
@@ -65,6 +74,7 @@ def test_a_wrong_list_is_refused_in_plain_words(forecast, method, params, messag
     ("ets", {"seasonal": "yes"}, "Invalid ETS seasonal: 'yes' (use auto, add, mul or none)"),
     ("sarima", {"seasonal_order": "0,1,1"}, "seasonal_order must be 4 whole numbers from 0, such as [0, 1, 1, 24]."),
     ("analog", {"window_size": 1}, "window_size must be an integer between 5 and "),
+    ("fourier_ols", {"terms": -1}, "terms must be an integer between 0 and "),
 ])
 def test_a_wrong_setting_is_named_first_also_with_a_lookback(forecast, method, params, message, lookback):
     # With a lookback, the text began with "Forecast engine failed", which did not count as a wrong request.

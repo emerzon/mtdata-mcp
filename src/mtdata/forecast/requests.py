@@ -475,7 +475,7 @@ class ForecastBacktestRequest(_RollingWindowForecastRequest):
     params_per_method: Optional[Dict[str, Dict[str, Any]]] = Field(
         None,
         description=(
-            'Settings of single methods as {method: {name: value}}, such as {"fourier_ols": {"terms": 2}}. '
+            'Settings of single methods as {method: {name: value}}, such as {"ses": {"alpha": 0.5}}. '
             "They replace the same settings in params."
         ),
     )

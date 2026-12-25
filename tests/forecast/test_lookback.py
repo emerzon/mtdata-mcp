@@ -35,7 +35,8 @@ def test_weekly_and_monthly_forecasts_do_not_ask_for_decades_of_prices():
 @pytest.mark.parametrize("method, params", [
     ("seasonal_naive", {}), ("sf_seasonalnaive", {}), ("statsforecast", {"model_name": "seasonalnaive"}),
     ("statsforecast", {"model_name": "SeasonalExponentialSmoothingOptimized"}), ("sarima", {"P": 1}),
-    ("ets", {"seasonal": "add"}), ("sf_ets", {"model": "ANA"}),
+    ("ets", {"seasonal": "add"}), ("sf_ets", {"model": "ANA"}), ("fourier_ols", {"terms": 2}),
+    ("ensemble", {"method_params": {"fourier_ols": {"terms": 2}}}),
 ])
 def test_a_method_that_needs_a_season_gets_three_of_them(method, params):
     # library=statsforecast with SeasonalNaive got 1,000 bars for a day of 1,440.
@@ -55,6 +56,7 @@ def test_a_season_that_somebody_asks_for_occurs_three_times(method, params):
 @pytest.mark.parametrize("method", ["fourier_ols", "holt_winters_add", "theta", "sf_mstl", "sarima", "skt_theta", "ensemble"])
 def test_a_season_that_is_only_tried_makes_no_history_longer(method):
     assert default_training_bars(method, 12, "M1") == 1_000
+    assert default_training_bars("fourier_ols", 12, "M1", {"terms": 0}) == 1_000
     assert default_training_bars(method, 12, "M1", {"seasonality": 0} if method != "sf_mstl" else {"season_length": 1}) == 1_000
 
 

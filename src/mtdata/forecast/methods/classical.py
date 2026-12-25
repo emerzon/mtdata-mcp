@@ -10,6 +10,7 @@ from statsmodels.tsa.forecasting.theta import ThetaModel
 
 from ...utils.coercion import UNPARSED_BOOL, parse_bool_like
 from ..forecast_registry import ForecastRegistry
+from ..forecast_validation import forecast_count
 from ..interface import ForecastMethod, ForecastResult
 from ..series_traits import season_in_use, seasonal_period, wanders
 
@@ -193,13 +194,24 @@ class ThetaMethod(ClassicalMethod):
 class FourierOLSMethod(ClassicalMethod):
     PARAMS: List[Dict[str, Any]] = [
         _SEASONALITY,
-        {"name": "terms", "type": "int", "description": "Number of waves in the pattern (default: 1)."},
+        {
+            "name": "terms", "type": "int",
+            "description": "Waves in the pattern (default: 1, if the history shows a pattern). A number is used in any case.",
+        },
         {"name": "trend", "type": "bool", "description": "Continue the straight trend of the history (default: False)."},
     ]
 
     @property
     def name(self) -> str:
         return "fourier_ols"
+
+    @staticmethod
+    def _terms(params: Dict[str, Any]) -> Optional[int]:
+        return None if params.get("terms") is None else forecast_count("terms", params["terms"], minimum=0)
+
+    def asked_season(self, params: Dict[str, Any], seasonality: int) -> Optional[int]:
+        # Whoever asks for waves gets them, although prices nearly never show a pattern.
+        return seasonality if self._terms(params) else super().asked_season(params, seasonality)
 
     def forecast(
         self, 
@@ -220,12 +232,12 @@ class FourierOLSMethod(ClassicalMethod):
         if not np.all(np.isfinite(vals)):
             raise ValueError("FourierOLS forecast requires all series values to be finite")
         n = int(vals.size)
-        period = season_in_use(params, vals, seasonality)
-        terms = 1 if params.get('terms') is None else max(int(params['terms']), 0)
+        asked, terms = self.asked_season(params, seasonality), self._terms(params)
+        period = season_in_use(params, vals, seasonality) if asked is None else asked
         trend = parse_bool_like(params.get('trend'), allow_none=True)
         if trend is UNPARSED_BOOL:
             raise ValueError("fourier_ols trend must be true or false.")
-        waves = min(terms, period // 2)
+        waves = min(1 if terms is None else terms, period // 2)
         if waves:
             # Waves fitted to less than two full cycles copy the shape of the history
             # instead of finding a pattern that repeats.
