@@ -653,20 +653,19 @@ def _check_money(mt5: Any, plan: OrderPlan, account: Any, entry: float, opposite
     free = account_number(account, "margin_free")
     plan.shown.update(margin_required=round(margin, 2), margin_free=round_finite(free, 2) if free is not None else None)
     if free is not None and margin > free + freed:
-        covered = _covered(plan, opposite)
         fits = affordable_volume(
-            lambda lots: _margin(mt5, plan.side, plan.symbol, lots, entry), max(0.0, plan.volume - covered),
+            lambda lots: _margin(mt5, plan.side, plan.symbol, lots, entry), max(0.0, plan.volume - opposite),
             free_margin=free + freed,
             step=validation._safe_float_attr(plan.info, "volume_step"), minimum=validation._safe_float_attr(plan.info, "volume_min"),
         )
         then = " once the old position is closed" if freed else ""
         plan.refuse(
             "margin_insufficient", f"The order needs {margin:,.2f} of margin, and only {free + freed:,.2f} is free{then}.",
-            f"The free margin covers {fits + covered:g} lots." if fits else "Close or reduce positions, or add funds.",
+            f"The free margin covers {fits + opposite:g} lots." if fits else "Close or reduce positions, or add funds.",
             margin_required=round(margin, 2), margin_free=round(free + freed, 2),
         )
         return
-    plan.margin_level_after = level = level_after(account, margin, freed)
+    plan.margin_level_after = level = level_after(account, *margin_need(mt5, plan, entry, opposite, worst=True))
     if level is None or math.isinf(level):
         return
     plan.shown["margin_level_after_pct"] = round(level, 1)
@@ -678,26 +677,23 @@ def _check_money(mt5: Any, plan: OrderPlan, account: Any, entry: float, opposite
         ))
 
 
-def _covered(plan: OrderPlan, opposite: float) -> float:
-    """Lots that need no margin of their own, because they close an opposite position, or cover one on a hedging account.
-
-    On a netting account the position can be gone when a pending order is filled, so none of its lots are covered.
-    """
-    return 0.0 if plan.netting and plan.pending else opposite
-
-
-def margin_need(mt5: Any, plan: OrderPlan, entry: float, opposite: float) -> tuple[Optional[float], float]:
+def margin_need(
+    mt5: Any, plan: OrderPlan, entry: float, opposite: float, *, worst: bool = False,
+) -> tuple[Optional[float], float]:
     """The margin that an order needs, None if MetaTrader does not say, and the margin that it frees.
 
-    ``opposite`` is the volume of a position on the other side, which MetaTrader's calculator ignores.
+    ``opposite`` is the volume of a position on the other side, which MetaTrader's calculator ignores. What closes it, or
+    covers it on a hedging account, usually needs no margin of its own. In the ``worst`` case, which counts for the limit
+    of the user, a netting position is gone already when a pending order is filled.
     """
-    extra = max(0.0, plan.volume - _covered(plan, opposite))
+    gone = worst and plan.netting and plan.pending
+    extra = plan.volume if gone else max(0.0, plan.volume - opposite)
     margin = _margin(mt5, plan.side, plan.symbol, extra, entry) if extra else 0.0
     if margin is None or not plan.netting or not opposite:
         return margin, 0.0
     # An order that turns a netting position round closes the old one first, which frees its margin.
     freed = _margin(mt5, _OPPOSITE[plan.side], plan.symbol, opposite, entry) or 0.0
-    return margin, min(freed, margin) if plan.pending else freed
+    return margin, min(freed, margin) if gone else freed
 
 
 def level_after(account: Any, margin: Optional[float], freed: float) -> Optional[float]:

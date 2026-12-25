@@ -117,6 +117,20 @@ def test_the_margin_of_a_pending_order_that_is_larger_than_the_position_counts(n
     assert "the margin level is 180.2%" in preview(volume=5.0, **order)["error"]
 
 
+def test_a_pending_order_that_turns_the_position_round_needs_margin_for_the_rest_only(monkeypatch, limits):
+    """It was refused as if the position were gone, 'needs 3,315.00 of margin'. The broker takes it, and if the position
+    is really gone by then, the broker refuses the fill. Only the user's own limit counts that case."""
+    broker = Broker(netting=True, equity=3_000.0).add().install(monkeypatch)
+    broker.open(BUY, 1.0, sl=1.095)
+    order = {"order_type": "SELL_LIMIT", "price": 1.105, "volume": 3.0, "stop_loss": 1.107}
+    answer = preview(**order)
+    assert (answer["preview_ok"], answer["margin_required"]) == (True, 2210.0)
+    assert place(**order)["success"] is True
+    assert "covers 3.71 lots" in place(**{**order, "volume": 4.0})["remediation"]
+    limits(MIN_MARGIN_LEVEL_PCT="100")  # Without the position, 3 lots need more than there is.
+    assert "the margin level is 90.5%" in place(**order)["error"]
+
+
 @pytest.mark.parametrize("side, away", [("SELL", 1), ("BUY", -1)])
 def test_reduce_only_counts_the_orders_that_wait_already(netting, limits, side, away):
     """Any number of them passed, each as large as the position. Filled together, they turn it round."""
