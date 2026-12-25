@@ -1173,7 +1173,7 @@ def test_portfolio_risk_bootstrap_historical_omits_unused_ewma_half_life() -> No
 
     assert result["success"] is True
     assert result["method"] == "bootstrap_historical"
-    assert result["scenario_generation"] == "historical_windows"
+    assert result["model_context"]["scenario_generation"] == "historical_windows"
     # Every past window is used once, so neither filtering nor sampling applies.
     assert not {"ewma_half_life", "simulations", "random_seed"} & set(result["model_context"])
 
@@ -1203,11 +1203,11 @@ def test_portfolio_risk_reconciles_component_expected_shortfall() -> None:
     assert result["equity"] == 25000.0
     row = result["risk"][0]
     component_total = sum(item["value"] for item in row["component_cvar"])
-    assert component_total == pytest.approx(row["cvar"])
-    assert row["var_pct_of_equity"] == pytest.approx(row["var"] / 25000.0 * 100.0)
-    assert row["cvar_pct_of_equity"] == pytest.approx(row["cvar"] / 25000.0 * 100.0)
+    assert component_total == pytest.approx(row["cvar"], abs=0.011)
+    assert row["var_pct_of_equity"] == pytest.approx(row["var"] / 25000.0 * 100.0, abs=1e-4)
+    assert row["cvar_pct_of_equity"] == pytest.approx(row["cvar"] / 25000.0 * 100.0, abs=1e-4)
     assert sum(item["pct_of_equity"] for item in row["component_cvar"]) == pytest.approx(
-        row["cvar_pct_of_equity"]
+        row["cvar_pct_of_equity"], abs=2e-4,
     )
     assert "correlation_to_one_loss_proxy" not in result["stresses"]
     assert result["stresses"]["perfect_positive_correlation_1sigma"][0]["horizon_bars"] == 1

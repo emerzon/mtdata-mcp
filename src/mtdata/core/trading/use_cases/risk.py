@@ -42,7 +42,7 @@ from mtdata.shared.execution_logging import (
 from mtdata.shared.market_units import account_currency_notional, price_delta_ticks
 from mtdata.utils.barriers import normalize_trade_direction
 from mtdata.utils.coercion import exact_integer
-from mtdata.utils.mt5 import MT5ConnectionError
+from mtdata.utils.mt5 import MT5ConnectionError, money_digits
 from mtdata.utils.quote import positive_quote_value, resolve_quote_tick, tick_value
 from mtdata.utils.time import bar_close_epoch, format_epoch_utc
 
@@ -830,52 +830,6 @@ def _apply_trade_candidate_outcome(result: Dict[str, Any]) -> Dict[str, Any]:
     )
     result.pop("position_sizing", None)
     return result
-
-
-def _shape_trade_var_cvar_payload(
-    result: Dict[str, Any],
-    *,
-    detail: str,
-) -> Dict[str, Any]:
-    if not isinstance(result, dict) or result.get("error"):
-        return result
-    if str(detail).strip().lower() != "compact":
-        return result
-    return {
-        key: result[key]
-        for key in (
-            "success",
-            "empty",
-            "status",
-            "message",
-            "scope",
-            "symbol",
-            "omitted_symbols",
-            "portfolio_hint",
-            "mark_usability_status",
-            "unusable_marks",
-            "summary",
-            "equity",
-            "currency",
-            "history_policy",
-            "forming_candle_status",
-            "forming_candle_status_by_symbol",
-            "history_failures",
-            "warnings",
-            "window",
-            "scenario_generation",
-            "mark_freshness_status",
-            "data_stale",
-            "valuation_time",
-            "valuation_basis",
-            "valuation_warning",
-            "entry_price_fallback_positions",
-            "market_status",
-            "market_status_reason",
-            "marks_evaluated",
-        )
-        if key in result
-    }
 
 
 def _trade_risk_sizing_field_label(field_name: str) -> str:
@@ -3429,6 +3383,8 @@ def _position_mark_freshness(
         for item in contexts
         if (mark := _unusable_mark(item)) is not None
     ]
+    if live_ready and not include_contexts:
+        return {"data_stale": data_stale, "valuation_time": oldest.get("quote_time")}
     out: Dict[str, Any] = {
         "mark_freshness_status": (
             "live"
@@ -3529,7 +3485,6 @@ def run_trade_var_cvar_calculate(  # noqa: C901
 
     timeframe_value = str(request.timeframe)
     method_value = str(request.method)
-    transform_value = str(request.transform)
     confidence_value = float(request.confidence)
     bar_seconds = TIMEFRAME_SECONDS[timeframe_value]
     lookback = request.lookback or default_lookback(bar_seconds)
@@ -3554,15 +3509,24 @@ def run_trade_var_cvar_calculate(  # noqa: C901
                 )
             }
         )
-    equity = None
-    currency = None
-    if account is not None:
-        equity_value = validation._safe_float_attr(account, "equity", 0.0)
-        if equity_value > 0.0:
-            equity = float(equity_value)
-        currency_text = str(getattr(account, "currency", "") or "").strip()
-        if currency_text:
-            currency = currency_text
+    equity = validation._safe_float_attr(account, "equity", 0.0)
+    currency = str(getattr(account, "currency", "") or "").strip()
+    digits = money_digits(account)
+    scope = {"scope": "symbol", "symbol": request.symbol} if request.symbol else {"scope": "portfolio"}
+
+    def _money(value: Optional[float]) -> Optional[float]:
+        return None if value is None else round(float(value), digits)
+
+    def _figures(var: Optional[float], cvar: Optional[float]) -> Dict[str, Any]:
+        """What the reader asked for, which comes first."""
+        figures = {"var": _money(var), "cvar": _money(cvar)}
+        if currency:
+            figures["currency"] = currency
+        if equity > 0.0:
+            for name, value in (("var", var), ("cvar", cvar)):
+                figures[f"{name}_pct_of_equity"] = None if value is None else round(value / equity * 100.0, 4)
+            figures["equity"] = _money(equity)
+        return {**figures, "confidence": confidence_value}
 
     try:
         positions = (
@@ -3592,68 +3556,23 @@ def run_trade_var_cvar_calculate(  # noqa: C901
             if request.symbol
             else "No open positions found for VaR/CVaR calculation."
         )
-        summary: Dict[str, Any] = {
-            "method": method_value,
-            "confidence": round(float(confidence_value), 6),
-            "transform": transform_value,
-            "timeframe": timeframe_value,
-            "horizon_bars": int(horizon_bars),
-            "lookback": int(lookback),
-            "history_policy": history_policy,
-            "forming_candle_status": "not_applicable",
-            "min_observations": int(min_observations),
-            "observations": 0,
-            "positions": 0,
-            "symbols": 0,
-            "gross_notional": 0.0,
-            "net_exposure": 0.0,
-            "var": None,
-            "cvar": None,
-        }
-        if equity is not None and equity > 0.0:
-            summary["equity"] = round(float(equity), 2)
-            summary["var_pct_of_equity"] = None
-            summary["cvar_pct_of_equity"] = None
-        if currency:
-            summary["currency"] = currency
-        if request.detail == "full":
-            result: Dict[str, Any] = {
-                "success": True,
-                "message": message,
-                "empty": True,
-                "status": "no_open_positions",
-                "portfolio_status": "no_open_positions",
-                "actionability": "informational_no_exposure",
-                "summary": summary,
-                "symbol_exposures": [],
-                "positions": [],
-                "worst_observations": [],
-            }
-        else:
-            result = {
-                "success": True,
-                "empty": True,
-                "status": "no_open_positions",
-                "portfolio_status": "no_open_positions",
-                "actionability": "informational_no_exposure",
-                "message": message,
+        result: Dict[str, Any] = {
+            "success": True,
+            "empty": True,
+            "status": "no_open_positions",
+            "message": message,
+            "summary": {
+                **_figures(None, None),
+                "holding_period": f"{horizon_bars} {timeframe_value} bar{'s' if horizon_bars > 1 else ''}",
+                "method": method_value,
                 "positions": 0,
-                "summary": summary,
-                "history_policy": history_policy,
-                "forming_candle_status": "not_applicable",
-            }
+            },
+            **scope,
+        }
         if request.symbol:
-            result["scope"] = "symbol"
-            result["symbol"] = request.symbol
-            result["portfolio_hint"] = (
-                "Omit symbol to calculate VaR/CVaR for all open positions."
-            )
-        else:
-            result["scope"] = "portfolio"
-        if "equity" in summary:
-            result["equity"] = summary["equity"]
-        if "currency" in summary:
-            result["currency"] = summary["currency"]
+            result["portfolio_hint"] = "Omit symbol to calculate VaR/CVaR for all open positions."
+        if request.detail != "compact":
+            result.update(symbol_exposures=[], positions=[], worst_observations=[])
         return _finish(result)
 
     symbol_info_cache: Dict[str, Any] = {}
@@ -3765,14 +3684,12 @@ def run_trade_var_cvar_calculate(  # noqa: C901
                 "mark_price": round(float(mark_price), 6),
                 "valuation_basis": valuation_basis,
                 **_contract_observations(symbol_info, volume, mark_price),
-                "signed_notional": round(float(signed_notional), 2),
+                "signed_notional": _money(signed_notional),
                 "notional_model": (
                     "tick_value_linear_sensitivity"
                     if symbol in tick_value_symbols else "broker_profit_calculator"
                 ),
-                "unrealized_profit": round(
-                    validation._safe_float_attr(position, "profit", 0.0), 2
-                ),
+                "unrealized_profit": _money(validation._safe_float_attr(position, "profit", 0.0)),
             }
         )
 
@@ -3958,8 +3875,6 @@ def run_trade_var_cvar_calculate(  # noqa: C901
     net_exposure = float(
         sum(float(item["signed_notional"]) for item in position_exposures)
     )
-    mean_pnl = float(pnl_values.mean())
-    volatility_pnl = float(pnl_values.std(ddof=1)) if len(pnl_values) > 1 else 0.0
 
     symbol_rows: List[Dict[str, Any]] = []
     for symbol, data in symbol_exposures.items():
@@ -3968,8 +3883,8 @@ def run_trade_var_cvar_calculate(  # noqa: C901
             {
                 "symbol": symbol,
                 "positions": int(data["positions"]),
-                "signed_notional": round(float(data["signed_notional"]), 2),
-                "gross_notional": round(gross_notional, 2),
+                "signed_notional": _money(data["signed_notional"]),
+                "gross_notional": _money(gross_notional),
                 "gross_weight": round((gross_notional / total_abs_notional), 6)
                 if total_abs_notional > 0.0
                 else 0.0,
@@ -3986,13 +3901,11 @@ def run_trade_var_cvar_calculate(  # noqa: C901
     worst_observations = [
         {
             **({} if simulated else {"time": _closed(observation_times[index])}),
-            "simulated_pnl": round(float(pnl_values[index]), 2),
+            "simulated_pnl": _money(pnl_values[index]),
         }
         for index in np.argsort(pnl_values, kind="stable")[:5]
     ]
-    aligned_start, aligned_end = (_closed(opened) for opened in (aligned_returns.index[0][0], aligned_returns.index[-1][1]))
     data_start, data_end = _closed(observation_times[0]), _closed(observation_times[-1])
-    as_of = data_end
     period, period_notes = holding_period(histories, aligned_returns, horizon_bars, timeframe_value)
     tail_observations = None if simulated else int((pnl_values <= threshold).sum())
     scenario_generation = {
@@ -4015,107 +3928,65 @@ def run_trade_var_cvar_calculate(  # noqa: C901
         var_warnings.append(sample_warning)
     var_warnings += [*period_notes, *history_warnings(histories)]
 
-    forming_candle_status = (
-        "included"
-        if "included" in forming_candle_statuses.values()
-        else "excluded"
-        if "excluded" in forming_candle_statuses.values()
-        else "none_detected"
-    )
+    kind = "simulated" if filtered else "observed"
     summary: Dict[str, Any] = {
-        "method": method_value,
-        "confidence": round(float(confidence_value), 6),
-        "tail_probability": round(float(1.0 - confidence_value), 6),
-        "confidence_interpretation": (
-            f"{confidence_value * 100.0:g}% confidence "
-            f"({(1.0 - confidence_value) * 100.0:g}% tail risk)"
-        ),
-        "transform": transform_value,
-        "timeframe": timeframe_value,
-        "horizon_bars": int(horizon_bars),
+        **_figures(var_value, cvar_value),
         "holding_period": period,
-        "lookback": int(lookback),
-        "history_policy": history_policy,
-        "forming_candle_status": forming_candle_status,
-        "min_observations": int(min_observations),
+        "method": method_value,
+        f"worst_{kind}_pnl": _money(pnl_values.min()),
+        "positions": len(position_exposures),
+        "symbols": len(symbol_rows),
+        "gross_notional": _money(total_abs_notional),
+        "net_exposure": _money(net_exposure),
         "observations": observations,
-        **(
-            {"simulations": len(pnl_values)}
-            if simulated
-            else {"tail_observations": tail_observations}
-        ),
-        "scenario_generation": scenario_generation,
-        "sample_quality": sample_quality,
         "data_start": data_start,
         "data_end": data_end,
-        "as_of": as_of,
-        "positions": int(len(position_exposures)),
-        "symbols": int(len(symbol_rows)),
-        "gross_notional": round(total_abs_notional, 2),
-        "net_exposure": round(net_exposure, 2),
-        "pnl_model": (
-            "tick_value_linear_sensitivity" if tick_value_symbols else "broker_profit_calculator"
-        ),
-        "pnl_unit": "account_currency",
-        "var": round(float(var_value), 2),
-        "cvar": round(float(cvar_value), 2),
-        "tail_threshold": round(float(threshold), 2),
-        "mean_pnl": round(mean_pnl, 2),
-        "volatility_pnl": round(float(volatility_pnl), 2),
-        f"worst_{'simulated' if filtered else 'observed'}_pnl": round(float(pnl_values.min()), 2),
-        f"best_{'simulated' if filtered else 'observed'}_pnl": round(float(pnl_values.max()), 2),
     }
-    if equity is not None and equity > 0.0:
-        summary["equity"] = round(float(equity), 2)
-        summary["var_pct_of_equity"] = round((float(var_value) / equity) * 100.0, 4)
-        summary["cvar_pct_of_equity"] = round((float(cvar_value) / equity) * 100.0, 4)
-    if currency:
-        summary["currency"] = currency
-    if filtered:
-        summary["volatility_half_life_bars"] = DEFAULT_VOLATILITY_HALF_LIFE
-    elif method_value == "ewma":
-        summary["ewma_decay"] = round(ewma_decay, 6)
-        summary["ewma_half_life_bars"] = round(
-            math.log(0.5) / math.log(ewma_decay),
-            4,
-        )
-
+    if sample_quality["status"] != "ok" or request.detail != "compact":
+        summary["sample_quality"] = sample_quality
     result = {
         "success": True,
-        "scope": "symbol" if request.symbol else "portfolio",
-        "history_policy": history_policy,
-        "forming_candle_status": forming_candle_status,
-        "forming_candle_status_by_symbol": forming_candle_statuses,
-        "scenario_generation": scenario_generation,
-        "data_start": data_start,
-        "data_end": data_end,
-        "as_of": as_of,
-        "window": {
-            "data_start": data_start,
-            "data_end": data_end,
-            "as_of": as_of,
-            "inclusive": "both",
-            "timezone": "UTC",
-            "observation_basis": "holding_period_portfolio_pnl",
-            "aligned_return_start": aligned_start,
-            "aligned_return_end": aligned_end,
-            "aligned_returns": int(len(aligned_returns)),
-            "holding_period_observations": observations,
-        },
-        "sample_quality": sample_quality,
         "summary": summary,
-        "symbol_exposures": symbol_rows,
-        "positions": position_exposures,
-        "worst_observations": worst_observations,
+        **scope,
+        **({"omitted_symbols": sorted(stopped)} if stopped else {}),
+        **({"warnings": var_warnings} if var_warnings else {}),
     }
-    if stopped:
-        result["omitted_symbols"] = sorted(stopped)
-    if var_warnings:
-        result["warnings"] = var_warnings
-    if request.symbol:
-        result["symbol"] = request.symbol
-        result["portfolio_hint"] = (
-            "Omit symbol to calculate VaR/CVaR for all open positions."
+    if request.detail != "compact":
+        summary.update(
+            {
+                f"best_{kind}_pnl": _money(pnl_values.max()),
+                "mean_pnl": _money(pnl_values.mean()),
+                "volatility_pnl": _money(pnl_values.std(ddof=1)),
+                "tail_threshold": _money(threshold),
+                "timeframe": timeframe_value,
+                "horizon_bars": horizon_bars,
+                "lookback": lookback,
+                "min_observations": min_observations,
+                **({"simulations": len(pnl_values)} if simulated else {}),
+                "scenario_generation": scenario_generation,
+                "pnl_model": "tick_value_linear_sensitivity" if tick_value_symbols else "broker_profit_calculator",
+            }
+        )
+        if filtered:
+            summary["volatility_half_life_bars"] = DEFAULT_VOLATILITY_HALF_LIFE
+        elif method_value == "ewma":
+            summary["ewma_decay"] = ewma_decay
+            summary["ewma_half_life_bars"] = round(math.log(0.5) / math.log(ewma_decay), 4)
+        statuses = set(forming_candle_statuses.values())
+        result.update(
+            history_policy=history_policy,
+            forming_candle_status=next(
+                (status for status in ("included", "excluded") if status in statuses), "none_detected",
+            ),
+            forming_candle_status_by_symbol=forming_candle_statuses,
+            window={
+                "aligned_returns": len(aligned_returns),
+                "aligned_return_start": _closed(aligned_returns.index[0][0]),
+                "aligned_return_end": _closed(aligned_returns.index[-1][1]),
+            },
+            symbol_exposures=symbol_rows,
+            positions=position_exposures,
+            worst_observations=worst_observations,
         )
     result.update(
         _position_mark_freshness(
@@ -4124,6 +3995,4 @@ def run_trade_var_cvar_calculate(  # noqa: C901
             include_contexts=request.detail == "full",
         )
     )
-    return _finish(
-        _shape_trade_var_cvar_payload(result, detail=request.detail)
-    )
+    return _finish(result)

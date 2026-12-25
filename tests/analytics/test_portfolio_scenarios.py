@@ -120,15 +120,16 @@ def test_smallest_positions_are_priced_despite_cent_rounding(portfolio):
     """A 0.01% move of 0.01 lots is worth less than a cent for many cheap symbols."""
     def risk(volume):
         portfolio.positions_get = lambda: [{"symbol": "EURUSD", "type": 0, "volume": volume}]
-        portfolio.symbol_info = lambda symbol: SimpleNamespace(trade_contract_size=100.0)
+        portfolio.symbol_info = lambda symbol: SimpleNamespace(trade_contract_size=5_000.0)
         portfolio.order_calc_profit.side_effect = lambda side, symbol, volume, start, end: round(
-            (end - start) * volume * 100, 2,
+            (end - start) * volume * 5_000, 2,
         )
         result = portfolio_risk.decompose_portfolio_risk(PortfolioRiskDecomposeRequest(timeframe="H1"), portfolio)
         assert result["success"], result
         return result["risk"][0]["cvar"]
 
-    assert risk(0.01) == pytest.approx(risk(1_000.0) / 100_000, rel=1e-6)
+    assert risk(0.01) == pytest.approx(risk(1_000.0) / 100_000, abs=0.005)
+    assert risk(0.01) > 1
 
 
 def test_inverse_symbols_lose_more_from_falls_than_they_gain_from_rises(portfolio):
@@ -184,17 +185,32 @@ def test_unrepresentable_scenario_returns_a_structured_pricing_failure(portfolio
 
 
 def test_large_proposal_does_not_erase_original_risk(portfolio):
-    portfolio.positions_get = lambda: [{"symbol": "EURUSD", "type": 0, "volume": 1e-18}]
+    portfolio.positions_get = lambda: [{"symbol": "EURUSD", "type": 0, "volume": 100}]
+    portfolio.symbol_info = lambda symbol: SimpleNamespace(volume_min=1, volume_step=1, volume_max=1e20)
     request = PortfolioRiskDecomposeRequest(timeframe="H1", horizon_bars=[1], confidence=[.95], simulations=500)
     before = portfolio_risk.decompose_portfolio_risk(request, portfolio)["risk"][0]["cvar"]
     proposal = PortfolioRiskDecomposeRequest(
         timeframe="H1",
         horizon_bars=[1], confidence=[.95], simulations=500,
-        proposed_trade={"symbol": "EURUSD", "side": "buy", "volume": 1},
+        proposed_trade={"symbol": "EURUSD", "side": "buy", "volume": 1e20},
     )
     after = portfolio_risk.decompose_portfolio_risk(proposal, portfolio)
-    assert before > 0
+    assert before > 1
     assert after["risk"][0]["before_cvar"] == before
+
+
+def test_the_answer_begins_with_the_risk_in_whole_cents(portfolio):
+    portfolio.positions_get = lambda: [{"symbol": symbol, "type": 0, "volume": 500} for symbol in ("A", "B")]
+    portfolio.account_info = lambda: SimpleNamespace(equity=1_000.0, currency="USD")
+    result = portfolio_risk.decompose_portfolio_risk(PortfolioRiskDecomposeRequest(timeframe="H1"), portfolio)
+    assert list(result)[:3] == ["success", "holding_periods", "risk"]
+    row, stresses = result["risk"][0], result["stresses"]
+    amounts = [row["var"], row["cvar"], row["worst_simulated_pnl"], stresses["worst_historical_bar_pnl"]]
+    amounts += [part["value"] for part in row["component_cvar"]]
+    assert amounts == [round(amount, 2) for amount in amounts] and min(map(abs, amounts)) > 1
+    assert row["var_pct_of_equity"] == pytest.approx(row["var"] / 10, abs=0.001)
+    volatility = stresses["perfect_positive_correlation_1sigma"][0]["marginal_volatility"]["A"]
+    assert volatility == float(f"{volatility:.4g}") > 0
 
 
 def test_hedged_position_order_does_not_change_residual_exposure(portfolio):

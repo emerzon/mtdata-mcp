@@ -728,14 +728,7 @@ class TradeVarCvarRequest(BaseModel):
         gt=0.0,
         lt=1.0,
         description=(
-            "Exponential decay used by method=ewma. Higher values retain more "
-            "history; the response reports the resulting half-life and effective sample."
-        ),
-    )
-    transform: Literal["log_return", "pct"] = Field(
-        default="log_return",
-        description=(
-            "Return transform: log_return or pct. Both give the same P&L."
+            "Only for method=ewma: how much a bar counts compared with the next one. Higher values retain more history."
         ),
     )
     min_observations: TradeCount = Field(
@@ -750,10 +743,17 @@ class TradeVarCvarRequest(BaseModel):
     detail: DetailLiteral = Field(
         default="compact",
         description=(
-            "Response detail level. Compact returns the risk summary; full also "
-            "includes position, symbol-exposure, and worst-observation tables."
+            "compact returns the risk summary. full adds the settings, the checks of the sample, and tables of positions, "
+            "symbols, and worst observations."
         ),
     )
+
+    @model_validator(mode="after")
+    def _reject_unused_decay(self) -> "TradeVarCvarRequest":
+        # Some clients send all defaults.
+        if self.method != "ewma" and self.ewma_decay != type(self).model_fields["ewma_decay"].default:
+            raise ValueError(f"ewma_decay applies only to method=ewma; omit it for {self.method}.")
+        return self
 
 
 class TradeStressTestRequest(BaseModel):

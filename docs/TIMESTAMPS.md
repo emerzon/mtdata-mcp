@@ -222,6 +222,10 @@ one that should be there by now:
   load them and then refuses with `data_fetch_candles_stale_data`. Try again in
   a few seconds, or pass `--allow-stale true` to get the bars that are there.
 
+All analyses that ask for the newest bars wait for them in the same way. If they do not
+arrive, the analysis goes on with the bars that are there, and a warning says up to when
+MT5 has quotes and when its latest bar opened.
+
 For completed-bar analytics, `data_as_of` is the latest completed-bar close.
 MT5 row timestamps stay bar-open and are exposed as `last_bar_open` (forecast
 and barrier payloads) or the candle `time` column. Freshness ages are measured

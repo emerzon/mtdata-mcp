@@ -88,10 +88,10 @@ def trade_var_cvar_calculate(request: TradeVarCvarRequest) -> dict:
 
 @mcp.tool()
 def trade_stress_test(request: TradeStressTestRequest) -> dict:
-    """Apply deterministic percentage shocks to current open MT5 positions.
+    """Show what price changes that you choose would do to the open positions.
 
-    This tool is read-only. It estimates position-level and aggregate P&L impact
-    using current position marks and broker tick-value metadata.
+    This tool is read-only. It gives the profit or loss of each position and of all
+    together, priced by MetaTrader's own calculator at the changed prices.
     """
     return run_mt5_logged_operation(
         logger,

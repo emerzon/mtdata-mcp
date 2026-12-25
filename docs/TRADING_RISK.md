@@ -181,18 +181,21 @@ mtdata-cli trade_var_cvar_calculate EURUSD --method historical --json
 | `confidence` | `0.95` | Confidence fraction (`0.95`, `0.99`); must satisfy `0.5 < confidence < 1`. |
 | `method` | `filtered_historical` | `filtered_historical` (past moves at today's volatility), `historical` (past moves as they were), `parametric` (Gaussian), `cornish_fisher` (Gaussian adjusted for skew and fat tails), or `ewma` (historical with more weight on recent bars). See [Choosing a method](#choosing-a-method). |
 | `ewma_decay` | `0.997` | For `method=ewma` only: weight kept per bar. The default halves a bar's weight after about 230 bars. |
-| `transform` | `log_return` | Return transform: `log_return` or `pct`. Both give the same P&L. |
 | `min_observations` | `50` | Fewest past observations to accept. `sample_quality` separately checks whether enough of them lie in the tail. |
 
-**Output** includes `var` and `cvar`, position/exposure counts, method/horizon provenance, and — by detail level —
-per-position and per-symbol exposure breakdowns. With no open positions, `--detail full`
-returns the legacy zero-filled arrays.
+**Output:** `summary` begins with what you asked for: `var` and `cvar`, in money and in
+percent of your equity. Then follow the confidence, the
+[holding period](#how-long-the-holding-period-really-is), the worst loss of all
+scenarios, the size of your book, and the period of the history. `--detail full` adds the
+settings, the checks of the sample, and tables of positions, symbols, and the worst
+observations.
 
 Each past move is converted to account currency with MT5's profit calculator, so
 moves in pairs such as USDJPY are converted at the new price. `pnl_model` is
 `broker_profit_calculator`, or `tick_value_linear_sensitivity` if the tool had to fall
-back to published tick values for a symbol. Spread changes, swaps, and option-like
-payoffs are not included.
+back to published tick values for a symbol. Your stop losses and targets don't count: the
+estimate assumes that you keep all positions, so it can be larger than what your stops
+allow. Spread changes, swaps, and option-like payoffs are not included either.
 
 Every open position must have usable account-currency valuation and every
 included symbol must have usable history. The tool returns
@@ -241,17 +244,18 @@ works for all of them.
   says so in `warnings`.
 
 We compared the default with the earlier one (`historical` over 500 bars) on mixed
-portfolios of forex, index, stock, and crypto symbols from one broker, on H1, H4,
-and D1. A 95% VaR should be exceeded 5% of the time. The new default was exceeded
-in 4.5–6.0% of cases and the earlier one in 5.3–9.3%. At 99%, the figures were
-0.8–1.6% and 0.8–3.3%. In the first H1 or M15 bar after a night or weekend, losses exceed
-the 95% VaR about 5–6% of the time.
+portfolios of forex, index, stock, and crypto symbols from one broker, for the next
+bar on H1, H4, and D1. A 95% VaR should be exceeded 5% of the time. The new default
+was exceeded in 4.5–6.0% of cases and the earlier one in 5.3–9.3%. At 99%, the figures
+were 0.8–1.6% and 0.8–3.3%. In the first H1 or M15 bar after a night or weekend, losses
+exceed the 95% VaR about 5–6% of the time.
 
 ### Reading the sample checks
 
-- `sample_quality.status` is `insufficient` when too few observations lie in the
-  tail, and the warning says how long a `lookback` you need. At 95% confidence the
-  default method needs 100 past returns, and at 99% it needs 500.
+- If too few observations lie in the tail, `sample_quality` appears with the status
+  `insufficient`, and a warning says how long a `lookback` you need. At 95% confidence the
+  default method needs 100 past returns, and at 99% it needs 500. With `--detail full`
+  you always see these checks.
 - For longer holding periods, `historical` compares overlapping windows, which mostly
   repeat each other. `effective_observations` counts the independent ones. The
   default method doesn't have this problem.
@@ -260,8 +264,7 @@ the 95% VaR about 5–6% of the time.
   warning says so.
 - MT5 loads recent bars on demand. If they are still missing after a short wait, a
   warning says so; run the command again.
-- `data_start`, `data_end`, and `as_of` give the exact history used. They are closing
-  times of bars.
+- `data_start` and `data_end` give the history used. They are closing times of bars.
 - `--include-incomplete` adds the bar in progress. The reading is more current, but
   the last observation is then a partial bar.
 

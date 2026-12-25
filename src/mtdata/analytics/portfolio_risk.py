@@ -14,9 +14,9 @@ from mtdata.analytics.requests import PortfolioRiskDecomposeRequest
 from ..core.trading.sizing import PriceSensitivity, price_sensitivity
 from ..core.trading.validation import snapshot_unavailable_error
 from ..shared.constants import TIMEFRAME_SECONDS
-from ..utils.coercion import finite_real
+from ..utils.coercion import finite_real, round_significant
 from ..utils.market_metadata import build_tick_freshness_context
-from ..utils.mt5 import broker_now_epoch
+from ..utils.mt5 import broker_now_epoch, money_digits
 from ..utils.quote import (
     enforce_quote_execution_readiness,
     positive_quote_value,
@@ -157,7 +157,8 @@ def _portfolio_error(error: str, error_code: str, **extra: Any) -> Dict[str, Any
 
 def _equity_percent(value: float, equity: float) -> Optional[float]:
     """Only publish percentages representable in the response."""
-    return finite_real(float(value) / equity * 100.0)
+    percent = finite_real(float(value) / equity * 100.0)
+    return None if percent is None else round(percent, 4)
 
 
 def _portfolio_model_context_for_detail(
@@ -383,6 +384,11 @@ def decompose_portfolio_risk(  # noqa: C901
         account = None
     equity = finite_real(getattr(account, "equity", None))
     equity_value = equity or 0.0
+
+    def _money(value: Any) -> Optional[float]:
+        amount = finite_real(value)
+        return None if amount is None else round(amount, money_digits(account))
+
     position_rows = gateway.positions_get()
     if position_rows is None:
         return snapshot_unavailable_error(
@@ -708,7 +714,7 @@ def decompose_portfolio_risk(  # noqa: C901
             component_rows = [
                 {
                     "symbol": symbol,
-                    "value": float(value),
+                    "value": _money(float(value)),
                     **(
                         {"pct_of_equity": _equity_percent(value, equity_value)}
                         if equity_value > 0.0
@@ -722,8 +728,8 @@ def decompose_portfolio_risk(  # noqa: C901
                 "confidence": confidence,
                 "calibration_observations": calibration_observations,
                 **window_fields,
-                "var": var_value,
-                "cvar": after_es,
+                "var": _money(var_value),
+                "cvar": _money(after_es),
                 **(
                     {
                         "var_pct_of_equity": _equity_percent(var_value, equity_value),
@@ -734,14 +740,14 @@ def decompose_portfolio_risk(  # noqa: C901
                 ),
                 **(
                     {
-                        "before_cvar": base_es,
-                        "incremental_cvar": after_es - base_es,
+                        "before_cvar": _money(base_es),
+                        "incremental_cvar": _money(after_es - base_es),
                     }
                     if proposed_modeled
                     else {}
                 ),
                 "component_cvar": component_rows,
-                "worst_simulated_pnl": worst_by_horizon[horizon],
+                "worst_simulated_pnl": _money(worst_by_horizon[horizon]),
             })
     exposure_abs = np.abs(sensitivity_vec)
     scale = exposure_abs.max()
@@ -768,15 +774,15 @@ def decompose_portfolio_risk(  # noqa: C901
             "horizon_bars": int(horizon),
             "shock_sigma": 1.0,
             "common_factor_direction": shock_direction,
-            "pnl": -abs(signed_loading) if signed_loading is not None else None,
+            "pnl": _money(-abs(signed_loading)) if signed_loading is not None else None,
             "marginal_volatility": {
-                symbol: float(value) for symbol, value in zip(symbols, horizon_vol)
+                symbol: round_significant(float(value), 4) for symbol, value in zip(symbols, horizon_vol)
             },
         })
     two_times_worst_simulated_loss = [
         {
             "horizon_bars": int(horizon),
-            "pnl": finite_real(worst * 2.0),
+            "pnl": _money(worst * 2.0),
             "basis": "2 * worst_simulated_pnl",
         }
         for horizon, worst in sorted(worst_by_horizon.items())
@@ -788,7 +794,7 @@ def decompose_portfolio_risk(  # noqa: C901
         "two_times_worst_simulated_loss": two_times_worst_simulated_loss,
         "two_times_worst_simulated_loss_worst_across_horizons": worst_two_times_loss,
         "perfect_positive_correlation_1sigma": perfect_correlation,
-        "worst_historical_bar_pnl": worst_historical,
+        "worst_historical_bar_pnl": _money(worst_historical),
     }
     proposed_context = None
     if proposed_validated is not None:
@@ -824,7 +830,7 @@ def decompose_portfolio_risk(  # noqa: C901
                 float(price),
             ))
             if margin is not None and margin >= 0.0:
-                proposed_context["margin_required"] = margin
+                proposed_context["margin_required"] = _money(margin)
         except Exception:
             proposed_context["margin_required"] = None
     account_context = {
@@ -893,18 +899,24 @@ def decompose_portfolio_risk(  # noqa: C901
     return {
         "success": True,
         **({"partial_failure": True} if mark_omissions or failures or history_failures else {}),
-        "method": request.method,
-        "scenario_generation": model_context.get("scenario_generation"),
-        "timeframe": request.timeframe,
         "holding_periods": [text for text, _ in periods],
+        "risk": risk_rows,
+        "proposed_trade": proposed_context,
+        **account_context,
+        "summary": {
+            "positions": base_position_count,
+            "positions_after_proposed": total_position_count,
+            "symbols": len(symbols),
+            "symbols_requested": len(requested_symbols),
+            "aligned_rows": len(returns),
+            "concentration_hhi": round(float(np.sum(weights**2)), 4),
+        },
+        "stresses": stresses,
+        "timeframe": request.timeframe,
+        "method": request.method,
         "model_context": _portfolio_model_context_for_detail(
             model_context, request.detail
         ),
-        **account_context,
-        "summary": {"positions": base_position_count, "positions_after_proposed": total_position_count, "symbols": len(symbols), "symbols_requested": len(requested_symbols), "aligned_rows": len(returns), "concentration_hhi": float(np.sum(weights**2))},
-        "risk": risk_rows,
-        "stresses": stresses,
-        "proposed_trade": proposed_context,
         "data_quality": {
             "pricing_failures": failures,
             "history_failures": history_failures,
@@ -913,7 +925,7 @@ def decompose_portfolio_risk(  # noqa: C901
             "symbols_requested": requested_symbols,
             "symbols_modeled": symbols,
             "symbols_omitted": omitted_symbols,
-            "aligned_coverage": len(returns_available) / min(len(bars) - 1 for bars in histories.values()),
+            "aligned_coverage": round(len(returns_available) / min(len(bars) - 1 for bars in histories.values()), 4),
             **(
                 {"proposed_trade_modeled": proposed_modeled}
                 if proposed_validated is not None

@@ -711,7 +711,6 @@ def _pair_transform_comparability(tool: str, transform: str) -> Dict[str, List[s
             for name in (
                 "correlation_matrix(default=log_return)",
                 "causal_discover_signals(default=log_return)",
-                "trade_var_cvar_calculate(default=log_return)",
             )
             if not name.startswith(str(tool or ""))
         ]
@@ -727,7 +726,6 @@ def _pair_transform_comparability(tool: str, transform: str) -> Dict[str, List[s
         "not_comparable_with": [
             "correlation_matrix(default=log_return)",
             "causal_discover_signals(default=log_return)",
-            "trade_var_cvar_calculate(default=log_return)",
         ],
     }
 

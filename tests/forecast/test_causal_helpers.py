@@ -277,7 +277,6 @@ def test_pair_transform_comparability_links_return_tools():
 
     assert comparability["comparable_with"] == [
         "causal_discover_signals(default=log_return)",
-        "trade_var_cvar_calculate(default=log_return)",
     ]
     assert comparability["not_comparable_with"] == [
         "cointegration_test(default=log_level)"

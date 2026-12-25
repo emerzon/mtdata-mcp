@@ -34,7 +34,7 @@ def test_a_symbol_that_trades_no_more_is_left_out_and_named(broker):
     assert "omitted_symbols" not in alone
     first = answer["warnings"][0]
     assert "TSLA" in first and "2026-11-19" in first and "400 USD" in first
-    assert "unusable_marks" not in answer or not answer["unusable_marks"]
+    assert "unusable_marks" not in answer
 
 
 def test_a_market_on_holiday_still_counts(broker):

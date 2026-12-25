@@ -191,48 +191,44 @@ def test_calculate_var_cvar_from_pnl_ewma_uses_exact_tail_probability() -> None:
     assert cvar_value == pytest.approx(89.478664, rel=1e-6)
 
 
+FIVE = (100.0, 95.0, 105.0, 90.0, 110.0)
+
+
+def _position(symbol="EURUSD", *, ticket=11, price=100.0, volume=1.0, opened=99.0):
+    return SimpleNamespace(
+        ticket=ticket, symbol=symbol, type=0, volume=volume, price_current=price, price_open=opened, profit=1.0,
+    )
+
+
+def _account(closes=FIVE, *, positions=None, info=None, equity=1000.0, first=1, step=1, **functions):
+    """A gateway with one long position, unless others are given, and one bar for each closing price."""
+    return SimpleNamespace(**{
+        "ensure_connection": lambda: None,
+        "account_info": lambda: SimpleNamespace(equity=equity, currency="USD"),
+        "positions_get": lambda symbol=None: [_position()] if positions is None else positions,
+        "symbol_info": lambda symbol: info or _symbol_info(),
+        "symbol_info_tick": lambda symbol: SimpleNamespace(bid=99.0, ask=101.0, time=1),
+        "copy_rates_from_pos": lambda symbol, timeframe, start, count: [
+            _bar(first + index * step, close) for index, close in enumerate(closes)
+        ][:count],
+        "POSITION_TYPE_BUY": 0, "POSITION_TYPE_SELL": 1, "ORDER_TYPE_BUY": 0, "ORDER_TYPE_SELL": 1,
+        **functions,
+    })
+
+
+def _ask(gateway, **request):
+    """Hourly VaR. The history of these tests is short, so they lower what the tool demands."""
+    return run_trade_var_cvar_calculate(TradeVarCvarRequest(**{"timeframe": "H1", **request}), gateway=gateway)
+
+
+SHORT = {"lookback": 5, "confidence": 0.75, "method": "historical", "min_observations": 4}
+
+
 def test_trade_var_cvar_ewma_reports_effective_sample_and_decay() -> None:
-    position = SimpleNamespace(
-        ticket=11,
-        symbol="EURUSD",
-        type=0,
-        volume=1.0,
-        price_current=100.0,
-        price_open=99.0,
-        profit=1.0,
+    gateway = _account([100.0 + index * 0.1 for index in range(100)])
+    out = _ask(
+        gateway, lookback=100, min_observations=20, confidence=0.95, method="ewma", ewma_decay=0.94, detail="full",
     )
-    gateway = SimpleNamespace(
-        ensure_connection=lambda: None,
-        account_info=lambda: SimpleNamespace(equity=1000.0, currency="USD"),
-        positions_get=lambda symbol=None: [position],
-        symbol_info=lambda symbol: _symbol_info(),
-        symbol_info_tick=lambda symbol: SimpleNamespace(
-            bid=99.0,
-            ask=101.0,
-            time=1_700_000_000,
-        ),
-        copy_rates_from_pos=lambda symbol, timeframe, start, count: [
-            _bar(index + 1, 100.0 + index * 0.1)
-            for index in range(101)
-        ],
-        POSITION_TYPE_BUY=0,
-        POSITION_TYPE_SELL=1,
-        ORDER_TYPE_BUY=0,
-        ORDER_TYPE_SELL=1,
-    )
-
-    out = run_trade_var_cvar_calculate(
-        TradeVarCvarRequest(
-            timeframe="H1",
-            lookback=100,
-            min_observations=20,
-            confidence=0.95,
-            method="ewma",
-            ewma_decay=0.94,
-        ),
-        gateway=gateway,
-    )
-
     quality = out["summary"]["sample_quality"]
     assert out["success"] is True
     assert out["summary"]["ewma_decay"] == 0.94
@@ -243,50 +239,7 @@ def test_trade_var_cvar_ewma_reports_effective_sample_and_decay() -> None:
 
 
 def test_run_trade_var_cvar_calculate_summarizes_open_position_portfolio() -> None:
-    position = SimpleNamespace(
-        ticket=11,
-        symbol="EURUSD",
-        type=0,
-        volume=1.0,
-        price_current=100.0,
-        price_open=99.0,
-        profit=1.0,
-    )
-    gateway = SimpleNamespace(
-        ensure_connection=lambda: None,
-        account_info=lambda: SimpleNamespace(equity=1000.0, currency="USD"),
-        positions_get=lambda symbol=None: [position],
-        symbol_info=lambda symbol: _symbol_info(),
-        symbol_info_tick=lambda symbol: SimpleNamespace(
-            bid=99.0,
-            ask=101.0,
-            time=1,
-        ),
-        copy_rates_from_pos=lambda symbol, timeframe, start, count: [
-            _bar(1, 100.0),
-            _bar(2, 95.0),
-            _bar(3, 105.0),
-            _bar(4, 90.0),
-            _bar(5, 110.0),
-        ],
-        POSITION_TYPE_BUY=0,
-        POSITION_TYPE_SELL=1,
-        ORDER_TYPE_BUY=0,
-        ORDER_TYPE_SELL=1,
-    )
-
-    out = run_trade_var_cvar_calculate(
-        TradeVarCvarRequest(
-            timeframe="H1",
-            lookback=5,
-            confidence=0.75,
-            method="historical",
-            transform="pct",
-            min_observations=4,
-            detail="full",
-        ),
-        gateway=gateway,
-    )
+    out = _ask(_account(), detail="full", **SHORT)
 
     assert out["success"] is True
     assert out["summary"]["positions"] == 1
@@ -297,220 +250,82 @@ def test_run_trade_var_cvar_calculate_summarizes_open_position_portfolio() -> No
     assert out["summary"]["var"] == 14.29
     assert out["summary"]["cvar"] == 14.29
     assert out["summary"]["var_pct_of_equity"] == 1.4286
+    assert out["summary"]["pnl_model"] == "tick_value_linear_sensitivity"
     assert out["symbol_exposures"][0]["symbol"] == "EURUSD"
     assert out["positions"][0]["signed_notional"] == 100.0
-    assert out["worst_observations"][0]["simulated_pnl"] == -14.29
+    assert out["worst_observations"][0] == {"time": "1970-01-01T01:00:04Z", "simulated_pnl": -14.29}
     assert out["mark_freshness_status"] == "stale_or_unverified"
+    assert out["history_policy"] == "completed_bars_only"
+    assert out["forming_candle_status"] == "none_detected"
+    assert out["window"]["aligned_returns"] == 4
+
+
+def test_the_short_answer_begins_with_the_result() -> None:
+    """The result once stood behind 40 lines about settings and samples, and the answer had 74 lines."""
+    out = _ask(_account(), **SHORT)
+    assert list(out)[:2] == ["success", "summary"]
+    assert list(out["summary"]) == [
+        "var", "cvar", "currency", "var_pct_of_equity", "cvar_pct_of_equity", "equity", "confidence", "holding_period",
+        "method", "worst_observed_pnl", "positions", "symbols", "gross_notional", "net_exposure", "observations",
+        "data_start", "data_end", "sample_quality",
+    ]
+    assert out["summary"]["var"] == 14.29
+    assert out["summary"]["worst_observed_pnl"] == -14.29
+    assert out["summary"]["sample_quality"]["status"] == "insufficient"
+    assert out["scope"] == "portfolio"
+    assert not {"symbol_exposures", "positions", "worst_observations", "window", "mark_freshness"} & out.keys()
+
+
+def test_the_first_and_last_bar_are_named_by_their_close() -> None:
+    """On daily bars, the end of the data once was a whole day too early."""
+    out = _ask(_account(first=0, step=86_400), timeframe="D1", **SHORT)
+    assert out["summary"]["data_end"] == "1970-01-06T00:00:00Z"
+    assert out["summary"]["data_start"] == "1970-01-03T00:00:00Z"
+    full = _ask(_account(first=0, step=86_400), timeframe="D1", detail="full", **SHORT)
+    assert full["window"]["aligned_return_start"] == "1970-01-02T00:00:00Z"
+    assert full["worst_observations"][0]["time"] == "1970-01-05T00:00:00Z"
 
 
 def test_run_trade_var_cvar_calculate_supports_multi_bar_horizon() -> None:
-    position = SimpleNamespace(
-        ticket=11,
-        symbol="EURUSD",
-        type=0,
-        volume=1.0,
-        price_current=100.0,
-        price_open=99.0,
-        profit=1.0,
-    )
-    gateway = SimpleNamespace(
-        ensure_connection=lambda: None,
-        account_info=lambda: SimpleNamespace(equity=1000.0, currency="USD"),
-        positions_get=lambda symbol=None: [position],
-        symbol_info=lambda symbol: _symbol_info(),
-        symbol_info_tick=lambda symbol: SimpleNamespace(
-            bid=99.0,
-            ask=101.0,
-            time=1,
-        ),
-        copy_rates_from_pos=lambda symbol, timeframe, start, count: [
-            _bar(1, 100.0),
-            _bar(2, 95.0),
-            _bar(3, 105.0),
-            _bar(4, 90.0),
-            _bar(5, 110.0),
-        ],
-        POSITION_TYPE_BUY=0,
-        POSITION_TYPE_SELL=1,
-        ORDER_TYPE_BUY=0,
-        ORDER_TYPE_SELL=1,
-    )
-
-    out = run_trade_var_cvar_calculate(
-        TradeVarCvarRequest(
-            timeframe="H1",
-            lookback=5,
-            horizon_bars=2,
-            confidence=0.75,
-            method="historical",
-            transform="pct",
-            min_observations=3,
-            detail="compact",
-        ),
-        gateway=gateway,
-    )
-
+    out = _ask(_account(), **{**SHORT, "horizon_bars": 2, "min_observations": 3})
     assert out["success"] is True
-    assert out["summary"]["horizon_bars"] == 2
     assert out["summary"]["holding_period"].startswith("2 H1 bars, 2h 0m until ")
     assert out["summary"]["observations"] == 3
     assert "usable_for_live_trading" not in out
     assert out["mark_usability_status"] == "not_live_ready"
     assert out["data_stale"] is True
     assert out["valuation_time"] == "1970-01-01T00:00:01Z"
-    assert out["history_policy"] == "completed_bars_only"
-    assert out["forming_candle_status"] == "none_detected"
 
 
-@pytest.mark.parametrize("transform", ["pct", "log_return"])
-def test_run_trade_var_cvar_compounds_multi_bar_returns(transform: str) -> None:
-    position = SimpleNamespace(
-        ticket=11,
-        symbol="EURUSD",
-        type=0,
-        volume=1.0,
-        price_current=100.0,
-        price_open=100.0,
-        profit=0.0,
+def test_run_trade_var_cvar_compounds_multi_bar_returns() -> None:
+    gateway = _account([100.0, 200.0, 50.0, 200.0], first=1_700_000_000, step=3600)
+    out = _ask(
+        gateway, lookback=4, horizon_bars=2, confidence=0.75, method="historical", min_observations=2, detail="full",
+        include_incomplete=True,
     )
-    gateway = SimpleNamespace(
-        ensure_connection=lambda: None,
-        account_info=lambda: SimpleNamespace(equity=1000.0, currency="USD"),
-        positions_get=lambda symbol=None: [position],
-        symbol_info=lambda symbol: _symbol_info(),
-        symbol_info_tick=lambda symbol: SimpleNamespace(
-            bid=99.99,
-            ask=100.01,
-            time=1_700_000_000,
-        ),
-        copy_rates_from_pos=lambda *args: [
-            _bar(1_700_000_000 + index * 3600, close)
-            for index, close in enumerate([100.0, 200.0, 50.0, 200.0])
-        ],
-        POSITION_TYPE_BUY=0,
-        POSITION_TYPE_SELL=1,
-        ORDER_TYPE_BUY=0,
-        ORDER_TYPE_SELL=1,
-    )
-
-    out = run_trade_var_cvar_calculate(
-        TradeVarCvarRequest(
-            timeframe="H1",
-            lookback=4,
-            horizon_bars=2,
-            confidence=0.75,
-            method="historical",
-            transform=transform,
-            min_observations=2,
-            detail="full",
-            include_incomplete=True,
-        ),
-        gateway=gateway,
-    )
-
     assert out["summary"]["var"] == 50.0
     assert out["summary"]["cvar"] == 50.0
-    assert [row["simulated_pnl"] for row in out["worst_observations"]] == [
-        -50.0,
-        0.0,
-    ]
+    assert [row["simulated_pnl"] for row in out["worst_observations"]] == [-50.0, 0.0]
 
 
 def test_run_trade_var_cvar_excludes_forming_return_by_default(monkeypatch) -> None:
-    position = SimpleNamespace(
-        ticket=21,
-        symbol="EURUSD",
-        type=0,
-        volume=1.0,
-        price_current=100.0,
-        price_open=99.0,
-        profit=1.0,
-    )
-    requested_counts = []
-    gateway = SimpleNamespace(
-        ensure_connection=lambda: None,
-        account_info=lambda: SimpleNamespace(equity=1000.0, currency="USD"),
-        positions_get=lambda symbol=None: [position],
-        symbol_info=lambda symbol: _symbol_info(),
-        symbol_info_tick=lambda symbol: SimpleNamespace(bid=99.0, ask=101.0, time=1),
-        copy_rates_from_pos=lambda symbol, timeframe, start, count: requested_counts.append(count)
-        or [
-            _bar(1, 100.0),
-            _bar(2, 95.0),
-            _bar(3, 105.0),
-            _bar(4, 90.0),
-            _bar(5, 110.0),
-            _bar(6, 1.0),
-        ],
-        POSITION_TYPE_BUY=0,
-        POSITION_TYPE_SELL=1,
-        ORDER_TYPE_BUY=0,
-        ORDER_TYPE_SELL=1,
-    )
-    monkeypatch.setattr(
-        "mtdata.services.data_service.candles._is_last_bar_forming",
-        lambda *_args, **_kwargs: True,
-    )
+    requested = []
+    gateway = _account((*FIVE, 1.0))
+    rates = gateway.copy_rates_from_pos
+    gateway.copy_rates_from_pos = lambda *args: requested.append(args[-1]) or rates(*args)
+    monkeypatch.setattr("mtdata.services.data_service.candles._is_last_bar_forming", lambda *_args, **_kwargs: True)
 
-    out = run_trade_var_cvar_calculate(
-        TradeVarCvarRequest(
-            timeframe="H1",
-            lookback=5,
-            confidence=0.75,
-            transform="pct",
-            min_observations=4,
-            detail="full",
-        ),
-        gateway=gateway,
-    )
+    out = _ask(gateway, lookback=5, confidence=0.75, min_observations=4, detail="full")
 
-    assert requested_counts == [6]
+    assert requested == [6]
     assert out["success"] is True
     assert out["summary"]["observations"] == 4
     assert out["forming_candle_status"] == "excluded"
-    assert out["worst_observations"][0]["time"] != "1970-01-01T00:00:06Z"
+    assert out["summary"]["data_end"] == "1970-01-01T01:00:05Z"
 
 
 def test_compact_var_uses_bounded_unusable_mark_summary() -> None:
-    position = SimpleNamespace(
-        ticket=21,
-        symbol="EURUSD",
-        type=0,
-        volume=1.0,
-        price_current=100.0,
-        price_open=99.0,
-        profit=1.0,
-    )
-    gateway = SimpleNamespace(
-        ensure_connection=lambda: None,
-        account_info=lambda: SimpleNamespace(equity=1000.0, currency="USD"),
-        positions_get=lambda symbol=None: [position],
-        symbol_info=lambda symbol: _symbol_info(),
-        symbol_info_tick=lambda symbol: SimpleNamespace(bid=99.0, ask=101.0, time=1),
-        copy_rates_from_pos=lambda symbol, timeframe, start, count: [
-            _bar(1, 100.0),
-            _bar(2, 95.0),
-            _bar(3, 105.0),
-            _bar(4, 90.0),
-            _bar(5, 110.0),
-        ],
-        POSITION_TYPE_BUY=0,
-        POSITION_TYPE_SELL=1,
-        ORDER_TYPE_BUY=0,
-        ORDER_TYPE_SELL=1,
-    )
-
-    out = run_trade_var_cvar_calculate(
-        TradeVarCvarRequest(
-            timeframe="H1",
-            lookback=5,
-            confidence=0.75,
-            transform="pct",
-            min_observations=4,
-        ),
-        gateway=gateway,
-    )
-
+    out = _ask(_account(), lookback=5, confidence=0.75, min_observations=4)
     assert out["marks_evaluated"] == 1
     assert out["unusable_marks"][0]["symbol"] == "EURUSD"
     assert out["unusable_marks"][0]["reason"] in {"stale_age", "market_closed"}
@@ -518,86 +333,22 @@ def test_compact_var_uses_bounded_unusable_mark_summary() -> None:
 
 
 def test_run_trade_var_cvar_uses_account_currency_tick_sensitivity() -> None:
-    position = SimpleNamespace(
-        ticket=12,
-        symbol="USDJPY",
-        type=0,
-        volume=1.0,
-        price_current=110.0,
-        price_open=109.0,
-        profit=0.0,
+    gateway = _account(
+        positions=[_position("USDJPY", price=110.0, opened=109.0)], equity=200_000.0,
+        info=_symbol_info(trade_contract_size=100_000.0, trade_tick_size=0.001, trade_tick_value=0.91),
     )
-    gateway = SimpleNamespace(
-        ensure_connection=lambda: None,
-        account_info=lambda: SimpleNamespace(equity=200_000.0, currency="USD"),
-        positions_get=lambda symbol=None: [position],
-        symbol_info=lambda symbol: _symbol_info(
-            trade_contract_size=100_000.0,
-            trade_tick_size=0.001,
-            trade_tick_value=0.91,
-        ),
-        copy_rates_from_pos=lambda symbol, timeframe, start, count: [
-            _bar(1, 100.0),
-            _bar(2, 95.0),
-            _bar(3, 105.0),
-            _bar(4, 90.0),
-            _bar(5, 110.0),
-        ],
-        POSITION_TYPE_BUY=0,
-        POSITION_TYPE_SELL=1,
-        ORDER_TYPE_BUY=0,
-        ORDER_TYPE_SELL=1,
-    )
-
-    out = run_trade_var_cvar_calculate(
-        TradeVarCvarRequest(
-            timeframe="H1",
-            lookback=5,
-            confidence=0.75,
-            method="historical",
-            transform="pct",
-            min_observations=4,
-            detail="full",
-        ),
-        gateway=gateway,
-    )
-
+    out = _ask(gateway, detail="full", **SHORT)
     assert out["positions"][0]["signed_notional"] == 100_100.0
     assert out["positions"][0]["contract_price_product"] == 11_000_000.0
     assert out["summary"]["var"] == 14_300.0
     assert out["summary"]["pnl_model"] == "tick_value_linear_sensitivity"
-    assert out["summary"]["pnl_unit"] == "account_currency"
 
 
 def test_run_trade_var_cvar_rejects_position_without_tick_economics() -> None:
-    position = SimpleNamespace(
-        ticket=13,
-        symbol="USDJPY",
-        type=0,
-        volume=1.0,
-        price_current=110.0,
-        price_open=109.0,
-        profit=0.0,
+    gateway = _account(
+        positions=[_position("USDJPY", ticket=13)], info=_symbol_info(trade_tick_size=0.0, trade_tick_value=0.0),
     )
-    gateway = SimpleNamespace(
-        ensure_connection=lambda: None,
-        account_info=lambda: SimpleNamespace(equity=200_000.0, currency="USD"),
-        positions_get=lambda symbol=None: [position],
-        symbol_info=lambda symbol: _symbol_info(
-            trade_tick_size=0.0,
-            trade_tick_value=0.0,
-        ),
-        POSITION_TYPE_BUY=0,
-        POSITION_TYPE_SELL=1,
-        ORDER_TYPE_BUY=0,
-        ORDER_TYPE_SELL=1,
-    )
-
-    out = run_trade_var_cvar_calculate(
-        TradeVarCvarRequest(timeframe="H1"),
-        gateway=gateway,
-    )
-
+    out = _ask(gateway)
     assert out["success"] is False
     assert out["error_code"] == "portfolio_var_incomplete"
     assert out["error"] == (
@@ -608,55 +359,20 @@ def test_run_trade_var_cvar_rejects_position_without_tick_economics() -> None:
         {
             "ticket": 13,
             "symbol": "USDJPY",
-            "error": (
-                "Symbol tick value/tick size is unavailable for account-currency "
-                "VaR/CVaR."
-            ),
+            "error": "Symbol tick value/tick size is unavailable for account-currency VaR/CVaR.",
         }
     ]
 
 
 def test_run_trade_var_cvar_rejects_mixed_portfolio_with_unvalued_position() -> None:
-    positions = [
-        SimpleNamespace(
-            ticket=11,
-            symbol="EURUSD",
-            type=0,
-            volume=1.0,
-            price_current=100.0,
-            price_open=99.0,
-            profit=1.0,
+    gateway = _account(
+        positions=[_position(), _position("BROKENCFD", ticket=12)],
+        symbol_info=lambda symbol: _symbol_info(
+            **({} if symbol == "EURUSD" else {"trade_tick_size": 0.0, "trade_tick_value": 0.0}),
         ),
-        SimpleNamespace(
-            ticket=12,
-            symbol="BROKENCFD",
-            type=0,
-            volume=2.0,
-            price_current=50.0,
-            price_open=49.0,
-            profit=1.0,
-        ),
-    ]
-    gateway = SimpleNamespace(
-        ensure_connection=lambda: None,
-        account_info=lambda: SimpleNamespace(equity=10_000.0, currency="USD"),
-        positions_get=lambda symbol=None: positions,
-        symbol_info=lambda symbol: (
-            _symbol_info()
-            if symbol == "EURUSD"
-            else _symbol_info(trade_tick_size=0.0, trade_tick_value=0.0)
-        ),
-        copy_rates_from_pos=lambda *args: pytest.fail(
-            "history must not be fetched for an incomplete valuation"
-        ),
-        POSITION_TYPE_BUY=0,
-        POSITION_TYPE_SELL=1,
-        ORDER_TYPE_BUY=0,
-        ORDER_TYPE_SELL=1,
+        copy_rates_from_pos=lambda *args: pytest.fail("history must not be fetched for an incomplete valuation"),
     )
-
-    out = run_trade_var_cvar_calculate(TradeVarCvarRequest(timeframe="H1"), gateway=gateway)
-
+    out = _ask(gateway)
     assert out["success"] is False
     assert out["error_code"] == "portfolio_var_incomplete"
     assert out["omitted_symbols"] == ["BROKENCFD"]
@@ -664,141 +380,9 @@ def test_run_trade_var_cvar_rejects_mixed_portfolio_with_unvalued_position() -> 
     assert out["valuation_failures"][0]["symbol"] == "BROKENCFD"
 
 
-def test_run_trade_var_cvar_calculate_converts_log_returns_to_price_changes() -> None:
-    position = SimpleNamespace(
-        ticket=11,
-        symbol="EURUSD",
-        type=0,
-        volume=1.0,
-        price_current=100.0,
-        price_open=99.0,
-        profit=1.0,
-    )
-    gateway = SimpleNamespace(
-        ensure_connection=lambda: None,
-        account_info=lambda: SimpleNamespace(equity=1000.0, currency="USD"),
-        positions_get=lambda symbol=None: [position],
-        symbol_info=lambda symbol: _symbol_info(),
-        copy_rates_from_pos=lambda symbol, timeframe, start, count: [
-            _bar(1, 100.0),
-            _bar(2, 95.0),
-            _bar(3, 105.0),
-            _bar(4, 90.0),
-            _bar(5, 110.0),
-        ],
-        POSITION_TYPE_BUY=0,
-        POSITION_TYPE_SELL=1,
-        ORDER_TYPE_BUY=0,
-        ORDER_TYPE_SELL=1,
-    )
-    request_args = {
-        "timeframe": "H1",
-        "lookback": 5,
-        "confidence": 0.75,
-        "method": "historical",
-        "min_observations": 4,
-        "detail": "full",
-    }
-
-    log_out = run_trade_var_cvar_calculate(
-        TradeVarCvarRequest(**request_args),
-        gateway=gateway,
-    )
-    pct_out = run_trade_var_cvar_calculate(
-        TradeVarCvarRequest(**request_args, transform="pct"),
-        gateway=gateway,
-    )
-
-    assert log_out["summary"]["transform"] == "log_return"
-    assert log_out["summary"]["var"] == pct_out["summary"]["var"] == 14.29
-    assert log_out["summary"]["cvar"] == pct_out["summary"]["cvar"] == 14.29
-    assert log_out["worst_observations"] == pct_out["worst_observations"]
-
-
-def test_run_trade_var_cvar_calculate_compacts_non_empty_portfolio() -> None:
-    position = SimpleNamespace(
-        ticket=11,
-        symbol="EURUSD",
-        type=0,
-        volume=1.0,
-        price_current=100.0,
-        price_open=99.0,
-        profit=1.0,
-    )
-    gateway = SimpleNamespace(
-        ensure_connection=lambda: None,
-        account_info=lambda: SimpleNamespace(equity=1000.0, currency="USD"),
-        positions_get=lambda symbol=None: [position],
-        symbol_info=lambda symbol: _symbol_info(),
-        copy_rates_from_pos=lambda symbol, timeframe, start, count: [
-            _bar(1, 100.0),
-            _bar(2, 95.0),
-            _bar(3, 105.0),
-            _bar(4, 90.0),
-            _bar(5, 110.0),
-        ],
-        POSITION_TYPE_BUY=0,
-        POSITION_TYPE_SELL=1,
-        ORDER_TYPE_BUY=0,
-        ORDER_TYPE_SELL=1,
-    )
-
-    out = run_trade_var_cvar_calculate(
-        TradeVarCvarRequest(
-            timeframe="H1",
-            lookback=5,
-            confidence=0.75,
-            method="historical",
-            transform="pct",
-            min_observations=4,
-        ),
-        gateway=gateway,
-    )
-
-    assert out["success"] is True
-    assert out["scope"] == "portfolio"
-    assert out["summary"]["var"] == 14.29
-    assert "symbol_exposures" not in out
-    assert "positions" not in out
-    assert "worst_observations" not in out
-
-
 def test_run_trade_var_cvar_calculate_low_sample_error_mentions_override() -> None:
-    position = SimpleNamespace(
-        ticket=11,
-        symbol="BTCUSD",
-        type=0,
-        volume=1.0,
-        price_current=100.0,
-        price_open=99.0,
-        profit=1.0,
-    )
-    rates = [
-        _bar(index + 1, 100.0 + index)
-        for index in range(49)
-    ]
-    gateway = SimpleNamespace(
-        ensure_connection=lambda: None,
-        account_info=lambda: SimpleNamespace(equity=1000.0, currency="USD"),
-        positions_get=lambda symbol=None: [position],
-        symbol_info=lambda symbol: _symbol_info(),
-        copy_rates_from_pos=lambda symbol, timeframe, start, count: rates[:count],
-        POSITION_TYPE_BUY=0,
-        POSITION_TYPE_SELL=1,
-        ORDER_TYPE_BUY=0,
-        ORDER_TYPE_SELL=1,
-    )
-
-    out = run_trade_var_cvar_calculate(
-        TradeVarCvarRequest(
-            symbol="BTCUSD",
-            timeframe="H1",
-            lookback=49,
-            transform="pct",
-        ),
-        gateway=gateway,
-    )
-
+    gateway = _account([100.0 + index for index in range(49)], positions=[_position("BTCUSD")])
+    out = _ask(gateway, symbol="BTCUSD", lookback=49)
     assert out["error"] == (
         "Not enough aligned return observations for VaR/CVaR calculation: "
         "lookback=49 yielded 48, need 50. Increase lookback or lower "
@@ -809,36 +393,21 @@ def test_run_trade_var_cvar_calculate_low_sample_error_mentions_override() -> No
     assert out["lookback"] == 49
 
 
-def test_run_trade_var_cvar_calculate_returns_empty_when_no_open_positions() -> None:
-    gateway = SimpleNamespace(
-        ensure_connection=lambda: None,
-        account_info=lambda: SimpleNamespace(equity=1000.0, currency="USD"),
-        positions_get=lambda symbol=None: [],
-    )
-
-    out = run_trade_var_cvar_calculate(
-        TradeVarCvarRequest(),
-        gateway=gateway,
-    )
-
+@pytest.mark.parametrize("symbol", [None, "EURUSD"])
+def test_a_flat_book_has_no_value_at_risk(symbol) -> None:
+    out = run_trade_var_cvar_calculate(TradeVarCvarRequest(symbol=symbol), gateway=_account(positions=[]))
     assert out["success"] is True
     assert out["empty"] is True
     assert out["status"] == "no_open_positions"
-    assert out["portfolio_status"] == "no_open_positions"
-    assert out["actionability"] == "informational_no_exposure"
-    assert out["message"] == "No open positions found for VaR/CVaR calculation."
-    assert out["positions"] == 0
-    assert out["summary"]["method"] == "filtered_historical"
-    assert out["summary"]["confidence"] == 0.95
-    assert out["summary"]["timeframe"] == "D1"
-    assert out["summary"]["horizon_bars"] == 1
-    assert out["summary"]["lookback"] == 2000
-    assert out["equity"] == 1000.0
-    assert out["currency"] == "USD"
-    assert out["summary"]["var"] is None
-    assert out["summary"]["cvar"] is None
-    assert out["summary"]["var_pct_of_equity"] is None
-    assert out["summary"]["cvar_pct_of_equity"] is None
+    assert out["message"] == (
+        "No open positions found for symbol EURUSD" if symbol else "No open positions found for VaR/CVaR calculation."
+    )
+    assert out["summary"] == {
+        "var": None, "cvar": None, "currency": "USD", "var_pct_of_equity": None, "cvar_pct_of_equity": None,
+        "equity": 1000.0, "confidence": 0.95, "holding_period": "1 D1 bar", "method": "filtered_historical", "positions": 0,
+    }
+    assert out["scope"] == ("symbol" if symbol else "portfolio")
+    assert ("portfolio_hint" in out) == bool(symbol)
     assert out["valuation_time"].endswith("Z")
     assert "symbol_exposures" not in out
     assert "worst_observations" not in out
@@ -846,54 +415,16 @@ def test_run_trade_var_cvar_calculate_returns_empty_when_no_open_positions() -> 
 
 
 def test_run_trade_var_cvar_rejects_failed_position_snapshot() -> None:
-    gateway = SimpleNamespace(
-        ensure_connection=lambda: None,
-        account_info=lambda: SimpleNamespace(equity=1000.0, currency="USD"),
-        positions_get=lambda symbol=None: None,
-    )
-
-    out = run_trade_var_cvar_calculate(TradeVarCvarRequest(), gateway=gateway)
-
+    out = _ask(_account(positions_get=lambda symbol=None: None))
     assert out["success"] is False
     assert out["error_code"] == "positions_snapshot_unavailable"
 
 
 def test_run_trade_var_cvar_rejects_partial_symbol_history() -> None:
-    positions = [
-        SimpleNamespace(
-            ticket=1,
-            symbol=symbol,
-            type=0,
-            volume=1.0,
-            price_current=100.0,
-            price_open=99.0,
-            profit=1.0,
-        )
-        for symbol in ("EURUSD", "GBPUSD")
-    ]
-    rates = [
-        _bar(index + 1, 100.0 + index)
-        for index in range(6)
-    ]
-    gateway = SimpleNamespace(
-        ensure_connection=lambda: None,
-        account_info=lambda: SimpleNamespace(equity=1000.0, currency="USD"),
-        positions_get=lambda symbol=None: positions,
-        symbol_info=lambda symbol: _symbol_info(),
-        copy_rates_from_pos=lambda symbol, timeframe, start, count: (
-            rates if symbol == "EURUSD" else None
-        ),
-        POSITION_TYPE_BUY=0,
-        POSITION_TYPE_SELL=1,
-        ORDER_TYPE_BUY=0,
-        ORDER_TYPE_SELL=1,
-    )
-
-    out = run_trade_var_cvar_calculate(
-        TradeVarCvarRequest(timeframe="H1", lookback=6, min_observations=5),
-        gateway=gateway,
-    )
-
+    gateway = _account([100.0 + index for index in range(6)], positions=[_position(), _position("GBPUSD", ticket=12)])
+    rates = gateway.copy_rates_from_pos
+    gateway.copy_rates_from_pos = lambda symbol, *args: rates(symbol, *args) if symbol == "EURUSD" else None
+    out = _ask(gateway, lookback=6, min_observations=5)
     assert out["success"] is False
     assert out["error_code"] == "portfolio_var_incomplete"
     assert out["omitted_symbols"] == ["GBPUSD"]
@@ -903,47 +434,19 @@ def test_run_trade_var_cvar_calculate_reports_account_info_failure() -> None:
     def account_info():
         raise RuntimeError("MT5 disconnected")
 
-    gateway = SimpleNamespace(
-        ensure_connection=lambda: None,
-        account_info=account_info,
-        positions_get=lambda symbol=None: [],
-    )
-
-    out = run_trade_var_cvar_calculate(
-        TradeVarCvarRequest(),
-        gateway=gateway,
-    )
-
-    assert out["error"] == (
-        "Failed to get account info for VaR/CVaR calculation: MT5 disconnected"
-    )
+    out = _ask(_account(account_info=account_info))
+    assert out["error"] == "Failed to get account info for VaR/CVaR calculation: MT5 disconnected"
 
 
 def test_run_trade_var_cvar_calculate_full_detail_keeps_empty_shape() -> None:
-    gateway = SimpleNamespace(
-        ensure_connection=lambda: None,
-        account_info=lambda: SimpleNamespace(equity=1000.0, currency="USD"),
-        positions_get=lambda symbol=None: [],
-    )
-
-    out = run_trade_var_cvar_calculate(
-        TradeVarCvarRequest(detail="full"),
-        gateway=gateway,
-    )
-
+    out = _ask(_account(positions=[]), detail="full")
     assert out["success"] is True
     assert out["empty"] is True
-    assert out["message"] == "No open positions found for VaR/CVaR calculation."
-    assert "reason" not in out
-    assert "no_action" not in out
     assert out["summary"]["positions"] == 0
-    assert out["summary"]["horizon_bars"] == 1
     assert out["summary"]["var"] is None
-    assert out["summary"]["cvar"] is None
     assert out["symbol_exposures"] == []
     assert out["positions"] == []
     assert out["worst_observations"] == []
-    assert out["message"] == "No open positions found for VaR/CVaR calculation."
 
 
 def test_trade_var_cvar_request_rejects_median_confidence() -> None:
@@ -951,46 +454,18 @@ def test_trade_var_cvar_request_rejects_median_confidence() -> None:
         TradeVarCvarRequest(confidence=0.5)
 
 
+def test_options_without_effect_are_refused() -> None:
+    """ewma_decay once was accepted by all methods and changed nothing. Its default is, because some clients send it."""
+    with pytest.raises(ValidationError, match="ewma_decay applies only to method=ewma"):
+        TradeVarCvarRequest(ewma_decay=0.9)
+    assert TradeVarCvarRequest(ewma_decay=0.997).method == "filtered_historical"
+    assert TradeVarCvarRequest(method="ewma", ewma_decay=0.9).ewma_decay == 0.9
+    with pytest.raises(ValidationError, match="Extra inputs"):
+        TradeVarCvarRequest(transform="pct")
+
+
 def test_trade_var_cvar_marks_unresolved_high_confidence_sample() -> None:
-    position = SimpleNamespace(
-        ticket=11,
-        symbol="EURUSD",
-        type=0,
-        volume=1.0,
-        price_current=100.0,
-        price_open=99.0,
-        profit=1.0,
-    )
-    gateway = SimpleNamespace(
-        ensure_connection=lambda: None,
-        account_info=lambda: SimpleNamespace(equity=1000.0, currency="USD"),
-        positions_get=lambda symbol=None: [position],
-        symbol_info=lambda symbol: _symbol_info(),
-        symbol_info_tick=lambda symbol: SimpleNamespace(bid=99.0, ask=101.0, time=1),
-        copy_rates_from_pos=lambda symbol, timeframe, start, count: [
-            _bar(1, 100.0),
-            _bar(2, 95.0),
-            _bar(3, 105.0),
-        ],
-        POSITION_TYPE_BUY=0,
-        POSITION_TYPE_SELL=1,
-        ORDER_TYPE_BUY=0,
-        ORDER_TYPE_SELL=1,
-    )
-
-    out = run_trade_var_cvar_calculate(
-        TradeVarCvarRequest(
-            timeframe="H1",
-            lookback=3,
-            min_observations=2,
-            confidence=0.99,
-            method="historical",
-            transform="pct",
-            detail="compact",
-        ),
-        gateway=gateway,
-    )
-
+    out = _ask(_account(FIVE[:3]), lookback=3, min_observations=2, confidence=0.99, method="historical")
     assert out["success"] is True
     quality = out["summary"]["sample_quality"]
     assert quality["status"] == "insufficient"
@@ -998,16 +473,6 @@ def test_trade_var_cvar_marks_unresolved_high_confidence_sample() -> None:
     assert quality["effective_tail_observations"] == 0.02
     assert quality["min_effective_tail_observations"] == 5.0
     assert quality["min_observations_for_confidence"] == 500
-    assert out["summary"]["tail_observations"] == 1
-    assert out["scenario_generation"] == "empirical_observed_pnl"
-    assert "data_start" not in out
-    assert "data_end" not in out
-    assert "as_of" not in out
-    assert "sample_quality" not in out
-    assert out["window"]["data_start"]
-    assert out["window"]["data_end"]
-    assert out["window"]["as_of"] == out["window"]["data_end"]
-    assert out["window"]["timezone"] == "UTC"
     assert any("insufficient" in str(item).lower() for item in out["warnings"])
 
 
@@ -1024,114 +489,26 @@ def test_trade_var_cvar_historical_requires_effective_tail_support(
     expected_status: str,
     expected_discrete_tail: int,
 ) -> None:
-    position = SimpleNamespace(
-        ticket=11,
-        symbol="EURUSD",
-        type=0,
-        volume=1.0,
-        price_current=100.0,
-        price_open=99.0,
-        profit=1.0,
-    )
-    rates = [_bar(index + 1, 100.0 + (index % 7) - (index * 0.01)) for index in range(observations + 1)]
-    gateway = SimpleNamespace(
-        ensure_connection=lambda: None,
-        account_info=lambda: SimpleNamespace(equity=1000.0, currency="USD"),
-        positions_get=lambda symbol=None: [position],
-        symbol_info=lambda symbol: _symbol_info(),
-        symbol_info_tick=lambda symbol: SimpleNamespace(
-            bid=99.0,
-            ask=101.0,
-            time=1,
-        ),
-        copy_rates_from_pos=lambda symbol, timeframe, start, count: rates,
-        POSITION_TYPE_BUY=0,
-        POSITION_TYPE_SELL=1,
-        ORDER_TYPE_BUY=0,
-        ORDER_TYPE_SELL=1,
-    )
-
-    out = run_trade_var_cvar_calculate(
-        TradeVarCvarRequest(
-            timeframe="H1",
-            lookback=observations + 1,
-            min_observations=2,
-            confidence=0.95,
-            method="historical",
-            transform="pct",
-            detail="compact",
-        ),
-        gateway=gateway,
-    )
+    gateway = _account([100.0 + (index % 7) - (index * 0.01) for index in range(observations + 1)])
+    request = {"lookback": observations + 1, "min_observations": 2, "confidence": 0.95, "method": "historical"}
+    out = _ask(gateway, detail="full", **request)
 
     quality = out["summary"]["sample_quality"]
     assert out["success"] is True
     assert quality["status"] == expected_status
     assert quality["tail_observations"] == expected_discrete_tail
-    assert quality["effective_tail_observations"] == pytest.approx(
-        observations * 0.05
-    )
+    assert quality["effective_tail_observations"] == pytest.approx(observations * 0.05)
     assert quality["min_effective_tail_observations"] == 5.0
     assert quality["min_observations_for_confidence"] == 100
-    assert quality["tail_observations_basis"] == (
-        "discrete_values_at_or_below_var_threshold"
-    )
-    assert quality["effective_tail_observations_basis"] == (
-        "observations_times_one_minus_confidence"
-    )
+    assert quality["tail_observations_basis"] == "discrete_values_at_or_below_var_threshold"
+    assert quality["effective_tail_observations_basis"] == "observations_times_one_minus_confidence"
     *about_the_sample, about_the_week = out["warnings"]
     assert "shorter than a week" in about_the_week
     if expected_status == "ok":
         assert about_the_sample == []
     else:
         assert "effective tail observations" in about_the_sample[0]
-
-
-def test_trade_var_cvar_compact_keeps_history_window() -> None:
-    position = SimpleNamespace(
-        ticket=11,
-        symbol="EURUSD",
-        type=0,
-        volume=1.0,
-        price_current=100.0,
-        price_open=99.0,
-        profit=1.0,
-    )
-    gateway = SimpleNamespace(
-        ensure_connection=lambda: None,
-        account_info=lambda: SimpleNamespace(equity=1000.0, currency="USD"),
-        positions_get=lambda symbol=None: [position],
-        symbol_info=lambda symbol: _symbol_info(),
-        symbol_info_tick=lambda symbol: SimpleNamespace(bid=99.0, ask=101.0, time=1_700_000_000),
-        copy_rates_from_pos=lambda symbol, timeframe, start, count: [
-            _bar(index + 1, 100.0 + index)
-            for index in range(6)
-        ],
-        POSITION_TYPE_BUY=0,
-        POSITION_TYPE_SELL=1,
-        ORDER_TYPE_BUY=0,
-        ORDER_TYPE_SELL=1,
-    )
-
-    out = run_trade_var_cvar_calculate(
-        TradeVarCvarRequest(
-            timeframe="H1",
-            lookback=5,
-            min_observations=4,
-            confidence=0.75,
-            method="historical",
-            transform="pct",
-        ),
-        gateway=gateway,
-    )
-
-    assert out["success"] is True
-    assert "data_start" not in out
-    assert "sample_quality" not in out
-    assert out["window"]["data_start"].endswith("Z")
-    assert out["window"]["data_end"].endswith("Z")
-    assert out["window"]["as_of"] == out["window"]["data_end"]
-    assert out["window"]["aligned_returns"] >= out["summary"]["observations"]
+    assert ("sample_quality" in _ask(gateway, **request)["summary"]) == (expected_status != "ok")
 
 
 def test_inverted_cornish_fisher_tail_uses_empirical_distribution():
@@ -1193,7 +570,7 @@ def test_default_var_follows_current_volatility() -> None:
     gateway = _book({"EURUSD": (times, 100 * np.exp(np.r_[0.0, returns.cumsum()]))})
 
     def var(method):
-        out = run_trade_var_cvar_calculate(TradeVarCvarRequest(timeframe="H1", method=method), gateway=gateway)
+        out = _ask(gateway, method=method, detail="full")
         assert out["success"] is True, out
         return out["summary"]
 
@@ -1235,7 +612,7 @@ def test_overlapping_windows_are_not_counted_as_independent_evidence() -> None:
     gateway = _book({"EURUSD": _random_prices(2, 501)})
 
     def quality(**fields):
-        out = run_trade_var_cvar_calculate(TradeVarCvarRequest(timeframe="H1", horizon_bars=24, **fields), gateway=gateway)
+        out = _ask(gateway, horizon_bars=24, detail="full", **fields)
         assert out["success"] is True, out
         return out["summary"]["sample_quality"], out.get("warnings", [])
 
@@ -1268,7 +645,7 @@ def test_long_holding_period_reports_simulated_paths_repeatably() -> None:
 
 def test_more_bars_are_learned_from_on_short_timeframes() -> None:
     gateway = _book({"EURUSD": _random_prices(4, 2_200, step=300)})
-    out = run_trade_var_cvar_calculate(TradeVarCvarRequest(timeframe="M5"), gateway=gateway)
+    out = _ask(gateway, timeframe="M5", detail="full")
     assert gateway.requested == [("EURUSD", 16_129)]
     assert out["summary"]["lookback"] == 16_128
     with pytest.raises(ValidationError, match="less than or equal to 20000"):
@@ -1276,18 +653,14 @@ def test_more_bars_are_learned_from_on_short_timeframes() -> None:
 
 
 def test_default_history_supports_a_99_percent_estimate() -> None:
-    out = run_trade_var_cvar_calculate(
-        TradeVarCvarRequest(timeframe="H1", confidence=0.99), gateway=_book({"EURUSD": _random_prices(4, 2_200)}),
-    )
+    out = _ask(_book({"EURUSD": _random_prices(4, 2_200)}), confidence=0.99, detail="full")
     assert out["summary"]["observations"] == 1_999
     assert out["summary"]["sample_quality"]["status"] == "ok"
     assert "warnings" not in out
 
 
 def test_default_ewma_weights_support_a_99_percent_estimate() -> None:
-    out = run_trade_var_cvar_calculate(
-        TradeVarCvarRequest(timeframe="H1", method="ewma", confidence=0.99), gateway=_book({"EURUSD": _random_prices(4, 2_200)}),
-    )
+    out = _ask(_book({"EURUSD": _random_prices(4, 2_200)}), method="ewma", confidence=0.99, detail="full")
     quality = out["summary"]["sample_quality"]
     assert out["summary"]["ewma_decay"] == 0.997
     assert quality["status"] == "ok"
@@ -1327,11 +700,11 @@ def test_var_waits_for_recent_bars_and_reports_missing_ones(monkeypatch) -> None
         return run_trade_var_cvar_calculate(TradeVarCvarRequest(timeframe="H1"), gateway=gateway)
 
     loaded = late(1)
-    assert loaded["summary"]["as_of"] == late(0)["summary"]["as_of"]
+    assert loaded["summary"]["data_end"] == late(0)["summary"]["data_end"]
     assert "warnings" not in loaded
     # Bars that end nine hours ago describe the volatility of nine hours ago.
     missing = late(99)
-    assert missing["summary"]["as_of"] < loaded["summary"]["as_of"]
+    assert missing["summary"]["data_end"] < loaded["summary"]["data_end"]
     assert "still be loading" in missing["warnings"][0]
 
 

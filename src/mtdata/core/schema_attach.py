@@ -1084,6 +1084,17 @@ def _patch_relative_strength_schema(schema: Dict[str, Any]) -> None:
     )
 
 
+def _patch_trade_var_cvar_schema(schema: Dict[str, Any]) -> None:
+    params, _required = _schema_params(schema)
+    _append_schema_rules(
+        schema,
+        {
+            "if": _explicit_value("method", "ewma"),
+            "else": {"properties": {"ewma_decay": {"const": params["ewma_decay"]["default"]}}},
+        },
+    )
+
+
 def _patch_portfolio_risk_decompose_schema(schema: Dict[str, Any]) -> None:
     params, _required = _schema_params(schema)
     horizon_bars = params.get("horizon_bars")
@@ -1338,6 +1349,7 @@ _TOOL_SCHEMA_PATCHERS: Dict[str, tuple[_SchemaPatcher, ...]] = {
     "trade_get_pending": (_patch_trade_query_schema,),
     "trade_journal_analyze": (_patch_trade_journal_schema,),
     "trade_stress_test": (_patch_trade_stress_test_schema,),
+    "trade_var_cvar_calculate": (_patch_trade_var_cvar_schema,),
     "forecast_barrier_prob": (_patch_forecast_barrier_prob_schema,),
     "forecast_barrier_backtest": (_patch_as_of_range_schema,),
     "forecast_barrier_optimize": (_patch_forecast_barrier_optimize_schema,),

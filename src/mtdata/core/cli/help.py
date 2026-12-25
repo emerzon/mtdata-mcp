@@ -60,7 +60,7 @@ EXAMPLES: Dict[str, Tuple[str, ...]] = {
     "outliers_detect": ("EURUSD --method mad", "EURUSD --method zscore --threshold 3"),
     "patterns_detect": ("BTCUSD --timeframe H1 --mode classic", "BTCUSD --mode all"),
     "pivot_compute_points": ("BTCUSD --timeframe D1",),
-    "portfolio_risk_decompose": ("--method bootstrap_historical", "--method filtered_historical --lookback 1000"),
+    "portfolio_risk_decompose": ("--method bootstrap_historical", "--timeframe H1 --horizon-bars 1,24"),
     "regime_detect": ("BTCUSD --timeframe H1", "BTCUSD --timeframe H1 --method hmm --detail full"),
     "report_generate": ("EURUSD --template minimal", "EURUSD --template basic --detail standard"),
     "screener": ("--list-filters",),
