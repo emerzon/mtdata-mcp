@@ -7,8 +7,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[3]
-ANALYSIS = ("matplotlib", "numba", "pandas_ta_classic", "PyEMD", "ruptures", "scipy", "sklearn", "statsmodels", "vmdpy")
+ANALYSIS = (
+    "matplotlib", "numba", "pandas_ta_classic", "PyEMD", "pywt", "ruptures", "scipy", "skimage", "sklearn", "statsmodels",
+    "tsdownsample", "vmdpy",
+)
 _PROGRAM = """
 import io, json, sys
 from contextlib import redirect_stdout
@@ -48,17 +53,20 @@ def _run(*commands: str, broken: tuple[str, ...] = ()) -> tuple[list[list], set[
     return answers, set(loaded)
 
 
-def test_positions_can_be_closed_if_the_libraries_for_analysis_are_broken() -> None:
-    answers, _loaded = _run(
+@pytest.mark.parametrize("broken", [(), ANALYSIS], ids=["installed", "broken"])
+def test_trading_commands_do_without_the_libraries_for_analysis(broken) -> None:
+    """An order does not wait for them, and a position can be closed if one of them is broken."""
+    answers, loaded = _run(
         "trade_get_open",
         "trade_modify --ticket 70002 --stop-loss 70000 --dry-run false",
         "trade_place XRPUSD --volume 0.1 --order-type BUY --stop-loss 1.0 --take-profit 1.2",
         "trade_close --ticket 70001 --dry-run false",
-        broken=ANALYSIS,
+        broken=broken,
     )
 
     assert [status for status, _answer, _sent in answers] == [0, 0, 0, 0]
     assert [sent for _status, _answer, sent in answers] == [0, 1, 1, 2]
+    assert loaded.isdisjoint(ANALYSIS)
 
 
 def test_bars_load_no_libraries_for_indicators_filters_and_words_like_yesterday() -> None:

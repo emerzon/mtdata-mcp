@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from statistics import median
 from typing import Any, Dict, List, Optional
 
 from ...bootstrap.settings import mt5_config, trade_guardrails_config
-from ...services.data_service import fetch_history_frame
 from ...shared.market_units import forex_points_per_pip
 from ...utils.coercion import coerce_optional_bool, round_finite
 from ...utils.freshness import QUOTE_ORDER_MAX_AGE_SECONDS, format_age_seconds
@@ -455,8 +455,8 @@ def _compare_spread(mt5: Any, plan: OrderPlan, quote: Dict[str, float]) -> None:
     """
     point = validation._safe_float_attr(plan.info, "point") or 0.0
     try:
-        bars = fetch_history_frame(plan.symbol, "M1", 1440, retry=False)
-        usual = float(bars["spread"].median())
+        # Not with the loader of candles, which brings the libraries for analysis along. A preview would wait for them.
+        usual = float(median(mt5.copy_rates_from_pos(plan.symbol, mt5.TIMEFRAME_M1, 0, 1440)["spread"]))
     except Exception:
         return
     now = round((quote["ask"] - quote["bid"]) / point, 1) if point > 0 else 0.0
