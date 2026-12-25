@@ -42,7 +42,7 @@ WRONG_REQUESTS = """
     invalid_date_range invalid_datetime invalid_denoise_parameter invalid_detail invalid_direction
     invalid_ensemble_methods invalid_ensemble_voting invalid_expiration invalid_forecast_configuration
     invalid_forecast_model invalid_forecast_window invalid_indicator_parameter invalid_indicator_parameters
-    invalid_input invalid_kelly_inputs invalid_limit invalid_market_status_scope invalid_method invalid_minutes_back
+    invalid_input invalid_kelly_inputs invalid_limit invalid_market_status_scope invalid_method
     invalid_offset invalid_ohlcv_selector invalid_parameter invalid_pending_expiration invalid_pending_price
     invalid_price invalid_proposed_trade_volume invalid_request invalid_search_space invalid_sizing_method
     invalid_sl_for_direction invalid_stop_limit_price invalid_stop_loss invalid_stops invalid_symbol
