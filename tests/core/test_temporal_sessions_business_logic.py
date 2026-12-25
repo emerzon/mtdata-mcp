@@ -326,7 +326,7 @@ def test_daily_equity_groups_use_broker_session_weekday_and_month() -> None:
             return_value=SimpleNamespace(path="Stocks\\NASDAQ"),
         ),
         patch(
-            _P + "_broker_calendar_timezone",
+            "mtdata.utils.time._broker_calendar_timezone",
             return_value=timezone(timedelta(hours=3)),
         ),
     )

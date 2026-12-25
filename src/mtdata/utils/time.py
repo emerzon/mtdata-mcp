@@ -114,6 +114,12 @@ def _broker_calendar_timezone(at_time: datetime):
     return timezone(timedelta(seconds=offset_seconds))
 
 
+def broker_date(open_epoch: Any) -> date:
+    """Return the trading day of a daily, weekly or monthly bar: the date on the broker's clock when it opened."""
+    opened_at = datetime.fromtimestamp(float(open_epoch), tz=timezone.utc)
+    return opened_at.astimezone(_broker_calendar_timezone(opened_at)).date()
+
+
 def _localize_broker_calendar_time(broker_tz: Any, value: datetime) -> datetime:
     if value.tzinfo is not None:
         return value

@@ -64,10 +64,10 @@ from ..utils.sessions import (
 )
 from ..utils.statistics import population_std, sample_mean, sample_median
 from ..utils.time import (
-    _broker_calendar_timezone,
     _format_datetime_minute_explicit,
     _resolve_client_tz,
     as_utc,
+    broker_date,
     format_epoch_utc,
     timezone_label,
 )
@@ -291,11 +291,6 @@ def _format_epoch_in_timezone(epoch_seconds: float, analysis_tz: Any) -> str:
         analysis_tz
     )
     return _format_datetime_minute_explicit(value)
-
-
-def _broker_session_date(epoch_seconds: Any) -> date:
-    opened_at = datetime.fromtimestamp(float(epoch_seconds), tz=dt_timezone.utc)
-    return opened_at.astimezone(_broker_calendar_timezone(opened_at)).date()
 
 
 def _parse_mapped_value(
@@ -1353,7 +1348,7 @@ def temporal_analyze(  # noqa: C901
             df["__dt"] = dt
             uses_broker_session_date = timeframe in CALENDAR_TIMEFRAMES
             if uses_broker_session_date:
-                df["__session_date"] = df["__epoch"].map(_broker_session_date)
+                df["__session_date"] = df["__epoch"].map(broker_date)
                 df["__month"] = df["__session_date"].map(lambda value: value.month)
                 month_calendar = "broker_session_date"
                 month_definition = (
