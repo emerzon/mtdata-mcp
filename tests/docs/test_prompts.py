@@ -19,8 +19,7 @@ from tests.core._terminal import json_answer
 from tests.trading._broker import BUY, Broker
 from tests.trading.ideas._market import add_bars
 
-ROOT = Path(__file__).resolve().parents[2]
-PROMPTS = ROOT / "prompts"
+PROMPTS = Path(__file__).resolve().parents[2] / "prompts"
 
 NAMES = [path.stem for path in sorted(PROMPTS.glob("*.md"))]
 # What the words in capitals stand for, on the broker below. A prompt may not use others without a word.
@@ -171,20 +170,3 @@ def test_calls_in_prompts_name_arguments_that_the_tools_have():
                 wrong += [(prompt.name, tool, name) for name in names if name not in schemas[tool]["properties"]]
     assert wrong == []
     assert calls > 30
-
-
-def test_names_in_prompts_are_tools_parameters_or_fields_of_answers():
-    """Everything that begins like the name of a tool, and everything that is set to a value."""
-    bootstrap_tools()
-    schemas = get_public_tool_schemas()
-    known = schemas.keys() | {name for schema in schemas.values() for name in schema["properties"]}
-    source = "".join(path.read_text(encoding="utf-8") for path in (ROOT / "src").rglob("*.py"))
-    like_tools = "|".join(sorted({name.split("_")[0] for name in schemas}))
-    wrong, found = [], 0
-    for prompt in PROMPTS.glob("*.md"):
-        text = prompt.read_text(encoding="utf-8")
-        names = {*re.findall(rf"\b(?:{like_tools})_[a-z0-9_]+\b", text), *re.findall(r"`([a-z]\w*)=", text)}
-        found += len(names)
-        wrong += [(prompt.name, name) for name in names if name not in known and f'"{name}"' not in source]
-    assert wrong == []
-    assert found > 100

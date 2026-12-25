@@ -52,7 +52,12 @@ Apply this parser after every call, before interpreting tool-specific fields.
 1. **Envelope:** if `success` is false or a non-empty `error` exists, stop using
    the payload as market evidence. Record `error_code`, `request_id`,
    `operation`, `remediation`, and `related_tools`. Retry once only when the
-   failure is a corrected payload or a clearly transient read failure.
+   failure is a corrected payload or a clearly transient read failure. Three
+   errors of `wait_event` are answers, though. After `wait_event_timeout`
+   nothing has happened in the time that you gave, so repeat the wait as often as
+   you need. `wait_event_position_ended` and `wait_event_order_ended` come if
+   each of your watchers names a ticket and all of these are gone, maybe since
+   before the wait. They say why.
 2. **Partial results:** if `partial_failure` is true, inspect `failed_sections`
    or nested errors. Never infer a missing section from the sections that did
    succeed.
@@ -74,7 +79,8 @@ Apply this parser after every call, before interpreting tool-specific fields.
    dependencies, and fallback data sources as explicit uncertainty.
 7. **Probabilities:** use payoff-weighted, cost-adjusted expected value. Do not
    require `P(TP) > P(SL)` when payoff sizes differ, and do not ignore no-hit or
-   unresolved probability.
+   unresolved probability. Barrier tools know no direction: without a clear past
+   trend every pair loses its costs, and other levels do not change that.
 8. **Execution:** a preview (`dry_run=true`) has passed only if `preview_ok` is
    true. If it is false, `error`, `blockers`, and `violations` name the reasons;
    do not send that order. A successful live response is still provisional until
@@ -219,7 +225,8 @@ is the baseline risk warning for leveraged short-horizon operation.
   then use history if the broker outcome is still unclear.
 - Do first what `remediation` says. `partially_filled` means that a smaller
   position is open: manage it, and do not send the full volume again. After
-  `order_queued` or `order_send_ambiguous` the order may still be filled. After
+  `order_queued` or `order_send_ambiguous` the order may still be filled: wait
+  for `order_filled` with its `order_ticket`. After
   `protection_not_applied`, `protection_not_verified`, `position_levels_lost`, or
   `opened_instead_of_reduced`, make sure at once that the position has its stop, or
   is closed.

@@ -10,7 +10,7 @@ Use the mtdata tools to run a continuous autonomous trading workflow for `{{SYMB
 - Trade `{{SYMBOL}}` opportunistically but with strict risk control.
 - Bias toward controlled participation, not paralysis.
 - Mixed evidence should usually reduce size or favor pending orders, not force a full stand-aside.
-- Do not force trades when execution is unsafe, the thesis is stale, or edge is absent.
+- Do not force trades when execution is unsafe, the thesis is stale, or edge is absent. Standing aside is a normal result.
 
 ## Trading Mode Selection
 Before committing to the session ladder, determine one bounded trading mode:
@@ -183,11 +183,12 @@ Tier 1: before new risk
 - `pivot_compute_points`
 - `regime_detect` on `PRIMARY_TF`
 - `forecast_generate` using the method that the session backtest recommended, if one beat the benchmark
+- `forecast_barrier_prob` on the exact prices of the plan
 - `trade_risk_analyze`
 
 Tier 2: escalation only
 - `forecast_backtest_run` at session start or after major market-character change
-- `forecast_barrier_prob` or `forecast_barrier_optimize` for larger trades, TP/SL redesign, or unclear barrier quality
+- `forecast_barrier_optimize` when the levels are unclear
 - `forecast_conformal_intervals` when the range of a forecast could change the plan and should be tested first
 - `forecast_volatility_estimate` when stop or target distance is unclear
 - `patterns_detect(mode="classic")` when structure is important
@@ -229,7 +230,7 @@ Enter `cooldown` when:
 - the `PRIMARY_TF` thesis depends on a candle close that has not confirmed yet
 
 ## Action Matrix
-Use this as the default action policy.
+Use this as the default action policy. If several rules give a size, the smallest one counts.
 
 - `new_exposure_allowed=false`, `execution_ready=false`, or hard blockers present:
   no new risk; only protect, reduce, cancel, close, or wait
@@ -240,7 +241,7 @@ Use this as the default action policy.
 - `flat` with `HIGHER_TF` and `PRIMARY_TF` aligned but `EXECUTION_TF` noisy:
   pending preferred; minimum to baseline size
 - `flat` with `PRIMARY_TF` against `HIGHER_TF`:
-  countertrend only; minimum size, better-than-normal entry quality, and stronger barrier/risk confirmation required
+  countertrend only; at most minimum size, and better-than-normal entry quality
 - `flat` with `HIGHER_TF` or `PRIMARY_TF` unclear:
   at most minimum size
 - `pending_only` with thesis intact:
@@ -258,7 +259,7 @@ Use this as the default action policy.
 - materially misaligned ladder plus poor spread or event risk:
   no full-size trade; pending-only or no new risk
 - repeated failed entries or two low-quality exits in the same direction:
-  require a fresh `PRIMARY_TF` trigger, a `HIGHER_TF` revalidation, or materially better barrier odds before reentry
+  require a fresh `PRIMARY_TF` trigger or a `HIGHER_TF` revalidation before reentry
 
 ---
 
@@ -494,12 +495,6 @@ Method selection rule:
 
 Re-run the backtest only after a major regime shift, a major event, or clear market-character change.
 
-Use:
-- `forecast_generate` with the recommended method, if one beat the benchmark
-- `forecast_conformal_intervals` when the range matters and should be tested first
-- `forecast_volatility_estimate` when stop/target distance is unclear
-- `forecast_barrier_prob` on exact proposed TP/SL geometry with the resolved trade direction, or `forecast_barrier_optimize` with the resolved trade direction plus the active mode preset, `search_profile="fast"`, and `top_k=3` when the trade is larger than baseline, countertrend, or the TP/SL geometry is still unclear
-
 Analog directional rule:
 - If `analog` is available and its `verdict` in the session backtest was `better`, keep it as a secondary directional cross-check even when another method was recommended.
 - If `analog` is the recommended method, the normal `forecast_generate` call already satisfies this check.
@@ -531,13 +526,6 @@ Use these when they can sharpen the decision. Do not run them by default every c
 - `forecast_volatility_estimate`
   Use when the stop or target distance is unclear and you need a volatility-aware placement.
 
-- `forecast_barrier_optimize`
-  Use the active mode preset as the default barrier-search template: `grid_style="preset"` with `preset=TRADING_MODE`.
-  For normal decision loops, prefer `search_profile="fast"` and `top_k=3`.
-  Escalate to `search_profile="long"` only for session-start redesign, major regime shifts, or larger/high-stakes positions, not normal loops.
-  If the optimizer returns `status!="ok"` or `recommendation="avoid"`, treat that as a no-trade or redesign signal, not a reason to keep forcing geometry. `best` is then only the least bad pair, and `status_reason` says what speaks against it.
-  `recommendation="review"` means that the pair pays only if the past trend goes on. Clear past trends did not go on reliably, so this is never a reason to trade by itself.
-
 - `market_depth_fetch(symbol="{{SYMBOL}}", spread=true)`
   Use when spread quality or DOM context matters before execution. If DOM is unavailable, fall back to `market_ticker`.
 
@@ -561,16 +549,14 @@ Before any market order, pending order, or scale-in:
 7. Check regime with `regime_detect`.
 8. If the session backtest recommended a method that beats the benchmark, run `forecast_generate` with it.
 9. If `analog` is available and its `verdict` in the session backtest was `better`, run a secondary `forecast_generate` with `method="analog"` on each newly closed `PRIMARY_TF` candle, or after 3 fresh loops when direction is still unclear.
-10. If entry, stop, and target are already specified, run `forecast_barrier_prob` on the exact proposed geometry with the resolved trade direction.
-11. If TP/SL geometry is unclear, the trade is countertrend, or size is above baseline, run `forecast_barrier_optimize` with the resolved trade direction using `grid_style="preset"`, `preset=TRADING_MODE`, `search_profile="fast"`, and `top_k=3`.
-12. If the optimizer returns `status!="ok"` or `recommendation="avoid"`, do not force the trade. Either redesign the plan materially or wait. `review` needs evidence of your own for the direction.
+10. Run `forecast_barrier_prob(symbol="{{SYMBOL}}", timeframe=PRIMARY_TF, direction="long", barrier={"unit": "price", "take_profit": TARGET, "stop_loss": STOP})` on the exact prices of the plan. A pending order also needs `entry={"price": ENTRY, "type": "buy_limit", "expiry_bars": 3}`, and `prob_fill` then says how often it is filled at all.
+11. Only if the levels are unclear, `forecast_barrier_optimize(symbol="{{SYMBOL}}", timeframe=PRIMARY_TF, direction="long", grid_style="preset", preset=TRADING_MODE, search_profile="fast", top_k=3)` shows what the distances of the mode bring. If the costs leave no pair, the spread is too wide for this mode: stand aside.
+12. Know what these two can tell. They know no direction, and levels do not change the average result: without a clear past trend, every pair loses its costs. So `avoid`, or an `ev_pct` below zero, is the usual answer. It says nothing against your direction, and other levels will not help. Compare the costs, `ev_without_trend_pct`, with the distance of the stop. Then trade at most minimum size, on evidence of your own for the direction, or stand aside. `review` means that the pair pays if a clear past trend goes on, which such trends did not do reliably. It needs evidence of your own, too.
 13. Run `trade_risk_analyze(symbol="{{SYMBOL}}", direction="long", entry=ENTRY, stop_loss=STOP, take_profit=TARGET, sizing={"method": "fixed_fraction", "risk_pct": 0.1})`, with `direction="short"` for shorts. `risk_pct` is 0.1 for minimum, 0.25 for baseline, and 0.5 for full size.
 14. Send no more than its `suggested_volume`, and no more than `{{MAX_TOTAL_LOTS}}` minus the effective exposure:
    - if it is 0, even the smallest lot risks more than you want. Never round up: without a nearer stop that the structure allows, there is no trade
    - `scoped_risk.total_risk_pct` of the same answer is what `{{SYMBOL}}` risks already. Together with the new trade that must stay within 1% of the equity. If the number is missing although something is open, a stop is missing: set it first
-15. If `forecast_barrier_prob` or `forecast_barrier_optimize` was used:
-   - either trade the validated TP/SL geometry directly
-   - or rerun `trade_risk_analyze` on the exact entry, stop, and target you actually plan to send
+15. If entry, stop, or target changes after that, repeat steps 10 and 13 with the prices that you will send.
 16. Explicitly review divergence attention points from the fresh `PRIMARY_TF` and `EXECUTION_TF` reads before sending the order.
 17. Check spread efficiency against the proposed stop distance:
    - if current spread is greater than 20% of the planned stop distance, do not use a market entry
@@ -590,7 +576,6 @@ Before the order is sent, define explicitly:
 
 Do not send the order if `trade_risk_analyze` shows the SL/TP are on the wrong side of the entry, the size is invalid, or the book would exceed `{{MAX_TOTAL_LOTS}}`.
 Do not send full-size risk when `HIGHER_TF`, `PRIMARY_TF`, and `EXECUTION_TF` are materially misaligned.
-Do not cite one validated TP/SL plan and then submit materially different TP/SL levels without re-validating the actual order geometry.
 
 ## Execution Rules
 - Prefer market orders when the thesis is live and price is already in an acceptable zone.
@@ -604,7 +589,6 @@ Do not cite one validated TP/SL plan and then submit materially different TP/SL 
 - Clean stale pending orders every cycle.
 - Full-size risk is reserved for clean execution conditions and strong ladder alignment.
 - If the setup only works after multiple tool escalations and corrective assumptions, it is not a high-quality immediate entry.
-- If barrier or forecast tools materially contradict the proposed trade geometry, downgrade size, switch to pending, or stand aside instead of forcing immediate execution.
 
 ---
 
@@ -637,7 +621,7 @@ If file writing is unavailable, include the post-mortem in the response instead 
 ---
 
 ## Waiting Logic
-- If no immediate action is justified, wait for the end of the current bar or for a change of your orders and positions, whatever comes first. Use the current ladder's default wait cadence, typically `M5`, `M15`, or `H1`:
+If no immediate action is justified, wait for the end of the `EXECUTION_TF` bar or for a change of your orders and positions, whatever comes first:
 
 ```text
 wait_event(symbol="{{SYMBOL}}", timeframe=EXECUTION_TF, watch_for=[
@@ -647,16 +631,13 @@ wait_event(symbol="{{SYMBOL}}", timeframe=EXECUTION_TF, watch_for=[
 ```
 
 - Only what is in `watch_for` ends the wait early. Without it, a stop that is hit right after the start stays unknown until the bar closes.
-- `matched=true`: `event` says what happened. For a closed or reduced position, `reason` says why (`stop_loss`, `take_profit`, `stop_out`, `client`, `expert`), and `remaining_volume` what is still open.
-- `matched=false` with `status=boundary_reached`: the bar is over, and `closed_candle` is the finished bar.
+- `matched=true`: `event` says what happened, and `also` names what else happened at the same moment. For a closed or reduced position, `reason` says why (`stop_loss`, `take_profit`, `stop_out`, `client`, `expert`), and `remaining_volume` what is still open.
+- `closed_candle` is the finished bar. With `matched=false` and `status=boundary_reached`, nothing else has happened.
+- If your client gives up on calls after a minute, use `max_wait_seconds=50` instead of `timeframe`, and repeat the wait until the bar is over. `error_code=wait_event_timeout` then only says that nothing has happened in these 50 seconds.
+- Nobody watches between two waits, nor after any other failure. Look at your positions and orders before you wait again.
 - Add a price if it matters before the bar closes, for example `{"type": "price_touch_level", "level": 1.085}`, or `{"type": "stop_threat", "distance": 0.0005}` for a price close to your stop. After such a warning, leave it out of the next wait, which would answer at once.
-- `success=false` means that nobody has watched to the end. Refresh positions and orders before you wait again.
 - Use shorter waits near key levels, around active trades, near pending triggers, or around events.
 - If a major event is within 60 minutes, do not wait longer than `M15`.
-- Prefer mode-aware waits:
-  - `scalp` -> usually `M5`
-  - `intraday` -> usually `M15`
-  - `swing` -> usually `H1`
 
 After every `wait_event`, refresh at minimum:
 1. `trade_get_open(symbol="{{SYMBOL}}")`

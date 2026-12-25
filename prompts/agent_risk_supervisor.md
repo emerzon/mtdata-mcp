@@ -109,9 +109,10 @@ least once per shortest active strategy bar:
 6. Publish restrictions before waiting. When no action is needed, wait with
    `wait_event(timeframe="M5", watch_for=[{"type": "position_closed"}, {"type": "position_reduced"}, {"type": "position_opened"}, {"type": "order_filled"}, {"type": "order_cancelled"}, {"type": "order_created"}])`.
    Without a symbol it watches the whole account, and it ends with the bar or with
-   the first of these events. Keep their order: a stop that is hit also creates an
-   order, and the answer tells the event that comes first in the list. Use the
-   shortest active strategy bar as `timeframe`.
+   the first of these events. If several come together, the answer tells the one
+   that is first in this list, and `also` names the others with their tickets.
+   `order_created` counts pending orders only. Use the shortest active strategy
+   bar as `timeframe`.
 
 ## Intervention Priority
 
