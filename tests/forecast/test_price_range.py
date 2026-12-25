@@ -75,8 +75,9 @@ def test_a_stock_split_does_not_widen_the_range():
     frame.loc[:270, "close"] *= 4
     split = _forecast(frame)
     assert split["upper_price"][0] - split["lower_price"][0] < 2 * (usual["upper_price"][0] - usual["lower_price"][0])
-    assert any("moved by -75" in text and "stock split" in text for text in split["warnings"])
-    assert not any("stock split" in text for text in usual.get("warnings", ()))
+    # A later start would not help, because the range looks at four weeks of bars all the same.
+    assert [text for text in split["warnings"] if "moved by -75" in text and text.endswith("would dominate the result.")]
+    assert "far more than usual" not in str(usual.get("warnings"))
 
 
 def test_the_range_knows_the_quiet_and_busy_hours():
@@ -140,7 +141,7 @@ def test_old_prices_that_the_loader_adjusts_do_not_widen_the_range(ask, monkeypa
     monkeypatch.setattr(engine, "_fetch_history", load_adjusted)
     answer = ask(4, 10)
     assert answer["upper_price"] == usual["upper_price"]
-    assert "stock split" not in str(answer.get("warnings"))
+    assert "far more than usual" not in str(answer.get("warnings"))
 
 
 def test_a_history_of_less_than_a_week_is_named(ask):

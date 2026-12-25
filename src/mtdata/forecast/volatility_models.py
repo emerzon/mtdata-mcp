@@ -70,8 +70,7 @@ def usual_variances(
             size, moment = 100 * np.expm1(returns[worst]), _format_time_minimal(opened[worst])
             warning = (
                 f"The price moved by {size:+.3g}% at {moment}, far more than usual. Only a part of that counts here, "
-                "because this one move would dominate the result. If it was a stock split or a wrong price, leave it out "
-                "with a later start or a smaller lookback."
+                "because this one move would dominate the result."
             )
     return UsualVariances(past, ahead, excess, usual is not None, warning)
 

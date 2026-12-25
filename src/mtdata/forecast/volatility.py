@@ -636,7 +636,8 @@ def _load(request: _Request) -> _Inputs:
     clock = request.settings["time_of_day"]
     usual = usual_variances(returns, times, request.horizon, seconds, time_of_day=clock)
     if usual.warning:
-        warnings.append(usual.warning)
+        advice = "If it was a stock split or a wrong price, leave it out with a later start or a smaller lookback."
+        warnings.append(f"{usual.warning} {advice}")
     if clock and not usual.adjusted and request.seconds < _DAY:
         warnings.append("With less than a week of history, the forecast ignores the time of day.")
     inputs = _Inputs(
