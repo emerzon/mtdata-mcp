@@ -45,7 +45,7 @@ Large modules use subdirectories for organization:
 
 | Directory | Contains | Original File |
 |-----------|----------|---------------|
-| `tests/core/cli/` | 6 focused CLI test files | `test_cli_coverage.py` (6,006 lines) |
+| `tests/core/cli/` | The command line. `_program.py` runs the whole program in this process, from its entry point on, also with a batch from stdin | `test_cli_coverage.py` (6,006 lines) |
 | `tests/core/web_api/` | Routes of the Web API that call the real tools on a made-up broker (`_broker.py`) | made-up rows in `test_web_api_geometry.py` and others |
 | `tests/core/mcp_server/` | What an MCP client sends and gets. `_client.py` is a client in this process, connected to the server with all tools | |
 | `tests/patterns/coverage/` | 5 focused files on the pattern tool | `test_patterns_core_coverage.py` (2,461 lines) |
