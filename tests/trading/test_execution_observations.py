@@ -147,7 +147,7 @@ def test_requote_budget_is_not_reset_by_switching_fill_modes(monkeypatch):
     broker = _broker(retcode=10004)
     monkeypatch.setattr(orders._stdlib_time, "sleep", lambda _: None)
 
-    def refresh(request):
+    def refresh(request, _refusal):
         request["price"] += 1.
         return True
 

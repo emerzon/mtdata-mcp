@@ -339,6 +339,23 @@ def test_a_limit_of_the_user_counts_from_the_first_quote(monkeypatch):
     assert (answer["error_code"], answer["order_sent"]) == ("price_moved_beyond_deviation", True) and broker.book
 
 
+@pytest.mark.parametrize("deviation, prices", [(None, [1.1, 1.0999]), (20, [1.1, 1.0999]), (5, [1.1])])
+def test_the_price_that_the_broker_offers_counts_if_the_terminal_lags_behind(monkeypatch, deviation, prices):
+    """The terminal still showed the price that had just been refused, so every try was refused again."""
+    broker = Broker().add(trade_exemode=INSTANT).install(monkeypatch)
+    ticket = broker.open(BUY, 0.1)
+
+    def offers(request):
+        reply = broker.reply(broker.TRADE_RETCODE_REQUOTE, request)
+        reply.bid = 1.0999
+        return reply
+
+    broker.replies = [offers]
+    answer = close(ticket=ticket, deviation=deviation)
+    assert [request["price"] for request in broker.sent] == prices
+    assert answer["success"] is (len(prices) == 2), answer
+
+
 def test_a_limit_without_any_effect_is_named(broker):
     ticket = broker.open(BUY, 0.1)
     for dry_run in (True, False):

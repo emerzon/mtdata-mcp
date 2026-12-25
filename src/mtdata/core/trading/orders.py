@@ -82,7 +82,7 @@ def _send_market_order(mt5: Any, plan: OrderPlan, wanted: Dict[str, Any]) -> Dic
     quoted, allowed = plan.request["price"], plan.request["deviation"]
     stopped: Dict[str, Any] = {}
 
-    def refresh_price(request: Dict[str, Any]) -> bool:
+    def refresh_price(request: Dict[str, Any], _refusal: Any) -> bool:
         """After a requote, check the order again. The allowed slippage counts from the first quote."""
         nonlocal plan
         again = prepare_order(mt5, **wanted)
@@ -302,9 +302,10 @@ def _send_order_with_fill_mode_retry(
     request: Dict[str, Any],
     *,
     symbol_info: Any = None,
-    price_refresh: Optional[Callable[[Dict[str, Any]], bool]] = None,
+    price_refresh: Optional[Callable[[Dict[str, Any], Any], bool]] = None,
     max_price_retries: int = 3,
 ) -> tuple[Any, Any, List[Dict[str, Any]], Dict[str, Any]]:
+    """Send a market order. ``price_refresh`` gets the request and the refusal, and says whether another try is fine."""
     attempts: List[Dict[str, Any]] = []
     price_changed = {
         validation._safe_int_attr(mt5, "TRADE_RETCODE_PRICE_CHANGED", 10020),
@@ -334,7 +335,7 @@ def _send_order_with_fill_mode_retry(
         else:
             return result, last_error, attempts, request
         try:
-            may_go_on = price_refresh is None or price_refresh(request) is True
+            may_go_on = price_refresh is None or price_refresh(request, result) is True
         except Exception:
             logger.exception("event=order_recheck_failed symbol=%s", request.get("symbol"))
             may_go_on = False

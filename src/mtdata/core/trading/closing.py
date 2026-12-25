@@ -416,7 +416,7 @@ def _send_close(
     target.quoted = target.quoted or quote.price
     stopped: Dict[str, Any] = {}
 
-    def look_again(request: Dict[str, Any]) -> bool:
+    def look_again(request: Dict[str, Any], refusal: Any) -> bool:
         """Before another try: is the position still the same, and what is its price now?
 
         A deviation that the user has set counts from the first quote, so that several tries do not add up. Without one,
@@ -432,15 +432,18 @@ def _send_close(
         if new.problem:
             stopped.update(new.problem)
             return False
-        if new.price is not None:
-            request["price"] = new.price
+        price = new.price
+        if price == request.get("price"):  # The terminal does not show the new price yet, but the refusal names it.
+            price = positive_quote_value(getattr(refusal, "bid" if side == "BUY" else "ask", None)) or price
+        if price is not None:
+            request["price"] = price
         if deviation is None:
             request["deviation"] = prepare._allowed_slippage(plan, None, new.both)
             return True
-        worse = max(0.0, _slippage(plan, quote.price, new.price) or 0.0) if quote.price else 0.0
+        worse = max(0.0, _slippage(plan, quote.price, price) or 0.0) if quote.price else 0.0
         if worse > deviation + 1e-6:
             stopped.update(error_code="price_moved_beyond_deviation", error=(
-                f"The price moved from {quote.price} to {new.price} before the broker closed position "
+                f"The price moved from {quote.price} to {price} before the broker closed position "
                 f"{position.ticket}. That is more than the {deviation} points that deviation allows."
             ), remediation="Leave out --deviation, or allow more.")
             return False
