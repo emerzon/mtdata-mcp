@@ -9,6 +9,7 @@ from mtdata.core.diagnostics import (
     stationarity_test,
     volatility_term_structure,
 )
+from mtdata.services.data_service import fetch_history_frame
 from tests._terminal import utc
 
 from ._market import codes, texts, times
@@ -247,3 +248,24 @@ def test_a_move_across_a_rejected_bar_counts_as_no_move(market):
     assert volatility["items"][0]["current_volatility"] < 0.01
     outliers = outliers_detect(symbol="EURUSD", score_fields="return", json=True, detail="full")
     assert f"{TODAY}T12:00:00Z" not in [row["time"] for row in outliers["items"]]
+
+
+@pytest.mark.parametrize("now, request_, opened", [
+    ("2026-12-22 15:30:20", {}, "2026-12-22 15:00"),
+    ("2026-12-22 15:30:20", {"start": "2026-12-21"}, "2026-12-22 15:00"),
+    ("2026-12-22 15:30:20", {"end": "2026-12-22T14:30Z"}, None),
+    ("2026-12-22 15:30:20", {"as_of": "2026-12-22T14:30Z"}, None),
+    ("2026-12-19 12:00", {}, None),  # a Saturday
+])
+def test_the_loader_knows_the_price_of_the_bar_that_still_runs(market, now, request_, opened):
+    market = market(now)
+    rows = market.load("EURUSD", "H1", 10)
+
+    frame = fetch_history_frame("EURUSD", "H1", 20, **request_)
+
+    if opened is None:
+        assert frame.attrs["running_bar"] is None
+    else:
+        close = rows["close"][rows["time"] == market.raw(utc(opened))][0]
+        assert frame.attrs["running_bar"] == (utc(opened), close)
+        assert frame["time"].iloc[-1] == utc(opened) - 3600

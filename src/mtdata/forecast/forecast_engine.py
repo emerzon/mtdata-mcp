@@ -1908,6 +1908,8 @@ def forecast_engine(  # noqa: C901
             pass
 
         custom_target = target_info.get("mode") == "custom"
+        is_live = prefetched_df is None and as_of is None and end is None
+        running_bar = df.attrs.get("running_bar") if is_live and not custom_target else None
         # Recent volatility gives better ranges than the models do, but only for prices and returns.
         own_range = custom_target or _has_own_range(method_l, p, smoothed=dn_spec_used is not None)
 
@@ -1979,6 +1981,14 @@ def forecast_engine(  # noqa: C901
                     prices, returns, int(tf_secs), ci_alpha, metadata,
                 )
 
+            if running_bar is not None and price_bounds is not None:
+                lowest, price, highest = price_bounds[0][0], running_bar[1], price_bounds[1][0]
+                if not lowest <= price <= highest:
+                    _warn(metadata, (
+                        f"The price is {price:.10g} now. That is outside the range of the running bar, which starts at the "
+                        "last close and knows nothing of this move."
+                    ))
+
             # Format and return output
             denoise_used = dn_spec_used is not None
             historical_cutoff_epoch = (
@@ -2018,6 +2028,8 @@ def forecast_engine(  # noqa: C901
             )
             if result.get("ci_status") == "available":
                 result["interval_method"] = range_source
+            if running_bar is not None:
+                result["current_price"] = running_bar[1]
             result["symbol"] = symbol
             if symbol_requested:
                 result["symbol_requested"] = symbol_requested

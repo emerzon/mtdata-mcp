@@ -1562,6 +1562,7 @@ def fetch_history_frame(  # noqa: C901
     History-quality diagnostics and any cleanup warnings are attached to the
     returned frame's ``attrs`` without changing the DataFrame return contract. ``newest_bars_missing`` is "few" or
     "many" if a quote is newer than the newest bar. A symbol that is quoted but rarely changes can lack a few.
+    If closed bars up to now were asked for, ``running_bar`` says when the bar after them opened, and its latest price.
     """
     if timeframe not in TIMEFRAME_MAP:
         raise RuntimeError(f"Invalid timeframe: {timeframe}")
@@ -1679,15 +1680,19 @@ def fetch_history_frame(  # noqa: C901
 
     if parsed_start is not None:
         df = df.loc[df["time"] >= parsed_start.timestamp()]
+    now, running_bar = broker_now_epoch(), None
+    if not (as_of or end or include_incomplete) and _is_last_bar_forming(df, timeframe, current_time_epoch=now):
+        opened, price = df[["time", "close"]].iloc[-1]
+        running_bar = (float(opened), float(price)) if opened <= now else None
     if parsed_end is not None:
-        cutoff = min(parsed_end.timestamp(), broker_now_epoch())
+        cutoff = min(parsed_end.timestamp(), now)
         if include_incomplete:
             df = df.loc[df["time"] <= cutoff]
         else:
             df = df.iloc[:closed_bar_count(df["time"], timeframe, cutoff)]
 
     if not include_incomplete and not resolved_end:
-        df, _trimmed = _drop_incomplete_tail_df(df, timeframe)
+        df, _trimmed = _drop_incomplete_tail_df(df, timeframe, current_time_epoch=now)
 
     if newest_only and len(df) > requested_count:
         df = df.iloc[-requested_count:]
@@ -1725,6 +1730,7 @@ def fetch_history_frame(  # noqa: C901
     df.attrs["history_quality"] = history_quality
     df.attrs["warnings"] = list(history_warnings)
     df.attrs["newest_bars_missing"] = newest_bars_missing
+    df.attrs["running_bar"] = running_bar
     return df
 
 

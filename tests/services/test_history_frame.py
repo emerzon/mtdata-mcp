@@ -46,7 +46,7 @@ def test_fetch_history_frame_uses_canonical_fetch_and_closed_bar_policy(monkeypa
     monkeypatch.setattr(
         candles,
         "_drop_incomplete_tail_df",
-        lambda frame, _timeframe: (frame.iloc[:-1], True),
+        lambda frame, _timeframe, **_: (frame.iloc[:-1], True),
     )
 
     frame = candles.fetch_history_frame("EURUSD", "H1", 3, retry=False)

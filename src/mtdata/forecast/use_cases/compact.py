@@ -228,7 +228,7 @@ def _round_forecast_generate_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     """Prices with the digits of the symbol, everything else with eight significant ones."""
     out = dict(payload)
     quantity = str(payload.get("quantity") or "price").strip().lower()
-    prices = {"forecast_price", "lower_price", "upper_price", "last_price", "last_price_close"}
+    prices = {"forecast_price", "lower_price", "upper_price", "last_price", "last_price_close", "current_price"}
     others = {"forecast_return", "lower_return", "upper_return", "forecast_target", "lower_target", "upper_target", "last_target"}
     # Generic bounds have the unit of the forecast.
     (prices if quantity == "price" else others).update(("lower", "upper"))
@@ -565,7 +565,7 @@ def _forecast_generate_volatility_rows(
 # What the answer starts with.
 _FORECAST_FIRST = (
     "success", "symbol", "symbol_requested", "timeframe", "method", "horizon", "quantity", "expected_move",
-    "last_observation_time", "last_price", "last_target", "forecast", "forecast_vs_last_price",
+    "last_observation_time", "last_price", "current_price", "last_target", "forecast", "forecast_vs_last_price",
     "ci_status", "ci_alpha", "interval_method",
 )
 # Shown only with full detail: technical details, and fixed texts about the format.

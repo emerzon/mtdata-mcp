@@ -57,7 +57,8 @@ the history is too short to learn those slots, it uses the regular 09:30–16:00
 exchange grid and identifies that fallback in `calendar_treatment`.
 
 `last_price` is the close of the last completed bar, and `last_observation_time` is when it
-closed. It is not a live bid or ask that you could trade at.
+closed. `current_price` is the latest price of the bar that is still running. It is missing if the
+market is closed, and in forecasts of the past. Neither is an ask that you could buy at.
 
 For `analog` forecasts, `best_matches` names the most similar past stretches; see
 [Analog Forecasting](PATTERN_SEARCH.md#analog-forecasting).
@@ -373,6 +374,7 @@ skill: forecasts of volume and of the size of bars got a few percent better with
 |-------|-------------|
 | `forecast` | Compact rows with target-bar `time`, `bar_state`, and `value` |
 | `last_price`, `last_observation_time` | Close of the last completed bar, and when it closed |
+| `current_price` | Latest price of the running bar |
 | `history_bars_used` | Bars that the forecast learned from |
 | `return`, `lower_return`, `upper_return` | With `quantity=return`: log return of each bar and its range. `price` and its range show where that leads |
 | `lower_price`, `upper_price` | [Range](UNCERTAINTY.md) of the price at the close of each bar |
