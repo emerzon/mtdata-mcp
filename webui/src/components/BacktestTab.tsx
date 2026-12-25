@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { getErrorMessage, runBacktest } from '../api/client'
 import { useForecastMethods } from '../hooks/useForecast'
-import type { BacktestResult, DenoiseSpecUI } from '../types'
+import type { BacktestBody, BacktestResult, DenoiseSpecUI } from '../types'
 import {
   backtestResultFeedback,
   backtestVerdict,
@@ -10,14 +10,18 @@ import {
   type Evidence,
 } from '../lib/compactForecast'
 import {
+  HORIZON,
+  SPACING,
+  STEPS,
   scopedBacktestParams,
   sharedBacktestParamDefs,
-  updateMethodParameter,
-  updateParameterValue,
+  withMethodText,
+  withText,
 } from '../lib/forecastContracts'
 import { createToolRunGate } from '../lib/toolRunState'
+import { readValues } from '../lib/typedText'
 import { DenoiseModal } from './DenoiseModal'
-import { ParameterInputs } from './ParameterInputs'
+import { NumberField, ParameterInputs } from './fields'
 import { ResultFeedbackPanel } from './ResultFeedbackPanel'
 
 export function BacktestTab({
@@ -34,10 +38,8 @@ export function BacktestTab({
   const { methods, error: methodsError } = useForecastMethods()
 
   const [selectedMethods, setSelectedMethods] = useState<string[]>(['ensemble', 'theta', 'ses'])
-  const [horizon, setHorizon] = useState(12)
   // Blank leaves the choice to the backtest.
-  const [steps, setSteps] = useState<number | ''>('')
-  const [spacing, setSpacing] = useState<number | ''>('')
+  const [numbers, setNumbers] = useState({ horizon: '12', steps: '', spacing: '' })
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [denoise, setDenoise] = useState<DenoiseSpecUI | undefined>()
   const [sharedParams, setSharedParams] = useState<Record<string, unknown>>({})
@@ -48,20 +50,22 @@ export function BacktestTab({
   const [error, setError] = useState<string | null>(null)
   const [result, setResult] = useState<BacktestResult | null>(null)
   const runGateRef = useRef(createToolRunGate())
-  const scopedParams = useMemo(
+  const { errors: paramErrors, ...scopedParams } = useMemo(
     () => scopedBacktestParams(selectedMethods, methods, sharedParams, paramsByMethod),
     [methods, paramsByMethod, selectedMethods, sharedParams]
   )
-  const requestContract = JSON.stringify({
+  const { values, errors: numberErrors } = readValues(numbers, [HORIZON, STEPS, SPACING])
+  const advanced = showAdvanced || Object.keys(paramErrors).length > 0
+  const invalid = Object.keys({ ...paramErrors, ...numberErrors }).length > 0
+  const requestBody: BacktestBody = {
     symbol,
     timeframe,
-    selectedMethods,
-    horizon,
-    steps,
-    spacing,
+    ...values,
+    methods: selectedMethods,
     denoise,
-    scopedParams,
-  })
+    ...scopedParams,
+  }
+  const requestContract = JSON.stringify(requestBody)
   const requestContractRef = useRef(requestContract)
   requestContractRef.current = requestContract
 
@@ -94,16 +98,7 @@ export function BacktestTab({
     setError(null)
     setResult(null)
     try {
-      const response = await runBacktest({
-        symbol,
-        timeframe,
-        horizon,
-        steps: steps === '' ? undefined : steps,
-        spacing: spacing === '' ? undefined : spacing,
-        methods: selectedMethods,
-        denoise,
-        ...scopedParams,
-      })
+      const response = await runBacktest(requestBody)
       if (runGateRef.current.isCurrent(runIdentity, requestContractRef.current)) {
         setResult(response)
       }
@@ -121,46 +116,26 @@ export function BacktestTab({
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-3 gap-2">
-        <div>
-          <label className="text-xs text-slate-400 mb-1 block">Horizon</label>
-          <input
-            type="number"
-            className="w-full bg-slate-800 text-slate-200 text-sm rounded-lg px-2 py-2 border border-slate-700"
-            value={horizon}
-            onChange={(event) => setHorizon(Number(event.target.value))}
-            min={1}
-          />
-        </div>
-        <div>
-          <label className="text-xs text-slate-400 mb-1 block">Test points</label>
-          <input
-            type="number"
-            className="w-full bg-slate-800 text-slate-200 text-sm rounded-lg px-2 py-2 border border-slate-700"
-            value={steps}
-            onChange={(event) =>
-              setSteps(event.target.value === '' ? '' : Number(event.target.value))
-            }
-            min={1}
-            max={200}
-            placeholder="Auto"
-            title="Past points in time to forecast from. Results from fewer than 50 are mostly luck."
-          />
-        </div>
-        <div>
-          <label className="text-xs text-slate-400 mb-1 block">Spacing</label>
-          <input
-            type="number"
-            className="w-full bg-slate-800 text-slate-200 text-sm rounded-lg px-2 py-2 border border-slate-700"
-            value={spacing}
-            onChange={(event) =>
-              setSpacing(event.target.value === '' ? '' : Number(event.target.value))
-            }
-            min={1}
-            placeholder="Auto"
-            title="Bars from one test point to the next, at least the horizon."
-          />
-        </div>
+        <NumberField label="Horizon" text={numbers.horizon} rule={HORIZON} onText={(horizon) => setNumbers({ ...numbers, horizon })} />
+        <NumberField
+          label="Test points"
+          text={numbers.steps}
+          rule={STEPS}
+          placeholder="Auto"
+          onText={(steps) => setNumbers({ ...numbers, steps })}
+        />
+        <NumberField
+          label="Spacing"
+          text={numbers.spacing}
+          rule={SPACING}
+          placeholder="Auto"
+          onText={(spacing) => setNumbers({ ...numbers, spacing })}
+        />
       </div>
+      <p className="text-[11px] text-slate-400">
+        Test points are past moments to forecast from: results from fewer than 50 are mostly luck. Spacing is the bars
+        from one to the next, at least the horizon.
+      </p>
 
       <div>
         <div className="text-xs text-slate-400 mb-2">Methods to compare</div>
@@ -185,9 +160,10 @@ export function BacktestTab({
         type="button"
         className="w-full text-left text-xs text-slate-400 hover:text-slate-300 flex items-center justify-between py-2 border-t border-slate-800"
         onClick={() => setShowAdvanced((value) => !value)}
+        aria-expanded={advanced}
       >
         <span>Advanced Options</span>
-        <span>{showAdvanced ? '−' : '+'}</span>
+        <span aria-hidden>{advanced ? '−' : '+'}</span>
       </button>
 
       <div className="space-y-1 rounded-lg border border-slate-800 bg-slate-900/40 px-3 py-2 text-xs text-slate-400">
@@ -206,7 +182,7 @@ export function BacktestTab({
         </div>
       </div>
 
-      {showAdvanced && (
+      {advanced && (
         <div className="space-y-4 pb-3 border-b border-slate-800">
           <div className="flex items-center justify-between">
             <span className="text-xs text-slate-400">
@@ -229,17 +205,8 @@ export function BacktestTab({
             {sharedParamDefs.length ? (
               <ParameterInputs
                 definitions={sharedParamDefs}
-                values={sharedParams}
-                onChange={(definition, rawValue) =>
-                  setSharedParams((previous) =>
-                    updateParameterValue(
-                      previous,
-                      definition.name,
-                      rawValue,
-                      definition.type
-                    )
-                  )
-                }
+                draft={sharedParams}
+                onText={(name, text) => setSharedParams((previous) => withText(previous, name, text))}
               />
             ) : (
               <p className="text-xs text-slate-500">
@@ -258,17 +225,9 @@ export function BacktestTab({
                   <div className="text-xs font-medium text-slate-300 mb-2">{methodName}</div>
                   <ParameterInputs
                     definitions={method.params}
-                    values={paramsByMethod[methodName] ?? {}}
-                    onChange={(definition, rawValue) =>
-                      setParamsByMethod((previous) =>
-                        updateMethodParameter(
-                          previous,
-                          methodName,
-                          definition.name,
-                          rawValue,
-                          definition.type
-                        )
-                      )
+                    draft={paramsByMethod[methodName] ?? {}}
+                    onText={(name, text) =>
+                      setParamsByMethod((previous) => withMethodText(previous, methodName, name, text))
                     }
                   />
                 </div>
@@ -296,7 +255,7 @@ export function BacktestTab({
       <button
         className="w-full bg-sky-600 hover:bg-sky-500 text-white text-sm font-medium py-2 rounded-lg disabled:opacity-50"
         onClick={run}
-        disabled={!symbol || !selectedMethods.length || isLoading}
+        disabled={!symbol || !selectedMethods.length || isLoading || invalid}
       >
         {isLoading ? 'Running Backtest...' : 'Run Backtest'}
       </button>

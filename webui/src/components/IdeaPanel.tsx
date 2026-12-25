@@ -3,9 +3,14 @@ import { composeTradeIdea, getErrorMessage } from '../api/client'
 import { outputWarningMessage } from '../lib/compactForecast'
 import { ideaPlans } from '../lib/geometryOverlays'
 import type { LayoutBreakpoint } from '../lib/layout'
+import { HORIZON } from '../lib/forecastContracts'
 import { createToolRunGate } from '../lib/toolRunState'
-import type { TradeIdeaPayload } from '../types'
+import { readValues } from '../lib/typedText'
+import type { ParamDef, TradeIdeaPayload } from '../types'
+import { Field, NumberField } from './fields'
 import { WorkspacePanelShell } from './WorkspacePanelShell'
+
+const RISK_PCT: ParamDef = { name: 'risk_pct', type: 'number', required: true, exclusiveMinimum: 0, maximum: 100 }
 
 type Props = {
   open: boolean
@@ -27,20 +32,16 @@ export function IdeaPanel({
   autoComposeKey,
 }: Props) {
   const [direction, setDirection] = useState<'auto' | 'long' | 'short'>('auto')
-  const [horizon, setHorizon] = useState(12)
-  const [riskPct, setRiskPct] = useState(0.5)
+  const [numbers, setNumbers] = useState({ horizon: '12', risk_pct: '0.5' })
+  const { values, errors } = readValues(numbers, [HORIZON, RISK_PCT])
+  const invalid = Object.keys(errors).length > 0
   const [idea, setIdea] = useState<TradeIdeaPayload | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const onIdeaRef = useRef(onIdea)
-  const requestKey = JSON.stringify({
-    symbol,
-    timeframe,
-    direction,
-    horizon,
-    riskPct,
-  })
+  const requestBody = { symbol, timeframe, direction, ...values }
+  const requestKey = JSON.stringify(requestBody)
   const requestKeyRef = useRef(requestKey)
   requestKeyRef.current = requestKey
   const runGateRef = useRef(createToolRunGate())
@@ -59,7 +60,7 @@ export function IdeaPanel({
   }, [requestKey])
 
   const run = useCallback(async () => {
-    if (!symbol) return
+    if (!symbol || invalid) return
 
     const runIdentity = runGateRef.current.begin(requestKey)
     setIsLoading(true)
@@ -68,13 +69,7 @@ export function IdeaPanel({
     onIdeaRef.current(null)
 
     try {
-      const result = await composeTradeIdea({
-        symbol,
-        timeframe,
-        horizon,
-        direction,
-        risk_pct: riskPct,
-      })
+      const result = await composeTradeIdea(JSON.parse(requestKey) as typeof requestBody)
       if (!runGateRef.current.isCurrent(runIdentity, requestKeyRef.current)) return
       setIdea(result)
       onIdeaRef.current(result)
@@ -89,7 +84,7 @@ export function IdeaPanel({
         setIsLoading(false)
       }
     }
-  }, [direction, horizon, requestKey, riskPct, symbol, timeframe])
+  }, [invalid, requestKey, symbol])
 
   useEffect(() => {
     if (!open || !autoComposeKey) return
@@ -112,48 +107,38 @@ export function IdeaPanel({
       }
       bodyClassName="flex-1 overflow-y-auto overscroll-contain p-4 min-h-0 space-y-3"
     >
-          <label className="block text-[11px] text-slate-500">
-            Direction
-            <select
-              className="mt-0.5 w-full bg-slate-800 text-slate-200 text-xs rounded px-2 py-1.5 border border-slate-700"
-              value={direction}
-              onChange={(event) => setDirection(event.target.value as 'auto' | 'long' | 'short')}
-            >
-              <option value="auto">auto</option>
-              <option value="long">long</option>
-              <option value="short">short</option>
-            </select>
-          </label>
+          <Field label="Direction">
+            {(control) => (
+              <select
+                {...control}
+                value={direction}
+                onChange={(event) => setDirection(event.target.value as 'auto' | 'long' | 'short')}
+              >
+                <option value="auto">auto</option>
+                <option value="long">long</option>
+                <option value="short">short</option>
+              </select>
+            )}
+          </Field>
           <div className="grid grid-cols-2 gap-2">
-            <label className="block text-[11px] text-slate-500">
-              Horizon
-              <input
-                type="number"
-                min={1}
-                max={500}
-                className="mt-0.5 w-full bg-slate-800 text-slate-200 text-xs rounded px-2 py-1.5 border border-slate-700"
-                value={horizon}
-                onChange={(event) => setHorizon(Number(event.target.value) || 12)}
-              />
-            </label>
-            <label className="block text-[11px] text-slate-500">
-              Risk %
-              <input
-                type="number"
-                min={0.01}
-                max={100}
-                step={0.1}
-                className="mt-0.5 w-full bg-slate-800 text-slate-200 text-xs rounded px-2 py-1.5 border border-slate-700"
-                value={riskPct}
-                onChange={(event) => setRiskPct(Number(event.target.value) || 0.5)}
-              />
-            </label>
+            <NumberField
+              label="Horizon"
+              text={numbers.horizon}
+              rule={HORIZON}
+              onText={(horizon) => setNumbers({ ...numbers, horizon })}
+            />
+            <NumberField
+              label="Risk %"
+              text={numbers.risk_pct}
+              rule={RISK_PCT}
+              onText={(risk_pct) => setNumbers({ ...numbers, risk_pct })}
+            />
           </div>
 
           <button
             type="button"
             className="w-full bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white text-sm font-medium py-2 rounded-lg"
-            disabled={!symbol || isLoading}
+            disabled={!symbol || isLoading || invalid}
             onClick={() => void run()}
           >
             {isLoading ? 'Composing…' : 'Compose idea'}

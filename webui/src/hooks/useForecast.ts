@@ -23,7 +23,7 @@ import { loadJSON, saveJSON } from '../lib/storage'
 import { createToolRunGate } from '../lib/toolRunState'
 import { formatDateTime } from '../lib/time'
 import {
-  forecastMethodParams,
+  forecastRequest,
   normalizeForecastSettings,
   type ForecastSettings,
   type StoredForecastSettings,
@@ -31,10 +31,8 @@ import {
 import {
   DEFAULT_PIVOT_METHOD,
   DEFAULT_SR_CONTROLS,
-  buildPivotQuery,
-  buildSupportResistanceQuery,
   normalizePivotMethod,
-  normalizeSrControls,
+  readSrControls,
   type PivotMethod,
   type SupportResistanceControls,
 } from '../lib/overlayParams'
@@ -76,7 +74,7 @@ export function usePivotLevels(symbol: string, timeframe: string) {
   const fetchResource = useCallback(
     async (): Promise<PivotResource> => {
       const nextMethod = methodRef.current
-      const data = await getPivots(buildPivotQuery(symbol, timeframe, nextMethod))
+      const data = await getPivots({ symbol, timeframe, method: nextMethod })
       const levels = (data.levels || [])
         .map((row) => ({ level: String(row.level), value: Number(row.value) }))
         .filter((row) => Number.isFinite(row.value))
@@ -122,10 +120,7 @@ export function useSupportResistance(symbol: string, timeframe: string) {
 
   const fetchResource = useCallback(
     async (): Promise<SupportResistanceResource> => {
-      const nextControls = controlsRef.current
-      const data = await getSupportResistance(
-        buildSupportResistanceQuery(symbol, timeframe, nextControls)
-      )
+      const data = await getSupportResistance({ symbol, timeframe, ...readSrControls(controlsRef.current).values })
       const levels = [...(data.supports || []), ...(data.resistances || [])].filter((row) =>
         Number.isFinite(row?.value)
       )
@@ -148,8 +143,7 @@ export function useSupportResistance(symbol: string, timeframe: string) {
   })
 
   const setControls = useCallback(
-    async (partial: Partial<SupportResistanceControls>) => {
-      const next = normalizeSrControls({ ...controlsRef.current, ...partial })
+    async (next: SupportResistanceControls) => {
       controlsRef.current = next
       setControlsState(next)
       if (resource.data) {
@@ -248,14 +242,8 @@ export function useForecast(
         const body: ForecastPriceBody = {
           symbol,
           timeframe,
-          method: settings.method,
-          horizon: settings.horizon,
-          lookback: settings.lookback === '' ? undefined : Number(settings.lookback),
-          ci_alpha: settings.ci_alpha,
-          quantity: settings.quantity,
+          ...forecastRequest(settings, methodParamDefs).body,
           as_of: kind === 'full' ? undefined : anchor ? formatDateTime(anchor) : undefined,
-          params: forecastMethodParams(settings, methodParamDefs),
-          denoise: settings.denoise,
         }
 
         const res = await forecastPrice(body)

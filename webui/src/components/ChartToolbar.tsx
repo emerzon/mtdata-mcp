@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { DenoiseSpecUI } from '../types'
+import type { DenoiseSpecUI, LevelTolerance } from '../types'
 import type { PivotMethod, SupportResistanceControls } from '../lib/overlayParams'
 import { toolbarUsesOverflowMenu, type LayoutBreakpoint } from '../lib/layout'
 import { useDismissiblePanel } from '../lib/useDismissiblePanel'
@@ -58,7 +58,8 @@ type Props = {
   onPivotMethodChange: (method: string) => void
   pivotsLoading?: boolean
   srControls: SupportResistanceControls
-  onSrControlsChange: (partial: Partial<SupportResistanceControls>) => void
+  onSrControlsChange: (controls: SupportResistanceControls) => void
+  srTolerance?: LevelTolerance
   srLoading?: boolean
   hasConfluence?: boolean
   onToggleConfluence?: () => void
@@ -112,6 +113,7 @@ export function ChartToolbar({
   pivotsLoading,
   srControls,
   onSrControlsChange,
+  srTolerance,
   srLoading,
   hasConfluence,
   onToggleConfluence,
@@ -141,6 +143,7 @@ export function ChartToolbar({
         pivotsLoading={pivotsLoading}
         srControls={srControls}
         onSrControlsChange={onSrControlsChange}
+        srTolerance={srTolerance}
         hasSR={hasSR}
         onToggleSR={onToggleSR}
         srLoading={srLoading}

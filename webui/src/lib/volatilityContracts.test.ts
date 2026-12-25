@@ -57,7 +57,7 @@ describe('volatility request contracts', () => {
       last_price: 1.17452,
       volatility_horizon: 0.021234,
       volatility_annualized: 0.194444,
-    }, 5)
+    })
 
     expect(metrics.map(({ label, primary }) => ({ label, primary }))).toEqual([
       { label: '12-bar volatility', primary: true },

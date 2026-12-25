@@ -1,10 +1,21 @@
 import { useState } from 'react'
 import {
   PIVOT_METHODS,
+  SR_FIELDS,
+  readSrControls,
   type PivotMethod,
   type SupportResistanceControls,
 } from '../lib/overlayParams'
 import { useDismissiblePanel } from '../lib/useDismissiblePanel'
+import type { LevelTolerance } from '../types'
+import { NumberField } from './fields'
+
+const SR_LABELS = [
+  ['lookback', 'Lookback (bars)'],
+  ['min_touches', 'Min touches'],
+  ['max_levels', 'Max levels'],
+  ['tolerance_pct', 'Tolerance %'],
+] as const
 
 type Props = {
   disabled?: boolean
@@ -14,7 +25,8 @@ type Props = {
   onTogglePivots: () => void
   pivotsLoading?: boolean
   srControls: SupportResistanceControls
-  onSrControlsChange: (partial: Partial<SupportResistanceControls>) => void
+  onSrControlsChange: (controls: SupportResistanceControls) => void
+  srTolerance?: LevelTolerance
   hasSR: boolean
   onToggleSR: () => void
   srLoading?: boolean
@@ -42,6 +54,7 @@ export function OverlayControls({
   pivotsLoading,
   srControls,
   onSrControlsChange,
+  srTolerance,
   hasSR,
   onToggleSR,
   srLoading,
@@ -57,7 +70,17 @@ export function OverlayControls({
   exposureUpdatedAt,
 }: Props) {
   const [open, setOpen] = useState(false)
-  const panelRef = useDismissiblePanel(() => setOpen(false), open)
+  // The levels are requested once a value is complete, not at every key.
+  const [draft, setDraft] = useState(srControls)
+  const commit = () => {
+    const changed = SR_LABELS.some(([name]) => draft[name].trim() !== srControls[name].trim())
+    if (changed && !Object.keys(readSrControls(draft).errors).length) onSrControlsChange(draft)
+  }
+  const close = () => {
+    commit()
+    setOpen(false)
+  }
+  const panelRef = useDismissiblePanel(close, open)
 
   return (
     <div className="relative" ref={panelRef}>
@@ -129,69 +152,24 @@ export function OverlayControls({
               </button>
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <label className="block text-[11px] text-slate-500">
-                Lookback
-                <input
-                  type="number"
-                  min={100}
-                  max={20000}
-                  className="mt-0.5 w-full bg-slate-800 text-slate-200 text-xs rounded px-2 py-1.5 border border-slate-700"
-                  value={srControls.lookback}
+              {SR_LABELS.map(([name, label]) => (
+                <NumberField
+                  key={name}
+                  label={label}
+                  text={draft[name]}
+                  rule={SR_FIELDS[name]}
+                  placeholder="Auto"
                   disabled={disabled}
-                  onChange={(event) =>
-                    void onSrControlsChange({ lookback: Number(event.target.value) })
-                  }
+                  onText={(text) => setDraft({ ...draft, [name]: text })}
+                  onCommit={commit}
                 />
-              </label>
-              <label className="block text-[11px] text-slate-500">
-                Min touches
-                <input
-                  type="number"
-                  min={1}
-                  max={50}
-                  className="mt-0.5 w-full bg-slate-800 text-slate-200 text-xs rounded px-2 py-1.5 border border-slate-700"
-                  value={srControls.min_touches}
-                  disabled={disabled}
-                  onChange={(event) =>
-                    void onSrControlsChange({ min_touches: Number(event.target.value) })
-                  }
-                />
-              </label>
-              <label className="block text-[11px] text-slate-500">
-                Max levels
-                <input
-                  type="number"
-                  min={1}
-                  max={20}
-                  className="mt-0.5 w-full bg-slate-800 text-slate-200 text-xs rounded px-2 py-1.5 border border-slate-700"
-                  value={srControls.max_levels}
-                  disabled={disabled}
-                  onChange={(event) =>
-                    void onSrControlsChange({ max_levels: Number(event.target.value) })
-                  }
-                />
-              </label>
-              <label className="block text-[11px] text-slate-500">
-                Tolerance %
-                <input
-                  type="number"
-                  min={0}
-                  max={5}
-                  step={0.01}
-                  className="mt-0.5 w-full bg-slate-800 text-slate-200 text-xs rounded px-2 py-1.5 border border-slate-700"
-                  value={srControls.tolerance_pct}
-                  disabled={disabled}
-                  onChange={(event) =>
-                    void onSrControlsChange({
-                      tolerance_pct: Number(event.target.value),
-                    })
-                  }
-                />
-              </label>
+              ))}
             </div>
-            <p className="text-[10px] text-slate-600">
-              Changing parameters refreshes levels when the overlay is on.
-            </p>
+            {srTolerance && (
+              <p className="text-[11px] text-slate-400">
+                Touches within {srTolerance.price} form one level ({srTolerance.basis}).
+              </p>
+            )}
           </div>
 
           <div className="border-t border-slate-800 pt-2 space-y-1.5">
@@ -253,7 +231,7 @@ export function OverlayControls({
           <button
             type="button"
             className="w-full text-xs text-slate-400 hover:text-slate-200 py-1"
-            onClick={() => setOpen(false)}
+            onClick={close}
           >
             Close
           </button>

@@ -7,8 +7,11 @@ import {
   volatilityProxyForMethod,
   volatilityResultMetrics,
 } from '../lib/volatilityContracts'
+import { HORIZON } from '../lib/forecastContracts'
 import { formatDateTime } from '../lib/time'
 import { createToolRunGate } from '../lib/toolRunState'
+import { readText } from '../lib/typedText'
+import { Field, NumberField } from './fields'
 
 export function VolatilityTab({ symbol, timeframe, anchor }: { symbol: string; timeframe: string; anchor?: number }) {
   const { data: methods, error: methodsQueryError } = useQuery({
@@ -17,7 +20,8 @@ export function VolatilityTab({ symbol, timeframe, anchor }: { symbol: string; t
   })
 
   const [method, setMethod] = useState('adaptive')
-  const [horizon, setHorizon] = useState(12)
+  const [horizonText, setHorizonText] = useState('12')
+  const horizon = readText<number>(horizonText, HORIZON).value
   const [proxy, setProxy] = useState('')
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -41,8 +45,8 @@ export function VolatilityTab({ symbol, timeframe, anchor }: { symbol: string; t
   const requestContractRef = useRef(requestContract)
   requestContractRef.current = requestContract
   const resultMetrics = useMemo(
-    () => result ? volatilityResultMetrics(result, horizon) : [],
-    [horizon, result]
+    () => result ? volatilityResultMetrics(result) : [],
+    [result]
   )
 
   useEffect(() => {
@@ -77,46 +81,31 @@ export function VolatilityTab({ symbol, timeframe, anchor }: { symbol: string; t
 
   return (
     <div className="space-y-4">
-      <div>
-        <label className="text-xs text-slate-400 mb-1 block">Method</label>
-        <select
-          className="w-full bg-slate-800 text-slate-200 text-sm rounded-lg px-3 py-2 border border-slate-700"
-          value={method}
-          onChange={(event) => setMethod(event.target.value)}
-        >
-          {methods?.methods?.map((item) => (
-            <option key={item.method} value={item.method} disabled={!item.available}>
-              {item.method}
-              {!item.available ? ' (unavailable)' : ''}
-            </option>
-          ))}
-        </select>
-      </div>
+      <Field label="Method">
+        {(control) => (
+          <select {...control} value={method} onChange={(event) => setMethod(event.target.value)}>
+            {methods?.methods?.map((item) => (
+              <option key={item.method} value={item.method} disabled={!item.available}>
+                {item.method}
+                {!item.available ? ' (unavailable)' : ''}
+              </option>
+            ))}
+          </select>
+        )}
+      </Field>
 
       <div className={`grid gap-3 ${effectiveProxy ? 'grid-cols-2' : 'grid-cols-1'}`}>
-        <div>
-          <label className="text-xs text-slate-400 mb-1 block">Horizon</label>
-          <input
-            type="number"
-            className="w-full bg-slate-800 text-slate-200 text-sm rounded-lg px-3 py-2 border border-slate-700"
-            value={horizon}
-            onChange={(event) => setHorizon(Number(event.target.value))}
-            min={1}
-          />
-        </div>
+        <NumberField label="Horizon" text={horizonText} rule={HORIZON} onText={setHorizonText} />
         {effectiveProxy && (
-          <div>
-            <label className="text-xs text-slate-400 mb-1 block">Proxy</label>
-            <select
-              className="w-full bg-slate-800 text-slate-200 text-sm rounded-lg px-3 py-2 border border-slate-700"
-              value={effectiveProxy}
-              onChange={(event) => setProxy(event.target.value)}
-            >
-              {(selectedMethod?.valid_proxies ?? []).map((value) => (
-                <option key={value} value={value}>{value.replace(/_/g, ' ')}</option>
-              ))}
-            </select>
-          </div>
+          <Field label="Proxy">
+            {(control) => (
+              <select {...control} value={effectiveProxy} onChange={(event) => setProxy(event.target.value)}>
+                {(selectedMethod?.valid_proxies ?? []).map((value) => (
+                  <option key={value} value={value}>{value.replace(/_/g, ' ')}</option>
+                ))}
+              </select>
+            )}
+          </Field>
         )}
       </div>
 
@@ -135,7 +124,7 @@ export function VolatilityTab({ symbol, timeframe, anchor }: { symbol: string; t
       <button
         className="w-full bg-sky-600 hover:bg-sky-500 text-white text-sm font-medium py-2 rounded-lg disabled:opacity-50"
         onClick={run}
-        disabled={!symbol || !selectedMethod?.available || isLoading}
+        disabled={!symbol || !selectedMethod?.available || isLoading || horizon === undefined}
       >
         {isLoading ? 'Running...' : 'Run Volatility Forecast'}
       </button>

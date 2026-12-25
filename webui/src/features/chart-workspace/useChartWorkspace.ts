@@ -587,6 +587,7 @@ export function useChartWorkspace() {
     pivotsLoading: pivotState.isLoading,
     srLevels: srState.levels,
     srControls: srState.controls,
+    srTolerance: srState.meta?.tolerance,
     srLoading: srState.isLoading,
     isFetching,
     isLoadingMore,

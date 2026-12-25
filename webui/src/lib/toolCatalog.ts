@@ -2,6 +2,8 @@
  * Pure catalog / param / safety helpers for the schema-driven Tools runner.
  */
 
+import { readBoolean, readText } from './typedText'
+
 export type ToolSurface = 'dedicated_ui' | 'generic_runner' | 'intentional_omit'
 
 export type ToolField = {
@@ -159,58 +161,10 @@ export function shapeInvokeArguments(
       }
       continue
     }
-    args[name] = coerceParamValue(trimmed, field?.type)
+    // What does not fit is sent as it is, and the server says what is wrong.
+    args[name] = readText(trimmed, { type: field?.type ?? 'any' }).value ?? trimmed
   }
   return args
-}
-
-export function coerceParamValue(text: string, typeHint?: string): unknown {
-  const t = (typeHint || '').toLowerCase()
-  const value = text.trim()
-  if (!value) return value
-
-  if (t.includes('bool')) {
-    const parsed = parseBoolLike(value)
-    if (parsed !== undefined) return parsed
-  }
-
-  if (
-    (value.startsWith('{') && value.endsWith('}')) ||
-    (value.startsWith('[') && value.endsWith(']'))
-  ) {
-    try {
-      return JSON.parse(value) as unknown
-    } catch {
-      // fall through
-    }
-  }
-
-  if (t.includes('int') && !t.includes('float') && /^-?\d+$/.test(value)) {
-    return coerceIntegerText(value)
-  }
-  if ((t.includes('float') || t.includes('number')) && /^-?\d+(\.\d+)?$/.test(value)) {
-    return Number(value)
-  }
-  if (!t && /^-?\d+$/.test(value)) return coerceIntegerText(value)
-  if (!t && /^-?\d+\.\d+$/.test(value)) return Number(value)
-
-  return value
-}
-
-/** Keep integers outside MAX_SAFE_INTEGER as decimal strings for uint64 tickets/magic. */
-export function coerceIntegerText(value: string): number | string {
-  const asNumber = Number(value)
-  if (Number.isSafeInteger(asNumber)) return asNumber
-  return value
-}
-
-export function parseBoolLike(value: unknown): boolean | undefined {
-  if (typeof value === 'boolean') return value
-  if (value == null) return undefined
-  const text = String(value).trim().toLowerCase()
-  if (['true', '1', 'yes', 'on'].includes(text)) return true
-  if (['false', '0', 'no', 'off'].includes(text)) return false
-  return undefined
 }
 
 export function effectiveDryRun(
@@ -219,12 +173,12 @@ export function effectiveDryRun(
 ): boolean | undefined {
   const args = shapeInvokeArguments(fields, values)
   if ('dry_run' in args) {
-    const parsed = parseBoolLike(args.dry_run)
+    const parsed = readBoolean(args.dry_run)
     if (parsed !== undefined) return parsed
   }
   const field = (fields ?? []).find((item) => item.name === 'dry_run')
   if (field && field.default !== undefined && field.default !== null) {
-    return parseBoolLike(field.default)
+    return readBoolean(field.default)
   }
   return undefined
 }

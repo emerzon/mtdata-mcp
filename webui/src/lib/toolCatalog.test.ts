@@ -1,12 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
-  coerceParamValue,
   defaultParamValues,
   filterToolCatalog,
   formatToolResult,
   humanizeIdentifier,
   invocationNeedsConfirmation,
-  parseBoolLike,
   shapeInvokeArguments,
   toolChangesTradingState,
   toolIsRunnable,
@@ -102,6 +100,12 @@ describe('defaultParamValues + shapeInvokeArguments', () => {
     })
   })
 
+  it('leaves what does not fit to the server, and keeps large tickets exact', () => {
+    const ticket: ToolField[] = [{ name: 'ticket', required: true, type: 'integer' }]
+    expect(shapeInvokeArguments(fields, { symbol: 'EURUSD', async_mode: 'maybe' }).async_mode).toBe('maybe')
+    expect(shapeInvokeArguments(ticket, { ticket: '9007199254740993' })).toEqual({ ticket: '9007199254740993' })
+  })
+
   it('keeps required empty string so validation can fail server-side', () => {
     const shaped = shapeInvokeArguments(fields, {
       symbol: '',
@@ -110,48 +114,6 @@ describe('defaultParamValues + shapeInvokeArguments', () => {
       async_mode: '',
     })
     expect(shaped).toEqual({ symbol: '' })
-  })
-})
-
-describe('coerceParamValue', () => {
-  it.each([
-    ['true', true], ['1', true], [' YES ', true], ['On', true],
-    ['false', false], ['0', false], [' NO ', false], ['Off', false],
-  ])('uses the same boolean tokens for form fields and dry-run values: %s', (value, expected) => {
-    expect(coerceParamValue(String(value), 'bool')).toBe(expected)
-    expect(parseBoolLike(value)).toBe(expected)
-  })
-
-  it('leaves invalid boolean text available for server validation', () => {
-    expect(coerceParamValue('maybe', 'bool')).toBe('maybe')
-    expect(parseBoolLike('maybe')).toBeUndefined()
-    expect(coerceParamValue('false', 'str')).toBe('false')
-  })
-
-  it('parses bools, ints, and json', () => {
-    expect(coerceParamValue('yes', 'bool')).toBe(true)
-    expect(coerceParamValue('off', 'boolean')).toBe(false)
-    expect(coerceParamValue('42', 'int')).toBe(42)
-    expect(coerceParamValue('[1,2]', 'list')).toEqual([1, 2])
-  })
-
-  it('keeps uint64 identifiers outside MAX_SAFE_INTEGER as decimal strings', () => {
-    expect(coerceParamValue('9007199254740991', 'integer')).toBe(9007199254740991)
-    expect(coerceParamValue('9007199254740993', 'integer')).toBe('9007199254740993')
-    expect(coerceParamValue('18446744073709551615', 'int')).toBe('18446744073709551615')
-    expect(coerceParamValue('9007199254740993')).toBe('9007199254740993')
-    expect(
-      shapeInvokeArguments(
-        [{ name: 'ticket', required: true, type: 'integer' }],
-        { ticket: '9007199254740993' }
-      )
-    ).toEqual({ ticket: '9007199254740993' })
-    expect(
-      shapeInvokeArguments(
-        [{ name: 'magic', required: false, type: 'integer' }],
-        { magic: '18446744073709551615' }
-      )
-    ).toEqual({ magic: '18446744073709551615' })
   })
 })
 

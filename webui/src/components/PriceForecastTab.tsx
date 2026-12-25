@@ -2,8 +2,16 @@ import { useMemo, useState } from 'react'
 import { useForecast, useForecastMethods, useForecastSettings } from '../hooks/useForecast'
 import type { ForecastPayload } from '../types'
 import { forecastResultFeedback } from '../lib/compactForecast'
-import { updateMethodParameter } from '../lib/forecastContracts'
+import {
+  CI_ALPHA,
+  HORIZON,
+  LOOKBACK,
+  forecastRequest,
+  withMethodText,
+  type ForecastSettings,
+} from '../lib/forecastContracts'
 import { DenoiseModal } from './DenoiseModal'
+import { Field, NumberField, ParameterInputs } from './fields'
 import { ModelsBrowser } from './ModelsBrowser'
 import { ResultFeedbackPanel } from './ResultFeedbackPanel'
 
@@ -29,121 +37,84 @@ export function PriceForecastTab({
     () => methods.find((method) => method.method === settings.method),
     [methods, settings.method]
   )
+  const definitions = selectedMeta?.params ?? []
   const { run, isLoading, error, result } = useForecast(
     symbol,
     timeframe,
     settings,
     onResult,
     anchor,
-    selectedMeta?.params ?? []
+    definitions
   )
+
+  const change = (next: Partial<ForecastSettings>) => setSettings((previous) => ({ ...previous, ...next }))
+  const { errors } = forecastRequest(settings, definitions)
+  const invalid = Object.keys(errors).length > 0
+  // A mistake in a hidden field would block both buttons without a word.
+  const advanced = showAdvanced || Object.keys(errors).some((name) => name !== HORIZON.name)
 
   return (
     <div className="space-y-4">
-      <div>
-        <label className="text-xs text-slate-400 mb-1 block">Method</label>
-        <select
-          className="w-full bg-slate-800 text-slate-200 text-sm rounded-lg px-3 py-2 border border-slate-700"
-          value={settings.method}
-          onChange={(event) =>
-            setSettings((previous) => ({
-              ...previous,
-              method: event.target.value,
-            }))
-          }
-        >
-          {methods.map((method) => (
-            <option key={method.method} value={method.method} disabled={!method.available}>
-              {method.method}
-              {!method.available ? ' (unavailable)' : ''}
-            </option>
-          ))}
-        </select>
-        {selectedMeta && !selectedMeta.available && (
-          <p className="text-xs text-amber-400 mt-1">
-            Requires: {selectedMeta.requires?.join(', ') || 'additional dependencies'}
-          </p>
+      <Field
+        label="Method"
+        note={selectedMeta && !selectedMeta.available
+          ? `Requires: ${selectedMeta.requires?.join(', ') || 'additional packages'}`
+          : undefined}
+      >
+        {(control) => (
+          <select {...control} value={settings.method} onChange={(event) => change({ method: event.target.value })}>
+            {methods.map((method) => (
+              <option key={method.method} value={method.method} disabled={!method.available}>
+                {method.method}
+                {!method.available ? ' (unavailable)' : ''}
+              </option>
+            ))}
+          </select>
         )}
-      </div>
+      </Field>
 
       <div className="grid grid-cols-2 gap-3">
-        <div>
-          <label className="text-xs text-slate-400 mb-1 block">Horizon</label>
-          <input
-            type="number"
-            className="w-full bg-slate-800 text-slate-200 text-sm rounded-lg px-3 py-2 border border-slate-700"
-            value={settings.horizon}
-            onChange={(event) =>
-              setSettings((previous) => ({
-                ...previous,
-                horizon: Number(event.target.value),
-              }))
-            }
-            min={1}
-          />
-        </div>
-        <div>
-          <label className="text-xs text-slate-400 mb-1 block">Quantity</label>
-          <select
-            className="w-full bg-slate-800 text-slate-200 text-sm rounded-lg px-3 py-2 border border-slate-700"
-            value={settings.quantity}
-            onChange={(event) =>
-              setSettings((previous) => ({
-                ...previous,
-                quantity: event.target.value as 'price' | 'return',
-              }))
-            }
-          >
-            <option value="price">Price</option>
-            <option value="return">Return</option>
-          </select>
-        </div>
+        <NumberField label="Horizon" text={settings.horizon} rule={HORIZON} onText={(horizon) => change({ horizon })} />
+        <Field label="Quantity">
+          {(control) => (
+            <select
+              {...control}
+              value={settings.quantity}
+              onChange={(event) => change({ quantity: event.target.value as 'price' | 'return' })}
+            >
+              <option value="price">Price</option>
+              <option value="return">Return</option>
+            </select>
+          )}
+        </Field>
       </div>
 
       <button
         className="w-full text-left text-xs text-slate-400 hover:text-slate-300 flex items-center justify-between py-2 border-t border-slate-800"
         onClick={() => setShowAdvanced((value) => !value)}
+        aria-expanded={advanced}
       >
         <span>Advanced Options</span>
-        <span>{showAdvanced ? '−' : '+'}</span>
+        <span aria-hidden>{advanced ? '−' : '+'}</span>
       </button>
 
-      {showAdvanced && (
+      {advanced && (
         <div className="space-y-3 pb-3 border-b border-slate-800">
           <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="text-xs text-slate-400 mb-1 block">Lookback</label>
-              <input
-                type="number"
-                className="w-full bg-slate-800 text-slate-200 text-sm rounded-lg px-3 py-2 border border-slate-700"
-                value={settings.lookback}
-                onChange={(event) =>
-                  setSettings((previous) => ({
-                    ...previous,
-                    lookback: event.target.value === '' ? '' : Number(event.target.value),
-                  }))
-                }
-                placeholder="auto"
-                min={50}
-              />
-            </div>
-            <div>
-              <label className="text-xs text-slate-400 mb-1 block">CI Alpha</label>
-              <input
-                type="number"
-                className="w-full bg-slate-800 text-slate-200 text-sm rounded-lg px-3 py-2 border border-slate-700"
-                value={settings.ci_alpha}
-                onChange={(event) =>
-                  setSettings((previous) => ({
-                    ...previous,
-                    ci_alpha: Number(event.target.value),
-                  }))
-                }
-                step={0.01}
-                min={0}
-                max={0.5}
-              />
-            </div>
+            <NumberField
+              label="Lookback"
+              text={settings.lookback}
+              rule={LOOKBACK}
+              placeholder="auto"
+              onText={(lookback) => change({ lookback })}
+            />
+            <NumberField
+              label="CI Alpha"
+              note="0.1 gives a 90% range, 0 none."
+              text={settings.ci_alpha}
+              rule={CI_ALPHA}
+              onText={(ci_alpha) => change({ ci_alpha })}
+            />
           </div>
 
           <div className="flex items-center justify-between">
@@ -157,33 +128,16 @@ export function PriceForecastTab({
 
           <ModelsBrowser methodFilter={settings.method} compact />
 
-          {selectedMeta?.params && selectedMeta.params.length > 0 && (
+          {definitions.length > 0 && (
             <div>
-              <div className="text-xs text-slate-400 mb-2">Method Parameters</div>
-              <div className="grid grid-cols-2 gap-2">
-                {selectedMeta.params.map((param) => (
-                  <div key={param.name}>
-                    <label className="text-xs text-slate-500 mb-0.5 block">{param.name}</label>
-                    <input
-                      className="w-full bg-slate-800 text-slate-200 text-xs rounded px-2 py-1.5 border border-slate-700"
-                      value={String(settings.paramsByMethod[settings.method]?.[param.name] ?? '')}
-                      onChange={(event) =>
-                        setSettings((previous) => ({
-                          ...previous,
-                          paramsByMethod: updateMethodParameter(
-                            previous.paramsByMethod,
-                            previous.method,
-                            param.name,
-                            event.target.value,
-                            param.type
-                          ),
-                        }))
-                      }
-                      placeholder={String(param.default ?? '')}
-                    />
-                  </div>
-                ))}
-              </div>
+              <div className="text-xs text-slate-300 mb-2">Method Parameters</div>
+              <ParameterInputs
+                definitions={definitions}
+                draft={settings.paramsByMethod[settings.method] ?? {}}
+                onText={(name, text) =>
+                  change({ paramsByMethod: withMethodText(settings.paramsByMethod, settings.method, name, text) })
+                }
+              />
             </div>
           )}
         </div>
@@ -207,14 +161,14 @@ export function PriceForecastTab({
         <button
           className="flex-1 bg-sky-600 hover:bg-sky-500 text-white text-sm font-medium py-2 rounded-lg disabled:opacity-50"
           onClick={() => run('full')}
-          disabled={!symbol || !selectedMeta?.available || isLoading}
+          disabled={!symbol || !selectedMeta?.available || isLoading || invalid}
         >
           {isLoading ? 'Running...' : 'Full Forecast'}
         </button>
         <button
           className="flex-1 bg-slate-700 hover:bg-slate-600 text-white text-sm font-medium py-2 rounded-lg disabled:opacity-50"
           onClick={() => run('partial', anchor)}
-          disabled={!symbol || !selectedMeta?.available || !anchor || isLoading}
+          disabled={!symbol || !selectedMeta?.available || !anchor || isLoading || invalid}
         >
           From Anchor
         </button>
@@ -226,10 +180,7 @@ export function PriceForecastTab({
         value={settings.denoise}
         onClose={() => onDenoiseOpenChange(false)}
         onApply={(denoise) => {
-          setSettings((previous) => ({
-            ...previous,
-            denoise,
-          }))
+          change({ denoise })
           onDenoiseOpenChange(false)
         }}
       />

@@ -1,13 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  DEFAULT_PIVOT_METHOD,
-  DEFAULT_SR_CONTROLS,
-  buildPivotQuery,
-  buildSupportResistanceQuery,
-  clampSrLookback,
-  normalizePivotMethod,
-  normalizeSrControls,
-} from './overlayParams'
+import { DEFAULT_PIVOT_METHOD, DEFAULT_SR_CONTROLS, normalizePivotMethod, readSrControls } from './overlayParams'
 
 describe('normalizePivotMethod', () => {
   it('defaults unknown methods to classic', () => {
@@ -21,45 +13,16 @@ describe('normalizePivotMethod', () => {
   })
 })
 
-describe('buildPivotQuery', () => {
-  it('builds API-ready pivot params from UI selections', () => {
-    expect(buildPivotQuery('EURUSD', 'H1', 'woodie')).toEqual({
-      symbol: 'EURUSD',
-      timeframe: 'H1',
-      method: 'woodie',
-    })
-  })
-})
-
-describe('SR controls', () => {
-  it('clamps lookback to API bounds', () => {
-    expect(clampSrLookback(50)).toBe(100)
-    expect(clampSrLookback(50000)).toBe(20000)
-    expect(clampSrLookback(350)).toBe(350)
+describe('support and resistance settings', () => {
+  it('leaves every choice to the server until the user makes one', () => {
+    expect(readSrControls(DEFAULT_SR_CONTROLS)).toEqual({ values: {}, errors: {} })
+    expect(readSrControls({ ...DEFAULT_SR_CONTROLS, lookback: '500', tolerance_pct: '.2' }))
+      .toEqual({ values: { lookback: 500, tolerance_pct: 0.2 }, errors: {} })
   })
 
-  it('normalizes partial controls onto defaults', () => {
-    expect(normalizeSrControls({ lookback: 400 })).toEqual({
-      ...DEFAULT_SR_CONTROLS,
-      lookback: 400,
-    })
-  })
-
-  it('builds support-resistance query for the client', () => {
-    expect(
-      buildSupportResistanceQuery('XAUUSD', 'M15', {
-        lookback: 500,
-        min_touches: 3,
-        max_levels: 6,
-        tolerance_pct: 0.25,
-      })
-    ).toEqual({
-      symbol: 'XAUUSD',
-      timeframe: 'M15',
-      lookback: 500,
-      min_touches: 3,
-      max_levels: 6,
-      tolerance_pct: 0.25,
-    })
+  it('refuses values that the server would refuse', () => {
+    const typed = { lookback: '50', min_touches: '0', max_levels: '21', tolerance_pct: '6' }
+    expect(readSrControls(typed).errors)
+      .toEqual({ lookback: 'At least 100.', min_touches: 'At least 1.', max_levels: 'At most 20.', tolerance_pct: 'At most 5.' })
   })
 })

@@ -80,6 +80,7 @@ export default function App() {
           pivotsLoading={workspace.pivotsLoading}
           srControls={workspace.srControls}
           onSrControlsChange={workspace.handleSrControlsChange}
+          srTolerance={workspace.srTolerance}
           srLoading={workspace.srLoading}
           hasConfluence={!!workspace.confluenceLevels?.length}
           onToggleConfluence={workspace.handleConfluenceToggle}

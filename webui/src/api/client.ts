@@ -28,7 +28,7 @@ import type {
   VolumeProfileResponse,
   TimeframeCatalog,
 } from '../types'
-import type { PivotMethod, SrQueryParams } from '../lib/overlayParams'
+import type { PivotMethod } from '../lib/overlayParams'
 import type { ToolCatalogEntry } from '../lib/toolCatalog'
 
 const apiOrigin = String(import.meta.env.VITE_API_BASE ?? '').replace(/\/$/, '')
@@ -242,14 +242,14 @@ export async function getPivots(params: PivotParams): Promise<PivotResponse> {
   return data
 }
 
-export type SupportResistanceParams = Pick<SrQueryParams, 'symbol'> &
-  Partial<Omit<SrQueryParams, 'symbol'>> & {
-  max_distance_pct?: number
-  }
-
-export async function getSupportResistance(
-  params: SupportResistanceParams
-): Promise<SupportResistanceResponse> {
+export async function getSupportResistance(params: {
+  symbol: string
+  timeframe?: string
+  lookback?: number
+  min_touches?: number
+  max_levels?: number
+  tolerance_pct?: number
+}): Promise<SupportResistanceResponse> {
   const { data } = await api.get<SupportResistanceResponse>('support-resistance', { params })
   return data
 }
