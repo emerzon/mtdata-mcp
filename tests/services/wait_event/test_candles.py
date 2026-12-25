@@ -259,7 +259,7 @@ def test_a_basket_waits_while_one_of_its_markets_is_open(weekend, symbols):
     """The first symbol decided for all, so the order of the symbols changed the outcome."""
     answer = weekend.ask(None, symbols=symbols, timeframe="H1")
 
-    assert (answer["status"], weekend.passed) == ("boundary_reached", 2401.0)
+    assert (answer["status"], weekend.passed) == ("boundary_reached", pytest.approx(2401.0, abs=0.5))
     assert [candle["symbol"] for candle in answer["closed_candles"]] == ["BTCUSD"]
     failure, = answer["candle_failures"]
     assert (failure["symbol"], failure["error_code"]) == ("EURUSD", "market_closed")

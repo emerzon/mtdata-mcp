@@ -254,13 +254,13 @@ def test_a_jump_at_the_opening_is_measured_from_the_last_price_before_it(broker)
     assert broker.watch(touch())["event_time_utc"] == broker.time(5)
 
 
-def test_a_quiet_market_costs_one_call_for_each_look(broker):
-    """It was nine, twice a second, for hours."""
+def test_a_quiet_market_costs_two_short_calls_for_each_look(broker):
+    """It was nine, twice a second, for hours. One asks for the price and one for the time, in 0.01 ms each."""
     broker.path("EURUSD", {0: 1.0840}, every=5.0)
     broker.watch(touch(), seconds=60)
 
     reads = broker.reads
-    assert reads["symbol_info_tick"] <= 135  # 121 looks, some at the start, one a minute for the clock
+    assert reads["symbol_info_tick"] <= 260  # 121 looks, and some at the start
     assert reads["copy_ticks_range"] <= 16  # one for each of the twelve ticks
     assert reads["symbol_select"] + reads["symbol_info"] + reads["terminal_info"] <= 30
 

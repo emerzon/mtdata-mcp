@@ -72,20 +72,28 @@ a position.
 The age of a quote is the present time minus the time of the quote, and the
 present time comes from your PC. A clock that is 45 seconds slow makes every
 quote look like one from the future, a fast one makes it look old. mtdata
-therefore checks the clock against the quotes, at most once a minute:
+therefore corrects the PC clock with the quotes, which carry the broker's time to
+the millisecond:
 
-1. If the newest quote of all symbols in Market Watch fits the PC clock within
-   10 seconds, nothing happens. A quote that is a few seconds ahead proves that
-   the PC is at least that much slow; this is taken into account at once.
-2. If it is more than 10 seconds ahead, or all quotes look older than that while
-   forex or crypto should be quoted, mtdata watches the quotes for up to three
-   seconds. The first new quote shows the present time exactly, and also that
-   quotes still arrive.
-3. From then on ages, unfinished bars, the end of deal and tick queries and the
-   start of `wait_event` use the corrected time. If the error is larger than ten
-   seconds, every answer says so in `warnings`, for example "The PC clock is 45 s
-   slow." Smaller errors are normal, because Windows sets the clock only every few
-   hours.
+1. No quote comes from the future, so the present is at least the time of the
+   newest one. Whenever mtdata needs the present time, it looks at the symbols that
+   were quoted last. On a demo account, it was 0.02 seconds behind the broker right
+   after the start, 0.15 at most, and never ahead.
+2. One quote with a wrong time does not count: another quote, or what is known of
+   the PC clock already, has to show the same time within a second. The times of
+   custom symbols never count, because the program that makes such a symbol sets
+   them.
+3. If the newest quote is more than 10 seconds ahead of the PC clock, or all quotes
+   look older than that while forex or crypto should be quoted, mtdata watches the
+   quotes for up to three seconds. The first new quote shows the present time, and
+   also that quotes still arrive.
+4. Ages, unfinished bars, the end of deal and tick queries and the start of
+   `wait_event` use the corrected time. If the error is larger than ten seconds,
+   every answer says so in `warnings`, for example "The PC clock is 45 s slow."
+   Smaller errors are normal, because Windows sets the clock only every few hours.
+
+A PC clock that is 1 to 10 seconds fast looks right until the next quote arrives,
+because the last one could be that old.
 
 You can use the times of one answer in the next request, even if the PC clock has
 not reached them yet: a `start`, `end`, or `as_of` may be up to 15 minutes ahead of

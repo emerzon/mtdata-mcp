@@ -5,6 +5,7 @@ New York time plus 7 hours. The adapter converts all times to UTC, and those in 
 quotes and stored bars show which clock it is.
 """
 
+import heapq
 import importlib
 import logging
 import math
@@ -61,6 +62,9 @@ _BROKER_ZONES = (NEW_YORK_PLUS_7, "Europe/Athens", "UTC", "Europe/London")
 _CLOCK_RECHECK_SECONDS = 60.0
 _QUOTE_WATCH_SECONDS = 3.0
 _QUOTE_WATCH_POLL_SECONDS = 0.1
+_FOLLOWED_SYMBOLS = 5
+# A PC clock gains or loses less than this per second, which is 26 s a day. The worst one seen lost 17.
+_PC_CLOCK_DRIFT = 0.0003
 # The terminal reconnects to its broker by itself, which every call notices. A new login may help if it was logged out,
 # but can block for MT5_TIMEOUT.
 _BROKER_RETRY_SECONDS = 60.0
@@ -544,8 +548,6 @@ class _TerminalClock:
     settled: bool = False
     without_quotes: bool = False
     checked_at: float = 0.0
-    pc_minus_monotonic: float = 0.0
-    pc_error: float = 0.0
 
     def for_now(self) -> "_TerminalClock":
         """Return the clock for quotes and orders. They need no right setting while quotes arrive."""
@@ -554,14 +556,73 @@ class _TerminalClock:
         return self
 
 
+class _PcClock:
+    """Measures how wrong the PC clock is with the newest quotes, because they carry the time of the broker.
+
+    No quote comes from the future, so the present is at least the time of the newest one. If that has come since the last
+    look, the present is at most as much later as that look is ago.
+    """
+
+    def __init__(self) -> None:
+        self.quotes: Dict[str, float] = {}  # The symbols that were quoted last, and when. 0 if nobody has looked yet.
+        self.looked_at = self.doubtful = -math.inf
+        self.note(0.0, proven=False)
+
+    def note(self, error: float, *, proven: bool = True) -> None:
+        set_pc_clock_error(error)
+        self.minus_steady = time.time() - time.monotonic()
+        self.proven_at = time.monotonic() if proven else -math.inf
+
+    def was_set(self) -> bool:
+        """Tell whether somebody has set the PC clock by more than a second since its error was noted."""
+        change, error = time.time() - time.monotonic() - self.minus_steady, pc_clock_error()
+        if abs(change) > 0.05:
+            # That makes a clock better, so its error shrinks by as much, at most to zero. The next quote shows it exactly.
+            self.note(sorted((0.0, error, error - change))[1], proven=False)
+        return abs(change) > 1.0
+
+    def measure(self, module: Any, ahead: float) -> None:
+        """Look for new quotes, which takes 0.1 ms. The terminal's clock is ``ahead`` seconds ahead of UTC."""
+        now, before, error = time.monotonic(), self.quotes, pc_clock_error()
+        since, self.looked_at = now - self.looked_at, now
+        self.quotes = quotes = {name: _raw_quote_time(module, name) or quoted for name, quoted in before.items()}
+        leads = {name: quoted - ahead - time.time() for name, quoted in quotes.items() if quoted != before[name]}
+        leads = {name: lead for name, lead in leads.items() if abs(lead - error) <= QUOTE_LIVE_SECONDS}
+        # A single quote can be wrong. Something else has to show its time within a second: what is known already, another
+        # symbol, the quote right before it, or the next one.
+        shown = [self.doubtful, *leads.values()]
+        sure = {
+            name: lead for name, lead in leads.items()
+            if lead <= error + 1.0 or sum(abs(lead - other) <= 1.0 for other in shown) > 1
+            or _has_tick_right_before(module, name, quotes[name])
+        }
+        if not sure:
+            self.doubtful = max(leads.values(), default=self.doubtful)
+            return
+        self.doubtful, newest = -math.inf, max(sure.values())
+        arrived = max((lead for name, lead in sure.items() if 0 < before[name] < quotes[name]), default=math.inf)
+        if arrived + since + 0.5 < error:  # A quote needs up to half a second to get here.
+            error = arrived  # The PC clock is fast.
+        self.note(max(newest, error - min(1.0, (now - self.proven_at) * _PC_CLOCK_DRIFT)))
+
+
+def _has_tick_right_before(module: Any, symbol: str, quoted: float) -> bool:
+    """Tell whether the symbol had another tick in the second before this quote. MetaTrader searches by whole seconds."""
+    second = int(quoted)
+    with suppress(Exception), _mt5_lock:
+        ticks = module.copy_ticks_range(symbol, second - 1, second + 1, module.COPY_TICKS_ALL)
+        return any(0 < round(quoted * 1000) - at <= 1000 for at in ticks["time_msc"].tolist())
+    return False
+
+
 _terminal_clock: Optional[_TerminalClock] = None
+_pc_clock = _PcClock()
 
 
 def clear_mt5_timestamp_mode_cache() -> None:
     """Forget what the terminal showed, because the terminal, server or setting has changed."""
-    global _terminal_clock
-    _terminal_clock = None
-    set_pc_clock_error(0.0)
+    global _terminal_clock, _pc_clock
+    _terminal_clock, _pc_clock = None, _PcClock()
     if mt5_config.server_tz_detected:
         mt5_config.server_tz_name, mt5_config.server_tz_detected = None, False
 
@@ -598,7 +659,8 @@ def _visible_quotes(module: Any) -> Dict[str, float]:
     with suppress(Exception), _mt5_lock:
         for row in module.symbols_get() or ():
             quoted = positive_quote_value(getattr(row, "time", None))
-            if quoted is not None and getattr(row, "visible", False):
+            # The times of a custom symbol come from the program that makes it, and can lie hours ahead.
+            if quoted is not None and getattr(row, "visible", False) and getattr(row, "custom", False) is not True:
                 quotes[str(row.name)] = quoted
     return quotes
 
@@ -616,14 +678,13 @@ def _wait_for_quote(module: Any, quotes: Dict[str, float]) -> Optional[float]:
 
     Unlike the time of an older quote, that of a quote that has just arrived is the terminal's present.
     """
-    newest = max(quotes.values())
     deadline = time.monotonic() + _QUOTE_WATCH_SECONDS
     while time.monotonic() < deadline:
         time.sleep(_QUOTE_WATCH_POLL_SECONDS)
-        seen = _visible_quotes(module)
-        name = max(seen, key=seen.__getitem__, default="")
-        if name and seen[name] > newest:
-            return (_raw_quote_time(module, name) or seen[name]) - time.time()
+        arrived = {name: quoted for name, quoted in _visible_quotes(module).items() if quoted > quotes.get(name, quoted)}
+        if arrived:
+            name = max(arrived, key=arrived.__getitem__)
+            return (_raw_quote_time(module, name) or arrived[name]) - time.time()
     return None
 
 
@@ -721,7 +782,7 @@ def _clock_at(lead: float, clocks: Dict[str, int]) -> Optional[str]:
 
 
 def _look_at_quotes(module: Any, symbol: str, known: Optional[_TerminalClock]) -> _TerminalClock:
-    """Find out which clock the terminal keeps, and how wrong the PC clock is."""
+    """Find out which clock the terminal keeps, and which symbols show the present best."""
     quotes = _visible_quotes(module)
     own_quote = _raw_quote_time(module, symbol) if symbol else None
     if own_quote is not None:
@@ -742,6 +803,10 @@ def _look_at_quotes(module: Any, symbol: str, known: Optional[_TerminalClock]) -
     if not quotes:
         return clock
 
+    latest = now + max(clocks.values()) + PC_CLOCK_TOLERANCE_SECONDS
+    possible = (name for name, quoted in quotes.items() if quoted <= latest)
+    followed = heapq.nlargest(_FOLLOWED_SYMBOLS, possible, key=quotes.__getitem__)
+    _pc_clock.quotes = {name: _pc_clock.quotes.get(name, 0.0) for name in followed}
     lead = max(quotes.values()) - now
     closure = forex_closure_window(datetime.fromtimestamp(now, tz=timezone.utc))
     if not clock.settled:
@@ -759,7 +824,7 @@ def _look_at_quotes(module: Any, symbol: str, known: Optional[_TerminalClock]) -
         if mode == _MT5_TIMESTAMP_MODE_NATIVE and len(clocks) > 1 and _zone_in_bars(module, quotes) == _configured_clock():
             mode = None  # The terminal does keep broker time. It looks like UTC because the PC clock is hours fast.
         if mode is not None:
-            set_pc_clock_error(arrived - clocks.get(mode, 0))
+            _pc_clock.note(arrived - clocks.get(mode, 0))
             return _TerminalClock(mode, "quotes", settled=True)
         if arrived is not None or early > PC_CLOCK_TOLERANCE_SECONDS:
             evidence = f"The newest MT5 quote is {round(abs(lead) / 60)} minutes {'ahead of' if lead > 0 else 'behind'}"
@@ -767,33 +832,22 @@ def _look_at_quotes(module: Any, symbol: str, known: Optional[_TerminalClock]) -
                 next(iter(clocks)), "assumed",
                 _clock_contradiction(f"{evidence} the PC clock", _zone_in_bars(module, quotes)), ahead=arrived,
             )
-    elif early > 0:
-        set_pc_clock_error(error)  # A quote from the future proves at least its own lead.
     return clock
 
 
 def _known_clock(module: Any, symbol: str = "") -> _TerminalClock:
-    """Return the clock that the terminal keeps. The quotes are checked once a minute."""
+    """Return the clock that the terminal keeps. The quotes of all symbols are checked once a minute."""
     global _terminal_clock
-    clock = _terminal_clock
-    pc_minus_monotonic = time.time() - time.monotonic()
-    if (
-        clock is None
-        or time.monotonic() - clock.checked_at >= _CLOCK_RECHECK_SECONDS
-        or abs(pc_minus_monotonic - clock.pc_minus_monotonic) > 1.0  # somebody has set the PC clock
-    ):
-        if clock is not None and clock.pc_error:
-            # Whoever set the PC clock since then has changed its error by as much. If the PC was asleep, nobody knows.
-            error = clock.pc_error - (pc_minus_monotonic - clock.pc_minus_monotonic)
-            set_pc_clock_error(error if abs(error) <= PC_CLOCK_TOLERANCE_SECONDS else 0.0)
-        clock = replace(
-            _look_at_quotes(module, symbol, clock),
-            checked_at=time.monotonic(),
-            pc_minus_monotonic=time.time() - time.monotonic(),
-            pc_error=pc_clock_error(),
-        )
-        _terminal_clock = clock
+    clock, was_set = _terminal_clock, _pc_clock.was_set()
+    if clock is None or was_set or time.monotonic() - clock.checked_at >= _CLOCK_RECHECK_SECONDS:
+        clock = _terminal_clock = replace(_look_at_quotes(module, symbol, clock), checked_at=time.monotonic())
+        _measure_pc_clock(module, clock)
     return clock
+
+
+def _measure_pc_clock(module: Any, clock: _TerminalClock) -> None:
+    if not clock.contradiction:
+        _pc_clock.measure(module, _possible_clocks(time.time()).get(clock.mode, 0))
 
 
 def _terminal_mode(module: Any, symbol: str = "") -> str:
@@ -815,7 +869,8 @@ def broker_now_epoch() -> float:
     if not mt5_connection.connected:
         mt5_connection._ensure_connection()
     with suppress(ImportError):
-        _known_clock(_raw_mt5_module())
+        module = _raw_mt5_module()
+        _measure_pc_clock(module, _known_clock(module))
     return time.time() + pc_clock_error()
 
 

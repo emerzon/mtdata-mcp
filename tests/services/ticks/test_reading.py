@@ -143,7 +143,7 @@ def test_the_newest_ticks_do_not_depend_on_the_pc_clock(monkeypatch, pc_error, q
     answer = broker.ticks(limit=3)
 
     assert seconds(broker, answer) == ([-20.0, -10.0, 0.0] if not quiet else [-quiet - 30, -quiet - 20, -quiet - 10])
-    assert broker.reads["copy_ticks_range"] == 1
+    assert broker.reads["copy_ticks_range"] <= 2  # The clock can need the last second of BTCUSD.
 
 
 @pytest.mark.parametrize("request_, expected", [
