@@ -258,9 +258,9 @@ class _Key:
                 stop = positive_quote_value(position.sl)
                 text = in_words(self.gateway, "positions", position)
                 return f" P{text[1:]} is open now, {f'with the stop loss {stop}' if stop else 'without a stop loss'}."
-            order = find_open(self.gateway, "orders", ticket, purpose=purpose)
-            if order is not None:
-                return f" P{in_words(self.gateway, 'orders', order)[1:]} is still waiting."
+            waiting = find_open(self.gateway, "orders", ticket, purpose=purpose)
+            if waiting is not None:
+                return f" P{in_words(self.gateway, 'orders', waiting)[1:]} is still waiting."
             from mtdata.core.trading.account import (
                 lookup_trade_ticket_history,  # which needs the use cases
             )
