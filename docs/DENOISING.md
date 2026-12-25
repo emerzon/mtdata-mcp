@@ -156,8 +156,8 @@ They weigh each new price against what the earlier ones let expect.
 
 Only the ratio of the two variances matters: how much the price really moves, compared with its noise. With 0.01, the
 filter equals an EMA over 20 bars, with 0.1 one over 6 bars. A lone spike of 20 usual moves pushes `kalman` by 2 moves
-and `kalman_robust` by 0.4. In return, `kalman_robust` takes longer to follow a real jump: after 20 bars, 40% of the way
-is still missing, against 17%.
+and `kalman_robust` by 0.4. In return, `kalman_robust` takes longer to follow a real jump: after 20 bars, more than half
+of the way is still missing, against an eighth.
 
 **Example:**
 ```bash

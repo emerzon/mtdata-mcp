@@ -105,11 +105,11 @@ def check_feature_settings(features: Optional[Dict[str, Any]]) -> Optional[Dict[
     """Refuse settings that do not exist, and name the one that is probably meant."""
     if unknown := [name for name in features or {} if name not in _FEATURE_SETTINGS]:
         close = get_close_matches(str(unknown[0]), _FEATURE_SETTINGS, n=1)
-        hint = f"Do you mean {close[0]}?" if close else f"There are {', '.join(_FEATURE_SETTINGS)}."
-        raise ValueError(f"features has no setting {unknown[0]!r}. {hint}")
+        hint = f"Use {close[0]}." if close else f"Known ones are {', '.join(_FEATURE_SETTINGS)}."
+        raise ValueError(f"there is no setting {unknown[0]!r}. {hint}")
     policy = (features or {}).get("observed_future_policy")
     if policy not in (None, "", HOLD_LATEST):
-        raise ValueError(f"features.observed_future_policy can only be {HOLD_LATEST}, not {policy!r}.")
+        raise ValueError(f"observed_future_policy can only be {HOLD_LATEST}, not {policy!r}.")
     return features
 
 

@@ -222,8 +222,8 @@ def test_features_without_any_value_are_named(bars):
 
 
 @pytest.mark.parametrize(("features", "problem"), [
-    ({"indicator": "rsi(14)"}, "features has no setting 'indicator'. Do you mean indicators?"),
-    ({"include": "open", "xyz": 1}, "features has no setting 'xyz'. There are indicators, ti, include"),
+    ({"indicator": "rsi(14)"}, "there is no setting 'indicator'. Use indicators."),
+    ({"include": "open", "xyz": 1}, "there is no setting 'xyz'. Known ones are indicators, ti, include"),
     ({"include": "open", "observed_future_policy": "zero"}, "observed_future_policy can only be carry_forward, not 'zero'"),
     ("nonsense", "use JSON or complete key=value pairs"),
 ])

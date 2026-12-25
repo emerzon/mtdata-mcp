@@ -248,7 +248,7 @@ See [DENOISING.md](DENOISING.md) for more options.
 
 mtdata gets its indicators from pandas-ta-classic. That library computes them on
 its own, so you do not need TA-Lib, and installing it changes no value. TA-Lib is
-used only if you ask for it, as in `rsi(14,talib=true)`. Candle responses that
+used only if you ask for it, as in `rsi(length=14,talib=true)`. Candle responses that
 include indicators attach a compact `indicator_engine` object with the
 pandas-ta name/version, whether TA-Lib is available, and the effective backend.
 Forecast backtests do not yet attach that provenance. For reproducible feature
@@ -264,7 +264,7 @@ raw result.
 - [DENOISING.md](DENOISING.md) — Smoothing techniques
 - [FORECAST.md](FORECAST.md) — Using indicators in forecasts
 
-Ichimoku candle features use the observed-time component frame. The backend's separate forward-projected frame is not appended as candles. The future-dependent Chikou column is unsupported (`include_chikou` must be `false`). DPO uses `centered=false` so each value depends only on data available at that candle. Negative or fractional offsets are rejected; nonnegative whole-bar lags remain available. Two indicators can share a column if its values are the same, as `obv` and `aobv` do. If they differ, as with `sma(5),sma(5,offset=1)`, the request is refused: ask for them separately.
+Ichimoku candle features use the observed-time component frame. The backend's separate forward-projected frame is not appended as candles. The future-dependent Chikou column is unsupported (`include_chikou` must be `false`). DPO uses `centered=false` so each value depends only on data available at that candle. Negative or fractional offsets are rejected; nonnegative whole-bar lags remain available. Two indicators can share a column if its values are the same, as `obv` and `aobv` do. If they differ, as with `sma(5),sma(length=5,offset=1)`, the request is refused: ask for them separately.
 
 Filters get as many earlier bars as they need, whatever the limit and the indicators are. See [DENOISING.md](DENOISING.md#why-the-limit-does-not-matter). For `ema`, the first loaded price keeps at most 1e-8 of its weight. The number is capped at 100,000 bars. Zero-phase filtering still depends on the last bar of the request.
 

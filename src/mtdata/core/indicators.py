@@ -417,6 +417,8 @@ def _indicator_usage_metadata(
     usage = {"compact_spec": spec, "columns": list(example_columns(spec))}
     if lname in RUNNING_TOTALS:
         usage["note"] = f"Values are {RUNNING_TOTAL_NOTE}"
+    elif lname == "hvol":
+        usage["note"] = "For daily bars. Others need the bars per year as well, such as hvol(20,6240) for H1 bars of forex."
     return usage
 
 

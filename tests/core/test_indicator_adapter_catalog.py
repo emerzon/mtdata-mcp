@@ -76,6 +76,13 @@ def test_named_columns_are_those_of_the_candles():
         assert ("counted from the first bar" in usage.get("note", "")) == (name in RUNNING_TOTALS)
 
 
+def test_the_example_of_hvol_says_that_it_is_for_daily_bars():
+    """Whoever copied it for hours got an error."""
+    usage = describe("hvol")["indicator"]["usage"]
+    assert usage["compact_spec"] == "hvol(20)"
+    assert "For daily bars. Others need the bars per year as well, such as hvol(20,6240)" in usage["note"]
+
+
 def test_full_answers_have_the_text_of_the_library_once():
     """adx was described by a piece of Pine Script, and the interpretation was a copy of the description."""
     adx = describe("adx", detail="full")["indicator"]
