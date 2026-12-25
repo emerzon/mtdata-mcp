@@ -159,8 +159,7 @@ def load_bars(
                 str(exc), code="denoise_failed",
                 remediation="Choose another method of denoise_list_methods, or leave out denoise.",
             ) from exc
-        # A high below the close says nothing here, but a filter that changed nothing does
-        notes += [text for text in consume_denoise_warnings(df) if "geometry" not in text]
+        notes += consume_denoise_warnings(df)
     notes += data_quality_warnings(
         df, symbol=symbol, timeframe_seconds=float(TIMEFRAME_SECONDS[timeframe]), first=first
     )

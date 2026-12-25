@@ -1197,6 +1197,11 @@ def _apply_stage_denoise(
             # One leg of supertrend is empty at any time, and lines through its gaps mean nothing.
             and df[name].loc[df[name].first_valid_index():].notna().all()
         ]}
+        if not spec["columns"]:
+            raise DenoiseParameterError(
+                spec["method"], "when", when,
+                f"pre_ti. {', '.join(ti_cols)} cannot be smoothed, because some bars have no value",
+            )
     added = apply_denoise_util(df, spec)
     done = df.attrs.get("denoise_last_application") or {}
     overwritten = list(done.get("overwrote_columns") or [])
@@ -1206,8 +1211,11 @@ def _apply_stage_denoise(
         keys = ("method", "when", "causality", "keep_original", "suffix", "columns", "params")
         application = {key: spec[key] for key in keys}
         application.update(added_columns=added, overwrote_columns=overwritten)
-        if done.get("ohlc_geometry_repaired"):
+        if done.get("ohlc_geometry_repaired") and (overwritten or f"high{spec['suffix']}" in shown):
             application["ohlc_geometry_repaired"] = done["ohlc_geometry_repaired"]
+            df.attrs.setdefault("denoise_warnings", []).append(
+                "On some candles, the smoothed open or close lay above the high or below the low, so that was moved to it."
+            )
         denoise_apps.append(application)
 
 

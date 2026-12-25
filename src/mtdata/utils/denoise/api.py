@@ -485,10 +485,6 @@ def apply_denoise(
     overwritten_cols.extend(overwritten)
     if repaired_count:
         df.attrs["denoise_last_application"]["ohlc_geometry_repaired"] = repaired_count
-        _append_denoise_warning(
-            df,
-            f"Repaired OHLC geometry on {repaired_count} denoised candle rows.",
-        )
     return added_cols
 
 

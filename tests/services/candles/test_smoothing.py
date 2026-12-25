@@ -114,6 +114,17 @@ def test_mixed_prices_are_named(market):
     assert texts(answer).startswith("atr_14_dn: calculated from smoothed and raw prices of the same bar")
 
 
+def test_moved_highs_and_lows_are_named_where_they_are_shown(market):
+    """An answer with 20 candles and an ATR spoke of repairs on 345 rows, of which it showed none."""
+    market = market()
+    market.load("EURUSD", "H1", 90)
+    kama = {"method": "kama"}
+    said = "the smoothed open or close lay above the high or below the low"
+    assert said not in texts(market.ask(indicators="atr(14)", denoise=kama))
+    assert said in texts(market.ask(indicators="atr(14)", denoise={**kama, "columns": "ohlc"}))
+    assert said in texts(market.ask(denoise={**kama, "keep_original": False}))
+
+
 @pytest.mark.parametrize("denoise", [
     {"method": "ema", "when": "post_ti"}, {"method": "ema", "columns": ["rsi_14", "macd_12_26_9", "macd_h_12_26_9", "macd_s_12_26_9"]},
 ])
@@ -136,6 +147,9 @@ def test_lines_that_are_there_only_at_times_are_not_smoothed(market):
     market.load("EURUSD", "H1", 90)
     answer = market.ask(indicators="supertrend", denoise={"method": "ema", "when": "post_ti"})
     assert answer["denoise_columns"] == ["supert_7_3", "supertd_7_3"] and codes(answer) == []
+    answer = market.ask(indicators="td_seq", denoise={"method": "ema", "when": "post_ti"})
+    assert answer["error_code"] == "invalid_denoise_parameter"
+    assert "td_seq_upa, td_seq_dna cannot be smoothed, because some bars have no value" in answer["error"]
 
 
 def test_there_has_to_be_an_indicator_to_smooth(market):

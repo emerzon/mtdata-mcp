@@ -141,7 +141,6 @@ def test_no_smoothed_close_lies_above_the_high_of_its_bar(price):
     assert frame.loc[2, ["low", "high"]].isna().all()  # An unknown price stays unknown.
     done = frame.attrs["denoise_last_application"]
     assert done["ohlc_geometry_repaired"] == 2 and set(done["overwrote_columns"]) == {"close", "high", "low"}
-    assert "Repaired OHLC geometry on 2" in " ".join(consume_denoise_warnings(frame))
 
 
 @pytest.mark.parametrize("nothing", [True, np.bool_(True), 10 + 3j, np.inf, np.nan, "bad"])
