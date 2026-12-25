@@ -266,24 +266,6 @@ def test_near_miss_flag_parse_errors_use_specific_remediation(
     assert remediation_fragment in captured.out
 
 
-def test_missing_barriers_remediation_includes_example(monkeypatch, capsys):
-    from mtdata.core.cli import api as cli_api
-
-    monkeypatch.setattr(
-        sys,
-        "argv",
-        ["mtdata-cli", "labels_triple_barrier", "EURUSD", "--timeframe", "H1"],
-    )
-    parser = cli_api._CLIArgumentParser(prog="mtdata-cli labels_triple_barrier")
-
-    with pytest.raises(SystemExit, match="2"):
-        parser.error("the following arguments are required: --barrier")
-
-    captured = capsys.readouterr()
-    assert "error_code: invalid_input" in captured.out
-    assert "kind=tp_sl,unit=pct,take_profit=0.5,stop_loss=0.5" in captured.out
-
-
 def test_missing_barrier_prob_remediation_includes_object_example(monkeypatch, capsys):
     from mtdata.core.cli import api as cli_api
 
@@ -1916,12 +1898,8 @@ class TestResolveParamKwargs:
             cmd_name="labels_triple_barrier",
         )
 
-        assert "recent resolved TP/SL examples" in limit_kwargs["help"]
-        assert "tail is entirely neutral" in limit_kwargs["help"]
-        assert "full returns the complete labeled series" in limit_kwargs["help"]
-        assert "Optional tail cap of labeled entries" in lookback_kwargs["help"]
-        assert "lookback plus horizon" in lookback_kwargs["help"]
-        assert "explicit date range is analyzed in full" in lookback_kwargs["help"]
+        assert "Most labels to list" in limit_kwargs["help"]
+        assert "Bars to label, 2,000 by default" in lookback_kwargs["help"]
 
     def test_labels_triple_barrier_barriers_help_documents_json_and_units(self):
         barriers_kwargs, _ = _resolve_param_kwargs(

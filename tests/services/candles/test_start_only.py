@@ -50,8 +50,8 @@ def test_labels_reach_the_newest_bars(bars):
     answer = labels_triple_barrier(
         symbol="EURUSD", timeframe="H1", horizon=12, start=START, barrier=LEVELS, json=True,
     )
-    assert answer["effective_start"] == "2026-10-01T00:00:00Z"
-    assert answer["effective_end"] == "2026-12-22T14:00:00Z"
+    assert answer["first_entry"] == "2026-10-01T00:00Z"
+    assert answer["last_entry"] == "2026-12-22T02:00Z"  # The newest bar with twelve closed ones after it.
 
 
 @pytest.mark.parametrize("ask", [

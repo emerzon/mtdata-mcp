@@ -20,12 +20,12 @@ SOURCE = Path(__file__).resolve().parents[3] / "src" / "mtdata"
 CODE_NAMES = {"code", "error_code", "default_code", "fallback_code"}
 WRONG_REQUESTS = """
     ambiguous_local_time asset_performance_symbol_mismatch asset_performance_universe_mismatch barrier_invalid
-    barrier_parameters_missing calendar_invalid_view candidate_limit_exceeded candidate_universe_too_large
+    calendar_invalid_view candidate_limit_exceeded candidate_universe_too_large
     cli_background_process_required cli_invalid_output_format cli_unknown_command close_scope_required
     confirmation_required conflicting_lookback conflicting_protection_fields
     conflicting_time_controls contradictory_filters data_fetch_candles_invalid_cursor data_fetch_candles_invalid_date
     data_fetch_candles_unsupported_date_range data_fetch_ticks_invalid_cursor data_fetch_ticks_invalid_date
-    data_fetch_ticks_invalid_date_range denoise_close_required denoise_column_not_found denoise_invalid
+    data_fetch_ticks_invalid_date_range denoise_column_not_found
     denoise_invalid_causality denoise_invalid_configuration denoise_invalid_limit denoise_invalid_offset
     denoise_method_unknown denoise_non_causal_requires_opt_in diagnostic_unsupported_date_range
     direction_inference_ambiguous direction_unable_to_infer duplicate_method empty_symbol_selector
@@ -35,7 +35,7 @@ WRONG_REQUESTS = """
     finviz_invalid_parameter finviz_screen_filters_invalid finviz_symbol_required finviz_unsupported_symbol
     forecast_as_of_in_future forecast_model_confirmation_mismatch forecast_model_confirmation_required
     forecast_model_incompatible forecast_range_in_future forecast_task_cancel_all_invalid_status
-    forecast_task_list_invalid_since forecast_training_unsupported future_as_of future_date_range
+    forecast_task_list_invalid_since forecast_training_unsupported future_date_range
     har_rv_intraday_timeframe_required har_rv_lookback_unsupported har_rv_timeframe_too_long history_request_too_large
     incompatible_barrier_for_state_reversal incompatible_parameters indicator_not_found invalid_annualization
     invalid_calendar invalid_category invalid_ci_alpha invalid_close_target_options invalid_configuration invalid_date
@@ -50,7 +50,7 @@ WRONG_REQUESTS = """
     invalid_trade_candidate invalid_transform invalid_trend invalid_valuation_date invalid_venue
     invalid_volatility_method invalid_volatility_proxy invalid_volume market_snapshot_invalid_horizon
     market_ticker_invalid_price_field missing_forecast_parameter missing_stop_loss news_symbol_required
-    no_modification_fields noncausal_denoise_blocked nonexistent_local_time options_provider_invalid
+    no_modification_fields nonexistent_local_time options_provider_invalid
     options_unsupported_symbol parameter_dependency_missing position_sizing_inputs_missing price_not_allowed
     protection_clear_requires_flag report_end_in_future report_execution_gate_invalid_threshold
     report_sections_not_found research_capability_unsupported selection_unsupported_for_end_only
@@ -135,7 +135,7 @@ def terminal(monkeypatch) -> Terminal:
     "forecast_generate XRPUSD --model-id nonsense",
     "forecast_volatility_estimate XRPUSD --timeframe M5 --method har_rv --params rv_timeframe=H1",
     "labels_triple_barrier XRPUSD --barrier unit=pct,take_profit=1,stop_loss=1 --as-of nonsense",
-    "labels_triple_barrier XRPUSD --barrier unit=pct,take_profit=1,stop_loss=1 --denoise nonsense",
+    "labels_triple_barrier XRPUSD --barrier unit=nonsense,take_profit=1,stop_loss=1",
     "market_snapshot XRPUSD --sections nonsense",
     "market_status --venue nonsense",
     "outliers_detect XRPUSD --as-of nonsense",

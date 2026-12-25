@@ -144,103 +144,90 @@ that, so take the numbers as experience, not as a guarantee.
 
 ---
 
-## Triple-Barrier Labeling (`labels_triple_barrier`)
+## What came after each past bar
 
-A different approach to uncertainty: instead of predicting *where* price goes, label *what happened* historically.
-
-### Concept
-
-For each historical bar, ask: "Within the next N bars, did price hit the take-profit level, stop-loss level, or neither?"
-
-**Labels:**
-- `+1` (Win): TP hit first
-- `-1` (Loss): SL hit first
-- `0` (Neutral): Neither hit within horizon
-
-In `high_low` mode, `same_bar_policy` resolves a bar that touches both
-barriers. The default is conservatively `sl_first`; `tp_first` and `neutral`
-are explicit alternatives.
-
-When denoising is enabled, the resolved close series anchors each barrier.
-`high_low` still uses raw intrabar highs and lows so an observed tradable touch
-is not smoothed away; `labeling_spec.hit_price_source` reports this as
-`raw_high_low`. Choose `label_on=close` to use only the resolved close series
-for both anchors and hits.
-
-Label preprocessing is causal by default. `zero_phase` filters use future bars
-and are rejected unless `--allow-noncausal-denoise` is supplied. That override
-is for exploratory offline analysis only: the response sets
-`denoise_lookahead_bias=true`, `suitable_as_training_target=false`, and records
-the effective method, causality, parameters, and entry column under
-`preprocessing.denoise`.
-
-Every triple-barrier outcome uses later bars by design. Responses therefore set
-`label_uses_future_path=true`, `suitable_as_live_feature=false`, and separately
-state whether the result remains a valid historical training target. Join these
-labels as targets, never as same-timestamp live features.
-
-The label row is keyed by `entry_bar_open_time`, but its `entry_price` is the
-source bar's close. Use `entry_price_available_at` as the earliest decision time
-and only join features that were available by that instant. For example, an H1
-row opened at `05:00Z` has a close-derived entry price available at `06:00Z`.
-`tp_hit_bar_open_time` and `sl_hit_bar_open_time` identify the candle containing
-the first observed touch; OHLC data cannot reveal the exact intrabar touch time.
-The machine-readable `timestamp_contract` carries the same rules in compact and
-full responses. Daily, weekly, and monthly availability uses broker-calendar
-bar boundaries, including configured daylight-saving changes.
-
-Compact and summary responses lead with outcome counts, rates, holding period,
-and sample quality. Safety flags stay at the top level, timing rules stay in
-`timestamp_contract`, and `labeling_spec` keeps the effective barrier settings.
-Inactive preprocessing is omitted. `history_bars_used` is the canonical count;
-requested and fetched counts appear separately when they differ. Full detail
-retains the complete diagnostics and all labeled rows.
-
-### Usage
+`labels_triple_barrier` looks back instead of ahead. For every past bar it buys at the close and notes what came first:
+the take-profit, the stop-loss, or the end of the time limit. These three ways out are the "barriers" in its name.
 
 ```bash
-mtdata-cli labels_triple_barrier EURUSD --timeframe H1 --horizon 12 --barrier '{"unit":"pct","take_profit":0.5,"stop_loss":0.3}' --json
+mtdata-cli labels_triple_barrier EURUSD --timeframe H1
 ```
 
-**Parameters:**
-| Parameter | Description |
-|-----------|-------------|
-| `--horizon` | Maximum bars to wait |
-| `--barrier` | JSON object with `unit`, `take_profit`, and `stop_loss`. `ticks` is the broker trade tick/point, not FX pips; use `unit=pips` for forex pips. |
-| `--allow-noncausal-denoise` | Explicitly permit look-ahead-contaminated zero-phase labels for offline exploration |
-
-A conventional FX pip is not the same unit as an MT5 tick. Use `unit=pips` for
-forex pip distances. `unit=ticks` remains the broker trade tick/point (for many
-five-digit FX quotes, one pip is 10 ticks).
-
-### Output
-
-```json
-{
-  "data": [
-    {
-      "entry_bar_open_time": "2025-12-18T17:00Z",
-      "entry_price_available_at": "2025-12-18T18:00Z",
-      "label": 1,
-      "outcome": "tp_first",
-      "holding_bars": 5,
-      "tp_hit_bar_open_time": "2025-12-18T22:00Z"
-    }
-  ],
-  "summary": {
-    "counts": {"tp": 45, "sl": 32, "neutral": 123}
-  }
-}
+```
+verdict: "The average trade brought -0.019% after the spread (95% range -0.037% to -0.0033%). The spread alone costs 0.0006%, so the price moved against these trades in this period."
+summary:
+  labels: 2000
+  independent_outcomes: 285
+  counts:
+    tp: 639
+    sl: 861
+    timeout: 500
+  tp_rate: 0.32
+  tp_rate_range[2]: 0.274,0.366
+  tp_rate_without_direction: 0.372
+  avg_result_pct: -0.0193
+  usual_move_pct: 0.239
+data[10]{entry_bar_open_time,entry_price_available_at,label,outcome,result_pct,holding_bars,...}:
+  "2026-12-22T07:00Z","2026-12-22T08:00Z",1,tp,0.1918,1,...
+  "2026-12-22T08:00Z","2026-12-22T09:00Z",-1,sl,-0.1979,5,...
+  "2026-12-22T10:00Z","2026-12-22T11:00Z",0,timeout,-0.0336,12,...
 ```
 
-Compact output keeps at most 10 representative rows in `data`; summary counts
-cover the full requested lookback. Use `--detail full` when you need the
-parallel `entry_bar_open_times`, `entry_price_available_at`, `labels`, and
-`holding_bars` arrays for model training.
+**How to read it**
 
-**Interpretation:**
-- Label distribution shows historical win/loss rates for these barrier levels
-- Use this to evaluate signal quality or train ML models
+- Each row is one trade. Its **label** is `1` if the target came first, `-1` for the stop, and `0` if the price reached
+  neither within 12 bars (`--horizon`). `result_pct` says what it brought.
+- **Do not expect 50% winners.** Some trades run out of time, and the nearer level is reached more often. Compare
+  `tp_rate` with `tp_rate_without_direction`, which a market without a trend would give. With a target of 0.5% and a stop
+  of 0.3%, that was only 6.5% here.
+- `avg_result_pct` counts everything, also trades that ran out of time. Without a trend, it is about minus the spread.
+- Labels of neighbouring bars share most of their future. These 2,000 are worth about 285 separate trades
+  (`independent_outcomes`), and the ranges allow for that.
+
+### Choose the levels
+
+Without `--barrier`, both levels lie at 0.75 times the usual move over the horizon. It is learned from the bars before
+each entry, so it fits calm and wild markets alike. About three in ten trades then run out of time. Set your own levels
+like this:
+
+```bash
+mtdata-cli labels_triple_barrier EURUSD --timeframe H1 --barrier unit=pips,take_profit=20,stop_loss=10
+```
+
+Other units are `pct`, `ticks` and `price`, as for the [odds of a target and a stop](../BARRIER_FUNCTIONS.md). Compare them
+with `usual_move_pct`: levels far beyond it are hardly ever reached.
+
+### Judge your own entries
+
+The tool labels every bar, not only those at which you would trade. That makes it a yardstick:
+
+1. List all labels with `--detail full --limit 2000 --json`.
+2. Pick the rows of your entries by `entry_bar_open_time`, and take the average of their `result_pct`.
+3. Your entries are worth something if they beat the `avg_result_pct` of all bars, and do so again in a later period.
+
+If you can write your entries down as a rule, [test the rule](../STRATEGY_TESTING.md) instead. That is less work, and it
+includes all costs.
+
+### Train a model
+
+The labels are what a model learns to predict, never what it learns from, because they know the bars after the entry.
+Give it only facts that were known at `entry_price_available_at`, when the bar had closed. Leave at least `--horizon` bars
+between the data that you train on and those that you test on, or the model knows part of the answers.
+
+### Deeper detail
+
+- **Which bars:** the newest 2,000 with a full horizon after them. `--lookback` changes the number. `--start` and `--end`
+  choose a period, and `--as-of` ends it at a past moment. The summary covers all labels, and `--limit` says how many of the
+  newest are listed.
+- **Spread:** charts show the [bid](../GLOSSARY.md#spread), at which you sell. A long trade buys at the close plus the
+  spread, and a short one buys back with the spread on top. Bars hold only their lowest spread, so real costs are higher.
+  `--spread-bps 1` charges a fixed one of 0.01%, and `0` none. Commission and slippage are not included. Entries whose stop
+  is closer than the spread have no label.
+- **Fills:** a target is filled at its level, and a stop at its level or at the open of a bar that starts beyond it. With
+  `--label-on close` only closes count, and a trade ends at the close that lies beyond a level.
+- **Both levels in one bar:** the bar does not tell which came first. The stop counts, unless the bar opened beyond the
+  target. `--same-bar-policy tp_first` is the kind choice, and `neutral` gives the label `0` with the outcome `tie`. Such rows
+  have `same_bar: true`.
 
 ---
 
@@ -252,18 +239,6 @@ Size a position so that you can afford the far end of the range:
 
 ```bash
 mtdata-cli forecast_generate EURUSD --horizon 12 --ci-alpha 0.05
-```
-
-### Validating Signal Quality
-
-Use triple-barrier labels to evaluate entry signals:
-
-```bash
-# Label historical entry points
-mtdata-cli labels_triple_barrier EURUSD --horizon 12 --barrier '{"unit":"pct","take_profit":0.5,"stop_loss":0.3}'
-
-# Check resolved win rate: counts.tp / (counts.tp + counts.sl)
-# If win rate < 50%, signal needs improvement
 ```
 
 ### Comparing Forecast Methods
@@ -280,7 +255,7 @@ those of the simplest forecast and tells you whether a difference is more than c
 | Forecast with a 90% range | `mtdata-cli forecast_generate EURUSD --horizon 12` |
 | Forecast with a 95% range | `mtdata-cli forecast_generate EURUSD --horizon 12 --ci-alpha 0.05` |
 | Test and correct the range | `mtdata-cli forecast_conformal_intervals EURUSD --method theta --horizon 12` |
-| Triple-barrier labels | `mtdata-cli labels_triple_barrier EURUSD --horizon 12 --barrier '{"unit":"pct","take_profit":0.5,"stop_loss":0.3}'` |
+| What came after each past bar | `mtdata-cli labels_triple_barrier EURUSD --horizon 12` |
 
 ---
 

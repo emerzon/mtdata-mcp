@@ -158,7 +158,7 @@ mtdata-cli forecast_barrier_optimize EURUSD --timeframe H1 --horizon 12 --params
 | `forecast_barrier_prob` | What are the odds for one pair from here? | A model of the coming bars | At any moment (default), or at bar closes for simulated methods |
 | `forecast_barrier_optimize` | Which pair is best from here? | Same as above | Same as above |
 | `forecast_barrier_backtest` | Were the odds right at past closes? | Model against the bars that followed | High and low of each bar |
-| `labels_triple_barrier` | What would this rule have labeled in the past? | Past bars | High and low by default, or closes only |
+| `labels_triple_barrier` | [What came first after each past bar?](forecast/UNCERTAINTY.md#what-came-after-each-past-bar) | Past bars | High and low by default, or closes only |
 | `strategy_validate` | What would trading this rule have returned? | Past bars | High and low, one trade at a time |
 
 ### Costs and the two sides of the quote

@@ -501,7 +501,7 @@ of trainings is in `~/.mtdata/forecast/jobs.sqlite`.
 | `forecast_barrier_prob` | [Odds and average result of one TP/SL pair](BARRIER_FUNCTIONS.md) |
 | `forecast_barrier_backtest` | [Check TP/SL calibration on completed bars](BARRIER_FUNCTIONS.md#validate-probabilities-on-history) |
 | `forecast_barrier_optimize` | Search for TP/SL levels and judge the best pair |
-| `labels_triple_barrier` | Label data with barrier outcomes |
+| `labels_triple_barrier` | [What came first after each past bar](forecast/UNCERTAINTY.md#what-came-after-each-past-bar): target, stop or neither |
 | `regime_detect` | Detect market regimes and change points |
 
 ### Time-Series Diagnostics

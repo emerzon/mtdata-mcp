@@ -38,10 +38,6 @@ def join_cli_symbol_values(cmd_name: str, arg_value: Any) -> Any:
 
 
 CLI_MISSING_ARGUMENT_REMEDIATIONS: Dict[tuple[str, str], str] = {
-    ("labels_triple_barrier", "barrier"): (
-        "Provide --barrier as KV or JSON. Example: "
-        "'kind=tp_sl,unit=pct,take_profit=0.5,stop_loss=0.5'."
-    ),
     ("forecast_barrier_prob", "barrier"): (
         "Provide --barrier as KV or JSON. Example: "
         "'kind=tp_sl,unit=pct,take_profit=0.5,stop_loss=0.5'."
@@ -54,9 +50,6 @@ CLI_MISSING_ARGUMENT_REMEDIATIONS: Dict[tuple[str, str], str] = {
 }
 
 CLI_MISSING_ARGUMENT_EXAMPLES: Dict[tuple[str, str], str] = {
-    ("labels_triple_barrier", "barrier"): (
-        "kind=tp_sl,unit=pct,take_profit=0.5,stop_loss=0.5"
-    ),
     ("forecast_barrier_prob", "barrier"): (
         "kind=tp_sl,unit=pct,take_profit=0.5,stop_loss=0.5"
     ),

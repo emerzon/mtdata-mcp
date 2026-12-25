@@ -138,6 +138,8 @@ _SIMPLIFIED_PARAMETERS: Mapping[str, tuple[frozenset[str], frozenset[str]]] = {
                 "tp_value",
                 "sl_unit",
                 "sl_value",
+                "denoise",
+                "allow_noncausal_denoise",
             }
         ),
         frozenset({"barrier"}),

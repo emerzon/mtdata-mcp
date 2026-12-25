@@ -295,10 +295,8 @@ pages. It is explicitly `null`, never silently omitted, when a bounded provider
 or cursor probe cannot determine the complete collection size.
 
 Public `limit` parameters cap the returned rows, including candles and ticks.
-Only `labels_triple_barrier` with `detail=full` returns all labels of its window,
-whatever the limit. Historical samples used only for analysis are named `lookback`,
-`fetch_limit`, or `window_bars` so generic paging controls cannot silently shrink
-an analytical window.
+Historical samples used only for analysis are named `lookback`, `fetch_limit`, or
+`window_bars` so generic paging controls cannot silently shrink an analytical window.
 
 ```json
 {

@@ -1510,18 +1510,20 @@ def history_with_warmup(
     *,
     start: Optional[str] = None,
     end: Optional[str] = None,
+    only_first: bool = False,
 ) -> Tuple[pd.DataFrame, int]:
     """Load bars to evaluate and up to ``warmup`` bars before them.
 
     ``fetch(count, start=..., end=...)`` loads closed bars. Returns the frame and
-    the position of the first bar to evaluate. A period with a start ignores ``count``.
+    the position of the first bar to evaluate. A period with a start ignores ``count``,
+    unless ``only_first`` asks for so many bars after the start.
     """
     if not start:
         if count + warmup > MAX_HISTORY_BARS:
             raise too_many_bars("The test needs")
         frame = fetch(count + warmup, end=end)
         return frame, max(0, len(frame) - count)
-    frame = fetch(1, start=start, end=end)
+    frame = fetch(count, start=start, end=end, range_selection="first_n") if only_first else fetch(1, start=start, end=end)
     if frame.empty:
         return frame, 0
     first = float(frame["time"].iloc[0])

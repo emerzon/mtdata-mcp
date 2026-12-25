@@ -139,14 +139,14 @@ mtdata-cli forecast_barrier_backtest EURUSD --timeframe H1 --horizon 12 --barrie
 
 ## 6) Labeling & Threshold Calibration (Optional but Recommended)
 
-Use triple‑barrier labels offline for signal evaluation and meta‑models.
+[Triple‑barrier labels](forecast/UNCERTAINTY.md#what-came-after-each-past-bar) say for each past bar whether the target or
+the stop came first. Use them to judge entries and to train models.
 
 ```bash
-mtdata-cli labels_triple_barrier EURUSD --timeframe H1 --lookback 2000 --horizon 12 --barrier '{"unit":"pct","take_profit":0.4,"stop_loss":0.8}' --label-on high_low --detail full --json
+mtdata-cli labels_triple_barrier EURUSD --timeframe H1 --lookback 5000 --horizon 12 --barrier unit=pct,take_profit=0.4,stop_loss=0.8 --detail full --limit 5000 --json
 ```
 
-`--lookback` controls the labeled history; `--limit` only caps the compact or
-standard sample, while `--detail full` returns the complete labeled series.
+`--lookback` says how many bars are labeled, and `--limit` how many labels are listed.
 
 - Use a development window to choose entry thresholds, then evaluate the fixed
   rule on later held-out data. In-sample precision/recall is a development

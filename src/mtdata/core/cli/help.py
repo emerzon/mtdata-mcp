@@ -48,7 +48,7 @@ EXAMPLES: Dict[str, Tuple[str, ...]] = {
     ),
     "forecast_volatility_estimate": ("EURUSD --method yang_zhang --horizon 24",),
     "indicators_describe": ("rsi",),
-    "labels_triple_barrier": ("EURUSD --barrier kind=tp_sl,unit=pct,take_profit=0.1,stop_loss=0.1",),
+    "labels_triple_barrier": ("EURUSD", "EURUSD --barrier unit=pips,take_profit=20,stop_loss=10"),
     "market_radar": ("--symbols EURUSD,GBPUSD,XAUUSD",),
     "market_relative_strength": ("EURUSD GBPUSD USDJPY",),
     "market_status": ("--symbol EURUSD", "--venue NYSE"),

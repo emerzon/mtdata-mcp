@@ -117,6 +117,7 @@ class BarrierPairSpec(BaseModel):
     )
     take_profit: float = Field(
         gt=0.0,
+        allow_inf_nan=False,
         description=(
             "Positive absolute take-profit level when unit=price, otherwise a "
             "positive distance from entry in percent, trade ticks, or FX pips."
@@ -124,6 +125,7 @@ class BarrierPairSpec(BaseModel):
     )
     stop_loss: float = Field(
         gt=0.0,
+        allow_inf_nan=False,
         description=(
             "Positive absolute stop-loss level when unit=price, otherwise a "
             "positive distance from entry in percent, trade ticks, or FX pips."

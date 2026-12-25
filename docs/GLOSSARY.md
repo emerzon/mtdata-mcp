@@ -390,16 +390,16 @@ A price level that triggers an event when touched:
 - **Stop Loss (SL):** Close position to limit loss
 
 ### Triple-Barrier Labeling
-A method to label historical data based on which barrier was hit first:
-- **+1 (Win):** TP hit first
-- **-1 (Loss):** SL hit first
-- **0 (Neutral):** Neither hit within horizon
+A name for each past bar by what came first after it:
+- **1:** the take-profit
+- **-1:** the stop-loss
+- **0:** neither within the time limit (horizon)
 
-For triple-barrier labeling in `high_low` mode, `same_bar_policy` controls a
-bar that touches both TP and SL. It defaults to conservative `sl_first`;
-`tp_first` and `neutral` are explicit alternatives.
+If one bar touches both levels, nobody knows which came first. The stop counts then, unless you choose otherwise with
+`--same-bar-policy`.
 
-**Use case:** Creating labels for machine learning models.
+**Use case:** A yardstick for your own entries, and what a model learns to predict. See
+[What came after each past bar](forecast/UNCERTAINTY.md#what-came-after-each-past-bar).
 
 ---
 

@@ -587,31 +587,25 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "3.5 is the default for all methods."
     ),
     ("labels_triple_barrier", "detail"): (
-        "Detail level: compact (small outcome sample), standard (recent lookback rows), "
-        "summary, or full."
+        "How many labels to list: the newest 10 with compact, 50 with standard, 200 with full, none with summary."
     ),
     ("labels_triple_barrier", "limit"): (
-        "Maximum labeled rows for compact/standard output. Compact is capped at "
-        "10 and normally shows the recent tail; when that tail is entirely neutral, "
-        "it reserves up to two rows for recent resolved TP/SL examples; full returns "
-        "the complete labeled series."
+        "Most labels to list, the newest ones. summary always covers all of them."
     ),
     ("labels_triple_barrier", "lookback"): (
-        "Optional tail cap of labeled entries. When start/end are omitted the "
-        "default is 50 and the tool fetches lookback plus horizon bars. An "
-        "explicit date range is analyzed in full unless lookback is also set."
+        "Bars to label, 2,000 by default. With --start and no end, only so many bars after the start. No effect with both."
     ),
     ("labels_triple_barrier", "barrier"): (
-        "TP/SL pair such as {\"unit\":\"pct\",\"take_profit\":0.5,\"stop_loss\":0.5}. pct, pips and ticks are "
+        "Take-profit and stop-loss, such as {\"unit\":\"pct\",\"take_profit\":0.5,\"stop_loss\":0.5}. pct, pips and ticks are "
         "distances from the entry, price means absolute levels. A tick is the trade tick of the broker, 0.1 pip "
-        "on typical 5-digit FX."
+        "on typical 5-digit FX. By default, both are 0.75 times the usual move over the horizon."
     ),
     ("labels_triple_barrier", "horizon"): (
         "Bars after the entry in which the price must reach a level. If it reaches none, the label is 0."
     ),
-    ("labels_triple_barrier", "allow_noncausal_denoise"): (
-        "Allow explicitly requested zero-phase denoising. This uses future bars, "
-        "sets denoise_lookahead_bias=true, and makes labels unsuitable as training targets."
+    ("labels_triple_barrier", "spread_bps"): (
+        "Spread that every trade pays, in basis points (1 bp = 0.01%). By default the spread that its bar holds, which is "
+        "the lowest of the bar. 0 charges none."
     ),
     ("market_scan", "limit"): "Max matching symbols to return.",
     ("news", "limit"): (
@@ -938,12 +932,10 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Cannot be used with as_of."
     ),
     ("labels_triple_barrier", "end"): (
-        "Optional UTC cutoff. Combined with start, this is the analysis window "
-        "unless an explicit lookback tail-cap is also set. Cannot be combined "
-        "with as_of."
+        "Use only bars that had closed by this time. The last label then lies one horizon before it."
     ),
     ("labels_triple_barrier", "as_of"): (
-        "Point-in-time cutoff for labeled history. Cannot be combined with start/end."
+        "The same as end, for the newest bars up to a moment. Cannot be combined with start or end."
     ),
     ("strategy_validate", "significance_alpha"): (
         "Largest chance of a false alarm to accept, after correcting for the number "

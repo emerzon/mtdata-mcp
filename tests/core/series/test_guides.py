@@ -13,8 +13,16 @@ from tests.core.cli._program import run
 from ._market import around_the_close
 
 DOCS = Path(__file__).resolve().parents[3] / "docs"
-TEMPORAL = (DOCS / "TEMPORAL.md").read_text(encoding="utf-8")
-STRENGTH = (DOCS / "ADVANCED_ANALYTICS.md").read_text(encoding="utf-8").split("## Relative strength", 1)[1].split("\n## ", 1)[0]
+
+
+def _guide(name: str, section: str = "") -> str:
+    text = (DOCS / name).read_text(encoding="utf-8")
+    return text.split(f"\n## {section}", 1)[1].split("\n## ", 1)[0] if section else text
+
+
+TEMPORAL = _guide("TEMPORAL.md")
+STRENGTH = _guide("ADVANCED_ANALYTICS.md", "Relative strength")
+LABELS = _guide("forecast/UNCERTAINTY.md", "What came after each past bar")
 
 
 def _commands(*guides: str) -> list[str]:
@@ -34,11 +42,13 @@ def pairs(market, monkeypatch):
     return market
 
 
-@pytest.mark.parametrize("line", _commands(TEMPORAL, STRENGTH))
+@pytest.mark.parametrize("line", _commands(
+    TEMPORAL, STRENGTH, LABELS, _guide("SAMPLE-TRADE-ADVANCED.md", "6) Labeling"),
+))
 def test_every_command_works(pairs, line):
     ended = run(*shlex.split(line)[1:])
     assert ended.status == 0, ended.err
-    assert ended.answer["success"], ended.answer
+    assert ended.answer["success"] if "--json" in line else ended.out.startswith("success: true"), ended.out
 
 
 def _explained(section: str) -> list[str]:
@@ -62,3 +72,14 @@ def test_every_explained_field_of_the_time_table_exists(pairs):
     sample = json.loads(re.search(r"```json\n(.*?)```", TEMPORAL, re.DOTALL).group(1))
     assert set().union(*sample.pop("groups")) == found
     assert sample.keys() <= answer.keys()
+
+
+def test_every_named_field_of_the_labels_exists(pairs):
+    from mtdata.core.labels import labels_triple_barrier
+
+    answer = labels_triple_barrier(symbol="EURUSD", json=True, barrier={"unit": "pips", "take_profit": 1, "stop_loss": 1})
+    names = answer.keys() | answer["summary"].keys() | answer["summary"]["counts"].keys() | set().union(*answer["data"])
+    sample = re.search(r"```\n(verdict.*?)```", LABELS, re.DOTALL).group(1)
+    shown = re.findall(r"^ *(\w+)[:\[]", sample, re.MULTILINE) + re.search(r"\{(.+),\.\.\.\}", sample).group(1).split(",")
+    assert set(shown) <= names
+    assert {name for name in re.findall(r"`([a-z]+_[a-z_]+)`", LABELS) if name != "labels_triple_barrier"} <= names

@@ -2,6 +2,7 @@
 
 import logging
 from dataclasses import dataclass
+from functools import partial
 from typing import Annotated, Any, Dict, List, Literal, Optional, Tuple
 from zoneinfo import ZoneInfo
 
@@ -200,22 +201,6 @@ def _calendar_of(symbol: str, requested: str, *, path: Any = None) -> str:
     return "fx" if is_probably_fx_session_symbol(symbol, path=path) else "equity"
 
 
-def _load(
-    symbol: str, timeframe: str, request: _Request, start: Optional[str], end: Optional[str],
-) -> Tuple[pd.DataFrame, int]:
-    """Load the bars of the window and the one before it, from which the first move is measured."""
-
-    def fetch(count: int, *, start: Optional[str] = None, end: Optional[str] = None) -> pd.DataFrame:
-        only_first = request.first_bars and start is not None
-        return fetch_history_frame(
-            symbol, timeframe, request.lookback if only_first else count, start=start, end=end,
-            range_selection="first_n" if only_first else None,
-        )
-
-    warmup = int(request.lookback < MAX_HISTORY_BARS)
-    return history_with_warmup(fetch, request.lookback, warmup, start=start, end=end)
-
-
 def _filtered(bars: pd.DataFrame, request: _Request) -> pd.DataFrame:
     if request.weekday is not None:
         bars = bars[bars["dow"] == request.weekday]
@@ -375,7 +360,11 @@ def temporal_analyze(
         info = get_symbol_info_cached(name)
         calendar = _calendar_of(name, session_calendar, path=getattr(info, "path", None))
         try:
-            frame, first = _load(name, timeframe, request, start, end)
+            # The first move is measured from the bar before the window.
+            frame, first = history_with_warmup(
+                partial(fetch_history_frame, name, timeframe), request.lookback, int(request.lookback < MAX_HISTORY_BARS),
+                start=start, end=end, only_first=request.first_bars,
+            )
         except NoHistory as exc:
             return _refuse(str(exc), "insufficient_data")
         except (RuntimeError, ValueError) as exc:
