@@ -56,7 +56,7 @@ WRONG_REQUESTS = """
     report_sections_not_found research_capability_unsupported selection_unsupported_for_end_only
     stop_limit_price_not_allowed stop_loss_too_far symbol_required too_many_symbols trade_history_invalid_cursor
     trade_idea_as_of_in_future trade_idea_invalid_as_of trade_query_invalid_cursor unknown_config_key
-    unknown_feature_column unsupported_detector unsupported_method
+    unknown_feature_column unknown_parameter unsupported_detector unsupported_method
     unsupported_metric unsupported_quantity_method unsupported_volatility_method volatility_season_too_long
     wait_event_invalid_request wait_event_invalid_watch_spec
 """.split()
