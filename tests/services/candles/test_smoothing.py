@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from mtdata.utils.denoise import denoise_list_methods
+from mtdata.utils.denoise import get_denoise_methods_data
 
 from ._market import codes, texts, times
 
@@ -19,7 +19,7 @@ CAUSAL = [
 
 
 def test_every_causal_filter_is_tested():
-    causal = {row["method"] for row in denoise_list_methods()["methods"] if row["supports_causal"]}
+    causal = {row["method"] for row in get_denoise_methods_data()["methods"] if row["supports_causal"]}
     assert causal - {spec["method"] for spec in CAUSAL} == {"none"}
 
 

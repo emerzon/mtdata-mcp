@@ -11,12 +11,10 @@ from .api import (
     apply_denoise,
     apply_denoise_companion_params,
     consume_denoise_warnings,
-    denoise_list_methods,
     denoise_series,
     effective_denoise_base_col,
     filtered_closes,
     get_denoise_methods_data,
-    is_close_based_denoise_column,
     normalize_denoise_pipeline_values,
     normalize_denoise_spec,
     split_denoise_companion_params,
@@ -36,12 +34,10 @@ __all__ = [
     "consume_denoise_warnings",
     "filtered_closes",
     "effective_denoise_base_col",
-    "is_close_based_denoise_column",
     "normalize_denoise_spec",
     "normalize_denoise_pipeline_values",
     "split_denoise_companion_params",
     "get_denoise_methods_data",
-    "denoise_list_methods",
 ]
 
 del _filters

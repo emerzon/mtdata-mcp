@@ -81,7 +81,7 @@ General-purpose smoothing.
 | Method | Description | Parameters |
 |--------|-------------|------------|
 | `ema` | Exponential Moving Average | `span` (default 10) or `alpha` (0–1; overrides span) |
-| `sma` | Simple Moving Average | `window` |
+| `sma` | Simple Moving Average | `window` (default 10) |
 | `kama` | Kaufman Adaptive Moving Average | `window` (default 10), `fast` (2), `slow` (30) |
 
 **Example:**
@@ -128,8 +128,8 @@ Isolate the slow-moving trend component.
 | Method | Description | Parameters |
 |--------|-------------|------------|
 | `hp` | Hodrick-Prescott filter | `lamb` |
-| `l1_trend` | L1 trend filter | `lamb`, `n_iter`, `rho` |
-| `tv` | Total variation denoising | `weight`, `n_iter`, `tol` |
+| `l1_trend` | Straight lines with few bends | `lamb`: how much a bend costs, in usual one-bar changes (default 100, a bend every 19 bars or so) |
+| `tv` | Steps: joins neighbouring prices and keeps jumps | `weight`: how much a change costs, in usual one-bar changes (default 1.5) |
 
 **Example:**
 ```bash
@@ -162,7 +162,7 @@ Fit local curves to smooth the data.
 | Method | Description | Parameters |
 |--------|-------------|------------|
 | `savgol` | Savitzky-Golay smoothing (causal trailing window, or zero-phase) | `window`, `polyorder` |
-| `loess` | Local polynomial regression | `frac`, `it` |
+| `loess` | Fits a line to the nearest bars, with less weight for distant ones | `window` in bars (default 30), `it`: rounds that ignore outliers (default 0) |
 
 **Example:**
 ```bash

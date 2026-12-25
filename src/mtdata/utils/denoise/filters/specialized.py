@@ -1,14 +1,9 @@
-"""Specialized filters: Kalman, Hampel, bilateral, TV denoising."""
+"""Filters that compare each price with the usual ones: Kalman, Hampel and bilateral."""
 import math
 from typing import Any, Dict
 
 import numpy as np
 import pandas as pd
-
-try:
-    from skimage.restoration import denoise_tv_chambolle as _denoise_tv_chambolle
-except Exception:
-    _denoise_tv_chambolle = None  # type: ignore[assignment]
 
 from ..base import _series_like, register_filter, usual_size, window_batches
 
@@ -107,55 +102,4 @@ def _denoise_bilateral_series(
         near = windows[batch]
         weights = np.nan_to_num(closeness * np.exp(-0.5 * ((near - x[batch, None]) / unit[batch, None]) ** 2))
         y[batch] = (weights * np.nan_to_num(near)).sum(axis=1) / weights.sum(axis=1)
-    return _series_like(s, y)
-
-
-def _tv_denoise_1d(
-    x: np.ndarray,
-    weight: float,
-    n_iter: int = 50,
-    tol: float = 1e-4,
-) -> np.ndarray:
-    if weight <= 0:
-        return x
-    n = len(x)
-    if n < 3:
-        return x
-    if _denoise_tv_chambolle is None:
-        raise RuntimeError("TV denoise requires scikit-image")
-    try:
-        y = _denoise_tv_chambolle(
-            x,
-            weight=float(weight),
-            eps=float(max(tol, 1e-12)),
-            max_num_iter=max(1, int(n_iter)),
-            channel_axis=None,
-        )
-    except TypeError:
-        y = _denoise_tv_chambolle(
-            x,
-            weight=float(weight),
-            eps=float(max(tol, 1e-12)),
-            n_iter_max=max(1, int(n_iter)),
-        )
-    return np.asarray(y, dtype=float)
-
-
-@register_filter('tv')
-def _denoise_tv_series(
-    s: pd.Series,
-    x: np.ndarray,
-    params: Dict[str, Any],
-    causality: str,
-) -> pd.Series:
-    del causality
-    weight = params.get('weight', params.get('lambda', 'auto'))
-    if weight == 'auto' or weight is None:
-        scale = float(np.std(x))
-        weight_val = 0.1 * scale if scale > 0 else 1.0
-    else:
-        weight_val = float(weight)
-    n_iter = int(params.get('n_iter', 50))
-    tol = float(params.get('tol', 1e-4))
-    y = _tv_denoise_1d(x, weight=weight_val, n_iter=n_iter, tol=tol)
     return _series_like(s, y)

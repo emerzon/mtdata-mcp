@@ -16,14 +16,7 @@ FILTERS = [
     for mode in row["supports"]["causality"] if row["method"] != "none"
 ]
 CAUSAL = [name for name, mode in FILTERS if mode == "causal"]
-
-
-def every_filter(*broken: str):
-    """``broken`` filters do not have the property yet."""
-    return pytest.mark.parametrize(("name", "mode"), [
-        pytest.param(name, mode, marks=pytest.mark.xfail(strict=True) if {name, f"{name}-{mode}"} & set(broken) else ())
-        for name, mode in FILTERS
-    ])
+every_filter = pytest.mark.parametrize(("name", "mode"), FILTERS)
 
 
 def smooth(prices, name, mode):
@@ -39,12 +32,12 @@ def usual_move(prices) -> float:
     return np.abs(np.diff(prices)).mean()
 
 
-@every_filter()
+@every_filter
 def test_a_price_that_stands_still_stays_where_it_is(name, mode):
     np.testing.assert_allclose(smooth(np.full(300, 1.1), name, mode), 1.1, rtol=1e-9)
 
 
-@every_filter("sma-zero_phase")
+@every_filter
 def test_a_straight_line_stays_one(name, mode):
     """Causal filters may trail behind it, always by the same number of bars. Others may do so near the ends only."""
     bars = np.arange(600)
@@ -55,7 +48,7 @@ def test_a_straight_line_stays_one(name, mode):
     assert abs(behind[-1]) < 10
 
 
-@every_filter("beta")
+@every_filter
 def test_the_unit_of_the_price_does_not_matter(name, mode):
     prices = walk(1)
     expected = smooth(prices, name, mode)
@@ -66,13 +59,13 @@ def test_the_unit_of_the_price_does_not_matter(name, mode):
         np.testing.assert_allclose(moved, expected, atol=near * usual_move(prices), rtol=0)
 
 
-@every_filter()
+@every_filter
 def test_the_result_is_smoother_than_the_price(name, mode):
     roughness = [np.std(np.diff(smooth(prices, name, mode))) / np.std(np.diff(prices)) for prices in map(walk, range(5))]
     assert max(roughness) < (1.1 if name == "hampel" else 0.95)  # hampel only takes spikes out
 
 
-@every_filter()
+@every_filter
 def test_the_newest_value_is_close_to_the_price(name, mode):
     away = [abs(smooth(prices, name, mode)[-1] - prices[-1]) / usual_move(prices) for prices in map(walk, range(15))]
     assert np.median(away) < 4

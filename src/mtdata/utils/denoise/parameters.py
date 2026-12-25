@@ -11,7 +11,7 @@ _INTEGER_MINIMUMS = {
     "seasonal": 3, "trend": 3, "low_pass": 3, "max_imfs": 1,
     "components": 1,
 }
-_WINDOW_MINIMUMS = {"ssa": 2, "savgol": 3, "hampel": 3, "beta": 3}
+_WINDOW_MINIMUMS = {"ssa": 2, "savgol": 3, "hampel": 3, "beta": 3, "loess": 4}
 _NULLABLE_COUNTS = {"padlen", "level", "seasonal", "trend", "low_pass"}
 # A single context window is limited to the public candle history budget.
 # Dense solves and iterative fits need lower caps.
@@ -27,6 +27,7 @@ COUNT_LIMITS = {
     ("butterworth", "order"): 32,
     ("whittaker", "order"): 16,
     ("savgol", "window"): 4_095,
+    ("loess", "window"): 4_095,
     ("savgol", "polyorder"): 12,
     ("wavelet_packet", "level"): 16,  # 65,536 terminal nodes
 }
@@ -34,7 +35,7 @@ _WORKSPACE_BYTES = 256 * 1024**2
 
 _POSITIVE = {
     "alpha", "sigma", "sigma_r", "sigma_s", "truncate", "n_sigmas", "eps", "weight", "rho",
-    "tol", "frac", "threshold_scale", "measurement_var", "process_var",
+    "tol", "threshold_scale", "measurement_var", "process_var",
 }
 _NONNEGATIVE = {"lamb", "threshold", "delta"}
 _INTERVALS = {"cutoff_ratio": (0., 1.), "beta": (0., 2.)}
@@ -112,8 +113,6 @@ def validate_scalars(method: str, params: dict[str, Any], defaults: dict[str, An
             raise DenoiseParameterError(method, name, raw, "a positive number")
         if name in _NONNEGATIVE and value < 0:
             raise DenoiseParameterError(method, name, raw, "a nonnegative number")
-        if name == "frac" and value > 1:
-            raise DenoiseParameterError(method, name, raw, "a fraction in (0, 1]")
         if name in _INTERVALS:
             low, high = _INTERVALS[name]
             if not low <= value <= high:

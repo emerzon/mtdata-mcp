@@ -1,28 +1,11 @@
-"""Polynomial and regression-based filters: Savgol, LOESS, STL."""
-import logging
+"""Curves fitted to nearby prices: Savitzky-Golay, LOESS and STL."""
 from typing import Any, Dict
 
 import numpy as np
 import pandas as pd
+from scipy.ndimage import correlate1d
 
-_logger = logging.getLogger(__name__)
-
-try:
-    from scipy.ndimage import correlate1d as _correlate1d
-except Exception:
-    _correlate1d = None  # type: ignore
-
-try:
-    from statsmodels.nonparametric.smoothers_lowess import lowess as _lowess
-except Exception:
-    _lowess = None  # type: ignore
-
-try:
-    from statsmodels.tsa.seasonal import STL as _STL
-except Exception:
-    _STL = None  # type: ignore
-
-from ..base import _series_like, register_filter
+from ..base import DenoiseExecutionError, _series_like, register_filter
 
 
 def _polynomial_basis(length: int, degree: int) -> np.ndarray:
@@ -34,28 +17,15 @@ def _polynomial_basis(length: int, degree: int) -> np.ndarray:
     return np.linalg.qr(design, mode="reduced")[0]
 
 
-def _savgol_causal_1d(x: np.ndarray, window: int, polyorder: int) -> np.ndarray:
-    """Trailing-window Savitzky–Golay: fit on x[t-w+1:t+1], evaluate at t."""
-    n = len(x)
-    if n == 0:
-        return np.asarray(x, dtype=float)
-    values = np.asarray(x, dtype=float)
-    max_poly = max(0, n - 1)
-    poly = max(0, min(int(polyorder), max_poly))
-    width = max(poly + 1, int(window))
-    y = values.copy()
-    if width == poly + 1:
-        return y
-
-    warmup = min(n, width - 1)
-    for index in range(poly + 1, warmup):
-        length = index + 1
-        basis = _polynomial_basis(length, poly)
-        y[index] = basis[-1] @ (basis.T @ values[:length])
-    if n >= width:
-        basis = _polynomial_basis(width, poly)
-        weights = basis @ basis[-1]
-        y[width - 1 :] = np.lib.stride_tricks.sliding_window_view(values, width) @ weights
+def _savgol_causal(x: np.ndarray, window: int, order: int) -> np.ndarray:
+    """Fit a polynomial to the last ``window`` prices, or as many as there are, and take its value at the newest."""
+    y = x.copy()
+    for bar in range(order + 1, min(len(x), window - 1)):
+        basis = _polynomial_basis(bar + 1, order)
+        y[bar] = basis[-1] @ (basis.T @ x[:bar + 1])
+    if len(x) >= window:
+        basis = _polynomial_basis(window, order)
+        y[window - 1:] = np.lib.stride_tricks.sliding_window_view(x, window) @ (basis @ basis[-1])
     return y
 
 
@@ -66,32 +36,15 @@ def _denoise_savgol_series(
     params: Dict[str, Any],
     causality: str,
 ) -> pd.Series:
-    window = int(params.get('window', 11))
-    if window < 3:
-        return s
-    polyorder = int(params.get('polyorder', 2))
+    order, mode = params['polyorder'], params['mode']
     if causality != 'zero_phase':
-        polyorder = max(0, min(polyorder, window - 1))
-        return _series_like(s, _savgol_causal_1d(x, window=window, polyorder=polyorder))
-    if _correlate1d is None:
-        return s
-    if window % 2 == 0:
-        window += 1
+        return _series_like(s, _savgol_causal(x, params['window'], order))
+    window = params['window'] | 1
     if window > len(x):
-        _logger.warning(
-            "savgol window_length (%d) must not exceed series length (%d)",
-            window,
-            len(x),
-        )
-        raise ValueError(
-            f"savgol window_length ({window}) must not exceed series length ({len(x)})"
-        )
-    polyorder = max(0, min(polyorder, window - 1))
-    mode = str(params.get('mode', 'interp'))
+        raise DenoiseExecutionError(f"savgol needs at least {window} bars for this window, got {len(x)}.")
     half = window // 2
-    basis = _polynomial_basis(window, polyorder)
-    weights = basis @ basis[half]
-    y = _correlate1d(x, weights, mode="constant" if mode == "interp" else mode)
+    basis = _polynomial_basis(window, order)
+    y = correlate1d(x, basis @ basis[half], mode="constant" if mode == "interp" else mode)
     if mode == "interp":
         y[:half] = basis[:half] @ (basis.T @ x[:window])
         y[-half:] = basis[-half:] @ (basis.T @ x[-window:])
@@ -105,14 +58,10 @@ def _denoise_loess_series(
     params: Dict[str, Any],
     causality: str,
 ) -> pd.Series:
-    del causality
-    if _lowess is None:
-        return s
-    frac = float(params.get('frac', 0.2))
-    it = int(params.get('it', 0))
-    delta = float(params.get('delta', 0.0))
-    exog = np.arange(len(x), dtype=float)
-    y = _lowess(x, exog, frac=frac, it=it, delta=delta, return_sorted=False)
+    from statsmodels.nonparametric.smoothers_lowess import lowess
+
+    share = min(1.0, params['window'] / len(x))
+    y = lowess(x, np.arange(len(x), dtype=float), frac=share, it=params['it'], delta=params['delta'], return_sorted=False)
     return _series_like(s, y)
 
 
@@ -123,43 +72,11 @@ def _denoise_stl_series(
     params: Dict[str, Any],
     causality: str,
 ) -> pd.Series:
-    del causality
-    if _STL is None:
-        return s
-    period = params.get('period')
-    if period is None:
-        raise ValueError("STL denoise requires a 'period' parameter of at least 2.")
-    try:
-        period_val = int(period)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("STL denoise parameter 'period' must be an integer.") from exc
-    if period_val < 2 or period_val >= len(x):
-        raise ValueError(
-            "STL denoise parameter 'period' must be at least 2 and shorter "
-            "than the input series."
-        )
-    seasonal = params.get('seasonal')
-    trend = params.get('trend')
-    low_pass = params.get('low_pass')
-    robust = bool(params.get('robust', False))
-    stl_kwargs: Dict[str, Any] = {"period": period_val, "robust": robust}
-    if seasonal is not None:
-        stl_kwargs["seasonal"] = int(seasonal)
-    if trend is not None:
-        stl_kwargs["trend"] = int(trend)
-    if low_pass is not None:
-        stl_kwargs["low_pass"] = int(low_pass)
-    stl = _STL(x, **stl_kwargs)
-    res = stl.fit()
-    component = str(params.get('component', 'trend')).lower().strip()
-    if component == 'seasonal':
-        y = res.seasonal
-    elif component == 'resid':
-        y = res.resid
-    elif component in ('trend+seasonal', 'trend_seasonal'):
-        y = res.trend + res.seasonal
-    elif component in ('trend+resid', 'trend_resid'):
-        y = res.trend + res.resid
-    else:
-        y = res.trend
-    return _series_like(s, y)
+    from statsmodels.tsa.seasonal import STL
+
+    if params['period'] >= len(x):
+        raise DenoiseExecutionError(f"stl needs more bars than its period of {params['period']}, got {len(x)}.")
+    given = {name: params[name] for name in ("seasonal", "trend", "low_pass") if params[name] is not None}
+    parts = STL(x, period=params['period'], robust=params['robust'], **given).fit()
+    # Such as trend, or trend+resid. An underscore is as good as a plus.
+    return _series_like(s, sum(getattr(parts, name) for name in params['component'].replace("_", "+").split("+")))

@@ -1,11 +1,11 @@
 """Canonical denoising API."""
 import logging
 from copy import deepcopy
-from importlib.util import find_spec
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 import numpy as np
 import pandas as pd
+import pywt
 
 from ...shared.schema import removed_filter_text
 from ..ohlcv import observed_real, select_ohlcv_volume
@@ -151,16 +151,16 @@ _DENOISE_METHOD_DEFAULT_PARAMS: Dict[str, Dict[str, Any]] = {
     "savgol": {"window": 11, "polyorder": 2, "mode": "interp"},
     "supersmoother": {"period": 10},
     "kama": {"window": 10, "fast": 2, "slow": 30},
-    "tv": {"weight": "auto", "n_iter": 50, "tol": 1e-4},
+    "tv": {"weight": 1.5, "n_iter": 50, "tol": 1e-4},
     "kalman": {"process_var": 0.01, "measurement_var": 1.0},
     "kalman_robust": {"process_var": 0.01, "measurement_var": 1.0, "nu": 4.0},
     "hampel": {"window": 7, "n_sigmas": 5.0},
     "bilateral": {"sigma_s": 2.0, "sigma_r": 2.0, "truncate": 3.0},
     "wavelet_packet": {"wavelet": "db4", "level": None, "threshold": "auto", "mode": "soft", "threshold_scale": "auto"},
     "ssa": {"window": 10, "components": 2},
-    "l1_trend": {"lamb": "auto", "n_iter": 50, "rho": "auto"},
+    "l1_trend": {"lamb": 100.0, "n_iter": 1000, "rho": "auto"},
     "beta": {"window": 9, "beta": 1.3, "n_iter": 20, "eps": 1e-6},
-    "loess": {"frac": 0.2, "it": 0, "delta": 0.0},
+    "loess": {"window": 30, "it": 0, "delta": 0.0},
     "stl": {"period": None, "seasonal": None, "trend": None, "low_pass": None, "robust": False, "component": "trend"},
     "whittaker": {"lamb": 1000.0, "order": 2},
     "gaussian": {"sigma": 2.0, "truncate": 4.0, "mode": "nearest"},
@@ -194,6 +194,10 @@ _DENOISE_METHOD_DESCRIPTIONS: Dict[str, str] = {
     "gaussian": "Gaussian kernel smoothing.",
     "wavelet": "Wavelet threshold denoising.",
     "emd": "Empirical mode decomposition denoising.",
+}
+
+_FILTER_LIBRARIES = {
+    "emd": "EMD-signal", "tv": "scikit-image", "wavelet": "PyWavelets", "wavelet_packet": "PyWavelets",
 }
 
 _DENOISE_METHOD_SUPPORTS = {
@@ -350,39 +354,6 @@ def effective_denoise_base_col(
     return base_col
 
 
-def is_close_based_denoise_column(
-    column: str,
-    spec: Optional[Dict[str, Any]] = None,
-) -> bool:
-    """True when *column* is close or the denoised close produced by *spec*."""
-    name = str(column or "").strip()
-    if name == "close":
-        return True
-    suffix = str((spec or {}).get("suffix") or _DENOISE_BASE_DEFAULTS["suffix"])
-    if name == f"close{suffix}":
-        return True
-    return name.startswith("close_")
-
-
-def _denoise_availability(name: str, causality: str) -> tuple[bool, str]:
-    """Inspect the actual implementation, including mode-specific dependencies."""
-    if name in ('wavelet', 'wavelet_packet'):
-        return (filters.wavelet._pywt is not None, 'PyWavelets')
-    if name == 'tv':
-        return (filters.specialized._denoise_tv_chambolle is not None, 'scikit-image')
-    if name == 'emd':
-        return (find_spec("PyEMD") is not None, 'EMD-signal')
-    if name == "savgol" and causality == "zero_phase" and filters.polynomial._correlate1d is None:
-        return False, "scipy.ndimage"
-    if name == "gaussian" and filters.trend._gaussian_filter1d is None:
-        return False, "scipy.ndimage"
-    if name == "whittaker" and (filters.trend._sps is None or filters.trend._sps_linalg is None):
-        return False, "scipy.sparse"
-    if (name == "loess" and filters.polynomial._lowess is None) or (name == "stl" and filters.polynomial._STL is None):
-        return False, "statsmodels"
-    return (True, '')
-
-
 def _append_denoise_warning(df: pd.DataFrame, message: str) -> None:
     warning_text = str(message).strip()
     if not warning_text:
@@ -405,17 +376,12 @@ def consume_denoise_warnings(df: pd.DataFrame) -> List[str]:
     return cleaned
 
 
-def _resolve_denoise_handler(method: str, causality: str):
+def _resolve_denoise_handler(method: str):
     handler = get_filter(method)
     if handler is None:
         raise ValueError(removed_filter_text(method) or (
             f"Unknown denoise method '{method}'. Available methods: {', '.join(sorted(list_filters()))}."
         ))
-    available, requires = _denoise_availability(method, str(causality or "causal").strip().lower())
-    if not available:
-        raise RuntimeError(
-            f"Denoise method '{method}' requires {requires}, but it is unavailable for {causality}."
-        )
     return handler
 
 
@@ -506,7 +472,7 @@ def denoise_series(
     if method == 'none':
         return s
     require_filter_inputs(method, params)
-    handler = _resolve_denoise_handler(method, causality)
+    handler = _resolve_denoise_handler(method)
     causality = _normalize_denoise_causality(method, causality)
     n = len(s)
     if n < 3:
@@ -599,7 +565,7 @@ def apply_denoise(
     )
     suffix = str(spec.get('suffix') or '_dn')
     causality = _normalize_denoise_causality(method, causality)
-    handler = _resolve_denoise_handler(method, causality)
+    handler = _resolve_denoise_handler(method)
 
     _validate_denoise_columns(df, cols, suffix, keep_original)
     # Replace entire columns on a shallow copy. A later failure must not
@@ -729,8 +695,7 @@ def _validated_denoise_params(method: str, params: Any) -> Dict[str, Any]:
         try:
             if not name:
                 raise ValueError
-            if filters.wavelet._pywt is not None:
-                filters.wavelet._pywt.Wavelet(name)
+            pywt.Wavelet(name)
         except (TypeError, ValueError) as exc:
             raise DenoiseParameterError(method, "wavelet", raw, "a discrete PyWavelets wavelet name") from exc
         normalized["wavelet"] = name
@@ -872,21 +837,17 @@ def get_denoise_methods_data() -> Dict[str, Any]:
         default_params = _DENOISE_METHOD_DEFAULT_PARAMS.get(method_name, {})
         method_defaults = deepcopy(base_defaults)
         supported_causality = _supported_denoise_causality(method_name)
-        modes = {mode: _denoise_availability(method_name, mode) for mode in supported_causality}
-        available_modes = [mode for mode, (available, _) in modes.items() if available]
-        supported_causality = available_modes or supported_causality
-        requires = modes[supported_causality[0]][1]
         method_defaults["causality"] = (
             "causal" if "causal" in supported_causality else supported_causality[0]
         )
         methods.append({
             "method": method_name,
-            "available": bool(available_modes),
+            "available": True,
             "description": _DENOISE_METHOD_DESCRIPTIONS.get(
                 method_name,
                 method_name.replace("_", " ").capitalize(),
             ),
-            "requires": requires,
+            "requires": _FILTER_LIBRARIES.get(method_name, ""),
             "params": _param_defs(method_name, default_params),
             "supports": {"causality": supported_causality},
             "supports_causal": "causal" in supported_causality,
@@ -898,14 +859,6 @@ def get_denoise_methods_data() -> Dict[str, Any]:
     return {"success": True, "schema_version": 2, "methods": methods}
 
 
-def denoise_list_methods() -> Dict[str, Any]:
-    """List available denoise methods and their parameters."""
-    try:
-        return get_denoise_methods_data()
-    except Exception as e:
-        return {"error": f"Error listing denoise methods: {e}"}
-
-
 __all__ = [
     "DenoiseCausalityError",
     "DenoiseColumnError",
@@ -913,9 +866,6 @@ __all__ = [
     "apply_denoise",
     "consume_denoise_warnings",
     "effective_denoise_base_col",
-    "is_close_based_denoise_column",
     "normalize_denoise_spec",
     "get_denoise_methods_data",
-    "denoise_list_methods",
 ]
-

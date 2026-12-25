@@ -3,16 +3,17 @@
 import numpy as np
 import pandas as pd
 import pytest
-from scipy.signal import butter, filtfilt, freqz
+from scipy.optimize import lsq_linear, minimize_scalar
+from scipy.signal import butter, filtfilt, freqz, savgol_filter
 
-from mtdata.utils.denoise import denoise_series
+from mtdata.utils.denoise import base, denoise_series
 from mtdata.utils.denoise.base import DenoiseExecutionError, DenoiseParameterError
 
 from .test_properties import smooth, usual_move, walk
 
 
-def ask(prices, name, mode="causal", **params):
-    return denoise_series(pd.Series(prices), name, params, mode).to_numpy()
+def ask(prices, name, causality="causal", **params):
+    return denoise_series(pd.Series(prices), name, params, causality).to_numpy()
 
 
 @pytest.mark.parametrize("mode", ["causal", "zero_phase"])
@@ -181,3 +182,157 @@ def test_bilateral_smooths_noise_but_not_jumps_in_every_market():
     weights = np.exp(-0.5 * (np.arange(-6, 1) / 2) ** 2)
     average = np.convolve(noise, weights[::-1] / weights.sum(), "valid")
     np.testing.assert_allclose(ask(noise, "bilateral", sigma_r=1e9)[6:], average)
+
+
+def test_centred_averages_of_an_even_window_take_one_more_bar():
+    """They lay half a bar behind, because an even window has no bar in its middle."""
+    prices = walk(14)
+    for name in ("sma", "median"):
+        np.testing.assert_array_equal(ask(prices, name, "zero_phase", window=10), ask(prices, name, "zero_phase", window=11))
+        assert not np.array_equal(ask(prices, name, window=10), ask(prices, name, window=11))
+
+
+def test_ema_in_both_directions_is_the_mean_of_both():
+    prices = pd.Series(walk(15))
+    both = [prices[::step].ewm(span=10, adjust=False).mean()[::step].to_numpy() for step in (1, -1)]
+    np.testing.assert_allclose(ask(prices, "ema", "zero_phase"), np.mean(both, axis=0))
+
+
+def test_kama_follows_trends_and_ignores_back_and_forth():
+    """Kaufman's weight lies between those of a fast and a slow EMA, by the share of the way that led somewhere."""
+    prices = walk(16, 200)
+    expected = prices.copy()
+    for bar in range(10, 200):
+        way = np.abs(np.diff(prices[bar - 10:bar + 1])).sum()
+        weight = (abs(prices[bar] - prices[bar - 10]) / way * (2 / 3 - 2 / 31) + 2 / 31) ** 2
+        expected[bar] = expected[bar - 1] + weight * (prices[bar] - expected[bar - 1])
+    np.testing.assert_allclose(ask(prices, "kama"), expected, rtol=1e-12)
+    np.testing.assert_array_equal(ask(prices[:8], "kama"), prices[:8])  # too few bars for the library
+
+
+@pytest.mark.parametrize("mode", ["mirror", "nearest", "constant", "wrap", "interp"])
+def test_savgol_agrees_with_scipy(mode):
+    prices = walk(17, 128)
+    result = ask(prices, "savgol", "zero_phase", window=11, polyorder=3, mode=mode)
+    np.testing.assert_allclose(result, savgol_filter(prices, 11, 3, mode=mode), rtol=1e-12)
+
+
+@pytest.mark.parametrize("mode", ["causal", "zero_phase"])
+def test_savgol_keeps_a_curve_of_its_order(mode):
+    """scipy's own weights lose all precision for such windows."""
+    bars = np.linspace(-1, 1, 402)
+    curve = 3 + bars + bars**2 - 0.1 * bars**10
+    np.testing.assert_allclose(ask(curve, "savgol", mode, window=201, polyorder=10), curve, rtol=1e-12)
+    assert ask(curve[:100], "savgol", window=201, polyorder=10) == pytest.approx(curve[:100])
+
+
+def test_filters_that_need_more_bars_say_how_many():
+    with pytest.raises(DenoiseExecutionError, match="at least 9 bars for this window, got 5"):
+        ask(np.arange(5.0), "savgol", "zero_phase", window=9)
+    with pytest.raises(DenoiseExecutionError, match="more bars than its period of 60, got 60"):
+        ask(np.arange(60.0), "stl", "zero_phase", period=60)
+
+
+def test_loess_fits_a_line_to_30_bars_at_any_length():
+    """It took a fifth of the window: 4 bars at a limit of 20, and 200 at 1,000."""
+    prices = walk(18, 1000)
+    long, short = ask(prices, "loess", "zero_phase"), ask(prices[-100:], "loess", "zero_phase")
+    np.testing.assert_allclose(short[30:], long[-70:], rtol=1e-12)
+    nearest = np.arange(485, 515)
+    weights = np.sqrt((1 - (np.abs(nearest - 499.5 + 0.5) / 15) ** 3).clip(0) ** 3)
+    line = np.polyfit(nearest, prices[nearest], 1, w=weights)
+    assert long[499] == pytest.approx(np.polyval(line, 499), abs=0.1 * usual_move(prices))
+
+
+def test_stl_takes_a_daily_rhythm_out():
+    bars = np.arange(480)
+    trend, rhythm = 100 + 0.01 * bars, np.sin(2 * np.pi * bars / 24)
+    np.testing.assert_allclose(ask(trend + rhythm, "stl", "zero_phase", period=24), trend, atol=0.05)
+    np.testing.assert_allclose(ask(trend + rhythm, "stl", "zero_phase", period=24, component="seasonal"), rhythm, atol=0.05)
+    np.testing.assert_allclose(ask(trend + rhythm, "stl", "zero_phase", period=24, component="trend+seasonal"), trend + rhythm)
+
+
+@pytest.mark.parametrize(("name", "params", "order"), [
+    ("hp", {"lamb": 1600.0}, 2), ("hp", {}, 2), ("whittaker", {}, 2), ("whittaker", {"lamb": 50.0, "order": 1}, 1),
+    ("whittaker", {"order": 3}, 3),
+])
+def test_whittaker_weighs_closeness_against_bends(name, params, order):
+    prices = walk(19, 120)
+    strength = params.get("lamb", {"hp": 100.0, "whittaker": 1000.0}[name])
+    bends = np.diff(np.eye(120), order, axis=0)
+    expected = np.linalg.solve(np.eye(120) + strength * bends.T @ bends, prices)
+    np.testing.assert_allclose(ask(prices, name, "zero_phase", **params), expected, rtol=1e-9)
+
+
+def _bends(curve):
+    return np.abs(np.diff(curve, 2))
+
+
+def test_l1_trend_consists_of_straight_lines():
+    """It stopped after 50 steps, far from the solution, with a bend at nearly every bar."""
+    prices = walk(21, 400)
+    unit = usual_move(prices)
+    result = ask(prices, "l1_trend", "zero_phase")
+    # The exact solution, from its dual problem.
+    second = np.diff(np.eye(400), 2, axis=0)
+    dual = lsq_linear(second.T, prices / unit, bounds=(-100, 100), tol=1e-12).x
+    exact = prices - unit * second.T @ dual
+    np.testing.assert_allclose(result, exact, atol=0.15 * unit)
+    assert np.sum(_bends(exact) > 0.01 * unit) < 40
+    assert np.mean(_bends(result) < 0.03 * unit) > 0.8
+    assert result[-1] == pytest.approx(exact[-1], abs=0.01 * unit)
+
+
+def test_tv_joins_neighbouring_prices_to_steps():
+    rng = np.random.default_rng(22)
+    levels = np.repeat([1.1, 1.104, 1.101], 100)
+    result = ask(levels + rng.normal(0, 2e-4, 300), "tv", "zero_phase")
+    assert np.abs(result - levels).mean() < 1e-4
+    assert np.abs(result - levels)[[99, 100, 199, 200]].max() < 3e-4
+
+
+def test_beta_lies_between_mean_and_median(monkeypatch):
+    monkeypatch.setattr(base, "_WINDOW_BATCH_CELLS", 85)  # Longer series are calculated in parts.
+    prices = walk(23, 100)
+    for mode, first, last in (("causal", -8, 1), ("zero_phase", -4, 5)):
+        result = ask(prices, "beta", mode)
+        for bar in range(100):
+            window = prices[max(0, bar + first):bar + last]
+            best = minimize_scalar(
+                lambda price, window=window: np.sum((np.abs(window - price) / usual_move(prices)) ** 1.3),
+                bounds=(window.min(), window.max()), method="bounded", options={"xatol": 1e-12},
+            )
+            assert result[bar] == pytest.approx(best.x, abs=0.01 * usual_move(prices))
+    np.testing.assert_allclose(ask(prices, "beta", beta=2)[8:], ask(prices, "sma", window=9)[8:])
+
+
+def test_wavelets_do_not_mix_the_newest_prices_with_the_oldest():
+    trend = np.linspace(1.0, 1.1, 512)
+    prices = trend + np.random.default_rng(7).normal(0.0, 4e-4, 512)
+    for name in ("wavelet", "wavelet_packet"):
+        assert np.abs(ask(prices, name, "zero_phase", level=3)[-8:] - trend[-8:]).mean() < 1e-3
+
+
+@pytest.mark.parametrize("name", ["wavelet", "wavelet_packet"])
+@pytest.mark.parametrize("mode", ["soft", "garrote"])
+@pytest.mark.parametrize("threshold", [0, "auto"])
+def test_wavelets_without_noise_change_nothing(name, mode, threshold):
+    prices = np.r_[np.zeros(63), 4.0, 4.0]
+    with np.errstate(invalid="raise"):
+        result = ask(prices, name, "zero_phase", wavelet="haar", mode=mode, threshold=threshold)
+    np.testing.assert_array_equal(result, prices)
+
+
+def test_wavelet_packets_keep_the_level_of_the_price():
+    for prices in (np.full(128, 100.0), 100 + np.tile([-1.0, 1.0], 64)):
+        result = ask(prices, "wavelet_packet", "zero_phase", wavelet="haar", level=2, threshold=10)
+        np.testing.assert_allclose(result, 100.0)
+
+
+@pytest.mark.parametrize("name", ["wavelet", "wavelet_packet"])
+def test_a_wavelet_level_needs_enough_bars(name):
+    bars = np.arange(56.0)  # db4 is 8 bars long, so level 3 needs (8 - 1) * 2**3 of them.
+    assert len(ask(bars, name, "zero_phase", level=3)) == 56
+    assert len(ask(bars[:55], name, "zero_phase")) == 55
+    with pytest.raises(DenoiseParameterError, match="level <= 2"):
+        ask(bars[:55], name, "zero_phase", level=3)
