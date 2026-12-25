@@ -68,7 +68,7 @@ Optional guardrails (allowed symbols, max volume, max risk % of equity) are docu
 | **Indicators & denoise** | 100+ technicals; smooth noise to see structure | `--indicators`, `--denoise` |
 | **Multi-asset & diagnostics** | Correlation, cointegration, stationarity, outliers, seasonality | `correlation_matrix`, `stationarity_test`, `outliers_detect` |
 | **Strategy & risk** | [Test a trading rule](docs/STRATEGY_TESTING.md) at real costs; VaR/CVaR, stress, position sizing | `strategy_backtest`, `strategy_validate`, `trade_var_cvar_calculate` |
-| **Trade ideas** | One preview-only research idea: forecast, barriers, size, dry-run | `trade_idea_compose` |
+| **Trade ideas** | [Plan a trade](docs/TRADE_IDEAS.md): stop, target, volume, costs and odds. Never sends an order | `trade_idea_compose` |
 | **Trading** | Place/manage orders with guardrails when you opt in | `trade_place`, `trade_close` |
 | **News & fundamentals** | Ranked news/calendar; equity screens and issuer dossiers | `news`, `calendar`, `screener` |
 | **Options** | Chains + QuantLib barrier pricing | `options_chain`, `options_barrier_price` |

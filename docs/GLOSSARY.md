@@ -449,10 +449,9 @@ Risk a **fixed percent of equity** per trade (e.g. 1% from entry to stop). Simpl
 
 `ev_cond` counts only trades that reach a level. It looks better than `ev` if the target is nearer than the stop.
 
-The separate `trade_idea_compose` first-hit contribution gate assigns zero gross
-payoff to no-hit paths and deducts configured costs. Its
-`first_hit_contribution_after_costs_pct` is a partial payoff contribution, not
-the optimizer's full-horizon EV. See [Trade ideas](TRADE_IDEAS.md).
+[Trade ideas](TRADE_IDEAS.md) give no EV, because without a trend it is always minus the costs. They show
+`cost_pct_of_risk`, the costs as a share of the loss at the stop, and `breakeven_win_rate`, how often the target has to
+come first to pay them.
 
 ---
 

@@ -268,8 +268,9 @@ distinguish failures within an exit-code class.
 Trading dry-runs with a top-level or nested `preview_ok=false` print the retained
 preview body and exit `1`, or `2` if the request itself was wrong, such as
 `trade_place` without a stop or `trade_close` without a scope. Most execution previews also return
-`success=false`; `trade_idea_compose` may retain `success=true` when composition
-succeeded but its nested execution preview was blocked. Eligible previews
+`success=false`; `trade_idea_compose` keeps `success=true` when only the preview of its
+order was refused. If it stands down before that, or plans both sides, it exits `0`:
+read `order_ready`. Eligible previews
 return `preview_ok=true` and exit `0`. Always inspect `blockers` before live use.
 
 ---
@@ -567,7 +568,7 @@ Denoising is applied to data via the `--denoise`/`--denoise-params` flags (see [
 |---------|-------------|
 | `trade_account_info` | Get account info |
 | `trade_session_context` | Quote, account, and your positions and orders in one symbol, and whether you could open something now |
-| `trade_idea_compose` | Compose a preview-only research idea (forecast, barriers, size, dry-run) |
+| `trade_idea_compose` | [Plan a trade](TRADE_IDEAS.md): stop, target, volume, costs and odds. It never sends an order |
 | `trade_place` | Place orders |
 | `trade_close` | Close positions |
 | `trade_modify` | Modify orders |

@@ -52,8 +52,8 @@ port 5173 and forwards `/api` to the API on port 8000.
 
 You can stop there. That is already a full research glance.
 
-Optional sixth step: click **Idea**, leave the defaults, and compose. A preview-only
-research idea appears; entry, take-profit, and stop-loss lines draw on the chart.
+Optional sixth step: click **Idea**, leave the defaults, and compose. You see what a
+purchase and a sale would look like, and the chart draws their entry, target, and stop.
 This is not an order.
 
 ---
@@ -71,8 +71,8 @@ This is not an order.
 | Bid / Ask / Last | Draw the live buy price, sell price, and last trade (when the broker sends one). |
 | Denoise | Smooth the line so structure is easier to see. This changes the *display*, not your broker history. |
 | Forecast | Side panel for price forecast, volatility (“how far might it move?”), and a rolling backtest. |
-| Idea | Preview-only compose: narrative, TP/SL, size, gates, and dry-run. Draws entry/TP/SL on the chart. Cannot place an order. |
-| Watch | Persistent watchlist with quote, spread, and change. If a symbol has no data, its row says why. Above it stand your equity, your open positions, and two headlines and the next economic release for the symbol on the chart. Click a row to load the chart; Compose opens a preview-only idea. |
+| Idea | Puts a trade into numbers: stop, target, size, costs, and what speaks against it. Draws the levels on the chart. Cannot place an order. [More](TRADE_IDEAS.md) |
+| Watch | Persistent watchlist with quote, spread, and change. If a symbol has no data, its row says why. Above it stand your equity, your open positions, and two headlines and the next economic release for the symbol on the chart. Click a row to load the chart; Compose opens a trade idea. |
 | Tools | Search-and-run form for the full tool list (news, reports, orders, …). |
 | Auth | Paste the server's `WEBAPI_AUTH_TOKEN`. It is required for mutation-capable Tools calls, including dry-run previews. It stays in this tab’s memory and clears on reload. |
 
@@ -104,7 +104,7 @@ and [risk](TRADING_RISK.md) before you size a trade.
 **Tools** lists the same catalog as the CLI and MCP. Search by name or category,
 fill the form, and run.
 
-- `trade_idea_compose` is a preview-only research idea (forecast, barriers, size, dry-run). It does not need confirm and cannot place an order.
+- `trade_idea_compose` plans a trade and has the order checked. It does not need confirm and cannot place an order.
 - Research tools (candles, news, forecasts, reports) do not need a confirm tick.
 - Mutation-capable order/model/task tools require `WEBAPI_AUTH_TOKEN` on the
   server and the same value in **Auth**, including for dry-run previews.

@@ -15,13 +15,13 @@ When you are comfortable with this flow, continue to [SAMPLE-TRADE-ADVANCED.md](
 
 ### Fast path
 
-The same questions as this walkthrough can be asked in one preview-only command:
+One command puts a whole trade into numbers, and cannot place an order:
 
 ```bash
-mtdata-cli trade_idea_compose EURUSD --timeframe H1 --horizon 12 --template quick
+mtdata-cli trade_idea_compose EURUSD --timeframe H1 --horizon 12
 ```
 
-That returns a narrative, suggested direction, TP/SL geometry, a sized volume, gates, and a **dry-run** preview. It cannot place an order. Details: [TRADE_IDEAS.md](TRADE_IDEAS.md). The numbered steps below remain the explicit tool-by-tool path.
+For a purchase and for a sale, it returns the entry, a stop and a target one typical move away, the volume that fits your risk, the costs, and how often each exit is reached. It does not choose the side, because forecasts do not tell the direction reliably. Add `--direction long` or `--direction short`, and the order is checked as well. Details: [TRADE_IDEAS.md](TRADE_IDEAS.md). The numbered steps below show where such numbers come from.
 
 ---
 

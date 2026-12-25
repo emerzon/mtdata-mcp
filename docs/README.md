@@ -36,7 +36,7 @@ How we write these pages: [STYLE.md](STYLE.md) (Contributor).
 2. [GLOSSARY.md](GLOSSARY.md) — Words used across the docs (start here if markets are new)
 3. Pick a surface: [WEBUI.md](WEBUI.md) · [CLI.md](CLI.md) · [MCP.md](MCP.md)
 4. [SAMPLE-TRADE.md](SAMPLE-TRADE.md) or [SAMPLE-TRADE-WEBUI.md](SAMPLE-TRADE-WEBUI.md)
-5. [TRADE_IDEAS.md](TRADE_IDEAS.md) — one preview-only compose command
+5. [TRADE_IDEAS.md](TRADE_IDEAS.md) — put a trade into numbers with one command
 6. [SAMPLE-TRADE-ADVANCED.md](SAMPLE-TRADE-ADVANCED.md) — regimes, forecast ranges, tighter gates
 7. Deep dives as needed: [FORECAST.md](FORECAST.md), [BARRIER_FUNCTIONS.md](BARRIER_FUNCTIONS.md), [TECHNICAL_INDICATORS.md](TECHNICAL_INDICATORS.md)
 
@@ -105,7 +105,7 @@ How we write these pages: [STYLE.md](STYLE.md) (Contributor).
 
 | Document | Audience | Description |
 |----------|----------|-------------|
-| [TRADE_IDEAS.md](TRADE_IDEAS.md) | User | Preview-only compose: forecast, barriers, size, dry-run |
+| [TRADE_IDEAS.md](TRADE_IDEAS.md) | User | Plan a trade: stop, target, volume, costs, odds, and what speaks against the order |
 | [TRADING_SAFETY.md](TRADING_SAFETY.md) | User | Dry-run, guardrails, account/journal (read-only first) |
 | [TRADING_RISK.md](TRADING_RISK.md) | User | Sizing, VaR/CVaR, stress tests (read-only) |
 | [BARRIER_FUNCTIONS.md](BARRIER_FUNCTIONS.md) | User | Take-profit / stop-loss probabilities |
@@ -136,10 +136,10 @@ mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 200 --json
 mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method theta --json
 ```
 
-### 1b) Preview-only trade idea
+### 1b) A trade in numbers, without an order
 
 ```bash
-mtdata-cli trade_idea_compose EURUSD --timeframe H1 --horizon 12 --template quick
+mtdata-cli trade_idea_compose EURUSD --direction long
 ```
 
 ### 1c) Watchlist radar

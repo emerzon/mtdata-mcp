@@ -91,8 +91,11 @@ bars of history. With 100 bars, a 90% range held in 88% of the cases, and with 2
 `forecast_generate` calls a forecast bullish or bearish only if the whole range at the last
 bar lies above or below the last price. Otherwise `direction_actionable` is `false`.
 
-That is rare, and rightly so: in tests on 15 markets, no method forecast prices better than
-simply repeating the last one. A flat line with a good range is an honest answer.
+With the usual range from recent volatility, that never happens. A forecast far from the last
+price is less certain, so its range grows with it and still contains the last price. Only methods
+[with a range of their own](#when-a-range-comes-from-the-method-itself), such as `analog`, can
+confirm a direction. So do not wait for one: in tests on 15 markets, no method forecast prices
+better than simply repeating the last one. A flat line with a good range is an honest answer.
 
 ---
 

@@ -1,126 +1,176 @@
-# Trade idea composer
+# Trade ideas
 
 **Audience:** User
 
-Turn one symbol, timeframe, and horizon into a **preview-only research idea**: a short narrative, exits, size, gates, and a dry-run order check. This is the sample-trade loop as a single command.
+Put a trade into numbers before you place it: where it starts, where it ends with a loss or a
+gain, how many lots fit your risk, what it costs, and whether your broker would take the order.
+One command answers all of that, and it **cannot** send an order.
 
-It is **not** a buy or sell instruction, and it **cannot** send a live order.
+It does not tell you whether to buy or to sell. No forecast does that reliably
+([why](forecast/UNCERTAINTY.md#direction)), so the side stays your decision.
 
-**Dense terms:** [Barrier](GLOSSARY.md#barrier) · [Dry-run](GLOSSARY.md#dry-run) · [Confluence](GLOSSARY.md#confluence) · [Fixed-fraction sizing](GLOSSARY.md#fixed-fraction-sizing)
+**Dense terms:** [Stop loss and take profit](GLOSSARY.md#tpsl-take-profit--stop-loss) · [Spread](GLOSSARY.md#spread) · [Lot](GLOSSARY.md#lot-size) · [Horizon](GLOSSARY.md#horizon) · [Dry-run](GLOSSARY.md#dry-run)
 
-**Related:** [Sample trade](SAMPLE-TRADE.md) · [Barriers](BARRIER_FUNCTIONS.md) · [Trading safety](TRADING_SAFETY.md) · [Reports](REPORTS.md) · [Web UI](WEBUI.md)
+**Related:** [Sample trade](SAMPLE-TRADE.md) · [Barriers](BARRIER_FUNCTIONS.md) · [Trading risk](TRADING_RISK.md) · [Trading safety](TRADING_SAFETY.md) · [Web UI](WEBUI.md)
 
 ---
 
 ## Quick start
 
 ```bash
-mtdata-cli trade_idea_compose EURUSD --timeframe H1 --horizon 12 --template quick
-
-# Include per-side execution assumptions in the first-hit contribution gate
-mtdata-cli trade_idea_compose EURUSD --direction long --commission-bps-per-side 0.25 --slippage-bps 0.5
+mtdata-cli trade_idea_compose EURUSD --direction long
 ```
 
-Read `direction`, `narrative`, `geometry`, `sizing.suggested_volume`, and `preview.preview_ok`. If `direction` is `stand_down`, the composer is telling you the idea did not clear its gates — not that you should fade it.
+This plans a purchase (`short` would be a sale) that may last 12 hourly bars, and gives a real
+answer like this one:
 
-The same payload is available from MCP as `trade_idea_compose` and from HTTP as `POST /api/v1/trade-ideas`. In the Web UI, use the **Idea** button.
+```
+decision: "The order passes every check, and its costs take 6.3% of the amount at risk. Nothing here speaks for going long, because forecasts do not tell the direction reliably."
+order_ready: true
+order:
+  symbol: EURUSD
+  order_type: BUY
+  volume: 0.18
+  stop_loss: 1.06596
+  take_profit: 1.07146
+entry: 1.06871
+risk_currency: 49.5
+risk_pct: 0.5
+cost_pct_of_risk: 6.3
+breakeven_win_rate: 0.52
+prob_tp_first: 0.28
+prob_sl_first: 0.3
+prob_no_hit: 0.42
+typical_move_pct: 0.257
+forecast:
+  method: ensemble
+  price: 1.06854
+  lower_price: 1.06437
+  upper_price: 1.07272
+```
 
----
+| Field | Plain idea |
+|-------|------------|
+| `decision` | The result in words. "Stand down" names what speaks against the order, and `blockers` has the same as codes |
+| `order_ready` | The order is valid and its costs are bearable. It does not mean that the trade is a good one |
+| `order` | The arguments for `trade_place`. It is only there if `order_ready` is true |
+| `entry` | The price that you would pay now: the ask if you buy, the bid if you sell |
+| `risk_currency`, `risk_pct` | What you lose at the stop, in the currency of the account and in percent of your equity |
+| `cost_pct_of_risk` | What spread, commission and slippage take of that amount |
+| `breakeven_win_rate` | How often the target has to come first, among the trades that reach an exit. Below that, the trades lose money |
+| `prob_tp_first`, `prob_sl_first`, `prob_no_hit` | How often the target comes first, the stop, or neither within the horizon ([more](#what-the-odds-are-worth)) |
+| `typical_move_pct` | How far the price usually moves within the horizon |
+| `forecast` | The price at the end of the horizon, with the range that holds in nine of ten cases. It is information, and the plan does not depend on it |
 
-## What it does
+In this example, the target has to come first in 52% of the trades that reach an exit. Without a
+trend it does so in 48% (0.28 of 0.58). The difference is what the trade costs you. To gain, you
+need a reason of your own why the price should go your way more often than that.
 
-The composer **reuses existing tools**. It does not invent new forecast or barrier math.
+### Both sides at once
 
-| Step | Tool | Quick | Standard |
-|------|------|-------|----------|
-| Session + quote | `trade_session_context` | live only | live only |
-| Structure | `confluence_levels` | no | yes (and may snap TP/SL toward nearby zones before probability analysis) |
-| Price path | `forecast_generate` (Theta) | yes | yes |
-| Typical movement | `forecast_volatility_estimate` (default method) | yes | yes |
-| One TP/SL pair | `forecast_barrier_prob` (2 and 3 times the typical movement, or 0.40% / 0.60% if that is unknown) | yes | yes |
-| Size | `trade_risk_analyze` (fixed-fraction) | live only | live only |
-| Preview | `trade_place` with `dry_run=true` | live only | live only |
+Leave `--direction` out, and `plans` has one row for a purchase and one for a sale:
 
-`--direction auto` (default) looks for a side itself. It selects one only when the whole
-95% [range](forecast/UNCERTAINTY.md) at the end of the forecast lies above or below the last
-price and the live quote. That is rare, because prices are hard to forecast, so expect
-`stand_down` most of the time. A neutral direction, a range that contains the last price, or a missing range
-stands down; the composer does not infer a side from the slope
-between forecast steps. It also stands down when the TP-first and SL-first
-probabilities, weighted by the final reward and risk distances, do not produce
-a positive first-hit payoff contribution. Raw TP-first probability is not compared with
-SL-first probability as though unequal exits had equal payoffs.
-Configured commission and slippage are per fill side. The composer deducts
-both on entry and exit before applying the first-hit contribution gate. They default
-to zero, so provide realistic values when using the result for execution
-research. The response reports the first-hit contribution before and after configured costs under `barriers`
-and the normalized round-trip amount under `execution_costs`.
+```bash
+mtdata-cli trade_idea_compose EURUSD
+```
 
-This contribution is `prob_tp_first * reward_pct - prob_sl_first * risk_pct`.
-No-hit paths are assigned zero gross payoff, disclosed by
-`no_hit_gross_payoff_assumption_pct=0` and
-`timeout_mark_to_market_included=false` in both the barriers and gate metadata.
-The gate checks this partial contribution after configured costs; it does not
-establish full horizon profitability. A large `prob_no_hit` makes the omitted
-terminal payoff particularly relevant. Use `forecast_barrier_optimize` for its
-explicit timeout mark-to-market contribution. Older `expected_value_*` fields
-have been replaced by the accurately named first-hit fields.
-
-With `--direction long` or `--direction short`, you have picked the side already. Its alignment
-gate passes only when the forecast moves that way by more than usual; the gate reports
-`basis: point_estimate_effect_size` and `uncertainty: not_available`. This is
-weaker evidence than a range that confirms the side, while all other quote, barrier,
-sizing, and preview safety gates remain in force.
-A failed forecast-alignment or barrier gate makes the overall idea ineligible,
-keeps suggested volume at zero, and skips the order preview even when the side
-was explicitly requested.
-
-`--as-of` makes the idea historical and **research-only**: no live session or
-quote, no live sizing, and no dry-run preview. Historical geometry uses the
-barrier analysis's cutoff-bound reference price.
-The response keeps the raw cutoff in `requested_as_of`. Live ideas stamp
-`as_of` at assembly time and keep the last closed-bar observation on
-`data_as_of`. Historical ideas keep `as_of` on that observation. Component
-`lineage` records source windows and price anchors, and full detail includes
-timestamped forecast points.
+None of them is checked as an order, so `order_ready` is false. Ask again with the side that you
+have chosen.
 
 ---
 
-## How to read the result
+## Stop, target and size
 
-| Field | Meaning |
-|-------|---------|
-| `direction` | `long`, `short`, or `stand_down` |
-| `direction_basis` | `forecast_vs_live_quote` when a forecast range and a live quote are available, `forecast_vs_last_price` as the closed-bar fallback, `requested` for an explicit side, or `gate_outcome` when gates force `stand_down` |
-| `suggested_direction` | Forecast-based hint; may differ from `direction` |
-| `forecast.forecast_vs_last_price` | Change until the horizon, and whether the range confirms a direction |
-| `forecast.forecast_vs_live_quote` | Range at the last bar compared with the current bid and ask |
-| `volatility.expected_move` | Usual size of the move until the horizon, in units of the price ([what it means](forecast/VOLATILITY.md#read-the-answer)) |
-| `actionability` | Always `preview_only` or `research`. Never live. |
-| `idea_eligible` / `overall_gate_status` | Aggregate strategy and operational gate decision; only `true` / `pass` permits a preview-eligible idea |
-| `gates` | `pass` / `fail` / `skip` for quote, session, forecast, barriers, SL/TP, sizing, preview |
-| `execution_costs` | Per-side commission/slippage assumptions and their normalized round-trip total in basis points |
-| `barriers.first_hit_contribution_pct` / `first_hit_contribution_after_costs_pct` | Resolved TP/SL payoff contribution before and after configured execution costs |
-| `preview.preview_ok` | Local dry-run order validation. It is false whenever the aggregate idea is ineligible and is never a broker fill. |
-| `as_of` / `assembled_at` / `data_as_of` | Live `as_of` is assembly time; `data_as_of` is the last closed-bar observation. Historical `as_of` follows `data_as_of`. |
-| `lineage` | Per-component source cutoff, data window, price anchor, and forecast target window |
-| `partial_failure` | Some sections failed; do not infer the missing ones |
+**Stop and target** are one typical move of the horizon away from the entry. A longer
+`--horizon` or a longer `--timeframe` moves both further out. Or set the distances yourself, in
+percent of the price:
 
-Reports (`report_generate`) remain research packages. This command is the **decision artifact** that adds size, gates, and a dry-run preview.
+```bash
+mtdata-cli trade_idea_compose EURUSD --direction long --take-profit-pct 0.8 --stop-loss-pct 0.4
+```
 
----
+**The size** follows from the stop. With `--risk-pct 0.5`, which is the default, all your trades in
+the symbol together may lose 0.5% of your equity at their stops. What open positions and waiting
+orders can lose already is taken off, and a warning says so. Gaps can carry the price beyond the
+stop, and then you lose more.
 
-## Safety
+**Costs** are the current spread, the average commission of your own past deals in the symbol, and
+0.2 basis points of slippage per fill (one basis point is 0.01%). Change them with
+`--commission-bps-per-side` and `--slippage-bps`. From 10% of the amount at risk on you get a
+warning. Above a third there is no order, because hardly any trade can pay that.
 
-- The composer **rejects** any live send. There is no `dry_run=false` flag.
-- Stale, crossed, or non-tradable quotes stand down and keep `suggested_volume` at `0`.
-- Prefer a demo account even for previews that you later copy into `trade_place`.
-- See [TRADING_SAFETY.md](TRADING_SAFETY.md) before you ever set `--dry-run false` on `trade_place` itself.
+**The horizon** ends the plan, but not the order: MetaTrader keeps a position until it reaches its
+stop or its target. If neither has happened by then, closing it is up to you.
 
 ---
 
-## See also
+## When it says "Stand down"
 
-- [SAMPLE-TRADE.md](SAMPLE-TRADE.md) — the same questions as separate commands
-- [SAMPLE-TRADE-WEBUI.md](SAMPLE-TRADE-WEBUI.md) — run `trade_idea_compose` from **Tools** until the Idea panel ships
-- [REPORTS.md](REPORTS.md) — packaged research without sizing or dry-run
+| `blockers` | What it means | What you can do |
+|------------|---------------|-----------------|
+| `market_closed_weekend`, `quote_stale` and others about the quote | There is no current price to plan with | Ask again when the market is open |
+| `price_moved_too_far` | Since the last complete bar, the price has moved further than is usual for the whole horizon, after news for example. Everything learned from past bars is out of date | Wait until the bar closes |
+| `bars_out_of_date` | The last complete bar is too old, for example right after a weekend | Wait for the next one |
+| `volatility_unavailable` | There are too few bars to know how far the price usually moves | Use another timeframe |
+| `costs_too_high` | Costs take more than a third of the amount at risk. `decision` names the largest part | Use a longer horizon or timeframe, or wider exits |
+| `risk_too_small_for_min_lot` | Even the smallest lot would risk more than you allow. `decision` says how much | Accept that risk with `--risk-pct`, or leave the trade |
+| `risk_used_up` | Your trades in the symbol risk as much as you allow already | |
+| `open_risk_unlimited` | One of them has no stop loss, so nothing limits what it can lose | Set a stop with `trade_modify` |
+
+Everything else comes from the preview of `trade_place`, such as missing margin, a side that the
+broker does not allow, or a limit that you have set
+([Trading safety](TRADING_SAFETY.md)). Only then does the command end with exit status 1, like any
+[refused preview](CLI.md#exit-codes).
+
+---
+
+## What the odds are worth
+
+We compared them with the prices that followed, at 16,155 past moments of 14 markets on bars from
+one minute to one day:
+
+| Distance of both exits | Target first, calculated | Target first, seen |
+|------------------------|--------------------------|--------------------|
+| 1 typical move | 27% | 26% |
+| 1.5 typical moves | 10% | 12% |
+| 2 typical moves | 3% | 5% |
+| 3 typical moves | 0.1% | 1.4% |
+
+Prices make large moves more often than the calculation expects. So the odds are given as numbers
+up to 1.5 typical moves. If an exit is further away, the answer says in `odds` how often past
+prices came that far instead.
+
+They know no trend, and so they are the same for both sides. `forecast_barrier_prob` shows what a
+trend would change ([Barriers](BARRIER_FUNCTIONS.md)).
+
+---
+
+## From the plan to an order
+
+`order` holds exactly the arguments of `trade_place`. Preview it first:
+
+```bash
+mtdata-cli trade_place EURUSD --order-type BUY --volume 0.18 --stop-loss 1.06596 --take-profit 1.07146
+```
+
+Nothing is sent as long as you do not add `--dry-run false`. Read
+[Trading safety](TRADING_SAFETY.md) before you do, and use a demo account while you learn. A plan
+gets old quickly: the levels belong to the price at `as_of`.
+
+---
+
+## Deeper detail
+
+- **A look back:** `--as-of 2026-08-12T14:30:00Z` plans the trade at a past moment, without a volume
+  and without a check of the order. Bars only keep their lowest spread, so the real costs were at
+  least as high.
+- **`--detail full`** adds the parts of the costs in `execution_costs`, all points of the forecast,
+  the quote, the sizing and the whole preview.
+- **Everywhere the same:** MCP clients call `trade_idea_compose`, HTTP clients
+  [`POST /api/v1/trade-ideas`](WEB_API.md#post-apitrade-ideas), and the Web UI has the button
+  **Idea**, which draws the plan on the chart.
+- **Where the numbers come from:** the typical move is that of `forecast_volatility_estimate`, the
+  volume that of `trade_risk_analyze`, and the check of the order that of `trade_place`.
+- **Not used:** support, resistance and other [price zones](LEVELS.md). They hold no better than any
+  other price, so stop and target are not moved to them.
+- For an overview of a market instead of one trade, see [Reports](REPORTS.md).

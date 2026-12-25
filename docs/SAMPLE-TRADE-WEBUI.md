@@ -14,7 +14,7 @@ You will need the UI running: [WEBUI.md](WEBUI.md#you-will-need).
 
 ### Fast path
 
-Click **Idea**, leave the defaults, and compose. Read `direction`, `narrative`, geometry, and whether the dry-run preview is ok. Entry, take-profit, and stop-loss lines appear on the chart. That is the whole beginner path as one preview-only idea. It cannot place an order. Details: [TRADE_IDEAS.md](TRADE_IDEAS.md).
+Click **Idea**, leave the defaults, and compose. You get the entry, target, stop, volume and costs of a purchase and of a sale, and their lines appear on the chart. Choose long or short, and the order is checked as well. It cannot be placed from here. Details: [TRADE_IDEAS.md](TRADE_IDEAS.md).
 
 The numbered steps below still show the same questions on the chart and in dedicated panels.
 
