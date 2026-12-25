@@ -346,6 +346,17 @@ def test_tools_list_full_includes_parser_only_controls_and_aliases():
     }
 
 
+def test_descriptions_have_no_doubled_percent_signs():
+    bootstrap_tools()
+
+    doubled = [
+        (row["name"], binding["destination"])
+        for row in _full_catalog()["tools"] for binding in row["cli"]["bindings"]
+        if "%%" in binding.get("description", "")
+    ]
+    assert doubled == []
+
+
 def test_tools_list_cli_inventory_matches_built_command_parsers():
     import argparse
 

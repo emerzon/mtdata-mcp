@@ -213,7 +213,7 @@ def _parser_contract(  # noqa: C901
         if action.choices is not None:
             binding["choices"] = [str(choice) for choice in action.choices]
         if is_public and isinstance(action.help, str) and action.help.strip():
-            binding["description"] = action.help.strip()
+            binding["description"] = action.help.strip().replace("%%", "%")  # argparse wants them doubled
         if in_days:
             binding["value_transform"] = {
                 "operation": "multiply",
