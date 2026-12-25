@@ -143,7 +143,7 @@ def test_a_new_listing_shortens_no_other_pair(basket):
     basket.reads.clear()
     found = correlations("EURUSD", "GBPUSD", "NEW")
     assert [row["samples"] for row in found["items"]] == [500, 60, 60]
-    assert "too few bars in common for 500 samples of EURUSD-NEW (60), GBPUSD-NEW (60)." in messages(found)
+    assert "too few common bars for 500 samples of EURUSD-NEW (60), GBPUSD-NEW (60)." in messages(found)
     assert max(bars for _kind, bars in basket.reads) < 600
 
 

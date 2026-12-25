@@ -275,7 +275,7 @@ def _shares(request: RelationRequest, closes: Mapping[str, pd.Series]) -> List[s
         busy.update({symbol: None for symbol in (first, second) if shared < _MOSTLY_SHARED * len(closes[symbol])})
     warnings = []
     if few and not request.start:
-        warnings.append(f"MetaTrader has too few bars in common for {request.window_bars:,} samples of {named(few)}.")
+        warnings.append(f"There are too few common bars for {request.window_bars:,} samples of {named(few)}.")
     if busy:
         warnings.append(
             f"{named(busy)} {'has' if len(busy) == 1 else 'have'} bars at times when others have none. Two symbols are "
