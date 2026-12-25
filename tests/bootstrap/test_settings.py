@@ -74,6 +74,55 @@ def test_a_limit_that_cannot_be_read_blocks_orders_and_is_named(env_file, monkey
     assert terminal.sent == []
 
 
+@pytest.mark.parametrize("line", ["MTDATA_TRADE_MAX_VOLUME 0.05", "MTDATA_TRADE_MAX_VOLUME: 0.05", "export MTDATA_TRADING_ENABLED 0"])
+def test_a_line_without_an_equals_sign_blocks_orders_and_is_named(env_file, monkeypatch, line):
+    """It was only logged, without the name, and nothing was limited."""
+    terminal = connect(monkeypatch, _mt5_stub)
+    env_file(f"MTDATA_TRADE_MAX_VOLUME_BY_SYMBOL=XRPUSD:1\n{line}\n")
+
+    answer = json_answer("trade_place", **ORDER, dry_run=False)
+    assert answer["order_sent"] is False and repr(line) in answer["error"]
+    assert terminal.sent == []
+
+
+def test_a_line_that_cannot_be_read_does_not_matter_if_the_process_has_the_value(env_file, monkeypatch):
+    monkeypatch.setenv("MTDATA_TRADE_MAX_VOLUME", "0.05")
+    env_file("MTDATA_TRADE_MAX_VOLUME 0.5\n# MTDATA_TRADING_ENABLED 0\nOTHER 1\n")
+
+    assert (trade_guardrails_config.max_volume, trade_guardrails_config.trading_enabled) == (0.05, True)
+
+
+def test_a_misspelled_limit_is_pointed_out_and_does_not_count(env_file, monkeypatch, caplog):
+    """The preview said that guardrails were on and had nothing against 50 lots without a stop."""
+    connect(monkeypatch, _mt5_stub)
+    env_file("MTDATA_TRADE_GUARDRAILS_ENABLED=1\nMTDATA_TRADE_MAX_RISK_PCT_EQUITY=1\nMTDATA_TRADE_LOTS 0.5\n")
+
+    preview = json_answer("trade_place", **ORDER, detail="full")
+    live = json_answer("trade_place", **ORDER, dry_run=False, comment="a")
+    account = json_answer("trade_account_info")
+
+    assert (preview["guardrails_enabled"], preview["guardrails_preview"]["enabled"]) == (False, False)
+    assert "is on, but no limit is set" in preview["guardrails_preview"]["message"]
+    assert live["guardrails_enabled"] is False and account["guardrail_rules"] == []
+    for answer in (preview, live, account):
+        (said,) = [row["message"] for row in answer["warnings"] if row["code"] == "unknown_guardrail_setting"]
+        assert "MTDATA_TRADE_MAX_RISK_PCT_EQUITY is no setting of mtdata, so it limits nothing." in said
+        assert "Did you mean MTDATA_TRADE_MAX_RISK_PCT_OF_EQUITY?" in said and "MTDATA_TRADE_LOTS is no setting" in said
+    assert "guardrails_not_configured" in [row["code"] for row in live["warnings"]]
+    assert "MTDATA_TRADE_MAX_RISK_PCT_EQUITY is no setting" in caplog.text
+
+
+def test_the_limits_that_count_are_named(env_file, monkeypatch):
+    connect(monkeypatch, _mt5_stub)
+    env_file("MTDATA_TRADE_MAX_VOLUME=0\nMTDATA_TRADE_SAFETY_REDUCE_ONLY=0\nMTDATA_TRADE_SAFETY_MAX_VOLUME=2\n"
+             "MTDATA_TRADE_MAX_FLOATING_LOSS=500\nMTDATA_TRADE_IDEMPOTENCY_TTL_SECONDS=60")
+
+    rules = ["max_volume", "safety_max_volume", "max_floating_loss"]
+    answer = json_answer("trade_account_info")
+    assert answer["guardrail_rules"] == rules and "warnings" not in answer
+    assert json_answer("trade_place", **ORDER, detail="full")["guardrails_preview"]["rules"] == rules
+
+
 @pytest.mark.parametrize("name", [
     "MTDATA_TRADE_GUARDRAILS_ENABLED", "MTDATA_TRADE_GUARDRAILS_IGNORE_ON_DEMO", "MTDATA_TRADE_SAFETY_REDUCE_ONLY",
     "MTDATA_TRADE_SAFETY_REQUIRE_STOP_LOSS", "MTDATA_TRADE_MAX_VOLUME", "MT5_LOGIN", "MT5_TIME_OFFSET_MINUTES",

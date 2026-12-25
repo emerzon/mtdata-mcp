@@ -1810,6 +1810,7 @@ def _compact_trade_account(payload: MutableMapping[str, Any]) -> None:
         "execution_ready",
         "execution_ready_scope",
         "execution_hard_blockers",
+        "guardrail_rules",
         "leverage",
         "margin",
         "margin_free",

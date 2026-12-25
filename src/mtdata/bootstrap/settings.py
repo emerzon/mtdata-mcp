@@ -3,12 +3,15 @@
 import logging
 import math
 import os
+import re
 import struct
 import threading
 import warnings
 from datetime import datetime, timezone
+from difflib import get_close_matches
 from functools import lru_cache
 from io import BytesIO
+from pathlib import Path
 from typing import Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -297,6 +300,34 @@ def _env_symbol_float_map(name: str) -> dict[str, float]:
     return mapping
 
 
+_TRADE_SETTINGS = frozenset({"MTDATA_TRADING_ENABLED"} | {f"MTDATA_TRADE_{name}" for name in (
+    "GUARDRAILS_ENABLED", "GUARDRAILS_IGNORE_ON_DEMO", "ALLOWED_SYMBOLS", "BLOCKED_SYMBOLS", "MAX_VOLUME",
+    "MAX_VOLUME_BY_SYMBOL", "SAFETY_MAX_VOLUME", "SAFETY_REQUIRE_STOP_LOSS", "SAFETY_MAX_DEVIATION", "SAFETY_REDUCE_ONLY",
+    "MIN_MARGIN_LEVEL_PCT", "MAX_FLOATING_LOSS", "MAX_TOTAL_EXPOSURE_LOTS", "MAX_RISK_PCT_OF_EQUITY",
+    "MAX_RISK_PCT_OF_BALANCE", "MAX_RISK_PCT_OF_FREE_MARGIN", "IDEMPOTENCY_DB", "IDEMPOTENCY_TTL_SECONDS",
+)})
+_TRADE_SETTING = re.compile(r"MTDATA_TRAD(?:E|ING)_\w+")
+
+
+def _describe_unknown_setting(name: str) -> str:
+    """Point out a name that is most likely a limit with a typing error."""
+    prefix = "MTDATA_TRADE_"
+    similar = get_close_matches(name.removeprefix(prefix), [known.removeprefix(prefix) for known in _TRADE_SETTINGS], 1)
+    known = similar and next(known for known in _TRADE_SETTINGS if known.removeprefix(prefix) == similar[0])
+    return f"{name} is no setting of mtdata, so it limits nothing. " + (
+        f"Did you mean {known}?" if known else "docs/ENV_VARS.md lists the limits."
+    )
+
+
+def _broken_trade_lines(path: Path) -> dict[str, str]:
+    """Lines of a settings file that name a trade setting, but cannot be read, such as MTDATA_TRADE_MAX_VOLUME 0.5."""
+    from dotenv.parser import parse_stream
+
+    with path.open(encoding="utf-8") as stream:
+        broken = [line.original.string.strip() for line in parse_stream(stream) if line.error]
+    return {found[0]: text for text in broken if not text.startswith("#") and (found := _TRADE_SETTING.search(text))}
+
+
 class _GuardrailSection:
     def model_dump(self) -> dict[str, object]:
         # Exclude private runtime fields (locks, version counters) that are not
@@ -352,6 +383,7 @@ class _TradeGuardrailPolicy(_GuardrailSection):
         self.ignore_on_demo = False
         self.trading_enabled = True
         self.problem: Optional[str] = None  # Why trading is blocked, if a setting could not be read.
+        self.unknown_settings: list[str] = []  # What to say about names that mtdata does not know.
         self.allowed_symbols: list[str] = []
         self.blocked_symbols: list[str] = []
         self.max_volume: Optional[float] = None
@@ -361,9 +393,9 @@ class _TradeGuardrailPolicy(_GuardrailSection):
         self.wallet_risk_limits = WalletRiskLimitsConfig()
 
     def is_enabled(self) -> bool:
+        """Whether anything is limited. The switch alone, ``enabled``, limits nothing."""
         return bool(
-            self.enabled
-            or not self.trading_enabled
+            not self.trading_enabled
             or self.allowed_symbols
             or self.blocked_symbols
             or self.max_volume is not None
@@ -383,6 +415,7 @@ class TradeGuardrailsRuntimeConfig(_GuardrailSection):
             "ignore_on_demo",
             "trading_enabled",
             "problem",
+            "unknown_settings",
             "allowed_symbols",
             "blocked_symbols",
             "max_volume",
@@ -426,6 +459,10 @@ class TradeGuardrailsRuntimeConfig(_GuardrailSection):
     @staticmethod
     def _policy_from_env() -> _TradeGuardrailPolicy:
         policy = _TradeGuardrailPolicy()
+        policy.unknown_settings = [
+            _describe_unknown_setting(name) for name in sorted(os.environ)
+            if _TRADE_SETTING.fullmatch(name) and name not in _TRADE_SETTINGS
+        ]
         policy.enabled = _env_strict_bool(
             "MTDATA_TRADE_GUARDRAILS_ENABLED", default=False
         )
@@ -515,6 +552,7 @@ def load_environment(*, force: bool = False) -> bool:
             return False
 
         loaded = False
+        broken: dict[str, str] = {}
         env_path = find_env_file()
         if env_path is not None:
             from dotenv import dotenv_values, load_dotenv
@@ -529,6 +567,9 @@ def load_environment(*, force: bool = False) -> bool:
                     if value and is_blank and name != "MTDATA_TRADING_ENABLED":
                         del os.environ[name]
                 loaded = load_dotenv(env_path, override=force)
+                broken = {
+                    name: line for name, line in _broken_trade_lines(env_path).items() if not os.environ.get(name, "").strip()
+                }
             except (OSError, UnicodeDecodeError) as exc:
                 raise ValueError(f"The settings in {env_path} could not be read; save the file as UTF-8. {exc}") from None
 
@@ -544,6 +585,13 @@ def load_environment(*, force: bool = False) -> bool:
                 guardrails_obj.reload_from_env()
             except Exception as exc:
                 guardrails_obj.activate_fail_closed(str(exc))
+            for name, line in broken.items():
+                if name in _TRADE_SETTINGS:
+                    guardrails_obj.activate_fail_closed(f"The line {line!r} in {env_path} cannot be read. Write {name}=VALUE.")
+                else:
+                    guardrails_obj.unknown_settings.append(_describe_unknown_setting(name))
+            for text in guardrails_obj.unknown_settings:
+                _LOGGER.warning(text)
         options_obj = globals().get("options_data_config")
         if options_obj is not None:
             try:

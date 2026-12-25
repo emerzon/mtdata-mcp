@@ -721,8 +721,10 @@ def _check_guardrails(
     mt5: Any, plan: OrderPlan, account: Any, entry: Optional[float], deviation: int, dry_run: bool,
 ) -> None:
     config = _guardrail_snapshot(trade_guardrails_config)
+    if config.unknown_settings:
+        plan.warn("unknown_guardrail_setting", " ".join(config.unknown_settings))
     if not config.is_enabled():
-        plan.shown["guardrails_preview"] = {"enabled": False}
+        plan.shown["guardrails_preview"] = preview_trade_guardrails(config, symbol=plan.symbol, volume=plan.volume)
         return
     positions, orders, unreadable = load_guardrail_book_snapshots(mt5, config, account_info=account)
     if unreadable is not None:

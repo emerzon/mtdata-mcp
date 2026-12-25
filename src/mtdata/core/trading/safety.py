@@ -252,25 +252,31 @@ def _guardrail_snapshot(config: Optional[Any]) -> Optional[Any]:
     return snapshot(config) if callable(snapshot) else config
 
 
-def _guardrails_active(config: Optional[Any]) -> bool:
+def active_rules(config: Optional[Any], *, account_info: Any = None) -> List[str]:
+    """The limits that count for the account, by the names of their settings without MTDATA_TRADE_."""
     config = _guardrail_snapshot(config)
     if config is None:
-        return False
-    if config.enabled:
-        return True
-    if not config.trading_enabled:
-        return True
-    return any(
-        (
-            bool(config.allowed_symbols),
-            bool(config.blocked_symbols),
-            config.max_volume is not None,
-            bool(config.max_volume_by_symbol),
-            _model_has_values(config.safety_policy),
-            _model_has_values(config.account_risk_limits),
-            _model_has_values(config.wallet_risk_limits),
-        )
+        return []
+    rules = [] if config.trading_enabled else ["trading_disabled"]
+    if _guardrails_ignored_for_demo(config, account_info=account_info):
+        return rules
+    sections = (
+        ("", {name: getattr(config, name) for name in _RULES_OF_THE_ORDER}),
+        ("safety_", config.safety_policy.model_dump()),
+        ("", config.account_risk_limits.model_dump()),
+        ("", config.wallet_risk_limits.model_dump()),
     )
+    return rules + [
+        f"{prefix}{name}" for prefix, values in sections for name, value in values.items()
+        if value is not None and value is not False and value != [] and value != {}  # Zero is a limit.
+    ]
+
+
+_RULES_OF_THE_ORDER = ("allowed_symbols", "blocked_symbols", "max_volume", "max_volume_by_symbol")
+
+
+def _guardrails_active(config: Optional[Any]) -> bool:
+    return bool(active_rules(config))
 
 
 def trading_disabled_reason(config: Any) -> str:
@@ -1466,7 +1472,10 @@ def preview_trade_guardrails(
             "enabled": False,
             "blocked": False,
             "checks_not_performed": [],
-            "message": "No trade guardrails are configured.",
+            "message": (
+                "MTDATA_TRADE_GUARDRAILS_ENABLED is on, but no limit is set, so nothing is limited."
+                if config is not None and config.enabled else "No limits are set."
+            ),
         }
     ignored_for_demo = bool(
         config is not None
@@ -1516,6 +1525,7 @@ def preview_trade_guardrails(
         checks_not_performed.append("margin_level_after")
     preview = {
         "enabled": True,
+        "rules": active_rules(config),
         "blocked": static_result is not None,
         "violations": list(static_result.get("violations") or [])
         if static_result

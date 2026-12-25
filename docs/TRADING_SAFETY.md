@@ -458,7 +458,7 @@ is closed.
 
 ## Account guardrails
 
-Guardrails are optional pre-trade controls that reject risky orders **before** they reach MT5. They are evaluated when `MTDATA_TRADE_GUARDRAILS_ENABLED=1` **or** whenever any individual guardrail variable is set. They apply on demo accounts by default; set `MTDATA_TRADE_GUARDRAILS_IGNORE_ON_DEMO=true` only when you intentionally want demo to skip those caps.
+Guardrails are optional pre-trade controls that reject risky orders **before** they reach MT5. Each limit counts as soon as its variable is set; there is nothing else to switch on. `trade_account_info` lists the limits that count in `guardrail_rules`. If that list is empty, nothing is limited. They apply on demo accounts by default; set `MTDATA_TRADE_GUARDRAILS_IGNORE_ON_DEMO=true` only when you intentionally want demo to skip those caps.
 
 Guardrails span several layers:
 
@@ -513,7 +513,7 @@ The market moves on after a preview, and the broker has the last word — anothe
 
 1. Confirm the account: `mtdata-cli trade_account_info --json` (verify it's the intended demo/live account).
 2. Snapshot context: `mtdata-cli trade_session_context EURUSD --json`.
-3. Configure guardrails in `.env` (allowlist, volume caps, risk %). Restart mtdata, and check in a preview that they are active: `guardrails_enabled` is true then. An installed package needs to [find that file](ENV_VARS.md#where-the-settings-come-from).
+3. Configure guardrails in `.env` (allowlist, volume caps, risk %). Restart mtdata, and check with `trade_account_info` that `guardrail_rules` names all of them. An installed package needs to [find that file](ENV_VARS.md#where-the-settings-come-from).
 4. Preview: run the order with `--dry-run true`; inspect `preview_ok`, `blockers`, `warnings`, `candidate_risk`, and `margin_level_after_pct`.
 5. Go live with a **small** size and `--dry-run false`.
 6. Verify: `mtdata-cli trade_get_open --json`, then manage with `trade_modify` / `trade_close`.

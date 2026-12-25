@@ -31,7 +31,11 @@ exception: without a value it blocks new orders. A value that cannot be read is
 never replaced silently where money depends on it. With a wrong account number,
 time zone, or offset, programs stop and name the variable. A trade limit that
 cannot be read blocks all new orders, and `trade_account_info` and trade previews
-say which one it is. You can still close positions then.
+say which one it is. That includes a line without `=` in the file. You can still
+close positions then.
+
+A name that mtdata does not know, such as `MTDATA_TRADE_MAX_LOTS`, limits
+nothing. The log, `trade_account_info`, and every order preview point it out.
 
 ---
 
@@ -251,7 +255,7 @@ Optional pre-trade controls that can block `trade_place` and risk-increasing pen
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `MTDATA_TRADE_GUARDRAILS_ENABLED` | `false` | Master switch for guardrail evaluation. Guardrails also activate automatically when specific guardrail variables are configured. |
+| `MTDATA_TRADE_GUARDRAILS_ENABLED` | `false` | Not needed: every limit below counts as soon as it is set. The switch alone limits nothing, and previews say so. |
 | `MTDATA_TRADE_GUARDRAILS_IGNORE_ON_DEMO` | `false` | When `true`, configured guardrails are skipped for demo accounts. Leave unset so demo rehearsals use the same caps as live. This modifies guardrail behavior but does not activate guardrails by itself. |
 | `MTDATA_TRADING_ENABLED` | `true` | Set to `0` / `false` to block all new trade placements via mtdata. A blank value blocks them, too. |
 | `MTDATA_TRADE_ALLOWED_SYMBOLS` | — | Comma-separated allowlist of tradable symbols, e.g. `EURUSD,BTCUSD,XAUUSD`. When set, symbols outside the list are blocked. |
@@ -284,7 +288,6 @@ Notes:
 
 ```ini
 # Example trade guardrail setup
-MTDATA_TRADE_GUARDRAILS_ENABLED=1
 MTDATA_TRADING_ENABLED=1
 MTDATA_TRADE_ALLOWED_SYMBOLS=EURUSD,BTCUSD,XAUUSD
 MTDATA_TRADE_BLOCKED_SYMBOLS=US30

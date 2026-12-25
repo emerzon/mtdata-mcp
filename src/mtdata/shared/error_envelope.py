@@ -231,8 +231,8 @@ _NOT_THE_REQUEST = frozenset({
     "invalid_series", "invalid_spread", "invalid_target_tickets", "invalid_tick_configuration",
     "invalid_volatility_estimate", "invalid_volume_configuration", "margin_mode_unknown", "margin_unknown",
     "regime_invalid_fit", "regime_invalid_history", "required_quote_side_missing", "too_many_pending_orders",
-    "too_many_positions", "too_many_requests", "unknown_position_side", "unsupported_pending_order_type",
-    "volatility_component_invalid",
+    "too_many_positions", "too_many_requests", "unknown_guardrail_setting", "unknown_position_side",
+    "unsupported_pending_order_type", "volatility_component_invalid",
 })
 
 

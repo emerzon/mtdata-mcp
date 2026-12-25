@@ -523,7 +523,7 @@ def test_position_modify_wallet_risk_uses_current_mark(
     restore_trade_guardrails,
     patch_gateway,
 ):
-    trade_guardrails_config.enabled = True
+    trade_guardrails_config.wallet_risk_limits.max_risk_pct_of_equity = 5.0
     captured: dict[str, object] = {}
     position = SimpleNamespace(
         ticket=200,

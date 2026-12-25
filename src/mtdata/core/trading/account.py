@@ -90,6 +90,7 @@ _TRADE_ACCOUNT_COMPACT_KEYS = (
     "readiness_scope",
     "session_note",
     "new_exposure_allowed",
+    "guardrail_rules",
     "execution_ready",
     "execution_ready_scope",
     "symbol_sessions_evaluated",
@@ -1251,6 +1252,7 @@ def trade_account_info(
             "broker_trade_allowed": broker_trade_allowed,
             "readiness_scope": "account_and_terminal_not_symbol_session",
             "new_exposure_allowed": actionable_trade_allowed,
+            "guardrail_rules": safety.active_rules(trade_guardrails_config, account_info=info),
             "account_risk_status": margin_stress.get("status"),
             "account_risk_reasons": margin_stress.get("reasons"),
             "trade_expert": coerce_optional_bool(getattr(info, "trade_expert", None)),
@@ -1288,11 +1290,15 @@ def trade_account_info(
                 "<symbol> before sending an order."
             )
         payload = _trade_account_payload_for_mode(payload, mode=requested_mode)
-        if not trade_guardrails_config.trading_enabled:
-            payload["warnings"] = [{
-                "code": "orders_blocked_by_setting",
-                "message": safety.trading_disabled_reason(trade_guardrails_config),
-            }]
+        payload["warnings"] = [] if trade_guardrails_config.trading_enabled else [{
+            "code": "orders_blocked_by_setting", "message": safety.trading_disabled_reason(trade_guardrails_config),
+        }]
+        if trade_guardrails_config.unknown_settings:
+            payload["warnings"].append({
+                "code": "unknown_guardrail_setting", "message": " ".join(trade_guardrails_config.unknown_settings),
+            })
+        if not payload["warnings"]:
+            del payload["warnings"]
         return attach_mt5_source(
             ensure_common_meta(
                 payload,

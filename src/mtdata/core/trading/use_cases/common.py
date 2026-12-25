@@ -256,9 +256,8 @@ def _attach_live_guardrail_status(
     _add_warning(
         out,
         "guardrails_not_configured",
-        "Live trade submitted without configured trade guardrails. Set "
-        "MTDATA_TRADE_GUARDRAILS_ENABLED=1 and configure symbol, volume, or "
-        "risk limits to enable pre-trade protection.",
+        "No limit of mtdata's own counted for this order, because none is set. MTDATA_TRADE_MAX_VOLUME and "
+        "MTDATA_TRADE_MAX_RISK_PCT_OF_EQUITY are a good start; docs/ENV_VARS.md lists all of them.",
     )
     return out
 
