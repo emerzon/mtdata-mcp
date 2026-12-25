@@ -105,6 +105,14 @@ def test_a_name_with_a_typing_error_is_told_the_right_one(settings, name, known)
     assert said.endswith(f"Did you mean {known if known.startswith('MTDATA') else f'MTDATA_TRADE_{known}'}?")
 
 
+def test_a_wrong_name_has_no_effect(settings):
+    """Both counted, while the warning said that they do not."""
+    settings(ORDER_MAGIC="77", TRADING_ENABLED="0")
+    limits = read_trade_limits()
+    assert (limits.order_magic, limits.trading_enabled) == (234000, True)
+    assert [said.split()[0] for said in limits.wrong_names] == ["MTDATA_TRADE_ORDER_MAGIC", "MTDATA_TRADE_TRADING_ENABLED"]
+
+
 @pytest.mark.parametrize("old, new, counts", [("2", None, 2.0), ("2", "0.5", 0.5), ("0.5", "2", 0.5), ("0", "2", 0.0), ("", "2", 2.0)])
 def test_the_old_name_of_the_volume_limit_still_counts(settings, old, new, counts):
     """MTDATA_TRADE_SAFETY_MAX_VOLUME was a second limit for the same thing. Dropping it must not lift anybody's limit."""

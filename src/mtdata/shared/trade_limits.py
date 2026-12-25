@@ -33,7 +33,7 @@ _Names = Annotated[list[str], NoDecode]
 class TradeLimits(BaseSettings):
     """All limits at one moment. What is not given comes from the variable with its name, such as MTDATA_TRADE_MAX_VOLUME."""
 
-    model_config = SettingsConfigDict(env_prefix=_PREFIX, frozen=True, populate_by_name=True)
+    model_config = SettingsConfigDict(env_prefix=_PREFIX, frozen=True)
 
     trading_enabled: bool = Field(True, validation_alias=_SWITCH)
     guardrails_ignore_on_demo: bool = False

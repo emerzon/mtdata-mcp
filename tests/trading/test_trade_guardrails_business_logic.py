@@ -528,7 +528,7 @@ def test_evaluate_trade_guardrails_blocks_demo_account_by_default():
 
 
 def test_evaluate_trade_guardrails_kill_switch_blocks_demo_account():
-    config = TradeLimits(trading_enabled=False, guardrails_ignore_on_demo=True)
+    config = TradeLimits(MTDATA_TRADING_ENABLED=False, guardrails_ignore_on_demo=True)
 
     result = evaluate_trade_guardrails(
         config,
@@ -545,7 +545,7 @@ def test_evaluate_trade_guardrails_kill_switch_blocks_demo_account():
 
 def test_preview_trade_guardrails_kill_switch_blocks_demo_account():
     preview = preview_trade_guardrails(
-        TradeLimits(trading_enabled=False, guardrails_ignore_on_demo=True),
+        TradeLimits(MTDATA_TRADING_ENABLED=False, guardrails_ignore_on_demo=True),
         symbol="EURUSD",
         volume=0.1,
         side="BUY",
