@@ -60,7 +60,7 @@ def test_forming_indicator_warning_is_attached_for_incomplete_bar():
     _attach_forming_indicator_warning(payload, request=request)
 
     assert payload["indicators_include_forming_bar"] is True
-    assert any("forming bar" in str(item) for item in payload["warnings"])
+    assert [item["code"] for item in payload["warnings"]] == ["indicators_include_forming_bar"]
 
 
 def test_run_data_fetch_candles_passes_allow_stale_to_service():

@@ -74,6 +74,11 @@ def _open_market(broker: Broker, ask: Any) -> dict[str, Any]:
     return {
         "history": ask("history", limit=120, include_incomplete=False, **CHART),
         "history_live": ask("history", limit=2, include_incomplete=True, **CHART),
+        "history_indicators": ask("history", limit=2, include_incomplete=True, indicators="EMA(20), RSI(14)", **CHART),
+        "history_looking_ahead": ask(
+            "history", limit=2, include_incomplete=True, denoise_method="ema",
+            denoise_params=json.dumps({"causality": "zero_phase"}), **CHART,
+        ),
         "tick": ask("tick", symbol="EURUSD"),
         "pivots": ask("pivots", symbol="EURUSD", timeframe="D1"),
         "support_resistance": ask("support-resistance", symbol="EURUSD", timeframe="H1"),
