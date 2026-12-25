@@ -64,7 +64,7 @@ pairs fail with `incompatible_template_timeframe`.
 
 A single `--methods` value skips the ranking backtest and forecasts that method
 directly. Denoising, when requested, is applied to candles, forecast, backtest,
-volatility, and barrier searches.
+and volatility.
 
 `minimal` is the bounded interactive default. The other templates may perform several MT5
 fetches and invoke pivots, patterns, backtests, barriers, or regime checks.
@@ -153,8 +153,8 @@ Useful controls:
   `false` when a caller requires every selected section to complete cleanly; a
   strict rejection uses `error_code: report_partial_not_allowed` and names the
   incomplete sections.
-- `--denoise` and `--denoise-params` configure optional input smoothing for
-  candles and the forecast / volatility / barrier stack.
+- `--denoise` and `--denoise-params` smooth the prices for the candles, forecast,
+  backtest, and volatility. Barriers always use the real ones.
 - `--params` supplies template and sub-tool overrides such as context limits,
   backtest settings, barrier grids, or additional timeframes.
 - Scalping and intraday `market` sections always obtain Level 1 bid/ask/spread
