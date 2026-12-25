@@ -17,14 +17,14 @@ from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.output_contract import normalize_output_verbosity_detail
 from mtdata.shared.runtime_metadata import run_mt5_logged_operation
 
-from ..forecast.common import annualization_context
+from ..forecast.common import annualization_context, trades_on_weekends
 from ..services.data_service.query import (
     _parse_candle_calendar_bound,
     bar_completion_cutoff,
 )
 from ..shared.constants import MAX_HISTORY_BARS, TIMEFRAME_MAP, TIMEFRAME_SECONDS
 from ..shared.schema import DetailLiteral, TimeframeLiteral
-from ..shared.symbols import is_probably_crypto_symbol, is_probably_forex_symbol
+from ..shared.symbols import is_probably_forex_symbol
 from ..utils.bar_completion import closed_bar_count
 from ..utils.coercion import exact_integer, finite_real
 from ..utils.mt5 import (
@@ -1301,7 +1301,7 @@ def volatility_term_structure(
         if annualize:
             out["bars_per_year"] = round(float(bpy), 4) if math.isfinite(bpy) else None
             sessions_per_year = (
-                365 if is_probably_crypto_symbol(resolved_symbol)
+                365 if trades_on_weekends(resolved_symbol, observed_times)
                 else 260 if is_probably_forex_symbol(resolved_symbol)
                 else 252
             )

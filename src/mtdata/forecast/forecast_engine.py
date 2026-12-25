@@ -30,7 +30,6 @@ from ..shared.constants import (
     TIMEFRAME_SECONDS,
 )
 from ..shared.schema import DenoiseSpec, ForecastMethodLiteral, TimeframeLiteral
-from ..shared.symbols import is_probably_crypto_symbol
 from ..shared.validators import (
     invalid_timeframe_error,
     unsupported_timeframe_seconds_error,
@@ -76,8 +75,8 @@ from .common import (
     is_standard_weekend_closed_epoch,
     next_times_from_last,
     resolve_forecast_symbol,
+    trades_on_weekends,
     uses_exchange_intraday_projection,
-    uses_standard_weekend_projection,
 )
 from .common import (
     fetch_history as _fetch_history,
@@ -147,18 +146,6 @@ _TRADED_CLOSE = "__traded_close"
 _FEATURE_CAPABILITY_ERROR_CODE = "feature_consumption_unsupported"
 _FEATURE_ATTESTATION_ERROR_CODE = "feature_consumption_unverified"
 _FORECAST_DIMRED_ERROR_CODE = "forecast_dimred_unsupported"
-
-
-def _count_weekend_forecast_times(times: List[str]) -> int:
-    weekend_count = 0
-    for value in times:
-        try:
-            timestamp = pd.Timestamp(value)
-        except Exception:
-            continue
-        if timestamp.weekday() >= 5:
-            weekend_count += 1
-    return weekend_count
 
 
 def _forex_forecast_market_status(epoch: Any) -> str:
@@ -587,7 +574,7 @@ def _prepare_feature_context(
             float(df['time'].iloc[-1]),
             int(tf_secs),
             int(horizon),
-            skip_weekends=uses_standard_weekend_projection(symbol, int(tf_secs)),
+            skip_weekends=not trades_on_weekends(symbol, df.get("time")),
             timeframe=timeframe,
             symbol=symbol,
             observed_times=df.get("time"),
@@ -1433,7 +1420,7 @@ def _format_forecast_output(
         tf_secs,
         observed_times=observed_times,
     )
-    weekend_projection = uses_standard_weekend_projection(symbol, tf_secs)
+    weekend_projection = not trades_on_weekends(symbol, observed_times)
     future_epochs = next_times_from_last(
         last_epoch,
         tf_secs,
@@ -1565,17 +1552,6 @@ def _format_forecast_output(
             f"{str(timeframe or '').upper() or 'timeframe'} bars skipped "
             f"({', '.join(dict.fromkeys(gap['reason'] for gap in calendar_gaps))})."
         )
-    elif (
-        not weekend_projection
-        and not is_probably_crypto_symbol(symbol)
-    ):
-        weekend_bars = _count_weekend_forecast_times(forecast_times)
-        if weekend_bars:
-            result.setdefault("warnings", []).append(
-                f"{weekend_bars} of {horizon} forecast timestamps fall on a weekend; "
-                "the broker session schedule is unavailable, so calendar-timeframe "
-                "targets are estimates and may not correspond to tradable bars."
-            )
 
     # Choose which arrays to expose. Custom targets retain their own semantic
     # identity instead of being mislabeled as close prices or returns.
@@ -1640,7 +1616,7 @@ def _format_forecast_output(
         _attach_method_metadata(result, metadata)
 
     if (
-        uses_standard_weekend_projection(symbol, tf_secs)
+        weekend_projection
         and not session_projection
         # Weekly and monthly bars open on days without trading.
         and not calendar_timeframe

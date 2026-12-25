@@ -107,6 +107,20 @@ def test_stocks_move_overnight_and_not_only_while_they_trade(method):
         assert found == pytest.approx(math.sqrt(variance), rel=0.15)
 
 
+@pytest.mark.parametrize("method", ["adaptive", "har_rv"])
+@pytest.mark.parametrize(("timeframe", "end"), [("H1", "2024-05-11T08:00Z"), ("D1", "2024-05-21T00:00Z")])
+def test_the_bars_show_that_a_coin_trades_on_weekends(method, timeframe, end):
+    """Coins that no list knows had a forecast window that skipped the weekend. 2024-05-10 is a Friday."""
+    history = PriceHistory(140)
+    as_of = "2024-05-10T21:00Z" if timeframe == "H1" else "2024-05-10T00:00Z"
+    windows = [
+        history.forecast(timeframe, 12, method, symbol=symbol, as_of=as_of)["forecast_window"]
+        for symbol in ("BTCUSD", "PEPEUSD")
+    ]
+    assert windows[0] == windows[1]
+    assert windows[0]["end"] == end
+
+
 @pytest.mark.parametrize("method", ["adaptive", "har_rv", "rolling_std"])
 def test_a_night_is_not_a_weekend(method):
     """Indices pause for an hour each night. The far larger gap of a weekend once counted as an average pause."""

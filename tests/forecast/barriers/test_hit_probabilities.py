@@ -106,8 +106,9 @@ def test_annual_settings_are_scaled_to_a_bar(market):
         _pair(horizon=1, params={"mu": 0, "sigma": sigma}, **RESEARCH) for sigma in (0.05, 0.5)
     )
     assert calm["prob_no_hit"] > 0.99 and wild["prob_no_hit"] < 0.75
-    assert wild["volatility_pct_per_bar"] == pytest.approx(100 * 0.5 / np.sqrt(6240))
-    assert wild["trend"]["used_pct_per_bar"] == pytest.approx(100 * 0.5**2 / 2 / 6240)
+    # The made-up market trades on weekends, too, so a year has 8,760 hours.
+    assert wild["volatility_pct_per_bar"] == pytest.approx(100 * 0.5 / np.sqrt(8760))
+    assert wild["trend"]["used_pct_per_bar"] == pytest.approx(100 * 0.5**2 / 2 / 8760)
 
 
 @pytest.mark.parametrize("method", ["bootstrap", "garch", "heston", "hmm_mc", "jump_diffusion", "mc_gbm"])

@@ -53,7 +53,7 @@ def test_describe_forecast_calendar_treatment_labels_fx_crypto_and_unknown():
     ) == "continuous_no_weekend_skip"
     assert fc.describe_forecast_calendar_treatment(
         "BTCUSD", day, calendar_timeframe=True
-    ) == "broker_calendar_boundaries_continuous_crypto"
+    ) == "broker_calendar_boundaries_continuous"
     assert fc.describe_forecast_calendar_treatment(
         "US500", day, calendar_timeframe=True
     ) == "broker_calendar_boundaries_and_weekend_skipped_holidays_unknown"
@@ -67,6 +67,39 @@ def test_describe_forecast_calendar_treatment_labels_fx_crypto_and_unknown():
     assert fc.describe_forecast_calendar_treatment(
         "AAPL.NAS", hour, calendar_timeframe=False
     ) == "xnys_exchange_regular_session_fallback_holidays_and_early_closes_applied"
+
+
+MONDAY = 1_788_134_400  # 2026-08-31, midnight UTC
+
+
+def _trading_times(seconds: int, *, weekends: bool, weeks: int = 4) -> np.ndarray:
+    """Opening times until a Friday evening in winter. Without weekends, trading pauses from Friday to Sunday 22:00."""
+    times = MONDAY + 12 * 604_800 + seconds * np.arange(weeks * 604_800 // seconds, dtype=float)
+    hour = (times - MONDAY) % 604_800 / 3600
+    return times[weekends | (hour < 5 * 24 - 2) | (hour >= 7 * 24 - 2)][:-int(50 * 3600 // seconds) or None]
+
+
+@pytest.mark.parametrize("symbol", ["PEPEUSD", "Volatility 75 Index", "BTCUSD"])
+def test_bars_on_weekends_show_a_market_that_never_closes(symbol):
+    """No list knows every coin. Those it missed had 252 days a year, and forecasts that skipped the weekend."""
+    hours, days = _trading_times(3600, weekends=True), _trading_times(86_400, weekends=True)
+    assert fc.trades_on_weekends(symbol, hours) and fc.trades_on_weekends(symbol, pd.Series(days))
+    assert fc.annualization_context("H1", symbol, observed_times=hours) == (8_760, "365_calendar_days_24h")
+    assert fc.annualization_context("D1", symbol, observed_times=days) == (365, "365_calendar_days_24h")
+    # HAR-RV measures with other bars than those it forecasts.
+    assert fc.annualization_context(
+        "H1", symbol, observed_times=_trading_times(300, weekends=True), observed_timeframe="M5",
+    )[0] == 8_760
+    label = fc.describe_forecast_calendar_treatment(symbol, 3600, calendar_timeframe=False, observed_times=hours)
+    assert label == "continuous_no_weekend_skip"
+
+
+@pytest.mark.parametrize("seconds", [300, 3600, 86_400, 604_800, 30 * 86_400])
+def test_other_markets_rest_on_weekends(seconds):
+    # In UTC, forex opens on Sunday evening. Weekly bars all open on one day, monthly ones on any.
+    times = _trading_times(seconds, weekends=seconds > 86_400, weeks=400 if seconds > 86_400 else 4)
+    assert not fc.trades_on_weekends("EURUSD", times)
+    assert not fc.trades_on_weekends("US500") and not fc.trades_on_weekends("US500", times[:1])
 
 
 def _xnys_hourly_observations(*session_dates: str) -> list[float]:

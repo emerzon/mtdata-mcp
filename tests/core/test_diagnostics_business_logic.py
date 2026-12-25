@@ -725,7 +725,7 @@ def test_outliers_detect_zscore_is_not_labeled_robust(monkeypatch):
 def test_volatility_term_structure_returns_requested_horizons(monkeypatch):
     rng = np.random.default_rng(11)
     close = 100.0 * np.exp(np.cumsum(rng.normal(0.0, 0.01, 401)))
-    frame = _bars(close)
+    frame = _session_bars(close, bars_per_day=24)
     monkeypatch.setattr(diagnostics, "create_mt5_gateway", lambda **kwargs: _Gateway())
     monkeypatch.setattr(diagnostics, "_fetch_diagnostic_bars", lambda *args, **kwargs: (frame, None))
 

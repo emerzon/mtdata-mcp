@@ -18,6 +18,9 @@ from mtdata.utils.time import parse_iso_utc
 
 
 def _rates(n: int = 360, start: int = 1_700_000_000, step: int = 3600):
+    """Bars of a market that rests on Saturdays and Sundays."""
+    times = start + step * np.arange(2 * n + 48)
+    times = times[(times // 86_400 + 3) % 7 < 5]
     close = np.linspace(100.0, 120.0, n, dtype=float)
     open_ = close - 0.1
     high = close + 0.3
@@ -26,7 +29,7 @@ def _rates(n: int = 360, start: int = 1_700_000_000, step: int = 3600):
     for i in range(n):
         out.append(
             {
-                "time": float(start + i * step),
+                "time": float(times[i]),
                 "open": float(open_[i]),
                 "high": float(high[i]),
                 "low": float(low[i]),
@@ -123,7 +126,7 @@ def test_volatility_metadata_and_annualization(monkeypatch):
     )
     assert vol._annualization_context("H1", "BTCUSD") == (
         8760.0,
-        "365_calendar_days_24h_crypto",
+        "365_calendar_days_24h",
     )
     session_times = [row["time"] for row in _session_rates()]
     assert vol._annualization_context(
@@ -480,7 +483,7 @@ def test_forecast_volatility_direct_methods_and_short_data(monkeypatch):
     )
     assert out["success"] is True
     assert out["bars_per_year"] == 8760.0
-    assert out["annualization_basis"] == "365_calendar_days_24h_crypto"
+    assert out["annualization_basis"] == "365_calendar_days_24h"
     assert out["volatility_annualized"] == pytest.approx(
         out["volatility_per_bar"] * math.sqrt(8760.0)
     )
@@ -560,21 +563,21 @@ def test_forecast_volatility_compact_includes_input_window(monkeypatch):
 
     assert out["data_window"] == {
         "start": "2023-11-14T22:13Z",
-        "end": "2023-11-19T21:13Z",
+        "end": "2023-11-21T21:13Z",
         "bars_used": 120,
         "returns_used": 119,
         "input_bar_policy": "closed_bars_only",
     }
-    assert out["last_bar_open"] == "2023-11-19T21:13Z"
+    assert out["last_bar_open"] == "2023-11-21T21:13Z"
     assert out["data_as_of"] == out["last_observation_close_time"]
     assert parse_iso_utc(out["data_as_of"]).timestamp() == pytest.approx(
         out["data_as_of_epoch"]
     )
     assert out["data_as_of"] != out["data_window"]["end"]
     assert out["forecast_window"] == {
-        "anchor": "2023-11-19T21:13Z",
-        "start": "2023-11-19T22:13Z",
-        "end": "2023-11-20T09:13Z",
+        "anchor": "2023-11-21T21:13Z",
+        "start": "2023-11-21T22:13Z",
+        "end": "2023-11-22T09:13Z",
         "bars": 12,
         "step_seconds": 3600,
         "forecast_start_gap_bars": 1.0,

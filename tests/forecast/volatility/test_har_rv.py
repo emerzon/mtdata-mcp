@@ -135,6 +135,21 @@ def test_the_forecast_follows_the_brokers_candle_grid(market, monkeypatch, timef
     assert window["alignment_basis"] == "mt5_requested_timeframe_candle_grid"
 
 
+@pytest.mark.parametrize(("timeframe", "as_of"), [
+    ("H1", "2024-05-07T21:00Z"), ("H1", "2024-05-08T16:00Z"), ("H1", "2024-05-10T21:30Z"), ("H4", "2024-05-08T17:00Z"),
+])
+def test_all_methods_forecast_the_same_bars_of_a_stock(timeframe, as_of):
+    """The window of HAR-RV once began while its last bars were still trading, because it did not know the session."""
+    history = PriceHistory(140, session=(14, 21), weekends=False)
+    windows = [
+        history.forecast(timeframe, 3, method, symbol="TSLA.NAS", as_of=as_of)["forecast_window"]
+        for method in ("adaptive", "har_rv")
+    ]
+    for key in ("start", "end", "bars", "calendar_treatment"):
+        assert windows[0][key] == windows[1][key]
+    assert "observed" in windows[0]["calendar_treatment"]
+
+
 def test_the_last_bar_of_the_requested_timeframe_is_the_newest_closed_one():
     history = PriceHistory(10)
     with pytest.MonkeyPatch.context() as patch:

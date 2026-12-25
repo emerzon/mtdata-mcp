@@ -40,7 +40,11 @@ from ..shared.symbols import (
 from ..utils.coercion import exact_integer, finite_real
 from ..utils.freshness import forex_closure_window
 from ..utils.ohlcv import paired_returns
-from ..utils.time import bar_close_epoch, lies_in_the_future
+from ..utils.time import (
+    bar_close_epoch,
+    coerce_time_epoch_seconds,
+    lies_in_the_future,
+)
 from ..utils.utils import _parse_end_datetime, _parse_start_datetime
 
 _FORECAST_RESERVED_COLUMNS = {"unique_id", "ds", "y"}
@@ -293,6 +297,18 @@ def _create_training_dataframes(series: np.ndarray, fh: int, exog_used: Optional
     return Y_df, X_df, Xf_df
 
 
+def trades_on_weekends(symbol: Optional[str], observed_times: Any = None) -> bool:
+    """Tell whether a market trades on Saturdays and Sundays. Its bars show that too if no list knows the symbol."""
+    if is_probably_crypto_symbol(symbol):
+        return True
+    times = coerce_time_epoch_seconds([] if observed_times is None else observed_times)
+    if len(times) < 2 or np.median(np.diff(times)) > 86_400:
+        return False  # Weekly and monthly bars say nothing about weekdays.
+    weekday = (times // 86_400 + 3) % 7  # Monday is 0
+    # Each day has a seventh of the bars of such a market. In UTC, forex has a few on Sunday evening.
+    return bool(min(np.mean(weekday == 5), np.mean(weekday == 6)) > 0.05)
+
+
 def observed_bars_per_session(observed_times: Any) -> Optional[float]:
     """Estimate median complete UTC-session bar count from observed timestamps."""
     try:
@@ -359,8 +375,9 @@ def annualization_context(
 ) -> Tuple[float, str]:
     """Return bars per year and an explicit annualization basis."""
     tf = str(timeframe or "").strip().upper()
-    if is_probably_crypto_symbol(symbol):
-        return bars_per_year(tf, symbol), "365_calendar_days_24h_crypto"
+    if trades_on_weekends(symbol, observed_times):
+        seconds = TIMEFRAME_SECONDS.get(tf) or math.nan
+        return 365 * 86_400 / seconds if seconds <= 86_400 else bars_per_year(tf), "365_calendar_days_24h"
     if is_probably_forex_symbol(symbol):
         return bars_per_year(tf, symbol), "260_fx_weekdays_24h"
 
@@ -396,11 +413,6 @@ def is_standard_weekend_closed_epoch(epoch: Any) -> bool:
     except Exception:
         return False
     return forex_closure_window(dt_utc) is not None
-
-
-def uses_standard_weekend_projection(symbol: Optional[str], tf_secs: int) -> bool:
-    """Return whether forecasts should skip the universal non-crypto weekend."""
-    return not is_probably_crypto_symbol(symbol)
 
 
 def _forecast_exchange_calendar(symbol: Optional[str]) -> Optional[str]:
@@ -638,17 +650,15 @@ def describe_forecast_calendar_treatment(
             "broker_calendar_boundaries_and_"
             f"{exchange_calendar.lower()}_holidays_skipped"
         )
-    if calendar_timeframe and uses_standard_weekend_projection(symbol, tf_secs):
+    if calendar_timeframe and not trades_on_weekends(symbol, observed_times):
         if is_probably_forex_symbol(
             symbol,
             currency_codes=FOREX_CURRENCY_CODES,
         ):
             return "broker_calendar_boundaries_and_forex_weekend_skipped"
         return "broker_calendar_boundaries_and_weekend_skipped_holidays_unknown"
-    if calendar_timeframe and is_probably_crypto_symbol(symbol):
-        return "broker_calendar_boundaries_continuous_crypto"
     if calendar_timeframe:
-        return "calendar_estimate_session_schedule_unknown"
+        return "broker_calendar_boundaries_continuous"
     exchange_schedule = _exchange_intraday_schedule(
         symbol,
         tf_secs,
@@ -662,7 +672,7 @@ def describe_forecast_calendar_treatment(
             f"{calendar.lower()}_{schedule_source}_holidays_and_"
             "early_closes_applied"
         )
-    if uses_standard_weekend_projection(symbol, tf_secs):
+    if not trades_on_weekends(symbol, observed_times):
         if is_probably_forex_symbol(
             symbol,
             currency_codes=FOREX_CURRENCY_CODES,

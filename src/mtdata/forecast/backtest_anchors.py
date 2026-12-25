@@ -14,7 +14,7 @@ import numpy as np
 
 from ..shared.constants import TIMEFRAME_SECONDS
 from ..utils.time import format_epoch_utc, parse_iso_utc
-from .common import next_times_from_last, uses_standard_weekend_projection
+from .common import next_times_from_last, trades_on_weekends
 from .exceptions import BacktestRefused
 
 ANCHOR_RESOLUTION = "exact_bar_open"
@@ -140,7 +140,7 @@ def _target_mismatch(
         float(history[-1]),
         seconds,
         len(following),
-        skip_weekends=uses_standard_weekend_projection(symbol, seconds),
+        skip_weekends=not trades_on_weekends(symbol, history),
         timeframe=timeframe,
         symbol=symbol,
         observed_times=history,

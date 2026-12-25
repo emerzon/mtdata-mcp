@@ -191,7 +191,8 @@ def test_a_level_is_answered_by_the_closed_form():
 
 def test_settings_reach_the_model_once():
     trend = _pair(mu=0.5)["trend"]["used_pct_per_bar"]
-    assert trend == pytest.approx(100 * (0.5 / 6240 + _pair(detail="full")["volatility_pct_per_bar"]**2 / 2e4), rel=1e-3)
+    # The made-up market trades on weekends, too, so a year has 8,760 hours.
+    assert trend == pytest.approx(100 * (0.5 / 8760 + _pair(detail="full")["volatility_pct_per_bar"]**2 / 2e4), rel=1e-3)
     assert _pair({"kind": "single_price", "level": 1.105}, params={"drift_mode": "zero"})["trend_pct_per_bar"] == 0
     assert "only once" in _pair(mu=0.5, params={"mu": 0.2})["error"]
     assert _pair(method="heston", mu=0.5, params={"n_sims": 100})["trend"]["used_pct_per_bar"] > 0

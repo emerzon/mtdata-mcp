@@ -194,8 +194,8 @@ mtdata-cli forecast_backtest_run EURUSD --timeframe H1 --horizon 12 --quantity v
 Only closed bars are used. `data_as_of` is the time at which the last of them closed,
 and `last_bar_open` is the time at which it opened. The horizon starts right after it,
 so with an `--as-of` in the middle of an H4 bar, that bar is the first one of the
-forecast. `forecast_window` lists the first and last bar covered, and skips weekends
-for forex. All methods share this window, including `har_rv`, which measures with short
+forecast. `forecast_window` lists the first and last bar covered. It skips weekends, unless
+the bars show that the symbol trades then. All methods share this window, including `har_rv`, which measures with short
 bars but forecasts bars of the timeframe that you asked for.
 
 Every return between neighbouring bars counts, including the jump over a night, a
@@ -227,9 +227,10 @@ It does not depend on the hour at which you ask. `volatility_horizon_annualized`
 `standard` and `full` answers include, scales the coming bars instead, so it is lower
 before a quiet night.
 
-`annualization_basis` names the calendar behind `bars_per_year`: 365 days for crypto,
-260 weekdays for forex, and 252 trading days for stocks and indices. For symbols with
-trading sessions, the number of bars per day is counted from the bars.
+`annualization_basis` names the calendar behind `bars_per_year`: 365 days for crypto and
+all others that have bars on Saturdays and Sundays, 260 weekdays for forex, and 252
+trading days for stocks and indices. For symbols with trading sessions, the number of bars
+per day is counted from the bars.
 `252_trading_days_assumed_24h` means that there were too few bars to count.
 
 ### HAR-RV

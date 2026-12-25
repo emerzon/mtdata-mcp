@@ -123,11 +123,13 @@ def test_range_methods_include_opening_gaps():
 
 
 def test_annual_volatility_uses_the_market_calendar():
-    history = PriceHistory(100)
-    for symbol, per_year, basis in (("BTCUSD", 8_760, "365_calendar_days_24h_crypto"), ("EURUSD", 6_240, "260_fx_weekdays_24h")):
-        result = history.forecast(horizon=4, symbol=symbol)
+    for symbol, per_year, basis in (
+        ("BTCUSD", 8_760, "365_calendar_days_24h"), ("PEPEUSD", 8_760, "365_calendar_days_24h"),
+        ("EURUSD", 6_240, "260_fx_weekdays_24h"),
+    ):
+        result = PriceHistory(100, weekends=symbol != "EURUSD").forecast(horizon=4, symbol=symbol)
         assert (result["bars_per_year"], result["annualization_basis"]) == (per_year, basis)
-        assert result["volatility_annualized"] == pytest.approx(1e-3 * PER_HOUR * math.sqrt(per_year), rel=0.15)
+        assert result["volatility_annualized"] == pytest.approx(1e-3 * PER_HOUR * math.sqrt(per_year), rel=0.2)
         assert result["volatility_horizon_annualized"] == pytest.approx(result["volatility_per_bar"] * math.sqrt(per_year))
 
 

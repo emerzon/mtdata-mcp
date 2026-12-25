@@ -39,14 +39,15 @@ from ..utils.denoise import normalize_denoise_spec as _normalize_denoise_spec
 from ..utils.freshness import completed_bar_freshness_fields
 from ..utils.mt5 import broker_now_epoch
 from ..utils.time import _format_time_minimal, bar_close_epoch, lies_in_the_future
+from ..utils.time_of_day import broker_clock
 from ..utils.utils import _parse_end_datetime, _parse_start_datetime, parse_kv_or_json
 from .common import (
     _normalize_weights,
     describe_forecast_calendar_treatment,
     log_returns_from_prices,
     next_times_from_last,
+    trades_on_weekends,
     uses_exchange_intraday_projection,
-    uses_standard_weekend_projection,
 )
 from .common import annualization_context as _annualization_context
 from .forecast_registry import ForecastRegistry
@@ -1049,9 +1050,10 @@ def _volatility_input_context(
         and forecast_grid_anchor_epoch is not None
     ):
         grid_last_epoch = float(forecast_grid_anchor_epoch)
-    observed_times = (
-        df.get("time") if observation_timeframe == str(timeframe) else None
-    )
+    observed_times = df["time"].to_numpy(dtype=float)
+    if observation_timeframe != str(timeframe) and tf_secs < _DAY:
+        # When the bars opened that the short ones belong to. They show the hours of trading.
+        observed_times = np.unique(observed_times - broker_clock(observed_times) % tf_secs)
     session_projection = uses_exchange_intraday_projection(
         symbol,
         tf_secs,
@@ -1088,7 +1090,7 @@ def _volatility_input_context(
                 if (
                     calendar_timeframe
                     or session_projection
-                    or uses_standard_weekend_projection(symbol, tf_secs)
+                    or not trades_on_weekends(symbol, observed_times)
                 )
                 else (start_epoch - grid_last_epoch) / float(tf_secs),
                 4,
@@ -1140,7 +1142,7 @@ def _next_volatility_times_on_grid(
     observed_times: Any = None,
 ) -> List[float]:
     """Project targets from a requested-timeframe grid, not the input cadence."""
-    skip_weekends = uses_standard_weekend_projection(symbol, tf_secs)
+    skip_weekends = not trades_on_weekends(symbol, observed_times)
     normalized_timeframe = str(timeframe).upper()
     if uses_exchange_intraday_projection(
         symbol,

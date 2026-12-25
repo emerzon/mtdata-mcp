@@ -50,7 +50,7 @@ def test_diagnostics_use_the_history_symbol_for_precision_and_session_economics(
     assert outliers["price_precision"] == 3
     assert cone["symbol"] == "BTCUSD" and cone["symbol_input"] == "ALIAS"
     assert cone["sessions_per_year"] == 365
-    assert cone["annualization_basis"] == "365_calendar_days_24h_crypto"
+    assert cone["annualization_basis"] == "365_calendar_days_24h"
 
 
 def test_diagnostic_history_orders_numeric_epochs_and_keeps_last_revision():

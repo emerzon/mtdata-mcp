@@ -64,7 +64,8 @@ def test_the_side_of_the_level(market, factor, side):
 
 
 def test_a_year_has_the_hours_that_a_symbol_trades(market):
-    market(walk())
+    history = walk()
+    market(history[pd.to_datetime(history["time"], unit="s").dt.weekday < 5])
     result = forecast_barrier_closed_form("EURUSD", barrier=101, **RESEARCH)
     assert (result["bars_per_year"], result["annualization_basis"]) == (6240, "260_fx_weekdays_24h")
     times = [
