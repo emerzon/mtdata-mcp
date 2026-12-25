@@ -170,8 +170,9 @@ request with the same `--idempotency-key` again:
   `original_outcome`.
 - If the first answer got lost, or mtdata was interrupted, for example with Ctrl-C,
   nothing is sent either. mtdata looks for the order on your account, by its comment
-  and magic number, and tells you what it finds. If there is no such order, the answer
-  is `order_send_ambiguous`, or `idempotency_request_in_progress` if the first call may
+  and magic number, and also by its volume and prices if the comment is your own. Then
+  it tells you what it has found. If there is no such order, the answer is
+  `order_send_ambiguous`, or `idempotency_request_in_progress` if the first call may
   still be running, with the time of the first request. Then look yourself. If the order
   was not carried out, send it with a new key.
 - If the broker clearly refused it, or nothing had been sent, the order is sent now.
@@ -237,7 +238,7 @@ If `success=false`, look at `error_code`, and at `remediation`, which names the 
 | `order_queued` | The broker has taken the order, but not filled it yet. `trade_get_pending` lists it, and `wait_event` with `order_filled` and its `order_ticket` waits for the fill. |
 | `protection_not_applied`, `protection_not_verified` | The position did not get its stop or target. `error` says whether mtdata has closed it again. |
 | `position_levels_lost` | The order added to a position on a netting account, and the position has lost its stop or target. Set them at once. |
-| `opened_instead_of_reduced` | On a netting account, the position that your order should make smaller was gone when the order arrived, for example because its stop was hit. The order has opened a new position without a stop. Close it, or give it a stop. |
+| `opened_instead_of_reduced` | On a netting account, the position that your order should make smaller was already smaller or gone when the order arrived, for example because its stop was hit. The order has opened a new position without a stop. Close it, or give it a stop. |
 | `price_moved_beyond_deviation` | The price moved further than you allow before the broker filled the order. Nothing was bought or sold. |
 | `position_changed` | On a netting account, the position changed while the broker asked for a new price, so the order would have done something else, such as opening a new position instead of closing the old one. Nothing was bought or sold. |
 | `order_not_sent` | The order did not leave your computer. |
@@ -375,8 +376,8 @@ everything that changes, for example `previous_stop_loss` and `new_stop_loss`.
   also as a share of your equity. For a position it counts from the present price, for a
   pending order from its entry.
 - `result_at_stop` is what a position brings in all if its stop is hit, counted from the
-  price at which it was opened, without swap and commission. At zero or above, the trade
-  cannot lose any more: that is what moving a stop to break-even is about.
+  price at which it was opened, without swap and commission. Zero is break-even. If the price
+  jumps over the stop, it can still be worse.
 - The warnings `stop_widened` and `stop_removed` tell you that more can be lost than before.
   A single wrong digit can move a stop far away, so look twice.
 - If a price does not fit the steps of the symbol, mtdata sends the nearest one, and the

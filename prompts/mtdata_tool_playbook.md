@@ -212,8 +212,9 @@ is the baseline risk warning for leveraged short-horizon operation.
 - Do first what `remediation` says. `partially_filled` means that a smaller
   position is open: manage it, and do not send the full volume again. After
   `order_queued` or `order_send_ambiguous` the order may still be filled. After
-  `protection_not_applied`, `protection_not_verified`, or `position_levels_lost`,
-  make sure at once that the position has its stop, or is closed.
+  `protection_not_applied`, `protection_not_verified`, `position_levels_lost`, or
+  `opened_instead_of_reduced`, make sure at once that the position has its stop, or
+  is closed.
 - `trade_modify` shows the old and the new value of everything that changes. The
   warnings `stop_widened` and `stop_removed` mean that more can be lost than
   before. After a live change, `verification_status=pending` means accepted but
