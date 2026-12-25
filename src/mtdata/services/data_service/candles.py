@@ -76,7 +76,7 @@ from ...utils.indicators import (
     indicator_engine_provenance,
     prices_read,
     shown_column,
-    whole_numbers,
+    without_decimals,
 )
 from ...utils.market_metadata import (
     FRESHNESS_ANCHOR_QUERY_EXPECTED_END,
@@ -2289,7 +2289,7 @@ def fetch_candles(  # noqa: C901
                     },
                     "indicators": {
                         "requested": bool(ti_spec),
-                        "spec": whole_numbers(ti_spec),
+                        "spec": without_decimals(ti_spec),
                         "added_columns": ti_added_cols,
                         **({"rsi_scales": rsi_scales} if rsi_scales else {}),
                         "volume_source": indicator_volume_source,
@@ -2319,7 +2319,7 @@ def fetch_candles(  # noqa: C901
             payload["indicator_volume_source"] = indicator_volume_source
         if ti_added_cols:
             payload["indicator_columns"] = list(ti_added_cols)
-            spec_text = whole_numbers(ti_spec)
+            spec_text = without_decimals(ti_spec)
             if spec_text:
                 payload["indicators_spec"] = spec_text
         if ti_spec:

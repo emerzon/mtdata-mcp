@@ -745,7 +745,7 @@ def _prepare_ta_indicator_parameters(
     return func, params, explicit
 
 
-def whole_numbers(text: Optional[str]) -> str:
+def without_decimals(text: Optional[str]) -> str:
     """Write whole numbers in a request or a name without decimals: 20 instead of 20.0."""
     return re.sub(r"(?<![\d.])([+-]?\d+)\.0(?!\d)", r"\1", str(text or "").strip())
 
@@ -753,7 +753,7 @@ def whole_numbers(text: Optional[str]) -> str:
 def shown_column(column: str) -> str:
     """The name of an indicator column in answers: rsi_14 for RSI_14, bbl_20_2 for BBL_20_2.0."""
     name = re.sub(r"^ATRr_", "ATR_", str(column or ""))
-    return whole_numbers(re.sub(r"^MACD([a-z])_", r"MACD_\1_", name)).replace(".", "_").lower()
+    return without_decimals(re.sub(r"^MACD([a-z])_", r"MACD_\1_", name)).replace(".", "_").lower()
 
 
 def _assign_indicator_result(df: pd.DataFrame, output: Any, indicator: str) -> List[str]:
