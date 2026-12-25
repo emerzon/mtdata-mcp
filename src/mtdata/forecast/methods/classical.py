@@ -164,8 +164,8 @@ class ThetaMethod(ClassicalMethod):
         seasonal = m > 1
         if seasonal:
             seasonal_period(m, n, "theta", kwargs.get("timeframe"))
-        # Counted from the last value, because the library finds a steep trend in a price that never moves.
-        level = vals[-1]
+        # Counted from the last value, or season, because the library finds a steep trend in values that never change.
+        level = vals[-m:].mean()
         model = ThetaModel(
             pd.Series(vals - level),
             period=m if seasonal else None,

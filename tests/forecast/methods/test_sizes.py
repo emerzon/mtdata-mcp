@@ -218,6 +218,13 @@ def test_values_below_zero_count_as_zero_and_a_warning_says_so(ask, answers):
     assert changes["forecast"][-1]["value"] == -5
 
 
+def test_a_rounding_error_below_zero_is_no_warning(ask, answers):
+    # A spread that is zero for most of the day gave "23 of 24 values came out below 0".
+    answers([30.0, 0.0, -1e-14])
+    answer = ask(VOLUMES, method="naive", **VOLUME)
+    assert [row["value"] for row in answer["forecast"]] == [30, 0, 0] and "warnings" not in answer
+
+
 @pytest.mark.parametrize("value", [-1.6e8, 8.5e7])
 def test_a_forecast_that_exploded_is_an_error_and_no_zero(ask, answers, value):
     answers([900.0, 500.0, value])

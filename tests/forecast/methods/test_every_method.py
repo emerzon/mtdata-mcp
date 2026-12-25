@@ -45,6 +45,12 @@ def test_a_forecast_stays_near_what_has_happened(forecast, method, bars, horizon
         assert len(path) == horizon and lowest <= path.min() and path.max() <= highest, (name, path)
 
 
+def test_theta_goes_on_with_what_repeats_exactly(forecast):
+    # Such as a spread with fixed hours. Without its season, it never changes, and theta expected 5.3 instead of 2.
+    repeated = hourly(np.tile([1.0, 2.0, 3.0, 4.0], 100))
+    np.testing.assert_allclose(forecast(repeated, "theta", horizon=6, params={"seasonality": 4}), [1, 2, 3, 4, 1, 2])
+
+
 @pytest.mark.parametrize("method", METHODS)
 def test_what_never_moved_stays_where_it_is(forecast, method):
     # theta expected 11.93 after a price of 3.75, and three methods failed.
