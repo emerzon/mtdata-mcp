@@ -157,7 +157,7 @@ def _select(df: pd.DataFrame, spec: Dict[str, Any]) -> Result:
 
 def _approximate(df: pd.DataFrame, spec: Dict[str, Any]) -> Result:
     rows, found = choose_rows(df["__epoch"], _values(df, spec), spec)
-    known = {"time", "__epoch", *_PRICES, *_VOLUMES}
+    known = {"time", "__epoch", "time_epoch", "flags", *_PRICES, *_VOLUMES}
     averages = [
         name for name in df if name not in known
         and pd.api.types.is_numeric_dtype(df[name]) and not pd.api.types.is_bool_dtype(df[name])

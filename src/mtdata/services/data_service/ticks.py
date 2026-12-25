@@ -1160,6 +1160,8 @@ def fetch_ticks(  # noqa: C901
                         ].where(trade_mask, 0.0)
             df_out, simplify_meta = simplify_rows(df_for_simplify, spec)
             df_out["time"] = [_format_tick_time(epoch) for epoch in df_out["__epoch"]]
+            if full_rows:
+                df_out["time_epoch"] = [int(epoch) if float(epoch).is_integer() else epoch for epoch in df_out["__epoch"]]
             rows = df_out[headers].to_numpy(dtype=object).tolist()
             rows = _round_row_price_columns(
                 rows,

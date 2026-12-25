@@ -1,6 +1,7 @@
 """Fewer ticks: the shape of every column, or longer periods."""
 
 import numpy as np
+import pandas as pd
 import pytest
 
 
@@ -43,6 +44,16 @@ def test_merged_ticks_begin_with_the_minute(ticks):
     assert [row["time"] for row in rows[:2]] == ["2026-03-18T11:50:00.000Z", "2026-03-18T11:51:00.000Z"] and len(rows) == 11
     assert sum(row["volume_real"] for row in rows) == 50  # It was the volume of the last tick of a minute, so 0.
     assert answer["simplify"]["bucket_seconds"] == 60
+
+
+@pytest.mark.parametrize("simplify", [{"mode": "resample", "bucket_seconds": 60}, {"mode": "approximate", "points": 9}])
+def test_merged_ticks_have_one_time_and_real_flags(ticks, simplify):
+    """time_epoch was the mean of all merged ticks or that of the last one, and flags such as 2 and 6 became 4.3."""
+    answer = ticks.ticks(limit=600, simplify=simplify, detail="full")
+    for row in answer["data"]:
+        assert row["time_epoch"] == pd.Timestamp(row["time"]).timestamp()
+        assert row["flags"] in (6, 6 | ticks.TICK_FLAG_BUY)
+    assert not {"time_epoch", "flags"} & set(answer["simplify"].get("segment_mean_columns", ()))
 
 
 def test_approximate_ticks_and_modes_for_candles_only(ticks):
