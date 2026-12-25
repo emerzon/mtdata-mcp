@@ -133,4 +133,11 @@ def load_shared_history(
             first_bars.append(times[-needed])
         elif short := [begins[symbol] for symbol in pair if symbol in begins]:
             first_bars.append(max(short))
-    return SharedHistory(bars, failures, min(first_bars, default=min(known_since.values())))
+    if not first_bars:
+        return SharedHistory(bars, failures, min(known_since.values()))
+    since = min(first_bars)
+    for symbol, known in known_since.items():
+        # It had enough bars in common with all others, but two of those needed a longer period.
+        if known > max(since, earliest) and symbol not in begins:
+            load_more(symbol, since=max(since, earliest))
+    return SharedHistory(bars, failures, since)

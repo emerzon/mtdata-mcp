@@ -1,5 +1,7 @@
 """Every two symbols share enough bars, and MetaTrader is asked for no more than that takes."""
 
+from itertools import combinations
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -64,6 +66,16 @@ def test_all_pairs_count_from_the_same_bar_on(terminal):
     assert shared[("COIN", "NEW YORK")] == shared[("NEW YORK", "EURUSD")] == 501
     assert 1_600 < shared[("COIN", "EURUSD")] < 1_900
     assert [symbol for symbol, _bars in terminal.asked] == ["COIN", "NEW YORK", "EURUSD", "COIN", "EURUSD"]
+
+
+def test_every_pair_has_all_the_bars_that_it_shares_since_then():
+    """EURUSD shared enough bars with New York and Frankfurt in 102 days. These two needed 350, so all pairs were said to
+    begin then, but EURUSD was not read again."""
+    for names in combinations(MARKETS, 3):
+        terminal = Terminal()
+        for pair, found in terminal.shared(*names).items():
+            times = [MARKETS[symbol][MARKETS[symbol] >= terminal.history.since] for symbol in pair]
+            assert found == len(np.intersect1d(*times)), (names, pair)
 
 
 def test_markets_that_overlap_for_two_hours_a_day_are_read_much_further_back(terminal):
