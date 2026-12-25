@@ -45,23 +45,23 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `trading/use_cases/` | — | Orchestration layer (place, modify, close, history, query, risk) |
 | `trading/use_cases/keys.py` | — | Idempotency keys: runs a live request once per key |
 | `trading/prepare.py` | — | Every check of a new order and the request for it, the same for preview and live; levels of changed orders |
-| `trading/orders.py` | 374 | Sends new orders and describes what became of them |
+| `trading/orders.py` | 376 | Sends new orders and describes what became of them |
 | `trading/refusals.py` | — | What the broker's return codes mean, and what to do |
 | `trading/outcome.py` | — | Looks for an order whose reply got lost |
 | `trading/protection.py` | — | Finds a new position and makes sure that it has its stop and target |
-| `trading/execution.py` | 546 | Changes positions and pending orders |
+| `trading/execution.py` | 543 | Changes positions and pending orders |
 | `trading/closing.py` | — | Closes positions and cancels orders: which ones, the requests, and what became of them |
 | `trading/book.py` | — | Reads what is open and waiting, and explains what has become of a ticket |
-| `trading/positions.py` | 1163 | Answers of trade_get_open and trade_get_pending, rows of trade_history |
+| `trading/positions.py` | 1140 | Answers of trade_get_open and trade_get_pending, rows of trade_history |
 | `trading/journal.py` | — | trade_journal_analyze: follows positions through their deals and adds up what they brought |
 | `trading/risk.py` | 110 | Risk calculations |
-| `trading/validation.py` | 851 | Input validation |
+| `trading/validation.py` | 825 | Input validation |
 | `trading/gateway.py` | 160 | MT5 trade API wrapper |
-| `trading/account.py` | 1356 | Account info queries |
-| `trading/common.py` | 366 | Shared trading types |
+| `trading/account.py` | 423 | Account info queries |
+| `trading/common.py` | 359 | Shared trading types |
 | `trading/comments.py` | 155 | Order comment encoding |
 | `trading/time.py` | 266 | Trading time helpers |
-| `trading/requests.py` | 974 | Request models |
+| `trading/requests.py` | 970 | Request models |
 | `trading/ideas.py` | — | Preview-only trade-idea composer |
 | `trading/ideas_requests.py` | — | Trade-idea request model |
 
