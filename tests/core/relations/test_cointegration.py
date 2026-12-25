@@ -287,9 +287,10 @@ class TestJohansen:
 
     def test_it_takes_twelve_symbols_at_most(self, market):
         symbols = [f"S{number}" for number in range(13)]
-        market().draw({name: np.exp(_wander(place)) for place, name in enumerate(symbols)}, prices=True)
-        answer = self._ask(*symbols)
-        assert answer["error_code"] == "invalid_input" and "at most 12 symbols, not 13" in answer["error"]
+        market = market().draw({name: np.exp(_wander(place)) for place, name in enumerate(symbols)}, prices=True)
+        for answer in (self._ask(*symbols), self._ask("S0")):
+            assert answer["error_code"] == "invalid_input" and "at most 12 symbols, not 13" in answer["error"]
+        assert market.reads == []  # It loaded all their bars first.
         assert self._ask(*symbols[:12])["success"] is True
 
     @pytest.mark.parametrize("trend, needed", [("n", 11), ("c", 12), ("ct", 12)])

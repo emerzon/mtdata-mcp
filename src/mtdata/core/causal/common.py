@@ -168,6 +168,10 @@ def _choose_symbols(
 def _load_basket(request: RelationRequest, needed: int, gateway: Any) -> Basket:
     """Load the closes of all symbols since a time from which on every two of them share enough bars."""
     names, group, missing = _choose_symbols(request, gateway)
+    if (most := getattr(request, "most_symbols", None)) and len(names) > most:
+        raise Refusal(
+            f"{request.method} takes at most {most} symbols, not {len(names)}. Name fewer, or use another method."
+        )
     if (pairs := len(names) * (len(names) - 1) // 2) > MOST_PAIRS:
         raise Refusal(
             f"{len(names)} symbols make {pairs:,} pairs, and one call compares {MOST_PAIRS:,} at most. Name the "

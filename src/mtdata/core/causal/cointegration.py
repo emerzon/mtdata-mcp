@@ -35,7 +35,6 @@ from mtdata.utils.coercion import round_significant
 from mtdata.utils.statistics import holm_adjusted
 
 _SHORT_PAGE = 10
-_MOST_TOGETHER = 12  # The library has critical values for so many symbols.
 _TREND_TERMS = {
     "n": "", "c": "intercept + ", "ct": "intercept + linear_trend*t + ",
     "ctt": "intercept + linear_trend*t + quadratic_trend*t^2 + ",
@@ -198,10 +197,6 @@ def _times(basket: Basket) -> List[float]:
 
 def _test_together(request: CointegrationTestRequest, basket: Basket) -> Dict[str, Any]:
     symbols, lags = list(basket.closes), request.k_ar_diff
-    if len(symbols) > _MOST_TOGETHER:
-        raise Refusal(
-            f"johansen takes at most {_MOST_TOGETHER} symbols, not {len(symbols)}. Name fewer, or use engle_granger."
-        )
     shared = pd.concat(basket.closes, axis=1, join="inner")
     prices = _transformed(request, shared).dropna()
     # Differences and lags take the first rows. The rest must hold more rows than the test has unknowns.

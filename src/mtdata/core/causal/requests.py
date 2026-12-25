@@ -6,7 +6,7 @@ from typing import Annotated, Any, List, Literal, Optional
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
-from mtdata.analytics.cointegration import FEWEST_BARS
+from mtdata.analytics.cointegration import FEWEST_BARS, MOST_TOGETHER
 from mtdata.analytics.comovement import fewest_samples
 from mtdata.shared.constants import MAX_HISTORY_BARS
 from mtdata.shared.schema import DetailLiteral, SymbolsText, TimeframeLiteral
@@ -164,7 +164,7 @@ class CointegrationTestRequest(BasketRequest):
     )
     method: Literal["engle_granger", "johansen"] = Field(
         "engle_granger",
-        description="engle_granger tests every pair, johansen the whole basket at once, 12 symbols at most.",
+        description=f"engle_granger tests every pair, johansen the whole basket at once, {MOST_TOGETHER} symbols at most.",
     )
     trend: Literal["c", "ct", "ctt", "n"] = Field(
         "c",
@@ -197,3 +197,7 @@ class CointegrationTestRequest(BasketRequest):
             raise ValueError(f"window_bars and min_overlap must be at least {FEWEST_BARS} for engle_granger")
         _enough_bars(self, self.min_overlap, "min_overlap")
         return self
+
+    @property
+    def most_symbols(self) -> Optional[int]:
+        return MOST_TOGETHER if self.method == "johansen" else None

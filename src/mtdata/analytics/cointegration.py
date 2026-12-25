@@ -18,6 +18,7 @@ UNIT_ROOT_LEVEL = 0.01
 # For Engle-Granger. With 25 to 40 bars, 7 to 11% of unrelated pairs were called cointegrated instead of 5%, with 50
 # bars 5%.
 FEWEST_BARS = 50
+MOST_TOGETHER = 12  # The library has critical values for so many symbols in Johansen's test.
 
 
 class CannotBeTested(ValueError):
