@@ -14,6 +14,7 @@ from mtdata.patterns.common import (
     find_swings,
     ohlc_arrays,
 )
+from tests._terminal import HOUR
 from tests.patterns._bars import bars_through
 
 MODES = ("candlestick", "classic", "harmonic", "elliott", "fractal")
@@ -57,6 +58,31 @@ def test_smoothing_leaves_fewer_shapes(hourly, mode):
     )
 
     assert smooth < raw
+
+
+def test_smoothed_candles_have_other_names(hourly):
+    raw, smooth = (
+        {(row["name"], row["end_date"]) for row in hourly.detect(denoise=denoise, detail="full")["patterns"]}
+        for denoise in (None, "ema")
+    )
+
+    assert len(raw & smooth) < len(raw) / 2
+
+
+def test_a_level_breaks_at_the_first_real_close_beyond_it(hourly):
+    answer = hourly.detect(mode="fractal", timeframe="H1", denoise="ema", detail="full", include_completed=True, lookback=600)
+    bars = hourly.bars["EURUSD", hourly.TIMEFRAME_H1]
+    broken = [row for row in answer["patterns"] if row["breakout_date"]]
+
+    def closed_at(date):
+        return hourly.raw(datetime.fromisoformat(date).timestamp()) - HOUR
+
+    assert len(broken) > 20
+    for row in broken:
+        sign = 1 if row["name"] == "resistance" else -1
+        known, broke = closed_at(row["confirmation_date"]), closed_at(row["breakout_date"])
+        beyond = sign * (bars["close"] - row["level_price"]) > 0
+        assert bars["time"][beyond & (bars["time"] > known)][0] == broke
 
 
 def test_a_smoothed_swing_is_the_real_extreme_of_its_leg():
@@ -118,3 +144,9 @@ def test_the_answer_names_the_filter(hourly):
         "Zero-phase smoothing uses later bars, too, so older patterns can change or disappear with every new bar."
     ]
     assert "effective_denoise" not in hourly.detect(denoise="none")
+
+
+def test_a_filter_that_changes_nothing_is_named(hourly):
+    warnings = hourly.detect(denoise={"method": "ema", "params": {"span": 1}})["warnings"]
+
+    assert len(warnings) == 4 and all("returned output identical to input" in warning for warning in warnings)

@@ -30,6 +30,16 @@ def test_bars_that_stay_missing_are_named(market, mode):
     assert "latest H1 bar opened at 2026-12-22T07:00:00Z" in " ".join(answer["warnings"])
 
 
+def test_a_scan_names_the_timeframe_whose_bars_are_missing(market):
+    market = market("2026-12-22 15:30:20", *SCANNED)
+    hourly = "EURUSD", market.TIMEFRAME_H1
+    market.bars[hourly] = market.bars[hourly][:-40]
+    answer = market.detect(mode="all")
+
+    assert answer["data_stale"] is True and answer["stale_warning"].startswith("H1: ")
+    assert len(answer["warnings"]) == 1 and answer["warnings"][0].startswith("H1: MT5 has quotes for EURUSD up to ")
+
+
 def test_a_scan_loads_every_timeframe_once(market):
     """Every timeframe was once loaded twice, so that two sections could describe different bars."""
     market = market("2026-12-22 15:30:20", *SCANNED)
@@ -127,6 +137,12 @@ def test_only_closed_bars_are_searched(market, mode):
     assert market.detect(mode=mode, timeframe="H1")["last_bar"] == "2026-12-22T14:00Z"
     for end, last in (("2026-12-15T12:30Z", "2026-12-15T11:00Z"), ("2026-12-15T13:00Z", "2026-12-15T12:00Z")):
         assert market.detect(mode=mode, timeframe="H1", end=end)["last_bar"] == last
+
+
+def test_a_symbol_may_be_written_as_in_the_newspaper(market):
+    answer = market("2026-12-22 15:30:20", ("H1", 60)).detect(symbol="EUR/USD")
+
+    assert (answer["symbol"], answer["symbol_input"]) == ("EURUSD", "EUR/USD")
 
 
 @pytest.mark.parametrize("mode", MODES)

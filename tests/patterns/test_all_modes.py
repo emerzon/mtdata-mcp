@@ -91,6 +91,14 @@ def test_a_summary_counts_and_lists_no_rows(ask, frames, mode):
     assert alone["n_patterns"] == next(row for row in scan["timeframes"] if row["timeframe"] == "H1")[mode] > 0
 
 
+def test_a_scan_can_add_the_closes_of_every_timeframe(ask, frames):
+    series = ask(frames, mode="all", include_series=True)["series_by_timeframe"]
+
+    assert {name: own["series_close"] for name, own in series.items()} == {
+        name: frame["close"].tolist() for name, frame in frames.items()
+    }
+
+
 def test_one_timeframe_can_be_chosen(ask, frames):
     answer = ask(frames, mode="all", timeframe="H4")
 

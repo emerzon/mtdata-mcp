@@ -195,7 +195,10 @@ def test_the_engines_together_answer_in_the_same_table(ask, monkeypatch):
     )
     monkeypatch.setattr(patterns_engines, "_load_stock_pattern_utils", lambda _: (library, None))
     answer = ask({"H1": frame}, mode="classic", ensemble=True)
+    library.find_double_top = lambda *_: {"pattern": "DTOP", "start": first, "end": first}
+    recent = ask({"H1": frame}, mode="classic", engine="stock_pattern", lookback=50, include_completed=True)
 
+    assert [row["name"] for row in recent["patterns"]] == ["Ascending Triangle"]
     assert answer["engine"] == "ensemble"
     assert [(row["name"], row["trigger_price"], row["source_engines"]) for row in answer["patterns"]] == [
         ("Double Top", 100.0, ["native", "stock_pattern"]), ("Ascending Triangle", None, ["stock_pattern"]),
