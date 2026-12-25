@@ -426,7 +426,9 @@ def test_a_price_that_is_none_is_refused_once(broker, change, texts):
     ({"expiration": "gibberish"}, "invalid_pending_expiration"), ({"expiration": 0}, "invalid_pending_expiration"),
 ])
 def test_a_request_that_makes_no_sense_changes_nothing(broker, request_, code):
+    ticket = position(broker)
     for dry_run in (True, False):
-        answer = modify(position(broker), dry_run=dry_run, **request_)
-        assert (answer["success"], answer["error_code"]) == (False, code)
+        answer = modify(ticket, dry_run=dry_run, **request_)
+        assert (answer["success"], answer["error_code"], answer["ticket"]) == (False, code, ticket)
+        assert not {"no_action", "validation", "validation_passed"} & answer.keys()
     assert not broker.sent

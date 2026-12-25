@@ -16,42 +16,6 @@ from mtdata.utils.mt5 import ORDER_NOT_SENT
 logger = logging.getLogger("mtdata.core.trading.use_cases")
 
 
-def _invalid_pending_expiration_payload(
-    exc: Exception,
-    *,
-    dry_run: bool,
-) -> Dict[str, Any]:
-    error_code = str(
-        getattr(exc, "error_code", "invalid_pending_expiration")
-    )
-    payload: Dict[str, Any] = {
-        "success": False,
-        "error": str(exc),
-        "error_code": error_code,
-    }
-    context = getattr(exc, "context", None)
-    if isinstance(context, dict):
-        payload["expiration_context"] = dict(context)
-    if dry_run:
-        payload.update(
-            {
-                "dry_run": True,
-                "no_action": True,
-                "would_send_order": False,
-                "preview_ok": False,
-                "validation_passed": False,
-                "blockers": [error_code],
-                "validation": {
-                    "local_requirements_passed": False,
-                    "live_submission_eligible": False,
-                    "blockers": [error_code],
-                    "broker_validation_performed": False,
-                },
-            }
-        )
-    return payload
-
-
 def _linearized_account_currency_notional(
     *,
     volume: float,

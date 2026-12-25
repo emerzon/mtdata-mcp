@@ -11,7 +11,6 @@ from mtdata.core.trading.idempotency import TradeIdempotencyStoreProtocol
 from mtdata.core.trading.requests import TradeModifyRequest
 from mtdata.core.trading.use_cases.common import (
     _attach_live_guardrail_status,
-    _invalid_pending_expiration_payload,
     logger,
     mark_preview_or_live,
 )
@@ -169,10 +168,13 @@ def _modify(
         _, expiration_specified = normalize_pending_expiration(request.expiration)
     except (TypeError, ValueError) as ex:
         return _finish(
-            _invalid_pending_expiration_payload(
-                ex,
-                dry_run=bool(request.dry_run),
-            )
+            {
+                "success": False,
+                "error_code": "invalid_pending_expiration",
+                "error": str(ex),
+                "expiration_context": getattr(ex, "context", None),
+                "ticket": request.ticket,
+            }
         )
 
     if (

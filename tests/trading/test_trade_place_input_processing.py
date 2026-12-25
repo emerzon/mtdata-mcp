@@ -238,7 +238,7 @@ def test_trade_modify_rejects_invalid_expiration_before_order_lookup(
 
     assert out["success"] is False
     assert out["error_code"] == "invalid_pending_expiration"
-    assert out["preview_ok"] is False
-    assert out["validation"]["live_submission_eligible"] is False
+    assert (out["preview_ok"], out["would_send_order"]) == (False, False)
+    assert out["blockers"] == ["invalid_pending_expiration"]
     mock_pending.assert_not_called()
     mock_position.assert_not_called()
