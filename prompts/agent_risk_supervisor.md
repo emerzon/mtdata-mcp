@@ -165,10 +165,10 @@ A proxy hedge is exceptional. Require every item below:
 3. Run `correlation_matrix` on source and candidate log returns over both 250
    and 500 bars (`window_bars`) on the hedge decision timeframe. Absolute
    correlation must be at least 0.80 in both windows with the same sign.
-4. Run `cross_correlation` for the pair. Its bootstrap confidence interval must
-   not cross zero, its sign must agree, and absolute best lag must be no more
-   than one bar. Causal-discovery output is not required and cannot replace
-   these tests.
+4. Run `cross_correlation` for the pair. `best_lag` must be -1, 0 or 1. The
+   interval of that lag, from `ci_familywise_low` to `ci_familywise_high` in
+   `zero_lag` or `best_nonzero`, must not contain zero, and its sign must agree.
+   Causal-discovery output is not required and cannot replace these tests.
 5. Fetch aligned raw candles and estimate return volatility for both symbols.
    Calculate return beta as:
 

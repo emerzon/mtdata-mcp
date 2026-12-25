@@ -85,7 +85,9 @@ def _values(name: str, node: dict[str, Any], definitions: dict[str, Any]) -> Ite
 def test_request_models_accept_what_their_schemas_allow():
     """Every value alone, and every pair of parameters. A new rule or default in one place only shows up here."""
     # A schema cannot compare two numbers.
-    relations = ("spacing must be greater", "fast_period must be less", "oversold must be less")
+    relations = (
+        "spacing must be greater", "fast_period must be less", "oversold must be less", "a window_bars of at least",
+    )
     choose, count, refused = random.Random(1), 0, []
     for tool, schema in SCHEMAS.items():
         model = request_model_of(inspect.unwrap(get_tool_functions()[tool]))

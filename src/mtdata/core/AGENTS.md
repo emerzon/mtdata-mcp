@@ -18,7 +18,7 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `patterns.py` | 134 | Pattern detection tools |
 | `regime/` | — | `regime_detect`: `api.py` (the tool, and which bars it reads), `settings.py` (what each method may be told, default histories), `answers.py` (what each method says). The measures are in `analytics/market_state.py`, `volatility_phases.py` and `volatility_changes.py` |
 | `temporal.py` | 483 | Compares hours, sessions, weekdays and months. The statistics are in `analytics/time_groups.py` |
-| `causal/` | — | Causal analysis tools (discover, correlation, cross, cointegration) |
+| `causal/` | — | Relations between symbols: one file for each tool, `requests.py`, and in `common.py` what all four do: choose the symbols, load their bars since a common start, and say what is missing. The statistics are in `analytics/comovement.py` and `analytics/cointegration.py`, the bars come through `analytics/shared_history.py` |
 | `calendar.py` | — | Provider-agnostic economic/earnings calendar |
 | `equity_profile.py` | — | US-issuer dossier |
 | `screener.py` | — | Equity screener |

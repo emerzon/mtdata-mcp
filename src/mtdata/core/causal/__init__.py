@@ -1,4 +1,4 @@
-"""Predictive lead/lag discovery tools."""
+"""Tools for relations between markets: which move together, which move first, and whose prices return to each other."""
 
 from __future__ import annotations
 

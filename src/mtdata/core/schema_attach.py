@@ -9,6 +9,7 @@ import copy
 import logging
 from typing import Any, Callable, Dict, Iterable
 
+from ..analytics.cointegration import FEWEST_BARS as FEWEST_COINTEGRATION_BARS
 from ..forecast.barrier_constants import BARRIER_MONTE_CARLO_METHODS
 from ..forecast.requests import VOLATILITY_METHODS
 from ..shared.schema import (
@@ -734,8 +735,8 @@ def _patch_cointegration_schema(schema: Dict[str, Any]) -> None:
             },
             "then": {
                 "properties": {
-                    "window_bars": {"minimum": 20},
-                    "min_overlap": {"minimum": 20},
+                    "window_bars": {"minimum": FEWEST_COINTEGRATION_BARS},
+                    "min_overlap": {"minimum": FEWEST_COINTEGRATION_BARS},
                 }
             },
         },

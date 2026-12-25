@@ -47,7 +47,7 @@ CALLS = {
     "cointegration_test": THREE,
     "confluence_levels": ONE,
     "correlation_matrix": THREE,
-    "cross_correlation": {"symbols": "XRPUSD,ETHUSD", "bootstrap_samples": 50},
+    "cross_correlation": {"symbols": "XRPUSD,ETHUSD"},
     "data_fetch_candles": {**ONE, "limit": 4, "indicators": "rsi(14),macd,bbands"},
     "data_fetch_candles:summary": {**ONE, "limit": 50, "detail": "summary"},
     "data_fetch_ticks": {**ONE, "limit": 5},
@@ -135,7 +135,6 @@ NOT_CALLED = {
 }
 # The compact text has at most 3,000 characters, but these answers have more to say.
 LONGEST = {
-    "cointegration_test": 4_500,
     "patterns_detect:all": 4_500,
     "strategy_backtest": 3_300,
     "tools_list": 9_500,

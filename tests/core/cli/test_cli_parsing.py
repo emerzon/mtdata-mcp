@@ -1269,7 +1269,6 @@ class TestResolveParamKwargs:
             ("options_chain", "limit", "option contracts"),
             ("volume_profile_levels", "lookback", "Bars of the timeframe to cover"),
             ("forecast_generate", "lookback", "1,000 bars"),
-            ("cointegration_test", "limit", "compact/summary output uses 10"),
             ("outliers_detect", "limit", "anomalous bars"),
             ("temporal_analyze", "limit", "does not change the window"),
             ("temporal_analyze", "session_calendar", "auto chooses by the symbol"),
@@ -1644,9 +1643,8 @@ class TestResolveParamKwargs:
 
     def test_non_forecast_method_help_does_not_mention_forecast_browser(self):
         param = {"name": "method", "type": str, "required": False, "default": None}
-        kwargs, _ = _resolve_param_kwargs(param, None, cmd_name="correlation_matrix")
+        kwargs, _ = _resolve_param_kwargs(param, None, cmd_name="regime_detect")
 
-        assert kwargs["help"] == "Correlation coefficient: pearson or spearman."
         assert "forecast_list_methods" not in kwargs["help"]
 
     @pytest.mark.parametrize(
@@ -1747,35 +1745,10 @@ class TestResolveParamKwargs:
         assert expected in kwargs["help"]
 
     def test_common_analysis_params_have_specific_help(self):
-        transform_kwargs, _ = _resolve_param_kwargs(
-            {"name": "transform", "type": str, "required": False, "default": None},
-            None,
-            cmd_name="correlation_matrix",
-        )
         min_regime_kwargs, _ = _resolve_param_kwargs(
             {"name": "min_regime_bars", "type": int, "required": False, "default": None},
             None,
             cmd_name="regime_detect",
-        )
-        correlation_limit_kwargs, _ = _resolve_param_kwargs(
-            {"name": "limit", "type": int, "required": False, "default": None},
-            None,
-            cmd_name="correlation_matrix",
-        )
-        correlation_window_kwargs, _ = _resolve_param_kwargs(
-            {"name": "window_bars", "type": int, "required": False, "default": 500},
-            None,
-            cmd_name="correlation_matrix",
-        )
-        causal_limit_kwargs, _ = _resolve_param_kwargs(
-            {"name": "limit", "type": int, "required": False, "default": None},
-            None,
-            cmd_name="causal_discover_signals",
-        )
-        causal_window_kwargs, _ = _resolve_param_kwargs(
-            {"name": "window_bars", "type": int, "required": False, "default": 500},
-            None,
-            cmd_name="causal_discover_signals",
         )
         regime_lookback_kwargs, _ = _resolve_param_kwargs(
             {"name": "lookback", "type": int, "required": False, "default": None},
@@ -1783,14 +1756,8 @@ class TestResolveParamKwargs:
             cmd_name="regime_detect",
         )
 
-        assert "Price transform" in transform_kwargs["help"]
-        assert transform_kwargs["help"] != "transform parameter"
         assert "Bars that a new phase must last before it counts" in min_regime_kwargs["help"]
         assert min_regime_kwargs["help"] != "min_regime_bars parameter"
-        assert "Max correlation pair rows" in correlation_limit_kwargs["help"]
-        assert "Historical bars per symbol" in correlation_window_kwargs["help"]
-        assert causal_limit_kwargs["help"] == "Max causal link rows to return."
-        assert "Historical bars per symbol" in causal_window_kwargs["help"]
         assert "500 from H1 to H4" in regime_lookback_kwargs["help"]
 
     def test_stationarity_trend_help_describes_adf_deterministic_term(self):
@@ -1812,16 +1779,14 @@ class TestResolveParamKwargs:
             "correlation_matrix",
         ],
     )
-    def test_pairwise_symbol_help_describes_comma_separated_symbols(self, cmd_name):
-        kwargs, _ = _resolve_param_kwargs(
-            {"name": "symbols", "type": str, "required": False, "default": None},
-            None,
-            cmd_name=cmd_name,
-        )
+    def test_pairwise_help_describes_symbols_and_what_the_window_means(self, cmd_name):
+        page = " ".join(run(cmd_name, "--help").out.split())
 
-        assert "MT5 symbols, as a list or separated by commas" in kwargs["help"]
-        assert "Spaces work like commas" in kwargs["help"]
-        assert "Optional with --group" in kwargs["help"]
+        assert "MT5 symbols, as a list or separated by commas" in page
+        assert "Spaces work like commas" in page
+        assert "Leave it out if you give a group" in page
+        assert "Bars that every two symbols share at least" in page
+        assert "Most rows of one page" in page
 
     @pytest.mark.parametrize(
         ("cmd_name", "required"),

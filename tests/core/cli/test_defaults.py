@@ -23,7 +23,11 @@ NEEDED = {
     "task_id": "x", "model_id": "a/b/c", "spot": "100", "strike": "100", "maturity_days": "10",
 }
 # A tool that needs one of several options, or another value under the same name.
-ALSO = {"strategy_validate": ("--strategy", "ema_cross"), "trade_stress_test": ("--shock-pct", "-1")}
+ALSO = {
+    "strategy_validate": ("--strategy", "ema_cross"), "trade_stress_test": ("--shock-pct", "-1"),
+    "causal_discover_signals": ("--symbols", "EURUSD,GBPUSD"), "cointegration_test": ("--symbols", "EURUSD,GBPUSD"),
+    "correlation_matrix": ("--symbols", "EURUSD,GBPUSD"),
+}
 OTHER = {("options_barrier_price", "barrier"): "110"}
 
 

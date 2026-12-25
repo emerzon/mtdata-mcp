@@ -115,14 +115,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("forecast_models_delete", "confirm_model_id"): (
         "Exact full model ID required with --dry-run false for permanent deletion."
     ),
-    ("correlation_matrix", "method"): "Correlation coefficient: pearson or spearman.",
-    ("correlation_matrix", "transform"): (
-        "Price transform: log_return, pct, diff, level, or log_level."
-    ),
-    ("cross_correlation", "method"): "Correlation coefficient: pearson or spearman.",
-    ("cross_correlation", "transform"): (
-        "Price transform: log_return, pct, diff, level, or log_level."
-    ),
     ("stationarity_test", "tests"): (
         "Comma-separated stationarity tests: adf, kpss, pp."
     ),
@@ -409,10 +401,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("seasonality_detect", "max_period"): (
         "Longest cycle to look for, as a period in bars. By default all that fit --min-cycles times into the bars."
     ),
-    ("causal_discover_signals", "symbols"): (
-        "MT5 symbols, as a list or separated by commas (e.g. EURUSD,GBPUSD); one symbol "
-        "auto-expands to its MT5 group. Optional with --group."
-    ),
     ("trade_execution_quality", "side"): "Only purchases (buy) or only sales (sell), whatever they opened or closed.",
     ("trade_history", "side"): (
         "For deals, buy/sell filters fill_side and long/short filters "
@@ -531,33 +519,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("market_snapshot", "detail"): (
         "Field verbosity inside selected sections; full does not add sections. "
         "Use --sections=all for every snapshot module."
-    ),
-    ("causal_discover_signals", "limit"): "Max causal link rows to return.",
-    ("causal_discover_signals", "window_bars"): (
-        "Historical bars per symbol used for causal tests."
-    ),
-    ("cointegration_test", "symbols"): (
-        "MT5 symbols, as a list or separated by commas (e.g. EURUSD,GBPUSD); one symbol auto-expands "
-        "to its MT5 group. Optional with --group. Pair order is ignored: each unordered pair uses the "
-        "alphabetically first symbol as the Engle-Granger dependent (orientation_policy=canonical_symbol_order)."
-    ),
-    ("cointegration_test", "limit"): (
-        "Max ranked pair rows to return. Omitted compact/summary output uses 10; "
-        "omitted full/standard output is unbounded."
-    ),
-    ("cointegration_test", "window_bars"): (
-        "Historical bars per symbol used for the cointegration test window."
-    ),
-    ("correlation_matrix", "limit"): "Max correlation pair rows to return.",
-    ("correlation_matrix", "window_bars"): (
-        "Historical bars per symbol used for the correlation window."
-    ),
-    ("correlation_matrix", "symbols"): (
-        "MT5 symbols, as a list or separated by commas (e.g. EURUSD,GBPUSD); one symbol auto-expands "
-        "to its MT5 group. Optional with --group."
-    ),
-    ("cross_correlation", "symbols"): (
-        "MT5 symbols, as a list or separated by commas (e.g. EURUSD,GBPUSD)."
     ),
     ("market_scan", "symbols"): (
         "MT5 symbols to scan, as a list or separated by commas. Optional with --group."
@@ -827,18 +788,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Rarely needed, and only with timeframe: [{\"type\":\"candle_close\",\"buffer_seconds\":5}] reads the finished "
         "bar five seconds after its end instead of one."
     ),
-    ("causal_discover_signals", "allow_partial"): (
-        "Keep symbols with usable history and report excluded symbols; false "
-        "fails the analysis when any requested symbol is unusable."
-    ),
-    ("cointegration_test", "k_ar_diff"): (
-        "Number of lagged differences in the Johansen test; ignored by the "
-        "Engle-Granger method."
-    ),
-    ("cointegration_test", "allow_partial"): (
-        "Keep symbols with usable aligned history and report exclusions; false "
-        "fails when any requested symbol is unusable."
-    ),
     ("confluence_levels", "volume_profile_max_m1_bars"): (
         "Maximum M1 bars used by the volume-profile component; limits work for "
         "large confluence windows."
@@ -850,16 +799,6 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("pivot_compute_points", "as_of"): (
         "Alias for end. Historical cutoff for the last completed source bar; "
         "do not pass both aliases."
-    ),
-    ("correlation_matrix", "allow_partial"): (
-        "Keep symbols with sufficient aligned observations and report exclusions; "
-        "false fails when any requested symbol is unusable."
-    ),
-    ("cross_correlation", "window_bars"): (
-        "Historical bars per symbol used for the lagged cross-correlation window."
-    ),
-    ("cross_correlation", "bootstrap_samples"): (
-        "Bootstrap resample count used to estimate cross-correlation uncertainty."
     ),
     ("denoise_list_methods", "causality"): (
         "Filter methods by causal real-time support or zero-phase offline support."

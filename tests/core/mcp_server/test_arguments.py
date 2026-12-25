@@ -55,6 +55,8 @@ def test_a_former_name_does_not_close_the_winners_too(terminal):
     ("trade_get_open", {"__cli_raw": True}, "Unknown argument: __cli_raw."),
     # Request models explain the names that they had before.
     ("trade_place", {**ORDER, "require_sl_tp": False}, "require_sl_tp (is now called require_stop_loss, and nothing was sent."),
+    ("cross_correlation", {"symbols": "XRPUSD,ETHUSD", "bootstrap_samples": 50, "seed": 1}, "bootstrap_samples (was removed. The int"),
+    ("causal_discover_signals", {"symbols": "XRPUSD,ETHUSD", "normalize": True}, "normalize (was removed. It never changed a result"),
 ])
 def test_the_message_says_what_to_write_instead(name, arguments, advice):
     assert advice in refused(name, **arguments)
@@ -183,7 +185,7 @@ def test_every_advice_names_an_argument_that_some_tool_has():
 
 @pytest.mark.parametrize("tool, more", [
     ("cointegration_test", {}), ("correlation_matrix", {}), ("causal_discover_signals", {}), ("market_scan", {}),
-    ("market_radar", {}), ("market_relative_strength", {}), ("cross_correlation", {"bootstrap_samples": 50}),
+    ("market_radar", {}), ("market_relative_strength", {}), ("cross_correlation", {}),
     ("wait_event", {"max_wait_seconds": 0.1, "watch_for": [{"type": "price_touch_level", "level": 1e-9}], "json": True}),
 ])
 def test_symbols_are_a_list_or_separated_by_commas(monkeypatch, tool, more):

@@ -79,7 +79,9 @@ _PYDANTIC_CONSTRAINT_KEYWORDS = frozenset(
 # simplified.
 _LEVEL_SCORE_PARAMETERS = frozenset({"volume_weighting", "reaction_bars", "adx_period", "decay_half_life_bars"})
 _SIMPLIFIED_PARAMETERS: Mapping[str, tuple[frozenset[str], frozenset[str]]] = {
+    "causal_discover_signals": (frozenset({"normalize"}), frozenset()),
     "confluence_levels": (_LEVEL_SCORE_PARAMETERS, frozenset()),
+    "cross_correlation": (frozenset({"bootstrap_samples", "seed"}), frozenset()),
     "support_resistance_levels": (_LEVEL_SCORE_PARAMETERS, frozenset()),
     "volume_profile_levels": (frozenset({"reference_price"}), frozenset()),
     "denoise_list_methods": (frozenset({"no_extras"}), frozenset({"core_only"})),

@@ -60,13 +60,14 @@ def ranked(values: np.ndarray) -> np.ndarray:
     return rankdata(values, axis=0, nan_policy="omit")
 
 
-def correlate(pair: Pair, *, ranks: bool, confidence: float) -> Optional[Dict[str, Any]]:
-    """The correlation in the same bar. If a few moves over gaps hold much of the variance, also that without them."""
+def correlate(pair: Pair, *, ranks: bool, confidence: float) -> Dict[str, Any]:
+    """The correlation in the same bar. If a few moves over gaps hold much of the variance, also that without them.
+
+    Both columns have to change.
+    """
     known = np.isfinite(pair.values).all(axis=1)
     values = pair.values[known]
     found = correlation_test(*(ranked(values) if ranks else values).T, confidence)
-    if found is None:
-        return None
     row: Dict[str, Any] = {"correlation": found.value, "low": found.low, "high": found.high, "samples": len(values)}
     over_gap = pair.moves and pair.spans[known] > 1
     if ranks or not np.any(over_gap):
@@ -140,12 +141,13 @@ def beside_own_past(grid: np.ndarray, cause: int, lag: int, *, only_this: bool =
         return 1.0, 0
     past = add_constant(rows[:, 1:], prepend=False, has_constant="add")
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore")  # Columns that repeat each other are found below.
+        warnings.simplefilter("ignore")  # What they are about is checked below.
         fit = OLS(rows[:, 0], past).fit(cov_type="HC3", use_t=True)
-        p_value = float(fit.f_test(np.eye(causes.shape[1], past.shape[1])).pvalue)
-    # Of two equal markets, nobody can tell which one says something about the next move.
-    tells = math.isfinite(p_value) and fit.model.rank == past.shape[1]
-    return p_value if tells else 1.0, len(rows)
+        # Of two equal markets, nobody can tell which one says something about the next move. And if a price moved only once,
+        # the regression explains what followed perfectly, whatever it was.
+        if fit.model.rank < past.shape[1] or fit.get_influence().hat_matrix_diag.max() > 1 - 1e-9:
+            return 1.0, len(rows)
+        return float(fit.f_test(np.eye(causes.shape[1], past.shape[1])).pvalue), len(rows)
 
 
 class PredictiveLink(NamedTuple):

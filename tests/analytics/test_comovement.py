@@ -111,5 +111,14 @@ def test_the_cause_counts_only_for_what_the_past_of_the_effect_does_not_say():
     assert beside_own_past(grid, 0, 1, only_this=True)[0] > 0.05
 
 
+@pytest.mark.parametrize("bar", [5, 100, 298])
+def test_a_price_that_moved_only_once_predicts_nothing(bar):
+    """The regression explains what followed perfectly, whatever it was. It claimed links with p=1e-67, or failed."""
+    grid = np.random.default_rng(6).normal(size=(300, 2))
+    grid[:, 0] = 0.0
+    grid[bar, 0] = 3.0
+    assert [beside_own_past(grid, cause, lag)[0] for cause in (0, 1) for lag in (1, 2)] == [1.0] * 4
+
+
 def test_ranks_keep_unknown_moves_unknown():
     assert ranked(np.array([[3.0], [np.nan], [1.0], [500.0]]))[:, 0] == pytest.approx([2, np.nan, 1, 3], nan_ok=True)

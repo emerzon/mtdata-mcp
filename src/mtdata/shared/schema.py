@@ -266,8 +266,6 @@ PARAM_HINTS = {
     "include_incomplete": "Include the latest forming candle; defaults to false. Compact candle responses expose forming_candle_status=skipped and an inclusion hint when a forming bar is omitted; full detail also includes forming-candle counts and booleans.",
     "method": "Method/algorithm for this tool.",
     "adapter": "Optional forecast adapter-family filter, such as statsforecast or sktime.",
-    "transform": "Preprocessing transform applied before analysis, such as log_return, pct, diff, level, or log_level depending on the tool.",
-    "min_overlap": "Minimum overlapping transformed samples required for each pair before a pairwise statistic is calculated.",
     "library": "Forecast library/group (e.g. native, statsforecast, sktime).",
     "horizon": (
         "Forecast horizon in bars, counted from the open of the current forming bar unless as_of or a historical range "

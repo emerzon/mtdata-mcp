@@ -104,8 +104,8 @@ SCHEMA_CONTRACT_CASES = [
     (
         "cointegration-engle-minimum",
         "cointegration_test",
-        {"group": "Forex", "window_bars": 20, "min_overlap": 20},
-        {"group": "Forex", "window_bars": 19, "min_overlap": 20},
+        {"group": "Forex", "window_bars": 50, "min_overlap": 50},
+        {"group": "Forex", "window_bars": 49, "min_overlap": 50},
     ),
     (
         "cointegration-johansen-minimum",

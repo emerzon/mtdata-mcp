@@ -6,6 +6,7 @@ import pytest
 
 from mtdata.analytics.shared_history import load_shared_history
 from mtdata.shared.constants import MAX_HISTORY_BARS
+from mtdata.utils.mt5 import MT5ConnectionError
 
 HOUR, DAY = 3_600, 86_400
 NOW = 1_797_984_000  # 2026-12-23 00:00 UTC, a Wednesday
@@ -128,6 +129,16 @@ def test_no_symbol_is_asked_for_more_than_a_request_may_load():
 
     load_shared_history(["BUSY", "QUIET"], 50_000, load, seconds=60)
     assert max(asked) <= MAX_HISTORY_BARS
+
+
+def test_a_lost_connection_is_not_taken_for_a_short_history(terminal):
+    def load(symbol, count=None, since=None):
+        if since is not None:
+            raise MT5ConnectionError("Failed to connect to MetaTrader5.")
+        return terminal.load(symbol, count)
+
+    with pytest.raises(MT5ConnectionError):
+        load_shared_history(["COIN", "NEW YORK"], 501, load, seconds=HOUR)
 
 
 def test_a_symbol_without_bars_is_named_and_a_failed_second_request_costs_nothing(terminal):

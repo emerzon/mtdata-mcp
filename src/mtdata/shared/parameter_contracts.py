@@ -9,10 +9,7 @@ PARAMETER_HELP: Final[dict[str, str]] = {
         "with explicit symbol selectors when supported."
     ),
     "timeframe": "MT5 timeframe (e.g. H1/M30/D1).",
-    "max_lag": "Maximum lag in bars for lagged statistical tests.",
     "significance": "p-value threshold for statistical significance.",
-    "normalize": "Normalize input price series before analysis.",
-    "trend": "Cointegration trend term to include in the test model.",
     "rsi_length": "RSI lookback period in bars.",
     "sma_period": "Simple moving-average lookback period in bars.",
     "min_price_change_pct": "Minimum price-change filter in percent.",
