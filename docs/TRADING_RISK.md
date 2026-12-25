@@ -316,6 +316,9 @@ a 20% fall in USDJPY therefore costs a long position 25% of its value. If the
 calculator gives no answer, published tick values are used instead, and a position
 is left out only when it has no usable tick value either.
 
+A shock for a symbol without an open position changes nothing. A warning names it, and says
+whether your broker knows the symbol at all, because a typing error would hide a loss.
+
 ---
 
 ## Caveats

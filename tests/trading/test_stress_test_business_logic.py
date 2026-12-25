@@ -8,6 +8,13 @@ from pydantic import ValidationError
 
 from mtdata.core.trading.requests import TradeStressTestRequest
 from mtdata.core.trading.use_cases import run_trade_stress_test
+from tests.trading._broker import BUY
+
+
+def stress(shocks):
+    from mtdata.core.trading import trade_stress_test
+
+    return trade_stress_test(request=TradeStressTestRequest(shocks=shocks), __cli_raw=True)
 
 
 class _Gateway:
@@ -414,3 +421,22 @@ def test_trade_stress_test_freshness_only_covers_evaluated_positions():
     assert result["marks_evaluated"] == 1
     assert [item["symbol"] for item in result["unusable_marks"]] == ["EURUSD"]
     assert "mark_freshness" not in result
+
+
+def test_a_shock_without_a_position_is_named(broker):
+    """A typing error once made the loss of the scenario too small without a word."""
+    broker.add("GBPUSD", price=1.3).add("XLMUSD", price=0.2)
+    for symbol in ("EURUSD", "XLMUSD"):
+        broker.open(BUY, 0.1, broker.symbols[symbol].price, symbol=symbol)
+    answer = stress({"EURUSD": -5, "XLMUS": -10, "GBPUSD": -1, "*": 0})
+    assert (answer["success"], answer["positions_matched"]) == (True, 2)
+    warnings = {warning["symbol"]: warning for warning in answer["warnings"]}
+    assert warnings.keys() == {"XLMUS", "GBPUSD"}
+    assert warnings["XLMUS"]["message"].startswith("The broker does not know XLMUS, so its shock changes nothing.")
+    assert "XLMUSD" in warnings["XLMUS"]["message"]
+    assert warnings["GBPUSD"]["message"] == "There is no open position in GBPUSD, so its shock changes nothing."
+    assert {warning["code"] for warning in warnings.values()} == {"shock_without_position"}
+    assert "partial_failure" not in answer
+
+    assert "XLMUS" in str(stress({"XLMUS": -10}))
+    assert "warnings" not in stress({"EURUSD": -5, "XLMUSD": -1})

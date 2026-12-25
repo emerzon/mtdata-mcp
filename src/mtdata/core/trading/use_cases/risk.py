@@ -57,7 +57,12 @@ from mtdata.shared.execution_logging import (
 from mtdata.shared.market_units import account_currency_notional, price_delta_ticks
 from mtdata.utils.barriers import normalize_trade_direction
 from mtdata.utils.coercion import exact_integer, round_significant
-from mtdata.utils.mt5 import MT5ConnectionError, money_digits
+from mtdata.utils.mt5 import (
+    MT5ConnectionError,
+    _symbol_suggestion_suffix,
+    money_digits,
+    resolve_broker_symbol_name,
+)
 from mtdata.utils.quote import positive_quote_value, resolve_quote_tick, tick_value
 from mtdata.utils.time import bar_close_epoch, format_epoch_utc
 
@@ -2053,6 +2058,23 @@ def _price_shock_impact(
     return gain * applied * volume, applied, role
 
 
+def _unused_shocks(shocks: Dict[str, float], positions: List[Any], gateway: Any) -> List[Dict[str, Any]]:
+    """Name shocks for symbols without a position. With a typing error, a loss would be missing without a word."""
+    held = {str(getattr(position, "symbol", "") or "").strip().upper() for position in positions}
+    warnings = []
+    for symbol in sorted(shocks.keys() - held - {"*"}) if held else ():
+        try:
+            known = gateway.symbol_info(resolve_broker_symbol_name(symbol, gateway=gateway)) is not None
+        except Exception:
+            known = True
+        warnings.append({"code": "shock_without_position", "symbol": symbol, "message": (
+            f"There is no open position in {symbol}, so its shock changes nothing." if known else
+            f"The broker does not know {symbol}, so its shock changes nothing."
+            f"{_symbol_suggestion_suffix(symbol, gateway=gateway)}"
+        )})
+    return warnings
+
+
 def run_trade_stress_test(
     request: TradeStressTestRequest,
     *,
@@ -2227,10 +2249,9 @@ def run_trade_stress_test(
                 ),
             }
         )
-    if warnings_out:
+    result.update({"partial_failure": True, "completeness": False} if warnings_out else {})
+    if warnings_out := warnings_out + _unused_shocks(request.shocks, positions, gateway):
         result["warnings"] = warnings_out
-        result["partial_failure"] = True
-        result["completeness"] = False
     result.update(
         _position_mark_freshness(
             gateway,
