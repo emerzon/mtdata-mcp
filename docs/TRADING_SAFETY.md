@@ -675,9 +675,9 @@ it, and in `trade_ready` whether you could open something now. If not,
 `trading_disabled` (by the kill switch). `allowed_direction` is what the broker allows
 for this symbol: `both`, `long`, `short`, `close_only`, or `none`. `max_volume` is
 the largest order that your settings allow, if they set a limit. `state` sums up what
-you have in the symbol: `flat`, `open_position`, `pending_only`, or `mixed`. A position
-or order without a stop shows `sl: null`. "Ready" says nothing about the risk of a
-trade; `trade_risk_analyze` does.
+you have in the symbol: `flat`, `open_position`, `pending_only`, `mixed`, or `unknown` if
+MetaTrader does not hand out the positions or orders. A position or order without a stop
+shows `sl: null`. "Ready" says nothing about the risk of a trade; `trade_risk_analyze` does.
 
 Compact execution-quality results keep metrics,
 coverage gaps, low-sample warnings, and other exceptions, but omit static unit
