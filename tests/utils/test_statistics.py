@@ -7,6 +7,7 @@ import pytest
 from scipy import stats
 
 from mtdata.utils.statistics import (
+    correlation_test,
     holm_adjusted,
     mean_confidence_interval,
     positive_mean_p_value,
@@ -56,3 +57,74 @@ def test_p_values_rise_with_the_number_of_tests():
     assert holm_adjusted([0.04]) == [0.04]
     assert holm_adjusted([]) == []
     assert math.isclose(max(holm_adjusted([0.9] * 5)), 1.0)
+
+
+def _moves(rng, count, correlation):
+    """Moves of two markets with fat tails, whose volatility comes in waves that they share."""
+    shared, own = rng.standard_t(5, (count + 50, 1)), rng.standard_t(5, (count + 50, 2))
+    shocks = (np.sqrt(correlation) * shared + np.sqrt(1 - correlation) * own) * np.sqrt(3 / 5)
+    moves, variance = np.zeros_like(shocks), 1.0
+    for at, shock in enumerate(shocks):
+        moves[at] = np.sqrt(variance) * shock
+        variance = 0.02 + 0.9 * variance + 0.08 * np.mean(moves[at] ** 2)
+    return moves[50:].T
+
+
+@pytest.mark.parametrize("count", [31, 500])
+@pytest.mark.parametrize("true", [0.0, 0.8])
+def test_the_interval_of_a_correlation_covers_the_true_one_if_volatility_changes(count, true):
+    """Resampling blocks of bars missed it in up to 21% of cases with 31 samples, and Fisher's formula in 24% with 500."""
+    rng = np.random.default_rng(3)
+    found = [correlation_test(*_moves(rng, count, true)) for _ in range(400)]
+    assert np.mean([low <= true <= high for _value, low, high, _p in found]) == pytest.approx(0.95, abs=0.03)
+    assert all(low < value < high for value, low, high, _p in found)
+
+
+def test_the_strictest_of_many_intervals_is_wide_enough():
+    """The 28 pairs of eight unrelated markets had a wrong interval in a third of all calls instead of 5%."""
+    rng, wrong = np.random.default_rng(4), 0
+    for _ in range(150):
+        markets = np.concatenate([_moves(rng, 300, 0.0) for _ in range(4)])
+        wrong += any(
+            correlation_test(markets[i], markets[j], 1 - 0.05 / 28).p_value < 0.05 / 28 for i in range(8) for j in range(i)
+        )
+    assert wrong / 150 < 0.1
+
+
+def test_interval_and_p_value_agree_and_the_value_is_that_of_pearson_or_spearman():
+    x, y = np.random.default_rng(5).normal(size=(2, 200))
+    y += 0.2 * x
+    for confidence in (0.9, 0.99, 0.9999):
+        _value, low, high, p_value = correlation_test(x, y, confidence)
+        assert (low > 0 or high < 0) == (p_value < 1 - confidence)
+    assert correlation_test(x, y).value == pytest.approx(stats.pearsonr(x, y).statistic)
+    assert correlation_test(stats.rankdata(x), stats.rankdata(y)).value == pytest.approx(stats.spearmanr(x, y).statistic)
+
+
+def test_a_copy_has_a_correlation_of_one_without_doubt():
+    x = np.random.default_rng(6).normal(size=100)
+    assert correlation_test(x, 3e-7 * x + 5) == (1.0, 1.0, 1.0, 0.0)
+    assert correlation_test(x, -x) == (-1.0, -1.0, -1.0, 0.0)
+
+
+def test_one_shared_jump_proves_nothing():
+    """Its correlation is 1 or nearly 1, whatever the markets do otherwise."""
+    x, y = np.zeros((2, 100))
+    x[50] = y[50] = 1.0
+    assert correlation_test(x, y)[1:] == (-1.0, 1.0, 1.0)
+    calm = np.random.default_rng(7).normal(0, 1e-3, (2, 100))
+    value, low, high, p_value = correlation_test(x + calm[0], y + calm[1])
+    assert value > 0.999 and low < -0.999 and high > 0.999 and p_value > 0.9
+
+
+@pytest.mark.parametrize("x, y", [([1.1] * 7, range(7)), (range(7), [0.0] * 7), ([1.0, 2.0], [2.0, 1.0])])
+def test_a_price_that_never_moves_has_no_correlation(x, y):
+    assert correlation_test(np.array(x, float), np.array(y, float)) is None
+
+
+@pytest.mark.parametrize("count", [3, 4, 5, 8])
+def test_a_few_samples_never_give_a_narrow_interval_by_luck(count):
+    rng = np.random.default_rng(8)
+    found = [correlation_test(*rng.normal(size=(2, count))) for _ in range(500)]
+    assert np.mean([low <= 0 <= high for _value, low, high, _p in found]) >= 0.94
+    assert correlation_test(np.array([1, -1, 0.5, -0.5]), np.array([0.5, -0.5, 1, -1]))[1:] == (-1.0, 1.0, 1.0)
