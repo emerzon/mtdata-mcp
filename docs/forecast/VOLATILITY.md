@@ -208,10 +208,11 @@ Every return between neighbouring bars counts, including the jump over a night, 
 weekend or a missing bar. Such jumps are part of the risk, so they are not left out.
 
 Extreme moves count only in part. They may be a stock split that the broker has not removed
-from its history, or a wrong price, and would otherwise raise forecasts for months. The
-limit is about nine times the usual size of bars after a similar pause. Inside a session
-it is 17 times, because news can move prices that much. If an extreme move would have made
-this forecast at least a quarter higher, `warnings` names the move and its time.
+from its history, or a wrong price, and would otherwise raise forecasts for months. A bar
+that contains a night or a weekend, as every D1 bar does, counts with at most about nine
+times its usual size. Inside a session, the limit is 17 times, because news can move prices
+that much. If an extreme move would have made this forecast at least a quarter higher,
+`warnings` names the move and its time.
 
 ### The time of day
 
@@ -345,8 +346,9 @@ the period, the operation and a SHA-256 fingerprint. For denoised prices it hold
 fingerprint of the originals and one of the smoothed values.
 
 With the time-of-day adjustment, every loaded bar is part of the evidence, because the
-usual size of each hour is learned from all of them. Without it, only the bars behind
-the estimate are listed: `window + 1` bars for a window of returns, for example.
+usual size of each hour is learned from all of them. The same is true after an extreme
+move. Otherwise, only the bars behind the estimate are listed: `window + 1` bars for a
+window of returns, for example.
 
 Each fingerprint covers a sorted, compact JSON header, a newline, and the numbers as
 little-endian 64-bit floats in row order. The header holds the version, the shape, the
