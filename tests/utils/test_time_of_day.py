@@ -92,6 +92,40 @@ def test_the_first_weekend_leans_on_the_nights():
     assert 3 < first < 7
 
 
+def _forex(first, last):
+    """Hourly bars of a pair in winter, from Sunday to Friday at 22:00 UTC. It rests on 25 December and 1 January."""
+    times = np.arange(*(datetime.fromisoformat(text).timestamp() for text in (first, last)), HOUR)
+    days = pd.to_datetime(times + 2 * HOUR, unit="s")
+    return times[(days.dayofweek < 5) & ~days.strftime("%m-%d").isin(["12-25", "01-01"])]
+
+
+@pytest.mark.parametrize(("now", "first"), [
+    pytest.param("2026-12-24T22:00Z", 10.0, id="Christmas on a Friday"),
+    pytest.param("2025-12-24T22:00Z", 9.0, id="Christmas on a Thursday"),  # Only weekends tell what a pause does here.
+    pytest.param("2026-12-18T22:00Z", 10.0, id="an ordinary weekend"),
+    pytest.param("2026-12-17T22:00Z", 1.0, id="an ordinary night"),
+])
+def test_the_first_bar_after_a_holiday_contains_its_gap(monkeypatch, now, first):
+    """Last week had no holiday, so the first bar after Christmas once counted like any other hour."""
+    monkeypatch.setattr(mt5_config, "server_tz_name", NEW_YORK_PLUS_7)
+    times = _forex(f"{now[:4]}-11-03T00:00Z", now)
+    expected = _expected(times, _sizes(times), 5)
+    assert expected[0] == pytest.approx(first, rel=0.25)
+    np.testing.assert_allclose(expected[1:], 1, rtol=0.1)
+
+
+def test_a_week_after_a_holiday_the_night_is_a_night_again():
+    """The bar after a holiday stood for the one a week later, which then seemed to follow a weekend."""
+    monday = _bars(8, _stock, until=7 * WEEK + DAY)
+    monday = monday[(monday - MONDAY) // DAY != 6 * 7]
+    assert _expected(monday, _sizes(monday))[0] == pytest.approx(2, rel=0.25)
+
+
+def test_coins_know_no_holiday():
+    times = np.arange(*(datetime.fromisoformat(text).timestamp() for text in ("2026-11-03T00:00Z", "2026-12-24T22:00Z")), HOUR)
+    np.testing.assert_allclose(_expected(times, np.ones(len(times) - 1), 5), 1, rtol=0.01)
+
+
 THURSDAY = 11 * WEEK + 3 * DAY
 
 

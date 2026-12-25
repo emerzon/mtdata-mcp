@@ -68,6 +68,19 @@ def test_the_holding_period_contains_the_weekend(broker, now, timeframe, horizon
     assert "warnings" not in answer
 
 
+@pytest.mark.parametrize(("timeframe", "said"), [
+    ("H1", "1 H1 bar, 3d 1h until 2026-12-27T23:00Z"), ("D1", "1 D1 bar, 4d 0h until 2026-12-28T22:00Z"),
+])
+def test_the_holding_period_contains_christmas(broker, timeframe, said):
+    """It ended in the middle of the night, although the figures contained the price gap after the holiday."""
+    broker.now = utc("2026-12-24 22:10")
+    broker.add("EURUSD", price=1.1, last_quote="2026-12-24 21:59")
+    broker.open(0, 0.1, 1.1)
+    add_prices(broker, "EURUSD", timeframe, "2024-01-01 00:00", "2026-12-24 22:00", forex_hours)
+    answer = value_at_risk(timeframe=timeframe, lookback=600)
+    assert answer["summary"]["holding_period"] == said
+
+
 def test_a_holiday_last_week_does_not_move_the_end(broker):
     """On the Monday after one, the next hour of a US stock seemed to end on Friday."""
     broker.now = utc("2026-12-14 21:05")  # Five minutes after the close in New York.

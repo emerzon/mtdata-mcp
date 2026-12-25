@@ -23,9 +23,9 @@ from ..utils.time import bar_close_epoch, format_epoch_utc
 from ..utils.time_of_day import (
     bar_slots,
     broker_clock,
-    full_week,
     slot_profile,
     slots_ahead,
+    week_ahead,
 )
 
 MAX_LOOKBACK = 20_000
@@ -140,13 +140,13 @@ def holding_period(
     """How long the next shared bars are likely to last, and what to know about them.
 
     They open at the same times as the bars that followed the same moment last week, so a night or weekend can be a part
-    of them. With less than a week of history, trading is assumed to go on.
+    of them, and one that begins with a holiday, too. With less than a week of history, trading is assumed to go on.
     """
     starts, ends = (returns.index.get_level_values(level).to_numpy(dtype=float) for level in ("start", "end"))
     clock, seconds = broker_clock(ends), TIMEFRAME_SECONDS[timeframe]  # On the clock, no session moves twice a year.
     last, now = ends[-1], clock[-1]
     begins = closes = bar_close_epoch(last, timeframe)
-    week = full_week(ends, last + 1) if seconds < _WEEK else None
+    week = week_ahead(ends, seconds) if seconds < _WEEK else None
     busy = {symbol for symbol, bars in histories.items() if float(bars["time"].iloc[-1]) > last + _DAY}
     if week is None:
         for _ in range(horizon):
@@ -265,7 +265,7 @@ def filter_history(
     values = returns.to_numpy(dtype=float)
     starts, times = (returns.index.get_level_values(level).to_numpy() for level in ("start", "end"))
     slots = bar_slots(starts, times, seconds)
-    coming = slots_ahead(slots, times, horizon)
+    coming = slots_ahead(slots, times, horizon, seconds)
     if coming is None:
         # Too little history to know the sessions, so assume that trading continues.
         opens = times[-1] + seconds * np.arange(horizon + 1)
