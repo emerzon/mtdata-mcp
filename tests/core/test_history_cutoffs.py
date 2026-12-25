@@ -8,27 +8,13 @@ import pytest
 
 from mtdata.core import diagnostics
 from mtdata.core.causal import common
-from mtdata.utils.bar_completion import (
-    _drop_incomplete_tail,
-    _drop_incomplete_tail_frame,
-)
+from mtdata.utils.bar_completion import _drop_incomplete_tail_frame
 
 
-@pytest.mark.parametrize("kind", ["list", "array", "frame"])
-def test_all_unfinished_tail_bars_are_removed(kind):
-    rows = [{"time": value, "close": 1.0} for value in [0.0, 60.0, 120.0, 180.0]]
-    if kind == "frame":
-        result, trimmed = _drop_incomplete_tail_frame(
-            pd.DataFrame(rows), "M1", current_time_epoch=150.0
-        )
-        assert trimmed
-        times = result["time"].tolist()
-    else:
-        if kind == "array":
-            rows = np.array([(r["time"], r["close"]) for r in rows], dtype=[("time", float), ("close", float)])
-        result = _drop_incomplete_tail(rows, "M1", current_time_epoch=150.0)
-        times = [r["time"] for r in result]
-    assert times == [0.0, 60.0]
+def test_all_unfinished_tail_bars_are_removed():
+    rows = pd.DataFrame({"time": [0.0, 60.0, 120.0, 180.0], "close": 1.0})
+    result, trimmed = _drop_incomplete_tail_frame(rows, "M1", current_time_epoch=150.0)
+    assert trimmed and result["time"].tolist() == [0.0, 60.0]
 
 
 @pytest.mark.parametrize("include", [False, True])

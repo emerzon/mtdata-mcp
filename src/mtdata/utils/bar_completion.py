@@ -59,26 +59,6 @@ def _is_last_bar_forming(
             return False
 
 
-def _drop_incomplete_tail(
-    rates: Any,
-    timeframe: str,
-    *,
-    current_time_epoch: float | None = None,
-) -> Any:
-    """Remove every unfinished tail bar from chronologically ordered rates."""
-    while (
-        rates is not None
-        and len(rates) > 0
-        and _is_last_bar_forming(
-            rates,
-            timeframe,
-            current_time_epoch=current_time_epoch,
-        )
-    ):
-        rates = rates[:-1]
-    return rates
-
-
 def _drop_incomplete_tail_frame(
     frame: Any,
     timeframe: str,
