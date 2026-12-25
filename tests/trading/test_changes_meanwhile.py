@@ -232,3 +232,16 @@ def test_an_order_that_is_triggered_right_after_the_change_is_shown_as_it_is_now
     answer = modify(ticket, **change)
     assert (answer["success"], answer["verification_status"], answer["order_type"]) == (True, "verified", "BUY_LIMIT"), answer
     assert answer.items() >= shown.items() and "order_triggered" in codes(answer) and "changed_by_others" not in codes(answer)
+
+
+def test_a_change_is_reported_although_the_terminal_cannot_value_its_stop(broker, monkeypatch):
+    """The stop was moved, but the answer was that nobody knows the outcome: a mere figure had failed."""
+    def gone(*_args):
+        raise ConnectionError("the terminal went away")
+
+    ticket = position(broker)
+    broker.on_send = lambda _request: monkeypatch.setattr(broker, "order_calc_profit", gone)
+    monkeypatch.setattr(broker, "_valued", lambda row: row)
+    answer = modify(ticket, stop_loss=1.097)
+    assert (answer["success"], answer["new_stop_loss"]) == (True, 1.097), answer
+    assert broker.book == [("BUY", 0.1, 1.097, 1.12)] and "result_at_stop" not in answer

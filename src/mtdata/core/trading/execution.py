@@ -403,10 +403,12 @@ def _result_at_stop(mt5: Any, change: _Change, values: Dict[str, Any]) -> Option
     """What a position brings at its stop, from its opening price on, without swap and commission."""
     if change.kind != "positions" or values["stop_loss"] is None:
         return None
-    return broker_pnl(
-        mt5, change.row.symbol, change.plan.info, side=change.side, volume=change.volume, opened=change.row.price_open,
-        closed=values["stop_loss"],
-    )
+    with suppress(Exception):  # The change may be out. A figure that MT5 cannot give must not hide what became of it.
+        return broker_pnl(
+            mt5, change.row.symbol, change.plan.info, side=change.side, volume=change.volume, opened=change.row.price_open,
+            closed=values["stop_loss"],
+        )
+    return None
 
 
 def _account(mt5: Any) -> Any:
