@@ -110,6 +110,15 @@ def test_the_last_returns_are_judged_together():
     assert np.mean(together.state == state) > 0.9 > np.mean(alone.state == state)
 
 
+@pytest.mark.parametrize("seed", [0, 1, 3])
+def test_rare_phases_are_seen_as_well(seed):
+    """If the usual share of a kind counted anew for each return, only 22 to 58% of the volatile ones would be found."""
+    sizes = np.tile(np.repeat([1e-3, 3e-3], [180, 20]), 5)
+    found = phases.mixture(np.random.default_rng(seed).normal(0, sizes), 2, 8).state == 1
+    assert np.mean(found[sizes > 1e-3]) > 0.8
+    assert np.mean(found[sizes == 1e-3]) < 0.05
+
+
 @pytest.mark.parametrize("bars", [12, 20])
 def test_clustering_says_if_there_are_too_few_windows(bars):
     with pytest.raises(ValueError, match=f"Only {max(0, bars - 19)} windows of 20 bars have features, too few for 2 clusters"):
