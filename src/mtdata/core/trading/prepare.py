@@ -731,8 +731,8 @@ def _check_guardrails(
     mt5: Any, plan: OrderPlan, account: Any, entry: Optional[float], deviation: int, dry_run: bool,
 ) -> None:
     config = _guardrail_snapshot(trade_guardrails_config)
-    if config.unknown_settings:
-        plan.warn("unknown_guardrail_setting", " ".join(config.unknown_settings))
+    if config.wrong_names:
+        plan.warn("wrong_setting_name", " ".join(config.wrong_names))
     if not config.is_enabled():
         plan.shown["guardrails_preview"] = preview_trade_guardrails(config, symbol=plan.symbol, volume=plan.volume)
         return

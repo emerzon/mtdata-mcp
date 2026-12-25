@@ -82,7 +82,8 @@ def test_a_closed_market_is_named_with_the_reason(broker, detail, now, status, r
 
 @pytest.mark.parametrize("settings, blocker", [
     ({"BLOCKED_SYMBOLS": "EURUSD"}, "symbol_blocked"), ({"ALLOWED_SYMBOLS": "USDJPY"}, "symbol_blocked"),
-    ({"MAX_VOLUME_BY_SYMBOL": "USDJPY:1"}, "symbol_blocked"), ({}, "trading_disabled"),
+    ({"MAX_VOLUME_BY_SYMBOL": "USDJPY:1"}, "symbol_blocked"), ({"MAX_VOLUME": "0"}, "symbol_blocked"),
+    ({"MAX_VOLUME_BY_SYMBOL": "EURUSD:0"}, "symbol_blocked"), ({}, "trading_disabled"),
 ])
 @pytest.mark.parametrize("exempt", ["false", "true"])
 def test_settings_that_stop_every_order_stop_the_session_too(broker, limits, monkeypatch, settings, blocker, exempt):

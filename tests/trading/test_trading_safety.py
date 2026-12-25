@@ -108,25 +108,6 @@ def test_empty_policy_returns_none():
     assert _evaluate_safety_policy(policy, volume=100.0, side="BUY") is None
 
 
-# ---------------------------------------------------------------------------
-# max_volume
-# ---------------------------------------------------------------------------
-
-def test_max_volume_blocks():
-    policy = TradeLimits(safety_max_volume=1.0)
-    result = _evaluate_safety_policy(policy, volume=2.0)
-    assert result is not None
-    assert "exceeds" in result["violations"][0].lower()
-
-
-def test_max_volume_allows():
-    policy = TradeLimits(safety_max_volume=5.0)
-    assert _evaluate_safety_policy(policy, volume=4.5) is None
-
-
-def test_max_volume_boundary():
-    policy = TradeLimits(safety_max_volume=1.0)
-    assert _evaluate_safety_policy(policy, volume=1.0) is None
 
 
 # ---------------------------------------------------------------------------
@@ -237,12 +218,10 @@ def test_reduce_only_allows_volume_within_net_position():
 # ---------------------------------------------------------------------------
 
 def test_multiple_violations():
-    policy = TradeLimits(safety_max_volume=0.5, safety_require_stop_loss=True, safety_max_deviation=5)
-    result = _evaluate_safety_policy(
-        policy, volume=2.0, stop_loss=None, deviation=20,
-    )
+    policy = TradeLimits(safety_require_stop_loss=True, safety_max_deviation=5)
+    result = _evaluate_safety_policy(policy, stop_loss=None, deviation=20)
     assert result is not None
-    assert len(result["violations"]) == 3
+    assert len(result["violations"]) == 2
 
 
 def test_error_key_present():

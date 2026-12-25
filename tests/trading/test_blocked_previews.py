@@ -19,7 +19,6 @@ def terminal(monkeypatch):
 
 
 def limit_trading(monkeypatch, **settings):
-    monkeypatch.setenv("MTDATA_TRADE_GUARDRAILS_ENABLED", "1")
     for name, value in settings.items():
         monkeypatch.setenv(f"MTDATA_TRADE_{name}", value)
     trade_guardrails_config.reload_from_env()

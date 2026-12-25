@@ -353,15 +353,6 @@ def _evaluate_safety_policy(
     """
     violations: List[str] = []
 
-    if limits.safety_max_volume is not None and volume is not None:
-        try:
-            if math.isfinite(volume) and volume > limits.safety_max_volume:
-                violations.append(
-                    f"Volume {volume} exceeds safety limit of {limits.safety_max_volume}."
-                )
-        except (TypeError, ValueError):
-            pass
-
     if limits.safety_require_stop_loss and not reduces:
         if stop_loss is None or not math.isfinite(stop_loss) or stop_loss <= 0:
             violations.append("Safety policy requires a stop-loss on every order.")
@@ -566,9 +557,9 @@ def resolve_volume_guardrail(
             "reason": f"Symbol {symbol} is not in the configured allowlist.",
         }
 
-    caps: List[tuple[str, float]] = []
+    caps: List[float] = []
     if config.max_volume is not None:
-        caps.append(("symbol_policy", float(config.max_volume)))
+        caps.append(float(config.max_volume))
     if config.max_volume_by_symbol:
         symbol_limit = config.max_volume_by_symbol.get(normalized_symbol)
         if symbol_limit is None:
@@ -582,9 +573,7 @@ def resolve_volume_guardrail(
                     "max_volume_by_symbol allowlist."
                 ),
             }
-        caps.append(("symbol_policy", float(symbol_limit)))
-    if config.safety_max_volume is not None:
-        caps.append(("safety_policy", float(config.safety_max_volume)))
+        caps.append(float(symbol_limit))
 
     if not caps:
         return {
@@ -595,17 +584,12 @@ def resolve_volume_guardrail(
             "reason": None,
         }
 
-    binding_rule, max_volume = min(caps, key=lambda item: item[1])
     return {
         "active": True,
-        "blocked": False,
-        "max_volume": max_volume,
-        "binding_rule": binding_rule,
-        "reason": (
-            f"Configured max volume for {symbol} is {max_volume}."
-            if binding_rule == "symbol_policy"
-            else f"Configured safety max volume is {max_volume}."
-        ),
+        "blocked": not min(caps),  # Zero allows nothing.
+        "max_volume": min(caps),
+        "binding_rule": "symbol_policy",
+        "reason": f"Configured max volume for {symbol} is {min(caps)}.",
     }
 
 
@@ -1267,10 +1251,7 @@ def preview_trade_guardrails(
             "enabled": False,
             "blocked": False,
             "checks_not_performed": [],
-            "message": (
-                "MTDATA_TRADE_GUARDRAILS_ENABLED is on, but no limit is set, so nothing is limited."
-                if config is not None and config.guardrails_enabled else "No limits are set."
-            ),
+            "message": "No limits are set.",
         }
     ignored_for_demo = config.trading_enabled and _guardrails_ignored_for_demo(config, account_info=account_info)
     evaluation_config = config.model_copy(update={"guardrails_ignore_on_demo": False}) if ignored_for_demo else config

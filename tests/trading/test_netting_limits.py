@@ -56,7 +56,7 @@ def test_all_other_orders_are_checked(netting, limits, losing, setting, order):
 
 @pytest.mark.parametrize("setting, rule", [
     ({"MAX_VOLUME": "0.1"}, "symbol_policy"), ({"BLOCKED_SYMBOLS": "EURUSD"}, "symbol_policy"),
-    ({"SAFETY_MAX_VOLUME": "0.1"}, "safety_policy"),
+    ({"SAFETY_MAX_VOLUME": "0.1"}, "symbol_policy"),
 ])
 def test_rules_for_symbols_and_volumes_count_for_every_order(netting, limits, setting, rule):
     netting.open(BUY, 2.0, sl=1.085)

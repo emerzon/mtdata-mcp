@@ -240,7 +240,7 @@ def test_load_environment_logs_reload_failures(monkeypatch, caplog):
     monkeypatch.setattr(
         cfg,
         "trade_guardrails_config",
-        SimpleNamespace(reload_from_env=lambda: None, unknown_settings=[]),
+        SimpleNamespace(reload_from_env=lambda: None, wrong_names=[]),
     )
     monkeypatch.setattr(
         cfg,
@@ -286,7 +286,7 @@ def test_load_environment_activates_guardrail_kill_switch_on_reload_failure(monk
                 RuntimeError("invalid guardrail policy")
             ),
             activate_fail_closed=fail_closed_calls.append,
-            unknown_settings=[],
+            wrong_names=[],
         ),
     )
     monkeypatch.setattr(

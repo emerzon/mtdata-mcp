@@ -59,7 +59,7 @@ def test_a_program_does_not_start_with_a_wrong_account_or_clock(env_file, monkey
 
 
 @pytest.mark.parametrize("line", [
-    "MTDATA_TRADE_MAX_VOLUME=0,5", "MTDATA_TRADE_GUARDRAILS_ENABLED=maybe", "MTDATA_TRADING_ENABLED=",
+    "MTDATA_TRADE_MAX_VOLUME=0,5", "MTDATA_TRADE_SAFETY_REDUCE_ONLY=maybe", "MTDATA_TRADING_ENABLED=",
     # A negative minimum of the margin level switched the rule off.
     "MTDATA_TRADE_MIN_MARGIN_LEVEL_PCT=-200", "MTDATA_TRADE_MAX_FLOATING_LOSS=-0.01", "MTDATA_TRADE_SAFETY_MAX_DEVIATION=-1",
 ])
@@ -97,17 +97,17 @@ def test_a_line_that_cannot_be_read_does_not_matter_if_the_process_has_the_value
 def test_a_misspelled_limit_is_pointed_out_and_does_not_count(env_file, monkeypatch, caplog):
     """The preview said that guardrails were on and had nothing against 50 lots without a stop."""
     connect(monkeypatch, _mt5_stub)
-    env_file("MTDATA_TRADE_GUARDRAILS_ENABLED=1\nMTDATA_TRADE_MAX_RISK_PCT_EQUITY=1\nMTDATA_TRADE_LOTS 0.5\n")
+    env_file("MTDATA_TRADE_MAX_RISK_PCT_EQUITY=1\nMTDATA_TRADE_LOTS 0.5\n")
 
     preview = json_answer("trade_place", **ORDER, detail="full")
     live = json_answer("trade_place", **ORDER, dry_run=False, comment="a")
     account = json_answer("trade_account_info")
 
     assert (preview["guardrails_enabled"], preview["guardrails_preview"]["enabled"]) == (False, False)
-    assert "is on, but no limit is set" in preview["guardrails_preview"]["message"]
+    assert preview["guardrails_preview"]["message"] == "No limits are set."
     assert live["guardrails_enabled"] is False and account["guardrail_rules"] == []
     for answer in (preview, live, account):
-        (said,) = [row["message"] for row in answer["warnings"] if row["code"] == "unknown_guardrail_setting"]
+        (said,) = [row["message"] for row in answer["warnings"] if row["code"] == "wrong_setting_name"]
         assert "MTDATA_TRADE_MAX_RISK_PCT_EQUITY is no setting of mtdata, so it limits nothing." in said
         assert "Did you mean MTDATA_TRADE_MAX_RISK_PCT_OF_EQUITY?" in said and "MTDATA_TRADE_LOTS is no setting" in said
     assert "guardrails_not_configured" in [row["code"] for row in live["warnings"]]
@@ -116,17 +116,17 @@ def test_a_misspelled_limit_is_pointed_out_and_does_not_count(env_file, monkeypa
 
 def test_the_limits_that_count_are_named(env_file, monkeypatch):
     connect(monkeypatch, _mt5_stub)
-    env_file("MTDATA_TRADE_MAX_VOLUME=0\nMTDATA_TRADE_SAFETY_REDUCE_ONLY=0\nMTDATA_TRADE_SAFETY_MAX_VOLUME=2\n"
+    env_file("MTDATA_TRADE_MAX_VOLUME=0\nMTDATA_TRADE_SAFETY_REDUCE_ONLY=0\nMTDATA_TRADE_SAFETY_MAX_DEVIATION=2\n"
              "MTDATA_TRADE_MAX_FLOATING_LOSS=500\nMTDATA_TRADE_IDEMPOTENCY_TTL_SECONDS=60")
 
-    rules = ["max_volume", "safety_max_volume", "max_floating_loss"]
+    rules = ["max_volume", "safety_max_deviation", "max_floating_loss"]
     answer = json_answer("trade_account_info")
     assert answer["guardrail_rules"] == rules and "warnings" not in answer
     assert json_answer("trade_place", **ORDER, detail="full")["guardrails_preview"]["rules"] == rules
 
 
 @pytest.mark.parametrize("name", [
-    "MTDATA_TRADE_GUARDRAILS_ENABLED", "MTDATA_TRADE_GUARDRAILS_IGNORE_ON_DEMO", "MTDATA_TRADE_SAFETY_REDUCE_ONLY",
+    "MTDATA_TRADE_GUARDRAILS_IGNORE_ON_DEMO", "MTDATA_TRADE_SAFETY_REDUCE_ONLY",
     "MTDATA_TRADE_SAFETY_REQUIRE_STOP_LOSS", "MTDATA_TRADE_MAX_VOLUME", "MT5_LOGIN", "MT5_TIME_OFFSET_MINUTES",
 ])
 def test_a_blank_setting_counts_as_not_set(env_file, name):
@@ -140,14 +140,14 @@ def test_a_blank_setting_counts_as_not_set(env_file, name):
 def test_a_blank_process_variable_does_not_hide_the_settings_file(env_file, monkeypatch):
     """Clients pass a blank text for what a user leaves out of a form. The limits and the account in the file got lost."""
     values = {
-        "MTDATA_TRADE_GUARDRAILS_ENABLED": "1", "MTDATA_TRADE_MAX_VOLUME": "0.5",
+        "MTDATA_TRADE_SAFETY_REDUCE_ONLY": "1", "MTDATA_TRADE_MAX_VOLUME": "0.5",
         "MT5_LOGIN": "123", "MT5_PASSWORD": "secret", "MT5_SERVER": "Demo",
     }
     for name in values:
         monkeypatch.setenv(name, "")
     env_file("\n".join(f"{name}={value}" for name, value in values.items()))
 
-    assert (trade_guardrails_config.guardrails_enabled, trade_guardrails_config.max_volume) == (True, 0.5)
+    assert (trade_guardrails_config.safety_reduce_only, trade_guardrails_config.max_volume) == (True, 0.5)
     assert mt5_config.credential_state() == "complete"
 
 
@@ -160,7 +160,7 @@ def test_a_blank_switch_for_trading_blocks_orders_whatever_the_file_says(env_fil
 
 
 @pytest.mark.parametrize("variables", [
-    {"MTDATA_TRADE_GUARDRAILS_ENABLED": ""}, {"MTDATA_TRADE_MAX_VOLUME": "0,5"}, {"MT5_LOGIN": "x"},
+    {"MTDATA_TRADE_SAFETY_REDUCE_ONLY": ""}, {"MTDATA_TRADE_MAX_VOLUME": "0,5"}, {"MT5_LOGIN": "x"},
 ])
 def test_a_wrong_process_variable_does_not_stop_the_import(variables):
     code = (

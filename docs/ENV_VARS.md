@@ -255,14 +255,12 @@ Optional pre-trade controls that can block `trade_place` and risk-increasing pen
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `MTDATA_TRADE_GUARDRAILS_ENABLED` | `false` | Not needed: every limit below counts as soon as it is set. The switch alone limits nothing, and previews say so. |
 | `MTDATA_TRADE_GUARDRAILS_IGNORE_ON_DEMO` | `false` | When `true`, configured guardrails are skipped for demo accounts. Leave unset so demo rehearsals use the same caps as live. This modifies guardrail behavior but does not activate guardrails by itself. |
 | `MTDATA_TRADING_ENABLED` | `true` | Set to `0` / `false` to block all new trade placements via mtdata. A blank value blocks them, too. |
 | `MTDATA_TRADE_ALLOWED_SYMBOLS` | — | Comma-separated allowlist of tradable symbols, e.g. `EURUSD,BTCUSD,XAUUSD`. When set, symbols outside the list are blocked. |
 | `MTDATA_TRADE_BLOCKED_SYMBOLS` | — | Comma-separated blocklist of symbols that mtdata must refuse. Write them as your broker does: `US500` does not block `US500.cash`. `trade_account_info` names those that your broker does not list. |
-| `MTDATA_TRADE_MAX_VOLUME` | — | Global max order volume cap. |
+| `MTDATA_TRADE_MAX_VOLUME` | — | Global max order volume cap. Its old name, `MTDATA_TRADE_SAFETY_MAX_VOLUME`, still counts. |
 | `MTDATA_TRADE_MAX_VOLUME_BY_SYMBOL` | — | Per-symbol max volume map. Format: `SYMBOL:VALUE,SYMBOL=VALUE`, e.g. `EURUSD:0.50,BTCUSD=0.03`. |
-| `MTDATA_TRADE_SAFETY_MAX_VOLUME` | — | Optional max-volume cap applied through the safety-policy layer. Usually `MTDATA_TRADE_MAX_VOLUME` is easier to reason about. |
 | `MTDATA_TRADE_SAFETY_REQUIRE_STOP_LOSS` | `false` | Require a stop-loss for guarded orders. Recommended when wallet-risk caps are enabled. |
 | `MTDATA_TRADE_SAFETY_MAX_DEVIATION` | — | Maximum allowed MT5 deviation/slippage value in points. Orders without `--deviation` ask for no more than this. |
 | `MTDATA_TRADE_SAFETY_REDUCE_ONLY` | `false` | Only allow orders that make a position smaller. Pending orders count together with those that wait already. |
@@ -283,7 +281,7 @@ Notes:
 - Wallet-risk guardrails reserve risk from open positions, existing pending
   orders, and the candidate order. They fail closed when any of those records
   lacks a quantifiable stop-loss or valid broker tick metadata.
-- Leave any variable unset to disable only that rule. A limit of `0` allows nothing.
+- Each limit counts as soon as it is set; there is no switch for all of them. A limit of `0` allows nothing.
 - [Orders on accounts with one position per symbol](TRADING_SAFETY.md#account-guardrails): what only reduces a position passes the limits on the risk of the account.
 - `trade_modify` guardrails apply only to pending-order changes and position SL changes that increase risk; `trade_close` minds no limit. Risk-increasing modifications still apply symbol allowlist, blocklist, and per-symbol volume-map rules.
 

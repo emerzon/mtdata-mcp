@@ -20,7 +20,6 @@ def limits():
 
     with pytest.MonkeyPatch.context() as environment:
         def _set(**settings):
-            environment.setenv("MTDATA_TRADE_GUARDRAILS_ENABLED", "1")
             for name, value in settings.items():
                 environment.setenv(f"MTDATA_TRADE_{name}", value)
             trade_guardrails_config.reload_from_env()

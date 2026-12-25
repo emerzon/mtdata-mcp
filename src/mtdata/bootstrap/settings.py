@@ -16,7 +16,7 @@ from ..shared.trade_limits import (
     TRADE_SETTING,
     TRADE_SETTINGS,
     TradeLimits,
-    describe_unknown_setting,
+    describe_wrong_name,
     read_trade_limits,
 )
 from .env import (
@@ -327,8 +327,8 @@ def load_environment(*, force: bool = False) -> bool:
                 if name in TRADE_SETTINGS:
                     guardrails_obj.activate_fail_closed(f"The line {line!r} in {env_path} cannot be read. Write {name}=VALUE.")
                 else:
-                    guardrails_obj.unknown_settings.append(describe_unknown_setting(name))
-            for text in guardrails_obj.unknown_settings:
+                    guardrails_obj.wrong_names.append(describe_wrong_name(name))
+            for text in guardrails_obj.wrong_names:
                 _LOGGER.warning(text)
         options_obj = globals().get("options_data_config")
         if options_obj is not None:

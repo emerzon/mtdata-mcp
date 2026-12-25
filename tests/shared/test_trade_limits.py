@@ -18,25 +18,25 @@ def settings(monkeypatch):
 
 def test_every_setting_reaches_its_limit(settings):
     settings(
-        MTDATA_TRADING_ENABLED="no", GUARDRAILS_ENABLED="On", GUARDRAILS_IGNORE_ON_DEMO="1", ALLOWED_SYMBOLS="EURUSD, btcusd,",
-        BLOCKED_SYMBOLS="US500.cash", MAX_VOLUME=" 1.5 ", MAX_VOLUME_BY_SYMBOL="EURUSD:0.5, btcusd=0.03", SAFETY_MAX_VOLUME="2",
+        MTDATA_TRADING_ENABLED="no", GUARDRAILS_IGNORE_ON_DEMO="1", ALLOWED_SYMBOLS="EURUSD, btcusd,",
+        BLOCKED_SYMBOLS="US500.cash", MAX_VOLUME=" 1.5 ", MAX_VOLUME_BY_SYMBOL="EURUSD:0.5, btcusd=0.03",
         SAFETY_REQUIRE_STOP_LOSS="TRUE", SAFETY_MAX_DEVIATION="20", SAFETY_REDUCE_ONLY="y", MIN_MARGIN_LEVEL_PCT="200",
         MAX_FLOATING_LOSS="1e3", MAX_TOTAL_EXPOSURE_LOTS="3", MAX_RISK_PCT_OF_EQUITY="1.25", MAX_RISK_PCT_OF_BALANCE="2",
         MAX_RISK_PCT_OF_FREE_MARGIN="3",
     )
     assert read_trade_limits().model_dump() == {
-        "trading_enabled": False, "guardrails_enabled": True, "guardrails_ignore_on_demo": True,
+        "trading_enabled": False, "guardrails_ignore_on_demo": True,
         "allowed_symbols": ["EURUSD", "BTCUSD"], "blocked_symbols": ["US500.CASH"], "max_volume": 1.5,
-        "max_volume_by_symbol": {"EURUSD": 0.5, "BTCUSD": 0.03}, "safety_max_volume": 2.0, "safety_require_stop_loss": True,
+        "max_volume_by_symbol": {"EURUSD": 0.5, "BTCUSD": 0.03}, "safety_max_volume": None, "safety_require_stop_loss": True,
         "safety_max_deviation": 20, "safety_reduce_only": True, "min_margin_level_pct": 200.0, "max_floating_loss": 1000.0,
         "max_total_exposure_lots": 3.0, "max_risk_pct_of_equity": 1.25, "max_risk_pct_of_balance": 2.0,
-        "max_risk_pct_of_free_margin": 3.0, "problem": None, "unknown_settings": [],
+        "max_risk_pct_of_free_margin": 3.0, "problem": None, "wrong_names": [],
     }
-    assert len(TRADE_SETTINGS) == 19
+    assert len(TRADE_SETTINGS) == 18
 
 
 @pytest.mark.parametrize("name, value, reason", [
-    ("GUARDRAILS_ENABLED", "ture", "valid boolean"), ("MAX_RISK_PCT_OF_EQUITY", "1.5%", "valid number"),
+    ("SAFETY_REDUCE_ONLY", "ture", "valid boolean"), ("MAX_RISK_PCT_OF_EQUITY", "1.5%", "valid number"),
     ("MAX_VOLUME", "nan", "finite"), ("MAX_FLOATING_LOSS", "inf", "finite"), ("MAX_RISK_PCT_OF_EQUITY", "-inf", "finite|greater"),
     ("MAX_VOLUME", "-1", "greater than or equal to 0"), ("SAFETY_MAX_DEVIATION", "1.5", "valid integer"),
     ("SAFETY_MAX_DEVIATION", "-1", "greater than or equal to 0"), ("MAX_VOLUME_BY_SYMBOL", "EURUSD:inf", "finite"),
@@ -67,15 +67,46 @@ def test_a_failed_reload_keeps_all_limits(settings):
 
 def test_only_limits_count_as_limits(settings):
     settings(
-        GUARDRAILS_ENABLED="1", GUARDRAILS_IGNORE_ON_DEMO="1", MTDATA_TRADING_ENABLED="1", MAX_VOLUME="", ALLOWED_SYMBOLS=" ",
-        SAFETY_REDUCE_ONLY=" ", MAX_LOTS="1",
+        GUARDRAILS_IGNORE_ON_DEMO="1", MTDATA_TRADING_ENABLED="1", MAX_VOLUME="", ALLOWED_SYMBOLS=" ", SAFETY_REDUCE_ONLY=" ",
+        MAX_LOTS="1", LOTS="",
     )
     limits = read_trade_limits()
     assert (limits.is_enabled(), limits.rules) == (False, [])
-    assert limits.unknown_settings[0].startswith("MTDATA_TRADE_MAX_LOTS is no setting of mtdata")
+    assert limits.wrong_names == ["MTDATA_TRADE_MAX_LOTS is no setting of mtdata, so it limits nothing. docs/ENV_VARS.md lists the limits."]
 
 
-@pytest.mark.parametrize("name", ["max_volume", "safety_max_volume", "safety_max_deviation", "max_floating_loss", "max_risk_pct_of_equity"])
+@pytest.mark.parametrize("name, known", [
+    ("MTDATA_TRADE_MAX_RISK_PCT", "MAX_RISK_PCT_OF_EQUITY"), ("MTDATA_TRADE_REQUIRE_STOP_LOSS", "SAFETY_REQUIRE_STOP_LOSS"),
+    ("MTDATA_TRADE_MAX-VOLUME", "MAX_VOLUME"), ("MTDATA_TRADING_MAX_VOLUME", "MAX_VOLUME"), ("MTDATA_TRADING_ENABLE", "MTDATA_TRADING_ENABLED"),
+])
+def test_a_name_with_a_typing_error_is_told_the_right_one(settings, name, known):
+    settings(**{name: "0"})
+    (said,) = read_trade_limits().wrong_names
+    assert said.endswith(f"Did you mean {known if known.startswith('MTDATA') else f'MTDATA_TRADE_{known}'}?")
+
+
+@pytest.mark.parametrize("old, new, counts", [("2", None, 2.0), ("2", "0.5", 0.5), ("0.5", "2", 0.5), ("0", "2", 0.0), ("", "2", 2.0)])
+def test_the_old_name_of_the_volume_limit_still_counts(settings, old, new, counts):
+    """MTDATA_TRADE_SAFETY_MAX_VOLUME was a second limit for the same thing. Dropping it must not lift anybody's limit."""
+    settings(SAFETY_MAX_VOLUME=old, **({} if new is None else {"MAX_VOLUME": new}))
+    limits = read_trade_limits()
+    assert (limits.max_volume, limits.rules) == (counts, ["max_volume"])
+    assert limits.wrong_names == [
+        "MTDATA_TRADE_SAFETY_MAX_VOLUME is now called MTDATA_TRADE_MAX_VOLUME. It still counts, but please rename it.",
+    ][:bool(old)]
+
+
+@pytest.mark.parametrize("value", ["1", "0", "maybe"])
+def test_the_switch_that_changed_nothing_is_gone(settings, value):
+    settings(GUARDRAILS_ENABLED=value)
+    assert not read_trade_limits().is_enabled()
+    settings(MAX_VOLUME="1")
+    limits = read_trade_limits()
+    assert limits.rules == ["max_volume"]
+    assert "MTDATA_TRADE_GUARDRAILS_ENABLED has no effect: each limit counts as soon as it is set." in limits.wrong_names[0]
+
+
+@pytest.mark.parametrize("name", ["max_volume", "safety_max_deviation", "max_floating_loss", "max_risk_pct_of_equity"])
 def test_zero_is_a_limit(name):
     limits = TradeLimits(**{name: 0})
     assert (limits.rules, limits.is_enabled()) == ([name], True)

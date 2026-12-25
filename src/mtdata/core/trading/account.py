@@ -342,9 +342,9 @@ def trade_account_info(
         payload["warnings"] = [] if trade_guardrails_config.trading_enabled else [{
             "code": "orders_blocked_by_setting", "message": safety.trading_disabled_reason(trade_guardrails_config),
         }]
-        if trade_guardrails_config.unknown_settings:
+        if trade_guardrails_config.wrong_names:
             payload["warnings"].append({
-                "code": "unknown_guardrail_setting", "message": " ".join(trade_guardrails_config.unknown_settings),
+                "code": "wrong_setting_name", "message": " ".join(trade_guardrails_config.wrong_names),
             })
         for name in safety.unlisted_blocked_symbols(trade_guardrails_config, mt5):
             payload["warnings"].append({"code": "blocked_symbol_not_listed", "message": (
