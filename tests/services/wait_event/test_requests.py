@@ -68,11 +68,11 @@ def test_impossible_numbers_are_refused(event):
 @pytest.mark.parametrize("key", ["order_ticket", "position_ticket", "magic"])
 def test_tickets_are_whole_numbers_of_metatrader(key):
     largest = (1 << 64) - 1
-    request = WaitEventRequest(max_wait_seconds=1, watch_for=[{"type": "order_created", key: str(largest)}])
+    request = WaitEventRequest(max_wait_seconds=1, watch_for=[{"type": "order_filled", key: str(largest)}])
     assert getattr(request.watch_for[0], key) == largest
     for bad in ("", True, 1.0, 3.9, largest + 1, -1):
         with pytest.raises(ValidationError):
-            WaitEventRequest(max_wait_seconds=1, watch_for=[{"type": "order_created", key: bad}])
+            WaitEventRequest(max_wait_seconds=1, watch_for=[{"type": "order_filled", key: bad}])
 
 
 def test_a_price_needs_a_symbol(broker):

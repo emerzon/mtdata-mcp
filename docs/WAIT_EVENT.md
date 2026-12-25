@@ -90,7 +90,9 @@ terminal a moment later.
 If nothing fills in 30 seconds, the command fails (`success=false`,
 `error_code=wait_event_timeout`) and the CLI exits nonzero. Then look at your
 positions and orders before you wait again: a wait reports only what happens after
-its start, so whatever happens between two waits is told by neither of them.
+its start, so whatever happens between two waits is told by neither of them. Only if
+you name the ticket of an order or a position, the next wait says at once that it is
+gone.
 
 With `--timeframe` instead of `--max-wait-seconds`, the wait ends with the fill or
 with the candle, whatever comes first. Both are a success. `matched` tells them
@@ -215,7 +217,8 @@ want to be woken only now and then.
   (`last_look_utc`).
 - `accept_preexisting=true` also accepts what is true already: a price at the level, in
   the zone, or beyond the level in the `direction` you gave, a crossing of the last
-  minute, an open position, or a pending order. The default waits for something new.
+  minute, an open position, a pending order, or the end of a ticket that you name. The
+  default waits for something new.
 - `stop_threat` and `pending_near_fill` always answer at once if the price is close
   already, because there may be no second warning before the stop is hit. So leave them
   out of the next wait after a warning, or take a smaller `distance`. It has to be large
@@ -230,16 +233,22 @@ want to be woken only now and then.
 - `order_cancelled` also covers orders that have expired or were rejected, and market
   orders for which there was not enough volume (`partly_filled`). `state` says which, and
   `filled_volume` how much was filled before.
-- If you name an `order_ticket`, the wait also ends when this order cannot do it any more,
-  for example because it has expired. That is a failure with
-  `error_code=wait_event_order_ended`, the `state` of the order, and the time.
+- If you name an `order_ticket` or a `position_ticket`, the wait also ends when this order
+  or position cannot do it any more. For example, the order has expired, or the target has
+  closed the position while you wait for its stop. That is a failure with
+  `error_code=wait_event_order_ended` or `wait_event_position_ended`, and the answer says
+  what has happened: the `state` of the order, or the `reason`, price, and profit of the
+  close, and the time.
+- The same answer comes at once if the order or position had ended before the wait, however
+  long ago. With `accept_preexisting=true` that is a match if it has ended in the way that
+  you ask for. A ticket that never was is refused (`error_code=ticket_not_found`).
 - `position_opened` is a position that was not there when the wait began and is
   still open.
 - `position_closed` means that nothing of the position is left. When only a part
   is closed, `position_reduced` says how much (`closed_volume`) and what is still
   open (`remaining_volume`).
-- A wait for `sl_hit` or `tp_hit` goes on if the position is closed in another way, for
-  example by hand. Watch `position_closed` as well to learn of that.
+- Without a ticket, a wait for `sl_hit` or `tp_hit` goes on if a position is closed in
+  another way, for example by hand. Watch `position_closed` as well to learn of that.
 - For positions, `side` is the side of the position: `sl_hit` with `side=buy`
   waits for the stop of a buy position, although a sale closes it. The answer
   calls it `position_side`.

@@ -11,8 +11,10 @@ from typing import Any, Callable, Dict, List, Mapping, Optional
 from mtdata.core.data.requests import WaitEventRequest
 from mtdata.core.data.wait_events.account import (
     ACCOUNT_EVENT_TYPES,
+    LEVEL_EVENTS_BY_REASON,
     AccountNews,
     Event,
+    tickets_of,
 )
 from mtdata.core.data.wait_events.boundary import closed_candles
 from mtdata.core.data.wait_events.market import (
@@ -98,7 +100,7 @@ class _Wait:
             for symbol in ([spec.symbol] if spec.symbol else self.request.symbols or [self.request.symbol])
         ]
         for spec in specs:
-            if spec.symbol is None and spec.type not in ACCOUNT_EVENT_TYPES and not _ticket(spec):
+            if spec.symbol is None and spec.type not in ACCOUNT_EVENT_TYPES and not any(tickets_of(spec)):
                 raise ValueError(f"{spec.type} needs a symbol, either its own or the one of the wait.")
         return specs
 
@@ -122,13 +124,7 @@ class _Wait:
             self._sleep(lambda: self.request.max_wait_seconds - self.waited)
             return self._answer("completed")
         if self.needs_terminal:
-            problem = mt5_connection_error(self.gateway)
-            if problem:
-                return problem
-            with suppress(Exception):
-                # Comes first: orders and deals that MetaTrader shows now are no news, whatever the clocks say.
-                self.account = AccountNews(self.gateway, self.specs, self.started)
-            problem = self._find_symbols()
+            problem = mt5_connection_error(self.gateway) or self._note_account() or self._find_symbols()
             if problem:
                 return problem
             closures = self._closures()
@@ -154,18 +150,36 @@ class _Wait:
         named = {self.request.symbol} - {None} or {spec.symbol for spec in self.specs} - {None}
         return list(named) if len(named) == 1 else []
 
+    def _note_account(self) -> Optional[Dict[str, Any]]:
+        """Look at orders and positions before anything else. What MetaTrader shows now is no news, whatever the clocks say."""
+        try:
+            self.account = AccountNews(self.gateway, self.specs, self.started)
+        except Exception as exc:
+            for spec in self.specs:
+                if spec.symbol is None and spec.type in DISTANCE_EVENTS:
+                    return snapshot_unavailable_error(
+                        self.gateway, snapshot="positions" if spec.type == "stop_threat" else "orders",
+                        context="tell the symbol of a ticket", reason=str(exc),
+                    )
+            return None  # The wait looks again twice a second.
+        return self._check_tickets()
+
+    def _check_tickets(self) -> Optional[Dict[str, Any]]:
+        """Refuse a ticket that never was. Watchers of a distance need the symbol of theirs."""
+        for spec in self.specs:
+            for ticket in filter(None, tickets_of(spec)):
+                symbol = self.account.symbols.get(ticket)
+                if symbol is None:
+                    return ticket_not_found_error(
+                        ticket, checked_scopes=["positions", "pending_orders", "history"],
+                        note="It is not in the history of the account either.",
+                    )
+                if spec.type in DISTANCE_EVENTS:
+                    spec.symbol = spec.symbol or symbol
+        return None
+
     def _find_symbols(self) -> Optional[Dict[str, Any]]:
         """Give all symbols the names that the broker uses, and switch hidden ones on for the time of the wait."""
-        for spec in self.specs:
-            if spec.symbol is None and spec.type in DISTANCE_EVENTS:
-                is_stop, ticket = spec.type == "stop_threat", _ticket(spec)
-                rows = (self.gateway.positions_get if is_stop else self.gateway.orders_get)(ticket=ticket)
-                if rows is None:  # MetaTrader has failed, so nobody knows whether the ticket exists.
-                    snapshot = "positions" if is_stop else "orders"
-                    return snapshot_unavailable_error(self.gateway, snapshot=snapshot, context=f"watch ticket {ticket}")
-                if not rows:
-                    return ticket_not_found_error(ticket, checked_scopes=["positions" if is_stop else "pending_orders"])
-                spec.symbol = rows[0].symbol
         asked = {self.request.symbol, *(self.request.symbols or ()), *(spec.symbol for spec in self.specs)} - {None}
         names: Dict[str, str] = {}
         for symbol in sorted(asked):
@@ -252,7 +266,9 @@ class _Wait:
                     return self._answer(status, events=events)
                 ends = [self.account.ended(spec) for spec in self.specs]
                 if all(ends):
-                    return self._order_ended(ends[0])
+                    return self._ended(self.specs[0], ends[0])
+                if problem := self._check_tickets():  # if the first look at them failed
+                    return problem
                 if is_over:
                     return self._at_the_end_of_the_candle() if self.ends else self._timeout()
             left = self._left(now)
@@ -444,14 +460,23 @@ class _Wait:
             facts["error"] += f" {facts.pop('closed_text')}"
         return self._answer("timeout", **facts)
 
-    def _order_ended(self, end: Event) -> Dict[str, Any]:
-        state, facts = end.facts["state"], _event_facts(end)
-        how = {"expired": "has expired", "partly_filled": "was only partly filled"}.get(state, f"was {state}")
-        text = f"Order {end.order} {how} at {facts.get('event_time_utc')}, so there will be no {end.type}."
+    def _ended(self, spec: Any, end: Event) -> Dict[str, Any]:
+        """Say what has become of the order or position that the watcher names, because its event cannot come any more."""
+        facts = _event_facts(end)
+        state, reason, at = facts.get("state"), facts.get("reason"), facts.get("event_time_utc")
+        if end.type == "order_ended":
+            status, names = "order_ended", ("order_ticket", "state", "event_time_utc", "filled_volume")
+            how = {"expired": "has expired", "partly_filled": "was only partly filled"}.get(state, f"was {state}")
+            text, events = f"Order {end.order} {how}", {"order_filled" if state == "filled" else "order_cancelled"}
+        else:
+            status, names = "position_ended", ("position_ticket", "reason", "event_time_utc", "price", "profit")
+            text, events = f"Position {facts['position_ticket']} was closed", {"position_closed", LEVEL_EVENTS_BY_REASON.get(reason)}
+        text += (f" at {at}" if at else "") + (f" ({reason})" if reason else "")
+        why = "before this wait began" if spec.type in events else f"so there will be no {spec.type}"
         return self._answer(
-            "order_ended", error=text, error_code="wait_event_order_ended",
+            status, error=f"{text}, {why}.", error_code=f"wait_event_{status}",
             remediation="Look at your orders and positions before you wait again.",
-            **{name: facts.get(name) for name in ("order_ticket", "state", "event_time_utc", "filled_volume")},
+            **{name: facts.get(name) for name in names},
         )
 
     def _market_closed(self, closures: Mapping[str, Dict[str, Any]]) -> Dict[str, Any]:
@@ -472,11 +497,6 @@ class _Wait:
             error_code="wait_event_read_failed", mt5_error=str(last_error) if last_error else None, last_look_utc=since,
             remediation=f"Nobody has watched since {since}. Look at positions and orders, then wait again.",
         )
-
-
-def _ticket(spec: Any) -> Optional[int]:
-    """Return the number of the position or the order whose distance is watched. It has a symbol."""
-    return getattr(spec, "position_ticket" if spec.type == "stop_threat" else "order_ticket", None)
 
 
 def _utc(epoch: float) -> datetime:

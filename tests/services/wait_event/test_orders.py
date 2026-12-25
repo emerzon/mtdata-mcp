@@ -151,15 +151,6 @@ def test_filters_choose_the_order(broker, wanted, ticket):
     assert broker.watch({"type": "order_filled", **wanted}, symbol=None)["order_ticket"] == ticket
 
 
-def test_an_order_has_no_position_ticket_to_ask_for(broker):
-    broker.order(700)
-    broker.finish(700, after=5)
-
-    answer = broker.watch({"type": "order_cancelled", "position_ticket": 700}, seconds=10)
-
-    assert answer["error_code"] == "wait_event_timeout"
-
-
 def test_a_deposit_is_no_fill(broker):
     """Its type has the number that a buy limit has among the orders."""
     deposit = {"side": "buy", "entry": "IN", "volume": 0.0, "position": 0, "type": broker.DEAL_TYPE_BALANCE}
@@ -190,10 +181,15 @@ def test_a_pending_order_that_closes_or_turns_a_position_is_filled_too(broker, e
 
 
 def test_an_order_that_is_asked_for_by_number_is_filled_whatever_it_does(broker):
+    """This one closes a position. Its deal is still on its way to the terminal."""
     broker.position(600)
-    broker.happen(5, lambda: broker.deal(5, 702, side="sell", entry="OUT", volume=1.0, position=600))
+    broker.close(600, after=-1)
+    broker.wait(0)
+    order, deal = broker.old_orders[-1].ticket, broker.deals.pop()
+    broker.happen(3, lambda: broker.deals.append(deal))
 
-    assert broker.watch({"type": "order_filled", "order_ticket": 702}, seconds=10)["order_ticket"] == 702
+    assert broker.watch({"type": "order_filled", "order_ticket": order})["order_ticket"] == order
+    assert broker.passed == 3.0
 
 
 @pytest.mark.parametrize("state, told", [

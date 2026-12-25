@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from typing import Any, Dict, FrozenSet, List, Optional
+from typing import Any, Dict, FrozenSet, List, Optional, Tuple
 
 from mtdata.utils.coercion import round_significant
 from mtdata.utils.mt5_enums import (
@@ -33,7 +33,10 @@ _READS = {
     "sl_hit": {"deals", "positions"},
     "stop_threat": {"positions"},
 }
+# What is read, and which time shows when it happened. The past comes first, so that the lists of what is open are at least
+# as new as the deals.
 _CLOCKS = {"deals": "time", "past_orders": "time_done", "orders": "time_setup", "positions": "time"}
+_ORDER_EVENTS = {"order_created", "order_filled", "order_cancelled", "pending_near_fill"}
 ACCOUNT_EVENT_TYPES = frozenset(_READS) - {"pending_near_fill", "stop_threat"}  # Those two also need a price.
 
 _FINAL_STATES = {
@@ -42,7 +45,7 @@ _FINAL_STATES = {
     "ORDER_STATE_PARTIAL": "partly_filled",  # The rest found no price at once and was cancelled.
 }
 _REASONS = {"SL": "stop_loss", "TP": "take_profit", "SO": "stop_out"}
-_LEVEL_EVENTS = {"stop_loss": "sl_hit", "take_profit": "tp_hit"}
+LEVEL_EVENTS_BY_REASON = {"stop_loss": "sl_hit", "take_profit": "tp_hit"}
 
 
 class NoAnswer(RuntimeError):
@@ -73,6 +76,12 @@ class Event:
         )
 
 
+def tickets_of(spec: Any) -> Tuple[Optional[int], Optional[int]]:
+    """Return the numbers of the order and of the position that a watcher names."""
+    order, position = (getattr(spec, name, None) for name in ("order_ticket", "position_ticket"))
+    return (order, position) if spec.type in _ORDER_EVENTS else (None, position)
+
+
 def _moment(row: Any, name: str) -> Optional[float]:
     """Read a time of a row in seconds, with its milliseconds if it has them."""
     millis = positive_quote_value(getattr(row, f"{name}_msc", None))
@@ -90,6 +99,13 @@ def _volume(value: float) -> float:
     return round(float(value), 8)
 
 
+def _until(read: Any, epoch: float) -> Any:
+    """Leave out what has happened later."""
+    return SimpleNamespace(**{
+        kind: [row for row in rows if (_moment(row, _CLOCKS[kind]) or 0.0) <= epoch] for kind, rows in vars(read).items()
+    })
+
+
 def _average_price(deals: List[Any]) -> Optional[float]:
     volume = sum(deal.volume for deal in deals)
     return round_significant(sum(deal.price * deal.volume for deal in deals) / volume, 10) if volume else None
@@ -104,8 +120,8 @@ class AccountNews:
         self._started = started
         self._reads = {name for spec in specs for name in _READS.get(spec.type, ())}
         self._watched = {spec.order_ticket for spec in specs if getattr(spec, "order_ticket", None)}
-        if self._watched:
-            self._reads.add("past_orders")
+        if any(ticket for spec in specs for ticket in tickets_of(spec)):
+            self._reads = set(_CLOCKS)  # to learn whatever becomes of it
         self._numbers: Dict[str, set] = {"deals": set(), "past_orders": set()}
         self._orders: Dict[int, Any] = {}
         self._fills: Dict[int, List[Any]] = {}
@@ -116,71 +132,88 @@ class AccountNews:
         self._exits: Dict[tuple, List[Any]] = {}
         self._told: Dict[tuple, int] = {}
         self._closed: set = set()
+        self._ends: Dict[int, Event] = {}
         self._unexplained: set = set()
 
         self.read(started)
-        self.open_orders, self.open_positions = self._answer.orders, self._answer.positions
-        first = SimpleNamespace(**{
-            name: [row for row in rows if not late or (_moment(row, _CLOCKS[name]) or 0.0) <= started.timestamp()]
-            for name, rows in vars(self._answer).items()
-        })
-        self._orders = {row.ticket: row for row in (*first.past_orders, *first.orders)}
+        first, self.open_orders, self.open_positions = self._answer, self._answer.orders, self._answer.positions
+        gone = self._look_up(specs)
+        if late:
+            first, gone = (_until(read, started.timestamp()) for read in (first, gone))
+        deals, past_orders = self._new(gone)
+        self._orders = {row.ticket: row for row in (*first.past_orders, *past_orders, *first.orders)}
         for row in first.orders:
             self._filled[row.ticket] = _volume(row.volume_initial - row.volume_current)
         self._positions = {self._identity(row): row for row in first.positions}
         self._largest = {identity: row.volume for identity, row in self._positions.items()}
-        self._filled_before = {deal.order for deal in first.deals} & {
-            row.ticket for row in first.past_orders if self._final_state(row) == "filled"
+        self._filled_before = {deal.order for deal in (*first.deals, *deals)} & {
+            ticket for ticket, row in self._orders.items() if self._final_state(row) == "filled"
         }
         self._new(first)
+        self._past = self._events(deals, past_orders, first)
+        # For a position that is still open, only the exits from now on count.
+        self._exits = {identity: exits for identity, exits in self._exits.items() if identity not in self._positions}
+
+    def _look_up(self, specs: List[Any]) -> Any:
+        """Read the deals and orders behind the tickets that the watchers name, unless they are open. They can be years old.
+
+        MetaTrader needs no dates for that. ``symbols`` gets every ticket that it knows.
+        """
+        orders = {row.ticket: row.symbol for row in self.open_orders}
+        positions = {number: row.symbol for row in self.open_positions for number in (row.ticket, row.identifier)}
+        self.symbols, gone = {**orders, **positions}, SimpleNamespace(deals=[], past_orders=[])
+        for spec in specs:
+            # An order that waits now can be a position later.
+            for ticket, there in zip(tickets_of(spec), (orders, {**orders, **positions})):
+                if ticket is None or ticket in there:
+                    continue
+                deals = [*self._ask("deals", position=ticket), *self._ask("deals", ticket=ticket)]
+                past_orders = self._ask("past_orders", ticket=ticket)
+                self.symbols.update((ticket, row.symbol) for row in (*deals, *past_orders))
+                gone.deals += deals
+                gone.past_orders += past_orders
+        return gone
 
     def existing(self) -> List[Event]:
-        """Tell of the orders and positions that were there at the start as if they had just come."""
+        """Tell of what was there at the start, or had happened to the named tickets, as if it had just come."""
         return [
             *(self._order_event("order_created", row, _moment(row, "time_setup")) for row in self.open_orders),
-            *(self._opened(row) for row in self.open_positions),
+            *(self._opened(row) for row in self.open_positions), *self._past,
         ]
 
     def ended(self, spec: Any) -> Optional[Event]:
-        """Return the end of the watched order if what the watcher waits for cannot happen any more."""
-        order = self._orders.get(getattr(spec, "order_ticket", None))
-        state = None if order is None else self._final_state(order)
-        if state is None or spec.type not in ("order_filled", "order_cancelled", "pending_near_fill"):
+        """Return the end of the order or position that a watcher names, if what it waits for cannot happen any more."""
+        order, position = tickets_of(spec)
+        if position in self._ends and not any(position in (row.ticket, row.identifier) for row in self.open_positions):
+            return self._ends[position]
+        row = self._orders.get(order or position)
+        state = None if row is None else self._final_state(row)
+        # The deal of a filled order, or its position, can still be on its way.
+        if state is None or state == "filled" and (order is None or spec.type == "order_filled" and order not in self._filled_before):
             return None
-        if spec.type == "order_filled" and state == "filled" and order.ticket not in self._filled_before:
-            return None  # Its deal is still on its way.
-        return self._order_event(spec.type, order, _moment(order, "time_done"), state=state)
+        return self._order_event("order_ended", row, _moment(row, "time_done"), state=state)
 
     def news(self) -> List[Event]:
         """Compare what was read with the last look."""
         read = self._answer
         self.open_orders, self.open_positions = read.orders, read.positions
         deals, past_orders = self._new(read)
-        deals = [deal for deal in deals if trade_direction(deal.type)]  # Others move money, not volume.
-        return [
-            *self._order_events(deals, past_orders, read.orders),
-            *self._position_events(deals, read.positions),
-        ]
+        return self._events(deals, past_orders, read)
 
     def read(self, now: datetime) -> None:
-        """Ask MetaTrader. Nothing is compared yet, so no event gets lost if this or a later read fails.
+        """Ask MetaTrader. Nothing is compared yet, so no event gets lost if this or a later read fails."""
+        past = (self._started - _BEFORE_START, now + _AFTER_NOW)
+        windows = {"deals": past, "past_orders": past, "orders": (), "positions": ()}
+        self._answer = SimpleNamespace(**{
+            kind: self._ask(kind, *windows[kind]) if kind in self._reads else [] for kind in _CLOCKS
+        })
 
-        The past comes before the present, so that the lists of what is open are at least as new as the deals.
-        """
-        window = (self._started - _BEFORE_START, now + _AFTER_NOW)
-        reads = {
-            "deals": lambda: self._gateway.history_deals_get(*window),
-            "past_orders": lambda: self._gateway.history_orders_get(*window),
-            "orders": self._gateway.orders_get if "orders" in self._reads else None,
-            "positions": self._gateway.positions_get if "positions" in self._reads else None,
-        }
-        found = {}
-        for name, read in reads.items():
-            rows = read() if name in self._reads else ()
-            if rows is None:
-                raise NoAnswer(f"MetaTrader did not return the {name.replace('_', ' ')}.")
-            found[name] = list(rows)
-        self._answer = SimpleNamespace(**found)
+    def _ask(self, kind: str, *window: datetime, **number: int) -> List[Any]:
+        names = {"deals": "history_deals_get", "past_orders": "history_orders_get"}
+        rows = getattr(self._gateway, names.get(kind, f"{kind}_get"))(*window, **number)
+        if rows is None:
+            raise NoAnswer(f"MetaTrader did not return the {kind.replace('_', ' ')}.")
+        return list(rows)
 
     def _new(self, read: Any) -> tuple[List[Any], List[Any]]:
         """Keep the deals and finished orders with a number that is new. An order can come again with another state."""
@@ -194,6 +227,10 @@ class AccountNews:
             known.update(rows)
             fresh.append(sorted(rows.values(), key=lambda row: _moment(row, _CLOCKS[name]) or 0.0))
         return fresh[0], fresh[1]
+
+    def _events(self, deals: List[Any], past_orders: List[Any], read: Any) -> List[Event]:
+        trades = [deal for deal in deals if trade_direction(deal.type)]  # Others move money, not volume.
+        return [*self._order_events(trades, past_orders, read.orders), *self._position_events(trades, read.positions)]
 
     # --- orders
 
@@ -297,7 +334,7 @@ class AccountNews:
                 # A sell closes a buy position.
                 identity = (deal.position_id, {"buy": "sell", "sell": "buy"}[side_of(deal)])
                 self._exits.setdefault(identity, []).append(deal)
-                kind = _LEVEL_EVENTS.get(self._reason(deal))
+                kind = LEVEL_EVENTS_BY_REASON.get(self._reason(deal))
                 if kind:
                     events.append(self._exit(kind, identity, [deal], deal.volume, left=self._left(identity, found)))
         for identity, row in found.items():
@@ -363,10 +400,13 @@ class AccountNews:
                 "price": _average_price(deals), "profit": round(sum(deal.profit for deal in deals), 2),
                 "reason": self._reason(deals[-1]), "deal_ticket": deals[-1].ticket,
             }
-        return Event(
+        event = Event(
             kind, row.symbol, at, side=side, magic=row.magic, order=deals[-1].order if deals else None,
             positions=frozenset({ticket, identifier}), facts=facts,
         )
+        if kind == "position_closed":
+            self._ends.update(dict.fromkeys(event.positions, event))
+        return event
 
     def _reason(self, deal: Any) -> Optional[str]:
         """Say who or what made a deal: stop_loss, take_profit, stop_out, client, expert and so on."""

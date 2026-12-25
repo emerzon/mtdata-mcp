@@ -603,6 +603,12 @@ class AccountEventSpec(_WatchSpec):
             raise ValueError(f"{name} cannot be empty.")
         return parse_mt5_uint64(value, name=name, allow_zero=name == "magic")
 
+    @model_validator(mode="after")
+    def _check_ticket(self) -> "AccountEventSpec":
+        if self.position_ticket is not None and self.type in ("order_created", "order_cancelled", "pending_near_fill"):
+            raise ValueError(f"{self.type} takes order_ticket, not position_ticket.")
+        return self
+
 
 class DistanceEventSpec(AccountEventSpec):
 

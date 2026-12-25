@@ -1009,8 +1009,8 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "260 FX, or 252 other trading sessions per year."
     ),
     ("wait_event", "accept_preexisting"): (
-        "Also accept what is true already, such as a price at the level, a crossing of the last minute, or an open "
-        "position. By default only what happens after the start counts."
+        "Also accept what is true already, such as a price at the level, a crossing of the last minute, an open "
+        "position, or the end of a ticket that a watcher names. By default only what happens after the start counts."
     ),
 }
 
