@@ -66,6 +66,9 @@ _QUOTE_WATCH_POLL_SECONDS = 0.1
 _BROKER_RETRY_SECONDS = 60.0
 _SYMBOL_VISIBILITY_LOCK_ENV = "MTDATA_SYMBOL_VISIBILITY_LOCK"
 _VISIBILITY_LOCK_TIMEOUT = 15.0
+# While a hidden symbol is switched on, other processes cannot read, and look 20 times a second whether they can again.
+# Without a pause between two hidden symbols, they wait until all are read, or give up.
+_PAUSE_FOR_OTHERS = 0.02
 # With these codes the package gives up before a request leaves the computer: invalid arguments, automatic trading
 # switched off, or no way to reach the terminal.
 _NOT_SENT_CODES = frozenset({-2, -8, -10001, -10003, -10004})
@@ -1558,7 +1561,7 @@ def _symbol_ready_guard(
     Other mtdata processes have to wait only as long as a hidden symbol is switched on.
     """
     symbol_source = gateway if gateway is not None else mt5
-    with ExitStack() as lock:
+    with ExitStack() as afterwards, ExitStack() as lock:
         try:
             lock.enter_context(_symbol_visibility_snapshot_guard())
         except TimeoutError as exc:
@@ -1568,7 +1571,9 @@ def _symbol_ready_guard(
         info = _symbol_info_from_source(symbol_source, symbol) or info_before
         hidden = getattr(info, "visible", None) is False
         err = _ensure_symbol_ready(symbol, gateway=gateway, require_tick=require_tick)
-        if not hidden:
+        if hidden:
+            afterwards.callback(time.sleep, _PAUSE_FOR_OTHERS)
+        else:
             lock.close()
         try:
             yield err, info

@@ -1,16 +1,19 @@
 """Hidden symbols are switched on for a moment. Other mtdata processes must neither see that nor wait for long."""
 
 import os
+import time
 from inspect import unwrap
 
 import pytest
 from filelock import FileLock
 
 import mtdata.core.trading as trading
+from mtdata.analytics.requests import MarketRelativeStrengthRequest
+from mtdata.core.analytics import market_relative_strength
 from mtdata.core.data import data_fetch_candles
 from mtdata.core.data.requests import DataFetchCandlesRequest
 from mtdata.core.market_depth import market_ticker
-from mtdata.core.symbols import symbols_list
+from mtdata.core.symbols import symbols_list, symbols_top_markets
 from mtdata.core.trading.requests import TradeGetOpenRequest
 from mtdata.utils import mt5
 from tests._terminal import HOUR, Terminal
@@ -67,6 +70,41 @@ def test_tools_read_hidden_symbols_under_the_lock(terminal, other_process, read,
     assert read()["success"] is True
     assert seen and all(seen)
     assert terminal.symbols["GBPJPY"].visible is False
+
+
+@pytest.fixture
+def turns(terminal, other_process, monkeypatch):
+    """The pauses in which another process could take the lock. It looks 20 times a second whether it is free."""
+    pauses = []
+
+    def sleep(seconds):
+        if not _others_must_wait(other_process):
+            pauses.append(seconds)
+        terminal.wait(seconds)
+
+    monkeypatch.setattr(time, "sleep", sleep)
+    return pauses
+
+
+@pytest.mark.parametrize("read", [
+    lambda: unwrap(symbols_top_markets)(universe="all", rank_by="spread"),
+    lambda: unwrap(market_relative_strength)(MarketRelativeStrengthRequest(symbols="EURUSD,GBPJPY,USDCHF")),
+])
+def test_others_get_a_turn_between_two_hidden_symbols(terminal, turns, read):
+    """Who read one hidden symbol after the other took the lock again at once, so all others waited until the end."""
+    terminal.add("USDCHF", visible=False)
+    for name in terminal.symbols:
+        terminal.add_bars(name, terminal.TIMEFRAME_H1, [terminal.now - age * HOUR for age in range(400)])
+
+    assert "error" not in read()
+
+    assert turns.count(mt5._PAUSE_FOR_OTHERS) >= 2
+
+
+def test_a_visible_symbol_costs_no_pause(turns):
+    with mt5.symbol_history_guard("EURUSD"):
+        pass
+    assert turns == []
 
 
 def test_a_process_that_holds_the_lock_for_long_is_named(terminal, other_process):
