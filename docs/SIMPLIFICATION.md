@@ -19,124 +19,117 @@ Return **fewer points** so a chart or export stays light. This drops rows (or sk
 # Candles: the whole period in 200 points
 mtdata-cli data_fetch_candles EURUSD --start "2026-01-01" --end "2026-06-30" --simplify
 
-# Candles: choose an algorithm + target points
+# Candles: choose an algorithm and the number of points
 mtdata-cli data_fetch_candles EURUSD --timeframe M1 --limit 5000 --simplify lttb --simplify-params "points=500"
 
 # Ticks: simplify only applies when returning raw rows
 mtdata-cli data_fetch_ticks EURUSD --limit 20000 --simplify rdp --simplify-params "points=2000"
 ```
 
----
-
-## How It Works (High Level)
-
-When `simplify` is enabled, mtdata selects a subset of rows that approximates the original series. Responses typically include:
-
-- `simplified: true`
-- `simplify: {mode, method, points, original_rows, returned_rows, ...}`
-
-`points` and `target_points` are the overall requested row target;
-`returned_rows` is the actual result size. Multi-column tick selection can also
-report `per_column_target`, an internal sampling budget that is combined and
-refined to the overall target.
-
-For candles, `candle_counts.excluded.simplification` records intentionally
-omitted visualization rows separately from broker/window shortfalls.
+With `--start` and no `--limit`, the sketch covers the whole period, up to 100,000 candles. With `--limit`, it covers
+that many candles, and `pagination.next_cursor` leads to the next ones.
 
 ---
 
-## Key Parameters
+## Settings
 
-You can pass a method name directly:
-- `--simplify lttb`
-- `--simplify rdp`
-- `--simplify pla`
-- `--simplify apca`
-
-And add parameters with:
+Name a method (`--simplify rdp`) or a mode (`--simplify resample`), and add settings:
 - `--simplify-params "key=value,key2=value2"`
-- or JSON: `--simplify '{"method":"lttb","points":500}'`
+- or everything as JSON: `--simplify '{"method":"lttb","points":500}'`
 
-Common sizing keys:
-- `points` / `target_points` / `max_points`: target number of rows
-- `ratio`: fraction of rows to keep (0..1)
+The size is up to you. One of these is enough:
 
-Notes:
-- Without `points` or `ratio`, you get 200 points, or all rows if there are fewer. A line through 200 points follows
-  the closes well enough for a chart.
-- With `--start` and no `--limit`, the sketch covers the whole period, up to 100,000 candles. With `--limit`, it covers
-  that many candles, and `pagination.next_cursor` leads to the next ones.
-- Use `mode=select` to select existing rows (recommended for most charting use-cases).
+| Setting | Meaning |
+|---------|---------|
+| `points` | Number of rows (default 200). Shorter answers stay as they are |
+| `ratio` | Share of the rows: 0.1 keeps every tenth one on average |
+| `epsilon`, `max_error`, `segments`, `bucket_seconds` | Other measures of single methods and modes, see below |
+
+A setting that would change nothing is refused, so you never get another sketch than the one you asked for.
+
+The answer has `simplified: true` and a block `simplify` with the mode, the method, the settings that were used,
+`original_rows`, and `returned_rows`.
 
 ---
 
-## Algorithms
+## Modes
 
-### LTTB (`method=lttb`)
-**Largest-Triangle-Three-Buckets** downsampling preserves visual shape well for plotting.
-The [tsdownsample](https://github.com/predict-idlab/tsdownsample) package picks the rows.
+| Mode | What you get |
+|------|--------------|
+| `select` (default) | Some of the real candles or ticks, chosen by a method |
+| `approximate` | One merged candle for every stretch between those rows |
+| `resample` | Candles of a longer period, such as H4 from H1 |
+| `segment` | The turning points: a zigzag |
+| `encode` | One column as a line of numbers, to save space |
+| `symbolic` | The shape as a few letters |
 
-Recommended parameters:
-- `points` (or `ratio`)
+Ticks know the first three.
 
-Example:
+### Methods of `select` and `approximate`
+
+| Method | How it chooses | Settings |
+|--------|----------------|----------|
+| `lttb` (default) | [Largest-Triangle-Three-Buckets](GLOSSARY.md#lttb-largest-triangle-three-buckets) keeps what the eye sees in a chart. The [tsdownsample](https://github.com/predict-idlab/tsdownsample) package picks the rows | `points` or `ratio` |
+| `rdp` | Ramer–Douglas–Peucker keeps the corners that are furthest from a straight line. Closest to the original for the same number of rows | the same, or `epsilon`: how far a left-out close may be from the line, in price |
+| `pla` | Straight lines that fit best (piecewise linear approximation) | the same, or `segments`: how many lines, or `max_error`: how far a close may be from its line, in price |
+| `apca` | Levels that fit best (adaptive piecewise constant approximation) | like `pla`, with levels |
+
+`observed_max_error` in the answer is the largest distance between a left-out close and the sketch, in price.
+
 ```bash
-mtdata-cli data_fetch_candles EURUSD --limit 10000 --simplify lttb --simplify-params "points=800"
-```
-
-### RDP (`method=rdp`)
-**Ramer–Douglas–Peucker** polyline simplification. You can control it via:
-- `epsilon` (alias: `tolerance`) — error tolerance
-- or `points` / `ratio` — mtdata auto-tunes `epsilon` to approximately hit the target
-
-Examples:
-```bash
-# Direct tolerance
+# No close further than 5 pips from the line
 mtdata-cli data_fetch_candles EURUSD --limit 5000 --simplify rdp --simplify-params "epsilon=0.0005"
 
-# Auto-tune epsilon to target points
-mtdata-cli data_fetch_candles EURUSD --limit 5000 --simplify rdp --simplify-params "points=500"
-```
-
-### PLA (`method=pla`)
-**Piecewise Linear Approximation** (segment-based). Control with:
-- `max_error` — maximum deviation per segment
-- or `segments` — fixed number of segments
-- or `points` / `ratio` — select a fixed segment count toward the target
-
-Tolerance requests enforce the pointwise deviation postcondition. Fixed-size
-requests report `observed_max_error`; they do not claim that a tolerance was
-auto-tuned.
-
-Example:
-```bash
+# 200 straight lines
 mtdata-cli data_fetch_candles EURUSD --limit 5000 --simplify pla --simplify-params "segments=200"
 ```
 
-### APCA (`method=apca`)
-**Adaptive Piecewise Constant Approximation** (step-wise). Control with:
-- `max_error`
-- or `segments`
-- or `points` / `ratio` (fixed segment count with measured error)
+In `approximate` mode, a merged candle has the first open, the highest high, the lowest low, the last close, and the sum
+of the volumes. Indicators are averages of the stretch, not newly calculated: `segment_mean_columns` names them.
 
-Example:
+### `resample`: longer candles
+
 ```bash
-mtdata-cli data_fetch_candles EURUSD --limit 5000 --simplify apca --simplify-params "points=600"
+mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 500 --simplify resample --simplify-params "bucket_seconds=14400"
 ```
+
+`bucket_seconds` is the length of the new candles, a multiple of the length of the loaded ones. With `points` or `ratio`
+instead, mtdata takes the shortest usual length (2 hours, 3 hours, …) that gives at most so many rows.
+
+The periods count from midnight on your broker's clock, and weeks from Sunday, as in MetaTrader. The first and the last
+row often lack some of their candles: `partial_rows` names them. If MetaTrader has a timeframe of that length, a
+`note` says so. Better ask for this one directly: `--timeframe H4`.
+
+### `segment`: turning points
+
+```bash
+mtdata-cli data_fetch_candles EURUSD --timeframe H1 --limit 500 --simplify segment --simplify-params "threshold_pct=0.5"
+```
+
+`threshold_pct` is the smallest swing that counts, in percent of the price: 0.5 is half a percent. Without it, mtdata
+takes three times the usual range of a candle ([ATR](GLOSSARY.md#atr-average-true-range)), so that quiet and lively
+markets give about as many swings. The highest and the lowest candle are always there.
+
+### `encode` and `symbolic`: a text instead of rows
+
+`encode` writes the changes of the close as whole steps: `0,2,-1,…`. To get the prices back, add them up:
+`start + scale × (sum of the steps so far)`. Every price is right within half a step. `scale` is the price of one step,
+by default the median change. `as_chars=true` writes only `+`, `-` and `0`, and `schema=envelope` only the start, the end,
+the lowest and the highest value.
+
+`symbolic` is [SAX / PAA](GLOSSARY.md#sax--paa): the period is cut into `paa` parts (default 8), and each gets a letter
+from low to high for its average. The letters compare with the mean and spread of the period, so two markets with the same
+shape have the same text. `alphabet` changes the letters.
+
+Both take another column with `value_col=rsi_14`, as `segment` does.
 
 ---
 
 ## Caveats
 
-- Simplification is meant for **visualization and UI performance**. For quantitative analysis (e.g., volatility estimation, backtests), use full-resolution data.
-- In `mode=select`, mtdata returns existing rows; this can miss intra-bar extremes if you simplify OHLC data aggressively.
-- In `mode=approximate`, OHLCV uses candle aggregation, while other numeric columns are segment means. Indicator-like columns are not recomputed and the response is marked `analysis_compatible=false`.
-
-`mode=encode` with `schema=delta` derives its scale from the median non-zero
-change unless `scale` is supplied explicitly, and reports the resolved scale in
-metadata. `mode=symbolic` implements [SAX / PAA](GLOSSARY.md#sax--paa) with
-optional z-normalization and fixed standard-normal breakpoints, so encodings
-are comparable across series.
+- Simplification is meant for **visualization and UI performance**. For quantitative analysis (e.g., volatility estimation, backtests), use full-resolution data. Sketches are marked with `analysis_compatible=false`.
+- `select` returns real rows. The highs and lows of the candles that it leaves out are gone.
+- For candles, `candle_counts.excluded.simplification` (with `--detail full`) counts the rows that were left out on purpose, apart from those that are missing.
 
 ---
 

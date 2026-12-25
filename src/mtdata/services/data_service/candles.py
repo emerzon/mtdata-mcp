@@ -127,7 +127,7 @@ from ...utils.ohlcv import (
     validate_and_clean_ohlcv_frame,
 )
 from ...utils.quote import tick_epoch
-from ...utils.simplify import _normalize_simplify_spec, _simplify_dataframe_rows_ext
+from ...utils.simplify import complete_simplify_spec, simplify_rows
 from ...utils.time import (
     _format_time_minimal,
     _format_time_minimal_local,
@@ -1433,9 +1433,8 @@ def _missing_bars_warning(holes: List[Tuple[int, float, float]]) -> Optional[Dic
     }
 
 
-def _bar_spacing(epochs: pd.Series, timeframe: str) -> Dict[str, Any]:
-    """Tell whether bars are as far apart as their timeframe says. Of fewer than five intervals, one can be a weekend."""
-    expected = TIMEFRAME_SECONDS[timeframe]
+def _bar_spacing(epochs: pd.Series, expected: int) -> Dict[str, Any]:
+    """Tell whether bars are as far apart as they should be. Of fewer than five intervals, one can be a weekend."""
     intervals = pd.to_numeric(epochs, errors="coerce").diff()
     intervals = intervals[intervals > 0]
     median = share = matches = None
@@ -1467,10 +1466,8 @@ def _format_candle_times(
     epochs = pd.to_numeric(df['__epoch'], errors='coerce').astype(float)
     if time_as_epoch:
         df['time'] = epochs
-        df.attrs['_tz_used_name'] = 'UTC'
         return
 
-    tz_used_name = 'UTC'
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         time_values = pd.to_datetime(
@@ -1480,7 +1477,6 @@ def _format_candle_times(
             errors="coerce",
         )
         if use_client_tz:
-            tz_used_name = getattr(client_tz, 'zone', None) or str(client_tz)
             time_values = time_values.dt.tz_convert(client_tz)
         formatted = time_values.dt.strftime("%Y-%m-%dT%H:%M%z")
         if _timezone_uses_zulu_suffix(time_values.dt.tz):
@@ -1506,27 +1502,6 @@ def _format_candle_times(
                 )
             )
         df['time'] = formatted
-    df.attrs['_tz_used_name'] = tz_used_name
-
-
-def _public_simplify_meta(meta: Any) -> Optional[Dict[str, Any]]:
-    if not isinstance(meta, dict):
-        return None
-    out: Dict[str, Any] = {}
-    for key in (
-        "method",
-        "mode",
-        "points",
-        "ratio",
-        "non_ohlc_numeric_aggregation",
-        "segment_mean_columns",
-        "original_rows",
-        "returned_rows",
-    ):
-        value = meta.get(key)
-        if value is not None:
-            out[key] = value
-    return out or None
 
 
 class NoHistory(ValueError):
@@ -1772,7 +1747,7 @@ def fetch_history_frame(  # noqa: C901
             if lower < epoch <= upper and (include_incomplete or bar_close_epoch(epoch, timeframe) <= upper)
         )
 
-    spacing = _bar_spacing(df["time"], timeframe)
+    spacing = _bar_spacing(df["time"], TIMEFRAME_SECONDS[timeframe])
     if spacing["spacing_matches_timeframe"] is False:
         raise RuntimeError(
             "Observed candle cadence does not match the requested timeframe: "
@@ -2096,7 +2071,7 @@ def fetch_candles(  # noqa: C901
                 history_starts_later = older is None or not len(older)
                 if not history_starts_later:
                     holes += missing_first
-        spacing_quality = _bar_spacing(df["__epoch"], timeframe)
+        spacing_quality = _bar_spacing(df["__epoch"], TIMEFRAME_SECONDS[timeframe])
         gap_after_last_bar: Optional[Dict[str, Any]] = None
         if incomplete_candles_skipped and not historical_bounds_requested and len(last_opens) == 2:
             if source_epochs[-1] == last_opens[0]:
@@ -2114,16 +2089,6 @@ def fetch_candles(  # noqa: C901
         if session_gaps and spacing_quality["status"] == "ok":
             spacing_quality["status"] = "session_gaps_detected"
 
-        # Reformat time consistently across rows for display, unless caller
-        # explicitly requests numeric UTC epoch seconds.
-        _format_candle_times(
-            df,
-            headers,
-            time_as_epoch=time_as_epoch,
-            use_client_tz=_use_ctz,
-            client_tz=client_tz,
-        )
-
         # Optionally reduce number of rows for readability/output size
         uses_talib = df.attrs.get("indicator_uses_talib") is True
         rsi_scales = df.attrs.get("rsi_scales", {})
@@ -2132,20 +2097,33 @@ def fetch_candles(  # noqa: C901
         indicator_inputs_denoised = df.attrs.get("indicator_inputs_denoised") is True
         original_rows = len(df)
         tail_is_forming = _is_last_bar_forming(df, timeframe, current_time_epoch=completion_reference_epoch)
-        df, simplify_meta = _simplify_dataframe_rows_ext(df, headers, _normalize_simplify_spec(simplify))
+        simplify_meta = None
+        if simplify is not None:
+            try:
+                df, simplify_meta = simplify_rows(
+                    df, complete_simplify_spec(simplify, original_rows), bar_seconds=int(expected_bar_seconds),
+                )
+            except ValueError as exc:
+                return build_error_payload(
+                    str(exc), code="invalid_input", operation="data_fetch_candles", details={"parameter": "simplify"},
+                )
         # The modes encode and symbolic return a text instead of candles.
+        if "__epoch" in df:
+            _format_candle_times(
+                df, headers, time_as_epoch=time_as_epoch, use_client_tz=_use_ctz, client_tz=client_tz,
+            )
+        else:
+            headers = list(df)
         thinned = simplify_meta is not None and len(df) < original_rows and "__epoch" in df
         if thinned:
             source_spacing_quality = spacing_quality
-            spacing_quality = _bar_spacing(df["__epoch"], timeframe)
+            spacing_quality = _bar_spacing(
+                df["__epoch"], simplify_meta.get("bucket_seconds", TIMEFRAME_SECONDS[timeframe]),
+            )
             spacing_quality["spacing_complete"] = spacing_quality["spacing_matches_timeframe"] is True
             spacing_quality["session_gap_count"] = len(session_gaps)
             if not spacing_quality["spacing_complete"]:
                 spacing_quality["status"] = "simplified_irregular"
-        # If simplify changed representation, respect returned headers
-        if simplify_meta is not None and 'headers' in simplify_meta and isinstance(simplify_meta['headers'], list):
-            headers = [h for h in simplify_meta['headers'] if isinstance(h, str)]
-
         # Assemble rows from (possibly reduced) DataFrame for selected headers
         ti_added_cols = [str(c) for c in ti_cols if isinstance(c, str)]
         smoothed = [column for application in denoise_apps for column in application["added_columns"]]
@@ -2194,13 +2172,12 @@ def fetch_candles(  # noqa: C901
             forming_candle_status = "none"
         data_rows = payload.get("data")
         if isinstance(data_rows, list):
+            cut_ends = set((simplify_meta or {}).get("partial_rows", ()))
             for index, row in enumerate(data_rows):
-                if not isinstance(row, dict):
-                    continue
-                is_forming_row = bool(
-                    forming_candle_included and index == len(data_rows) - 1
-                )
-                row["bar_state"] = "forming" if is_forming_row else "closed"
+                ends = [name for name, at in (("first", 0), ("last", len(data_rows) - 1)) if index == at]
+                row["bar_state"] = "partial" if cut_ends.intersection(ends) else "closed"
+                if forming_candle_included and "last" in ends:
+                    row["bar_state"] = "forming"
             if gap_before and "__epoch" in df:
                 for row, opened in zip(data_rows, df["__epoch"].tolist()):
                     if pause := gap_before.get(opened):
@@ -2250,7 +2227,6 @@ def fetch_candles(  # noqa: C901
             "excluded": excluded,
         }
         volume_metadata = _candle_volume_metadata(headers)
-        latest_bar_epoch = None
         first_bar_time = None
         latest_bar_time = None
         data_rows = payload.get("data")
@@ -2261,11 +2237,7 @@ def fetch_candles(  # noqa: C901
                 first_bar_time = first_row.get("time")
             if isinstance(latest_row, dict):
                 latest_bar_time = latest_row.get("time")
-        try:
-            if len(df) > 0 and "__epoch" in df.columns:
-                latest_bar_epoch = float(df["__epoch"].iloc[-1])
-        except Exception:
-            latest_bar_epoch = None
+        latest_bar_epoch = float(source_epochs[-1]) if len(source_epochs) else None
 
         payload.update({
             "success": True,
@@ -2399,23 +2371,15 @@ def fetch_candles(  # noqa: C901
         )
         if simplify_meta is not None:
             payload["simplified"] = True
-            public_simplify = _public_simplify_meta(simplify_meta) or {"applied": True}
-            public_simplify["original_rows"] = int(original_rows)
-            public_simplify["returned_rows"] = int(len(df))
-            payload["simplify"] = public_simplify
-            simplify_method = str(simplify_meta.get("method") or "").strip().lower()
-            simplify_mode = str(simplify_meta.get("mode") or "").strip().lower()
-            segment_mean_columns = list(simplify_meta.get("segment_mean_columns") or [])
-            simplify_reduced_rows = int(original_rows) > int(len(df))
-            visualization_only = simplify_method in {"lttb", "rdp", "pla", "apca"}
-            approximate_derived_values = bool(
-                simplify_mode == "approximate" and segment_mean_columns
-            )
-            if simplify_reduced_rows and (visualization_only or approximate_derived_values):
+            averages = [name for name in simplify_meta.pop("segment_mean_columns", ()) if name in headers]
+            if averages:
+                simplify_meta["segment_mean_columns"] = averages
+            payload["simplify"] = simplify_meta
+            if simplify_meta["mode"] in {"select", "approximate", "segment"} and len(df) < original_rows:
                 payload["series_type"] = "downsampled_visualization"
                 payload["equal_interval"] = False
                 payload["analysis_compatible"] = False
-                if approximate_derived_values:
+                if simplify_meta.get("segment_mean_columns"):
                     payload.setdefault("warnings", []).append(
                         "Approximate simplification reports non-OHLC numeric columns as "
                         "segment means, not recomputed analytical values; do not use them "

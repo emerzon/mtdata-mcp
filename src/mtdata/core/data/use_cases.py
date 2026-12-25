@@ -397,9 +397,11 @@ def _attach_candle_data_as_of(payload: Dict[str, Any], *, timeframe: str) -> Non
     if not isinstance(last, dict):
         return
     raw_time = last.get("time")
-    open_epoch: Optional[float] = None
+    # A merged row begins before the last bar in it, and an encoded one has no time.
+    query = ((payload.get("meta") or {}).get("diagnostics") or {}).get("query") or {}
+    open_epoch: Optional[float] = (query.get("page_opens") or [None])[-1]
     try:
-        open_epoch = float(raw_time)
+        open_epoch = float(raw_time if open_epoch is None else open_epoch)
     except (TypeError, ValueError):
         parsed = _parse_start_datetime(str(raw_time or ""))
         if parsed is not None:

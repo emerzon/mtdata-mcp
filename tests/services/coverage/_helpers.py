@@ -133,13 +133,11 @@ _RESOLVE_CTZ = f'{_DS}._resolve_client_tz'
 _PARSE_START = f'{_DS}._parse_start_datetime'
 _ESTIMATE_WARMUP = f'{_DS}._estimate_warmup_bars'
 _APPLY_TI = f'{_DS}._apply_ta_indicators'
-_SIMPLIFY_EXT = f'{_DS}._simplify_dataframe_rows_ext'
 _MT5_CONFIG = f'{_DS}.mt5_config'
 _TICKS_GUARD = f'{_DS_TICKS}._symbol_ready_guard'
 _TICKS_CACHED_INFO = f'{_DS_TICKS}.get_symbol_info_cached'
 _TICKS_RESOLVE_CTZ = f'{_DS_TICKS}._resolve_client_tz'
 _TICKS_PARSE_START = f'{_DS_TICKS}._parse_start_datetime'
-_TICKS_SIMPLIFY_EXT = f'{_DS_TICKS}._simplify_dataframe_rows_ext'
 
 # Re-export unittest for convenience so test modules can just import from here
 __all__ = [
@@ -150,8 +148,8 @@ __all__ = [
     '_DS', '_DS_PKG', '_DS_TICKS', '_DS_ERRORS', '_GUARD', '_RATES_FROM', '_RATES_RANGE',
     '_TICKS_RANGE', '_CACHED_INFO',
     '_RESOLVE_CTZ', '_PARSE_START', '_ESTIMATE_WARMUP',
-    '_APPLY_TI', '_SIMPLIFY_EXT', '_MT5_CONFIG',
+    '_APPLY_TI', '_MT5_CONFIG',
     '_TICKS_GUARD', '_TICKS_CACHED_INFO', '_TICKS_RESOLVE_CTZ',
-    '_TICKS_PARSE_START', '_TICKS_SIMPLIFY_EXT',
+    '_TICKS_PARSE_START',
     'pd', 'np', 'MagicMock', 'SimpleNamespace', 'unittest',
 ]

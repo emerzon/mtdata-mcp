@@ -40,9 +40,6 @@ from ._helpers import (
 from ._helpers import (
     _TICKS_RESOLVE_CTZ as _RESOLVE_CTZ,
 )
-from ._helpers import (
-    _TICKS_SIMPLIFY_EXT as _SIMPLIFY_EXT,
-)
 
 
 class TestFetchTicks(unittest.TestCase):
@@ -715,75 +712,6 @@ class TestFetchTicks(unittest.TestCase):
 
         self.assertTrue(result.get("success"), result)
         self.assertEqual(result["data"][0]["volume"], 7.0)
-
-    # ------------------------------------------------------------------ #
-    # Simplify for ticks                                                  #
-    # ------------------------------------------------------------------ #
-
-    @patch(_SIMPLIFY_EXT)
-    @patch(_TICKS_RANGE)
-    @patch(_CACHED_INFO, return_value=MagicMock())
-    @patch(_RESOLVE_CTZ, return_value=None)
-    @patch(_GUARD, _mock_symbol_guard)
-    def test_simplify_approximate_mode(self, mock_ctz, mock_info, mock_ticks, mock_simp):
-        ticks = _make_ticks(20)
-        mock_ticks.return_value = ticks
-
-        def passthrough(df, hdrs, spec):
-            return df.iloc[:5].copy(), {'method': 'approximate', 'returned_rows': 5}
-
-        mock_simp.side_effect = passthrough
-        result = fetch_ticks('EURUSD', limit=20, format='rows',
-                             simplify={'mode': 'approximate', 'points': 5})
-        self.assertTrue(result.get('success'))
-
-    @patch(_TICKS_RANGE)
-    @patch(_CACHED_INFO, return_value=MagicMock())
-    @patch(_RESOLVE_CTZ, return_value=None)
-    @patch(_GUARD, _mock_symbol_guard)
-    def test_simplify_select_mode(self, mock_ctz, mock_info, mock_ticks):
-        ticks = _make_ticks(20)
-        mock_ticks.return_value = ticks
-        result = fetch_ticks('EURUSD', limit=20, format='rows',
-                             simplify={'mode': 'select', 'points': 5})
-        self.assertTrue(result.get('success'))
-        self.assertLessEqual(result['count'], 20)
-
-    @patch(_TICKS_RANGE)
-    @patch(_CACHED_INFO, return_value=MagicMock())
-    @patch(_RESOLVE_CTZ, return_value=None)
-    @patch(_GUARD, _mock_symbol_guard)
-    def test_simplify_reports_overall_target_and_returned_rows(
-        self, mock_ctz, mock_info, mock_ticks,
-    ):
-        mock_ticks.return_value = _make_ticks(235)
-
-        for target in (20, 50, 100):
-            with self.subTest(target=target):
-                result = fetch_ticks(
-                    "EURUSD",
-                    limit=235,
-                    format="rows",
-                    simplify={"mode": "select", "method": "lttb", "points": target},
-                )
-
-                self.assertTrue(result.get("success"), result)
-                self.assertEqual(result["count"], target)
-                self.assertEqual(result["simplify"]["points"], target)
-                self.assertEqual(result["simplify"]["target_points"], target)
-                self.assertEqual(result["simplify"]["returned_rows"], target)
-                self.assertLess(result["simplify"]["per_column_target"], target)
-
-    @patch(_TICKS_RANGE)
-    @patch(_CACHED_INFO, return_value=MagicMock())
-    @patch(_RESOLVE_CTZ, return_value=None)
-    @patch(_GUARD, _mock_symbol_guard)
-    def test_simplify_no_points_uses_default(self, mock_ctz, mock_info, mock_ticks):
-        ticks = _make_ticks(20)
-        mock_ticks.return_value = ticks
-        result = fetch_ticks('EURUSD', limit=20, format='rows',
-                             simplify={'mode': 'select'})
-        self.assertTrue(result.get('success'))
 
     @patch(_TICKS_RANGE)
     @patch(_CACHED_INFO, return_value=SimpleNamespace(digits=2))

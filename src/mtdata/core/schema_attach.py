@@ -61,10 +61,6 @@ def server_shared_defs(shared_enums: Dict[str, Any]) -> Dict[str, Any]:
     defs: Dict[str, Any] = {
         "OhlcvChar": {"type": "string", "enum": ["O", "H", "L", "C", "V"], "description": "OHLCV column code"},
         "DenoiseMethod": {"type": "string", "enum": list(shared_enums.get("DENOISE_METHODS", []))},
-        "SimplifyMode": {"type": "string", "enum": list(shared_enums.get("SIMPLIFY_MODES", []))},
-        "SimplifyMethod": {"type": "string", "enum": list(shared_enums.get("SIMPLIFY_METHODS", []))},
-        "EncodeSchema": {"type": "string", "enum": ["envelope", "delta"]},
-        "SymbolicSchema": {"type": "string", "enum": ["sax"]},
         "PivotMethod": {"type": "string", "enum": list(shared_enums.get("PIVOT_METHODS", []))},
         "ForecastMethod": {"type": "string", "enum": list(shared_enums.get("FORECAST_METHODS", []))},
         "QuantitySpec": {"type": "string", "enum": ["price", "return", "volatility"]},

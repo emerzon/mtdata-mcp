@@ -20,7 +20,7 @@ from typing import (
     is_typeddict,
 )
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, TypeAdapter
 
 from ..utils.coercion import finite_real
 from .annotations import get_runtime_annotations, get_runtime_signature
@@ -470,34 +470,60 @@ _SIMPLIFY_METHODS = (
 )
 SimplifyModeLiteral = Literal[_SIMPLIFY_MODES]  # type: ignore
 SimplifyMethodLiteral = Literal[_SIMPLIFY_METHODS]  # type: ignore
-EncodeSchemaLiteral = Literal['envelope', 'delta', 'sax']  # type: ignore
+_Above0 = Field(gt=0, allow_inf_nan=False)
+
 
 class SimplifySpec(TypedDict, total=False):
-    # Common
     mode: SimplifyModeLiteral  # type: ignore
     method: SimplifyMethodLiteral  # type: ignore
-    points: int
-    ratio: float
-    # RDP/PLA/APCA specifics
-    epsilon: float
-    max_error: float
-    segments: int
-    # Resample
-    bucket_seconds: int
-    # Encode specifics
-    schema: EncodeSchemaLiteral  # 'envelope' | 'delta' (or 'sax' when mode='symbolic')
-    bits: int
-    as_chars: bool
-    alphabet: str
-    scale: float
-    zero_char: str
-    # Segment specifics
-    algo: Literal['zigzag']  # type: ignore
-    threshold_pct: float
-    value_col: str
-    # Symbolic specifics
-    paa: int
-    znorm: bool
+    points: Annotated[int, Field(ge=2, description="Rows to return. Default: 200.")]
+    ratio: Annotated[float, Field(gt=0, lt=1, description="Share of the rows to return, instead of points.")]
+    epsilon: Annotated[float, _Above0, Field(description="rdp: how far a left-out close may be from the line, in price.")]
+    max_error: Annotated[float, _Above0, Field(description="pla and apca: how far a close may be from its line or level, in price.")]
+    segments: Annotated[int, Field(ge=2, description="pla and apca: number of lines or levels.")]
+    bucket_seconds: Annotated[int, Field(ge=1, description="resample: length of the merged candles.")]
+    threshold_pct: Annotated[float, _Above0, Field(description="segment: smallest swing, in percent. Default: 3 usual candle ranges.")]
+    schema: Annotated[Literal["delta", "envelope"], Field(
+        description="encode: delta (default) writes every change, envelope only start, end, min and max.",
+    )]
+    scale: Annotated[float, _Above0, Field(description="encode: price of one step. Default: the median change.")]
+    as_chars: Annotated[bool, Field(description="encode: write + and - instead of numbers.")]
+    zero_char: Annotated[str, Field(min_length=1, max_length=1, description="encode: sign for no change. Default: 0.")]
+    paa: Annotated[int, Field(ge=1, description="symbolic: number of letters. Default: 8.")]
+    alphabet: Annotated[str, Field(min_length=2, description="symbolic: the letters from low to high. Default: a to z.")]
+    znorm: Annotated[bool, Field(description="symbolic: compare with the mean and spread of the period. Default: true.")]
+    value_col: Annotated[str, Field(description="segment, encode and symbolic: the column. Default: close.")]
+
+
+_ROWS = ("points", "ratio")
+# What each method or mode understands: settings of which it needs one at most, and others.
+_SIMPLIFY_SETTINGS: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
+    "lttb": (_ROWS, ()), "rdp": ((*_ROWS, "epsilon"), ()),
+    "pla": ((*_ROWS, "segments", "max_error"), ()), "apca": ((*_ROWS, "segments", "max_error"), ()),
+    "resample": ((*_ROWS, "bucket_seconds"), ()), "segment": (("threshold_pct",), ("value_col",)),
+    "encode": ((), ("schema", "scale", "as_chars", "zero_char", "value_col")),
+    "symbolic": (("paa",), ("alphabet", "znorm", "value_col")),
+}
+
+
+def check_simplify_settings(spec: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Refuse settings that would change nothing."""
+    if not spec:
+        return spec
+    mode = spec.get("mode", "select")
+    has_method = mode in ("select", "approximate")
+    way = spec.get("method", "lttb") if has_method else mode
+    sizes, others = _SIMPLIFY_SETTINGS[way]
+    useless = [name for name in spec if name not in {"mode", *sizes, *others} and not (has_method and name == "method")]
+    if useless:
+        raise ValueError(f"simplify.{useless[0]} has no effect with {way}, which takes {', '.join([*sizes, *others])}.")
+    given = [f"simplify.{name}" for name in sizes if name in spec]
+    if len(given) > 1:
+        raise ValueError(f"Use only one of {' and '.join(given)}.")
+    if len(set(letters := spec.get("alphabet", ""))) < len(letters):
+        raise ValueError("simplify.alphabet has the same letter twice.")
+    return spec
+
 
 # ---- Pivot Point methods (enums) ----
 _PIVOT_METHODS = (
@@ -563,7 +589,7 @@ ForecastMethodLiteral = Literal[_FORECAST_METHODS]  # type: ignore
 def shared_defs() -> Dict[str, Any]:
     """Return shared $defs for input schemas (e.g., TimeframeSpec).
 
-    Note: Additional shared enums (SimplifyMode, etc.) are injected by the server.
+    Note: Additional shared enums (DenoiseMethod, etc.) are injected by the server.
     """
     return {
         "TimeframeSpec": {
@@ -577,7 +603,7 @@ def shared_defs() -> Dict[str, Any]:
 def complex_defs() -> Dict[str, Any]:
     """Return complex reusable definitions for nested params.
 
-    These use $ref to shared enums that the server injects (e.g., SimplifyMode).
+    These use $ref to shared enums that the server injects (e.g., DenoiseMethod).
     """
     return {
         "IndicatorSpec": {
@@ -615,36 +641,16 @@ def complex_defs() -> Dict[str, Any]:
             "additionalProperties": False,
             "description": "Denoise spec: method plus optional columns/params.",
         },
-        "SimplifySpec": {
-            "type": "object",
-            "properties": {
-                "mode": {"$ref": "#/$defs/SimplifyMode"},
-                "method": {"$ref": "#/$defs/SimplifyMethod"},
-                "points": {"type": "integer"},
-                "ratio": {"type": "number"},
-                "epsilon": {"type": "number"},
-                "max_error": {"type": "number"},
-                "segments": {"type": "integer"},
-                "bucket_seconds": {"type": "integer"},
-                "schema": {"oneOf": [
-                    {"$ref": "#/$defs/EncodeSchema"},
-                    {"$ref": "#/$defs/SymbolicSchema"}
-                ]},
-                "bits": {"type": "integer"},
-                "as_chars": {"type": "boolean"},
-                "alphabet": {"type": "string"},
-                "scale": {"type": "number"},
-                "zero_char": {"type": "string"},
-                "algo": {"type": "string", "enum": ["zigzag"]},
-                "threshold_pct": {"type": "number"},
-                "value_col": {"type": "string"},
-                "paa": {"type": "integer"},
-                "znorm": {"type": "boolean"},
-            },
-            "additionalProperties": False,
-            "description": "Simplify/segment/encode spec for outputs.",
-        },
+        "SimplifySpec": _definition_of(SimplifySpec),
     }
+
+
+def _definition_of(spec: Any) -> Dict[str, Any]:
+    """The JSON schema of a spec, without the titles that pydantic adds."""
+    schema = TypeAdapter(spec).json_schema()
+    for entry in (schema, *schema["properties"].values()):
+        entry.pop("title", None)
+    return {**schema, "additionalProperties": False}
 
 
 def _ensure_defs(schema: Dict[str, Any]) -> Dict[str, Any]:

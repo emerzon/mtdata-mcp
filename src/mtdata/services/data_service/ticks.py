@@ -14,8 +14,6 @@ from ...shared.constants import (
     DEFAULT_ROW_LIMIT,
     FETCH_RETRY_ATTEMPTS,
     FETCH_RETRY_DELAY,
-    SIMPLIFY_DEFAULT_METHOD,
-    SIMPLIFY_DEFAULT_MODE,
     TICKS_LOOKBACK_DAYS,
 )
 from ...shared.market_units import forex_points_per_pip
@@ -56,13 +54,7 @@ from ...utils.quote import (
     tick_epoch,
 )
 from ...utils.quote import tick_value as _tick_field_value
-from ...utils.simplify import (
-    _choose_simplify_points,
-    _lttb_select_indices,
-    _normalize_simplify_spec,
-    _select_indices_for_timeseries,
-    _simplify_dataframe_rows_ext,
-)
+from ...utils.simplify import choose_shared_rows, complete_simplify_spec, simplify_rows
 from ...utils.statistics import (
     sample_mean,
 )
@@ -884,22 +876,13 @@ def fetch_ticks(  # noqa: C901
             return f"{dt.strftime('%Y-%m-%dT%H:%M:%S')}.{millis:03d}{offset}"
 
         original_count = len(ticks)
-        simplify_eff = _normalize_simplify_spec(simplify)
-        simplify_present = (simplify_eff is not None) or (simplify is not None)
-        simplify_used = simplify_eff if simplify_eff is not None else simplify
-        simplify_mode = (
-            str((simplify_used or {}).get("mode", SIMPLIFY_DEFAULT_MODE)).lower().strip()
-            if simplify_present
-            else SIMPLIFY_DEFAULT_MODE
-        )
-        simplify_target_points: Optional[int] = None
-        if simplify_present and simplify_mode != "resample":
-            try:
-                simplify_target_points = _choose_simplify_points(
-                    original_count, simplify_used
-                )
-            except Exception:
-                simplify_target_points = None
+        spec = None if simplify is None else complete_simplify_spec(simplify, original_count)
+        sketched = {"bid": bids, "ask": asks}
+        for name, values, known in (
+            ("last", lasts, has_last), ("volume", volumes, has_volume), ("volume_real", volumes_real, has_real_volume),
+        ):
+            if known:
+                sketched[name] = values
 
         # Update flags identify changes, not missing sides. Use the same
         # coherent snapshots for rows, summary statistics and resampling.
@@ -1166,18 +1149,17 @@ def fetch_ticks(  # noqa: C901
             return _compact_summary_from_ticks()
 
         # If simplify mode requests approximation or resampling, use shared path
-        if simplify_present and simplify_mode in ('approximate', 'resample'):
+        if spec and spec["mode"] in ('approximate', 'resample'):
             df_for_simplify = df_ticks.copy()
-            if simplify_mode == "resample":
+            if spec["mode"] == "resample":
                 trade_mask = df_for_simplify["trade_event"].astype(bool)
                 for volume_column in ("volume", "volume_real"):
                     if volume_column in df_for_simplify:
                         df_for_simplify[volume_column] = df_for_simplify[
                             volume_column
                         ].where(trade_mask, 0.0)
-            df_out, simplify_meta = _simplify_dataframe_rows_ext(
-                df_for_simplify, headers, simplify_used
-            )
+            df_out, simplify_meta = simplify_rows(df_for_simplify, spec)
+            df_out["time"] = [_format_tick_time(epoch) for epoch in df_out["__epoch"]]
             rows = df_out[headers].to_numpy(dtype=object).tolist()
             rows = _round_row_price_columns(
                 rows,
@@ -1212,113 +1194,14 @@ def fetch_ticks(  # noqa: C901
                 payload["flags_legend"] = _observed_tick_flags_decoded(flags)
             if simplify_meta is not None and original_count > len(rows):
                 payload["simplified"] = True
-                meta = dict(simplify_meta)
-                meta["columns"] = [
-                    c
-                    for c in ["bid", "ask"]
-                    + (["last"] if has_last else [])
-                    + (["volume"] if has_volume else [])
-                    + (["volume_real"] if has_real_volume else [])
-                ]
-                meta["original_rows"] = int(original_count)
-                meta["returned_rows"] = int(len(rows))
-                if simplify_target_points is not None:
-                    meta["points"] = int(simplify_target_points)
-                    meta["target_points"] = int(simplify_target_points)
-                payload["simplify"] = meta
+                payload["simplify"] = {**simplify_meta, "columns": list(sketched)}
             _add_tick_data_quality(payload)
             _add_tick_last_quality(payload)
             _add_tick_context_fields(payload)
             return _normalize_tick_missing_values(payload)
-        # Optional simplification based on a chosen y-series
         select_indices = list(range(original_count))
-        _simp_method_used: Optional[str] = None
-        _simp_params_meta: Optional[Dict[str, Any]] = None
-        if simplify_present and original_count > 3:
-            try:
-                # Always represent available bid/ask/last and volume columns.
-                cols: List[str] = ['bid', 'ask']
-                if has_last:
-                    cols.append('last')
-                if has_volume:
-                    cols.append('volume')
-                if has_real_volume:
-                    cols.append('volume_real')
-                n_out = (
-                    simplify_target_points
-                    if simplify_target_points is not None
-                    else _choose_simplify_points(original_count, simplify_used)
-                )
-                per = max(3, int(round(n_out / max(1, len(cols)))))
-                idx_set: set = set([0, original_count - 1])
-                params_accum: Dict[str, Any] = {}
-                method_used_overall = None
-                extracted_columns: Dict[str, List[float]] = {
-                    "bid": bids,
-                    "ask": asks,
-                    "last": lasts,
-                    "volume": volumes,
-                    "volume_real": volumes_real,
-                }
-                series_by_col: Dict[str, List[float]] = {c: extracted_columns[c] for c in cols}
-                for c in cols:
-                    series = series_by_col[c]
-                    sub_spec = dict(simplify)
-                    sub_spec['points'] = per
-                    idxs, method_used, params_meta = _select_indices_for_timeseries(_epochs, series, sub_spec)
-                    method_used_overall = method_used
-                    for i in idxs:
-                        if 0 <= int(i) < original_count:
-                            idx_set.add(int(i))
-                    try:
-                        if params_meta:
-                            for k2, v2 in params_meta.items():
-                                params_accum.setdefault(k2, v2)
-                    except Exception:
-                        pass
-                union_idxs = sorted(idx_set)
-                # Build composite metric for refinement/top-up
-                mins: Dict[str, float] = {}
-                ranges: Dict[str, float] = {}
-                for c in cols:
-                    vals = series_by_col[c]
-                    if vals:
-                        mn, mx = min(vals), max(vals)
-                        ranges[c] = max(1e-12, mx - mn)
-                        mins[c] = mn
-                    else:
-                        ranges[c] = 1.0
-                        mins[c] = 0.0
-                comp: List[float] = []
-                for i in range(original_count):
-                    s = 0.0
-                    for c in cols:
-                        vv = (series_by_col[c][i] - mins[c]) / ranges[c]
-                        s += abs(vv)
-                    comp.append(s)
-                if len(union_idxs) > n_out:
-                    refined = _lttb_select_indices(_epochs, comp, n_out)
-                    select_indices = sorted(set(int(i) for i in refined if 0 <= i < original_count))
-                elif len(union_idxs) < n_out:
-                    refined = _lttb_select_indices(_epochs, comp, n_out)
-                    merged = sorted(set(union_idxs).union(refined))
-                    if len(merged) > n_out:
-                        keep = set([0, original_count - 1])
-                        candidates = [(comp[i], i) for i in merged if i not in keep]
-                        candidates.sort(reverse=True)
-                        for _, i in candidates:
-                            keep.add(i)
-                            if len(keep) >= n_out:
-                                break
-                        select_indices = sorted(keep)
-                    else:
-                        select_indices = merged
-                else:
-                    select_indices = union_idxs
-                _simp_method_used = method_used_overall or str((simplify_used or {}).get('method', SIMPLIFY_DEFAULT_METHOD)).lower()
-                _simp_params_meta = params_accum
-            except Exception:
-                select_indices = list(range(original_count))
+        if spec and original_count > max(3, spec.get("points", 0)):
+            select_indices = choose_shared_rows(_epochs, sketched, spec)
 
         rows = []
         for i in select_indices:
@@ -1401,44 +1284,13 @@ def fetch_ticks(  # noqa: C901
         _add_tick_data_quality(payload)
         _add_tick_last_quality(payload)
         _add_tick_context_fields(payload)
-        if simplify_present and original_count > len(rows):
+        if spec and original_count > len(rows):
+            sizes = {name: spec[name] for name in ("points", "epsilon", "max_error", "segments") if name in spec}
             payload["simplified"] = True
-            meta = {
-                "method": (_simp_method_used or str((simplify_used or {}).get('method', SIMPLIFY_DEFAULT_METHOD)).lower()),
-                "original_rows": original_count,
-                "multi_column": True,
-                "columns": [
-                    c
-                    for c in ["bid", "ask"]
-                    + (["last"] if has_last else [])
-                    + (["volume"] if has_volume else [])
-                    + (["volume_real"] if has_real_volume else [])
-                ],
+            payload["simplify"] = {
+                "mode": spec["mode"], "method": spec["method"], **sizes, "columns": list(sketched),
+                "original_rows": original_count, "returned_rows": len(rows),
             }
-            try:
-                if _simp_params_meta:
-                    meta.update(_simp_params_meta)
-                else:
-                    # Return key params if present
-                    for key in ("epsilon", "max_error", "segments", "points", "ratio"):
-                        if key in (simplify or {}):
-                            meta[key] = (simplify or {})[key]
-            except Exception:
-                pass
-            meta["returned_rows"] = int(len(rows))
-            if simplify_target_points is not None:
-                meta["points"] = int(simplify_target_points)
-                meta["target_points"] = int(simplify_target_points)
-                meta["per_column_target"] = max(
-                    3,
-                    int(
-                        round(
-                            simplify_target_points
-                            / max(1, len(meta.get("columns") or []))
-                        )
-                    ),
-                )
-            payload["simplify"] = meta
         return _normalize_tick_missing_values(payload)
     except Exception as e:
         return {"error": f"Error getting ticks: {str(e)}"}

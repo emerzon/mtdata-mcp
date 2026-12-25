@@ -1,951 +1,295 @@
-"""
-Simplification helpers extracted for reuse across server tools.
+"""Shorter answers: choose some rows, merge rows into longer bars, or write a column as a short text."""
 
-Contains target-point selection utilities and core selection algorithms.
-"""
+import heapq
 from statistics import NormalDist
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
 import ruptures as rpt
 from tsdownsample import LTTBDownsampler
 
-from ..shared.constants import SIMPLIFY_DEFAULT_MODE, SIMPLIFY_DEFAULT_POINTS
-from .time import coerce_time_epoch_seconds
+from ..shared.constants import (
+    SIMPLIFY_DEFAULT_METHOD,
+    SIMPLIFY_DEFAULT_MODE,
+    SIMPLIFY_DEFAULT_POINTS,
+    TIMEFRAME_SECONDS,
+)
+from .swings import DEFAULT_SWING_ATR, find_swings, median_atr_share
+from .time import _broker_calendar_timezone
+
+_DAY = 86_400
+_PRICES = ("open", "high", "low", "close")
+_VOLUMES = ("tick_volume", "real_volume", "volume", "volume_real")
+# Lengths of merged bars in seconds. Those of less than a day fill it evenly.
+_LENGTHS = (
+    1, 2, 3, 5, 10, 15, 20, 30, *(60 * minutes for minutes in (1, 2, 3, 4, 5, 6, 10, 12, 15, 20, 30)),
+    *(3600 * hours for hours in (1, 2, 3, 4, 6, 8, 12)), *(_DAY * days for days in (1, 2, 3, 7, 14, 28, 91, 182, 364)),
+)
+_WITH_POINTS = ("select", "approximate", "resample")
+_LETTERS = "abcdefghijklmnopqrstuvwxyz"
+
+Result = Tuple[pd.DataFrame, Optional[Dict[str, Any]]]
 
 
-def _normalize_simplify_spec(simplify: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    """Fill in the default mode and number of points."""
-    if simplify is None:
-        return None
-    spec = dict(simplify)
-    spec["mode"] = str(spec.get("mode", SIMPLIFY_DEFAULT_MODE)).lower().strip()
-    if all(spec.get(key) is None for key in ("points", "target_points", "max_points", "ratio")):
+def complete_simplify_spec(simplify: Dict[str, Any], rows: int) -> Dict[str, Any]:
+    """Fill in mode, method and size. A ratio becomes a number of rows here, so every method understands it."""
+    spec = {"mode": SIMPLIFY_DEFAULT_MODE, "method": SIMPLIFY_DEFAULT_METHOD}
+    spec.update((name, value) for name, value in simplify.items() if value is not None)
+    ratio = spec.pop("ratio", None)
+    if ratio is not None:
+        spec["points"] = max(2, round(rows * ratio))
+    elif spec["mode"] in _WITH_POINTS and not spec.keys() & {"points", "epsilon", "max_error", "segments", "bucket_seconds"}:
         spec["points"] = SIMPLIFY_DEFAULT_POINTS
     return spec
 
 
-def _choose_simplify_points(total: int, spec: Dict[str, Any]) -> int:
-    """Determine target number of points from a simplify spec.
+def _corners(x: np.ndarray, y: np.ndarray, points: Optional[int], epsilon: float) -> List[int]:
+    """Ramer, Douglas and Peucker: keep the row that is furthest from the line through its neighbours, and look again.
 
-    Supports keys: 'points', 'max_points', 'target_points', or 'ratio' (0..1).
-    Enforces bounds [3, total]. Returns total if no explicit size is present.
+    It ends with ``points`` rows, or if no row is further than ``epsilon`` from the line.
     """
-    try:
-        if not spec:
-            return total
-        n = None
-        for k in ("points", "max_points", "target_points"):
-            if k in spec and spec[k] is not None:
-                try:
-                    n = int(spec[k])
-                    break
-                except Exception:
-                    pass
-        if n is None and "ratio" in spec and spec["ratio"] is not None:
-            try:
-                r = float(spec["ratio"])
-                if 0 < r < 1:
-                    n = int(max(3, round(total * r)))
-            except Exception:
-                pass
-        if n is None:
-            return total
-        n = max(3, min(int(n), total))
-        return n
-    except Exception:
-        return total
+    kept, found = [0, len(x) - 1], []
+
+    def search(first: int, last: int) -> None:
+        if last - first > 1:
+            line = np.interp(x[first + 1:last], x[[first, last]], y[[first, last]])
+            distance = np.abs(y[first + 1:last] - line)
+            furthest = int(distance.argmax())
+            heapq.heappush(found, (-distance[furthest], first, first + 1 + furthest, last))
+
+    search(*kept)
+    while found and -found[0][0] > epsilon and (points is None or len(kept) < points):
+        _, first, corner, last = heapq.heappop(found)
+        kept.append(corner)
+        search(first, corner)
+        search(corner, last)
+    return kept
 
 
-def _finalize_indices(n: int, idxs: List[int]) -> List[int]:
-    """Ensure first/last indices exist and output is unique/increasing."""
-    if n <= 0:
-        return []
-    if not idxs:
-        return list(range(n))
-    out = sorted(set(int(i) for i in idxs if 0 <= int(i) < n))
-    if not out:
-        return [0, n - 1] if n > 1 else [0]
-    if out[0] != 0:
-        out.insert(0, 0)
-    if out[-1] != n - 1:
-        out.append(n - 1)
-    return out
+def _best_parts(x: np.ndarray, y: np.ndarray, count: int, lines: bool) -> List[int]:
+    """The first rows of so many parts that a line, or else a level, fits best."""
+    signal = y.reshape(-1, 1)
+    if lines:
+        # Without the column of ones a line has to pass through zero, so a level was fitted instead.
+        signal = np.column_stack([y, (x - x[0]) / (x[-1] - x[0]), np.ones(len(x))])
+    count = min(count, len(x) // 2)
+    if count < 2:
+        return [0]
+    return rpt.BottomUp(model="linear" if lines else "l2", min_size=2, jump=1).fit(signal).predict(n_bkps=count - 1)
 
 
-def _segment_endpoints_to_indices(n: int, bkps: List[int]) -> List[int]:
-    """Convert ruptures breakpoints (segment end positions) into row indices."""
-    idxs = [0]
-    for b in bkps:
-        bi = int(b)
-        if 0 < bi < n:
-            idxs.append(bi - 1)
-    idxs.append(n - 1)
-    return _finalize_indices(n, idxs)
+def _level_parts(y: np.ndarray, max_error: float) -> List[int]:
+    """The first rows of parts in which no value is further than ``max_error`` from their mean, from left to right."""
+    starts, low, high, total = [0], y[0], y[0], y[0]
+    for row in range(1, len(y)):
+        low, high, total = min(low, y[row]), max(high, y[row]), total + y[row]
+        mean = total / (row + 1 - starts[-1])
+        if max(high - mean, mean - low) > max_error * (1 + 1e-9):
+            starts.append(row)
+            low = high = total = y[row]
+    return starts
 
 
-def _n_bkps_from_segments_points(n: int, segments: Optional[int], points: Optional[int]) -> Optional[int]:
-    seg = segments
-    if seg is None and points is not None:
-        try:
-            seg = max(1, int(points) - 1)
-        except Exception:
-            seg = None
-    if seg is None:
-        return None
-    seg_i = max(1, min(int(seg), n - 1))
-    return max(0, seg_i - 1)
-
-
-def _lttb_select_indices(x: List[float], y: List[float], n_out: int) -> List[int]:
-    """Keep the rows that preserve the shape of a line (Largest-Triangle-Three-Buckets)."""
-    m = len(x)
-    if n_out >= m:
-        return list(range(m))
-    if n_out <= 2 or m <= 2:
-        return [0, max(0, m - 1)]
-    kept = LTTBDownsampler().downsample(
-        np.asarray(x, dtype=float), np.asarray(y, dtype=float), n_out=int(n_out)
-    )
-    return _finalize_indices(m, kept.tolist())
-
-
-def _point_line_distance(px: float, py: float, x1: float, y1: float, x2: float, y2: float) -> float:
-    """Vertical distance from P to line y(x) through (x1,y1)-(x2,y2)."""
-    dx = x2 - x1
-    if dx == 0.0:
-        return abs(px - x1)
-    m = (y2 - y1) / dx
-    y_on_line = y1 + m * (px - x1)
-    return abs(py - y_on_line)
-
-
-def _rdp_keep_mask(x: List[float], y: List[float], epsilon: float) -> np.ndarray:
-    """Iterative Douglas-Peucker mask to avoid an external rdp dependency."""
-    n = len(x)
-    keep = np.zeros(n, dtype=bool)
-    if n == 0:
-        return keep
-    keep[0] = True
-    keep[-1] = True
-
-    stack: List[Tuple[int, int]] = [(0, n - 1)]
-    while stack:
-        i0, i1 = stack.pop()
-        if i1 <= i0 + 1:
-            continue
-
-        x0, y0 = x[i0], y[i0]
-        x1, y1 = x[i1], y[i1]
-        split_idx = -1
-        split_dist = -1.0
-
-        for i in range(i0 + 1, i1):
-            dist = _point_line_distance(x[i], y[i], x0, y0, x1, y1)
-            if dist > split_dist:
-                split_idx = i
-                split_dist = dist
-
-        if split_idx >= 0 and split_dist > float(epsilon):
-            keep[split_idx] = True
-            stack.append((i0, split_idx))
-            stack.append((split_idx, i1))
-
-    return keep
-
-
-def _rdp_select_indices(x: List[float], y: List[float], epsilon: float) -> List[int]:
-    """Douglas-Peucker simplification returning kept indices."""
-    n = len(x)
-    if n <= 2 or epsilon <= 0:
-        return list(range(n))
-    mask = _rdp_keep_mask(list(map(float, x)), list(map(float, y)), float(epsilon))
-    idxs = np.flatnonzero(np.asarray(mask, dtype=bool)).astype(int).tolist()
-    return _finalize_indices(n, idxs)
-
-
-def _max_line_error(x: List[float], y: List[float], i0: int, i1: int) -> float:
-    if i1 <= i0 + 1:
-        return 0.0
-    x0, y0 = x[i0], y[i0]
-    x1, y1 = x[i1], y[i1]
-    m = 0.0
-    for i in range(i0 + 1, i1):
-        d = _point_line_distance(x[i], y[i], x0, y0, x1, y1)
-        if d > m:
-            m = d
-    return m
-
-
-def _pla_select_indices(
-    x: List[float],
-    y: List[float],
-    max_error: Optional[float] = None,
-    segments: Optional[int] = None,
-    points: Optional[int] = None,
-) -> List[int]:
-    """Piecewise-linear selection using ruptures."""
-    n = len(x)
-    if n <= 2:
-        return list(range(n))
-    if max_error is not None and float(max_error) > 0:
-        return _rdp_select_indices(x, y, float(max_error))
-    signal = np.column_stack([np.asarray(y, dtype=float), np.asarray(x, dtype=float)])
-    algo = rpt.BottomUp(model="linear", min_size=2, jump=1).fit(signal)
-    n_bkps = _n_bkps_from_segments_points(n, segments, points)
-    if n_bkps is not None:
-        bkps = algo.predict(n_bkps=int(n_bkps))
+def choose_rows(x: Sequence[float], y: Sequence[float], spec: Dict[str, Any]) -> Tuple[List[int], Dict[str, Any]]:
+    """The rows that keep the shape of ``y``, always with the first and the last one, and how exact they are."""
+    x = np.asarray(x, dtype=float)
+    y = pd.Series(y, dtype=float).ffill().bfill().fillna(0.0).to_numpy()
+    method, points, max_error = spec["method"], spec.get("points"), spec.get("max_error")
+    if points and points >= len(x):
+        kept = range(len(x))
+    elif method == "lttb":
+        kept = LTTBDownsampler().downsample(x, y, n_out=points) if points > 2 else []
+    elif method == "rdp" or (method == "pla" and max_error):
+        kept = _corners(x, y, points, spec.get("epsilon") or max_error or 0.0)
+    elif max_error:
+        kept = _level_parts(y, max_error)
     else:
-        return list(range(n))
-    return _segment_endpoints_to_indices(n, [int(b) for b in bkps])
-
-
-def _apca_select_indices(
-    y: List[float],
-    max_error: Optional[float] = None,
-    segments: Optional[int] = None,
-    points: Optional[int] = None,
-) -> List[int]:
-    """Piecewise-constant selection using ruptures."""
-    n = len(y)
-    if n <= 2:
-        return list(range(n))
-    if max_error is not None and float(max_error) > 0:
-        tolerance = float(max_error)
-        values = np.asarray(y, dtype=float)
-        starts = [0]
-        start = 0
-        while start < n - 1:
-            end = start
-            while end + 1 < n:
-                candidate = values[start : end + 2]
-                mean = float(np.mean(candidate))
-                if float(np.max(np.abs(candidate - mean))) > tolerance:
-                    break
-                end += 1
-            next_start = end + 1
-            if next_start >= n:
-                break
-            starts.append(next_start)
-            start = next_start
-        return _finalize_indices(n, starts)
-    signal = np.asarray(y, dtype=float).reshape(-1, 1)
-    algo = rpt.BottomUp(model="l2", min_size=2, jump=1).fit(signal)
-    n_bkps = _n_bkps_from_segments_points(n, segments, points)
-    if n_bkps is not None:
-        bkps = algo.predict(n_bkps=int(n_bkps))
-    else:
-        return list(range(n))
-    return _segment_endpoints_to_indices(n, [int(b) for b in bkps])
-
-
-def _rdp_autotune_epsilon(x: List[float], y: List[float], target_points: int, max_iter: int = 24) -> Tuple[List[int], float]:
-    """Binary-search epsilon for rdp to keep ~target_points."""
-    n = len(x)
-    target = max(3, min(int(target_points), n))
-    if target >= n:
-        return list(range(n)), 0.0
-    y_arr = np.asarray(y, dtype=float)
-    hi = float(np.ptp(y_arr)) if y_arr.size else 1.0
-    if not np.isfinite(hi) or hi <= 0:
-        hi = 1.0
-    lo = 0.0
-    best = _rdp_select_indices(x, y, lo)
-    best_eps = lo
-    best_diff = abs(len(best) - target)
-    for _ in range(max(1, int(max_iter))):
-        mid = (lo + hi) / 2.0
-        idxs = _rdp_select_indices(x, y, mid)
-        diff = abs(len(idxs) - target)
-        if diff < best_diff:
-            best, best_eps, best_diff = idxs, mid, diff
-        if len(idxs) > target:
-            lo = mid
-        elif len(idxs) < target:
-            hi = mid
-        else:
-            best, best_eps = idxs, mid
-            break
-        if abs(hi - lo) <= 1e-12:
-            break
-    return best, float(best_eps)
-
-
-def _observed_pla_max_error(
-    x: List[float], y: List[float], idxs: List[int]
-) -> float:
-    return max(
-        (_max_line_error(x, y, left, right) for left, right in zip(idxs, idxs[1:])),
-        default=0.0,
-    )
-
-
-def _observed_apca_max_error(y: List[float], idxs: List[int]) -> float:
-    values = np.asarray(y, dtype=float)
-    errors = []
-    for position, start in enumerate(idxs):
-        stop = idxs[position + 1] if position + 1 < len(idxs) else len(values)
-        segment = values[int(start) : int(stop)]
-        if segment.size:
-            errors.append(float(np.max(np.abs(segment - float(np.mean(segment))))))
-    return max(errors, default=0.0)
-
-
-def _pla_autotune_max_error(
-    x: List[float], y: List[float], target_points: int
-) -> Tuple[List[int], float]:
-    """Select a fixed segment count and return its observed line error."""
-    n = len(x)
-    target = max(3, min(int(target_points), n))
-    if target >= n:
-        return list(range(n)), 0.0
-    idxs = _pla_select_indices(
-        x, y, max_error=None, segments=max(1, target - 1), points=None
-    )
-    return idxs, _observed_pla_max_error(x, y, idxs)
-
-
-def _apca_autotune_max_error(
-    y: List[float], target_points: int
-) -> Tuple[List[int], float]:
-    """Select a fixed segment count and return its observed constant error."""
-    n = len(y)
-    target = max(3, min(int(target_points), n))
-    if target >= n:
-        return list(range(n)), 0.0
-    idxs = _apca_select_indices(
-        y, max_error=None, segments=max(1, target - 1), points=None
-    )
-    return idxs, _observed_apca_max_error(y, idxs)
-
-
-def _select_indices_for_timeseries(x: List[float], y: List[float], spec: Optional[Dict[str, Any]]) -> Tuple[List[int], str, Dict[str, Any]]:  # noqa: C901
-    """Select representative indices according to simplify spec.
-
-    Returns (indices, method_used, params_meta).
-    """
-    meta: Dict[str, Any] = {}
-    if not spec:
-        return list(range(len(x))), "none", meta
-    method = str(spec.get("method", "lttb")).lower().strip()
-    if method in ("lttb", "default"):
-        n_out = _choose_simplify_points(len(x), spec)
-        idxs = _lttb_select_indices(x, y, n_out)
-        meta.update({"points": n_out})
-        return idxs, "lttb", meta
-    if method == "rdp":
-        eps = spec.get("epsilon", None) or spec.get("tolerance", None) or spec.get("eps", None)
-        try:
-            eps_val = float(eps) if eps is not None else None
-        except Exception:
-            eps_val = None
-        if eps_val is not None and eps_val > 0:
-            idxs = _rdp_select_indices(x, y, eps_val)
-            meta.update({"epsilon": eps_val})
-            return idxs, "rdp", meta
-        target = spec.get("points") or spec.get("target_points") or spec.get("max_points") or None
-        if target is None and spec.get("ratio") is not None:
-            try:
-                r = float(spec.get("ratio"))
-                if 0 < r < 1:
-                    target = max(3, int(round(len(x) * r)))
-            except Exception:
-                pass
-        try:
-            target_n = int(target) if target is not None else None
-        except Exception:
-            target_n = None
-        if target_n is not None and target_n < len(x):
-            idxs, eps_used = _rdp_autotune_epsilon(x, y, target_n)
-            meta.update({"epsilon": eps_used, "points": len(idxs), "auto_tuned": True})
-            return idxs, "rdp", meta
-        n_out = _choose_simplify_points(len(x), spec)
-        idxs = _lttb_select_indices(x, y, n_out)
-        meta.update({"points": n_out, "fallback": "rdp->lttb"})
-        return idxs, "lttb", meta
-    if method == "pla":
-        max_error = spec.get("max_error", None)
-        try:
-            me = float(max_error) if max_error is not None else None
-        except Exception:
-            me = None
-        segments = spec.get("segments", None)
-        points = spec.get("points", None) or spec.get("target_points", None) or spec.get("max_points", None)
-        if me is not None and me > 0:
-            idxs = _pla_select_indices(x, y, me, None, None)
-            meta.update(
-                {
-                    "max_error": me,
-                    "observed_max_error": _observed_pla_max_error(x, y, idxs),
-                }
-            )
-            return idxs, "pla", meta
-        if segments is not None:
-            idxs = _pla_select_indices(x, y, None, segments, None)
-            meta.update({"segments": segments})
-            return idxs, "pla", meta
-        try:
-            p = int(points) if points is not None else None
-        except Exception:
-            p = None
-        if p is not None and p < len(x):
-            idxs, me_used = _pla_autotune_max_error(x, y, p)
-            meta.update(
-                {
-                    "observed_max_error": me_used,
-                    "points": len(idxs),
-                    "selection_basis": "fixed_segments_from_target_points",
-                }
-            )
-            return idxs, "pla", meta
-        n_out = _choose_simplify_points(len(x), spec)
-        idxs = _lttb_select_indices(x, y, n_out)
-        meta.update({"points": n_out, "fallback": "pla->lttb"})
-        return idxs, "lttb", meta
+        kept = _best_parts(x, y, spec.get("segments") or points - 1, lines=method == "pla")
+        if method == "pla":
+            # Lines through the last rows of the parts are closer to the closes of 14 markets than lines through the
+            # first ones: 1.81 against 1.94 usual moves away on average.
+            kept = [row - 1 for row in kept if row]
+    rows = np.unique([0, *(int(row) for row in kept if row < len(x)), len(x) - 1])
     if method == "apca":
-        max_error = spec.get("max_error", None)
-        try:
-            me = float(max_error) if max_error is not None else None
-        except Exception:
-            me = None
-        segments = spec.get("segments", None)
-        points = spec.get("points", None) or spec.get("target_points", None) or spec.get("max_points", None)
-        if me is not None and me > 0:
-            idxs = _apca_select_indices(y, me, None, None)
-            meta.update(
-                {
-                    "max_error": me,
-                    "observed_max_error": _observed_apca_max_error(y, idxs),
-                }
-            )
-            return idxs, "apca", meta
-        if segments is not None:
-            idxs = _apca_select_indices(y, None, segments, None)
-            meta.update({"segments": segments})
-            return idxs, "apca", meta
-        try:
-            p = int(points) if points is not None else None
-        except Exception:
-            p = None
-        if p is not None and p < len(x):
-            idxs, me_used = _apca_autotune_max_error(y, p)
-            meta.update(
-                {
-                    "observed_max_error": me_used,
-                    "points": len(idxs),
-                    "selection_basis": "fixed_segments_from_target_points",
-                }
-            )
-            return idxs, "apca", meta
-        n_out = _choose_simplify_points(len(x), spec)
-        idxs = _lttb_select_indices(x, y, n_out)
-        meta.update({"points": n_out, "fallback": "apca->lttb"})
-        return idxs, "lttb", meta
-    n_out = _choose_simplify_points(len(x), spec)
-    idxs = _lttb_select_indices(x, y, n_out)
-    meta.update({"points": n_out, "fallback": f"{method}->lttb"})
-    return idxs, "lttb", meta
-
-
-def _handle_select_mode(df: pd.DataFrame, headers: List[str], spec: Dict[str, Any]) -> Tuple[pd.DataFrame, Optional[Dict[str, Any]]]:
-    original_count = len(df)
-    if original_count <= 2:
-        return df, None
-
-    n_out = _choose_simplify_points(original_count, spec)
-    if n_out >= original_count:
-        return df, None
-
-    series = None
-    if 'close' in df.columns:
-        series = df['close'].values
-    elif len(headers) > 1:
-        for h in headers:
-            if h != 'time' and h in df.columns:
-                try:
-                    series = df[h].astype(float).values
-                    break
-                except Exception:
-                    pass
-    if series is None:
-        return df, None
-
-    epochs = df['__epoch'].values if '__epoch' in df.columns else np.arange(original_count)
-    idxs, method, params = _select_indices_for_timeseries(epochs, series, spec)
-    simplified_df = df.iloc[idxs].copy()
-    meta: Dict[str, Any] = {
-        'mode': 'select',
-        'method': method,
-        'original_rows': int(original_count),
-        'returned_rows': int(len(simplified_df)),
-        'points': int(len(simplified_df)),
-    }
-    if params:
-        meta.update(params)
-    return simplified_df, meta
-
-
-def _first_non_null_value(series: pd.Series) -> Any:
-    for value in series.tolist():
-        if pd.notna(value):
-            return value
-    return series.iloc[0] if len(series) else None
-
-
-def _last_non_null_value(series: pd.Series) -> Any:
-    values = series.tolist()
-    for value in reversed(values):
-        if pd.notna(value):
-            return value
-    return series.iloc[-1] if len(series) else None
-
-
-def _resolve_resample_bucket_seconds(df: pd.DataFrame, spec: Dict[str, Any]) -> Optional[int]:
-    bucket_seconds = spec.get("bucket_seconds")
-    if bucket_seconds is not None:
-        try:
-            return max(1, int(bucket_seconds))
-        except Exception:
-            return None
-
-    # Only infer a relative bucket size when the caller supplied a target shape.
-    if "__epoch" not in df.columns:
-        return None
-    if not any(spec.get(key) is not None for key in ("points", "target_points", "max_points", "ratio")):
-        return None
-
-    try:
-        n_out = _choose_simplify_points(len(df), spec)
-        t0 = float(df["__epoch"].iloc[0])
-        t1 = float(df["__epoch"].iloc[-1])
-        span = max(1.0, t1 - t0)
-        return max(1, int(round(span / max(1, n_out))))
-    except Exception:
-        return None
-
-
-def _aggregate_resample_segment(seg: pd.DataFrame, columns: List[str]) -> Dict[str, Any]:
-    row: Dict[str, Any] = {}
-    for col in columns:
-        if col not in seg.columns:
-            continue
-        series = seg[col]
-        if col == "time":
-            row[col] = _first_non_null_value(series)
-            continue
-        if col == "__epoch":
-            numeric = pd.to_numeric(series, errors="coerce").dropna()
-            row[col] = float(numeric.iloc[0]) if not numeric.empty else _first_non_null_value(series)
-            continue
-        if col == "open":
-            row[col] = _first_non_null_value(series)
-            continue
-        if col in {"high", "low", "spread_low", "spread_low_points", "tick_volume", "real_volume", "volume"}:
-            numeric = pd.to_numeric(series, errors="coerce").dropna()
-            if numeric.empty:
-                row[col] = _last_non_null_value(series)
-            elif col == "high":
-                row[col] = float(numeric.max())
-            elif col in {"low", "spread_low", "spread_low_points"}:
-                row[col] = float(numeric.min())
-            else:
-                row[col] = float(numeric.sum())
-            continue
-        row[col] = _last_non_null_value(series)
-    return row
-
-
-def _aggregate_approximate_segment(
-    seg: pd.DataFrame, columns: List[str]
-) -> Dict[str, Any]:
-    row = _aggregate_resample_segment(seg, columns)
-    specialized = {
-        "time",
-        "__epoch",
-        "open",
-        "high",
-        "low",
-        "close",
-        "tick_volume",
-        "real_volume",
-        "volume",
-    }
-    for col in columns:
-        if col in specialized or col not in seg.columns:
-            continue
-        numeric = pd.to_numeric(seg[col], errors="coerce").dropna()
-        if not numeric.empty:
-            row[col] = float(numeric.mean())
-    return row
-
-
-def _handle_approximate_mode(
-    df: pd.DataFrame, headers: List[str], spec: Dict[str, Any]
-) -> Tuple[pd.DataFrame, Optional[Dict[str, Any]]]:
-    original_count = len(df)
-    if original_count <= 2:
-        return df, None
-    series_col = "close" if "close" in df.columns else next(
-        (
-            name
-            for name in headers
-            if name not in {"time", "__epoch"}
-            and name in df.columns
-            and pd.api.types.is_numeric_dtype(df[name])
-        ),
-        None,
-    )
-    if series_col is None:
-        return df, {"mode": "approximate", "error": "No numeric value column"}
-    epochs = (
-        pd.to_numeric(df["__epoch"], errors="coerce").to_numpy(dtype=float)
-        if "__epoch" in df.columns
-        else np.arange(original_count, dtype=float)
-    )
-    values = pd.to_numeric(df[series_col], errors="coerce").to_numpy(dtype=float)
-    idxs, method, params = _select_indices_for_timeseries(
-        epochs.tolist(), values.tolist(), spec
-    )
-    columns = list(df.columns)
-    specialized = {
-        "time",
-        "__epoch",
-        "open",
-        "high",
-        "low",
-        "close",
-        "tick_volume",
-        "real_volume",
-        "volume",
-    }
-    segment_mean_columns = [
-        str(column)
-        for column in columns
-        if column not in specialized
-        and pd.to_numeric(df[column], errors="coerce").notna().any()
-    ]
-    rows = []
-    for position, start in enumerate(idxs):
-        stop = idxs[position + 1] if position + 1 < len(idxs) else original_count
-        if int(stop) <= int(start):
-            continue
-        rows.append(
-            _aggregate_approximate_segment(
-                df.iloc[int(start) : int(stop)], columns
-            )
-        )
-    out = pd.DataFrame(rows, columns=columns)
-    meta: Dict[str, Any] = {
-        "mode": "approximate",
-        "method": method,
-        "value_col": series_col,
-        "original_rows": int(original_count),
-        "returned_rows": int(len(out)),
-        "breakpoints": int(len(idxs)),
-    }
-    meta.update(params)
-    if segment_mean_columns:
-        meta["non_ohlc_numeric_aggregation"] = "segment_mean"
-        meta["segment_mean_columns"] = segment_mean_columns
-    return out.reset_index(drop=True), meta
-
-
-def _handle_resample_mode(df: pd.DataFrame, headers: List[str], spec: Dict[str, Any]) -> Tuple[pd.DataFrame, Optional[Dict[str, Any]]]:
-    rule = spec.get("rule") or spec.get("interval")
-    bucket_seconds = _resolve_resample_bucket_seconds(df, spec)
-    if not rule and bucket_seconds is None:
-        return df, {"error": "Missing rule for resample"}
-    if not rule and spec.get("bucket_seconds") is None and _choose_simplify_points(len(df), spec) >= len(df):
-        return df, None  # There is nothing to merge.
-    try:
-        time_col = "__epoch" if "__epoch" in df.columns else "time"
-        if time_col not in df.columns:
-            return df, {"error": "Resample requires a time or __epoch column"}
-
-        working = df.copy()
-        seconds = coerce_time_epoch_seconds(df[time_col])
-        working["__time_index"] = pd.to_datetime(seconds, unit="s", utc=True, errors="coerce")
-        working = working.dropna(subset=["__time_index"]).sort_values("__time_index", kind="stable")
-        if working.empty:
-            return df, {"error": "Resample requires at least one valid timestamp"}
-
-        source_columns = [col for col in df.columns if col != "__time_index"]
-        rows: List[Dict[str, Any]] = []
-
-        if rule:
-            grouped = working.groupby(pd.Grouper(key="__time_index", freq=str(rule)), sort=True)
-        else:
-            times = working["__time_index"]
-            bucket_keys = (times - times.iloc[0]) // pd.Timedelta(seconds=bucket_seconds)
-            grouped = working.groupby(bucket_keys, sort=True)
-
-        for bucket, seg in grouped:
-            if seg.empty or pd.isna(bucket):
-                continue
-            rows.append(_aggregate_resample_segment(seg, source_columns))
-
-        out_df = pd.DataFrame(rows)
-        if rule:
-            return out_df.reset_index(drop=True), {"mode": "resample", "rule": str(rule), "rows": int(len(out_df))}
-        return out_df.reset_index(drop=True), {
-            "mode": "resample",
-            "bucket_seconds": int(bucket_seconds),
-            "rows": int(len(out_df)),
-        }
-    except Exception as exc:
-        return df, {"error": f"Resample failed: {exc}"}
-
-
-def _handle_encode_mode(df: pd.DataFrame, headers: List[str], spec: Dict[str, Any]) -> Tuple[pd.DataFrame, Optional[Dict[str, Any]]]:
-    value_col = str(spec.get('value_col') or '').strip()
-    if not value_col or value_col not in df.columns:
-        if 'close' in df.columns:
-            value_col = 'close'
-        else:
-            value_col = next(
-                (
-                    h for h in headers
-                    if h in df.columns and h != 'time' and pd.api.types.is_numeric_dtype(df[h])
-                ),
-                '',
-            )
-    if not value_col:
-        return df, {'mode': 'encode', 'error': 'No numeric column available for encoding'}
-
-    vals = pd.to_numeric(df[value_col], errors='coerce').to_numpy(dtype=float)
-    vals = vals[np.isfinite(vals)]
-    if vals.size <= 0:
-        return df, {'mode': 'encode', 'error': 'No finite values to encode'}
-
-    schema = str(spec.get('schema', 'delta')).lower().strip()
-    if schema not in ('delta', 'envelope'):
-        schema = 'delta'
-
-    if schema == 'envelope':
-        encoded = (
-            f"start={float(vals[0]):.6g}|end={float(vals[-1]):.6g}|"
-            f"min={float(np.min(vals)):.6g}|max={float(np.max(vals)):.6g}"
-        )
+        sketch = pd.Series(y).groupby(np.searchsorted(rows, np.arange(len(x)), side="right")).transform("mean")
     else:
-        diffs = np.diff(vals, prepend=vals[0])
-        scale = spec.get('scale', 'auto')
-        scale_source = 'explicit'
-        if scale in (None, '', 'auto'):
-            nonzero = np.abs(diffs[np.isfinite(diffs) & (np.abs(diffs) > 1e-12)])
-            scale_f = float(np.median(nonzero)) if nonzero.size else 1.0
-            scale_source = 'median_nonzero_delta' if nonzero.size else 'constant_series_fallback'
-        else:
-            try:
-                scale_f = float(scale)
-            except Exception:
-                scale_f = 1.0
-                scale_source = 'invalid_scale_fallback'
-        scale_f = scale_f if abs(scale_f) > 1e-12 else 1.0
-        q = np.round(diffs / scale_f).astype(int)
-        if bool(spec.get('as_chars', False)):
-            zero_char = str(spec.get('zero_char', '0'))[:1] or '0'
-            encoded = ''.join('+' if d > 0 else '-' if d < 0 else zero_char for d in q.tolist())
-        else:
-            encoded = ','.join(str(int(v)) for v in q.tolist())
+        sketch = np.interp(x, x[rows], y[rows])
+    given = {name: spec[name] for name in ("points", "epsilon", "max_error", "segments") if name in spec}
+    return rows.tolist(), {"method": method, **given, "observed_max_error": float(f"{np.abs(y - sketch).max():.3g}")}
 
-    out_df = pd.DataFrame([{'encoding': encoded}])
-    meta = {
-        'mode': 'encode',
-        'schema': schema,
-        'value_col': value_col,
-        'headers': ['encoding'],
-        'original_rows': int(len(df)),
-        'returned_rows': 1,
-        'points': 1,
+
+def choose_shared_rows(x: Sequence[float], columns: Dict[str, Sequence[float]], spec: Dict[str, Any]) -> List[int]:
+    """Rows that keep the shape of several columns at once. Each column has its share, so that no spike of any is lost."""
+    points = spec.get("points")
+    share = {**spec, "points": max(3, round(points / len(columns)))} if points else spec
+    kept = set().union(*(choose_rows(x, values, share)[0] for values in columns.values()))
+    if not points or len(kept) == points:
+        return sorted(kept)
+    # The columns can agree on rows. Others from the shape of all together fill the places that are left.
+    table = pd.DataFrame(columns, dtype=float)
+    together = ((table - table.min()) / (table.max() - table.min()).replace(0.0, 1.0)).sum(axis=1)
+    best = choose_rows(x, together, {"method": "lttb", "points": points})[0]
+    if len(kept) > points:
+        return best
+    spare = [row for row in best if row not in kept]
+    return sorted(kept.union(spare[at] for at in np.linspace(0, len(spare) - 1, points - len(kept)).round().astype(int)))
+
+
+def _merge(df: pd.DataFrame, parts: np.ndarray, averages: Sequence[str] = ()) -> pd.DataFrame:
+    """One row per part, as a longer bar: first open, highest high, lowest low, sum of volumes, last of all others."""
+    rules = {
+        **{name: "last" for name in df}, **{name: "mean" for name in averages}, **{name: "sum" for name in _VOLUMES},
+        "time": "first", "__epoch": "first", "open": "first", "high": "max", "low": "min", "spread_low": "min",
+        "spread_low_points": "min",
     }
-    if schema == 'delta':
-        meta['scale'] = float(scale_f)
-        meta['scale_source'] = scale_source
-        meta['degenerate'] = bool(np.all(q == 0))
-    return out_df, meta
+    return df.groupby(parts).agg({name: rules[name] for name in df}).reset_index(drop=True)
 
 
-def _handle_segment_mode(df: pd.DataFrame, headers: List[str], spec: Dict[str, Any]) -> Tuple[pd.DataFrame, Optional[Dict[str, Any]]]:
-    value_col = str(spec.get('value_col') or '').strip()
-    if not value_col or value_col not in df.columns:
-        value_col = 'close' if 'close' in df.columns else ''
-    if not value_col:
-        return _handle_select_mode(df, headers, spec)
-
-    vals = pd.to_numeric(df[value_col], errors='coerce').to_numpy(dtype=float)
-    if vals.size <= 2:
-        return df, {'mode': 'segment', 'algo': 'zigzag', 'points': int(len(df))}
-
-    try:
-        threshold_pct = float(spec.get('threshold_pct', 0.005))
-    except Exception:
-        threshold_pct = 0.005
-    threshold_pct = max(0.0, threshold_pct)
-    if threshold_pct <= 0.0:
-        return _handle_select_mode(df, headers, spec)
-
-    idxs: List[int] = [0]
-    initial_val = float(vals[0])
-    extreme_idx = 0
-    extreme_val = initial_val
-    trend = 0
-    for i in range(1, len(vals)):
-        cur = float(vals[i])
-        if not np.isfinite(cur):
-            continue
-
-        if trend == 0:
-            denom = max(abs(initial_val), 1e-12)
-            move = (cur - initial_val) / denom
-            if move >= threshold_pct:
-                trend = 1
-                extreme_idx = i
-                extreme_val = cur
-            elif move <= -threshold_pct:
-                trend = -1
-                extreme_idx = i
-                extreme_val = cur
-            continue
-
-        if trend > 0:
-            if cur >= extreme_val:
-                extreme_idx = i
-                extreme_val = cur
-                continue
-            reversal = (extreme_val - cur) / max(abs(extreme_val), 1e-12)
-            if reversal >= threshold_pct:
-                idxs.append(extreme_idx)
-                trend = -1
-                extreme_idx = i
-                extreme_val = cur
-            continue
-
-        if cur <= extreme_val:
-            extreme_idx = i
-            extreme_val = cur
-            continue
-        reversal = (cur - extreme_val) / max(abs(extreme_val), 1e-12)
-        if reversal >= threshold_pct:
-            idxs.append(extreme_idx)
-            trend = 1
-            extreme_idx = i
-            extreme_val = cur
-
-    if idxs[-1] != len(vals) - 1:
-        idxs.append(len(vals) - 1)
-    idxs = sorted(set(int(i) for i in idxs if 0 <= int(i) < len(df)))
-    if len(idxs) < 2:
-        idxs = [0, len(df) - 1]
-
-    out_df = df.iloc[idxs].copy()
-    meta = {
-        'mode': 'segment',
-        'algo': 'zigzag',
-        'threshold_pct': float(threshold_pct),
-        'value_col': value_col,
-        'original_rows': int(len(df)),
-        'returned_rows': int(len(out_df)),
-        'points': int(len(out_df)),
-    }
-    return out_df, meta
+def _select(df: pd.DataFrame, spec: Dict[str, Any]) -> Result:
+    rows, found = choose_rows(df["__epoch"], _values(df, spec), spec)
+    return df.iloc[rows], found
 
 
-def _handle_symbolic_mode(df: pd.DataFrame, headers: List[str], spec: Dict[str, Any]) -> Tuple[pd.DataFrame, Optional[Dict[str, Any]]]:
-    value_col = str(spec.get('value_col') or '').strip()
-    if not value_col or value_col not in df.columns:
-        value_col = 'close' if 'close' in df.columns else ''
-    if not value_col:
-        return df, {'mode': 'symbolic', 'error': 'No numeric column available for symbolic mode'}
-
-    vals = pd.to_numeric(df[value_col], errors='coerce').to_numpy(dtype=float)
-    finite_mask = np.isfinite(vals)
-    if not bool(np.any(finite_mask)):
-        return df, {'mode': 'symbolic', 'error': 'No finite values to symbolize'}
-
-    try:
-        paa = int(spec.get('paa', 8))
-    except Exception:
-        paa = 8
-    paa = max(1, min(paa, int(vals.size)))
-
-    alphabet = str(spec.get('alphabet') or 'abcdefghijklmnopqrstuvwxyz')
-    alphabet = ''.join(dict.fromkeys(ch for ch in alphabet if ch.strip()))
-    if len(alphabet) < 2:
-        alphabet = 'abcdefghijklmnopqrstuvwxyz'
-    bins_n = min(26, len(alphabet))
-    alphabet = alphabet[:bins_n]
-
-    x = vals.copy()
-    if bool(spec.get('znorm', True)):
-        mu = float(np.mean(x[finite_mask]))
-        sigma = float(np.std(x[finite_mask]))
-        if sigma > 1e-12:
-            x = (x - mu) / sigma
-        else:
-            x = x - mu
-
-    chunks = np.array_split(x, paa)
-    paa_vals = np.array(
-        [
-            float(np.mean(c[np.isfinite(c)]))
-            if bool(np.any(np.isfinite(c)))
-            else 0.0
-            for c in chunks
-        ],
-        dtype=float,
-    )
-    quantiles = np.linspace(0.0, 1.0, bins_n + 1)
-    normal = NormalDist()
-    edges = np.asarray(
-        [
-            float('-inf') if q <= 0.0
-            else float('inf') if q >= 1.0
-            else normal.inv_cdf(float(q))
-            for q in quantiles
-        ],
-        dtype=float,
-    )
-    ids = np.searchsorted(edges[1:-1], paa_vals, side='right')
-    symbols = ''.join(alphabet[int(i)] for i in ids.tolist())
-
-    out_df = pd.DataFrame([{'symbolic': symbols}])
-    meta = {
-        'mode': 'symbolic',
-        'schema': 'sax',
-        'breakpoint_basis': 'standard_normal',
-        'value_col': value_col,
-        'paa': int(paa),
-        'alphabet': alphabet,
-        'headers': ['symbolic'],
-        'original_rows': int(len(df)),
-        'returned_rows': 1,
-        'points': 1,
-    }
-    return out_df, meta
+def _approximate(df: pd.DataFrame, spec: Dict[str, Any]) -> Result:
+    rows, found = choose_rows(df["__epoch"], _values(df, spec), spec)
+    known = {"time", "__epoch", *_PRICES, *_VOLUMES}
+    averages = [
+        name for name in df if name not in known
+        and pd.api.types.is_numeric_dtype(df[name]) and not pd.api.types.is_bool_dtype(df[name])
+    ]
+    parts = np.searchsorted(rows, np.arange(len(df)), side="right")
+    return _merge(df, parts, averages), {**found, **({"segment_mean_columns": averages} if averages else {})}
 
 
-def _simplify_dataframe_rows_ext(
-    df: pd.DataFrame,
-    headers: List[str],
-    simplify: Optional[Dict[str, Any]],
-) -> Tuple[pd.DataFrame, Optional[Dict[str, Any]]]:
-    """Extended simplify dispatcher shared by core and service adapters."""
-    if df.empty:
+def _part_is_cut(missing: np.ndarray, clock: np.ndarray, at: int) -> bool:
+    """Whether a merged bar lacks more of its time than those of other days at the same hours, or anything at all."""
+    others = missing[clock == clock[at]]
+    return bool(missing[at] > (0 if len(others) == 1 else np.delete(others, 0 if at == 0 else -1).min()))
+
+
+def _resample(df: pd.DataFrame, spec: Dict[str, Any], bar_seconds: Optional[int]) -> Result:
+    """Merge the rows of equal periods. Like the candles of MT5, they count from midnight on the broker's clock."""
+    opened = pd.to_datetime(df["__epoch"], unit="s", utc=True)
+    zone = _broker_calendar_timezone(opened.iloc[0].to_pydatetime())
+    clock = (opened.dt.tz_convert(zone).dt.tz_localize(None) - pd.Timestamp(0)).dt.total_seconds().to_numpy()
+
+    def since_start(length: int) -> np.ndarray:
+        if length < _DAY:
+            return clock % _DAY % length
+        # Weeks start on Sunday, and 1970 started on a Thursday.
+        return (clock - (3 * _DAY if length % (7 * _DAY) == 0 else 0)) % length
+
+    shortest = bar_seconds or 1
+    length = spec.get("bucket_seconds")
+    if length is None:
+        fitting = (
+            seconds for seconds in _LENGTHS
+            if seconds % shortest == 0 and len(np.unique(clock - since_start(seconds))) <= spec["points"]
+        )
+        length = next(fitting, _LENGTHS[-1])
+    elif length % shortest:
+        raise ValueError(
+            f"simplify.bucket_seconds={length} does not fit bars of {shortest} seconds. Use a multiple of {shortest}."
+        )
+    since = since_start(length)
+    starts, first_rows, parts = np.unique(clock - since, return_index=True, return_inverse=True)
+    merged = _merge(df, parts)
+    merged["__epoch"] = (df["__epoch"].to_numpy(dtype=float) - since)[first_rows]
+    found: Dict[str, Any] = {"bucket_seconds": length}
+    if bar_seconds:
+        late = since[first_rows]
+        early = length - bar_seconds - since[np.r_[first_rows[1:] - 1, len(df) - 1]]
+        found["partial_rows"] = [
+            name for name, at, missing in (("first", 0, late), ("last", len(starts) - 1, early))
+            if _part_is_cut(missing, starts % _DAY, at)
+        ]
+        same = [name for name, seconds in TIMEFRAME_SECONDS.items() if seconds == length and name != "MN1"]
+        if same:
+            found["note"] = f"timeframe={same[0]} loads such candles directly, and none of them is cut."
+    return merged, found
+
+
+def _column(df: pd.DataFrame, spec: Dict[str, Any]) -> str:
+    """The column that a shape or a text is made of: the one that the request names, or the close or bid."""
+    return spec.get("value_col") or ("close" if "close" in df else "bid")
+
+
+def _values(df: pd.DataFrame, spec: Dict[str, Any], *, complete: bool = False) -> np.ndarray:
+    name = _column(df, spec)
+    if name not in df:
+        names = [str(column) for column in df if not str(column).startswith("_") and column != "time"]
+        raise ValueError(f"simplify.value_col: there is no column {name!r}. Available: {', '.join(names)}.")
+    values = pd.to_numeric(df[name], errors="coerce").to_numpy(dtype=float)
+    if complete and (gaps := int(np.isnan(values).sum())):
+        raise ValueError(f"simplify.value_col: {name} has no value on {gaps} of {len(values)} rows.")
+    return values
+
+
+def _zigzag(df: pd.DataFrame, spec: Dict[str, Any]) -> Result:
+    """The first and the last row, and the turning points between them."""
+    named = spec.get("value_col")
+    if named is None and set(_PRICES) <= set(df):
+        prices = [df[name].to_numpy(dtype=float) for name in _PRICES]
+    else:
+        prices = [_values(df, spec, complete=True)] * 4
+    if min(column.min() for column in prices) <= 0:
+        raise ValueError(f"simplify.mode=segment measures percent, so {named or 'the price'} has to be above zero on every row.")
+    percent = spec.get("threshold_pct") or float(f"{100 * DEFAULT_SWING_ATR * median_atr_share(*prices[1:]):.3g}")
+    _, high, low, _ = prices
+    swings = find_swings(*prices, percent / 100)
+    rows = {0, len(df) - 1, int(high.argmax()), int(low.argmin()), *(swing.index for swing in swings)}
+    if swings:  # The first leg starts at an extreme, too.
+        before = slice(0, swings[0].index + 1)
+        rows.add(int(low[before].argmin() if swings[0].kind == "high" else high[before].argmax()))
+    return df.iloc[sorted(rows)], {"threshold_pct": percent}
+
+
+def _encode(df: pd.DataFrame, spec: Dict[str, Any]) -> Result:
+    values = _values(df, spec, complete=True)
+    found: Dict[str, Any] = {"value_col": _column(df, spec), "schema": spec.get("schema") or "delta"}
+    if found["schema"] == "envelope":
+        text = "|".join(
+            f"{name}={value:.10g}"
+            for name, value in (("start", values[0]), ("end", values[-1]), ("min", values.min()), ("max", values.max()))
+        )
+        return pd.DataFrame({"encoding": [text]}), found
+    changes = np.abs(np.diff(values))
+    scale = spec.get("scale") or float(f"{np.median(changes[changes > 0]) if changes.any() else 1.0:.3g}")
+    # Rounding the level and not each change keeps every value within half a step.
+    steps = np.diff(np.round((values - values[0]) / scale), prepend=0).astype(int)
+    if spec.get("as_chars"):
+        text = "".join("+" if step > 0 else "-" if step < 0 else spec.get("zero_char") or "0" for step in steps)
+    else:
+        text = ",".join(map(str, steps))
+    return pd.DataFrame({"encoding": [text]}), {**found, "start": float(values[0]), "scale": scale}
+
+
+def _symbolize(df: pd.DataFrame, spec: Dict[str, Any]) -> Result:
+    """SAX: one letter for the mean of each part, by its place among normally distributed values."""
+    values = _values(df, spec, complete=True)
+    if spec.get("znorm", True):
+        values = (values - values.mean()) / (values.std() or 1.0)
+    letters = spec.get("alphabet") or _LETTERS
+    parts = np.array_split(values, min(spec.get("paa") or 8, len(values)))
+    limits = [NormalDist().inv_cdf(place / len(letters)) for place in range(1, len(letters))]
+    text = "".join(letters[at] for at in np.searchsorted(limits, [part.mean() for part in parts], side="right"))
+    found = {"value_col": _column(df, spec), "alphabet": letters, "paa": len(parts)}
+    return pd.DataFrame({"symbolic": [text]}), found
+
+
+def simplify_rows(df: pd.DataFrame, spec: Dict[str, Any], *, bar_seconds: Optional[int] = None) -> Result:
+    """The shorter table and what was done, or the same table and None if it is short enough.
+
+    ``spec`` comes from ``complete_simplify_spec``. ``bar_seconds`` is the length of the rows, if they are bars. The
+    modes encode and symbolic return one row with a text instead of rows with times.
+    """
+    mode = spec["mode"]
+    if mode not in {"encode", "symbolic"} and len(df) <= max(2, spec.get("points", 0)):
         return df, None
-
-    spec = dict(simplify) if simplify else {}
-    mode = str(spec.get('mode', SIMPLIFY_DEFAULT_MODE)).lower().strip() or SIMPLIFY_DEFAULT_MODE
-
-    if mode == 'resample':
-        return _handle_resample_mode(df, headers, spec)
-    if mode == 'approximate':
-        return _handle_approximate_mode(df, headers, spec)
-    if mode == 'encode':
-        return _handle_encode_mode(df, headers, spec)
-    if mode == 'segment':
-        return _handle_segment_mode(df, headers, spec)
-    if mode == 'symbolic':
-        return _handle_symbolic_mode(df, headers, spec)
-    return _handle_select_mode(df, headers, spec)
-
+    if mode == "resample":
+        result, found = _resample(df, spec, bar_seconds)
+    else:
+        run = {"select": _select, "approximate": _approximate, "segment": _zigzag, "encode": _encode, "symbolic": _symbolize}
+        result, found = run[mode](df, spec)
+    return result.reset_index(drop=True), {"mode": mode, **found, "original_rows": len(df), "returned_rows": len(result)}

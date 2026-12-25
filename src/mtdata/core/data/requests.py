@@ -27,6 +27,7 @@ from ...shared.schema import (
     SimplifySpec,
     SymbolsList,
     TimeframeLiteral,
+    check_simplify_settings,
     normalize_required_symbol,
     reject_removed_field,
 )
@@ -334,6 +335,7 @@ SimplifySpecInput = Annotated[
         normalize_simplify_input,
         json_schema_input_type=Optional[Union[bool, str, SimplifySpec]],
     ),
+    AfterValidator(check_simplify_settings),
 ]
 
 
@@ -512,6 +514,14 @@ class DataFetchTicksRequest(_DetailNormalizedRequest):
             value,
             error_message="Symbol is required and cannot be empty",
         )
+
+    @field_validator("simplify")
+    @classmethod
+    def _refuse_modes_of_candles(cls, value: Any) -> Any:
+        mode = (value or {}).get("mode", "select")
+        if mode not in {"select", "approximate", "resample"}:
+            raise ValueError(f"simplify.mode={mode} works with candles only. Ticks take select, approximate or resample.")
+        return value
 
     @model_validator(mode="before")
     @classmethod

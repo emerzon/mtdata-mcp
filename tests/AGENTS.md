@@ -131,8 +131,8 @@ Large modules use subdirectories for organization:
   - `test_internals.py` (670 lines): helper tests, TestShiftRateTimes, TestFetchRatesWithWarmup, TestBuildRatesDf, TestTrimDfToTarget
   - `test_fetch_candles_core.py` (846 lines): success paths, error paths, datetime queries, forming-candle and quality-filter behaviour
   - `test_fetch_candles_indicators.py` (497 lines): indicator specs and display names
-  - `test_fetch_candles_advanced.py` (160 lines): simplify and denoise features
-  - `test_fetch_ticks.py` (667 lines): all fetch_ticks tests including volume stats and simplify
+  - `test_fetch_candles_advanced.py` (160 lines): denoise features. Simplified answers are in `candles/test_simplified.py` and `ticks/test_sketches.py`
+  - `test_fetch_ticks.py` (667 lines): all fetch_ticks tests including volume stats
   - `test_edge_cases.py` (237 lines): edge cases from TestEdgeCases
 - 157 tests preserved with identical assertions; 2 pre-existing failures carried forward unchanged
 - Total: 242 test files (+7 new, 1 removed = net +6)

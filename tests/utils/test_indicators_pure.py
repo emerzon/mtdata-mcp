@@ -642,16 +642,6 @@ class TestComplexDefs:
         assert spec["properties"]["columns"]["oneOf"][0]["type"] == "string"
         assert spec["properties"]["columns"]["oneOf"][1]["type"] == "array"
 
-    def test_simplify_schema_includes_sax(self):
-        from mtdata.shared.schema import EncodeSchemaLiteral
-        assert "sax" in EncodeSchemaLiteral.__args__
-
-    def test_simplify_algorithm_uses_canonical_name(self):
-        defs = complex_defs()
-
-        assert defs["SimplifySpec"]["properties"]["algo"]["enum"] == ["zigzag"]
-
-
 class TestEnsureDefs:
     def test_adds_defs_if_missing(self):
         schema = {}
