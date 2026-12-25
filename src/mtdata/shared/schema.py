@@ -505,6 +505,7 @@ _SIMPLIFY_MODES = (
     'segment',       # swing points (e.g., ZigZag)
     'symbolic',      # SAX symbolic representation
 )
+TICK_SIMPLIFY_MODES = ('select', 'approximate', 'resample')
 _SIMPLIFY_METHODS = (
     'lttb', 'rdp', 'pla', 'apca'
 )
@@ -518,10 +519,10 @@ class SimplifySpec(TypedDict, total=False):
     method: SimplifyMethodLiteral  # type: ignore
     points: Annotated[int, Field(ge=2, description="Rows to return. Default: 200.")]
     ratio: Annotated[float, Field(gt=0, lt=1, description="Share of the rows to return, instead of points.")]
-    epsilon: Annotated[float, _Above0, Field(description="rdp: how far a left-out close may be from the line, in price.")]
-    max_error: Annotated[float, _Above0, Field(description="pla and apca: how far a close may be from its line or level, in price.")]
+    epsilon: Annotated[float, _Above0, Field(description="rdp: how far a price that is left out may be from the line.")]
+    max_error: Annotated[float, _Above0, Field(description="pla and apca: how far a price may be from its line or level.")]
     segments: Annotated[int, Field(ge=2, description="pla and apca: number of lines or levels.")]
-    bucket_seconds: Annotated[int, Field(ge=1, description="resample: length of the merged candles.")]
+    bucket_seconds: Annotated[int, Field(ge=1, description="resample: seconds that each merged row covers.")]
     threshold_pct: Annotated[float, _Above0, Field(description="segment: smallest swing, in percent. Default: 3 usual candle ranges.")]
     schema: Annotated[Literal["delta", "envelope"], Field(
         description="encode: delta (default) writes every change, envelope only start, end, min and max.",
@@ -683,6 +684,16 @@ def complex_defs() -> Dict[str, Any]:
         },
         "SimplifySpec": _definition_of(SimplifySpec),
     }
+
+
+def tick_simplify_definition() -> Dict[str, Any]:
+    """The JSON schema of a simplify spec for ticks, with the modes that they know and what these take."""
+    schema = _definition_of(SimplifySpec)
+    ways = [_SIMPLIFY_SETTINGS[way] for way in (*_SIMPLIFY_METHODS, *TICK_SIMPLIFY_MODES) if way in _SIMPLIFY_SETTINGS]
+    known = {"mode", "method", *(name for groups in ways for group in groups for name in group)}
+    properties = {name: value for name, value in schema["properties"].items() if name in known}
+    properties["mode"]["enum"] = list(TICK_SIMPLIFY_MODES)
+    return {**schema, "properties": properties}
 
 
 def _definition_of(spec: Any) -> Dict[str, Any]:

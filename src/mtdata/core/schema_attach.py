@@ -14,6 +14,8 @@ from ..forecast.requests import VOLATILITY_METHODS
 from ..shared.schema import (
     _SIMPLIFY_METHODS,
     _SIMPLIFY_MODES,
+    TICK_SIMPLIFY_MODES,
+    tick_simplify_definition,
 )
 from ..shared.schema import (
     apply_param_hints as _apply_param_hints,
@@ -132,13 +134,15 @@ def _set_denoise_param(params: Dict[str, Any], required_params: set[str]) -> Non
     }
 
 
-def _set_simplify_param(params: Dict[str, Any], required_params: set[str]) -> None:
+def _set_simplify_param(
+    params: Dict[str, Any], required_params: set[str], spec: Dict[str, Any], modes: tuple[str, ...],
+) -> None:
     if "simplify" not in params:
         return
     options = [
-        {"$ref": "#/$defs/SimplifySpec"},
+        spec,
         {"type": "boolean"},
-        {"type": "string", "enum": ["on", "off", "auto", *_SIMPLIFY_METHODS, *_SIMPLIFY_MODES]},
+        {"type": "string", "enum": ["on", "off", "auto", *_SIMPLIFY_METHODS, *modes]},
     ]
     if "simplify" not in required_params:
         options.append({"type": "null"})
@@ -203,7 +207,7 @@ def _patch_data_fetch_candles_schema(schema: Dict[str, Any]) -> None:
             indicator_options.append({"type": "null"})
         params["indicators"] = {"anyOf": indicator_options}
     _set_denoise_param(params, required_params)
-    _set_simplify_param(params, required_params)
+    _set_simplify_param(params, required_params, {"$ref": "#/$defs/SimplifySpec"}, _SIMPLIFY_MODES)
     _append_schema_rules(
         schema,
         {"if": {"required": ["cursor"]}, "then": _require_any("start", "end")},
@@ -221,7 +225,7 @@ def _patch_data_fetch_candles_schema(schema: Dict[str, Any]) -> None:
 
 def _patch_data_fetch_ticks_schema(schema: Dict[str, Any]) -> None:
     params, required_params = _schema_params(schema)
-    _set_simplify_param(params, required_params)
+    _set_simplify_param(params, required_params, tick_simplify_definition(), TICK_SIMPLIFY_MODES)
     if "cursor" in params:
         params["cursor"]["description"] = (
             "Opaque continuation cursor from pagination.next_cursor; reuse it "
@@ -681,6 +685,10 @@ def _require_any(*field_names: str) -> Dict[str, Any]:
             for field_name in field_names
         ]
     }
+
+
+def _patch_dimred_schema(schema: Dict[str, Any]) -> None:
+    _append_schema_rules(schema, {"dependentRequired": {"dimred": ["features"]}})
 
 
 def _patch_as_of_range_schema(schema: Dict[str, Any]) -> None:
@@ -1326,15 +1334,15 @@ _TOOL_SCHEMA_PATCHERS: Dict[str, tuple[_SchemaPatcher, ...]] = {
     "cointegration_test": (_patch_selector_schema, _patch_cointegration_schema),
     "correlation_matrix": (_patch_selector_schema,),
     "cross_correlation": (_patch_cross_correlation_schema,),
-    "forecast_generate": (_patch_forecast_generate_schema,),
+    "forecast_generate": (_patch_forecast_generate_schema, _patch_dimred_schema),
     "forecast_models_delete": (_patch_forecast_models_delete_schema,),
-    "forecast_optimize_hints": (_patch_nonblank_method_items,),
+    "forecast_optimize_hints": (_patch_nonblank_method_items, _patch_dimred_schema),
     "forecast_conformal_intervals": (_patch_as_of_range_schema,),
     "forecast_train": (_patch_as_of_range_schema,),
-    "forecast_tune_genetic": (_patch_nonblank_method_items,),
-    "forecast_tune_optuna": (_patch_nonblank_method_items,),
+    "forecast_tune_genetic": (_patch_nonblank_method_items, _patch_dimred_schema),
+    "forecast_tune_optuna": (_patch_nonblank_method_items, _patch_dimred_schema),
     "forecast_volatility_estimate": (_patch_as_of_range_schema,),
-    "forecast_backtest_run": (_patch_nonblank_method_items,),
+    "forecast_backtest_run": (_patch_nonblank_method_items, _patch_dimred_schema),
     "strategy_validate": (_patch_strategy_validate_schema,),
     "indicators_list": (_patch_indicators_list_schema,),
     "indicators_describe": (_patch_indicators_describe_schema,),

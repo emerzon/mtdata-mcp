@@ -54,6 +54,12 @@ SCHEMA_CONTRACT_CASES = [
         },
     ),
     (
+        "dimred-needs-features",
+        "forecast_generate",
+        {"symbol": "EURUSD", "features": {"include": "ohlcv"}, "dimred": {"method": "pca"}},
+        {"symbol": "EURUSD", "dimred": {"method": "pca"}},
+    ),
+    (
         "asset-performance-order-needs-rank",
         "asset_performance",
         {"rank_by": "day", "order": "desc"},

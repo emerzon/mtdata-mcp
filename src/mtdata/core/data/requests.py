@@ -21,6 +21,7 @@ from ...shared.constants import MAX_HISTORY_BARS
 from ...shared.schema import (
     _SIMPLIFY_METHODS,
     _SIMPLIFY_MODES,
+    TICK_SIMPLIFY_MODES,
     DenoiseSpecInput,
     DetailLiteral,
     IndicatorSpec,
@@ -519,7 +520,7 @@ class DataFetchTicksRequest(_DetailNormalizedRequest):
     @classmethod
     def _refuse_modes_of_candles(cls, value: Any) -> Any:
         mode = (value or {}).get("mode", "select")
-        if mode not in {"select", "approximate", "resample"}:
+        if mode not in TICK_SIMPLIFY_MODES:
             raise ValueError(f"simplify.mode={mode} works with candles only. Ticks take select, approximate or resample.")
         return value
 
