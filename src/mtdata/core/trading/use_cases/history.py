@@ -763,10 +763,14 @@ def _page(past: PastTrades, request: TradeHistoryRequest, state: Optional[Dict[s
     )
     if remaining > len(rows):
         issued_at = state["issued_at"] if state is not None else int(time.time())
+        # Deals of this very second can be newer than the end of the period. The next pages have to find them, too.
+        until, newest = period.end, past.rows["at"].max()
+        if math.isfinite(newest):
+            until = max(until, datetime.fromtimestamp(math.ceil(newest), timezone.utc).replace(tzinfo=None))
         page.update(
             truncated=True, more_available=remaining - len(rows),
             next_cursor=_encode_trade_history_cursor(
-                request, from_dt=period.start, to_dt=period.end, last_milliseconds=frame["__milliseconds"].iloc[-1],
+                request, from_dt=period.start, to_dt=until, last_milliseconds=frame["__milliseconds"].iloc[-1],
                 last_ticket=frame["__ticket"].iloc[-1], position=done + len(rows), issued_at=issued_at,
             ),
             cursor_expires_at=_format_datetime_second_explicit(

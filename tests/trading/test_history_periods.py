@@ -86,6 +86,23 @@ def test_a_deal_of_this_moment_is_in_every_open_period(broker, monkeypatch, boun
     assert ticket not in {row["position_ticket"] for row in history(end="2026-12-22T12:59:00Z").get("items", [])}
 
 
+@pytest.mark.parametrize("kind", ["deals", "orders"])
+@pytest.mark.parametrize("order", ["desc", "asc"])
+def test_pages_right_after_a_bulk_close_add_up(broker, monkeypatch, kind, order):
+    """The first page saw the deals of this second. The next ones ended at mtdata's present, some hundredths earlier."""
+    behind = timedelta(seconds=0.05)
+    monkeypatch.setattr(common, "broker_now", lambda: datetime.fromtimestamp(broker.now, timezone.utc) - behind)
+    for _ in range(4):
+        broker.traded("2026-12-22 14:00", -1.0, opened="2026-12-22 13:00")
+    request, rows, cursor = {"history_kind": kind, "order": order}, [], {}
+    while cursor is not None:
+        page = history(**request, limit=3, **cursor)
+        rows += page["items"]
+        following = page["pagination"].get("next_cursor")
+        cursor = {"cursor": following} if following else None
+    assert len(rows) >= 8 and rows == history(**request)["items"]
+
+
 def test_orders_are_sorted_by_their_end(broker):
     """An order that had waited for days and was filled just now came after all that had been placed later."""
     broker.now = utc("2026-12-20 23:00")
