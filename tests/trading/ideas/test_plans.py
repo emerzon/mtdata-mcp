@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import pytest
+from pydantic import ValidationError
 
+from mtdata.core.trading.ideas_requests import TradeIdeaComposeRequest
 from mtdata.utils.minimal_output import format_result_minimal
 from tests._terminal import utc
 from tests.trading._broker import BUY, place
@@ -150,7 +152,10 @@ def test_the_commission_comes_from_the_deals_of_the_account(market):
 
 
 def test_an_unknown_commission_is_named(market):
-    assert "no past deals in EURUSD" in compose()["warnings"][0]["message"]
+    answer = compose(detail="full")
+
+    assert "no past deals in EURUSD" in answer["warnings"][0]["message"]
+    assert answer["execution_costs"]["commission_source"] == "none_found"
     assert "warnings" not in compose(commission_bps_per_side=0.3)
 
 
@@ -167,6 +172,11 @@ def test_a_past_moment_is_planned_without_volume_and_order(market):
     assert answer["order_ready"] is False
     assert not {"order", "volume", "preview", "blockers"} & answer.keys()
     assert "look back" in answer["decision"]
+
+
+def test_the_removed_template_says_where_the_zones_are_now():
+    with pytest.raises(ValidationError, match="template was removed: .*confluence_levels still shows the zones"):
+        TradeIdeaComposeRequest(symbol="EURUSD", template="standard")
 
 
 def test_the_symbol_may_be_written_as_people_do(market):

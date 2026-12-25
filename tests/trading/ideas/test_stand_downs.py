@@ -175,13 +175,17 @@ def test_nothing_is_added_once_the_risk_is_used_up(market):
     assert all("volume" not in plan for plan in answer["plans"])
 
 
-def test_nothing_is_added_to_a_position_without_a_stop(market):
-    market.open(BUY, 0.01)
+@pytest.mark.parametrize("state", ["open", "waiting"])
+def test_nothing_is_added_to_a_trade_without_a_stop(market, state):
+    if state == "open":
+        market.open(BUY, 0.01)
+    else:
+        place("EURUSD", 0.01, "BUY_LIMIT", price=1.095, require_stop_loss=False)
 
     answer = compose(direction="long")
 
     assert answer["blockers"] == ["open_risk_unlimited"]
-    assert "0.01 lots open, and not all of these trades have a stop loss" in answer["decision"]
+    assert f"0.01 lots {state}, and not all of these trades have a stop loss" in answer["decision"]
 
 
 def test_a_stop_that_the_price_has_passed_is_not_called_a_missing_one(market):

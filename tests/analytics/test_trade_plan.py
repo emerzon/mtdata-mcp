@@ -70,7 +70,7 @@ def test_the_target_has_to_come_first_more_often_the_more_a_trade_costs():
 
 
 def test_costs_are_compared_with_the_loss_at_the_stop():
-    plan = _plan(1.0, 1.0, spread=0.2, fees=0.02)
+    plan = _plan(0.5, 1.0, spread=0.2, fees=0.02)
 
     assert plan.cost_share == pytest.approx((plan.costs.spread + 0.02) / (100 * plan.outlook.typical_move))
     assert plan.cost_share == pytest.approx(0.2 + 0.02 / 0.35, abs=0.02)
