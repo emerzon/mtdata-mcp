@@ -58,15 +58,18 @@ def test_only_a_hidden_symbol_keeps_others_waiting(terminal, other_process, symb
     lambda: unwrap(data_fetch_candles)(DataFetchCandlesRequest(symbol="GBPJPY", timeframe="H1", limit=5)),
 ])
 def test_tools_read_hidden_symbols_under_the_lock(terminal, other_process, read, monkeypatch):
+    """The candles need no quote if the newest one is there, so the reads of bars count as well."""
     seen = []
-    quote = terminal.symbol_info_tick
 
-    def symbol_info_tick(name):
-        if name == "GBPJPY" and terminal.symbols[name].visible:
-            seen.append(_others_must_wait(other_process))
-        return quote(name)
+    def watched(real):
+        def read_from_terminal(name, *arguments):
+            if name == "GBPJPY" and terminal.symbols[name].visible:
+                seen.append(_others_must_wait(other_process))
+            return real(name, *arguments)
+        return read_from_terminal
 
-    monkeypatch.setattr(terminal, "symbol_info_tick", symbol_info_tick)
+    for name in ("symbol_info_tick", "copy_rates_from"):
+        monkeypatch.setattr(terminal, name, watched(getattr(terminal, name)))
     assert read()["success"] is True
     assert seen and all(seen)
     assert terminal.symbols["GBPJPY"].visible is False
