@@ -34,28 +34,29 @@ WRONG_REQUESTS = """
     finviz_filters_list_filter_not_found finviz_forex_invalid_symbol finviz_fundamentals_fields_invalid
     finviz_invalid_parameter finviz_screen_filters_invalid finviz_symbol_required finviz_unsupported_symbol
     forecast_as_of_in_future forecast_model_confirmation_mismatch forecast_model_confirmation_required
-    forecast_model_incompatible forecast_task_cancel_all_invalid_status forecast_task_list_invalid_since
-    forecast_training_unsupported future_as_of future_date_range har_rv_lookback_unsupported
-    incompatible_barrier_for_state_reversal incompatible_parameters indicator_not_found invalid_annualization
-    invalid_calendar invalid_category invalid_ci_alpha invalid_close_target_options invalid_configuration
-    invalid_date invalid_date_range invalid_datetime invalid_denoise_parameter invalid_detail invalid_direction
-    invalid_ensemble_methods invalid_ensemble_voting invalid_expiration invalid_forecast_configuration
-    invalid_forecast_model invalid_forecast_window invalid_indicator_parameter invalid_indicator_parameters
-    invalid_input invalid_kelly_inputs invalid_limit invalid_market_status_scope invalid_method invalid_minutes_back
+    forecast_model_incompatible forecast_range_in_future forecast_task_cancel_all_invalid_status
+    forecast_task_list_invalid_since forecast_training_unsupported future_as_of future_date_range
+    har_rv_intraday_timeframe_required har_rv_lookback_unsupported incompatible_barrier_for_state_reversal
+    incompatible_parameters indicator_not_found invalid_annualization invalid_calendar invalid_category
+    invalid_ci_alpha invalid_close_target_options invalid_configuration invalid_date invalid_date_range
+    invalid_datetime invalid_denoise_parameter invalid_detail invalid_direction invalid_ensemble_methods
+    invalid_ensemble_voting invalid_expiration invalid_forecast_configuration invalid_forecast_model
+    invalid_forecast_window invalid_indicator_parameter invalid_indicator_parameters invalid_input
+    invalid_kelly_inputs invalid_limit invalid_market_status_scope invalid_method invalid_minutes_back
     invalid_offset invalid_ohlcv_selector invalid_order_type invalid_parameter invalid_pending_expiration
-    invalid_pending_price invalid_protection_levels invalid_search_space
+    invalid_pending_price invalid_proposed_trade_volume invalid_protection_levels invalid_search_space
     invalid_sizing_method invalid_sl_for_direction invalid_stop_limit_price invalid_symbol invalid_target
     invalid_timeframe invalid_tp_for_direction invalid_trade_candidate invalid_transform invalid_trend
-    invalid_valuation_date invalid_venue invalid_volatility_method market_snapshot_invalid_horizon
-    market_ticker_invalid_price_field missing_forecast_parameter news_symbol_required no_modification_fields
-    noncausal_denoise_blocked nonexistent_local_time options_provider_invalid options_unsupported_symbol
-    parameter_dependency_missing position_sizing_inputs_missing protection_clear_requires_flag report_end_in_future
-    report_execution_gate_invalid_threshold report_sections_not_found research_capability_unsupported
-    selection_unsupported_for_end_only too_many_symbols trade_history_invalid_cursor trade_idea_as_of_in_future
-    trade_idea_invalid_as_of trade_idea_invalid_horizon trade_idea_live_send_forbidden trade_query_invalid_cursor
-    unknown_config_key unknown_feature_column unsupported_detector unsupported_method unsupported_metric
-    unsupported_quantity_method unsupported_volatility_method
-    wait_event_invalid_request wait_event_invalid_watch_spec
+    invalid_valuation_date invalid_venue invalid_volatility_method invalid_volatility_proxy
+    market_snapshot_invalid_horizon market_ticker_invalid_price_field missing_forecast_parameter
+    news_symbol_required no_modification_fields noncausal_denoise_blocked nonexistent_local_time
+    options_provider_invalid options_unsupported_symbol parameter_dependency_missing position_sizing_inputs_missing
+    protection_clear_requires_flag report_end_in_future report_execution_gate_invalid_threshold
+    report_sections_not_found research_capability_unsupported selection_unsupported_for_end_only too_many_symbols
+    trade_history_invalid_cursor trade_idea_as_of_in_future trade_idea_invalid_as_of trade_idea_invalid_horizon
+    trade_idea_live_send_forbidden trade_query_invalid_cursor unknown_config_key unknown_feature_column
+    unsupported_detector unsupported_method unsupported_metric unsupported_quantity_method
+    unsupported_volatility_method wait_event_invalid_request wait_event_invalid_watch_spec
 """.split()
 
 
@@ -67,12 +68,30 @@ def _texts(node: ast.expr) -> list[str]:
     return [text for value in node.values for text in _texts(value)] if isinstance(node, ast.BoolOp) else []
 
 
-def _codes(tree: ast.AST) -> set[str]:
+def _places_of_codes(trees: list[ast.AST]) -> dict[str, int]:
+    """Functions and classes that take an error code, and at which place."""
+    places = {}
+    for node in (node for tree in trees for node in ast.walk(tree)):
+        if isinstance(node, ast.FunctionDef):
+            names = [argument.arg for argument in node.args.args if argument.arg not in ("self", "cls")]
+        elif isinstance(node, ast.ClassDef):
+            names = [field.target.id for field in node.body if isinstance(field, ast.AnnAssign)]
+        else:
+            continue
+        for name in CODE_NAMES & set(names):
+            places[node.name] = names.index(name)
+    return places
+
+
+def _codes(trees: list[ast.AST]) -> set[str]:
     """Texts that are passed or assigned as an error code."""
-    values = []
-    for node in ast.walk(tree):
+    places, values = _places_of_codes(trees), []
+    for node in (node for tree in trees for node in ast.walk(tree)):
         if isinstance(node, ast.keyword) and node.arg in CODE_NAMES:
             values.append(node.value)
+        elif isinstance(node, ast.Call):
+            place = places.get(ast.unparse(node.func).rpartition(".")[2])
+            values += node.args[place:place + 1] if place is not None else []
         elif isinstance(node, ast.Dict):
             values += [value for key, value in zip(node.keys, node.values) if ast.unparse(key or value) == "'error_code'"]
         elif isinstance(node, ast.Assign):
@@ -83,10 +102,10 @@ def _codes(tree: ast.AST) -> set[str]:
 
 def test_every_code_that_blames_the_request_does_so_on_purpose() -> None:
     """A new code with such a word fails here. Add it to this list, or to _NOT_THE_REQUEST if other things are wrong."""
-    codes = set()
-    for path in SOURCE.rglob("*.py"):
-        if not path.name.startswith(("web_api", "_mcp")):  # The command line never meets their codes.
-            codes |= _codes(ast.parse(path.read_text(encoding="utf-8")))
+    # No command answers with the codes of the servers and of the check of tool schemas.
+    elsewhere = ("web_api", "_mcp", "schema_evaluation")
+    paths = [path for path in SOURCE.rglob("*.py") if not path.name.startswith(elsewhere)]
+    codes = _codes([ast.parse(path.read_text(encoding="utf-8")) for path in paths])
 
     assert {code for code in codes if is_wrong_request(code)} == set(WRONG_REQUESTS)
 

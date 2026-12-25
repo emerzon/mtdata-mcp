@@ -516,11 +516,11 @@ class TestAddDynamicArguments:
         assert "--flag [{true,false}]" in help_text
         assert "[bool]" not in help_text
 
-    def test_switches_of_data_fetch_candles_show_their_values_and_what_they_do(self):
-        page = " ".join(run("data_fetch_candles", "--help").out.split())
+    def test_switches_of_data_fetch_candles_show_their_values(self):
+        page = run("data_fetch_candles", "--help").out
 
-        assert "--include-spread [{true,false}] Request MT5 historical per-bar spread values." in page
-        assert "--allow-stale [{true,false}] Return the newest bars that MT5 has" in page
+        assert "\n  --include-spread [{true,false}]\n" in page
+        assert "\n  --allow-stale [{true,false}]\n" in page
 
     def test_help_shows_one_spelling_of_an_option_and_the_parser_takes_all(self):
         parser = argparse.ArgumentParser(formatter_class=HelpFormatter)

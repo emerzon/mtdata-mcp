@@ -76,7 +76,7 @@ def test_the_shell_has_a_page_like_a_command() -> None:
     ("--help order", "trade_place"),
     ("help cancel order", "trade_close"),
     ("? support", "support_resistance_levels"),
-    ("help stop-loss", "trade_risk_analyze"),
+    ("help portfolio-risk", "portfolio_risk_decompose"),
     ("help vola", "forecast_volatility_estimate"),
 ])
 def test_words_lead_to_the_commands_that_fit_best(ask, words, best) -> None:

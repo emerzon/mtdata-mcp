@@ -53,7 +53,8 @@ def test_only_a_clear_yes_switches_the_debug_mode_on(monkeypatch, capsys, value,
 
 
 @pytest.mark.parametrize("command", [
-    "market_ticker XRPUSD", "data_fetch_ticks XRPUSD", "trade_place XRPUSD --volume 0.1 --order-type BUY --require-sl-tp false",
+    "market_ticker XRPUSD", "data_fetch_ticks XRPUSD",
+    "trade_place XRPUSD --volume 0.1 --order-type BUY --stop-loss 1.0 --take-profit 1.2",
 ])
 def test_the_debug_mode_shows_where_an_error_comes_from(monkeypatch, broken_quotes, command):
     """Tools turn exceptions into answers, so that nothing else tells the place."""

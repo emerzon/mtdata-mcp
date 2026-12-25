@@ -223,8 +223,8 @@ _NOT_THE_REQUEST = frozenset({
     "data_shape_invalid", "fill_volume_unverified", "invalid_account_equity", "invalid_calculated_volume",
     "invalid_forecast_history", "invalid_forecast_path", "invalid_market_quote", "invalid_pending_order_volume",
     "invalid_series", "invalid_spread", "invalid_target_tickets", "invalid_tick_configuration",
-    "invalid_volatility_estimate", "invalid_volume_configuration", "margin_mode_unknown", "regime_invalid_fit",
-    "regime_invalid_history", "required_quote_side_missing", "unsupported_pending_order_type",
+    "invalid_volatility_estimate", "invalid_volume_configuration", "margin_mode_unknown", "protection_unverified",
+    "regime_invalid_fit", "regime_invalid_history", "required_quote_side_missing", "unsupported_pending_order_type",
     "volatility_component_invalid",
 })
 
