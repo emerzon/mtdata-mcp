@@ -11,6 +11,7 @@ import pandas as pd
 
 from mtdata.analytics.requests import MarketMicrostructureRequest
 
+from ..services.data_service import TicksUnavailable
 from ..shared.market_units import forex_points_per_pip
 from ..utils.coercion import finite_real
 from ..utils.freshness import (
@@ -172,7 +173,16 @@ def analyze_microstructure(  # noqa: C901
             payload["symbol_input"] = symbol_input
         return payload
     start, end = _window(request.start, request.end, request.minutes_back)
-    df, truncated = _tick_frame(gateway, symbol, start, end, request.max_ticks)
+    try:
+        df, truncated = _tick_frame(gateway, symbol, start, end, request.max_ticks)
+    except TicksUnavailable as exc:
+        return {
+            "error": str(exc),
+            "error_code": "tick_unavailable",
+            "symbol": symbol,
+            **({"symbol_input": symbol_input} if symbol_input else {}),
+            "remediation": "Try again in a moment. If it goes on, choose a newer window: brokers keep ticks for a limited time.",
+        }
     completed_session_context = None
     session = closed_session_context(
         symbol,
@@ -433,8 +443,8 @@ def analyze_microstructure(  # noqa: C901
         warnings.append("Some volume-impact estimates exceeded the numeric reporting range.")
     if truncated:
         warnings.append(
-            "max_ticks truncated the requested window; every metric covers only "
-            "the retained latest-tick tail described by data_quality."
+            "Only the newest ticks of the window were read, so all numbers cover the time since "
+            f"{format_epoch_utc(float(df['epoch'].iloc[0]))}. Use a shorter window or a higher max_ticks for all of it."
         )
     if temporal_coverage_pct < 90.0:
         warnings.append(

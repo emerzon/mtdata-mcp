@@ -109,7 +109,9 @@ class MarketMicrostructureRequest(BaseModel):
             f"{MAX_TRADING_MINUTES_BACK} minutes (20 years)."
         ),
     )
-    max_ticks: _Count = Field(10_000, ge=20, le=50_000)
+    # In 15 markets, only BTCUSD had hours with more bid updates than this: 51% and 91% of the hours in two halves of
+    # 1,660. With 10,000, ETHUSD lost a part of 46% and 83% of its hours, too.
+    max_ticks: _Count = Field(50_000, ge=20, le=200_000)
     bucket_seconds: _Count = Field(60, ge=1, le=86_400)
     detail: DetailLiteral = "compact"
 

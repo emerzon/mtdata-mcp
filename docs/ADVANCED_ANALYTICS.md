@@ -26,6 +26,11 @@ window and observed count. Increase `--minutes-back` for a relative request,
 or move/widen an explicit window with `--start` and `--end`; bar counts and
 timeframes are not controls for this tick-based tool.
 
+The window can be as long as you like: MetaTrader only has to load its newest
+`--max-ticks` ticks (50,000 by default, 200,000 at most). An hour of most symbols
+has far fewer. If a window has more, such as a busy hour of Bitcoin,
+`data_quality.truncated` is true and a warning says since when the numbers count.
+
 ```bash
 mtdata-cli market_microstructure_analyze EURUSD --minutes-back 60 --json
 ```

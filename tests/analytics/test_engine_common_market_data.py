@@ -222,7 +222,8 @@ def test_analysis_tick_frame_rejects_inexact_limits_before_selection(limit):
     assert not gateway.selection_calls
 
 
-def test_analysis_tick_frame_validates_observations_before_deduplication_and_tail_selection():
+@pytest.mark.parametrize("limit", [3, 4])
+def test_analysis_tick_frame_validates_observations_before_deduplication_and_tail_selection(limit):
     gateway = _AnalysisGateway([], [
         {"time": 1000, "bid": 1.1, "ask": 1.2, "flags": 6},
         {"time": 1001, "time_msc": True, "bid": True, "ask": 1.2, "flags": 30.5},
@@ -231,9 +232,9 @@ def test_analysis_tick_frame_validates_observations_before_deduplication_and_tai
     ])
     frame, truncated = _tick_frame(
         gateway, "EURUSD.a", datetime.fromtimestamp(1000, timezone.utc),
-        datetime.fromtimestamp(1002, timezone.utc), 3,
+        datetime.fromtimestamp(1002, timezone.utc), limit,
     )
-    assert not truncated
+    assert truncated is (limit < 4)  # Only so many are read, and nobody knows what came before them.
     assert frame["epoch"].tolist() == [1000, 1001, 1002]
     assert frame["spread_valid"].tolist() == [True, False, True]
     assert not frame.loc[1, ["last", "volume_real", "flags"]].any()

@@ -49,10 +49,11 @@ class TestWhatIsLoaded:
         terminal = market()
         result = _profile(detail="standard")
         assert (result["profile_source"], result["volume_kind"]) == ("ticks", "tick_count")
-        ((minutes, count),) = _ticks(terminal)
+        minutes, count = map(sum, zip(*_ticks(terminal)))
         assert 240 <= minutes <= 242 and count == pytest.approx(24_000, rel=0.02)
         assert max(_bars(terminal)) <= 243
-        assert result["ticks"] == count and "note" not in result
+        # The ticks are read in two pieces, which share a second.
+        assert 0 <= count - result["ticks"] <= 1 and "note" not in result
 
     def test_busy_symbol_loads_no_ticks_at_all(self, market):
         terminal = market()
@@ -145,7 +146,7 @@ class TestDefaultWindow:
         terminal = market(ended=44 * HOUR)
         result = _profile(end=_ago(terminal, -40 * HOUR) if past else None)
         assert result["profile_source"] == "ticks" and "note" not in result
-        assert {minutes for minutes, _count in _ticks(terminal)} == {240}
+        assert sum(minutes for minutes, _count in _ticks(terminal)) == 240
 
     def test_given_window_without_bars_names_the_last_one_before(self, market):
         terminal = market(ended=20 * HOUR)

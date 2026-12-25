@@ -421,7 +421,7 @@ def test_microstructure_compact_discloses_latest_tail_coverage() -> None:
     assert quality["requested_duration_seconds"] == 300.0
     assert quality["observed_duration_seconds"] == pytest.approx(19.0)
     assert quality["temporal_coverage_pct"] == pytest.approx(19.0 / 3.0)
-    assert any("retained latest-tick tail" in item for item in result["warnings"])
+    assert any("Only the newest ticks of the window were read" in item for item in result["warnings"])
 
 
 def test_microstructure_untruncated_sparse_window_reports_elapsed_coverage() -> None:

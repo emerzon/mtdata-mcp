@@ -110,6 +110,7 @@ TICK_FIELDS = np.dtype([
     ("flags", "<i8"), ("time_ambiguous", "?"),
 ])
 _FIRST_SPAN_MS = 60_000
+_ANALYSIS_SPAN_MS = 3_600_000  # Analyses mostly need no more than an hour. For BTCUSD, that is 80,000 ticks.
 _LONGEST_SEARCH_SECONDS = 8.0
 
 
@@ -266,16 +267,17 @@ def read_ticks(
 
 def newest_ticks(
     source: Any, symbol: str, last: int, count: int, first: int, *, attempts: int = 1, retry_empty: bool = False,
+    span: int = _FIRST_SPAN_MS,
 ) -> tuple[np.ndarray, int]:
     """Return the last ``count`` ticks between two times, and from when on they were looked for.
 
     The span grows until there are enough ticks, because a day of a busy symbol has millions. The terminal searches for a
     long time where the broker has no ticks, and answers no other program meanwhile. So this stops after a slow answer
     without ticks, and after some seconds in all. ``retry_empty`` is for a time in which there was a quote: if the newest
-    minute has no ticks then, the terminal is still loading them.
+    span has no ticks then, the terminal is still loading them.
     """
     parts: List[np.ndarray] = []
-    span, until, found = _FIRST_SPAN_MS, last, 0
+    until, found = last, 0
     deadline = time.monotonic() + _LONGEST_SEARCH_SECONDS
     while True:
         asked, begin = time.monotonic(), max(first, until - span)
@@ -354,7 +356,11 @@ def _read_page(
     return ticks, page, floor if floor > begin else None
 
 
-def _empty_analysis_tick_frame() -> pd.DataFrame:
+class TicksUnavailable(RuntimeError):
+    """MetaTrader did not return the ticks. It may not have them, or could not load them."""
+
+
+def empty_tick_frame() -> pd.DataFrame:
     return pd.DataFrame(
         {
             column: pd.Series(dtype=float)
@@ -384,7 +390,10 @@ def fetch_tick_frame(
     gateway: Any = None,
     retry: bool = True,
 ) -> Tuple[pd.DataFrame, bool]:
-    """Return validated, chronological ticks for analytics engines."""
+    """Return the newest ``max_ticks`` ticks between two times for analyses, and whether there are older ones.
+
+    Only as much is read as it takes to find them, however long the time is.
+    """
     try:
         requested_limit = exact_integer(max_ticks)
     except ValueError as exc:
@@ -414,19 +423,20 @@ def fetch_tick_frame(
             raise RuntimeError(error)
         source = mt5 if gateway is None else gateway
         try:
-            ticks = read_ticks(
-                source, resolved_symbol, _milliseconds(start, up=True), min(_milliseconds(end), int(now * 1000)),
+            first, last = _milliseconds(start, up=True), min(_milliseconds(end), int(now * 1000))
+            ticks, searched = newest_ticks(
+                source, resolved_symbol, last, requested_limit + 1, first, span=_ANALYSIS_SPAN_MS,
                 attempts=FETCH_RETRY_ATTEMPTS if retry else 1, retry_empty=end.timestamp() > now - 60,
             )
         except LookupError as exc:
             last_error = getattr(source, "last_error", lambda: None)()
-            raise RuntimeError(f"Failed to get tick history for {resolved_symbol}: {last_error}") from exc
+            raise TicksUnavailable(f"MetaTrader did not return the ticks of {resolved_symbol}: {last_error}") from exc
     for name in ("bid", "ask", "last", "volume", "volume_real"):
         ticks[name][~(ticks[name] >= 0)] = 0.0
+    truncated = len(ticks) > requested_limit or searched > first
     ticks = without_repeated_quotes(ticks)
     if not len(ticks):
-        return _empty_analysis_tick_frame(), False
-    truncated = len(ticks) > requested_limit
+        return empty_tick_frame(), truncated
     frame = pd.DataFrame(ticks[-requested_limit:])
     frame["epoch"] = frame["time_msc"] / 1000.0
 

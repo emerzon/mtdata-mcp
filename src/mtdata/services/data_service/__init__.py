@@ -8,6 +8,8 @@ from .candles import (
     too_many_bars,
 )
 from .ticks import (
+    TicksUnavailable,
+    empty_tick_frame,
     fetch_first_quotes,
     fetch_tick_frame,
     fetch_ticks,
@@ -19,6 +21,8 @@ from .ticks import (
 
 __all__ = [
     "NoHistory",
+    "TicksUnavailable",
+    "empty_tick_frame",
     "fetch_candles",
     "fetch_first_quotes",
     "fetch_history_frame",

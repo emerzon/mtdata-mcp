@@ -417,7 +417,7 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Minimum eligible fills required for sufficient execution-quality evidence."
     ),
     ("market_microstructure_analyze", "max_ticks"): (
-        "Maximum raw ticks retained for microstructure analysis."
+        "Most ticks to analyze. Of a window with more, only the newest are read, and the answer says since when."
     ),
     ("options_barrier_price", "option_type"): "Option side: call or put.",
     ("options_barrier_price", "calendar"): (

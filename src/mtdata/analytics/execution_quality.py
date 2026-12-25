@@ -17,6 +17,7 @@ from ..core.trading.use_cases.common import (
     _linearized_account_currency_notional,
 )
 from ..core.trading.validation import snapshot_unavailable_error
+from ..services.data_service import TicksUnavailable, empty_tick_frame
 from ..shared.symbols import (
     is_probably_crypto_symbol,
     is_probably_fx_session_symbol,
@@ -169,13 +170,16 @@ class _ExecutionTickCache:
                 chunk_end_dt = chunk_start_dt + timedelta(
                     seconds=self._CHUNK_SECONDS
                 )
-                frame, truncated = _tick_frame(
-                    self.gateway,
-                    symbol,
-                    chunk_start_dt,
-                    chunk_end_dt,
-                    50_000,
-                )
+                try:
+                    frame, truncated = _tick_frame(
+                        self.gateway,
+                        symbol,
+                        chunk_start_dt,
+                        chunk_end_dt,
+                        50_000,
+                    )
+                except TicksUnavailable:  # The fills of this time stay without a quote.
+                    frame, truncated = empty_tick_frame(), False
                 self.frames[key] = frame
                 self.queries += 1
                 self.truncated_chunks += int(truncated)
