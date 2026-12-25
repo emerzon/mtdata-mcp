@@ -204,6 +204,8 @@ def test_a_search_that_would_take_hours_is_refused_before_anything_is_loaded(bas
     many = links("EURUSD", "GBPUSD", "USDJPY", max_lag=100, window_bars=50_000)["error"]
     assert "or name fewer symbols" in many
     assert lead("EURUSD", "GBPUSD", max_lag=90_000, window_bars=100_000)["error_code"] == "candidate_limit_exceeded"
+    # The correlations take 9 seconds, but a lead of 900 bars would then be tested for minutes, in 6 GB of memory.
+    assert "about 3 minutes" in lead("EURUSD", "GBPUSD", max_lag=900, window_bars=100_000)["error"]
     assert basket.reads == []
     # These take seconds.
     for request in (links, 60), (lead, 500):

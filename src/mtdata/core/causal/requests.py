@@ -143,7 +143,8 @@ class CrossCorrelationRequest(RelationRequest):
         return self
 
     def seconds(self, pairs: int) -> float:
-        return 1e-7 * self.window_bars * self.max_lag
+        """The second part is for a clear lag, which is tested next to as many past moves of the follower."""
+        return self.window_bars * (1e-7 * self.max_lag + 2e-9 * self.max_lag**2)
 
 
 class CausalDiscoverRequest(BasketRequest):
