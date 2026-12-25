@@ -1654,7 +1654,7 @@ def forecast_engine(  # noqa: C901
     start: Optional[str] = None,
     end: Optional[str] = None,
     params: Optional[Dict[str, Any]] = None,
-    ci_alpha: Optional[float] = 0.05,
+    ci_alpha: Optional[float] = None,
     quantity: Literal['price','return','volatility'] = 'price',
     denoise: Optional[DenoiseSpec] = None,
     features: Optional[Dict[str, Any]] = None,
