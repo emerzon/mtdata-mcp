@@ -386,7 +386,7 @@ def _check_prices(plan: OrderPlan, price: Any, stop_limit_price: Any, stop_loss:
         return None
     trigger = rounded("price", price, "invalid_pending_price")
     limit = rounded("stop_limit_price", stop_limit_price, "invalid_stop_limit_price")
-    plan.shown.update({"trigger_price": trigger if limit else None, "stop_limit_price": limit})
+    plan.shown["stop_limit_price"] = limit
     plan.request.update({"price": trigger, "stoplimit": limit})
     return limit or trigger
 
@@ -981,14 +981,16 @@ def _set_expiration(mt5: Any, plan: OrderPlan, request: Dict[str, Any], expirati
         )
         return
     request["type_time"] = validation._safe_int_attr(mt5, *_EXPIRATIONS[kind])
-    plan.expiration_shown = {"expiration_policy": {"time": "ends_at", "date": "ends_with_date"}.get(kind, kind)}
+    plan.expiration_shown = {"expiration": "GTC"}
     if kind == "day":
         ends = time.real_end(request["type_time"], 0)
     elif ends is not None:  # Of a date, the broker keeps only the day in which this second lies.
         request["expiration"] = ends - 1 if kind == "date" else ends
     if ends is None:
         return
-    plan.expiration_shown.update(time.expiration_preview(ends))
+    plan.expiration_shown = {
+        **time.expiration_preview(ends), "expiration_policy": {"time": "ends_at", "date": "ends_with_date"}.get(kind, kind),
+    }
     clock = describe_mt5_time_normalization()
     if clock.get("clock_basis") == "assumed":
         offset = clock.get("broker_utc_offset_seconds")

@@ -21,8 +21,8 @@ def test_an_accepted_order_waits_and_is_not_called_filled(broker, kind):
     (order,) = broker.orders
     assert (order.price_open, order.sl, order.tp) == tuple(ORDERS[kind].values())
     assert (answer["success"], answer["order"]) == (True, order.ticket)
-    assert (answer["order_status"], answer["fill_status"]) == ("working", "not_filled")
-    assert not broker.book and "price" not in {name for name, value in answer.items() if value is not None}
+    assert (answer["order_status"], answer["fill_status"], answer["price"]) == ("working", "not_filled", ORDERS[kind]["price"])
+    assert not broker.book and not {"deal", "slippage_points"} & {name for name, value in answer.items() if value is not None}
 
 
 @pytest.mark.parametrize("kind, price, words", [
@@ -79,7 +79,7 @@ def test_a_stop_limit_order_sends_both_prices(broker):
     assert place(**order)["error_code"] == "invalid_stop_limit_price"
     assert "must not be above price 1.105" in place(**order, stop_limit_price=1.106)["error"]
     shown = preview(**order, stop_limit_price=1.103)
-    assert (shown["trigger_price"], shown["entry_price"], shown["sl_distance_pips"]) == (1.105, 1.103, 130)
+    assert (shown["price"], shown["stop_limit_price"], shown["sl_distance_pips"]) == (1.105, 1.103, 130)
     assert place(**order, stop_limit_price=1.103)["success"] is True
     assert (broker.sent[0]["price"], broker.sent[0]["stoplimit"]) == (1.105, 1.103)
 
@@ -110,8 +110,7 @@ def test_a_date_lasts_until_its_end_in_every_spelling(broker, monkeypatch, expir
     monkeypatch.setattr(mt5_config, "client_tz_name", "America/New_York")
     answer = place(**WAITING, expiration=expiration)
     assert answer["success"] is True, answer
-    expected = ends.replace(" ", "T") + "Z" if ends else None
-    assert answer.get("expiration_resolved_utc") == expected
+    assert answer["expiration"] == (ends.replace(" ", "T") + "Z" if ends else "GTC")
     assert broker.sent[0]["type_time"] == (broker.ORDER_TIME_SPECIFIED if ends else broker.ORDER_TIME_GTC)
     assert "requested_expiration" not in answer
 
@@ -124,7 +123,7 @@ def test_an_end_lies_at_the_next_full_minute_that_the_broker_takes(broker, expir
     shown, answer = preview(**WAITING, expiration=expiration), place(**WAITING, expiration=expiration)
     assert shown["preview_ok"] is answer["success"] is True, answer
     ends = broker.orders[0].time_expiration
-    assert shown["expiration_resolved_utc"] == answer["expiration_resolved_utc"] == (
+    assert shown["expiration"] == answer["expiration"] == (
         f"{datetime.fromtimestamp(ends, timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
     )
     assert ends % 60 == 0 and least <= ends - broker.now <= least + 61
@@ -150,7 +149,7 @@ def test_an_order_for_the_day_says_when_the_day_ends(broker):
     """No answer said that, and the lists showed an end before the order was placed."""
     for answer in (preview(**WAITING, expiration="DAY"), place(**WAITING, expiration="DAY")):
         assert answer["expiration_policy"] == "day"
-        assert (answer["expiration_resolved_utc"], answer["expiration_broker_time"]) == (
+        assert (answer["expiration"], answer["expiration_broker_time"]) == (
             "2026-12-22T22:00:00Z", "2026-12-23T00:00:00+02:00",
         )
     broker.wait(8 * 3600 - 1)
@@ -191,7 +190,7 @@ def test_a_broker_that_ends_orders_with_a_date_gets_the_date_as_written(monkeypa
     monkeypatch.setattr(mt5_config, "client_tz_name", zone)
     answer = place(**WAITING, expiration="2026-12-31")
     assert answer["expiration_broker_time"] == "2027-01-01T00:00:00+02:00"
-    assert answer["expiration_resolved_utc"] == "2026-12-31T22:00:00Z"
+    assert answer["expiration"] == "2026-12-31T22:00:00Z"
     assert modify(answer["order"], price=1.091)["success"] is True
     assert {request["type_time"] for request in broker.sent} == {broker.ORDER_TIME_SPECIFIED_DAY}
     # The broker keeps only the date, and shows the start of that day.

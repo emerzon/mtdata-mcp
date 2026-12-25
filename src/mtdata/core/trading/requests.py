@@ -241,8 +241,8 @@ class TradePlaceRequest(BaseModel):
     detail: Literal["compact", "standard", "full"] = Field(
         default="compact",
         description=(
-            "compact shows what decides the order. standard and full add the quote, the account and the limits "
-            "behind a preview."
+            "compact shows what decides the order, and what became of a live one. standard and full add the quote, the "
+            "account and the limits behind a preview, and full also how a live order was sent and checked."
         ),
     )
     require_stop_loss: StrictTradeBool = Field(

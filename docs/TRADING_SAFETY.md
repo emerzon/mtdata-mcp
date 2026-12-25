@@ -107,8 +107,8 @@ your positions by it.
 digits, and a few signs, and mtdata sends at most 29 characters for a new order and 24 for a
 close. If your text has to change, the warning `comment_changed` shows how it reads. The
 answer to a new order repeats it in `comment`; what the broker wrote is in
-`broker_message`. MetaTrader stores no comment when an order is cancelled or a stop is
-moved.
+`broker_message`, with `--detail full` or after a failure. MetaTrader stores no comment
+when an order is cancelled or a stop is moved.
 
 **What mtdata checks itself,** in the preview and again before the live order: the
 account, what the broker allows for the symbol, volume, quote, and prices with
@@ -145,11 +145,12 @@ Requires `symbol`, `volume`, and `order_type`.
 | `--comment` | mtdata's own | Free text, at most 29 characters |
 | `--idempotency-key` | — | Any text that you use for this order only. A repeated request with it does not trade twice (kept for 24 hours) |
 | `--dry-run` | `true` | Set `false` explicitly for live execution |
-| `--detail` | `compact` | Use `full` for execution diagnostics |
+| `--detail` | `compact` | `full` adds what is behind a preview, or how a live order was sent and checked |
 
 The answer to a live order names it in `ticket`: that is the number which
 `trade_modify` and `trade_close` take. It is missing if the position of a filled
-order could not be found; look at `trade_get_open` then.
+order is closed already or could not be found; look at `trade_get_open` then.
+`order` has the number of the order in this case.
 
 The stop loss and take profit go out with the order. mtdata then looks at the
 position, and sets them in a second request if the broker has left them out. If they
@@ -215,14 +216,25 @@ ask below the bid stop both. A spread of zero is fine. See
 target that you asked for, or that a pending order is waiting. If the price hit the
 stop or target at once, `exit` shows at which price the position ended. If another
 program has closed a part of the new position already, `position_volume` says how much
-is still open. Otherwise look at `error_code`, and at `remediation`, which names the
-next step:
+is still open. The answer uses the names of your request:
+
+- `volume` is what was filled, or what is waiting, and `price` at which price.
+- `stop_loss` and `take_profit` of a filled order are those that the terminal shows. If the
+  broker has chosen others than you, the warning `broker_adjusted` names both.
+- `risk_currency` is what a filled order can lose up to its stop, in the currency of your
+  account.
+- A waiting order has `order_status=working` and its end in `expiration`.
+
+`--detail full` adds how the order was sent and checked, such as `quoted_price`, the price
+that you saw before the order.
+
+If `success=false`, look at `error_code`, and at `remediation`, which names the next step:
 
 | `error_code` | What happened |
 |--------------|---------------|
 | `order_send_ambiguous` | MetaTrader gave no clear answer, and mtdata did not find the order. It may still be carried out, so look at your positions and orders before you send it again. |
 | `partially_filled` | Only a part was filled. `error` says whether the rest is cancelled or still waiting. Do not send the full volume again. |
-| `order_queued` | The broker has taken the order, but not filled it yet. |
+| `order_queued` | The broker has taken the order, but not filled it yet. `trade_get_pending` lists it, and `wait_event` with `order_filled` and its `order_ticket` waits for the fill. |
 | `protection_not_applied`, `protection_not_verified` | The position did not get its stop or target. `error` says whether mtdata has closed it again. |
 | `position_levels_lost` | The order added to a position on a netting account, and the position has lost its stop or target. Set them at once. |
 | `opened_instead_of_reduced` | On a netting account, the position that your order should make smaller was gone when the order arrived, for example because its stop was hit. The order has opened a new position without a stop. Close it, or give it a stop. |
@@ -233,8 +245,7 @@ next step:
 
 Other codes with `order_accepted=false` are refusals of the broker, for example
 `market_closed` or `not_enough_money`. `retryable=true` means that the same order can
-work a moment later. `quoted_price` is the price that you saw before the order, and
-`slippage_points` how much worse the fill was; below zero it was better.
+work a moment later.
 
 ### Slippage
 
@@ -243,9 +254,12 @@ points. The limit counts from the quote before the order, also if the broker ask
 a new price in between. A close without `--deviation` allows as much, but counts from the
 newest quote each time, because getting out matters more than the price. A configured
 [`MTDATA_TRADE_SAFETY_MAX_DEVIATION`](ENV_VARS.md#trade-guardrails) caps it. `deviation` in the
-preview and in the answer to an order shows how many points were allowed. Many brokers fill at
-their own price, whatever you allow ("market execution"). For their symbols the field is
-missing, and the preview says so if you set `--deviation`.
+preview shows how many points are allowed. Many brokers fill at their own price, whatever you
+allow ("market execution"). For their symbols the field is missing, and the preview says so if
+you set `--deviation`.
+
+After an order, `slippage_points` says how much worse the price was than the quote that you
+saw; below zero it was better.
 
 ### When a pending order ends
 
@@ -257,10 +271,10 @@ duration such as `"2 hours"`, a time such as `"2027-01-15 18:00"` on the clock o
 `05.01.2027` is 5 January.
 
 Brokers end orders at full minutes, at least one minute ahead. So mtdata rounds the end
-up: `"2 hours"`, asked for at 14:00:20, lasts until 16:01. `expiration_resolved_utc`
-shows the real end in UTC, and `expiration_broker_time` on the clock of the broker, for
-`DAY` the midnight at which the broker's day ends. If your time is too soon, the error
-names the earliest one.
+up: `"2 hours"`, asked for at 14:00:20, lasts until 16:01. In the answer, `expiration` is
+the real end in UTC, for `DAY` the midnight at which the broker's day ends. The preview and
+`--detail full` show the same on the clock of the broker, in `expiration_broker_time`. If
+your time is too soon, the error names the earliest one.
 
 mtdata refuses times in the past and expirations that the broker does not allow for
 the symbol, and then names those that it allows. A broker that takes only orders for

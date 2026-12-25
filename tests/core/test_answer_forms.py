@@ -295,11 +295,8 @@ def test_text_tells_a_working_limit_order_from_a_filled_one(terminal):
 
     text = text_answer("trade_place", **CANDIDATE, order_type="BUY_LIMIT", volume=0.1, price=1.066, dry_run=False)
 
-    assert "execution_status: accepted" in text
-    assert "fill_status: not_filled" in text
-    assert "order_status: working" in text
-    assert "requested_price: 1.066" in text
-    assert "\nprice:" not in text
+    assert "\nticket: 95001\n" in text and "\nprice: 1.066\n" in text and "\norder_status: working\n" in text
+    assert "deal" not in text and "slippage" not in text
 
 
 def test_an_order_without_protection_says_so_in_codes(monkeypatch):

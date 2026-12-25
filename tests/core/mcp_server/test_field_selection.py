@@ -81,7 +81,7 @@ def test_an_answer_that_cannot_be_presented_is_shown_as_it_is(monkeypatch, part)
     monkeypatch.setattr(_mcp_tools, part, broken)
     answer = text_of(call("trade_place", **ORDER))
 
-    assert "90001" in answer and "TRADE_RETCODE_DONE" in answer and "bug" not in answer
+    assert "90001" in answer and "1.07006" in answer and "bug" not in answer
 
 
 def test_a_wrong_name_shows_the_columns_of_all_rows():

@@ -22,10 +22,12 @@ from .outcome import deals_of, look_up_order, order_numbers, recent_deals
 from .prepare import _OPPOSITE, OrderPlan, name_the_quote, prepare_order, refusal
 from .protection import protect_fill
 from .refusals import explain_refusal
+from .safety import _estimate_order_risk_currency
 
 logger = logging.getLogger(__name__)
 _TRADE_DECISION_LOCK = threading.RLock()
 _LOOK_FIRST = "Look at trade_get_open, trade_get_pending and trade_history before you send it again."
+_LEVELS = {"sl": "stop_loss", "tp": "take_profit"}
 # The time of an order comes from the broker's clock, that of an earlier call from the PC clock. The quotes correct it.
 _CLOCK_ERROR_SECONDS = 1.0
 
@@ -67,8 +69,8 @@ def find_order(
     if found is None:
         return known
     outcome = {
-        "success": True, "symbol": plan.symbol, "order_type": plan.order_type, "ticket": found.position or found.order,
-        "order": found.order, **known,
+        "success": True, "ticket": found.position or found.order, "order_type": plan.order_type, "symbol": plan.symbol,
+        "volume": found.volume, "price": found.price or plan.request["price"], "order": found.order, **known,
     }
     if found.filled:
         outcome.update(filled_volume=found.volume, price=found.price or None, deal=found.deal or None)
@@ -164,8 +166,8 @@ def _send_market_order(mt5: Any, plan: OrderPlan, wanted: Dict[str, Any]) -> Dic
     status, filled = fill["execution_status"], fill["filled_volume"]
     order, deal = (validation._safe_int_ticket(_value(reply, name)) for name in ("order", "deal"))
     out: Dict[str, Any] = {
-        **fill, "retcode": retcode, "retcode_name": mt5.retcode_name(retcode), "deal": deal, "order": order,
-        "fill_mode_attempts": sent.attempts,
+        **fill, "symbol": plan.symbol, "order_type": plan.order_type, "magic": plan.request["magic"], "retcode": retcode,
+        "retcode_name": mt5.retcode_name(retcode), "deal": deal, "order": order, "fill_mode_attempts": sent.attempts,
     }
     if status == "unverified":
         return {**out, "protection_status": "protection_unverified" if plan.levels else "not_requested"}
@@ -200,6 +202,7 @@ def _send_market_order(mt5: Any, plan: OrderPlan, wanted: Dict[str, Any]) -> Dic
         mt5_request_id=_value(reply, "request_id"), type_filling_used=sent.request.get("type_filling"), **found,
     )
     _compare_volume(out, plan, volume, others_first)
+    _show_levels(mt5, out, plan)
     if status == "partial":
         ticket = f" (ticket {out['position_ticket']})" if out.get("position_ticket") else ""
         stays = sent.request["type_filling"] == validation._safe_int_attr(mt5, "ORDER_FILLING_RETURN", 2)
@@ -264,6 +267,28 @@ def _compare_volume(out: Dict[str, Any], plan: OrderPlan, expected: float, other
         ))
 
 
+def _show_levels(mt5: Any, out: Dict[str, Any], plan: OrderPlan) -> None:
+    """Add stop and target as the terminal shows them, and what can be lost up to the stop.
+
+    An order that is not filled yet shows those that were sent. If the position was not found, or is closed, there are none.
+    """
+    result = out["sl_tp_result"]
+    if not out.get("position_ticket") and out["execution_status"] != "queued":
+        return
+    levels = result.get("applied", {}) if out.get("position_ticket") else plan.sent_levels
+    out.update(stop_loss=levels.get("sl"), take_profit=levels.get("tp"))
+    if adjusted := result.get("adjustment"):
+        plan.warn("broker_adjusted", "The broker has set " + " and ".join(
+            f"{_LEVELS[name]} {level['applied']} instead of {level['requested']}" for name, level in adjusted.items()
+        ) + ".")
+    if out["filled_volume"] and out["price"] and levels.get("sl") and not plan.reduces:
+        risk, _error = _estimate_order_risk_currency(
+            symbol_info=plan.info, volume=min(out["filled_volume"], out.get("position_volume", plan.volume)),
+            entry_price=out["price"], stop_loss=levels["sl"], side=plan.side, wrong_side_policy="secured", gateway=mt5,
+        )
+        out["risk_currency"] = None if risk is None else round(risk, 2)
+
+
 def _slippage(plan: OrderPlan, quoted: float, price: Optional[float]) -> Optional[float]:
     """How many points a price is worse than the quoted one. Below zero it is better."""
     point = validation._safe_float_attr(plan.info, "point") or 0.0
@@ -299,22 +324,25 @@ def _send_pending_order(mt5: Any, plan: OrderPlan, wanted: Dict[str, Any]) -> Di
     created = filled or status in {"complete", "queued"}
     out: Dict[str, Any] = {
         "success": created,
+        "ticket": getattr(reply, "position", None) or _value(reply, "order"),
+        "symbol": plan.symbol,
+        "order_type": plan.order_type,
+        "stop_limit_price": plan.request.get("stoplimit"),
+        "stop_loss": plan.levels.get("sl"),
+        "take_profit": plan.levels.get("tp"),
+        "magic": plan.request["magic"],
         "execution_status": "accepted" if created else status,
         "submission_status": status,
         "fill_status": ("filled" if filled else "not_filled") if created else None,
         "order_status": ("filled" if filled else "working") if created else None,
         "retcode": retcode,
         "retcode_name": mt5.retcode_name(retcode),
-        "deal": _value(reply, "deal"),
+        "deal": _value(reply, "deal") or None,
         "order": _value(reply, "order"),
         "volume": _value(reply, "volume"),
-        "price": _value(reply, "price") or None,
+        "price": _value(reply, "price") or plan.request["price"],
         "bid": _value(reply, "bid") or None,
         "ask": _value(reply, "ask") or None,
-        "requested_price": plan.request["price"],
-        "requested_stop_limit_price": plan.request.get("stoplimit"),
-        "requested_sl": plan.levels.get("sl"),
-        "requested_tp": plan.levels.get("tp"),
         "comment": _value(reply, "comment"),
         "mt5_request_id": _value(reply, "request_id"),
         "type_filling_used": sent.request.get("type_filling"),

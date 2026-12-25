@@ -305,8 +305,9 @@ other program meanwhile.
 
 ### Pending-order expiration
 
-`trade_place` shows the UTC instant in `expiration_resolved_utc`, `trade_modify` in
-`new_expiration`, and both show its configured broker-local equivalent in
-`expiration_broker_time`. The adapter converts the UTC epoch to the terminal's
-detected clock only at submission. Check the configured broker zone before
-using a pending order that expires across a clock change.
+`trade_place` shows the UTC instant in `expiration`, `trade_modify` in
+`new_expiration`. `expiration_broker_time` is its configured broker-local
+equivalent; after a live `trade_place`, only `--detail full` has it. The adapter
+converts the UTC epoch to the terminal's detected clock only at submission. Check
+the configured broker zone before using a pending order that expires across a
+clock change.

@@ -129,6 +129,7 @@ def test_run_trade_place_logs_finish_event(caplog):
         order_type="BUY",
         require_stop_loss=False,
         dry_run=False,
+        detail="full",
     )
 
     with caplog.at_level("DEBUG", logger="mtdata.core.trading.use_cases"):

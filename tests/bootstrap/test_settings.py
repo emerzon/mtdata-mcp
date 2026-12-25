@@ -116,7 +116,7 @@ def test_a_misspelled_limit_is_pointed_out_and_does_not_count(env_file, monkeypa
     env_file("MTDATA_TRADE_MAX_RISK_PCT_EQUITY=1\nMTDATA_TRADE_LOTS 0.5\n")
 
     preview = json_answer("trade_place", **ORDER, detail="full")
-    live = json_answer("trade_place", **ORDER, dry_run=False, comment="a")
+    live = json_answer("trade_place", **ORDER, dry_run=False, comment="a", detail="full")
     account = json_answer("trade_account_info")
 
     assert (preview["guardrails_enabled"], preview["guardrails_preview"]["enabled"]) == (False, False)

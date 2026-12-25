@@ -25,6 +25,24 @@ from mtdata.shared.execution_logging import (
 )
 from mtdata.utils.quote import positive_quote_value
 
+# What the answer to a live order says first, with the names of the request.
+_FIRST = (
+    "success", "error", "error_code", "remediation", "ticket", "symbol", "order_type", "volume", "unfilled_volume", "price",
+    "stop_limit_price", "slippage_points", "stop_loss", "take_profit", "risk_currency", "expiration", "order_status",
+    "magic", "comment", "deal",
+)
+# What only detail=full adds: other names for the same, and how mtdata has sent and checked the order.
+_ONLY_IN_FULL = frozenset({
+    "applied_comment", "ask", "auto_close_result", "bid", "deviation", "expiration_broker_time", "expiration_policy",
+    "fill_mode_attempts", "fill_status", "filled_volume", "guardrails_enabled", "idempotency_durable",
+    "idempotency_scope", "position_ticket", "position_ticket_resolution", "price_source", "requested_comment",
+    "requested_volume", "sl_tp_result", "submission_status", "type_filling_used", "would_send_order",
+})
+# These explain a failure. After a success, they say nothing new.
+_ONLY_IN_FAILURES = frozenset({
+    "broker_message", "execution_status", "mt5_request_id", "quoted_price", "retcode", "retcode_name",
+})
+
 
 def run_trade_place(
     request: TradePlaceRequest,
@@ -40,11 +58,30 @@ def run_trade_place(
         "magic", "deviation", "require_stop_loss",
     )}
     mark = uuid.uuid4().hex[:8]  # Not the correlation id: HTTP clients choose it, maybe the same one twice.
-    return run_once_per_key(
+    answer = run_once_per_key(
         request, lambda: _place(request, order, mark, gateway=gateway, correlation_id=correlation_id, **steps),
         operation="trade_place", store=idempotency_store, gateway=gateway, correlation_id=correlation_id, mark=mark,
         find_order=partial(find_order, **order) if find_order else None,
     )
+    return answer if request.dry_run else _shape(answer, full=request.detail == "full")
+
+
+def _shape(answer: Dict[str, Any], *, full: bool) -> Dict[str, Any]:
+    """The answer to a live order: what counts first, and everything else only if somebody asks for it."""
+    if answer.get("duplicate") and "filled_volume" in answer:  # Its volume in the answer to a repeated key.
+        answer["volume"] = answer["filled_volume"]
+    out = {name: answer[name] for name in _FIRST if name in answer}
+    out.update((name, value) for name, value in answer.items() if name not in out)
+    if full:
+        return out
+    hidden = _ONLY_IN_FULL | _ONLY_IN_FAILURES if out.get("success") else _ONLY_IN_FULL
+    if out.get("ticket"):
+        hidden |= {"order"}
+    as_wanted = ("unfilled_volume", 0), ("protection_status", "protected")  # The levels themselves are in the answer.
+    return {
+        name: value for name, value in out.items()
+        if name not in hidden and (name, value) not in as_wanted and (value is not None or name == "stop_loss")
+    }
 
 
 def _place(
@@ -141,8 +178,8 @@ def _describe(plan: OrderPlan, request: TradePlaceRequest) -> Dict[str, Any]:
         "ask": shown.get("ask"),
         "spread_points": shown.get("spread_points"),
         "spread_pips": shown.get("spread_pips"),
-        "entry_price" if plan.pending else "estimated_fill_price": entry,
-        "trigger_price": shown.get("trigger_price"),
+        "price" if plan.pending else "estimated_fill_price": order.get("price"),
+        "stop_limit_price": shown.get("stop_limit_price"),
         "stop_loss": levels.get("sl"),
         "take_profit": levels.get("tp"),
         **level_distances(plan, entry),

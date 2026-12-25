@@ -151,6 +151,7 @@ def test_trade_place_replay_links_current_original_and_mt5_ids(caplog):
         require_stop_loss=False,
         idempotency_key="correlated-place",
         dry_run=False,
+        detail="full",
     )
     kwargs = _place_kwargs(place_market_order=place_market_order, store=store)
 

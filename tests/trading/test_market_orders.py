@@ -148,7 +148,7 @@ def test_a_partial_fill_says_what_to_do(broker):
     for part in (
         "error_code: partially_filled", "Only 0.04 of 0.1 lots were filled", "ticket 1001",
         "Do not send the full volume again",
-        "filled_volume: 0.04", "unfilled_volume: 0.06", "protection_status: protected",
+        "\nvolume: 0.04", "unfilled_volume: 0.06", "stop_loss: 1.095",
     ):
         assert part in text, part
 
@@ -401,5 +401,5 @@ def test_too_large_an_order_is_refused_with_the_volume_that_fits(broker):
 
 
 def test_an_answer_shows_the_same_in_json(broker):
-    answer = json_answer("trade_place", symbol="EURUSD", volume=0.1, order_type="BUY", dry_run=False, **LEVELS)
+    answer = json_answer("trade_place", symbol="EURUSD", volume=0.1, order_type="BUY", dry_run=False, detail="full", **LEVELS)
     assert (answer["quoted_price"], answer["price"], answer["sl_tp_result"]["status"]) == (1.1001, 1.1001, "applied")

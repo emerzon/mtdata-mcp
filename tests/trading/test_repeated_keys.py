@@ -16,8 +16,8 @@ STATES = {"execution_status", "order_status", "protection_status", "position_vol
 
 
 def repeated(broker, call, **request):
-    """The answer to a repeated request. Whatever it says, it has sent nothing, and says so."""
-    sent, answer = len(broker.sent), call(**request)
+    """The short answer to a repeated request. Whatever it says, it has sent nothing, and says so."""
+    sent, answer = len(broker.sent), call(**request, detail="compact")
     assert len(broker.sent) == sent and (answer["order_sent"], answer["dry_run"]) == (False, False), answer
     assert not STATES & answer.keys()
     return answer

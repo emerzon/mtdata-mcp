@@ -475,11 +475,14 @@ class Broker(Refusals):
 
 
 def place(symbol: str = "EURUSD", volume: float = 0.1, order_type: str = "BUY", **request: Any) -> dict[str, Any]:
-    """The answer of trade_place before it is shaped for a client. Live unless ``dry_run`` is given."""
+    """The answer of trade_place before it is shaped for a client. Live and with everything that it can say, unless
+    ``dry_run`` or ``detail`` is given."""
     from mtdata.core.trading import trade_place
     from mtdata.core.trading.requests import TradePlaceRequest
 
     request = {"symbol": symbol, "volume": volume, "order_type": order_type, "dry_run": False, **request}
+    if not request["dry_run"]:
+        request.setdefault("detail", "full")
     return trade_place(request=TradePlaceRequest(**request), __cli_raw=True)
 
 
