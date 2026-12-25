@@ -186,6 +186,21 @@ def test_a_split_is_cut_even_if_it_came_over_a_weekend():
         assert limited[bar] < 1e5 and (np.delete(limited, bar) == np.delete(squares, bar)).all()
 
 
+def test_news_inside_a_session_count_more_than_a_gap_of_that_size():
+    """After news, prices really move more for a while. Forecasts were too low when moves of nine times the usual size were cut."""
+    times = _bars(12, _index)
+    squares = np.ones(len(times) - 1)
+    night = np.flatnonzero(np.diff(times) > HOUR)[-1]
+    squares[[night, night + 5]] = 15**2
+    limited = _limited(times, squares)
+    assert limited[night + 5] == 15**2 and limited[night] == 80
+    # Every bar of a day contains a night, and so does a split.
+    days = _bars(60, lambda day, _hour: day % 7 < 5, DAY)
+    squares = np.ones(len(days) - 1)
+    squares[-5] = 15**2
+    assert _limited(days, squares, DAY)[-5] == 80
+
+
 def test_rare_moves_are_not_extremes():
     """In a market whose price hardly ever moves, each move is large compared with the average."""
     times = _bars(8, _always)
