@@ -82,7 +82,8 @@ def test_rejected_quote_is_named_in_the_warning(waves):
 
 def test_public_answer_holds_no_more_than_the_zones_need(waves):
     answer = confluence_levels("BTCUSD", json=True)
-    assert set(answer) - {"timezone", "source", "meta"} == {
+    # Pivots depend on the time of day. From 13:00 to 14:00 UTC, no zone lies below the price, and coverage_note says so.
+    assert set(answer) - {"timezone", "source", "meta", "coverage_note"} == {
         "success", "symbol", "reference_price", "reference_price_source", "reference_price_as_of", "spread",
         "price_basis", "levels", "pivot_period",
     }
