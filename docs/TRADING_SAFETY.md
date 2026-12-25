@@ -448,9 +448,10 @@ the positions afterwards, so that an order which is filled in between is closed,
 mtdata reads both lists once more, and only this last look decides: `success=true` means that
 nothing in your scope is open or waiting any more. `closed_positions` and
 `cancelled_pending_orders` list what was done. If MetaTrader does not hand out one of the two
-lists, mtdata deals with the other one all the same, and `success` stays false. On a netting
-account a stop order can protect a position. It is gone a moment before the position is
-closed.
+lists, mtdata deals with the other one all the same, and `success` stays false. With `--side`,
+an order that is filled on the other side stays open as a position, and a warning names it. On
+a netting account a stop order can protect a position. It is gone a moment before the position
+is closed.
 
 ---
 

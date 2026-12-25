@@ -487,10 +487,13 @@ def _flatten(mt5: Any, request: TradeCloseRequest, scope: Scope, run: Run, full:
             partial_failure=any(target.closed for target in everything),
         )
     shown = {kind: [_result(mt5, target, kind, full) for target in targets] for kind, targets in acted.items()}
-    for row in shown["orders"]:
-        if row["result"] == "filled":  # It is a position now, and that has a row of its own.
-            for name in ("error", "error_code", "remediation"):
-                del row[name]
+    for row, target in zip(shown["orders"], acted["orders"]):
+        if target.result != "filled":
+            continue
+        for name in ("error", "error_code", "remediation"):  # It is a position now, and that has a row of its own.
+            del row[name]
+        if request.side not in (None, validation._pending_order_side(target.row.type, mt5)):  # That one stays open.
+            _add_warning(answer, target.problem["error_code"], target.problem["error"])
     for kind, targets in acted.items():
         answer[f"{_WORDS[kind][1]}_count"] = sum(target.result == _WORDS[kind][1] for target in targets)
     answer.update(_net_pnl(shown["positions"]))

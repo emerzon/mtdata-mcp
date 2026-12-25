@@ -101,6 +101,16 @@ def test_the_side_limits_the_positions_and_not_the_orders(broker):
     assert broker.book == [("SELL", 0.2, 0.0, 0.0)] and not broker.orders
 
 
+def test_an_order_that_is_filled_on_the_other_side_is_mentioned(broker):
+    """side=BUY leaves a new short position alone, and nothing said that there is one."""
+    broker.open(BUY, 0.1)
+    ticket = wait_for(broker)
+    filled_before(broker, ticket, 1)
+    answer = close(target="all_exposure", symbol="EURUSD", side="BUY", confirm_close_all=True)
+    assert answer["success"] is True and [row.ticket for row in broker.positions] == [ticket]
+    assert f"position {ticket} (SELL 0.3 EURUSD) is open" in str(answer["warnings"])
+
+
 def test_other_symbols_and_strategies_stay_as_they_are(monkeypatch):
     broker = Broker().add().add("GBPUSD", price=1.25).install(monkeypatch)
     broker.open(BUY, 0.1, magic=1)
