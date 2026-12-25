@@ -556,19 +556,22 @@ def test_trade_risk_analyze_kelly_rejects_raw_journal_pnl_aliases() -> None:
         )
 
 
-@pytest.mark.parametrize("symbol", [None, "EURUSD"])
-def test_an_empty_book_gives_a_short_answer_without_advice_about_sizes(symbol) -> None:
+@pytest.mark.parametrize(("symbol", "include_pending", "nothing"), [
+    (None, True, "No open positions or pending orders"), ("EURUSD", True, "No open positions or pending orders"),
+    ("EURUSD", False, "No open positions"),  # Nobody has looked for pending orders.
+])
+def test_an_empty_book_gives_a_short_answer_without_advice_about_sizes(symbol, include_pending, nothing) -> None:
     mt5 = MagicMock()
     mt5.account_info.return_value = SimpleNamespace(login=123456, server="Broker-Demo", equity=1000.0, currency="USD")
     mt5.positions_get.return_value = []
 
     with _patched_mt5_module(mt5):
-        out = trade_risk_analyze(symbol=symbol, detail="compact")
+        out = trade_risk_analyze(symbol=symbol, detail="compact", include_pending=include_pending)
 
     del out["as_of"], out["source"]
     assert out == {
         "success": True,
-        "message": "No open positions or pending orders in the analyzed scope.",
+        "message": f"{nothing} in the analyzed scope.",
         "account": {"equity": 1000.0, "currency": "USD", "margin_free": 0.0},
     }
 

@@ -544,7 +544,8 @@ def _shape_trade_risk_analyze_payload(result: Dict[str, Any], *, detail: str) ->
     if result[book]["risk_items_total"]:
         short[book] = _short_book(result[book])
     else:
-        short["message"] = "No open positions or pending orders in the analyzed scope."
+        orders = " or pending orders" if result[book]["pending_orders_included"] else ""
+        short["message"] = f"No open positions{orders} in the analyzed scope."
     short["account"] = _pick(account, ("equity", "equity_available", "currency", "margin_free"))
     for name in ("positions", "pending_orders"):
         if result.get(name):
