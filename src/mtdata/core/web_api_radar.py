@@ -7,6 +7,7 @@ from typing import Any, Dict, Optional
 from ._mcp_tools import shape_public_tool_output
 from .radar import MarketRadarRequest, run_market_radar
 from .tool_calling import call_tool_sync_structured
+from .tool_texts import advice_as_arguments
 from .web_api_errors import error_for_exception, require_success
 
 
@@ -23,11 +24,11 @@ def get_radar_response(
     result = run_market_radar(request)
     if not result.get("rows"):
         require_success(result, operation="get_radar")
-    return shape_public_tool_output(
+    return advice_as_arguments(shape_public_tool_output(
         result,
         detail="compact",
         tool_name="market_radar",
-    )
+    ))
 
 
 def get_news_response(*, symbol: Optional[str]) -> Dict[str, Any]:

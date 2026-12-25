@@ -5,6 +5,7 @@ from typing import Any, Dict
 import pytest
 from pydantic import ValidationError
 
+from mtdata.bootstrap.tools import bootstrap_tools
 from mtdata.core.radar import (
     RADAR_MAX_SYMBOLS,
     MarketRadarRequest,
@@ -477,7 +478,9 @@ def test_get_radar_route_returns_compact_rows() -> None:
         "rank_by": "watchlist",
         "rows": [{"symbol": "EURUSD", "mid": 1.1, "quote_not_live_ready": False}],
         "count": 1,
+        "warnings": [{"code": "prices_moved_since_ranking", "message": "Use --rank-by abs_price_change_pct instead."}],
     }
+    bootstrap_tools()  # The server does so when it starts.
     with __import__("unittest.mock").mock.patch(
         "mtdata.core.web_api_radar.run_market_radar",
         return_value=payload,
@@ -485,3 +488,4 @@ def test_get_radar_route_returns_compact_rows() -> None:
         response = _client.get("/api/v1/radar", params={"symbols": "EURUSD"})
     assert response.status_code == 200
     assert response.json()["rows"][0]["symbol"] == "EURUSD"
+    assert response.json()["warnings"][0]["message"] == "Use rank_by=abs_price_change_pct instead."  # no option of the CLI
