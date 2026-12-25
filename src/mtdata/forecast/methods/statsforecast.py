@@ -376,6 +376,14 @@ class GenericStatsForecastMethod(StatsForecastMethod):
     def _model_name(self, params: Dict[str, Any]) -> str:
         return str(params.get("model_name") or "AutoARIMA")
 
+    def training_fingerprint(
+        self, horizon: int, seasonality: int, params: Dict[str, Any], **settings: Any,
+    ) -> Dict[str, Any]:
+        if not getattr(self, "CAPABILITY_SELECTOR_VALUE", None):
+            # Theta, theta and no name at all for the default are no different models.
+            params = {**params, "model_name": _model_class(self._model_name(params)).__name__}
+        return super().training_fingerprint(horizon, seasonality, params, **settings)
+
     def asked_season(self, params: Dict[str, Any], seasonality: int) -> Optional[int]:
         if params.get("season_length") is not None:
             return max(_season_lengths(params["season_length"]))

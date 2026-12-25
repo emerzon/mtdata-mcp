@@ -79,6 +79,13 @@ def test_model_id_of_an_answer_fits_the_same_request(tools, request_):
     assert again["forecast"] == first["forecast"]
 
 
+def test_the_spelling_of_a_model_makes_no_other_model(tools, store):
+    for request in ({"method": "Theta"}, {"method": "theta"}, {"method": "statsforecast", "params": {"model_name": "THETA"}}):
+        tools.generate(library="statsforecast", model_cache="reuse", **request)
+    (model,) = store.list_models()
+    assert model.metadata["reuse_request"]["params"] == {"model_name": "Theta"}
+
+
 @pytest.mark.parametrize("request_", [
     {"method": "sf_theta", "params": {"model_name": "Naive"}},
     {"method": "skt_theta", "params": {"estimator": "sktime.forecasting.naive.NaiveForecaster"}},
