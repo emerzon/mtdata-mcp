@@ -181,7 +181,10 @@ class EnsembleMethod(ForecastMethod):
             found["cv_rmse"] = dict(zip(members, rmse.tolist()))
 
         paths = members_forecast()
-        found["weights"] = {name: round(weight, 4) for name, weight in zip(members, weights.tolist())}
+        if np.ptp(weights) < 1e-9:  # Equal numbers would say no more than the names.
+            found["methods"] = members
+        else:
+            found["weights"] = {name: round(weight, 4) for name, weight in zip(members, weights.tolist())}
         if show:
             found["components"] = dict(zip(members, paths.tolist()))
         if notes := license_notes(members):

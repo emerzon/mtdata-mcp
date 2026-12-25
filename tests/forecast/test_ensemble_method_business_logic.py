@@ -48,7 +48,9 @@ def test_the_default_is_the_plain_average_of_three_methods():
     prices = 100 + np.cumsum(np.random.default_rng(1).normal(size=300))
     answer = combine(prices, 5)
     assert list(answer.metadata["components"]) == ["naive", "theta", "fourier_ols"]
-    assert answer.metadata["weights"] == pytest.approx(dict.fromkeys(["naive", "theta", "fourier_ols"], 0.3333))
+    # Three times 0.3333 says no more than the names.
+    assert answer.metadata["methods"] == ["naive", "theta", "fourier_ols"]
+    assert "weights" not in answer.metadata
     assert answer.forecast == pytest.approx(np.mean(list(answer.metadata["components"].values()), axis=0))
     assert answer.params_used == {
         "methods": ["naive", "theta", "fourier_ols"], "mode": "average", "expose_components": True,

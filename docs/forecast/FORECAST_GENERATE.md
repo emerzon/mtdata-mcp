@@ -35,6 +35,7 @@ forecast_vs_last_price:
 ci_status: available
 ci_alpha: 0.1
 interval_method: recent_volatility
+ensemble.methods[3]: naive,theta,fourier_ols
 history_bars_used: 1000
 ```
 
@@ -389,6 +390,7 @@ skill, as for volume and the size of bars. There, `theta` alone is the simpler c
 | `return`, `lower_return`, `upper_return` | With `quantity=return`: log return of each bar and its range. That of the running bar includes its move so far. `price` and its range show where that leads |
 | `lower_price`, `upper_price` | [Range](UNCERTAINTY.md) of the price at the close of each bar |
 | `interval_method` | Where the range comes from: `recent_volatility`, or `method` for the method's own |
+| `ensemble` | The `methods` whose average the forecast is, or their `weights` if some count more than others |
 | `forecast_vs_last_price` | `horizon_delta_pct` is the change from the start of the forecast until the last bar in percent. `direction` is `bullish` or `bearish` only if the range confirms it, otherwise `neutral` or a `point_estimate_direction` with the reason for the doubt |
 | `trust_level`, `trust_blockers` | Shown if something speaks against using the forecast: too little history, old data, a closed market, a filter that looks ahead, or no range |
 | `params_used`, `data_window` | Settings of the method and history window, with `--detail standard` |

@@ -24,7 +24,9 @@ Plain-language method families: [Theta](../GLOSSARY.md#theta-method) · [ARIMA](
 ## Which method should I use?
 
 **For prices, keep the default,** `ensemble`. It is the average of `naive`, `theta` and
-`fourier_ols`. We tested the methods below on 15 markets, and none of them forecast prices
+`fourier_ols`. Prices rarely repeat a pattern, and without one, `fourier_ols` repeats the last price
+like `naive`. So the default is mostly the last price plus a third of the small move that `theta`
+expects. We tested the methods below on 15 markets, and none of them forecast prices
 reliably better than repeating the last one. So a complicated model gives you no better price,
 only a longer wait. What you can rely on is the [range](UNCERTAINTY.md) around the forecast.
 
