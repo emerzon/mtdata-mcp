@@ -23,7 +23,7 @@ import numpy as np
 import pandas as pd
 
 from ..shared.constants import TIMEFRAME_SECONDS
-from ..utils.time_of_day import hour_slots, slot_profile, slots_ahead
+from ..utils.time_of_day import usual_sizes
 from .barrier_constants import GBM_VOLATILITY_KEYS
 from .common import annualization_context
 from .monte_carlo import fit_garch_model
@@ -112,17 +112,13 @@ class BarHistory:
     def usual_sizes(self, horizon: int) -> tuple[np.ndarray, np.ndarray]:
         """Usual size of each past return and each coming bar at its time of day.
 
-        Relative to the average bar. All ones for bars of a day or longer, and with less
-        than a week of bars.
+        Relative to the average bar. All ones if the history shows no such pattern, as on most daily bars.
         """
-        seconds = TIMEFRAME_SECONDS[self.timeframe]
-        if self.times is not None and seconds < 86_400:
-            past = hour_slots(self.times[1:], seconds)
-            coming = slots_ahead(past, self.times[1:], horizon)
-            if coming is not None:
-                profile = slot_profile(self._sizes, past)
-                return profile[past], profile[coming]
-        return np.ones(len(self.returns)), np.ones(horizon)
+        usual = None
+        if self.times is not None:
+            seconds = TIMEFRAME_SECONDS[self.timeframe]
+            usual = usual_sizes(self._sizes, self.times[:-1], self.times[1:], horizon, seconds)
+        return usual or (np.ones(len(self.returns)), np.ones(horizon))
 
     def volatility(self, horizon: int, decay: Optional[float] = None) -> float:
         """Volatility per bar expected over the next ``horizon`` bars.

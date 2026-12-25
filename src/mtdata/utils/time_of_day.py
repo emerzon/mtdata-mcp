@@ -1,64 +1,109 @@
-"""How much price usually moves at each time of day, learned from recent bars."""
+"""How much price usually moves at each time of day, learned from recent bars.
 
+Hours, days and weeks are those of the broker's clock. Most sessions never move on it, while in UTC those of New York
+move by an hour twice a year.
+"""
+
+from functools import lru_cache
 from typing import Any, Optional
 
 import numpy as np
 
+from .time import _broker_calendar_timezone, _broker_offset_seconds, present
+
 _DAY = 86_400
+_WEEK = 7 * _DAY
 _HOURS = 24
-# Slots hold the hours of a day, then the first bar after a pause at each hour, then the
-# hours of a weekend.
-_WEEKEND = 2 * _HOURS
-# Bars' worth of the overall average mixed into each slot, which keeps a rarely seen
-# hour close to normal. Bars after a pause are rare as well, but truly larger.
-_PRIOR_BARS = np.repeat([10.0, 1.0], _HOURS)
+# Each kind of bar has a slot for every hour. The first bar after a pause contains the price gap, which grows with the
+# pause. So the kinds are: ordinary bars, bars after a break of up to 30 minutes, after a night, and after 36 hours or
+# more, such as a weekend. Ordinary bars on Saturday and Sunday come last.
+_KINDS = 5
+_WEEKEND = 4 * _HOURS
+# Bars' worth of the average mixed into each hour, which keeps a rarely seen one close to normal.
+_PRIOR_BARS = 10
+# Four weeks have only four weekends. So nights and weekends share some evidence: this many bars' worth of all pauses
+# at that hour. Between 1 and 8 made no difference on past prices of an index and two stocks.
+_PRIOR_PAUSES = 2
 
 
-def hour_slots(times: Any, seconds: int) -> np.ndarray:
-    """Hour in which each bar opens, or its place in the day for longer bars.
+@lru_cache(maxsize=50_000)
+def _ahead_of_utc(zone: Any, hour: float) -> int:
+    """Seconds that a zone is ahead of UTC in an hour since 1970. Tests on past prices ask for the same hours often."""
+    return _broker_offset_seconds(zone, 3_600 * hour)
 
-    Weekend bars get slots of their own in markets that trade on Saturdays.
-    """
-    opened = np.asarray(times, dtype=float)
-    slots = (opened % _DAY // max(3_600, seconds)).astype(int)
-    weekday = (opened // _DAY + 3) % 7  # Monday is 0
-    return slots + _WEEKEND * (weekday >= 5) if (weekday == 5).any() else slots
+
+def broker_clock(times: Any) -> np.ndarray:
+    """What the broker's clock shows at UTC times, in seconds. That is UTC as long as the clock is unknown."""
+    times = np.asarray(times, dtype=float)
+    zone = _broker_calendar_timezone(present())
+    hours, places = np.unique(np.maximum(times, 0) // 3_600, return_inverse=True)  # Windows knows no time before 1970.
+    return times + np.array([_ahead_of_utc(zone, hour) for hour in hours.tolist()])[places]
 
 
 def bar_slots(previous: Any, times: Any, seconds: int) -> np.ndarray:
-    """Hour slots that keep the first bar after a night or weekend apart.
+    """Slot of each bar by its kind and hour. ``previous`` says when the bar before it opened."""
+    times = np.asarray(times, dtype=float)
+    pauses, opened = times - np.asarray(previous, dtype=float), broker_clock(times)
+    weekend = (opened // _DAY + 3) % 7 >= 5  # Monday is 0
+    ordinary = np.where(weekend & (seconds <= _DAY), _KINDS - 1, 0)
+    kinds = np.select([pauses <= 1.5 * seconds, pauses <= 1_800, pauses < 1.5 * _DAY], [ordinary, 1, 2], 3)
+    return (kinds * _HOURS + opened % _DAY // max(3_600, seconds)).astype(int)
 
-    That bar includes the price gap, so it moves far more than others at its hour.
+
+def full_week(times: np.ndarray, start: float) -> Optional[tuple[slice, int]]:
+    """The past bars that show what comes after ``start``, and how many weeks before it they begin.
+
+    These are the bars of last week, because they reflect the symbol's sessions, breaks and weekend. If a holiday or a
+    hole in the history has left fewer of them than usual, an older week of the last four serves. The result is None
+    with less than a week of history.
     """
-    pauses = np.asarray(times, dtype=float) - np.asarray(previous, dtype=float)
-    slots = hour_slots(times, seconds)
-    return np.where(pauses > 1.5 * seconds, slots % _HOURS + _HOURS, slots)
+    starts = start - _WEEK * np.arange(5)
+    ahead = broker_clock(starts) - starts
+    first = np.searchsorted(times, starts + ahead[0] - ahead)
+    bars = -np.diff(first)[first[1:] > 0]
+    if not bars.size:
+        return None
+    weeks = 1 + int(np.argmax(bars >= 0.99 * bars.max()))
+    return slice(first[weeks], first[weeks - 1]), weeks
 
 
 def slots_ahead(slots: np.ndarray, times: Any, horizon: int) -> Optional[np.ndarray]:
-    """Slots of the coming bars, or None with less than a week of history.
-
-    The bars that followed the same moment last week already reflect the symbol's
-    sessions, breaks and weekend, so they are repeated.
-    """
-    opened = np.asarray(times, dtype=float)
-    first = int(np.searchsorted(opened, opened[-1] - 7 * _DAY, side="right"))
-    return np.resize(slots[first:], horizon) if first else None
+    """Slots of the coming bars, or None with less than a week of history."""
+    times = np.asarray(times, dtype=float)
+    week = full_week(times, times[-1] + 1)
+    return None if week is None else np.resize(slots[week[0]], horizon)
 
 
 def slot_profile(sizes: np.ndarray, slots: np.ndarray) -> np.ndarray:
     """Typical move in each slot relative to the average move."""
     average = float(np.mean(sizes))
     if not average > 0:
-        return np.ones(3 * _HOURS)
-    weekend = slots >= _WEEKEND
-    hours = np.where(weekend, slots - _WEEKEND, slots)
-    totals = np.bincount(hours, sizes, _PRIOR_BARS.size) + _PRIOR_BARS * average
-    profile = totals / ((np.bincount(hours, minlength=_PRIOR_BARS.size) + _PRIOR_BARS) * average)
-    calm = busy = 1.0
-    if weekend.any() and not weekend.all():
-        # One factor for the whole weekend. Slots of their own rest on few bars: on past
-        # crypto prices they made volatility forecasts 5 to 9% worse on M5, and no better on H1.
-        usual = sizes / profile[hours]
-        calm, busy = usual[weekend].mean() / usual.mean(), usual[~weekend].mean() / usual.mean()
-    return np.concatenate((profile * busy, profile[:_HOURS] * calm))
+        return np.ones(_KINDS * _HOURS)
+    totals = np.bincount(slots, sizes, _KINDS * _HOURS).reshape(_KINDS, _HOURS) / average
+    counts = np.bincount(slots, minlength=_KINDS * _HOURS).reshape(_KINDS, _HOURS)
+    any_pause = (totals[1:4].sum(axis=0) + 1) / (counts[1:4].sum(axis=0) + 1)
+    after_pause = (totals[1:4] + _PRIOR_PAUSES * any_pause) / (counts[1:4] + _PRIOR_PAUSES)
+    usual = (totals[0] + totals[4] + _PRIOR_BARS) / (counts[0] + counts[4] + _PRIOR_BARS)
+    # Crypto moves less on weekends. That is one factor, because hours of their own would rest on few bars: on past
+    # prices they made volatility forecasts 5 to 9% worse on M5, and no better on H1.
+    week, weekend = ((totals[kind].sum() + _PRIOR_BARS) / (counts[kind] @ usual + _PRIOR_BARS) for kind in (0, 4))
+    return np.concatenate((week * usual, after_pause.ravel(), weekend * usual))
+
+
+def usual_sizes(
+    sizes: np.ndarray, previous: Any, times: Any, horizon: int, seconds: int,
+) -> Optional[tuple[np.ndarray, np.ndarray]]:
+    """Usual size of the move in each past and each coming bar, relative to the average bar.
+
+    ``previous`` and ``times`` say when the bar before each past bar and that bar itself opened. The result is None if
+    nothing can be said: with less than a week of history, for bars longer than a day, and for daily bars of markets
+    that rest on weekends. (Slots for their Mondays made volatility forecasts no better.)
+    """
+    if seconds > _DAY:
+        return None
+    slots = bar_slots(previous, times, seconds)
+    coming = slots_ahead(slots, times, horizon)
+    if coming is None or (seconds == _DAY and slots.max() < _WEEKEND):
+        return None
+    profile = slot_profile(sizes, slots)
+    return profile[slots], profile[coming]

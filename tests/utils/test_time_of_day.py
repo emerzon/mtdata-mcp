@@ -1,54 +1,177 @@
-"""How much price usually moves at each hour, and on weekends."""
+"""How much price usually moves at each hour, after nights and weekends, and on weekends."""
+
+from datetime import datetime, timedelta
 
 import numpy as np
+import pandas as pd
 import pytest
 
-from mtdata.utils.time_of_day import bar_slots, hour_slots, slot_profile, slots_ahead
+from mtdata.analytics.return_scenarios import filter_history
+from mtdata.bootstrap.settings import NEW_YORK_PLUS_7, load_timezone, mt5_config
+from mtdata.forecast.barrier_calibration import BarHistory
+from mtdata.forecast.price_range import expected_moves
+from mtdata.utils.time_of_day import broker_clock, full_week, usual_sizes
 
-HOUR = 3600
-MONDAY = 1_700_438_400  # 2023-11-20, midnight UTC
-
-
-def _hours(days, start=MONDAY):
-    return start + HOUR * np.arange(24 * days, dtype=float)
-
-
-def _forex_hours(weeks):
-    """Sunday 22:00 to Friday 22:00."""
-    times = _hours(7 * weeks)
-    since_monday = (times - MONDAY) // HOUR % 168
-    return times[(since_monday < 118) | (since_monday >= 166)]
+MINUTE, HOUR, DAY, WEEK = 60, 3_600, 86_400, 7 * 86_400
+MONDAY = 1_788_134_400  # 2026-08-31, midnight UTC
 
 
-def test_a_market_that_rests_on_saturday_has_no_weekend():
-    times = _forex_hours(3)
-    assert hour_slots(times, HOUR).tolist() == ((times // HOUR) % 24).astype(int).tolist()
-    # The first bar after the weekend still has a slot of its own.
-    slots = bar_slots(times[:-1], times[1:], HOUR)
-    assert (slots >= 24).sum() == 3 and slots.max() < 48
+def _bars(weeks, trades, seconds=HOUR, until=None):
+    """Opening times of all bars at which a market trades. ``trades`` gets the day since the start and the hour."""
+    times = MONDAY + seconds * np.arange(weeks * WEEK // seconds, dtype=float)
+    times = times[trades((times - MONDAY) // DAY, times % DAY / HOUR)]
+    return times if until is None else times[times < MONDAY + until]
 
 
+def _index(day, hour):
+    """Closed for an hour each night, and on weekends."""
+    return (day % 7 < 5) & (hour >= 1)
+
+
+def _stock(day, hour):
+    return (day % 7 < 5) & (hour >= 14) & (hour < 21)
+
+
+def _always(day, _hour):
+    return day >= 0
+
+
+def _sizes(times, night=2.0, weekend=10.0):
+    """Moves of size one, and larger ones in the first bar after a pause."""
+    pauses = np.diff(times)
+    return np.select([pauses <= np.median(pauses), pauses <= DAY], [1.0, night], weekend)
+
+
+def _expected(times, sizes, horizon=3, seconds=HOUR):
+    """Size of the move that each coming bar is expected to make."""
+    return usual_sizes(sizes, times[:-1], times[1:], horizon, seconds)[1] * sizes.mean()
+
+
+TUESDAY_NIGHT, FRIDAY_NIGHT = 7 * WEEK + 2 * DAY, 7 * WEEK + 5 * DAY
+
+
+@pytest.mark.parametrize(("until", "first"), [(TUESDAY_NIGHT, 2.0), (FRIDAY_NIGHT, 10.0)])
+def test_a_night_is_not_a_weekend(until, first):
+    times = _bars(8, _index, until=until)
+    np.testing.assert_allclose(_expected(times, _sizes(times)), [first, 1, 1], rtol=0.2)
+
+
+@pytest.mark.parametrize(("until", "first"), [(TUESDAY_NIGHT, 2.0), (FRIDAY_NIGHT, 10.0)])
+def test_every_tool_tells_nights_from_weekends(until, first):
+    times = _bars(16, _index, until=until + 8 * WEEK)
+    moves = 1e-3 * _sizes(times) * np.where(np.arange(len(times) - 1) % 2, 1, -1)
+    closes = np.exp(np.concatenate(([0.0], np.cumsum(moves))))
+    bars = pd.MultiIndex.from_arrays([times[:-1], times[1:]], names=["start", "end"])
+    price_range = expected_moves(closes, times, 1, HOUR)[0][0]
+    barriers = BarHistory(closes, times, "US500", "H1").volatility(1)
+    scenarios = filter_history(pd.DataFrame({"US500": moves}, index=bars), seconds=HOUR, half_life=30, horizon=1)
+    # The last two measure absolute moves, and convert them as if they were normally distributed.
+    found = [price_range, *(value / np.sqrt(np.pi / 2) for value in (barriers, scenarios.horizon_volatility(1)[0]))]
+    np.testing.assert_allclose(found, first * 1e-3, rtol=0.2)
+
+
+@pytest.mark.parametrize(("until", "first"), [(TUESDAY_NIGHT, 2.0), (FRIDAY_NIGHT, 10.0)])
+def test_a_break_of_minutes_is_not_a_night(until, first):
+    """Some brokers stop crypto for minutes at midnight, and for most of an hour on one day of the week."""
+    times = _bars(8, lambda day, hour: hour >= np.where(day % 7 == 5, 50, 5) / 60, MINUTE, until)
+    sizes = np.select([np.diff(times) <= MINUTE, np.diff(times) <= 1_800], [1.0, 2.0], 10.0)
+    np.testing.assert_allclose(_expected(times, sizes, seconds=MINUTE), [first, 1, 1], rtol=0.2)
+
+
+def test_the_first_weekend_leans_on_the_nights():
+    """One weekend is little evidence, and the nights at that hour say something about it, too."""
+    times = _bars(2, _index, until=WEEK + 5 * DAY)
+    first = _expected(times, _sizes(times))[0]
+    assert 3 < first < 7
+
+
+THURSDAY = 5 * WEEK + 3 * DAY
+
+
+@pytest.mark.parametrize(("now", "missing"), [
+    pytest.param(THURSDAY + 16 * HOUR, (THURSDAY - WEEK, THURSDAY - WEEK + DAY), id="holiday"),
+    pytest.param(THURSDAY + DAY + 18 * HOUR, (THURSDAY - 6 * DAY + 17 * HOUR, THURSDAY - 5 * DAY), id="early close"),
+    pytest.param(THURSDAY + 16 * HOUR, (THURSDAY - 9 * DAY, THURSDAY - 2 * DAY), id="hole in the history"),
+    pytest.param(THURSDAY + 16 * HOUR, (THURSDAY - 2 * WEEK, THURSDAY - WEEK + DAY), id="two weeks"),
+])
+def test_after_a_week_with_missing_bars_an_older_one_is_repeated(now, missing):
+    """The bar after a holiday contains its gap. It once stood for an ordinary bar one week later."""
+    def _with_a_hole(day, hour):
+        since = day * DAY + hour * HOUR
+        return _stock(day, hour) & ~((since >= missing[0]) & (since < missing[1]))
+
+    times = _bars(6, _with_a_hole, until=now)
+    assert (_expected(times, _sizes(times, 10.0), 2) < 2).all()
+
+
+def test_the_newest_full_week_counts():
+    times = _bars(6, _stock)
+    until = times[-1] + 1
+    assert full_week(times, until) == (slice(len(times) - 35, len(times)), 1)
+    # A few missing minutes do not make a week incomplete.
+    minutes = _bars(3, _always, MINUTE)
+    minutes = np.delete(minutes, np.arange(1, 90) - 5_000)
+    assert full_week(minutes, minutes[-1] + 1)[1] == 1
+    assert full_week(times[-34:], until) is None
+
+
+@pytest.mark.parametrize(("weeks", "seconds", "hours"), [(12, HOUR, 12), (100, DAY, 0)])
 @pytest.mark.parametrize("coming_day", ["Saturday", "Monday"])
-def test_a_market_that_never_closes_expects_a_calm_weekend(coming_day):
+def test_a_market_that_never_closes_expects_a_calm_weekend(coming_day, weeks, seconds, hours):
     """Forecasts on a Friday evening once expected the weekend to move like the week."""
-    times = _hours(5 * 7 + (5 if coming_day == "Saturday" else 0))
-    weekend = ((times - MONDAY) // (24 * HOUR)) % 7 >= 5
-    busy = (times // HOUR) % 24 >= 12
+    times = _bars(weeks, _always, seconds, (weeks - 1) * WEEK + (5 * DAY if coming_day == "Saturday" else 0))
+    weekend = (times[1:] - MONDAY) // DAY % 7 >= 5
+    busy = times[1:] % DAY >= hours * HOUR
     sizes = np.where(weekend, 0.5, 1.0) * np.where(busy, 2.0, 1.0)
-    slots = hour_slots(times, HOUR)
-    expected = slot_profile(sizes, slots)[slots_ahead(slots, times, 24)] * sizes.mean()
+    expected = _expected(times, sizes, DAY // seconds, seconds)
     calm = 0.5 if coming_day == "Saturday" else 1.0
-    np.testing.assert_allclose(expected[:12], calm, rtol=0.12)
-    np.testing.assert_allclose(expected[12:], 2 * calm, rtol=0.12)
+    np.testing.assert_allclose(expected[:hours], calm, rtol=0.12)
+    np.testing.assert_allclose(expected[hours:], 2 * calm, rtol=0.12)
+
+
+@pytest.mark.parametrize(("weeks", "seconds", "trades"), [
+    pytest.param(12, DAY, _index, id="daily bars of a market that rests on weekends"),
+    pytest.param(300, WEEK, _always, id="weekly bars"),
+    pytest.param(600, 30 * DAY, _always, id="monthly bars"),
+    pytest.param(0.9, HOUR, _always, id="less than a week"),
+])
+def test_nothing_is_adjusted_without_evidence(weeks, seconds, trades):
+    times = _bars(weeks, lambda day, _hour: trades(day, 12), seconds)
+    assert usual_sizes(np.ones(len(times) - 1), times[:-1], times[1:], 3, seconds) is None
+
+
+# On the clock of most brokers, New York + 7, US stocks always trade from 16:00 to 23:00.
+@pytest.mark.parametrize(("change", "last_hour", "gap_next"), [("2026-03-08", 22, True), ("2026-11-01", 21, False)])
+def test_sessions_stay_where_they_are_when_clocks_change(monkeypatch, change, last_hour, gap_next):
+    zone, changed = load_timezone(NEW_YORK_PLUS_7), datetime.fromisoformat(change)
+    opened = [
+        changed + timedelta(days=day, hours=hour)
+        for day in range(-55, 3) if (changed + timedelta(days=day)).weekday() < 5 for hour in range(16, 23)
+        if (day, hour) <= (2, last_hour)
+    ]
+    times = np.array([moment.replace(tzinfo=zone).timestamp() for moment in opened])
+    monkeypatch.setattr(mt5_config, "server_tz_name", NEW_YORK_PLUS_7)
+    assert (_expected(times, _sizes(times, 10.0), 1)[0] > 5) == gap_next
+    # In UTC, the same moment a week ago was one hour off. In spring, the gap of the night came as a surprise.
+    monkeypatch.setattr(mt5_config, "server_tz_name", None)
+    assert (_expected(times, _sizes(times, 10.0), 1)[0] > 5) != gap_next
+
+
+def test_the_brokers_clock(monkeypatch):
+    winter, summer = (datetime.fromisoformat(text).timestamp() for text in ("2026-01-15T22:00Z", "2026-07-15T21:00Z"))
+    assert broker_clock([winter, summer]).tolist() == [winter, summer]
+    monkeypatch.setattr(mt5_config, "server_tz_name", NEW_YORK_PLUS_7)
+    assert (broker_clock([winter, summer]) % DAY).tolist() == [0, 0]
 
 
 def test_the_average_bar_has_the_average_size():
-    times = _hours(28)
-    sizes = np.abs(np.random.default_rng(1).normal(size=len(times)))
-    slots = hour_slots(times, HOUR)
-    assert slot_profile(sizes, slots)[slots].mean() == pytest.approx(1, abs=0.02)
+    times = _bars(4, _always)
+    sizes = np.abs(np.random.default_rng(1).normal(size=len(times) - 1))
+    past, _ = usual_sizes(sizes, times[:-1], times[1:], 1, HOUR)
+    assert past.mean() == pytest.approx(1, abs=0.02)
 
 
-def test_prices_that_never_moved_have_no_profile():
-    slots = hour_slots(_hours(14), HOUR)
-    assert (slot_profile(np.zeros(len(slots)), slots)[slots] == 1).all()
+def test_prices_that_never_moved_have_no_pattern():
+    times = _bars(4, _always)
+    for usual in usual_sizes(np.zeros(len(times) - 1), times[:-1], times[1:], 5, HOUR):
+        assert (usual == 1).all()

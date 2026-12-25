@@ -129,9 +129,9 @@ def test_adjusting_for_hours_keeps_the_last_price():
     inputs = path_inputs("bootstrap", {}, history, horizon=12)
     adjusted = _at_coming_hours(history.model_closes, inputs)
     assert adjusted[-1] == history.closes[-1]
-    # Bars of a day have no hours, so nothing changes.
-    daily = path_inputs("bootstrap", {}, replace(history, timeframe="D1"), horizon=12)
-    np.testing.assert_allclose(_at_coming_hours(history.closes, daily), history.closes)
+    # Weekly bars have no hours, so nothing changes.
+    weekly = path_inputs("bootstrap", {}, replace(history, timeframe="W1"), horizon=12)
+    np.testing.assert_allclose(_at_coming_hours(history.closes, weekly), history.closes)
 
 
 def test_estimators_distinguish_recent_shock_from_normal_noise():

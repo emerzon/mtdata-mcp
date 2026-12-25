@@ -82,49 +82,41 @@ def test_realized_kernel_of_a_perfect_bounce_is_not_negative():
     assert models.realized_kernel_variance(bounce, kernel="bartlett", bandwidth=1) == pytest.approx(0, abs=2e-8)
 
 
-def _hours(days):
-    return np.arange(days * 24 + 1) * float(HOUR)
+MONDAY = 1_788_134_400  # 2026-08-31, midnight UTC
 
 
-def test_usual_variances_follow_the_clock():
-    times = _hours(28)
-    busy = (times[1:] // HOUR % 24 >= 8) & (times[1:] // HOUR % 24 < 16)
-    past, ahead = models.usual_variances(np.where(busy, 4.0, 1.0), times, 24, HOUR)
-    assert 2.5 < past[busy].mean() / past[~busy].mean() < 4
-    np.testing.assert_allclose(ahead, past[-168:-144])
-    assert past.mean() == pytest.approx(1, abs=0.05)
-
-
-@pytest.mark.parametrize(("days", "seconds"), [(6, HOUR), (28, DAY)])
-def test_usual_variances_need_a_week_of_intraday_bars(days, seconds):
-    times = _hours(days)
-    assert models.usual_variances(np.ones(len(times) - 1), times, 12, seconds) is None
+def _short_bars(days):
+    """Five-minute bars of a market that never closes."""
+    return MONDAY + np.arange(days * DAY // 300) * 300.0
 
 
 def test_short_bars_ahead_are_those_of_the_same_hours_last_week():
-    times = np.arange(10 * DAY // 300) * 300.0
+    times = _short_bars(10)
     usual = times // HOUR % 24
-    ahead = models.finer_bars_ahead(usual, times, 9 * DAY + 5 * HOUR, 3, HOUR)
+    ahead = models.finer_bars_ahead(usual, times, MONDAY + 9 * DAY + 5 * HOUR, 3, HOUR)
     np.testing.assert_array_equal(ahead, np.repeat([5, 6, 7], 12))
 
 
-def test_short_bars_ahead_skip_a_closed_weekend():
-    times = np.arange(14 * DAY // 300) * 300.0
-    times = times[times // DAY % 7 < 5]  # five days of trading, two days closed
-    start = 11 * DAY + 22 * HOUR  # the last two hours of the second week
-    ahead = models.finer_bars_ahead(times // DAY % 7, times[times < start], start, 4, HOUR)
+@pytest.mark.parametrize("holiday", [None, 18])
+def test_short_bars_ahead_skip_a_closed_weekend(holiday):
+    times = _short_bars(28)
+    day = (times - MONDAY) // DAY
+    # The last two hours of the fourth Friday. If the third one was a holiday, the bars after it are no example.
+    start = MONDAY + 25 * DAY + 22 * HOUR
+    times = times[(day % 7 < 5) & (day != holiday) & (times < start)]
+    ahead = models.finer_bars_ahead((times - MONDAY) // DAY % 7, times, start, 4, HOUR)
     np.testing.assert_array_equal(ahead, np.repeat([4, 4, 0, 0], 12))
 
 
 def test_long_horizons_repeat_the_last_week():
-    times = np.arange(8 * DAY // 300) * 300.0
+    times = _short_bars(8)
     usual = np.arange(len(times), dtype=float)
-    ahead = models.finer_bars_ahead(usual, times, 8.0 * DAY, 10, DAY)
+    ahead = models.finer_bars_ahead(usual, times, MONDAY + 8 * DAY, 10, DAY)
     np.testing.assert_array_equal(ahead, np.concatenate((usual[288:], usual[288:288 * 4])))
 
 
 def test_weeks_consist_of_average_short_bars():
-    times = np.arange(20 * DAY // 300) * 300.0
+    times = _short_bars(20)
     ahead = models.finer_bars_ahead(times, times, times[-1], 2, 7 * DAY)
     assert len(ahead) == pytest.approx(2 * 7 * 288, rel=1e-3)
     assert set(ahead) == {1.0}

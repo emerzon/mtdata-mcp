@@ -17,6 +17,7 @@ Shared numerical and formatting helpers imported by `core/`, `forecast/`, `patte
 | `freshness.py` | — | Age of quotes and bars; trading hours, holidays and pauses of forex, index CFDs, stocks and crypto; missing bars that they do not explain (`find_holes`) |
 | `bar_completion.py` | — | Which bars are finished |
 | `time.py` | — | Reading and writing times, and the grid of bars (weeks start on Sunday) |
+| `time_of_day.py` | — | How much price usually moves at each hour, after pauses and on weekends, by the broker's clock. Volatility, price ranges, barriers and VaR share it |
 | `mt5_enums.py` | — | MT5 enum definitions |
 | `barriers.py` | — | Barrier calculation helpers |
 | `market_metadata.py` | — | Market metadata helpers |

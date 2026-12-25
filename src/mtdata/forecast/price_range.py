@@ -12,7 +12,8 @@ import math
 import numpy as np
 from scipy.stats import t as student_t
 
-from .volatility_models import recency_weights, usual_variances
+from ..utils.time_of_day import usual_sizes
+from .volatility_models import recency_weights
 
 # With 20 bars, a 90% range held in 86% of the cases, with 100 bars in 88%.
 FEWEST_BARS = 20
@@ -28,7 +29,7 @@ def expected_moves(
     ``times`` are the opening times of the past bars, and ``seconds`` is their length.
     """
     squared = np.diff(np.log(closes)) ** 2
-    usual = usual_variances(squared, times, horizon, seconds)
+    usual = usual_sizes(squared, times[:-1], times[1:], horizon, seconds)
     past, ahead = usual or (np.ones(len(squared)), np.ones(horizon))
     typical = squared / past
     level = np.array([recency_weights(len(typical), bars) @ typical for bars in range(1, horizon + 1)])

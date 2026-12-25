@@ -201,10 +201,10 @@ when any position lacks valuation inputs or any symbol history is unavailable.
 - **`filtered_historical`** is the default. Markets alternate between calm and
   wild periods, so it divides each past move by the volatility expected just before
   it and replays it at the volatility expected now. That expectation follows recent
-  bars (a bar's influence halves every 30 bars) and the usual rhythm of the day and
-  the weekend. For more than one bar it simulates 20,000 paths, always the same ones
-  for the same data. `worst_simulated_pnl` can therefore exceed any loss in the
-  history.
+  bars (a bar's influence halves every 30 bars), the usual rhythm of the day, and the
+  gaps after nights and weekends. For more than one bar it simulates 20,000 paths,
+  always the same ones for the same data. `worst_simulated_pnl` can therefore exceed
+  any loss in the history.
 - **`historical`** counts every past move equally and as it was. It is easy to
   explain, but it reacts slowly when volatility changes.
 - **`ewma`** is `historical` with more weight on recent bars (`ewma_decay`).
@@ -218,8 +218,8 @@ We compared the default with the earlier one (`historical` over 500 bars) on mix
 portfolios of forex, index, stock, and crypto symbols from one broker, on H1, H4,
 and D1. A 95% VaR should be exceeded 5% of the time. The new default was exceeded
 in 4.5–6.0% of cases and the earlier one in 5.3–9.3%. At 99%, the figures were
-0.8–1.6% and 0.8–3.3%. In the first bar after a night or weekend, losses still
-exceed the 95% VaR about 7–9% of the time.
+0.8–1.6% and 0.8–3.3%. In the first H1 or M15 bar after a night or weekend, losses exceed
+the 95% VaR about 5–6% of the time.
 
 ### Reading the sample checks
 

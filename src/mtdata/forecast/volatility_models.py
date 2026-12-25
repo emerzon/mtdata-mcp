@@ -6,18 +6,18 @@ on forex, index, crypto and stock bars from M1 to D1:
 * On bars shorter than a day, the time of day matters more than the choice of model.
   Returns are divided by their usual size at that hour before an estimator sees them,
   and its result is multiplied by the usual size of the bars that lie ahead.
-* The first bar after a pause contains the price gap. It gets an hour slot of its own,
-  so nights and weekends neither disappear nor distort the hours around them.
+* The first bar after a pause contains the price gap. It is compared with bars after a
+  similar pause, so nights and weekends neither disappear nor distort the hours around them.
 * Weights that fade with a power of a return's age do better than fixed windows,
   exponential decay and GARCH models, and they leave nothing to tune.
 """
 
 import math
-from typing import Any, Callable, NamedTuple, Optional
+from typing import Any, Callable, NamedTuple
 
 import numpy as np
 
-from ..utils.time_of_day import bar_slots, slot_profile, slots_ahead
+from ..utils.time_of_day import broker_clock, full_week
 
 _DAY = 86_400
 _WEEK = 7 * _DAY
@@ -31,42 +31,26 @@ def history_bars(seconds: int) -> int:
     return max(2_000, 28 * _DAY // seconds)
 
 
-def usual_variances(
-    variances: np.ndarray, times: np.ndarray, horizon: int, seconds: int,
-) -> Optional[tuple[np.ndarray, np.ndarray]]:
-    """Usual variance of each past and each coming bar, relative to the average bar.
-
-    ``times`` starts with the bar before the first variance. The result is None for
-    bars of a day or longer, and when less than a week of history is available.
-    """
-    if seconds >= _DAY:
-        return None
-    slots = bar_slots(times[:-1], times[1:], seconds)
-    coming = slots_ahead(slots, times[1:], horizon)
-    if coming is None:
-        return None
-    profile = slot_profile(variances, slots)
-    return profile[slots], profile[coming]
-
-
 def finer_bars_ahead(
     usual: np.ndarray, times: np.ndarray, start: float, horizon: int, seconds: int,
 ) -> np.ndarray:
     """Usual variance of the short bars inside the next ``horizon`` bars of ``seconds``.
 
-    The short bars that opened in the week before ``start`` stand in for the coming
-    ones, so breaks, nights and weekends are where the symbol really has them.
+    The short bars of a past week stand in for the coming ones, so breaks, nights and weekends are where the symbol
+    really has them. The result is empty if the last short bar opened more than a week before ``start``.
     """
-    if seconds > _DAY:
-        # Weeks and months contain every hour, so average bars can stand for theirs.
+    if seconds <= _DAY and times[-1] < start - _WEEK:
+        return usual[:0]
+    found = full_week(times, start) if seconds <= _DAY else None
+    if found is None:
+        # Weeks and months contain every hour, so average bars can stand for theirs. Less than a week is too little
+        # for HAR-RV in any case.
         return np.ones(round(len(times) * horizon * seconds / (times[-1] - times[0])))
-    first, last = np.searchsorted(times, (start - _WEEK, start))
-    week, opened = usual[first:last], times[first:last]
-    if not week.size:
-        return week
-    _, bar = np.unique((opened - start) // seconds, return_inverse=True)
-    weeks, rest = divmod(horizon, int(bar[-1]) + 1)
-    return np.concatenate((np.tile(week, weeks), week[bar < rest]))
+    week, weeks = found
+    since_start = broker_clock(times[week]) - broker_clock([start]) + weeks * _WEEK
+    _, bar = np.unique(since_start // seconds, return_inverse=True)
+    repeats, rest = divmod(horizon, int(bar.max()) + 1)
+    return np.concatenate((np.tile(usual[week], repeats), usual[week][bar < rest]))
 
 
 def recency_weights(count: int, horizon: int) -> np.ndarray:

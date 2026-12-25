@@ -114,8 +114,9 @@ It also knows the clock. Most markets are quiet at some hours and busy at others
 some have a gap after each night or weekend. The tool measures how much *this* symbol
 usually moves at each hour. It judges past moves by that, and scales the forecast to
 the hours that lie ahead. At 2 a.m., a forecast for the next three hours is therefore
-lower than one for the London open. Markets that never close, such as crypto, are
-usually calmer on weekends. The forecast allows for that as well.
+lower than one for the London open. On a Friday evening, it expects the gap of a
+weekend, which is larger than that of a night. Markets that never close, such as
+crypto, are usually calmer on weekends. The forecast allows for that as well.
 
 We compared the methods on 15 symbols (forex, an index, crypto and stocks) from M5 to
 D1 bars, by forecasting past stretches and checking what followed. No other method was
@@ -199,11 +200,20 @@ bars but forecasts bars of the timeframe that you asked for.
 
 Every return between neighbouring bars counts, including the jump over a night, a
 weekend or a missing bar. Such jumps are part of the risk, so they are not left out.
-The first bar after a pause gets a time-of-day slot of its own, which keeps weekend
-gaps out of ordinary Monday mornings.
 
-The time-of-day adjustment needs at least a week of history, and has no effect on D1
-and longer bars. `time_of_day_adjusted` shows whether it was made.
+### The time of day
+
+Each past bar is compared with others that opened at the same hour. The first bar after a
+pause contains the price gap, so it is only compared with bars after a similar pause: a
+break of minutes, a night, or a weekend. Hours are those of your broker's clock, on which
+most sessions stay where they are when New York changes its clocks.
+
+What lies ahead is taken from last week, so breaks and weekends are where the symbol has
+them. After a week with a holiday or missing bars, one of the three weeks before it serves.
+
+This adjustment needs at least a week of history. On D1 bars it only allows for the calm
+weekends of markets that never close, and on longer bars it has no effect.
+`time_of_day_adjusted` shows whether it was made.
 
 ### Yearly numbers
 

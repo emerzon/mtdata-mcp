@@ -33,6 +33,7 @@ from ..utils.denoise import normalize_denoise_spec as _normalize_denoise_spec
 from ..utils.freshness import completed_bar_freshness_fields
 from ..utils.mt5 import broker_now_epoch
 from ..utils.time import _format_time_minimal, bar_close_epoch, lies_in_the_future
+from ..utils.time_of_day import usual_sizes
 from ..utils.utils import _parse_end_datetime, _parse_start_datetime, parse_kv_or_json
 from .common import (
     _normalize_weights,
@@ -89,7 +90,6 @@ from .volatility_models import (
     range_variances,
     realized_kernel_variance,
     recency_weights,
-    usual_variances,
     variance_left,
     yang_zhang_inputs,
     yang_zhang_variance,
@@ -609,7 +609,7 @@ def _load(request: _Request) -> _Inputs:
 
     usual = None
     if request.settings["time_of_day"]:
-        usual = usual_variances(returns**2, times, request.horizon, seconds)
+        usual = usual_sizes(returns**2, times[:-1], times[1:], request.horizon, seconds)
         if usual is None and request.seconds < _DAY:
             warnings.append("With less than a week of history, the forecast ignores the time of day.")
     past, ahead = usual or (np.ones(len(returns)), np.ones(request.horizon))

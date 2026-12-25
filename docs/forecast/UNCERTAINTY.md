@@ -44,7 +44,7 @@ It is built from how much the price moved lately, for every method alike:
 
 - Recent bars count most, so the range widens soon after the market gets wild.
 - On charts below D1, the time of day counts as well. A range that reaches from a quiet night
-  into a busy session widens there.
+  into a busy session widens there, and so does one that reaches over a weekend.
 - Large moves are more frequent than in a bell curve, and the range allows for that.
 - A forecast far from the last price gets a wider range, because it claims more.
 

@@ -32,7 +32,7 @@ _LOOKBACK = _param(
 )
 _TIME_OF_DAY = _param(
     "time_of_day", "bool", True,
-    "Allow for how much the price usually moves at each hour. Has no effect on D1 and longer bars.",
+    "Allow for how much the price usually moves at each hour, after pauses and on weekends. On D1, only weekends count.",
 )
 
 

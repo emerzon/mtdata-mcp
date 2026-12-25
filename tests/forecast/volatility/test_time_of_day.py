@@ -3,9 +3,10 @@
 import math
 
 import numpy as np
+import pandas as pd
 import pytest
 
-from ._helpers import DAY, DIRECT_METHODS, PriceHistory
+from ._helpers import DAY, DIRECT_METHODS, MONDAY, PriceHistory
 
 HOUR = 3_600
 
@@ -59,11 +60,23 @@ def test_annual_volatility_does_not_depend_on_the_hour(market):
     assert market.forecast(horizon=4)["annualization_formula"] == formula
 
 
-def test_daily_bars_need_no_adjustment(market):
-    result = market.forecast("D1", 5)
+def test_daily_bars_need_no_adjustment():
+    result = PriceHistory(100, weekends=False).forecast("D1", 5, symbol="EURUSD")
     assert result["time_of_day_adjusted"] is False
     assert not any("time of day" in text for text in result["warnings"])
     assert result["annualization_formula"] == "volatility_per_bar * sqrt(bars_per_year)"
+
+
+@pytest.mark.parametrize("method", ["adaptive", "rolling_std", "har_rv"])
+@pytest.mark.parametrize(("timeframe", "horizon"), [("D1", 2), ("H1", 48)])
+def test_markets_that_never_close_are_calmer_on_weekends(method, timeframe, horizon):
+    history = PriceHistory(400, size=lambda times: np.where((times - MONDAY) // DAY % 7 < 5, 2e-3, 1e-3))
+    # 2025-01-24 is a Friday, and the forecasts start when it is over.
+    for as_of, size in (("2025-01-25T00:00Z", 1e-3), ("2025-01-27T00:00Z", 2e-3)):
+        result = history.forecast(timeframe, horizon, method, as_of=as_of)
+        assert result["volatility_horizon"] == pytest.approx(size * math.sqrt(2 * 288), rel=0.25)
+        assert result["time_of_day_adjusted"] is True
+    assert history.forecast(timeframe, params={"time_of_day": "no"})["time_of_day_adjusted"] is False
 
 
 def test_less_than_a_week_is_too_little_to_know_the_hours():
@@ -92,6 +105,36 @@ def test_stocks_move_overnight_and_not_only_while_they_trade(method):
     for horizon, hour, variance in ((3, 17, 36e-6), (7, 21, 0.01**2 + 84e-6)):
         found = history.usual_volatility("H1", horizon, method, hour=hour, forecasts=15, key="volatility_horizon")
         assert found == pytest.approx(math.sqrt(variance), rel=0.15)
+
+
+@pytest.mark.parametrize("method", ["adaptive", "har_rv", "rolling_std"])
+def test_a_night_is_not_a_weekend(method):
+    """Indices pause for an hour each night. The far larger gap of a weekend once counted as an average pause."""
+    history = PriceHistory(200, weekends=False, session=(1, 24))
+    pauses = history.frame["time"].diff()
+    history.jump(pauses > 300, np.where(pauses > DAY, 0.02, 0.004))
+    # The forecasts start at the end of ten Tuesdays, and of ten Fridays.
+    for midnight, gap in (("W-WED", 0.004), ("W-SAT", 0.02)):
+        found = [
+            history.forecast(horizon=1, method=method, symbol="US500", as_of=f"{end:%Y-%m-%d}T00:00Z")
+            for end in pd.date_range("2024-05-06", periods=10, freq=midnight)
+        ]
+        usual = np.sqrt(np.mean([result["volatility_per_bar"] ** 2 for result in found]))
+        assert usual == pytest.approx(math.sqrt(gap**2 + 12e-6), rel=0.25)
+
+
+@pytest.mark.parametrize("method", ["adaptive", "har_rv", "rolling_std"])
+def test_a_holiday_last_week_does_not_put_a_gap_into_today(method):
+    """The bar after a holiday contains its gap, and once stood for an ordinary bar one week later."""
+    history = PriceHistory(200, weekends=False, session=(14, 21))
+    history.jump(history.frame["time"].diff() > HOUR, 0.02)
+    # Thursday, 2024-06-13, was a holiday.
+    history.frame = history.frame[history.frame["time"] // DAY != 1_718_236_800 // DAY]
+    before, after = (
+        history.forecast("H1", 2, method, symbol="TSLA.NAS", as_of=f"2024-06-{day}T17:00Z")["volatility_horizon"]
+        for day in (19, 20)
+    )
+    assert after == pytest.approx(before, rel=0.25) == pytest.approx(1e-3 * math.sqrt(24), rel=0.35)
 
 
 @pytest.mark.parametrize("method", ["adaptive", "har_rv"])
