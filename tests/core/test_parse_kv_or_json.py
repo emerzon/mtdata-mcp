@@ -1,5 +1,6 @@
 import os
 import sys
+import time
 import unittest
 
 # Add src to path to ensure local package is found
@@ -51,6 +52,13 @@ class TestParseKvOrJson(unittest.TestCase):
     def test_kv_string_colon_split_token(self):
         out = parse_kv_or_json("a: 1 b: x")
         self.assertEqual(out, {"a": 1, "b": "x"})
+
+    def test_a_long_run_of_blanks_takes_no_time(self):
+        """With 1,000 blanks one request held up the whole Web API for two seconds, and with 4,000 for minutes."""
+        started = time.perf_counter()
+        self.assertEqual(parse_kv_or_json("a=1" + " " * 1_500 + "b=2"), {"a": 1, "b": 2})
+        self.assertEqual(parse_kv_or_json("a=x" + " " * 1_500 + "y"), {"a": "x y"})
+        self.assertLess(time.perf_counter() - started, 1.0)
 
     def test_kv_string_accepts_wildcard_key(self):
         out = parse_kv_or_json("*=-3")
