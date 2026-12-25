@@ -1,6 +1,7 @@
 """cointegration_test: pairs and baskets whose prices return to each other, and prices that cannot be tested."""
 
 import re
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -215,6 +216,19 @@ def test_a_pair_with_a_constant_price_is_left_out(market, prices):
     assert len(answer["items"]) == 1
     assert messages(answer) == "Not compared: A-FLAT, B-FLAT. The price of FLAT did not change."
     assert cointegration("A", "FLAT", method="johansen")["error"] == "The price of FLAT did not change."
+
+
+@pytest.mark.parametrize("trend", ["c", "ct"])
+@pytest.mark.parametrize("method", ["engle_granger", "johansen"])
+def test_the_libraries_say_nothing_to_the_caller(market, prices, method, trend):
+    """The command line showed "divide by zero encountered in log" beside the result."""
+    once = np.where(np.arange(510) < 20, 100.0, 101.0)
+    market().draw({"A": prices["A"], "B": prices["B"], "ONCE": once}, prices=True)
+    with warnings.catch_warnings(record=True) as shown:
+        warnings.simplefilter("always")
+        assert cointegration("A", "ONCE", method=method, trend=trend)["success"] is True
+        assert cointegration("A", "B", method=method, trend=trend)["success"] is True
+    assert [str(warning.message) for warning in shown if issubclass(warning.category, (RuntimeWarning, UserWarning))] == []
 
 
 @pytest.mark.parametrize("request_, problem", [

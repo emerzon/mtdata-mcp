@@ -7,7 +7,8 @@ at the end of the tested window did not return faster afterwards than those of o
 from __future__ import annotations
 
 import warnings
-from typing import Any, Dict
+from contextlib import contextmanager
+from typing import Any, Dict, Iterator
 
 import numpy as np
 import pandas as pd
@@ -25,6 +26,18 @@ class CannotBeTested(ValueError):
     """These prices give no result. The text says why."""
 
 
+@contextmanager
+def _quietly() -> Iterator[None]:
+    """Keep the warnings of the libraries to ourselves. The command line adds all others to the answer.
+
+    For a price that moved only once, they speak of a division by zero. And numpy 2.5 returns every eigenvalue as a
+    complex number, although these are real.
+    """
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        yield
+
+
 def _the_same(prices: pd.DataFrame) -> list[str]:
     """Two of the prices that are the same up to a factor, like those of one share under two names. Else nothing."""
     shared = np.triu(prices.corr().to_numpy() ** 2, 1)
@@ -33,6 +46,7 @@ def _the_same(prices: pd.DataFrame) -> list[str]:
     return list(prices.columns[list(np.unravel_index(shared.argmax(), shared.shape))])
 
 
+@_quietly()
 def unit_root(prices: np.ndarray, trend: str) -> Dict[str, float]:
     """Test whether a price wanders. A p-value below UNIT_ROOT_LEVEL says that it returns to its mean, or its trend."""
     from statsmodels.tsa.stattools import adfuller
@@ -41,6 +55,7 @@ def unit_root(prices: np.ndarray, trend: str) -> Dict[str, float]:
     return {"adf_stat": float(statistic), "p_value": float(p_value)}
 
 
+@_quietly()
 def engle_granger(prices: pd.DataFrame, trend: str) -> Dict[str, Any]:
     """Explain each of two prices by the other, and test whether what is left, the spread, returns to its mean.
 
@@ -91,6 +106,7 @@ def engle_granger(prices: pd.DataFrame, trend: str) -> Dict[str, Any]:
     }
 
 
+@_quietly()
 def johansen(prices: pd.DataFrame, trend: str, lags: int, significance: float) -> Dict[str, Any]:
     """Count the independent relations between several prices, each of which wanders.
 
@@ -103,10 +119,7 @@ def johansen(prices: pd.DataFrame, trend: str, lags: int, significance: float) -
         raise CannotBeTested(f"{same[0]} and {same[1]} have the same price, up to a factor. Leave one of them out.")
     column = {0.1: 0, 0.05: 1, 0.01: 2}[significance]
     try:
-        with warnings.catch_warnings():
-            # numpy 2.5 returns every eigenvalue as a complex number, although these are real.
-            warnings.simplefilter("ignore", np.exceptions.ComplexWarning)
-            result = coint_johansen(prices.to_numpy(dtype=float), {"n": -1, "c": 0, "ct": 1}[trend], lags)
+        result = coint_johansen(prices.to_numpy(dtype=float), {"n": -1, "c": 0, "ct": 1}[trend], lags)
     except np.linalg.LinAlgError:
         result = None
     if result is None or not np.isfinite([result.trace_stat, result.max_eig_stat]).all():
