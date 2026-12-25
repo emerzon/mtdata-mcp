@@ -107,7 +107,7 @@ trade_place(symbol="{{SYMBOL}}", volume=VOLUME, order_type="BUY", stop_loss=STOP
 ```
 
 - A pending order also takes its `price` and an `expiration`, for example `order_type="BUY_LIMIT", price=ENTRY, expiration="2 hours"`.
-- Every order needs a `stop_loss`, and normally has a `take_profit`, too. Only on a netting account, leave both out of an order that adds to a position.
+- Every order needs a `stop_loss` and normally a `take_profit`, a market order always. Only on a netting account, leave both out of an order that adds to a position.
 - `trade_modify(ticket=TICKET, stop_loss=STOP)` moves the stop of a position or order. If it warns of `stop_widened`, more can be lost than before: send such a change only if you want exactly that.
 - `trade_close(ticket=TICKET)` closes one position, and `trade_close(ticket=TICKET, volume=VOLUME)` a part of it. A pending order needs `trade_close(ticket=ORDER_TICKET, target="pending")`.
 - `trade_close(symbol="{{SYMBOL}}", target="all_exposure")` makes the symbol flat: it cancels the orders and closes the positions, also those of other programs, which `by_magic` lists. The live call without a ticket needs `confirm_close_all=true`.
@@ -118,7 +118,7 @@ If `trade_place`, `trade_modify`, or `trade_close` reports an error, rejection, 
 1. Look at `trade_session_context(symbol="{{SYMBOL}}")`. What is open and waiting there counts, whatever the failed call has said.
 2. Do what `remediation` says. If there is none, look for the cause: a blocker, a wide spread, or an old quote in the answer of step 1, or a limit for volume or distance in `symbols_describe`.
 3. Make at most one correction: a valid volume, more distance if the broker demands it (then size the trade again), a pending instead of a market order, or one stale pending order less.
-4. Retry once at most, and not at all into a widening spread or while there are blockers.
+4. Retry once at most, with the same `idempotency_key`, so that nothing is sent twice. Add no risk into a widening spread or while there are blockers.
 5. If that fails, too, move to `cooldown` and wait for a fresh trigger or better conditions.
 
 ---
@@ -529,4 +529,4 @@ If no market action is taken, say exactly what would change that decision, then 
 - All positions and pending orders in `{{SYMBOL}}` together: 1% of the equity
 - Loss of the day, realized and floating, of the whole account: 2% of the balance at the start of the broker's day. Then add no new risk until the next one
 
-The broker's day starts at the `time` of the running daily bar, `data_fetch_candles(symbol="{{SYMBOL}}", timeframe="D1", limit=1, include_incomplete=true)`. The balance at that time is the present `balance` minus `net_pnl` from `trade_history(detail="summary", start=DAY_START)`, and the loss of the day is that balance minus the present `equity`.
+The broker's day starts at the `time` of the running daily bar, `data_fetch_candles(symbol="{{SYMBOL}}", timeframe="D1", limit=1, include_incomplete=true)`, and ends at its `scheduled_bar_close`. The balance at its start is the present `balance` minus `net_pnl` from `trade_history(detail="summary", start=DAY_START)`, and the loss of the day is that balance minus the present `equity`. Work it out again when the next day has begun.
