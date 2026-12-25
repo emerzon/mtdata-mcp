@@ -7,7 +7,9 @@ from tests.trading._prices import (
     CODES,
     add_prices,
     all_hours,
+    by_pause,
     forex_hours,
+    index_hours,
     stock_hours,
     value_at_risk,
 )
@@ -80,6 +82,19 @@ def test_the_holding_period_contains_christmas(broker, timeframe, said):
     add_prices(broker, "EURUSD", timeframe, "2024-01-01 00:00", "2026-12-24 22:00", forex_hours)
     answer = value_at_risk(timeframe=timeframe, lookback=600)
     assert answer["summary"]["holding_period"] == said
+
+
+@pytest.mark.parametrize("closed", ["19:00", "22:00"])
+def test_after_an_early_close_the_estimate_covers_the_holiday(broker, closed):
+    """The next hour of an index seemed to end on Christmas Eve, and its loss was a tenth of that over the holiday."""
+    broker.now = utc("2026-12-25 14:00")
+    broker.add("US500", price=7_300.0, trade_contract_size=1.0, last_quote=f"2026-12-24 {closed}")
+    broker.open(0, 1.0, 7_300.0, symbol="US500")
+    add_prices(broker, "US500", "H1", "2026-09-07 00:00", f"2026-12-24 {closed}", index_hours,
+               moves=by_pause(usual=0.001, night=0.001, weekend=0.01))
+    summary = value_at_risk(timeframe="H1", lookback=1_500)["summary"]
+    assert summary["holding_period"].endswith("until 2026-12-28T00:00Z")
+    assert summary["var"] == pytest.approx(0.01 * 7_300, rel=0.1)
 
 
 def test_a_holiday_last_week_does_not_move_the_end(broker):

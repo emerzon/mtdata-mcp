@@ -39,7 +39,7 @@ from ..utils.denoise import normalize_denoise_spec as _normalize_denoise_spec
 from ..utils.freshness import completed_bar_freshness_fields
 from ..utils.mt5 import broker_now_epoch
 from ..utils.time import _format_time_minimal, bar_close_epoch, lies_in_the_future
-from ..utils.time_of_day import broker_clock
+from ..utils.time_of_day import broker_clock, next_openings
 from ..utils.utils import _parse_end_datetime, _parse_start_datetime, parse_kv_or_json
 from .common import (
     _normalize_weights,
@@ -640,7 +640,8 @@ def _load(request: _Request) -> _Inputs:
         raise _no_movement(request, len(frame))
 
     clock = request.settings["time_of_day"]
-    usual = usual_variances(returns, times, request.horizon, seconds, time_of_day=clock)
+    opens = next_openings(times, request.horizon, seconds, now=frame.attrs.get("asked_at"))
+    usual = usual_variances(returns, times, request.horizon, seconds, time_of_day=clock, opens=opens)
     if usual.warning:
         advice = "If it was a stock split or a wrong price, leave it out with a later start or a smaller lookback."
         warnings.append(f"{usual.warning} {advice}")
@@ -1075,6 +1076,7 @@ def _volatility_input_context(
             symbol=symbol,
             timeframe=timeframe,
             observed_times=observed_times,
+            now=df.attrs.get("asked_at"),
         )
         if tf_secs > 0
         else []
@@ -1147,6 +1149,7 @@ def _next_volatility_times_on_grid(
     symbol: str,
     timeframe: str,
     observed_times: Any = None,
+    now: Optional[float] = None,
 ) -> List[float]:
     """Project targets from a requested-timeframe grid, not the input cadence."""
     skip_weekends = not trades_on_weekends(symbol, observed_times)
@@ -1164,6 +1167,7 @@ def _next_volatility_times_on_grid(
             timeframe=timeframe,
             symbol=symbol,
             observed_times=observed_times,
+            now=now,
         )
     if normalized_timeframe not in CALENDAR_TIMEFRAMES:
         steps_after_anchor = math.floor(
@@ -1182,6 +1186,7 @@ def _next_volatility_times_on_grid(
             timeframe=timeframe,
             symbol=symbol,
             observed_times=observed_times,
+            now=now,
         )
 
     candidate_count = max(int(horizon) + 8, 16)
@@ -1195,6 +1200,7 @@ def _next_volatility_times_on_grid(
             timeframe=timeframe,
             symbol=symbol,
             observed_times=observed_times,
+            now=now,
         )
         future = [
             value for value in candidates

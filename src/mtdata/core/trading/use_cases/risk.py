@@ -2444,6 +2444,7 @@ def run_trade_var_cvar_calculate(  # noqa: C901
     from mtdata.analytics.return_scenarios import (
         DEFAULT_SIMULATIONS,
         DEFAULT_VOLATILITY_HALF_LIFE,
+        asked_at,
         cover_same_period,
         default_lookback,
         filter_history,
@@ -2836,6 +2837,7 @@ def run_trade_var_cvar_calculate(  # noqa: C901
     if filtered:
         history = filter_history(
             aligned_returns, seconds=bar_seconds, half_life=DEFAULT_VOLATILITY_HALF_LIFE, horizon=horizon_bars,
+            now=asked_at(histories),
         )
         observation_times = history.times
         scenarios = (

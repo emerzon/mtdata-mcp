@@ -239,7 +239,9 @@ because the price gap over a weekend is a part of the next bar.
 `holding_period` says how long the coming bars are likely to last, for example
 `1 D1 bar, 3d 0h until 2026-12-21T22:00Z`. The tool expects bars at all times of the week
 at which there were some in the last four weeks. For forex, metals, and indices, it leaves
-out 25 December and 1 January. It knows no other holiday that is ahead.
+out 25 December and 1 January. It knows no other holiday that is ahead. But if you ask on a
+weekend or on one of these two days, the next bar is the first one after it, also if your
+market had closed early, as gold and indices do on Christmas Eve.
 
 If your symbols trade at different hours, only bars that all of them share are used.
 With bitcoin next to a US stock, "one H1 bar" can then last a whole night, and a warning

@@ -32,6 +32,7 @@ from .engine_common import (
 from .return_scenarios import (
     MIN_TAIL_OBSERVATIONS,
     FilteredHistory,
+    asked_at,
     cover_same_period,
     default_lookback,
     filter_history,
@@ -639,7 +640,7 @@ def decompose_portfolio_risk(  # noqa: C901
         try:
             history = filter_history(
                 returns, seconds=bar_seconds, half_life=request.ewma_half_life,
-                horizon=max(request.horizon_bars),
+                horizon=max(request.horizon_bars), now=asked_at(histories),
             )
         except ValueError as exc:
             return _portfolio_error(str(exc), "insufficient_data", ewma_half_life=request.ewma_half_life)

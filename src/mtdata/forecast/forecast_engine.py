@@ -1712,9 +1712,7 @@ def forecast_engine(  # noqa: C901
         # Bars that the caller has loaded are from any time.
         open_bar = None if prefetched_df is not None else df.attrs.get("running_bar")
         historical_cutoff_epoch = bar_close_epoch(last_epoch, timeframe) if end is not None else None
-        asked = None if prefetched_df is not None else _forecast_bar_state_reference_epoch(
-            as_of, timeframe=timeframe, historical_cutoff_epoch=historical_cutoff_epoch,
-        )
+        asked = None if prefetched_df is not None else df.attrs.get("asked_at")
         # Less than a week does not show the hours of a market. On M5, most methods learn from fewer bars than that.
         with_hours = df if np.ptp(df["time"]) >= 7 * 86_400 else _bars_for_range(df, symbol, timeframe, prefetched_df)
         coming = _coming_bars(

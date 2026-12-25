@@ -50,7 +50,9 @@ class Outlook:
         history = BarHistory.from_frame(bars, symbol, timeframe)
         if len(history.closes) < FEWEST_BARS:
             raise ValueError(f"There are {len(history.closes)} complete {timeframe} bars, and at least {FEWEST_BARS} are needed.")
-        moves, _, warning = expected_moves(history.closes, history.times, horizon, TIMEFRAME_SECONDS[timeframe])
+        moves, _, warning = expected_moves(
+            history.closes, history.times, horizon, TIMEFRAME_SECONDS[timeframe], opens=history.openings(horizon),
+        )
         if not moves[-1] > 0:
             raise ValueError(f"The price has not moved in the last {len(history.closes)} complete {timeframe} bars.")
         return cls(

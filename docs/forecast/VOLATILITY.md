@@ -223,7 +223,8 @@ most sessions stay where they are when New York changes its clocks.
 
 What lies ahead is read off the last four weeks, so breaks and weekends are where the symbol
 has them. Forex, metals, and indices also rest on 25 December and 1 January, and the bar after
-that contains the price gap over the holiday.
+that contains the price gap over the holiday. If you ask on a weekend or on one of these days,
+that is the next bar, also if the market had closed early.
 
 A few weekends hardly show how large the next gap can get. So it counts for more than their
 average: 1.6 times the variance after four weekends, and 1.2 times after sixteen.

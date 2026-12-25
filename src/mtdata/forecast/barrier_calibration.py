@@ -23,7 +23,7 @@ import numpy as np
 import pandas as pd
 
 from ..shared.constants import TIMEFRAME_SECONDS
-from ..utils.time_of_day import usual_sizes
+from ..utils.time_of_day import next_openings, usual_sizes
 from .barrier_constants import GBM_VOLATILITY_KEYS
 from .common import annualization_context
 from .monte_carlo import fit_garch_model
@@ -62,22 +62,23 @@ class BarHistory:
     symbol: str
     timeframe: str
     sample: int = MODEL_BARS
+    asked_at: Optional[float] = None  # The moment of the request, unless a test stands in the past of these bars.
 
     @classmethod
     def from_frame(cls, frame: pd.DataFrame, symbol: str, timeframe: str) -> "BarHistory":
         closes = frame["close"].to_numpy(dtype=float)
         usable = np.isfinite(closes) & (closes > 0)
         times = frame["time"].to_numpy(dtype=float)[usable] if "time" in frame else None
-        return cls(closes[usable], times, symbol, timeframe)
+        return cls(closes[usable], times, symbol, timeframe, asked_at=frame.attrs.get("asked_at"))
 
     def part(self, start: int, end: int) -> "BarHistory":
         """What a forecast could learn from the bars before ``end`` that begins with bar ``start``."""
         times = None if self.times is None else self.times[start:end]
-        return replace(self, closes=self.closes[start:end], times=times)
+        return replace(self, closes=self.closes[start:end], times=times, asked_at=None)
 
     def last(self, count: int) -> "BarHistory":
         """Only the last ``count`` bars, all of which the trend and the simulators see as well."""
-        return replace(self.part(len(self.closes) - count, len(self.closes)), sample=count)
+        return replace(self.part(len(self.closes) - count, len(self.closes)), sample=count, asked_at=self.asked_at)
 
     @cached_property
     def returns(self) -> np.ndarray:
@@ -109,6 +110,12 @@ class BarHistory:
         """
         return np.abs(self.returns - self.returns.mean()) * math.sqrt(math.pi / 2)
 
+    def openings(self, horizon: int) -> Optional[np.ndarray]:
+        """When the coming bars open, if a week of past ones shows it."""
+        if self.times is None:
+            return None
+        return next_openings(self.times, horizon, TIMEFRAME_SECONDS[self.timeframe], now=self.asked_at)
+
     def usual_sizes(self, horizon: int) -> tuple[np.ndarray, np.ndarray]:
         """Usual size of each past return and each coming bar at its time of day.
 
@@ -116,8 +123,8 @@ class BarHistory:
         """
         usual = None
         if self.times is not None:
-            seconds = TIMEFRAME_SECONDS[self.timeframe]
-            usual = usual_sizes(self._sizes, self.times[:-1], self.times[1:], horizon, seconds)
+            seconds, opens = TIMEFRAME_SECONDS[self.timeframe], self.openings(horizon)
+            usual = usual_sizes(self._sizes, self.times[:-1], self.times[1:], horizon, seconds, opens)
         return usual or (np.ones(len(self.returns)), np.ones(horizon))
 
     def volatility(self, horizon: int, decay: Optional[float] = None) -> float:
