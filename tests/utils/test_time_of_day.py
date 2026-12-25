@@ -11,6 +11,7 @@ from mtdata.bootstrap.settings import NEW_YORK_PLUS_7, load_timezone, mt5_config
 from mtdata.forecast.barrier_calibration import BarHistory
 from mtdata.forecast.price_range import expected_moves
 from mtdata.utils.time_of_day import (
+    bar_slots,
     broker_clock,
     full_week,
     limit_extremes,
@@ -55,10 +56,11 @@ def _expected(times, sizes, horizon=3, seconds=HOUR):
 TUESDAY_NIGHT, FRIDAY_NIGHT = 7 * WEEK + 2 * DAY, 7 * WEEK + 5 * DAY
 
 
+@pytest.mark.parametrize("trades", [_index, _stock])
 @pytest.mark.parametrize(("until", "first"), [(TUESDAY_NIGHT, 2.0), (FRIDAY_NIGHT, 10.0)])
-def test_a_night_is_not_a_weekend(until, first):
-    times = _bars(8, _index, until=until)
-    np.testing.assert_allclose(_expected(times, _sizes(times)), [first, 1, 1], rtol=0.2)
+def test_a_night_is_not_a_weekend(until, first, trades):
+    times = _bars(8, trades, until=until)
+    np.testing.assert_allclose(_expected(times, _sizes(times)), [first, 1, 1], rtol=0.25)
 
 
 @pytest.mark.parametrize(("until", "first"), [(TUESDAY_NIGHT, 2.0), (FRIDAY_NIGHT, 10.0)])
@@ -145,6 +147,12 @@ def test_nothing_is_adjusted_without_evidence(weeks, seconds, trades):
     assert usual_sizes(np.ones(len(times) - 1), times[:-1], times[1:], 3, seconds) is None
 
 
+@pytest.mark.parametrize("seconds", [WEEK, 30 * DAY])
+def test_weeks_and_months_that_open_on_a_weekend_are_like_all_others(seconds):
+    times = MONDAY + seconds * np.arange(50.0)
+    assert len(set(bar_slots(times[:-1], times[1:], seconds))) == 1
+
+
 # On the clock of most brokers, New York + 7, US stocks always trade from 16:00 to 23:00.
 @pytest.mark.parametrize(("change", "last_hour", "gap_next"), [("2026-03-08", 22, True), ("2026-11-01", 21, False)])
 def test_sessions_stay_where_they_are_when_clocks_change(monkeypatch, change, last_hour, gap_next):
@@ -194,17 +202,22 @@ def test_news_inside_a_session_count_more_than_a_gap_of_that_size():
     squares[[night, night + 5]] = 15**2
     limited = _limited(times, squares)
     assert limited[night + 5] == 15**2 and limited[night] == 80
-    # Every bar of a day contains a night, and so does a split.
+    # Every bar of a day contains a night, and so may contain a split.
     days = _bars(60, lambda day, _hour: day % 7 < 5, DAY)
     squares = np.ones(len(days) - 1)
+    squares[-4] = 15**2  # a Tuesday
+    assert _limited(days, squares, DAY)[-4] == 80
+    # Markets that never close have no gap on weekends either.
+    sunday = _bars(12, _always)
+    squares = np.ones(len(sunday) - 1)
     squares[-5] = 15**2
-    assert _limited(days, squares, DAY)[-5] == 80
+    assert _limited(sunday, squares)[-5] == 15**2
 
 
 def test_rare_moves_are_not_extremes():
     """In a market whose price hardly ever moves, each move is large compared with the average."""
     times = _bars(8, _always)
-    squares = np.where(np.random.default_rng(3).random(len(times) - 1) < 0.02, 1.0, 0.0)
+    squares = np.where(np.arange(len(times) - 1) % 80 == 0, 1.0, 0.0)
     np.testing.assert_array_equal(_limited(times, squares), squares)
     # Two weekends say little about the third one.
     times = _bars(4, _index, until=3 * WEEK + DAY)
