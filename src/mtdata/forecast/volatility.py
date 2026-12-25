@@ -23,6 +23,7 @@ from ..services.data_service.query import (
 )
 from ..shared.constants import (
     CALENDAR_TIMEFRAMES,
+    LONGEST_CLOSURE_SECONDS,
     MAX_HISTORY_BARS,
     TIMEFRAME_MAP,
     TIMEFRAME_SECONDS,
@@ -38,7 +39,12 @@ from ..utils.denoise import apply_denoise, effective_denoise_base_col
 from ..utils.denoise import normalize_denoise_spec as _normalize_denoise_spec
 from ..utils.freshness import completed_bar_freshness_fields
 from ..utils.mt5 import broker_now_epoch
-from ..utils.time import _format_time_minimal, bar_close_epoch, lies_in_the_future
+from ..utils.time import (
+    _format_time_minimal,
+    bar_close_epoch,
+    format_epoch_utc,
+    lies_in_the_future,
+)
 from ..utils.time_of_day import broker_clock
 from ..utils.utils import _parse_end_datetime, _parse_start_datetime, parse_kv_or_json
 from .common import (
@@ -155,7 +161,7 @@ def loaded_volatility_bars(symbol: str, frames: Mapping[str, pd.DataFrame]) -> I
     """Let forecasts as of a past time use bars that are already loaded, by timeframe.
 
     Repeated forecasts spend nearly all of their time on loading the same bars. A forecast that needs earlier bars than
-    these still loads its own, unless the attribute ``no_older_bars`` says that MT5 has none.
+    these still loads its own, unless the attribute ``no_older_bars`` says that MT5 has none, or that nobody needs them.
     """
     token = _LOADED_BARS.set({(symbol, timeframe): frame for timeframe, frame in frames.items()})
     try:
@@ -413,14 +419,22 @@ def _fetch_mt5_rates_guarded(
     start: Optional[str] = None,
     end: Optional[str] = None,
     timeframe: Optional[str] = None,
+    since: Optional[float] = None,
 ) -> tuple[Optional[Any], Optional[str]]:
-    """Load the newest ``count`` closed bars, but none before ``start``. Returns the bars, or None and the reason."""
+    """Load the newest ``count`` closed bars, but none before ``start`` or the epoch ``since``.
+
+    Returns the bars, or None and the reason.
+    """
     if as_of and (start or end):
         return None, "as_of cannot be combined with start/end."
     if problem := _range_error(start, end):
         return None, problem
     if as_of and (loaded := _loaded_bars_until(symbol, str(timeframe), as_of, count)) is not None:
         return loaded, None
+    if since is not None:
+        first = _parse_fetch_datetime_arg(start, timeframe=timeframe)[0] if start else None
+        start = format_epoch_utc(since if first is None else max(since, first.timestamp()))
+        as_of, end = None, as_of or end
     cache = _RATES_CACHE.get()
     key = tuple(str(part or "") for part in (symbol, mt5_timeframe, as_of, start, end, timeframe))
     cached = cache.get(key) if cache is not None else None
@@ -459,12 +473,24 @@ def _requested_timeframe_grid_anchor(
         return None, f"MT5 returned no usable {timeframe} bars."
 
 
+def _first_needed(request: _Request, timeframe: str) -> Optional[float]:
+    """When the history of HAR-RV begins. Its days hold far fewer bars of a stock than of a market that never closes."""
+    if request.method != "har_rv":
+        return None
+    newest, _problem = _requested_timeframe_grid_anchor(
+        request.symbol, TIMEFRAME_MAP[timeframe], timeframe=timeframe, as_of=request.as_of, end=request.end,
+    )
+    return None if newest is None else newest - request.settings["days"] * _DAY
+
+
 def _read_bars(request: _Request, timeframe: str, count: int) -> pd.DataFrame:
     """Load at most ``count`` closed bars, or explain why there are none."""
     wanted = {"start": request.start, "end": request.end}
+    count = min(count, MAX_HISTORY_BARS)
     rates, problem = _fetch_mt5_rates_guarded(
         request.symbol, TIMEFRAME_MAP[timeframe], count,
         as_of=request.as_of, start=request.start, end=request.end, timeframe=timeframe,
+        since=_first_needed(request, timeframe),
     )
     if problem and "must not be in the future" in problem.lower():
         raise _failure(
@@ -477,7 +503,7 @@ def _read_bars(request: _Request, timeframe: str, count: int) -> pd.DataFrame:
     if found < _FEWEST_BARS:
         ranged = bool(request.start or request.end)
         raise _failure(
-            f"Not enough closed bars are available for {request.symbol}"
+            f"Not enough closed {timeframe} bars are available for {request.symbol}"
             f"{' in the requested range' if ranged else ''}.",
             "no_data_for_range" if ranged else "insufficient_history",
             requested_range=wanted, data_timeframe=timeframe, observed_bars=found, minimum_bars=_FEWEST_BARS,
@@ -561,10 +587,13 @@ def _har_timeframe(request: _Request) -> str:
 
 
 def _bars_to_load(request: _Request, timeframe: str) -> int:
-    """Bars that show both the current level and how each hour usually behaves."""
+    """Bars that show both the current level and how each hour usually behaves.
+
+    For HAR-RV, as many as its days would have if the market never closed, until a moment after a long holiday.
+    """
     settings, seconds = request.settings, int(TIMEFRAME_SECONDS[timeframe])
     if request.method == "har_rv":
-        return min(max(_FEWEST_BARS, settings["days"] * _DAY // seconds) + 1, MAX_HISTORY_BARS)
+        return max(_FEWEST_BARS, (settings["days"] * _DAY + LONGEST_CLOSURE_SECONDS) // seconds) + 1
     if settings["lookback"] is not None:
         return settings["lookback"]
     returns = max(settings.get("window") or 0, settings.get("fit_bars") or 0, _bootstrap_returns(request))

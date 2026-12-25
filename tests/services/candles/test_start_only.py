@@ -31,6 +31,21 @@ def test_the_loader_returns_all_bars_since_the_start(bars):
     assert newest["time"].tolist() == frame["time"].tolist()[-5:]
 
 
+def test_a_period_that_has_fewer_bars_than_wanted_is_read_alone(bars):
+    """Counted from the end, the terminal would have to load years of a market with short trading hours."""
+    period = {"start": "2026-12-14", "end": "2026-12-18T12:00Z", "range_selection": "last_n"}
+    wanted = fetch_history_frame("EURUSD", "H1", 2_000, **period)
+    assert (format_epoch_utc(wanted["time"].iloc[0]), len(wanted)) == ("2026-12-14T00:00:00Z", 4 * 24 + 12)
+    bars.reads.clear()
+    fetch_history_frame("EURUSD", "H1", 2_000, **period)
+    assert max(rows for _kind, rows in bars.reads) <= 4 * 24 + 13
+    # A shorter page of a period still ends with its newest bars, and nothing older is read.
+    bars.reads.clear()
+    page = fetch_history_frame("EURUSD", "H1", 10, **period)
+    assert page["time"].tolist() == wanted["time"].tolist()[-10:]
+    assert max(rows for _kind, rows in bars.reads) <= 12
+
+
 def test_the_loader_can_stop_after_the_first_bars(bars):
     """A look at some old bars must not load everything since then."""
     bars.reads.clear()

@@ -244,7 +244,7 @@ and only with a season of more than 12 bars. The search tries one of 24 by defau
 | `forecast_tuning_no_successful_settings` | No settings made a usable forecast. `error` quotes the first problem. |
 | `forecast_tuning_insufficient_history` | There is no room for two test points. Move `--start` earlier, or reduce `--horizon`. |
 | `invalid_search_space`, `unknown_parameter` | `error` says which setting cannot be read, or is unknown to the method. |
-| `history_request_too_large` | `har_rv` measures with short bars, and so many test points would need more than 150,000 of them. On daily charts, `--steps 80` still fits. |
+| `history_request_too_large` | `har_rv` measures with short bars, and so many test points would need more than 150,000 of them. Use fewer `--steps`. |
 | `unsupported_metric` | `avg_qlike` only measures volatility forecasts. |
 
 ---

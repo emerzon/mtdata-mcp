@@ -8,7 +8,6 @@ import numpy as np
 import pytest
 
 from mtdata.forecast import backtest_engine, volatility
-from mtdata.shared.constants import MAX_HISTORY_BARS
 
 from ._market import HOUR, MONDAY, Market, at, bars_from, hourly, random_walk
 
@@ -128,15 +127,69 @@ def test_daily_forecasts_of_har_rv_need_few_enough_bars(monkeypatch):
     answer = market.test(quantity="volatility", methods=["har_rv"], timeframe="D1", steps=30)
     assert answer["status"] == "complete"
     (request,) = [request for request in market.requests if request["timeframe"] != "D1"]
-    assert request["timeframe"] == "M15" and request["count"] < MAX_HISTORY_BARS
+    assert request["timeframe"] == "M15"
+    # The first forecast learns from half a year, which can have ended with a long holiday.
+    first = datetime.fromisoformat(answer["analysis_time_window"]["evaluation_start"])
+    assert (first - datetime.fromisoformat(request["start"])).days == 190
+
+
+def _trading_hours(days, step, *, first_day=0):
+    """Times of bars of a stock that trades from 14:30 to 21:00 UTC on weekdays."""
+    opened = MONDAY + 14.5 * HOUR + np.arange(0, 6.5 * HOUR, step)
+    return np.concatenate([opened + day * 24 * HOUR for day in range(first_day, days) if day % 7 < 5])
+
+
+def _stock(monkeypatch, days, *, first_day=0):
+    """Daily bars of a stock and its quarter hours, which begin at ``first_day``."""
+    daily = [day for day in range(days) if day % 7 < 5]
+    quarters = _trading_hours(days, HOUR / 4, first_day=first_day)
+    return Market(
+        monkeypatch,
+        D1=bars_from(random_walk(len(daily))).assign(time=[MONDAY + day * 24.0 * HOUR for day in daily]),
+        M15=bars_from(random_walk(len(quarters), step=0.0005)).assign(time=quarters),
+    )
+
+
+def test_a_long_test_of_a_stock_counts_only_the_bars_that_it_has(monkeypatch):
+    """Its 700 days hold 13,000 quarter hours of trading. A market that never closes would have 67,000."""
+    monkeypatch.setattr(backtest_engine, "MAX_BARS_PER_READ", 30_000)
+    market = _stock(monkeypatch, 700)
+    answer = market.test(quantity="volatility", methods=["har_rv"], timeframe="D1", steps=5, spacing=80)
+    assert answer["status"] == "complete", answer.get("error")
+    asked = [request["start"] for request in market.requests if request["timeframe"] == "M15"]
+    # First a look at the newest four weeks, then the whole period, and nothing for single forecasts.
+    assert len(asked) == 2 and asked[1] < asked[0]
 
 
 def test_a_test_that_needs_too_many_short_bars_is_refused(monkeypatch):
-    market = Market(monkeypatch, H12=bars_from(random_walk(2_500), step=12 * HOUR))
-    answer = market.test(quantity="volatility", methods=["har_rv"], timeframe="H12", steps=100)
+    monkeypatch.setattr(backtest_engine, "MAX_BARS_PER_READ", 30_000)
+    market = Market(
+        monkeypatch,
+        D1=bars_from(random_walk(700), step=24 * HOUR),
+        M15=bars_from(random_walk(40 * 96), start=MONDAY + 660 * 24 * HOUR, step=HOUR // 4),
+    )
+    answer = market.test(quantity="volatility", methods=["har_rv"], timeframe="D1", steps=30)
     assert answer["error_code"] == "history_request_too_large"
-    assert "M5 bars for har_rv" in answer["error"] and "longer rv_timeframe" in answer["remediation"]
-    assert [request["timeframe"] for request in market.requests] == ["H12"]
+    assert "more than 30,000 M15 bars for har_rv" in answer["error"] and "longer rv_timeframe" in answer["remediation"]
+    # Four weeks were enough to see that.
+    (request,) = [request for request in market.requests if request["timeframe"] == "M15"]
+    assert (datetime.fromisoformat(request["end"]) - datetime.fromisoformat(request["start"])).days == 28
+
+
+@pytest.mark.parametrize("first_day, worked", [(400, 9), (None, 0)])
+def test_a_short_history_of_short_bars_is_asked_for_only_once(monkeypatch, first_day, worked):
+    """Each of the forecasts before it once asked again, for half a year of bars that the broker does not have."""
+    market = _stock(monkeypatch, 700, first_day=first_day or 0)
+    if first_day is None:
+        del market.brokers["M15"]
+    answer = market.test(
+        quantity="volatility", methods=["har_rv"], timeframe="D1", steps=15, spacing=20,
+        params_per_method={"har_rv": {"days": 60}}, detail="full",
+    )
+    assert len([request for request in market.requests if request["timeframe"] == "M15"]) == 1
+    details = answer["results"]["har_rv"]["details"]
+    assert [row["success"] for row in details] == [False] * (15 - worked) + [True] * worked
+    assert "Not enough closed M15 bars are available" in details[0]["error"]
 
 
 def test_har_rv_gets_its_shorter_bars(monkeypatch):
