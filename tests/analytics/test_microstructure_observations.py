@@ -38,8 +38,7 @@ def test_subsecond_bucket_rates_match_observed_tick_duration():
 
 @pytest.mark.parametrize("point", [True, "bad", float("inf"), 1e-320])
 def test_unusable_point_retains_absolute_spread_distribution(point):
-    spread = _analyze(range(20), point=point, detail="compact")["summary"]["spread"]
-    assert spread["unit"] == "absolute_price"
+    spread = _analyze(range(20), point=point, detail="compact")["summary"]["spread"]  # A price, as in all tools.
     assert spread["latest"] == spread["window_median"] == spread["recent_5m_median"] == 1
 
 

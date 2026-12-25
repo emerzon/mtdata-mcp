@@ -19,8 +19,8 @@ its quotes change, how long they pause, and how much its price moves:
 mtdata-cli market_microstructure_analyze EURUSD --minutes-back 60 --json
 ```
 
-The `spread` in the summary has these numbers, in pips for forex pairs and in
-points for other symbols:
+`spread_pips` in the summary has these numbers for forex pairs. For other symbols it is
+`spread_points`:
 
 | Field | Meaning |
 |-------|---------|
