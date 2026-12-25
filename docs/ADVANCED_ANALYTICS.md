@@ -207,8 +207,8 @@ paths:
   windows there are. It ignores `simulations` and `seed`, and rejects a non-default
   `ewma_half_life`.
 
-The default `lookback` of 2,000 shared returns supports estimates at 99%. Each
-symbol needs at least 100 usable returns, which takes at least 101 completed
+By default, `lookback` covers eight weeks, but at least 2,000 and at most 20,000
+shared returns. That supports estimates at 99%. Each symbol needs at least 100 usable returns, which takes at least 101 completed
 candles. Returns must share both their start and end times across symbols, so a
 symbol that trades around the clock is loaded further back until it covers the same
 period as the others. `data_quality.aligned_coverage` compares the shared returns

@@ -1267,6 +1267,15 @@ def test_long_holding_period_reports_simulated_paths_repeatably() -> None:
     assert summary["var"] == pytest.approx(1.645 * 0.002 * 10**0.5 * first["positions"][0]["mark_price"], rel=0.1)
 
 
+def test_more_bars_are_learned_from_on_short_timeframes() -> None:
+    gateway = _book({"EURUSD": _random_prices(4, 2_200, step=300)})
+    out = run_trade_var_cvar_calculate(TradeVarCvarRequest(timeframe="M5"), gateway=gateway)
+    assert gateway.requested == [("EURUSD", 16_129)]
+    assert out["summary"]["lookback"] == 16_128
+    with pytest.raises(ValidationError, match="less than or equal to 20000"):
+        TradeVarCvarRequest(lookback=20_001)
+
+
 def test_default_history_supports_a_99_percent_estimate() -> None:
     out = run_trade_var_cvar_calculate(
         TradeVarCvarRequest(confidence=0.99), gateway=_book({"EURUSD": _random_prices(4, 2_200)}),

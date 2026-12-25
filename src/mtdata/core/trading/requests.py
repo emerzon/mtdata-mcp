@@ -13,8 +13,7 @@ from pydantic import (
     model_validator,
 )
 
-from ...analytics.return_scenarios import DEFAULT_LOOKBACK
-from ...shared.constants import MAX_HISTORY_BARS
+from ...analytics.return_scenarios import MAX_LOOKBACK
 from ...shared.schema import DetailLiteral, TimeframeLiteral
 from ...utils.barriers import normalize_trade_direction_alias
 from ...utils.coercion import UNPARSED_BOOL, exact_integer, parse_strict_bool
@@ -72,6 +71,7 @@ TradeDeviation = Annotated[int, Field(ge=0, le=2**31 - 1), BeforeValidator(_reje
 TradeCount = Annotated[int, BeforeValidator(exact_integer)]
 # Keep bounds on the numeric schema inside the pre-validator and optional union.
 TradeHistoryMinutes = Annotated[int, Field(ge=1, le=MAX_TRADING_MINUTES_BACK), BeforeValidator(exact_integer)]
+TradeLookback = Annotated[int, Field(ge=2, le=MAX_LOOKBACK), BeforeValidator(exact_integer)]
 TradeVolume = Annotated[float, Field(gt=0.0, allow_inf_nan=False), BeforeValidator(_reject_numeric_flag)]
 
 
@@ -678,9 +678,12 @@ class TradeVarCvarRequest(BaseModel):
         default="H1",
         description="Return interval and VaR/CVaR holding-period bar size.",
     )
-    lookback: TradeCount = Field(
-        DEFAULT_LOOKBACK, ge=2, le=MAX_HISTORY_BARS,
-        description="Past bars to learn from. With several symbols, only bars they share count.",
+    lookback: Optional[TradeLookback] = Field(
+        None,
+        description=(
+            "Past bars to learn from. By default eight weeks, but at least 2,000 and at most "
+            f"{MAX_LOOKBACK:,}. With several symbols, only bars they share count."
+        ),
     )
     horizon_bars: TradeCount = Field(
         1,

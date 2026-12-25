@@ -16,9 +16,9 @@ from pydantic import (
 )
 
 from mtdata.analytics.return_scenarios import (
-    DEFAULT_LOOKBACK,
     DEFAULT_SIMULATIONS,
     DEFAULT_VOLATILITY_HALF_LIFE,
+    MAX_LOOKBACK,
 )
 from mtdata.shared.constants import (
     DEFAULT_FAST_PERIOD,
@@ -471,9 +471,12 @@ class ProposedTrade(BaseModel):
 
 class PortfolioRiskDecomposeRequest(BaseModel):
     timeframe: TimeframeLiteral = "H1"
-    lookback: _Count = Field(
-        DEFAULT_LOOKBACK, ge=100, le=20_000,
-        description="Past returns to learn from, in bars that all symbols share.",
+    lookback: Optional[Annotated[int, Field(ge=100, le=MAX_LOOKBACK), BeforeValidator(exact_integer)]] = Field(
+        None,
+        description=(
+            "Past returns to learn from, in bars that all symbols share. By default eight weeks, but at least 2,000 "
+            f"and at most {MAX_LOOKBACK:,}."
+        ),
     )
     horizon_bars: List[_Count] = Field(default_factory=lambda: [1, 5])
     confidence: List[_Real] = Field(default_factory=lambda: [0.95, 0.99])

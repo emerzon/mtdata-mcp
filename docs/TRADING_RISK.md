@@ -172,7 +172,7 @@ mtdata-cli trade_var_cvar_calculate EURUSD --method historical --json
 |-----------|---------|-------------|
 | `symbol` | — | Restrict to one symbol's exposure; omit for the full portfolio. |
 | `timeframe` | `H1` | Return interval. Combined with `horizon_bars` this is the holding period. |
-| `lookback` | `2000` | Past bars to learn from. With several symbols, only bars they share count; busier symbols are loaded further back to cover the same period. |
+| `lookback` | 8 weeks | Past bars to learn from: by default eight weeks, but at least 2,000 and at most 20,000 bars, so that several weekends are among them. With several symbols, only bars they share count; busier symbols are loaded further back to cover the same period. |
 | `horizon_bars` | `1` | Holding period in bars of `timeframe`. Default is one-bar VaR; pass `5` to match `portfolio_risk_decompose`. |
 | `include_incomplete` | `false` | When true, the currently forming candle can enter the return series. Default uses only completed bars. |
 | `confidence` | `0.95` | Confidence fraction (`0.95`, `0.99`); must satisfy `0.5 < confidence < 1`. |

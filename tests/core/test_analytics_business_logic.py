@@ -1218,7 +1218,7 @@ def test_portfolio_risk_reconciles_component_expected_shortfall() -> None:
         "timeframe": "H1",
         "horizon_bars": [1],
         "holding_periods": ["1 H1 bar"],
-        "lookback_requested": 300,
+        "lookback": 300,
         "confidence_levels": [0.95],
         "simulations": 500,
         "ewma_half_life": 30.0,

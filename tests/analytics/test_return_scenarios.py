@@ -6,11 +6,13 @@ import pytest
 
 from mtdata.analytics.return_scenarios import (
     cover_same_period,
+    default_lookback,
     filter_history,
     history_warnings,
     shared_returns,
     window_returns,
 )
+from mtdata.shared.constants import MAX_HISTORY_BARS
 
 HOUR = 3_600
 DAY = 24 * HOUR
@@ -87,6 +89,20 @@ def test_busier_symbols_are_loaded_as_far_back_as_the_quietest():
     assert asked == ["CRYPTO"]
     assert len(shared_returns(covered)) == 99
     assert history_warnings(covered, shared_returns(covered))
+
+
+def test_a_symbol_that_hardly_trades_does_not_make_the_terminal_load_years_of_minutes():
+    asked = []
+    cover_same_period(
+        {"QUIET": _bars([MONDAY - 300 * DAY, MONDAY], [1, 1]), "BUSY": _bars(MONDAY - 60 * np.arange(2_000)[::-1], np.ones(2_000))},
+        2_000, 60, lambda symbol, count: asked.append((symbol, count)),
+    )
+    assert asked == [("BUSY", MAX_HISTORY_BARS)]
+
+
+@pytest.mark.parametrize(("minutes", "bars"), [(1, 20_000), (5, 16_128), (15, 5_376), (60, 2_000), (24 * 60, 2_000)])
+def test_eight_weeks_are_learned_from_if_they_are_neither_few_nor_too_many_bars(minutes, bars):
+    assert default_lookback(60 * minutes) == bars
 
 
 def test_failed_reload_keeps_the_shorter_history():

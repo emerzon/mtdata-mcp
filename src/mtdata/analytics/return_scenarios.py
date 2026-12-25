@@ -16,16 +16,26 @@ from typing import Callable, Mapping, Optional
 import numpy as np
 import pandas as pd
 
+from ..shared.constants import MAX_HISTORY_BARS
 from ..utils.ohlcv import observed_real, paired_returns
 from ..utils.time_of_day import bar_slots, slot_profile, slots_ahead
 
-DEFAULT_LOOKBACK = 2_000
+MAX_LOOKBACK = 20_000
 DEFAULT_VOLATILITY_HALF_LIFE = 30.0
 DEFAULT_SIMULATIONS = 20_000
 # Fewer losses than this in the tail say little about it.
 MIN_TAIL_OBSERVATIONS = 5.0
 # Converts an average absolute return to a standard deviation for normal returns.
 _SIZE_TO_SIGMA = math.sqrt(math.pi / 2)
+
+
+def default_lookback(seconds: int) -> int:
+    """Past bars to learn from: eight weeks, but at least 2,000.
+
+    They need several weekends to know the price gap of the next one. On M5, the 95% VaR was exceeded over 17.6% of 221
+    weekends in four markets with 2,000 bars, and over 7.2% with eight weeks. Other bars stayed at 5.6%.
+    """
+    return min(MAX_LOOKBACK, max(2_000, 8 * 7 * 86_400 // seconds))
 
 
 def cover_same_period(
@@ -43,7 +53,7 @@ def cover_same_period(
     earliest = min(starts.values())
     covered = dict(histories)
     for symbol, start in starts.items():
-        needed = count + math.ceil((start - earliest) / seconds)
+        needed = min(MAX_HISTORY_BARS, count + math.ceil((start - earliest) / seconds))
         if needed < 1.05 * count:
             continue
         try:

@@ -33,6 +33,7 @@ from .return_scenarios import (
     MIN_TAIL_OBSERVATIONS,
     FilteredHistory,
     cover_same_period,
+    default_lookback,
     filter_history,
     history_warnings,
     shared_returns,
@@ -347,11 +348,13 @@ def decompose_portfolio_risk(  # noqa: C901
         f"{horizon} {request.timeframe} bar{'s' if horizon != 1 else ''}"
         for horizon in request.horizon_bars
     ]
+    bar_seconds = TIMEFRAME_SECONDS[request.timeframe]
+    lookback = request.lookback or default_lookback(bar_seconds)
     model_context: Dict[str, Any] = {
         "timeframe": request.timeframe,
         "horizon_bars": list(request.horizon_bars),
         "holding_periods": holding_periods,
-        "lookback_requested": request.lookback,
+        "lookback": lookback,
         "confidence_levels": list(request.confidence),
         "completion_policy": "allow_partial" if request.allow_partial else "fail_closed",
     }
@@ -576,7 +579,7 @@ def decompose_portfolio_risk(  # noqa: C901
 
     for symbol in sensitivities:
         try:
-            bars = load_history(symbol, request.lookback + 1)
+            bars = load_history(symbol, lookback + 1)
         except (RuntimeError, ValueError, OSError) as exc:
             history_failures.append({
                 "symbol": symbol,
@@ -609,8 +612,7 @@ def decompose_portfolio_risk(  # noqa: C901
             "insufficient_data",
             failures=[*mark_omissions, *failures, *history_failures],
         )
-    bar_seconds = TIMEFRAME_SECONDS[request.timeframe]
-    histories = cover_same_period(histories, request.lookback + 1, bar_seconds, load_history)
+    histories = cover_same_period(histories, lookback + 1, bar_seconds, load_history)
     returns_available = shared_returns(histories)
     if len(returns_available) < _MIN_RETURNS:
         return _portfolio_error(
@@ -618,7 +620,7 @@ def decompose_portfolio_risk(  # noqa: C901
             "insufficient_data",
             aligned_rows=len(returns_available),
         )
-    returns = returns_available.tail(request.lookback)
+    returns = returns_available.tail(lookback)
     symbols = [str(symbol) for symbol in returns.columns]
     history: Optional[FilteredHistory] = None
     if request.method == "filtered_historical":

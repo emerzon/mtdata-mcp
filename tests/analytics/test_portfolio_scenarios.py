@@ -41,6 +41,14 @@ def test_same_symbol_proposal_uses_one_resolved_snapshot(portfolio):
     assert portfolio.order_calc_margin.call_args.args[3] == price
 
 
+def test_eight_weeks_of_bars_are_loaded_by_default(portfolio, monkeypatch):
+    load, asked = portfolio_risk._rates, []
+    monkeypatch.setattr(portfolio_risk, "_rates", lambda *args: asked.append(args[-1]) or load(*args))
+    result = portfolio_risk.decompose_portfolio_risk(PortfolioRiskDecomposeRequest(timeframe="M5"), portfolio)
+    assert asked == [16_129]
+    assert result["model_context"]["lookback"] == 16_128
+
+
 def test_problems_in_the_history_are_reported_with_their_symbol(portfolio, monkeypatch):
     load = portfolio_risk._rates
 

@@ -3572,6 +3572,7 @@ def run_trade_var_cvar_calculate(  # noqa: C901
         DEFAULT_SIMULATIONS,
         DEFAULT_VOLATILITY_HALF_LIFE,
         cover_same_period,
+        default_lookback,
         filter_history,
         history_warnings,
         shared_returns,
@@ -3617,7 +3618,8 @@ def run_trade_var_cvar_calculate(  # noqa: C901
     method_value = str(request.method)
     transform_value = str(request.transform)
     confidence_value = float(request.confidence)
-    lookback = int(request.lookback)
+    bar_seconds = TIMEFRAME_SECONDS[timeframe_value]
+    lookback = request.lookback or default_lookback(bar_seconds)
     horizon_bars = int(request.horizon_bars)
     min_observations = int(request.min_observations)
     ewma_decay = float(request.ewma_decay)
@@ -3970,7 +3972,6 @@ def run_trade_var_cvar_calculate(  # noqa: C901
             }
         )
 
-    bar_seconds = TIMEFRAME_SECONDS[timeframe_value]
     histories = cover_same_period(histories, lookback, bar_seconds, load_history)
     returns_available = shared_returns(histories)
     aligned_returns = returns_available.tail(lookback - 1)
