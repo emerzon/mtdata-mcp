@@ -1,6 +1,6 @@
 # utils/ — Cross-Cutting Utilities
 
-Shared numerical and formatting helpers imported by `core/`, `forecast/`, `patterns/`, and `services/`. 50 Python files including the `denoise/` package, heavy numpy/scipy/pandas-ta code.
+Shared numerical and formatting helpers imported by `core/`, `forecast/`, `patterns/`, and `services/`. 48 Python files including the `denoise/` package, heavy numpy/scipy/pandas-ta code.
 
 ## FILE MAP
 
