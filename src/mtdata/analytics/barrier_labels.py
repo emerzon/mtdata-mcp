@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 
 from ..utils.barriers import observed_exit
+from ..utils.ohlcv import paired_returns
 
 # Bars before the first entry from which the usual move is learned, and after how many of them one counts half. A short
 # history does as well: with 50 returns 26% of the default labels are timeouts, with 200 or more 30%.
@@ -27,7 +28,7 @@ Levels = Callable[[int, float], Tuple[Optional[float], Optional[float]]]
 
 def usual_moves(closes: np.ndarray, horizon: int) -> np.ndarray:
     """How far the price usually moves in so many bars, as a fraction of it, by what was known at each close."""
-    squares = pd.Series(np.diff(np.log(closes), prepend=np.nan)) ** 2
+    squares = pd.Series(paired_returns(closes, np.r_[np.nan, closes[:-1]], log=True)) ** 2
     average = squares.ewm(halflife=_HALF_LIFE, min_periods=_FEWEST_RETURNS).mean()
     return np.sqrt(average.to_numpy() * horizon)
 

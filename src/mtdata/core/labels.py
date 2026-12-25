@@ -36,6 +36,7 @@ from ..utils.barriers import (
     unresolved_barrier_price_error,
 )
 from ..utils.coercion import exact_integer, round_significant
+from ..utils.formatting import format_number
 from ..utils.mt5 import (
     ensure_mt5_connection_or_raise,
     get_symbol_info_cached,
@@ -100,6 +101,10 @@ def _levels(barrier: Optional[BarrierPairSpec], symbol: str, direction: str, mov
     )
 
 
+def _percent(value: float) -> str:
+    return f"{format_number(round_significant(value, 2))}%"
+
+
 def _nothing_labeled(barrier: Optional[BarrierPairSpec], closes: np.ndarray, spreads: np.ndarray) -> str:
     if barrier is not None and barrier.unit == "price":
         return (
@@ -107,24 +112,20 @@ def _nothing_labeled(barrier: Optional[BarrierPairSpec], closes: np.ndarray, spr
             f"{closes.min():g} to {closes.max():g}. unit=price means levels, not distances, and for a short trade the "
             "target is the lower one."
         )
-    spread = round_significant(100 * float(np.mean(spreads / closes)), 2)
     return (
-        f"No entry has room between its levels. The spread is {spread:g}% of the price on average. Set levels that are "
-        "farther away than that, or spread_bps to leave it out."
+        "No entry has room between its levels. They must lie above zero, and farther away than the spread, which is "
+        f"{_percent(100 * float(np.mean(spreads / closes)))} of the price on average. spread_bps=0 leaves the spread out."
     )
 
 
 def _verdict(summary: Dict[str, Any]) -> str:
     """Say what the labels brought, and whether that is more than the spread explains."""
     average, spread = summary["avg_result_pct"], summary["avg_spread_pct"]
-    found = f"The average trade brought {round_significant(average, 2):g}% after the spread"
+    found = f"The average trade brought {_percent(average)} after the spread"
     if summary["avg_result_range_pct"] is None:
         return f"{found}. These are too few labels to say more."
     low, high = summary["avg_result_range_pct"]
-    found += (
-        f" (95% range {round_significant(low, 2):g}% to {round_significant(high, 2):g}%). "
-        f"The spread alone costs {round_significant(spread, 2):g}%, so "
-    )
+    found += f" (95% range {_percent(low)} to {_percent(high)}). The spread alone costs {_percent(spread)}, so "
     if low <= -spread <= high:
         return found + "this shows no direction beyond chance."
     return found + f"the price moved {'with' if average > -spread else 'against'} these trades in this period."
@@ -137,7 +138,7 @@ def _cautions(summary: Dict[str, Any]) -> List[str]:
     if (timeouts := summary["counts"]["timeout"] / summary["labels"]) >= 0.8:
         found.append(
             f"{timeouts:.0%} of the labels are timeouts, so they say little."
-            + (f" The usual move over the horizon is {round_significant(usual, 2):g}%." if usual else "")
+            + (f" The usual move over the horizon is {_percent(usual)}." if usual else "")
             + " Set nearer levels or a longer horizon, or omit barrier."
         )
     if outcomes < _FEWEST_OUTCOMES:

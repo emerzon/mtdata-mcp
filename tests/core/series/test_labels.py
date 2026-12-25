@@ -102,8 +102,17 @@ def test_a_wide_spread_is_named(market):
     )
     answer = _ask(barrier={"unit": "pips", "take_profit": 5, "stop_loss": 5})
     assert answer["error_code"] == "barrier_invalid"
-    assert "The spread is 0.055% of the price on average." in answer["error"]
+    assert "farther away than the spread, which is 0.055% of the price on average" in answer["error"]
     assert _ask(barrier={"unit": "pips", "take_profit": 5, "stop_loss": 5}, spread_bps=0)["success"]
+
+
+def test_tiny_percentages_are_written_out(market):
+    """On minute charts, a spread of a tenth of a point was one of 9.3e-05%."""
+    market = market()
+    market.trade("EURUSD", "M5", days=5, size=2e-5, spread=0)
+    verdict = _ask(timeframe="M5", horizon=1, spread_bps=0.0093)["verdict"]
+    assert "The spread alone costs 0.000093%, so" in verdict
+    assert "e-0" not in verdict
 
 
 def test_absolute_levels_label_every_entry_that_lies_between_them(pair):
