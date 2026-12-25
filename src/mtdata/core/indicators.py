@@ -1,5 +1,6 @@
 import logging
 import re
+import textwrap
 from typing import Annotated, Any, Dict, List, Literal, Optional
 
 from pydantic import Field
@@ -15,17 +16,21 @@ from ..shared.schema import (
     IndicatorNameLiteral,
 )
 from ..utils.coercion import exact_integer
-from ..utils.indicators import candle_indicator_limitation, indicator_engine_provenance
-from ..utils.indicators import clean_help_text as _clean_help_text
+from ..utils.indicators import (
+    RUNNING_TOTAL_NOTE,
+    RUNNING_TOTALS,
+    candle_indicator_limitation,
+    example_columns,
+    indicator_engine_provenance,
+)
 from ..utils.indicators import list_ta_indicators as _list_ta_indicators
 from ..utils.utils import _table_from_rows
 from ._mcp_instance import mcp
 
 logger = logging.getLogger(__name__)
 
-_DOC_SECTION_RE = re.compile(r"^([A-Za-z][A-Za-z0-9 _/\-]{1,48})\s*:\s*$")
+_HEADING = re.compile(r"([A-Z][\w /-]*):\s*$")
 _DOC_PARAM_RE = re.compile(r"^[\-\*\u2022]?\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:\([^)]*\))?\s*:\s*(.+)$")
-_DOC_SIG_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\s*\(.*\)\s*(?:->\s*.+)?$")
 _TRADING_STYLES = {"intraday", "swing", "position"}
 _DEFAULT_INDICATOR_ORDER = (
     "rsi",
@@ -44,40 +49,6 @@ _DEFAULT_INDICATOR_ORDER = (
 _DEFAULT_INDICATOR_RANK = {
     name: index for index, name in enumerate(_DEFAULT_INDICATOR_ORDER)
 }
-_CURATED_INDICATOR_CALCULATIONS = {
-    "rsi": (
-        "Input: close. Wilder/RMA average gains and losses over length "
-        "(default 14); RSI = 100 - 100 / (1 + avg_gain/avg_loss). "
-        "Output column: rsi_{length}."
-    ),
-    "macd": (
-        "Input: close. MACD line = EMA(fast, default 12) - EMA(slow, default 26); "
-        "signal = EMA(MACD, default 9); histogram = MACD - signal. "
-        "Output columns: macd_{fast}_{slow}_{signal}, "
-        "macd_h_{fast}_{slow}_{signal}, macd_s_{fast}_{slow}_{signal}."
-    ),
-    "ema": (
-        "Input: close. Exponential moving average with smoothing 2/(length+1) "
-        "(default length 10). Output column: ema_{length}."
-    ),
-    "sma": (
-        "Input: close. Simple mean of the last length closes (default 10). "
-        "Output column: sma_{length}."
-    ),
-    "atr": (
-        "Inputs: high, low, close. True range is max(high-low, |high-prev_close|, "
-        "|low-prev_close|); ATR is a Wilder/RMA of true range over length "
-        "(default 14). Output column: atr_{length}."
-    ),
-    "bbands": (
-        "Input: close. Middle band = SMA(length, backend default 5); upper/lower = "
-        "middle ± stdev_multiplier * rolling standard deviation (default 2). "
-        "A conventional 20-bar setting is available as bbands(20,2) and is not "
-        "the omitted-parameter default. "
-        "Output columns: bbl_{length}_{std}, bbm_{length}_{std}, bbu_{length}_{std}, "
-        "bbb_{length}_{std}, bbp_{length}_{std}."
-    ),
-}
 
 
 def _backend_calculation_reference(name: str) -> str:
@@ -88,12 +59,7 @@ def _backend_calculation_reference(name: str) -> str:
         version = importlib_metadata.version("pandas-ta-classic")
     except importlib_metadata.PackageNotFoundError:
         version = None
-    library = "pandas-ta-classic"
-    version_text = f" {version}" if version else ""
-    return (
-        f"See {library}{version_text} documentation for {name}. "
-        "Indicator values can differ when TA-Lib is installed."
-    )
+    return f"See the documentation of pandas-ta-classic{f' {version}' if version else ''} for {name}."
 
 
 _CATEGORY_TRADING_CONTEXT: Dict[str, Dict[str, Any]] = {
@@ -226,47 +192,16 @@ _RELATED_INDICATORS: Dict[str, List[str]] = {
 }
 
 
-def _canonical_doc_section(name: str) -> str:
-    key = re.sub(r"[^a-z0-9]+", "_", str(name or "").strip().lower()).strip("_")
-    aliases = {
-        "arg": "parameters",
-        "args": "parameters",
-        "argument": "parameters",
-        "arguments": "parameters",
-        "param": "parameters",
-        "params": "parameters",
-        "kwargs": "parameters",
-        "keyword_arguments": "parameters",
-        "sources": "sources",
-        "source": "sources",
-        "references": "sources",
-        "reference": "sources",
-        "calculation": "calculation",
-        "calculations": "calculation",
-        "formula": "calculation",
-        "formulas": "calculation",
-        "interpretation": "interpretation",
-        "interpretations": "interpretation",
-        "notes": "interpretation",
-        "signals": "interpretation",
-    }
-    return aliases.get(key, key)
-
-
-def _parse_doc_sections(text: str) -> Dict[str, List[str]]:
+def _doc_sections(text: str) -> Dict[str, str]:
+    """Split a docstring at its headings, which are lines such as "Sources:" that are not indented."""
     sections: Dict[str, List[str]] = {"overview": []}
-    current = "overview"
-    for raw_line in str(text or "").splitlines():
-        line = str(raw_line or "").strip()
-        if not line:
-            continue
-        match = _DOC_SECTION_RE.match(line)
-        if match:
-            current = _canonical_doc_section(match.group(1))
-            sections.setdefault(current, [])
-            continue
-        sections.setdefault(current, []).append(line)
-    return sections
+    current = sections["overview"]
+    for line in text.splitlines():
+        if heading := _HEADING.match(line):
+            current = sections.setdefault(heading.group(1).lower(), [])
+        else:
+            current.append(line)
+    return {name: textwrap.dedent("\n".join(lines)).strip() for name, lines in sections.items()}
 
 
 def _parse_parameter_docs(lines: List[str]) -> Dict[str, str]:
@@ -289,72 +224,27 @@ def _parse_parameter_docs(lines: List[str]) -> Dict[str, str]:
                 out[pname] = pdesc
             current_param = pname
             continue
-        if current_param and not _DOC_SECTION_RE.match(text):
+        if current_param:
             out[current_param] = f"{out[current_param]} {text}".strip()
             continue
         current_param = None
     return out
 
 
-def _join_doc_lines(lines: List[str]) -> str:
-    clean = [str(x).strip() for x in (lines or []) if str(x).strip()]
-    return "\n".join(clean).strip()
+def _flowing(text: str) -> str:
+    """Undo the line breaks inside of paragraphs."""
+    return "\n".join(" ".join(part.split()) for part in re.split(r"\n\s*\n", text) if part.strip())
 
 
-def _clean_overview_lines(lines: List[str]) -> List[str]:
-    cleaned: List[str] = []
-    in_signature = False
-    paren_depth = 0
-    for raw in lines or []:
-        text = str(raw or "").strip()
-        if not text:
-            continue
-        if text.lower().startswith("python library documentation:"):
-            continue
-        if _DOC_SIG_RE.match(text):
-            continue
-        if not cleaned and re.match(r"^[A-Za-z_][A-Za-z0-9_]*\s*\($", text):
-            in_signature = True
-            paren_depth = text.count("(") - text.count(")")
-            continue
-        if in_signature:
-            paren_depth += text.count("(") - text.count(")")
-            if paren_depth <= 0:
-                in_signature = False
-            continue
-        cleaned.append(text)
-    return cleaned
+def _title(description: str) -> str:
+    return description.partition("\n")[0].strip()
 
 
-def _extract_interpretation(sections: Dict[str, List[str]]) -> Optional[str]:
-    explicit = _join_doc_lines(sections.get("interpretation", []))
-    if explicit:
-        return explicit
-    overview = _clean_overview_lines(sections.get("overview", []))
-    return _join_doc_lines(overview) or None
-
-
-def _extract_short_description(description: Optional[str]) -> Optional[str]:
-    """Extract first line or first sentence from description for compact display."""
-    if not description:
-        return None
-    text = str(description or "").strip()
-    if not text:
-        return None
-    # Get first line
-    lines = text.split('\n')
-    first_line = lines[0].strip()
-    if not first_line:
-        return None
-    # Truncate to reasonable length for compact display (around 80 chars)
-    if len(first_line) > 80:
-        # Try to break at a word boundary
-        truncated = first_line[:77]
-        last_space = truncated.rfind(' ')
-        if last_space > 40:  # Only break if we have at least 40 chars
-            return truncated[:last_space].strip() + "..."
-        return truncated.strip() + "..."
-    return first_line
+def _in_short(description: str) -> str:
+    """The title of an indicator, and the first sentence about it."""
+    sentence = re.split(r"(?<=[.!?])\s", description.partition("\n")[2], maxsplit=1)[0]
+    text = f"{_title(description)}: {sentence}" if sentence else _title(description)
+    return textwrap.shorten(text, 300, placeholder="...")
 
 
 def _indicator_trading_context(item: Dict[str, Any]) -> Dict[str, Any]:
@@ -501,20 +391,6 @@ def _suggest_indicator_catalog_name(name: Any, items: List[Dict[str, Any]]) -> O
     return catalog_lookup.get(match.group(1))
 
 
-def _indicator_example_column(spec: str) -> str:
-    text = str(spec or "").strip().lower()
-    match = re.fullmatch(r"([a-z0-9_]+)(?:\(([^)]*)\))?", text)
-    if not match:
-        return text.replace("(", "_").replace(")", "").replace(",", "_")
-    name = match.group(1)
-    args = [
-        re.sub(r"[^a-z0-9_.-]+", "", part.split("=", 1)[-1].strip().lower())
-        for part in (match.group(2) or "").split(",")
-        if part.strip()
-    ]
-    return "_".join([name, *args]) if args else name
-
-
 def _indicator_usage_metadata(
     name: str,
     params: List[Dict[str, Any]],
@@ -538,53 +414,30 @@ def _indicator_usage_metadata(
             },
         }
     spec = _indicator_preferred_spec(name, params, context)
-    return {
-        "compact_spec": spec,
-        "cli": f'--indicators "{spec}"',
-        "python": f'indicators="{spec}"',
-        "column_output": {
-            "example": _indicator_example_column(spec),
-            "note": "Exact column names are produced by the pandas-ta backend and may include additional suffixes for multi-output indicators.",
-        },
-    }
+    usage = {"compact_spec": spec, "columns": list(example_columns(spec))}
+    if lname in RUNNING_TOTALS:
+        usage["note"] = f"Values are {RUNNING_TOTAL_NOTE}"
+    return usage
 
 
 def _build_indicator_documentation(target: Dict[str, Any]) -> Dict[str, Any]:
-    name = str(target.get("name") or "")
-    raw_desc = str(target.get("description") or "")
-    cleaned_desc = _clean_help_text(raw_desc, func_name=name) if raw_desc else ""
-    sections = _parse_doc_sections(cleaned_desc)
-    overview = _clean_overview_lines(sections.get("overview", []))
-    param_docs = _parse_parameter_docs(sections.get("parameters", []))
-
-    params_out: List[Dict[str, Any]] = []
-    for raw in (target.get("params") or []):
-        if not isinstance(raw, dict):
-            continue
-        p = dict(raw)
-        pname = str(p.get("name") or "").strip()
-        if pname and pname in param_docs and not p.get("description"):
-            p["description"] = param_docs[pname]
-        params_out.append(p)
-
-    calc_text = _join_doc_lines(sections.get("calculation", [])) or None
-    if not calc_text:
-        calc_text = _CURATED_INDICATOR_CALCULATIONS.get(name.strip().lower())
-    if not calc_text:
-        calc_text = _backend_calculation_reference(name)
-    interp_text = _extract_interpretation(sections)
-    sources = []
-    for item in sections.get("sources", []):
-        src = re.sub(r"^[\-\*\u2022]\s*", "", str(item or "").strip())
-        if src:
-            sources.append(src)
-
+    sections = _doc_sections(str(target.get("description") or ""))
+    texts = _parse_parameter_docs(sections.get("args", sections.get("parameters", "")).splitlines())
+    parameters = []
+    for raw in target.get("params") or []:
+        parameter = dict(raw)
+        if (text := texts.get(parameter["name"])) and not parameter.get("description"):
+            # The default stands beside it.
+            text = re.sub(r"\s*\bDefault:.*$", "", text) if "default" in parameter else text
+            parameter["description"] = text
+        parameters.append(parameter)
+    sources = [re.sub(r"^[-*\u2022]\s*", "", line.strip()) for line in sections.get("sources", "").splitlines()]
     return {
-        "description": _join_doc_lines(overview) or cleaned_desc,
-        "calculation": calc_text,
-        "parameters": params_out,
-        "interpretation": interp_text,
-        "sources": sources,
+        "description": _flowing(sections["overview"]),
+        "calculation": sections.get("calculation") or _backend_calculation_reference(str(target.get("name") or "")),
+        "parameters": parameters,
+        "interpretation": sections.get("interpretation"),
+        "sources": [source for source in sources if source],
     }
 
 
@@ -608,7 +461,7 @@ def _indicator_search_rank(item: Dict[str, Any], query: str) -> tuple[int, str] 
         return (4, name)
     if q in category:
         return (5, name)
-    return None
+    return (6, name) if q in _title(str(item.get("description") or "")).lower() else None
 
 
 def _format_indicator_param_summary(params: List[Dict[str, Any]]) -> str:
@@ -649,10 +502,10 @@ def _describe_indicator_params(
     return rows
 
 
-def _indicator_catalog(*, detailed: bool) -> List[Dict[str, Any]]:
+def _indicator_catalog() -> List[Dict[str, Any]]:
     """Use the same named records and parameter counts for listing and lookup."""
     items = []
-    for row in _list_ta_indicators(detailed=detailed):
+    for row in _list_ta_indicators():
         name = row.get("name") if isinstance(row, dict) else None
         if not isinstance(name, str) or not name.strip():
             continue
@@ -701,7 +554,7 @@ def indicators_list(  # noqa: C901
         try:
             detail_mode = normalize_output_detail(detail, default="compact")
             detailed = detail_mode == "full"
-            items = _indicator_catalog(detailed=detailed)
+            items = _indicator_catalog()
             q = str(search_term or "").strip().lower()
             search_active = bool(q)
             if search_active:
@@ -749,16 +602,16 @@ def indicators_list(  # noqa: C901
                 rows = []
                 for it in items:
                     docs = _build_indicator_documentation(it)
-                    params = docs.get("parameters") or it.get("params") or []
+                    params = docs["parameters"]
                     rows.append(
                         [
                             it.get("name", ""),
                             it.get("category", ""),
-                            _extract_short_description(docs.get("description") or it.get("description", "")),
+                            _title(docs["description"]),
                             len(params),
                             params,
                             _indicator_trading_context(it),
-                            docs.get("description") or it.get("description", ""),
+                            docs["description"],
                         ]
                     )
                 result = _table_from_rows(
@@ -783,7 +636,7 @@ def indicators_list(  # noqa: C901
                     row = [
                         it.get('name',''),
                         it.get('category',''),
-                        _extract_short_description(it.get('description', '')),
+                        _title(it["description"]),
                         len(it.get("params") or []),
                         _format_indicator_param_summary(it.get("params") or []),
                     ]
@@ -798,7 +651,7 @@ def indicators_list(  # noqa: C901
                         [
                             it.get("name", ""),
                             it.get("category", ""),
-                            _extract_short_description(it.get("description", "")),
+                            _title(it["description"]),
                             len(it.get("params") or []),
                         ]
                         for it in items
@@ -851,7 +704,7 @@ def indicators_list(  # noqa: C901
                 limit=limit_value,
             )
             if more_available > 0:
-                result["search_hint"] = "Use search_term to match indicator names or categories."
+                result["search_hint"] = "search_term finds names, titles and categories, such as average or volatility."
             return result
         except Exception as exc:
             return {"error": f"Error listing indicators: {exc}"}
@@ -883,7 +736,7 @@ def indicators_describe(
     def _run() -> Dict[str, Any]:
         try:
             detail_mode = normalize_output_detail(detail, default="compact")
-            items = _indicator_catalog(detailed=True)
+            items = _indicator_catalog()
             target = next(
                 (
                     it
@@ -912,16 +765,16 @@ def indicators_describe(
                 )
             indicator = dict(target)
             docs = _build_indicator_documentation(indicator)
-            description = docs.get("description") or indicator.get("description") or ""
-            params = docs.get("parameters") or indicator.get("params") or []
+            description = docs["description"]
+            params = docs["parameters"]
             trading_context = _indicator_trading_context(indicator)
             usage = _indicator_usage_metadata(str(indicator.get("name") or name), params, trading_context)
-            interpretation = docs.get("interpretation") or trading_context.get("common_use")
+            interpretation = docs["interpretation"]
             see_also = _RELATED_INDICATORS.get(str(indicator.get("name") or "").strip().lower(), [])
             compact_indicator: Dict[str, Any] = {
                 "name": indicator.get("name"),
                 "category": indicator.get("category"),
-                "description": _extract_short_description(description) or description,
+                "description": _in_short(description),
                 "params": _describe_indicator_params(
                     params,
                     include_descriptions=False,
@@ -963,11 +816,7 @@ def indicators_describe(
                 indicator["interpretation"] = interpretation
             if see_also:
                 indicator["see_also"] = see_also
-            indicator["documentation"] = {
-                "calculation": docs.get("calculation"),
-                "interpretation": docs.get("interpretation"),
-                "sources": docs.get("sources") or [],
-            }
+            indicator["documentation"] = {"calculation": docs["calculation"], "sources": docs["sources"]}
             return {
                 "success": True,
                 "detail": "full",

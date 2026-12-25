@@ -2,13 +2,13 @@ import copy
 import inspect
 import logging
 import math
-import pydoc
 import re
 from datetime import time
 from decimal import Decimal, localcontext
 from functools import lru_cache
 from typing import Any, Dict, List, Optional, Tuple, get_args
 
+import numpy as np
 import pandas as pd
 
 from .coercion import coerce_cli_scalar
@@ -65,6 +65,11 @@ _CANDLE_PARAMETER_DEFAULTS = {
     "adxr": {"lensig": 14},
     "cdl_doji": {"factor": 10},
 }
+RUNNING_TOTALS = frozenset({"ad", "aobv", "drawdown", "nvi", "obv", "pvi", "pvt", "wad"})
+RUNNING_TOTAL_NOTE = (
+    "counted from the first bar that was loaded, so another limit or start gives other values. "
+    "Compare values within one answer only."
+)
 _NONCAUSAL_OPTIONS = {"ichimoku": "include_chikou", "dpo": "centered", "cdl_z": "full"}
 _CANDLE_INDICATOR_LIMITS = {
     "beta": "Requires a separate benchmark series.",
@@ -107,25 +112,6 @@ def _canonicalize_ta_period_kwargs(
 def _normalize_ta_indicator_name(name: str) -> str:
     """Return the canonical lowercase indicator name (no historical nicknames)."""
     return str(name or "").strip().lower()
-
-
-def clean_help_text(text: str, func_name: Optional[str] = None) -> str:
-    if not isinstance(text, str):
-        return ''
-    cleaned = re.sub(r'.\x08', '', text)
-    lines = [ln.rstrip() for ln in cleaned.splitlines()]
-    sig_re = re.compile(rf"^\s*{re.escape(func_name)}\s*\(.*\)") if func_name else re.compile(r"^\s*\w+\s*\(.*\)")
-    start = 0
-    for i, ln in enumerate(lines):
-        if sig_re.match(ln):
-            start = i
-            break
-    kept = lines[start:]
-    if kept:
-        kept[0] = re.sub(r"\s+method of.*", "", kept[0], flags=re.IGNORECASE)
-        if len(kept) > 1 and re.search(r"method of", kept[1], re.IGNORECASE):
-            kept.pop(1)
-    return "\n".join(kept).strip()
 
 
 def _parse_doc_default_value(raw: str) -> Any:
@@ -172,70 +158,28 @@ def _parse_ti_number(token: str) -> int | float:
     return int(val) if val.is_integer() else val
 
 
-def infer_defaults_from_doc(func_name: str, doc_text: str, params: List[Dict[str, Any]]):
-    if not doc_text:
-        return
-    text = re.sub(r'.\x08', '', doc_text)
-    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-    sig_line = None
-    for ln in lines:
-        if ln.startswith(func_name + '(') or re.match(rf"^\s*{re.escape(func_name)}\s*\(.*\)", ln):
-            sig_line = ln
-            break
-    if sig_line:
-        inside = sig_line[sig_line.find('(') + 1 : sig_line.rfind(')')] if '(' in sig_line and ')' in sig_line else ''
-        for part in re.split(r'[\s,]+', inside):
-            if '=' in part:
-                k, v = part.split('=', 1)
-                k = k.strip()
-                v = v.strip().strip(',)')
-                default_value = _parse_doc_default_value(v)
-                if default_value not in (_DEFAULT_MISSING, None):
-                    for p in params:
-                        if p.get('name') == k and 'default' not in p:
-                            p['default'] = default_value
-    body_lines = text.splitlines()
-    for p in params:
-        if 'default' in p:
+def infer_defaults_from_doc(doc_text: str, params: List[Dict[str, Any]]) -> None:
+    """Fill in the defaults that the library names only in its texts, such as "length (int): It's period. Default: 14"."""
+    lines = [line.strip() for line in doc_text.splitlines()]
+    header = re.compile(r"(?:[-*]\s*)?`?([A-Za-z_]\w*)`?(?:\s*\([^)]*\))?\s*:")
+    for parameter in params:
+        if "default" in parameter:
             continue
-        k = p.get('name')
-        if not k:
-            continue
-        parameter_header = re.compile(
-            rf"^(?:[-*]\s*)?`?{re.escape(str(k))}`?"
-            rf"(?:\s*\([^)]*\))?\s*:",
-            flags=re.IGNORECASE,
-        )
-        any_parameter_header = re.compile(
-            r"^(?:[-*]\s*)?`?[A-Za-z_][A-Za-z0-9_]*`?"
-            r"(?:\s*\([^)]*\))?\s*:"
-        )
-        for index, line in enumerate(body_lines):
-            if not parameter_header.search(line.strip()):
+        for index, line in enumerate(lines):
+            found = header.match(line)
+            if not found or found.group(1).lower() != parameter["name"].lower():
                 continue
-            block = [line.strip()]
-            for continuation in body_lines[index + 1 :]:
-                stripped = continuation.strip()
-                if any_parameter_header.search(stripped):
-                    break
-                if re.fullmatch(r"[A-Za-z][A-Za-z ]*:", stripped):
-                    break
-                block.append(stripped)
-            match = re.search(
-                rf"\bdefault\s*:?\s*({_DEFAULT_TOKEN_RE})",
-                " ".join(block),
-                flags=re.IGNORECASE,
-            )
-            if not match:
-                break
-            default_value = _parse_doc_default_value(match.group(1))
-            if default_value not in (_DEFAULT_MISSING, None):
-                p['default'] = default_value
+            after = lines[index + 1:]
+            # The text goes on until the next parameter or heading.
+            end = next((i for i, text in enumerate(after) if header.match(text) or re.fullmatch(r"[A-Za-z][A-Za-z ]*:", text)), len(after))
+            default = re.search(rf"\bdefault\s*:?\s*({_DEFAULT_TOKEN_RE})", " ".join([line, *after[:end]]), re.IGNORECASE)
+            if default and (value := _parse_doc_default_value(default.group(1))) not in (_DEFAULT_MISSING, None):
+                parameter["default"] = value
             break
 
 
-@lru_cache(maxsize=2)
-def _list_ta_indicators_cached(detailed: bool) -> Tuple[Dict[str, Any], ...]:
+@lru_cache(maxsize=1)
+def _list_ta_indicators_cached() -> Tuple[Dict[str, Any], ...]:
     items: List[Dict[str, Any]] = []
     seen = set()
     category_map = getattr(pta, "Category", None)
@@ -274,24 +218,10 @@ def _list_ta_indicators_cached(detailed: bool) -> Tuple[Dict[str, Any], ...]:
                     entry["default"] = p.default
                 params.append(entry)
 
-            desc = ""
-            if detailed:
-                raw = ""
-                try:
-                    raw = pydoc.render_doc(func)
-                    desc = clean_help_text(raw, func_name=name)
-                except Exception:
-                    desc = inspect.getdoc(func) or ""
-                try:
-                    doc_text = inspect.getdoc(func) or raw
-                    infer_defaults_from_doc(name, doc_text, params)
-                except Exception:
-                    pass
-            else:
-                try:
-                    desc = inspect.getdoc(func) or ""
-                except Exception:
-                    desc = ""
+            desc = inspect.getdoc(func) or ""
+            infer_defaults_from_doc(desc, params)
+            if name == "bbands":  # The wrapper sets the usual 20 bars where the library takes 5.
+                desc = desc.replace("length=5,", "length=20,").replace("Default: 5", "Default: 20")
 
             if name == "vwap":
                 params = []
@@ -312,6 +242,11 @@ def _list_ta_indicators_cached(detailed: bool) -> Tuple[Dict[str, Any], ...]:
                     parameter.update(default=length, description=f"Rolling period in bars. Default: {length}.")
                 elif key == _NONCAUSAL_OPTIONS.get(name):
                     parameter.update(default=False, description="Must be false: future-dependent output is unsupported. Default: false.")
+                elif (name, key) == ("hvol", "annualization"):
+                    parameter["description"] = (
+                        "Bars per year. Default: 252 for daily bars, 365 if the market trades on weekends. Other bars need it: "
+                        "6240 for H1 bars of forex, 8760 for those of coins."
+                    )
                 elif key == "talib":
                     parameter.update(default=False, description="Require the TA-Lib backend. Default: false.")
                 elif name == "rsi" and key == "drift":
@@ -329,9 +264,21 @@ def _list_ta_indicators_cached(detailed: bool) -> Tuple[Dict[str, Any], ...]:
     return tuple(items)
 
 
-def list_ta_indicators(*, detailed: bool = False) -> List[Dict[str, Any]]:
+def list_ta_indicators() -> List[Dict[str, Any]]:
     """Return a mutation-safe copy of the process-cached pandas-ta catalog."""
-    return copy.deepcopy(list(_list_ta_indicators_cached(bool(detailed))))
+    return copy.deepcopy(list(_list_ta_indicators_cached()))
+
+
+@lru_cache(maxsize=512)
+def example_columns(spec: str) -> Tuple[str, ...]:
+    """The columns that candles get from these indicators, found by calculating them for made-up daily bars."""
+    count = _estimate_warmup_bars(spec) + 50
+    close = 100 + np.sin(np.arange(count) / 7.0)
+    bars = pd.DataFrame({
+        "__epoch": 86_400.0 * np.arange(count), "open": close, "high": close + 1, "low": close - 1, "close": close,
+        "tick_volume": 100,
+    })
+    return tuple(shown_column(name) for name in _apply_ta_indicators(bars, spec))
 
 
 def indicator_engine_provenance(*, uses_talib: bool = False) -> Dict[str, Any]:

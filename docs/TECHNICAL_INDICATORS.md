@@ -17,6 +17,11 @@ Indicators are decision support — combine them with structure, volatility, and
 mtdata-cli indicators_list --limit 20
 ```
 
+**Search by name or title:**
+```bash
+mtdata-cli indicators_list --search-term "moving average"
+```
+
 **Filter by category:**
 ```bash
 mtdata-cli indicators_list --category momentum
@@ -34,6 +39,9 @@ same basis under `trading_context.trading_styles_basis`.
 mtdata-cli indicators_describe rsi --json
 mtdata-cli indicators_describe macd --json
 ```
+
+The answer has the parameters with their defaults, a request to copy, and the
+columns that it adds. `--detail full` adds the calculation and the sources.
 
 ---
 
@@ -64,9 +72,10 @@ candle has the same values whatever `--start` and `--limit` are. A value that
 cannot be calculated is `null`, and a warning names the indicator. That happens
 where the broker's history begins, and with bars that do not move at all.
 
-Candle responses normalize indicator columns to lowercase
-`indicator_param1_param2` (the same names `indicators_describe` reports), and
-denoise `columns=` must use those names. Forecast feature diagnostics preserve
+Candle columns have lowercase names, usually `indicator_param1_param2`. Some
+differ: `bbands(20,2)` adds `bbl_20_2`, `bbm_20_2` and three more.
+`indicators_describe` lists them under `usage.columns`, and denoise `columns=`
+takes these names. Forecast feature diagnostics preserve
 the indicator backend's actual names, which can be uppercase; read
 `feature_usage.selected_columns` instead of assuming casing.
 
@@ -163,9 +172,9 @@ Analyze trading activity and participation.
 price changes. mtdata uses the traded volume if at least 95% of the bars have it, the newest ones too, and never
 mixes the two.
 
-`obv`, `ad`, `aobv`, `pvt`, `nvi`, `pvi`, and `wad` are running totals. They start at the first bar that mtdata
-loads, so their level depends on how many candles you ask for. Only their changes mean something: is `obv` rising
-or falling, and does it follow the price?
+`obv`, `ad`, `aobv`, `pvt`, `nvi`, `pvi`, `wad`, and `drawdown` count from the first bar that mtdata loads, so
+their level depends on how many candles you ask for. The answer says so. Compare their values within one answer:
+is `obv` rising or falling, and does it follow the price?
 
 Indicators that are prices, such as moving averages and bands, have as many
 decimals as the symbol. All others have six significant digits, except running

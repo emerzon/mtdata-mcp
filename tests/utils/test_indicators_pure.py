@@ -43,7 +43,6 @@ from mtdata.utils.indicators import (
     _parse_doc_default_value,
     _parse_ti_number,
     _parse_ti_specs,
-    clean_help_text,
     infer_defaults_from_doc,
     list_ta_indicators,
 )
@@ -75,35 +74,6 @@ def _make_ohlcv_df(n: int = 100) -> pd.DataFrame:
 # ===================================================================
 # 1. mtdata.utils.indicators
 # ===================================================================
-class TestCleanHelpText:
-    def test_empty_string(self):
-        assert clean_help_text("") == ""
-
-    def test_non_string_returns_empty(self):
-        assert clean_help_text(None) == ""  # type: ignore[arg-type]
-        assert clean_help_text(123) == ""  # type: ignore[arg-type]
-
-    def test_strips_backspace_overstrikes(self):
-        # "A\x08B" should become "B" after overstrike removal
-        result = clean_help_text("A\x08B")
-        assert "\x08" not in result
-
-    def test_with_func_name_finds_signature(self):
-        text = "some preamble\nema(close, length=10)\n  description here"
-        result = clean_help_text(text, func_name="ema")
-        assert result.startswith("ema(")
-
-    def test_removes_method_of_suffix(self):
-        text = "sma(close) method of pandas_ta.overlap\n  desc"
-        result = clean_help_text(text, func_name="sma")
-        assert "method of" not in result.split("\n")[0]
-
-    def test_removes_method_of_on_second_line(self):
-        text = "sma(close)\n  method of pandas_ta.core\n  desc"
-        result = clean_help_text(text, func_name="sma")
-        assert "method of" not in result
-
-
 class TestParseDocDefaultValue:
     def test_integer(self):
         assert _parse_doc_default_value("42") == 42
@@ -136,28 +106,20 @@ class TestParseTiNumber:
 
 
 class TestInferDefaultsFromDoc:
-    def test_from_signature_line(self):
-        params = [{"name": "length"}, {"name": "offset"}]
-        doc = "ema(close, length=20, offset=0)\n  desc"
-        infer_defaults_from_doc("ema", doc, params)
-        assert params[0].get("default") == 20
-        assert params[1].get("default") == 0
-
     def test_from_body_default_keyword(self):
         params = [{"name": "length"}]
         doc = "sma(close)\n  length: Default: 14"
-        infer_defaults_from_doc("sma", doc, params)
+        infer_defaults_from_doc(doc, params)
         assert params[0].get("default") == 14
 
     def test_empty_doc(self):
         params = [{"name": "length"}]
-        infer_defaults_from_doc("sma", "", params)
+        infer_defaults_from_doc("", params)
         assert "default" not in params[0]
 
     def test_existing_default_not_overwritten(self):
         params = [{"name": "length", "default": 99}]
-        doc = "ema(close, length=20)\n  desc"
-        infer_defaults_from_doc("ema", doc, params)
+        infer_defaults_from_doc("length (int): Default: 20", params)
         assert params[0]["default"] == 99
 
     def test_parameter_names_are_line_anchored(self):
@@ -168,7 +130,7 @@ class TestInferDefaultsFromDoc:
         c (float): Multiplier. Default: 1
         """
 
-        infer_defaults_from_doc("indicator", doc, params)
+        infer_defaults_from_doc(doc, params)
 
         assert params == [
             {"name": "d", "default": 3},
@@ -184,7 +146,7 @@ class TestInferDefaultsFromDoc:
         offset (int): Bars to offset. Default: 0
         """
 
-        infer_defaults_from_doc("stoch", doc, params)
+        infer_defaults_from_doc(doc, params)
 
         assert params == [
             {"name": "talib", "default": True},
@@ -329,7 +291,7 @@ class TestParseTiSpecs:
         indicators_mod._is_available_ta_indicator.cache_clear()
 
     def test_list_ta_indicators_uses_native_category_catalog(self):
-        items = list_ta_indicators(detailed=False)
+        items = list_ta_indicators()
         by_name = {str(item.get("name")): item for item in items}
 
         assert "cdl" not in by_name
@@ -342,9 +304,9 @@ class TestParseTiSpecs:
         import mtdata.utils.indicators as indicators_mod
 
         indicators_mod._list_ta_indicators_cached.cache_clear()
-        first = indicators_mod.list_ta_indicators(detailed=True)
+        first = indicators_mod.list_ta_indicators()
         first[0]["name"] = "mutated"
-        second = indicators_mod.list_ta_indicators(detailed=True)
+        second = indicators_mod.list_ta_indicators()
 
         assert second[0]["name"] != "mutated"
         assert indicators_mod._list_ta_indicators_cached.cache_info().hits == 1
@@ -426,167 +388,13 @@ class TestCoreIndicatorsWrappers:
         assert _parse_doc_default_value("3.14") == pytest.approx(3.14)
         assert _parse_doc_default_value("bad") == "bad"
 
-    def test_clean_help_text_delegation(self):
-        """core.indicators._clean_help_text uses the canonical indicators utility."""
-        from mtdata.core.indicators import _clean_help_text as core_clean
-        assert core_clean("") == ""
-        assert core_clean(None) == ""  # type: ignore[arg-type]
-
-    def test_indicators_describe_returns_structured_documentation(self, monkeypatch):
-        from mtdata.core import indicators as core_indicators
-
-        sample_doc = """rsi(close, length=14) method of pandas_ta.momentum
-Relative Strength Index for momentum.
-Sources:
-https://example.com/rsi
-Calculation:
-1) Compute average gains and losses over length.
-Args:
-length (int): Window length.
-scalar (float): Optional scalar multiplier.
-Interpretation:
-Values above 70 often indicate overbought conditions.
-"""
-        monkeypatch.setattr(
-            core_indicators,
-            "_list_ta_indicators",
-            lambda detailed=True: [
-                {
-                    "name": "rsi",
-                    "category": "momentum",
-                    "params": [{"name": "length", "default": 14}, {"name": "scalar"}],
-                    "description": sample_doc,
-                }
-            ],
-        )
-
-        raw_describe = getattr(core_indicators.indicators_describe, "__wrapped__", core_indicators.indicators_describe)
-        out = raw_describe("rsi", detail="full")
-        assert out["success"] is True
-        assert out["detail"] == "full"
-        indicator = out["indicator"]
-        assert "method of" not in indicator["description"].lower()
-        docs = indicator["documentation"]
-        assert docs["calculation"]
-        assert docs["interpretation"]
-        assert docs["sources"] == ["https://example.com/rsi"]
-        assert "parameters" not in docs
-        params = {p["name"]: p for p in indicator["params"]}
-        assert params["length"]["description"] == "Window length."
-        assert params["scalar"]["description"] == "Optional scalar multiplier."
-        assert "usage_examples" not in indicator
-
-    def test_indicators_describe_cleans_signature_and_preserves_multiline_docs(self, monkeypatch):
-        from mtdata.core import indicators as core_indicators
-
-        sample_doc = """Python Library Documentation: function rsi in module pandas_ta_classic.momentum.rsi
-
-rsi(
-close: Series,
-length: Optional[int] = None,
-talib: Optional[bool] = None
-) -> Optional[Series]
-Relative Strength Index
-Tracks momentum across the selected lookback window.
-Useful for overbought and oversold analysis.
-Parameters:
-talib (bool): If TA Lib is installed and talib is True,
-    Returns the TA Lib version. Default: True
-Interpretation:
-Values above 70 often indicate overbought conditions.
-Values below 30 often indicate oversold conditions.
-"""
-        monkeypatch.setattr(
-            core_indicators,
-            "_list_ta_indicators",
-            lambda detailed=True: [
-                {
-                    "name": "rsi",
-                    "category": "momentum",
-                    "params": [{"name": "talib"}],
-                    "description": sample_doc,
-                }
-            ],
-        )
-
-        raw_describe = getattr(core_indicators.indicators_describe, "__wrapped__", core_indicators.indicators_describe)
-        out = raw_describe("rsi", detail="full")
-        indicator = out["indicator"]
-        docs = indicator["documentation"]
-        assert "parameters" not in docs
-        params = {p["name"]: p for p in indicator["params"]}
-
-        assert "pandas_ta_classic" not in indicator["description"]
-        assert "rsi(" not in indicator["description"]
-        assert "Useful for overbought and oversold analysis." in indicator["description"]
-        assert docs["interpretation"] == (
-            "Values above 70 often indicate overbought conditions.\n"
-            "Values below 30 often indicate oversold conditions."
-        )
-        assert params["talib"]["description"] == (
-            "If TA Lib is installed and talib is True, Returns the TA Lib version. Default: True"
-        )
-
-    def test_indicators_describe_compact_and_standard_detail(self, monkeypatch):
-        from mtdata.core import indicators as core_indicators
-
-        sample_doc = """Relative Strength Index
-Tracks momentum.
-Parameters:
-length (int): Window length.
-scalar (float): Optional scalar multiplier.
-Interpretation:
-Values above 70 often indicate overbought conditions.
-"""
-        monkeypatch.setattr(
-            core_indicators,
-            "_list_ta_indicators",
-            lambda detailed=True: [
-                {
-                    "name": "rsi",
-                    "category": "momentum",
-                    "params": [{"name": "length", "default": 14}, {"name": "scalar"}],
-                    "description": sample_doc,
-                }
-            ],
-        )
-
-        raw_describe = getattr(core_indicators.indicators_describe, "__wrapped__", core_indicators.indicators_describe)
-        compact = raw_describe("rsi")
-        standard = raw_describe("rsi", detail="standard")
-
-        assert compact["detail"] == "compact"
-        indicator = compact["indicator"]
-        assert indicator["name"] == "rsi"
-        assert indicator["category"] == "momentum"
-        assert indicator["description"] == "Relative Strength Index"
-        assert indicator["params"] == [
-            {"name": "length", "default": 14},
-            {"name": "scalar"},
-        ]
-        assert indicator["interpretation"] == (
-            "Values above 70 often indicate overbought conditions."
-        )
-        assert indicator["see_also"] == ["stochrsi", "tsi", "mfi"]
-        assert indicator["trading_context"]["common_use"] == (
-            "overbought/oversold, momentum reversal, and divergence checks"
-        )
-        assert "compact_spec" in indicator["usage"]
-        assert "documentation" not in indicator
-        assert standard["detail"] == "standard"
-        params = {p["name"]: p for p in standard["indicator"]["params"]}
-        assert params["length"]["description"] == "Window length."
-        assert "documentation" not in standard["indicator"]
-        assert "trading_context" in standard["indicator"]
-        assert "usage" in standard["indicator"]
-
     def test_indicators_describe_logs_finish_event(self, monkeypatch, caplog):
         from mtdata.core import indicators as core_indicators
 
         monkeypatch.setattr(
             core_indicators,
             "_list_ta_indicators",
-            lambda detailed=True: [
+            lambda: [
                 {
                     "name": "rsi",
                     "category": "momentum",
@@ -612,7 +420,7 @@ Values above 70 often indicate overbought conditions.
         monkeypatch.setattr(
             core_indicators,
             "_list_ta_indicators",
-            lambda detailed=False: [
+            lambda: [
                 {
                     "name": f"ind_{i:02d}",
                     "category": "momentum",
@@ -646,7 +454,7 @@ Values above 70 often indicate overbought conditions.
             "more_available",
             "truncated",
         } & out.keys()
-        assert out["search_hint"] == "Use search_term to match indicator names or categories."
+        assert out["search_hint"].startswith("search_term finds names, titles and categories")
         assert "show_all_hint" not in out
 
         standard = raw_list(category="momentum", limit=25, detail="standard")
@@ -685,7 +493,7 @@ Values above 70 often indicate overbought conditions.
         monkeypatch.setattr(
             core_indicators,
             "_list_ta_indicators",
-            lambda detailed=False: [
+            lambda: [
                 {
                     "name": f"ind_{i:02d}",
                     "category": "momentum",
@@ -713,85 +521,17 @@ Values above 70 often indicate overbought conditions.
         }
         assert not {"total_count", "offset", "limit", "has_more", "more_available"} & out.keys()
 
-    def test_indicators_list_full_detail_includes_descriptions(self, monkeypatch):
-        from mtdata.core import indicators as core_indicators
-
-        monkeypatch.setattr(
-            core_indicators,
-            "_list_ta_indicators",
-            lambda detailed=False: [
-                {
-                    "name": "bbands",
-                    "category": "volatility",
-                    "description": "Bollinger Bands volatility envelope.",
-                    "params": [{"name": "length", "default": 20}],
-                }
-            ],
-        )
-
-        raw_list = getattr(core_indicators.indicators_list, "__wrapped__", core_indicators.indicators_list)
-        out = raw_list(search_term="bbands", detail="full")
-
-        assert out["success"] is True
-        assert out["detail"] == "full"
-        assert out["data"][0]["summary"] == "Bollinger Bands volatility envelope."
-        assert out["data"][0]["params_count"] == 1
-        assert out["data"][0]["params"] == [{"name": "length", "default": 20}]
-        assert "aliases" not in out["data"][0]
-        assert "Bollinger Bands" in out["data"][0]["description"]
-
-    def test_indicators_list_full_detail_strips_signature_and_doc_sections(self, monkeypatch):
-        from mtdata.core import indicators as core_indicators
-
-        sample_doc = (
-            "adx(high, low, close, length=14) -> pandas.core.frame.DataFrame\n"
-            "Average Directional Movement\n\n"
-            "This indicator attempts to quantify trend strength.\n\n"
-            "Parameters:\n"
-            "    length (int): Window length.\n"
-            "Sources:\n"
-            "    * https://example.com/adx\n"
-        )
-
-        monkeypatch.setattr(
-            core_indicators,
-            "_list_ta_indicators",
-            lambda detailed=False: [
-                {
-                    "name": "adx",
-                    "category": "trend",
-                    "description": sample_doc,
-                    "aliases": [],
-                    "params": [{"name": "length", "default": 14}],
-                }
-            ],
-        )
-
-        raw_list = getattr(core_indicators.indicators_list, "__wrapped__", core_indicators.indicators_list)
-        out = raw_list(search_term="adx", detail="full")
-
-        assert out["success"] is True
-        description = out["data"][0]["description"]
-        assert "Average Directional Movement" in description
-        assert "quantify trend strength" in description
-        assert "adx(" not in description
-        assert "Parameters:" not in description
-        assert "Sources:" not in description
-        assert out["data"][0]["params"] == [
-            {"name": "length", "default": 14, "description": "Window length."}
-        ]
-
     def test_indicators_list_search_matches_names_aliases_and_categories(self, monkeypatch):
         from mtdata.core import indicators as core_indicators
 
         monkeypatch.setattr(
             core_indicators,
             "_list_ta_indicators",
-            lambda detailed=False: [
+            lambda: [
                 {"name": "rsi", "category": "momentum", "description": "Relative Strength Index", "aliases": []},
                 {"name": "lrsi", "category": "momentum", "description": "Laguerre RSI", "aliases": []},
                 {"name": "stochrsi", "category": "momentum", "description": "Stochastic RSI", "aliases": []},
-                {"name": "obv", "category": "volume", "description": "Volume tool that references RSI in docs", "aliases": []},
+                {"name": "obv", "category": "volume", "description": "On Balance Volume\nOften read together with RSI.", "aliases": []},
             ],
         )
 
@@ -811,7 +551,7 @@ Values above 70 often indicate overbought conditions.
         monkeypatch.setattr(
             core_indicators,
             "_list_ta_indicators",
-            lambda detailed=True: [
+            lambda: [
                 {
                     "name": "bbands",
                     "category": "volatility",
@@ -842,7 +582,7 @@ Values above 70 often indicate overbought conditions.
         monkeypatch.setattr(
             core_indicators,
             "_list_ta_indicators",
-            lambda detailed=True: [
+            lambda: [
                 {
                     "name": "rsi",
                     "category": "momentum",

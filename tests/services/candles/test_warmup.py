@@ -1,5 +1,6 @@
 """Indicators and filters see the same bars before a candle, whether or not the request names a start."""
 
+import numpy as np
 import pytest
 
 from ._market import codes, texts, times
@@ -122,3 +123,17 @@ def test_old_bars_with_traded_volume_do_not_decide_for_the_new_ones(market, old_
     bars["real_volume"] = 5000
     assert market.ask("BTCUSD", "D1", limit=5, indicators="mfi(14)")["indicator_volume_source"] == "real_volume"
     assert "indicator_volume_source" not in market.ask("BTCUSD", "D1", limit=5, indicators="rsi(14)")
+
+
+def test_running_totals_say_that_their_level_depends_on_the_request(market):
+    """The newest obv was 12479 with limit=5 and -124022 with limit=1000, without a word about it."""
+    market = market()
+    market.load("BTCUSD", "H1", 120)
+    few, many = (market.ask("BTCUSD", limit=limit, indicators="rsi(14),obv") for limit in (5, 1000))
+
+    assert few["data"][-1]["obv"] != many["data"][-1]["obv"]
+    assert np.diff([row["obv"] for row in few["data"]]) == pytest.approx(np.diff([row["obv"] for row in many["data"][-5:]]))
+    for answer in (few, many):
+        assert codes(answer) == ["indicator_running_total"]
+        assert texts(answer).startswith("obv: counted from the first bar that was loaded")
+    assert codes(market.ask("BTCUSD", limit=5, indicators="rsi(14)")) == []

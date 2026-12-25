@@ -23,11 +23,7 @@ def test_doc_defaults_do_not_infer_expressions_or_nonfinite_numbers(token):
     assert _parse_doc_default_value(token) is _DEFAULT_MISSING
 
 
-@pytest.mark.parametrize("doc", [
-    "demo(close, epsilon=1e-5)",
-    "epsilon (float): Default: 1e-5.",
-])
-def test_documented_scientific_default_is_not_truncated_or_lost(doc):
+def test_documented_scientific_default_is_not_truncated_or_lost():
     params = [{"name": "epsilon"}]
-    infer_defaults_from_doc("demo", doc, params)
+    infer_defaults_from_doc("epsilon (float): Default: 1e-5.", params)
     assert params == [{"name": "epsilon", "default": 0.00001}]

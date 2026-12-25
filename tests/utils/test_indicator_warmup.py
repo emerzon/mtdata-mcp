@@ -8,21 +8,20 @@ import pytest
 
 from mtdata.utils import indicators
 from mtdata.utils.indicators import (
+    RUNNING_TOTALS,
     _apply_ta_indicators,
     _estimate_warmup_bars,
     candle_indicator_limitation,
     list_ta_indicators,
 )
 
-# They add up all bars since the first one that was loaded, so only their changes mean something.
-RUNNING_TOTALS = {"ad", "aobv", "drawdown", "nvi", "obv", "pvi", "pvt", "wad"}
 CATALOG = {
     item["name"]: {
         parameter["name"]: parameter["default"] for parameter in item["params"]
         if parameter["name"] in indicators._TA_PERIOD_PARAMETER_NAMES - {"drift"}
         and type(parameter.get("default")) in (int, float) and parameter["default"] >= 1  # the q of quantile is no period
     }
-    for item in list_ta_indicators(detailed=True) if not candle_indicator_limitation(item["name"])
+    for item in list_ta_indicators() if not candle_indicator_limitation(item["name"])
 }
 
 
@@ -58,3 +57,4 @@ def test_the_newest_value_does_not_depend_on_the_number_of_bars(bars, longer):
             if pd.isna(newest) != pd.isna(wanted) or abs(newest - wanted) > 0.02 * usual:
                 differences[name] = (spec, column, newest, wanted)
     assert {name: found for name, found in differences.items() if name not in RUNNING_TOTALS} == {}
+    assert longer > 1 or set(differences) == RUNNING_TOTALS

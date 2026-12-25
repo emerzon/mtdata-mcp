@@ -67,6 +67,8 @@ from ...utils.freshness import (
     round_age_seconds,
 )
 from ...utils.indicators import (
+    RUNNING_TOTAL_NOTE,
+    RUNNING_TOTALS,
     _apply_ta_indicators,
     _estimate_warmup_bars,
     _find_unknown_ta_indicators,
@@ -1163,6 +1165,18 @@ def _mixed_prices_warning(columns: Sequence[str]) -> Dict[str, Any]:
     }
 
 
+def _running_total_warning(ti_spec: Optional[str]) -> Optional[Dict[str, Any]]:
+    names = dict.fromkeys(name.lower() for name, _args, _kwargs in _parse_ti_specs(ti_spec or ""))
+    totals = [name for name in names if name in RUNNING_TOTALS]
+    if not totals:
+        return None
+    return {
+        "code": "indicator_running_total",
+        "scope": "candles",
+        "message": f"{', '.join(totals)}: {RUNNING_TOTAL_NOTE}",
+    }
+
+
 def _apply_stage_denoise(
     df: pd.DataFrame,
     headers: List[str],
@@ -2037,6 +2051,8 @@ def fetch_candles(  # noqa: C901
             return _indicator_validation_error(str(exc), received=ti_spec)
         if mixed := df.attrs.get("indicators_of_mixed_prices"):
             ti_warnings.append(_mixed_prices_warning(mixed))
+        if running_total := _running_total_warning(ti_spec):
+            ti_warnings.append(running_total)
         if filter_spec and filter_spec["when"] == "post_ti":
             df = _keep_window(df, page(df, copy_rows=False), denoise_history_context, 0)
             _apply_stage_denoise(df, headers, filter_spec, denoise_apps, when="post_ti", ti_cols=ti_cols)
