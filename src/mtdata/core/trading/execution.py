@@ -33,6 +33,7 @@ from .safety import (
     load_guardrail_book_snapshots,
     pending_order_risk_increased,
 )
+from .sizing import broker_pnl
 from .time import ExpirationValue
 
 # The lists of the terminal follow the broker with a delay, so new values are looked for during one second. A fill, a stop
@@ -271,9 +272,11 @@ def _prepare(
             type_time = end.get("type_time", 0)
             after["expiration"] = (type_time, time.real_end(type_time, end.get("expiration", 0)))
         if stop_limit_price is not None and not is_stop_limit:
-            plan.refuse(
-                "stop_limit_price_not_allowed", "stop_limit_price is only for BUY_STOP_LIMIT and SELL_STOP_LIMIT orders.",
-            )
+            triggered = plan.order_type in ("BUY_LIMIT", "SELL_LIMIT")
+            plan.refuse("stop_limit_price_not_allowed", (
+                f"stop_limit_price is only for stop limit orders, and order {row.ticket} is a {plan.order_type}."
+                + (f" If you placed it as {side}_STOP_LIMIT, its trigger was reached, and price is its limit now." if triggered else "")
+            ))
         if is_stop_limit and stop_limit_price is None and before["stop_limit_price"] is None:
             plan.refuse("invalid_stop_limit_price", f"Pending order {row.ticket} has no valid limit price to keep.")
         if price is None and before["price"] is None:
@@ -332,7 +335,7 @@ def _describe(mt5: Any, change: _Change, after: Dict[str, Any]) -> Dict[str, Any
     for name in after:
         old, new = (_in_words(name, values[name]) for values in (before, after))
         if name not in change.wanted or change.same(before, after, name):
-            out.update({name: new} if new is not None else {})
+            out.update({name: new} if new is not None or name == "stop_loss" else {})
         else:
             out.update({f"previous_{name}": old, f"new_{name}": new})
             if name == "expiration" and after[name][1]:
@@ -342,17 +345,19 @@ def _describe(mt5: Any, change: _Change, after: Dict[str, Any]) -> Dict[str, Any
         warnings.append({"code": "stop_removed" if stop_change else "no_stop_loss", "message": (
             f"After this change, nothing limits the loss of {change.name}: it has no stop loss."
         )})
-    if stop_change is None:
-        return {**out, "warnings": warnings}
-    out["stop_change"] = stop_change
-    risks = [_loss_at_stop(mt5, change, values) for values in (before, after)]
-    equity = account_number(_account(mt5), "equity") or 0.0
-    if stop_change != "unchanged":
-        out["risk_to_stop"] = {
-            f"{when}{unit}": round(risk * factor, 2)
-            for when, risk in zip(("before", "after"), risks) if risk is not None
-            for unit, factor in (("", 1.0), ("_pct_of_equity", 100.0 / equity if equity > 0 else None)) if factor
-        }
+    if stop_change:
+        out["stop_change"] = stop_change
+    risks, results = ([value_of(mt5, change, values) for values in (before, after)] for value_of in (_loss_at_stop, _result_at_stop))
+    equity, whens = account_number(_account(mt5), "equity") or 0.0, ("before", "after") if stop_change else ("after",)
+    out["risk_to_stop"] = {
+        f"{when}{unit}": round(risk * factor, 2)
+        for when, risk in zip(("before", "after"), risks) if risk is not None and when in whens
+        for unit, factor in (("", 1.0), ("_pct_of_equity", 100.0 / equity if equity > 0 else None)) if factor
+    }
+    out["result_at_stop"] = {
+        when: round(result, 2) for when, result in zip(("before", "after"), results) if result is not None and when in whens
+    }
+    out = {name: value for name, value in out.items() if value != {}}
     if stop_change == "widened":
         text = "The stop loss is further away than before."
         if None not in risks:
@@ -371,7 +376,7 @@ def _in_words(name: str, value: Any) -> Any:
 
 
 def _stop_change(change: _Change, after: Dict[str, Any]) -> Optional[str]:
-    """Whether the stop limits the loss more or less than before. None if there is none before and after."""
+    """Whether the stop limits the loss more or less than before. None if it does so as before, or never did."""
     old, new = change.before["stop_loss"], after["stop_loss"]
     if old is None or new is None:
         return None if old == new else "added" if old is None else "removed"
@@ -380,7 +385,7 @@ def _stop_change(change: _Change, after: Dict[str, Any]) -> Optional[str]:
     further = round(sign * ((entries[1] - new) - (entries[0] - old)), 10)
     point = validation._safe_float_attr(change.plan.info, "point")
     if abs(further) <= validation._protection_level_tolerance(point=point):
-        return "unchanged"
+        return None
     return "widened" if further > 0 else "tightened"
 
 
@@ -392,6 +397,16 @@ def _loss_at_stop(mt5: Any, change: _Change, values: Dict[str, Any]) -> Optional
         stop_loss=values["stop_loss"], side=change.side, wrong_side_policy="secured", gateway=mt5,
         opened=change.row.price_open if change.kind == "positions" else None,
     )[0]
+
+
+def _result_at_stop(mt5: Any, change: _Change, values: Dict[str, Any]) -> Optional[float]:
+    """What a position brings at its stop, from its opening price on, without swap and commission."""
+    if change.kind != "positions" or values["stop_loss"] is None:
+        return None
+    return broker_pnl(
+        mt5, change.row.symbol, change.plan.info, side=change.side, volume=change.volume, opened=change.row.price_open,
+        closed=values["stop_loss"],
+    )
 
 
 def _account(mt5: Any) -> Any:

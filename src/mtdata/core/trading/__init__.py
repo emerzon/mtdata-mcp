@@ -105,8 +105,9 @@ def trade_modify(request: TradeModifyRequest) -> dict:
     live call ends without an answer, look at trade_get_open, or repeat it with the same
     idempotency_key.
 
-    - `stop_change` says whether the stop is tightened or widened, and `risk_to_stop` what can
-      be lost up to it, from the present price or from the entry of a pending order.
+    - `stop_change` says whether the stop is tightened or widened, `risk_to_stop` what can be
+      lost up to it, from the present price or from the entry of a pending order, and
+      `result_at_stop` what a position brings there, from the price at which it was opened.
     - `verification_status` is verified once the terminal shows the new values.
     - MT5 cannot retag an existing ticket; set the comment when placing or closing instead.
     - Configured trade guardrails can block changes that raise the risk.

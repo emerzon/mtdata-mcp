@@ -3,7 +3,7 @@
 import pytest
 
 from tests._terminal import utc
-from tests.core._terminal import text_answer
+from tests.core._terminal import json_answer, text_answer
 from tests.trading._broker import BUY, SELL, Broker, close, codes, modify, place
 
 
@@ -48,15 +48,42 @@ def test_the_answer_shows_the_old_stop_and_what_can_be_lost_now(broker, side, st
 
 @pytest.mark.parametrize("before, request_, change", [
     ({"sl": 1.095}, {"clear_stop_loss": True}, "removed"), ({"sl": 0.0}, {"stop_loss": 1.095}, "added"),
-    ({"sl": 0.0}, {"take_profit": 1.13}, None), ({"sl": 1.095}, {"take_profit": 1.13}, "unchanged"),
+    ({"sl": 0.0}, {"take_profit": 1.13}, None), ({"sl": 1.095}, {"take_profit": 1.13}, None),
 ])
 def test_a_stop_that_comes_or_goes_has_a_name(broker, before, request_, change):
     """Live, the text said nothing about a stop that was removed, or that was missing before and after."""
     ticket = position(broker, **before)
     text = text_answer("trade_modify", ticket=ticket, dry_run=False, **request_)
     assert (f"stop_change: {change}" in text) is (change is not None)
-    assert ("nothing limits the loss of position" in text) is (change in ("removed", None))
-    assert broker.book[0][2] == {"removed": 0.0, "added": 1.095, None: 0.0, "unchanged": 1.095}[change]
+    stop = broker.book[0][2]
+    assert stop == (0.0 if change == "removed" else 1.095 if change == "added" else before["sl"])
+    assert ("nothing limits the loss of position" in text) is (stop == 0.0)
+
+
+def test_a_new_target_shows_the_stop_and_what_can_be_lost_all_the_same(broker):
+    answer = modify(position(broker), take_profit=1.13)
+    assert (answer["risk_to_stop"], answer["result_at_stop"]) == ({"after": 500.0, "after_pct_of_equity": 5.0}, {"after": -500.0})
+    without = json_answer("trade_modify", ticket=position(broker, sl=0.0), take_profit=1.13)
+    assert without["stop_loss"] is None and not {"risk_to_stop", "result_at_stop"} & without.keys()
+
+
+@pytest.mark.parametrize("side, stop, result", [
+    (BUY, 1.0953, {"before": -500.0, "after": -470.0}), (BUY, 1.1, {"before": -500.0, "after": 0.0}),
+    (BUY, 1.102, {"before": -500.0, "after": 200.0}), (SELL, 1.098, {"before": -500.0, "after": 200.0}),
+])
+def test_the_answer_says_what_the_trade_brings_at_its_new_stop(broker, side, stop, result):
+    """At break-even it still said that something could be lost, counted from the present price."""
+    ticket = position(broker, side)
+    broker.quote(*((1.104, 1.1041) if side == BUY else (1.0959, 1.096)))
+    for dry_run in (True, False):
+        assert modify(ticket, stop_loss=stop, dry_run=dry_run)["result_at_stop"] == result
+
+
+def test_a_stop_that_moves_with_its_order_is_not_called_unchanged(broker):
+    """'stop_change: unchanged' stood next to an old and a new stop, and the risk was missing."""
+    answer = modify(order(broker), price=1.091, stop_loss=1.086)
+    assert (answer["previous_stop_loss"], answer["new_stop_loss"]) == (1.085, 1.086)
+    assert "stop_change" not in answer and answer["risk_to_stop"]["after"] == 50.0 and "result_at_stop" not in answer
 
 
 def test_the_advice_to_set_limits_only_comes_with_a_higher_risk(broker):
@@ -256,7 +283,15 @@ def test_a_level_that_stays_has_to_keep_its_distance_as_well(monkeypatch):
 
 
 def test_a_limit_price_is_only_for_orders_that_have_one(broker):
-    assert modify(order(broker), stop_limit_price=1.08)["error_code"] == "stop_limit_price_not_allowed" and not broker.sent
+    """Once its trigger is reached, a stop limit order is a plain limit order, and nothing said so."""
+    waiting, stop = order(broker, "BUY_STOP_LIMIT", 1.11, 1.10, stop_limit_price=1.105), order(broker, "BUY_STOP", 1.11, 1.10)
+    broker.trigger(waiting)
+    broker.quote(1.1, 1.1001)
+    for ticket, explained in ((waiting, True), (stop, False)):
+        answer = modify(ticket, stop_limit_price=1.104)
+        assert answer["error_code"] == "stop_limit_price_not_allowed" and not broker.sent
+        text = f"order {ticket} is a BUY_LIMIT. If you placed it as BUY_STOP_LIMIT, its trigger was reached, and price is its limit now."
+        assert (text in answer["error"]) is explained
 
 
 # --- what became of it

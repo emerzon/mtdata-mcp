@@ -301,6 +301,11 @@ stop-limit order, `--price` is the stop trigger and `--stop-limit-price` is the
 limit leg activated after the trigger. A buy stop-limit's limit price must be at
 or below its trigger; a sell stop-limit's limit price must be at or above it.
 
+Once the trigger is reached, the broker turns the order into a plain limit order with the
+same ticket. `BUY_STOP_LIMIT` becomes `BUY_LIMIT` in `trade_get_pending` and in the history,
+the trigger price is gone, and `placed_time` is the time of the trigger. The order is still
+there, so do not place it again. From then on, `--price` moves the limit.
+
 ```bash
 # Trigger above the ask, then activate a buy limit at or below that trigger
 mtdata-cli trade_place EURUSD --volume 0.10 --order-type BUY_STOP_LIMIT --price 1.1050 --stop-limit-price 1.1045 --stop-loss 1.1000 --take-profit 1.1150 --dry-run true
@@ -342,10 +347,14 @@ ticket; give one when you place or close.
 **What the answer shows.** Preview and live answer have the old and the new value of
 everything that changes, for example `previous_stop_loss` and `new_stop_loss`.
 
-- `stop_change` is `tightened`, `widened`, `added`, `removed`, or `unchanged`.
+- `stop_change` is `tightened`, `widened`, `added`, or `removed`. It is missing if the stop
+  limits the loss as before.
 - `risk_to_stop` is the money that can be lost up to the stop, before and after the change,
   also as a share of your equity. For a position it counts from the present price, for a
   pending order from its entry.
+- `result_at_stop` is what a position brings in all if its stop is hit, counted from the
+  price at which it was opened, without swap and commission. At zero or above, the trade
+  cannot lose any more: that is what moving a stop to break-even is about.
 - The warnings `stop_widened` and `stop_removed` tell you that more can be lost than before.
   A single wrong digit can move a stop far away, so look twice.
 - If a price does not fit the steps of the symbol, mtdata sends the nearest one, and the
