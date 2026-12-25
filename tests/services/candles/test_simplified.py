@@ -90,6 +90,16 @@ def test_a_row_without_all_its_bars_is_not_called_closed(market):
     assert running["data"][-1]["bar_state"] == "forming"
 
 
+@pytest.mark.parametrize("detail", ["compact", "standard", "full"])
+@pytest.mark.parametrize("simplify", [{"mode": "resample", "bucket_seconds": 604_800}, "segment", "encode"])
+def test_every_answer_says_how_new_the_data_are(market, simplify, detail):
+    """Short answers gave the end of the first hour in the last week, and with a text instead of rows no time at all."""
+    market = market()  # Tuesday, 15:30 UTC
+    market.load("EURUSD", "H1", 30)
+    answer = market.ask(limit=200, simplify=simplify, detail=detail)
+    assert answer.get("data_as_of", answer.get("meta", {}).get("time", {}).get("data_as_of")) == "2026-12-22T15:00:00Z"
+
+
 @pytest.mark.parametrize(("simplify", "kind"), [
     ("lttb", "visualization samples"), ("segment", "visualization samples"), ({"mode": "approximate"}, "segment means"),
 ])

@@ -359,6 +359,8 @@ def _run_data_fetch_candles_impl(
         _annotate_empty_candle_result(result, request=request, limit=limit)
         _normalize_candle_count_field(result)
         _prune_zero_candle_exclusions(result)
+        # Short answers drop the diagnostics.
+        opens = ((result.get("meta") or {}).get("diagnostics") or {}).get("query", {}).get("page_opens")
         if detail_mode == "compact":
             result = _compact_candles_payload(result)
             _slim_projected_candles_payload(result)
@@ -378,13 +380,15 @@ def _run_data_fetch_candles_impl(
             gateway=gateway,
         )
         _attach_forming_indicator_warning(result, request=request)
-        _attach_candle_data_as_of(result, timeframe=request.timeframe)
+        _attach_candle_data_as_of(result, timeframe=request.timeframe, newest_open=opens[-1] if opens else None)
         _reconcile_returned_query_end_gap(result)
         result = attach_mt5_source(result, gateway=gateway)
     return result
 
 
-def _attach_candle_data_as_of(payload: Dict[str, Any], *, timeframe: str) -> None:
+def _attach_candle_data_as_of(
+    payload: Dict[str, Any], *, timeframe: str, newest_open: Optional[float] = None,
+) -> None:
     if not isinstance(payload, dict) or payload.get("error"):
         return
     data = payload.get("data")
@@ -398,8 +402,7 @@ def _attach_candle_data_as_of(payload: Dict[str, Any], *, timeframe: str) -> Non
         return
     raw_time = last.get("time")
     # A merged row begins before the last bar in it, and an encoded one has no time.
-    query = ((payload.get("meta") or {}).get("diagnostics") or {}).get("query") or {}
-    open_epoch: Optional[float] = (query.get("page_opens") or [None])[-1]
+    open_epoch = newest_open
     try:
         open_epoch = float(raw_time if open_epoch is None else open_epoch)
     except (TypeError, ValueError):
