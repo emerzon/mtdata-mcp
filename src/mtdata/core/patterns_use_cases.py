@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from functools import partial
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -21,6 +22,7 @@ from ..utils.coercion import parse_bool_like
 from ..utils.denoise import apply_denoise, consume_denoise_warnings
 from ..utils.freshness import completed_bar_freshness_fields
 from ..utils.mt5 import (
+    broker_now,
     get_symbol_info_cached,
     resolve_public_symbol,
     symbol_price_digits_optional,
@@ -109,35 +111,45 @@ def _candlestick_names(request: PatternsDetectRequest) -> Tuple[List[str], List[
     return names, unknown
 
 
+def _moment(text: str, timeframe: str, *, is_end: bool = False) -> datetime:
+    moment, problem = _parse_fetch_datetime_arg(text, end_bound=is_end, timeframe=timeframe)
+    if moment is None:
+        raise PatternsError(problem or f"Invalid time: {text}.", code="invalid_datetime")
+    return moment
+
+
 def load_bars(
     request: PatternsDetectRequest, timeframe: str, smoothing: Optional[Dict[str, Any]], before: int
 ) -> pd.DataFrame:
     """The closed bars whose patterns are listed, and ``before`` earlier ones that show the detectors where long
     patterns began. ``attrs["first"]`` is the place of the first one that counts."""
-    symbol, lookback = request.symbol, request.lookback or DEFAULT_LOOKBACK
-    fetch = partial(fetch_history_frame, symbol, timeframe)
-    notes: List[str] = []
-    if request.start and request.lookback is None:
-        df, first = history_with_warmup(fetch, 1, before, start=request.start, end=request.end)
-        if len(df) - first > MAX_LOOKBACK:
+    symbol, end = request.symbol, request.end
+    asked = request.lookback or (None if request.start else DEFAULT_LOOKBACK)  # None is the whole period
+    since = whole_period = None
+    if request.start:
+        since = _moment(request.start, timeframe)
+        until = _moment(end, timeframe, is_end=True) if end else broker_now()
+        # A period that can have too many bars is not loaded as a whole: the newest ones show whether it has
+        if asked is None and (until - since).total_seconds() <= MAX_LOOKBACK * TIMEFRAME_SECONDS[timeframe]:
+            whole_period = request.start
+    df, first = history_with_warmup(
+        partial(fetch_history_frame, symbol, timeframe), asked or MAX_LOOKBACK, before, start=whole_period, end=end
+    )
+    notes = list(df.attrs.get("warnings") or [])
+    if since is not None:
+        earlier = int((df["time"] < since.timestamp()).sum())
+        if earlier < first and asked is None:
             raise PatternsError(
-                f"The period has {len(df) - first:,} {timeframe} bars, and at most {MAX_LOOKBACK:,} are searched. "
+                f"The period has more than {MAX_LOOKBACK:,} {timeframe} bars, the most that are searched at once. "
                 "Use a shorter period or a longer timeframe."
             )
-    else:
-        df, first = history_with_warmup(fetch, lookback, before, end=request.end)
-        if len(df) < lookback:
-            notes.append(f"MT5 has only {len(df)} {timeframe} bars of {symbol}, not {lookback}.")
-        if request.start:
-            since, problem = _parse_fetch_datetime_arg(request.start, timeframe=timeframe)
-            if since is None:
-                raise PatternsError(problem or "Invalid start time.", code="invalid_datetime")
-            earlier = int((df["time"] < since.timestamp()).sum())
-            if earlier < first:
-                notes.append(f"Only the last {lookback} bars since {request.start} are searched, because of lookback.")
-            first = max(first, earlier)
+        if earlier < first:
+            notes.append(f"Only the last {asked} bars since {request.start} are searched, because of lookback.")
+        first = max(first, earlier)
     if first >= len(df):
         raise NoHistory(f"No closed {timeframe} bars for {symbol} in the requested time range.")
+    if asked and not first and len(df) < asked:
+        notes.append(f"MT5 has only {len(df)} {timeframe} bars of {symbol}, not {asked}.")
     if smoothing:
         try:
             apply_denoise(df, smoothing)
@@ -148,7 +160,6 @@ def load_bars(
             ) from exc
         # A high below the close says nothing here, but a filter that changed nothing does
         notes += [text for text in consume_denoise_warnings(df) if "geometry" not in text]
-    notes = [*(df.attrs.get("warnings") or []), *notes]
     notes += data_quality_warnings(
         df, symbol=symbol, timeframe_seconds=float(TIMEFRAME_SECONDS[timeframe]), first=first
     )

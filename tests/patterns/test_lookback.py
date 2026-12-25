@@ -47,12 +47,24 @@ def test_a_start_within_the_lookback_counts(market, mode):
     assert "warnings" not in answer
 
 
-def test_a_period_with_too_many_bars_is_refused(market):
-    answer = market(NOW, ("M1", 25)).detect(timeframe="M1", start="2026-12-01")
+def test_a_period_with_too_many_bars_is_refused_before_all_of_them_are_loaded(market):
+    """One-minute bars since January were 97,000, loaded only to refuse them."""
+    market = market(NOW, ("M1", 40))
+    answer = market.detect(timeframe="M1", start="2026-11-16")
 
     assert answer["error"] == (
-        "The period has 22,530 M1 bars, and at most 20,000 are searched. Use a shorter period or a longer timeframe."
+        "The period has more than 20,000 M1 bars, the most that are searched at once. "
+        "Use a shorter period or a longer timeframe."
     )
+    assert [rows for _, rows in market.reads] == [20_301]
+
+
+def test_a_long_period_with_few_bars_is_searched_as_a_whole(market):
+    """A stock trades 33 hours a week, so the calendar alone does not tell how many bars there are."""
+    answer = market(NOW, ("M5", 100), symbol="TSLA.NAS").detect(timeframe="M5", start="2026-10-01")
+
+    assert answer["first_bar"] == "2026-10-01T13:30Z" and 4_000 < answer["searched_bars"] < 5_000
+    assert "warnings" not in answer
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -65,6 +77,7 @@ def test_a_history_that_is_shorter_than_the_lookback_is_named(market, mode):
 
     assert 100 < known < 150
     assert answer["warnings"] == [f"MT5 has only {known} H1 bars of EURUSD, not 500."]
+    assert "warnings" not in market.detect(mode=mode, timeframe="H1", lookback=500, start="2026-12-21")
 
 
 def test_a_short_lookback_is_enough_for_every_mode(market):
