@@ -253,7 +253,7 @@ def _read_mapping(text: str, option: str) -> Dict[str, Any]:
             raise ValueError(f"Invalid --{option} value. {exc}") from None
     try:
         value = ast.literal_eval(text)
-    except (SyntaxError, ValueError):
+    except (SyntaxError, TypeError, ValueError):  # TypeError for double braces, as in {{"a": 1}}
         value = None
     if isinstance(value, dict):
         return value

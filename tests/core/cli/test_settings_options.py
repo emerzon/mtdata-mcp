@@ -98,6 +98,7 @@ def test_the_path_of_a_file_is_no_mapping(calls, path) -> None:
         ('{"halflife": 24, "halflife": 12}', "Duplicate mapping key: 'halflife'"),
         ("halflife 24 lookback=9", "Malformed mapping fragment: 'halflife 24'"),
         ("{halflife:24}", "params must be valid JSON"),
+        ('{{"halflife": 24}}', "params must be valid JSON"),
         ("[1, 2]", "must be an object"),
     ],
 )
