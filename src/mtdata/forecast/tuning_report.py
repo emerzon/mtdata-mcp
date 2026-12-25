@@ -20,7 +20,13 @@ from .backtest_scores import (
     recommend,
 )
 from .forecast_validation import zero_phase_note
-from .tuning_space import Params, SearchPlan, Space, settings_text
+from .tuning_space import (
+    Params,
+    SearchPlan,
+    SettingsSearch,
+    Space,
+    settings_text,
+)
 
 
 @dataclass
@@ -335,10 +341,10 @@ def _search_facts(studies: List[Study], plan: SearchPlan, automatic: List[str]) 
         method: max(len(study.tried[method]) - 1 for study in studies if method in study.tried)
         for method in studies[0].tried
     }
+    samplers = {SettingsSearch(space, plan).sampler for space in studies[0].spaces.values()} - {None}
     return {
         "settings_tried": counts,
-        "sampler": plan.sampler,
-        "seed": plan.seed,
+        **({"sampler": samplers.pop(), "seed": plan.seed} if samplers else {}),
         **({"chosen_automatically": automatic} if automatic else {}),
     }
 

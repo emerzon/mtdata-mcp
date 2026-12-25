@@ -195,17 +195,21 @@ mtdata-cli forecast_tune_optuna EURUSD --methods "ses fourier_ols" \
 
 ### How the search chooses
 
-If a method has at most `--n-trials` combinations (20 by default), all of them are tried.
-Otherwise `--sampler tpe` learns from the errors so far where better settings are likely, and
-`--sampler random` does not. Both found equally good settings in our tests, and 10, 20 or 40
-tries made no clear difference.
+Each method gets up to `--n-trials` tries: 20 in `forecast_tune_optuna`, and 10 on each timeframe
+in `forecast_optimize_hints`. In our tests, 10, 20 or 40 tries made no clear difference.
+
+- If a method has no more combinations than that, all of them are tried.
+- If a single number varies, as for `ses`, it is tried at even distances between its limits.
+- If several numbers vary, as for `analog`, a *sampler* chooses. `--sampler tpe` draws ten settings at
+  random and then learns from their errors where better ones are likely. `--sampler random` does not
+  learn. Both found equally good settings in our tests.
 
 `forecast_tune_genetic` lets the best settings of each generation produce the next one. With the
 same number of tries it found slightly worse settings, so prefer `forecast_tune_optuna`.
 
-The same `--seed` repeats the same search. The answer names it in `tuning_plan`, with the search
-algorithm and the number of test points and settings. `analysis_time_window` shows the period of
-the test points.
+`tuning_plan` in the answer has the number of test points and of settings that were tried. If a
+sampler chose them, it names the sampler and its `seed`, which repeats the same search.
+`analysis_time_window` shows the period of the test points.
 
 ### Why you cannot search for the highest profit
 

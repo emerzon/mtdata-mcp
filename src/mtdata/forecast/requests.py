@@ -660,7 +660,7 @@ class _TuningRequest(_RollingWindowForecastRequest):
             "the name of each method. Omit it for the settings that matter most."
         ),
     )
-    seed: int = Field(42, ge=0, le=4_294_967_295, description="Repeats the same search.")
+    seed: int = Field(42, ge=0, le=4_294_967_295, description="Repeats the same search, where a sampler chooses the settings.")
     max_search_time_seconds: Optional[float] = Field(
         None, gt=0.0, description=(
             "Stop searching after this time, for example 30 if your client gives up after 60 s. Forecasts with the "
@@ -691,7 +691,11 @@ class ForecastTuneOptunaRequest(_TuningRequest):
         description="Settings to try for each method. More than 20 rarely find better ones, but more lucky ones.",
     )
     sampler: Literal["tpe", "random"] = Field(
-        "tpe", description="tpe learns from the errors of earlier settings, and random does not.",
+        "tpe",
+        description=(
+            "Chooses the settings if several numbers vary: tpe learns from the errors of the first ten, and random does "
+            "not. A single number is tried at even distances, and a few settings all."
+        ),
     )
 
 

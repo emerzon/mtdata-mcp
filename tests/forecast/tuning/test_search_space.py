@@ -168,6 +168,43 @@ def test_all_settings_are_tried_if_they_are_few():
     assert number_of_settings({"a": WHOLE, "weight": Range(0, 1)}) == np.inf
 
 
+@pytest.mark.parametrize("space, trials, tried", [
+    ({"w": Range(0, 1)}, 5, [0, 0.25, 0.5, 0.75, 1]),
+    ({"w": Range(0.05, 1)}, 1, [0.525]),
+    ({"w": Range(1, 100, log=True)}, 3, [1, 10, 100]),
+    ({"w": Range(8, 48, whole=True)}, 6, [8, 16, 24, 32, 40, 48]),
+    # Each value once, although three digits leave only five of them.
+    ({"w": Range(0.9, 0.904)}, 50, [0.9, 0.901, 0.902, 0.903, 0.904]),
+])
+def test_a_single_number_is_tried_at_even_distances(space, trials, tried):
+    search = SettingsSearch({**space, "fixed": Choices((2,))}, SearchPlan(trials))
+    assert search.sampler is None
+    settings = list(search)
+    assert sorted(one["w"] for one in settings) == tried
+    assert all(one["fixed"] == 2 for one in settings)
+
+
+def test_the_first_tries_already_cover_the_whole_range():
+    # A time limit can end the search early.
+    tried = [settings["w"] for settings in SettingsSearch({"w": Range(0, 1)}, SearchPlan(33))]
+    for count in (5, 10, 20):
+        assert np.diff(sorted([0, *tried[:count], 1])).max() <= 0.26
+
+
+@pytest.mark.parametrize("space, plan, sampler", [
+    ({"a": WHOLE, "b": Range(0, 1)}, SearchPlan(20), "tpe"),
+    # tpe draws ten settings at random before it learns.
+    ({"a": WHOLE, "b": Range(0, 1)}, SearchPlan(10), "random"),
+    ({"a": WHOLE, "b": Range(0, 1)}, SearchPlan(20, "random"), "random"),
+    ({"a": Range(0, 1)}, SearchPlan(20, "genetic"), "genetic"),
+    ({"a": Range(0, 1), "b": Range(4, 4, whole=True)}, SearchPlan(20), None),
+    ({"a": WHOLE}, SearchPlan(20, "genetic"), None),
+    ({}, SearchPlan(20), None),
+])
+def test_a_sampler_is_named_only_if_it_chooses(space, plan, sampler):
+    assert SettingsSearch(space, plan).sampler == sampler
+
+
 def _search(plan, space, error):
     """Search for the smallest error, and return all settings that were tried."""
     search, tried = SettingsSearch(space, plan), []
@@ -206,7 +243,7 @@ def test_a_guided_search_comes_closer_and_closer(plan):
     def distance(settings):
         return abs(settings["w"] - 0.7)
 
-    tried = _search(plan, {"w": Range(0, 10)}, distance)
+    tried = _search(plan, {"w": Range(0, 10), "v": Range(0, 1)}, distance)
     assert np.median([distance(one) for one in tried[-20:]]) < np.median([distance(one) for one in tried[:20]]) / 2
 
 

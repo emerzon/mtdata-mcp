@@ -91,17 +91,22 @@ def test_settings_that_forecast_alike_are_checked_once(monkeypatch):
     assert {row["settings"] for row in rows} == {"default", *(f"rate={rate}" for rate in (0.001, 0.0011, 0.0009, 0.0012, 0.0008))}
 
 
-@pytest.mark.parametrize("settings", [{"sampler": "random"}, {"request_type": ForecastTuneGeneticRequest}])
-def test_other_ways_to_search_get_the_same_check(monkeypatch, settings):
+def test_a_genetic_search_gets_the_same_check(monkeypatch):
     rising(monkeypatch)
-    answer = tune(**settings)
-    assert answer["tuning_plan"]["sampler"] == ("random" if settings.get("sampler") else "genetic")
+    answer = tune(request_type=ForecastTuneGeneticRequest)
+    assert answer["tuning_plan"]["sampler"] == "genetic"
     assert answer["recommendation"]["params"]["rate"] == pytest.approx(0.001, rel=0.25)
 
 
-def test_the_same_seed_gives_the_same_answer(monkeypatch):
+def test_the_answer_names_the_sampler_and_its_seed_if_there_is_one(monkeypatch):
     rising(monkeypatch)
-    assert tune(seed=3) == tune(seed=3)
+    assert not {"sampler", "seed"} & set(tune()["tuning_plan"])
+    settings = {"methods": ["holt"], "search_space": {"alpha": {"min": 0, "max": 1}, "beta": {"min": 0, "max": 1}}, "steps": 4}
+    answer = tune(**settings, n_trials=12, seed=7)
+    assert (answer["tuning_plan"]["sampler"], answer["tuning_plan"]["seed"]) == ("tpe", 7)
+    assert answer == tune(**settings, n_trials=12, seed=7)
+    # The first ten tries of tpe are random ones, so that is what fewer tries are.
+    assert tune(**settings, n_trials=3)["tuning_plan"]["sampler"] == "random"
 
 
 def test_the_average_error_to_minimize_can_be_chosen(monkeypatch):
