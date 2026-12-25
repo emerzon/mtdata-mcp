@@ -92,7 +92,9 @@ lowers them:
 
 - Maximum risk per new entry: 0.50% of current equity.
 - Maximum combined risk for all profiles on one symbol: 1.00% of equity.
-- Broker-day realized plus floating loss gate: 2.00% of day-start equity.
+- Broker-day realized plus floating loss gate: 2.00% of day-start equity. The day
+  begins at midnight on the broker's clock, which is not midnight UTC: read it with
+  `start="broker day"` in `trade_journal_analyze` and `trade_history`.
 - Maximum quantified open risk across the account: 3.00% of equity.
 - Pending orders count at their all-fill stop risk, not at zero risk.
 - `fixed_fraction` is the default sizing method. Kelly sizing is unavailable
@@ -103,6 +105,8 @@ lowers them:
   uncapped grid, revenge trade, or add justified only by unrealized loss.
 - After two consecutive losing campaigns for one profile and symbol, block new
   risk for at least 60 minutes and until a new primary-timeframe bar closes.
+  `trade_journal_analyze` counts them as `consecutive_losses` if you pass the
+  `symbol` and the `magic` of the profile.
 
 Magic-number coexistence assumes MT5 preserves independently ticketed
 positions, as on a hedging account. On a netting account, same-symbol orders can

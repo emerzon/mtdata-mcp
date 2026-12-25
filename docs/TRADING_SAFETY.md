@@ -707,7 +707,9 @@ row also has the number that stays, `position_identifier`; `trade_history` calls
 `trade_history` lists single deals, the last 7 days unless you name a period. Each opening and
 each closing is a row with its `profit`, `commission`, `swap`, and `fee`, and `net_pnl` is their
 sum. With `--position-ticket`, `--order-ticket`, or `--deal-ticket` and no period, it finds a
-trade of any age.
+trade of any age. `--start "broker day"` begins at the last midnight on the clock of your broker,
+from which daily loss limits usually count; `period_start` shows when that was. The journal takes
+it, too.
 
 `--history-kind orders` lists orders instead, those that ended last first. An order that is still
 waiting is in `trade_get_pending`: the history has only orders that have ended. MetaTrader keeps
@@ -731,6 +733,7 @@ period that you name:
   positions, from opening to closing. A position that you closed in three parts is one trade, and
   a part that you closed before the period belongs to it. MetaTrader's own report counts three
   trades, so its win rate can differ.
+- `consecutive_losses` counts the positions that lost money since the last one that did not.
 - If only a part of a position is closed, the part is in the sums, but not in the averages.
   `partly_closed_positions` says how many there are.
 - `win_rate_pct_range` and `expectancy_range` show how much chance may have changed these

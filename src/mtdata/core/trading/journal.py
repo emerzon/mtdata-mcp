@@ -240,7 +240,7 @@ def _metrics(trades: List[_Trade], digits: int) -> Dict[str, Any]:
     if still_open := sum(trade.ended is False for trade in trades):
         out["partly_closed_positions"] = still_open
     out.update(
-        wins=found["wins"], losses=found["losses"], flats=found["flats"],
+        wins=found["wins"], losses=found["losses"], flats=found["flats"], consecutive_losses=_losses_in_a_row(trades),
         win_rate=round(win_rate, 4) if ended else None,
         win_rate_pct=round(win_rate * 100.0, 2) if ended else None,
         win_rate_pct_range=[round(share * 100.0, 1) for share in win_range] if ended else None,
@@ -253,6 +253,15 @@ def _metrics(trades: List[_Trade], digits: int) -> Dict[str, Any]:
         best_trade=found["best"], worst_trade=found["worst"],
     )
     return out
+
+
+def _losses_in_a_row(trades: List[_Trade]) -> int:
+    """How many of the positions that were closed last lost money, without another one between them."""
+    latest_first = sorted(
+        (trade for trade in trades if trade.ended), reverse=True,
+        key=lambda trade: (trade.exits[-1]["__milliseconds"], trade.exits[-1]["__ticket"]),
+    )
+    return next((count for count, trade in enumerate(latest_first) if trade.net >= 0), len(latest_first))
 
 
 def _breakdowns(trades: List[_Trade], request: TradeJournalAnalyzeRequest, digits: int) -> Dict[str, Any]:

@@ -33,6 +33,10 @@ IDEMPOTENCY_KEY_DESCRIPTION = (
     "within 24 hours, it does not trade twice, but says what the first one did and how things are now. After a clear "
     "refusal by the broker the same key sends again. A key belongs to one account. Previews ignore it."
 )
+HISTORY_START_DESCRIPTION = (
+    "First moment, as a date, a time, or words such as yesterday. Dates begin at midnight UTC. 'broker day' stands for the last "
+    "midnight on the clock of the broker, from which daily loss limits usually count."
+)
 HISTORY_MAGIC_NUMBER_DESCRIPTION = (
     "Only trades of one strategy, by its magic number. A deal counts for the strategy that opened its position, also if "
     "somebody closed it by hand or if it was opened before the period. Orders count by their own number. Zero stands for "
@@ -455,7 +459,7 @@ class TradeHistoryRequest(_SideNormalizedRequest):
             "summary returns period aggregates without rows; full adds the raw MT5 attributes."
         ),
     )
-    start: Optional[str] = None
+    start: Optional[str] = Field(default=None, description=HISTORY_START_DESCRIPTION)
     end: Optional[str] = None
     symbol: Optional[str] = None
     magic: Optional[MT5Magic] = Field(
@@ -525,7 +529,7 @@ class TradeJournalAnalyzeRequest(_SideNormalizedRequest):
             "full adds the reasons of closing, the best and worst positions, and the closing deals."
         ),
     )
-    start: Optional[str] = None
+    start: Optional[str] = Field(default=None, description=HISTORY_START_DESCRIPTION)
     end: Optional[str] = None
     symbol: Optional[str] = None
     magic: Optional[MT5Magic] = Field(

@@ -67,8 +67,9 @@ At boot, reconnect, and broker-day boundary:
 3. Call unfiltered `trade_get_open(detail="full")` and
    `trade_get_pending(detail="full")`. Group by symbol, side, and magic while
    preserving every ticket.
-4. Call `trade_journal_analyze` and `trade_history(detail="summary")` from
-   broker-day start. Realized net PnL is `net_pnl` of the history summary plus
+4. Call `trade_journal_analyze(start="broker day")` and
+   `trade_history(detail="summary", start="broker day")`. `period_start` tells when
+   the day began. Realized net PnL is `net_pnl` of the history summary plus
    the commission, interest, dividend, and tax amounts in `non_trade_amounts`.
    Deposits and withdrawals there are no result.
 5. Reconstruct day-start equity as current equity minus today's realized net

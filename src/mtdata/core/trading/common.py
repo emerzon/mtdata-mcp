@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
+from ...bootstrap.settings import mt5_config
 from ...utils.coercion import coerce_optional_bool, exact_integer
 from ...utils.market_metadata import build_tick_freshness_context
 from ...utils.mt5 import broker_now, broker_now_epoch
@@ -17,7 +19,12 @@ from ...utils.quote import (
     tick_epoch,
     tick_value,
 )
-from ...utils.time import as_utc, format_datetime_utc, format_epoch_utc
+from ...utils.time import (
+    as_utc,
+    format_datetime_utc,
+    format_epoch_utc,
+    timeframe_bar_open_epoch,
+)
 from ...utils.utils import (
     _parse_end_datetime,
     _parse_start_datetime,
@@ -181,10 +188,12 @@ class TradePeriod:
 def resolve_trade_period(request: Any, *, default_days: int, by_ticket: bool = False) -> TradePeriod:
     """Read start, end and minutes_back of a request. Raises EndCall if that is impossible.
 
-    A period that is not over yet, such as today or this month, ends now.
+    A period that is not over yet, such as today or this month, ends now. A start can also be "broker day".
     """
-    now = broker_now()
-    problem = validate_historical_range(request.start, request.end, now=now, until_now=True)
+    now, first = broker_now(), request.start
+    if first and re.fullmatch(r"broker[ _-]day", first.strip(), re.IGNORECASE):
+        first = _start_of_broker_day(now)
+    problem = validate_historical_range(first, request.end, now=now, until_now=True)
     if problem is None and request.start and request.minutes_back is not None:
         problem = {
             "success": False, "error": "Use either start or minutes_back, not both.", "error_code": "invalid_input",
@@ -195,7 +204,7 @@ def resolve_trade_period(request: Any, *, default_days: int, by_ticket: bool = F
     if request.end and (wanted := _parse_end_datetime(request.end, now=now)) < end:
         end, until_now = wanted, False
     if request.start:
-        start = _parse_start_datetime(request.start, now=now)
+        start = _parse_start_datetime(first, now=now)
         if start > end:  # A slow PC clock allows a start that is a few minutes ahead.
             raise EndCall({
                 "success": False, "error": f"{format_datetime_utc(start)} is in the future, so there are no trades yet.",
@@ -207,6 +216,17 @@ def resolve_trade_period(request: Any, *, default_days: int, by_ticket: bool = F
     given = request.minutes_back is not None
     minutes, source = (request.minutes_back, "minutes_back") if given else (default_days * 1440, "default_lookback")
     return TradePeriod(end - timedelta(minutes=minutes), end, source, minutes, until_now)
+
+
+def _start_of_broker_day(now: datetime) -> str:
+    """The last midnight on the broker's clock."""
+    if mt5_config.get_server_tz() is None and not mt5_config.time_offset_minutes:
+        raise EndCall({
+            "success": False, "error_code": "invalid_datetime",
+            "error": "The time zone of the broker is not known, so nobody can tell when its day began.",
+            "remediation": "Set MT5_SERVER_TZ, which is America/New_York+7 for most forex brokers, or pass a start time.",
+        })
+    return format_epoch_utc(timeframe_bar_open_epoch(now.timestamp(), "D1"))
 
 
 def _trade_mode_text(mt5: Any, account_info: Any) -> Optional[str]:

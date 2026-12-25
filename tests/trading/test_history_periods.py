@@ -8,7 +8,7 @@ from mtdata.bootstrap.settings import mt5_config
 from mtdata.core.trading import common, trade_get_open
 from mtdata.core.trading.requests import TradeGetOpenRequest
 from tests._terminal import utc
-from tests.trading._broker import BUY, close, history, journal, place
+from tests.trading._broker import BUY, Broker, close, history, journal, place
 
 
 @pytest.fixture
@@ -99,3 +99,22 @@ def test_orders_are_sorted_by_their_end(broker):
     assert [row["order_ticket"] for row in rows] == [first, second]
     assert rows[0]["done_time"] == "2026-12-22T13:00:00Z" and rows[0]["placed_time"] == "2026-12-20T23:00:00Z"
     assert history(history_kind="orders", limit=1, order="asc")["items"][0]["order_ticket"] not in (first, second)
+
+
+@pytest.mark.parametrize("words", ["broker day", "Broker-Day", "broker_day"])
+def test_a_period_can_start_with_the_day_of_the_broker(broker, words):
+    """The daily loss limits count from there, but no tool told when that was: at 22:00 UTC in winter, at 21:00 in summer."""
+    broker.traded("2026-12-21 21:59", -1.0)
+    broker.traded("2026-12-21 22:01", -2.0)
+    past, analysed = history(start=words), journal(start=words)
+    assert past["period_start"] == analysed["period_start"] == "2026-12-21T22:00:00Z"
+    assert analysed["summary"]["net_pnl"] == 48.0
+    assert _exits(past) == 2
+
+
+def test_without_the_clock_of_the_broker_its_day_is_an_error(monkeypatch):
+    Broker().add("BTCUSD").install(monkeypatch, server_tz=None)
+    monkeypatch.setattr(mt5_config, "time_offset_minutes", 0)
+    for answer in (history(start="broker day"), journal(start="broker day")):
+        assert (answer["success"], answer["error_code"]) == (False, "invalid_datetime")
+        assert "time zone of the broker is not known" in answer["error"] and "MT5_SERVER_TZ" in answer["remediation"]

@@ -218,3 +218,19 @@ def test_the_journal_reaches_back_a_month(broker):
     assert journal()["summary"]["closed_deals"] == 1 and history()["items"] == []
     assert journal()["period_start"] == "2026-11-22T14:00:00Z"
     assert "43200 (30 days)" in TradeJournalAnalyzeRequest.model_fields["minutes_back"].description
+
+
+def test_losses_in_a_row_are_counted_from_the_latest_position(broker):
+    """A position that is closed in two parts looked like two losses. Agents stop for an hour after two of them."""
+    broker.traded("2026-12-20 10:00", -1.0)
+    broker.traded("2026-12-20 11:00", 2.0)
+    broker.traded("2026-12-20 12:00", -3.0, -4.0)
+    assert journal()["summary"]["consecutive_losses"] == 1
+    broker.traded("2026-12-21 12:00", -5.0, magic=7, symbol="EURUSD")
+    broker.traded("2026-12-21 09:00", -6.0, opened="2026-12-19 09:00")
+    summary = journal()["summary"]
+    assert (summary["consecutive_losses"], summary["losses"]) == (3, 4)
+    assert journal(magic=7)["summary"]["consecutive_losses"] == 1
+    broker.traded("2026-12-21 13:00", 0.0)
+    assert journal()["summary"]["consecutive_losses"] == 0
+    assert journal(end="2026-12-19")["summary"]["consecutive_losses"] == 0

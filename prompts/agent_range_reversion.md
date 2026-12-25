@@ -48,7 +48,7 @@ At boot, reconnect, broker-day change, or contract/ownership ambiguity:
 
 1. Call `tools_list`, `trade_account_info(detail="full")`,
    `symbols_describe(detail="full")`, unfiltered `trade_get_open`, unfiltered
-   `trade_get_pending`, and `trade_journal_analyze` from broker-day start.
+   `trade_get_pending`, and `trade_journal_analyze(start="broker day")`.
 2. Call `market_status(symbol=SYMBOL)`, `news(symbol=SYMBOL)`, and the relevant
    asset-specific context route.
 3. Fetch completed H1, M15, and M5 candles with small packs:

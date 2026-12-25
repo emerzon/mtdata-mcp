@@ -412,6 +412,10 @@ an ISO offset says which one you mean. Only candles
 that had closed by an exact end are returned. With `--end now`,
 `--include-incomplete true` adds the candle that is forming.
 
+**The day of your broker.** `trade_history` and `trade_journal_analyze` also take
+`--start "broker day"`: the last midnight on the clock of the broker, which is 22:00
+or 21:00 UTC for most forex brokers.
+
 **Periods that are not over.** Candles, ticks, `trade_history`, and
 `trade_journal_analyze` of `this week` or of a date range that ends tomorrow are
 read until now. Candle answers then have `end_clamped_to: now` and
