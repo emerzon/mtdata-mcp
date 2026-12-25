@@ -513,7 +513,13 @@ export type RadarResponse = {
   timeframe?: string
   rank_by?: string
   rows?: RadarRow[]
+  /** The names of the broker for symbols that were asked for in another spelling. */
+  symbol_aliases?: Record<string, string>
   missing_symbols?: string[]
+  /** Requested symbols without a row, although the broker has them. */
+  unavailable_symbols?: string[]
+  /** Why symbols have no row. A group names at most ten of them. */
+  failed_symbols?: { reason: string; count: number; symbols: string[] }[]
   seeded?: boolean
   partial_failure?: boolean
   warnings?: OutputWarningLike[]

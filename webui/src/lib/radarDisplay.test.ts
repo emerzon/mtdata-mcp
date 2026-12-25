@@ -4,8 +4,11 @@ import {
   newsAge,
   newsHighlights,
   radarDisplayPrice,
+  radarFailuresByName,
   radarMissingSymbolSet,
+  radarPriceIsOld,
   radarQuoteUnusable,
+  radarRowsByName,
 } from './radarDisplay'
 
 describe('radarDisplayPrice', () => {
@@ -16,6 +19,42 @@ describe('radarDisplayPrice', () => {
   it('prefers mid, then last, then bar_close', () => {
     expect(radarDisplayPrice({ mid: 1.1, last: 1.09, bar_close: 1.08 })).toBe(1.1)
     expect(radarDisplayPrice({ last: 1.09, bar_close: 1.08 })).toBe(1.09)
+  })
+})
+
+describe('radarPriceIsOld', () => {
+  it('marks a price that is only the close of the last complete bar', () => {
+    expect(radarPriceIsOld({ bar_close: 1.08 })).toBe(true)
+    expect(radarPriceIsOld({ mid: 1.1, bar_close: 1.08 })).toBe(false)
+    expect(radarPriceIsOld({ last: 1.1, bar_close: 1.08 })).toBe(false)
+    expect(radarPriceIsOld({})).toBe(false)
+    expect(radarPriceIsOld(undefined)).toBe(false)
+  })
+})
+
+describe('names of the watchlist and of the broker', () => {
+  const radar = {
+    rows: [{ symbol: 'SpotCrude', mid: 70 }, { symbol: 'EURUSD', mid: 1.1 }],
+    symbol_aliases: { SPOTCRUDE: 'SpotCrude', 'EUR/USD': 'EURUSD', 'TSLA-NAS': 'Tsla.nas' },
+    unavailable_symbols: ['TSLA-NAS', 'BTCUSD'],
+    failed_symbols: [{ reason: 'too few bars', count: 1, symbols: ['Tsla.nas'] }],
+  }
+
+  it('finds the row of a symbol in every spelling', () => {
+    const rows = radarRowsByName(radar)
+    expect(rows.get('SPOTCRUDE')?.mid).toBe(70)
+    expect(rows.get('EUR/USD')?.mid).toBe(1.1)
+    expect(rows.get('EURUSD')?.mid).toBe(1.1)
+    expect(rows.get('BTCUSD')).toBeUndefined()
+    expect(radarRowsByName(undefined).size).toBe(0)
+  })
+
+  it('says why a symbol has no row', () => {
+    const failures = radarFailuresByName(radar)
+    expect(failures.get('TSLA-NAS')).toBe('too few bars')
+    expect(failures.get('BTCUSD')).toBe('no data')
+    expect(failures.get('EURUSD')).toBeUndefined()
+    expect(radarFailuresByName(undefined).size).toBe(0)
   })
 })
 

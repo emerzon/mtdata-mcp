@@ -17,10 +17,12 @@ import {
   newsAge,
   newsHighlights,
   radarDisplayPrice,
+  radarFailuresByName,
   radarMissingSymbolSet,
+  radarPriceIsOld,
   radarQuoteUnusable,
+  radarRowsByName,
 } from '../lib/radarDisplay'
-import type { RadarRow } from '../types'
 
 type Props = {
   open: boolean
@@ -98,13 +100,8 @@ export function RadarPanel({
     retry: false,
   })
 
-  const rowsBySymbol = useMemo(() => {
-    const map = new Map<string, RadarRow>()
-    for (const row of radarQuery.data?.rows ?? []) {
-      map.set(row.symbol, row)
-    }
-    return map
-  }, [radarQuery.data?.rows])
+  const rowsByName = useMemo(() => radarRowsByName(radarQuery.data), [radarQuery.data])
+  const failuresByName = useMemo(() => radarFailuresByName(radarQuery.data), [radarQuery.data])
   const missingSymbols = useMemo(
     () => radarMissingSymbolSet(radarQuery.data?.missing_symbols),
     [radarQuery.data?.missing_symbols]
@@ -186,12 +183,12 @@ export function RadarPanel({
           {radarQuery.error && (
             <div className="px-4 py-2 text-xs text-rose-300">{getErrorMessage(radarQuery.error)}</div>
           )}
-          {radarQuery.data?.partial_failure && missingSymbols.size > 0 && (
+          {radarQuery.data?.partial_failure && (missingSymbols.size > 0 || radarWarnings.length > 0) && (
             <div
               className="mx-4 my-2 rounded border border-amber-800 bg-amber-950/40 px-3 py-2 text-xs text-amber-100"
               role="status"
             >
-              <div>Unavailable broker symbols: {Array.from(missingSymbols).join(', ')}</div>
+              {missingSymbols.size > 0 && <div>Unavailable broker symbols: {Array.from(missingSymbols).join(', ')}</div>}
               {radarWarnings.map((warning) => (
                 <div key={warning} className="mt-1 text-amber-200">{warning}</div>
               ))}
@@ -200,7 +197,8 @@ export function RadarPanel({
 
           <ul className="divide-y divide-slate-800">
             {watchlist.map((name, index) => {
-              const row = rowsBySymbol.get(name)
+              const row = rowsByName.get(name)
+              const failure = row ? undefined : failuresByName.get(name)
               const change = row?.live_price_change_pct ?? row?.price_change_pct
               const unusable = radarQuoteUnusable(row)
               const missing = missingSymbols.has(name.toUpperCase())
@@ -215,12 +213,13 @@ export function RadarPanel({
                       onClick={() => onSelectSymbol(name)}
                     >
                       <div className="text-sm text-slate-100">{name}</div>
-                      {missing ? (
-                        <div className="text-[11px] text-amber-400">symbol not found or unavailable</div>
+                      {missing || failure ? (
+                        <div className="text-[11px] text-amber-400">{missing ? 'symbol not found or unavailable' : failure}</div>
                       ) : (
                         <>
                           <div className="text-[11px] text-slate-500">
                             {formatPrice(radarDisplayPrice(row))}
+                            {radarPriceIsOld(row) && <span className="ml-1 text-amber-400">last close</span>}
                             {row?.spread_pips != null && <span className="ml-2">spr {row.spread_pips}</span>}
                             <span className={`ml-2 ${typeof change === 'number' && change < 0 ? 'text-rose-300' : 'text-emerald-300'}`}>
                               {formatChange(change)}

@@ -1,10 +1,37 @@
-import type { NewsRow, RadarRow } from '../types'
+import type { NewsRow, RadarResponse, RadarRow } from '../types'
 import { normalizeSymbol } from './watchlist'
 
 export function radarDisplayPrice(
   row?: Pick<RadarRow, 'mid' | 'last' | 'bar_close'> | null,
 ): number | undefined {
   return row?.mid ?? row?.last ?? row?.bar_close
+}
+
+/** Without a quote, the price is the close of the last complete bar, which can be hours or days old. */
+export function radarPriceIsOld(row?: Pick<RadarRow, 'mid' | 'last' | 'bar_close'> | null): boolean {
+  return row?.bar_close != null && row.mid == null && row.last == null
+}
+
+/** The watchlist has capital letters only, but the server answers in the spelling of the broker, such as SpotCrude. */
+function byWatchlistName<T>(entries: [string, T][], aliases: Record<string, string> = {}): Map<string, T> {
+  const found = new Map(entries.map(([name, value]) => [normalizeSymbol(name), value]))
+  for (const [asked, name] of Object.entries(aliases)) {
+    const value = found.get(normalizeSymbol(name))
+    if (value !== undefined) found.set(normalizeSymbol(asked), value)
+  }
+  return found
+}
+
+export function radarRowsByName(radar?: RadarResponse): Map<string, RadarRow> {
+  return byWatchlistName((radar?.rows ?? []).map((row) => [row.symbol, row]), radar?.symbol_aliases)
+}
+
+/** Why symbols that the broker has are without a row. */
+export function radarFailuresByName(radar?: RadarResponse): Map<string, string> {
+  return byWatchlistName([
+    ...(radar?.unavailable_symbols ?? []).map((name): [string, string] => [name, 'no data']),
+    ...(radar?.failed_symbols ?? []).flatMap(({ reason, symbols }) => symbols.map((name): [string, string] => [name, reason])),
+  ], radar?.symbol_aliases)
 }
 
 export function radarQuoteUnusable(
