@@ -188,6 +188,18 @@ def test_a_position_that_came_and_went_between_two_looks_is_only_closed(broker, 
     assert answer.get("position_ticket") == (700 if status == "matched" else None)
 
 
+def test_a_new_position_that_the_list_does_not_show_yet_is_not_closed_with_its_first_part(broker):
+    """The deals can be there before the list of positions. Then 0.4 of 1 lot looked like all of it."""
+    broker.happen(5, lambda: broker.deal(5, 700, side="buy", entry="IN", volume=1.0, position=700))
+    broker.happen(5, lambda: broker.deal(5, 701, side="sell", entry="OUT", volume=0.4, position=700))
+    broker.happen(5.7, lambda: broker.position(700, volume=0.6, opened=5))
+    broker.close(700, after=9)
+
+    event = broker.watch("position_closed")
+
+    assert (event["position_ticket"], broker.passed) == (700, 9.0)
+
+
 @pytest.mark.parametrize("event, status", [("position_opened", "already_satisfied"), ("position_closed", "timeout")])
 def test_an_open_position_counts_as_opened_on_demand_and_never_as_closed(broker, event, status):
     assert broker.watch(event, seconds=5, accept_preexisting=True).get("status") == status

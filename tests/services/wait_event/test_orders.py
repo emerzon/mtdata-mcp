@@ -105,6 +105,16 @@ def test_an_order_that_comes_and_is_filled_in_two_parts_counts_as_one(broker):
     assert broker.passed == 9.0
 
 
+def test_an_order_that_is_still_open_is_not_filled(broker):
+    """The order can show a fill before its deal arrives. The deal was added to it once more, so half was all."""
+    broker.order(700, volume=1.0, volume_current=0.5)
+    broker.happen(1, lambda: broker.deal(-0.1, 700, side="buy", entry="IN", volume=0.5, position=700))
+    broker.fill(700, after=9, volume=0.5)
+
+    assert broker.watch("order_filled")["volume"] == 1.0
+    assert broker.passed == 9.0
+
+
 def test_a_market_order_that_nobody_saw_pending_counts_as_filled(broker):
     broker.happen(5, lambda: broker.deal(5, 700, side="buy", entry="IN", volume=0.4, position=700))
 
@@ -186,22 +196,26 @@ def test_an_order_that_is_asked_for_by_number_is_filled_whatever_it_does(broker)
     assert broker.watch({"type": "order_filled", "order_ticket": 702}, seconds=10)["order_ticket"] == 702
 
 
-@pytest.mark.parametrize("state", ["canceled", "expired", "rejected"])
-def test_an_order_that_ends_without_being_filled_counts_as_cancelled(broker, state):
+@pytest.mark.parametrize("state, told", [
+    ("CANCELED", "cancelled"), ("EXPIRED", "expired"), ("REJECTED", "rejected"),
+    ("PARTIAL", "partly_filled"),  # a market order for which there was not enough volume
+])
+def test_an_order_that_ends_without_being_filled_counts_as_cancelled(broker, state, told):
     broker.order(700, volume=1.0)
     broker.fill(700, after=3, volume=0.4)
-    broker.finish(700, after=5, state=state.upper())
+    broker.finish(700, after=5, state=state)
 
     event = broker.watch("order_cancelled")
 
-    assert (event["state"], broker.passed) == (state.replace("canceled", "cancelled"), 5.0)
+    assert (event["state"], broker.passed) == (told, 5.0)
     assert (event["volume"], event["filled_volume"]) == (1.0, 0.4)
 
 
 @pytest.mark.parametrize("after", [5.0, -5.0])
 @pytest.mark.parametrize("watcher, state, told", [
     ("order_filled", "CANCELED", "was cancelled"), ("order_filled", "EXPIRED", "has expired"),
-    ("order_filled", "REJECTED", "was rejected"), ("order_cancelled", "FILLED", "was filled"),
+    ("order_filled", "REJECTED", "was rejected"), ("order_filled", "PARTIAL", "was only partly filled"),
+    ("order_cancelled", "FILLED", "was filled"),
     ("pending_near_fill", "CANCELED", "was cancelled"),
 ])
 def test_a_wait_for_an_order_ends_when_the_order_has_ended_otherwise(broker, watcher, state, told, after):
@@ -246,6 +260,14 @@ def test_the_rest_of_an_order_can_still_come_after_its_final_state(broker):
 
     assert broker.watch({"type": "order_filled", "order_ticket": 700})["volume"] == 1.0
     assert broker.passed == 8.0
+
+
+def test_an_open_order_that_is_partly_filled_has_not_ended(broker):
+    broker.order(700, volume=1.0, volume_current=0.6, state=broker.ORDER_STATE_PARTIAL)
+    broker.fill(700, after=5)
+
+    assert broker.watch({"type": "order_filled", "order_ticket": 700})["status"] == "matched"
+    assert broker.passed == 5.0
 
 
 def test_a_wait_goes_on_while_another_watcher_can_still_see_something(broker):

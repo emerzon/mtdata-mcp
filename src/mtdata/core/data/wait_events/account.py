@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, Dict, FrozenSet, List, Optional
 
+from mtdata.utils.coercion import round_significant
 from mtdata.utils.mt5_enums import (
     deal_entry_action,
     decode_mt5_enum_label,
@@ -37,6 +38,7 @@ ACCOUNT_EVENT_TYPES = frozenset(_READS) - {"pending_near_fill", "stop_threat"}  
 
 _FINAL_STATES = {
     "CANCELED": "cancelled", "CANCELLED": "cancelled", "EXPIRED": "expired", "REJECTED": "rejected", "FILLED": "filled",
+    "PARTIAL": "partly_filled",  # The rest found no price at once and was cancelled.
 }
 _REASONS = {"SL": "stop_loss", "TP": "take_profit", "SO": "stop_out"}
 _LEVEL_EVENTS = {"stop_loss": "sl_hit", "take_profit": "tp_hit"}
@@ -89,7 +91,7 @@ def _volume(value: float) -> float:
 
 def _average_price(deals: List[Any]) -> Optional[float]:
     volume = sum(deal.volume for deal in deals)
-    return round(sum(deal.price * deal.volume for deal in deals) / volume, 8) if volume else None
+    return round_significant(sum(deal.price * deal.volume for deal in deals) / volume, 10) if volume else None
 
 
 class AccountNews:
@@ -108,6 +110,7 @@ class AccountNews:
         self._filled: Dict[int, float] = {}
         self._positions: Dict[tuple, Any] = {}
         self._largest: Dict[tuple, float] = {}
+        self._opened_volume: Dict[tuple, float] = {}
         self._exits: Dict[tuple, List[Any]] = {}
         self._told: Dict[tuple, int] = {}
         self._closed: set = set()
@@ -217,7 +220,7 @@ class AccountNews:
         ]
         self._orders.update((row.ticket, row) for row in (*past_orders, *orders))
         events = [self._order_event("order_created", row, _moment(row, "time_setup")) for row in created]
-        events += self._fill_events(deals)
+        events += self._fill_events(deals, orders)
         for row in past_orders:
             state = self._final_state(row)
             if state not in (None, "filled"):
@@ -226,15 +229,16 @@ class AccountNews:
 
     def _final_state(self, row: Any) -> Optional[str]:
         """Name the state in which an order has ended. MetaTrader writes CANCELED, others CANCELLED."""
+        if not _moment(row, "time_done"):
+            return None  # An open order can be partly filled, too.
         for name, state in _FINAL_STATES.items():
             name = f"ORDER_STATE_{name}"
             if row.state in (name, getattr(self._gateway, name, name)):
                 return state
         return None
 
-    def _fill_events(self, deals: List[Any]) -> List[Event]:
+    def _fill_events(self, deals: List[Any], orders: List[Any]) -> List[Event]:
         """Tell which orders are filled completely. A pending order can also close or turn a position."""
-        completed: Dict[int, None] = {}
         for deal in deals:
             # A stop loss closes a position with a market order of its own, and nobody waits for that one.
             order = self._orders.get(deal.order)
@@ -242,18 +246,19 @@ class AccountNews:
             if is_awaited or deal_entry_action(deal.entry) == "open":
                 self._fills.setdefault(deal.order, []).append(deal)
                 self._filled[deal.order] = _volume(self._filled.get(deal.order, 0.0) + deal.volume)
-                completed[deal.order] = None
-        events = []
-        for ticket in completed:
-            order, fills = self._orders.get(ticket), self._fills[ticket]
-            if order is not None and self._filled[ticket] < order.volume_initial:
+        events, still_open = [], {row.ticket for row in orders}
+        for ticket, fills in list(self._fills.items()):
+            order = self._orders.get(ticket)
+            if order is not None and (ticket in still_open or self._filled[ticket] < order.volume_initial):
                 continue  # The rest is still to come.
+            del self._fills[ticket]
             last = fills[-1]
             events.append(Event(
                 "order_filled", last.symbol, _moment(last, "time"), side=side_of(last), magic=last.magic, order=ticket,
                 positions=frozenset({last.position_id}), facts={
                     "order_ticket": ticket, "deal_ticket": last.ticket, "position_ticket": last.position_id,
-                    "side": side_of(last), "volume": self._filled[ticket], "price": _average_price(fills),
+                    "side": side_of(last), "volume": self._filled[ticket] if order is None else order.volume_initial,
+                    "price": _average_price(fills),
                 },
             ))
         return events
@@ -282,7 +287,11 @@ class AccountNews:
         found = {self._identity(row): row for row in positions}
         events = []
         for deal in deals:
-            if deal_entry_action(deal.entry) in ("close", "close_by", "reverse"):
+            action = deal_entry_action(deal.entry)
+            if action == "open":
+                identity = (deal.position_id, side_of(deal))
+                self._opened_volume[identity] = self._opened_volume.get(identity, 0.0) + deal.volume
+            elif action:
                 # A sell closes a buy position.
                 identity = (deal.position_id, {"buy": "sell", "sell": "buy"}[side_of(deal)])
                 self._exits.setdefault(identity, []).append(deal)
@@ -311,10 +320,11 @@ class AccountNews:
         """Compare a position with the last look: is a part of it gone, or all of it?"""
         before, exits = self._positions.get(identity), self._exits.get(identity, [])
         if before is None:
-            if identity in self._closed:
-                return []
+            closed = _volume(sum(deal.volume for deal in exits))
+            if identity in self._closed or closed < _volume(self._opened_volume.get(identity, 0.0)):
+                return []  # It is known already, or the list of positions does not show yet what is left.
             self._closed.add(identity)  # It was opened and closed between two looks.
-            return [self._exit("position_closed", identity, exits, _volume(sum(deal.volume for deal in exits)))]
+            return [self._exit("position_closed", identity, exits, closed)]
         volume = row.volume if row is not None else 0.0
         self._largest[identity] = max(volume, before.volume, self._largest.get(identity, 0.0))
         if volume >= before.volume:
