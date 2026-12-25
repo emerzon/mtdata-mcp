@@ -202,12 +202,6 @@ class Broker(Refusals):
             margin_so_so=50.0, **self._figures(self._margin()),
         )
 
-    def _figures(self, margin: float) -> dict[str, float]:
-        return {
-            "balance": self.equity, "equity": self.equity, "profit": 0.0, "margin": margin,
-            "margin_free": self.equity - margin, "margin_level": self.equity / margin * 100 if margin else 0.0,
-        }
-
     def _info(self, name):
         info = super()._info(name)
         info.spread = round((info.ask - info.bid) / info.point)
@@ -237,24 +231,8 @@ class Broker(Refusals):
         profit = self.order_calc_profit(row.type, row.symbol, row.volume, row.price_open, price)
         return row._replace(price_current=price, profit=round(profit, 2))
 
-    def order_calc_margin(self, action, name, volume, price):
-        if action not in (BUY, SELL):  # Like the package, which knows no margin of pending orders.
-            return None
-        return volume * self.symbols[name].trade_contract_size * price / self.leverage
-
     def order_calc_profit(self, action, name, volume, opened, closed):
         return calculated_profit(action, volume, opened, closed, self.symbols[name].trade_contract_size)
-
-    def order_check(self, request):
-        """What the terminal expects of a request, without sending it. It does not know that a market is closed."""
-        code, trades = self._refusal(request, at_server=False), []
-        if request["action"] == self.TRADE_ACTION_DEAL:
-            name, side = request["symbol"], request["type"]
-            trades.append((name, side, request["volume"], self._market(name)[side == BUY]))
-        figures = self._figures(self._margin(*trades))
-        if code:
-            figures = dict.fromkeys(figures, 0.0)
-        return SimpleNamespace(retcode=code, comment=TEXTS.get(code, ""), **figures)
 
     def order_send(self, request):
         if self.before_send:

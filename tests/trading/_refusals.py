@@ -1,4 +1,4 @@
-"""What the made-up broker refuses, with the codes and texts of MetaTrader.
+"""What the made-up broker refuses, with the codes and texts of MetaTrader, and what margin it asks for.
 
 The terminal judges a request first, and the server again when it gets there. Both look at tickets, volumes, prices,
 levels and the margin. Only the server knows what it is just carrying out, whether the market is open, and which ends of
@@ -8,6 +8,7 @@ orders it takes.
 from __future__ import annotations
 
 from collections import defaultdict
+from types import SimpleNamespace
 from typing import Any
 
 from tests._terminal import DAY, Terminal
@@ -141,6 +142,23 @@ class Refusals(Terminal):
             raw = {1: self.raw(self.now) // DAY * DAY, 2: raw // 60 * 60, 3: raw // DAY * DAY}.get(kind, 0)
         return raw and raw - self.offset(raw - self.offset(self.now))
 
+    def order_check(self, request):
+        """What the terminal expects of a request, without sending it. It does not know that a market is closed."""
+        code, trades = self._refusal(request, at_server=False), []
+        if request["action"] == self.TRADE_ACTION_DEAL:
+            name, side = request["symbol"], request["type"]
+            trades.append((name, side, request["volume"], self._market(name)[side == BUY]))
+        figures = self._figures(self._margin(*trades))
+        if code:
+            figures = dict.fromkeys(figures, 0.0)
+        return SimpleNamespace(retcode=code, comment=TEXTS.get(code, ""), **figures)
+
+    def _figures(self, margin: float) -> dict[str, float]:
+        return {
+            "balance": self.equity, "equity": self.equity, "profit": 0.0, "margin": margin,
+            "margin_free": self.equity - margin, "margin_level": self.equity / margin * 100 if margin else 0.0,
+        }
+
     def _margin(self, *trades: tuple[str, int, float, float]) -> float:
         """What the positions need, and new ``trades`` with them. What covers an opposite trade in the symbol is free."""
         legs: dict[str, list] = defaultdict(lambda: [[0.0, 0.0], [0.0, 0.0]])  # lots and margin of both sides
@@ -153,3 +171,8 @@ class Refusals(Terminal):
             (covered, _free), (lots, margin) = sorted(sides)
             need += margin * (lots - covered) / lots if lots else 0.0
         return round(need, self.currency_digits)
+
+    def order_calc_margin(self, action, name, volume, price):
+        if action not in (BUY, SELL):  # Like the package, which knows no margin of pending orders.
+            return None
+        return volume * self.symbols[name].trade_contract_size * price / self.leverage
