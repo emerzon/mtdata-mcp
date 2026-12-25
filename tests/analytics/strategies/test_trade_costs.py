@@ -128,6 +128,7 @@ def _epoch(text):
     ("2024-01-01T00:00", "2024-01-15T00:00", 3, 14),
     ("2024-01-01T00:00", "2024-01-15T00:00", 5, 14),
     ("2024-01-05T10:00", "2024-01-08T10:00", 7, 3),  # crypto pays every night
+    ("2024-01-05T10:00", "2024-01-09T10:00", 0, 5),  # a triple night on the weekend, which is free otherwise
     ("2024-01-02T10:00", "2024-01-02T10:00", 3, 0),
 ])
 def test_nights_are_counted_the_way_the_broker_charges_them(entry, leave, triple_day, nights):

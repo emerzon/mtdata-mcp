@@ -417,18 +417,14 @@ def nights_held(entries: np.ndarray, exits: np.ndarray, triple_day: Optional[flo
     """
     if not len(entries):
         return np.zeros(0)
-    charged = np.array([0, 1, 1, 1, 1, 1, 0])
-    if triple_day is not None and 0 <= triple_day <= 6:
-        charged[int(triple_day)] = 3
-    else:
-        charged[:] = 1
-    before_day = np.concatenate(([0], np.cumsum(charged)))
     zone = _broker_calendar_timezone(datetime.fromtimestamp(float(exits[-1]), tz=timezone.utc))
-
-    def charged_until(epochs: np.ndarray) -> np.ndarray:
-        local = pd.DatetimeIndex(pd.to_datetime(epochs, unit="s", utc=True)).tz_convert(zone).tz_localize(None)
-        # 1970-01-01 was a Thursday, the fourth day after a Sunday.
-        weeks, day = np.divmod((local.normalize() - pd.Timestamp(0)).days.to_numpy() + 4, 7)
-        return weeks * before_day[-1] + before_day[day]
-
-    return (charged_until(exits) - charged_until(entries)).astype(float)
+    first, last = (
+        pd.to_datetime(epochs, unit="s", utc=True).tz_convert(zone).tz_localize(None).to_numpy().astype("datetime64[D]")
+        for epochs in (entries, exits)
+    )
+    if triple_day is None or not 0 <= triple_day <= 6:
+        return (last - first).astype(float)
+    triple = int(triple_day + 6) % 7  # numpy begins the week on Monday.
+    weekdays = np.busday_count(first, last)
+    triples = np.busday_count(first, last, weekmask=[day == triple for day in range(7)])
+    return (weekdays + triples * (2 if triple < 5 else 3)).astype(float)
