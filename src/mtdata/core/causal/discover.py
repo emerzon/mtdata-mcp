@@ -90,8 +90,8 @@ def _find_links(request: CausalDiscoverRequest, basket: Basket) -> Dict[str, Any
 def causal_discover_signals(request: CausalDiscoverRequest) -> Dict[str, Any]:
     """Find symbols whose past moves help to predict another one, beyond that one's own past (Granger's test).
 
-    One symbol alone is compared with its whole MT5 group. The short answer lists only links that chance hardly
-    explains, given all tested pairs and lags. They are no proof of a cause.
+    One symbol alone stands for its whole MT5 group. The short answer lists only links that chance hardly explains,
+    given all tested pairs and lags. They are no proof of a cause.
 
     lag says how many past moves of the cause were tested together. detail=full lists every tested direction.
     """

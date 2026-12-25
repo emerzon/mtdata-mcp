@@ -1001,7 +1001,7 @@ mtdata-cli cointegration_test --group "Forex\\Majors" --json
 # Whose past moves help to predict another symbol?
 mtdata-cli causal_discover_signals "EURUSD,GBPUSD,USDJPY" --timeframe M5 --window-bars 5000 --json
 
-# One symbol alone is compared with the visible symbols of its group
+# One symbol alone stands for all visible symbols of its group
 mtdata-cli causal_discover_signals EURUSD --json
 ```
 

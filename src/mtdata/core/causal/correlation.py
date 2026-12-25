@@ -79,9 +79,9 @@ def _correlate(request: CorrelationMatrixRequest, basket: Basket) -> Dict[str, A
 def correlation_matrix(request: CorrelationMatrixRequest) -> Dict[str, Any]:
     """Show how closely every two symbols move together in the same bar, the strongest pairs first.
 
-    One symbol alone is compared with its whole MT5 group. Each correlation comes with an interval for the true one,
-    which allows for changing volatility and for the number of pairs. Correlations change over time, and do not tell who
-    moves first.
+    One symbol alone stands for its whole MT5 group. Each correlation comes with an interval for the true one, which
+    allows for changing volatility and for the number of pairs. Correlations change over time, and do not tell who moves
+    first.
 
     By default, the moves of the last 500 hourly bars are compared that all pairs share. Moves over nights and weekends
     count, because whoever holds a position through them bears their risk. detail=full adds the period of each pair and

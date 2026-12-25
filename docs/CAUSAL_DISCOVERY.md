@@ -25,7 +25,7 @@ Start with the first one. The others mostly answer that they found nothing, and 
 # Which of these move together?
 mtdata-cli correlation_matrix "EURUSD,GBPUSD,USDJPY" --json
 
-# Compare EURUSD with all visible symbols of its group
+# Every two visible symbols of the group that EURUSD belongs to
 mtdata-cli correlation_matrix EURUSD --json
 ```
 
@@ -80,7 +80,8 @@ fewest common bars has its 500. The others then have more `samples`, but every r
 - Two symbols are compared only at times when both have a bar. A warning names symbols that trade while others rest.
 - `--start` and `--end` choose a period. If it has more bars than `--window-bars`, only the last ones are used, and a
   warning says from when on.
-- If MetaTrader has fewer bars than you asked for, a warning names the pairs.
+- If MetaTrader has fewer common bars of a pair, for example because a stock was listed lately, all of them count, and
+  a warning names the pair.
 
 **Stocks jump in the morning.** For TSLA and the US500, 71 of 500 hourly moves went over a night or a weekend, and they
 held 81% of the movement of TSLA. In such cases you get two numbers:
@@ -220,8 +221,9 @@ spread by the `spread_formula` of `cointegration_test`.
   others are compared, and a warning names the missing one with the reason.
 - Pairs that cannot be compared are named in a warning, for example because they share too few bars, or because one
   price did not move.
-- One call compares up to 2,000 pairs, which 63 symbols have, and loads up to 1,000,000 bars. `cointegration_test` takes
-  longest: less than 10 seconds for 28 symbols with 500 bars, but about 2 minutes with 5,000.
+- One call compares up to 2,000 pairs, which 63 symbols have, and up to 1,000,000 bars, which are 28 symbols with a
+  `--window-bars` of 35,000. `cointegration_test` takes longest: less than 10 seconds for 28 symbols with 500 bars, but
+  about 2 minutes with 5,000.
 
 ## See also
 
