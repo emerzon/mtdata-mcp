@@ -16,6 +16,7 @@ Implementation is split by engine:
 - ``cycles``, ``bar_outliers``, ``volatility_cones`` — the statistics of the diagnostic tools
 - ``barrier_labels`` — what came first after each past bar, the target or the stop
 - ``market_state`` — how volatile a market is now, and whether its price goes somewhere
+- ``volatility_changes`` — when the volatility of a market changed
 
 ``engines`` re-exports the public functions and the helpers tests import.
 """
