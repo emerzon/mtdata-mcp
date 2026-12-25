@@ -72,7 +72,7 @@ This is not an order.
 | Denoise | Smooth the line so structure is easier to see. This changes the *display*, not your broker history. |
 | Forecast | Side panel for price forecast, volatility (“how far might it move?”), and a rolling backtest. |
 | Idea | Puts a trade into numbers: stop, target, size, costs, and what speaks against it. Draws the levels on the chart. Cannot place an order. [More](TRADE_IDEAS.md) |
-| Watch | Persistent watchlist with quote, spread, and change. If a symbol has no data, its row says why. Above it stand your equity, your open positions, and two headlines and the next economic release for the symbol on the chart. Click a row to load the chart; Compose opens a trade idea. |
+| Watch | Your own list of symbols, each with its price, its change since yesterday's close (“today”), and its spread. While a market is closed, you see the last close and the change of the last trading day. If a symbol has no data, its row says why. Above it stand your equity, your open positions, and two headlines and the next economic release for the symbol on the chart. Click a row to load the chart; Compose opens a trade idea. |
 | Tools | Search-and-run form for the full tool list (news, reports, orders, …). |
 | Auth | Paste the server's `WEBAPI_AUTH_TOKEN`. It is required for mutation-capable Tools calls, including dry-run previews. It stays in this tab’s memory and clears on reload. |
 

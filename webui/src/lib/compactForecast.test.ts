@@ -6,7 +6,6 @@ import {
   computeAnchorForecastMetrics,
   directionEvidence,
   forecastResultFeedback,
-  formatSignedPercent,
   mapCompactForecastToSeries,
   rowIntervalBounds,
 } from './compactForecast'
@@ -191,13 +190,5 @@ describe('backtest table', () => {
     expect(accuracy(0.55, 0.8)).toBe('good')
     expect(accuracy(0.2, 0.45)).toBe('bad')
     expect(directionEvidence(row())).toBe('unclear')
-  })
-
-  it('shows signs, so that worse and better cannot be mixed up', () => {
-    expect(formatSignedPercent(3.47, 1)).toBe('+3.5%')
-    expect(formatSignedPercent(-0.0405, 3)).toBe('-0.041%')
-    expect(formatSignedPercent(0, 1)).toBe('0.0%')
-    expect(formatSignedPercent(null, 1)).toBe('-')
-    expect(formatSignedPercent(undefined, 1)).toBe('-')
   })
 })

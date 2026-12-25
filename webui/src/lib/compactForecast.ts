@@ -3,6 +3,7 @@
  * Focused screens always receive the backend compact payload.
  */
 
+import { formatSignedPercent, inWords } from './format'
 import { toUtcSec } from './time'
 import type {
   AnchorMetrics,
@@ -108,10 +109,6 @@ export function outputWarningMessage(warning: OutputWarningLike): string {
   return typeof warning === 'string' ? warning : warning.message || warning.code || ''
 }
 
-function humanizeStatus(value: string): string {
-  return value.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim()
-}
-
 export type ResultFeedback = {
   tone: 'success' | 'warning' | 'error'
   summary: string
@@ -129,7 +126,7 @@ export function forecastResultFeedback(result: ForecastPayload): ResultFeedback 
   ]
   const details = [
     ...(result.warnings ?? []).map(outputWarningMessage),
-    ...(result.trust_blockers ?? []).map((blocker) => `Caution: ${humanizeStatus(blocker)}`),
+    ...(result.trust_blockers ?? []).map((blocker) => `Caution: ${inWords(blocker)}`),
   ]
   const uniqueDetails = [...new Set(details.filter(Boolean))]
   return {
@@ -147,18 +144,13 @@ export function backtestResultFeedback(result: BacktestResult): ResultFeedback {
   const convincing = status === 'complete' && !warnings.length && recommendation?.beats_benchmark === true
   return {
     tone: status === 'failed' ? 'error' : convincing ? 'success' : 'warning',
-    summary: recommendation?.explanation ?? `Backtest: ${humanizeStatus(status)}`,
+    summary: recommendation?.explanation ?? `Backtest: ${inWords(status)}`,
     details: [...new Set(warnings.filter(Boolean))],
   }
 }
 
 export function backtestVerdict(row: BacktestMethodRow): string | null {
-  return row.verdict ? humanizeStatus(row.verdict) : null
-}
-
-export function formatSignedPercent(value: number | null | undefined, digits: number): string {
-  if (value == null) return '-'
-  return `${value > 0 ? '+' : ''}${value.toFixed(digits)}%`
+  return row.verdict ? inWords(row.verdict) : null
 }
 
 export type Evidence = 'good' | 'bad' | 'unclear'

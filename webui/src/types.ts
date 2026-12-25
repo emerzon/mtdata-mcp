@@ -500,9 +500,13 @@ export type RadarRow = {
   spread_pct?: number
   spread_quality?: string
   quote_usable_for_live_trading?: boolean
+  /** Why the quote counts or not. It stands beside the rows if it is the same in all of them. */
+  quote_freshness_reason?: string
   quote_not_live_ready?: boolean
   data_stale?: boolean
+  /** Change over the last complete bar. */
   price_change_pct?: number
+  /** Change from the last complete close to the current bid. */
   live_price_change_pct?: number
   rsi?: number
   tick_volume?: number
@@ -513,6 +517,7 @@ export type RadarResponse = {
   timeframe?: string
   rank_by?: string
   rows?: RadarRow[]
+  quote_freshness_reason?: string
   /** The names of the broker for symbols that were asked for in another spelling. */
   symbol_aliases?: Record<string, string>
   missing_symbols?: string[]

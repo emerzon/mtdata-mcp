@@ -6,7 +6,6 @@ import {
   backtestResultFeedback,
   backtestVerdict,
   directionEvidence,
-  formatSignedPercent,
   type Evidence,
 } from '../lib/compactForecast'
 import {
@@ -18,6 +17,7 @@ import {
   withMethodText,
   withText,
 } from '../lib/forecastContracts'
+import { formatSignedPercent } from '../lib/format'
 import { createToolRunGate } from '../lib/toolRunState'
 import { readValues } from '../lib/typedText'
 import { DenoiseModal } from './DenoiseModal'

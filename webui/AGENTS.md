@@ -26,6 +26,7 @@ React + Vite + Tailwind single-page app for chart visualization and forecast int
 | `src/components/LiveRunNotice.tsx` | What became of the last live order, until the user has seen it |
 | `src/components/ModelsBrowser.tsx` | Discoverable `GET /models` list |
 | `src/components/OHLCChart.tsx` | lightweight-charts candlestick surface |
+| `src/components/fields.tsx` | Labelled fields for all forms: numbers as typed, and one field per parameter of a catalog |
 | `src/components/OverlayControls.tsx` | Pivot method + S/R lookback and related params |
 | **Features** | |
 | `src/features/chart-workspace/useChartWorkspace.ts` | Workspace state: history, live, overlays, errors |
@@ -42,7 +43,10 @@ React + Vite + Tailwind single-page app for chart visualization and forecast int
 | `src/lib/workspaceStatus.ts` | Chart surface status resolution |
 | `src/lib/connectionStatus.ts` | `/ready` chip resolution |
 | `src/lib/compactForecast.ts` / `forecastContracts.ts` | Compact result adapters, disclosures, and method-scoped request contracts |
-| `src/lib/overlayParams.ts` | Pivot / S/R query builders and clamps |
+| `src/lib/overlayParams.ts` | Pivot methods, and which support/resistance settings a user may enter |
+| `src/lib/typedText.ts` | Reads what was typed into a field, and says what is wrong with it. Fields keep the text |
+| `src/lib/format.ts` / `decimals.ts` | Percent, money and code words in one form everywhere; decimals of prices and indicators |
+| `src/lib/radarDisplay.ts` | What a row of the watchlist shows |
 | `src/lib/indicatorSpec.ts` | Chart indicator presets, history query, overlay mapping |
 | `src/lib/layout.ts` | Breakpoints + panel placement class helpers |
 | `src/lib/toolCatalog.ts` | Catalog filter, param form defaults, invoke shaping, result format |

@@ -1,46 +1,57 @@
-import type { NewsRow, RadarResponse, RadarRow } from '../types'
-import { normalizeSymbol } from './watchlist'
+import type { NewsRow, OutputWarningLike, RadarResponse, RadarRow } from '../types'
+import { outputWarningMessage } from './compactForecast'
+import { priceDecimals } from './decimals'
+import { inWords } from './format'
 
-export function radarDisplayPrice(
-  row?: Pick<RadarRow, 'mid' | 'last' | 'bar_close'> | null,
-): number | undefined {
-  return row?.mid ?? row?.last ?? row?.bar_close
+/** The broker writes some names in another way than the user, and answers with its own. */
+export function radarRow(radar: RadarResponse | undefined, name: string): RadarRow | undefined {
+  const symbol = radar?.symbol_aliases?.[name] ?? name
+  return radar?.rows?.find((row) => row.symbol === symbol)
 }
 
-/** Without a quote, the price is the close of the last complete bar, which can be hours or days old. */
-export function radarPriceIsOld(row?: Pick<RadarRow, 'mid' | 'last' | 'bar_close'> | null): boolean {
-  return row?.bar_close != null && row.mid == null && row.last == null
+/** Why a symbol has no row. */
+export function radarFailure(radar: RadarResponse | undefined, name: string): string | undefined {
+  if (radar?.missing_symbols?.includes(name)) return 'The broker does not have this symbol.'
+  const symbol = radar?.symbol_aliases?.[name] ?? name
+  const group = radar?.failed_symbols?.find(({ symbols }) => symbols.includes(symbol))
+  return group?.reason ?? (radar?.unavailable_symbols?.includes(name) ? 'no data' : undefined)
 }
 
-/** The watchlist has capital letters only, but the server answers in the spelling of the broker, such as SpotCrude. */
-function byWatchlistName<T>(entries: [string, T][], aliases: Record<string, string> = {}): Map<string, T> {
-  const found = new Map(entries.map(([name, value]) => [normalizeSymbol(name), value]))
-  for (const [asked, name] of Object.entries(aliases)) {
-    const value = found.get(normalizeSymbol(name))
-    if (value !== undefined) found.set(normalizeSymbol(asked), value)
+export type RadarQuote = {
+  price?: string
+  /** What is special about the price: it is old, or nobody can trade at it. */
+  note?: string
+  change?: number
+  /** What the change covers. */
+  period: 'today' | 'last day'
+  spread?: string
+}
+
+/** The price now and its change since the close of yesterday. Without a usable quote, those of the last trading day. */
+export function radarQuote(row: RadarRow, radar?: RadarResponse): RadarQuote {
+  const live = row.quote_usable_for_live_trading === true
+  const price = live ? row.mid ?? row.last ?? row.bar_close : row.bar_close ?? row.mid
+  const decimals = priceDecimals(undefined, [row.bid, row.ask, row.bar_close].filter((value) => value !== undefined))
+  const reason = row.quote_freshness_reason ?? radar?.quote_freshness_reason
+  const spread = row.spread_pips != null
+    ? `${row.spread_pips} pips`
+    : row.spread_pct != null ? `${Number(row.spread_pct.toPrecision(2))}%` : undefined
+  return {
+    price: price?.toFixed(decimals),
+    note: live ? undefined : reason === 'market_closed' || !reason ? 'last close' : `last close, ${inWords(reason)}`,
+    change: live ? row.live_price_change_pct : row.price_change_pct,
+    period: live ? 'today' : 'last day',
+    spread,
   }
-  return found
 }
 
-export function radarRowsByName(radar?: RadarResponse): Map<string, RadarRow> {
-  return byWatchlistName((radar?.rows ?? []).map((row) => [row.symbol, row]), radar?.symbol_aliases)
-}
+/** What the rows say themselves needs no message of its own. */
+const SAID_IN_ROWS = ['symbols_not_found', 'market_closed']
 
-/** Why symbols that the broker has are without a row. */
-export function radarFailuresByName(radar?: RadarResponse): Map<string, string> {
-  return byWatchlistName([
-    ...(radar?.unavailable_symbols ?? []).map((name): [string, string] => [name, 'no data']),
-    ...(radar?.failed_symbols ?? []).flatMap(({ reason, symbols }) => symbols.map((name): [string, string] => [name, reason])),
-  ], radar?.symbol_aliases)
-}
-
-export function radarQuoteUnusable(
-  row?: Pick<RadarRow, 'quote_not_live_ready' | 'quote_usable_for_live_trading'> | null,
-): boolean {
-  return (
-    row?.quote_not_live_ready === true
-    || row?.quote_usable_for_live_trading === false
-  )
+export function radarWarnings(warnings: OutputWarningLike[] = []): string[] {
+  return warnings
+    .filter((warning) => typeof warning === 'string' || !SAID_IN_ROWS.includes(warning.code ?? ''))
+    .map(outputWarningMessage)
 }
 
 /** The two headlines at the top and the next release, which can stand far below them. */
@@ -60,12 +71,4 @@ export function newsAge(row: NewsRow, now = Date.now()): string | undefined {
   if (Math.abs(minutes) < 60) return relativeTime.format(minutes, 'minute')
   if (Math.abs(minutes) < 24 * 60) return relativeTime.format(Math.trunc(minutes / 60), 'hour')
   return relativeTime.format(Math.trunc(minutes / (24 * 60)), 'day')
-}
-
-export function radarMissingSymbolSet(symbols: string[] | null | undefined): Set<string> {
-  return new Set(
-    (symbols ?? [])
-      .map(normalizeSymbol)
-      .filter(Boolean)
-  )
 }

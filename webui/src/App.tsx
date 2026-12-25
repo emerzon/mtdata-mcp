@@ -176,7 +176,6 @@ export default function App() {
           open={activePanel === 'radar'}
           onClose={() => setActivePanel(null)}
           symbol={workspace.symbol}
-          timeframe={workspace.timeframe}
           onSelectSymbol={workspace.handleSymbolChange}
           onComposeIdea={(name) => {
             workspace.handleSymbolChange(name)

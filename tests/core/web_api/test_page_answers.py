@@ -13,6 +13,7 @@ import pytest
 
 from mtdata.bootstrap.runtime import WebApiRuntimeSettings
 from mtdata.core import web_api
+from tests._terminal import utc
 from tests.trading._broker import LOST, Broker
 from tests.trading.ideas._market import add_bars
 
@@ -20,6 +21,7 @@ from ._broker import local_client
 
 ANSWERS = Path(__file__).parents[3] / "webui" / "src" / "test" / "answers.json"
 ORDER = {"symbol": "EURUSD", "volume": 0.1, "order_type": "BUY", "stop_loss": 1.09, "take_profit": 1.12}
+CHART = {"symbol": "EURUSD", "timeframe": "H1", "timestamp_format": "epoch"}
 # Minutes, hours and days, with moves that fit to each other.
 BARS = {1: (6_000, 0.00012), 16385: (2_200, 0.001), 16388: (1_200, 0.002), 16408: (400, 0.004)}
 
@@ -60,14 +62,18 @@ def ask(monkeypatch):
     return _ask
 
 
-def _open_market(broker: Broker, ask: Any) -> dict[str, Any]:
+def _with_bars(broker: Broker) -> Broker:
     for timeframe, (count, move) in BARS.items():
         add_bars(broker, timeframe=timeframe, count=count, move=move)
-    chart = {"symbol": "EURUSD", "timeframe": "H1", "timestamp_format": "epoch"}
+    return broker
+
+
+def _open_market(broker: Broker, ask: Any) -> dict[str, Any]:
+    _with_bars(broker)
     methods = ask("methods")
     return {
-        "history": ask("history", limit=120, include_incomplete=False, **chart),
-        "history_live": ask("history", limit=2, include_incomplete=True, **chart),
+        "history": ask("history", limit=120, include_incomplete=False, **CHART),
+        "history_live": ask("history", limit=2, include_incomplete=True, **CHART),
         "tick": ask("tick", symbol="EURUSD"),
         "pivots": ask("pivots", symbol="EURUSD", timeframe="D1"),
         "support_resistance": ask("support-resistance", symbol="EURUSD", timeframe="H1"),
@@ -84,6 +90,19 @@ def _open_market(broker: Broker, ask: Any) -> dict[str, Any]:
         "trade_place": ask("tools/trade_place"),
         "invalid": ask("forecast/price", body={"symbol": "EURUSD", "horizon": 501}, status=422),
         "ready": ask("ready"),
+    }
+
+
+def _closed_market(ask: Any, monkeypatch: Any) -> dict[str, Any]:
+    """Sunday noon. The last quote came on Friday evening."""
+    friday = "2026-12-18 21:59:59"
+    broker = _with_bars(Broker(friday).add(last_quote=friday))
+    broker.now = utc("2026-12-20 12:00")
+    broker.install(monkeypatch)
+    return {
+        "history_closed": ask("history", limit=120, include_incomplete=False, **CHART),
+        "tick_closed": ask("tick", symbol="EURUSD"),
+        "radar_closed": ask("radar", symbols="EURUSD", timeframe="D1"),
     }
 
 
@@ -110,6 +129,7 @@ def test_the_page_is_tested_with_the_answers_that_it_gets(monkeypatch, ask):
     answers = {**_open_market(broker, ask), **_orders(broker, ask)}
     broker.connected = False
     answers["not_ready"] = ask("ready", status=503)
+    answers |= _closed_market(ask, monkeypatch)
     recorded = json.loads(ANSWERS.read_text(encoding="utf-8")) if ANSWERS.exists() else {}
     changed = [name for name in {**answers, **recorded} if outline(answers.get(name)) != outline(recorded.get(name))]
     if changed:

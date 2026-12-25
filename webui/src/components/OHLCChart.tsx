@@ -11,7 +11,7 @@ import {
 } from 'lightweight-charts'
 import { useEffect, useRef, useState } from 'react'
 import { decimalsForSize, priceFormat } from '../lib/decimals'
-import { formatSignedPercent } from '../lib/compactForecast'
+import { formatSignedPercent } from '../lib/format'
 import { epochFormatter } from '../lib/time'
 import type { HistoryBar, ChartOverlay, PriceLineSpec } from '../types'
 
