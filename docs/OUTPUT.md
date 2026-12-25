@@ -54,8 +54,11 @@ sections in their domain-specific fields (`missing_symbols` on scan and radar).
 Where `allow_partial` is exposed on explicit market lists, it keeps usable
 results by default and is documented as permissive; set it to false when
 automation requires `success: false` and a nonzero CLI exit for any omission.
-Correlation and similar statistical tools stay fail-closed. If every requested
-item fails, `success` is false regardless of `allow_partial`.
+Correlation and similar statistical tools stay fail-closed: a symbol without
+usable bars fails the call unless you set it to true. Pairs that cannot be
+compared, for example because one price did not move, are only left out. `warnings`
+names what is missing, and `data_quality` counts it. If every requested item
+fails, `success` is false regardless of `allow_partial`.
 
 ### Data provenance
 
