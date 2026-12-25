@@ -264,7 +264,7 @@ Optional pre-trade controls that can block `trade_place` and risk-increasing pen
 | `MTDATA_TRADE_SAFETY_REQUIRE_STOP_LOSS` | `false` | Require a stop-loss for guarded orders. Recommended when wallet-risk caps are enabled. |
 | `MTDATA_TRADE_SAFETY_MAX_DEVIATION` | — | Maximum allowed MT5 deviation/slippage value in points. Orders without `--deviation` ask for no more than this. |
 | `MTDATA_TRADE_SAFETY_REDUCE_ONLY` | `false` | Only allow orders that make a position smaller. Pending orders count together with those that wait already. |
-| `MTDATA_TRADE_MIN_MARGIN_LEVEL_PCT` | — | Block an order if the margin level would be below this percentage once it is filled. A pending order counts with the margin that it will need. Changes of open positions are compared with the present level. |
+| `MTDATA_TRADE_MIN_MARGIN_LEVEL_PCT` | — | Block an order if the margin level would be below this percentage once it is filled. A pending order counts with the margin that it will need, but each one alone: several waiting orders can go below the limit together. Changes of open positions are compared with the present level. |
 | `MTDATA_TRADE_MAX_FLOATING_LOSS` | — | Block orders when current unrealized account loss exceeds this amount. |
 | `MTDATA_TRADE_MAX_TOTAL_EXPOSURE_LOTS` | — | Block orders when aggregate open exposure plus the new order would exceed this lot cap. |
 | `MTDATA_TRADE_MAX_RISK_PCT_OF_EQUITY` | — | Block orders when quantified portfolio risk after the new trade would exceed this percent of account equity. |
