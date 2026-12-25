@@ -158,18 +158,26 @@ Over HTTP, the header `Idempotency-Key` does the same as `--idempotency-key`
 have the answer, you cannot know whether the order went out. Send the same
 request with the same `--idempotency-key` again:
 
-- If the broker accepted the first request, or may have, nothing is sent. You get
-  the first result again, with `duplicate=true` and `sent_by_this_call=false`.
+- If the broker accepted the first request, nothing is sent. The answer has
+  `duplicate=true` and `order_sent=false`, and `message` says what the first request
+  did and how things are now: that the position is open with its stop, for example, or
+  that it was closed in the meantime. `--detail full` adds the first answer itself, in
+  `original_outcome`.
+- If the first answer got lost, or mtdata was interrupted, for example with Ctrl-C,
+  nothing is sent either. mtdata looks for the order on your account, by its comment
+  and magic number, and tells you what it finds. If there is no such order, the answer
+  is `order_send_ambiguous`, or `idempotency_request_in_progress` if the first call may
+  still be running, with the time of the first request. Then look yourself. If the order
+  was not carried out, send it with a new key.
 - If the broker clearly refused it, or nothing had been sent, the order is sent now.
-- If another order was sent under this key, the answer has
+- If another request was sent under this key, the answer has
   `error_code=idempotency_key_conflict`, names what differs, and says what became
-  of the first order. Take a new key only if you want both.
+  of the first order. Take a new key only if you want both. The close of a position
+  needs another key than its order.
 
 A key belongs to one account, so a rehearsal on a demo account does not get in the
-way of the real order. Keys are stored in `MTDATA_TRADE_IDEMPOTENCY_DB`. If mtdata
-is interrupted after an order may have left, for example with Ctrl-C, a retry
-answers `idempotency_request_in_progress`. Look at your positions and orders then,
-and use a new key only if the order was not carried out.
+way of the real order. Keys are stored in `MTDATA_TRADE_IDEMPOTENCY_DB`. Do not remove
+this file: it is what keeps orders from being sent twice.
 
 **If you press stop in a chat.** An assistant can give up on a call while mtdata
 still waits for MetaTrader. An order, change or close that was not sent yet then

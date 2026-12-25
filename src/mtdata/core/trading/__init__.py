@@ -21,6 +21,7 @@ from .ideas import trade_idea_compose
 from .orders import (
     _place_market_order,
     _place_pending_order,
+    find_order,
     plan_order,
 )
 from .positions import trade_get_open, trade_get_pending
@@ -72,6 +73,7 @@ def trade_place(request: TradePlaceRequest) -> dict:
             plan_order=plan_order,
             place_market_order=_place_market_order,
             place_pending_order=_place_pending_order,
+            find_order=find_order,
             close_positions=close_fill,
             gateway=gateway,
             correlation_id=correlation_id,

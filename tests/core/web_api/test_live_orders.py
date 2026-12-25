@@ -151,6 +151,7 @@ def test_a_repeated_key_gets_the_first_answer_again(broker, trade):
     assert response.status_code == 200
     assert response.json()["success"] is False
     again = response.json()["result"]
-    assert again["duplicate"] is True and again["sent_by_this_call"] is False
-    for field in ("error", "error_code", "execution_status", "order"):
+    assert (again["duplicate"], again["sent_by_this_call"], again["order_sent"]) == (True, False, False)
+    assert first["error"] in again["error"] and "execution_status" not in again
+    for field in ("error_code", "order"):
         assert again[field] == first[field], field

@@ -14,6 +14,7 @@ from typing import Any, ContextManager, Dict, Iterator, Optional, Protocol
 from mtdata.bootstrap.env import get_float_env
 
 _DEFAULT_TTL_SECONDS = 86_400.0  # 24 hours
+_BUSY_SECONDS = 10.0  # to wait for another program that is writing
 _DEFAULT_DATABASE_PATH = Path.home() / ".mtdata" / "trade_idempotency.sqlite3"
 
 
@@ -31,6 +32,7 @@ class TradeIdempotencyStoreProtocol(Protocol):
         key: Optional[str],
         *,
         request_signature: Optional[str] = None,
+        mark: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         ...
 
@@ -40,6 +42,7 @@ class TradeIdempotencyStoreProtocol(Protocol):
         outcome: Dict[str, Any],
         *,
         request_signature: Optional[str] = None,
+        for_others: bool = False,
     ) -> None:
         ...
 
@@ -59,12 +62,14 @@ def _build_duplicate_payload(
     in_progress: bool,
     created_at: float,
     original_outcome: Any = None,
+    mark: Optional[str] = None,
 ) -> Dict[str, Any]:
     payload: Dict[str, Any] = {
         "duplicate": True,
         "idempotency_key": key,
         "request_signature": request_signature,
         "created_at": created_at,
+        "mark": mark,
     }
     if in_progress:
         payload["in_progress"] = True
@@ -106,9 +111,8 @@ class SQLiteIdempotencyStore:
 
     @contextmanager
     def _open(self) -> Iterator[sqlite3.Connection]:
-        connection = sqlite3.connect(self.path, timeout=10.0)
+        connection = sqlite3.connect(self.path, timeout=_BUSY_SECONDS)
         connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA busy_timeout = 10000")
         try:
             yield connection
             connection.commit()
@@ -154,12 +158,14 @@ class SQLiteIdempotencyStore:
     @staticmethod
     def _duplicate_payload(row: sqlite3.Row) -> Dict[str, Any]:
         complete = row["status"] == "complete"
+        stored = json.loads(row["outcome_json"] or "{}") or {}  # A key that is only reserved has nothing but its mark.
         return _build_duplicate_payload(
             row["key"],
             row["request_signature"],
             in_progress=not complete,
             created_at=row["created_at"],
-            original_outcome=json.loads(row["outcome_json"]) if complete else None,
+            mark=stored.pop("mark", None),
+            original_outcome=stored if complete else None,
         )
 
     def check(self, key: Optional[str]) -> Optional[Dict[str, Any]]:
@@ -176,7 +182,9 @@ class SQLiteIdempotencyStore:
         key: Optional[str],
         *,
         request_signature: Optional[str] = None,
+        mark: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
+        """Reserve a key, or return what is stored under it. ``mark`` tells the order of this request from all others."""
         if key is None:
             return None
         now = time.time()
@@ -195,8 +203,8 @@ class SQLiteIdempotencyStore:
                     """INSERT INTO trade_idempotency
                        (key, request_signature, outcome_json, status, owner,
                         created_at, updated_at)
-                       VALUES (?, ?, NULL, 'in_progress', ?, ?, ?)""",
-                    (key, request_signature, self._owner, now, now),
+                       VALUES (?, ?, ?, 'in_progress', ?, ?, ?)""",
+                    (key, request_signature, json.dumps({"mark": mark}) if mark else None, self._owner, now, now),
                 )
                 return None
             return self._duplicate_payload(row)
@@ -207,7 +215,9 @@ class SQLiteIdempotencyStore:
         outcome: Dict[str, Any],
         *,
         request_signature: Optional[str] = None,
+        for_others: bool = False,
     ) -> None:
+        """Store the outcome of a request. ``for_others`` also if another process has reserved the key and was interrupted."""
         if key is None:
             return
         encoded = json.dumps(outcome, sort_keys=True, separators=(",", ":"), default=str)
@@ -217,7 +227,8 @@ class SQLiteIdempotencyStore:
             row = connection.execute(
                 "SELECT status, owner FROM trade_idempotency WHERE key = ?", (key,)
             ).fetchone()
-            if row is not None and row["status"] == "in_progress" and row["owner"] != self._owner:
+            reserved = row is not None and row["status"] == "in_progress"
+            if reserved and row["owner"] != self._owner and not for_others:
                 return
             connection.execute(
                 """INSERT INTO trade_idempotency

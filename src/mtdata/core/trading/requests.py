@@ -30,8 +30,8 @@ MAGIC_NUMBER_DESCRIPTION = (
 )
 IDEMPOTENCY_KEY_DESCRIPTION = (
     "Any text that you use for this live request only. If the answer gets lost, repeat the request with the same key: "
-    "it does not trade twice, but returns the first result again, for 24 hours. After a clear refusal by the broker the "
-    "same key sends again. A key belongs to one account. Previews ignore it."
+    "within 24 hours, it does not trade twice, but says what the first one did and how things are now. After a clear "
+    "refusal by the broker the same key sends again. A key belongs to one account. Previews ignore it."
 )
 HISTORY_MAGIC_NUMBER_DESCRIPTION = (
     "Only trades of one strategy, by its magic number. A deal counts for the strategy that opened its position, also if "

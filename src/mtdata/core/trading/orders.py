@@ -9,6 +9,7 @@ from typing import Any, Callable, Dict, List, NamedTuple, Optional
 
 from ...utils.mt5 import ORDER_NOT_SENT, broker_now_epoch
 from ...utils.mt5_enums import deal_entry_action
+from ...utils.time import format_epoch_utc
 from . import validation
 from .gateway import (
     MT5TradingGateway,
@@ -24,6 +25,8 @@ from .refusals import explain_refusal
 logger = logging.getLogger(__name__)
 _TRADE_DECISION_LOCK = threading.RLock()
 _LOOK_FIRST = "Look at trade_get_open, trade_get_pending and trade_history before you send it again."
+# The time of an order comes from the broker's clock, that of an earlier call from the PC clock. The quotes correct it.
+_CLOCK_ERROR_SECONDS = 1.0
 
 
 class _Sent(NamedTuple):
@@ -40,6 +43,39 @@ def plan_order(*, gateway: Optional[MT5TradingGateway] = None, **wanted: Any) ->
     if connection_error is not None:
         return OrderPlan(wanted["symbol"], wanted["order_type"], wanted["volume"], problems=[connection_error])
     return prepare_order(mt5, **wanted, dry_run=True)
+
+
+def find_order(
+    *, mark: Optional[str], since: float, once: bool = False, gateway: Optional[MT5TradingGateway] = None, **wanted: Any,
+) -> Dict[str, Any]:
+    """Look for the order of an earlier call that got no clear answer. Nothing is sent.
+
+    Return its comment and magic number, and as ``outcome`` what became of it if it is found. Empty if the terminal cannot
+    be asked. ``since`` is the broker's time of that call.
+    """
+    mt5, connection_error = _prepare_order_gateway(gateway)
+    if connection_error is not None:
+        return {}
+    plan = prepare_order(mt5, **wanted, tag=mark, dry_run=True)
+    if "action" not in plan.request:
+        return {}
+    known = {name: plan.request[name] for name in ("comment", "magic")}
+    found, _how = look_up_order(
+        mt5, plan.request, sent_at=since, known=None if plan.tagged else (), not_before=since - _CLOCK_ERROR_SECONDS, once=once,
+    )
+    if found is None:
+        return known
+    outcome = {
+        "success": True, "symbol": plan.symbol, "order_type": plan.order_type, "ticket": found.position or found.order,
+        "order": found.order, **known,
+    }
+    if found.filled:
+        outcome.update(filled_volume=found.volume, price=found.price or None, deal=found.deal or None)
+    if found.volume < plan.volume - 1e-9:
+        outcome.update(success=False, error_code="partially_filled", error=(
+            f"Only {found.volume:g} of {plan.volume:g} lots were filled."
+        ))
+    return {**known, "outcome": outcome}
 
 
 def _place_market_order(
@@ -326,9 +362,13 @@ def _submit(
             ),
             "error_code": "order_send_ambiguous",
             "ambiguous": True,
-            "remediation": _LOOK_FIRST,
+            "remediation": (
+                f"Look for an order with the comment '{request['comment']}' and the magic number {request['magic']} in "
+                "trade_get_open, trade_get_pending and trade_history before you send it again."
+            ),
             "related_tools": ["trade_get_open", "trade_get_pending", "trade_history"],
             "last_error": _meaningful_last_error(last_error),
+            "comment": request["comment"], "magic": request["magic"], "sent_at": format_epoch_utc(sent_at),
             **said,
         }
     if not validation._retcode_is_accepted(mt5, retcode):

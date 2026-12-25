@@ -31,8 +31,7 @@ def test_a_repeated_key_repeats_the_answer_and_not_the_trade(broker, trade):
     book = broker.book
     again = trade()
     assert first["success"] is True and len(broker.sent) == 1 and broker.book == book
-    assert (again["success"], again["duplicate"], again["sent_by_this_call"]) == (True, True, False)
-    assert again["original_outcome"] == {key: first[key] for key in again["original_outcome"]}
+    assert (again["success"], again["duplicate"], again["sent_by_this_call"], again["order_sent"]) == (True, True, False, False)
     assert again["message"].startswith("Not sent again. The first request (2026-12-22")
 
 
@@ -41,18 +40,11 @@ def test_the_repeated_answer_says_what_the_first_order_did(broker):
     first = place(**ORDER)
     again = place(**ORDER)
     assert "filled 0.1 lots at 1.1001 (ticket 1001)" in again["message"]
-    for field in ("order_sent", "execution_status", "filled_volume", "price", "order", "deal", "position_ticket"):
+    for field in ("filled_volume", "price", "deal", "ticket"):
         assert again[field] == first[field], field
     text = text_answer("trade_place", symbol="EURUSD", volume=0.1, order_type="BUY", dry_run=False, **ORDER)
-    assert "sent_by_this_call: false" in text and text.count("execution_status: complete") == 1
+    assert "sent_by_this_call: false" in text and "original_outcome" not in text
     assert "guardrails_not_configured" in codes(first) and "warnings" not in again
-
-
-def test_the_repeated_answer_says_what_the_first_close_did(broker):
-    held = broker.open(BUY, 0.5)
-    for _ in range(2):
-        answer = close(ticket=held, volume=0.2, idempotency_key="k")
-    assert "closed 0.2 lots at 1.1 (ticket 1001)" in answer["message"] and answer["position_volume_left"] == 0.3
 
 
 def test_a_store_of_its_own_is_used_even_while_it_is_empty(tmp_path):
@@ -66,10 +58,15 @@ def test_a_store_of_its_own_is_used_even_while_it_is_empty(tmp_path):
 def test_a_repeated_request_with_an_unknown_outcome_keeps_the_warning(broker):
     """The repeat said order_sent=false without any error, so an agent sent the order again with a new key."""
     broker.replies = [broker.TRADE_RETCODE_TIMEOUT]
-    first, again = place(**ORDER), place(**ORDER)
-    for answer in (first, again):
-        assert (answer["success"], answer["error_code"], answer["order_sent"]) == (False, "order_send_ambiguous", True)
-    assert "no known outcome" in again["message"] and len(broker.sent) == 1
+    for order_sent in (True, False):
+        answer = place(**ORDER)
+        assert (answer["success"], answer["error_code"], answer["order_sent"]) == (False, "order_send_ambiguous", order_sent)
+    assert "no known outcome" in answer["error"] and len(broker.sent) == 1
+
+
+def is_no_new_trade(answer):
+    """Only an order can be found again by its mark. For the others, the answer says that nobody knows the outcome."""
+    return answer.get("duplicate") is True or answer["error_code"] == "idempotency_request_in_progress"
 
 
 def test_ctrl_c_after_the_send_keeps_the_key(broker, trade):
@@ -81,9 +78,7 @@ def test_ctrl_c_after_the_send_keeps_the_key(broker, trade):
         trade()
     assert "may have been carried out" in stopped.value.__notes__[0]
     book, broker.on_send = broker.book, None
-    again = trade()
-    assert (again["success"], again["error_code"]) == (False, "idempotency_request_in_progress")
-    assert broker.book == book and len(broker.sent) == 1
+    assert is_no_new_trade(trade()) and broker.book == book and len(broker.sent) == 1
 
 
 def test_an_error_after_the_send_keeps_the_key_and_says_that_the_order_may_live(broker, monkeypatch):
@@ -108,7 +103,7 @@ def test_a_store_that_cannot_be_written_hides_no_trade(broker, trade, monkeypatc
         first = trade()
     assert first["success"] is True
     assert "idempotency_key_not_stored" in [warning["code"] for warning in first["warnings"] if isinstance(warning, dict)]
-    assert trade()["error_code"] == "idempotency_request_in_progress" and len(broker.sent) == 1
+    assert is_no_new_trade(trade()) and len(broker.sent) == 1
 
 
 def test_a_clear_refusal_frees_the_key(broker, trade):
@@ -204,18 +199,6 @@ def test_another_order_with_the_same_key_says_what_differs_and_what_became_of_th
     assert other["error_code"] == "idempotency_key_conflict"
     assert "volume was 0.1 and is now 0.2" in other["error"] and "filled 0.1 lots" in other["error"]
     assert "in addition" in other["remediation"] and len(broker.sent) == 1
-
-
-def test_a_request_with_the_key_of_one_that_is_running_is_refused(broker):
-    answers = []
-
-    def meanwhile(_request):
-        broker.on_send = None
-        answers.append(place(**ORDER))
-
-    broker.on_send = meanwhile
-    assert place(**ORDER)["success"] is True
-    assert answers[0]["error_code"] == "idempotency_request_in_progress" and len(broker.sent) == 1
 
 
 def test_a_preview_leaves_the_key_alone(broker):

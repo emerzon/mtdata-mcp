@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import time
 import uuid
-from typing import Any, Dict, List, Optional
+from functools import partial
+from typing import Any, Callable, Dict, List, Optional
 
 from mtdata.core.trading import comments, validation
 from mtdata.core.trading.idempotency import TradeIdempotencyStoreProtocol
@@ -31,16 +32,25 @@ def run_trade_place(
     idempotency_store: Optional[TradeIdempotencyStoreProtocol] = None,
     gateway: Any = None,
     correlation_id: Optional[str] = None,
+    find_order: Optional[Callable[..., Dict[str, Any]]] = None,
     **steps: Any,
 ) -> Dict[str, Any]:
+    order = {name: getattr(request, name) for name in (
+        "symbol", "volume", "order_type", "price", "stop_limit_price", "stop_loss", "take_profit", "expiration", "comment",
+        "magic", "deviation", "require_stop_loss",
+    )}
+    mark = uuid.uuid4().hex[:8]  # Not the correlation id: HTTP clients choose it, maybe the same one twice.
     return run_once_per_key(
-        request, lambda: _place(request, gateway=gateway, correlation_id=correlation_id, **steps),
-        operation="trade_place", store=idempotency_store, gateway=gateway, correlation_id=correlation_id,
+        request, lambda: _place(request, order, mark, gateway=gateway, correlation_id=correlation_id, **steps),
+        operation="trade_place", store=idempotency_store, gateway=gateway, correlation_id=correlation_id, mark=mark,
+        find_order=partial(find_order, **order) if find_order else None,
     )
 
 
 def _place(
     request: TradePlaceRequest,
+    order: Dict[str, Any],
+    mark: str,
     *,
     plan_order: Any,
     place_market_order: Any,
@@ -56,21 +66,15 @@ def _place(
     }
     log_operation_start(logger, operation="trade_place", **fields)
     pending = request.order_type in validation._PENDING_ORDER_TYPES
-    order = {name: getattr(request, name) for name in (
-        "symbol", "volume", "order_type", "price", "stop_limit_price", "stop_loss", "take_profit", "expiration", "comment",
-        "magic", "deviation", "require_stop_loss",
-    )}
-    if not request.dry_run:
-        order["tag"] = uuid.uuid4().hex[:8]  # Not the correlation id: HTTP clients choose it, maybe the same one twice.
     problems = _contradictions(request, pending)
     if problems:
         answer = refusal(problems)
     elif request.dry_run:
         answer = _describe(plan_order(**order), request)
     elif pending:
-        answer = place_pending_order(**order)
+        answer = place_pending_order(**order, tag=mark)
     else:
-        answer = _close_if_unprotected(place_market_order(**order), request, close_positions)
+        answer = _close_if_unprotected(place_market_order(**order, tag=mark), request, close_positions)
     answer = _standardize_trade_operation_payload(
         answer, operation="trade_place", default_error_code="trade_place_error", request_id=correlation_id,
         dry_run=request.dry_run,

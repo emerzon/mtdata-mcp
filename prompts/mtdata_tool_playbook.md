@@ -139,11 +139,13 @@ Filled market orders that cannot attach SL/TP always use the internal
 unprotected-position recovery fail-safe; do not send
 `auto_close_on_sl_tp_fail` (`extra="forbid"` rejects it).
 
-Use a new idempotency key for each new order. If the answer to an order gets lost,
-repeat the same payload with the same key: `duplicate=true` means that it was not
-sent again and shows the first result. After a clear refusal the key is free, so
-the corrected order can use it. The key is a durable SQLite dedupe shared across
-processes and restarts (configurable TTL), not broker-side idempotency.
+Use a new idempotency key for each new order, and another one for its close. If the
+answer to an order gets lost, repeat the same payload with the same key: nothing is
+sent a second time (`duplicate=true`, `order_sent=false`), and `message` says what the
+first request did and whether its position is still open. If the outcome is still
+unknown, follow `remediation`. After a clear refusal the key is free, so the corrected
+order can use it. The key is a durable SQLite dedupe shared across processes and
+restarts (configurable TTL), not broker-side idempotency.
 
 ## Asset Context Routing
 

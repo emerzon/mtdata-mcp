@@ -268,9 +268,6 @@ def apply_public_output_profile(
     result = dict(result)
     _apply_page_beyond_total_guidance(result)
     _add_next_offset(result)
-    if detail != "full" and isinstance(first := result.get("original_outcome"), Mapping):
-        # An answer that repeats an earlier one says the most important part of it at the top.
-        result["original_outcome"] = {key: value for key, value in first.items() if result.get(key) != value}
     if result.get("error"):
         error_result = dict(result)
         _normalize_warnings(error_result)

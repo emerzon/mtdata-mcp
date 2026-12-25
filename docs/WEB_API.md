@@ -538,13 +538,14 @@ it may use them for other reasons, so do not send orders through it without a ke
 **Give each live order a key of its own.** If the connection breaks before you
 have the answer, the order goes out all the same, and you cannot know. Send the
 header `Idempotency-Key` with any text that you use for this order only, and
-repeat the request with the same key: you then get the first result again, with
-`duplicate=true`, instead of a second order. If the broker had refused the first
-request, or nothing had been sent, the order is sent now. HTTP 409 means that the first
-request is still running, so ask again in a moment. If the 409 stays, the server
-stopped in the middle of the order: look at your positions and orders, and use a
-new key only if it was not carried out. The same key with other
-`arguments` is refused. The argument `idempotency_key` does the same and counts
+repeat the request with the same key: instead of a second order, you then learn what the
+first one did and how things are now, with `duplicate=true` and `order_sent=false`. If
+the broker had refused the first request, or nothing had been sent, the order is sent
+now. HTTP 409 means that the first request is still running, so ask again in a moment.
+If the 409 stays, the server stopped in the middle, and mtdata does not find the order:
+look at your positions and orders, and use a new key only if it was not carried out. The
+same key with other `arguments`, or for another tool, is refused. The argument
+`idempotency_key` does the same and counts
 if you send both. Keys work for `trade_place`, `trade_modify`, and
 `trade_close`, and are kept for [24 hours](ENV_VARS.md).
 

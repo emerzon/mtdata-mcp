@@ -32,6 +32,7 @@ class _FakeIdempotencyStore:
         key: Optional[str],
         *,
         request_signature: Optional[str] = None,
+        mark: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         if key is None:
             return None
@@ -162,7 +163,6 @@ def test_trade_place_replay_links_current_original_and_mt5_ids(caplog):
     assert first["mt5_request_id"] == 321
     assert replay["correlation_id"] == "retry-call"
     assert replay["original_correlation_id"] == "first-call"
-    assert replay["original_outcome"]["correlation_id"] == "first-call"
     place_market_order.assert_called_once()
     messages = [record.message for record in caplog.records]
     assert any(
