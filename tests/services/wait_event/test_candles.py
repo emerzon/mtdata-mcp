@@ -61,6 +61,26 @@ def test_a_fast_pc_clock_skips_no_candle(monkeypatch, pc_error):
     assert broker.ask(timeframe="M1")["closed_candle"]["open_time_utc"] == "2026-03-18T12:01:00Z"
 
 
+@pytest.mark.parametrize("watchers", [{}, {"watch_for": [{"type": "sl_hit"}]}])
+@pytest.mark.parametrize("pc_error, pause, bars_lag", [(25.0, (-1.0, 5.0), 0.0), (9.5, (57.6, 59.5), 2.0)])
+def test_the_pc_clock_ends_no_candle_while_quotes_arrive(monkeypatch, pc_error, pause, bars_lag, watchers):
+    """If nothing is quoted when a wait begins, nothing shows that the PC clock is 25 s fast. The candle was then read
+    15 s before its end. With 9.5 s, half a second without a quote after the end was enough to take a bar that was still
+    being loaded.
+    """
+    broker = Broker("2026-03-18 12:00:02", pc_error=pc_error)
+    seconds = np.arange(-600.0, 900.0, 0.4)
+    seconds = seconds[(seconds < pause[0]) | (seconds > pause[1])]
+    broker.tape("EURUSD", seconds, 1.1 + 1e-6 * (seconds + 600))
+    broker.bars_lag = bars_lag
+    broker.install(monkeypatch)
+
+    answer = broker.ask(timeframe="M1", **watchers)
+
+    assert shape(answer["closed_candle"]) == finished(broker, start=-2.0)
+    assert broker.passed <= 62.0
+
+
 def test_a_quiet_symbol_does_not_hold_up_the_answer_while_others_show_the_time(broker):
     broker.add("GBPUSD")
     rising(broker, last=59.0)

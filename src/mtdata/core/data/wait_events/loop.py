@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import time
 from contextlib import ExitStack, suppress
 from datetime import datetime, timezone
@@ -76,6 +77,8 @@ class _Wait:
         self.began = time.monotonic()
         self.started = self.now()  # connects first, which can take seconds
         self.looks = 0
+        self.newest_quote: Optional[float] = None
+        self.quote_arrived = -math.inf
         self.specs = self._watchers()
         self.closes: Optional[float] = None
         self.ends: Optional[float] = None
@@ -257,8 +260,19 @@ class _Wait:
         return self.ends is None or self._has_passed(self.closes, now)
 
     def _has_passed(self, epoch: float, now: datetime) -> bool:
-        """Do not trust the PC clock alone. A candle that is read too early has a wrong close."""
-        return not self.needs_terminal or now.timestamp() >= epoch + QUOTE_LIVE_SECONDS or newest_quote_epoch() >= epoch
+        """Do not trust the PC clock alone. A candle that is read too early has a wrong close.
+
+        Without a quote from after it, the PC clock counts ten seconds later, but only if nothing is quoted any more: a
+        quote that has just arrived with an earlier time shows that the PC clock is fast.
+        """
+        if not self.needs_terminal:
+            return True
+        quoted = newest_quote_epoch()
+        if self.newest_quote not in (None, quoted):
+            self.quote_arrived = time.monotonic()
+        self.newest_quote = quoted
+        is_quiet = time.monotonic() - self.quote_arrived >= QUOTE_LIVE_SECONDS
+        return quoted >= epoch or is_quiet and now.timestamp() >= epoch + QUOTE_LIVE_SECONDS
 
     def _look(self, now: datetime) -> tuple[List[Event], str]:
         """Return what has happened since the last look. Everything is read first, so that a failed read loses nothing."""
