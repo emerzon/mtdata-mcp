@@ -108,10 +108,11 @@ def test_central_pivot_range_is_refused_with_the_right_tool():
         calculate("cpr")
 
 
-@pytest.mark.parametrize(("bars_apart", "weekends", "per_year"), [(86_400, False, 252), (86_400, True, 365)])
-def test_hvol_knows_how_many_daily_bars_a_year_has(bars_apart, weekends, per_year):
+@pytest.mark.parametrize(("bars_a_week", "per_year"), [(5, 252), (6, 252), (7, 365)])
+def test_hvol_knows_how_many_daily_bars_a_year_has(bars_a_week, per_year):
+    """With a candle for Sunday evening, forex changed between both numbers from one holiday to the next."""
     days = np.arange(700)
-    frame = DAILY.assign(__epoch=1_600_041_600.0 + bars_apart * (days if weekends else days // 5 * 7 + days % 5))
+    frame = DAILY.assign(__epoch=1_600_041_600.0 + 86_400 * (days // bars_a_week * 7 + days % bars_a_week))
     returns = np.log(frame["close"]).diff().rolling(20).std() * 100
     np.testing.assert_allclose(calculate("hvol(20)", frame)["HVOL_20"][20:], (returns * per_year**0.5)[20:])
 

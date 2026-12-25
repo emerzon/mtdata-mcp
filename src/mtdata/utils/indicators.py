@@ -531,7 +531,8 @@ def _daily_bars_per_year(index: pd.Index) -> int:
             "Indicator 'hvol' needs annualization, the number of bars per year, unless the bars are daily: "
             "hvol(20,6240) for H1 bars of forex, for example, or hvol(20,8760) for those of coins."
         )
-    return 365 if spacing.mean() < 1.2 * 86_400 else 252  # Coins also have bars on weekends.
+    # Coins have seven bars a week. With some brokers, forex has six, the first of them for the evening of Sunday.
+    return 365 if spacing.mean() < 1.1 * 86_400 else 252
 
 
 def _broker_session_vwap(
