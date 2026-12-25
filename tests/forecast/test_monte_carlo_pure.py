@@ -1,6 +1,5 @@
 """Tests for forecast/monte_carlo.py — pure NumPy simulation functions."""
 import sys
-import warnings
 from types import ModuleType, SimpleNamespace
 from typing import get_args, get_origin, get_type_hints
 

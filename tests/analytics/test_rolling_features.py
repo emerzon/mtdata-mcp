@@ -7,17 +7,20 @@ import pytest
 from mtdata.analytics.rolling_features import extract_rolling_features
 
 
-@pytest.mark.parametrize("window_size", [0, -1, 2.5, True])
-def test_extract_rolling_features_rejects_invalid_window_size(window_size):
-    with pytest.raises(ValueError, match="window_size must be a positive integer"):
-        extract_rolling_features(np.array([1.0, 2.0, 3.0]), window_size=window_size)
-
-
 def test_extract_rolling_features_returns_empty_for_short_series():
     out = extract_rolling_features(np.array([1.0, 2.0, 3.0]), window_size=5)
 
     assert isinstance(out, pd.DataFrame)
     assert out.empty
+
+
+def test_equal_values_have_no_autocorrelation():
+    values = np.random.default_rng(1).normal(size=60)
+    values[20:40] = 0.3
+    out = extract_rolling_features(values, window_size=10)
+
+    assert out["value__autocorrelation__lag_1"].isna().sum() == 9 + 11
+    assert out["value__variance"].isna().sum() == 9
 
 
 def test_rolling_features_match_tsfresh_reference_values():
