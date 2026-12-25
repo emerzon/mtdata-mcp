@@ -271,6 +271,7 @@ def _add_gap(reading: Reading, symbol: Any, _plan: ScanPlan, _gateway: Any) -> N
         "gap_pct": gap,
         "gap_vs_usual": gap / usual if usual else None,
         "gap_date": broker_date(today["time"]).isoformat(),
+        "bar_stale": reading.row.get("bar_stale", False) or newer_missing == "many",
     })
 
 
@@ -484,7 +485,7 @@ def rank_symbols(
             board.beyond_limits.update(broken)
             board.stopped += 1
         else:
-            is_old = "quote" in parts and problem is not None, "bars" in parts and row["bar_stale"]
+            is_old = "quote" in parts and problem is not None, parts != ("quote",) and row["bar_stale"]
             ranked.append((*is_old, *board.rank(row), symbol, row))
     board.rows = [entry[-1] for entry in sorted(ranked, key=lambda entry: entry[:-1])]
     return board

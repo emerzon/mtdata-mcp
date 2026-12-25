@@ -53,6 +53,23 @@ def test_before_the_first_quote_of_a_day_the_gap_is_that_of_the_day_before(gappe
     assert rows(here.scan(symbols="TSLA.NAS", rank_by="gap_pct"))[0]["gap_date"] == THURSDAY
 
 
+def test_the_gap_of_an_older_day_is_marked_and_ranks_last(market):
+    """While MetaTrader still loads the daily bars of a symbol, its newest gap can be a week old. It led the list of today."""
+    here = market()
+    for name in ("EURUSD", "BTCUSD"):
+        here.load(name, "D1", 400)
+    days = here.known("EURUSD", "D1")[:-6]
+    days["open"][-1], days["high"][-1] = days["close"][-2] * 1.05, days["close"][-2] * 1.06
+    here.bars["EURUSD", CODES["D1"]] = days
+
+    answer = here.scan(symbols="EURUSD,BTCUSD", rank_by="gap_pct")
+
+    assert [(row["symbol"], row["gap_date"], row["bar_stale"]) for row in rows(answer)] == [
+        ("BTCUSD", "2026-12-22", False), ("EURUSD", "2026-12-14", True),
+    ]
+    assert "newest_bars_missing" in codes(answer) and answer["stale_bar_rows"] == 1
+
+
 def test_the_largest_fall_comes_first_among_gaps_down(market):
     here = market(timeframe="D1")
     for name, gap in (("EURUSD", 0.975), ("US500", 0.92), ("BTCUSD", 1.03)):
