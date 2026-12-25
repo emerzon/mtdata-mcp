@@ -220,7 +220,7 @@ _BLAMES_AN_ARGUMENT = re.compile(
 # Words in the codes of a request that is wrong and would fail again.
 _WRONG_REQUEST = re.compile(
     "invalid|unknown|unsupported|unverified|conflicting|contradictory|incompatible|mismatch|duplicate|too_many|too_large"
-    "|required|requires|forbidden|future|local_time|parameters?_missing|inputs_missing|missing_forecast_parameter"
+    "|too_long|required|requires|forbidden|future|local_time|parameters?_missing|inputs_missing|missing_forecast_parameter"
     "|parameter_dependency|no_modification_fields|empty_symbol_selector|_infer|noncausal_denoise|candidate_limit"
     "|(indicator|column|sections|filter)_not_found"
 )

@@ -36,9 +36,9 @@ WRONG_REQUESTS = """
     forecast_as_of_in_future forecast_model_confirmation_mismatch forecast_model_confirmation_required
     forecast_model_incompatible forecast_range_in_future forecast_task_cancel_all_invalid_status
     forecast_task_list_invalid_since forecast_training_unsupported future_as_of future_date_range
-    har_rv_intraday_timeframe_required har_rv_lookback_unsupported incompatible_barrier_for_state_reversal
-    incompatible_parameters indicator_not_found invalid_annualization invalid_calendar invalid_category
-    invalid_ci_alpha invalid_close_target_options invalid_configuration invalid_date invalid_date_range
+    har_rv_intraday_timeframe_required har_rv_lookback_unsupported har_rv_timeframe_too_long
+    incompatible_barrier_for_state_reversal incompatible_parameters indicator_not_found invalid_annualization
+    invalid_calendar invalid_category invalid_ci_alpha invalid_close_target_options invalid_configuration invalid_date invalid_date_range
     invalid_datetime invalid_denoise_parameter invalid_detail invalid_direction invalid_ensemble_methods
     invalid_ensemble_voting invalid_expiration invalid_forecast_configuration invalid_forecast_model
     invalid_forecast_window invalid_indicator_parameter invalid_indicator_parameters invalid_input
@@ -56,7 +56,7 @@ WRONG_REQUESTS = """
     trade_history_invalid_cursor trade_idea_as_of_in_future trade_idea_invalid_as_of trade_idea_invalid_horizon
     trade_idea_live_send_forbidden trade_query_invalid_cursor unknown_config_key unknown_feature_column
     unsupported_detector unsupported_method unsupported_metric unsupported_quantity_method
-    unsupported_volatility_method wait_event_invalid_request wait_event_invalid_watch_spec
+    unsupported_volatility_method volatility_season_too_long wait_event_invalid_request wait_event_invalid_watch_spec
 """.split()
 
 
@@ -131,6 +131,7 @@ def terminal(monkeypatch) -> Terminal:
     "forecast_generate XRPUSD --method nonsense",
     "forecast_generate XRPUSD --method theta --params foo=1",
     "forecast_generate XRPUSD --model-id nonsense",
+    "forecast_volatility_estimate XRPUSD --timeframe M5 --method har_rv --params rv_timeframe=H1",
     "labels_triple_barrier XRPUSD --barrier unit=pct,take_profit=1,stop_loss=1 --as-of nonsense",
     "labels_triple_barrier XRPUSD --barrier unit=pct,take_profit=1,stop_loss=1 --denoise nonsense",
     "market_snapshot XRPUSD --sections nonsense",
