@@ -12,6 +12,7 @@ import numpy as np
 from cachetools import LRUCache
 
 from ..bootstrap.settings import news_embeddings_config
+from ..shared.version import install_command
 
 if TYPE_CHECKING:
     from .news_markets import InstrumentContext
@@ -101,7 +102,7 @@ class NewsEmbeddingService:
         except Exception as exc:
             self._error = f"The model {name} could not be loaded: {exc}"
             if getattr(exc, "name", None) == "sentence_transformers":
-                self._error = 'sentence-transformers is not installed. Use pip install "mtdata-mcp[news-embeddings]".'
+                self._error = f"sentence-transformers is not installed. Use {install_command('news-embeddings')}."
             logger.warning(self._error)
 
     def _encode(self, kind: str, texts: List[str]) -> List[np.ndarray]:

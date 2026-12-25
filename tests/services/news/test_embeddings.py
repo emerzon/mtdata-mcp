@@ -12,6 +12,7 @@ from mtdata.bootstrap.settings import NewsEmbeddingsConfig, news_embeddings_conf
 from mtdata.services import unified_news as service
 from mtdata.services.news_embeddings import NewsEmbeddingService, format_query_text
 from mtdata.services.news_markets import describe_instrument
+from mtdata.shared.version import install_command
 from tests.services.news._feed import headline, titles
 
 
@@ -112,7 +113,7 @@ def test_a_failure_of_the_model_costs_only_its_scores(feed, model, monkeypatch):
 @pytest.mark.parametrize(
     ("package", "error"),
     [
-        (None, 'sentence-transformers is not installed. Use pip install "mtdata-mcp[news-embeddings]".'),
+        (None, f"sentence-transformers is not installed. Use {install_command('news-embeddings')}."),
         # An installed library can miss a part of another one.
         (library(lambda: importlib.import_module("no_such_part")), "No module named 'no_such_part'"),
     ],

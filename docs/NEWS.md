@@ -168,7 +168,7 @@ commodity or coin on Finviz. Changes are in percentage points (`1.0 = 1%`).
   times are written in. This can start a closed terminal; `--source finviz`
   leaves MetaTrader 5 out. Without a time window, the headlines of the last four
   days are searched.
-- **CNBC** is an extra: `pip install "mtdata-mcp[news-ycnbc]"`, or from a
+- **CNBC** needs one more package: `pip install "ycnbc>=1.0.12"`, or from a
   checkout `pip install -e ".[news-ycnbc]"`. If it is missing, `--source ycnbc`
   answers with `error_code=research_source_unavailable` and says how to install
   it.

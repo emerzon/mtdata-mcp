@@ -54,7 +54,13 @@ def test_resolution_error_distinguishes_typo_from_missing_dependency(monkeypatch
     assert "Invalid method" not in missing["error"]
 
 
-def test_install_hint_names_this_project_and_not_its_namesake_on_pypi(monkeypatch):
+def test_install_hints_name_the_packages_and_not_this_project(monkeypatch):
+    """People and assistants run them, and a stranger may own the name of this project on PyPI."""
+    monkeypatch.setattr("mtdata.shared.version.importlib_metadata.requires", lambda _name: [
+        "numpy>=2.4", 'tzdata; sys_platform == "win32"', 'torch<3,>=2.13.0; extra == "forecast-foundation"',
+        'chronos-forecasting>=3.0.0; extra == "forecast-foundation"', 'timesfm[torch]<4,>=3.0.1; extra == "forecast-timesfm"',
+        'statsforecast<3,>=2.1.1; extra == "forecast-classical"',
+    ])
     rows = [
         {"method": "chronos3", "available": False, "requires": ["chronos-forecasting>=3.0.0", "torch"]},
         {"method": "timesfm", "available": False, "requires": ["timesfm>=3.0.1", "torch"]},
@@ -66,9 +72,9 @@ def test_install_hint_names_this_project_and_not_its_namesake_on_pypi(monkeypatc
     hints = [forecast_method_resolution_error(row["method"])["error"].split("Install with: ")[1] for row in rows]
 
     assert hints == [
-        'pip install "mtdata-mcp[forecast-foundation]"',
-        'pip install "mtdata-mcp[forecast-timesfm]"',
-        'pip install "mtdata-mcp[forecast-classical]"',
+        'pip install "torch<3,>=2.13.0" "chronos-forecasting>=3.0.0"',
+        'pip install "timesfm[torch]<4,>=3.0.1"',
+        'pip install "statsforecast<3,>=2.1.1"',
         'pip install "timestral @ https://example.com/timestral.zip"',
     ]
 
