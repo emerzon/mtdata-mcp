@@ -11,12 +11,12 @@ import json
 import math
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
-from typing import Any, Dict, List, Literal, Optional, Set, Tuple, Union
+from typing import Any, Dict, List, Literal, Optional, Tuple, Union
 
 from ..shared.validators import unknown_mapping_keys_error
 from ..utils.coercion import UNPARSED_BOOL, finite_real, parse_bool_like
 from .exceptions import BacktestRefused
-from .forecast_methods import get_forecast_method_names, get_method_param_names
+from .forecast_methods import get_forecast_method_names, get_method_param_types
 from .forecast_registry import PRETRAINED_METHODS, get_available_forecast_methods
 from .volatility_catalog import (
     GARCH_METHODS,
@@ -138,18 +138,19 @@ def default_space(method: str, quantity: str) -> Space:
     return {name: _SEASONS for name in ("season_length", "seasonality") if name in _settings_of(method, quantity)}
 
 
-def _settings_of(method: str, quantity: str) -> Set[str]:
+def _settings_of(method: str, quantity: str) -> Dict[str, str]:
+    """The settings that a method knows, with their types."""
     if quantity == "volatility":
-        return {param["name"] for param in method_params(method)}
-    return set(get_method_param_names(method))
+        return {param["name"]: param["type"] for param in method_params(method)}
+    return get_method_param_types(method)
 
 
 def _methods_with(settings: Mapping[str, Any], methods: List[str], quantity: str) -> List[str]:
     """Those of the default methods that have all of these settings."""
-    if found := [method for method in methods if settings.keys() <= _settings_of(method, quantity)]:
+    if found := [method for method in methods if settings.keys() <= _settings_of(method, quantity).keys()]:
         return found
     every = VOLATILITY_METHODS if quantity == "volatility" else get_available_forecast_methods()
-    if others := [method for method in every if settings.keys() <= _settings_of(method, quantity)]:
+    if others := [method for method in every if settings.keys() <= _settings_of(method, quantity).keys()]:
         remediation = f"Name methods that have them, such as {', '.join(others[:3])}."
     else:
         known = set().union(*(_settings_of(method, quantity) for method in methods))
@@ -186,7 +187,10 @@ def read_search_space(raw: Any, methods: List[str], quantity: str, *, automatic:
     for method, settings in given.items():
         if not isinstance(settings, Mapping):
             raise _invalid(f"search_space for {method} must be an object of settings.")
-        spaces[method] = {str(name): _read_setting(f"{method}.{name}", spec) for name, spec in settings.items()}
+        types = _settings_of(method, quantity)
+        spaces[method] = {
+            str(name): _read_setting(f"{method}.{name}", spec, types.get(str(name), "")) for name, spec in settings.items()
+        }
     return spaces
 
 
@@ -201,13 +205,13 @@ def _invalid(message: str) -> BacktestRefused:
     })
 
 
-def _read_setting(path: str, spec: Any) -> Union[Choices, Range]:
-    """Read a list of values, a range, or one fixed value."""
+def _read_setting(path: str, spec: Any, declared: str) -> Union[Choices, Range]:
+    """Read a list of values, a range, or one fixed value of a setting with this type."""
     if isinstance(spec, Mapping):
         if unknown := sorted(set(map(str, spec)) - {"type", "min", "max", "log", "choices"}):
             raise _invalid(f"{path} has unknown entries: {', '.join(unknown)}.")
         if "choices" not in spec:
-            return _read_range(path, spec)
+            return _read_range(path, spec, declared)
         spec = spec["choices"]
         if not isinstance(spec, (list, tuple)):
             raise _invalid(f"{path}.choices must be a list.")
@@ -218,12 +222,14 @@ def _read_setting(path: str, spec: Any) -> Union[Choices, Range]:
     return Choices((spec,))
 
 
-def _read_range(path: str, spec: Mapping[str, Any]) -> Range:
+def _read_range(path: str, spec: Mapping[str, Any], declared: str) -> Range:
     low, high = finite_real(spec.get("min")), finite_real(spec.get("max"))
     if low is None or high is None or low > high:
         raise _invalid(f"{path} needs min and max as numbers, with min not above max.")
     whole = low == int(low) and high == int(high)
-    kind = str(spec.get("type") or ("int" if whole else "float")).strip().lower()
+    # A weight from 0 to 1 means the numbers between them. If both kinds are allowed, whole ones are counts.
+    decimals = not whole or ("float" in declared and "int" not in declared)
+    kind = str(spec.get("type") or ("float" if decimals else "int")).strip().lower()
     if kind not in ("int", "float") or (kind == "int" and not whole):
         raise _invalid(f"{path}.type must be int, with whole numbers as limits, or float.")
     log = parse_bool_like(spec.get("log", False))

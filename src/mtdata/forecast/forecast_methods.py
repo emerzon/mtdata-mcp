@@ -196,13 +196,13 @@ def get_method_supports(method: str) -> Dict[str, bool]:
     return {key: False for key in _DEFAULT_METHOD_SUPPORTS}
 
 
-def get_method_param_names(method: str) -> tuple[str, ...]:
-    """Return the declared public parameter names for one forecast method."""
+def get_method_param_types(method: str) -> Dict[str, str]:
+    """Return the settings of a forecast method, each with its type as it is declared."""
     method_def = _find_method_definition(method)
     if not isinstance(method_def, dict):
-        return ()
-    return tuple(
-        str(param_def["name"])
+        return {}
+    return {
+        str(param_def["name"]): str(param_def.get("type"))
         for param_def in method_def.get("params", [])
         if isinstance(param_def, dict) and param_def.get("name")
-    )
+    }

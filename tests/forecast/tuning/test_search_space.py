@@ -83,6 +83,19 @@ def test_settings_are_read_from_lists_limits_and_single_values(given, read):
     assert read_search_space({"a": given}, ["ses", "holt"], "price") == {"ses": {"a": read}, "holt": {"a": read}}
 
 
+@pytest.mark.parametrize("quantity, method, setting, limits, wanted", [
+    # Only 0 and 1 were tried, and no weight between them.
+    ("price", "ses", "alpha", {"min": 0, "max": 1}, Range(0, 1)),
+    ("price", "ses", "alpha", {"min": 0, "max": 1, "type": "int"}, Range(0, 1, whole=True)),
+    ("volatility", "ewma", "halflife", {"min": 10, "max": 200}, Range(10, 200)),
+    ("price", "theta", "seasonality", {"min": 8, "max": 48}, Range(8, 48, whole=True)),
+    # A whole number counts bars here, and a decimal one is a share below 1.
+    ("price", "mlf_rf", "min_samples_leaf", {"min": 1, "max": 50}, Range(1, 50, whole=True)),
+])
+def test_whole_limits_of_a_weight_allow_the_numbers_between(quantity, method, setting, limits, wanted):
+    assert read_search_space({setting: limits}, [method], quantity) == {method: {setting: wanted}}
+
+
 def test_methods_that_are_not_named_keep_their_default_space():
     spaces = read_search_space({"SES": {"alpha": [0.2]}}, ["ses", "holt"], "price")
     assert spaces == {"ses": {"alpha": Choices((0.2,))}, "holt": default_space("holt", "price")}

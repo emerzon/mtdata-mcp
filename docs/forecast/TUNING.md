@@ -188,7 +188,8 @@ mtdata-cli forecast_tune_optuna EURUSD --methods "ses fourier_ols" \
   out keep the ranges above. Without method names, the settings apply to all methods.
 - Without `--methods`, only those default methods are tuned that have all of these settings.
   A warning names the others.
-- Limits that are whole numbers give whole numbers. Add `"type": "float"` for values in between.
+- Limits give whole numbers for settings that count something, such as bars, and numbers with decimals
+  for weights such as `alpha`. `"type": "float"` or `"type": "int"` decides it yourself.
 - `"log": true` tries small and large values equally often, which suits learning rates.
 - A single value, such as `"terms": 2`, stays fixed.
 
