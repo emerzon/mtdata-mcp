@@ -92,6 +92,7 @@ def test_a_scan_stops_when_its_time_is_up(market):
     assert len(names(answer)) == 3 and answer["unscanned_symbols"] == ["BTCUSD"]
     assert (answer["success"], answer["status"], answer["partial"]) == (True, "partial", True)
     assert answer["warning"].startswith("The time of 30 s was up after 3 of 4 symbols.")
+    assert "all" not in answer["message"].split()
     assert "--scan-budget-seconds" in answer["remediation"]
     assert leaders["candidate_progress"]["returned"] == 3 and leaders["candidate_page"]["next_offset"] == 3
     assert leaders["ranking_scope"] == "partial_global"

@@ -324,12 +324,13 @@ def _live_change_basis(rows: List[Dict[str, Any]]) -> str:
     return bases.pop() if len(bases) == 1 else "latest_completed_close_to_live_price"
 
 
+_GAP_BASIS = "previous_daily_close_to_first_price_of_gap_date"
+
+
 def _market_scan_ranking_basis(rank_by: str, rows: List[Dict[str, Any]]) -> str:
-    if rank_by in {"live_price_change_pct", "abs_live_price_change_pct"}:
+    if "live" in rank_by:
         return _live_change_basis(rows)
-    if rank_by in {"spread_pct", "spread"}:
-        return "live_quote_bid_ask"
-    return "completed_bar_metric"
+    return {"spread_pct": "live_quote_bid_ask", "gap_pct": _GAP_BASIS}.get(rank_by, "completed_bar_metric")
 
 
 def _market_scan_contract_meta(
@@ -358,7 +359,6 @@ def _market_scan_error(
     request: Dict[str, Any],
     stats: Optional[Dict[str, Any]] = None,
     details: Any = None,
-    warnings: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     out = build_error_payload(
         message,
@@ -368,8 +368,6 @@ def _market_scan_error(
     out["meta"] = _market_scan_contract_meta(request=request, stats=stats)
     if details not in (None, [], {}):
         out["details"] = details
-    if warnings:
-        out["warnings"] = warnings
     return out
 
 
@@ -477,6 +475,7 @@ _QUOTE_PROBLEMS = {
     "quote_source_conflict": "MetaTrader has two different quotes of the same moment",
     "quote_without_time": "their quote has no time",
 }
+_NO_SPREAD = {"no_quote", "quote_one_sided", "quote_inverted"}
 
 
 def _quote_eligibility(board: Board, required: bool) -> Dict[str, Any]:
@@ -543,6 +542,8 @@ def _market_scan_freshness_summary(
         label = f"closed_{closures[0]}" if len(set(closures)) == 1 else "closed"
         if len(closures) < len(rows):
             label = f"mixed, {len(closures)}/{len(rows)} {label}"
+        else:
+            out["market_status"] = "closed"  # Then nobody expects newer data.
         out["session_status"] = label
         if not stale:
             out["freshness"] = f"{label}_snapshot"
@@ -949,7 +950,7 @@ def market_scan(  # noqa: C901
             ranking == "rsi" and "rsi_below" in limits and "rsi_above" not in limits
         ) or ranking == "gap_pct" and "max_gap_vs_usual" in limits
         order = "asc" if lowest_first else "desc"
-    usable_quotes_only = "spread_pct" in {ranking} or "live" in ranking or preset_name == "tight_spread"
+    usable_quotes_only = ranking == "spread_pct" or "live" in ranking or preset_name == "tight_spread"
     if quote_usable_only is not None:
         usable_quotes_only = quote_usable_only
     request: Dict[str, Any] = {
@@ -1106,7 +1107,7 @@ def market_scan(  # noqa: C901
             "status": "ok" if board.rows else "no_matches",
             "message": (
                 f"Showing {len(rows)} of {len(board.rows)} symbols matching the requested market scan filters."
-                if len(rows) < len(board.rows)
+                if len(rows) < len(board.rows) or run.unreached
                 else f"Returned all {len(rows)} symbol(s) matching the requested market scan filters."
             ),
             "data": rows,
@@ -1131,7 +1132,7 @@ def market_scan(  # noqa: C901
         }
         _describe_changes(out, timeframe, board.rows)
         if plan.gap:
-            out["gap_basis"] = "previous_daily_close_to_first_price_of_gap_date"
+            out["gap_basis"] = _GAP_BASIS
         if preset_name:
             out["preset"] = preset_name
             out["preset_filters"] = {
@@ -1172,7 +1173,9 @@ def market_scan(  # noqa: C901
         out["visible_symbols"] = sum(market_watch_visibility(symbol) is True for symbol in all_symbols)
         out["broker_symbols"] = len(all_symbols)
         if board.judged:
-            out["message"], out["remediation"] = _why_empty(board, limits), _what_to_relax(board, preset_name)
+            out["message"] = _why_empty(board, limits)
+            if remedy := _what_to_relax(board, usable_quotes_only):
+                out["remediation"] = remedy
         elif universe == "visible":
             out["message"] = (
                 f"There is nothing to scan. Market Watch has {out['visible_symbols']} visible symbol(s) out of "
@@ -1232,11 +1235,13 @@ def _why_empty(board: Board, limits: Optional[Mapping[str, float]] = None) -> st
     return f"No symbol is left of {board.judged}: {'; '.join(reasons)}."
 
 
-def _what_to_relax(board: Board, preset: str) -> str:
+def _what_to_relax(board: Board, usable_quotes_only: bool) -> Optional[str]:
     if len(board.without_quote) >= board.stopped:
+        if not usable_quotes_only or all(reason in _NO_SPREAD for _symbol, reason in board.without_quote):
+            return None  # They have nothing to be ranked by.
         return "Use --quote-usable-only false to rank these symbols by their last quotes."
     name = board.beyond_limits.most_common(1)[0][0]
-    if name not in LIMITS or "gap" in name:
+    if "gap" in name:
         return "Use --rank-by gap_pct instead of the preset to see smaller gaps."
     flag = "price-vs-sma" if name.endswith("_sma") else name.replace("_", "-")
     return f"Relax --{flag}, which stopped most symbols."

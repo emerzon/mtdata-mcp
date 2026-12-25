@@ -51,6 +51,7 @@ def test_what_holds_for_all_rows_is_said_once(market, ask):
     assert answer["quote_freshness_reason"] == "market_closed"
     assert all("quote_freshness_reason" not in row for row in rows(answer)) and len(rows(answer)) == 3
     assert (answer["unsafe_quote_rows"], answer["session_status"]) == (3, "closed_weekend")
+    assert "market_closed" in codes(answer) and "data_stale" not in codes(answer)
     if ask.tool != "market_radar":  # The Web UI reads it from each row.
         assert answer["quote_usable_for_live_trading"] is False
 

@@ -384,6 +384,7 @@ def assemble_radar_payload(
         "quote_time_alignment",
         "quote_rank_comparable",
         "session_status",
+        "market_status",
     ):
         if scan.get(key) is not None:
             payload[key] = scan[key]

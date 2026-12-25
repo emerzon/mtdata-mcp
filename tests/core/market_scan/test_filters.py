@@ -167,6 +167,23 @@ def test_an_empty_answer_names_the_limit_that_stopped_most(market, arguments, me
     assert remedy in answer["remediation"]
 
 
+def test_an_empty_answer_does_not_advise_what_the_caller_did_already(market, monkeypatch):
+    """Without a bid or an ask there is no spread, so the advice to rank by the last quotes led nowhere."""
+    here = market()
+    ticks = here._ticks
+
+    def half(name, epochs):
+        quotes = ticks(name, epochs)
+        quotes["ask"] = 0.0
+        return quotes
+
+    monkeypatch.setattr(here, "_ticks", half)
+    for usable_only in (None, False):
+        answer = here.scan(symbols=ALL, rank_by="spread", quote_usable_only=usable_only)
+        assert answer["message"] == "No symbol is left of 4: 4 left out because their quote lacks a bid or an ask."
+        assert "remediation" not in answer
+
+
 def test_an_empty_answer_says_that_the_market_is_closed(market):
     here = market("2026-12-19 12:00")
     answer = here.scan(symbols="EURUSD,US500", rank_by="spread")

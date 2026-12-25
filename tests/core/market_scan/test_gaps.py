@@ -43,7 +43,7 @@ def test_a_gap_is_seen_all_day_and_on_every_timeframe(gapped, now, timeframe):
     assert (row["symbol"], row["gap_date"], row["gap_pct"]) == ("TSLA.NAS", THURSDAY, pytest.approx(1.0, abs=0.01))
     assert row["gap_vs_usual"] > 5
     assert answer["preset_filters"] == {"min_gap_vs_usual": 1.0}
-    assert answer["gap_basis"] == "previous_daily_close_to_first_price_of_gap_date"
+    assert answer["gap_basis"] == answer["ranking_basis"] == "previous_daily_close_to_first_price_of_gap_date"
 
 
 def test_before_the_first_quote_of_a_day_the_gap_is_that_of_the_day_before(gapped):
