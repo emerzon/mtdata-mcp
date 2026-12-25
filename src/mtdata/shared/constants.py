@@ -35,8 +35,10 @@ CALENDAR_TIMEFRAMES = frozenset({"D1", "W1", "MN1"})
 
 SERVICE_NAME = "MetaTrader5 Market Data Server"
 TICKS_LOOKBACK_DAYS = 30
+# A symbol that was hidden has zeros for about 43 ms after it was switched on, and then its last quote (seen on a demo
+# account). Look often, because a scan of all symbols waits for each of them.
 DATA_READY_TIMEOUT = 3.0
-DATA_POLL_INTERVAL = 0.2
+DATA_POLL_INTERVAL = 0.02
 FETCH_RETRY_ATTEMPTS = 3
 FETCH_RETRY_DELAY = 0.3
 # MT5 downloads missing bars only after the first request for them. This usually takes

@@ -101,6 +101,14 @@ def test_others_get_a_turn_between_two_hidden_symbols(terminal, turns, read):
     assert turns.count(mt5._PAUSE_FOR_OTHERS) >= 2
 
 
+def test_the_first_quote_of_a_hidden_symbol_is_noticed_soon(terminal):
+    """It comes after 43 ms. Whoever looked again only after 200 ms read a third as many symbols in the same time."""
+    asked = terminal.now
+    with mt5._symbol_ready_guard("GBPJPY") as (error, _info):
+        assert error is None and terminal.symbol_info_tick("GBPJPY").bid > 0
+        assert terminal.now - asked < 0.07
+
+
 def test_a_visible_symbol_costs_no_pause(turns):
     with mt5.symbol_history_guard("EURUSD"):
         pass
