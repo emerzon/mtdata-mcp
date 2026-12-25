@@ -32,9 +32,9 @@ def window_batches(windows: np.ndarray) -> Iterator[slice]:
 class DenoiseParameterError(ValueError):
     """A deterministic filter configuration error."""
 
-    def __init__(self, method: str, parameter: str, received: Any, allowed: str) -> None:
+    def __init__(self, method: str, parameter: str, received: Any, allowed: str, text: str = "") -> None:
         self.details = {"method": method, "parameter": parameter, "received": received, "allowed": allowed}
-        super().__init__(f"Denoise {method} parameter {parameter}={received!r} must satisfy {allowed}.")
+        super().__init__(text or f"Denoise {method} parameter {parameter}={received!r} must satisfy {allowed}.")
 
 
 class DenoiseExecutionError(ValueError):

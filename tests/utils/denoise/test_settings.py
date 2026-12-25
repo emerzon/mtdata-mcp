@@ -75,9 +75,10 @@ def test_other_names_of_a_setting(method, alias, name):
 @pytest.mark.parametrize("nested", [False, True])
 def test_unknown_settings_are_refused(method, wrong, nested):
     spec = {"method": method, **LATER_BARS, **({"params": {wrong: 10}} if nested else {wrong: 10})}
-    with pytest.raises(DenoiseParameterError, match=wrong):
+    problem = f"The filter {method} has no setting {wrong}. It takes {', '.join(row['name'] for row in _parameters(method))}."
+    with pytest.raises(DenoiseParameterError, match=problem):
         normalize_denoise_spec(spec)
-    with pytest.raises(DenoiseParameterError, match=wrong):
+    with pytest.raises(DenoiseParameterError, match=problem):
         denoise_series(pd.Series([1.0, 2.0, 3.0]), method, {wrong: 10}, "zero_phase")
 
 

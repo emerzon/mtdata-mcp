@@ -557,8 +557,12 @@ def _validated_denoise_params(method: str, params: Any) -> Dict[str, Any]:
         normalized["drop_imfs"] = None
     unknown = sorted(set(normalized) - set(allowed))
     if unknown:
-        raise DenoiseParameterError(method, ", ".join(unknown), {key: normalized[key] for key in unknown},
-                                    "accepted parameters: " + (", ".join(sorted(allowed)) or "none"))
+        known = ", ".join(allowed)
+        raise DenoiseParameterError(
+            method, ", ".join(unknown), {key: normalized[key] for key in unknown},
+            "accepted parameters: " + (known or "none"),
+            f"The filter {method} has no setting {' or '.join(unknown)}. It takes {known or 'no settings'}.",
+        )
     validate_counts(method, normalized)
     validate_scalars(method, normalized, allowed)
     if method == "butterworth" and isinstance(normalized["cutoff"], list) and "btype" not in params:
