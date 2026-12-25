@@ -895,25 +895,6 @@ def test_gmm_reports_distinct_method_and_common_reliability() -> None:
     assert out["reliability"]["source"] == "gmm_component_responsibilities"
 
 
-def test_garch_rejects_price_target() -> None:
-    raw = _unwrap(regime_detect)
-
-    with (
-        patch("mtdata.core.regime.api._fetch_history", return_value=_downtrend_df(80)),
-        patch("mtdata.core.regime.api.resolve_denoise_base_col", return_value="close"),
-    ):
-        out = raw(
-            symbol="TEST",
-            timeframe="H1",
-            fetch_limit=80,
-            method="garch",
-            target="price",
-        )
-
-    assert out["error_code"] == "invalid_target"
-    assert "target='return'" in out["error"]
-
-
 def test_garch_tier_thresholds_report_relative_and_absolute_scope() -> None:
     from mtdata.core.regime.api import _garch_tier_thresholds
 

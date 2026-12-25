@@ -581,10 +581,10 @@ SCHEMA_CONTRACT_CASES = [
         {"symbol": "EURUSD", "method": "bocpd", "fetch_limit": 9},
     ),
     (
-        "regime-garch-target",
+        "regime-price-target",
         "regime_detect",
-        {"symbol": "EURUSD", "method": "garch", "target": "return"},
-        {"symbol": "EURUSD", "method": "garch", "target": "price"},
+        {"symbol": "EURUSD", "target": "price"},
+        {"symbol": "EURUSD", "method": "hmm", "target": "price"},
     ),
     (
         "temporal-timeframe-group",

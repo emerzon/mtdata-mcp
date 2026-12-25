@@ -1565,11 +1565,6 @@ def _detect_clustering(  # noqa: C901
         return {"error": "n_states must be >= 2 for clustering."}
     use_pca = bool(p.get("use_pca", True))
     n_components, _ = _coerce_param(p, "n_components", default=3, cast=int)
-    clustering_warnings: List[str] = []
-    if target == "price":
-        clustering_warnings.append(
-            "Clustering on price features may produce level-dependent regimes. Consider target='return'."
-        )
 
     # Extract features (use 'return' or 'price'? 'return' is stationary, usually better)
     # x is already computed based on target input
@@ -1711,8 +1706,6 @@ def _detect_clustering(  # noqa: C901
         ]
     else:
         payload["confidence_basis"] = "unavailable_for_clustering_method"
-    if clustering_warnings:
-        payload["warnings"] = clustering_warnings
     _append_warnings(payload, state_count_warnings)
     _append_warnings(payload, _smoothing_warnings(method, smoothing_meta))
 
@@ -1794,12 +1787,6 @@ def _detect_garch(  # noqa: C901
 ) -> Dict[str, Any]:
     # GARCH-based volatility regime detection
     garch_warnings: List[str] = []
-    if target != "return":
-        return {
-                "error": "GARCH regime detection requires target='return'; price levels are non-stationary for this volatility model.",
-                "error_code": "invalid_target",
-                "details": {"method": "garch", "target": target},
-            }
     try:
         from arch import arch_model
     except ImportError:

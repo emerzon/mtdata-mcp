@@ -465,6 +465,12 @@ def regime_detect(  # noqa: C901
         )
         return result
 
+    if target == "price" and method != "rule_based":
+        return _finish(build_error_payload(
+            f"method={method} looks at returns. On prices it would only tell whether they are above or below their "
+            "average in the window, which happens to any price that wanders. Leave target out.",
+            code="invalid_target", operation="regime_detect", details={"method": method},
+        ))
     output = normalize_output_detail(detail)
     verbosity_output = normalize_output_verbosity_detail(detail)
     try:

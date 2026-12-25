@@ -480,32 +480,6 @@ class TestConsolidatePayload:
         assert "historical_labels_are_retrospective" not in result
         assert "historical_label_scope" not in result
 
-    def test_hmm_price_target_uses_price_level_metadata(self):
-        payload = {
-            "symbol": "EURUSD",
-            "timeframe": "H1",
-            "method": "hmm",
-            "target": "price",
-            "success": True,
-            "times": ["T1", "T2"],
-            "state": [0, 1],
-            "state_probabilities": [[0.95, 0.05], [0.05, 0.95]],
-            "regime_params": {
-                "weights": [0.55, 0.45],
-                "mu": [1.105, 1.255],
-                "sigma": [0.01, 0.015],
-            },
-        }
-
-        result = _consolidate_payload(payload, "hmm", "full")
-
-        assert result["regimes"][0]["label"] == "low_price_regime"
-        assert result["regimes"][1]["label"] == "high_price_regime"
-        assert result["regime_info"][0]["mean_price"] == pytest.approx(1.105)
-        assert result["regime_info"][0]["std_dev"] == pytest.approx(0.01)
-        assert "mean_return" not in result["regime_info"][0]
-        assert "volatility_pct" not in result["regime_info"][0]
-
     def test_clustering_regime_info_uses_descriptive_labels(self):
         payload = {
             "symbol": "EURUSD",

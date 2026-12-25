@@ -995,8 +995,8 @@ def _patch_regime_detect_schema(schema: Dict[str, Any]) -> None:
     _append_schema_rules(
         schema,
         {
-            "if": _explicit_value("method", "garch"),
-            "then": {"properties": {"target": {"not": {"const": "price"}}}},
+            "if": _explicit_value("target", "price"),
+            "then": {"properties": {"method": {"const": "rule_based"}}},
         },
         {
             "if": {"required": ["threshold"]},

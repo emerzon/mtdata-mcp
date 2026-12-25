@@ -330,8 +330,8 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "pelt, and other non-BOCPD methods; omit it or pass --method bocpd."
     ),
     ("regime_detect", "target"): (
-        "Series used for detection. Default auto resolves to price for "
-        "rule_based and return for other methods."
+        "Series to look at. rule_based reads prices and all other methods read returns, "
+        "so leave it out. They refuse price."
     ),
     ("seasonality_detect", "target"): (
         "Series to search: return, log_return, close, log_price or diff (all changes from bar to bar), volatility (size of "
