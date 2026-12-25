@@ -557,12 +557,12 @@ def check_simplify_settings(spec: Optional[Dict[str, Any]]) -> Optional[Dict[str
     sizes, others = _SIMPLIFY_SETTINGS[way]
     useless = [name for name in spec if name not in {"mode", *sizes, *others} and not (has_method and name == "method")]
     if useless:
-        raise ValueError(f"simplify.{useless[0]} has no effect with {way}, which takes {', '.join([*sizes, *others])}.")
-    given = [f"simplify.{name}" for name in sizes if name in spec]
+        raise ValueError(f"{useless[0]} has no effect with {way}, which takes {', '.join([*sizes, *others])}.")
+    given = [name for name in sizes if name in spec]
     if len(given) > 1:
         raise ValueError(f"Use only one of {' and '.join(given)}.")
     if len(set(letters := spec.get("alphabet", ""))) < len(letters):
-        raise ValueError("simplify.alphabet has the same letter twice.")
+        raise ValueError("alphabet has the same letter twice.")
     return spec
 
 

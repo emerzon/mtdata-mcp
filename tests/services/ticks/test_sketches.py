@@ -60,4 +60,4 @@ def test_approximate_ticks_and_modes_for_candles_only(ticks):
     answer = ticks.ticks(limit=600, simplify={"mode": "approximate", "points": 30})
     assert len(answer["data"]) == 30 and answer["simplify"]["mode"] == "approximate"
     refused = ticks.ticks(limit=600, simplify="encode")
-    assert "simplify.mode=encode works with candles only. Ticks take select, approximate or resample." in refused["error"]
+    assert refused["error"] == "simplify: mode=encode works with candles only. Ticks take select, approximate or resample."

@@ -521,7 +521,7 @@ class DataFetchTicksRequest(_DetailNormalizedRequest):
     def _refuse_modes_of_candles(cls, value: Any) -> Any:
         mode = (value or {}).get("mode", "select")
         if mode not in TICK_SIMPLIFY_MODES:
-            raise ValueError(f"simplify.mode={mode} works with candles only. Ticks take select, approximate or resample.")
+            raise ValueError(f"mode={mode} works with candles only. Ticks take select, approximate or resample.")
         return value
 
     @model_validator(mode="before")
