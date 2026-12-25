@@ -8,7 +8,7 @@ from tests.services.wait_event._broker import Broker
 
 def rising(broker, symbol="EURUSD", *, first=-600.0, last=900.0, every=0.4):
     """A price that rises all the time, so that a candle that is read too early has another close."""
-    seconds = np.arange(first, last, every) + 0.01
+    seconds = np.arange(first, last, every)
     broker.tape(symbol, seconds, 1.1 + 1e-6 * (seconds + 600))
 
 
@@ -46,6 +46,21 @@ def test_the_candle_is_finished_whatever_the_pc_clock_says(monkeypatch, pc_error
     assert 40.0 <= broker.now - began <= 45.0
 
 
+@pytest.mark.parametrize("pc_error", [2.0, 9.0])
+def test_a_fast_pc_clock_skips_no_candle(monkeypatch, pc_error):
+    """It showed the next minute already, so the wait lasted a whole candle longer. On H1 that is an hour."""
+    broker = Broker("2026-03-18 12:00:59", pc_error=pc_error)
+    rising(broker)
+    broker.install(monkeypatch)
+    began = broker.now
+
+    answer = broker.ask(timeframe="M1")
+
+    assert shape(answer["closed_candle"]) == finished(broker, start=-59.0)
+    assert broker.now - began <= 3.0
+    assert broker.ask(timeframe="M1")["closed_candle"]["open_time_utc"] == "2026-03-18T12:01:00Z"
+
+
 def test_a_quiet_symbol_does_not_hold_up_the_answer_while_others_show_the_time(broker):
     broker.add("GBPUSD")
     rising(broker, last=59.0)
@@ -68,6 +83,25 @@ def test_bars_that_arrive_a_moment_later_are_waited_for(broker):
 
     assert shape(broker.ask(timeframe="M1")["closed_candle"]) == finished(broker)
     assert broker.passed < 64.0
+
+
+def test_a_bar_that_is_still_being_loaded_is_not_taken_for_the_finished_one(broker):
+    """The bars lack the last seconds, and a quote from after the close shows it."""
+    broker.bars_lag = 2.5
+
+    assert shape(broker.ask(timeframe="M1")["closed_candle"]) == finished(broker)
+    assert broker.passed <= 64.0
+
+
+@pytest.mark.parametrize("chart_mode, passed", [(0, 65.0), (1, 61.5)])
+def test_a_candle_without_a_successor_is_taken_in_the_end(broker, chart_mode, passed):
+    """The bars of exchanges are made of trades, which can pause while quotes go on."""
+    broker.symbols["EURUSD"].chart_mode = chart_mode
+    rates = broker.copy_rates_from
+    broker.copy_rates_from = lambda *args: (rows := rates(*args))[rows["time"] < broker.raw(broker.start + 60)]
+
+    assert shape(broker.ask(timeframe="M1")["closed_candle"]) == finished(broker)
+    assert broker.passed <= passed
 
 
 @pytest.mark.parametrize("scope", [{"symbol": "EURUSD"}, {"symbol": None, "symbols": ["EURUSD"]}])
@@ -93,7 +127,7 @@ def test_a_failed_read_of_the_candle_is_named(broker):
 
 
 def test_a_minute_without_quotes_has_no_candle(broker):
-    seconds = np.r_[np.arange(-600, -5.0), np.arange(60.5, 200)]
+    seconds = np.r_[np.arange(-600, -15.0), np.arange(60.5, 200)]
     broker.tape("EURUSD", seconds, 1.1)
 
     failure, = broker.ask(timeframe="M1")["candle_failures"]

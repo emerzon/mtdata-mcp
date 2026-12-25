@@ -800,14 +800,15 @@ def broker_now() -> datetime:
     return datetime.fromtimestamp(broker_now_epoch(), tz=timezone.utc)
 
 
-def broker_has_reached(epoch: float) -> bool:
-    """Tell whether a quote of any symbol in Market Watch shows that this time is over for the broker, too.
+def newest_quote_epoch() -> float:
+    """Return when a symbol in Market Watch was last quoted, in UTC, or 0 if nothing shows it.
 
-    A PC clock that is up to ``QUOTE_LIVE_SECONDS`` fast looks right, because a quote may be that old.
+    The broker's clock has reached this time for sure. A PC clock that is up to ``QUOTE_LIVE_SECONDS`` fast looks right,
+    because a quote may be that old.
     """
     module = _raw_mt5_module()
     clock, newest = _known_clock(module), max(_visible_quotes(module).values(), default=0.0)
-    return newest > 0 and not clock.contradiction and _mt5_epoch_to_utc(newest, mode=clock.mode) >= epoch
+    return 0.0 if clock.contradiction or not newest else _mt5_epoch_to_utc(newest, mode=clock.mode)
 
 
 def get_mt5_timestamp_mode() -> str:

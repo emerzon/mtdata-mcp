@@ -8,7 +8,11 @@ from typing import Any, Dict, List, Mapping, Tuple
 from mtdata.services.data_service.candles import fetch_history_frame
 from mtdata.shared.request_context import pause
 from mtdata.utils.coercion import round_significant
-from mtdata.utils.mt5 import symbol_price_digits, symbol_price_point
+from mtdata.utils.mt5 import (
+    symbol_candle_price_basis,
+    symbol_price_digits,
+    symbol_price_point,
+)
 from mtdata.utils.quote import tick_epoch
 from mtdata.utils.time import format_epoch_utc, timeframe_bar_open_epoch
 
@@ -41,12 +45,15 @@ def _closed_candle(symbol: str, timeframe: str, closes: float, gateway: Any, unt
     opened = timeframe_bar_open_epoch(closes - 0.001, timeframe)
     while True:
         try:
+            info = gateway.symbol_info(symbol)
             bars = fetch_history_frame(symbol, timeframe, 3, include_incomplete=True, gateway=gateway)
-            found = bars[bars["time"] == opened]
-            if len(found):
-                return _candle(symbol, found.iloc[-1], gateway.symbol_info(symbol)), "", ""
+            found, newest = bars[bars["time"] == opened], bars["time"].iloc[-1]
             quoted = tick_epoch(gateway.symbol_info_tick(symbol)) or 0.0
-            if quoted < opened or bars["time"].iloc[-1] > opened:
+            # A quote after the last bar shows that bars are still being loaded. This one may be incomplete then.
+            is_loading = newest <= opened and quoted >= closes and symbol_candle_price_basis(info) != "last_trade"
+            if len(found) and (not is_loading or time.monotonic() >= until):
+                return _candle(symbol, found.iloc[-1], info), "", ""
+            if not len(found) and (quoted < opened or newest > opened):
                 period = f"between {format_epoch_utc(opened)} and {format_epoch_utc(closes)}"
                 return None, "no_quotes_in_candle", f"{symbol} was not quoted {period}, so there is no {timeframe} candle."
             problem = f"MetaTrader has not loaded the last {timeframe} candle of {symbol} yet. Try data_fetch_candles."

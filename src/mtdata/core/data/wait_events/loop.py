@@ -34,8 +34,8 @@ from mtdata.shared.request_context import pause
 from mtdata.utils.freshness import QUOTE_LIVE_SECONDS, QUOTE_STALE_SECONDS
 from mtdata.utils.market_metadata import build_tick_freshness_context
 from mtdata.utils.mt5 import (
-    broker_has_reached,
     broker_now,
+    newest_quote_epoch,
     resolve_broker_symbol_name,
     symbol_candle_price_basis,
 )
@@ -52,6 +52,7 @@ from mtdata.utils.time import (
     format_observation_utc,
     next_timeframe_bar_close_epoch,
     present,
+    timeframe_bar_open_epoch,
 )
 
 _LOOK_SECONDS = 0.5
@@ -79,7 +80,7 @@ class _Wait:
         self.closes: Optional[float] = None
         self.ends: Optional[float] = None
         if request.timeframe:
-            self.closes = next_timeframe_bar_close_epoch(self.started.timestamp(), request.timeframe)
+            self.closes = self._end_of_the_candle(self.started.timestamp(), request.timeframe)
             self.ends = self.closes + min((spec.buffer_seconds for spec in request.end_on), default=1.0)
 
     def _watchers(self) -> List[Any]:
@@ -94,6 +95,14 @@ class _Wait:
             if spec.symbol is None and spec.type not in ACCOUNT_EVENT_TYPES and not _ticket(spec):
                 raise ValueError(f"{spec.type} needs a symbol, either its own or the one of the wait.")
         return specs
+
+    def _end_of_the_candle(self, now: float, timeframe: str) -> float:
+        opened = timeframe_bar_open_epoch(now, timeframe)
+        if self.needs_terminal and now - opened < QUOTE_LIVE_SECONDS:
+            # A PC clock that is some seconds fast shows the next candle too early. The quotes still belong to the last one.
+            if now - QUOTE_LIVE_SECONDS <= newest_quote_epoch() < opened:
+                return opened
+        return next_timeframe_bar_close_epoch(now, timeframe)
 
     def now(self) -> datetime:
         return broker_now() if self.needs_terminal else present()  # A timer needs no terminal.
@@ -245,11 +254,11 @@ class _Wait:
     def _is_over(self, now: datetime) -> bool:
         if self._left(now) > 0:
             return False
-        return self.ends is None or self._candle_is_over(now)
+        return self.ends is None or self._has_passed(self.closes, now)
 
-    def _candle_is_over(self, now: datetime) -> bool:
+    def _has_passed(self, epoch: float, now: datetime) -> bool:
         """Do not trust the PC clock alone. A candle that is read too early has a wrong close."""
-        return now.timestamp() >= self.closes + QUOTE_LIVE_SECONDS or broker_has_reached(self.closes)
+        return not self.needs_terminal or now.timestamp() >= epoch + QUOTE_LIVE_SECONDS or newest_quote_epoch() >= epoch
 
     def _look(self, now: datetime) -> tuple[List[Event], str]:
         """Return what has happened since the last look. Everything is read first, so that a failed read loses nothing."""
@@ -373,7 +382,7 @@ class _Wait:
         return {"bid": bid, "ask": ask, "quote_time": format_observation_utc(quoted), **freshness}
 
     def _at_the_end_of_the_candle(self) -> Dict[str, Any]:
-        self._sleep(lambda: 0.0 if not self.needs_terminal or self._candle_is_over(self.now()) else 0.2)
+        self._sleep(lambda: 0.0 if self._has_passed(self.closes, self.now()) else 0.2)
         symbols = self._symbols()
         facts: Dict[str, Any] = {"boundary_utc": format_epoch_utc(self.closes)}
         if symbols:
