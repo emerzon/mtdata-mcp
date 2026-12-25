@@ -40,6 +40,7 @@ from ...utils.utils import (
     _normalize_limit,
     _parse_end_datetime,
     _parse_start_datetime,
+    validate_historical_range,
 )
 from .._mcp_instance import mcp
 from . import comments, safety, validation
@@ -607,6 +608,8 @@ def _trade_journal_period_context(
 def _run_trade_journal_request(  # noqa: C901
     request: TradeJournalAnalyzeRequest,
 ) -> Dict[str, Any]:
+    if range_error := validate_historical_range(request.start, request.end):
+        return range_error
     period_context = _trade_journal_period_context(request)
     if period_context.get("error"):
         if period_context.get("error_code"):

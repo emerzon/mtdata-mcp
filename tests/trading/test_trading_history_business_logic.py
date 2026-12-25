@@ -410,6 +410,14 @@ def test_trade_journal_propagates_future_only_range_error() -> None:
     mt5.history_deals_get.assert_not_called()
 
 
+@pytest.mark.parametrize("bound", ["start", "end"])
+def test_trade_journal_refuses_a_date_that_it_cannot_read(bound) -> None:
+    out = trade_journal_analyze(**{bound: "nonsense"}, __cli_raw=True)
+
+    assert (out["success"], out["error_code"]) == (False, "invalid_datetime")
+    assert f"{bound}='nonsense'" in out["error"]
+
+
 def test_trade_history_warns_when_default_window_misses_open_event() -> None:
     mt5, prev = _install_mock_mt5()
     mt5.history_deals_get.return_value = []

@@ -148,6 +148,7 @@ def terminal(monkeypatch) -> Terminal:
     "trade_close --symbol XRPUSD --volume 0.01",
     "trade_history --cursor nonsense",
     "trade_history --start 2026-12-01 --minutes-back 60",
+    "trade_journal_analyze --start nonsense",
     "trade_modify --ticket 70001",
     "volatility_term_structure XRPUSD --horizons nonsense",
     "wait_event --timeframe H1 --max-wait-seconds 1",
