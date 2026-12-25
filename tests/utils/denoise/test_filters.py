@@ -257,6 +257,18 @@ def test_stl_takes_a_daily_rhythm_out():
     np.testing.assert_allclose(ask(trend + rhythm, "stl", "zero_phase", period=24, component="trend+seasonal"), trend + rhythm)
 
 
+def test_stl_takes_the_day_out_of_minutes_in_a_moment(monkeypatch):
+    """It fitted a line of 2,700 bars at each of 20,000, which took 20 seconds. The values are the same in between."""
+    from statsmodels.tsa import seasonal
+
+    steps, stl = [], seasonal.STL
+    monkeypatch.setattr(seasonal, "STL", lambda x, **settings: steps.append(settings) or stl(x, **settings))
+    prices = walk(20, 2016)
+    result = ask(prices, "stl", "zero_phase", period=288)
+    assert steps[0]["trend_jump"] == steps[0]["low_pass_jump"] == 28
+    np.testing.assert_allclose(result, stl(prices, period=288).fit().trend, atol=0.5 * usual_move(prices))
+
+
 @pytest.mark.parametrize(("name", "params", "order"), [
     ("hp", {"lamb": 1600.0}, 2), ("hp", {}, 2), ("whittaker", {}, 2), ("whittaker", {"lamb": 50.0, "order": 1}, 1),
     ("whittaker", {"order": 3}, 3),
