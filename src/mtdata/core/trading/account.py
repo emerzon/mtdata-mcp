@@ -27,19 +27,13 @@ from ...utils.mt5 import (
     ensure_mt5_connection_or_raise,
     mt5_adapter,
 )
-from ...utils.mt5_enums import deal_entry_action, decode_mt5_enum_label
+from ...utils.mt5_enums import deal_entry_action
 from ...utils.time import _format_time_minimal, format_observation_utc
-from ...utils.utils import (
-    _normalize_limit,
-    _parse_end_datetime,
-    _parse_start_datetime,
-    validate_historical_range,
-)
 from .._mcp_instance import mcp
 from ..mt5_gateway import mt5_connection_error
-from . import comments, safety, validation
-from .book import BookUnavailable
-from .common import account_context_id
+from . import safety, validation
+from .book import BookUnavailable, EndCall
+from .common import account_context_id, resolve_trade_period
 from .gateway import create_trading_gateway
 from .positions import _trade_history_deal_net_pnl, normalize_trade_history_output
 from .requests import (
@@ -122,19 +116,7 @@ def _run_trade_history_request(request: TradeHistoryRequest) -> Any:
         adapter=mt5_adapter,
         ensure_connection_impl=ensure_mt5_connection_or_raise,
     )
-    result = run_trade_history(
-        request,
-        gateway=gateway,
-        # The adapter normalizes both native and broker-clock history rows to UTC.
-        mt5_epoch_to_utc=float,
-        parse_end_datetime=_parse_end_datetime,
-        parse_start_datetime=_parse_start_datetime,
-        normalize_limit=_normalize_limit,
-        comment_row_metadata=comments._comment_row_metadata,
-        normalize_ticket_filter=validation._normalize_ticket_filter,
-        normalize_minutes_back=validation._normalize_minutes_back,
-        decode_mt5_enum_label=decode_mt5_enum_label,
-    )
+    result = run_trade_history(request, gateway=gateway)
     out = normalize_trade_history_output(
         result,
         request=request,
@@ -156,9 +138,7 @@ def _run_trade_history_request(request: TradeHistoryRequest) -> Any:
     if (
         isinstance(out, dict)
         and out.get("success") is not False
-        and request.start is None
-        and request.end is None
-        and request.minutes_back is None
+        and out.get("period_source") == "default_lookback"
     ):
         cutoff = datetime.now(timezone.utc).timestamp() - (
             _DEFAULT_TRADE_HISTORY_LOOKBACK_DAYS * 86400
@@ -176,12 +156,6 @@ def _run_trade_history_request(request: TradeHistoryRequest) -> Any:
         for position in open_positions:
             opened_epoch = coerce_finite_float(getattr(position, "time", None))
             if opened_epoch is None or opened_epoch <= 0 or opened_epoch >= cutoff:
-                continue
-            if (
-                request.position_ticket is not None
-                and str(getattr(position, "ticket", ""))
-                != str(request.position_ticket)
-            ):
                 continue
             if request.magic is not None and validation._safe_int_attr(
                 position, "magic", -1
@@ -580,34 +554,14 @@ def _trade_journal_trade_snapshot(row: Dict[str, Any]) -> Dict[str, Any]:
     return snapshot
 
 
-def _trade_journal_period_context(
-    request: TradeJournalAnalyzeRequest,
-) -> Dict[str, Any]:
-    from .common import resolve_trade_period_context
-
-    return resolve_trade_period_context(
-        start=request.start,
-        end=request.end,
-        minutes_back=request.minutes_back,
-        default_lookback_days=_DEFAULT_TRADE_HISTORY_LOOKBACK_DAYS,
-        include_timezone_alias=True,
-        default_lookback_style="note",
-    )
-
-
 def _run_trade_journal_request(  # noqa: C901
     request: TradeJournalAnalyzeRequest,
 ) -> Dict[str, Any]:
-    if range_error := validate_historical_range(request.start, request.end):
-        return range_error
-    period_context = _trade_journal_period_context(request)
-    if period_context.get("error"):
-        if period_context.get("error_code"):
-            return period_context
-        return {
-            "success": False,
-            "error": period_context["error"],
-        }
+    try:
+        period = resolve_trade_period(request, default_days=_DEFAULT_TRADE_HISTORY_LOOKBACK_DAYS)
+    except EndCall as end:
+        return end.answer
+    period_context = period.describe()
     detail_mode = str(request.detail or "compact").strip().lower()
     minimum_sample = int(max(1, int(request.min_sample)))
     side_filter = validation._trade_side_filter_metadata(
@@ -1068,15 +1022,13 @@ def _trade_journal_sample_warning(exit_deals: int, *, minimum: int = 30) -> Opti
 
 
 def lookup_trade_ticket_history(ticket: int, kind: str = "positions") -> Optional[tuple[str, str]]:
-    """What the history of the last week says about the ticket of a position, or of a pending order ("orders").
+    """What the history says about the ticket of a position, or of a pending order ("orders"), however old it is.
 
     Returns closed for a position whose newest deal has closed it, filled or gone for an order, and seen for anything
     else, with a sentence about it. None if there is nothing. Raises BookUnavailable if the history cannot be read.
     """
     def newest(history_kind: str, **filters: Any) -> Optional[Dict[str, Any]]:
-        answer = _run_trade_history_request(TradeHistoryRequest(
-            history_kind=history_kind, minutes_back=7 * 1440, limit=1, **filters,
-        ))
+        answer = _run_trade_history_request(TradeHistoryRequest(history_kind=history_kind, limit=1, **filters))
         if answer.get("error"):
             raise BookUnavailable(answer)
         return next(iter(answer.get("items") or ()), None)

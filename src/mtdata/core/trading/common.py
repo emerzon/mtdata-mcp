@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import hashlib
-from datetime import timedelta, timezone
-from typing import Any, Dict, List, Literal, Optional
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any, Dict, List, Optional
 
 from ...utils.coercion import coerce_optional_bool, exact_integer
 from ...utils.market_metadata import build_tick_freshness_context
@@ -16,13 +17,14 @@ from ...utils.quote import (
     tick_epoch,
     tick_value,
 )
-from ...utils.time import _format_datetime_second_explicit, format_epoch_utc
+from ...utils.time import as_utc, format_datetime_utc, format_epoch_utc
 from ...utils.utils import (
     _parse_end_datetime,
     _parse_start_datetime,
     validate_historical_range,
 )
 from . import validation
+from .book import EndCall
 
 
 def account_context_id(login: Any, server: Any) -> Optional[str]:
@@ -142,87 +144,67 @@ def build_trade_quote_context(
     )
 
 
-def resolve_trade_period_context(
-    *,
-    start: Any = None,
-    end: Any = None,
-    minutes_back: Any = None,
-    default_lookback_days: int,
-    include_timezone_alias: bool = False,
-    default_lookback_style: Literal["note", "defaults_applied"] = "note",
-) -> Dict[str, Any]:
-    """Resolve start, end and minutes_back into the period of a request for past trades, or say why that is impossible.
+@dataclass(frozen=True)
+class TradePeriod:
+    """The period of a request for past trades, in naive UTC.
+
+    ``source`` is explicit_range, minutes_back, default_lookback, or ticket: everything that belongs to a ticket,
+    whatever its age.
+    """
+
+    start: datetime
+    end: datetime
+    source: str
+    minutes: Optional[int] = None  # its length, unless the request has a start
+
+    @property
+    def epochs(self) -> tuple[float, float]:
+        return as_utc(self.start).timestamp(), as_utc(self.end).timestamp()
+
+    def describe(self) -> Dict[str, Any]:
+        """What an answer says about it."""
+        if self.source == "ticket":
+            return {"period_source": self.source}
+        out: Dict[str, Any] = {
+            "period_start": format_datetime_utc(self.start), "period_end": format_datetime_utc(self.end),
+            "period_source": self.source,
+        }
+        if self.minutes is not None:
+            out["minutes_back_effective"] = self.minutes
+        if self.source == "default_lookback":
+            out["note"] = f"Without a period, the last {self.minutes // 1440} days count. Set start, end or minutes_back."
+        return out
+
+
+def resolve_trade_period(request: Any, *, default_days: int, by_ticket: bool = False) -> TradePeriod:
+    """Read start, end and minutes_back of a request. Raises EndCall if that is impossible.
 
     A period that is not over yet, such as today or this month, ends now.
     """
-
-    def _format_period_dt(value: Any) -> Optional[str]:
-        if value is None:
-            return None
-        if value.tzinfo is None:
-            value = value.replace(tzinfo=timezone.utc)
-        else:
-            value = value.astimezone(timezone.utc)
-        return _format_datetime_second_explicit(value)
-
     now = broker_now()
-    range_error = validate_historical_range(start, end, now=now, until_now=True)
-    if range_error is not None:
-        return range_error
-    to_dt = now.replace(tzinfo=None)
-    if end:
-        to_dt = min(to_dt, _parse_end_datetime(end, now=now))
-
-    minutes_back_value, minutes_back_error = validation._normalize_minutes_back(
-        minutes_back
-    )
-    if minutes_back_error:
-        from mtdata.shared.error_envelope import invalid_minutes_back_payload
-
-        from ...utils.time import MAX_TRADING_MINUTES_BACK
-
-        return invalid_minutes_back_payload(
-            minutes_back,
-            operation="resolve_trade_period",
-            max_minutes_back=MAX_TRADING_MINUTES_BACK,
-            reason=minutes_back_error,
-        )
-
-    if start and minutes_back_value is not None:
-        return {"error": "Use either start or minutes_back, not both."}
-
-    if minutes_back_value is not None:
-        from_dt = to_dt - timedelta(minutes=minutes_back_value)
-    elif start:
-        from_dt = _parse_start_datetime(start, now=now)
-    else:
-        minutes_back_value = int(default_lookback_days * 24 * 60)
-        from_dt = to_dt - timedelta(minutes=minutes_back_value)
-
-    out: Dict[str, Any] = {
-        "period_start": _format_period_dt(from_dt),
-        "period_end": _format_period_dt(to_dt),
-        "period_timezone": "UTC",
-    }
-    if include_timezone_alias:
-        out["timezone"] = "UTC"
-    if minutes_back_value is not None:
-        out["minutes_back_effective"] = int(minutes_back_value)
-        if minutes_back is not None:
-            out["period_source"] = "minutes_back"
-            out["minutes_back_requested"] = int(minutes_back_value)
-        else:
-            out["period_source"] = "default_lookback"
-            if default_lookback_style == "defaults_applied":
-                out["defaults_applied"] = {"lookback_minutes": int(minutes_back_value)}
-            out["note"] = (
-                f"Period limited to default {int(minutes_back_value)}-minute "
-                f"({default_lookback_days}-day) lookback. "
-                "Set minutes_back or start/end to change."
-            )
-    elif start or end:
-        out["period_source"] = "explicit_range"
-    return out
+    problem = validate_historical_range(request.start, request.end, now=now, until_now=True)
+    if problem is None and request.start and request.minutes_back is not None:
+        problem = {
+            "success": False, "error": "Use either start or minutes_back, not both.", "error_code": "invalid_input",
+        }
+    if problem is not None:
+        raise EndCall(problem)
+    end = now.replace(tzinfo=None)
+    if request.end:
+        end = min(end, _parse_end_datetime(request.end, now=now))
+    if request.start:
+        start = _parse_start_datetime(request.start, now=now)
+        if start > end:  # A slow PC clock allows a start that is a few minutes ahead.
+            raise EndCall({
+                "success": False, "error": f"{format_datetime_utc(start)} is in the future, so there are no trades yet.",
+                "error_code": "future_date_range",
+            })
+        return TradePeriod(start, end, "explicit_range")
+    if by_ticket:
+        return TradePeriod(datetime(1970, 1, 1), end, "ticket")
+    given = request.minutes_back is not None
+    minutes = request.minutes_back if given else default_days * 1440
+    return TradePeriod(end - timedelta(minutes=minutes), end, "minutes_back" if given else "default_lookback", minutes)
 
 
 def _trade_mode_text(mt5: Any, account_info: Any) -> Optional[str]:

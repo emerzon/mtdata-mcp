@@ -144,10 +144,10 @@ class Broker(Terminal):
     def orders_get(self, **filters):
         return self._filtered(self._listed("orders"), filters) if self.answers else None
 
-    def history_deals_get(self, start, end, **filters):
+    def history_deals_get(self, *window, **selector):
         actual, self.deals = self.deals, self._listed("deals")
         try:
-            return super().history_deals_get(start, end, **filters)
+            return super().history_deals_get(*window, **selector)
         finally:
             self.deals = actual
 

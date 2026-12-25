@@ -228,23 +228,22 @@ class MT5Adapter:
     def orders_get(self, **kwargs):
         return self._read_open("orders_get", kwargs)
 
-    def _history_get(self, method_name, dt_from, dt_to, kwargs):
-        """Query past deals or orders. No rows means that nothing happened in the window."""
+    def _history_get(self, method_name, window, kwargs):
+        """Query past deals or orders between two times. No rows means that nothing happened there.
+
+        Without times, ``position`` asks for all that belong to a position, and ``ticket`` for those of an order.
+        """
         module = self._module()
         mode = _terminal_mode(module)
         with _mt5_lock:
-            rows = getattr(module, method_name)(
-                _to_server_query_dt(dt_from, mode=mode),
-                _to_server_query_dt(dt_to, mode=mode),
-                **kwargs,
-            )
+            rows = getattr(module, method_name)(*(_to_server_query_dt(bound, mode=mode) for bound in window), **kwargs)
         return _normalize_object_time_rows(rows, mode=mode)
 
-    def history_orders_get(self, dt_from, dt_to, **kwargs):
-        return self._history_get("history_orders_get", dt_from, dt_to, kwargs)
+    def history_orders_get(self, *window, **kwargs):
+        return self._history_get("history_orders_get", window, kwargs)
 
-    def history_deals_get(self, dt_from, dt_to, **kwargs):
-        return self._history_get("history_deals_get", dt_from, dt_to, kwargs)
+    def history_deals_get(self, *window, **kwargs):
+        return self._history_get("history_deals_get", window, kwargs)
 
     def account_info(self):
         with _mt5_lock:

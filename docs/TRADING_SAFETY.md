@@ -343,7 +343,7 @@ mtdata looks for the new values for up to a second:
 If there is nothing to change any more, `error_code` says why: `position_closed` (for
 example at its stop, with the time), `order_already_filled` (the order has become a
 position), or `order_gone`. `ticket_not_found` means that the terminal knows no such ticket,
-also not from the last seven days.
+also not from the past.
 
 If MetaTrader does not hand out its positions or orders, mtdata reads them two more
 times and then answers `positions_snapshot_unavailable` or `orders_snapshot_unavailable`.
@@ -602,7 +602,8 @@ row also has the number that stays, `position_identifier`; `trade_history` calls
 `position_ticket`. `--detail full` shows all columns.
 
 `trade_history` and `trade_journal_analyze` default to the last 7 days when you
-omit a window.
+omit a window. With `--position-ticket`, `--order-ticket`, or `--deal-ticket` and no
+window, `trade_history` finds a trade of any age.
 `trade_history` returns 20 rows by default (max 500 per page). If more rows exist, pass its opaque
 `pagination.next_cursor` back as `--cursor` with the same filters and time
 controls. Cursor pages retain the first page's exact UTC bounds and expire

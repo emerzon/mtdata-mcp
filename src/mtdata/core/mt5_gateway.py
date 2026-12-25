@@ -81,11 +81,11 @@ class MT5Gateway:
     def copy_ticks_range(self, symbol: str, dt_from: Any, dt_to: Any, flags: Any) -> Any:
         return self.adapter.copy_ticks_range(symbol, dt_from, dt_to, flags)
 
-    def history_deals_get(self, dt_from: Any, dt_to: Any, **kwargs: Any) -> Any:
-        return self.adapter.history_deals_get(dt_from, dt_to, **kwargs)
+    def history_deals_get(self, *window: Any, **kwargs: Any) -> Any:
+        return self.adapter.history_deals_get(*window, **kwargs)
 
-    def history_orders_get(self, dt_from: Any, dt_to: Any, **kwargs: Any) -> Any:
-        return self.adapter.history_orders_get(dt_from, dt_to, **kwargs)
+    def history_orders_get(self, *window: Any, **kwargs: Any) -> Any:
+        return self.adapter.history_orders_get(*window, **kwargs)
 
     def last_error(self) -> Any:
         return self.adapter.last_error()

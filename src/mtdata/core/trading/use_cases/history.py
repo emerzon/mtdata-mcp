@@ -1,14 +1,17 @@
-"""Trade history use case and continuation-cursor helpers."""
+"""Reading past deals and orders, and the pages of trade_history."""
 
 from __future__ import annotations
 
 import math
 import re
 import time
-from datetime import datetime, timedelta, timezone
+from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from mtdata.core.trading import validation
+from mtdata.core.trading import comments, validation
+from mtdata.core.trading.book import BookUnavailable, EndCall
+from mtdata.core.trading.common import TradePeriod, resolve_trade_period
 from mtdata.core.trading.requests import TradeHistoryRequest
 from mtdata.core.trading.use_cases.common import (
     _epoch_series_to_utc_and_text,
@@ -20,11 +23,7 @@ from mtdata.core.trading.use_cases.common import (
     logger,
 )
 from mtdata.shared.error_envelope import build_error_payload
-from mtdata.shared.execution_logging import (
-    infer_result_success,
-    log_operation_finish,
-    log_operation_start,
-)
+from mtdata.shared.execution_logging import run_logged_operation
 from mtdata.utils.coercion import exact_integer
 from mtdata.utils.continuation import (
     check_cursor_issued_at,
@@ -32,18 +31,18 @@ from mtdata.utils.continuation import (
     encode_continuation_cursor,
 )
 from mtdata.utils.journal_costs import DEAL_MONEY_FIELDS, deal_net_pnl
-from mtdata.utils.mt5 import MT5ConnectionError
-from mtdata.utils.mt5_enums import deal_entry_action, mt5_enum_code, trade_direction
-from mtdata.utils.time import (
-    _format_datetime_second_explicit,
-    format_datetime_utc,
-    format_epoch_utc,
+from mtdata.utils.mt5 import MT5ConnectionError, broker_now, broker_now_epoch
+from mtdata.utils.mt5_enums import (
+    deal_entry_action,
+    decode_mt5_enum_label,
+    mt5_enum_code,
+    trade_direction,
 )
-from mtdata.utils.utils import _utc_epoch_seconds, validate_historical_range
-
-from ....utils.mt5 import broker_now, broker_now_epoch
+from mtdata.utils.time import _format_datetime_second_explicit, format_epoch_utc
+from mtdata.utils.utils import _normalize_limit
 
 _DEFAULT_TRADE_HISTORY_LOOKBACK_DAYS = 7
+_BEFORE_ALL_TRADES = datetime(2000, 1, 1)  # MetaTrader 5 is from 2010.
 _TRADE_HISTORY_CURSOR_MAX_AGE_SECONDS = 3_600
 _TRADE_HISTORY_CURSOR_SCOPE_KEYS = {
     "history_kind": "h",
@@ -58,11 +57,15 @@ _TRADE_HISTORY_CURSOR_SCOPE_KEYS = {
     "order_ticket": "ot",
     "order": "o",
 }
-
-
-_TRADE_HISTORY_RANGE_HINT = (
-    "Try narrowing the range with --minutes-back, --start, or --end."
-)
+_ENUM_COLUMNS = {
+    "deals": (("type", "DEAL_TYPE_"), ("entry", "DEAL_ENTRY_"), ("reason", "DEAL_REASON_")),
+    "orders": (
+        ("type", "ORDER_TYPE_"), ("state", "ORDER_STATE_"), ("type_time", "ORDER_TIME_"),
+        ("type_filling", "ORDER_FILLING_"), ("reason", "ORDER_REASON_"),
+    ),
+}
+_FUTURE_DEAL_SECONDS = 300.0  # Deals that are further ahead of the present have a wrong time.
+_TRIGGER_TAG = re.compile(r"\[(sl|tp)\s+([+-]?\d+(?:\.\d+)?)\]", re.IGNORECASE)
 
 
 def _history_price_currency(gateway: Any, symbol: Any, cache: Dict[str, Optional[str]]) -> Optional[str]:
@@ -163,43 +166,15 @@ def _attribute_deal_magic(
     df["attribution_method"] = attribution_method
 
 
+# --- cursors
+
+
 def _format_trade_history_snapshot_bound(value: datetime) -> str:
     if value.tzinfo is None:
         value = value.replace(tzinfo=timezone.utc)
     else:
         value = value.astimezone(timezone.utc)
     return value.isoformat(timespec="microseconds").replace("+00:00", "Z")
-
-
-def _trade_history_period_summary(df: Any, *, history_kind: str) -> Dict[str, Any]:
-    """Aggregate matching history rows without returning a row tape."""
-    count = int(len(df))
-    summary: Dict[str, Any] = {"count": count, "history_kind": str(history_kind)}
-    if str(history_kind) != "deals":
-        return summary
-    fields = (*DEAL_MONEY_FIELDS, "type", "type_label", "invalid_money_fields", "entry_label", "entry", "deal_effect")
-    components = df[[key for key in fields if key in df.columns]].astype(object)
-    records = components.where(components.notna(), None).to_dict(orient="records")
-    observed = []
-    for row in records:
-        action = row.get("deal_effect") or validation._trade_history_action(row, history_kind="deals")
-        if action == "non_trade":
-            summary["non_trade_count"] = summary.get("non_trade_count", 0) + 1
-            count -= 1
-            continue
-        net = deal_net_pnl(row, require_profit=action in {"close", "close_by", "reverse"})
-        if net is not None:
-            observed.append(net)
-    if len(observed) != count:
-        summary["net_pnl"] = None
-        summary["deals_without_net_pnl"] = count - len(observed)
-    else:
-        try:
-            summary["net_pnl"] = round(math.fsum(observed), 2)
-        except OverflowError:
-            summary["net_pnl"] = None
-            summary["net_pnl_unavailable"] = "aggregate_overflow"
-    return summary
 
 
 def _trade_history_cursor_scope(request: TradeHistoryRequest) -> Dict[str, Any]:
@@ -327,739 +302,397 @@ def _decode_trade_history_cursor(
     }
 
 
-def run_trade_history(  # noqa: C901
-    request: TradeHistoryRequest,
-    *,
-    gateway: Any,
-    mt5_epoch_to_utc: Any,
-    parse_end_datetime: Any,
-    parse_start_datetime: Any,
-    normalize_limit: Any,
-    comment_row_metadata: Any,
-    normalize_ticket_filter: Any,
-    normalize_minutes_back: Any,
-    decode_mt5_enum_label: Any,
-) -> Any:
+# --- reading
+
+
+@dataclass
+class PastTrades:
+    """Past deals or orders that match a request, the oldest first."""
+
+    rows: Any  # A DataFrame. "at" has the time as UTC epoch seconds, undated rows come last.
+    period: TradePeriod
+    message: Optional[str] = None  # why there are none
+
+
+def read_past_trades(
+    request: TradeHistoryRequest, *, gateway: Any, default_days: int = _DEFAULT_TRADE_HISTORY_LOOKBACK_DAYS,
+    period: Optional[TradePeriod] = None,
+) -> PastTrades:
+    """Read everything that matches a request at once. ``period`` is that of an earlier page.
+
+    Without a period, MetaTrader is asked for the ticket of a position or order itself, however old it is. It cannot
+    look up deals, so these are searched in all of the history if the last days have none.
+    """
     import pandas as pd
-
-    started_at = time.perf_counter()
-    log_operation_start(
-        logger,
-        operation="trade_history",
-        symbol=request.symbol,
-        history_kind=request.history_kind,
-        limit=request.limit,
-        continuation=bool(request.cursor),
-    )
-
-    def _finish(result: Any) -> Any:
-        record_count = None
-        if isinstance(result, list):
-            record_count = len(result)
-        elif isinstance(result, dict):
-            items = result.get("items")
-            if isinstance(items, list):
-                record_count = len(items)
-            else:
-                count_value = result.get("count")
-                if isinstance(count_value, int):
-                    record_count = count_value
-        log_operation_finish(
-            logger,
-            operation="trade_history",
-            started_at=started_at,
-            success=infer_result_success(result),
-            symbol=request.symbol,
-            history_kind=request.history_kind,
-            limit=request.limit,
-            continuation=bool(request.cursor),
-            record_count=record_count,
-        )
-        return result
-
-    minutes_back_value, minutes_back_error = normalize_minutes_back(
-        request.minutes_back
-    )
-    if minutes_back_error:
-        from mtdata.shared.error_envelope import invalid_minutes_back_payload
-        from mtdata.utils.time import MAX_TRADING_MINUTES_BACK
-
-        return _finish(
-            invalid_minutes_back_payload(
-                request.minutes_back,
-                operation="trade_history",
-                max_minutes_back=MAX_TRADING_MINUTES_BACK,
-                reason=minutes_back_error,
-            )
-        )
 
     try:
         gateway.ensure_connection()
     except MT5ConnectionError as exc:
-        return _finish(
-            build_error_payload(
-                str(exc),
-                code="mt5_connection_error",
-                operation="trade_history",
-            )
-        )
+        raise EndCall(build_error_payload(str(exc), code="mt5_connection_error", operation="trade_history")) from exc
     symbol_error = validation._validate_trading_symbol(gateway, request.symbol)
     if symbol_error is not None:
-        return _finish(symbol_error)
+        raise EndCall(symbol_error)
+    selector = _ticket_selector(request)
+    period = period or resolve_trade_period(request, default_days=default_days, by_ticket=selector is not None)
+    windows = [period]
+    if period.source == "default_lookback" and request.deal_ticket is not None:
+        windows.append(TradePeriod(_BEFORE_ALL_TRADES, period.end, "ticket"))
+    for period in windows:
+        if period.source == "ticket" and selector:
+            rows = _ask_terminal(gateway, request.history_kind, **selector)
+        else:
+            rows = _ask_terminal(gateway, request.history_kind, *period.epochs)
+        frame = _matching(_trade_rows_to_dataframe(rows, pd_module=pd, deals=request.history_kind == "deals"), request, gateway)
+        if len(frame):
+            return PastTrades(frame, period)
+    return PastTrades(frame, period, _nothing_found(request, period))
 
-    def _get_history():  # noqa: C901
+
+def _ticket_selector(request: TradeHistoryRequest) -> Optional[Dict[str, int]]:
+    """How to ask MetaTrader for everything that belongs to one ticket, unless the request names a period."""
+    if request.start or request.end or request.minutes_back:
+        return None
+    if request.position_ticket is not None:
+        return {"position": request.position_ticket}
+    return None if request.order_ticket is None else {"ticket": request.order_ticket}
+
+
+def _ask_terminal(gateway: Any, kind: str, *window: float, **selector: int) -> List[Any]:
+    read = gateway.history_deals_get if kind == "deals" else gateway.history_orders_get
+    try:
+        rows = read(*window, **selector)
+    except Exception as exc:
+        reason = str(exc).strip()
+        advice = " Try narrowing the range with --minutes-back, --start, or --end."
+        raise EndCall({
+            "error": f"Failed to fetch {kind[:-1]} history from MT5" + (
+                f".{advice}" if "exception set" in reason.lower() else f": {reason}" if reason else "."
+            ),
+        }) from exc
+    if rows is None:
+        raise BookUnavailable(validation.snapshot_unavailable_error(
+            gateway, snapshot=f"history_{kind}", context="read trade history",
+        ))
+    return list(rows)
+
+
+def _matching(frame: Any, request: TradeHistoryRequest, gateway: Any) -> Any:
+    """The rows that match a request, described and in the order of their time."""
+    import pandas as pd
+
+    deals = request.history_kind == "deals"
+    if request.symbol:
+        names = frame["symbol"].astype(str).str.upper() if "symbol" in frame.columns else None
+        frame = frame.iloc[0:0] if names is None else frame.loc[names == str(request.symbol).upper()]
+    frame = _with_ticket(frame, "position_id", request.position_ticket)
+    if not len(frame):
+        return frame
+    for column, prefix in _ENUM_COLUMNS[request.history_kind]:
+        _decode_enum_column(frame, column, prefix, gateway)
+    if deals:
+        _attribute_deal_magic(frame, pd_module=pd)
+    if request.magic is not None:
+        magic = "attributed_magic" if deals else "magic"
+        frame = _with_ticket(frame, magic, request.magic)
+    frame = _with_ticket(frame, "ticket", request.deal_ticket)
+    frame = _with_ticket(frame, "order" if deals else "ticket", request.order_ticket)
+    frame = frame.loc[_on_side(frame, request)].copy()
+    if not len(frame):
+        return frame
+    if deals:
+        frame["at"] = _show_times(frame, "time")
+        _mark_future_deals(frame)
+        triggers = [_exit_trigger(row) for row in frame.to_dict(orient="records")]
+        for position, column in enumerate(("exit_trigger", "exit_trigger_price", "exit_trigger_source")):
+            frame[column] = pd.Series([trigger[position] for trigger in triggers], index=frame.index, dtype=object)
+    else:
+        frame["at"] = _show_times(frame, "time_setup", "time")
+        _show_times(frame, "time_done")
+        _backfill_filled_order_price_open(frame)
+    # Keep undated rows last. A cursor cannot name NaN, so they get a finite time outside of the calendar.
+    frame["__milliseconds"] = (frame["at"] * 1000.0).round().fillna(_UNDATED)
+    frame["__ticket"] = [_coerce_history_identifier(value) or 0 for value in frame.get("ticket", [0] * len(frame))]
+    return frame.sort_values(["__milliseconds", "__ticket"], kind="stable")
+
+
+_UNDATED = 253402300800000.0
+
+
+def _with_ticket(frame: Any, column: str, wanted: Optional[int]) -> Any:
+    if wanted is None:
+        return frame
+    if column not in frame.columns:
+        return frame.iloc[0:0]
+    return frame.loc[[_coerce_history_identifier(value) == wanted for value in frame[column]]]
+
+
+def _decode_enum_column(frame: Any, column: str, prefix: str, gateway: Any) -> None:
+    import pandas as pd
+
+    if column not in frame.columns:
+        return
+    raw = frame[column]
+    codes = pd.Series([mt5_enum_code(value) for value in raw], index=raw.index, dtype="Int64")
+    if codes.notna().any():
+        frame[f"{column}_code"] = codes
+    labels = _text_column((decode_mt5_enum_label(gateway, value, prefix=prefix) for value in raw), raw.index, pd)
+    if labels.notna().any():
+        frame[f"{column}_label"] = labels
+    frame[column] = labels.where(labels.notna(), raw)
+
+
+def _on_side(frame: Any, request: TradeHistoryRequest) -> Any:
+    """Which rows match the side: long and short of the position, or buy and sell of the deal or order."""
+    if request.side is None:
+        return [True] * len(frame)
+    if request.side in {"LONG", "SHORT"}:
+        return [
+            validation._trade_history_position_side(
+                row, action=validation._trade_history_action(row, history_kind="deals"), history_kind="deals",
+            ) == request.side.lower()
+            for row in frame.to_dict(orient="records")
+        ]
+    orders = request.history_kind == "orders"
+    return [trade_direction(value, orders=orders) == request.side for value in frame.get("type", [None] * len(frame))]
+
+
+def _show_times(frame: Any, column: str, *fallback: str) -> Any:
+    """Write the times of a column as text, and return them as UTC epoch seconds. The adapter has converted them."""
+    import pandas as pd
+
+    seconds, text = _epoch_series_to_utc_and_text(
+        _trade_event_seconds(frame, column, *fallback, pd_module=pd), pd_module=pd, mt5_epoch_to_utc=float,
+        fmt_time=format_epoch_utc,
+    )
+    if column in frame.columns or seconds.notna().any():
+        frame[column] = text
+    return seconds
+
+
+def _mark_future_deals(frame: Any) -> None:
+    ahead = frame["at"] - broker_now_epoch()
+    future = ahead > _FUTURE_DEAL_SECONDS
+    if future.any():
+        frame["timestamp_anomaly"] = future.where(future, None)
+        frame["original_fill_time"] = frame["time"].where(future, None)
+        frame["fill_time_future_seconds"] = ahead.where(future, None).round(3)
+
+
+def _exit_trigger(row: Dict[str, Any]) -> tuple[Optional[str], Optional[float], Optional[str]]:
+    """What closed a position, at which price, and where that stands."""
+    entry = row.get("entry")
+    if entry is not None and deal_entry_action(entry) not in {"close", "close_by", "reverse"}:
+        return None, None, None
+    comment = row.get("comment")
+    tag = _TRIGGER_TAG.search(comment) if isinstance(comment, str) else None
+    named, price = (tag.group(1).upper(), float(tag.group(2))) if tag else (None, None)
+    reason = str(row.get("reason") or "").strip().lower()
+    trigger = "SL" if re.search(r"\bsl\b|stop\s*loss", reason) else "TP" if re.search(r"\btp\b|take\s*profit", reason) else None
+    if trigger:
+        return trigger, price if named == trigger else None, "mt5_reason"
+    return (named, price, "comment_tag") if tag else (None, None, None)
+
+
+def _backfill_filled_order_price_open(frame: Any) -> None:
+    import pandas as pd
+
+    if not {"price_open", "price_current", "state"}.issubset(frame.columns):
+        return
+    opened = pd.to_numeric(frame["price_open"], errors="coerce")
+    current = pd.to_numeric(frame["price_current"], errors="coerce")
+    missing = (
+        frame["state"].astype(str).str.lower().str.contains("filled", na=False)
+        & (opened.isna() | opened.eq(0)) & current.notna() & current.ne(0)
+    )
+    if missing.any():
+        frame["price_open"] = opened.astype(float)
+        frame.loc[missing, "price_open"] = current.loc[missing]
+
+
+def _nothing_found(request: TradeHistoryRequest, period: TradePeriod) -> str:
+    kind, side = request.history_kind, request.side
+    text = f"No {kind} found"
+    if side:
+        dimension = "order side" if kind == "orders" else "position side" if side in {"LONG", "SHORT"} else "fill side"
+        text += f" for {side} {dimension}" + (f" on {request.symbol}" if request.symbol else "")
+    elif request.symbol:
+        text += f" for {request.symbol}"
+    tickets = [
+        f"{name} {ticket}" for name, ticket in (
+            ("position", request.position_ticket), ("deal", request.deal_ticket), ("order", request.order_ticket),
+        ) if ticket is not None
+    ]
+    if tickets:
+        text += f" with the ticket of {' and '.join(tickets)}"
+    if request.magic is not None:
+        text += f" with magic {request.magic}"
+    if period.source == "minutes_back":
+        text += f" in the last {period.minutes} minute(s)"
+        if period.minutes < 30:
+            text += " Note: MT5 history may take up to a few minutes to reflect very recent events."
+    else:
+        text += {
+            "default_lookback": f" in the last {(period.minutes or 0) // 1440} days", "ticket": " in all of the history",
+        }.get(period.source, "")
+        if kind == "deals":
+            text += ". For order creation/cancellation events, use --history-kind orders."
+    return text
+
+
+# --- pages
+
+
+def _trade_history_period_summary(df: Any, *, history_kind: str) -> Dict[str, Any]:
+    """Aggregate matching history rows without returning a row tape."""
+    count = int(len(df))
+    summary: Dict[str, Any] = {"count": count, "history_kind": str(history_kind)}
+    if str(history_kind) != "deals":
+        return summary
+    fields = (*DEAL_MONEY_FIELDS, "type", "type_label", "invalid_money_fields", "entry_label", "entry", "deal_effect")
+    components = df[[key for key in fields if key in df.columns]].astype(object)
+    records = components.where(components.notna(), None).to_dict(orient="records")
+    observed = []
+    for row in records:
+        action = row.get("deal_effect") or validation._trade_history_action(row, history_kind="deals")
+        if action == "non_trade":
+            summary["non_trade_count"] = summary.get("non_trade_count", 0) + 1
+            count -= 1
+            continue
+        net = deal_net_pnl(row, require_profit=action in {"close", "close_by", "reverse"})
+        if net is not None:
+            observed.append(net)
+    if len(observed) != count:
+        summary["net_pnl"] = None
+        summary["deals_without_net_pnl"] = count - len(observed)
+    else:
         try:
-            trigger_pattern = re.compile(
-                r"\[(sl|tp)\s+([+-]?\d+(?:\.\d+)?)\]", re.IGNORECASE
-            )
-            default_window_label: Optional[str] = None
+            summary["net_pnl"] = round(math.fsum(observed), 2)
+        except OverflowError:
+            summary["net_pnl"] = None
+            summary["net_pnl_unavailable"] = "aggregate_overflow"
+    return summary
 
-            def _normalize_time_col(
-                df: "pd.DataFrame", col: str, *fallback: str
-            ) -> "pd.Series":
-                utc, text = _epoch_series_to_utc_and_text(
-                    _trade_event_seconds(df, col, *fallback, pd_module=pd),
-                    pd_module=pd,
-                    mt5_epoch_to_utc=mt5_epoch_to_utc,
-                    fmt_time=format_epoch_utc,
-                )
-                if col in df.columns or utc.notna().any():
-                    df[col] = text
-                return utc
 
-            if request.start and request.minutes_back not in (None, ""):
-                return {"error": "Use either start or minutes_back, not both."}
+def run_trade_history(request: TradeHistoryRequest, *, gateway: Any) -> Dict[str, Any]:
+    """A page of the deals or orders that match a request, or their sums."""
+    return run_logged_operation(
+        logger, operation="trade_history", symbol=request.symbol, history_kind=request.history_kind, limit=request.limit,
+        continuation=bool(request.cursor), func=lambda: _answer(request, gateway),
+    )
 
-            # This also measures the PC clock, before "now" or "10 minutes ago" is read.
-            current_utc = broker_now()
-            range_error = validate_historical_range(request.start, request.end, now=current_utc, until_now=True)
-            if range_error is not None:
-                return range_error
 
-            cursor_state: Optional[Dict[str, Any]] = None
-            if request.cursor:
-                try:
-                    cursor_state = _decode_trade_history_cursor(
-                        request.cursor,
-                        request,
-                    )
-                except TimeoutError as exc:
-                    return {
-                        "error": str(exc),
-                        "error_code": "trade_history_cursor_expired",
-                        "remediation": (
-                            "Repeat the original trade_history query without cursor."
-                        ),
-                    }
-                except ValueError as exc:
-                    return {
-                        "error": str(exc),
-                        "error_code": "trade_history_invalid_cursor",
-                        "remediation": (
-                            "Use pagination.next_cursor from the preceding page "
-                            "with unchanged filters, time controls, and order."
-                        ),
-                    }
+def _answer(request: TradeHistoryRequest, gateway: Any) -> Dict[str, Any]:
+    try:
+        state = _cursor_state(request)
+        period = resolve_trade_period(
+            request, default_days=_DEFAULT_TRADE_HISTORY_LOOKBACK_DAYS, by_ticket=_ticket_selector(request) is not None,
+        )
+        if state is not None:
+            period = replace(period, start=state["from_dt"], end=state["to_dt"])
+        past = read_past_trades(request, gateway=gateway, period=period)
+        if past.message:
+            return {"message": past.message, "period": past.period}
+        if request.detail == "summary":
+            return {
+                "items": [], "total_count": len(past.rows), "period": past.period,
+                "summary": _trade_history_period_summary(past.rows, history_kind=request.history_kind),
+            }
+        return _page(past, request, state, gateway)
+    except EndCall as end:
+        return end.answer
+    except Exception as exc:
+        return {"error": str(exc)}
 
-            position_ticket_value, position_ticket_error = normalize_ticket_filter(
-                request.position_ticket,
-                name="position_ticket",
-            )
-            if position_ticket_error:
-                return {"error": position_ticket_error}
-            deal_ticket_value, deal_ticket_error = normalize_ticket_filter(
-                request.deal_ticket,
-                name="deal_ticket",
-            )
-            if deal_ticket_error:
-                return {"error": deal_ticket_error}
-            order_ticket_value, order_ticket_error = normalize_ticket_filter(
-                request.order_ticket,
-                name="order_ticket",
-            )
-            if order_ticket_error:
-                return {"error": order_ticket_error}
-            side_value, side_error = validation._normalize_trade_side_filter(
-                getattr(request, "side", None)
-            )
-            if side_error:
-                return {"error": side_error}
-            minutes_back_value, minutes_back_error = normalize_minutes_back(
-                request.minutes_back
-            )
-            if minutes_back_error:
-                from mtdata.shared.error_envelope import invalid_minutes_back_payload
-                from mtdata.utils.time import MAX_TRADING_MINUTES_BACK
 
-                return invalid_minutes_back_payload(
-                    request.minutes_back,
-                    operation="trade_history",
-                    max_minutes_back=MAX_TRADING_MINUTES_BACK,
-                    reason=minutes_back_error,
-                )
+def _cursor_state(request: TradeHistoryRequest) -> Optional[Dict[str, Any]]:
+    if not request.cursor:
+        return None
+    try:
+        return _decode_trade_history_cursor(request.cursor, request)
+    except TimeoutError as exc:
+        raise EndCall({
+            "error": str(exc), "error_code": "trade_history_cursor_expired",
+            "remediation": "Repeat the original trade_history query without cursor.",
+        }) from exc
+    except ValueError as exc:
+        raise EndCall({
+            "error": str(exc), "error_code": "trade_history_invalid_cursor",
+            "remediation": (
+                "Use pagination.next_cursor from the preceding page with unchanged filters, time controls, and order."
+            ),
+        }) from exc
 
-            current_naive = current_utc.replace(tzinfo=None)
-            if cursor_state is not None:
-                from_dt = cursor_state["from_dt"]
-                to_dt = cursor_state["to_dt"]
-            elif request.end:
-                to_dt = parse_end_datetime(request.end)
-                if not to_dt:
-                    return {"error": "Invalid end time."}
-                to_dt = min(to_dt, current_naive)
-            else:
-                to_dt = current_naive
 
-            if cursor_state is None:
-                if minutes_back_value is not None:
-                    from_dt = to_dt - timedelta(minutes=minutes_back_value)
-                elif request.start:
-                    from_dt = parse_start_datetime(request.start)
-                    if not from_dt:
-                        return {"error": "Invalid start time."}
-                else:
-                    from_dt = to_dt - timedelta(
-                        days=_DEFAULT_TRADE_HISTORY_LOOKBACK_DAYS
-                    )
-                    default_window_label = (
-                        f"the last {_DEFAULT_TRADE_HISTORY_LOOKBACK_DAYS} days"
-                    )
+def _page(past: PastTrades, request: TradeHistoryRequest, state: Optional[Dict[str, Any]], gateway: Any) -> Dict[str, Any]:
+    """Cut one page out of the rows. A cursor names the last row of the page before."""
+    frame, period, total = past.rows, past.period, len(past.rows)
+    limit, ascending = _normalize_limit(request.limit), request.order == "asc"
+    if state is not None or (limit and total > limit):
+        if error := _trade_page_identity_error(frame, operation="trade_history"):
+            return error
+    if not ascending:  # Undated rows stay last.
+        frame = frame.assign(__milliseconds=frame["__milliseconds"].replace(_UNDATED, -1.0))
+        frame = frame.sort_values(["__milliseconds", "__ticket"], ascending=False, kind="stable")
+    if state is not None:
+        last = float(state["last_milliseconds"]), int(state["last_ticket"])
+        keys = zip(frame["__milliseconds"], frame["__ticket"])
+        frame = frame.loc[[key > last if ascending else key < last for key in keys]]
+    remaining = len(frame)
+    frame = frame.head(limit) if limit else frame
+    rows = trade_records(frame, kind=request.history_kind, gateway=gateway)
+    page: Dict[str, Any] = {"items": rows, "period": period}
+    future = [row["fill_time_future_seconds"] for row in rows if row.get("timestamp_anomaly") is True]
+    if future:
+        page.update(
+            observed_at=_format_datetime_second_explicit(broker_now()),
+            data_quality={
+                "timestamp_anomaly_count": len(future), "timestamp_anomaly_tolerance_seconds": int(_FUTURE_DEAL_SECONDS),
+                "max_fill_time_ahead_seconds": round(max(future), 3),
+            },
+            warnings=[
+                f"{len(future)} returned deal(s) have broker fill timestamps more than 5 minutes ahead of the observation "
+                "clock; downstream journal and execution analytics exclude them."
+            ],
+        )
+    if state is None and total <= len(rows) and not future:
+        return page
+    done = state["position"] if state is not None else 0
+    page.update(
+        total_count=total, offset=done, limit=limit, has_more=remaining > len(rows),
+        snapshot_start=_format_trade_history_snapshot_bound(period.start),
+        snapshot_end=_format_trade_history_snapshot_bound(period.end),
+    )
+    if remaining > len(rows):
+        issued_at = state["issued_at"] if state is not None else int(time.time())
+        page.update(
+            truncated=True, more_available=remaining - len(rows),
+            next_cursor=_encode_trade_history_cursor(
+                request, from_dt=period.start, to_dt=period.end, last_milliseconds=frame["__milliseconds"].iloc[-1],
+                last_ticket=frame["__ticket"].iloc[-1], position=done + len(rows), issued_at=issued_at,
+            ),
+            cursor_expires_at=_format_datetime_second_explicit(
+                datetime.fromtimestamp(issued_at + _TRADE_HISTORY_CURSOR_MAX_AGE_SECONDS, tz=timezone.utc)
+            ),
+        )
+    return page
 
-            if from_dt > current_naive:
-                return {
-                    "success": False,
-                    "error": (
-                        f"Resolved history start {from_dt.isoformat()}Z is in the future; "
-                        "no trade history is available for a future-only range."
-                    ),
-                    "error_code": "future_date_range",
-                    "details": {
-                        "resolved_start": f"{from_dt.isoformat()}Z",
-                        "resolved_end": f"{to_dt.isoformat()}Z",
-                        "current_time": format_datetime_utc(current_utc),
-                    },
-                    "remediation": "Choose a start datetime at or before the current time.",
-                }
-            if from_dt > to_dt:
-                return {"error": "start must be before end."}
 
-            history_from_dt = _utc_epoch_seconds(from_dt)
-            history_to_dt = _utc_epoch_seconds(to_dt)
-
-            kind = str(request.history_kind or "deals").strip().lower()
-            if kind not in ("deals", "orders"):
-                return {"error": "history_kind must be 'deals' or 'orders'."}
-            if kind == "orders" and deal_ticket_value is not None:
-                return {"error": "deal_ticket is only valid when history_kind='deals'."}
-            if kind == "orders" and side_value in {"LONG", "SHORT"}:
-                return {
-                    "error": (
-                        "LONG/SHORT side filters require history_kind='deals' "
-                        "because order history has no derived position side. "
-                        "Use side=buy or side=sell for order direction."
-                    )
-                }
-
-            deal_enum_columns = (
-                ("type", "DEAL_TYPE_"),
-                ("entry", "DEAL_ENTRY_"),
-                ("reason", "DEAL_REASON_"),
-            )
-            order_enum_columns = (
-                ("type", "ORDER_TYPE_"),
-                ("state", "ORDER_STATE_"),
-                ("type_time", "ORDER_TIME_"),
-                ("type_filling", "ORDER_FILLING_"),
-                ("reason", "ORDER_REASON_"),
-            )
-
-            def _decode_enum_column(df: "pd.DataFrame", col: str, prefix: str) -> None:
-                if col not in df.columns:
-                    return
-                raw = df[col]
-                numeric = pd.Series([mt5_enum_code(value) for value in raw], index=raw.index, dtype="Int64")
-                if numeric.notna().any():
-                    df[f"{col}_code"] = numeric
-                labels = _text_column((decode_mt5_enum_label(gateway, v, prefix=prefix) for v in raw), raw.index, pd)
-                if labels.notna().any():
-                    df[f"{col}_label"] = labels
-                df[col] = labels.where(labels.notna(), raw)
-
-            def _reason_to_exit_trigger(reason: Any) -> Optional[str]:
-                txt = str(reason or "").strip().lower()
-                if not txt:
-                    return None
-                if re.search(r"\bsl\b|stop\s*loss", txt):
-                    return "SL"
-                if re.search(r"\btp\b|take\s*profit", txt):
-                    return "TP"
-                return None
-
-            def _extract_exit_trigger(
-                comment: Any,
-                reason: Any,
-                entry: Any,
-            ) -> tuple[Optional[str], Optional[float], Optional[str]]:
-                if entry is not None and deal_entry_action(entry) not in {"close", "close_by", "reverse"}:
-                    return None, None, None
-                reason_trigger = _reason_to_exit_trigger(reason)
-                if reason_trigger:
-                    price: Optional[float] = None
-                    if isinstance(comment, str) and comment:
-                        match = trigger_pattern.search(comment)
-                        if match and str(match.group(1)).upper() == reason_trigger:
-                            try:
-                                price = float(match.group(2))
-                            except Exception:
-                                price = None
-                    return reason_trigger, price, "mt5_reason"
-                if isinstance(comment, str) and comment:
-                    match = trigger_pattern.search(comment)
-                    if match:
-                        trigger = str(match.group(1)).upper()
-                        try:
-                            price = float(match.group(2))
-                        except Exception:
-                            price = None
-                        return trigger, price, "comment_tag"
-                return None, None, None
-
-            def _filter_by_ticket_columns(
-                df_in: "pd.DataFrame",
-                ticket_value: Optional[int],
-                *,
-                columns: tuple[str, ...],
-            ) -> "pd.DataFrame":
-                if ticket_value is None:
-                    return df_in
-                masks: List["pd.Series"] = []
-                for col in columns:
-                    if col not in df_in.columns:
-                        continue
-                    masks.append(
-                        df_in[col].map(lambda value: _coerce_history_identifier(value) == ticket_value)
-                    )
-                if not masks:
-                    return df_in.iloc[0:0]
-                mask = masks[0]
-                for extra in masks[1:]:
-                    mask = mask | extra
-                return df_in.loc[mask]
-
-            def _filter_by_magic(
-                df_in: "pd.DataFrame",
-                *,
-                history_kind: str,
-            ) -> "pd.DataFrame":
-                if request.magic is None:
-                    return df_in
-                magic_column = (
-                    "attributed_magic"
-                    if history_kind == "deals"
-                    else "magic"
-                )
-                if magic_column not in df_in.columns:
-                    return df_in.iloc[0:0]
-                return df_in.loc[
-                    df_in[magic_column].map(lambda value: _coerce_history_identifier(value) == request.magic)
-                ]
-
-            def _is_non_informative_series(series: "pd.Series") -> bool:
-                vals = pd.Series(series)
-                if vals.dropna().empty:
-                    return True
-                for value in vals:
-                    if value is None:
-                        continue
-                    if isinstance(value, str):
-                        if not value.strip():
-                            continue
-                        return False
-                    try:
-                        numeric = float(value)
-                        if math.isfinite(numeric) and numeric == 0.0:
-                            continue
-                        return False
-                    except Exception:
-                        return False
-                return True
-
-            def _backfill_filled_order_price_open(df_in: "pd.DataFrame") -> None:
-                required = {"price_open", "price_current", "state"}
-                if not required.issubset(set(df_in.columns)):
-                    return
-                state_text = df_in["state"].astype(str).str.lower()
-                open_price = pd.to_numeric(df_in["price_open"], errors="coerce")
-                current_price = pd.to_numeric(df_in["price_current"], errors="coerce")
-                mask = (
-                    state_text.str.contains("filled", na=False)
-                    & (open_price.isna() | open_price.eq(0))
-                    & current_price.notna()
-                    & current_price.ne(0)
-                )
-                if mask.any():
-                    df_in["price_open"] = open_price.astype(float)
-                    df_in.loc[mask, "price_open"] = current_price.loc[mask]
-
-            def _history_fetch_error(kind_label: str, exc: Exception) -> Dict[str, str]:
-                detail = str(exc).strip()
-                if "exception set" in detail.lower():
-                    return {
-                        "error": f"Failed to fetch {kind_label} history from MT5. {_TRADE_HISTORY_RANGE_HINT}"
-                    }
-                if detail:
-                    return {
-                        "error": f"Failed to fetch {kind_label} history from MT5: {detail}"
-                    }
-                return {"error": f"Failed to fetch {kind_label} history from MT5."}
-
-            def _empty_history_message(kind_label: str) -> Dict[str, str]:
-                message = f"No {kind_label} found"
-                side_dimension = (
-                    "order side"
-                    if kind_label == "orders"
-                    else "position side"
-                    if side_value in {"LONG", "SHORT"}
-                    else "fill side"
-                )
-                if side_value and request.symbol:
-                    message += (
-                        f" for {side_value} {side_dimension} on {request.symbol}"
-                    )
-                elif side_value:
-                    message += f" for {side_value} {side_dimension}"
-                elif request.symbol:
-                    message += f" for {request.symbol}"
-                if request.magic is not None:
-                    message += f" with magic {int(request.magic)}"
-                if minutes_back_value is not None:
-                    message += f" in the last {int(minutes_back_value)} minute(s)"
-                elif default_window_label:
-                    message += f" in {default_window_label}"
-                if kind_label == "deals" and minutes_back_value is None:
-                    message += ". For order creation/cancellation events, use --history-kind orders."
-                if minutes_back_value is not None and minutes_back_value < 30:
-                    message += " Note: MT5 history may take up to a few minutes to reflect very recent events."
-                return {"message": message}
-
-            def _filter_by_side(
-                df_in: "pd.DataFrame",
-                *,
-                history_kind: str,
-            ) -> "pd.DataFrame":
-                if side_value is None:
-                    return df_in
-                if side_value in {"LONG", "SHORT"}:
-                    def _position_side_for_row(series: "pd.Series") -> Optional[str]:
-                        row = series.to_dict()
-                        return validation._trade_history_position_side(
-                            row,
-                            action=validation._trade_history_action(
-                                row,
-                                history_kind=history_kind,
-                            ),
-                            history_kind=history_kind,
-                        )
-
-                    position_sides = df_in.apply(
-                        _position_side_for_row,
-                        axis=1,
-                    )
-                    return df_in.loc[
-                        position_sides.astype(str).str.lower().eq(
-                            side_value.lower()
-                        )
-                    ]
-                if "type" not in df_in.columns:
-                    return df_in.iloc[0:0]
-                directions = df_in["type"].map(lambda value: trade_direction(value, orders=history_kind == "orders"))
-                return df_in.loc[directions.eq(side_value)]
-
-            if kind == "deals":
-                try:
-                    rows = gateway.history_deals_get(history_from_dt, history_to_dt)
-                except Exception as exc:
-                    return _history_fetch_error("deal", exc)
-                if rows is None:
-                    return validation.snapshot_unavailable_error(
-                        gateway,
-                        snapshot="history_deals",
-                        context="read trade history",
-                    )
-                if len(rows) == 0:
-                    return _empty_history_message("deals")
-                df = _trade_rows_to_dataframe(rows, pd_module=pd, deals=True)
-                if request.symbol:
-                    if "symbol" not in df.columns:
-                        return _empty_history_message("deals")
-                    df = df.loc[
-                        df["symbol"].astype(str).str.upper()
-                        == str(request.symbol).upper()
-                    ]
-                df = _filter_by_ticket_columns(
-                    df,
-                    position_ticket_value,
-                    columns=("position_id",),
-                )
-                for col, prefix in deal_enum_columns:
-                    _decode_enum_column(df, col, prefix)
-                _attribute_deal_magic(df, pd_module=pd)
-                df = _filter_by_magic(df, history_kind=kind)
-                df = _filter_by_ticket_columns(
-                    df, deal_ticket_value, columns=("ticket",)
-                )
-                df = _filter_by_ticket_columns(
-                    df, order_ticket_value, columns=("order",)
-                )
-                if len(df) == 0:
-                    return _empty_history_message("deals")
-                sort_src = _normalize_time_col(df, "time")
-                observed_history_epoch = broker_now_epoch()
-                if sort_src.notna().any():
-                    future_seconds = sort_src - observed_history_epoch
-                    future_mask = future_seconds > 300.0
-                    if bool(future_mask.any()):
-                        df["timestamp_anomaly"] = future_mask.where(future_mask, None)
-                        df["original_fill_time"] = df["time"].where(future_mask, None)
-                        df["fill_time_future_seconds"] = future_seconds.where(
-                            future_mask,
-                            None,
-                        ).round(3)
-                df = _filter_by_side(df, history_kind=kind)
-                if len(df) == 0:
-                    return _empty_history_message("deals")
-                if len(df) > 0:
-                    triggers = df.apply(
-                        lambda row: _extract_exit_trigger(
-                            row.get("comment"),
-                            row.get("reason"),
-                            row.get("entry"),
-                        ),
-                        axis=1,
-                        result_type="expand",
-                    )
-                    if isinstance(triggers, pd.DataFrame) and triggers.shape[1] == 3:
-                        triggers.columns = [
-                            "exit_trigger",
-                            "exit_trigger_price",
-                            "exit_trigger_source",
-                        ]
-                        for col in triggers.columns:
-                            df[col] = triggers[col]
-                for noise_col in ("time_msc", "external_id"):
-                    if noise_col in df.columns and _is_non_informative_series(
-                        df[noise_col]
-                    ):
-                        df = df.drop(columns=[noise_col])
-            else:
-                try:
-                    rows = gateway.history_orders_get(history_from_dt, history_to_dt)
-                except Exception as exc:
-                    return _history_fetch_error("order", exc)
-                if rows is None:
-                    return validation.snapshot_unavailable_error(
-                        gateway,
-                        snapshot="history_orders",
-                        context="read trade history",
-                    )
-                if len(rows) == 0:
-                    return _empty_history_message("orders")
-                df = _trade_rows_to_dataframe(rows, pd_module=pd)
-                if request.symbol:
-                    if "symbol" not in df.columns:
-                        return _empty_history_message("orders")
-                    df = df.loc[
-                        df["symbol"].astype(str).str.upper()
-                        == str(request.symbol).upper()
-                    ]
-                df = _filter_by_magic(df, history_kind=kind)
-                df = _filter_by_ticket_columns(
-                    df, order_ticket_value, columns=("ticket",)
-                )
-                df = _filter_by_ticket_columns(
-                    df,
-                    position_ticket_value,
-                    columns=("position_id",),
-                )
-                if len(df) == 0:
-                    return _empty_history_message("orders")
-                sort_src = _normalize_time_col(df, "time_setup", "time")
-                _normalize_time_col(df, "time_done")
-                for col, prefix in order_enum_columns:
-                    _decode_enum_column(df, col, prefix)
-                _backfill_filled_order_price_open(df)
-                df = _filter_by_side(df, history_kind=kind)
-                if len(df) == 0:
-                    return _empty_history_message("orders")
-
-            ascending = str(request.order).lower() == "asc"
-            # Keep undated rows last in either direction. NaN cannot cross a
-            # cursor boundary, so use a finite key outside the UTC date range.
-            df["__sort_milliseconds"] = (sort_src * 1000.0).round().fillna(
-                253402300800000.0 if ascending else -1.0
-            )
-            if "ticket" in df.columns:
-                df["__sort_ticket"] = df["ticket"].apply(
-                    lambda value: _coerce_history_identifier(value) or 0
-                )
-            else:
-                df["__sort_ticket"] = 0
-            df["__sort_sequence"] = list(range(len(df)))
-
-            limit_value = normalize_limit(request.limit)
-            total_count = int(len(df))
-            if str(getattr(request, "detail", "compact") or "compact").strip().lower() == "summary":
-                return {
-                    "items": [],
-                    "total_count": total_count,
-                    "summary": _trade_history_period_summary(
-                        df,
-                        history_kind=kind,
-                    ),
-                    "snapshot_start": _format_trade_history_snapshot_bound(from_dt),
-                    "snapshot_end": _format_trade_history_snapshot_bound(to_dt),
-                }
-            if cursor_state is not None or (limit_value and total_count > limit_value):
-                if error := _trade_page_identity_error(df, operation="trade_history"):
-                    return error
-            offset_value = (
-                int(cursor_state["position"])
-                if cursor_state is not None
-                else 0
-            )
-            df = df.sort_values(
-                ["__sort_milliseconds", "__sort_ticket", "__sort_sequence"],
-                ascending=ascending,
-                na_position="last",
-            )
-            if cursor_state is not None:
-                cursor_milliseconds = float(cursor_state["last_milliseconds"])
-                cursor_ticket = int(cursor_state["last_ticket"])
-                after_time = (
-                    df["__sort_milliseconds"] > cursor_milliseconds
-                    if ascending
-                    else df["__sort_milliseconds"] < cursor_milliseconds
-                )
-                same_time_after_ticket = df["__sort_milliseconds"].eq(
-                    cursor_milliseconds
-                ) & (
-                    (df["__sort_ticket"] > cursor_ticket)
-                    if ascending
-                    else (df["__sort_ticket"] < cursor_ticket)
-                )
-                df = df.loc[after_time | same_time_after_ticket]
-            remaining_before_limit = int(len(df))
-            if limit_value and len(df) > limit_value:
-                df = df.head(limit_value)
-            last_key = None
-            if len(df):
-                last_key = (
-                    float(df["__sort_milliseconds"].iloc[-1]),
-                    int(df["__sort_ticket"].iloc[-1]),
-                )
-            df = df.drop(
-                columns=[
-                    "__sort_milliseconds",
-                    "__sort_ticket",
-                    "__sort_sequence",
-                ]
-            )
-
-            df = df.astype(object)
-            inf_mask = df.map(lambda v: isinstance(v, float) and math.isinf(v))
-            df = df.mask(inf_mask, None)
-            records = df.where(df.notna(), None).to_dict(orient="records")
-            timestamp_anomaly_count = sum(
-                1
-                for row in records
-                if isinstance(row, dict) and row.get("timestamp_anomaly") is True
-            )
-            price_currency_cache: Dict[str, Optional[str]] = {}
-            for row in records:
-                if isinstance(row, dict):
-                    row["timezone"] = "UTC"
-                    if kind == "deals":
-                        if "deal_ticket" not in row and row.get("ticket") not in (None, ""):
-                            row["deal_ticket"] = row.get("ticket")
-                        if "order_ticket" not in row and row.get("order") not in (None, ""):
-                            row["order_ticket"] = row.get("order")
-                    elif kind == "orders":
-                        if "order_ticket" not in row and row.get("ticket") not in (None, ""):
-                            row["order_ticket"] = row.get("ticket")
-                    position_value = validation._safe_int_ticket(row.get("position_id"))
-                    if position_value is not None:
-                        row["position_ticket"] = position_value
-                    _attach_history_price_currency(
-                        row,
-                        history_kind=kind,
-                        gateway=gateway,
-                        cache=price_currency_cache,
-                    )
-                    row.update(comment_row_metadata(row.get("comment")))
-            has_more = remaining_before_limit > len(records)
-            if (
-                cursor_state is not None
-                or (limit_value and total_count > len(records))
-                or timestamp_anomaly_count
-            ):
-                pagination = {
-                    "items": records,
-                    "total_count": total_count,
-                    "offset": offset_value,
-                    "limit": limit_value,
-                    "has_more": has_more,
-                    "snapshot_start": _format_trade_history_snapshot_bound(from_dt),
-                    "snapshot_end": _format_trade_history_snapshot_bound(to_dt),
-                }
-                if timestamp_anomaly_count:
-                    max_future_seconds = max(
-                        float(row.get("fill_time_future_seconds") or 0.0)
-                        for row in records
-                        if isinstance(row, dict) and row.get("timestamp_anomaly") is True
-                    )
-                    pagination["observed_at"] = _format_datetime_second_explicit(broker_now())
-                    pagination["data_quality"] = {
-                        "timestamp_anomaly_count": timestamp_anomaly_count,
-                        "timestamp_anomaly_tolerance_seconds": 300,
-                        "max_fill_time_ahead_seconds": round(max_future_seconds, 3),
-                    }
-                    pagination["warnings"] = [
-                        f"{timestamp_anomaly_count} returned deal(s) have broker fill "
-                        "timestamps more than 5 minutes ahead of the observation clock; "
-                        "downstream journal and execution analytics exclude them."
-                    ]
-                if has_more:
-                    pagination["truncated"] = True
-                    pagination["more_available"] = int(
-                        max(remaining_before_limit - len(records), 0)
-                    )
-                    if last_key is not None:
-                        issued_at = (
-                            int(cursor_state["issued_at"])
-                            if cursor_state is not None
-                            else int(time.time())
-                        )
-                        pagination["next_cursor"] = _encode_trade_history_cursor(
-                            request,
-                            from_dt=from_dt,
-                            to_dt=to_dt,
-                            last_milliseconds=last_key[0],
-                            last_ticket=last_key[1],
-                            position=offset_value + len(records),
-                            issued_at=issued_at,
-                        )
-                        pagination["cursor_expires_at"] = (
-                            _format_datetime_second_explicit(
-                                datetime.fromtimestamp(
-                                    issued_at
-                                    + _TRADE_HISTORY_CURSOR_MAX_AGE_SECONDS,
-                                    tz=timezone.utc,
-                                )
-                            )
-                        )
-                return pagination
-            return records
-        except Exception as exc:
-            return {"error": str(exc)}
-
-    return _finish(_get_history())
+def trade_records(frame: Any, *, kind: str, gateway: Any) -> List[Dict[str, Any]]:
+    """The rows as dicts, with None for what is missing or not finite."""
+    frame = frame.drop(columns=["__milliseconds", "__ticket"], errors="ignore").astype(object)
+    frame = frame.mask(frame.map(lambda value: isinstance(value, float) and math.isinf(value)), None)
+    records = frame.where(frame.notna(), None).to_dict(orient="records")
+    currencies: Dict[str, Optional[str]] = {}
+    for row in records:
+        row["timezone"] = "UTC"
+        if kind == "deals":
+            row.setdefault("deal_ticket", row.get("ticket"))
+            row.setdefault("order_ticket", row.get("order"))
+        else:
+            row.setdefault("order_ticket", row.get("ticket"))
+        position = validation._safe_int_ticket(row.get("position_id"))
+        if position is not None:
+            row["position_ticket"] = position
+        _attach_history_price_currency(row, history_kind=kind, gateway=gateway, cache=currencies)
+        row.update(comments._comment_row_metadata(row.get("comment")))
+    return records

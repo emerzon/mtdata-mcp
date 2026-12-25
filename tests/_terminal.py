@@ -88,6 +88,7 @@ class Terminal(ModuleType):
         self.deals, self.old_orders, self.positions, self.orders = [], [], [], []
         self.sent: list[dict] = []
         self.calls: list[str] = []
+        self.lookups: list[int | None] = []  # reads of the history: the ticket that was asked for, or None for a period
 
     # --- what tests set up
 
@@ -254,11 +255,22 @@ class Terminal(ModuleType):
     def _filtered(self, rows, filters):
         return tuple(row for row in self._served(rows) if all(getattr(row, key) == value for key, value in filters.items()))
 
-    def history_deals_get(self, start, end, **_filters):
-        return tuple(row for row in self._served(self.deals) if _epoch(start) <= row.time <= _epoch(end))
+    def _past(self, rows, window, position, ticket, order_field):
+        """MetaTrader looks up a position, or an order by its ticket, without dates."""
+        self.lookups.append(position or ticket)
+        served = self._served(rows)
+        if position is not None:
+            return tuple(row for row in served if row.position_id == position)
+        if ticket is not None:
+            return tuple(row for row in served if getattr(row, order_field) == ticket)
+        start, end = map(_epoch, window)
+        return tuple(row for row in served if start <= row.time <= end)
 
-    def history_orders_get(self, start, end, **_filters):
-        return tuple(row for row in self._served(self.old_orders) if _epoch(start) <= row.time <= _epoch(end))
+    def history_deals_get(self, *window, position=None, ticket=None):
+        return self._past(self.deals, window, position, ticket, "order")
+
+    def history_orders_get(self, *window, position=None, ticket=None):
+        return self._past(self.old_orders, window, position, ticket, "ticket")
 
     def order_send(self, request):
         self.sent.append(dict(request))

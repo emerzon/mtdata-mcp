@@ -1266,17 +1266,9 @@ def test_run_trade_history_logs_finish_event(caplog) -> None:
         out = run_trade_history(
             TradeHistoryRequest(history_kind="deals"),
             gateway=gateway,
-            mt5_epoch_to_utc=lambda ts: ts,
-            parse_end_datetime=lambda value: None,
-            parse_start_datetime=lambda value: None,
-            normalize_limit=lambda value: value,
-            comment_row_metadata=lambda comment: {},
-            normalize_ticket_filter=lambda value, name: (None, None),
-            normalize_minutes_back=lambda value: (None, None),
-            decode_mt5_enum_label=lambda gateway, value, prefix=None: None,
         )
 
-    assert isinstance(out, list)
+    assert len(out["items"]) == 1
     assert any(
         "event=finish operation=trade_history success=True" in record.message
         for record in caplog.records
@@ -1486,14 +1478,6 @@ def test_trade_history_queries_minutes_back_as_absolute_mt5_epoch_window() -> No
             minutes_back=60,
         ),
         gateway=gateway,
-        mt5_epoch_to_utc=lambda ts: ts,
-        parse_end_datetime=lambda value: parsed_end if value == "2026-03-01 11:00" else None,
-        parse_start_datetime=lambda value: parsed_end if value == "2026-03-01 11:00" else None,
-        normalize_limit=lambda value: value,
-        comment_row_metadata=lambda comment: {},
-        normalize_ticket_filter=lambda value, name: (None, None),
-        normalize_minutes_back=lambda value: (value, None),
-        decode_mt5_enum_label=lambda gateway, value, prefix=None: None,
     )
 
     assert captured["from_dt"] == datetime(
@@ -1520,14 +1504,6 @@ def test_trade_history_deals_include_quote_price_currency() -> None:
     raw = run_trade_history(
         TradeHistoryRequest(history_kind="deals", minutes_back=60),
         gateway=gateway,
-        mt5_epoch_to_utc=lambda ts: ts,
-        parse_end_datetime=lambda value: None,
-        parse_start_datetime=lambda value: None,
-        normalize_limit=lambda value: value,
-        comment_row_metadata=lambda comment: {},
-        normalize_ticket_filter=lambda value, name: (None, None),
-        normalize_minutes_back=lambda value: (value, None),
-        decode_mt5_enum_label=lambda gateway, value, prefix=None: None,
     )
     out = normalize_trade_history_output(
         raw,
@@ -1557,14 +1533,6 @@ def test_trade_history_says_when_quote_currency_is_unavailable() -> None:
     raw = run_trade_history(
         TradeHistoryRequest(history_kind="deals", minutes_back=60),
         gateway=gateway,
-        mt5_epoch_to_utc=lambda ts: ts,
-        parse_end_datetime=lambda value: None,
-        parse_start_datetime=lambda value: None,
-        normalize_limit=lambda value: value,
-        comment_row_metadata=lambda comment: {},
-        normalize_ticket_filter=lambda value, name: (None, None),
-        normalize_minutes_back=lambda value: (value, None),
-        decode_mt5_enum_label=lambda gateway, value, prefix=None: None,
     )
     out = normalize_trade_history_output(
         raw,
@@ -1597,14 +1565,6 @@ def test_trade_history_computes_epochs_without_signature_error(history_kind: str
     out = run_trade_history(
         TradeHistoryRequest(history_kind=history_kind, minutes_back=60),
         gateway=gateway,
-        mt5_epoch_to_utc=lambda ts: ts,
-        parse_end_datetime=lambda value: None,
-        parse_start_datetime=lambda value: None,
-        normalize_limit=lambda value: value,
-        comment_row_metadata=lambda comment: {},
-        normalize_ticket_filter=lambda value, name: (None, None),
-        normalize_minutes_back=lambda value: (value, None),
-        decode_mt5_enum_label=lambda gateway, value, prefix=None: None,
     )
 
     assert "unexpected keyword argument" not in str(out.get("error") or "")
@@ -1706,7 +1666,6 @@ def test_trade_history_compact_includes_period_context() -> None:
     assert out["minutes_back_effective"] == 10_080
     assert out["period_start"]
     assert out["period_end"]
-    assert out["defaults_applied"] == {"lookback_minutes": 10_080}
     assert out["order"] == "desc"
     assert out["order_basis"] == "history_time"
     assert "note" in out
@@ -1722,9 +1681,7 @@ def test_trade_history_standard_period_context_precedes_items() -> None:
 
     assert out["period_source"] == "default_lookback"
     assert out["minutes_back_effective"] == 10080
-    assert out["defaults_applied"] == {"lookback_minutes": 10080}
-    assert out["period_timezone"] == "UTC"
-    assert "note" in out
+    assert "7 days" in out["note"]
     keys = list(out)
     assert keys.index("period_start") < keys.index("items")
 
@@ -1742,7 +1699,6 @@ def test_trade_history_reports_explicit_period_context() -> None:
 
     assert out["period_start"] == "2026-01-01T00:00:00Z"
     assert out["period_end"] == "2026-01-03T00:00:00Z"
-    assert out["period_timezone"] == "UTC"
     assert out["period_source"] == "explicit_range"
     assert "minutes_back_effective" not in out
     assert "note" not in out
@@ -1843,7 +1799,6 @@ def test_trade_journal_analyze_summarizes_realized_exit_deals() -> None:
     assert out["units"]["commission"] == "account_currency"
     assert out["period_start"] == "2026-01-01T00:00:00Z"
     assert out["period_end"] == "2026-01-03T00:00:00Z"
-    assert out["period_timezone"] == "UTC"
     assert out["period_source"] == "explicit_range"
     assert "minutes_back_effective" not in out
     assert out["summary"]["closed_deals"] == 2
@@ -2230,8 +2185,7 @@ def test_trade_journal_analyze_compact_returns_summary_only() -> None:
     assert out["minutes_back_effective"] == 10_080
     assert out["period_start"]
     assert out["period_end"]
-    assert "7-day" in out["note"]
-    assert out["timezone"] == "UTC"
+    assert "7 days" in out["note"]
     assert out["summary"]["closed_deals"] == 2
     assert out["units"]["win_rate"] == "fraction"
     assert "items" not in out
@@ -2499,8 +2453,6 @@ def test_trade_journal_analyze_reports_explicit_minutes_back_window() -> None:
 
     assert out["success"] is True
     assert out["period_source"] == "minutes_back"
-    assert out["timezone"] == "UTC"
-    assert out["minutes_back_requested"] == 60
     assert out["minutes_back_effective"] == 60
     assert "note" not in out
     assert "Only 0 realized exit deal" in out["sample_warning"]

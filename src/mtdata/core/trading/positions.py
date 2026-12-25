@@ -22,7 +22,7 @@ from ...utils.time import format_datetime_utc, format_epoch_utc
 from ...utils.utils import _normalize_limit
 from .._mcp_instance import mcp
 from . import comments, validation
-from .common import resolve_trade_quote_context
+from .common import resolve_trade_period, resolve_trade_quote_context
 from .gateway import create_trading_gateway, resolve_trading_symbol_request
 from .requests import TradeGetOpenRequest, TradeGetPendingRequest
 from .use_cases import (
@@ -854,19 +854,6 @@ def _trade_history_request_echo(request: Any, *, history_kind: Any) -> Dict[str,
     return echo
 
 
-def _trade_history_period_context(request: Any) -> Dict[str, Any]:
-    from .common import resolve_trade_period_context
-
-    return resolve_trade_period_context(
-        start=getattr(request, "start", None),
-        end=getattr(request, "end", None),
-        minutes_back=getattr(request, "minutes_back", None),
-        default_lookback_days=_DEFAULT_TRADE_HISTORY_LOOKBACK_DAYS,
-        include_timezone_alias=False,
-        default_lookback_style="defaults_applied",
-    )
-
-
 def _insert_trade_history_period_context(
     out: Dict[str, Any],
     period_context: Dict[str, Any],
@@ -997,12 +984,9 @@ def normalize_trade_history_output(
     history_kind = getattr(request, "history_kind", None)
     include_request_metadata = _include_trade_read_request_metadata(request)
     if out.get("success") is True:
-        period_context = _trade_history_period_context(request)
-        if out.get("snapshot_start") is not None:
-            period_context["period_start"] = out["snapshot_start"]
-        if out.get("snapshot_end") is not None:
-            period_context["period_end"] = out["snapshot_end"]
-        out = _insert_trade_history_period_context(out, period_context)
+        period = rows.get("period") if isinstance(rows, dict) else None
+        period = period or resolve_trade_period(request, default_days=_DEFAULT_TRADE_HISTORY_LOOKBACK_DAYS)
+        out = _insert_trade_history_period_context(out, period.describe())
         out["order"] = str(getattr(request, "order", "desc") or "desc")
         out["order_basis"] = "history_time"
         side_filter = validation._trade_side_filter_metadata(

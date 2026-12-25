@@ -757,34 +757,6 @@ def _parse_mt5_magic(value: Any, *, name: str = "magic") -> Optional[int]:
     return _parse_mt5_uint64(value, name=name, allow_zero=True)
 
 
-def _normalize_ticket_filter(ticket: Any, *, name: str) -> Tuple[Optional[int], Optional[str]]:
-    if ticket in (None, ""):
-        return None, None
-    try:
-        return _parse_mt5_ticket(ticket, name=name), None
-    except ValueError as exc:
-        return None, str(exc)
-
-
-def _normalize_minutes_back(minutes_back: Any) -> Tuple[Optional[int], Optional[str]]:
-    if minutes_back in (None, ""):
-        return None, None
-    value = coerce_finite_float(minutes_back)
-    if value is None or not float(value).is_integer():
-        return None, "minutes_back must be a positive integer."
-    minutes = int(value)
-    if minutes <= 0:
-        return None, "minutes_back must be a positive integer."
-    from ...utils.time import MAX_TRADING_MINUTES_BACK
-
-    if minutes > MAX_TRADING_MINUTES_BACK:
-        return None, (
-            f"minutes_back={minutes} exceeds the maximum supported lookback of "
-            f"{MAX_TRADING_MINUTES_BACK} minutes (~20 years)."
-        )
-    return minutes, None
-
-
 def _safe_int_ticket(value: Any) -> Optional[int]:
     """Best-effort exact conversion for positive MT5 ticket values."""
     try:
