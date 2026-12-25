@@ -31,7 +31,7 @@ _SUCCESS_RELATED_TOOLS = {
     "market_radar": ["market_scan", "symbols_top_markets", "trade_idea_compose"],
     "data_fetch_candles": ["indicators_describe", "temporal_analyze", "stationarity_test"],
     "patterns_detect": ["regime_detect", "support_resistance_levels", "pivot_compute_points"],
-    "regime_detect": ["patterns_detect", "forecast_generate", "stationarity_test"],
+    "regime_detect": ["forecast_volatility_estimate", "forecast_barrier_prob", "volatility_term_structure"],
     "trade_session_context": ["market_ticker", "trade_risk_analyze", "trade_get_open"],
     "trade_idea_compose": ["report_generate", "forecast_barrier_prob", "trade_risk_analyze"],
     "support_resistance_levels": ["confluence_levels", "pivot_compute_points", "data_fetch_candles"],
