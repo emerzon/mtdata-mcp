@@ -290,6 +290,9 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("volatility_term_structure", "horizons"): (
         "Comma-separated realized-volatility horizons in bars, for example 1,5,20."
     ),
+    ("volatility_term_structure", "lookback"): (
+        "Newest closed bars to compare with. By default 50 times the longest of the --horizons, and at least 1,000."
+    ),
     ("market_relative_strength", "horizons"): (
         "Over how many of the last bars to measure moves, one number for each of the --weights. Only bars that all "
         "symbols share count."

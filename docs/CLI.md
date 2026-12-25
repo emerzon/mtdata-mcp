@@ -510,7 +510,7 @@ of trainings is in `~/.mtdata/forecast/jobs.sqlite`.
 | `stationarity_test` | Run ADF, KPSS, and optional Phillips-Perron tests |
 | `seasonality_detect` | [Find cycles](TIME_SERIES_DIAGNOSTICS.md#does-anything-repeat) in returns, volatility, range or volume |
 | `outliers_detect` | Detect anomalous return, volume, and range bars |
-| `volatility_term_structure` | Compare realized volatility across rolling horizons and historical percentiles |
+| `volatility_term_structure` | [Is the market livelier than usual?](TIME_SERIES_DIAGNOSTICS.md#is-the-market-livelier-than-usual) Usual move and volatility over the last bars |
 
 ### Indicators & Patterns
 | Command | Description |

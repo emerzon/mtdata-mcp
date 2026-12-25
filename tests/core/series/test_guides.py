@@ -25,6 +25,7 @@ TEMPORAL = _guide("TEMPORAL.md")
 STRENGTH = _guide("ADVANCED_ANALYTICS.md", "Relative strength")
 LABELS = _guide("forecast/UNCERTAINTY.md", "What came after each past bar")
 CYCLES = _guide("TIME_SERIES_DIAGNOSTICS.md", "Does anything repeat?")
+LIVELIER = _guide("TIME_SERIES_DIAGNOSTICS.md", "Is the market livelier than usual?")
 
 
 def _commands(*guides: str) -> list[str]:
@@ -47,7 +48,7 @@ def pairs(market, monkeypatch):
 
 
 @pytest.mark.parametrize("line", _commands(
-    TEMPORAL, STRENGTH, LABELS, _guide("SAMPLE-TRADE-ADVANCED.md", "6) Labeling"), CYCLES,
+    TEMPORAL, STRENGTH, LABELS, _guide("SAMPLE-TRADE-ADVANCED.md", "6) Labeling"), CYCLES, LIVELIER,
 ))
 def test_every_command_works(pairs, line):
     ended = run(*shlex.split(line)[1:])
@@ -99,3 +100,13 @@ def test_every_explained_field_of_a_cycle_exists(pairs):
     answer = seasonality_detect(symbol="EURUSD", target="range", json=True)
     assert set(_explained(CYCLES)) == answer["items"][0].keys()
     assert re.search(r"typical: \*(.+?)\*", CYCLES, re.DOTALL).group(1) == seasonality_detect(symbol="EURUSD", json=True)["verdict"]
+
+
+def test_the_row_of_the_volatility_guide_has_the_fields_of_an_answer(pairs):
+    from mtdata.core.diagnostics import volatility_term_structure
+
+    answer = volatility_term_structure(symbol="EURUSD", json=True)
+    sample = json.loads(re.search(r"```json\n(.*?)```", LIVELIER, re.DOTALL).group(1))
+    assert sample.keys() == answer["items"][0].keys()
+    assert sample["cone"].keys() == answer["items"][0]["cone"].keys()
+    assert {"time_of_day_adjusted", "annualization_basis", "data_as_of", "data_as_of_basis", "last_bar_open"} <= answer.keys()

@@ -1061,6 +1061,7 @@ def _compact_volatility_term_structure(payload: MutableMapping[str, Any]) -> Non
     items = payload.get("items")
     if isinstance(items, list):
         row_omit = {
+            "current_volatility_basis",
             "minimum_samples_for_percentiles",
             "sample_sufficiency",
             "samples",

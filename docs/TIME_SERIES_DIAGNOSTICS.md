@@ -72,29 +72,48 @@ If a field normally stays flat, its MAD or IQR can be zero. A spike still
 appears in `unbounded_fields` and counts as an outlier. Its `score` is `null`
 because there is no finite scale for measuring the spike.
 
-## Volatility Term Structure
+## Is the market livelier than usual?
 
-`volatility_term_structure` compares current realized volatility with its historical distribution across multiple rolling horizons.
-
-Its `data_as_of` is the close of the last completed input candle; `last_bar_open`
-identifies that candle's opening time. With an included forming candle,
-`data_as_of_basis=forming_bar_snapshot` identifies the observation time instead.
-Full output carries the same availability under `meta.time`; the analysis
-window's `period_end` matches `data_as_of`, and `period_end_basis` states
-whether that bound is a completed-bar close or a forming-bar snapshot.
+`volatility_term_structure` compares how much the price moved in the last 5, 10, 20 and 60 bars with all earlier stretches
+of the same length:
 
 ```bash
-mtdata-cli volatility_term_structure EURUSD --timeframe H1 --lookback 1000 --horizons 1,5,10,20,60 --percentiles 10,25,50,75,90 --json
+mtdata-cli volatility_term_structure EURUSD --timeframe H1 --json
 ```
 
-By default values are annualized decimal volatility. Set `--annualize false` for per-bar decimal volatility.
-Lookback must be at least 30 and strictly greater than the largest requested
-horizon; the default 60-bar horizon therefore requires lookback of at least 61.
-For intraday data, annualization multiplies the bars of a session by the sessions of
-a year: 365 for symbols that have bars on Saturdays and Sundays, such as crypto, 260
-for forex, and 252 for all others. The first two trade around the clock. For the
-others, it takes the median number of bars that their complete UTC sessions have.
-The response reports both inputs and the resulting basis.
+One of its rows, for the last 20 hours:
+
+```json
+{
+  "horizon_bars": 20, "expected_move_pct": 0.338, "current_volatility": 0.05968, "per_bar_volatility": 0.0007554,
+  "stability": "moderate", "percentile_rank": 69.0,
+  "cone": {"p10": 0.03334, "p25": 0.0409, "p50": 0.05138, "p75": 0.06352, "p90": 0.07985},
+  "effective_samples": 149
+}
+```
+
+- **`expected_move_pct`** is how far the price usually moves in 20 bars if the market stays as lively as it was: 0.34%.
+  Take this one for [stops and targets](BARRIER_FUNCTIONS.md) with `unit=pct`.
+- **`percentile_rank`** says that 69% of the earlier stretches were calmer. So the market is a little livelier than usual.
+- **`cone`** shows the same as volatilities: half of the stretches had less than 0.051, and one in ten more than 0.080.
+- `current_volatility` is the [volatility](GLOSSARY.md#volatility) of these bars, scaled to a year: 0.0597 means 6%. It is
+  comparable with other markets, and far too large for the stop of a trade. `per_bar_volatility` is not scaled.
+- `effective_samples` counts the stretches that do not overlap. With fewer than 20, there is no rank and no cone.
+
+On charts below D1, rank and cone allow for the **time of day** (`time_of_day_adjusted`). Nights are calm and the New York
+morning is lively on every day. Without that, the last five hours would rank high at 11:00 and low at 19:00 in New York on
+ordinary days.
+
+### Deeper detail
+
+- **History:** by default 50 times the longest horizon, and at least 1,000 bars. `--lookback` sets another length,
+  `--horizons 1,12,24` other horizons, and `--percentiles` other levels of the cone.
+- **Scaling to a year:** `--annualize false` leaves it out. For charts below D1, it multiplies the bars of a session by the
+  sessions of a year: 365 for symbols that also trade on weekends, such as crypto, 260 for forex, and 252 for all others.
+  The first two trade around the clock. For the others, it takes the median number of bars that their complete UTC sessions
+  have. `annualization_basis` says which one applies.
+- **Time of the data:** `data_as_of` is the close of the last bar, and `last_bar_open` says when it opened. With
+  `--include-incomplete true`, `data_as_of` is the time of the answer, and `data_as_of_basis` is `forming_bar_snapshot`.
 
 ## Typical Workflow
 
