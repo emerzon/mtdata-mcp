@@ -138,9 +138,10 @@ stop 5% away loses 5.26% of its value, not 5%, because the yen loss is converted
 at the lower USDJPY rate. The reported `risk_tick_value` and `reward_tick_value` are
 averages over the whole distance.
 
-`trade_place` previews and the wallet-risk guardrails use the same prices, so they
-agree with this tool. If MT5's calculator gives no answer, all of them fall back to
-the broker's published tick values: the loss-side value for risk and the
+`trade_place` previews and the wallet-risk guardrails value the stop in the same way, but
+they leave the commission out. If your broker charges one, they show less risk for the
+same trade, above all with a close stop. If MT5's calculator gives no answer, all of them
+fall back to the broker's published tick values: the loss-side value for risk and the
 profit-side value for reward, then any other positive one.
 
 The short answer has one row for each position and order: ticket, side, volume, prices,
