@@ -275,6 +275,8 @@ def _as_parameter(option: str) -> str:
 class _CLIArgumentParser(argparse.ArgumentParser):
     """Emit parse failures in the selected CLI transport format."""
 
+    request_model: Any = None  # It explains the names that a command had before.
+
     def error(self, message: str) -> None:
         words = split_global_options(sys.argv[1:])[1]
         command = words[0].replace("-", "_") if words and not words[0].startswith("-") else "cli"
@@ -346,7 +348,7 @@ class _CLIArgumentParser(argparse.ArgumentParser):
         def in_options(text: str) -> str:
             return re.sub(r"\w+", lambda word: f"--{word[0].replace('_', '-')}" if word[0] in known else word[0], text)
 
-        advice = [(option, advice_on_name(_as_parameter(option), known, None)) for option in unknown]
+        advice = [(option, advice_on_name(_as_parameter(option), known, self.request_model)) for option in unknown]
         if any(text for _option, text in advice):
             texts = [f"{option}: {in_options(text)}" for option, text in advice if text]
             return " ".join(text if text.endswith(("?", ".")) else f"{text}." for text in texts)
@@ -516,6 +518,7 @@ def _command_parser(program: str, command: str, tool: ToolInfo) -> tuple[_CLIArg
         suggest_on_error=True,
         color=_argparse_color_enabled(),
     )
+    parser.request_model = func_info.get("request_model")
     _add_tool_command_arguments(
         parser, cmd_name=command, func_info=func_info, param_docs=meta.get("param_docs")
     )
