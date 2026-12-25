@@ -266,11 +266,11 @@ def format_root_help(program: str) -> str:
             "                          For forecast_optimize_hints, it sets a",
             "                          single-item --timeframes search.",
             "",
-            "Exit codes: 0 ok; 1 tool/provider error; 2 usage/parse error.",
+            "Exit codes: 0 ok; 1 it failed; 2 the command is wrong.",
             "See docs/CLI.md#exit-codes.",
             "",
             f"Run '{program} <command> --help' for command arguments.",
-            f"Run '{program} --help <keyword>' to search detailed command help.",
+            f"Run '{program} help <words>' to find commands, such as help cancel order.",
             "Kebab-case command spellings are also accepted.",
         )
     )

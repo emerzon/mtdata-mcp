@@ -51,10 +51,8 @@ from . import quick_answer, report
 from .catalog import (
     HELP_WORDS,
     SESSION_TIMEFRAME_COMMANDS,
-    current_cli_program_name,
     display_program_name,
     known_command_names,
-    similar_commands,
     split_global_options,
     unknown_command_error,
 )
@@ -62,16 +60,21 @@ from .formatting import (
     _format_result_for_cli,
     _resolve_cli_formatter,
 )
-from .help import EXAMPLES, example_lines
+from .help import (
+    EXAMPLES,
+    example_lines,
+    find_commands,
+    first_line,
+    parameters_of,
+    print_extended_help,
+)
 from .output_format import (
     CLI_FORMAT_JSON,
     resolve_cli_output_format_env,
 )
 from .parsing import discovery as cli_discovery
 from .parsing.discovery import (
-    _COMMAND_PARAM_HELP_OVERRIDES,
     _case_insensitive_choice_parser,
-    format_cli_literal,
 )
 from .runtime import (
     _argparse_color_enabled,
@@ -137,7 +140,6 @@ def _invoke_cli_tool_function(
 
 
 from ...shared.constants import TIMEFRAME_MAP
-from ...shared.schema import PARAM_HINTS as _PARAM_HINTS
 from ..unified_params import add_global_args_to_parser
 
 # Types for discovered metadata
@@ -420,16 +422,6 @@ def _create_command_handler(func_info: Dict[str, Any], *, cmd_name: str):
     return run_command
 
 
-def _first_line(text: Optional[str]) -> str:
-    if not text:
-        return ""
-    for line in str(text).splitlines():
-        s = line.strip()
-        if s:
-            return s
-    return ""
-
-
 def _add_tool_command_arguments(
     parser: argparse.ArgumentParser,
     *,
@@ -449,190 +441,6 @@ def _add_tool_command_arguments(
         cmd_name=cmd_name,
         debug=_debug,
     )
-
-
-def _match_commands(
-    functions: Dict[str, ToolInfo], query: str
-) -> List[Tuple[str, ToolInfo, Dict[str, Any]]]:
-    tokens = [tok for tok in query.lower().split() if tok]
-    if not tokens:
-        return []
-    scored_matches: List[Tuple[int, str, ToolInfo, Dict[str, Any]]] = []
-    for name, tool in sorted(functions.items()):
-        func = tool["func"]
-        func_info = tool.setdefault(
-            "_cli_func_info",
-            cli_discovery.get_function_info(func),
-        )
-        cli_discovery.apply_schema_overrides(tool, func_info)
-        meta = tool.get("meta") or {}
-        param_docs = meta.get("param_docs") or {}
-        param_terms: List[str] = []
-        for param in func_info.get("params") or []:
-            param_name = str(param.get("name") or "")
-            param_terms.extend(
-                [
-                    param_name,
-                    param_name.replace("_", " "),
-                    str(param_docs.get(param_name) or ""),
-                    str(_PARAM_HINTS.get(param_name) or ""),
-                    str(
-                        _COMMAND_PARAM_HELP_OVERRIDES.get((name, param_name))
-                        or ""
-                    ),
-                ]
-            )
-        name_text = name.lower()
-        description_text = str(
-            meta.get("description") or func_info.get("doc") or ""
-        ).lower()
-        parameter_text = " ".join(param_terms).lower()
-        example_text = " ".join(EXAMPLES.get(name, ())).lower()
-        haystack = " ".join(
-            [name_text, description_text, parameter_text, example_text]
-        )
-        if all(tok in haystack for tok in tokens):
-            name_terms = name_text.replace("-", "_").split("_")
-            score = 0
-            if name_text == "_".join(tokens):
-                score += 1_000
-            if name_text.startswith("_".join(tokens)):
-                score += 500
-            for token in tokens:
-                if token in name_terms:
-                    score += 200
-                elif name_text.startswith(token):
-                    score += 150
-                elif token in name_text:
-                    score += 80
-                elif token in description_text.split():
-                    score += 40
-                elif token in parameter_text.split():
-                    score += 20
-                else:
-                    score += 1
-            scored_matches.append((score, name, tool, func_info))
-    scored_matches.sort(key=lambda item: (-item[0], item[1]))
-    return [(name, tool, func_info) for _, name, tool, func_info in scored_matches]
-
-
-_GLOBAL_FLAG_HELP: Dict[str, str] = {
-    "precision": (
-        "--precision {auto,full}: numbers in text with seven significant digits (auto) "
-        "or with every digit (full). JSON always has every digit."
-    ),
-    "output_fields": (
-        "--output-fields FIELD[,FIELD...]: return only selected output fields plus "
-        "success/error, symbol/timeframe, pagination, warnings, and quote trust "
-        "fields (time/quote_as_of, data_stale, usable_for_live_trading, source, "
-        "freshness) when present. Use dotted paths for nested row columns, "
-        "e.g. data.time,data.close."
-    ),
-    "json": (
-        "--json: emit machine-readable JSON instead of TOON, with every digit of every number."
-    ),
-    "timeframe": (
-        "--timeframe TF: default timeframe; may be supplied before the command for "
-        "one-shot sessionless use."
-    ),
-}
-
-
-def _match_global_flags(query: str) -> List[tuple[str, str]]:
-    token = str(query or "").strip().lower().lstrip("-").replace("-", "_")
-    if not token:
-        return []
-    return [
-        (name, doc)
-        for name, doc in _GLOBAL_FLAG_HELP.items()
-        if token == name or token in name or name.startswith(token)
-    ]
-
-
-def _print_extended_help(functions: Dict[str, ToolInfo], query: str) -> None:
-    program = current_cli_program_name()
-
-    def _format_optional_param(param: Dict[str, Any], *, cmd_name: str = "") -> str:
-        name = param["name"]
-        if cmd_name == "forecast_train" and name == "wait":
-            return "wait=true"
-        default_text = format_cli_literal(param.get("default"))
-        if default_text is None:
-            return name
-        return f"{name}={default_text}"
-
-    matches = _match_commands(functions, query)
-    global_matches = _match_global_flags(query)
-    normalized_query = str(query or "").strip().lower().lstrip("-").replace("-", "_")
-    exact_global_matches = [
-        (name, doc) for name, doc in global_matches if name == normalized_query
-    ]
-    if exact_global_matches:
-        print(f"Global options matching '{query}':")
-        for _name, doc in exact_global_matches:
-            print(f"  {doc}")
-        print(f"\nRun `{program} --help` for the full command list.")
-        return
-    if not matches:
-        if global_matches:
-            print(f"Global options matching '{query}':")
-            for _name, doc in global_matches:
-                print(f"  {doc}")
-            print(f"\nThese apply to every command. Run `{program} --help` for the full list.")
-            return
-        print(f"No commands match '{query}'.")
-        suggestions = similar_commands(query, functions)
-        if suggestions:
-            print(f"Did you mean: {', '.join(suggestions)}")
-        print(f"Run `{program} --help` to view the full command list.")
-        print(
-            f"Run `{program} tools_list --search {query} --json` "
-            "for machine-readable discovery."
-        )
-        return
-    print(f"Extended help for query: {query}")
-    print("")
-    for name, tool, func_info in matches:
-        meta = tool.get("meta") or {}
-        summary = _first_line(func_info.get("doc")) or meta.get("description")
-        required = [p["name"] for p in func_info["params"] if p["required"]]
-        optional = [
-            _format_optional_param(p, cmd_name=name)
-            for p in func_info["params"]
-            if not p["required"]
-        ]
-        print(name)
-        if summary:
-            print(f"  Summary: {summary}")
-        if required:
-            print(f"  Required: {', '.join(required)}")
-        if optional:
-            print(f"  Optional: {', '.join(optional)}")
-        if name == "forecast_train":
-            print(
-                "  Wait: one-shot CLI and stdin batches wait by default so the "
-                "in-process worker stays alive; --wait false is rejected there. "
-                "The flag only applies in interactive shell, MCP, and Web API sessions."
-            )
-        if name == "forecast_generate":
-            print(
-                "  Async: one-shot CLI cannot keep a training worker; "
-                "--async-mode is rejected there. Use an interactive shell, MCP, "
-                "or the Web API for background training."
-            )
-        if name == "trade_place":
-            print(
-                "  Safety: every order needs --stop-loss, unless you explicitly set --require-stop-loss false. "
-                "--take-profit is optional."
-            )
-            print("  Recovery: an unprotected market fill is always closed defensively.")
-            print(
-                "  Preview: dry_run=true is the default; set --dry-run false explicitly to send an order to MT5."
-            )
-        for place, line in enumerate(example_lines(program, name, func_info["params"])):
-            print(f"  Example{'+' if place else ''}: {line}")
-        print(f"  More: {program} {name} --help")
-        print("")
 
 
 def main() -> int:
@@ -708,10 +516,9 @@ def _shell_parser(program: str) -> _CLIArgumentParser:
 
 def _command_parser(program: str, command: str, tool: ToolInfo) -> tuple[_CLIArgumentParser, Dict[str, Any]]:
     """The parser of one command, and what is known of its parameters."""
-    func_info = tool.setdefault("_cli_func_info", cli_discovery.get_function_info(tool["func"]))
-    cli_discovery.apply_schema_overrides(tool, func_info)
+    func_info = parameters_of(tool)
     meta = tool.get("meta") or {}
-    summary = textwrap.fill(meta.get("description") or _first_line(func_info["doc"]), 100)
+    summary = textwrap.fill(meta.get("description") or first_line(func_info["doc"]), 100)
     if command in LIVE_TRADE_MUTATION_TOOLS:
         summary += f"\n\n{LIVE_TRADE_MUTATION_WARNING}"
     if command in EXAMPLES:
@@ -754,11 +561,15 @@ def _main() -> int:
     options, words = split_global_options(argv)
     if words[0] in HELP_WORDS:
         query = " ".join(takewhile(lambda word: not word.startswith("-"), split_global_options(words[1:])[1]))
+        if query == "shell":
+            _shell_parser(program).print_help()
+            return 0
         try:
             functions = discover_tools(cli_tool_module_names(query))
+            names = find_commands(functions, query)
         except Exception as exc:
             return _report_unavailable("help", exc)
-        _print_extended_help(functions, query)
+        print_extended_help(functions, names, query)
         return 0
     parser = _global_parser(program)
     if words[0].startswith("-"):

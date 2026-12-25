@@ -92,17 +92,16 @@ Full runbook: [TRADING_SAFETY.md](TRADING_SAFETY.md).
 # List all commands
 mtdata-cli --help
 
-# Search by topic
-mtdata-cli --help forecast
-mtdata-cli --help barrier
-mtdata-cli --help regime
+# Find a command in plain words, best match first
+mtdata-cli help cancel order
+mtdata-cli help barrier
 
 # Help for one command
 mtdata-cli forecast_generate --help
 mtdata-cli regime_detect --help
 
-# Find a tool in plain words, best match first
-mtdata-cli tools_list --search "cancel order"
+# The same search for programs
+mtdata-cli tools_list --search "cancel order" --json
 
 # All tools, or those of one category
 mtdata-cli tools_list
@@ -111,6 +110,9 @@ mtdata-cli tools_list --category forecast --json
 # Machine-usable input schemas, constraints, defaults, and CLI forms
 mtdata-cli tools_list --search portfolio_risk_decompose --detail full --json
 ```
+
+`help`, `?`, `-h` and `--help` mean the same, also inside the shell. `help` with
+words explains the eight commands that fit best and names the others.
 
 Root-help headings use the same category identifiers accepted by `tools_list`:
 `analysis`, `data`, `forecast`, `market`, `methods`, `news`, `options`,
@@ -134,9 +136,7 @@ value transformations. Nested request objects remain linked through the schema's
 
 Optional positional values also expose their canonical named form in command
 help—for example, both `market_status EURUSD` and
-`market_status --symbol EURUSD` are discoverable. A help-keyword miss prints
-only close suggestions and discovery commands; use bare `--help` for the full
-catalog.
+`market_status --symbol EURUSD` are discoverable.
 
 One-shot `tools_list`, `forecast_list_methods`, and
 `forecast_list_library_models` results are cached on disk after a successful

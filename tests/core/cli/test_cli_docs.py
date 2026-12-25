@@ -16,7 +16,7 @@ CLI_COMMAND_RE = re.compile(
     r"(?<![\w-])mtdata-cli\s+(?P<command>[^\s;&|]+)(?P<arguments>.*)"
 )
 OPTION_RE = re.compile(r"(?<![\w])--[A-Za-z][A-Za-z0-9_-]*")
-CLI_BUILTINS = frozenset({"shell"})
+CLI_BUILTINS = frozenset({"help", "shell"})
 UNIVERSAL_TOOL_OPTIONS = frozenset({"--help"})
 
 

@@ -68,15 +68,15 @@ def quick_answer(argv: Sequence[str], program: str) -> Optional[int]:
     Return the exit status, or None if there is a command to run or a word to look up.
     """
     _options, words = split_global_options(argv)
-    alone = not split_global_options(words[1:])[1]
-    if words and words[0] in HELP_WORDS and alone:
+    rest = split_global_options(words[1:])[1]
+    if words and words[0] in HELP_WORDS and all(word.startswith("-") for word in rest):
         cli_io.write_cli_text(format_root_help(program))
         return 0
     if (status := cli_io.invalid_output_format_status(argv)) is not None:
         return status
     if not words:
         return _print_missing_command_error(program, as_json=json_requested(argv))
-    if words[0] in VERSION_WORDS and alone:
+    if words[0] in VERSION_WORDS and not rest:
         return _print_cli_version(as_json=json_requested(argv))
     return None
 

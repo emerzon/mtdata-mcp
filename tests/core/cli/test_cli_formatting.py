@@ -29,7 +29,6 @@ pytestmark = pytest.mark.usefixtures("_isolate_env")
 # We import lazily inside tests where heavy server machinery is needed,
 # but the pure-logic helpers can be imported directly.
 from mtdata.core.cli.api import (
-    _first_line,
     _format_result_for_cli,
     _render_cli_result,
     _resolve_cli_formatter,
@@ -424,31 +423,6 @@ class TestRenderCliResult:
         assert "meta" not in payload
         assert payload["symbol"] == "EURUSD"
         assert "time_epoch" not in payload["details"]
-
-
-# ========================================================================
-# _first_line
-# ========================================================================
-
-
-class TestFirstLine:
-    def test_none(self):
-        assert _first_line(None) == ""
-
-    def test_empty(self):
-        assert _first_line("") == ""
-
-    def test_single_line(self):
-        assert _first_line("hello") == "hello"
-
-    def test_multi_line(self):
-        assert _first_line("first\nsecond") == "first"
-
-    def test_leading_blank_lines(self):
-        assert _first_line("\n\nthird") == "third"
-
-    def test_all_blank(self):
-        assert _first_line("\n\n  \n") == ""
 
 
 # ========================================================================
