@@ -187,7 +187,9 @@ The forecast is the last price, with the usual range.
 mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method hmm_mc
 ```
 
-For the chance that a price level is reached, use the [barrier tools](BARRIER_FUNCTIONS.md).
+[`regime_detect`](forecast/REGIMES.md#since-when) says more about phases: when the present one began, which ones
+came before, and whether they last at all. For the chance that a price level is reached, use the
+[barrier tools](BARRIER_FUNCTIONS.md).
 
 ### Analog Forecasting
 
@@ -434,7 +436,7 @@ are kept, how many trainings run at the same time, and how long each may take.
 | List methods | `mtdata-cli forecast_list_methods` |
 | Basic forecast | `mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method theta` |
 | Foundation method | `mtdata-cli forecast_generate EURUSD --method chronos3 --target-spec column=tick_volume --horizon 24` |
-| Is the market calm or wild now? | `mtdata-cli forecast_generate EURUSD --method hmm_mc` |
+| Is the market calm or volatile now? | `mtdata-cli regime_detect EURUSD` |
 | Backtest | `mtdata-cli forecast_backtest_run EURUSD --methods "theta analog"` |
 | Test and correct the range | `mtdata-cli forecast_conformal_intervals EURUSD --method theta --horizon 12` |
 | Better settings | `mtdata-cli forecast_tune_optuna EURUSD --methods fourier_ols` |

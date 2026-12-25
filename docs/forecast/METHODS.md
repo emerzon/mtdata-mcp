@@ -214,7 +214,8 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --method hmm_mc
   now, and how many bars it lasts on average (`average_bars`). Moves are compared with what is usual
   at their hour, so a busy afternoon is no wild phase. If a phase has hardly ever ended, nobody can
   tell how long it lasts, and `average_bars` is missing. Some histories show only one phase,
-  and the answer says so.
+  and the answer says so. When a phase began, and which ones came before, is a question for
+  [`regime_detect`](REGIMES.md#since-when).
 
 For the chance that a price level is reached, use the
 [barrier tools](../BARRIER_FUNCTIONS.md), which know these and other models.

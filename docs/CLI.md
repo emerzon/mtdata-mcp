@@ -755,9 +755,6 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method theta
 # Volume, with a pretrained model
 mtdata-cli forecast_generate EURUSD --method chronos3 --target-spec column=tick_volume --horizon 24
 
-# Is the market calm or wild now?
-mtdata-cli forecast_generate EURUSD --method hmm_mc
-
 # Would other settings have forecast better?
 mtdata-cli forecast_tune_optuna EURUSD --methods fourier_ols
 
