@@ -252,11 +252,8 @@ def _default_settings(
             found[method] = Candidate(setup.timeframe, method, {}, run, None, run)
             continue
         tuning, check = _part(run, first), _part(run, later)
-        found[method] = Candidate(
-            setup.timeframe, method, {},
-            tuning, _error(tuning, metric, setup.quantity, len(tuning.losses)),
-            check, _error(check, metric, setup.quantity, len(check.losses)),
-        )
+        errors = [part.summary(setup.quantity)[metric] for part in (tuning, check)]
+        found[method] = Candidate(setup.timeframe, method, {}, tuning, errors[0], check, errors[1])
         if run.failures:
             warnings.append(
                 f"{len(run.failures)} of {len(points)} forecasts with the default settings of {method} failed. "
