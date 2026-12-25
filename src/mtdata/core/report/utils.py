@@ -178,6 +178,8 @@ _REPORT_FORECAST_FIELDS = (
     "ci_status",
     "ci_available",
     "interval_method",
+    "trust_level",
+    "trust_blockers",
     "history_policy_ok",
     "history_policy_reason",
     "denoise_live_safe",
@@ -202,6 +204,7 @@ _REPORT_FORECAST_FIELDS = (
     "market_status",
     "market_status_reason",
     "last_price",
+    "current_price",
     "last_price_source",
     "volatility_per_bar",
     "volatility_annualized",
@@ -274,6 +277,14 @@ def has_native_report_interval(payload: Any, horizon: int) -> bool:
         return forecast_price_interval(payload, points) is not None
     except ValueError:
         return False
+
+
+def report_forecast_range(payload: Dict[str, Any], prices: List[float]) -> Dict[str, Any]:
+    """The range of the price at the end of a forecast, or nothing if it has none."""
+    if not has_native_report_interval(payload, len(prices)):
+        return {}
+    lower, upper = forecast_price_interval(payload, prices)
+    return {"lower_price": lower, "upper_price": upper, "ci_alpha": payload.get("ci_alpha")}
 
 
 def report_forecast_direction_context(payload: Dict[str, Any]) -> Dict[str, Any]:

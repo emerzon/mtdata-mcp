@@ -2353,7 +2353,7 @@ class TestReportWarnings:
         }
         assert forecast["horizon"] == 3
         assert forecast["last_price_source"] == "candle_close"
-        assert forecast["terminal_value"] == 1.103
+        assert (forecast["first"], forecast["last"]) == (1.101, 1.103)
         assert forecast["direction"] == "up"
         assert forecast["direction_actionable"] is True
         assert forecast["horizon_delta_pct"] == pytest.approx(0.2727)

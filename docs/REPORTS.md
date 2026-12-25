@@ -27,7 +27,8 @@ and compact TOON text. Use `--template basic` for confluence levels, patterns,
 barriers, and broader risk context; use `--json` for a machine-readable payload or
 `--detail full` for all content supported by the selected template. CLI and MCP
 preserve the same canonical report payload; output format only changes its final
-presentation. Compact output is a one-screen brief: last price, a short narrative,
+presentation. Compact output is a one-screen brief: last price, a short narrative with the
+[range](forecast/UNCERTAINTY.md) in which the price ends in nine out of ten cases,
 nearest levels, forecast, and risk. Pass `--detail standard` or `--detail full`
 when you need the full section dump.
 

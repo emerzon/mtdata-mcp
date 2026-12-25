@@ -27,6 +27,7 @@ from .utils import (
     normalize_report_methods,
     report_execution_scope,
     report_forecast_direction_context,
+    report_forecast_range,
     report_volatility_value,
 )
 
@@ -911,7 +912,8 @@ def _compact_summary_structured(value: Any) -> Any:
                 barriers[str(name)] = entry_out
             section = barriers
         if section not in (None, "", [], {}):
-            out[key] = _round_compact_summary_value(section)
+            # The forecast has its digits already. Six would cut a price of 60,903.17.
+            out[key] = section if key == "forecast" else _round_compact_summary_value(section)
     structure = out.get("structure")
     if isinstance(structure, dict) and out.get("patterns") is not None:
         structure = dict(structure)
@@ -1177,7 +1179,9 @@ def _compact_report_payload(  # noqa: C901
                 warnings_out.extend(warnings_list)
             else:
                 warnings_out.append(warnings_list)
-    for warning in _barrier_conflict_warnings(compact.get("summary_structured")):
+    forecast = (report.get("sections") or {}).get("forecast")
+    of_forecast = forecast.get("warnings") if isinstance(forecast, dict) else None
+    for warning in [*(of_forecast or []), *_barrier_conflict_warnings(compact.get("summary_structured"))]:
         if warning not in warnings_out:
             warnings_out.append(warning)
     if warnings_out:
@@ -2330,12 +2334,14 @@ def run_report_generate(  # noqa: C901
                     if len(nums) >= 3 and span <= tol:
                         forecast_line += " (flat)"
                         forecast_summary["flat"] = True
-                    forecast_summary.update(first=first, last=nums[-1], terminal_value=nums[-1])
+                    forecast_summary.update(first=first, last=nums[-1], **report_forecast_range(fc, nums))
+                    if fc.get("current_price") is not None:
+                        forecast_summary["current_price"] = fc["current_price"]
                     if any(fc.get(key) is not None for key in (
                         "forecast_price", "forecast_return", "forecast_target", "forecast_volatility",
                         "forecast_series", "forecast", "values", "predictions",
                     )) and fc.get("forecast_summary_mode") != "scalar_volatility_estimate":
-                        forecast_summary.update(horizon=len(nums), min=min(nums), max=max(nums))
+                        forecast_summary["horizon"] = len(nums)
                     elif fc.get("horizon") is not None:
                         forecast_summary["horizon"] = fc["horizon"]
                     direction_context = report_forecast_direction_context(fc)
@@ -2353,6 +2359,8 @@ def run_report_generate(  # noqa: C901
                                 forecast_summary[key] = direction_context[key]
                     if fc.get("ci_status") is not None:
                         forecast_summary["ci_status"] = fc["ci_status"]
+                    if fc.get("trust_level", "adequate") != "adequate":
+                        forecast_summary.update((key, fc[key]) for key in ("trust_level", "trust_blockers") if key in fc)
                     summ.append(forecast_line)
                     timing_parts: List[str] = []
                     last_obs = _report_time_label(
@@ -2656,11 +2664,18 @@ def run_report_generate(  # noqa: C901
                 if isinstance(forecast_summary, dict) and forecast_summary.get("method"):
                     direction = forecast_summary.get("direction")
                     method_name = forecast_summary.get("method")
-                    if direction:
+                    alpha = forecast_summary.get("ci_alpha")
+                    if alpha:
+                        lower, upper = (format_number(forecast_summary[key]) for key in ("lower_price", "upper_price"))
+                        narrative_parts.append(
+                            f"In about {100 * (1 - alpha):g}% of all cases, {request.symbol} closes between {lower} and "
+                            f"{upper} after {forecast_summary['horizon']} bars."
+                        )
+                    if direction and not (alpha and direction == "neutral"):
                         narrative_parts.append(
                             f"Forecast {method_name} is {direction} over the horizon."
                         )
-                    else:
+                    elif not alpha:
                         narrative_parts.append(f"Forecast method is {method_name}.")
                 backtest_summary = summary_structured.get("backtest")
                 if isinstance(backtest_summary, dict) and backtest_summary.get("beats_benchmark") is False:
