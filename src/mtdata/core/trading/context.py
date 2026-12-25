@@ -21,7 +21,9 @@ from ...utils.time import format_datetime_utc
 from .._mcp_instance import mcp
 from ..market_depth import market_ticker
 from ..market_status import _check_symbol_market_status
+from ..mt5_gateway import mt5_connection_error
 from .account import trade_account_info
+from .book import BookUnavailable, read_open
 from .gateway import create_trading_gateway, resolve_trading_symbol_request
 from .positions import trade_get_open, trade_get_pending
 from .requests import (
@@ -73,6 +75,10 @@ def _read_session_section(func: Any, **kwargs: Any) -> Any:
         return None
 
 
+# With these codes a tool passes on the text of an unexpected exception, which helps nobody who reads the answer.
+_UNEXPECTED = (None, "", "trade_query_error", "market_ticker_error")
+
+
 def _sanitize_trade_session_section_error(
     section: Any,
     *,
@@ -95,8 +101,9 @@ def _sanitize_trade_session_section_error(
                 normalized["total_count"] = total
             return normalized, False
 
+    known = section.get("error") and section.get("error_code") not in _UNEXPECTED
     sanitized: Dict[str, Any] = {
-        "error": f"Unable to fetch {label}.",
+        "error": section["error"] if known else f"Unable to fetch {label}.",
         "available": False,
         "snapshot_status": "unavailable",
     }
@@ -453,6 +460,10 @@ _ORDER_FIELDS = (
 )
 
 
+def _named_failure(section: Dict[str, Any]) -> Dict[str, Any]:
+    return {key: section[key] for key in ("error", "error_code", "remediation") if section.get(key)}
+
+
 def _compact_trade_session_items(section: Dict[str, Any], fields: tuple[str, ...]) -> list[Dict[str, Any]]:
     return [
         {
@@ -479,7 +490,6 @@ def _compact_trade_session_context_payload(payload: Dict[str, Any]) -> Dict[str,
             "state",
             "state_scope",
             "portfolio_positions_count",
-            "other_positions_count",
             "partial_failure",
             "trade_ready",
             "quote_quality",
@@ -500,7 +510,7 @@ def _compact_trade_session_context_payload(payload: Dict[str, Any]) -> Dict[str,
     account = payload.get("account")
     if isinstance(account, dict):
         if account.get("error") not in (None, ""):
-            compact["account"] = {"error": account.get("error")}
+            compact["account"] = _named_failure(account)
         else:
             account_summary = {
                 key: account.get(key)
@@ -528,7 +538,7 @@ def _compact_trade_session_context_payload(payload: Dict[str, Any]) -> Dict[str,
     quote = payload.get("quote")
     if isinstance(quote, dict):
         if quote.get("error") not in (None, ""):
-            compact["quote"] = {"error": quote.get("error")}
+            compact["quote"] = _named_failure(quote)
         else:
             quote_summary = {
                 key: quote.get(key)
@@ -584,10 +594,7 @@ def _compact_trade_session_context_payload(payload: Dict[str, Any]) -> Dict[str,
     volume_units: Dict[str, str] = {}
     if isinstance(open_positions, dict):
         if open_positions.get("error") not in (None, ""):
-            open_error = {"error": open_positions.get("error")}
-            if open_positions.get("count") not in (None, ""):
-                open_error["count"] = open_positions.get("count")
-            compact["open_positions"] = open_error
+            compact["open_positions"] = _named_failure(open_positions)
         else:
             compact["open_positions"] = _compact_trade_session_items(open_positions, _POSITION_FIELDS)
             if open_positions.get("protection_warning"):
@@ -599,10 +606,7 @@ def _compact_trade_session_context_payload(payload: Dict[str, Any]) -> Dict[str,
     pending_orders = payload.get("pending_orders")
     if isinstance(pending_orders, dict):
         if pending_orders.get("error") not in (None, ""):
-            pending_error = {"error": pending_orders.get("error")}
-            if pending_orders.get("count") not in (None, ""):
-                pending_error["count"] = pending_orders.get("count")
-            compact["pending_orders"] = pending_error
+            compact["pending_orders"] = _named_failure(pending_orders)
         else:
             compact["pending_orders"] = _compact_trade_session_items(pending_orders, _ORDER_FIELDS)
             compact["pending_orders_count"] = int(pending_orders.get("total_count", pending_orders["count"]))
@@ -617,25 +621,25 @@ def _compact_trade_session_context_payload(payload: Dict[str, Any]) -> Dict[str,
 
 @mcp.tool()
 def trade_session_context(request: TradeSessionContextRequest) -> Dict[str, Any]:
-    """Get a consolidated session context including account info, open positions, pending orders, quote, and computed state for a symbol.
+    """Show what matters before a trade in one symbol: quote, account, your positions and pending orders in it.
 
-    Use this for a consolidated execution snapshot before deciding what to do next. It
-    intentionally summarizes account/quote/order state and is not the
-    authoritative risk calculator. Use `trade_risk_analyze` for stop-loss
-    exposure and position sizing, or `trade_var_cvar_calculate` for portfolio
-    VaR/CVaR.
+    `trade_ready` says whether a position can be opened now, and `blockers` what speaks against
+    it, with the codes of a refused order. It does not judge the risk of a trade:
+    `trade_risk_analyze` does, and finds a volume.
 
-    Successful responses include top-level `as_of`/`assembled_at` UTC timestamps,
-    `timezone="UTC"`, and MT5 `source` provenance for snapshot reconciliation.
-    Quote age is evaluated at assembly; snapshot_span_seconds discloses the
-    collection interval and quote_observed_at records quote acquisition.
-
-    Parameters: symbol, detail, include_account
+    - `allowed_direction` is what the broker allows: both, long, short, close_only or none.
+    - `portfolio_positions_count` counts the open positions in all symbols.
+    - If a part cannot be read, `partial_failure` is true, and that part names the reason.
+    - The parts are read one after the other, during `snapshot_span_seconds`. The age of the
+      quote counts up to `as_of`.
     """
 
     def _run() -> Dict[str, Any]:
-        snapshot_started_at = broker_now()
         gateway = create_trading_gateway()
+        connection_error = mt5_connection_error(gateway, operation="trade_session_context")
+        if connection_error is not None:
+            return connection_error
+        snapshot_started_at = broker_now()
         resolved_request, symbol_input = resolve_trading_symbol_request(
             request,
             gateway,
@@ -649,13 +653,18 @@ def trade_session_context(request: TradeSessionContextRequest) -> Dict[str, Any]
         pending_func = getattr(trade_get_pending, "__wrapped__", trade_get_pending)
 
         account_res = _read_session_section(acc_func) if resolved_request.include_account else None
-        quote_res = _read_session_section(quote_func, symbol=symbol, detail=resolved_request.detail)
+        full = resolved_request.detail == "full"
+        quote_res = _read_session_section(quote_func, symbol=symbol, detail="full" if full else "compact")
         quote_observed_at = broker_now()
         tradability = _trade_session_tradability(symbol)
 
         open_req = TradeGetOpenRequest(symbol=symbol)
         open_res = _read_session_section(open_func, request=open_req)
-        portfolio_open_res = _read_session_section(open_func, request=TradeGetOpenRequest())
+        portfolio_positions, warnings = None, []
+        try:
+            portfolio_positions = len(read_open(gateway, "positions", purpose="count the positions in other symbols"))
+        except BookUnavailable as exc:
+            warnings.append({"code": exc.answer["error_code"], "message": exc.answer["error"]})
 
         pending_req = TradeGetPendingRequest(symbol=symbol)
         pending_res = _read_session_section(pending_func, request=pending_req)
@@ -701,7 +710,7 @@ def trade_session_context(request: TradeSessionContextRequest) -> Dict[str, Any]
             book=True,
         )
         partial_failure = any(
-            (account_failed, quote_failed, open_failed, pending_failed)
+            (account_failed, quote_failed, open_failed, pending_failed, portfolio_positions is None)
         )
 
         # Determine internal book state
@@ -719,16 +728,6 @@ def trade_session_context(request: TradeSessionContextRequest) -> Dict[str, Any]
         else:
             state = "flat"
 
-        symbol_positions_count = open_res.get("total_count", open_res.get("count"))
-        portfolio_positions_count = _trade_session_section_count(portfolio_open_res)
-        other_positions_count = None
-        if (
-            portfolio_positions_count is not None
-            and symbol_positions_count is not None
-            and portfolio_positions_count > symbol_positions_count
-        ):
-            other_positions_count = portfolio_positions_count - symbol_positions_count
-
         assembly_instant = broker_now()
         assembled_at = format_datetime_utc(assembly_instant)
         quote_res = _age_session_quote(
@@ -744,6 +743,7 @@ def trade_session_context(request: TradeSessionContextRequest) -> Dict[str, Any]
             "timezone": "UTC",
             "state": state,
             "state_scope": "symbol",
+            "portfolio_positions_count": portfolio_positions,
             "open_positions": open_res,
             "pending_orders": pending_res,
             "quote": quote_res,
@@ -754,6 +754,8 @@ def trade_session_context(request: TradeSessionContextRequest) -> Dict[str, Any]
         if isinstance(quote_res, dict) and isinstance(quote_res.get("source"), dict):
             payload["source"] = dict(quote_res["source"])
         payload = attach_mt5_source(payload)
+        if warnings:
+            payload["warnings"] = [*payload.get("warnings", ()), *warnings]
         if tradability.get("error") not in (None, ""):
             payload["market_status_error"] = tradability["error"]
             partial_failure = True
@@ -768,9 +770,6 @@ def trade_session_context(request: TradeSessionContextRequest) -> Dict[str, Any]
                 tradability.get("can_open_new_positions"),
             )
             payload["allowed_direction"] = tradability.get("allowed_direction")
-        if other_positions_count is not None:
-            payload["portfolio_positions_count"] = portfolio_positions_count
-            payload["other_positions_count"] = other_positions_count
         if resolved_request.include_account:
             payload["account"] = account_res
             payload["trade_ready"] = _build_trade_ready(
@@ -787,10 +786,10 @@ def trade_session_context(request: TradeSessionContextRequest) -> Dict[str, Any]
                 ]
         if partial_failure:
             payload["partial_failure"] = True
-        if resolved_request.detail == "compact":
+        if not full:
             payload = _compact_trade_session_context_payload(payload)
         else:
-            # For full detail, strip redundant envelope fields from nested sections
+            # Strip redundant envelope fields from nested sections
             if resolved_request.include_account:
                 payload["account"] = _strip_nested_envelope(payload["account"])
             payload["open_positions"] = _strip_nested_envelope(payload["open_positions"])

@@ -2239,24 +2239,12 @@ def _compact_trade_session_context(payload: MutableMapping[str, Any]) -> None:
             said = {key: margin.get(key) for key in ("margin_level_pct", "reasons")}
             omit = {key for key, value in said.items() if value in (None, [], account.get("margin_level"))}
             compact_ready["margin_stress"] = _omit(margin, omit)
+        compact_ready.pop("trade_mode_allows_opening", None)
         payload["trade_ready"] = compact_ready
-        for key in (
-            "execution_preconditions_allow_open",
-            "trade_mode_allows_opening",
-        ):
-            if payload.get(key) == trade_ready.get(key):
-                payload.pop(key, None)
-    is_tradable = payload.get("is_tradable")
-    if payload.get("now_tradable") == bool(
-        payload.get("is_session_open") and is_tradable
-    ):
-        payload.pop("now_tradable", None)
-    if is_tradable == (
-        trade_ready.get("trade_mode_allows_opening")
-        if isinstance(trade_ready, Mapping)
-        else None
-    ):
-        payload.pop("is_tradable", None)
+        if payload.get("execution_preconditions_allow_open") == trade_ready.get("execution_preconditions_allow_open"):
+            payload.pop("execution_preconditions_allow_open", None)
+    # allowed_direction and is_session_open say the same more exactly.
+    _drop_keys(payload, {"is_tradable", "now_tradable", "trade_mode_allows_opening"})
     for collection_key, count_key in (
         ("open_positions", "open_positions_count"),
         ("pending_orders", "pending_orders_count"),
@@ -2269,16 +2257,6 @@ def _compact_trade_session_context(payload: MutableMapping[str, Any]) -> None:
         compact_account = dict(account)
         _drop_keys(compact_account, {"is_demo", "is_live"})
         payload["account"] = compact_account
-    portfolio_count = payload.get("portfolio_positions_count")
-    other_count = payload.get("other_positions_count")
-    positions = payload.get("open_positions")
-    if (
-        isinstance(portfolio_count, int)
-        and isinstance(other_count, int)
-        and isinstance(positions, list)
-        and other_count == portfolio_count - len(positions)
-    ):
-        payload.pop("other_positions_count", None)
     quote = payload.get("quote")
     quote_quality = payload.get("quote_quality")
     if isinstance(quote_quality, Mapping):

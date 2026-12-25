@@ -12,6 +12,13 @@ from mtdata.core.trading.context import (
 from mtdata.core.trading.requests import TradeSessionContextRequest
 
 
+@pytest.fixture(autouse=True)
+def _connected(monkeypatch):
+    """The terminal answers and has no positions. The tests replace the tools that read the rest."""
+    terminal = SimpleNamespace(ensure_connection=lambda: None, positions_get=lambda **_filters: ())
+    monkeypatch.setattr("mtdata.core.trading.context.create_trading_gateway", lambda: terminal)
+
+
 def _raw_trade_session_context(
     symbol: str,
     *,
@@ -219,7 +226,7 @@ def test_every_nested_read_gets_the_same_symbol() -> None:
 
     assert result["symbol"] == "EURUSD"
     assert seen["ticker"] == ["EURUSD"]
-    assert seen["open"] == ["EURUSD", None]
+    assert seen["open"] == ["EURUSD"]
     assert seen["pending"] == ["EURUSD"]
     assert result["state"] == "flat"
     assert result["trade_ready"]["readiness_status"] == "ready"
@@ -282,12 +289,11 @@ def test_trade_session_context_resolves_slash_alias_for_every_nested_read() -> N
     assert result["symbol_input"] == "EUR/USD"
     assert seen == {
         "ticker": ["EURUSD"],
-        "open": ["EURUSD", None],
+        "open": ["EURUSD"],
         "pending": ["EURUSD"],
         "tradability": ["EURUSD"],
     }
     assert result["trade_ready"]["readiness_status"] == "ready"
-    gateway.ensure_connection.assert_called_once_with()
 
 
 def test_trade_session_context_compacts_nested_sections_by_default() -> None:
@@ -442,54 +448,6 @@ def test_trade_session_context_surfaces_closed_market_tradability() -> None:
     assert "can_open_new_positions" not in out
     assert out["trade_ready"]["execution_preconditions_met"] is False
     assert "market_closed_weekend" in out["trade_ready"]["blockers"]
-
-
-def test_trade_session_context_compact_surfaces_portfolio_exposure_elsewhere() -> None:
-    def open_positions_for_request(request):
-        if request.symbol == "EURUSD":
-            return {"success": True, "kind": "open_positions", "count": 0, "items": []}
-        return {
-            "success": True,
-            "kind": "open_positions",
-            "count": 1,
-            "items": [{"symbol": "BTCUSD", "ticket": 77, "profit": -1.73}],
-        }
-
-    with patch(
-        "mtdata.core.trading.context.trade_account_info",
-        new=lambda: {
-            "success": True,
-            "equity": 998.27,
-            "profit": -1.73,
-            "account_type": "demo",
-        },
-    ), patch(
-        "mtdata.core.trading.context.market_ticker",
-        new=lambda symbol, detail="compact": {
-            "success": True,
-            "bid": 1.1,
-            "ask": 1.1002,
-        },
-    ), patch(
-        "mtdata.core.trading.context.trade_get_open",
-        new=open_positions_for_request,
-    ), patch(
-        "mtdata.core.trading.context.trade_get_pending",
-        new=lambda request: {
-            "success": True,
-            "kind": "pending_orders",
-            "count": 0,
-            "items": [],
-        },
-    ):
-        out = _raw_trade_session_context("EURUSD")
-
-    assert out["state"] == "flat"
-    assert out["state_scope"] == "symbol"
-    assert out["open_positions_count"] == 0
-    assert out["portfolio_positions_count"] == 1
-    assert out["other_positions_count"] == 1
-    assert out["account"]["profit"] == -1.73
 
 
 def test_trade_session_context_compact_keeps_nested_quote_spread_numeric() -> None:

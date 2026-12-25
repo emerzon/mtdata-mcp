@@ -1,4 +1,5 @@
 from inspect import unwrap
+from types import SimpleNamespace
 
 import pytest
 
@@ -6,8 +7,9 @@ from mtdata.core.trading import context
 from mtdata.core.trading.requests import TradeSessionContextRequest
 
 
-def _session(monkeypatch, book, *, portfolio=None, detail="compact", quote=None):
-    monkeypatch.setattr(context, "create_trading_gateway", lambda: object())
+def _session(monkeypatch, book, *, portfolio=0, detail="compact", quote=None):
+    terminal = SimpleNamespace(ensure_connection=lambda: None, positions_get=lambda **_filters: range(portfolio))
+    monkeypatch.setattr(context, "create_trading_gateway", lambda: terminal)
     monkeypatch.setattr(context, "resolve_trading_symbol_request", lambda req, gateway: (req, None))
     monkeypatch.setattr(context, "trade_account_info", lambda: {
         "execution_ready": True, "margin_free": 1000., "equity": 1000., "margin": 0.,
@@ -18,8 +20,6 @@ def _session(monkeypatch, book, *, portfolio=None, detail="compact", quote=None)
     monkeypatch.setattr(context, "_trade_session_tradability", lambda symbol: {"can_open_new_positions": True})
 
     def positions(request):
-        if not request.symbol:
-            return portfolio
         if isinstance(book, Exception):
             raise book
         return book
@@ -47,20 +47,19 @@ def test_unavailable_book_cannot_be_flat_or_trade_ready(monkeypatch, book):
 
 def test_session_counts_total_exposure_not_page_length(monkeypatch):
     page = {"items": [{"ticket": 1}], "total_count": 21}
-    result = _session(monkeypatch, page, portfolio={"count": 20, "total_count": 32})
+    result = _session(monkeypatch, page, portfolio=32)
     assert result["state"] == "open_position"
     assert result["open_positions_count"] == 21
-    assert result["other_positions_count"] == 11
     assert result["portfolio_positions_count"] == 32
     assert "count" not in page
 
 
 def test_full_session_preserves_returned_counts_alongside_book_totals(monkeypatch):
     page = {"count": 1, "items": [{"ticket": 42}], "pagination": {"total": 15}}
-    result = _session(monkeypatch, page, portfolio={"count": 17}, detail="full")
+    result = _session(monkeypatch, page, portfolio=17, detail="full")
     assert result["open_positions"]["count"] == len(result["open_positions"]["items"]) == 1
     assert result["open_positions"]["total_count"] == 15
-    assert result["other_positions_count"] == 2
+    assert result["portfolio_positions_count"] == 17
 
 
 @pytest.mark.parametrize("status, session_open, current", [

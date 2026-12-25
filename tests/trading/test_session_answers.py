@@ -63,6 +63,7 @@ def test_the_direction_that_the_broker_allows_is_shown(broker, detail, mode, dir
     answer = session(detail=detail)
     assert (answer["allowed_direction"], answer["trade_ready"]["blockers"]) == (direction, blockers)
     assert answer["trade_ready"]["readiness_status"] == ("blocked" if blockers else "ready")
+    assert detail == "full" or "is_tradable" not in answer  # It was true, although nothing could be opened.
     if blockers:  # An order gives the same reason.
         assert place(stop_loss=1.09, dry_run=True)["error_code"] == blockers[0]
 
@@ -111,3 +112,68 @@ def test_the_sizing_tool_minds_the_switch_on_exempt_demo_accounts(broker, limits
     limits(GUARDRAILS_IGNORE_ON_DEMO="true")
     sizing = analyze(direction="long", stop_loss=1.09)["position_sizing"]
     assert sizing["suggested_volume"] == 0.0 and "Trading is disabled" in str(sizing)
+
+
+def test_without_a_connection_the_session_fails_like_every_other_tool(broker, monkeypatch):
+    """It reported success, and the CLI ended with 0."""
+    monkeypatch.setattr(broker, "initialize", lambda *_args, **_kwargs: False)
+    broker.answers = False
+    answer = session()
+    assert (answer["success"], answer["error_code"]) == (False, "mt5_connection_error") and answer["remediation"]
+    assert "trade_ready" not in answer
+
+
+@pytest.mark.parametrize("detail", ["compact", "standard", "summary", "full"])
+@pytest.mark.parametrize("list_name, section, code", [
+    ("orders_get", "pending_orders", "orders_snapshot_unavailable"),
+    ("positions_get", "open_positions", "positions_snapshot_unavailable"),
+    ("account_info", "account", "account_snapshot_unavailable"),
+])
+def test_a_part_that_cannot_be_read_names_the_reason(broker, monkeypatch, detail, list_name, section, code):
+    monkeypatch.setattr(broker, list_name, lambda **_filters: None)
+    answer = session(detail=detail)
+    assert (answer["success"], answer["partial_failure"]) == (True, True)
+    assert answer[section]["error_code"] == code and "from MT5" in answer[section]["error"] and answer[section]["remediation"]
+    assert answer["trade_ready"]["readiness_status"] == "unknown"
+
+
+def test_the_text_of_an_unexpected_exception_is_not_shown(broker, monkeypatch):
+    monkeypatch.setattr(broker, "orders_get", lambda **_filters: (object(),))
+    answer = session()
+    assert answer["pending_orders"]["error"] == "Unable to fetch pending orders."
+
+
+def test_positions_in_other_symbols_are_counted_or_their_count_is_missed(broker, monkeypatch):
+    """If the count could not be read, nothing was said, as if there were no other positions."""
+    broker.add("GBPUSD", price=1.3)
+    assert session()["portfolio_positions_count"] == 0
+    for symbol in ("EURUSD", "GBPUSD", "GBPUSD"):
+        broker.open(BUY, 0.1, symbol=symbol, sl=1.0, tp=2.0)
+    assert (session()["portfolio_positions_count"], len(session()["open_positions"])) == (3, 1)
+
+    positions = broker.positions_get
+    monkeypatch.setattr(broker, "positions_get", lambda **filters: positions(**filters) if filters else None)
+    answer = session()
+    assert answer["partial_failure"] is True and "portfolio_positions_count" not in answer
+    assert [warning["code"] for warning in answer["warnings"]] == ["positions_snapshot_unavailable"]
+
+
+def test_a_large_portfolio_is_counted_with_one_read(broker, monkeypatch):
+    broker.add("GBPUSD", price=1.3)
+    reads = []
+    listed = broker.positions_get
+    monkeypatch.setattr(broker, "positions_get", lambda **filters: reads.append(filters) or listed(**filters))
+    session()
+    for _ in range(12):
+        broker.open(BUY, 0.1, 1.3, symbol="GBPUSD")
+    assert session()["portfolio_positions_count"] == 12
+    assert reads == [{"symbol": "EURUSD"}, {}] * 2
+
+
+@pytest.mark.parametrize("detail", ["standard", "summary"])
+def test_only_the_full_answer_is_longer(broker, detail):
+    """The summary was over twice as long as the short answer, and its rows had lost the time of opening."""
+    broker.open(SELL, 0.3, 1.105)
+    answer = session(detail=detail)
+    assert answer.keys() == session().keys()
+    assert "open_time" in answer["open_positions"][0]

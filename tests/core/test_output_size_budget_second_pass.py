@@ -571,6 +571,7 @@ def test_compact_trade_session_context_removes_only_duplicate_state() -> None:
         "timezone": "UTC",
         "state_scope": "symbol",
         "is_session_open": False,
+        "allowed_direction": "both",
         "is_tradable": True,
         "now_tradable": False,
         "execution_preconditions_allow_open": False,
@@ -588,7 +589,6 @@ def test_compact_trade_session_context_removes_only_duplicate_state() -> None:
         "open_positions": [{"ticket": 1, "volume": 0.1}],
         "open_positions_count": 1,
         "portfolio_positions_count": 2,
-        "other_positions_count": 1,
         "pending_orders": [],
         "pending_orders_count": 0,
         "quote": {
@@ -620,7 +620,6 @@ def test_compact_trade_session_context_removes_only_duplicate_state() -> None:
     assert compact["trade_ready"] == {
         "ready": False,
         "execution_preconditions_allow_open": False,
-        "trade_mode_allows_opening": True,
         "blockers": ["market_closed"],
         "margin_stress": {"status": "normal", "loss_to_stop_out": 8_000.0},
     }
@@ -635,7 +634,7 @@ def test_compact_trade_session_context_removes_only_duplicate_state() -> None:
     assert "is_live" not in compact["quote_quality"]
     assert "usable_for_live_trading" not in compact["quote_quality"]
     assert compact["quote_quality"]["warnings"][0]["message"] == "Quote is stale."
-    assert compact["state_scope"] == "symbol"
+    assert (compact["state_scope"], compact["allowed_direction"]) == ("symbol", "both")
     assert {
         "assembled_at",
         "timezone",
@@ -645,6 +644,5 @@ def test_compact_trade_session_context_removes_only_duplicate_state() -> None:
         "pending_orders_count",
         "is_tradable",
         "now_tradable",
-        "other_positions_count",
     }.isdisjoint(compact)
     assert _json_size(compact) <= _json_size(raw) * 0.80

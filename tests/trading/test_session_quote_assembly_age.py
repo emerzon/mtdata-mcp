@@ -15,11 +15,12 @@ def test_delayed_positions_age_quote_before_session_readiness(monkeypatch, detai
     quote["time"] = datetime.fromtimestamp(now[0], timezone.utc).isoformat()
 
     def positions(**kwargs):
-        now[0] += 40
+        now[0] += 80
         return {"success": True, "count": 0, "items": []}
 
     monkeypatch.setattr(context, "broker_now", lambda: datetime.fromtimestamp(now[0], timezone.utc))
-    monkeypatch.setattr(context, "create_trading_gateway", lambda: SimpleNamespace())
+    terminal = SimpleNamespace(ensure_connection=lambda: None, positions_get=lambda **_filters: ())
+    monkeypatch.setattr(context, "create_trading_gateway", lambda: terminal)
     monkeypatch.setattr(context, "resolve_trading_symbol_request", lambda request, gateway: (request, None))
     monkeypatch.setattr(context, "market_ticker", lambda **kwargs: quote)
     monkeypatch.setattr(context, "trade_get_open", positions)
