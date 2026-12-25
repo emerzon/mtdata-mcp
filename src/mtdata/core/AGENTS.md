@@ -45,11 +45,11 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `trading/use_cases/` | — | Orchestration layer (place, modify, close, history, query, risk) |
 | `trading/use_cases/keys.py` | — | Idempotency keys: runs a live request once per key |
 | `trading/prepare.py` | — | Every check of a new order and the request for it, the same for preview and live; levels of changed orders |
-| `trading/orders.py` | 376 | Sends new orders and describes what became of them |
+| `trading/orders.py` | 496 | Sends new orders and describes what became of them |
 | `trading/refusals.py` | — | What the broker's return codes mean, and what to do |
 | `trading/outcome.py` | — | Looks for an order whose reply got lost |
 | `trading/protection.py` | — | Finds a new position and makes sure that it has its stop and target |
-| `trading/execution.py` | 543 | Changes positions and pending orders |
+| `trading/execution.py` | 703 | Changes positions and pending orders |
 | `trading/closing.py` | — | Closes positions and cancels orders: which ones, the requests, and what became of them |
 | `trading/book.py` | — | Reads what is open and waiting, and explains what has become of a ticket |
 | `trading/positions.py` | 1140 | Answers of trade_get_open and trade_get_pending, rows of trade_history |
@@ -60,8 +60,8 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `trading/account.py` | 423 | Account info queries |
 | `trading/common.py` | 359 | Shared trading types |
 | `trading/comments.py` | 155 | Order comment encoding |
-| `trading/time.py` | 266 | Trading time helpers |
-| `trading/requests.py` | 970 | Request models |
+| `trading/time.py` | 267 | Trading time helpers |
+| `trading/requests.py` | 980 | Request models |
 | `trading/ideas.py` | — | Preview-only trade-idea composer |
 | `trading/ideas_requests.py` | — | Trade-idea request model |
 
