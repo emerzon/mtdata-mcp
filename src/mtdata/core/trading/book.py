@@ -124,7 +124,7 @@ def explain_missing(
 def already_filled(mt5: Any, ticket: int, position: Any) -> Dict[str, Any]:
     return _not_this_one(
         ticket, "order_already_filled",
-        f"{ticket} is no pending order any more: it was filled, and {in_words(mt5, 'positions', position)} is open.",
+        f"Order {ticket} was filled, and {in_words(mt5, 'positions', position)} is open.",
         "trade_get_open shows its stop and target. trade_close without --target closes it.",
     )
 

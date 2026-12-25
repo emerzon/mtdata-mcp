@@ -308,6 +308,12 @@ def test_an_order_that_has_just_been_filled_is_not_just_missing(broker, dry_run)
     assert modify(ticket, stop_loss=1.08)["success"] is True
 
 
+def test_a_price_is_not_for_a_position(broker):
+    """Its order may have been filled at once, so the answer must not speak of a pending order."""
+    answer = modify(position(broker), price=1.09)
+    assert answer["error"] == "Order 1001 was filled, and position 1001 (BUY 1 EURUSD) is open." and not broker.sent
+
+
 def test_a_position_that_is_closed_says_when(broker):
     """An agent that moves a stop learns that the stop was hit, instead of 'not found'."""
     ticket = position(broker)
