@@ -54,15 +54,15 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `trading/book.py` | — | Reads what is open and waiting, and explains what has become of a ticket |
 | `trading/positions.py` | 1121 | Answers of trade_get_open and trade_get_pending, rows of trade_history |
 | `trading/journal.py` | — | trade_journal_analyze: follows positions through their deals and adds up what they brought |
-| `trading/risk.py` | 110 | Tools about risk. The work is in `use_cases/risk.py`, the statistics are in `../analytics/return_scenarios.py` |
+| `trading/risk.py` | 102 | Tools about risk. The work is in `use_cases/risk.py`, the statistics are in `../analytics/return_scenarios.py` |
 | `trading/sizing.py` | — | What a price move is worth, the Kelly formula, and the largest volume that fits |
 | `trading/validation.py` | 825 | Input validation |
 | `trading/gateway.py` | 160 | MT5 trade API wrapper |
 | `trading/account.py` | 443 | Account info queries |
-| `trading/common.py` | 359 | Shared trading types |
+| `trading/common.py` | 381 | Shared trading types |
 | `trading/comments.py` | 33 | Comments of orders and closes: cut to what MetaTrader takes, and what to say if one changes |
 | `trading/time.py` | 267 | Trading time helpers |
-| `trading/requests.py` | 980 | Request models |
+| `trading/requests.py` | 951 | Request models |
 | `trading/ideas.py` | — | Preview-only trade-idea composer |
 | `trading/ideas_requests.py` | — | Trade-idea request model |
 
