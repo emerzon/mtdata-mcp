@@ -37,7 +37,7 @@ from mtdata.utils.mt5 import (
     resolve_public_symbol,
 )
 from mtdata.utils.symbol import symbol_suggestions_from_gateway
-from mtdata.utils.time import format_epoch_utc
+from mtdata.utils.time import bar_close_epoch, format_epoch_utc
 from mtdata.utils.utils import validate_historical_range
 
 logger = logging.getLogger("mtdata.core.causal")
@@ -356,7 +356,8 @@ def surroundings(
     quality = {"status": "partial", "symbols_left_out": len(basket.left_out), "pairs_left_out": len(pairs)}
     return {
         "context": {
-            "timeframe": request.timeframe, **({"group": basket.group} if basket.group else {}), **period(times),
+            "timeframe": request.timeframe, **({"group": basket.group} if basket.group else {}),
+            **period(times, request.timeframe),
             **({"forming_candle_status": "included"} if basket.forming else {}), **context,
         },
         **({"data_quality": {**quality, **({"reasons": reasons} if request.is_full else {})}} if reasons else {}),
@@ -369,18 +370,18 @@ def pair_rows(request: BasketRequest, rows: List[Dict[str, Any]], *, limit: Opti
     page = []
     for row in rows[request.offset:][:limit]:
         shown = {name: value for name, value in row.items() if name != "times"}
-        page.append({**shown, **period(row["times"])} if request.is_full else shown)
+        page.append({**shown, **period(row["times"], request.timeframe)} if request.is_full else shown)
     return {
         "items": page,
         "pagination": build_pagination_meta(total=len(rows), returned=len(page), offset=request.offset, limit=limit),
     }
 
 
-def period(times: Iterable[float]) -> Dict[str, Any]:
-    """When the first and the last bar of some samples opened."""
+def period(times: Iterable[float], timeframe: str) -> Dict[str, Any]:
+    """When the first bar of some samples opened, and when the last one closed. One that is still forming ends now."""
     times = list(times)
-    first, last = (format_epoch_utc(at, timespec="minutes") for at in (min(times), max(times)))
-    return {"period_start": first, "period_end": last}
+    ends = min(times), min(bar_close_epoch(max(times), timeframe), broker_now_epoch())
+    return dict(zip(("period_start", "period_end"), (format_epoch_utc(at, timespec="minutes") for at in ends)))
 
 
 def rounded(value: Optional[float], digits: int = 4) -> Optional[float]:

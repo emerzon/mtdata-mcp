@@ -289,8 +289,9 @@ weekly or monthly period containing that date. A historical analysis never
 uses the eventual close of an unfinished week or month.
 
 Diagnostic `analysis_window.period_end` is the close of the last completed
-input bar and matches `data_as_of`. The source row's earlier MT5 open timestamp
-is retained separately as `last_bar_open`. When a forming bar is explicitly
+input bar and matches `data_as_of`. The same holds for `period_end` of the
+[correlation and cointegration tools](CAUSAL_DISCOVERY.md). The source row's earlier MT5
+open timestamp is retained separately as `last_bar_open`, and in scans as `bar_as_of`. When a forming bar is explicitly
 included, `period_end_basis=forming_bar_snapshot` identifies the snapshot bound.
 
 W1/MN1 forecast timestamps preserve the observed broker period anchor, even

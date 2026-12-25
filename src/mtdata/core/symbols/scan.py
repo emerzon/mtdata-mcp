@@ -70,7 +70,12 @@ from ...utils.mt5 import (
     mt5,
 )
 from ...utils.mt5_enums import allowed_direction
-from ...utils.time import format_observation_utc
+from ...utils.time import (
+    bar_close_epoch,
+    format_epoch_utc,
+    format_observation_utc,
+    parse_iso_utc,
+)
 from .._mcp_instance import mcp
 from ..mt5_gateway import create_mt5_gateway
 
@@ -522,6 +527,7 @@ def _scan_time_key(stamp: str) -> str:
 
 def _market_scan_freshness_summary(
     rows: List[Dict[str, Any]],
+    timeframe: str,
     *,
     include_stale_symbols: bool = True,
     ranked_bars: Optional[List[Dict[str, Any]]] = None,
@@ -546,7 +552,7 @@ def _market_scan_freshness_summary(
     }
     if stale and include_stale_symbols:
         out["stale_symbols"] = [row["symbol"] for row in stale]
-    out.update(_compare_bar_times(rows, ranked_bars))
+    out.update(_compare_bar_times(rows, ranked_bars, timeframe))
     out.update(_compare_quote_times(rows))
     now_epoch = broker_now_epoch()
     closures = [
@@ -573,8 +579,13 @@ def _why_closed(row: Mapping[str, Any], now_epoch: float) -> Optional[str]:
     return closure["market_status_reason"] if closure else None
 
 
-def _compare_bar_times(rows: List[Dict[str, Any]], ranked_bars: Optional[List[Dict[str, Any]]]) -> Dict[str, Any]:
-    """Tell whether all ranked symbols, on this page or not, have their last complete bar at the same time."""
+def _compare_bar_times(
+    rows: List[Dict[str, Any]], ranked_bars: Optional[List[Dict[str, Any]]], timeframe: str,
+) -> Dict[str, Any]:
+    """Tell whether all ranked symbols, on this page or not, have their last complete bar at the same time.
+
+    ``data_as_of`` is its close, as in all tools, and ``bar_as_of`` its open, as in the rows.
+    """
     out: Dict[str, Any] = {}
     page = {row["time"] for row in rows if row.get("time")}
     compared = [row for row in (rows if ranked_bars is None else ranked_bars) if row.get("time")]
@@ -594,11 +605,17 @@ def _compare_bar_times(rows: List[Dict[str, Any]], ranked_bars: Optional[List[Di
         "basis": "latest_completed_bar_open_per_symbol",
     }
     out["bar_rank_comparable"] = out["price_change_comparable"] = aligned
+    closes = [
+        format_epoch_utc(bar_close_epoch(parse_iso_utc(opened).timestamp(), timeframe)) for opened in (times[0], times[-1])
+    ]
     if aligned:
-        out.update(data_as_of=times[0], bar_as_of=times[0], data_as_of_basis="shared_latest_completed_bar_open")
+        out.update(data_as_of=closes[0], bar_as_of=times[0], data_as_of_basis="shared_latest_completed_bar_close")
         return out
-    ends = {"oldest": times[0], "newest": times[-1]}
-    out.update(data_as_of_range=ends, bar_as_of_range=dict(ends), data_as_of_basis="per_row_latest_completed_bar_open")
+    out.update(
+        data_as_of_range=dict(zip(("oldest", "newest"), closes)),
+        bar_as_of_range={"oldest": times[0], "newest": times[-1]},
+        data_as_of_basis="per_row_latest_completed_bar_close",
+    )
     out["bar_time_alignment"]["groups"] = [
         {
             "time": opened,
@@ -826,7 +843,7 @@ def symbols_top_markets(  # noqa: C901
             out["timeframe"] = timeframe
             _describe_changes(out, timeframe, ranked)
         out.update(_market_scan_freshness_summary(
-            leaders, ranked_bars=ranked, include_stale_symbols=detail_mode == "full",
+            leaders, timeframe, ranked_bars=ranked, include_stale_symbols=detail_mode == "full",
         ))
         _describe_units(out, rows)
         for name, board in boards.items():
@@ -1145,7 +1162,7 @@ def market_scan(  # noqa: C901
         if missing:
             _warn(out, "symbols_not_found", f"The broker does not have these symbols: {', '.join(missing)}.")
         out.update(_market_scan_freshness_summary(
-            page, include_stale_symbols=detail_mode == "full", ranked_bars=board.rows,
+            page, timeframe, include_stale_symbols=detail_mode == "full", ranked_bars=board.rows,
         ))
         _describe_units(out, rows)
         if RANKINGS[ranking].field == "price_change_pct" and any(
