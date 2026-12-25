@@ -111,3 +111,27 @@ def test_request_models_accept_what_their_schemas_allow():
                     refused.append((tool, arguments, str(exc).splitlines()[2]))
     assert refused == []
     assert count > 3_000
+
+
+def _refused_defaults(schema: dict[str, Any], choice: dict[str, Any]) -> set[str]:
+    """Parameters whose published default is refused together with a choice."""
+    defaults = {name: node["default"] for name, node in schema["properties"].items() if node.get("default") is not None}
+    pending, found = list(Draft202012Validator(schema).iter_errors({**defaults, **choice})), set()
+    while pending:
+        error = pending.pop()
+        pending.extend(error.context or ())
+        name = next(iter(error.absolute_path), None)
+        if name in defaults.keys() - choice.keys() and error.instance == defaults[name]:
+            found.add(name)
+    return found
+
+
+def test_a_choice_does_not_forbid_the_defaults_of_other_parameters():
+    """Some clients send all defaults. bootstrap_historical once demanded a half-life of 60 after the default became 30."""
+    contradictions = {
+        (tool, name, value): sorted(refused)
+        for tool, schema in SCHEMAS.items() for name, node in schema["properties"].items()
+        for option in (node, *node.get("anyOf", ())) for value in option.get("enum", ())
+        if (refused := _refused_defaults(schema, {name: value}) - _refused_defaults(schema, {}))
+    }
+    assert contradictions == {("calendar", "view", "period"): ["kind"]}  # Only earnings have periods.

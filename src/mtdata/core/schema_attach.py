@@ -1110,7 +1110,7 @@ def _patch_portfolio_risk_decompose_schema(schema: Dict[str, Any]) -> None:
         schema,
         {
             "if": _explicit_value("method", "bootstrap_historical"),
-            "then": {"properties": {"ewma_half_life": {"const": 60.0}}},
+            "then": {"properties": {"ewma_half_life": {"const": params["ewma_half_life"]["default"]}}},
         },
     )
 
