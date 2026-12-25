@@ -1,0 +1,46 @@
+"""What the advanced report and the snapshot of a market show of its regime."""
+
+from unittest.mock import patch
+
+import pytest
+
+from mtdata.core import market_snapshot
+from mtdata.core.report_templates import advanced
+
+from ._market import Market, steps
+
+
+@pytest.fixture(scope="module")
+def market():
+    return Market(steps(*[(70, 1e-3), (50, 3e-3)] * 5), seed=2)
+
+
+def report(market, denoise=None, **params):
+    only_regimes = {"timeframe": market.timeframe, "_report_execution_sections": ["regime"], **params}
+    with market.on_air(), patch.object(advanced, "template_basic", lambda *_args: {"sections": {}}):
+        return advanced.template_advanced("BTCUSD", 12, denoise, only_regimes)["sections"]["regime"]
+
+
+def test_the_report_names_the_present_state(market):
+    """It listed shares of the states 0, 1 and 2, and nothing said which one was present or what they meant."""
+    shown = report(market)
+    assert shown["hmm"] == {key: market.ask("hmm")[key] for key in ("current_regime", "states_last")}
+    assert shown["hmm"]["current_regime"]["label"] == "volatile"
+    assert shown["bocpd"] == {"current_regime": market.ask("bocpd")["current_regime"]}
+
+
+def test_the_report_does_not_describe_smoothed_prices(market):
+    assert report(market, denoise={"method": "ema"}) == report(market)
+
+
+def test_the_report_passes_its_settings_on(market):
+    assert report(market, hmm_states=3, regime_lookback=200)["hmm"]["current_regime"] == (
+        market.ask("hmm", params={"n_states": 3}, lookback=200)["current_regime"]
+    )
+    assert "needs at least 61 bars" in report(market, regime_lookback=30)["bocpd"]["error"]
+
+
+def test_the_snapshot_names_the_present_state(market):
+    with market.on_air():
+        section = market_snapshot._call_section("regime", "BTCUSD", market.timeframe, 12, "compact")
+    assert market_snapshot._snapshot_summary_payload({"regime": section}) == {"regime": report(market)["hmm"]}

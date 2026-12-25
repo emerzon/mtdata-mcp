@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from copy import copy
 from unittest.mock import patch
 
@@ -61,13 +62,19 @@ class Market:
         earlier.frame = self.frame.iloc[:bar + 2 if bar >= 0 else len(self.frame) + bar + 1]
         return earlier
 
-    def ask(self, method: str = "rule_based", *, freshness: dict | None = None, **request) -> dict:
+    @contextmanager
+    def on_air(self, freshness: dict | None = None):
+        """Within this block, regime_detect reads the bars of this market, also for reports and snapshots."""
         with (
             patch.object(api, "fetch_history_frame", self.fetch),
             patch.object(api, "ensure_mt5_connection_or_raise", lambda: None),
             patch.object(api, "resolve_public_symbol", lambda symbol, gateway=None: (symbol, None)),
             patch.object(api, "completed_bar_freshness_fields", lambda *_args, **_options: freshness or {}),
         ):
+            yield
+
+    def ask(self, method: str = "rule_based", *, freshness: dict | None = None, **request) -> dict:
+        with self.on_air(freshness):
             return api.regime_detect(symbol="BTCUSD", timeframe=self.timeframe, method=method, json=True, **request)
 
 
