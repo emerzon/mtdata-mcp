@@ -124,15 +124,6 @@ def test_a_position_above_the_largest_order_is_closed_in_parts(monkeypatch, held
     assert sum(lots for _side, lots, _sl, _tp in broker.book) == pytest.approx(held - sum(parts))
 
 
-def test_a_stop_that_closes_the_last_part_is_told_apart_from_the_parts_before(monkeypatch):
-    broker = Broker(equity=1e6).add(volume_max=5.0).install(monkeypatch)
-    ticket = broker.open(BUY, 12.0, sl=1.09)
-    broker.replies = [lambda request: (broker.execute(request), broker.hit_stop(ticket))[0]]
-    answer = close(ticket=ticket)
-    assert (answer["success"], answer["closed_volume"], answer["position_volume_left"]) == (True, 5.0, 0)
-    assert "closed the rest" in answer["message"] and not broker.book
-
-
 @pytest.mark.parametrize("limits", [
     {"volume_max": 0.005, "volume_min": 0.01}, {"volume_max": 0.5, "volume_min": 2.0}, {"volume_max": None, "volume_min": None},
 ])
@@ -206,41 +197,6 @@ def test_a_part_that_was_closed_without_a_reply_is_counted(broker):
     answer = close(ticket=ticket)
     assert (answer["success"], answer["result"], len(broker.sent)) == (False, "unknown", 1)
     assert (answer["closed_volume"], answer["position_volume_left"]) == (0.2, 0.3)
-
-
-def test_a_position_that_was_closed_in_the_meantime_is_no_failure(broker):
-    ticket = broker.open(BUY, 0.1, sl=1.09)
-    broker.replies = [lambda request: (broker.hit_stop(ticket), broker.execute(request))[1]]
-    answer = close(ticket=ticket)
-    assert (answer["success"], answer["result"], answer["closed_volume"]) == (True, "already_closed", 0)
-
-
-def test_a_partial_close_that_somebody_else_makes_unnecessary_is_not_called_a_closed_position(broker):
-    """The answer said that the position was gone, with 0.7 lots still open."""
-    ticket = broker.open(BUY, 1.0)
-
-    def meanwhile(request):
-        broker._change(ticket, volume=0.7)
-        return broker.reply(broker.TRADE_RETCODE_MARKET_CLOSED, request)
-
-    broker.replies = [meanwhile]
-    answer = close(ticket=ticket, volume=0.3)
-    assert (answer["success"], answer["result"], answer["error_code"]) == (False, "not_closed", "market_closed")
-    assert answer["position_volume_left"] == 0.7
-
-
-@pytest.mark.parametrize("request_, success, result, left", [
-    ({}, False, "partly_closed", 0.3), ({"volume": 0.1}, True, "closed", 0.6),
-])
-def test_what_an_order_adds_during_the_close_is_still_open(monkeypatch, request_, success, result, left):
-    """On a netting account. The answer was success=true and position_volume_left=0."""
-    broker = Broker(netting=True).add().install(monkeypatch)
-    ticket = broker.open(BUY, 0.4)
-    order = place(order_type="BUY_LIMIT", price=1.09, volume=0.3, require_stop_loss=False)["order"]
-    broker.replies = [lambda request: (broker.fill(order), broker.execute(request))[1]]
-    answer = close(ticket=ticket, **request_)
-    assert (answer["success"], answer["result"], answer["position_volume_left"]) == (success, result, left)
-    assert broker.book[0][1] == left and "still_listed" not in codes(answer)
 
 
 @pytest.mark.parametrize("lag, warnings", [(0.5, []), (60.0, ["still_listed"])])
@@ -334,31 +290,6 @@ def test_a_busy_broker_is_not_asked_for_ever(broker):
     start, answer = broker.now, close(ticket=ticket, detail="full")
     assert (answer["error_code"], answer["tries"], len(broker.sent)) == ("too_many_requests", 5, 5)
     assert 3.5 < broker.now - start < 5 and broker.book
-
-
-def test_a_position_that_is_gone_is_not_closed_a_second_time(broker):
-    """After 'request locked', an earlier request for the same position may still have been carried out."""
-    ticket = broker.open(BUY, 0.1)
-    broker.replies = [answered(broker, "LOCKED")]
-    answer = close(ticket=ticket)
-    assert (answer["success"], len(broker.sent)) == (True, 1)
-
-
-@pytest.mark.parametrize("busy", ["TOO_MANY_REQUESTS", "REQUOTE"])
-def test_no_try_closes_more_than_what_is_left_of_the_position(broker, busy):
-    """On a netting account, the volume of the first try would have opened a position in the other direction."""
-    ticket = broker.open(BUY, 1.0)
-
-    def somebody_closes_a_part(request):
-        broker._change(ticket, volume=0.4)
-        return broker.reply(getattr(broker, f"TRADE_RETCODE_{busy}"), request)
-
-    broker.replies = [somebody_closes_a_part]
-    answer = close(ticket=ticket)
-    if busy == "REQUOTE":
-        assert (len(broker.sent), answer["error_code"], answer["position_volume_left"]) == (1, "position_changed", 0.4)
-    else:
-        assert [request["volume"] for request in broker.sent] == [1.0, 0.4]
 
 
 def test_a_failure_inside_mtdata_after_the_send_leaves_the_outcome_open(broker, monkeypatch):

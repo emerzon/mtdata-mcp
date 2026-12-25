@@ -44,6 +44,9 @@ _MOST_TRIES = 5
 # Seconds to wait because of them. Clients give up after a minute or so. Orders and positions have as much each: a broker
 # that is busy with many cancelled orders must not keep the positions open.
 _PATIENCE = 15.0
+# These can mean that something else has just closed a part of the position: the volume is too large then (10013, 10014,
+# 10038), or look_again has ended the tries after a new price or a way to fill that the broker does not take.
+_LOOK_AGAIN = {10004, 10013, 10014, 10020, 10030, 10038}
 # The broker or the terminal has switched off automatic trading. No other request can work then.
 _HOPELESS = {10026, 10027}
 _CLOSED_ALREADY = 10036
@@ -359,9 +362,10 @@ def _close(
 ) -> Optional[int]:
     """Send what closes a position, in several orders if it is larger than the largest one.
 
-    It is read again before each order. The first refusal, partial fill or unclear reply ends it.
+    It is read again before each order. The first refusal, partial fill or unclear reply ends it. But if something else has
+    just closed a part, a full close goes on with what is left, and a partial one leaves the decision to the user.
     """
-    ticket, side = target.row.ticket, validation._resolve_position_side(target.row, mt5)
+    ticket, side, code = target.row.ticket, validation._resolve_position_side(target.row, mt5), None
     with suppress(Exception):  # The broker knows its rules, so a close goes out without them.
         target.info = mt5.symbol_info(target.row.symbol)
     while True:
@@ -382,19 +386,30 @@ def _close(
         if reason and not target.closed:
             target.skipped = reason
             return None
+        there, expected = validation._safe_float_attr(position, "volume"), round(target.held - target.closed, 8)
         if not target.checked:
-            target.held = validation._safe_float_attr(position, "volume")
+            target.held = there
             lots, problem = lots_to_close(position, volume, target.info)
             if problem:
                 target.problem = problem
                 return None
             target.wanted, target.checked = lots, True
-        rest = round(min(target.wanted - target.closed, validation._safe_float_attr(position, "volume")), 8)
-        if rest < _TINY:
-            return None
-        before, part = target.closed, next_part(rest, target.info)
+        elif 0 < there < expected - _TINY:
+            if volume is not None:
+                target.problem = {"error_code": "position_changed", "error": (
+                    f"Position {ticket} has only {there:g} lots now, not {expected:g}, because something else has closed a "
+                    "part of it."
+                ), "remediation": "Look at trade_get_open, and send the close again if you still want it."}
+                return None
+            target.held = target.wanted = round(target.closed + there, 8)
+            target.problem = {}
+        elif code in _LOOK_AGAIN:
+            return code
+        before, part = target.closed, next_part(round(target.wanted - target.closed, 8), target.info)
         code = _send_close(mt5, target, position, side, part, deviation, comment)
-        if target.closed - before < part - _TINY or target.closed > target.wanted - _TINY:
+        if code not in _LOOK_AGAIN and (
+            target.closed - before < part - _TINY or target.closed > target.wanted - _TINY
+        ):
             return code
 
 
@@ -446,13 +461,10 @@ def _send_close(
         request["magic"] = magic
 
     def look_again(request: Dict[str, Any], refusal: Any) -> bool:
-        """Before another try: is the position still the same, and what is its price now?"""
+        """Before another try: is all of the position still there, and what is its price now?"""
         now = find_open(mt5, "positions", position.ticket, purpose=f"close position {position.ticket}")
-        if now is None or now.volume != position.volume:
-            stopped.update(error_code="position_changed", error=(
-                f"Position {position.ticket} changed while the broker asked for a new price."
-            ), remediation="Look at trade_get_open.")
-            return False
+        if now is None or now.volume < position.volume - _TINY:
+            return False  # _close looks at it, too, and decides.
         new = quote_to_close(mt5, position.symbol, side, info)
         if new.problem:
             stopped.update(new.problem)
