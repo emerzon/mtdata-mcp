@@ -154,7 +154,8 @@ def slots_ahead(times: Any, horizon: int, seconds: int, opens: Optional[np.ndarr
         opens = next_openings(times, horizon, seconds)
     if opens is None or times[-1] - times[0] < _WEEK:
         return None
-    return bar_slots(np.append(times[-1], opens[:-1]), opens, seconds)
+    before = times[np.searchsorted(times, opens[0]) - 1]  # The history can reach into the first of longer bars.
+    return bar_slots(np.append(before, opens[:-1]), opens, seconds)
 
 
 def weekend_doubt(slots: np.ndarray, coming: np.ndarray) -> np.ndarray:

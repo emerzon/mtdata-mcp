@@ -90,36 +90,33 @@ def _short_bars(days):
     return MONDAY + np.arange(days * DAY // 300) * 300.0
 
 
-def test_short_bars_ahead_are_those_of_the_same_hours_last_week():
-    times = _short_bars(10)
-    usual = times // HOUR % 24
-    ahead = models.finer_bars_ahead(usual, times, MONDAY + 9 * DAY + 5 * HOUR, 3, HOUR)
-    np.testing.assert_array_equal(ahead, np.repeat([5, 6, 7], 12))
+def _all_day(first, last):
+    return np.arange(first, last, 300.0)
+
+
+@pytest.mark.parametrize("days", [9, 10])  # The short bars can end at the start, or reach into the bars to forecast.
+def test_long_bars_consist_of_the_short_ones_from_their_start_on(days):
+    start = MONDAY + 9 * DAY + 5 * HOUR
+    times = _short_bars(days) if days > 9 else _all_day(MONDAY, start)
+    np.testing.assert_array_equal(models.short_openings(times, start, 3, HOUR, 300), _all_day(start, start + 3 * HOUR))
+    np.testing.assert_array_equal(models.short_openings(times, start, 40, DAY, 300)[-1:], [start + 40 * DAY - 300])
 
 
 @pytest.mark.parametrize("holiday", [None, 18])
 def test_short_bars_ahead_skip_a_closed_weekend(holiday):
     times = _short_bars(28)
     day = (times - MONDAY) // DAY
-    # The last two hours of the fourth Friday. If the third one was a holiday, the bars after it are no example.
-    start = MONDAY + 25 * DAY + 22 * HOUR
-    times = times[(day % 7 < 5) & (day != holiday) & (times < start)]
-    ahead = models.finer_bars_ahead((times - MONDAY) // DAY % 7, times, start, 4, HOUR)
-    np.testing.assert_array_equal(ahead, np.repeat([4, 4, 0, 0], 12))
+    # The last two hours of the fourth Friday, in a market that closes at 20:00. The third one can have been a holiday.
+    start, monday = MONDAY + 25 * DAY + 18 * HOUR, MONDAY + 28 * DAY
+    times = times[(day % 7 < 5) & (day != holiday) & (times % DAY < 20 * HOUR) & (times < start)]
+    opens = models.short_openings(times, start, 4, HOUR, 300)
+    np.testing.assert_array_equal(opens, np.append(_all_day(start, start + 2 * HOUR), _all_day(monday, monday + 2 * HOUR)))
 
 
-def test_long_horizons_repeat_the_last_week():
-    times = _short_bars(8)
-    usual = np.arange(len(times), dtype=float)
-    ahead = models.finer_bars_ahead(usual, times, MONDAY + 8 * DAY, 10, DAY)
-    np.testing.assert_array_equal(ahead, np.concatenate((usual[288:], usual[288:288 * 4])))
-
-
-def test_weeks_consist_of_average_short_bars():
+def test_weeks_and_short_histories_do_not_tell_when_bars_open():
     times = _short_bars(20)
-    ahead = models.finer_bars_ahead(times, times, times[-1], 2, 7 * DAY)
-    assert len(ahead) == pytest.approx(2 * 7 * 288, rel=1e-3)
-    assert set(ahead) == {1.0}
+    assert models.short_openings(times, times[-1] + 300, 2, 7 * DAY, 300) is None
+    assert models.short_openings(times[-288:], times[-1] + 300, 2, HOUR, 300) is None
 
 
 @pytest.mark.parametrize(("count", "expected"), [(1, 5), (2, 4), (4, 2.25), (99, 2.25)])

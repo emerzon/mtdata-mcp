@@ -18,10 +18,14 @@ from typing import Any, Callable, NamedTuple, Optional
 import numpy as np
 
 from ..utils.time import _format_time_minimal
-from ..utils.time_of_day import broker_clock, full_week, limit_extremes, usual_sizes
+from ..utils.time_of_day import (
+    broker_clock,
+    limit_extremes,
+    next_openings,
+    usual_sizes,
+)
 
 _DAY = 86_400
-_WEEK = 7 * _DAY
 # The ARCH optimizer often fails on returns as small as those of a forex bar.
 _GARCH_SPREAD = 10.0
 _HAR_MIN_ROWS = 40
@@ -77,24 +81,19 @@ def usual_variances(
     return UsualVariances(past, ahead, excess, usual is not None, warning)
 
 
-def finer_bars_ahead(
-    usual: np.ndarray, times: np.ndarray, start: float, horizon: int, seconds: int,
-) -> np.ndarray:
-    """Usual variance of the short bars inside the next ``horizon`` bars of ``seconds``.
+def short_openings(
+    times: np.ndarray, start: float, horizon: int, seconds: int, short: int, *, now: Optional[float] = None,
+) -> Optional[np.ndarray]:
+    """When the ``short`` bars open that make up the next ``horizon`` bars of ``seconds``, from ``start`` on.
 
-    The short bars of a past week stand in for the coming ones, so breaks, nights and weekends are where the symbol
-    really has them. The result is empty if the last short bar opened more than a week before ``start``.
+    It is None for weeks and months, which contain every hour, and with less than a week of history.
     """
-    if seconds <= _DAY and times[-1] < start - _WEEK:
-        return usual[:0]
-    week = full_week(times, start) if seconds <= _DAY else None
-    if week is None:
-        # Weeks and months contain every hour, so average bars can stand for theirs. Less than a week is too little
-        # for HAR-RV in any case.
-        return np.ones(round(len(times) * horizon * seconds / (times[-1] - times[0])))
-    _, bar = np.unique((broker_clock(times[week]) - broker_clock([start])) // seconds, return_inverse=True)
-    repeats, rest = divmod(horizon, int(bar.max()) + 1)
-    return np.concatenate((np.tile(usual[week], repeats), usual[week][bar < rest]))
+    known = times[times < start]
+    opens = next_openings(known, horizon * seconds // short, short, now=now) if seconds <= _DAY and len(known) else None
+    if opens is None:
+        return None
+    _, bar = np.unique((broker_clock(opens) - broker_clock([start])) // seconds, return_inverse=True)
+    return opens[bar < horizon]
 
 
 def recency_weights(count: int, horizon: int) -> np.ndarray:

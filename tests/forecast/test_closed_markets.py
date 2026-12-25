@@ -16,15 +16,34 @@ from tests.services.candles._market import CODES, Market
 INDEX = {"symbol": "US500", "timeframe": "H1"}
 
 
+def _open_market(monkeypatch, now, last="2026-12-24 21:00"):
+    """An index that moves ten times as far over a weekend as in an hour, and rests from its last bar before Christmas on."""
+    market = Market(now).install(monkeypatch, server_tz="America/New_York+7")
+    for timeframe, usual in (("H1", 0.001), ("M5", 0.0003)):
+        rows = market.load("US500", timeframe, 90)
+        weekend = np.diff(rows["time"], prepend=0) > 1.5 * 86_400
+        rows["close"] = 7300 * np.exp(np.cumsum(np.where(weekend, 0.01, usual) * np.resize([1, -1], len(rows))))
+        rows["open"] = np.append(rows["close"][:1], rows["close"][:-1])
+        rows["high"], rows["low"] = np.maximum(rows["open"], rows["close"]), np.minimum(rows["open"], rows["close"])
+        rests = (rows["time"] >= market.raw(utc(last)) + 3_600) & (rows["time"] < market.raw(utc("2026-12-27 12:00")))
+        market.bars["US500", CODES[timeframe]] = rows[~rests]
+    if now.startswith("2026-12-25"):
+        market.symbols["US500"].last_quote = utc(last) + 840
+
+
 def _range(**when):
     row, = forecast_generate(**INDEX, horizon=1, method="naive", json=True, **when)["forecast"]
     return np.log(row["upper_price"] / row["lower_price"])
 
 
-def _volatility(**when):
-    answer = forecast_volatility_estimate(**INDEX, horizon=1, json=True, **when)
+def _volatility(method="adaptive", **when):
+    answer = forecast_volatility_estimate(**INDEX, horizon=1, method=method, json=True, **when)
     assert answer["forecast_window"]["start"] == "2026-12-27T23:00Z"
     return answer["volatility_horizon_pct"]
+
+
+def _from_short_bars(**when):
+    return _volatility("har_rv", **when)
 
 
 def _odds(**when):
@@ -38,22 +57,20 @@ def _plan(as_of=None):
     return Outlook.from_bars(fetch_history_frame(**INDEX, count=2_000, as_of=as_of), "US500", "H1", 1).typical_move
 
 
-@pytest.mark.parametrize("size", [_range, _volatility, _odds, _plan])
+@pytest.mark.parametrize("size", [_range, _volatility, _from_short_bars, _odds, _plan])
 def test_all_tools_expect_the_gap_after_a_holiday(monkeypatch, size):
-    """On Christmas Eve, indices and gold close at 13:15 in New York. The next bar seemed to be that of 14:00, which never came."""
-    found = {}
-    for closed, asked in (("18:00", {}), ("18:00", {"as_of": "2026-12-25T14:00Z"}), ("21:00", {})):
-        market = Market("2026-12-25 14:00" if not asked else "2026-12-29 14:00").install(monkeypatch, server_tz="America/New_York+7")
-        rows = market.load("US500", "H1", 90)
-        # Over a weekend, the price moves ten times as far as in an hour.
-        moves = np.where(np.diff(rows["time"], prepend=0) > 1.5 * 86_400, 0.01, 0.001) * np.resize([1, -1], len(rows))
-        rows["close"] = 7300 * np.exp(np.cumsum(moves))
-        rows["open"] = np.append(rows["close"][:1], rows["close"][:-1])
-        rows["high"], rows["low"] = np.maximum(rows["open"], rows["close"]), np.minimum(rows["open"], rows["close"])
-        eve = (rows["time"] > market.raw(utc(f"2026-12-24 {closed}"))) & (rows["time"] < market.raw(utc("2026-12-27 12:00")))
-        market.bars["US500", CODES["H1"]] = rows[~eve]
-        if not asked:
-            market.symbols["US500"].last_quote = utc(f"2026-12-24 {closed}") + 840
-        found[closed, bool(asked)] = size(**asked)
-    early, usual = found["18:00", False], found["21:00", False]
-    assert early == pytest.approx(usual, rel=0.1) == pytest.approx(found["18:00", True], rel=0.1)
+    """On Christmas Eve, indices close at 13:15 in New York. The next bar seemed to be that of 14:00, which never came."""
+    _open_market(monkeypatch, "2026-12-25 14:00")
+    usual = size()
+    _open_market(monkeypatch, "2026-12-25 14:00", last="2026-12-24 18:00")
+    assert size() == pytest.approx(usual, rel=0.1)
+    _open_market(monkeypatch, "2026-12-29 14:00", last="2026-12-24 18:00")
+    assert size(as_of="2026-12-25T14:00Z") == pytest.approx(usual, rel=0.1)
+
+
+def test_the_gap_belongs_to_the_first_long_bar_until_that_is_over(monkeypatch):
+    """The short bars reach into it then, and the first of them seemed to follow the last one of these."""
+    _open_market(monkeypatch, "2026-12-25 14:00")
+    before = _from_short_bars()
+    _open_market(monkeypatch, "2026-12-27 23:40")
+    assert _from_short_bars() == pytest.approx(before, rel=0.1)
