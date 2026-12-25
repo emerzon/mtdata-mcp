@@ -20,7 +20,7 @@ import pandas as pd
 from ..utils.coercion import exact_integer, finite_real
 from .forecast_validation import finite_forecast_array
 
-VOLATILITY_INPUT_EVIDENCE_SCHEMA_VERSION = 1
+VOLATILITY_INPUT_EVIDENCE_SCHEMA_VERSION = 2
 VOLATILITY_DIGEST_ALGORITHM = "sha256"
 VOLATILITY_DIGEST_ENCODING = "canonical_float64_le_v1"
 
@@ -68,25 +68,6 @@ def volatility_array_sha256(
     digest.update(b"\n")
     digest.update(array.tobytes(order="C"))
     return digest.hexdigest()
-
-
-def source_positions_for_returns(return_positions: Any) -> np.ndarray:
-    """Map diff-result positions to the unique price rows they depend on."""
-    raw_positions = np.asarray(return_positions).reshape(-1)
-    if raw_positions.size == 0:
-        return np.asarray([], dtype=np.int64)
-    try:
-        numeric_positions = raw_positions.astype(float)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("return positions must be finite integers") from exc
-    if not bool(np.all(np.isfinite(numeric_positions))) or not bool(
-        np.all(numeric_positions == np.floor(numeric_positions))
-    ):
-        raise ValueError("return positions must be finite integers")
-    positions = numeric_positions.astype(np.int64)
-    if int(positions[0]) < 0 or bool(np.any(np.diff(positions) <= 0)):
-        raise ValueError("return positions must be nonnegative and strictly increasing")
-    return np.unique(np.concatenate((positions, positions + 1)))
 
 
 def _numeric_column(frame: pd.DataFrame, name: str) -> np.ndarray:
@@ -328,11 +309,6 @@ def build_volatility_input_evidence(
                 domain="volatility_source_rows",
                 context={**base_context, "fields": source_fields},
             ),
-            "effective_row_sha256": volatility_array_sha256(
-                rows,
-                domain="volatility_effective_source_rows",
-                context={**base_context, "fields": source_fields},
-            ),
             "raw_row_sha256": volatility_array_sha256(
                 raw_rows,
                 domain="volatility_raw_source_rows",
@@ -349,11 +325,6 @@ def build_volatility_input_evidence(
             "value_sha256": volatility_array_sha256(
                 values,
                 domain="volatility_source_values",
-                context={**base_context, "fields": columns},
-            ),
-            "effective_value_sha256": volatility_array_sha256(
-                values,
-                domain="volatility_effective_source_values",
                 context={**base_context, "fields": columns},
             ),
             "raw_value_sha256": volatility_array_sha256(

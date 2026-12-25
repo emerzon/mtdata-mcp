@@ -14,7 +14,6 @@ from mtdata.forecast import volatility as vol
 from mtdata.forecast.volatility_evidence import (
     build_array_evidence,
     build_volatility_input_evidence,
-    source_positions_for_returns,
     volatility_array_sha256,
 )
 
@@ -158,7 +157,7 @@ def test_numeric_digest_is_stable_and_domain_shape_sensitive() -> None:
 
     expected = volatility_array_sha256(little, domain="test")
     assert expected == (
-        "06575557b7d01145e3bab5f666e12c0a203ac6138f0b1f0d26673ea8153da269"
+        "231d32cea780e110404c6795c7f96acf2906c617b8476471c5a97b46157aec19"
     )
     assert volatility_array_sha256(big, domain="test") == expected
     assert volatility_array_sha256(negative_zero, domain="test") == expected
@@ -233,10 +232,6 @@ def test_evidence_helpers_reject_ambiguous_or_nonfinite_contracts() -> None:
             operation="identity",
             fields=["a"],
         )
-    with pytest.raises(ValueError, match="nonnegative"):
-        source_positions_for_returns([-1, 0])
-    with pytest.raises(ValueError, match="finite integers"):
-        source_positions_for_returns([0.5, 1.0])
 
 
 @pytest.mark.parametrize(
@@ -266,10 +261,10 @@ def test_direct_method_evidence_matches_exact_effective_tail(
     assert evidence["source"]["row_count"] == source_rows
     assert evidence["returns"]["count"] == returns
     assert evidence["transformed_input"]["shape"] == transformed_shape
-    assert len(evidence["source"]["row_sha256"]) == 64
-    assert len(evidence["source"]["timestamp_sha256"]) == 64
-    assert len(evidence["source"]["raw_value_sha256"]) == 64
-    assert len(evidence["source"]["effective_value_sha256"]) == 64
+    # Every fingerprint covers other numbers: the bars in use and the original ones, together and apart from their times.
+    fingerprints = {key: value for key, value in evidence["source"].items() if key.endswith("sha256")}
+    assert set(fingerprints) == {"row_sha256", "raw_row_sha256", "timestamp_sha256", "value_sha256", "raw_value_sha256"}
+    assert all(len(value) == 64 for value in fingerprints.values())
     assert "_mtdata_volatility_raw" not in str(evidence)
     assert evidence["returns"]["timestamp_policy"] == "price_gaps_between_bars_included"
     if returns:
