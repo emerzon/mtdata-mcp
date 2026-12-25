@@ -861,7 +861,7 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
     ("wait_event", "watch_for"): (
         "Events that end the wait, such as [{\"type\":\"order_filled\"}], [{\"type\":\"sl_hit\"}], "
         "[{\"type\":\"price_touch_level\",\"symbol\":\"EURUSD\",\"level\":1.085}] or "
-        "[{\"type\":\"price_change\",\"threshold_value\":0.1}]. "
+        "[{\"type\":\"price_change\",\"threshold_mode\":\"fixed_pct\",\"threshold_value\":0.1}]. "
         "Omit it to wait for the close of the bar or for a time. Boundaries belong into end_on."
     ),
     ("wait_event", "end_on"): (
@@ -1066,12 +1066,13 @@ COMMAND_LINE_FORMS: Dict[tuple[str, str], str] = {
         "magic, side=buy|sell); position_opened/position_closed/position_reduced/tp_hit/sl_hit "
         "(optional symbol, position_ticket, magic, side of the position); pending_near_fill/"
         "stop_threat (distance in price units, optional symbol/ticket/magic/"
-        "price_source=auto|bid|ask|mid|last); price_change (threshold_value; "
-        "threshold_mode=fixed_pct|ratio_to_baseline|zscore; direction=up|down|either; "
+        "price_source=auto|bid|ask|mid|last); price_change (threshold_value and "
+        "threshold_mode=fixed_pct|ratio_to_baseline|zscore; optional direction=up|down|either; "
         "window.kind=minutes|ticks and window.value); volume_spike/"
-        "tick_count_spike/spread_spike/tick_count_drought/range_expansion "
-        "(threshold_value; threshold_mode=ratio_to_baseline|zscore; window in "
-        "minutes or ticks); price_touch_level/price_break_level (level in price "
+        "tick_count_spike/spread_spike/range_expansion (threshold_value: how many times as "
+        "much as usual, or the deviation with threshold_mode=zscore; optional window and "
+        "baseline_window); tick_count_drought (optional threshold_value=0.5: a part of the "
+        "usual number); price_touch_level/price_break_level (level in price "
         "units; optional direction, tolerance, confirm_ticks for breaks); "
         "price_enter_zone (lower and upper in price units). Put candle_close "
         "boundaries in end_on. Omit for a boundary-only wait or duration timer. "

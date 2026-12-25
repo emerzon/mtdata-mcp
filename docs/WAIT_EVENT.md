@@ -137,14 +137,13 @@ Account events (optional `symbol`, `order_ticket`/`position_ticket`, `magic`,
 | `position_opened`, `position_closed`, `position_reduced`, `tp_hit`, `sl_hit` | none | `{"type":"tp_hit","symbol":"EURUSD"}` |
 | `pending_near_fill`, `stop_threat` | `distance` in price units | `{"type":"pending_near_fill","symbol":"EURUSD","distance":0.0005}` |
 
-Market events (`window.kind` is `minutes` or `ticks`; `window.value` is that
-unit; `threshold_mode` is `ratio_to_baseline` or `zscore` unless noted):
+Market events (they need a symbol, their own or the one of the wait):
 
 | type | Extra required fields | Example |
 |------|-----------------------|---------|
-| `price_change` | `threshold_value`; `threshold_mode` may be `fixed_pct` | `{"type":"price_change","direction":"up","threshold_mode":"fixed_pct","threshold_value":0.1}` |
+| `price_change` | `threshold_mode` and `threshold_value` | `{"type":"price_change","direction":"up","threshold_mode":"fixed_pct","threshold_value":0.1}` |
 | `volume_spike`, `tick_count_spike`, `spread_spike`, `range_expansion` | `threshold_value` | `{"type":"volume_spike","window":{"kind":"minutes","value":5},"threshold_value":2}` |
-| `tick_count_drought` | `threshold_value` (default 0.5) | `{"type":"tick_count_drought","threshold_value":0.5}` |
+| `tick_count_drought` | none; `threshold_value` is 0.5 | `{"type":"tick_count_drought","threshold_value":0.5}` |
 | `price_touch_level` | `level` in price units | `{"type":"price_touch_level","symbol":"EURUSD","level":1.0850,"tolerance":0.0002}` |
 | `price_break_level` | `level`; optional `confirm_ticks` | `{"type":"price_break_level","symbol":"EURUSD","level":1.0850,"direction":"up","confirm_ticks":2}` |
 | `price_enter_zone` | `lower` and `upper` in price units | `{"type":"price_enter_zone","symbol":"EURUSD","lower":1.0800,"upper":1.0850}` |
@@ -169,6 +168,32 @@ answer names the price that was used (`price_source`).
   more. The price has to come from the other side. If the level was broken before the
   wait began, the price has to go back first.
 - Every tick counts, even if the price is back before the next look.
+
+### What is unusual?
+
+The first six market events compare the last `window` (five minutes if left out) with the
+windows right before it. `baseline_window` says how far back they look: twelve windows if
+left out. Both are given as `{"kind":"minutes","value":5}` or in `ticks`. What
+`threshold_value` means depends on `threshold_mode`:
+
+| threshold_mode | threshold_value |
+|----------------|-----------------|
+| `ratio_to_baseline` (the default, except for `price_change`) | how many times as much as usual, so above 1. Usual is the median of the windows before. For `tick_count_drought` it is a part, such as 0.5 |
+| `zscore` | how many standard deviations above the mean, or below it for `tick_count_drought` |
+| `fixed_pct` (only `price_change`) | the move in percent, however usual it is |
+
+Twice the usual move is nothing special: in stored prices of ten symbols, `price_change`
+reached a ratio of 2 in one of five minutes. Take a higher ratio, or `fixed_pct`, if you
+want to be woken only now and then.
+
+- What is unusual already when the wait begins counts again only after it was usual.
+- After a pause, such as a weekend, a move is measured from the last price before it. So
+  an opening gap counts.
+- `volume_spike` counts ticks if the broker reports no traded volume. The answer says so
+  (`volume_source`).
+- mtdata keeps at most 500,000 ticks of a symbol. If a busy symbol has more in the time
+  that you want to compare, the wait ends with `wait_event_tick_retention_cap`. Then use a
+  shorter window or `baseline_window`.
 
 ---
 

@@ -946,7 +946,7 @@ class TestRecordingToolDecorator:
                 return {
                     "symbol": request.symbol,
                     "timeframe": request.timeframe,
-                    "poll_interval_seconds": request.poll_interval_seconds,
+                    "accept_preexisting": request.accept_preexisting,
                 }
 
             dec(sample_tool)
@@ -956,7 +956,7 @@ class TestRecordingToolDecorator:
             assert "request" not in sig.parameters
             assert "symbol" in sig.parameters
             assert "timeframe" in sig.parameters
-            assert "poll_interval_seconds" in sig.parameters
+            assert "accept_preexisting" in sig.parameters
             assert "verbose" not in sig.parameters
             assert "precision" not in sig.parameters
 
@@ -964,7 +964,7 @@ class TestRecordingToolDecorator:
                 __cli_raw=True,
                 symbol="BTCUSD",
                 timeframe="M1",
-                poll_interval_seconds=0.5,
+                accept_preexisting=True,
             )
             assert isinstance(calls[-1], WaitEventRequest)
             assert calls[-1].symbol == "BTCUSD"

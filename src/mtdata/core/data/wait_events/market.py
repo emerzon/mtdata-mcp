@@ -2,55 +2,41 @@
 
 from __future__ import annotations
 
-import statistics
 from typing import Any, Dict, List, Optional
 
 import numpy as np
+import pandas as pd
 
 from mtdata.core.data.wait_events.account import Event, side_of
-from mtdata.core.data.wait_events.ticks import (
-    HISTORY_SECONDS,
-    SymbolTicks,
-    _apply_window_metric_threshold,
-    _current_price_change,
-    _current_range_metric,
-    _current_spread_metric,
-    _current_volume_metric,
-    _market_price_points,
-    _price_change_baseline_samples,
-    _range_baseline_samples,
-    _resolve_market_volume_source,
-    _slice_ticks_from_epoch,
-    _spread_baseline_samples,
-    _tick_instant,
-    _volume_baseline_samples,
-    _volume_metric_for_ticks,
-    _zscore,
-    prices,
-)
+from mtdata.core.data.wait_events.ticks import HISTORY_SECONDS, SymbolTicks, prices
+from mtdata.utils.coercion import round_significant
 from mtdata.utils.freshness import QUOTE_STALE_SECONDS
+from mtdata.utils.statistics import population_std
+from mtdata.utils.tick_flags import mt5_trade_event_mask
 
 LEVEL_EVENTS = {"price_touch_level", "price_break_level", "price_enter_zone"}
 DISTANCE_EVENTS = {"pending_near_fill", "stop_threat"}
-_WINDOW_EVENTS = {
-    "price_change", "volume_spike", "tick_count_spike", "spread_spike", "tick_count_drought", "range_expansion",
+_COUNTS = {"volume_spike", "tick_count_spike", "tick_count_drought"}
+_LABELS = {  # what was measured in the last window, and the usual value
+    "price_change": ("current_change_pct", "baseline_median_abs_change_pct"),
+    "range_expansion": ("current_window_range_pct", "baseline_median_window_range_pct"),
+    "spread_spike": ("current_window_max_spread", "baseline_median_window_max_spread"),
 }
-_MARKET_EVENT_TYPES = LEVEL_EVENTS | DISTANCE_EVENTS | _WINDOW_EVENTS
+_TRADES = mt5_trade_event_mask()
 
 
 class LevelWatcher:
     """Follows a price around a level or a zone. It sees every tick once, however long the last look was ago."""
 
-    def __init__(self, spec: Dict[str, Any], chart_basis: str) -> None:
+    def __init__(self, spec: Any, chart_basis: str) -> None:
         self.spec = spec
         # Levels come from charts, so "auto" is the price of the candles. The middle reaches a support half a spread later.
-        self.source = {"auto": chart_basis}.get(spec["price_source"], spec["price_source"])
-        self.level = spec.get("level")
-        tolerance = spec.get("tolerance") or 0.0
-        self.lower = spec["lower"] if self.level is None else self.level - tolerance
-        self.upper = spec["upper"] if self.level is None else self.level + tolerance
-        self.confirm = spec.get("confirm_ticks") if spec["type"] == "price_break_level" else None
-        self.ways = ("up", "down") if spec["direction"] == "either" else (spec["direction"],)
+        self.source = chart_basis if spec.price_source == "auto" else spec.price_source
+        self.level = getattr(spec, "level", None)
+        self.lower = spec.lower if self.level is None else self.level - spec.tolerance
+        self.upper = spec.upper if self.level is None else self.level + spec.tolerance
+        self.confirm = getattr(spec, "confirm_ticks", None)
+        self.ways = ("up", "down") if spec.direction == "either" else (spec.direction,)
         self.price: Optional[float] = None
         self.runs: Dict[str, Optional[int]] = {}
 
@@ -123,300 +109,159 @@ class LevelWatcher:
 
     def _event(self, tick: np.ndarray, way: Optional[str]) -> Event:
         zone = {"lower": self.lower, "upper": self.upper} if self.level is None else {"level": self.level}
-        return Event(self.spec["type"], self.spec["symbol"], tick["time_msc"][0] / 1000, {
+        return Event(self.spec.type, self.spec.symbol, tick["time_msc"][0] / 1000, {
             **zone, "price": round(float(prices(tick, self.source)[0]), 8), "price_source": self.source, "direction": way,
         })
 
 
-def near_events(spec: Dict[str, Any], rows: List[Any], ticks: SymbolTicks, now: float) -> List[Event]:
+def near_events(spec: Any, rows: List[Any], ticks: SymbolTicks, now: float) -> List[Event]:
     """Return the pending orders that are close to their price, or the positions that are close to their stop."""
     last = ticks.last()
     if not len(last) or now - last["time_msc"][0] / 1000 > QUOTE_STALE_SECONDS:
         return []
-    is_stop = spec["type"] == "stop_threat"
+    is_stop = spec.type == "stop_threat"
     found = []
     for row in rows:
         side = side_of(row)
         target = row.sl if is_stop else row.price_open
         # A buy order is filled at the ask and a sell order at the bid. A stop closes with the opposite order.
         fills_at = "ask" if (side == "buy") is not is_stop else "bid"
-        price = float(prices(last, fills_at if spec["price_source"] == "auto" else spec["price_source"])[0])
+        price = float(prices(last, fills_at if spec.price_source == "auto" else spec.price_source)[0])
         # A price beyond a stop is a threat however far it is. An order that it has passed is filled already.
         distance = (price - target if side == "buy" else target - price) if is_stop else abs(price - target)
-        if not target or not distance <= spec["distance"] + 1e-12:  # also if there is no price, which is NaN
+        if not target or not distance <= spec.distance + 1e-12:  # also if there is no price, which is NaN
             continue
         facts = (
             {"position_ticket": row.ticket, "position_side": side, "stop_price": target} if is_stop
             else {"order_ticket": row.ticket, "side": side, "order_price": target}
         )
         found.append(Event(
-            spec["type"], row.symbol, None, {**facts, "current_price": round(price, 8)}, side=side, magic=row.magic,
+            spec.type, row.symbol, None, {**facts, "current_price": round(price, 8)}, side=side, magic=row.magic,
             order=None if is_stop else row.ticket,
             positions=frozenset({row.ticket, row.identifier}) if is_stop else frozenset(),
         ))
     return [event for event in found if event.fits(spec)]
 
 
-def window_event(spec: Dict[str, Any], ticks: SymbolTicks, now: float) -> Optional[Event]:
-    """Compare the last window with the ones before it."""
-    evaluate = {
-        "price_change": _evaluate_price_change, "volume_spike": _evaluate_volume_spike,
-        "tick_count_spike": _evaluate_volume_spike, "spread_spike": _evaluate_spread_spike,
-        "tick_count_drought": _evaluate_tick_count_drought, "range_expansion": _evaluate_range_expansion,
-    }[spec["type"]]
-    match = evaluate(spec, {
-        "ticks": ticks.as_dicts(), "observed_epoch": now,
-    })
-    if match is None:
-        return None
-    facts = {name: value for name, value in match["observed"].items() if name != "symbol"}
-    return Event(spec["type"], spec["symbol"], None, facts)
+class WindowWatcher:
+    """Compares the last minutes or ticks with the ones before them."""
 
+    def __init__(self, spec: Any) -> None:
+        self.spec = spec
+        self._was_unusual = False
 
-def _evaluate_price_change(spec: Dict[str, Any], market_data: Any) -> Optional[Dict[str, Any]]:
-    ticks = list((market_data or {}).get("ticks", []))
-    if not ticks:
-        return None
+    def start(self, ticks: SymbolTicks, now: float) -> Optional[Event]:
+        """Return what is unusual already. For ``look`` it counts again only after it was usual."""
+        event = self._compare(ticks, now)
+        self._was_unusual = event is not None
+        return event
 
-    prices = _market_price_points(ticks, source=str(spec.get("price_source") or "auto"))
-    current_change = _current_price_change(spec, prices)
-    if current_change is None:
-        return None
-    magnitude = abs(current_change)
-    if not _price_direction_matches(spec["direction"], current_change):
-        return None
+    def look(self, ticks: SymbolTicks, now: float) -> Optional[Event]:
+        event = self._compare(ticks, now)
+        self._was_unusual = self._was_unusual and event is not None
+        return None if self._was_unusual else event
 
-    observed: Dict[str, Any] = {
-        "symbol": spec["symbol"],
-        "window": spec["window"],
-        "baseline_window": spec["baseline_window"],
-        "price_source": spec["price_source"],
-        "current_change_pct": round(current_change, 6),
-        "absolute_change_pct": round(magnitude, 6),
-    }
-
-    threshold_mode = spec["threshold_mode"]
-    threshold_value = float(spec["threshold_value"])
-    if threshold_mode == "fixed_pct":
-        if magnitude < threshold_value:
-            return None
-        observed["threshold_value"] = threshold_value
-    else:
-        samples = _price_change_baseline_samples(spec, prices)
-        if not samples:
-            return None
-        baseline_center = statistics.median(samples)
-        observed["baseline_median_abs_change_pct"] = round(baseline_center, 6)
-        if threshold_mode == "ratio_to_baseline":
-            if baseline_center <= 0.0:
-                return None
-            ratio = magnitude / baseline_center
-            observed["ratio"] = round(ratio, 6)
-            if ratio < threshold_value:
-                return None
-        elif threshold_mode == "zscore":
-            zscore = _zscore(magnitude, samples)
-            if zscore is None or zscore < threshold_value:
-                return None
-            observed["zscore"] = round(zscore, 6)
+    def _compare(self, ticks: SymbolTicks, now: float) -> Optional[Event]:
+        spec, volume_source = self.spec, None
+        if spec.type in _COUNTS:
+            volume_source, sizes = amounts(spec, ticks.rows, now)
         else:
+            sizes = movements(spec, np.concatenate([ticks.rows, ticks.live]), now)
+        wrong_way = {"up": -1, "down": 1}.get(getattr(spec, "direction", None))
+        if not len(sizes) or np.isnan(sizes[-1]) or np.sign(sizes[-1]) == wrong_way:
             return None
-
-    return {
-        "type": spec["type"],
-        "criteria": {
-            "symbol": spec["symbol"],
-            "price_source": spec["price_source"],
-            "direction": spec["direction"],
-            "threshold_mode": spec["threshold_mode"],
-            "threshold_value": threshold_value,
-            "window": spec["window"],
-            "baseline_window": spec["baseline_window"],
-        },
-        "observed": observed,
-    }
-
-
-def _activity_ticks(market_data: Any) -> List[Dict[str, Any]]:
-    return [tick for tick in (market_data or {}).get("ticks", []) if not tick.get("quote_snapshot")]
+        before = np.abs(sizes[:-1][~np.isnan(sizes[:-1])])
+        usual, score = _score(spec.threshold_mode, abs(float(sizes[-1])), before)
+        if spec.type == "tick_count_drought":
+            is_unusual = score <= (-spec.threshold_value if spec.threshold_mode == "zscore" else spec.threshold_value)
+        else:
+            is_unusual = score >= spec.threshold_value
+        if not is_unusual:  # also if there is nothing to compare with, which is NaN
+            return None
+        current_name, usual_name = _LABELS.get(spec.type, ("current_window_volume", "baseline_median_window_volume"))
+        digits = 4 if current_name.endswith("_pct") else 12
+        facts = {current_name: round_significant(float(sizes[-1]), digits)}
+        if usual is not None:
+            facts[usual_name] = round_significant(usual, digits)
+            facts["zscore" if spec.threshold_mode == "zscore" else "ratio"] = round_significant(score, 4)
+        windows = {name: window.model_dump() for name in ("window", "baseline_window") if (window := getattr(spec, name))}
+        return Event(spec.type, spec.symbol, None, {**facts, "volume_source": volume_source, **windows})
 
 
-def _activity_window(spec: Dict[str, Any], market_data: Any) -> tuple[List[Dict[str, Any]], Optional[float]]:
-    ticks = _activity_ticks(market_data)
-    if not ticks:
-        return [], None
-    # A longer watcher on the same symbol must not affect source selection.
-    window = spec["window"]
-    baseline = spec["baseline_window"]
-    if window["kind"] == "ticks":
-        return ticks[-int(window["value"] + baseline["value"]):], None
-    # A successful poll advances the observation clock even in total silence.
-    end = (market_data or {}).get("observed_epoch", _tick_instant(ticks[-1]))
-    width = window["value"] * 60
-    count = int((baseline["value"] * 60) / width)
-    start = end - (count + 1) * width
-    if market_data.get("history_start_epoch", start) > start + 1e-6:
-        return [], None
-    return _slice_ticks_from_epoch(ticks, start_epoch=start, end_epoch=end), end
+def _score(mode: str, current: float, before: np.ndarray) -> tuple[Optional[float], float]:
+    """Return the usual value, and how unusual the present one is. NaN if nothing can be said."""
+    if mode == "fixed_pct":
+        return None, current
+    if not len(before):
+        return None, np.nan
+    usual = float(np.median(before))
+    if mode == "ratio_to_baseline":
+        return usual, current / usual if usual else np.nan
+    scatter = population_std(before)
+    return usual, (current - float(before.mean())) / scatter if scatter else np.nan
 
 
-def _evaluate_volume_spike(spec: Dict[str, Any], market_data: Any) -> Optional[Dict[str, Any]]:
-    ticks, end = _activity_window(spec, market_data)
-    if not ticks:
-        return None
-
-    window_kind = spec["window"]["kind"]
-    volume_source = _resolve_market_volume_source(ticks, preferred=spec["source"], window_kind=window_kind)
-    if volume_source != "tick_count" and _volume_metric_for_ticks(ticks, source=volume_source) is None:
-        return None
-    current_volume = _current_volume_metric(spec, ticks, source=volume_source, observed_epoch=end)
-    if current_volume is None:
-        return None
-
-    observed: Dict[str, Any] = {
-        "symbol": spec["symbol"],
-        "window": spec["window"],
-        "baseline_window": spec["baseline_window"],
-        "volume_source": volume_source,
-    }
-    samples = _volume_baseline_samples(spec, ticks, source=volume_source, observed_epoch=end)
-    threshold_value = _apply_window_metric_threshold(
-        spec,
-        current_value=current_volume,
-        samples=samples,
-        observed=observed,
-        current_label="current_window_volume",
-        baseline_label="baseline_median_window_volume",
-        mode="spike",
-    )
-    if threshold_value is None:
-        return None
-
-    return {
-        "type": spec["type"],
-        "criteria": {
-            "symbol": spec["symbol"],
-            "source": spec["source"],
-            "threshold_mode": spec["threshold_mode"],
-            "threshold_value": threshold_value,
-            "window": spec["window"],
-            "baseline_window": spec["baseline_window"],
-        },
-        "observed": observed,
-    }
+def needed_history(spec: Any) -> tuple[float, int]:
+    """Return how many seconds and how many ticks back a watcher looks."""
+    if not hasattr(spec, "window"):
+        return HISTORY_SECONDS, getattr(spec, "confirm_ticks", 1) + 1
+    size = spec.window.value + (spec.baseline_window.value if spec.baseline_window else 0)
+    return (0.0, int(size) + 1) if spec.window.kind == "ticks" else (size * 60, 2)
 
 
-def _evaluate_spread_spike(spec: Dict[str, Any], market_data: Any) -> Optional[Dict[str, Any]]:
-    ticks = list((market_data or {}).get("ticks", []))
-    current_spread = _current_spread_metric(spec, ticks)
-    if current_spread is None:
-        return None
-    observed: Dict[str, Any] = {
-        "symbol": spec["symbol"],
-        "window": spec["window"],
-        "baseline_window": spec["baseline_window"],
-    }
-    threshold_value = _apply_window_metric_threshold(
-        spec,
-        current_value=current_spread,
-        samples=_spread_baseline_samples(spec, ticks),
-        observed=observed,
-        current_label="current_window_max_spread",
-        baseline_label="baseline_median_window_max_spread",
-        mode="spike",
-    )
-    if threshold_value is None:
-        return None
-    return {
-        "type": spec["type"],
-        "criteria": {
-            "symbol": spec["symbol"],
-            "threshold_mode": spec["threshold_mode"],
-            "threshold_value": threshold_value,
-            "window": spec["window"],
-            "baseline_window": spec["baseline_window"],
-        },
-        "observed": observed,
-    }
+def _windows(spec: Any, times: np.ndarray, now: float) -> tuple[np.ndarray, np.ndarray]:
+    """Return where the windows begin and end in a list of ticks. The last one is the present.
+
+    Windows of minutes lie side by side and end now. Windows of ticks are compared with all others of the baseline,
+    because twelve of them side by side are too few: that starts twice as many alarms.
+    """
+    size, before = spec.window.value, spec.baseline_window.value if spec.baseline_window else 0
+    if spec.window.kind == "ticks":
+        size, count = int(size), len(times)
+        ends = np.r_[np.arange(max(size, count - int(before)), count - size + 1), count]
+        ends = ends[ends >= size]
+        return ends - size, ends
+    width = round(size * 60_000)
+    end = max(round(now * 1000), *times[-1:].tolist(), 0)
+    cuts = np.searchsorted(times, end - width * np.arange(int(before / size + 1e-9) + 1, -1, -1), side="right")
+    return cuts[:-1], cuts[1:]
 
 
-def _evaluate_tick_count_drought(spec: Dict[str, Any], market_data: Any) -> Optional[Dict[str, Any]]:
-    ticks, end = _activity_window(spec, market_data)
-    current_volume = _current_volume_metric(spec, ticks, source="tick_count", observed_epoch=end)
-    if current_volume is None:
-        return None
-    observed: Dict[str, Any] = {
-        "symbol": spec["symbol"],
-        "window": spec["window"],
-        "baseline_window": spec["baseline_window"],
-        "volume_source": "tick_count",
-    }
-    threshold_value = _apply_window_metric_threshold(
-        spec,
-        current_value=current_volume,
-        samples=_volume_baseline_samples(spec, ticks, source="tick_count", observed_epoch=end),
-        observed=observed,
-        current_label="current_window_volume",
-        baseline_label="baseline_median_window_volume",
-        mode="drought",
-    )
-    if threshold_value is None:
-        return None
-    return {
-        "type": spec["type"],
-        "criteria": {
-            "symbol": spec["symbol"],
-            "threshold_mode": spec["threshold_mode"],
-            "threshold_value": threshold_value,
-            "window": spec["window"],
-            "baseline_window": spec["baseline_window"],
-        },
-        "observed": observed,
-    }
+def amounts(spec: Any, rows: np.ndarray, now: float) -> tuple[str, np.ndarray]:
+    """Return what was traded in each window, or else the number of ticks, and which of them it is."""
+    starts, ends = _windows(spec, rows["time_msc"], now)
+    asked = getattr(spec, "source", "tick_count")
+    is_trade = (rows["flags"] & _TRADES) > 0  # A quote repeats the volume of the last trade.
+    for source in ("volume_real", "volume"):
+        if asked in ("auto", source):
+            total = np.r_[0.0, np.cumsum(np.where(is_trade & (rows[source] > 0), rows[source], 0.0))]
+            volumes = np.round(total[ends] - total[starts], 8)
+            if asked == source or volumes.any():
+                return source, volumes
+    return "tick_count", (ends - starts).astype(float)
 
 
-def _evaluate_range_expansion(spec: Dict[str, Any], market_data: Any) -> Optional[Dict[str, Any]]:
-    ticks = list((market_data or {}).get("ticks", []))
-    prices = _market_price_points(ticks, source=str(spec.get("price_source") or "auto"))
-    current_range_pct = _current_range_metric(spec, prices)
-    if current_range_pct is None:
-        return None
-    observed: Dict[str, Any] = {
-        "symbol": spec["symbol"],
-        "window": spec["window"],
-        "baseline_window": spec["baseline_window"],
-        "price_source": spec["price_source"],
-    }
-    threshold_value = _apply_window_metric_threshold(
-        spec,
-        current_value=current_range_pct,
-        samples=_range_baseline_samples(spec, prices),
-        observed=observed,
-        current_label="current_window_range_pct",
-        baseline_label="baseline_median_window_range_pct",
-        mode="spike",
-    )
-    if threshold_value is None:
-        return None
-    return {
-        "type": spec["type"],
-        "criteria": {
-            "symbol": spec["symbol"],
-            "price_source": spec["price_source"],
-            "threshold_mode": spec["threshold_mode"],
-            "threshold_value": threshold_value,
-            "window": spec["window"],
-            "baseline_window": spec["baseline_window"],
-        },
-        "observed": observed,
-    }
-
-
-def _price_direction_matches(direction: str, current_change: float) -> bool:
-    if direction == "either":
-        return True
-    if direction == "up":
-        return current_change > 0.0
-    if direction == "down":
-        return current_change < 0.0
-    return False
+def movements(spec: Any, rows: np.ndarray, now: float) -> np.ndarray:
+    """Return the change or the range of the price in percent, or the widest spread. NaN for a window without ticks."""
+    is_spread = spec.type == "spread_spike"
+    values = prices(rows, "ask") - prices(rows, "bid") if is_spread else prices(rows, spec.price_source)
+    known = ~np.isnan(values)
+    values = values[known]
+    starts, ends = _windows(spec, rows["time_msc"][known], now)
+    sizes = np.full(len(starts), np.nan)
+    filled = ends > starts
+    starts, ends = starts[filled], ends[filled]
+    if not len(starts):
+        return sizes
+    # A window starts with the price in force. Otherwise a jump after a pause would be its start.
+    first = values[np.maximum(starts - 1, 0)]
+    if spec.type == "price_change":
+        sizes[filled] = (values[ends - 1] / first - 1) * 100
+        return sizes
+    if spec.window.kind == "ticks":
+        rolling = pd.Series(values).rolling(int(spec.window.value))
+        lowest, highest = (edge.to_numpy()[ends - 1] for edge in (rolling.min(), rolling.max()))
+    else:
+        lowest, highest = (edge.reduceat(values, starts) for edge in (np.minimum, np.maximum))
+    sizes[filled] = highest if is_spread else (np.maximum(highest, first) - np.minimum(lowest, first)) / first * 100
+    return sizes

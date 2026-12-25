@@ -585,7 +585,6 @@ def _patch_wait_event_schema(schema: Dict[str, Any]) -> None:
     if isinstance(symbols_schema, dict):
         symbols_schema.update(uniqueItems=True, items={"type": "string", "pattern": _NONBLANK_PATTERN})
 
-    params.pop("poll_interval_seconds", None)
     for keyword in ("if", "then", "else", "allOf"):
         params_obj.pop(keyword, None)
     required = params_obj.setdefault("required", [])

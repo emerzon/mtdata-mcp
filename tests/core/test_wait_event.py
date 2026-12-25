@@ -33,14 +33,6 @@ def test_wait_event_request_rejects_missing_stopping_mode() -> None:
         WaitEventRequest()
 
 
-def test_wait_event_request_rejects_non_positive_poll_interval() -> None:
-    with pytest.raises(ValueError, match="Input should be greater than or equal to 0.1"):
-        WaitEventRequest(
-            watch_for=[{"type": "order_created"}],
-            poll_interval_seconds=0.0,
-        )
-
-
 def test_wait_event_request_parses_market_event_specs() -> None:
     request = WaitEventRequest.model_validate(
         {

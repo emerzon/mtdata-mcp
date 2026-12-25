@@ -281,7 +281,6 @@ def test_attach_schemas_to_tools_patches_wait_event_with_discriminated_watch_spe
                     "symbols": {"type": "array", "items": {"type": "string"}},
                     "timeframe": {"type": "string"},
                     "max_wait_seconds": {"type": "number"},
-                    "poll_interval_seconds": {"type": "number"},
                     "watch_for": {"type": "array", "items": {"type": "object"}},
                     "end_on": {"type": "array", "items": {"type": "object"}},
                     "verbose": {"type": "boolean"},
@@ -316,7 +315,6 @@ def test_attach_schemas_to_tools_patches_wait_event_with_discriminated_watch_spe
     assert "type" in candle_close["required"]
     assert "default" not in candle_close["properties"]["type"]
     assert params["max_wait_seconds"]["minimum"] == 0.0
-    assert "poll_interval_seconds" not in params
     symbols_array = params["symbols"]  # These keywords do not count for the other form, a text.
     assert symbols_array["minItems"] == 1
     assert symbols_array["maxItems"] == 12

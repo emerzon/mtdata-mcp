@@ -14,14 +14,13 @@ from mtdata.core.data.wait_events.account import (
     Event,
 )
 from mtdata.core.data.wait_events.boundary import closed_candles
-from mtdata.core.data.wait_events.compile import compile_watchers
 from mtdata.core.data.wait_events.market import (
-    _MARKET_EVENT_TYPES,
     DISTANCE_EVENTS,
     LEVEL_EVENTS,
     LevelWatcher,
+    WindowWatcher,
     near_events,
-    window_event,
+    needed_history,
 )
 from mtdata.core.data.wait_events.ticks import SymbolTicks, TooManyTicks
 from mtdata.core.mt5_gateway import mt5_connection_error
@@ -51,10 +50,10 @@ from mtdata.utils.time import (
     present,
 )
 
+_LOOK_SECONDS = 0.5
 _SLEEP_SECONDS = 60.0
 _CONNECTION_CHECK_SECONDS = 10.0
 _GIVE_UP_SECONDS = 10.0
-_INTERNAL = {"latched", "required_history_seconds", "required_tick_count"}
 _SUCCESS = {"matched", "already_satisfied", "boundary_reached", "completed"}
 
 
@@ -72,12 +71,25 @@ class _Wait:
         self.began = time.monotonic()
         self.started = self.now()  # connects first, which can take seconds
         self.looks = 0
-        self.specs = compile_watchers(self.request)
+        self.specs = self._watchers()
         self.closes: Optional[float] = None
         self.ends: Optional[float] = None
         if request.timeframe:
             self.closes = next_timeframe_bar_close_epoch(self.started.timestamp(), request.timeframe)
             self.ends = self.closes + min((spec.buffer_seconds for spec in request.end_on), default=1.0)
+
+    def _watchers(self) -> List[Any]:
+        """Return what to watch for, each with its symbol. In a basket, a watcher without a symbol watches all."""
+        basket = {symbol.upper(): symbol for symbol in self.request.symbols or ()}
+        specs = [
+            spec.model_copy(update={"symbol": basket.get(str(symbol).upper(), symbol)})
+            for spec in self.request.watch_for
+            for symbol in ([spec.symbol] if spec.symbol else self.request.symbols or [self.request.symbol])
+        ]
+        for spec in specs:
+            if spec.symbol is None and spec.type not in ACCOUNT_EVENT_TYPES:
+                raise ValueError(f"{spec.type} needs a symbol, either its own or the one of the wait.")
+        return specs
 
     def now(self) -> datetime:
         return broker_now() if self.needs_terminal else present()  # A timer needs no terminal.
@@ -114,12 +126,12 @@ class _Wait:
         """The symbols whose candles and quotes the answer shows."""
         if self.request.symbols:
             return list(self.request.symbols)
-        named = {self.request.symbol} - {None} or {spec["symbol"] for spec in self.specs} - {None}
+        named = {self.request.symbol} - {None} or {spec.symbol for spec in self.specs} - {None}
         return list(named) if len(named) == 1 else []
 
     def _find_symbols(self) -> Optional[Dict[str, Any]]:
         """Give all symbols the names that the broker uses, and switch hidden ones on for the time of the wait."""
-        asked = {self.request.symbol, *(self.request.symbols or ()), *(spec["symbol"] for spec in self.specs)} - {None}
+        asked = {self.request.symbol, *(self.request.symbols or ()), *(spec.symbol for spec in self.specs)} - {None}
         names: Dict[str, str] = {}
         for symbol in sorted(asked):
             name = names[symbol] = resolve_broker_symbol_name(symbol, gateway=self.gateway)
@@ -141,7 +153,7 @@ class _Wait:
         if self.request.symbols:
             self.request.symbols = list(dict.fromkeys(names[symbol] for symbol in self.request.symbols))
         for spec in self.specs:
-            spec["symbol"] = names.get(spec["symbol"])
+            spec.symbol = names.get(spec.symbol)
         return None
 
     def _hide(self, symbol: str) -> None:
@@ -151,9 +163,9 @@ class _Wait:
     def _closures(self) -> Optional[Dict[str, Dict[str, Any]]]:
         """Return why no price can come before the wait ends, if nothing else could end it either."""
         end = self.closes or self.started.timestamp() + (self.request.max_wait_seconds or 0.0)
-        if any(spec["type"] in ACCOUNT_EVENT_TYPES for spec in self.specs):
+        if any(spec.type in ACCOUNT_EVENT_TYPES for spec in self.specs):
             return None
-        symbols = {spec["symbol"] for spec in self.specs} or set(self._symbols())
+        symbols = {spec.symbol for spec in self.specs} or set(self._symbols())
         closures = self._closed(symbols, self.started, until=end)
         for symbol in closures if self.specs else ():
             # The usual trading hours may not fit this symbol.
@@ -204,7 +216,7 @@ class _Wait:
                 if is_over:
                     return self._at_the_end_of_the_candle() if self.ends else self._timeout()
             left = self._left(now)
-            pause(min(left, self.request.poll_interval_seconds) if left > 0 else self.request.poll_interval_seconds)
+            pause(min(left, _LOOK_SECONDS) if left > 0 else _LOOK_SECONDS)
 
     def _left(self, now: datetime) -> float:
         """Seconds until the wait is over."""
@@ -240,62 +252,58 @@ class _Wait:
 
     def _begin(self, now: datetime) -> None:
         """Note what is there at the start."""
-        account = AccountNews(self.gateway, self.specs, self.started)
-        ticks = {}
-        for symbol in {spec["symbol"] for spec in self.specs if spec["type"] in _MARKET_EVENT_TYPES}:
-            specs = [spec for spec in self.specs if spec["symbol"] == symbol and spec["type"] in _MARKET_EVENT_TYPES]
+        account, ticks = AccountNews(self.gateway, self.specs, self.started), {}
+        needs: Dict[str, List[tuple[float, int]]] = {}
+        for spec in self.specs:
+            if spec.type not in ACCOUNT_EVENT_TYPES:
+                needs.setdefault(spec.symbol, []).append(needed_history(spec))
+        for symbol, needed in needs.items():
             ticks[symbol] = SymbolTicks(
                 self.gateway, symbol, started=self.started.timestamp(), now=now.timestamp(), until=self.ends,
-                seconds=max(spec["required_history_seconds"] for spec in specs),
-                count=max(spec["required_tick_count"] for spec in specs),
+                seconds=max(seconds for seconds, _ in needed), count=max(count for _, count in needed),
             )
-        self.levels = {
-            number: LevelWatcher(spec, _chart_basis(self.gateway.symbol_info(spec["symbol"])))
-            for number, spec in enumerate(self.specs) if spec["type"] in LEVEL_EVENTS
-        }
+        self.watchers = [
+            LevelWatcher(spec, _chart_basis(self.gateway.symbol_info(spec.symbol))) if spec.type in LEVEL_EVENTS
+            else WindowWatcher(spec)
+            for spec in self.specs
+        ]
         self.account, self.ticks = account, ticks
 
     def _existing(self, at: float) -> List[Event]:
         """Return what is true already. Without accept_preexisting that is only a stop or an order that is close by."""
         accept = self.request.accept_preexisting
         found = []
-        for number, spec in enumerate(self.specs):
-            ticks = self.ticks.get(spec["symbol"])
-            if spec["type"] in ACCOUNT_EVENT_TYPES:
+        for spec, watcher in zip(self.specs, self.watchers):
+            ticks = self.ticks.get(spec.symbol)
+            if spec.type in ACCOUNT_EVENT_TYPES:
                 found += [event for event in self.account.existing() if accept and event.fits(spec)]
-            elif spec["type"] in DISTANCE_EVENTS:
+            elif spec.type in DISTANCE_EVENTS:
                 found += self._near(spec, at)
-            elif spec["type"] in LEVEL_EVENTS:
-                event = self.levels[number].start(ticks, accept_existing=accept)
-                found += [event] if event else []
+            elif spec.type in LEVEL_EVENTS:
+                found += [watcher.start(ticks, accept_existing=accept)]
             else:
-                event = window_event(spec, ticks, at)
-                # What is unusual already counts again only after it was usual.
-                spec["latched"] = event is not None
-                found += [event] if event and accept else []
-        return found
+                event = watcher.start(ticks, at)
+                found += [event] if accept else []
+        return [event for event in found if event]
 
     def _found(self, news: List[Event], at: float) -> List[Event]:
         """Return the events that the watchers wait for, in the order of the watchers."""
         fresh = {symbol: ticks.news() for symbol, ticks in self.ticks.items()}
         found = []
-        for number, spec in enumerate(self.specs):
-            if spec["type"] in ACCOUNT_EVENT_TYPES:
+        for spec, watcher in zip(self.specs, self.watchers):
+            if spec.type in ACCOUNT_EVENT_TYPES:
                 found += [event for event in news if event.fits(spec)]
-            elif spec["type"] in DISTANCE_EVENTS:
+            elif spec.type in DISTANCE_EVENTS:
                 found += self._near(spec, at)
-            elif spec["type"] in LEVEL_EVENTS:
-                event = self.levels[number].look(*fresh[spec["symbol"]])
-                found += [event] if event else []
+            elif spec.type in LEVEL_EVENTS:
+                found += [watcher.look(*fresh[spec.symbol])]
             else:
-                event = window_event(spec, self.ticks[spec["symbol"]], at)
-                found += [event] if event and not spec["latched"] else []
-                spec["latched"] = spec["latched"] and event is not None
-        return found
+                found += [watcher.look(self.ticks[spec.symbol], at)]
+        return [event for event in found if event]
 
-    def _near(self, spec: Dict[str, Any], at: float) -> List[Event]:
-        rows = self.account.open_positions if spec["type"] == "stop_threat" else self.account.open_orders
-        return near_events(spec, rows, self.ticks[spec["symbol"]], at)
+    def _near(self, spec: Any, at: float) -> List[Event]:
+        rows = self.account.open_positions if spec.type == "stop_threat" else self.account.open_orders
+        return near_events(spec, rows, self.ticks[spec.symbol], at)
 
     # --- answers
 
@@ -325,10 +333,7 @@ class _Wait:
             answer.update(
                 polls=self.looks,
                 criteria={
-                    "watch_for": [
-                        {name: value for name, value in spec.items() if value is not None and name not in _INTERNAL}
-                        for spec in self.specs
-                    ],
+                    "watch_for": [spec.model_dump(exclude_none=True) for spec in self.specs],
                     "accept_preexisting": self.request.accept_preexisting,
                 },
                 events=[{"event": other.type, "symbol": other.symbol, **_event_facts(other)} for other in events or ()],
@@ -380,7 +385,7 @@ class _Wait:
             ),
         }
         now = self.now()
-        closed = self._closed({spec["symbol"] for spec in self.specs} - {None}, now, until=now.timestamp())
+        closed = self._closed({spec.symbol for spec in self.specs} - {None}, now, until=now.timestamp())
         if closed:
             facts.update(_describe_closures(closed))
             facts["error"] += f" {facts.pop('closed_text')}"

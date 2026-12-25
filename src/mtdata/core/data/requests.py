@@ -10,7 +10,6 @@ from pydantic import (
     BeforeValidator,
     ConfigDict,
     Field,
-    PrivateAttr,
     ValidationInfo,
     field_validator,
     model_validator,
@@ -279,35 +278,6 @@ def _normalize_indicator_specs(value: Any) -> Any:
                 entries.append(_normalize_indicator_entry(item))
         return entries
     return value
-
-
-def _validate_non_negative(value: Optional[float], name: str) -> Optional[float]:
-    if value is None:
-        return None
-    value_f = coerce_finite_float(value)
-    if value_f is None:
-        raise ValueError(f"{name} must be finite.")
-    if value_f < 0:
-        raise ValueError(f"{name} must be greater than or equal to 0.")
-    return value_f
-
-
-def _validate_non_negative_default_zero(value: float, name: str) -> float:
-    validated = _validate_non_negative(value, name)
-    return 0.0 if validated is None else float(validated)
-
-
-def _validate_positive_threshold(value: float) -> float:
-    return _validate_positive_float(value, "threshold_value")
-
-
-def _validate_positive_float(value: float, name: str) -> float:
-    value_f = coerce_finite_float(value)
-    if value_f is None:
-        raise ValueError(f"{name} must be finite.")
-    if value_f <= 0:
-        raise ValueError(f"{name} must be greater than 0.")
-    return value_f
 
 
 def _validate_indicator_entries(value: Any) -> Any:
@@ -591,7 +561,8 @@ class DataFetchTicksRequest(_DetailNormalizedRequest):
         return reject_removed_field(values, field_name="output_mode", replacement="detail")
 
 
-WAIT_EVENT_MAX_TICKS = 100_000
+# For each symbol, 30 MB. BTCUSD has 85,000 ticks in 65 minutes, and more than 226,000 in one of twenty.
+WAIT_EVENT_MAX_TICKS = 500_000
 
 
 def normalize_wait_symbol(value: str) -> str:
@@ -608,7 +579,7 @@ class _WaitInput(BaseModel):
 
     @field_validator(
         "value", "level", "lower", "upper", "threshold_value", "distance", "tolerance", "confirm_ticks",
-        "max_wait_seconds", "poll_interval_seconds", "buffer_seconds", mode="before", check_fields=False,
+        "max_wait_seconds", "buffer_seconds", mode="before", check_fields=False,
     )
     @classmethod
     def _reject_boolean_number(cls, value: Any, info: ValidationInfo) -> Any:
@@ -632,7 +603,7 @@ class WaitEventWindow(_WaitInput):
     def _validate_value(cls, value: float, info: ValidationInfo) -> float:
         if info.data.get("kind") == "ticks":
             if not value.is_integer() or value > WAIT_EVENT_MAX_TICKS:
-                raise ValueError(f"Tick windows require a whole number of ticks up to {WAIT_EVENT_MAX_TICKS}.")
+                raise ValueError(f"A window of ticks needs a whole number up to {WAIT_EVENT_MAX_TICKS:,}.")
         elif value < 1 / 60_000 or value > MAX_TRADING_MINUTES_BACK:
             raise ValueError("Minute windows must be between one millisecond and 20 years.")
         return value
@@ -698,30 +669,58 @@ class _WaitMarketStatEventBase(_WaitInput):
 
     symbol: Optional[str] = None
     window: WaitEventWindow = Field(default_factory=WaitEventWindow)
-    baseline_window: WaitEventWindow = Field(
-        default_factory=lambda: WaitEventWindow(kind="minutes", value=60.0)
+    baseline_window: Optional[WaitEventWindow] = Field(
+        None, description="The time or the ticks before the window, to compare it with. Twelve times the window if left out."
     )
     threshold_mode: Literal["ratio_to_baseline", "zscore"] = "ratio_to_baseline"
-    threshold_value: float = Field(gt=0.0)
+    threshold_value: float = Field(
+        gt=0.0,
+        description="How many times as much as usual, or with zscore how many standard deviations above the mean.",
+    )
 
-    @field_validator("threshold_value")
-    @classmethod
-    def _validate_threshold_value(cls, value: float) -> float:
-        return _validate_positive_threshold(value)
+    @model_validator(mode="after")
+    def _check_comparison(self) -> "_WaitMarketStatEventBase":
+        if self.threshold_mode == "fixed_pct":
+            self.baseline_window = None
+            return self
+        window = self.window
+        if window.kind == "ticks" and (self.type.startswith("tick_count") or getattr(self, "source", "") == "tick_count"):
+            raise ValueError("Ticks can only be counted in a window of minutes.")
+        if self.baseline_window is None:
+            self.baseline_window = WaitEventWindow(kind=window.kind, value=12 * window.value)
+        windows = self.baseline_window.value / window.value
+        if self.baseline_window.kind != window.kind:
+            raise ValueError("window and baseline_window must both be in minutes or both in ticks.")
+        if windows <= 1 or self.threshold_mode == "zscore" and windows < 2:
+            raise ValueError(
+                "baseline_window must be longer than window, and at least twice as long with zscore. "
+                "Leave it out to compare with twelve windows."
+            )
+        if max(windows, window.value + self.baseline_window.value if window.kind == "ticks" else 0) >= WAIT_EVENT_MAX_TICKS:
+            raise ValueError(f"baseline_window is too long. A wait keeps at most {WAIT_EVENT_MAX_TICKS:,} ticks.")
+        self._check_threshold()
+        return self
+
+    def _check_threshold(self) -> None:
+        if self.threshold_mode == "ratio_to_baseline" and self.threshold_value <= 1:
+            raise ValueError("threshold_value says how many times as much as usual, so it must be above 1, such as 3.")
 
 
 class PriceChangeEventSpec(_WaitMarketStatEventBase):
     type: Literal["price_change"] = "price_change"
     price_source: Literal["auto", "bid", "ask", "mid", "last"] = "auto"
     direction: Literal["up", "down", "either"] = "either"
-    threshold_mode: Literal[
-        "fixed_pct", "ratio_to_baseline", "zscore"
-    ] = "ratio_to_baseline"
+    threshold_mode: Literal["fixed_pct", "ratio_to_baseline", "zscore"] = Field(
+        description="What threshold_value means: percent, times the usual change, or standard deviations above the mean."
+    )
+    threshold_value: float = Field(gt=0.0)
 
 
 class VolumeSpikeEventSpec(_WaitMarketStatEventBase):
     type: Literal["volume_spike"] = "volume_spike"
-    source: Literal["auto", "tick_count", "volume", "volume_real"] = "auto"
+    source: Literal["auto", "tick_count", "volume", "volume_real"] = Field(
+        "auto", description="auto takes the traded volume, or the number of ticks if the broker reports no volume."
+    )
 
 
 class TickCountSpikeEventSpec(_WaitMarketStatEventBase):
@@ -734,7 +733,17 @@ class SpreadSpikeEventSpec(_WaitMarketStatEventBase):
 
 class TickCountDroughtEventSpec(_WaitMarketStatEventBase):
     type: Literal["tick_count_drought"] = "tick_count_drought"
-    threshold_value: float = Field(0.5, gt=0.0)
+    threshold_value: float = Field(
+        0.5, gt=0.0,
+        description="At most this part of the usual number, or with zscore so many standard deviations below the mean.",
+    )
+
+    def _check_threshold(self) -> None:
+        if self.threshold_mode == "zscore" and "threshold_value" not in self.model_fields_set:
+            raise ValueError("zscore needs a threshold_value, such as 2. The default of 0.5 is half the usual number.")
+        if self.threshold_mode == "ratio_to_baseline" and self.threshold_value >= 1:
+            raise ValueError("threshold_value is a part of the usual number of ticks, so it must be below 1, such as 0.5.")
+
 
 class RangeExpansionEventSpec(_WaitMarketStatEventBase):
     type: Literal["range_expansion"] = "range_expansion"
@@ -750,11 +759,6 @@ class PriceTouchLevelEventSpec(_WaitInput):
     direction: Literal["up", "down", "either"] = "either"
     tolerance: float = Field(0.0, ge=0.0)
 
-    @field_validator("tolerance")
-    @classmethod
-    def _validate_tolerance(cls, value: float) -> float:
-        return _validate_non_negative_default_zero(value, "tolerance")
-
 
 class PriceBreakLevelEventSpec(_WaitInput):
 
@@ -765,11 +769,6 @@ class PriceBreakLevelEventSpec(_WaitInput):
     direction: Literal["up", "down", "either"] = "either"
     tolerance: float = Field(0.0, ge=0.0)
     confirm_ticks: int = Field(1, ge=1, lt=WAIT_EVENT_MAX_TICKS)
-
-    @field_validator("tolerance")
-    @classmethod
-    def _validate_tolerance(cls, value: float) -> float:
-        return _validate_non_negative_default_zero(value, "tolerance")
 
 
 class PriceEnterZoneEventSpec(_WaitInput):
@@ -793,21 +792,11 @@ class PendingNearFillEventSpec(_WaitAccountEventBase):
     distance: float = Field(0.0, ge=0.0)
     price_source: Literal["auto", "bid", "ask", "mid", "last"] = "auto"
 
-    @field_validator("distance")
-    @classmethod
-    def _validate_distance(cls, value: float) -> float:
-        return _validate_non_negative_default_zero(value, "distance")
-
 
 class StopThreatEventSpec(_WaitAccountEventBase):
     type: Literal["stop_threat"] = "stop_threat"
     distance: float = Field(0.0, ge=0.0)
     price_source: Literal["auto", "bid", "ask", "mid", "last"] = "auto"
-
-    @field_validator("distance")
-    @classmethod
-    def _validate_distance(cls, value: float) -> float:
-        return _validate_non_negative_default_zero(value, "distance")
 
 
 WaitWatchEventSpec = Annotated[
@@ -835,13 +824,10 @@ WaitWatchEventSpec = Annotated[
 
 WaitBoundaryEventSpec = CandleCloseEventSpec
 
-_WAIT_EVENT_MIN_POLL_INTERVAL_SECONDS = 0.1
 WAIT_EVENT_MAX_SYMBOLS = 12
 
 
 class WaitEventRequest(_WaitAccountEventBase):
-
-    _watch_for_inferred: bool = PrivateAttr(default=False)
 
     watch_for: List[WaitWatchEventSpec] = Field(
         default_factory=list,
@@ -877,7 +863,6 @@ class WaitEventRequest(_WaitAccountEventBase):
             "max_wait_seconds."
         ),
     )
-    poll_interval_seconds: float = Field(0.5, ge=_WAIT_EVENT_MIN_POLL_INTERVAL_SECONDS)
     max_wait_seconds: Optional[float] = Field(
         default=None,
         ge=0.0,
@@ -908,22 +893,6 @@ class WaitEventRequest(_WaitAccountEventBase):
             seen.add(symbol.upper())
             normalized.append(symbol)
         return normalized
-
-    @field_validator("poll_interval_seconds")
-    @classmethod
-    def _validate_poll_interval_seconds(cls, value: float) -> float:
-        validated = _validate_positive_float(value, "poll_interval_seconds")
-        if validated < _WAIT_EVENT_MIN_POLL_INTERVAL_SECONDS:
-            raise ValueError(
-                "poll_interval_seconds must be at least "
-                f"{_WAIT_EVENT_MIN_POLL_INTERVAL_SECONDS:.1f} seconds."
-            )
-        return validated
-
-    @field_validator("max_wait_seconds")
-    @classmethod
-    def _validate_max_wait_seconds(cls, value: Optional[float]) -> Optional[float]:
-        return _validate_non_negative(value, "max_wait_seconds")
 
     @model_validator(mode="after")
     def _validate_wait_mode(self) -> "WaitEventRequest":

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from typing import Any, Dict, FrozenSet, List, Mapping, Optional
+from typing import Any, Dict, FrozenSet, List, Optional
 
 from mtdata.utils.mt5_enums import (
     deal_entry_action,
@@ -59,14 +59,14 @@ class Event:
     order: Optional[int] = None
     positions: FrozenSet[int] = frozenset()  # ticket and identifier of a position
 
-    def fits(self, spec: Mapping[str, Any]) -> bool:
+    def fits(self, spec: Any) -> bool:
         return (
-            self.type == spec["type"]
-            and str(spec.get("symbol") or self.symbol).upper() == self.symbol.upper()
-            and spec.get("side") in (None, self.side)
-            and spec.get("magic") in (None, self.magic)
-            and spec.get("order_ticket") in (None, self.order)
-            and (spec.get("position_ticket") is None or spec["position_ticket"] in self.positions)
+            self.type == spec.type
+            and str(spec.symbol or self.symbol).upper() == self.symbol.upper()
+            and spec.side in (None, self.side)
+            and spec.magic in (None, self.magic)
+            and spec.order_ticket in (None, self.order)
+            and (spec.position_ticket is None or spec.position_ticket in self.positions)
         )
 
 
@@ -95,10 +95,10 @@ def _average_price(deals: List[Any]) -> Optional[float]:
 class AccountNews:
     """Follows orders and positions, and tells what has changed since the last look."""
 
-    def __init__(self, gateway: Any, specs: List[Mapping[str, Any]], started: datetime) -> None:
+    def __init__(self, gateway: Any, specs: List[Any], started: datetime) -> None:
         self._gateway = gateway
         self._started = started
-        self._reads = {name for spec in specs for name in _READS.get(spec["type"], ())}
+        self._reads = {name for spec in specs for name in _READS.get(spec.type, ())}
         self._numbers: Dict[str, set] = {"deals": set(), "past_orders": set()}
         self._orders: Dict[int, Any] = {}
         self._fills: Dict[int, List[Any]] = {}
