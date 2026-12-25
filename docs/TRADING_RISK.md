@@ -234,8 +234,8 @@ that Friday. After the close on Friday evening, it covers the weekend and all of
 because the price gap over a weekend is a part of the next bar.
 
 `holding_period` says how long the coming bars are likely to last, for example
-`1 D1 bar, 3d 0h until 2026-12-21T22:00Z`. The tool learns that from the bars that
-followed the same moment last week.
+`1 D1 bar, 3d 0h until 2026-12-21T22:00Z`. The tool expects the coming bars at the same
+times of the week as the last ones, so it does not know of a holiday that is ahead.
 
 If your symbols trade at different hours, only bars that all of them share are used.
 With bitcoin next to a US stock, "one H1 bar" can then last a whole night, and a warning
@@ -280,8 +280,9 @@ exceed the 95% VaR about 5–6% of the time.
 - With less than a week of history, the tool cannot know whether a night or weekend is
   ahead, and with fewer than four weekends it knows little about their price gaps. A
   warning says so.
-- MT5 loads recent bars on demand. If they are still missing after a short wait, a
-  warning says so; run the command again.
+- MT5 loads bars on demand. A warning tells if recent ones are still missing after a
+  short wait, or if a symbol has less than 90% of the bars that the tool asked for. Run
+  the command again. If the number stays the same, the history of your broker begins there.
 - `data_start` and `data_end` give the history used. They are closing times of bars.
 - `--include-incomplete` adds the bar in progress. The reading is more current, but
   the last observation is then a partial bar.
