@@ -159,15 +159,13 @@ def test_older_bars_are_loaded_only_for_a_range_that_needs_them(market, method, 
     assert len(terminal.reads) == reads
 
 
-def test_a_running_bar_that_has_not_moved_yet_changes_nothing_about_the_moves_ahead():
-    closes = 100 * np.exp(np.cumsum(np.random.default_rng(4).normal(0, 0.001, 500)))
-    times = np.arange(500) * 86_400.0
-    known = expected_moves(closes, times, 5, 86_400)[0]
-    begun = expected_moves(np.append(closes, closes[-1]), np.append(times, 500 * 86_400), 5, 86_400, left=1.0)[0]
-    np.testing.assert_allclose(begun, known, rtol=0.05)
-    # At its end, all that counts are the bars after it.
-    over = expected_moves(np.append(closes, closes[-1]), np.append(times, 500 * 86_400), 5, 86_400, left=0.0)[0]
-    np.testing.assert_allclose(over, known * np.sqrt(np.arange(5) / np.arange(1, 6)), rtol=0.05)
+@pytest.mark.parametrize("left", [1.0, 0.75, 0.25, 0.0])
+def test_a_running_bar_that_moves_as_usual_tells_nothing_new(left):
+    """Its move counts by the time that it took, so a bar that has just opened need not have moved."""
+    week, moves = 7 * 86_400, 0.001 * np.append(np.resize([1.0, -1.0], 300), np.sqrt(1 - left))
+    closes = 100 * np.exp(np.append(0, moves).cumsum())
+    until, _, _ = expected_moves(closes, np.arange(len(closes)) * float(week), 5, week, left=left)
+    np.testing.assert_allclose(until, 0.001 * np.sqrt(left + np.arange(5)), rtol=1e-9)
 
 
 def test_the_past_part_of_the_first_bar_is_taken_off_a_range():
