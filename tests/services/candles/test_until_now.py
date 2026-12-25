@@ -149,8 +149,9 @@ def test_later_pages_are_rated_by_the_time_of_the_first_one(market, now, later, 
     market.load("EURUSD", "M1", 4)
     period = {"timeframe": "M1", "start": start, "limit": 20}
     first = market.ask(**period)
-    market.symbols["EURUSD"].last_quote = None
     market.wait(later)
+    market.symbols["EURUSD"].last_quote = None
+    market.load("EURUSD", "M1", 4)
     asked_at = market.now
 
     second = market.ask(**period, cursor=first["pagination"]["next_cursor"])

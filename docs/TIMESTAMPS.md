@@ -217,13 +217,15 @@ one that should be there by now:
   quotes, so none is missing. You get the bars with `data_stale`, their age,
   and the reason. This happens on holidays and in pauses that mtdata does not
   know.
-- Quotes are newer than the last bar by more than a few bars, or the terminal
-  has lost its broker: bars are missing. mtdata waits up to a second for MT5 to
-  load them and then refuses with `data_fetch_candles_stale_data`. Try again in
-  a few seconds, or pass `--allow-stale true` to get the bars that are there.
+- A quote is newer than the last bar, or the terminal has lost its broker: bars
+  are missing. mtdata waits up to a second for MT5 to load them. If a complete bar
+  is still missing then, you get the error `data_fetch_candles_stale_data`. Below
+  M30, up to three may be missing, because the price of a quiet symbol can stand
+  still for minutes. Try again in a few seconds, or pass `--allow-stale true` to
+  get the bars that are there.
 
-All analyses that ask for the newest bars wait for them in the same way. If they do not
-arrive, the analysis goes on with the bars that are there, and a warning says up to when
+All analyses wait in the same way, also for a period that ended some time ago. If the bars
+do not arrive, the analysis goes on with those that are there, and a warning says up to when
 MT5 has quotes and when its latest bar opened.
 
 For completed-bar analytics, `data_as_of` is the latest completed-bar close.

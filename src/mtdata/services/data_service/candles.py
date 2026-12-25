@@ -417,10 +417,15 @@ def _note_closed_market(freshness_meta: Dict[str, Any], closure: Dict[str, Any])
             freshness_meta[target_key] = closure[source_key]
 
 
+# The newest bar, and the quote after it, for which waiting was in vain, by symbol and timeframe. A last quote that changes
+# only the ask makes no bar, so every request would wait until the market opens again.
+_WAITED_IN_VAIN: Dict[Tuple[str, str], Tuple[Optional[float], Optional[float]]] = {}
+
+
 def _many_bars_are_missing(newer_quote: float, last_open: float, timeframe: str) -> bool:
-    """A few missing bars are normal for a symbol that is quoted but rarely changes, a missing day is not."""
+    """A few missing minutes are normal for a symbol that is quoted but rarely changes, a missing half hour is not."""
     seconds = TIMEFRAME_SECONDS[timeframe]
-    tolerated = SANITY_BARS_TOLERANCE if seconds < 86_400 else 1
+    tolerated = SANITY_BARS_TOLERANCE if seconds < 1_800 else 1
     return newer_quote - last_open > (tolerated + 1) * seconds
 
 
@@ -429,33 +434,6 @@ def _late_bars_text(symbol: str, timeframe: str, newer_quote: float, last_open: 
         f"MT5 has quotes for {symbol} up to {format_epoch_utc(newer_quote)}, but its latest {timeframe} bar opened "
         f"at {format_epoch_utc(last_open)}. Recent bars may still be loading. Try again in a few seconds."
     )
-
-
-def _quote_after_last_bar(
-    symbol: str,
-    timeframe: TimeframeLiteral,
-    last_bar_open: Any,
-    until: float,
-    *,
-    symbol_info: Any = None,
-    gateway: Any = None,
-) -> Optional[float]:
-    """Return the time of the latest quote if it shows that bars up to the moment ``until`` are missing.
-
-    MT5 answers from its local history and only then downloads missing bars, so its first
-    answer can end hours ago. Every quote belongs to a bar, so a later quote means that
-    bars are missing. In a closed market, quotes and bars stop together. If the period ended
-    a while ago, the market may have opened again since, and its quotes show nothing.
-    """
-    if _symbol_candle_price_basis(symbol_info) == "last_trade":
-        return None  # These bars come from trades, which can pause while quotes go on.
-    try:
-        quoted = tick_epoch((mt5 if gateway is None else gateway).symbol_info_tick(symbol))
-        if quoted is None or quoted > until + QUOTE_STALE_SECONDS:
-            return None
-        return quoted if min(quoted, until) >= bar_close_epoch(last_bar_open, timeframe) else None
-    except Exception:
-        return None
 
 
 def _fetch_rates_with_warmup(  # noqa: C901
@@ -719,13 +697,44 @@ def _fetch_rates_with_warmup(  # noqa: C901
         )
         return meta
 
-    # The terminal answers from its own files first and then downloads what is missing, so look again for a moment.
-    deadline: Optional[float] = None
-    while True:
-        freshness: Dict[str, Any] = {}
-        newer_quote = None
+    needed_until = min(expected_end_ts, wall_clock_ts)
+    was_hidden = getattr(symbol_info, "visible", None) is False
+    # Bars that come from trades can pause while quotes go on.
+    quotes_make_bars = _symbol_candle_price_basis(symbol_info) != "last_trade"
+
+    def _newest_bar() -> Optional[float]:
+        """When the newest bar opened that the terminal has, which can be long after the period."""
         try:
-            rates = _fetch()
+            opened = _opened_by(broker_now())
+        except ConnectionError:
+            return newest
+        return opened.timestamp() if opened else None
+
+    def _reaches_the_end(opened: Optional[float]) -> bool:
+        return opened is not None and bar_close_epoch(opened, timeframe) >= needed_until
+
+    def _last_quote() -> Optional[float]:
+        try:
+            return tick_epoch((mt5 if gateway is None else gateway).symbol_info_tick(symbol)) if quotes_make_bars else None
+        except Exception:
+            return None
+
+    # The terminal answers from its own files first and then downloads what is missing, so its first answer can end hours
+    # ago. Every quote belongs to a bar. So a quote after the newest bar shows that bars are missing, and it is worth to
+    # look again for a moment. In a closed market, quotes and bars stop together.
+    deadline: Optional[float] = None
+    newest: Optional[float] = None
+    has_more = True
+    while True:
+        try:
+            if has_more:
+                rates = _fetch()
+                if rates is None:
+                    return None, None
+                newest = float(rates["time"].iloc[-1]) if len(rates) else None
+                ends_now = live and snapshot is None and newest is not None
+                if retry and not ends_now and not page_filled and not _reaches_the_end(newest):
+                    newest = _newest_bar()  # One after the period shows that the terminal has loaded everything before it.
         except _RateDataShapeError as exc:
             return None, exc.payload
         except ConnectionError:
@@ -734,30 +743,40 @@ def _fetch_rates_with_warmup(  # noqa: C901
             if exc.errno == errno.EINVAL:
                 return None, _MT5_INVALID_DATE_RANGE_ERROR
             raise
-        if rates is None:
-            return None, None
-        if len(rates) > 0:
-            last_open = float(rates["time"].iloc[-1])
-            # The first N bars after a start date are complete without the newest ones.
-            if live and not page_filled:
-                newer_quote = _quote_after_last_bar(
-                    symbol, timeframe, last_open, expected_end_ts, symbol_info=symbol_info, gateway=gateway,
-                )
+        newer_quote, nothing_known = None, newest is None
+        # The first N bars after a start date are complete without the newest ones.
+        if not page_filled and newest is not None and not _reaches_the_end(newest):
+            quoted = _last_quote()
+            if quoted is not None and quoted >= bar_close_epoch(newest, timeframe):
+                newer_quote = quoted
+            # A symbol that was hidden has no quote for a moment after it was switched on.
+            nothing_known = quoted is None and was_hidden and quotes_make_bars
+        freshness: Dict[str, Any] = {}
+        if len(rates):
             if rate_age:
                 freshness = _describe_newest_bar(rates, newer_quote)
             if diagnostics is not None:
-                diagnostics.update(live=live, freshness=freshness, newer_quote_epoch=newer_quote)
-            if newer_quote is None and not (sanity_check and "stale_reason" in freshness):
-                return rates, None
+                diagnostics.update(live=live, freshness=freshness)
+        if newer_quote is None and not nothing_known and not (sanity_check and "stale_reason" in freshness):
+            return rates, None
         if deadline is None:
             deadline = time.monotonic() + (HISTORY_SYNC_TIMEOUT if retry else 0.0)
-        if time.monotonic() >= deadline:
+        in_vain = not nothing_known and _WAITED_IN_VAIN.get((symbol, timeframe)) == (newest, newer_quote)
+        if in_vain or time.monotonic() >= deadline:
             break
         time.sleep(HISTORY_SYNC_POLL)
+        # One bar is enough to see that there are more, so the period is read again only then.
+        has_more = _newest_bar() != newest
 
-    many_are_missing = newer_quote is not None and _many_bars_are_missing(newer_quote, last_open, timeframe)
-    if newer_quote is not None and "stale_reason" in freshness:
-        freshness["stale_reason"] = _late_bars_text(symbol, timeframe, newer_quote, last_open)
+    if retry and not nothing_known:
+        _WAITED_IN_VAIN[symbol, timeframe] = newest, newer_quote
+    many_are_missing = newer_quote is not None and _many_bars_are_missing(newer_quote, newest, timeframe)
+    if newer_quote is not None:
+        late = _late_bars_text(symbol, timeframe, newer_quote, newest)
+        if "stale_reason" in freshness:
+            freshness["stale_reason"] = late
+        if diagnostics is not None:
+            diagnostics.update(newest_bars_missing="many" if many_are_missing else "few", late_bars=late)
     if range_query and diagnostics is not None:
         diagnostics["range_fetch"]["newest_bars_missing"] = many_are_missing
     if not sanity_check or "stale_reason" not in freshness:
@@ -1671,20 +1690,17 @@ def fetch_history_frame(  # noqa: C901
         )
     if len(rates) < 1:
         raise NoHistory(
-            f"No data is available for {resolved_symbol} {timeframe} in the "
-            "requested range. Widen or correct the historical range."
+            f"No data is available for {resolved_symbol} {timeframe} in the requested range. "
+            f"{diagnostics.get('late_bars') or 'Widen or correct the historical range.'}"
         )
 
     df = _build_rates_df(rates).drop(columns="__epoch")
     rows_before_quality = int(len(df))
     df, history_warnings = validate_and_clean_ohlcv_frame(df, epoch_col="time")
     rows_after_quality = int(len(df))
-    newer_quote, newest_bars_missing = diagnostics.get("newer_quote_epoch"), None
-    if newer_quote is not None:
-        last_open, newest_bars_missing = float(rates["time"].iloc[-1]), "few"
-        if _many_bars_are_missing(newer_quote, last_open, timeframe):
-            newest_bars_missing = "many"
-            history_warnings.append(_late_bars_text(resolved_symbol, timeframe, newer_quote, last_open))
+    newest_bars_missing = diagnostics.get("newest_bars_missing")
+    if newest_bars_missing == "many":
+        history_warnings.append(diagnostics["late_bars"])
 
     if parsed_start is not None:
         df = df.loc[df["time"] >= parsed_start.timestamp()]
@@ -2451,6 +2467,9 @@ def fetch_candles(  # noqa: C901
                 payload["gap_after_last_bar"] = gap_after_last_bar
         if missing_bars := _missing_bars_warning(_worth_naming(holes, expected_bar_seconds)):
             payload.setdefault("warnings", []).append(missing_bars)
+        if not ends_now and rate_fetch_diagnostics.get("newest_bars_missing") == "many":  # Else the candles are stale.
+            late = {"code": "newest_bars_missing", "scope": "candles", "message": rate_fetch_diagnostics["late_bars"]}
+            payload.setdefault("warnings", []).append(late)
 
         return payload
     except DenoiseParameterError as exc:

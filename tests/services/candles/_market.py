@@ -93,10 +93,12 @@ class Market(Terminal):
     def last_error(self):
         return (-1, "Terminal: Call failed")  # Asked after an error only.
 
+    def _known_bars(self, name, timeframe):
+        rows = super()._known_bars(name, timeframe)
+        return rows[rows["time"] < self.local_history_ends] if self.lagging else rows
+
     def _answer(self, rows: np.ndarray, kind: str, name: str, timeframe: int, until) -> np.ndarray | None:
-        if self.lagging:
-            self.lagging -= 1
-            rows = rows[rows["time"] < self.local_history_ends]
+        self.lagging = max(0, self.lagging - 1)
         self.reads.append((kind, len(rows)))
         known = self.bars.get((name, timeframe), ())
         # "If the whole interval of requested data is out of the available data on the server, the function returns -1."
