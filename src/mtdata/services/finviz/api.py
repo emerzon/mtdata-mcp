@@ -9,6 +9,7 @@ from typing import Any, Callable, Dict, Iterator, List, Literal, Optional
 from zoneinfo import ZoneInfo
 
 from ...shared.symbols import normalize_equity_provider_symbol
+from ...utils.security import without_hidden_text
 from ...utils.time import format_datetime_utc
 from ..news_text import normalize_news_text
 from . import dates
@@ -62,7 +63,7 @@ def _answer(endpoint: str, *, company: bool = False) -> Callable[..., Any]:
                 with download_times() as times:
                     out = fetch(*args, **kwargs)
                 oldest = min(times, default=dates.finviz_now())
-                return {"success": True, **out, "data_fetched_at": format_datetime_utc(oldest)}
+                return {"success": True, **without_hidden_text(out), "data_fetched_at": format_datetime_utc(oldest)}
             except Exception as exc:
                 symbol = kwargs.get("symbol", args[0] if args else None) if company else None
                 ticker = normalize_equity_provider_symbol(symbol) if company else None
