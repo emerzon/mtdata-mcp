@@ -536,6 +536,11 @@ Statuses 502, 503, and 504, which many HTTP libraries repeat by themselves, mean
 for an order that nothing was sent. If a proxy stands between you and the server,
 it may use them for other reasons, so do not send orders through it without a key.
 
+An order that had to wait for more than 30 seconds, because MetaTrader or the server
+was busy, is not sent any more: HTTP 400 with `error_code=cancelled_before_send` and
+`order_sent=false`. Its key stays free. Check the price before you send it again.
+[Closes and closer stops](TRADING_SAFETY.md#trade_place) go out however late.
+
 **Give each live order a key of its own.** If the connection breaks before you
 have the answer, the order goes out all the same, and you cannot know. Send the
 header `Idempotency-Key` with any text that you use for this order only, and

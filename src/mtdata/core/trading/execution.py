@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Any, Collection, Dict, List, Optional, Union
 
 from ...bootstrap.settings import trade_guardrails_config
+from ...shared.request_context import mark_as_protective
 from ...shared.trade_limits import TradeLimits
 from ...utils.coercion import exact_integer
 from ...utils.mt5 import ORDER_NOT_SENT
@@ -123,8 +124,16 @@ def _modify(
             }
     except EndCall as end:
         return end.answer
+    if not _raises_risk(change):
+        mark_as_protective()
     reply, last_error = send_order_once(mt5, _request(mt5, change))
     return _outcome(mt5, change, reply, last_error)
+
+
+def _raises_risk(change: _Change) -> bool:
+    """Whether more can be lost than before, or a waiting order gets another price or end."""
+    moves = change.kind == "orders" and {"price", "stop_limit_price", "expiration"} & {*change.wanted}
+    return bool(moves) or _stop_change(change, change.after) in ("widened", "removed")
 
 
 def _check(mt5: Any, change: _Change, dry_run: bool) -> Optional[Dict[str, Any]]:

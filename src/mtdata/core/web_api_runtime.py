@@ -29,6 +29,7 @@ from mtdata.shared.error_envelope import (
     normalize_error_payload,
 )
 from mtdata.shared.request_context import (
+    begin_client_call,
     current_request_id,
     normalize_request_id,
     request_id_scope,
@@ -227,6 +228,7 @@ def create_web_api_app(settings: WebApiRuntimeSettings | None = None) -> FastAPI
         if request_id is None:
             request_id = new_request_id()
         request.state.request_id = request_id
+        begin_client_call(over_mcp=False)  # Here, so that the time counts in which an order waits for a free thread.
         with request_id_scope(request_id):
             try:
                 response = await call_next(request)

@@ -1338,6 +1338,15 @@ def refusal(problem: ValueError, *, operation: str) -> Dict[str, Any]:
     return answer
 
 
+def nothing_sent(exc: CallAbandoned, *, operation: str) -> Dict[str, Any]:
+    """The answer to an order that was held back, because nobody may be waiting for it any more."""
+    answer = _error_answer(
+        exc, "cancelled_before_send", operation,
+        "Check the price, and call again if you still want it. An idempotency_key of this call can be used again.",
+    )
+    return {**answer, "order_sent": False}
+
+
 def answer_text(answer: Any, *, as_json: bool) -> str:
     """Write a shaped answer as the text that people read, or as JSON without blanks."""
     if not as_json:
@@ -1445,12 +1454,7 @@ def _recording_tool_decorator(*dargs, **dkwargs):  # type: ignore[override]  # n
                 else:
                     out = func(*a, **kw)
             except CallAbandoned as exc:
-                out = _error_answer(
-                    exc, "cancelled_before_send", operation,
-                    "Check the price, and call again if you still want it. An idempotency_key of this call can be used "
-                    "again.",
-                )
-                out["order_sent"] = False
+                out = nothing_sent(exc, operation=operation)
                 logger.warning("operation=%s request_id=%s %s", operation, out["request_id"], exc)
             except Exception as exc:
                 out = _error_answer(exc, "tool_execution_error", operation)

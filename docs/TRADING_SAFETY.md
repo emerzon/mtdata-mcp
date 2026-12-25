@@ -191,15 +191,22 @@ A key belongs to one account, so a rehearsal on a demo account does not get in t
 way of the real order. Keys are stored in `MTDATA_TRADE_IDEMPOTENCY_DB`. Do not remove
 this file: it is what keeps orders from being sent twice.
 
+**If an order has to wait.** MetaTrader can be busy for a while, for example because a
+program asks it for history that it must download first. mtdata does not send an order
+that has waited for more than 30 seconds: the price may have moved, and nobody may be
+waiting for the answer any more. The call answers `error_code=cancelled_before_send` with
+`order_sent=false`. Look at the price, and send it again if you still want it. The same
+goes for a change that raises the risk or gives a waiting order another price or end.
+A close, or a stop that moves closer, goes out however late it is, because it only makes
+you safer. In a chat it is held back as well, because an assistant that has given up may
+have decided something else since.
+
 **If you press stop in a chat.** An assistant can give up on a call while mtdata
 still waits for MetaTrader. An order, change or close that was not sent yet then
-stays unsent. The same holds if a live call had to wait for more than 30 seconds:
-it answers `error_code=cancelled_before_send` with `order_sent=false`, because the
-price may have moved and nobody may be waiting for the answer any more. A request
-that has gone out is completed, and a position that is open gets its stop. A close of
-several positions or orders ends where it is: the rest stays as it was, and the log of
-the server names it. Only `--target all_exposure` runs to its end, because the orders that
-it has cancelled by then may have protected your positions. After
+stays unsent. A request that has gone out is completed, and a position that is open gets
+its stop. A close of several positions or orders ends where it is: the rest stays as it
+was, and the log of the server names it. Only `--target all_exposure` runs to its end,
+because the orders that it has cancelled by then may have protected your positions. After
 a call that ended without an answer, look at `trade_get_open` and
 `trade_get_pending`, or repeat it with the same `idempotency_key`.
 
@@ -251,7 +258,7 @@ If `success=false`, look at `error_code`, and at `remediation`, which names the 
 | `price_moved_beyond_deviation` | The price moved further than you allow before the broker filled the order. Nothing was bought or sold. |
 | `position_changed` | On a netting account, the position changed while the broker asked for a new price, so the order would have done something else, such as opening a new position instead of closing the old one. Nothing was bought or sold. |
 | `order_not_sent` | The order did not leave your computer. |
-| `cancelled_before_send` | Only over MCP: the call was cancelled, or had to wait too long for MetaTrader. Nothing was sent. |
+| `cancelled_before_send` | The call was cancelled, or had to wait for more than 30 seconds. Nothing was sent. |
 
 Other codes with `order_accepted=false` are refusals of the broker, for example
 `market_closed` or `not_enough_money`. `retryable=true` means that the same order can

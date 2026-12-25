@@ -21,6 +21,7 @@ from mtdata.core.trading.use_cases.common import (
     open_result,
 )
 from mtdata.core.trading.use_cases.keys import WHERE_TO_LOOK, run_once_per_key
+from mtdata.shared.request_context import mark_as_protective
 from mtdata.utils.mt5 import broker_now_epoch
 from mtdata.utils.quote import positive_quote_value
 
@@ -50,6 +51,7 @@ def run_trade_close(
 
 
 def _run(request: TradeCloseRequest, gateway: Any, history: Optional[HistoryLookup]) -> Dict[str, Any]:
+    mark_as_protective()
     answer = _contradiction(request)
     if answer is None:
         mt5 = create_trading_gateway(gateway)
