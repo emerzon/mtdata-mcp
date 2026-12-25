@@ -9,7 +9,7 @@ from __future__ import annotations
 import numpy as np
 
 from mtdata.bootstrap.settings import NEW_YORK_PLUS_7
-from mtdata.core.radar import market_radar
+from mtdata.core.radar import MarketRadarRequest, market_radar
 from mtdata.core.symbols import market_scan, symbols_top_markets
 from mtdata.core.tool_calling import call_tool_sync_structured
 from tests.services.candles._market import CODES, SYMBOLS, Market
@@ -62,7 +62,7 @@ class ScanMarket(Market):
         return call_tool_sync_structured(symbols_top_markets, **arguments)
 
     def radar(self, **arguments) -> dict:
-        return call_tool_sync_structured(market_radar, **arguments)
+        return call_tool_sync_structured(market_radar, request=MarketRadarRequest(**arguments))
 
 
 def rows(answer: dict) -> list[dict]:

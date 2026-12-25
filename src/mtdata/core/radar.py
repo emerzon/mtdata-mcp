@@ -370,6 +370,14 @@ def assemble_radar_payload(
         ):
             if scan.get(key) is not None:
                 payload[key] = scan[key]
+    if rank_by == "watchlist" and payload.get("warnings"):
+        # market_scan had to rank the symbols by something, but nobody sees that order.
+        payload["warnings"] = [
+            warning for warning in payload["warnings"]
+            if not (isinstance(warning, dict) and warning.get("code") in {"prices_moved_since_ranking", "ranking_incomplete"})
+        ]
+        if not payload["warnings"]:
+            del payload["warnings"]
     payload["unsafe_quote_rows"] = sum(
         1
         for row in ordered
@@ -380,8 +388,7 @@ def assemble_radar_payload(
         payload["missing_symbols"] = missing
     unavailable = [name for name in absent if name not in missing]
     if unavailable and isinstance(scan, dict) and scan.get("success") is not False:
-        payload["unavailable_symbols"] = unavailable
-        payload["partial_failure"] = True
+        payload["unavailable_symbols"] = unavailable  # They failed, or have no quote for a ranking that needs one.
     if seeded:
         payload["seeded"] = True
     if isinstance(scan, dict) and scan.get("success") is False:
@@ -474,30 +481,27 @@ def run_market_radar(
     if request.rank_by != "watchlist":
         scan_kwargs["rank_order"] = request.rank_order
     scan = caller("scan", scan_kwargs)
-    if seeded and not _scan_rows(scan) and isinstance(scan, dict) and (
-        len(_scan_authoritative_missing_symbols(scan) or []) == len(requested)
-        or (
-            scan.get("success") is not False
-            and not scan.get("failed_symbols")
-            and not scan.get("universe_size")
-        )
-    ):
-        top = caller(
-            "top_markets",
-            {
-                "rank_by": "abs_price_change_pct",
-                "limit": RADAR_MAX_SYMBOLS,
-                "timeframe": request.timeframe,
-                "detail": request.detail,
-            },
-        )
-        if isinstance(top, dict) and top.get("success") is False:
-            return build_error_payload(
-                top.get("error") or "Unable to seed the radar from top markets.",
-                code=top.get("error_code") or "radar_seed_failed",
-                operation="market_radar",
+    unknown = _scan_authoritative_missing_symbols(scan) if seeded else None
+    if unknown:
+        # Nobody asked for the names of the built-in list, so it is no failure if this broker lacks some of them.
+        requested = [name for name in requested if name not in unknown]
+        if not requested:
+            top = caller(
+                "top_markets",
+                {
+                    "rank_by": "abs_price_change_pct",
+                    "limit": RADAR_MAX_SYMBOLS,
+                    "timeframe": request.timeframe,
+                    "detail": request.detail,
+                },
             )
-        requested = _extract_ranked_symbols(top, limit=RADAR_MAX_SYMBOLS)
+            if isinstance(top, dict) and top.get("success") is False:
+                return build_error_payload(
+                    top.get("error") or "Unable to seed the radar from top markets.",
+                    code=top.get("error_code") or "radar_seed_failed",
+                    operation="market_radar",
+                )
+            requested = _extract_ranked_symbols(top, limit=RADAR_MAX_SYMBOLS)
         if not requested:
             return build_error_payload(
                 "No broker symbols were available to seed the radar.",

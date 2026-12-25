@@ -24,7 +24,7 @@ def test_web_watchlist_preserves_distinct_broker_cases_and_excluded_names(monkey
             "data": [{"symbol": "ABC"}, {"symbol": "X.y"}, {"symbol": "abc"}],
             "symbol_aliases": {"X-Y": "X.y"},
             "ambiguous_symbols": {"Ab-C": ["ABC", "abc"]},
-            "failed_symbols": [{"symbol": "Abc", "reason": "No bars"}],
+            "failed_symbols": [{"reason": "No bars", "count": 1, "symbols": ["Abc"]}],
             "meta": {"request": {"missing_symbols": []}},
         }
 
@@ -40,7 +40,7 @@ def test_web_watchlist_preserves_distinct_broker_cases_and_excluded_names(monkey
 def test_radar_seed_keeps_case_distinct_leaders():
     def caller(name, kwargs):
         if name == "scan" and "EURUSD" in kwargs["symbols"]:
-            return {"success": True, "data": []}
+            return {"success": False, "error_code": "symbol_not_found", "details": {"missing_symbols": kwargs["symbols"].split(",")}}
         if name == "scan":
             assert kwargs["symbols"] == "abc,ABC"
         return {"success": True, "data": [{"symbol": "abc"}, {"symbol": "ABC"}]}
@@ -54,7 +54,7 @@ def test_quote_exclusions_and_failed_evaluations_are_not_unknown_symbols(strict)
     scan = {
         "success": True,
         "data": [{"symbol": "OK"}],
-        "failed_symbols": [{"symbol": "GAP", "reason": "Insufficient history"}],
+        "failed_symbols": [{"reason": "Insufficient history", "count": 1, "symbols": ["GAP"]}],
         "meta": {"request": {"missing_symbols": []}},
         "quote_eligibility": {"excluded_symbols": 1},
         "ranking_complete": False,
@@ -85,7 +85,7 @@ def test_seed_fallback_respects_requested_ranking_and_detail():
     def caller(name, kwargs):
         calls.append((name, kwargs))
         if len(calls) == 1:
-            return {"success": True, "data": []}
+            return {"success": False, "error_code": "symbol_not_found", "details": {"missing_symbols": kwargs["symbols"].split(",")}}
         return {"success": True, "data": [{"symbol": "Index.m"}]}
 
     result = run_market_radar(

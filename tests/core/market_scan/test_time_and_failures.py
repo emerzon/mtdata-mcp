@@ -158,7 +158,7 @@ def test_the_window_of_a_scan_is_told(market):
     assert (window["atomic"], window["comparable"]) == (False, False)
 
 
-@pytest.mark.parametrize("call", ["scan", "leaders"])
+@pytest.mark.parametrize("call", ["scan", "leaders", "radar"])
 def test_a_wrong_broker_clock_is_named(market, call):
     """Every symbol failed by itself, and nothing told that the clock has to be corrected."""
     here = market()

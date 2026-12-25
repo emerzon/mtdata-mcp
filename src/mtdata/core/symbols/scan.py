@@ -446,7 +446,7 @@ def _warn_about_missing_bars(out: Dict[str, Any], rows: Iterable[Mapping[str, An
         _warn(
             out, "newest_bars_missing",
             f"MetaTrader has not loaded the newest bars of {len(names)} symbol(s) yet: {', '.join(names[:_MOST_NAMES])}. "
-            "They rank last. Try again in a few seconds.",
+            "Their changes are those of older bars. Try again in a few seconds.",
         )
 
 

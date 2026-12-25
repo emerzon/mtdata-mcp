@@ -81,9 +81,11 @@ mtdata-cli market_scan --preset gap-up --json
 mtdata-cli market_radar --symbols EURUSD,GBPUSD,XAUUSD --timeframe H1 --json
 ```
 
-`symbols_top_markets` ranks. `market_scan` also **filters** (spread caps, RSI
-bands, and similar). Both rank by the size of `price_change_pct` unless you choose
-another ranking. The rows show these changes:
+`market_radar` shows the symbols that you name, in your order. Without `--symbols`
+it takes the well-known pairs that your broker has. `symbols_top_markets` ranks.
+`market_scan` also **filters** (spread caps, RSI bands, and similar). Both rank by
+the size of `price_change_pct` unless you choose another ranking. The rows show
+these changes:
 
 | Field | Meaning |
 |-------|---------|

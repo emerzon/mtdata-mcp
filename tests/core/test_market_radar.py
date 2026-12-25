@@ -459,7 +459,7 @@ def test_market_radar_seeds_from_top_markets_when_majors_missing() -> None:
     def caller(name: str, kwargs: Dict[str, Any]) -> Any:
         calls.append(name)
         if name == "scan" and "EURUSD" in str(kwargs.get("symbols")):
-            return {"success": True, "data": []}
+            return {"success": False, "error_code": "symbol_not_found", "details": {"missing_symbols": kwargs["symbols"].split(",")}}
         if name == "top_markets":
             return {"data": [{"symbol": "US500"}, {"symbol": "DE40"}]}
         return _scan_rows("US500", "DE40")
