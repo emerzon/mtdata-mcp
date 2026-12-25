@@ -253,7 +253,7 @@ PARAM_HINTS = {
     "minutes_back": "Look back this many minutes from end/now instead of using start.",
     "commission_bps_per_side": "Commission in basis points per fill, charged on entry and exit.",
     "robust_only": "Search only well-known candlestick patterns of two bars or more, such as engulfing.",
-    "whitelist": "Comma-separated pattern names to include.",
+    "whitelist": "Candlestick patterns to search, separated by commas, such as doji,hammer. Needs mode=candlestick.",
     "universe": "Symbol scan universe: visible (fast default) or all (includes hidden tradable symbols and may be slower).",
     "series_time": "Series timestamp format (string or epoch).",
     "include_series": "Include raw series in output.",

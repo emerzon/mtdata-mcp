@@ -185,7 +185,7 @@ shoulders would be.
 |-------|---------|
 | `end_date` | The last turning point. The pattern itself goes on until it breaks. |
 | `trigger_price` | The price that has to give way. Of a double top it is the low between the two tops. A close more than half an ATR beyond it completes the pattern. |
-| `support`, `resistance` | Channels, rectangles and single lines can break either way, so they have the prices of their lines instead, at the latest bar |
+| `support`, `resistance` | Channels, rectangles and single lines can break either way, so they have the prices of their lines instead: at the latest bar, or at the bar that broke them |
 | `distance_atr` | From the last close to the trigger or to the nearest line |
 | `target_price` | As far beyond the trigger as the pattern is high, or as the first move of a flag is long. Chart books call it the measured move. |
 | `invalidation_price` | Here the shape is void. That is half an ATR beyond the tops, the right shoulder, the turn of a rounding or the line on the other side. The handle of a cup may give back half of the cup. |
@@ -398,7 +398,8 @@ patterns[6]{name,status,end_date,age_bars,level_price,distance_atr}:
 | `end_date` | The bar that made the high or low. Nobody could know the level before two more bars had closed. |
 | `level_price`, `distance_atr` | The level, and how far it is from the last close |
 
-`--top-k` is the number of levels on each side of the price, and of recent breaks.
+`--top-k` is the number of levels on each side of the price, and of recent breaks. Highs and lows from before the last
+150 bars are not listed. If older ones matter to you, look further back, for example with `--lookback 1000`.
 
 **What to expect.** A fractal holds no better than any other price. We followed 168,920 levels
 on 13 markets from M5 to D1. Only the distance mattered, and a price at the same distance on the
