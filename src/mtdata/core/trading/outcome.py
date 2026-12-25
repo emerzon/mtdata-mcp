@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from typing import Any, Collection, Dict, List, Optional
 
 from ...utils.mt5 import broker_now, broker_now_epoch
-from ...utils.mt5_enums import trade_direction
+from ...utils.mt5_enums import deal_entry_action, trade_direction
 from ...utils.utils import _utc_epoch_seconds
 from . import validation
 
@@ -28,7 +28,7 @@ def order_numbers(mt5: Any, symbol: str) -> set[Optional[int]]:
 
 
 def look_up_order(
-    mt5: Any, request: Dict[str, Any], *, sent_at: float, order: Optional[int] = None,
+    mt5: Any, request: Dict[str, Any], *, sent_at: float, netting: bool, order: Optional[int] = None,
     known: Optional[Collection[Optional[int]]] = None, not_before: Optional[float] = None, once: bool = False,
     own_levels: Optional[Dict[str, float]] = None,
 ) -> tuple[Any, Optional[str]]:
@@ -36,7 +36,8 @@ def look_up_order(
 
     With the number of the order, or mtdata's own mark in the comment, the match is certain. Without a mark it has to be the
     only order that is not among the ``known`` ones from before, or was not placed before a time, and all that was asked for
-    has to agree. Another copy of the same program can use the same comment and magic number.
+    has to agree. Another copy of the same program can use the same comment and magic number. An order that closes a part of
+    a position even has to carry the comment of that. Only if the account is not ``netting``, its deal tells it apart.
 
     ``own_levels`` are the stop and target that the order asks for itself, if ``request`` has been made again later. It has
     those of the netting position of today then, which an order takes over if it adds to one, but not if it has opened it.
@@ -49,7 +50,7 @@ def look_up_order(
     for wait in _WAITS[:1] if once else _WAITS:
         if wait:
             _stdlib_time.sleep(wait)
-        found = _find(mt5, request, sent_at, order, known, not_before, own_levels) or found
+        found = _find(mt5, request, sent_at, netting, order, known, not_before, own_levels) or found
         if found is not None and found.retcode == mt5.TRADE_RETCODE_DONE:
             break  # As long as only a part is filled, the rest can follow in another deal.
     return found, how if found is not None else None
@@ -88,10 +89,11 @@ def _order_number(row: Any) -> Optional[int]:
 
 
 def _find(
-    mt5: Any, request: Dict[str, Any], sent_at: float, order: Optional[int], known: Optional[Collection[Optional[int]]],
-    not_before: Optional[float], own_levels: Optional[Dict[str, float]],
+    mt5: Any, request: Dict[str, Any], sent_at: float, netting: bool, order: Optional[int],
+    known: Optional[Collection[Optional[int]]], not_before: Optional[float], own_levels: Optional[Dict[str, float]],
 ) -> Any:
     side = "SELL" if request["type"] % 2 else "BUY"
+    not_its_own = () if netting else ("close", "close_by")  # On a hedging account, each order opens a position.
 
     def is_from_request(row: Any) -> bool:
         number = _order_number(row)
@@ -114,7 +116,9 @@ def _find(
         for row in from_request(mt5.orders_get(symbol=request["symbol"]) or ()):
             return _reply(mt5, request, order=row.ticket, volume=request["volume"])
     deals = from_request(
-        row for row in recent_deals(mt5, sent_at) if trade_direction(getattr(row, "type", None)) == side
+        row for row in recent_deals(mt5, sent_at)
+        if trade_direction(getattr(row, "type", None)) == side
+        and deal_entry_action(getattr(row, "entry", None)) not in not_its_own
     )
     volume = round(sum(validation._safe_float_attr(row, "volume") for row in deals), 8)
     if volume:

@@ -70,8 +70,8 @@ def find_order(
         return {}
     known = {name: plan.request[name] for name in ("comment", "magic")}
     found, _how = look_up_order(
-        mt5, plan.request, sent_at=since, known=None if plan.tagged else (), not_before=since - _CLOCK_ERROR_SECONDS, once=once,
-        own_levels=plan.levels,
+        mt5, plan.request, sent_at=since, netting=plan.netting, known=None if plan.tagged else (),
+        not_before=since - _CLOCK_ERROR_SECONDS, once=once, own_levels=plan.levels,
     )
     if found is None:
         return known
@@ -394,7 +394,7 @@ def _submit(
     queued = not plan.pending and validation._trade_execution_status(mt5, retcode) == "queued"
     if unclear or queued:
         number = validation._safe_int_ticket(_value(reply, "order"))
-        found, found_by = look_up_order(mt5, request, sent_at=sent_at, order=number, known=known)
+        found, found_by = look_up_order(mt5, request, sent_at=sent_at, netting=plan.netting, order=number, known=known)
         if found is not None:
             return _Sent(found, request, attempts, sent_at, found_by), None
     if unclear:

@@ -153,6 +153,15 @@ def test_another_order_of_a_grid_is_not_taken_for_the_lost_one(broker):
     )
 
 
+def test_a_close_of_a_part_is_not_taken_for_the_lost_order(broker):
+    """It carries the comment of its position. The answer was that the SELL order is filled, although it never arrived."""
+    ticket = broker.open(BUY, 0.3, comment="grid bot")
+    part = {"position": ticket, "type": SELL, "price": 1.1}  # Another program does so at the same moment.
+    broker.replies = [lambda request: broker.execute({**request, **part}) and None]
+    answer = place(order_type="SELL", require_stop_loss=False, comment="grid bot")
+    assert answer["error_code"] == "order_send_ambiguous" and broker.book == [("BUY", 0.2, 0.0, 0.0)]
+
+
 @pytest.mark.parametrize("comment", [None, "grid bot"])
 @pytest.mark.parametrize("filled", [False, True])
 def test_a_lost_stop_limit_order_is_found_although_its_trigger_was_reached(broker, comment, filled):

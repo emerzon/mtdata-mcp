@@ -185,6 +185,30 @@ def test_an_order_whose_program_was_killed_is_found_by_the_next_one(broker, monk
 
 
 BARE = {"require_stop_loss": False, "comment": "grid bot", "idempotency_key": "k"}
+SOLD = {**BARE, "order_type": "SELL"}
+
+
+def test_a_close_of_a_part_is_not_taken_for_the_lost_order(broker):
+    """It carries the comment of its position. The SELL order counted as filled then, with the ticket of the BUY position."""
+    ticket = broker.open(BUY, 0.3, comment="grid bot")
+    broker.replies = [LOST]
+    place(**SOLD)
+    close(ticket=ticket, volume=0.1)
+    assert broker.sent[-1]["comment"] == "grid bot"
+    assert repeated(broker, place, **SOLD)["error_code"] == "order_send_ambiguous"
+
+
+def test_closes_of_parts_do_not_hide_the_order(broker):
+    """There were two deals that fitted, so nobody knew which one it was."""
+    bought = broker.open(BUY, 0.3, comment="grid bot")
+    interrupt(broker)
+    with pytest.raises(KeyboardInterrupt):
+        place(**SOLD)
+    broker.on_send, sold = None, broker.positions[-1].ticket
+    close(ticket=bought, volume=0.1)
+    close(ticket=sold)  # Its position is gone, too, so only the deals can tell.
+    answer = repeated(broker, place, **SOLD)
+    assert (answer["success"], answer["ticket"]) == (True, sold) and "filled 0.1 lots" in answer["message"]
 
 
 @pytest.mark.parametrize("netting", [False, True])
