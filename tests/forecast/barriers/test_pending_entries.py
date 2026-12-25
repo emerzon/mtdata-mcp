@@ -24,7 +24,7 @@ def _search(**request):
 def test_an_order_that_never_fills_has_no_odds(market, tool):
     market(bars(np.full(200, 100.0)))
     result = tool(direction="short", entry=NO_FILL)
-    assert (result["status"], result["recommendation"]) == ("no_fills", "avoid")
+    assert result["status"] == "no_fills" and "not filled" in result.get("verdict", result.get("status_reason"))
     assert result["prob_expired"] == 1 and result["prob_fill"] == 0
     assert "prob_tp_first" not in result and "best" not in result and "unconditional" not in result
 
@@ -55,6 +55,51 @@ def test_an_order_rarely_fills_while_the_market_is_calm(market):
     assert fills[0] < 0.05 and fills[1] > 0.5
 
 
+@pytest.mark.parametrize("tool", [_pair, _search])
+@pytest.mark.parametrize("live, source", [(True, "live_quote"), (False, "last_quote")])
+@pytest.mark.parametrize("direction, kind, price", [("long", "buy_limit", 99.8), ("short", "sell_limit", 100.2)])
+def test_a_waiting_order_pays_the_present_spread(market, tool, live, source, direction, kind, price):
+    """Nobody named one, so it cost nothing, and a waiting order looked better than the same trade at the market."""
+    market(walk(), bid=99.95, ask=100.05, reference_usable_for_live=live)
+    order = {"type": kind, "price": price, "expiry_bars": 4}
+    settings = {"direction": direction, "params": {"seed": 1, "drift_mode": "zero"}}
+
+    free, given = (tool(entry={**order, "spread": spread}, **settings) for spread in (0.0, 0.1))
+    result = tool(entry=order, **settings)
+
+    ev = [answer.get("ev_pct", answer.get("ev_per_order")) for answer in (free, given, result)]
+    assert ev[0] > ev[1] == pytest.approx(ev[2])
+    assert result["prob_fill"] == given["prob_fill"]
+    assert result["entry"]["spread"] == pytest.approx(0.1)
+    assert result.get("spread_source", result.get("trading_costs", {}).get("spread_source")) == source
+    assert "reference_bid" not in result  # The order has its own price.
+
+
+@pytest.mark.parametrize("tool", [_pair, _search])
+@pytest.mark.parametrize("request_", [RESEARCH, {"entry": {"price": 100.0}}])
+def test_the_present_spread_is_no_spread_of_the_past_or_of_an_assumed_fill(market, tool, request_):
+    market(walk(), bid=99.95, ask=100.05)
+    order = {"type": "buy_limit", "price": 99.8, "expiry_bars": 4}
+
+    result = tool(**{"entry": order, **request_})
+
+    assert not result["entry"].get("spread")
+    assert result.get("spread_source", result.get("trading_costs", {}).get("spread_source")) == "missing"
+
+
+@pytest.mark.parametrize("tool, judged_by", [(_pair, "verdict and ev_pct"), (_search, "status_reason and best.ev")])
+@pytest.mark.parametrize("entry", [{"type": "buy_limit", "price": 99.8, "expiry_bars": 4}, {"price": 100.0, "spread": 0.1}])
+def test_an_order_that_waits_is_not_called_one_to_avoid(market, tool, judged_by, entry):
+    """It was called so every time, because no live price was used. Prompts take that for a ban."""
+    market(walk(growth=0.004), bid=99.95, ask=100.05)
+    result = tool(entry=entry, horizon=24, params={"drift_mode": "historical", "seed": 1})
+
+    assert "recommendation" not in result and "usable_for_live_trading" not in result
+    assert result["execution_blockers"] == []
+    assert result["note"] == f"There is no recommendation for an assumed or waiting entry. {judged_by} say what it is worth."
+    assert result.get("ev_pct", result.get("best", {}).get("ev")) > 0
+
+
 def test_an_assumed_price_replaces_the_market_and_brings_its_own_spread(market):
     market(walk(), bid=99, ask=99.1)
     entry = {"price": 45_950, "spread": 5}
@@ -63,7 +108,6 @@ def test_an_assumed_price_replaces_the_market_and_brings_its_own_spread(market):
     for result in (pair, grid):
         assert (result["reference_price"], result["simulation_reference_price"]) == (45_950, 45_955)
         assert result["reference_price_source"] == "hypothetical_entry"
-        assert result["recommendation"] == "avoid" and "live_reference_quote_not_used" in result["execution_blockers"]
     assert grid["trading_costs"]["cost_per_trade"] == pytest.approx(100 * 5 / 45_950)
     assert grid["trading_costs"]["spread_source"] == "entry"
     assert grid["best"]["tp_price"] < 45_950 < grid["best"]["sl_price"]
@@ -112,6 +156,8 @@ def test_a_spread_is_given_once(market):
     market(walk())
     result = _search(entry={"price": 100, "spread": 0.05}, params={"spread_bps": 5})
     assert "either in entry or as a cost" in result["error"]
+    waiting = _search(entry={"type": "buy_limit", "price": 99.8, "expiry_bars": 4}, params={"spread_bps": 5})
+    assert waiting["trading_costs"]["spread_source"] == "given" and "spread" not in waiting["entry"]
     assert "error" not in _search(entry={"price": 100, "spread": 0.05}, params={"commission_bps": 5})
 
 

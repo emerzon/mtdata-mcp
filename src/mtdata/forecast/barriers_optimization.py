@@ -439,7 +439,7 @@ def _check_request(
 ) -> Optional[BarrierEntry]:
     """Refuse settings that exclude each other before anything is loaded. Returns an order that waits, if any."""
     order = BarrierEntry.model_validate(entry) if entry else None
-    if order and order.spread and any(given.get(f"spread_{unit}") is not None for unit in ("bps", "pct", "pips")):
+    if order and order.spread and _names_the_spread(given):
         raise ValueError("Give the spread either in entry or as a cost, not both.")
     if settings.style == "preset" and settings.preset is None:
         raise ValueError("A preset is required when grid_style='preset'. Use one of: intraday, position, scalp, swing.")
@@ -457,6 +457,10 @@ def _check_request(
     if method == "ensemble" or robust or checks or compare or calibration_windows(given):
         raise ValueError("A pending order needs a single model without scenarios, windows or checks on past bars.")
     return order
+
+
+def _names_the_spread(given: Dict[str, Any]) -> bool:
+    return any(given.get(f"spread_{unit}") is not None for unit in ("bps", "pct", "pips"))
 
 
 def _compares(method: str, settings: SearchSettings, given: Dict[str, Any]) -> bool:
@@ -526,10 +530,12 @@ def forecast_barrier_optimize(  # noqa: C901
         compare = _compares(method_requested, chosen, given)
 
         market = load_market(
-            symbol, timeframe, direction, as_of=as_of, start=start, end=end, entry=entry, use_quote=chosen.use_live_price,
+            symbol, timeframe, direction, as_of=as_of, start=start, end=end, entry=entry,
+            use_quote=chosen.use_live_price and not (order and _names_the_spread(given)),
             bars=max(bars_to_load(timeframe), *windows, bars_to_compare(timeframe, horizon) if compare else 0),
         )
         warnings: List[str] = market.warnings
+        order = order and BarrierEntry.model_validate(market.entry)
         if mode == "ticks" and not market.tick_size:
             return {"error": "Tick size unavailable for this symbol; use mode=pct. ticks is the broker's trade tick, not a pip."}
         if mode == "pips" and not market.pip_size:
@@ -594,7 +600,7 @@ def forecast_barrier_optimize(  # noqa: C901
         if model.fills and not model.fills["paths_filled"]:
             return market.finish({
                 **heading, "status": "no_fills", "status_reason": "The order was not filled on any simulated path.",
-                "recommendation": "avoid", "entry": entry, "method": model.method, **entry_report(model.fills, None),
+                "entry": market.entry, "method": model.method, **entry_report(model.fills, None),
                 "warnings": warnings,
             })
 
@@ -682,7 +688,7 @@ def forecast_barrier_optimize(  # noqa: C901
         if chosen.optuna_pareto and optuna_report:
             answer["pareto_front"] = [_row(row) for _, row in scored.head(chosen.pareto_limit).iterrows()]
         if entry:
-            answer["entry"] = entry
+            answer["entry"] = market.entry
         if order:
             answer |= entry_report(model.fills, answer.get("best"))
             if best is not None:

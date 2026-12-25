@@ -372,6 +372,8 @@ class Market:
     live_wanted: bool
     tick_size: Optional[float]
     pip_size: Optional[float]
+    # An assumed fill or an order that waits. If nobody named a spread, a waiting order gets the present one.
+    entry: Optional[Dict[str, Any]] = None
 
     def last(self, bars: int) -> "Market":
         return replace(self, frame=self.frame.iloc[-bars:].reset_index(drop=True))
@@ -403,14 +405,19 @@ class Market:
         if self.quote and not self.quote.get("reference_usable_for_live"):
             blockers.append("reference_quote_not_live")
             warnings.append("The quote is not live. Check it with market_ticker and ask again before you trade.")
-        elif not self.quote:
+        elif not self.quote and not self.entry:
             blockers.append("live_reference_quote_not_used")
             if self.live_wanted:
                 warnings.append("There is no live quote, so levels are measured from the last close.")
-        if blockers and "recommendation" in answer:
+        if self.entry:
+            answer.pop("recommendation", None)
+            result = "verdict and ev_pct" if "ev_pct" in answer else "status_reason and best.ev" if "best" in answer else ""
+            if result:
+                answer["note"] = f"There is no recommendation for an assumed or waiting entry. {result} say what it is worth."
+        elif blockers and "recommendation" in answer:
             answer["recommendation"] = "avoid"
         answer |= {
-            "usable_for_live_trading": not blockers, "execution_blockers": blockers,
+            "usable_for_live_trading": None if self.entry else not blockers, "execution_blockers": blockers,
             "warnings": warnings or None, "price_precision": _symbol_price_precision(self.symbol),
         }
         return {key: value for key, value in answer.items() if value is not None}
@@ -430,22 +437,27 @@ def load_market(
     if len(frame) < 10:
         raise MissingPrices("Insufficient history for simulation")
     long = direction == "long"
-    live = use_quote and not (as_of or end or entry)
+    needs_spread = bool(entry and entry.get("expiry_bars") and entry.get("spread") is None)
+    live = use_quote and not (as_of or end) and (not entry or needs_spread)
     quote = _live_reference_time_context(symbol) if live else {}
-    price = quote.get("reference_ask" if long else "reference_bid")
+    price, closing = (quote.get(f"reference_{side}") for side in (("ask", "bid") if long else ("bid", "ask")))
+    if price and closing and (closing > price if long else closing < price):
+        closing = None  # an inverted quote has no spread
+    fresh = quote.get("reference_usable_for_live")
+    spread_source = "live_quote" if fresh else "last_quote"
     closes = frame["close"].astype(float)
     if entry:
+        if price and closing:
+            entry = {**entry, "spread": abs(price - closing)}
+        else:
+            spread_source = "entry"
         price, closing = assumed_quotes(entry, direction)
-        if not entry.get("spread"):
+        if entry.get("spread") is None:
             closing = None  # nobody said what the spread is
-        source, spread_source = "pending_entry" if entry.get("expiry_bars") else "hypothetical_entry", "entry"
+        # An order that waits has a price of its own, so the age of the quote does not matter.
+        quote, source = {}, "pending_entry" if entry.get("expiry_bars") else "hypothetical_entry"
     elif price:
-        closing = quote.get("reference_bid" if long else "reference_ask")
-        if closing and (closing > price if long else closing < price):
-            closing = None  # an inverted quote has no spread
-        fresh = quote.get("reference_usable_for_live")
         source = f"{'live' if fresh else 'last'}_tick_{'ask' if long else 'bid'}"
-        spread_source = "live_quote" if fresh else "last_quote"
     else:
         quote, closing, source, spread_source = {}, None, "close", "missing"
         price = float(closes.iloc[-1])
@@ -454,5 +466,5 @@ def load_market(
     usable = frame[np.isfinite(closes) & (closes > 0)].reset_index(drop=True)
     return Market(
         symbol, requested, timeframe, usable, quoted_costs(price, closing, spread_source), source, quote, live,
-        _get_tick_size(symbol), _get_pip_size(symbol),
+        _get_tick_size(symbol), _get_pip_size(symbol), entry,
     )

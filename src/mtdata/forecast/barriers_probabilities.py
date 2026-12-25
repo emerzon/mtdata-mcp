@@ -120,6 +120,7 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
             bars=max(bars_to_load(timeframe), *windows, bars_to_compare(timeframe, horizon) if compare else 0),
         )
         warnings: List[str] = market.warnings
+        order = order and BarrierEntry.model_validate(market.entry)
         entry_price, closing_price = market.costs.entry_price, market.costs.closing_price
         side_error = _wrong_side_error(entry_price, direction, tp_abs, sl_abs)
         if side_error:
@@ -167,8 +168,8 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
         heading = market.heading(horizon, direction)
         if model.fills and not model.fills["paths_filled"]:
             return market.finish({
-                **heading, "status": "no_fills", "recommendation": "avoid",
-                "verdict": "The order was not filled on any simulated path.", **prices, "entry": entry,
+                **heading, "status": "no_fills",
+                "verdict": "The order was not filled on any simulated path.", **prices, "entry": market.entry,
                 "method": method, **entry_report(model.fills, None), "warnings": warnings,
             })
         costs = market.costs
@@ -203,7 +204,8 @@ def forecast_barrier_hit_probabilities(  # noqa: C901
             "time_to_tp_bars": {"mean": float(mean_bar(outcome.tp_by_bar)[0]), "median": float(metrics["t_hit_tp_median"][0])},
             "time_to_sl_bars": {"mean": float(mean_bar(outcome.sl_by_bar)[0]), "median": float(metrics["t_hit_sl_median"][0])},
             "tp_hit_prob_by_t": outcome.tp_by_bar[0].tolist(), "sl_hit_prob_by_t": outcome.sl_by_bar[0].tolist(),
-            "entry": entry, **(entry_report(model.fills, odds) if order else {}),
+            **({"entry": market.entry, "spread_source": costs.spread_source} if entry else {}),
+            **(entry_report(model.fills, odds) if order else {}),
             "stability": window_stability(
                 history, params, lambda part: model_of(part).score(tp_price, sl_price, **costs.trade),
             ) if windows else None,

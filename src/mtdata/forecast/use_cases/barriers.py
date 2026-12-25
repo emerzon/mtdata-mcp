@@ -41,7 +41,7 @@ def run_forecast_barrier_prob(
     else:
         result = barrier_hit_probabilities_impl(
             **arguments, method=method, same_bar_policy=request.same_bar_policy, **request.barrier_kwargs(),
-            entry=request.entry.model_dump() if request.entry else None,
+            entry=request.entry.model_dump(exclude_unset=True) if request.entry else None,
         )
         unit = request.barrier.unit
     if result.get("error"):
@@ -81,7 +81,7 @@ def run_forecast_barrier_optimize(
             }
     result = barrier_optimize_impl(
         **_shared_arguments(request), method=request.method, mode=request.mode, objective=request.objective,
-        params=params, top_k=request.top_k, entry=request.entry.model_dump() if request.entry else None,
+        params=params, top_k=request.top_k, entry=request.entry.model_dump(exclude_unset=True) if request.entry else None,
         same_bar_policy=request.same_bar_policy, viable_only=request.viable_only, grid_style=request.grid_style,
         preset=request.preset, search_profile=request.search_profile, min_ev=request.min_ev,
         min_edge=request.min_edge, min_kelly=request.min_kelly,

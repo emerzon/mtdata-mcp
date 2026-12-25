@@ -19,10 +19,13 @@ _ORIGIN = (
     "method", "method_requested", "auto_reason", "calculation", "n_sims", "seed", "history_bars_used", "data_as_of",
     "warnings", "execution_blockers",
 )
-_FILLS = ("entry", "conditioning_note", "prob_fill", "prob_cancelled", "prob_expired", "median_fill_bars", "unconditional")
+_FILLS = (
+    "entry", "spread_source", "conditioning_note", "prob_fill", "prob_cancelled", "prob_expired", "median_fill_bars",
+    "unconditional",
+)
 _DISTANCES = ("tp_pct", "sl_pct", "tp_ticks", "sl_ticks", "tp_pips", "sl_pips")
 _SHORT_PAIR = (
-    *_QUESTION, "status", "recommendation", "verdict", "ev_pct", "ev_pct_se", "ev_without_trend_pct", "ev_basis", *_ODDS, "prob_se", "barrier_unit",
+    *_QUESTION, "status", "recommendation", "note", "verdict", "ev_pct", "ev_pct_se", "ev_without_trend_pct", "ev_basis", *_ODDS, "prob_se", "barrier_unit",
     *_DISTANCES, "tp_price", "sl_price", "reference_price", "reference_price_source", "trend", *_FILLS, "stability",
     "model_selection", *_ORIGIN,
 )
@@ -31,7 +34,7 @@ _SHORT_LEVEL = (
     "simulation_reference_price", "trend_pct_per_bar", "volatility_pct_per_bar", *_ORIGIN,
 )
 _SHORT_SEARCH = (
-    *_QUESTION, "status", "status_reason", "recommendation", "best", "distance_unit", "reference_price",
+    *_QUESTION, "status", "status_reason", "recommendation", "note", "best", "distance_unit", "reference_price",
     "reference_price_source", "trend", "trading_costs", *_FILLS, "ev_per_order", "checks", "stability", "boundary_analysis",
     "ensemble", "model_selection", "objective", "candidates_evaluated", "candidates_viable", "constraints_applied",
     "ranked_candidates", "pareto_front", *_ORIGIN,

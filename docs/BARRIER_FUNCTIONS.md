@@ -239,10 +239,14 @@ Pass `--entry '{"type":"hypothetical","price":45950,"spread":5}'` to either tool
 A waiting order needs `expiry_bars`, the bars until it is cancelled:
 
 ```bash
-mtdata-cli forecast_barrier_prob BTCUSD --direction short --entry '{"type":"sell_limit","price":45950,"expiry_bars":12,"spread":5}' --barrier 'unit=pct,take_profit=1,stop_loss=1.5' --horizon 8
+mtdata-cli forecast_barrier_prob BTCUSD --direction short --entry '{"type":"sell_limit","price":45950,"expiry_bars":12}' --barrier 'unit=pct,take_profit=1,stop_loss=1.5' --horizon 8
 ```
 
-Limits and stops for both sides work, and `invalidation_price` cancels the order at a level. The order fills at the first simulated close beyond its price, and `horizon` counts the bars after that. `prob_fill`, `prob_cancelled` and `prob_expired` add up to one. All odds and results only count orders that fill; `unconditional` contains the odds over all orders, and `ev_per_order` the average result of placing one. These answers are for research and never recommend a trade.
+It pays the spread of the present quote, unless you give another one in `entry`. `entry` and `spread_source` in the answer show which one was used.
+
+Limits and stops for both sides work, and `invalidation_price` cancels the order at a level. The order fills at the first simulated close beyond its price, and `horizon` counts the bars after that. `prob_fill`, `prob_cancelled` and `prob_expired` add up to one. All odds and results only count orders that fill; `unconditional` contains the odds over all orders, and `ev_per_order` the average result of placing one.
+
+These answers have no `recommendation`, because an assumed or waiting entry has no live price to judge. `verdict` and `ev_pct` say what the trade is worth, or `status_reason` and `best.ev` in a search.
 
 ### Does the answer depend on the stretch of history?
 
