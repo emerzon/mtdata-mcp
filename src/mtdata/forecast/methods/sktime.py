@@ -101,6 +101,22 @@ def _sktime_bounds(
     return paths[0], paths[1]
 
 
+def _suited_to(y: pd.Series, estimator: Any, params: Dict[str, Any], quantity: Any) -> Any:
+    """The estimator, or what can learn from this history in its place."""
+    if np.ptp(y) == 0:
+        from sktime.forecasting.naive import NaiveForecaster
+
+        return NaiveForecaster()  # AutoETS finds no model for a history without any move.
+    if quantity == "return" and type(estimator).__name__ == "NaiveForecaster":
+        if estimator.strategy == "last" and estimator.sp == 1:
+            raise ValueError("sktime's NaiveForecaster would repeat the last return for every bar. Use method naive.")
+    if getattr(estimator, "deseasonalize_model", None) == "multiplicative" and y.min() <= 0:
+        # A season that grows with the value made 2 to 4% smaller errors on volume, but it needs values above zero.
+        if "deseasonalize_model" not in {**params, **(params.get("estimator_params") or {})}:
+            estimator.set_params(deseasonalize_model="additive")
+    return estimator
+
+
 def _settings_used(estimator: Any, params: Dict[str, Any]) -> Dict[str, Any]:
     """The given settings, and the season that the estimator really has, or 0 for none."""
     internal_keys = {"exog_used", "exog_future"}
@@ -196,10 +212,7 @@ class SktimeMethod(ForecastMethod):
         chosen = str(params.get("estimator") or getattr(self, "CAPABILITY_SELECTOR_VALUE", None) or "")
         longest = LONGEST_FITTED_SEASON if chosen.rsplit(".", 1)[-1] in _FITS_EVERY_SEASON_BAR else None
         estimator = self._get_estimator(season_in_use(params, y.to_numpy(), seasonality, longest=longest), params)
-        if np.ptp(y) == 0:  # AutoETS finds no model for a history without any move.
-            from sktime.forecasting.naive import NaiveForecaster
-
-            estimator = NaiveForecaster()
+        estimator = _suited_to(y, estimator, params, kwargs.get("quantity"))
 
         X = exog if exog is not None else params.get('exog_used')
         if isinstance(X, np.ndarray):
@@ -405,6 +418,10 @@ class SktNaiveMethod(_SktimeAlias):
     @property
     def name(self) -> str:
         return "skt_naive"
+
+    @property
+    def supports_features(self) -> Dict[str, bool]:
+        return {**super().supports_features, "return": False}
 
 
 @ForecastRegistry.register("skt_autoets")

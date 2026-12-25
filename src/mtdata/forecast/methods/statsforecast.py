@@ -40,6 +40,9 @@ _ALWAYS_SEASONAL = frozenset({
 # What is left of a model without its season.
 _WITHOUT_SEASON = {"HoltWinters": "Holt", "MSTL": "AutoETS"}
 
+# What a price that stays where it is, or that drifts, means for its returns.
+_FOR_RETURNS = {"Naive": "ZeroModel", "RandomWalkWithDrift": "HistoricAverage"}
+
 UNSUPPORTED_STATSFORECAST_MODELS = {
     "nanmodel": "NaNModel is a diagnostic placeholder, not a forecasting model.",
     "sklearnmodel": "SklearnModel requires a Python estimator object; use the mlforecast library instead.",
@@ -253,6 +256,8 @@ class StatsForecastMethod(ForecastMethod):
         Y_df, X_df, _ = _create_training_dataframes(series.values, horizon, exog_used, exog_future_arr)
         clean_params = _coerce_params(p)
         model = self._get_model(self._season(series.values, seasonality, clean_params), clean_params)
+        if kwargs.get("quantity") == "return" and (meant := _FOR_RETURNS.get(type(model).__name__)):
+            model = _model_class(meant)()
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
