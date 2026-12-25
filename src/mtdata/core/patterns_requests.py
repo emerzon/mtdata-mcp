@@ -77,28 +77,16 @@ class PatternsDetectRequest(BaseModel):
     config: Optional[Dict[str, Any]] = None
     engine: Optional[str] = None
 
-    @field_validator("engine", mode="before")
+    @field_validator("engine")
     @classmethod
-    def _normalize_engine(cls, value: Any) -> Any:
-        if value is None:
-            return value
-        if not isinstance(value, str):
-            raise ValueError("engine must be a string")
-        normalized = value.strip()
-        if not normalized:
-            return None
-        allowed = {"native", "stock_pattern"}
-        tokens = [
-            part.strip().lower().replace("-", "_")
-            for part in normalized.replace(";", ",").split(",")
-            if part.strip()
-        ]
-        if not tokens:
-            return None
-        invalid = [token for token in tokens if token not in allowed]
-        if invalid:
-            raise ValueError(f"Invalid engine: {invalid[0]}")
-        return normalized
+    def _engine_names(cls, value: Optional[str]) -> Optional[str]:
+        parts = (value or "").replace(";", ",").split(",")
+        names = [part.strip().lower().replace("-", "_") for part in parts if part.strip()]
+        for name in names:
+            if name not in ("native", "stock_pattern"):
+                raise ValueError(f"Invalid engine: {name}. Use native, stock_pattern or both with a comma")
+        return ",".join(names) or None
+
     ensemble: bool = False
     include_series: bool = False
     series_time: Literal["string", "epoch"] = "string"

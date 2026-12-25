@@ -198,9 +198,8 @@ def test_rows_of_the_library_have_a_textbook_direction_and_no_score(monkeypatch)
         find_double_bottom=lambda *_: {"pattern": "DBOT", **span},
     )
     monkeypatch.setattr(patterns, "_load_stock_pattern_utils", lambda _: (library, None))
-    rows, error = patterns._run_classic_engine("stock_pattern", "EURUSD", frame, None, {})
+    rows = patterns._stock_pattern_rows("EURUSD", frame, None, {}, None)
 
-    assert error is None
     assert [(row["name"], row["direction"], row["status"]) for row in rows] == [
         ("Double Bottom", "bullish", "forming"), ("Descending Triangle", "bearish", "forming"),
     ]

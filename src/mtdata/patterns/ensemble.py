@@ -33,9 +33,9 @@ def classic_engine_config_error(config: Mapping[str, Any]) -> str | None:
         if isinstance(factors, str):
             factors = factors.replace(";", ",").split(",")
         if not isinstance(factors, (list, tuple)) or not factors or any(
-            isinstance(value, bool) or (coerce_finite_float(value) or 0.) <= 0 for value in factors
+            isinstance(value, bool) or not .3 <= (coerce_finite_float(value) or 0.) <= 3. for value in factors
         ):
-            return f"{key} must contain positive finite numbers."
+            return f"{key} must contain numbers from 0.3 to 3."
     for key in ("stock_bars_left", "stock_bars_right"):
         if key in config:
             try:

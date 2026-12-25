@@ -82,57 +82,6 @@ class TestTimestampToLabel:
         assert self._call("2024-01-01") is None
 
 
-# ── _parse_native_scale_factors ──────────────────────────────────────────
-
-class TestParseNativeScaleFactors:
-
-    def _call(self, config):
-        from mtdata.core.patterns_engines import _parse_native_scale_factors
-        return _parse_native_scale_factors(config)
-
-    def test_none_returns_defaults(self):
-        result = self._call(None)
-        assert 1.0 in result
-
-    def test_empty_dict(self):
-        result = self._call({})
-        assert 1.0 in result
-
-    def test_string_factors(self):
-        result = self._call({"native_scale_factors": "0.5, 1.0, 2.0"})
-        assert len(result) == 3
-        assert 1.0 in result
-
-    def test_list_factors(self):
-        result = self._call({"native_scale_factors": [0.5, 1.0, 1.5]})
-        assert len(result) == 3
-
-    def test_dedup(self):
-        result = self._call({"native_scale_factors": [1.0, 1.0, 1.0]})
-        assert result.count(1.0) == 1
-
-    def test_clamps_extremes(self):
-        result = self._call({"native_scale_factors": [0.1, 10.0]})
-        for v in result:
-            assert 0.3 <= v <= 3.0
-
-    def test_inserts_1_if_missing(self):
-        result = self._call({"native_scale_factors": [0.5, 2.0]})
-        assert any(round(v, 4) == 1.0 for v in result)
-
-    def test_filters_non_positive(self):
-        result = self._call({"native_scale_factors": [-1, 0, 1.0]})
-        assert all(v > 0 for v in result)
-
-    def test_native_scales_alias(self):
-        result = self._call({"native_scales": "0.8, 1.0, 1.2"})
-        assert len(result) == 3
-
-    def test_semicolon_separator(self):
-        result = self._call({"native_scale_factors": "0.8;1.0;1.5"})
-        assert len(result) == 3
-
-
 # ── overlap of two spans of bars ─────────────────────────────────────────
 
 

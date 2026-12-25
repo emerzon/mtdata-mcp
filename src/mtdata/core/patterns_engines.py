@@ -17,12 +17,7 @@ from ..utils.time import _format_time_minimal
 from .patterns_rows import Row, chart_rows
 from .patterns_settings import PatternsError
 
-ClassicEngineRunner = Callable[
-    [str, pd.DataFrame, ClassicDetectorConfig, Optional[Dict[str, Any]], Optional[float]],
-    Tuple[List[Dict[str, Any]], Optional[str]],
-]
-_CLASSIC_ENGINE_ORDER = ("native", "stock_pattern")
-_CLASSIC_ENGINE_REGISTRY: Dict[str, ClassicEngineRunner] = {}
+_SCALE_FACTORS = (0.8, 1.0, 1.25)
 _STOCK_PATTERN_CODE_TO_NAME = {
     "TRNG": "Triangle",
     "DTOP": "Double Top",
@@ -200,125 +195,27 @@ def _map_stock_pattern_name(row: Dict[str, Any]) -> str:
     return _STOCK_PATTERN_CODE_TO_NAME.get(code, code or "Unknown")
 
 
-def _normalize_engine_name(value: Any) -> str:
-    return str(value or "").strip().lower().replace("-", "_")
+def _scale_factors(options: Dict[str, Any]) -> List[float]:
+    """The factors of swing_atr that native_multiscale searches. 1 is always among them."""
+    factors = options.get("native_scale_factors", options.get("native_scales", _SCALE_FACTORS))
+    if isinstance(factors, str):
+        factors = factors.replace(";", ",").split(",")
+    return sorted({1.0, *map(float, factors)})
 
 
-def _parse_engine_list(value: Any) -> List[str]:
-    if value is None:
-        return []
-    if isinstance(value, str):
-        parts = [
-            part.strip() for part in value.replace(";", ",").split(",") if part.strip()
-        ]
-        return [_normalize_engine_name(part) for part in parts]
-    if isinstance(value, (list, tuple, set)):
-        return [_normalize_engine_name(part) for part in value if str(part).strip()]
-    return [_normalize_engine_name(value)]
-
-
-def _parse_native_scale_factors(config: Optional[Dict[str, Any]]) -> List[float]:
-    cfg_map = config if isinstance(config, dict) else {}
-    raw = cfg_map.get("native_scale_factors", cfg_map.get("native_scales"))
-    vals: List[float] = []
-    if isinstance(raw, str):
-        parts = [
-            part.strip() for part in raw.replace(";", ",").split(",") if part.strip()
-        ]
-        for part in parts:
-            try:
-                vals.append(float(part))
-            except Exception:
-                continue
-    elif isinstance(raw, (list, tuple, set)):
-        for item in raw:
-            try:
-                vals.append(float(item))
-            except Exception:
-                continue
-    if not vals:
-        vals = [0.8, 1.0, 1.25]
-    out: List[float] = []
-    seen = set()
-    for value in vals:
-        if not np.isfinite(value) or value <= 0:
-            continue
-        clamped = float(max(0.3, min(3.0, value)))
-        key = round(clamped, 4)
-        if key in seen:
-            continue
-        seen.add(key)
-        out.append(clamped)
-    if 1.0 not in [round(value, 4) for value in out]:
-        out.insert(0, 1.0)
-    return out
-
-
-def _register_classic_engine(name: str) -> Callable[[ClassicEngineRunner], ClassicEngineRunner]:
-    norm_name = _normalize_engine_name(name)
-
-    def _decorator(func: ClassicEngineRunner) -> ClassicEngineRunner:
-        _CLASSIC_ENGINE_REGISTRY[norm_name] = func
-        return func
-
-    return _decorator
-
-
-def _available_classic_engines() -> Tuple[str, ...]:
-    ordered = [name for name in _CLASSIC_ENGINE_ORDER if name in _CLASSIC_ENGINE_REGISTRY]
-    ordered.extend(name for name in _CLASSIC_ENGINE_REGISTRY.keys() if name not in ordered)
-    return tuple(ordered)
-
-
-def _select_classic_engines(engine: str, ensemble: bool) -> Tuple[List[str], List[str]]:
-    available = _available_classic_engines()
-    requested = _parse_engine_list(engine)
-    if not requested:
-        requested = ["native"]
-    if ensemble and requested == ["native"]:
-        requested = list(available)
-    if ensemble and "native" not in requested:
-        requested = ["native"] + requested
-    unique: List[str] = []
-    invalid: List[str] = []
-    for e in requested:
-        if e in unique:
-            continue
-        if e in available:
-            unique.append(e)
-        else:
-            invalid.append(e)
-    if not unique:
-        unique = ["native"]
-    return unique, invalid
-
-
-@_register_classic_engine("native")
-def _run_classic_engine_native(
-    symbol: str,
-    df: pd.DataFrame,
-    cfg: ClassicDetectorConfig,
-    config: Optional[Dict[str, Any]],
-    price: Optional[float] = None,
-) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+def _native_rows(
+    symbol: str, df: pd.DataFrame, cfg: ClassicDetectorConfig, options: Dict[str, Any], price: Optional[float]
+) -> List[Row]:
     """Chart patterns of our own detectors, with ``native_multiscale`` among swings of several sizes."""
-    options = config or {}
-    scales = [1.0]
-    if parse_bool_like(options.get("native_multiscale", False)) is True:
-        scales = _parse_native_scale_factors(config)
-    try:
-        found = {
-            f"{scale:g}": chart_rows(df, replace(cfg, swing_atr=cfg.swing_atr * scale), price)
-            for scale in scales
-        }
-    except ValueError as exc:
-        return [], str(exc)
-    if len(found) == 1:
-        return next(iter(found.values())), None
-    merged = merge_classic_ensemble(found)
+    if parse_bool_like(options.get("native_multiscale", False)) is not True:
+        return chart_rows(df, cfg, price)
+    merged = merge_classic_ensemble({
+        f"{scale:g}": chart_rows(df, replace(cfg, swing_atr=cfg.swing_atr * scale), price)
+        for scale in _scale_factors(options)
+    })
     for row in merged:
         row["native_scale_factors"] = [float(scale) for scale in row.pop("source_engines")]
-    return merged, None
+    return merged
 
 
 def _infer_stock_pattern_status(row: Dict[str, Any]) -> str:
@@ -331,34 +228,19 @@ def _infer_stock_pattern_status(row: Dict[str, Any]) -> str:
     return "detected"
 
 
-@_register_classic_engine("stock_pattern")
-def _run_classic_engine_stock_pattern(
-    symbol: str,
-    df: pd.DataFrame,
-    cfg: ClassicDetectorConfig,
-    config: Optional[Dict[str, Any]],
-    price: Optional[float] = None,
-) -> Tuple[List[Dict[str, Any]], Optional[str]]:
-    _ = cfg, price
-    sp_utils, load_err = _load_stock_pattern_utils(config)
+def _stock_pattern_rows(
+    symbol: str, df: pd.DataFrame, cfg: ClassicDetectorConfig, options: Dict[str, Any], price: Optional[float]
+) -> List[Row]:
+    """Chart patterns of the library stock-pattern. They have no prices, but ``details`` with what it says."""
+    sp_utils, load_err = _load_stock_pattern_utils(options)
     if load_err:
-        return [], load_err
-    if sp_utils is None:
-        return [], "stock-pattern module unavailable"
-
-    try:
-        sp_df = _build_stock_pattern_frame(df)
-    except Exception as ex:
-        return [], f"Failed preparing data for stock-pattern: {ex}"
-
-    if sp_df.empty:
-        return [], "No valid candles after stock-pattern dataframe normalization"
+        raise RuntimeError(load_err)
+    sp_df = _build_stock_pattern_frame(df)
     if len(sp_df) != len(df) or sp_df.index.hasnans or not sp_df.index.is_unique or not sp_df.index.is_monotonic_increasing:
-        return [], "Stock-pattern requires one ordered observation per candle."
+        raise ValueError("Stock-pattern requires one ordered observation per candle.")
 
-    cfg_map = config if isinstance(config, dict) else {}
-    bars_left = exact_integer(cfg_map.get("stock_bars_left", 6))
-    bars_right = exact_integer(cfg_map.get("stock_bars_right", 6))
+    bars_left = exact_integer(options.get("stock_bars_left", 6))
+    bars_right = exact_integer(options.get("stock_bars_right", 6))
 
     pivots_cache: Dict[str, pd.DataFrame] = {}
 
@@ -388,7 +270,7 @@ def _run_classic_engine_stock_pattern(
         if pivots.empty:
             continue
         try:
-            res = fn(symbol, sp_df, pivots, cfg_map)
+            res = fn(symbol, sp_df, pivots, options)
         except Exception:
             continue
         if not isinstance(res, dict):
@@ -428,22 +310,11 @@ def _run_classic_engine_stock_pattern(
                 "hidden": status == "completed",
             }
         )
-    return out_list, None
+    return out_list
 
 
-def _run_classic_engine(
-    engine: str,
-    symbol: str,
-    df: pd.DataFrame,
-    cfg: ClassicDetectorConfig,
-    config: Optional[Dict[str, Any]],
-    price: Optional[float] = None,
-) -> Tuple[List[Dict[str, Any]], Optional[str]]:
-    """Rows of one engine or why it has none. Distances run from the last close or a newer ``price``."""
-    runner = _CLASSIC_ENGINE_REGISTRY.get(_normalize_engine_name(engine))
-    if runner is None:
-        return [], f"Unsupported classic engine: {engine}"
-    return runner(symbol, df, cfg, config, price)
+# Every engine takes the symbol, its bars, the settings of our detectors, those of the engines, and the newest price
+_ENGINES: Dict[str, Callable[..., List[Row]]] = {"native": _native_rows, "stock_pattern": _stock_pattern_rows}
 
 
 def find_chart_patterns(
@@ -455,28 +326,26 @@ def find_chart_patterns(
     engine: Optional[str] = None,
     ensemble: bool = False,
 ) -> Tuple[List[Row], Row]:
-    """The rows of the chosen engines, one per shape, and what the answer says about the engines."""
-    engines, _ = _select_classic_engines(engine or "native", ensemble)
+    """The rows of the chosen engines, one per shape, and what the answer says about the engines. An ensemble has
+    ours and all others, or ours and those that ``engine`` names."""
+    names = engine.split(",") if engine else ["native"]
+    if ensemble:
+        names = ["native", *(_ENGINES if names == ["native"] else names)]
+    names = list(dict.fromkeys(names))
+    if names == ["native"]:
+        return _native_rows(symbol, df, cfg, options, price), {}
     found: Dict[str, List[Row]] = {}
     errors: Dict[str, str] = {}
-    for name in engines:
+    for name in names:
         try:
-            rows, error = _run_classic_engine(name, symbol, df, cfg, options, price)
+            found[name] = _ENGINES[name](symbol, df, cfg, options, price)
         except Exception as exc:
-            rows, error = [], str(exc) or type(exc).__name__
-        if error:
-            errors[name] = error
-        else:
-            found[name] = rows
-    if engines == ["native"]:
-        if errors:
-            raise ValueError(errors["native"])
-        return found["native"], {}
+            errors[name] = str(exc) or type(exc).__name__
     if not found:
-        problem = "; ".join(errors.values() if len(engines) == 1 else map(": ".join, errors.items()))
+        problem = "; ".join(errors.values() if len(names) == 1 else map(": ".join, errors.items()))
         raise PatternsError(problem, code="pattern_engines_failed")
-    if len(engines) == 1:
-        return found[engines[0]], {"engine": engines[0]}
+    if len(names) == 1:
+        return found[names[0]], {"engine": names[0]}
     facts: Row = {
         "engine": "ensemble",
         "engine_findings": [{"engine": name, "n_patterns": len(rows)} for name, rows in found.items()],

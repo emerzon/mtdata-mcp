@@ -48,7 +48,7 @@ Large modules use subdirectories for organization:
 | `tests/core/cli/` | The command line. `_program.py` runs the whole program in this process, from its entry point on, also with a batch from stdin | `test_cli_coverage.py` (6,006 lines) |
 | `tests/core/web_api/` | Routes of the Web API that call the real tools on a made-up broker (`_broker.py`) | made-up rows in `test_web_api_geometry.py` and others |
 | `tests/core/mcp_server/` | What an MCP client sends and gets. `_client.py` is a client in this process, connected to the server with all tools | |
-| `tests/patterns/coverage/` | 3 focused files on the pattern tool | `test_patterns_core_coverage.py` (2,461 lines) |
+| `tests/patterns/coverage/` | 2 focused files on the engine stock-pattern | `test_patterns_core_coverage.py` (2,461 lines) |
 | `tests/patterns/` | Pattern tests by detector; `_bars.py` draws bars through given turning points, `_market.py` is a terminal with a made-up market whose hours, holes and late bars the tests choose | `test_patterns_business_logic.py` (3,736 lines) |
 | `tests/trading/coverage/` | 5 focused trading test files | `test_trading_coverage.py` (2,837 lines) |
 | `tests/services/wait_event/` | Waits through the public tool on a made-up broker (`_broker.py`) behind the real adapter. Tests script its quotes (`tape`, `path`) and what happens to orders and positions (`order`, `fill`, `finish`, `position`, `close`). News can arrive late (`delay`), reads can fail (`fail`), and the PC clock can be wrong | `test_wait_event_use_cases.py` (2,744 lines) |

@@ -41,19 +41,35 @@ def _shape(start=0, end=2, status="forming", **fields):
 
 @pytest.fixture
 def search(monkeypatch):
-    """Search with both engines, whose results are given: rows, the text of an error, or an exception."""
+    """Search with engines whose rows are given, or the text of their error. One without either must not run."""
 
-    def _search(engine="native,stock_pattern", **results):
-        def run(name, *_args):
-            result = results[name]
-            if isinstance(result, Exception):
-                raise result
-            return ([], result) if isinstance(result, str) else (result, None)
+    def _search(engine="native,stock_pattern", ensemble=False, **results):
+        def answer(name):
+            if isinstance(results[name], str):
+                raise RuntimeError(results[name])
+            return results[name]
 
-        monkeypatch.setattr(patterns_engines, "_run_classic_engine", run)
-        return patterns_engines.find_chart_patterns("EURUSD", None, None, {}, engine=engine)
+        for name in ("native", "stock_pattern"):
+            monkeypatch.setitem(patterns_engines._ENGINES, name, lambda *_, name=name: answer(name))
+        monkeypatch.setattr(patterns_engines, "_native_rows", lambda *_: answer("native"))
+        return patterns_engines.find_chart_patterns("EURUSD", None, None, {}, engine=engine, ensemble=ensemble)
 
     return _search
+
+
+@pytest.mark.parametrize("engine, ensemble, ran", [
+    (None, False, "native"), (" Native ", False, "native"), ("stock-pattern", False, "stock_pattern"),
+    ("native; stock_pattern", False, "both"), (None, True, "both"), ("native", True, "both"),
+    ("stock_pattern", True, "both"), ("stock_pattern,native", True, "both"), (" , ", False, "native"),
+])
+def test_an_ensemble_or_a_list_runs_several_engines(search, engine, ensemble, ran):
+    request = PatternsDetectRequest(symbol="EURUSD", mode="classic", engine=engine, ensemble=ensemble)
+    results = {name: [_shape()] for name in ("native", "stock_pattern") if ran in (name, "both")}
+    rows, facts = search(engine=request.engine, ensemble=request.ensemble, **results)
+
+    assert len(rows) == 1
+    assert facts.get("engine", "native") == ("ensemble" if ran == "both" else ran)
+    assert "engine_errors" not in facts
 
 
 def test_every_engine_is_named_even_if_it_finds_nothing(search):
@@ -67,19 +83,19 @@ def test_every_engine_is_named_even_if_it_finds_nothing(search):
 
 
 def test_an_engine_that_fails_leaves_the_rows_of_the_other(search):
-    rows, facts = search(native=[_shape()], stock_pattern=RuntimeError("offline"))
+    rows, facts = search(native=[_shape()], stock_pattern="offline")
 
     assert [row["source_engines"] for row in rows] == [["native"]]
     assert facts["partial_failure"] is True and facts["engine_errors"] == {"stock_pattern": "offline"}
     with pytest.raises(PatternsError, match="native: too few bars; stock_pattern: offline") as failed:
-        search(native="too few bars", stock_pattern=RuntimeError("offline"))
+        search(native="too few bars", stock_pattern="offline")
     assert failed.value.payload["error_code"] == "pattern_engines_failed"
 
 
 def test_our_own_engine_alone_needs_no_mention(search):
     assert search(engine=None, native=[]) == ([], {})
     assert search(engine="stock_pattern", stock_pattern=[]) == ([], {"engine": "stock_pattern"})
-    with pytest.raises(ValueError, match="^too few bars$"):
+    with pytest.raises(RuntimeError, match="^too few bars$"):
         search(engine=None, native="too few bars")
 
 
@@ -91,13 +107,16 @@ def test_a_library_that_is_missing_is_an_error_with_its_address(ask, monkeypatch
     assert answer["error"] == "Install it from https://example.org"
 
 
-@pytest.mark.parametrize("engine, valid", [("native,stock_pattern", True), ("precise_patterns", False)])
-def test_engines_are_named_in_a_list(engine, valid):
-    if valid:
-        assert PatternsDetectRequest(symbol="EURUSD", mode="classic", engine=engine, ensemble=True).engine == engine
-    else:
-        with pytest.raises(ValueError, match="engine"):
-            PatternsDetectRequest(symbol="EURUSD", mode="classic", engine=engine)
+def test_an_engine_that_does_not_exist_is_refused():
+    with pytest.raises(ValueError, match="Invalid engine: precise_patterns. Use native, stock_pattern or both"):
+        PatternsDetectRequest(symbol="EURUSD", mode="classic", engine="native,precise-patterns")
+
+
+@pytest.mark.parametrize("options, factors", [
+    ({}, [0.8, 1.0, 1.25]), ({"native_scale_factors": "0.5; 2,1"}, [0.5, 1.0, 2.0]), ({"native_scales": [2, 2.0]}, [1.0, 2.0]),
+])
+def test_the_usual_swing_size_is_always_searched(options, factors):
+    assert patterns_engines._scale_factors(options) == factors
 
 
 # ── One row per shape ────────────────────────────────────────────────────
@@ -194,10 +213,9 @@ def test_stock_pattern_cannot_invent_a_span_from_unresolved_timestamps(monkeypat
         find_double_bottom=lambda *_: {"pattern": "DBOT", "start": third, "end": first},
     )
     monkeypatch.setattr(patterns_engines, "_load_stock_pattern_utils", lambda _: (engine, None))
-    rows, error = patterns_engines._run_classic_engine_stock_pattern("TEST", frame, None, {})
-    assert not error
+    rows = patterns_engines._stock_pattern_rows("TEST", frame, None, {}, None)
     assert [(r["start_index"], r["end_index"]) for r in rows] == [(0, 1)]
     assert rows[0]["start_date"].startswith("2026-01-01T05:00")
     frame.iloc[1, 0] = float("nan")
-    rows, error = patterns_engines._run_classic_engine_stock_pattern("TEST", frame, None, {})
-    assert not rows and error
+    with pytest.raises(ValueError, match="one ordered observation per candle"):
+        patterns_engines._stock_pattern_rows("TEST", frame, None, {}, None)
