@@ -84,6 +84,15 @@ def test_a_hidden_symbol_waits_for_its_first_quote(terminal):
     assert terminal.symbols["EURUSD"].visible is False
 
 
+def test_who_does_not_wait_learns_that_a_hidden_symbol_needs_another_look(terminal):
+    """Its quote comes a moment later. So its old bars passed for the newest ones, and no scan came back for others."""
+    terminal.symbols["EURUSD"].visible = False
+    frame = fetch_history_frame("EURUSD", "H1", 50, retry=False)
+    assert (_last(frame), frame.attrs["newest_bars_missing"], frame.attrs["warnings"]) == ("2026-12-16T05:00Z", "few", [])
+    terminal.wait(0.3)
+    assert _last(fetch_history_frame("EURUSD", "H1", 50, retry=False)) == "2026-12-16T14:00Z"
+
+
 def test_one_bar_is_enough_to_see_that_more_have_arrived(terminal):
     fetch_history_frame("EURUSD", "H1", 700)
     first, *polls, again = terminal.reads

@@ -776,6 +776,8 @@ def _fetch_rates_with_warmup(  # noqa: C901
 
     if retry and not nothing_known:
         _WAITED_IN_VAIN[symbol, timeframe] = newest, newer_quote
+    if nothing_known and len(rates) and diagnostics is not None:
+        diagnostics["newest_bars_missing"] = "few"
     many_are_missing = newer_quote is not None and _many_bars_are_missing(newer_quote, newest, timeframe)
     if newer_quote is not None:
         late = _late_bars_text(symbol, timeframe, newer_quote, newest)
@@ -1606,7 +1608,8 @@ def fetch_history_frame(  # noqa: C901
 
     History-quality diagnostics and any cleanup warnings are attached to the
     returned frame's ``attrs`` without changing the DataFrame return contract. ``newest_bars_missing`` is "few" or
-    "many" if a quote is newer than the newest bar. A symbol that is quoted but rarely changes can lack a few.
+    "many" if a quote is newer than the newest bar. A symbol that is quoted but rarely changes can lack a few, and one
+    that was hidden and has no quote yet, too.
     If closed bars up to now were asked for, ``running_bar`` is the bar after them, unless the market is closed.
     """
     if timeframe not in TIMEFRAME_MAP:
