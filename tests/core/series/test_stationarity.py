@@ -43,6 +43,10 @@ def test_a_price_that_returns_to_its_mean_is_named_with_a_caution(pair):
     assert "Two in a hundred random walks look like this by chance" in answer["verdict"]
 
 
+def test_with_a_trend_the_verdict_speaks_of_the_trend(pair):
+    assert _ask(target="log_price", trend="ct")["verdict"].endswith("returns to a straight trend.")
+
+
 def test_tests_that_disagree_are_explained(pair):
     """The price falls for two weeks and then rises. ADF and PP call its changes stationary, KPSS does not."""
     turn = pd.Timestamp("2026-12-09", tz="America/New_York")

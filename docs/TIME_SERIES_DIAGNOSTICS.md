@@ -45,13 +45,13 @@ In the first hour, the US central bank announced its interest rate. The price ra
 - `fields` says what was unusual, and `score` how much: how many standard deviations of ordinary bars it lies from the
   middle. Bars from 3.5 on are listed. `--threshold 5` lists fewer.
 - `return_pct` is the move from the close before, `range_pct` the way from low to high.
-- `outliers_total` and `outliers_pct` count all such bars. 4 to 8% are normal, because markets have more large moves than a
-  bell curve.
+- `outliers_total` and `outliers_pct` count all such bars. Most markets have 2 to 10%, because large moves are more frequent
+  than in a bell curve.
 - `session_gap` marks the first bar after a night, a weekend or a holiday. Its move contains everything that happened in
   between. On daily charts, an ordinary weekend does not count as a gap.
 
-On charts below D1, a bar is compared with what is usual at its **time of day** (`time_of_day_adjusted`), learned from four
-weeks of bars. Otherwise, half of the list would be the busy hours of every morning in New York.
+On charts below D1, a bar is compared with what is usual at its **time of day** (`time_of_day_adjusted`), learned from at
+least four weeks of bars. Otherwise, half of the list would be the busy hours of every morning in New York.
 
 ### Deeper detail
 

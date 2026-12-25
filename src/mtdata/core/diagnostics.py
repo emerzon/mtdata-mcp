@@ -251,17 +251,18 @@ def _critical_values(values: Any) -> Dict[str, float]:
     }
 
 
-def _stationarity_verdict(target: str, conclusion: str) -> str:
+def _stationarity_verdict(target: str, conclusion: str, trend: str = "c") -> str:
     """Say what the result means for a price, or for its changes from bar to bar."""
     if conclusion == "inconclusive":
         return "No test gave a usable result. Use a longer lookback."
     # Shares of 2,751 random walks and of their steps, 500 bars each.
     if target in {"close", "log_price"}:
+        level = "straight trend" if trend == "ct" else "mean"
         return {
-            "non_stationary": "The price behaves like a random walk. Nothing here says that it returns to a mean.",
-            "mixed": "The tests disagree, so this window does not tell whether the price returns to a mean. One in twelve "
-                     "random walks looks like this.",
-            "stationary": "In this window, the price kept returning to its mean. Two in a hundred random walks look like "
+            "non_stationary": f"The price behaves like a random walk. Nothing here says that it returns to a {level}.",
+            "mixed": f"The tests disagree, so this window does not tell whether the price returns to a {level}. One in "
+                     "twelve random walks looks like this.",
+            "stationary": f"In this window, the price kept returning to a {level}. Two in a hundred random walks look like "
                           "this by chance, so test earlier windows before you rely on it.",
         }[conclusion]
     return {
@@ -434,7 +435,7 @@ def stationarity_test(
             "target": target,
             "significance": alpha,
             "conclusion": conclusion,
-            "verdict": _stationarity_verdict(target, conclusion),
+            "verdict": _stationarity_verdict(target, conclusion, trend),
             "stationary_votes": stationary_votes,
             "tests_completed": len(rows),
             "items": rows,
@@ -637,8 +638,8 @@ def outliers_detect(
 ) -> Dict[str, Any]:
     """Find bars that stand out by their move, their range from high to low, or their volume, the most extreme first.
 
-    Below D1, each bar counts by what is usual at its time of day, learned from four weeks of bars. So the list does not
-    just repeat the busy hours. With the default threshold, a few percent of the bars stand out.
+    Below D1, each bar counts by what is usual at its time of day, learned from at least four weeks of bars. So the list
+    does not just repeat the busy hours. With the default threshold, a few percent of the bars stand out.
     """
 
     def _run() -> Dict[str, Any]:
