@@ -1,4 +1,4 @@
-"""Trading position resolution and read-only views."""
+"""Read-only views of open positions, pending orders and the trade history."""
 
 from __future__ import annotations
 

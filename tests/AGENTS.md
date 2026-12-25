@@ -50,7 +50,7 @@ Large modules use subdirectories for organization:
 | `tests/core/mcp_server/` | What an MCP client sends and gets. `_client.py` is a client in this process, connected to the server with all tools | |
 | `tests/patterns/coverage/` | 5 focused files on the pattern tool | `test_patterns_core_coverage.py` (2,461 lines) |
 | `tests/patterns/` | Pattern tests by detector; `_bars.py` draws bars through given turning points | `test_patterns_business_logic.py` (3,736 lines) |
-| `tests/trading/coverage/` | 6 focused trading test files | `test_trading_coverage.py` (2,837 lines) |
+| `tests/trading/coverage/` | 5 focused trading test files | `test_trading_coverage.py` (2,837 lines) |
 | `tests/services/wait_event/` | 4 focused wait event files | `test_wait_event_use_cases.py` (2,744 lines) |
 | `tests/services/finviz/` | Finviz tools on a stand-in site (`_site.py`) below the `finvizfinance` library, so that its parsers run too | `test_finviz_service_hardening.py` and parts of `test_finviz.py` |
 | `tests/services/news/` | Ranked news on made-up providers with a fixed clock (`_feed.py`), labelled headlines (`_labelled.py`) and built `news.dat` files (`_file.py`) | `test_unified_news_business_logic.py` and `test_news_observations.py` |
