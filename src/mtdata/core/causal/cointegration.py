@@ -264,6 +264,7 @@ def cointegration_test(request: CointegrationTestRequest) -> Dict[str, Any]:
     spread_zscore says how far the last spread is from its mean.
 
     A price that returns to a mean by itself is left out. For a pair, both directions are tested, and the p-value is
-    corrected for that and for the number of pairs. detail=full adds what is needed to calculate the spread.
+    corrected for that and for the number of pairs. relationship says whether the prices are cointegrated. detail=full
+    adds what is needed to calculate the spread.
     """
     return run_relation("cointegration_test", request, _analyse, needed=needed_bars(request))

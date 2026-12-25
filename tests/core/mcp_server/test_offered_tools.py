@@ -101,6 +101,8 @@ def test_every_tool_has_a_category():
     ("bid ask", "market_ticker"), ("open positions", "trade_get_open"), ("position size", "trade_risk_analyze"),
     ("wait for candle close", "wait_event"), ("trading hours", "market_status"), ("train model", "forecast_train"),
     ("earnings", "calendar"), ("vola", "forecast_volatility_estimate volatility_term_structure"),
+    ("correlated symbols", "correlation_matrix"), ("hedge", "correlation_matrix"),
+    ("which market moves first", "cross_correlation"), ("cointegrated pairs", "cointegration_test"),
 ])
 def test_plain_words_find_the_right_tool(question, tools):
     """The words had to occur in this order, so that two of three questions found nothing."""

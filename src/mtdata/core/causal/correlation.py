@@ -83,6 +83,9 @@ def correlation_matrix(request: CorrelationMatrixRequest) -> Dict[str, Any]:
     allows for changing volatility and for the number of pairs. Correlations change over time, and do not tell who moves
     first.
 
+    Whoever buys two strongly correlated symbols has made nearly the same bet twice, and opposite trades in them hedge
+    each other. With a negative correlation, it is the other way round.
+
     By default, the moves of the last 500 hourly bars are compared that all pairs share. Moves over nights and weekends
     count, because whoever holds a position through them bears their risk. detail=full adds the period of each pair and
     a matrix.
