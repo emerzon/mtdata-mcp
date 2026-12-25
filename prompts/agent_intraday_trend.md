@@ -147,7 +147,8 @@ rolling validation. Neither can create a setup.
 - Place targets before opposing H1/M15 structure. Net reward/risk after spread
   and slippage must be at least 1.50.
 - Use `forecast_volatility_estimate` to test holding-horizon and distance
-  realism. Use `forecast_barrier_prob` or `forecast_barrier_optimize` only after
+  realism: `expected_move` is the usual move over its horizon, in units of the
+  price. Use `forecast_barrier_prob` or `forecast_barrier_optimize` only after
   direction and invalidation are fixed. Require positive cost-adjusted EV,
   viable geometry, and a sensible no-hit probability.
 

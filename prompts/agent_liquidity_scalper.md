@@ -136,7 +136,8 @@ setup.
 - Place the target before the next opposing M5 zone. Net reward/risk after
   round-trip spread and slippage must be at least 1.50.
 - Use `forecast_volatility_estimate` to check that stop, target, and maximum
-  holding time are plausible. Volatility supplies distance, not direction.
+  holding time are plausible: `expected_move` is the usual move over its horizon,
+  in units of the price. Volatility supplies distance, not direction.
 - Use `forecast_barrier_prob` only when one fixed TP/SL pair remains ambiguous.
   Require positive cost-adjusted EV and account for no-hit probability.
 - If the geometry fails, do not move the entry or invent a wider target to make

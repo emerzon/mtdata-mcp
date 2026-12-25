@@ -130,8 +130,9 @@ Do not immediately fade the first break back toward the old range.
   The far boundary can be a secondary target only after the first target is
   realistic. Net reward/risk to the first executable target must be at least
   1.50.
-- Use `forecast_volatility_estimate` for distance and time realism. Use one
-  barrier probability call only after fixed geometry exists. A trend forecast
+- Use `forecast_volatility_estimate` for distance and time realism:
+  `expected_move` is the usual move over its horizon, in units of the price. Use
+  one barrier probability call only after fixed geometry exists. A trend forecast
   against the fade reduces or blocks risk; it does not get averaged away.
 
 ## Sizing and Execution
