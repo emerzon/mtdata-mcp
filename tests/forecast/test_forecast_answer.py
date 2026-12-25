@@ -30,7 +30,8 @@ ENGINE = {
 def _answer(monkeypatch=None, *, detail="compact", quantity="price", **changes):
     payload = {key: value for key, value in {**ENGINE, **changes}.items() if value is not None}
     request = ForecastGenerateRequest(
-        symbol="EURUSD", method="theta", horizon=len(payload.get("forecast_time", [1])), quantity=quantity, detail=detail,
+        symbol="EURUSD", method="theta", horizon=len(payload.get("forecast_time", [1])), detail=detail,
+        quantity="price" if quantity == "custom" else quantity,
     )
     return run_forecast_generate(
         request, forecast_impl=lambda **kwargs: {"method": kwargs["method"], "horizon": kwargs["horizon"], "quantity": quantity, **payload},
@@ -96,6 +97,26 @@ def test_the_summary_has_the_two_ends_instead_of_all_bars():
         "end_time": "2026-06-02T22:00Z", "end_value": 1.0502, "end_lower_price": 1.0485, "end_upper_price": 1.0519,
     }
     assert answer["forecast_vs_last_price"]["direction"] == "neutral"
+
+
+def test_the_summary_keeps_the_range_of_returns_and_custom_targets():
+    """It said ci_status: available, and no bounds."""
+    bounds = {"lower": [1600.0, 1650.0, 1700.0], "upper": [1800.0, 1900.0, 2000.0]}
+    no_price = dict.fromkeys(("forecast_price", "lower_price", "upper_price"))
+    custom = _answer(
+        detail="summary", quantity="custom", target={"mode": "custom", "base": "tick_volume"},
+        forecast_target=[1700.0, 1750.0, 1800.0], lower_target=bounds["lower"], upper_target=bounds["upper"], **bounds, **no_price,
+    )
+    assert custom["forecast_endpoints"] == {
+        "start_time": "2026-06-02T20:00Z", "start_value": 1700.0, "start_lower": 1600.0, "start_upper": 1800.0,
+        "end_time": "2026-06-02T22:00Z", "end_value": 1800.0, "end_lower": 1700.0, "end_upper": 2000.0,
+    }
+    returns = _answer(
+        detail="summary", quantity="return", forecast_return=[0.0, -0.001, 0.002],
+        lower_return=[-0.001, -0.002, -0.001], upper_return=[0.001, 0.0005, 0.004],
+    )["forecast_endpoints"]
+    assert (returns["end_return"], returns["end_lower_return"], returns["end_upper_return"]) == (0.002, -0.001, 0.004)
+    assert (returns["end_price"], returns["end_lower_price"], returns["end_upper_price"]) == (1.0502, 1.0485, 1.0519)
 
 
 @pytest.mark.parametrize("direction, prices, lower, upper, change", [

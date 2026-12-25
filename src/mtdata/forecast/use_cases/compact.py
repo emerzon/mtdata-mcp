@@ -656,16 +656,10 @@ def _short_forecast(answer: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
-def _forecast_endpoints(rows: Any) -> Dict[str, Any]:
+def _forecast_endpoints(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
     """First and last row of a forecast, for the summary."""
-    if not isinstance(rows, list) or not rows or not isinstance(rows[0], dict) or not isinstance(rows[-1], dict):
-        return {}
-    return {
-        f"{side}_{key}": row[key]
-        for side, row in (("start", rows[0]), ("end", rows[-1]))
-        for key in ("time", "value", "price", "return", "lower_price", "upper_price")
-        if row.get(key) not in (None, "")
-    }
+    ends = (("start", rows[0]), ("end", rows[-1]))
+    return {f"{side}_{key}": value for side, row in ends for key, value in row.items() if key != "bar_state"}
 
 
 def _apply_forecast_generate_detail(
@@ -729,9 +723,8 @@ def _apply_forecast_generate_detail(
         return {**answer, "detail": detail}
     answer = _short_forecast(answer)
     if detail == "summary":
-        if endpoints := _forecast_endpoints(answer.get("forecast")):
-            del answer["forecast"]
-            answer["forecast_endpoints"] = endpoints
+        if forecast_rows:
+            answer["forecast_endpoints"] = _forecast_endpoints(answer.pop("forecast"))
         return {**answer, "detail": detail}
     return answer
 
