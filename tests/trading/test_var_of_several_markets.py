@@ -2,7 +2,9 @@
 
 import pytest
 
+import mtdata.core.analytics  # noqa: F401  # Registers portfolio_risk_decompose.
 from tests._terminal import DAY, utc
+from tests.core._terminal import json_answer
 from tests.trading._prices import (
     CODES,
     add_prices,
@@ -117,6 +119,40 @@ def test_a_market_that_trades_on_is_named_with_the_time_that_the_estimate_covers
     warning, = answer["warnings"]
     assert warning.startswith("BTCUSD also trades while others are closed.")
     assert "2026-12-18T22:00Z" in warning and "2026-12-20T23:00Z" in warning
+
+
+def _two_markets(broker, now="2026-12-19 12:00", last_quote="2026-12-18 21:59"):
+    """A pair and a coin, on a Saturday."""
+    broker.now = utc(now)
+    _hold(broker, "EURUSD", 10_000.0, 1.1, forex_hours)
+    broker.symbols["EURUSD"].last_quote = utc(last_quote)
+    _hold(broker, "BTCUSD", 0.1, 60_000.0, all_hours)
+
+
+def test_both_tools_value_a_closed_market_at_its_last_quote(broker):
+    """One tool refused every book on weekends. Its advice, allow_partial, left out the position with the coming gap."""
+    _two_markets(broker)
+    alone, split = (json_answer(name, timeframe="H1", lookback=700, **extra) for name, extra in (
+        ("trade_var_cvar_calculate", {}),
+        ("portfolio_risk_decompose", {"horizon_bars": [1], "confidence": [0.95]}),
+    ))
+    assert split["risk"][0]["var"] == pytest.approx(alone["summary"]["var"], rel=0.01)
+    assert {row["symbol"] for row in split["risk"][0]["component_cvar"]} == {"EURUSD", "BTCUSD"}
+    assert "partial_failure" not in split
+    said = [[warning["message"] for warning in answer["warnings"]] for answer in (alone, split)]
+    assert said[0] == said[1] and "The market is closed; the latest completed data is shown." in said[1]
+
+
+@pytest.mark.parametrize(("market", "ask"), [
+    pytest.param({}, 1.09, id="crossed"),
+    pytest.param({"now": "2026-12-18 15:20", "last_quote": "2026-12-18 08:00"}, 1.1001, id="old"),
+])
+def test_a_crossed_quote_and_an_old_one_of_an_open_market_are_still_refused(broker, market, ask):
+    _two_markets(broker, **market)
+    broker.quote(1.1, ask)
+    refused = json_answer("portfolio_risk_decompose", timeframe="H1", lookback=300)
+    assert refused["error_code"] == "portfolio_mark_unusable"
+    assert [failure["symbol"] for failure in refused["failures"]] == ["EURUSD"]
 
 
 def test_markets_that_are_never_open_together_need_daily_bars(broker):

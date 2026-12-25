@@ -247,7 +247,12 @@ not reported as zero.
 mtdata-cli portfolio_risk_decompose --horizon-bars 1,5 --confidence 0.95,0.99 --json
 ```
 
-The default fails closed if a material position cannot be priced safely. Use
+On weekends and outside the trading hours of a symbol, its positions are valued at the
+last quote before the close, as in `trade_var_cvar_calculate`, and the warning
+`market_closed` says so. The price gap at the next opening is part of the estimate.
+
+The default fails closed if a material position cannot be priced safely, for example
+with an old quote although the market is open. Use
 `--allow-partial true` only when an explicitly partial portfolio result is
 acceptable. Fail-closed coverage includes both live sensitivity pricing and
 the completed return history required by the scenario model, which a symbol
