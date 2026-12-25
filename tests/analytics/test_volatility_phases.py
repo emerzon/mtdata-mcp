@@ -77,9 +77,44 @@ def test_returns_of_zero_are_no_kind_of_their_own():
     assert phases.mixture(returns, 2).sizes.min() > 0.02 * returns.std()
 
 
-def test_clustering_says_if_there_are_too_few_windows():
-    with pytest.raises(ValueError, match="Only 1 windows of 20 bars have features, too few for 2 clusters"):
-        phases.clusters(np.random.default_rng(1).normal(size=20), 2, 20)
+def _coarse_market(seed):
+    """Phases of a price that moves in ticks, so that more than half of its returns are zero."""
+    sizes = np.concatenate([np.full(bars, size) for bars, size in [(200, 0.4), (100, 1.2)] * 4])
+    ticks = np.round(np.cumsum(np.random.default_rng(seed).normal(size=len(sizes)) * sizes))
+    return np.diff(np.log(1e5 + ticks))
+
+
+def test_one_of_two_starts_may_end_at_the_returns_of_zero():
+    """The fit with the zeros as a kind of their own has the higher likelihood. It threw the usable one away."""
+    returns = _coarse_market(0)
+    assert np.mean(returns == 0) > 0.5
+    assert phases.mixture(returns, 2).sizes == pytest.approx([0.7 * returns.std(), 1.6 * returns.std()], rel=0.2)
+
+
+def test_phases_are_not_called_mixed_if_the_mixture_cannot_be_fitted():
+    """It fitted the many returns of zero best, so the answer was that phases do not last."""
+    assert hidden(_coarse_market(1)).lasts is None
+
+
+def test_mixtures_need_no_k_means(monkeypatch):
+    """It can hang in a worker thread on Windows."""
+    monkeypatch.setattr("sklearn.cluster.KMeans.fit", lambda *_given, **_more: pytest.fail("used k-means"))
+    returns, _ = market()
+    assert len(phases.mixture(returns, 3).sizes) == 2
+    assert hidden(returns).lasts is True
+
+
+def test_the_last_returns_are_judged_together():
+    returns, state = market()
+    alone, together = phases.mixture(returns, 2), phases.mixture(returns, 2, 8)
+    assert np.mean(together.state == state) > 0.9 > np.mean(alone.state == state)
+    np.testing.assert_allclose(together.likely.sum(axis=1), 1)
+
+
+@pytest.mark.parametrize("bars", [12, 20])
+def test_clustering_says_if_there_are_too_few_windows(bars):
+    with pytest.raises(ValueError, match=f"Only {max(0, bars - 19)} windows of 20 bars have features, too few for 2 clusters"):
+        phases.clusters(np.random.default_rng(1).normal(size=bars), 2, 20)
 
 
 def test_a_new_phase_needs_some_bars():

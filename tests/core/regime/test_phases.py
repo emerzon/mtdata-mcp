@@ -1,7 +1,5 @@
 """Calm and volatile phases: hmm, gmm, ms_ar and clustering."""
 
-import re
-
 import numpy as np
 import pytest
 
@@ -105,8 +103,21 @@ def test_a_new_phase_is_announced_before_it_counts():
     answer = market.ask("hmm", lookback=660, min_regime_bars=8)
     assert answer["current_regime"]["label"] == "calm"
     assert answer["current_regime"]["volatile_probability"] > 0.95
-    assert re.search(r"The volatile state has been likelier for \d bars?\. It becomes the label after 8\.", warnings(answer))
+    text = "The newest bar looks volatile. The label changes after 8 bars in a row that do not look calm, so far"
+    assert text in warnings(answer)
     assert market.ask("hmm", lookback=660, min_regime_bars=1)["current_regime"]["label"] == "volatile"
+
+
+@pytest.mark.parametrize(("timeframe", "wait"), [("H1", 4), ("M5", 12)])
+def test_gmm_recognizes_volatile_phases(timeframe, wait):
+    """It waited for as many volatile bars in a row, which hardly ever come. So nearly every answer was calm."""
+    market = Market(steps(*PHASES, (60, 4e-3)), timeframe=timeframe, seed=3)
+    answer = market.ask("gmm", lookback=660, detail="full", include_series=True)
+    assert answer["params_used"]["min_regime_bars"] == wait
+    assert answer["current_regime"]["label"] == "volatile"
+    assert answer["current_regime"]["volatile_probability"] > 0.9
+    found = np.array(answer["series"]["state"]) == "volatile"
+    assert np.mean(found == (market.sizes == 4e-3)) > 0.9
 
 
 def test_one_more_bar_keeps_names_and_numbers():
@@ -123,6 +134,14 @@ def test_m1_bars_of_a_calm_pair_have_a_state():
     answer = market.ask("clustering", lookback=600)
     assert answer["current_regime"]["label"] == "volatile"
     assert answer["current_regime"]["volatility_pct"] < 0.01
+
+
+def test_clustering_needs_some_complete_windows():
+    """The error was "Item wrong length 660 instead of 0", which helps nobody."""
+    answer = switching((60, 1e-3)).ask("clustering", lookback=660, params={"window_size": 700})
+    assert (answer["error_code"], answer["error"]) == (
+        "insufficient_data", "clustering needs at least 720 bars; there are 661.",
+    )
 
 
 def test_bars_without_features_leave_the_present_unknown():

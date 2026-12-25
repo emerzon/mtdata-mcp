@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from typing import Any, NamedTuple, Optional
 
 import numpy as np
+import pandas as pd
+from scipy.special import softmax
 
 from ..forecast.monte_carlo import fit_gaussian_hmm_1d
 from .rolling_features import extract_rolling_features
@@ -88,25 +90,35 @@ def hidden_markov(returns: np.ndarray, most: int, inference: str, iterations: in
     likely, count = fit[f"{inference}_probabilities"], fit["fitted_n_states"]
     lasts = typical = None
     if count > 1:
-        # The same states without memory have count * (count - 1) numbers less to fit.
-        gain = 2 * (fit["log_likelihood"] - _mixture(returns, count).log_likelihood)
-        lasts = bool(gain > count * (count - 1) * math.log(len(returns)))
         typical = 1 / np.maximum(1 - np.diag(fit["trans"]), 1e-12)
+        memoryless = _mixture(returns, count)
+        if math.isfinite(memoryless.bic):
+            # The same states without memory have count * (count - 1) numbers less to fit.
+            gain = 2 * (fit["log_likelihood"] - memoryless.log_likelihood)
+            lasts = bool(gain > count * (count - 1) * math.log(len(returns)))
     return Phases(fit["sigma"], likely.argmax(axis=1), likely, typical, lasts)
 
 
-def mixture(returns: np.ndarray, most: int) -> Phases:
-    """Calm and volatile returns regardless of their order, up to ``most`` kinds. BIC decides how many there are."""
-    fits = [_mixture(returns, count) for count in range(1, most + 1)]
-    best = min(fits, key=lambda fit: fit.bic)
-    return Phases(best.sizes, best.likely.argmax(axis=1), best.likely)
+def mixture(returns: np.ndarray, most: int, together: int = 1) -> Phases:
+    """Calm and volatile returns regardless of their order, up to ``most`` kinds. BIC decides how many there are.
+
+    One return says little about its kind, because many moves are small in volatile times, too. So the last ``together``
+    returns are judged as one. A label that waited for as many volatile ones in a row was "calm" in 96 to 100% of the
+    stored M5 to H1 windows, and in a third of them the last 20 bars were more volatile than two thirds of the others.
+    """
+    best = min((_mixture(returns, count) for count in range(1, most + 1)), key=lambda fit: fit.bic)
+    usual = np.log(best.shares)
+    evidence = pd.DataFrame(np.log(np.maximum(best.likely, 1e-12)) - usual).rolling(together, min_periods=1).sum()
+    likely = softmax(evidence.to_numpy() + usual, axis=1)
+    return Phases(best.sizes, likely.argmax(axis=1), likely)
 
 
 class _Mixture(NamedTuple):
     sizes: np.ndarray
+    shares: np.ndarray
     likely: np.ndarray
     log_likelihood: float
-    bic: float
+    bic: float  # infinite if one kind holds only prices that did not change
 
 
 def _mixture(returns: np.ndarray, count: int) -> _Mixture:
@@ -115,25 +127,29 @@ def _mixture(returns: np.ndarray, count: int) -> _Mixture:
     scale = float(np.std(returns)) or 1.0
     values = (returns / scale).reshape(-1, 1)
     reach = 2.5 if count == 2 else 4.0
-    best = None
+    best = best_fit = None
     # The means as a start lead to poor fits, as for hidden Markov models. Many calm returns and few wild ones are usual.
+    # With a complete start, scikit-learn needs no k-means, which can hang in worker threads on Windows.
     for first in (0.5, 0.85) if count > 1 else (1.0,):
         shares = np.array([first, *np.full(count - 1, (1 - first) / max(1, count - 1))])
         model = GaussianMixture(
             count, covariance_type="diag", max_iter=500, tol=1e-6, reg_covar=1e-6, weights_init=shares / shares.sum(),
             means_init=np.full((count, 1), values.mean()),
-            precisions_init=1 / (values.var() or 1.0) / np.geomspace(1 / reach, reach, count).reshape(-1, 1) if count > 1 else None,
+            precisions_init=1 / (values.var() or 1.0) / np.geomspace(1 / reach, reach, count).reshape(-1, 1),
         )
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             model.fit(values)
-        if best is None or model.lower_bound_ > best.lower_bound_:
-            best = model
+        variances = model.covariances_
+        fit = (bool(variances.max() <= _WIDEST_RATIO**2 * variances.min()), model.lower_bound_)
+        if best is None or fit > best_fit:
+            best, best_fit = model, fit
     sizes = np.sqrt(best.covariances_.ravel())
     order = np.argsort(sizes)
-    bic = best.bic(values) if sizes.max() <= _WIDEST_RATIO * sizes.min() else math.inf
-    likelihood = float(best.score(values)) - math.log(scale)
-    return _Mixture(sizes[order] * scale, best.predict_proba(values)[:, order], len(returns) * likelihood, bic)
+    return _Mixture(
+        sizes[order] * scale, best.weights_[order], best.predict_proba(values)[:, order],
+        len(returns) * (float(best.score(values)) - math.log(scale)), best.bic(values) if best_fit[0] else math.inf,
+    )
 
 
 def switching_autoregression(returns: np.ndarray, count: int, order: int, inference: str, iterations: int) -> Phases:
@@ -166,11 +182,9 @@ def clusters(
     """Kinds of windows of the last bars, by nine features of the returns in them. The first windows are incomplete."""
     # On the scale of one-minute returns, the features take the variance of a calm window for zero.
     scale = float(np.std(returns)) or 1.0
-    table = extract_rolling_features(returns / scale, window_size=window)
-    usable = np.zeros(len(returns), dtype=bool)
-    if len(table):
-        usable = np.isfinite(table.to_numpy()).all(axis=1)
-    rows = table[usable].to_numpy()
+    table = extract_rolling_features(returns / scale, window_size=window).to_numpy()
+    usable = np.isfinite(table).all(axis=1)
+    rows = table[usable]
     if len(rows) < count:
         raise ValueError(f"Only {len(rows)} windows of {window} bars have features, too few for {count} clusters.")
     kinds = _cluster(rows, count, algorithm, affinity, components)

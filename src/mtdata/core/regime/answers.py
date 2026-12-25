@@ -115,18 +115,18 @@ def _garch(window: Window, settings: Settings) -> Answer:
     answer: Answer = {"current_regime": {"label": state.level.name, **_measures(state.level)}}
     if not state.converged:
         answer["warnings"] = [
-            "The GARCH fit stopped before it had settled, so this volatility is rough. A longer lookback may help."
+            "The GARCH fit stopped before it had settled, so this volatility is rough. More bars may help."
         ]
     answer["series"] = {"volatility_pct": [_percent(value) for value in state.path]}
     return answer
 
 
-def _find_phases(method: str, returns: np.ndarray, own: Settings) -> phases.Phases:
+def _find_phases(method: str, returns: np.ndarray, own: Settings, wait: int) -> phases.Phases:
     count = own["n_states"]
     if method == "hmm":
         return phases.hidden_markov(returns, count, own["inference"], own["maxiter"])
     if method == "gmm":
-        return phases.mixture(returns, count)
+        return phases.mixture(returns, count, wait)
     if method == "ms_ar":
         return phases.switching_autoregression(returns, count, own["order"], own["inference"], own["maxiter"])
     if own["algorithm"] == "spectral" and len(returns) > _MOST_RETURNS_FOR_SPECTRAL:
@@ -139,11 +139,11 @@ def _find_phases(method: str, returns: np.ndarray, own: Settings) -> phases.Phas
 
 
 def _phases(method: str, window: Window, settings: Settings, wait: int) -> Answer:
-    _need(window, _RETURNS_PER_STATE * settings["n_states"], method)
+    _need(window, _RETURNS_PER_STATE * settings["n_states"] + settings.get("window_size", 1) - 1, method)
     returns, warnings = window.analysed, []
-    found = _find_phases(method, returns, settings)
+    found = _find_phases(method, returns, settings, wait)
     if len(returns) <= _FEW_RETURNS:
-        warnings.append(f"{len(returns)} bars are few to find phases that last. A longer lookback shows them more often.")
+        warnings.append(f"{len(returns)} bars are few to find phases that last. With more bars, they are found more often.")
     if not found.settled:
         warnings.append("The fit stopped before it had settled, so these states are rough. A higher maxiter may help.")
     if len(found.sizes) == 1:
@@ -156,11 +156,12 @@ def _phases(method: str, window: Window, settings: Settings, wait: int) -> Answe
         # A phase that the window does not end is at least as long as the window.
         found = replace(found, typical_bars=np.minimum(found.typical_bars, len(returns)))
     labels = phases.names(len(found.sizes))
-    path, waiting_for, waited = phases.confirmed(found.state, wait)
+    # gmm has judged so many bars together already.
+    path, waiting_for, waited = phases.confirmed(found.state, 1 if method == "gmm" else wait)
     if waiting_for is not None:
         warnings.append(
-            f"The {labels[waiting_for]} state has been likelier for {waited} bar{'s' * (waited > 1)}. "
-            f"It becomes the label after {wait}."
+            f"The newest bar looks {labels[waiting_for]}. The label changes after {wait} bars in a row that do not look "
+            f"{labels[path[-1]]}, so far {waited}."
         )
     rows = [_stretch(window, first, last, labels[state]) for state, first, last in phases.spells(path)]
     present, total = int(path[-1]), len(rows)
