@@ -528,27 +528,6 @@ class TestConsolidatePayload:
         assert any(label.startswith("negative_") for label in labels)
         assert any(label.startswith("positive_") for label in labels)
 
-    def test_ensemble_compact_regime_info_hides_unobserved_states(self):
-        payload = {
-            "symbol": "EURUSD",
-            "timeframe": "H1",
-            "method": "ensemble",
-            "target": "return",
-            "success": True,
-            "times": ["T1", "T2"],
-            "state": [0, 0],
-            "state_probabilities": [[1.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
-            "regime_params": {
-                "mean_return": [-0.001, 0.0, 0.0],
-                "volatility": [0.0004, 0.0, 0.0],
-            },
-        }
-
-        result = _consolidate_payload(payload, "ensemble", "compact")
-
-        assert set(result["regime_info"].keys()) == {0}
-
-
 def test_bocpd_segment_context_labels_stationary_window_flat():
     """A long stationary-return window with small cumulative drift must be `flat`.
 

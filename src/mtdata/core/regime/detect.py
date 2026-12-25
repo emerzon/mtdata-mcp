@@ -6,17 +6,12 @@ import warnings
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
+from scipy.stats import kurtosis
 
 from ...utils.regime_heuristics import infer_market_regime
 from ...utils.time import _format_time_minimal
 from .. import features as _features_module
 from ..features import extract_rolling_features
-from .ensemble import (
-    _ENSEMBLE_STATE_METHODS,
-    _aggregate_precomputed_ensemble,
-    _ensemble_state_count_configuration,
-    _finite_raw_kurtosis,
-)
 from .methods.bocpd import (
     _auto_calibrate_bocpd_params,
     _bocpd_reliability_score,
@@ -76,24 +71,6 @@ def _rolling_prefix_std(values: np.ndarray, lookback: int) -> np.ndarray:
         - means**2
     )
     return np.sqrt(np.maximum(variances, 0.0))
-
-
-def _rolling_band_energy(bands: List[np.ndarray], window: int) -> np.ndarray:
-    """Compute leading-partial rolling mean-square energy for each band."""
-    if not bands:
-        return np.empty((0, 0), dtype=float)
-    n_bars = len(bands[0])
-    energy_matrix = np.zeros((n_bars, len(bands)), dtype=float)
-    window_ends = np.arange(1, n_bars + 1, dtype=int)
-    window_starts = np.maximum(0, window_ends - int(window))
-    window_lengths = window_ends - window_starts
-    for band_index, band in enumerate(bands):
-        squared = np.asarray(band, dtype=float) ** 2
-        cumulative = np.concatenate(([0.0], np.cumsum(squared)))
-        energy_matrix[:, band_index] = (
-            cumulative[window_ends] - cumulative[window_starts]
-        ) / window_lengths
-    return energy_matrix
 
 
 _PELT_DIRECTION_T_STAT_THRESHOLD = 1.96
@@ -269,38 +246,6 @@ def _feature_cluster_separation(
         cluster_center = np.mean(cluster, axis=0)
         within_ss += float(np.sum((cluster - cluster_center) ** 2))
     return float(np.clip(1.0 - (within_ss / total_ss), 0.0, 1.0))
-
-
-def _wavelet_detail_bands(
-    series: np.ndarray,
-    wavelet_name: str,
-    level: int,
-    *,
-    boundary_mode: str = "symmetric",
-    pywt_module: Any = None,
-) -> List[np.ndarray]:
-    """Reconstruct DWT detail bands without circular window coupling."""
-    if pywt_module is None:
-        import pywt as pywt_module
-
-    values = np.asarray(series, dtype=float).reshape(-1)
-    coeffs = pywt_module.wavedec(
-        values,
-        wavelet_name,
-        mode=boundary_mode,
-        level=level,
-    )
-    bands: List[np.ndarray] = []
-    for index in range(1, len(coeffs)):
-        isolated = [np.zeros_like(coefficient) for coefficient in coeffs]
-        isolated[index] = coeffs[index]
-        band = pywt_module.waverec(
-            isolated,
-            wavelet_name,
-            mode=boundary_mode,
-        )
-        bands.append(np.asarray(band[: values.size], dtype=float))
-    return bands
 
 
 # Bars required before BOCPD under-segmentation checks kick in. Below this
@@ -535,25 +480,15 @@ _REGIME_METHOD_RUNTIME_GUIDANCE: Dict[str, Dict[str, str]] = {
         "use_case": "GARCH conditional-volatility tier classification",
         "cost_notes": "optimization fit; convergence varies by symbol/history",
     },
-    "wavelet": {
-        "speed_tier": "medium",
-        "use_case": "multi-resolution energy regimes",
-        "cost_notes": "depends on PyWavelets and decomposition level",
-    },
     "ms_ar": {
         "speed_tier": "slow",
         "use_case": "Markov-switching autoregressive regimes",
         "cost_notes": "statsmodels maximum-likelihood fit can be long-running",
     },
-    "ensemble": {
-        "speed_tier": "slow",
-        "use_case": "consensus across selected regime methods",
-        "cost_notes": "runs multiple sub-methods",
-    },
     "all": {
         "speed_tier": "slow",
         "use_case": "cross-method comparison and diagnostics",
-        "cost_notes": "runs every method plus ensemble; use faster methods for low-latency checks",
+        "cost_notes": "runs every method; use one of the fast ones for quick checks",
     },
 }
 
@@ -1913,7 +1848,7 @@ def _detect_garch(  # noqa: C901
             vol_ratio = vol_p90 / vol_p10 if vol_p10 > 1e-9 else 1.0
 
             # Also calculate kurtosis of returns (fat tails indicator)
-            returns_kurt = _finite_raw_kurtosis(x)
+            returns_kurt = float(kurtosis(x, fisher=False))
 
             # Infer optimal states based on vol_ratio and kurtosis
             # High vol_ratio (10+) or high kurtosis (>6) suggests need for more states
@@ -2472,237 +2407,6 @@ def _detect_rule_based(  # noqa: C901
     return payload
 
 
-def _detect_wavelet(  # noqa: C901
-    *,
-    symbol: str,
-    timeframe: str,
-    target: str,
-    method: str,
-    x: np.ndarray,
-    t_fmt: List[Any],
-    p: Dict[str, Any],
-    lookback: int,
-    output: str,
-    include_series: bool,
-    max_regimes: int,
-    min_regime_bars_val: int,
-) -> Dict[str, Any]:
-    # Multi-resolution wavelet energy regime detection.
-    # Decomposes the series via DWT, computes rolling energy at each
-    # decomposition level, then clusters the energy feature vectors
-    # to identify regimes that differ in frequency content.
-    try:
-        import pywt as _pywt
-    except ImportError:
-        return {
-                "error": "PyWavelets required for wavelet regime detection. "
-                "Install: pip install PyWavelets"
-            }
-
-    wavelet_name = str(p.get("wavelet", "db4")).strip()
-    n_states_wv, n_states_error, n_states_source, state_count_warnings = (
-        _resolve_state_count_param(
-            p,
-            default=3,
-            method="wavelet",
-        )
-    )
-    if n_states_error is not None:
-        return {"error": n_states_error}
-    if n_states_wv is None:
-        n_states_wv = 3
-    energy_window, _ = _coerce_param(p, "energy_window", default=30, cast=int)
-
-    if n_states_wv < 2:
-        return {"error": "n_states must be >= 2 for wavelet method."}
-    if energy_window < 1:
-        return {"error": "params.energy_window must be a positive integer."}
-    if len(x) < energy_window + 10:
-        return {
-                "error": f"Insufficient data for wavelet regime detection "
-                f"(need {energy_window + 10}+ bars, got {len(x)})"
-            }
-
-    # Determine decomposition level
-    try:
-        w = _pywt.Wavelet(wavelet_name)
-    except Exception:
-        return {"error": f"Unknown wavelet: {wavelet_name}"}
-    max_level = _pywt.dwt_max_level(len(x), w.dec_len)
-    user_level = p.get("level")
-    if user_level is not None:
-        level = max(1, min(int(user_level), max_level))
-    else:
-        level = max(1, min(4, max_level))
-
-    # Symmetric extension avoids coupling the window head into its tail.
-    boundary_mode = "symmetric"
-    bands = _wavelet_detail_bands(
-        x,
-        wavelet_name,
-        level,
-        boundary_mode=boundary_mode,
-        pywt_module=_pywt,
-    )
-
-    if not bands:
-        return {"error": "Wavelet decomposition produced no detail bands."}
-
-    # Compute rolling energy (variance) for each band
-    n_bars = len(x)
-    n_bands = len(bands)
-    energy_matrix = _rolling_band_energy(bands, energy_window)
-
-    # Normalize energy rows to proportions (energy distribution across scales)
-    row_sums = energy_matrix.sum(axis=1, keepdims=True)
-    row_sums = np.where(row_sums < 1e-16, 1.0, row_sums)
-    energy_props = energy_matrix / row_sums
-
-    # Cluster energy profiles into regimes using KMeans
-    # (sklearn is already available from clustering branch pattern)
-    try:
-        from sklearn.cluster import KMeans as _WvKMeans
-        from sklearn.preprocessing import StandardScaler as _WvScaler
-    except ImportError:
-        return {"error": "sklearn required for wavelet regime clustering."}
-
-    # Skip leading bars where energy window isn't fully populated
-    valid_start = min(energy_window, n_bars - 1)
-    E_valid = energy_props[valid_start:]
-    if len(E_valid) < n_states_wv:
-        return {
-                "error": f"Not enough valid bars ({len(E_valid)}) for "
-                f"{n_states_wv} wavelet regimes."
-            }
-
-    scaler = _WvScaler()
-    E_scaled = scaler.fit_transform(E_valid)
-
-    n_valid = E_scaled.shape[0]
-    idx = np.round(np.linspace(0, n_valid - 1, n_states_wv)).astype(int)
-    km = _WvKMeans(
-        n_clusters=n_states_wv,
-        random_state=42,
-        n_init=1,
-        init=E_scaled[idx],
-    )
-    labels = km.fit_predict(E_scaled)
-
-    # Build probability matrix from cluster distances
-    distances = km.transform(E_scaled)  # (n_valid, n_states_wv)
-    inv_dist = 1.0 / (distances + 1e-8)
-    probs_valid = inv_dist / inv_dist.sum(axis=1, keepdims=True)
-
-    # Smooth and canonicalize
-    labels, smoothing_meta = _confirm_state_changes_causally(
-        np.asarray(labels, dtype=int), min_regime_bars_val
-    )
-    labels, probs_valid, canon_meta = _canonicalize_fitted_states(
-        labels,
-        probs_valid,
-        x[valid_start:],
-    )
-    _relabel_smoothing(smoothing_meta, canon_meta)
-
-    # Map back to full length
-    full_states = np.full(n_bars, -1, dtype=int)
-    full_states[valid_start:] = labels
-    full_probs = np.zeros((n_bars, n_states_wv))
-    full_probs[valid_start:] = probs_valid
-
-    # Compute per-regime energy profiles for interpretability
-    regime_energy_profiles: Dict[str, Any] = {}
-    wavelet_regime_params: Dict[str, Any] = {
-        "mean_return": [],
-        "volatility": [],
-        "energy_profiles": regime_energy_profiles,
-        "n_bands": n_bands,
-        "band_labels": [f"D{i}" for i in range(1, n_bands + 1)],
-    }
-    x_valid = x[valid_start:]
-    mean_return, volatility = _observed_state_mean_vol(labels, x_valid)
-    wavelet_regime_params["mean_return"] = mean_return
-    wavelet_regime_params["volatility"] = volatility
-    for s in sorted({int(v) for v in np.unique(labels) if int(v) >= 0}):
-        mask = labels == s
-        profile = energy_props[valid_start:][mask].mean(axis=0)
-        regime_energy_profiles[str(s)] = {
-            f"band_{bi}_energy": round(float(v), 6)
-            for bi, v in enumerate(profile)
-        }
-
-    payload = {
-        "success": True,
-        "symbol": symbol,
-        "timeframe": timeframe,
-        "method": method,
-        "target": target,
-        "times": t_fmt,
-        "state": [int(s) for s in full_states.tolist()],
-        "state_probabilities": [
-            [float(v) for v in row] for row in full_probs.tolist()
-        ],
-        "regime_params": wavelet_regime_params,
-        "params_used": {
-            "wavelet": wavelet_name,
-            "level": level,
-            "n_states": n_states_wv,
-            "state_count_param": n_states_source,
-            "energy_window": energy_window,
-            "energy_window_mode": "trailing",
-            "boundary_mode": boundary_mode,
-            "model_fit_scope": "full_window",
-            "min_regime_bars": int(min_regime_bars_val),
-            "smoothing_applied": smoothing_meta.get("smoothing_applied", False),
-        },
-    }
-    _append_warnings(payload, state_count_warnings)
-    _append_warnings(payload, _smoothing_warnings(method, smoothing_meta))
-    max_state_prob = np.max(probs_valid, axis=1) if probs_valid.size else np.array([])
-    payload["reliability"] = _common_reliability(
-        {
-            "confidence": round(float(np.mean(max_state_prob)), 4)
-            if max_state_prob.size
-            else 0.0,
-            "mean_state_probability": round(float(np.mean(max_state_prob)), 4)
-            if max_state_prob.size
-            else 0.0,
-        },
-        source="wavelet_cluster_distance",
-    )
-
-    if output in ("summary", "compact"):
-        n_summary = _summary_window_size(lookback, len(full_states))
-        st_tail = full_states[-n_summary:] if n_summary > 0 else full_states
-        st_tail_valid = st_tail[st_tail != -1]
-        unique, counts = np.unique(st_tail_valid, return_counts=True)
-        shares = {
-            int(k): float(c) / float(len(st_tail_valid) or 1)
-            for k, c in zip(unique, counts)
-        }
-        summary = {
-            "lookback": int(n_summary),
-            "last_state": int(full_states[-1]) if len(full_states) else None,
-            "state_shares": shares,
-        }
-        payload = _apply_state_output_mode(
-            payload,
-            output=output,
-            lookback=lookback,
-            summary=summary,
-        )
-        if output == "summary":
-            return payload
-
-    return _consolidate_payload(
-            payload,
-            method,
-            output,
-            include_series=include_series,
-            max_regimes=max_regimes,
-        )
-
-
 def _run_regime_method(
     *,
     method: str,
@@ -2822,21 +2526,6 @@ def _run_regime_method(
             max_regimes=max_regimes,
             min_regime_bars_val=min_regime_bars_val,
         )
-    if method == "wavelet":
-        return _detect_wavelet(
-            symbol=symbol,
-            timeframe=timeframe,
-            target=target,
-            method=method,
-            x=x,
-            t_fmt=t_fmt,
-            p=p,
-            lookback=lookback,
-            output=output,
-            include_series=include_series,
-            max_regimes=max_regimes,
-            min_regime_bars_val=min_regime_bars_val,
-        )
     if method == "rule_based":
         config = rule_based_config or {
             "efficiency_threshold": 0.35,
@@ -2857,149 +2546,6 @@ def _run_regime_method(
             global_warnings=global_warnings if global_warnings is not None else [],
         )
     return {"error": f"Unsupported regime method: {method}"}
-
-
-def _detect_ensemble(  # noqa: C901
-    *,
-    symbol: str,
-    timeframe: str,
-    target: str,
-    method: str,
-    x: np.ndarray,
-    t_fmt: List[Any],
-    p: Dict[str, Any],
-    lookback: int,
-    output: str,
-    include_series: bool,
-    max_regimes: int,
-    min_regime_bars_val: int,
-    threshold: Optional[float],
-    fetch_limit: Optional[int],
-    denoise: Any,
-    min_regime_bars: Optional[int],
-) -> Dict[str, Any]:
-    from .api import (
-        _normalize_regime_method_name,
-        _regime_params_for_method,
-    )
-
-    # Consensus regime detection: run multiple fast methods and
-    # aggregate their state_probabilities via soft or hard voting.
-    default_sub = ["hmm", "clustering", "wavelet"]
-    sub_methods_raw = p.get("methods", default_sub)
-    if isinstance(sub_methods_raw, str):
-        sub_methods_raw = [m.strip() for m in sub_methods_raw.split(",")]
-    sub_methods: List[str] = []
-    unsupported_methods: List[str] = []
-    for candidate in sub_methods_raw:
-        normalized = _normalize_regime_method_name(candidate)
-        if normalized not in _ENSEMBLE_STATE_METHODS:
-            if normalized not in unsupported_methods:
-                unsupported_methods.append(normalized)
-            continue
-        if normalized not in sub_methods:
-            sub_methods.append(normalized)
-    if unsupported_methods:
-        return {
-                "error": (
-                    "Ensemble methods must be return-canonicalized state "
-                    "classifiers. Supported methods: clustering, gmm, hmm, "
-                    "ms_ar, wavelet. Unsupported: "
-                    + ", ".join(unsupported_methods)
-                    + "."
-                ),
-                "error_code": "invalid_ensemble_methods",
-            }
-    if not sub_methods:
-        return {"error": "No valid sub-methods for ensemble."}
-
-    voting_input = p.get("voting", "soft")
-    if not isinstance(voting_input, str) or not voting_input.strip():
-        return {
-                "error": "Ensemble voting must be one of: soft, hard.",
-                "error_code": "invalid_ensemble_voting",
-            }
-    voting = voting_input.strip().lower()
-    if voting not in {"soft", "hard"}:
-        return {
-                "error": (
-                    f"Unsupported ensemble voting mode '{voting_input}'. "
-                    "Expected one of: soft, hard."
-                ),
-                "error_code": "invalid_ensemble_voting",
-            }
-
-    (
-        n_states_ens,
-        n_states_source,
-        ens_auto_n_states,
-        ens_auto_metrics,
-        state_count_warnings,
-        state_count_error,
-    ) = _ensemble_state_count_configuration(p, x)
-    if state_count_error:
-        return {"error": state_count_error}
-
-    # Run each sub-method with include_series so we get raw state data
-    sub_results: List[Dict[str, Any]] = []
-    sub_errors: List[str] = []
-    for sm in sub_methods:
-        sub_params = _regime_params_for_method(p, sm)
-        sub_params.pop("methods", None)
-        sub_params.pop("voting", None)
-        sub_params.setdefault("n_states", n_states_ens)
-        try:
-            sr = _run_regime_method(
-                method=sm,
-                symbol=symbol,
-                timeframe=timeframe,
-                target=target,
-                x=x,
-                t_fmt=t_fmt,
-                p=sub_params,
-                lookback=lookback,
-                output="full",
-                include_series=True,
-                max_regimes=max_regimes,
-                min_regime_bars_val=min_regime_bars_val,
-                threshold=threshold,
-                min_regime_bars=min_regime_bars,
-            )
-        except Exception as exc:
-            sub_errors.append(f"{sm}: {exc}")
-            continue
-        if isinstance(sr, dict) and sr.get("error"):
-            sub_errors.append(f"{sm}: {sr['error']}")
-            continue
-        sub_results.append({"method": sm, "result": sr})
-
-    if not sub_results:
-        return {
-                "error": f"All ensemble sub-methods failed: {'; '.join(sub_errors)}"
-            }
-
-    return _aggregate_precomputed_ensemble(
-            symbol=symbol,
-            timeframe=timeframe,
-            target=target,
-            x=x,
-            t_fmt=t_fmt,
-            sub_results=sub_results,
-            sub_errors=sub_errors,
-            requested_methods=sub_methods,
-            voting=voting,
-            n_states_ens=n_states_ens,
-            n_states_source=n_states_source,
-            ens_auto_n_states=ens_auto_n_states,
-            ens_auto_metrics=ens_auto_metrics,
-            state_count_warnings=state_count_warnings,
-            min_regime_bars_val=min_regime_bars_val,
-            output=output,
-            lookback=lookback,
-            include_series=include_series,
-            max_regimes=max_regimes,
-            aggregation_source="fitted_submethods",
-        )
 
 
 def _detect_all(  # noqa: C901
@@ -3041,14 +2587,12 @@ def _detect_all(  # noqa: C901
         "ms_ar",
         "clustering",
         "garch",
-        "wavelet",
         "rule_based",
     ]
     results_by_method: Dict[str, Any] = {}
     all_errors: List[str] = []
     method_durations_ms: Dict[str, float] = {}
     method_errors: Dict[str, str] = {}
-    ensemble_sub_results: List[Dict[str, Any]] = []
 
     for m in all_methods:
         method_started_at = time.perf_counter()
@@ -3059,7 +2603,6 @@ def _detect_all(  # noqa: C901
             if m in ("hmm", "ms_ar", "clustering"):
                 sub_params.setdefault("n_states", 2)
             # GARCH: if n_states not explicitly set, leave it out for auto-detection
-            ensemble_eligible = m in _ENSEMBLE_STATE_METHODS
             sr = _run_regime_method(
                 method=m,
                 symbol=symbol,
@@ -3069,10 +2612,9 @@ def _detect_all(  # noqa: C901
                 t_fmt=t_fmt,
                 p=sub_params,
                 lookback=lookback,
-                output="full" if ensemble_eligible else sub_detail,
-                include_series=(
-                    True if ensemble_eligible else include_series_for_subcalls
-                ),
+                # The comparison reads statistics that the short answers of these leave out.
+                output="full" if m in {"hmm", "gmm", "ms_ar", "clustering"} else sub_detail,
+                include_series=include_series_for_subcalls,
                 max_regimes=max_regimes,
                 min_regime_bars_val=min_regime_bars_val,
                 threshold=threshold,
@@ -3084,10 +2626,6 @@ def _detect_all(  # noqa: C901
                 global_warnings=global_warnings,
             )
             if isinstance(sr, dict) and not sr.get("error"):
-                if ensemble_eligible:
-                    ensemble_sub_results.append(
-                        {"method": m, "result": sr}
-                    )
                 # Strip redundant fields that are already at top level
                 # (symbol, timeframe, method, target, success)
                 cleaned_result = {
@@ -3102,8 +2640,6 @@ def _detect_all(  # noqa: C901
                         "success",
                     )
                 }
-                if not include_series_for_subcalls:
-                    cleaned_result.pop("series", None)
                 results_by_method[m] = cleaned_result
             else:
                 error_text = (
@@ -3141,124 +2677,26 @@ def _detect_all(  # noqa: C901
                 },
             }
 
-    # Aggregate the first-pass state series into the consensus view.
-    ensemble_health: Dict[str, Any] = {}
-    try:
-        ensemble_started_at = time.perf_counter()
-        requested_voters = [
-            method_name
-            for method_name in all_methods
-            if method_name in _ENSEMBLE_STATE_METHODS
-        ]
-        voting = str(p.get("voting", "soft") or "").strip().lower()
-        if voting not in {"soft", "hard"}:
-            raise ValueError(
-                "Ensemble voting must be one of: soft, hard."
-            )
-        (
-            n_states_ens,
-            n_states_source,
-            ens_auto_n_states,
-            ens_auto_metrics,
-            state_count_warnings,
-            state_count_error,
-        ) = _ensemble_state_count_configuration(p, x)
-        if state_count_error:
-            raise ValueError(state_count_error)
-        ensemble_errors = [
-            f"{method_name}: {method_errors[method_name]}"
-            for method_name in requested_voters
-            if method_name in method_errors
-        ]
-        ensemble_result = _aggregate_precomputed_ensemble(
-            symbol=symbol,
-            timeframe=timeframe,
-            target=target,
-            x=x,
-            t_fmt=t_fmt,
-            sub_results=ensemble_sub_results,
-            sub_errors=ensemble_errors,
-            requested_methods=requested_voters,
-            voting=voting,
-            n_states_ens=n_states_ens,
-            n_states_source=n_states_source,
-            ens_auto_n_states=ens_auto_n_states,
-            ens_auto_metrics=ens_auto_metrics,
-            state_count_warnings=state_count_warnings,
-            min_regime_bars_val=min_regime_bars_val,
-            output=sub_detail,
-            lookback=lookback,
-            include_series=include_series_for_subcalls,
-            max_regimes=max_regimes,
-            aggregation_source="reused_all_first_pass",
-        )
-        if isinstance(ensemble_result, dict) and not ensemble_result.get(
-            "error"
-        ):
-            ensemble_health = dict(
-                ensemble_result.get("ensemble_health") or {}
-            )
-            # Strip redundant fields
-            results_by_method["ensemble"] = {
-                k: v
-                for k, v in ensemble_result.items()
-                if k
-                not in ("symbol", "timeframe", "method", "target", "success")
-            }
-            method_durations_ms["ensemble"] = round(
-                (time.perf_counter() - ensemble_started_at) * 1000.0,
-                3,
-            )
-        else:
-            error_text = (
-                str(ensemble_result.get("error", "unknown error"))
-                if isinstance(ensemble_result, dict)
-                else "unknown error"
-            )
-            method_errors["ensemble"] = error_text
-            method_durations_ms["ensemble"] = round(
-                (time.perf_counter() - ensemble_started_at) * 1000.0,
-                3,
-            )
-    except Exception as exc:
-        method_errors["ensemble"] = str(exc)
-        method_durations_ms["ensemble"] = round(
-            (time.perf_counter() - ensemble_started_at) * 1000.0,
-            3,
-        )
-
-    attempted_components = [*all_methods, "ensemble"]
     succeeded_components = [
         method_name
-        for method_name in attempted_components
+        for method_name in all_methods
         if method_name in results_by_method
     ]
     failed_components = [
         method_name
-        for method_name in attempted_components
+        for method_name in all_methods
         if method_name in method_errors
     ]
     comparison = _build_all_method_comparison(results_by_method)
     comparison["methods_failed"] = failed_components
-    ensemble_aggregated = "ensemble" in results_by_method
-    ensemble_degraded = bool(ensemble_health.get("degraded"))
 
     summary_payload: Optional[Dict[str, Any]] = None
     if detail_value in {"summary", "compact"}:
         summary_payload = {
-            "methods_attempted": int(len(attempted_components)),
+            "methods_attempted": int(len(all_methods)),
             "methods_succeeded": int(len(succeeded_components)),
             "methods_failed": int(len(failed_components)),
         }
-        if ensemble_aggregated:
-            summary_payload["ensemble_aggregated"] = True
-            summary_payload["ensemble_degraded"] = ensemble_degraded
-            summary_payload["ensemble_voters_used"] = len(
-                ensemble_health.get("used_voters") or []
-            )
-            summary_payload["ensemble_voters_requested"] = len(
-                ensemble_health.get("requested_voters") or []
-            )
         agreement_summary = comparison.get("agreement")
         if isinstance(agreement_summary, dict):
             summary_payload["agreement"] = agreement_summary
@@ -3278,28 +2716,12 @@ def _detect_all(  # noqa: C901
         "method_execution_status": (
             "partial" if failed_components else "complete"
         ),
-        "ensemble_status": (
-            "degraded"
-            if ensemble_aggregated and ensemble_degraded
-            else "complete"
-            if ensemble_aggregated
-            else "unavailable"
-        ),
         "request_completion_status": (
             "partial_method_results"
             if failed_components
-            else "complete_with_degraded_ensemble"
-            if ensemble_degraded
             else "complete"
         ),
     }
-    if ensemble_aggregated:
-        runtime_payload["ensemble_aggregated"] = True
-        runtime_payload["ensemble_voters"] = ensemble_health
-        runtime_payload["ensemble_degraded"] = ensemble_degraded
-        runtime_payload["ensemble_aggregation_source"] = (
-            "reused_all_first_pass"
-        )
     if method_errors:
         runtime_payload["method_errors"] = method_errors
     if detail_value == "full":
@@ -3308,7 +2730,7 @@ def _detect_all(  # noqa: C901
             _suggest_faster_regime_methods(all_methods)
         )
         runtime_payload["method_guidance"] = _regime_runtime_guidance(
-            ["all", *all_methods, "ensemble"]
+            ["all", *all_methods]
         )
 
     payload = {
@@ -3321,16 +2743,12 @@ def _detect_all(  # noqa: C901
         "comparison": comparison,
         "runtime": runtime_payload,
     }
-    if ensemble_aggregated:
-        payload["ensemble_health"] = ensemble_health
     if detail_value == "full":
         payload["params_used"] = {
-            "methods_attempted": attempted_components,
+            "methods_attempted": all_methods,
             "methods_succeeded": list(succeeded_components),
             "methods_failed": list(failed_components),
         }
-        if ensemble_aggregated:
-            payload["params_used"]["ensemble_aggregated"] = True
     if summary_payload is not None:
         payload["summary"] = summary_payload
     if detail_value == "full":
@@ -3342,16 +2760,6 @@ def _detect_all(  # noqa: C901
             for method_name in failed_components
         )
         warnings_out.append(f"Method errors: {error_summary}")
-    if ensemble_degraded:
-        excluded = ", ".join(
-            str(name)
-            for name in ensemble_health.get("excluded_voters") or []
-        )
-        warnings_out.append(
-            "Ensemble consensus is degraded; excluded voters: "
-            + (excluded or "unknown")
-            + "."
-        )
     if warnings_out:
         payload["warnings"] = warnings_out
 

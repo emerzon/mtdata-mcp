@@ -47,7 +47,6 @@ from .detect import (
     _bocpd_under_segmentation_warnings,
     _coerce_param,
     _detect_all,
-    _detect_ensemble,
     _feature_cluster_separation,
     _garch_tier_thresholds,
     _method_parameter_warnings,
@@ -56,18 +55,9 @@ from .detect import (
     _regime_runtime_guidance,
     _resolve_bocpd_priors,
     _resolve_state_count_param,
-    _rolling_band_energy,
     _rolling_prefix_std,
     _run_regime_method,
     _suggest_faster_regime_methods,
-    _wavelet_detail_bands,
-)
-from .ensemble import (
-    _ENSEMBLE_STATE_METHODS,
-    _aggregate_precomputed_ensemble,
-    _align_states_to_return_centroids,
-    _ensemble_state_count_configuration,
-    _finite_raw_kurtosis,
 )
 from .methods.bocpd import (
     _auto_calibrate_bocpd_params,
@@ -152,13 +142,11 @@ _REGIME_METHOD_PARAM_KEYS = {
         "trend_strength_threshold",
         "window_bars",
     },
-    "wavelet": {"energy_window", "level", "n_states", "wavelet"},
 }
-_REGIME_ENSEMBLE_METHODS = {"clustering", "gmm", "hmm", "ms_ar", "wavelet"}
 _REGIME_INTEGER_PARAMS = (
     "lookback", "min_regime_bars", "n_states", "order", "maxiter",
     "p_order", "q_order", "window_bars", "window_size", "n_components",
-    "energy_window", "level", "jump", "min_size", "cp_confirm_bars",
+    "jump", "min_size", "cp_confirm_bars",
     "max_run_length", "min_cp_distance_bars", "threshold_calibration_bootstraps",
     "threshold_calibration_max_windows", "threshold_calibration_step", "threshold_calibration_window",
 )
@@ -172,12 +160,8 @@ def _regime_integer(value: Any) -> int:
 
 
 def _regime_param_keys(method: str) -> set[str]:
-    if method == "ensemble":
-        method_keys = set().union(
-            *(_REGIME_METHOD_PARAM_KEYS[name] for name in _REGIME_ENSEMBLE_METHODS)
-        ) | {"methods", "n_states", "voting"}
-    elif method == "all":
-        method_keys = set().union(*_REGIME_METHOD_PARAM_KEYS.values()) | {"voting"}
+    if method == "all":
+        method_keys = set().union(*_REGIME_METHOD_PARAM_KEYS.values())
     else:
         method_keys = set(_REGIME_METHOD_PARAM_KEYS.get(method, set()))
     return _REGIME_COMMON_PARAM_KEYS | method_keys
@@ -283,8 +267,6 @@ def regime_detect(  # noqa: C901
         "clustering",
         "garch",
         "rule_based",
-        "wavelet",
-        "ensemble",
         "all",
     ] = "rule_based",  # type: ignore
     target: Literal["return", "price", "auto"] = "auto",  # type: ignore
@@ -311,15 +293,9 @@ def regime_detect(  # noqa: C901
     - method: Default is 'rule_based' (fast trend/ranging/transition classification).
       Other options: 'bocpd' (Bayesian online change-point; Gaussian), 'pelt' (offline penalized change-point segmentation), 'hmm' (Gaussian hidden Markov model), 'gmm' (i.i.d. Gaussian mixture),
       'ms_ar' (Markov-switching AR), 'clustering' (KMeans/Spectral clusters of rolling features),
-      'garch' (GARCH conditional-volatility tiers),
-      'wavelet' (multi-resolution wavelet energy regime detection via PyWavelets),
-      'ensemble' (consensus across multiple methods), 'all' (runs all methods for comparison, may be slow).
+      'garch' (GARCH conditional-volatility tiers), 'all' (runs all methods for comparison, may be slow).
     - params (clustering): optional `algorithm` = 'kmeans' (default) | 'spectral' (sklearn SpectralClustering).
       Optional `affinity` for spectral (default 'nearest_neighbors').
-    - params (wavelet): optional `wavelet` (default 'db4'), `level` (auto), `n_states` (default 3),
-      `energy_window` (default 30 bars).
-    - params (ensemble): optional `methods` list (default ['hmm', 'clustering', 'wavelet']),
-      `voting` = 'soft' (probability averaging, default) | 'hard' (majority vote).
     - params (bocpd): optional `hazard_mode` = auto_default|auto_calibrated (defaults to auto_calibrated).
       Explicit `hazard_lambda` / `cp_threshold` always take precedence over auto selection.
       The top-level `threshold` defaults to None for automatic calibration;
@@ -345,7 +321,7 @@ def regime_detect(  # noqa: C901
         consolidated output. Raw `series` is included only if
         include_series=True.
 
-    Output Structure (state-based methods: hmm, ms_ar, clustering, garch, wavelet, ensemble):
+    Output Structure (state-based methods: hmm, ms_ar, clustering, garch):
         - success: bool - Whether detection succeeded
         - symbol: str - Symbol analyzed
         - timeframe: str - Timeframe used
@@ -390,21 +366,6 @@ def regime_detect(  # noqa: C901
           a per-bar state series, so those fields are omitted.
           Trend metrics use the recent price window so direction/window_move_pct stay coherent
           even when target='return'. Best for quick trend classification.
-        - 'wavelet': Returns 'regime_params' with 'energy_profiles' showing frequency distribution.
-          Best for detecting regimes at different time scales.
-        - 'ensemble': Consensus across multiple methods with heuristic n_states selection.
-          Default voters are HMM, clustering, and wavelet. Only state methods
-          whose IDs are canonicalized by return are accepted; change-point,
-          rule-based, and GARCH volatility-tier methods cannot vote.
-          For ensemble only, omitted n_states is selected by raw
-          return-distribution kurtosis:
-            kurtosis > 6.0 → 6 states
-            kurtosis > 4.5 → 5 states
-            kurtosis > 3.5 → 4 states
-            kurtosis ≤ 3.5 → 3 states
-          Labels are derived from observed return sign and volatility tiers so they stay aligned
-          with regime statistics. 'ensemble_info' shows voting method and mean_agreement.
-          Explicit n_states overrides auto-detection.
         - 'all': Returns a cross-method 'comparison' dict with semantic agreement metrics.
           Compact output keeps the comparison view concise; `detail='full'`
           includes richer per-method outputs.
@@ -548,7 +509,7 @@ def regime_detect(  # noqa: C901
         or (params or {}).get("threshold") is not None
         or (params or {}).get("cp_threshold") is not None
     )
-    if method not in {"bocpd", "all", "ensemble"} and explicit_threshold:
+    if method not in {"bocpd", "all"} and explicit_threshold:
         return _finish(
             build_error_payload(
                 (
@@ -929,7 +890,7 @@ def regime_detect(  # noqa: C901
                 details={"n_states": p["n_states"], "observations": int(x.size)},
             ))
 
-        if method not in {"ensemble", "all"}:
+        if method != "all":
             return _finish(_run_regime_method(
                 method=method,
                 symbol=symbol,
@@ -952,27 +913,7 @@ def regime_detect(  # noqa: C901
                 global_warnings=global_warnings,
             ))
 
-        if method == "ensemble":
-            return _finish(_detect_ensemble(
-                symbol=symbol,
-                timeframe=timeframe,
-                target=target,
-                method=method,
-                x=x,
-                t_fmt=t_fmt,
-                p=p,
-                lookback=lookback,
-                output=output,
-                include_series=include_series,
-                max_regimes=max_regimes,
-                min_regime_bars_val=min_regime_bars_val,
-                threshold=threshold,
-                fetch_limit=fetch_limit,
-                denoise=denoise,
-                min_regime_bars=min_regime_bars,
-            ))
-
-        elif method == "all":
+        if method == "all":
             return _finish(_detect_all(
                 symbol=symbol,
                 timeframe=timeframe,

@@ -1003,7 +1003,7 @@ def _patch_regime_detect_schema(schema: Dict[str, Any]) -> None:
             "then": {
                 "required": ["method"],
                 "properties": {
-                    "method": {"enum": ["bocpd", "all", "ensemble"]}
+                    "method": {"enum": ["bocpd", "all"]}
                 }
             },
         },

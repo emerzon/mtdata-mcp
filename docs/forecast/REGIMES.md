@@ -72,8 +72,8 @@ mtdata-cli regime_detect EURUSD --timeframe H1 --method hmm --params "n_states=2
 
 `params` is method-specific and strict. Unknown keys fail with the selected
 method's valid key list, so `n_statez=3` cannot silently fall back to the
-two-state HMM default. `ensemble` and `all` accept the union needed by their
-submethods, then pass each submethod only the keys it consumes.
+two-state HMM default. `all` accepts the keys of every method, then passes each
+one only the keys it consumes.
 
 **Output:**
 ```
@@ -321,7 +321,7 @@ numeric `volatility` / `volatility_pct` fields for quantitative comparisons.
 
 ### Parameter applicability
 
-Use `n_states` as the canonical state-count parameter for HMM/GMM, MS-AR, clustering, GARCH, wavelet, and ensemble.
+Use `n_states` as the canonical state-count parameter for HMM/GMM, MS-AR, clustering, and GARCH.
 
 `threshold` only applies to BOCPD change-point detection. If supplied for non-BOCPD methods, the tool reports a warning rather than silently changing confidence filtering.
 
@@ -338,46 +338,14 @@ segmentation semantics; inapplicable uses are reported in `warnings`.
 
 ### Heuristic state counts
 
-Some methods use a heuristic to choose `n_states` when it is not explicitly supplied:
-
-| Method | Auto-detection basis |
-|--------|----------------------|
-| `garch` | Realized-volatility percentile spread plus return kurtosis |
-| `ensemble` | Return-distribution kurtosis |
-
-GARCH selects four states when the 90th/10th realized-volatility percentile
+Without `n_states`, GARCH selects four states when the 90th/10th realized-volatility percentile
 ratio is above 10 or raw return kurtosis is above 6; it selects three when the
 ratio is above 5 or kurtosis is above 4, and two otherwise. With 10 or fewer
 usable realized-volatility observations, it defaults to three states.
 
-The ensemble uses a separate rule based only on raw return kurtosis: above 6
-selects six states, above 4.5 selects five, above 3.5 selects four, and all
-other values select three.
-
 These rules control output granularity; they are not AIC/BIC model selection and
 do not estimate the true number of market regimes. Set `n_states` explicitly and
 compare out-of-sample or backtest results when the state count affects a strategy.
-GARCH and ensemble can choose different counts on the same data because their
-heuristics use different inputs.
-
-The ensemble defaults to `hmm`, `clustering`, and `wavelet`. Ensemble voters
-are mapped into shared return-quantile centroid bins before voting, so supported overrides are
-`hmm`, `gmm`, `ms_ar`, `clustering`, and `wavelet`. BOCPD/PELT change points,
-rule-based labels, and GARCH volatility tiers are different concepts and are
-rejected as ensemble voters instead of being mapped into the same state-ID
-space. `ensemble_info` reports each voter's emitted state count, state mapping,
-and the `return_quantile_centroids` alignment mode. This is a directional-return
-consensus heuristic, not proof that methods discovered an identical latent
-partition; use volatility-focused methods separately as transition or volatility
-gates.
-
-`method=all` fits each detector once. Its ensemble is aggregated from the
-already-returned full state series for `hmm`, `gmm`, `ms_ar`, `clustering`, and
-`wavelet`; it does not refit those voters. `ensemble_health` and
-`runtime.ensemble_voters` list requested, used, and excluded voters. If a
-successful first-pass detector cannot contribute a compatible state series,
-the response sets `ensemble_degraded=true` and `partial_results=true` even
-though the other per-method results remain usable.
 
 #### Clustering reliability
 
@@ -392,18 +360,6 @@ The scaler, PCA transform, and clusters are fitted over the full analysis
 window. Treat the resulting labels and reliability as retrospective. For
 live-style evaluation or backtests, roll the window and advance `--end` rather
 than fitting once on the complete history.
-
-#### Wavelet boundaries and causality
-
-The `wavelet` method uses symmetric finite-signal extension and reports
-`params_used.boundary_mode=symmetric`. This avoids circular head-to-tail
-coupling at the series boundary, although ordinary endpoint effects can still
-affect the first and last coefficients.
-
-Wavelet energy features use trailing windows, but the scaler and K-means model
-are fitted over the full analysis window (`model_fit_scope=full_window`). The
-reported labels are therefore retrospective. Roll `--end` through history for
-an honest live-style or backtest evaluation.
 
 #### GARCH volatility tiers
 

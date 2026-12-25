@@ -811,10 +811,10 @@ A high-frequency trick: smooth *increments* with a short kernel, then rebuild th
 
 **In mtdata:** `--denoise preaverage`. See [DENOISING.md](DENOISING.md).
 
-### Wavelet (denoise / regimes)
-Decomposes a series into frequency bands (detail vs trend). Used for **denoising** (drop noisy bands) and, in some regime modes, **energy-profile** style state labels.
+### Wavelet (denoise)
+Decomposes a series into frequency bands (detail vs trend). Used for **denoising** (drop noisy bands).
 
-**In mtdata:** denoise `wavelet`; regime method `wavelet` where enabled. See [DENOISING.md](DENOISING.md) and [forecast/REGIMES.md](forecast/REGIMES.md).
+**In mtdata:** denoise `wavelet`. See [DENOISING.md](DENOISING.md).
 
 ---
 

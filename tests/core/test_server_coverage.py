@@ -1115,8 +1115,6 @@ class TestMcpToolSchemas:
             "clustering",
             "garch",
             "rule_based",
-            "wavelet",
-            "ensemble",
             "all",
         ]
         assert props["target"]["type"] == "string"

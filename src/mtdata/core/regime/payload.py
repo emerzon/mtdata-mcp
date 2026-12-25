@@ -127,179 +127,6 @@ def _hmm_trading_interpretation(label: str) -> str:
     return "Statistical regime with mixed directional evidence; inspect mean return and volatility before acting."
 
 
-def _wavelet_volatility_label(level: Optional[str]) -> Optional[str]:
-    """Return a comparison-friendly volatility tier for wavelet labels."""
-    if level is None:
-        return None
-    if level == "mod_vol":
-        return "moderate_vol"
-    return level
-
-
-def _wavelet_energy_weights(energy_profile: Any) -> List[float]:
-    """Extract normalized wavelet band weights in band order."""
-    if not isinstance(energy_profile, dict):
-        return []
-
-    ordered_pairs: List[tuple[int, float]] = []
-    for key, value in energy_profile.items():
-        text = str(key).strip().lower()
-        if not text.startswith("band_") or not text.endswith("_energy"):
-            continue
-        idx_text = text[len("band_") : -len("_energy")]
-        try:
-            band_idx = int(idx_text)
-            band_value = float(value)
-        except (TypeError, ValueError):
-            continue
-        if band_idx < 0 or not np.isfinite(band_value) or band_value < 0:
-            continue
-        ordered_pairs.append((band_idx, band_value))
-
-    if not ordered_pairs:
-        return []
-
-    ordered_pairs.sort(key=lambda item: item[0])
-    weights = [value for _, value in ordered_pairs]
-    total = float(sum(weights))
-    if total <= 0:
-        return []
-    return [value / total for value in weights]
-
-
-def _wavelet_frequency_character(energy_profile: Any) -> Optional[str]:
-    """Describe whether a wavelet state is noise-, mixed-, or trend-dominant."""
-    weights = _wavelet_energy_weights(energy_profile)
-    if not weights:
-        return None
-
-    if len(weights) == 1:
-        return "mixed_freq"
-
-    max_index = len(weights) - 1
-    centroid = sum(index * weight for index, weight in enumerate(weights)) / max_index
-    if centroid <= 0.3:
-        return "noise_dominant"
-    if centroid >= 0.7:
-        return "trend_dominant"
-    return "mixed_freq"
-
-
-def _wavelet_concentration_character(energy_profile: Any) -> Optional[str]:
-    """Describe whether the wavelet energy is concentrated or diffuse."""
-    weights = _wavelet_energy_weights(energy_profile)
-    if not weights:
-        return None
-
-    top_share = max(weights)
-    if top_share >= 0.55:
-        return "concentrated"
-    if top_share <= 0.4:
-        return "diffuse"
-    return None
-
-
-def _compose_wavelet_label(
-    *,
-    mean_return: Optional[float],
-    return_sigma: Optional[float],
-    samples: Optional[int],
-    volatility_level: Optional[str],
-    energy_profile: Any,
-    target: str,
-    include_concentration: bool,
-) -> Optional[str]:
-    """Build a descriptive wavelet label from return, energy shape, and volatility."""
-    parts: List[str] = []
-    if target != "price" and mean_return is not None:
-        parts.append(
-            _return_level_from_mean(
-                float(mean_return), sigma=return_sigma, samples=samples
-            )
-        )
-
-    frequency_character = _wavelet_frequency_character(energy_profile)
-    if include_concentration:
-        concentration = _wavelet_concentration_character(energy_profile)
-        if concentration is not None:
-            parts.append(concentration)
-    if frequency_character is not None:
-        parts.append(frequency_character)
-
-    vol_level = _wavelet_volatility_label(volatility_level)
-    if vol_level is not None:
-        parts.append(vol_level)
-
-    if not parts:
-        return None
-    return "_".join(parts)
-
-
-def _build_wavelet_labels(
-    regime_params: Dict[str, Any],
-    *,
-    target: str,
-    indexed_states: List[tuple[int, int]],
-    state_counts: Optional[Dict[int, int]] = None,
-) -> Dict[int, str]:
-    """Build wavelet labels with volatility relative to the fitted states."""
-    mu_list = regime_params.get("mu") or regime_params.get("mean_return") or []
-    sigma_list = regime_params.get("sigma") or regime_params.get("volatility") or []
-    energy_profiles = regime_params.get("energy_profiles")
-    if not isinstance(energy_profiles, dict):
-        energy_profiles = {}
-    volatility_levels = _relative_volatility_levels(sigma_list)
-
-    labels: Dict[int, str] = {}
-    label_counts: Dict[str, int] = {}
-    for source_state, regime_id in indexed_states:
-        mean_return = (
-            float(mu_list[source_state]) if source_state < len(mu_list) else None
-        )
-        label = _compose_wavelet_label(
-            mean_return=mean_return,
-            return_sigma=(
-                float(sigma_list[source_state])
-                if source_state < len(sigma_list)
-                else None
-            ),
-            samples=(state_counts or {}).get(regime_id),
-            volatility_level=volatility_levels.get(source_state),
-            energy_profile=energy_profiles.get(str(source_state)),
-            target=target,
-            include_concentration=False,
-        )
-        if label is None:
-            continue
-        labels[regime_id] = label
-        label_counts[label] = label_counts.get(label, 0) + 1
-
-    for source_state, regime_id in indexed_states:
-        base_label = labels.get(regime_id)
-        if base_label is None or label_counts.get(base_label, 0) <= 1:
-            continue
-        mean_return = (
-            float(mu_list[source_state]) if source_state < len(mu_list) else None
-        )
-        refined_label = _compose_wavelet_label(
-            mean_return=mean_return,
-            return_sigma=(
-                float(sigma_list[source_state])
-                if source_state < len(sigma_list)
-                else None
-            ),
-            samples=(state_counts or {}).get(regime_id),
-            volatility_level=volatility_levels.get(source_state),
-            energy_profile=energy_profiles.get(str(source_state)),
-            target=target,
-            include_concentration=True,
-        )
-        if refined_label is not None:
-            labels[regime_id] = refined_label
-
-    return labels
-
-
 def _bocpd_transition_risk(last_probability: Any, threshold: Any) -> str:
     """Bucket the latest BOCPD change-point probability into a risk label."""
     prob = _finite_float(last_probability)
@@ -566,22 +393,6 @@ def _interpret_regime_label(
 
         return labels[min(regime_id, len(labels) - 1)]
 
-    # Wavelet labels are built in _build_regime_descriptions so they can use
-    # the full set of state statistics and energy profiles together.
-    if method == "wavelet" and sigma is not None:
-        vol_level = _wavelet_volatility_label(volatility_level)
-        if vol_level is not None:
-            return vol_level
-
-    # Ensemble method - derive labels from observed return sign + volatility.
-    # This avoids state-index names that can contradict the regime statistics.
-    if method == "ensemble" and mu is not None and sigma is not None:
-        return_level = _return_level_from_mean(
-            float(mu), sigma=float(sigma), samples=samples
-        )
-        vol_level = volatility_level or "mod_vol"
-        return f"{return_level}_{vol_level}"
-
     # Fallback for methods without mu/sigma
     if total_states <= 2:
         return "regime_bearish" if regime_id == 0 else "regime_bullish"
@@ -642,16 +453,6 @@ def _build_regime_descriptions(
     )
     described_states = len(indexed_states) if indexed_states else n_states
     target_name = str(target or "return").strip().lower()
-    wavelet_labels = (
-        _build_wavelet_labels(
-            regime_params,
-            target=target_name,
-            indexed_states=indexed_states,
-            state_counts=state_counts,
-        )
-        if method == "wavelet"
-        else {}
-    )
     volatility_levels = _relative_volatility_levels(sigma_list)
 
     for source_state, regime_id in indexed_states:
@@ -670,18 +471,16 @@ def _build_regime_descriptions(
         )
         samples = int((state_counts or {}).get(regime_id, 0) or 0) or None
 
-        label = wavelet_labels.get(regime_id)
-        if label is None:
-            label = _interpret_regime_label(
-                regime_id,
-                mu,
-                sigma,
-                method,
-                described_states,
-                target=target_name,
-                volatility_level=volatility_levels.get(source_state),
-                samples=samples,
-            )
+        label = _interpret_regime_label(
+            regime_id,
+            mu,
+            sigma,
+            method,
+            described_states,
+            target=target_name,
+            volatility_level=volatility_levels.get(source_state),
+            samples=samples,
+        )
 
         desc: Dict[str, Any] = {"label": label}
         if method in {"hmm", "gmm"} and target_name != "price" and mu is not None and sigma is not None:
@@ -770,7 +569,7 @@ def _consolidate_payload(  # noqa: C901
             else:
                 probs = [0.0] * len(times)
 
-        elif method in ("ms_ar", "hmm", "gmm", "clustering", "garch", "wavelet", "ensemble"):
+        elif method in ("ms_ar", "hmm", "gmm", "clustering", "garch"):
             raw_state = payload.get("state")
             if isinstance(raw_state, list):
                 states = raw_state
@@ -1223,12 +1022,6 @@ def _consolidate_payload(  # noqa: C901
                         "weight_note",
                         "Model state weight, not necessarily the fraction of displayed bars.",
                     )
-            if method == "ensemble" and output_mode == "compact":
-                regime_descriptions = {
-                    regime_id: description
-                    for regime_id, description in regime_descriptions.items()
-                    if int(regime_id) in observed_regimes
-                }
             new_payload["regime_info"] = regime_descriptions
         if "reliability" in payload:
             new_payload["reliability"] = payload["reliability"]
@@ -1247,8 +1040,6 @@ def _consolidate_payload(  # noqa: C901
                 new_payload["regime_params"] = payload["regime_params"]
             if "model_fit" in payload:
                 new_payload["model_fit"] = payload["model_fit"]
-            if "ensemble_info" in payload:
-                new_payload["ensemble_info"] = payload["ensemble_info"]
 
             # Raw series only in full mode
             if include_series:

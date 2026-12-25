@@ -298,7 +298,7 @@ def _summarize_current_regime_for_comparison(
         entry["regime_confidence"] = regime_confidence
 
     direction = None
-    if method in {"hmm", "ms_ar", "ensemble"}:
+    if method in {"hmm", "ms_ar"}:
         direction = _normalize_direction_signal(
             label,
             mean_return=regime_stats.get("mean_return"),
@@ -309,7 +309,7 @@ def _summarize_current_regime_for_comparison(
         entry["direction"] = direction
 
     volatility = None
-    if method in {"hmm", "ms_ar", "garch", "ensemble", "wavelet", "pelt"}:
+    if method in {"hmm", "ms_ar", "garch", "pelt"}:
         volatility = _normalize_volatility_signal(
             label,
             volatility=regime_stats.get("volatility"),

@@ -118,22 +118,6 @@ def test_build_all_method_comparison_uses_semantic_signals() -> None:
                     "signal_source": "price",
                 }
             },
-            "ensemble": {
-                "current_regime": {
-                    "regime_id": 1,
-                    "label": "negative_mod_vol",
-                    "regime_confidence": 0.3524,
-                },
-                "regime_info": {
-                    1: {
-                        "label": "negative_mod_vol",
-                        "mean_return": -0.000415,
-                        "mean_return_pct": -0.0415,
-                        "volatility": 0.00386,
-                        "volatility_pct": 0.386,
-                    }
-                },
-            },
         }
     )
 
@@ -146,13 +130,13 @@ def test_build_all_method_comparison_uses_semantic_signals() -> None:
     assert "majority_state" not in comparison["agreement"]
     assert comparison["agreement"]["direction"] == {
         "majority": "bullish",
-        "agreement_pct": 75.0,
-        "methods_considered": ["hmm", "clustering", "rule_based", "ensemble"],
+        "agreement_pct": 100.0,
+        "methods_considered": ["hmm", "clustering", "rule_based"],
     }
     assert comparison["agreement"]["volatility"] == {
         "majority": "moderate_vol",
-        "agreement_pct": 66.67,
-        "methods_considered": ["hmm", "garch", "ensemble"],
+        "agreement_pct": 50.0,
+        "methods_considered": ["hmm", "garch"],
     }
 
 
@@ -202,17 +186,6 @@ def test_regime_detect_all_respects_full_and_summary_detail(monkeypatch) -> None
     assert subcall_details
     assert all(detail == "full" for _, detail, _ in subcall_details)
     assert all(include_series is True for _, _, include_series in subcall_details)
-    assert not any(method == "ensemble" for method, _, _ in subcall_details)
-    assert full["ensemble_health"]["used_voters"] == [
-        "hmm",
-        "gmm",
-        "ms_ar",
-        "clustering",
-        "wavelet",
-    ]
-    assert full["ensemble_health"]["aggregation_source"] == (
-        "reused_all_first_pass"
-    )
 
     subcall_details.clear()
     summary = real("EURUSD", method="all", detail="summary", include_series=True)
@@ -221,22 +194,12 @@ def test_regime_detect_all_respects_full_and_summary_detail(monkeypatch) -> None
     # Summary mode must not embed per-method regimes or params_used.
     assert "params_used" not in summary
     assert summary["summary"]["methods_succeeded"] == summary["summary"]["methods_attempted"]
-    assert summary["summary"]["ensemble_aggregated"] is True
-    assert "ensemble" in summary["runtime"]["completed_methods"]
-    assert summary["runtime"]["ensemble_aggregated"] is True
     assert summary["summary"]["agreement"] == {"basis": "test"}
     comparison = summary.get("comparison", {})
     assert "current_regimes" not in comparison
     assert "agreement" not in comparison
     assert subcall_details
-    assert not any(method == "ensemble" for method, _, _ in subcall_details)
-    for method_name, detail_name, include_series in subcall_details:
-        if method_name in regime_api._ENSEMBLE_STATE_METHODS:
-            assert detail_name == "full"
-            assert include_series is True
-        else:
-            assert detail_name == "compact"
-            assert include_series is False
+    assert not any(include_series for _, _, include_series in subcall_details)
 
 
 def test_regime_detect_all_reports_runtime_diagnostics_for_partial_results(monkeypatch) -> None:
@@ -261,11 +224,6 @@ def test_regime_detect_all_reports_runtime_diagnostics_for_partial_results(monke
             "target": kwargs.get("target"),
             "current_regime": {"label": "neutral"},
         }
-        if method_name in regime_api._ENSEMBLE_STATE_METHODS:
-            result["series"] = {
-                "state": [0] * 119,
-                "state_probabilities": [[1.0, 0.0]] * 119,
-            }
         return result
 
     monkeypatch.setattr(regime_detect_mod, "_run_regime_method", fake_recursive)
@@ -276,7 +234,6 @@ def test_regime_detect_all_reports_runtime_diagnostics_for_partial_results(monke
     assert "results" not in result
     assert "params_used" not in result
     assert result["runtime"]["method_execution_status"] == "partial"
-    assert result["runtime"]["ensemble_status"] == "degraded"
     assert result["runtime"]["request_completion_status"] == "partial_method_results"
     assert "partial_results" not in result["runtime"]
     assert "ms_ar" in result["runtime"]["failed_methods"]
@@ -287,183 +244,6 @@ def test_regime_detect_all_reports_runtime_diagnostics_for_partial_results(monke
     assert "current_regimes" not in result["comparison"]
     assert result["summary"]["methods_succeeded"] < result["summary"]["methods_attempted"]
     assert result["summary"]["methods_failed"] == 1
-    assert result["runtime"]["ensemble_degraded"] is True
-    assert result["runtime"]["ensemble_voters"]["excluded_voters"] == ["ms_ar"]
-
-
-def test_regime_detect_all_excludes_unidentifiable_voter(monkeypatch) -> None:
-    real = _unwrap(regime_api.regime_detect)
-    monkeypatch.setattr(
-        regime_api,
-        "_fetch_history",
-        lambda *args, **kwargs: _downtrend_df(120),
-    )
-    monkeypatch.setattr(regime_api, "mt5_connection_error", lambda *args, **kwargs: None)
-    monkeypatch.setattr(
-        regime_detect_mod,
-        "_build_all_method_comparison",
-        lambda results: {"methods_run": sorted(results.keys())},
-    )
-
-    def fake_recursive(*args, **kwargs):
-        method_name = str(kwargs.get("method") or "")
-        result = {
-            "success": True,
-            "symbol": kwargs.get("symbol"),
-            "timeframe": kwargs.get("timeframe"),
-            "method": method_name,
-            "target": kwargs.get("target"),
-            "current_regime": {"label": "neutral"},
-        }
-        if method_name in regime_api._ENSEMBLE_STATE_METHODS:
-            result["series"] = {
-                "state": [0] * 119,
-                "state_probabilities": [[1.0, 0.0]] * 119,
-            }
-        if method_name == "hmm":
-            result.update(
-                {
-                    "status": "unidentifiable",
-                    "effective_n_states": 1,
-                    "current_regime": {
-                        "label": "unidentifiable",
-                        "regime_confidence": 0.0,
-                        "label_quality": "unidentifiable_state_collapse",
-                    },
-                }
-            )
-        return result
-
-    monkeypatch.setattr(regime_detect_mod, "_run_regime_method", fake_recursive)
-
-    result = real("EURUSD", method="all", detail="full")
-
-    assert "hmm" not in result["ensemble_health"]["used_voters"]
-    assert "hmm" in result["ensemble_health"]["excluded_voters"]
-    assert "unidentifiable state collapse" in result["ensemble_health"][
-        "voter_errors"
-    ]["hmm"]
-    assert result["ensemble_health"]["degraded"] is True
-
-
-def test_regime_detect_all_pads_short_ms_ar_voter(monkeypatch) -> None:
-    real = _unwrap(regime_api.regime_detect)
-    monkeypatch.setattr(
-        regime_api,
-        "_fetch_history",
-        lambda *args, **kwargs: _downtrend_df(120),
-    )
-    monkeypatch.setattr(regime_api, "mt5_connection_error", lambda *args, **kwargs: None)
-    monkeypatch.setattr(
-        regime_detect_mod,
-        "_build_all_method_comparison",
-        lambda results: {"methods_run": sorted(results.keys())},
-    )
-    calls: list[str] = []
-
-    def fake_recursive(*args, **kwargs):
-        method_name = str(kwargs.get("method") or "")
-        calls.append(method_name)
-        result = {
-            "success": True,
-            "symbol": kwargs.get("symbol"),
-            "timeframe": kwargs.get("timeframe"),
-            "method": method_name,
-            "target": kwargs.get("target"),
-            "current_regime": {"label": "neutral"},
-        }
-        if method_name in regime_api._ENSEMBLE_STATE_METHODS:
-            length = 118 if method_name == "ms_ar" else 119
-            result["series"] = {
-                "state": [0] * length,
-                "state_probabilities": [[1.0, 0.0]] * length,
-            }
-        return result
-
-    monkeypatch.setattr(regime_detect_mod, "_run_regime_method", fake_recursive)
-
-    result = real("EURUSD", method="all", detail="compact")
-
-    assert len(calls) == 9
-    assert "ensemble" not in calls
-    assert result["runtime"]["failed_methods"] == []
-    assert "ms_ar" in result["runtime"]["completed_methods"]
-    assert result["runtime"]["method_execution_status"] == "complete"
-    assert result["runtime"]["ensemble_status"] == "complete"
-    assert result["runtime"]["request_completion_status"] == "complete"
-    assert "partial_results" not in result["runtime"]
-    assert result["runtime"]["ensemble_degraded"] is False
-    health = result["ensemble_health"]
-    assert "ms_ar" in health["used_voters"]
-    assert "ms_ar" not in health["excluded_voters"]
-    assert result["summary"]["methods_failed"] == 0
-
-
-def test_regime_detect_all_excludes_wildly_short_ms_ar_voter(monkeypatch) -> None:
-    real = _unwrap(regime_api.regime_detect)
-    monkeypatch.setattr(
-        regime_api,
-        "_fetch_history",
-        lambda *args, **kwargs: _downtrend_df(120),
-    )
-    monkeypatch.setattr(regime_api, "mt5_connection_error", lambda *args, **kwargs: None)
-    monkeypatch.setattr(
-        regime_detect_mod,
-        "_build_all_method_comparison",
-        lambda results: {"methods_run": sorted(results.keys())},
-    )
-
-    def fake_recursive(*args, **kwargs):
-        method_name = str(kwargs.get("method") or "")
-        result = {
-            "success": True,
-            "symbol": kwargs.get("symbol"),
-            "timeframe": kwargs.get("timeframe"),
-            "method": method_name,
-            "target": kwargs.get("target"),
-            "current_regime": {"label": "neutral"},
-        }
-        if method_name in regime_api._ENSEMBLE_STATE_METHODS:
-            length = 50 if method_name == "ms_ar" else 119
-            result["series"] = {
-                "state": [0] * length,
-                "state_probabilities": [[1.0, 0.0]] * length,
-            }
-        return result
-
-    monkeypatch.setattr(regime_detect_mod, "_run_regime_method", fake_recursive)
-
-    result = real("EURUSD", method="all", detail="compact")
-
-    health = result["ensemble_health"]
-    assert health["excluded_voters"] == ["ms_ar"]
-    assert "state series did not match" in health["voter_errors"]["ms_ar"]
-    assert result["runtime"]["ensemble_status"] == "degraded"
-
-
-def test_ensemble_labels_require_significant_mean_return() -> None:
-    descriptions = _build_regime_descriptions(
-        {
-            "mean_return": [
-                -0.000725,
-                -0.000415,
-                0.000079,
-                0.000179,
-                0.000607,
-                0.00119,
-            ],
-            "volatility": [0.00435, 0.00386, 0.00466, 0.00614, 0.00469, 0.00593],
-        },
-        "ensemble",
-        state_counts={index: 1000 for index in range(6)},
-    )
-
-    assert descriptions[0]["label"].startswith("negative_")
-    assert descriptions[1]["label"].startswith("negative_")
-    assert descriptions[2]["label"].startswith("neutral_")
-    assert descriptions[3]["label"].startswith("neutral_")
-    assert descriptions[4]["label"].startswith("positive_")
-    assert "bearish" not in descriptions[2]["label"]
 
 
 def test_regime_volatility_labels_are_scale_invariant() -> None:
@@ -501,45 +281,10 @@ def test_regime_volatility_labels_are_scale_invariant() -> None:
 def test_single_regime_uses_neutral_relative_volatility_tier() -> None:
     descriptions = _build_regime_descriptions(
         {"mean_return": [0.0], "volatility": [0.25]},
-        "ensemble",
+        "clustering",
     )
 
     assert descriptions[0]["label"] == "neutral_mod_vol"
-
-
-def test_wavelet_labels_include_frequency_character() -> None:
-    descriptions = _build_regime_descriptions(
-        {
-            "mean_return": [-0.00025, -0.00016, 0.00055],
-            "volatility": [0.0043, 0.00398, 0.00503],
-            "energy_profiles": {
-                "0": {
-                    "band_0_energy": 0.084377,
-                    "band_1_energy": 0.212702,
-                    "band_2_energy": 0.271006,
-                    "band_3_energy": 0.431915,
-                },
-                "1": {
-                    "band_0_energy": 0.081442,
-                    "band_1_energy": 0.114511,
-                    "band_2_energy": 0.196177,
-                    "band_3_energy": 0.60787,
-                },
-                "2": {
-                    "band_0_energy": 0.037996,
-                    "band_1_energy": 0.081256,
-                    "band_2_energy": 0.419504,
-                    "band_3_energy": 0.461244,
-                },
-            },
-        },
-        "wavelet",
-        state_counts={0: 500, 1: 500, 2: 500},
-    )
-
-    assert descriptions[0]["label"] == "neutral_mixed_freq_moderate_vol"
-    assert descriptions[1]["label"] == "neutral_trend_dominant_low_vol"
-    assert descriptions[2]["label"] == "positive_trend_dominant_high_vol"
 
 
 def test_bocpd_consolidation_uses_segment_language() -> None:
@@ -1061,11 +806,6 @@ def test_regime_detect_all_uses_same_rule_based_window_as_standalone() -> None:
                 "label": "ranging",
                 "window_bars": window_bars,
             }
-        if method_name in regime_api._ENSEMBLE_STATE_METHODS:
-            result["series"] = {
-                "state": [0] * 119,
-                "state_probabilities": [[1.0, 0.0]] * 119,
-            }
         return result
 
     with (
@@ -1155,141 +895,6 @@ def test_gmm_reports_distinct_method_and_common_reliability() -> None:
     assert out["reliability"]["source"] == "gmm_component_responsibilities"
 
 
-def test_ensemble_rejects_bocpd_change_point_votes() -> None:
-    raw = _unwrap(regime_detect)
-    n = 40
-    history = pd.DataFrame(
-        {
-            "time": np.arange(float(n)),
-            "close": np.linspace(100.0, 120.0, n),
-        }
-    )
-    with (
-        patch("mtdata.core.regime.api._fetch_history", return_value=history),
-        patch("mtdata.core.regime.api.resolve_denoise_base_col", return_value="close"),
-        patch("mtdata.core.regime.api._format_time_minimal", side_effect=lambda x: f"T{x}"),
-        patch("mtdata.core.regime.detect._format_time_minimal", side_effect=lambda x: f"T{x}"),
-        patch("mtdata.core.regime.detect._run_regime_method") as call_tool,
-    ):
-        out = raw(
-            symbol="TEST",
-            timeframe="H1",
-            fetch_limit=n,
-            method="ensemble",
-            target="price",
-            params={"methods": ["bocpd"], "n_states": 2},
-            threshold=0.5,
-            detail="full",
-            include_series=True,
-            min_regime_bars=1,
-        )
-
-    assert out["error_code"] == "invalid_ensemble_methods"
-    assert "Unsupported: bocpd" in out["error"]
-    call_tool.assert_not_called()
-
-
-def test_ensemble_discloses_kurtosis_state_count_heuristic() -> None:
-    raw = _unwrap(regime_detect)
-    n = 40
-    history = pd.DataFrame(
-        {
-            "time": np.arange(float(n)),
-            "close": np.linspace(100.0, 120.0, n),
-        }
-    )
-    ref_len = n - 1
-
-    def fake_call_tool(**kwargs):
-        n_states = int(kwargs["p"]["n_states"])
-        return {
-            "success": True,
-            "method": "hmm",
-            "series": {
-                "state": [0] * ref_len,
-                "state_probabilities": [
-                    [1.0] + [0.0] * (n_states - 1) for _ in range(ref_len)
-                ],
-            },
-        }
-
-    with (
-        patch("mtdata.core.regime.api._fetch_history", return_value=history),
-        patch("mtdata.core.regime.api.resolve_denoise_base_col", return_value="close"),
-        patch("mtdata.core.regime.api._format_time_minimal", side_effect=lambda x: f"T{x}"),
-        patch("mtdata.core.regime.detect._format_time_minimal", side_effect=lambda x: f"T{x}"),
-        patch("mtdata.core.regime.ensemble._finite_raw_kurtosis", return_value=4.0),
-        patch(
-            "mtdata.core.regime.detect._run_regime_method",
-            side_effect=fake_call_tool,
-        ),
-    ):
-        out = raw(
-            symbol="TEST",
-            timeframe="H1",
-            fetch_limit=n,
-            method="ensemble",
-            params={"methods": ["hmm"]},
-            detail="full",
-            include_series=True,
-            min_regime_bars=1,
-        )
-
-    assert out["params_used"]["n_states"] == 4
-    assert out["params_used"]["state_count_param"] == "return_kurtosis_heuristic"
-    assert out["params_used"]["state_count_heuristic"] == {
-        "method": "return_kurtosis_thresholds",
-        "returns_kurtosis": 4.0,
-    }
-    assert any("not statistical model selection" in warning for warning in out["warnings"])
-
-
-def test_ensemble_keeps_invalid_leading_submethod_rows_undefined() -> None:
-    raw = _unwrap(regime_detect)
-    n = 40
-    history = pd.DataFrame(
-        {
-            "time": np.arange(float(n)),
-            "close": np.linspace(100.0, 120.0, n),
-        }
-    )
-    ref_len = n - 1
-    states = [-1, -1] + [1] * (ref_len - 2)
-    probs = [[0.0, 0.0], [0.0, 0.0]] + [[0.1, 0.9]] * (ref_len - 2)
-
-    def fake_call_tool(**_kwargs):
-        return {
-            "success": True,
-            "method": "hmm",
-            "series": {
-                "state": states,
-                "state_probabilities": probs,
-            },
-        }
-
-    with (
-        patch("mtdata.core.regime.api._fetch_history", return_value=history),
-        patch("mtdata.core.regime.api.resolve_denoise_base_col", return_value="close"),
-        patch("mtdata.core.regime.api._format_time_minimal", side_effect=lambda x: f"T{x}"),
-        patch("mtdata.core.regime.detect._format_time_minimal", side_effect=lambda x: f"T{x}"),
-        patch("mtdata.core.regime.detect._run_regime_method", side_effect=fake_call_tool),
-    ):
-        out = raw(
-            symbol="TEST",
-            timeframe="H1",
-            fetch_limit=n,
-            method="ensemble",
-            params={"methods": ["hmm"], "n_states": 2},
-            detail="full",
-            include_series=True,
-            min_regime_bars=1,
-        )
-
-    assert out["series"]["state"][:2] == [-1, -1]
-    assert out["series"]["state"][2] in {0, 1}
-    assert out["regimes"][0]["start"] == "T3.0"
-
-
 def test_garch_rejects_price_target() -> None:
     raw = _unwrap(regime_detect)
 
@@ -1320,21 +925,3 @@ def test_garch_tier_thresholds_report_relative_and_absolute_scope() -> None:
     assert relative_scope == "full_window_percentiles"
     assert absolute == [4.25]
     assert absolute_scope == "explicit_absolute"
-
-
-def test_wavelet_rejects_non_positive_energy_window() -> None:
-    raw = _unwrap(regime_detect)
-
-    with (
-        patch("mtdata.core.regime.api._fetch_history", return_value=_downtrend_df(80)),
-        patch("mtdata.core.regime.api.resolve_denoise_base_col", return_value="close"),
-    ):
-        out = raw(
-            symbol="TEST",
-            timeframe="H1",
-            fetch_limit=80,
-            method="wavelet",
-            params={"energy_window": 0},
-        )
-
-    assert out["error"] == "params.energy_window must be a positive integer."

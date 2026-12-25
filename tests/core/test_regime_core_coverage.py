@@ -37,16 +37,6 @@ def _time_fmt_stub(epoch):
     return f"T{int(epoch)}"
 
 
-def test_finite_raw_kurtosis_handles_extreme_and_degenerate_values() -> None:
-    extreme = np.array([1e300, -1e300, 0.0, 1.0, -1.0])
-
-    assert np.isfinite(regime_mod._finite_raw_kurtosis(extreme))
-    assert regime_mod._finite_raw_kurtosis(np.ones(10)) == 3.0
-    assert np.isfinite(
-        regime_mod._finite_raw_kurtosis(np.array([-2.0, -1.0, 0.0, 1.0, 2.0]))
-    )
-
-
 def test_collapsed_state_suppression_covers_last_transition() -> None:
     from mtdata.core.regime.summarize import _mark_collapsed_state_confidence
 
@@ -1591,4 +1581,3 @@ class TestRegimeDetectEdgeCases:
         fn = _get_regime_detect()
         res = fn("EURUSD", fetch_limit=12, method="bocpd", target="return")
         assert res["error"] == "Insufficient finite observations after filter"
-

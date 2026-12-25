@@ -40,7 +40,7 @@ WRONG_REQUESTS = """
     incompatible_barrier_for_state_reversal incompatible_parameters indicator_not_found invalid_annualization
     invalid_calendar invalid_category invalid_ci_alpha invalid_close_target_options invalid_configuration invalid_date
     invalid_date_range invalid_datetime invalid_denoise_parameter invalid_detail invalid_direction
-    invalid_ensemble_methods invalid_ensemble_voting invalid_expiration invalid_forecast_configuration
+    invalid_expiration invalid_forecast_configuration
     invalid_forecast_model invalid_forecast_window invalid_indicator_parameter invalid_indicator_parameters
     invalid_input invalid_kelly_inputs invalid_limit invalid_market_status_scope invalid_method
     invalid_offset invalid_ohlcv_selector invalid_parameter invalid_pending_expiration invalid_pending_price

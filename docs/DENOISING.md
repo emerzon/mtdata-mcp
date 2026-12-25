@@ -6,7 +6,7 @@ Prices are a mix of **structure** and **noise** (microstructure bounce, spreads,
 
 **Trade-off:** more smoothing → clearer trend, more **lag**. Prefer light filters first.
 
-**Dense terms:** [Denoising](GLOSSARY.md#denoising) · [Causal filters](GLOSSARY.md#causal-vs-non-causal-filters) · [Kalman](GLOSSARY.md#kalman-filter) · [Wavelet](GLOSSARY.md#wavelet-denoise--regimes) · [EMA](GLOSSARY.md#moving-average)
+**Dense terms:** [Denoising](GLOSSARY.md#denoising) · [Causal filters](GLOSSARY.md#causal-vs-non-causal-filters) · [Kalman](GLOSSARY.md#kalman-filter) · [Wavelet](GLOSSARY.md#wavelet-denoise) · [EMA](GLOSSARY.md#moving-average)
 
 **Related:** [CLI](CLI.md) · [Indicators](TECHNICAL_INDICATORS.md) · [Forecasting](FORECAST.md) · [Simplification](SIMPLIFICATION.md) · [Glossary](GLOSSARY.md)
 
