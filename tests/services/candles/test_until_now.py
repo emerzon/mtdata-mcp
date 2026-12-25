@@ -1,6 +1,15 @@
 """Requests that end now: they wait for bars that the terminal is still loading, and can include the forming bar."""
 
+import numpy as np
 import pytest
+
+from mtdata.core.diagnostics import (
+    outliers_detect,
+    seasonality_detect,
+    stationarity_test,
+    volatility_term_structure,
+)
+from tests._terminal import utc
 
 from ._market import codes, texts, times
 
@@ -185,3 +194,56 @@ def test_a_period_with_only_a_forming_bar_is_empty_for_that_reason(market):
     assert answer["empty_reason"] == "forming_bar_excluded"
     assert "include_incomplete=true" in answer["hint"]
     assert len(market.ask(timeframe="D1", start=TODAY, end=TODAY, include_incomplete=True)["data"]) == 1
+
+
+ANALYSES = [stationarity_test, seasonality_detect, outliers_detect, volatility_term_structure]
+
+
+@pytest.mark.parametrize("tool", ANALYSES)
+def test_an_analysis_until_now_waits_too(market, tool):
+    """Otherwise the first volatility after a pause would be that of an earlier day."""
+    market = market()
+    market.load("EURUSD", "H1", 90)
+    market.lag(2, "2026-12-18 08:00")
+
+    answer = tool(symbol="EURUSD", json=True, detail="full")
+
+    assert answer["last_bar_open"] == "2026-12-22T14:00:00Z"
+    assert "data_stale" not in codes(answer)
+
+
+@pytest.mark.parametrize("tool", ANALYSES)
+def test_an_analysis_says_that_the_newest_bars_stay_missing(market, tool):
+    market = market()
+    market.load("EURUSD", "H1", 90)
+    market.lag(1000, "2026-12-18 08:00")
+
+    answer = tool(symbol="EURUSD", json=True)
+
+    assert "data_stale" in codes(answer)
+    assert "latest H1 bar opened at 2026-12-18T07:00:00Z" in texts(answer)
+
+
+@pytest.mark.parametrize("tool", [stationarity_test, seasonality_detect])
+def test_a_rejected_bar_is_a_gap_in_a_series(market, tool):
+    market = market()
+    bars = market.load("EURUSD", "H1", 90)
+    bars["high"][bars["time"] == market.raw(utc("2026-12-17 10:00"))] = 0
+    answer = tool(symbol="EURUSD", json=True)
+    assert answer["error_code"] == "invalid_series"
+    assert "The bar of 2026-12-17T10:00:00Z has unusable prices" in answer["error"]
+
+
+def test_a_move_across_a_rejected_bar_counts_as_no_move(market):
+    """Otherwise the move of two hours looks like an outlier of one, and raises the volatility."""
+    market = market()
+    bars = market.load("EURUSD", "H1", 90)
+    rejected = np.flatnonzero(bars["time"] == market.raw(utc(f"{TODAY} 11:00")))[0]
+    for field in ("open", "high", "low", "close"):
+        bars[field][rejected + 1:] *= 1.05
+    bars["high"][rejected] = 0
+    volatility = volatility_term_structure(symbol="EURUSD", horizons="2,5", annualize=False, json=True)
+    assert volatility["unavailable_horizons"] == [5]
+    assert volatility["items"][0]["current_volatility"] < 0.01
+    outliers = outliers_detect(symbol="EURUSD", score_fields="return", json=True, detail="full")
+    assert f"{TODAY}T12:00:00Z" not in [row["time"] for row in outliers["items"]]

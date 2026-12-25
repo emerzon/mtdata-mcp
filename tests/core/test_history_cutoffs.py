@@ -10,6 +10,12 @@ from mtdata.core import diagnostics
 from mtdata.core.causal import common
 from mtdata.utils.bar_completion import _drop_incomplete_tail_frame
 
+_READ = "mtdata.services.data_service.candles._mt5_copy_rates_from"
+
+
+def _bar(opened, price):
+    return {"time": opened, **dict.fromkeys(("open", "high", "low", "close"), price)}
+
 
 def test_all_unfinished_tail_bars_are_removed():
     rows = pd.DataFrame({"time": [0.0, 60.0, 120.0, 180.0], "close": 1.0})
@@ -18,13 +24,17 @@ def test_all_unfinished_tail_bars_are_removed():
 
 
 @pytest.mark.parametrize("include", [False, True])
-def test_diagnostic_live_cutoff_counts_and_labels_forming_bar(include):
+def test_diagnostic_live_cutoff_counts_and_labels_forming_bar(include, monkeypatch):
     now = datetime(2026, 9, 5, 22, 2, 30, tzinfo=timezone.utc)
-    rows = [{"time": now.replace(minute=m, second=0).timestamp(), "close": float(m)} for m in range(4)]
+    rows = [_bar(now.replace(minute=m, second=0).timestamp(), float(m)) for m in range(3)]
+    monkeypatch.setattr("mtdata.utils.mt5.broker_now_epoch", now.timestamp)
+    monkeypatch.setattr("mtdata.services.data_service.candles.broker_now", lambda: now)
+    monkeypatch.setattr("mtdata.services.data_service.candles.broker_now_epoch", now.timestamp)
+    monkeypatch.setattr("mtdata.utils.bar_completion.broker_now_epoch", now.timestamp)
     with (
         patch.object(diagnostics, "broker_now", return_value=now),
         patch("mtdata.utils.mt5._ensure_symbol_ready", return_value=None),
-        patch.object(diagnostics, "_mt5_copy_rates_from", return_value=rows),
+        patch(_READ, return_value=rows),
     ):
         result, error = diagnostics._fetch_diagnostic_bars("TEST", "M1", 2, include_incomplete=include)
     assert error is None
@@ -62,11 +72,10 @@ def test_pair_history_uses_close_availability(timeframe, opened, closed, inside,
 def test_calendar_labels_cover_the_final_close_but_not_the_next_open(monkeypatch, timeframe, opened, closed):
     monkeypatch.setattr("mtdata.bootstrap.settings.mt5_config.get_server_tz", lambda: ZoneInfo("Europe/Nicosia"))
     monkeypatch.setattr("mtdata.bootstrap.settings.mt5_config.time_offset_minutes", 0)
-    rows = [{"time": pd.Timestamp(opened).timestamp(), "close": 1.1},
-            {"time": pd.Timestamp(closed).timestamp(), "close": 9.9}]
+    rows = [_bar(pd.Timestamp(opened).timestamp(), 1.1), _bar(pd.Timestamp(closed).timestamp(), 9.9)]
     with (
         patch("mtdata.utils.mt5._ensure_symbol_ready", return_value=None),
-        patch.object(diagnostics, "_mt5_copy_rates_from", return_value=rows),
+        patch(_READ, return_value=rows),
         patch.object(common, "_mt5_copy_rates_range", return_value=rows) as fetch,
     ):
         frame, error = diagnostics._fetch_diagnostic_bars("TEST", timeframe, 2, as_of="2024-01-02")
@@ -82,10 +91,10 @@ def test_calendar_labels_cover_the_final_close_but_not_the_next_open(monkeypatch
 
 
 def test_historical_partial_values_are_not_reconstructed():
-    rows = [{"time": pd.Timestamp("2024-01-01T12:00Z").timestamp(), "close": 1.1}]
+    rows = [_bar(pd.Timestamp("2024-01-01T12:00Z").timestamp(), 1.1)]
     with (
         patch("mtdata.utils.mt5._ensure_symbol_ready", return_value=None),
-        patch.object(diagnostics, "_mt5_copy_rates_from", return_value=rows),
+        patch(_READ, return_value=rows),
     ):
         _, error = diagnostics._fetch_diagnostic_bars("TEST", "H1", 2, as_of="2024-01-01T12:30Z", include_incomplete=True)
     assert error["error_code"] == "historical_partial_candle_unavailable"

@@ -18,8 +18,9 @@ from mtdata.shared.output_contract import normalize_output_verbosity_detail
 from mtdata.shared.runtime_metadata import run_mt5_logged_operation
 
 from ..forecast.common import annualization_context, trades_on_weekends
+from ..services.data_service import NoHistory, fetch_history_frame
 from ..services.data_service.query import (
-    _parse_candle_calendar_bound,
+    _parse_fetch_datetime_arg,
     bar_completion_cutoff,
 )
 from ..shared.constants import MAX_HISTORY_BARS, TIMEFRAME_MAP, TIMEFRAME_SECONDS
@@ -27,13 +28,12 @@ from ..shared.schema import DetailLiteral, TimeframeLiteral
 from ..shared.symbols import is_probably_forex_symbol
 from ..utils.bar_completion import closed_bar_count
 from ..utils.coercion import exact_integer, finite_real
+from ..utils.freshness import completed_bar_freshness_fields
 from ..utils.mt5 import (
-    _mt5_copy_rates_from,
     broker_now,
     ensure_mt5_connection_or_raise,
     mt5,
     resolve_public_symbol,
-    symbol_history_guard,
     symbol_price_digits_optional,
 )
 from ..utils.ohlcv import (
@@ -45,8 +45,7 @@ from ..utils.ohlcv import (
 from ..utils.stationarity import kpss_is_stationary as _kpss_is_stationary  # noqa: F401
 from ..utils.stationarity import stationarity_result
 from ..utils.statistics import centered_observations
-from ..utils.time import bar_close_epoch, format_datetime_utc
-from ..utils.utils import _parse_end_datetime, names_a_period
+from ..utils.time import bar_close_epoch, format_datetime_utc, format_epoch_utc
 from ._mcp_instance import mcp
 from .mt5_gateway import create_mt5_gateway
 
@@ -63,95 +62,59 @@ def _fetch_diagnostic_bars(
     as_of: Optional[str] = None,
     operation: str = "diagnostic_analysis",
 ) -> tuple[pd.DataFrame, str | Dict[str, Any] | None]:
-    tf = TIMEFRAME_MAP.get(str(timeframe or "").strip().upper())
-    if tf is None:
+    """Load the bars of a diagnostic with the shared loader, which waits for missing ones, and note its cutoff."""
+    timeframe = str(timeframe or "").strip().upper()
+    if timeframe not in TIMEFRAME_MAP:
         return pd.DataFrame(), f"Invalid timeframe '{timeframe}'."
-    now = broker_now()
-    try:
-        anchor = (
-            _parse_candle_calendar_bound(as_of, timeframe=timeframe, end_bound=True)
-            or _parse_end_datetime(as_of)
-        ) if as_of else now
-    except ValueError as exc:
-        return pd.DataFrame(), str(exc)
-    if anchor is None:
-        return pd.DataFrame(), "as_of must be a valid date or ISO 8601 timestamp."
-    if anchor.tzinfo is None:
-        anchor = anchor.replace(tzinfo=timezone.utc)
-    else:
-        anchor = anchor.astimezone(timezone.utc)
-    supported_boundary = datetime(1970, 1, 1, tzinfo=timezone.utc)
-    if anchor < supported_boundary:
-        return pd.DataFrame(), build_error_payload(
-            (
-                f"as_of {as_of!r} is before MT5's supported history boundary "
-                "(1970-01-01T00:00:00Z)."
-            ),
-            code="diagnostic_unsupported_date_range",
-            operation=operation,
-            remediation=(
-                "Use an as_of date or timestamp on or after "
-                "1970-01-01T00:00:00Z."
-            ),
-            details={
-                "as_of": as_of,
-                "supported_start": "1970-01-01T00:00:00Z",
-            },
-        )
-    if anchor > now:
-        if not names_a_period(as_of) or anchor.date() != now.date():
-            return pd.DataFrame(), "as_of cannot be in the future."
-        anchor = now
-    completion_epoch = bar_completion_cutoff(as_of, anchor).timestamp()
+    cutoff = now = broker_now()
+    if as_of:
+        cutoff, problem = _parse_fetch_datetime_arg(as_of, end_bound=True, timeframe=timeframe)
+        if problem:
+            return pd.DataFrame(), problem
+        if cutoff.timestamp() < 0:
+            return pd.DataFrame(), build_error_payload(
+                f"as_of {as_of!r} is before 1970, where MT5's history begins.",
+                code="diagnostic_unsupported_date_range",
+                operation=operation,
+                remediation="Use an as_of date or timestamp on or after 1970-01-01T00:00:00Z.",
+                details={"as_of": as_of, "supported_start": "1970-01-01T00:00:00Z"},
+            )
     symbol, symbol_input = resolve_public_symbol(symbol)
-    with symbol_history_guard(symbol) as (symbol_error, _):
-        if symbol_error:
-            return pd.DataFrame(), symbol_error
-        rates = _mt5_copy_rates_from(
-            symbol,
-            tf,
-            anchor,
-            max(2, int(lookback)) + (0 if include_incomplete else 1),
-        )
-    if rates is None or len(rates) == 0:
-        return pd.DataFrame(), f"Failed to fetch data for {symbol}."
     try:
-        frame = pd.DataFrame(rates)
-    except Exception:
-        frame = pd.DataFrame(list(rates))
-    required = {"time", "close"}
-    if frame.empty or not required.issubset(frame.columns):
-        return pd.DataFrame(), "Fetched bars do not contain time and close fields."
-    frame["time"] = observed_real(frame["time"])
-    frame = frame.loc[frame["time"].between(0, anchor.timestamp())]
-    frame = frame.sort_values("time", kind="stable").drop_duplicates("time", keep="last")
-    closed = closed_bar_count(frame["time"], str(timeframe), completion_epoch)
-    forming = closed < len(frame)
-    forming_status = "none_detected"
-    if forming:
-        forming_status = "included" if include_incomplete else "excluded"
-        if include_incomplete and as_of and closed_bar_count(frame["time"], str(timeframe), now.timestamp()) > closed:
+        frame = fetch_history_frame(
+            symbol, timeframe, max(2, int(lookback)), as_of=as_of, include_incomplete=include_incomplete,
+        )
+    except NoHistory:
+        frame = pd.DataFrame()
+    except (RuntimeError, ValueError) as exc:
+        return pd.DataFrame(), str(exc)
+    if frame.empty:
+        return frame, build_error_payload(
+            f"{symbol} has no complete {timeframe} bars at the requested time.",
+            code="insufficient_data", operation=operation,
+        )
+    forming = False
+    if include_incomplete:
+        completed_by = bar_completion_cutoff(as_of, cutoff).timestamp()
+        forming = closed_bar_count(frame["time"], timeframe, completed_by) < len(frame)
+        if forming and as_of and closed_bar_count(frame["time"], timeframe, now.timestamp()) == len(frame):
             return pd.DataFrame(), build_error_payload(
                 "Historical partial-candle values cannot be recovered from completed bars.",
                 code="historical_partial_candle_unavailable",
                 operation=operation,
                 remediation="Use include_incomplete=false for historical analysis.",
             )
-    if not include_incomplete:
-        frame = frame.iloc[:closed]
-    if frame.empty:
-        return frame, build_error_payload(
-            "No usable bars are available at the requested cutoff.",
-            code="insufficient_data", operation=operation,
-        )
-    frame = frame.tail(max(2, int(lookback))).reset_index(drop=True)
-    frame.attrs["history_policy"] = (
-        "includes_current_forming_bar" if include_incomplete else "completed_bars_only"
+    frame.attrs.update(
+        history_policy="includes_current_forming_bar" if include_incomplete else "completed_bars_only",
+        forming_candle_status="included" if forming else "none_detected" if include_incomplete else "excluded",
+        requested_as_of=as_of,
+        resolved_as_of=format_datetime_utc(min(cutoff, now)),
+        symbol=symbol,
     )
-    frame.attrs["forming_candle_status"] = forming_status
-    frame.attrs["requested_as_of"] = as_of
-    frame.attrs["resolved_as_of"] = format_datetime_utc(anchor)
-    frame.attrs["symbol"] = symbol
+    if not as_of and not forming:
+        frame.attrs["freshness"] = completed_bar_freshness_fields(
+            symbol, timeframe, frame["time"].iloc[-1], now_epoch=now.timestamp(),
+        )
     if symbol_input is not None:
         frame.attrs["symbol_input"] = symbol_input
     return frame, None
@@ -190,6 +153,7 @@ def _diagnostic_history_metadata(
     )
     return {
         **{key: frame.attrs[key] for key in ("symbol", "symbol_input") if key in frame.attrs},
+        **frame.attrs.get("freshness", {}),
         "history_policy": frame.attrs.get(
             "history_policy",
             "includes_current_forming_bar"
@@ -219,6 +183,14 @@ def _diagnostic_history_metadata(
     }
 
 
+def _close_changes(frame: pd.DataFrame, *, log: bool) -> pd.Series:
+    """Relative change since the bar before. It is missing if a rejected bar lies between them."""
+    close = observed_real(frame["close"]).astype(float)
+    changes = pd.Series(paired_returns(close.to_numpy(), close.shift().to_numpy(), log=log), index=close.index)
+    rejected = np.searchsorted(np.sort(frame.attrs.get("invalid_candle_epochs", ())), frame["time"])
+    return changes.mask(np.diff(rejected, prepend=rejected[:1]) > 0)
+
+
 def _diagnostic_series(frame: pd.DataFrame, target: str, *, allow_gaps: bool = False) -> pd.Series:
     target_value = str(target or "close").strip().lower()
     close = observed_real(frame["close"]).astype(float)
@@ -227,10 +199,7 @@ def _diagnostic_series(frame: pd.DataFrame, target: str, *, allow_gaps: bool = F
     elif target_value == "log_price":
         values = np.log(close.where(close > 0))
     elif target_value in {"return", "log_return"}:
-        values = pd.Series(
-            paired_returns(close.to_numpy(), close.shift().to_numpy(), log=target_value == "log_return"),
-            index=close.index,
-        )
+        values = _close_changes(frame, log=target_value == "log_return")
     elif target_value == "diff":
         values = close.diff()
     else:
@@ -238,10 +207,12 @@ def _diagnostic_series(frame: pd.DataFrame, target: str, *, allow_gaps: bool = F
     values = pd.Series(values, dtype=float).replace([np.inf, -np.inf], np.nan)
     if target_value in {"return", "log_return", "diff"}:
         values = values.iloc[1:]  # No lag exists for the baseline price.
-    if not allow_gaps and values.isna().any():
+    rejected = [epoch for epoch in frame.attrs.get("invalid_candle_epochs", ()) if epoch < frame["time"].iloc[-1]]
+    unusable = [*rejected, *frame.loc[values.index[values.isna()], "time"]]
+    if unusable and not allow_gaps:
         raise ValueError(
-            f"Missing or invalid {target_value} observations would change the bar spacing. "
-            "Choose a contiguous window of valid prices."
+            f"The bar of {format_epoch_utc(min(unusable))} has unusable prices, and leaving it out would change the "
+            "bar spacing. Choose a window without it, with lookback and as_of."
         )
     return values.dropna()
 
@@ -476,7 +447,7 @@ def stationarity_test(
         values = centered_observations(series.to_numpy())
 
         rows: List[Dict[str, Any]] = []
-        warnings_out: List[str] = []
+        warnings_out: List[str] = list(frame.attrs.get("warnings", ()))
         if "adf" in requested:
             from statsmodels.tsa.stattools import adfuller
 
@@ -781,6 +752,8 @@ def seasonality_detect(
         else:
             out["detection_status"] = "not_detected"
             out["dominant_period_bars"] = None
+        if frame.attrs.get("warnings"):
+            out["warnings"] = list(frame.attrs["warnings"])
         if normalize_output_verbosity_detail(detail, default="compact") == "full":
             out["method"] = {
                 "acf_weight": 0.55,
@@ -1050,13 +1023,14 @@ def outliers_detect(
             )
             result["units"]["field_scores.volume"] = score_units
         gap_flagged = int((flag_mask & session_gap_mask).sum())
+        warnings_out = list(frame.attrs.get("warnings", ()))
         if gap_flagged:
             result["session_gap_outliers"] = int(gap_flagged)
-            warnings_out = list(result.get("warnings") or [])
             warnings_out.append(
                 f"{gap_flagged} flagged bar(s) follow a possible session gap. "
                 "Check for market closures or missing history when interpreting these bars."
             )
+        if warnings_out:
             result["warnings"] = warnings_out
         return result
 
@@ -1164,8 +1138,7 @@ def volatility_term_structure(
         )
         if fetch_error:
             return fetch_error if isinstance(fetch_error, dict) else {"error": fetch_error}
-        close = observed_real(frame["close"]).astype(float)
-        returns = pd.Series(paired_returns(close.to_numpy(), close.shift().to_numpy(), log=True), index=close.index)
+        returns = _close_changes(frame, log=True)
         observed_times = frame["time"] if "time" in frame else None
         resolved_symbol = frame.attrs.get("symbol", symbol)
         timeframe_seconds = TIMEFRAME_SECONDS.get(str(timeframe).strip().upper())
@@ -1287,17 +1260,18 @@ def volatility_term_structure(
             ),
             "count": len(rows),
         }
+        warnings_out = list(frame.attrs.get("warnings", ()))
         if low_sample_horizons:
-            out["warnings"] = [
+            warnings_out.append(
                 "Percentile ranks and cones were suppressed for horizons with "
                 "fewer than 20 non-overlapping complete return windows."
-            ]
+            )
             out["low_sample_horizons"] = low_sample_horizons
         if unavailable_horizons:
             out["unavailable_horizons"] = unavailable_horizons
-            out.setdefault("warnings", []).append(
-                "Omitted horizons without a complete return window ending at the latest bar."
-            )
+            warnings_out.append("Omitted horizons without a complete return window ending at the latest bar.")
+        if warnings_out:
+            out["warnings"] = warnings_out
         if annualize:
             out["bars_per_year"] = round(float(bpy), 4) if math.isfinite(bpy) else None
             sessions_per_year = (

@@ -7,6 +7,8 @@ import pandas as pd
 
 import mtdata.core.diagnostics as diagnostics
 
+_READ = "mtdata.services.data_service.candles._mt5_copy_rates_from"
+
 
 class _Gateway:
     def ensure_connection(self) -> None:
@@ -51,10 +53,7 @@ def test_fetch_diagnostic_bars_excludes_forming_tail_by_default(monkeypatch):
     requested = []
     monkeypatch.setattr("mtdata.utils.mt5._ensure_symbol_ready", lambda _symbol, **kw: None)
     monkeypatch.setattr(
-        diagnostics,
-        "_mt5_copy_rates_from",
-        lambda _symbol, _timeframe, _now, count: requested.append(count)
-        or frame.to_dict("records"),
+        _READ, lambda _symbol, _timeframe, _now, count: requested.append(count) or frame.tail(count).to_dict("records"),
     )
 
     completed, error = diagnostics._fetch_diagnostic_bars("TEST", "H1", 20)
@@ -74,21 +73,11 @@ def test_fetch_diagnostic_bars_excludes_forming_tail_by_default(monkeypatch):
 
 def test_fetch_diagnostic_bars_applies_date_only_as_of_cutoff(monkeypatch):
     requested_anchors = []
-    frame = pd.DataFrame(
-        {
-            "time": [
-                datetime(2024, 1, 2, 20, tzinfo=timezone.utc).timestamp(),
-                datetime(2024, 1, 3, 0, tzinfo=timezone.utc).timestamp(),
-            ],
-            "close": [100.0, 101.0],
-        }
-    )
+    frame = _bars(np.array([100.0, 101.0]))
+    frame["time"] = [datetime(2024, 1, day, hour, tzinfo=timezone.utc).timestamp() for day, hour in ((2, 20), (3, 0))]
     monkeypatch.setattr("mtdata.utils.mt5._ensure_symbol_ready", lambda _symbol, **kw: None)
     monkeypatch.setattr(
-        diagnostics,
-        "_mt5_copy_rates_from",
-        lambda _symbol, _timeframe, anchor, _count: requested_anchors.append(anchor)
-        or frame.to_dict("records"),
+        _READ, lambda _symbol, _timeframe, anchor, _count: requested_anchors.append(anchor) or frame.to_dict("records"),
     )
 
     completed, error = diagnostics._fetch_diagnostic_bars(
@@ -109,13 +98,10 @@ def test_fetch_diagnostic_bars_uses_broker_close_for_daily_cutoff(monkeypatch):
     from zoneinfo import ZoneInfo
 
     opened = datetime(2026, 3, 28, 22, tzinfo=timezone.utc).timestamp()
-    frame = pd.DataFrame({"time": [opened], "close": [1.1]})
+    frame = _bars(np.array([1.1]))
+    frame["time"] = opened
     monkeypatch.setattr("mtdata.utils.mt5._ensure_symbol_ready", lambda _symbol, **kw: None)
-    monkeypatch.setattr(
-        diagnostics,
-        "_mt5_copy_rates_from",
-        lambda *_args, **_kwargs: frame.to_dict("records"),
-    )
+    monkeypatch.setattr(_READ, lambda *_args, **_kwargs: frame.to_dict("records"))
     monkeypatch.setattr(
         "mtdata.bootstrap.settings.mt5_config.get_server_tz",
         lambda: ZoneInfo("Europe/Nicosia"),
