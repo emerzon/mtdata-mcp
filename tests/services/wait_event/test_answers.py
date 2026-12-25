@@ -37,6 +37,7 @@ def test_the_full_answer_adds_what_was_asked_and_all_events_of_the_moment(broker
     answer = broker.watch("sl_hit", detail="full")
 
     assert [event["position_ticket"] for event in answer["events"]] == [600, 601]
+    assert "also" not in answer
     assert answer["criteria"] == {
         "watch_for": [{"type": "sl_hit", "symbol": "EURUSD"}], "accept_preexisting": False,
     }
@@ -44,6 +45,37 @@ def test_the_full_answer_adds_what_was_asked_and_all_events_of_the_moment(broker
         13, broker.time(0, "milliseconds"), broker.time(6, "milliseconds"),
     )
     assert answer["meta"]["freshness"][0]["status"] == "live"
+
+
+def test_the_short_answer_names_the_other_events_of_the_moment(broker):
+    """Two targets were hit by the same tick, and the answer had only one of them. The next wait does not tell the other."""
+    broker.add("GBPUSD")
+    broker.position(601)
+    broker.position(602, symbol="GBPUSD")
+    broker.order(700)
+    for ticket in (600, 601, 602):
+        broker.close(ticket, after=5.9, reason="TP")
+    broker.finish(700, after=5.9)
+
+    answer = broker.watch("tp_hit", "position_closed", {"type": "tp_hit", "magic": 0}, "order_cancelled", symbol=None)
+
+    assert (answer["event"], answer["position_ticket"], answer["symbol"]) == ("tp_hit", 600, "EURUSD")
+    assert answer["also"] == [
+        {"event": "tp_hit", "position_ticket": 601}, {"event": "tp_hit", "symbol": "GBPUSD", "position_ticket": 602},
+        {"event": "position_closed", "position_ticket": 600}, {"event": "position_closed", "position_ticket": 601},
+        {"event": "position_closed", "symbol": "GBPUSD", "position_ticket": 602},
+        {"event": "order_cancelled", "order_ticket": 700},
+    ]
+
+
+def test_levels_that_are_reached_at_once_are_told_apart(broker):
+    broker.path("EURUSD", {0: 1.0840, 5: 1.0870})
+    levels = [{"type": "price_touch_level", "level": level} for level in (1.0850, 1.0860)]
+
+    answer = broker.watch(*levels)
+
+    assert (answer["level"], answer["also"]) == (1.0850, [{"event": "price_touch_level", "level": 1.0860}])
+    assert "also" not in broker.ask(max_wait_seconds=0, watch_for=levels[:1], accept_preexisting=True)
 
 
 @pytest.mark.parametrize("watchers", [["sl_hit", "position_closed"], ["position_closed", "sl_hit"]])

@@ -214,7 +214,9 @@ want to be woken only now and then.
   returns on the first match. At the end of a candle, `closed_candles` lists the
   candles, and `candle_failures` names closed markets and missing candles.
 - If several events come together, the answer tells the one whose watcher comes first. So
-  put the most important one first. `--detail full` lists all of them in `events`.
+  put the most important one first. `also` names the others with their tickets, for
+  example two positions that were closed by the same tick. `--detail full` has all facts
+  of each in `events`.
 - If MetaTrader fails to answer for a moment, the wait goes on and the next look
   covers the gap. After ten seconds it gives up with
   `error_code=wait_event_read_failed` and says until when it has watched

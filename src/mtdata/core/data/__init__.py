@@ -291,9 +291,10 @@ def wait_event(
     needs no symbol.
 
     A watcher without a symbol watches `symbol`, or each of the up to 12 `symbols`. The first event
-    ends the wait; if several come together, the answer tells the one whose watcher comes first. A wait reports only
-    what happens after its start; `accept_preexisting=true` also accepts what is true already. If only prices or
-    candles are waited for, a market that stays closed until the end of the wait is told at once
+    ends the wait; if several come together, the answer tells the one whose watcher comes first, and `also` names the
+    others. A wait reports only what happens after its start; `accept_preexisting=true` also accepts what is true
+    already. A named position or order that is gone ends the wait at once, with what has become of it. If only prices
+    or candles are waited for, a market that stays closed until the end of the wait is told at once
     (`error_code=market_closed`), with the time when it opens again.
 
     `detail="full"` adds what was asked, all events of the last look, and how fresh the quote is.

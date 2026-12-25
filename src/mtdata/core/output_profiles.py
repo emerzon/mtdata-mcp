@@ -937,8 +937,26 @@ _WAIT_FULL_ONLY = frozenset({
 _CANDLE_FULL_ONLY = frozenset({"real_volume", "spread_low", "spread_low_points"})
 
 
+def _other_events(payload: Mapping[str, Any]) -> list[Dict[str, Any]]:
+    """What came together with the event that the answer tells: its name, its ticket or level, and the symbol if it is another."""
+    found: list[Dict[str, Any]] = []
+    for event in payload.get("events") or ():
+        ticket = "order_ticket" if "order_ticket" in event else "position_ticket"
+        row = {key: event[key] for key in ("event", "symbol", ticket, "level", "lower", "upper") if key in event}
+        if row.get("symbol") == payload.get("symbol"):
+            del row["symbol"]
+        if row not in found:
+            found.append(row)
+    return found[1:]
+
+
 def _compact_wait(payload: Mapping[str, Any]) -> Dict[str, Any]:
-    out = _omit(payload, _WAIT_FULL_ONLY)
+    out: Dict[str, Any] = {}
+    for key, value in payload.items():
+        if key == "waited_seconds" and (also := _other_events(payload)):
+            out["also"] = also
+        if key not in _WAIT_FULL_ONLY:
+            out[key] = value
     if isinstance(out.get("closed_candle"), Mapping):
         out["closed_candle"] = _omit(out["closed_candle"], _CANDLE_FULL_ONLY)
     if isinstance(out.get("closed_candles"), list):
