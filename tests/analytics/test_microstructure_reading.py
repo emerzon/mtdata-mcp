@@ -54,6 +54,8 @@ def test_a_search_among_missing_ticks_ends_soon(broker):
 
     assert broker.passed <= 10.0
     assert (answer["summary"]["ticks"], answer["data_quality"]["truncated"]) == (181, True)
+    [warning] = [text for text in answer["warnings"] if "since 2026-03-18T11:30:00Z" in text]
+    assert "slow to find them" in warning and "max_ticks" not in warning  # A higher one would find no more.
 
 
 def test_a_terminal_without_ticks_is_an_answer(broker):
@@ -65,6 +67,19 @@ def test_a_terminal_without_ticks_is_an_answer(broker):
     assert (answer["success"], answer["error_code"]) == (False, "tick_unavailable")
     assert answer["error"].startswith("MetaTrader did not return the ticks of EURUSD")
     assert answer["remediation"].startswith("Try again in a moment.")
+
+
+def test_a_failed_read_of_the_last_session_is_an_answer_too(monkeypatch):
+    """On weekends, the last hour has no ticks, so those of Friday evening are read next. The tool crashed if that failed."""
+    broker = Broker("2026-03-21 12:00").install(monkeypatch)
+    broker.path("EURUSD", {0: 1.1}, first=-DAY, last=-DAY / 2)
+    read = broker.copy_ticks_range
+    assert analyze()["summary"]["ticks"] == 3_601
+    broker.copy_ticks_range = lambda name, start, *rest: None if start.timestamp() < broker.now - DAY / 2 else read(name, start, *rest)
+
+    answer = normalize_error_payload(analyze())
+
+    assert (answer["success"], answer["error_code"]) == (False, "tick_unavailable")
 
 
 def test_fills_without_ticks_are_told_to_have_no_quote(broker):

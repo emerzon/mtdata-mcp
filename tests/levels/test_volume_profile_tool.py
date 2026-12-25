@@ -111,6 +111,14 @@ class TestWhatIsLoaded:
         else:
             assert [item["code"] for item in wanted["warnings"]] == ["ticks_incomplete"]
 
+    def test_a_slow_terminal_does_not_shorten_the_window_unnoticed(self, market, monkeypatch):
+        """The search for ticks ends after some seconds. The profile then covered the newest hour without a word."""
+        monkeypatch.setattr("mtdata.services.data_service.ticks._LONGEST_SEARCH_SECONDS", -1.0)
+        window = {"start": _ago(market(), 1.5 * HOUR)}
+        assert "lacks usable ticks" in _profile(**window)["note"]
+        (warning,) = _profile(source="ticks", **window)["warnings"]
+        assert warning["code"] == "ticks_incomplete" and "too slow" in warning["message"]
+
     def test_ticks_without_the_wanted_price_name_one_that_works(self, market):
         """Currencies have no last trade."""
         market()

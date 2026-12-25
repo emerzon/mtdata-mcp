@@ -206,8 +206,22 @@ def analyze_microstructure(  # noqa: C901
             payload["symbol_input"] = symbol_input
         return payload
     start, end = _window(request.start, request.end, request.minutes_back)
+    completed_session_context = None
     try:
         df, truncated = _tick_frame(gateway, symbol, start, end, request.max_ticks)
+        session = closed_session_context(symbol, now_epoch=end.timestamp(), item="tick stream")
+        newest_wanted = request.start is None and request.end is None
+        closure = forex_closure_window(end) if len(df) < 20 and session is not None and newest_wanted else None
+        if closure is not None:
+            completed_start = closure[0] - timedelta(minutes=request.minutes_back)
+            completed_df, completed_truncated = _tick_frame(gateway, symbol, completed_start, closure[0], request.max_ticks)
+            if len(completed_df) > len(df):
+                start, end = completed_start, closure[0]
+                df, truncated = completed_df, completed_truncated
+                now = broker_now_epoch()
+                completed_session_context = closed_session_context(
+                    symbol, now_epoch=now, item="tick stream", data_age_seconds=max(0.0, now - float(df["epoch"].iloc[-1])),
+                )
     except TicksUnavailable as exc:
         return {
             "error": str(exc),
@@ -216,42 +230,6 @@ def analyze_microstructure(  # noqa: C901
             **({"symbol_input": symbol_input} if symbol_input else {}),
             "remediation": "Try again in a moment. If it goes on, choose a newer window: brokers keep ticks for a limited time.",
         }
-    completed_session_context = None
-    session = closed_session_context(
-        symbol,
-        now_epoch=end.timestamp(),
-        item="tick stream",
-    )
-    if (
-        len(df) < 20
-        and session is not None
-        and request.start is None
-        and request.end is None
-    ):
-        closure = forex_closure_window(end)
-        if closure is not None:
-            completed_end = closure[0]
-            completed_start = completed_end - timedelta(minutes=request.minutes_back)
-            completed_df, completed_truncated = _tick_frame(
-                gateway,
-                symbol,
-                completed_start,
-                completed_end,
-                request.max_ticks,
-            )
-            if len(completed_df) > len(df):
-                start, end = completed_start, completed_end
-                df, truncated = completed_df, completed_truncated
-                last_epoch = float(df["epoch"].iloc[-1])
-                completed_session_context = closed_session_context(
-                    symbol,
-                    now_epoch=broker_now_epoch(),
-                    item="tick stream",
-                    data_age_seconds=max(
-                        0.0,
-                        broker_now_epoch() - last_epoch,
-                    ),
-                )
     window_metadata = _analysis_window_metadata(
         request,
         start,
@@ -413,7 +391,10 @@ def analyze_microstructure(  # noqa: C901
     if truncated:
         warnings.append(
             "Only the newest ticks of the window were read, so all numbers cover the time since "
-            f"{format_epoch_utc(float(df['epoch'].iloc[0]))}. Use a shorter window or a higher max_ticks for all of it."
+            f"{format_epoch_utc(float(df['epoch'].iloc[0]))}. " + (
+                "MetaTrader has no older ones, or is slow to find them." if df.attrs["gave_up"]
+                else "Use a shorter window or a higher max_ticks for all of it."
+            )
         )
     if temporal_coverage_pct < 90.0:
         warnings.append(

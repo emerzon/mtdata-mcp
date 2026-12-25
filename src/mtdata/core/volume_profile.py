@@ -193,11 +193,13 @@ def _load_ticks(
             "price_source", f"The ticks of {symbol} in this window have no {price_source} price.",
             f"Use price_source={'last' if price_source == 'bid' else 'bid'}.",
         )
-    if len(usable) < min(expected, max_ticks) / 2:
-        warnings.append({
-            "code": "ticks_incomplete",
-            "message": f"Only {len(usable):,} usable ticks exist, but the one-minute bars count {expected:,}.",
-        })
+    problem = None
+    if ticks.attrs["gave_up"]:
+        problem = f"MetaTrader was too slow to load the ticks before {_format_time_minimal(ticks['epoch'].iloc[0])}."
+    elif len(usable) < min(expected, max_ticks) / 2:
+        problem = f"Only {len(usable):,} usable ticks exist, but the one-minute bars count {expected:,}."
+    if problem:
+        warnings.append({"code": "ticks_incomplete", "message": problem})
     return usable, warnings
 
 

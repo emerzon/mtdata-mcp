@@ -390,9 +390,10 @@ def fetch_tick_frame(
     gateway: Any = None,
     retry: bool = True,
 ) -> Tuple[pd.DataFrame, bool]:
-    """Return the newest ``max_ticks`` ticks between two times for analyses, and whether there are older ones.
+    """Return the newest ``max_ticks`` ticks between two times for analyses, and whether there may be older ones.
 
-    Only as much is read as it takes to find them, however long the time is.
+    Only as much is read as it takes to find them, however long the time is. ``attrs["gave_up"]`` tells that MetaTrader
+    was too slow to find as many, so that a part of the time is missing.
     """
     try:
         requested_limit = exact_integer(max_ticks)
@@ -433,7 +434,8 @@ def fetch_tick_frame(
             raise TicksUnavailable(f"MetaTrader did not return the ticks of {resolved_symbol}: {last_error}") from exc
     for name in ("bid", "ask", "last", "volume", "volume_real"):
         ticks[name][~(ticks[name] >= 0)] = 0.0
-    truncated = len(ticks) > requested_limit or searched > first
+    gave_up = len(ticks) <= requested_limit and searched > first
+    truncated = gave_up or len(ticks) > requested_limit
     ticks = without_repeated_quotes(ticks)
     if not len(ticks):
         return empty_tick_frame(), truncated
@@ -447,7 +449,7 @@ def fetch_tick_frame(
     frame["spread_valid"] = frame["spread_quality"] == "two_sided"
     frame["mid"] = (bid + (ask - bid) / 2.0).where(frame["spread_valid"])
     frame["spread"] = (ask - bid).where(frame["spread_valid"])
-    frame.attrs["resolved_symbol"] = resolved_symbol
+    frame.attrs.update(resolved_symbol=resolved_symbol, gave_up=gave_up)
     return frame.reset_index(drop=True), truncated
 
 
