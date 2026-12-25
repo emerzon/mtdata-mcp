@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional
 
 import pandas as pd
 
-from ...utils.coercion import coerce_cli_scalar
+from ...utils.coercion import coerce_cli_scalar, whole_numbers
 from ..forecast_registry import ForecastRegistry
 from ..interface import (
     ForecastMethod,
@@ -377,9 +377,15 @@ class GenericStatsForecastMethod(StatsForecastMethod):
         model = model_cls.__name__
         accepted = inspect.signature(model_cls).parameters
         settings = {**_DEFAULTS.get(model, {}), **{name: value for name, value in params.items() if name in accepted}}
-        if "season_length" in accepted:
-            settings.setdefault("season_length", max(1, int(seasonality)))
-        if model in _WITHOUT_SEASON and settings["season_length"] in (1, [1]):
+        for name in ("order", "seasonal_order"):
+            if settings.get(name) is not None:
+                settings[name] = tuple(whole_numbers(name, settings[name], [1, 1, 1], exactly=True))
+        if settings.get("season_length") is not None:
+            lengths = whole_numbers("season_length", settings["season_length"], [24, 120], minimum=1)
+            settings["season_length"] = lengths if len(lengths) > 1 else lengths[0]
+        elif "season_length" in accepted:
+            settings["season_length"] = max(1, int(seasonality))
+        if model in _WITHOUT_SEASON and settings["season_length"] == 1:
             model_cls = _model_class(_WITHOUT_SEASON[model])
             accepted = inspect.signature(model_cls).parameters
             settings = {name: value for name, value in settings.items() if name in accepted}

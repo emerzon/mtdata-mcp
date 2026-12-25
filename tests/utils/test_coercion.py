@@ -1,3 +1,5 @@
+import pytest
+
 from mtdata.utils.coercion import (
     UNPARSED_BOOL,
     coerce_finite_float,
@@ -9,7 +11,29 @@ from mtdata.utils.coercion import (
     round_significant,
     safe_float,
     split_top_level_csv,
+    whole_numbers,
 )
+
+
+@pytest.mark.parametrize("given, numbers", [
+    ("1,0,1", [1, 0, 1]), ("1 0 1", [1, 0, 1]), ("[1, 0, 1]", [1, 0, 1]), ("(1,0,1)", [1, 0, 1]), ([1, "0", 1.0], [1, 0, 1]),
+    ((2, 1), [2, 1]), ("24", [24]), (24, [24]),
+])
+def test_whole_numbers_reads_lists_as_the_command_line_sends_them(given, numbers):
+    assert whole_numbers("lags", given, [1, 2]) == numbers
+
+
+@pytest.mark.parametrize("given", ["1,x", "1.5", "", [], None, True, "1,-1", {"a": 1}])
+def test_whole_numbers_says_what_it_wants(given):
+    with pytest.raises(ValueError, match=r"^lags must be whole numbers from 0, such as \[1, 2\]\.$"):
+        whole_numbers("lags", given, [1, 2])
+
+
+def test_whole_numbers_can_ask_for_a_count_and_a_minimum():
+    with pytest.raises(ValueError, match=r"^order must be 3 whole numbers from 0, such as \[1, 1, 1\]\.$"):
+        whole_numbers("order", "1,1", [1, 1, 1], exactly=True)
+    with pytest.raises(ValueError, match="lags must be whole numbers from 1"):
+        whole_numbers("lags", "0,1", [1, 2], minimum=1)
 
 
 def test_coerce_optional_bool_accepts_only_finite_bool_and_numeric_flags() -> None:

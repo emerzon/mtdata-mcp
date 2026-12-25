@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 import numpy as np
 import pandas as pd
 
-from ...utils.coercion import UNPARSED_BOOL, parse_bool_like
+from ...utils.coercion import UNPARSED_BOOL, parse_bool_like, whole_numbers
 from ..forecast_registry import ForecastRegistry
 from ..interface import ForecastMethod, ForecastResult
 from ..series_traits import LONGEST_FITTED_SEASON, season_in_use
@@ -269,7 +269,7 @@ def _typical_size(values: np.ndarray) -> float:
 def _seasonal_order(values: np.ndarray, seasonality: Any, params: Dict[str, Any]) -> Tuple[int, ...]:
     """The seasonal part of the model, if the user asks for one or the history shows a season."""
     if params.get("seasonal_order") is not None:
-        return tuple(int(value) for value in params["seasonal_order"])
+        return tuple(whole_numbers("seasonal_order", params["seasonal_order"], [0, 1, 1, 24], exactly=True))
     given = [params.get(name) for name in "PDQ"]
     orders = tuple(int(value or 0) for value in given)
     asked = any(orders) or params.get("seasonality") is not None
@@ -335,7 +335,7 @@ class ARIMAMethod(ETSArimaMethod):
 
         vals = series.values.astype(float)
         if params.get('order') is not None:
-            order = tuple(int(value) for value in params['order'])
+            order = tuple(whole_numbers("order", params["order"], [1, 1, 1], exactly=True))
         else:
             order = tuple(1 if params.get(name) is None else int(params[name]) for name in "pdq")
 

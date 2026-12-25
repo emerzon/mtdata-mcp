@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional
 
 import pandas as pd
 
-from ...utils.coercion import exact_integer
+from ...utils.coercion import exact_integer, whole_numbers
 from ..forecast_registry import ForecastRegistry
 from ..interface import (
     ForecastMethod,
@@ -115,7 +115,9 @@ def _mlforecast_fit(mlf: Any, Y_df: pd.DataFrame, X_df: Optional[pd.DataFrame]) 
 def _lags(params: Dict[str, Any], season: int) -> List[int]:
     lags = params.get("lags")
     if lags:
-        return [int(lag) for lag in lags] if isinstance(lags, (list, tuple)) else list(range(1, int(lags) + 1))
+        numbers = whole_numbers("lags", lags, [1, 2, 24], minimum=1)
+        # One number stands for so many of the last bars.
+        return numbers if len(numbers) > 1 or isinstance(lags, (list, tuple)) else list(range(1, numbers[0] + 1))
     return [*range(1, 11), *([season] if season > 10 else [])]
 
 

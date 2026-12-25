@@ -35,6 +35,22 @@ def exact_integer(value: Any) -> int:
     raise ValueError("Expected an integer.")
 
 
+def whole_numbers(name: str, value: Any, example: List[int], *, exactly: bool = False, minimum: int = 0) -> List[int]:
+    """Read a setting that is a list of whole numbers, or one. The command line sends lists as text, such as 1,0,1.
+
+    With ``exactly``, there have to be as many as in the ``example`` of the error message.
+    """
+    parts = value.strip(" ()[]").replace(",", " ").split() if isinstance(value, str) else value
+    try:
+        numbers = [exact_integer(part) for part in (parts if isinstance(parts, (list, tuple)) else [parts])]
+    except ValueError:
+        numbers = []
+    if not numbers or min(numbers) < minimum or (exactly and len(numbers) != len(example)):
+        count = f"{len(example)} whole numbers" if exactly else "whole numbers"
+        raise ValueError(f"{name} must be {count} from {minimum}, such as {json.dumps(example)}.")
+    return numbers
+
+
 def observed_bar_count(value: Any) -> Optional[int]:
     """Read a nonnegative MT5 bar volume stored in a signed 64-bit field."""
     try:

@@ -1,0 +1,36 @@
+"""Settings of forecast methods as the command line sends them, and what the answer says about them."""
+
+import numpy as np
+import pytest
+
+from mtdata.forecast.exceptions import ForecastResultError
+from tests.forecast.methods._bars import hourly, random_walk
+
+BARS = hourly(random_walk())
+
+
+@pytest.mark.parametrize("method, text, numbers", [
+    ("arima", {"order": "2,1,0"}, {"order": [2, 1, 0]}),
+    ("sarima", {"seasonal_order": "0,1,1,4"}, {"seasonal_order": [0, 1, 1, 4]}),
+    ("sf_arima", {"order": "2,1,0"}, {"order": [2, 1, 0]}),
+    ("mlf_rf", {"lags": "1,2,24"}, {"lags": [1, 2, 24]}),
+    ("mlf_rf", {"lags": "3"}, {"lags": [1, 2, 3]}),
+    ("sf_mstl", {"season_length": "4,12"}, {"season_length": [4, 12]}),
+])
+def test_lists_can_be_written_with_commas(forecast, method, text, numbers):
+    # "invalid literal for int() with base 10: ','"
+    np.testing.assert_array_equal(forecast(BARS, method, params=text), forecast(BARS, method, params=numbers))
+    assert not np.array_equal(forecast(BARS, method, params=text), forecast(BARS, method))
+
+
+@pytest.mark.parametrize("method, params, message", [
+    ("arima", {"order": "1,0"}, "order must be 3 whole numbers from 0, such as [1, 1, 1]"),
+    ("sarima", {"seasonal_order": "0,1,1"}, "seasonal_order must be 4 whole numbers from 0, such as [0, 1, 1, 24]"),
+    ("sf_arima", {"order": "a,b,c"}, "order must be 3 whole numbers"),
+    ("mlf_rf", {"lags": "0,5"}, "lags must be whole numbers from 1, such as [1, 2, 24]"),
+    ("sf_mstl", {"season_length": "day"}, "season_length must be whole numbers from 1, such as [24, 120]"),
+])
+def test_a_wrong_list_is_refused_in_plain_words(forecast, method, params, message):
+    with pytest.raises(ForecastResultError) as refused:
+        forecast(BARS, method, params=params)
+    assert message in str(refused.value)
