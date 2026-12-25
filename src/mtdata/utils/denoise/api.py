@@ -708,31 +708,6 @@ def apply_denoise(
     return added_cols
 
 
-def resolve_denoise_base_col(
-    df: pd.DataFrame,
-    denoise: Optional[Dict[str, Any]],
-    *,
-    base_col: str = "close",
-) -> str:
-    """Apply denoise when requested and return the effective base column name."""
-    if not denoise:
-        return base_col
-    try:
-        added = apply_denoise(df, denoise)
-        return effective_denoise_base_col(
-            df,
-            denoise,
-            base_col=base_col,
-            added_columns=added,
-        )
-    except Exception as ex:
-        _append_denoise_warning(
-            df,
-            f"Denoise request for base column '{base_col}' failed: {ex}",
-        )
-    return base_col
-
-
 class DenoiseFailed(ValueError):
     """The filter left the closes as they were."""
 
@@ -996,7 +971,6 @@ __all__ = [
     "denoise_series",
     "apply_denoise",
     "consume_denoise_warnings",
-    "resolve_denoise_base_col",
     "effective_denoise_base_col",
     "is_close_based_denoise_column",
     "normalize_denoise_spec",

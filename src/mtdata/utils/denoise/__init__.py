@@ -19,7 +19,6 @@ from .api import (
     is_close_based_denoise_column,
     normalize_denoise_pipeline_values,
     normalize_denoise_spec,
-    resolve_denoise_base_col,
     split_denoise_companion_params,
 )
 from .base import get_filter, list_filters, register_filter
@@ -36,7 +35,6 @@ __all__ = [
     "apply_denoise_companion_params",
     "consume_denoise_warnings",
     "filtered_closes",
-    "resolve_denoise_base_col",
     "effective_denoise_base_col",
     "is_close_based_denoise_column",
     "normalize_denoise_spec",

@@ -10,13 +10,14 @@ import pytest
 
 from mtdata.utils.denoise import (
     DenoiseCausalityError,
+    DenoiseFailed,
     apply_denoise,
     denoise_list_methods,
     denoise_series,
     effective_denoise_base_col,
+    filtered_closes,
     get_denoise_methods_data,
     normalize_denoise_spec,
-    resolve_denoise_base_col,
 )
 from mtdata.utils.denoise import api as denoise_api
 from mtdata.utils.denoise.api import _run_denoise_handler
@@ -1102,45 +1103,28 @@ class TestApplyDenoise:
 
 
 # ======================================================================
-# 4. resolve_denoise_base_col
+# 4. filtered_closes
 # ======================================================================
 
-class TestResolveDenoisBaseCol:
-    def test_no_denoise_returns_base(self):
-        df = pd.DataFrame({"close": NOISY_SIGNAL})
-        result = resolve_denoise_base_col(df, None)
-        assert result == "close"
+@pytest.mark.parametrize("more", [{}, {"keep_original": False}, {"keep_original": True, "suffix": "_filtered"}])
+def test_filtered_closes_are_those_after_the_filter(more):
+    df = pd.DataFrame({"close": NOISY_SIGNAL, "high": NOISY_SIGNAL + 1})
+    spec = normalize_denoise_spec({"method": "sma", "params": {"window": 5}, **more})
+    expected = denoise_series(df["close"], "sma", {"window": 5})
+    closes, _warnings = filtered_closes(df, spec)
+    np.testing.assert_allclose(closes, expected)
+    assert not np.allclose(closes, NOISY_SIGNAL)
 
-    def test_empty_denoise_returns_base(self):
-        df = pd.DataFrame({"close": NOISY_SIGNAL})
-        result = resolve_denoise_base_col(df, {})
-        assert result == "close"
 
-    def test_with_denoise_returns_dn_col(self):
-        df = pd.DataFrame({"close": NOISY_SIGNAL})
-        spec = {"method": "sma", "params": {"window": 5}, "columns": ["close"], "keep_original": True, "suffix": "_dn"}
-        result = resolve_denoise_base_col(df, spec)
-        assert result == "close_dn"
-        assert "close_dn" in df.columns
-
-    def test_denoise_overwrites_returns_base(self):
-        df = pd.DataFrame({"close": NOISY_SIGNAL})
-        spec = {"method": "sma", "params": {"window": 5}, "columns": ["close"], "keep_original": False}
-        result = resolve_denoise_base_col(df, spec)
-        assert result == "close"
-
-    def test_custom_suffix_is_returned(self):
-        df = pd.DataFrame({"close": NOISY_SIGNAL})
-        spec = {
-            "method": "sma",
-            "params": {"window": 5},
-            "columns": ["close"],
-            "keep_original": True,
-            "suffix": "_filtered",
-        }
-        result = resolve_denoise_base_col(df, spec)
-        assert result == "close_filtered"
-        assert "close_filtered" in df.columns
+@pytest.mark.parametrize(("spec", "reason"), [
+    ({"method": "sma", "columns": ["high"]}, "not to close"), ({"method": "sma", "columns": ["low"]}, "not found: low"),
+    ({"method": "nonsense"}, "Unknown denoise method"),
+])
+def test_filtered_closes_are_never_the_raw_ones(spec, reason):
+    """A filter that failed left only a note behind, and callers went on with the raw prices."""
+    df = pd.DataFrame({"close": NOISY_SIGNAL, "high": NOISY_SIGNAL + 1})
+    with pytest.raises(DenoiseFailed, match=reason):
+        filtered_closes(df, spec)
 
 
 def test_run_denoise_handler_rejects_all_nan_series():
