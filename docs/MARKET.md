@@ -113,7 +113,8 @@ Rankings by spread or live change need a quote. They leave out symbols whose mar
 is closed, or whose last quote is older than 5 minutes or lacks a bid or an ask;
 `quote_eligibility` says how many and why. A scan by completed bars keeps them.
 `quote_usable_for_live_trading` is stricter: it says whether an order could use the
-quote.
+quote. Symbols that accept only closing orders are left out unless you name them. If
+your broker restricts a symbol, `allowed_direction` says what it allows.
 
 The presets `gap-up` and `gap-down` find gaps of at least the distance that the
 symbol usually moves in a day (`gap_vs_usual`). Use `--rank-by gap_pct` to see

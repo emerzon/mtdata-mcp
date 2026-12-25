@@ -201,3 +201,5 @@ def test_a_symbol_that_cannot_be_opened_is_scanned_only_if_it_is_named(market):
         "EURUSD": "close_only", "US500": "long", "TSLA.NAS": None, "BTCUSD": None,
     }
     assert "allowed_direction" not in here.scan(symbols="BTCUSD")["data"][0]
+    radar = {row["symbol"]: row.get("allowed_direction") for row in rows(here.radar(symbols="EURUSD,BTCUSD"))}
+    assert radar == {"EURUSD": "close_only", "BTCUSD": None}

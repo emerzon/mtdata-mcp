@@ -33,6 +33,7 @@ _DEFAULT_SEED = (
 )
 _ROW_KEYS = (
     "symbol",
+    "allowed_direction",
     "bid",
     "ask",
     "mid",
