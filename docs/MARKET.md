@@ -125,7 +125,8 @@ can judge whether a symbol is too quiet, or set `--min-tick-volume`.
 Both tools stop after 30 seconds. A result that was cut off is successful but
 partial: check `ranking_complete` and `scan_status` before acting on it.
 `market_scan` lists the symbols that it didn't reach in `unscanned_symbols`,
-`symbols_top_markets` says where to go on in `candidate_page`. Pass
+`market_radar` names them in a warning, and `symbols_top_markets` says where to go on
+in `candidate_page`. Pass
 `--scan-budget-seconds 0` to wait for all symbols. MetaTrader downloads the bars of
 a symbol that you never opened only when somebody asks for them. If they don't
 arrive during the scan, the symbol is in `failed_symbols`, or has `bar_stale: true`

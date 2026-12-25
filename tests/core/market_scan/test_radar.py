@@ -4,8 +4,7 @@ import pytest
 
 from mtdata.core.web_api_radar import get_radar_response
 
-from ._market import ALL, codes, names
-from .test_time_and_failures import slow
+from ._market import ALL, codes, names, slow
 
 
 @pytest.mark.parametrize("timeframe", ["H1", "D1"])

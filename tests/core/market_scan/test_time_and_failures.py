@@ -11,7 +11,7 @@ from mtdata.core.symbols import scan as scan_module
 from mtdata.shared.error_envelope import normalize_error_payload
 from tests._terminal import HOUR
 
-from ._market import ALL, codes, names, rows
+from ._market import ALL, codes, names, rows, slow
 
 
 @pytest.fixture
@@ -23,17 +23,6 @@ def unopened(market):
     read = here.copy_rates_from
     here.copy_rates_from = lambda name, *args: None if name.startswith("NEW") else read(name, *args)
     return here
-
-
-def slow(here, seconds):
-    """Let each read of bars take so long."""
-    read = here.copy_rates_from
-
-    def copy_rates_from(*args):
-        here.wait(seconds)
-        return read(*args)
-
-    here.copy_rates_from = copy_rates_from
 
 
 def test_symbols_without_bars_do_not_hold_up_the_others(unopened):

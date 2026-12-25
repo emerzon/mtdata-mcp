@@ -65,6 +65,17 @@ class ScanMarket(Market):
         return call_tool_sync_structured(market_radar, request=MarketRadarRequest(**arguments))
 
 
+def slow(here, seconds):
+    """Let each read of bars take so long."""
+    read = here.copy_rates_from
+
+    def copy_rates_from(*args):
+        here.wait(seconds)
+        return read(*args)
+
+    here.copy_rates_from = copy_rates_from
+
+
 def rows(answer: dict) -> list[dict]:
     return answer.get("data", answer.get("rows"))
 
