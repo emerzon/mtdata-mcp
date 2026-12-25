@@ -135,6 +135,17 @@ class DimensionalityReductionSpec(BaseModel):
         return self
 
 
+def _method_by_name(value: Any) -> Any:
+    """A word alone names the method, which then has its usual settings."""
+    return {"method": value} if isinstance(value, str) else value
+
+
+DimredInput = Annotated[
+    Optional[DimensionalityReductionSpec],
+    BeforeValidator(_method_by_name, json_schema_input_type=Optional[Union[str, DimensionalityReductionSpec]]),
+]
+
+
 class BarrierPairSpec(BaseModel):
     """Take-profit and stop-loss pair expressed in one unit family."""
 

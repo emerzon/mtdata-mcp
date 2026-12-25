@@ -112,6 +112,9 @@ def test_a_change_without_a_new_value_is_no_success(terminal, arguments):
     ("forecast_backtest_run", {"symbol": "XRPUSD", "methods": "theta,naive", "steps": 5}),
     ("data_fetch_candles", {"symbol": "XRPUSD", "timeframe": "1h", "limit": "3", "indicators": '["rsi(14)"]'}),
     ("market_snapshot", {"symbol": "XRPUSD", "timeframe": "h1", "sections": "quote"}),
+    ("forecast_generate", {
+        "symbol": "XRPUSD", "method": "mlf_lightgbm", "features": {"indicators": "rsi(14),roc(12)"}, "dimred": "pca",
+    }),
 ])
 def test_a_spelling_that_the_tool_accepts_is_accepted_over_mcp(name, arguments):
     """The library compared values with the bare types of the parameters, before the tool could read them."""

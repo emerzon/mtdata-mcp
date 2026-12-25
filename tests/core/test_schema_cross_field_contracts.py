@@ -56,7 +56,7 @@ SCHEMA_CONTRACT_CASES = [
     (
         "dimred-needs-features",
         "forecast_generate",
-        {"symbol": "EURUSD", "features": {"include": "ohlcv"}, "dimred": {"method": "pca"}},
+        {"symbol": "EURUSD", "features": {"include": "ohlcv"}, "dimred": "pca"},
         {"symbol": "EURUSD", "dimred": {"method": "pca"}},
     ),
     (

@@ -28,6 +28,7 @@ from ..shared.schema import (
     DenoiseSpecInput,
     DetailLiteral,
     DimensionalityReductionSpec,
+    DimredInput,
     FeaturesInput,
     ForecastLibraryLiteral,
     IncludeFinancing,
@@ -328,7 +329,7 @@ class ForecastGenerateRequest(_PublicForecastRequest):
     proxy: Optional[Literal["squared_return", "abs_return", "log_r2"]] = None
     denoise: DenoiseSpecInput = None
     features: FeaturesInput = None
-    dimred: Optional[DimensionalityReductionSpec] = None
+    dimred: DimredInput = None
     target_spec: Optional[Dict[str, Any]] = None
     async_mode: bool = Field(
         False,
@@ -484,7 +485,7 @@ class ForecastBacktestRequest(_RollingWindowForecastRequest):
         None, description="Settings that every tested method knows, by name, such as {\"seasonality\":24}."
     )
     features: FeaturesInput = None
-    dimred: Optional[DimensionalityReductionSpec] = None
+    dimred: DimredInput = None
     spread_bps: SpreadBps = None
     slippage_bps: SlippageBps = DEFAULT_SLIPPAGE_BPS
     commission_bps_per_side: CommissionBps = None
@@ -668,7 +669,7 @@ class _TuningRequest(_RollingWindowForecastRequest):
     )
     denoise: DenoiseSpecInput = None
     features: FeaturesInput = None
-    dimred: Optional[DimensionalityReductionSpec] = None
+    dimred: DimredInput = None
     detail: DetailLiteral = "compact"
 
     @model_validator(mode="before")
