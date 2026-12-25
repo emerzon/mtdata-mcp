@@ -208,6 +208,7 @@ With `--detail full`, `meta.quality` lists every pause between two candles in
 `session_gaps`, also the one before a forming candle that was left out. Its
 `bar_spacing` tells whether most candles are as far apart as the timeframe says.
 That needs at least six candles, because two can have a weekend between them.
+Most stocks have one H8 or H12 candle a day, and that counts as right.
 
 If you ask for the newest bars, mtdata compares the last complete one with the
 one that should be there by now:

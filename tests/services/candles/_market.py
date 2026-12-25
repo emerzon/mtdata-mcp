@@ -14,7 +14,9 @@ from mtdata.core.data import data_fetch_candles
 from tests._terminal import DAY, Terminal, utc
 
 NOW = "2026-12-22 15:30:20"  # a Tuesday
-CODES = {"M1": 1, "M5": 5, "M15": 15, "M30": 30, "H1": 16385, "H4": 16388, "D1": 16408, "W1": 32769}
+CODES = {
+    "M1": 1, "M5": 5, "M15": 15, "M30": 30, "H1": 16385, "H4": 16388, "H8": 16392, "D1": 16408, "W1": 32769,
+}
 MINUTES = {"M1": 1, "M5": 5, "M15": 15, "M30": 30}
 CENTS = {"digits": 2, "point": 0.01, "trade_tick_size": 0.01}
 SYMBOLS = {

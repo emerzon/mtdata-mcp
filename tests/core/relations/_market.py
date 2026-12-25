@@ -20,8 +20,6 @@ from tests._terminal import DAY, RATES, SECONDS
 from tests.services.candles import _market
 from tests.services.candles._market import CODES, NOW, quoted
 
-CODES = {**CODES, "H8": 16392}
-STEPS = {**SECONDS, 16392: 28_800}
 _OPENS: dict[tuple, np.ndarray] = {}
 
 
@@ -55,7 +53,7 @@ class Market(_market.Market):
 
     def _opens(self, like: str, timeframe: str, count: int) -> np.ndarray:
         """When the newest bars opened, on the clock of the terminal."""
-        step = STEPS[CODES[timeframe]]
+        step = SECONDS[CODES[timeframe]]
         key = like, timeframe, count, self.now // step
         if key not in _OPENS:
             days, found = 3 + count * step / DAY, ()

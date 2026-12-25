@@ -90,6 +90,16 @@ def test_a_row_without_all_its_bars_is_not_called_closed(market):
     assert running["data"][-1]["bar_state"] == "forming"
 
 
+def test_a_sketch_with_one_candle_a_day_is_not_called_regular(market):
+    """A stock has one H8 candle a day, and that counts as right. A sketch of a forex pair passed for that, too."""
+    market = market()
+    market.load("EURUSD", "H8", 200)
+    answer = market.ask(timeframe="H8", limit=100, simplify={"points": 38}, detail="full")
+    spacing = answer["meta"]["quality"]["bar_spacing"]
+    assert (spacing["observed_median_bar_seconds"], spacing["status"]) == (86_400, "simplified_irregular")
+    assert answer["returned_spacing_irregular"] is True
+
+
 @pytest.mark.parametrize("detail", ["compact", "standard", "full"])
 @pytest.mark.parametrize("simplify", [{"mode": "resample", "bucket_seconds": 604_800}, "segment", "encode"])
 def test_every_answer_says_how_new_the_data_are(market, simplify, detail):
