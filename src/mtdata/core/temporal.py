@@ -243,7 +243,8 @@ def _verdict(rows: List[Dict[str, Any]], by: str, request: _Request) -> str:
         return "Nothing can be said about returns: at these times, they only show how the spread widens and narrows."
     if not judged:
         years = f" from {MIN_YEARS} years" if by == "month" else ""
-        return f"Nothing can be said about returns: a judgement needs at least {MIN_DAYS} {request.counted}{years} per {noun}."
+        enough = f"{MIN_DAYS} {request.counted}{years}"
+        return f"Nothing can be said about returns: a judgement needs at least {enough} per {noun}."
     best = best_group(rows)
     if best is None:
         needed = detectable_average(rows)
