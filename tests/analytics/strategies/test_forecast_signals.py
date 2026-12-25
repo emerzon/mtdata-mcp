@@ -61,8 +61,9 @@ def test_training_history_defaults_to_that_of_a_live_forecast(monkeypatch, metho
     execute = _forecasting(monkeypatch, lambda **_: {"expected_return": 0.01})
     _forecast_signal(_frame(1_100), _candidate(method, horizon=HORIZON), "TEST", "H1")
     bars = [len(call.kwargs["prefetched_df"]) for call in execute.call_args_list]
-    # The first forecasts use the history that there is, if it has at least 50 bars.
-    assert bars == [min(1_000, 50 + HORIZON * number) for number in range(len(bars))]
+    # The first forecasts use the history that there is, if it has at least 50 bars. They lie 13 bars apart, because with
+    # 12 they would all start at the same two hours of the day.
+    assert bars == [min(1_000, 50 + 13 * number) for number in range(len(bars))]
     assert bars[-1] == 1_000
 
 
@@ -92,7 +93,7 @@ def test_a_price_forecast_is_compared_with_the_last_close(monkeypatch):
 
     _forecasting(monkeypatch, forecast)
     candidate = _candidate(horizon=2, params={"lookback": 30}, long_above=0.005, short_below=-0.005)
-    signal = _forecast_signal(_frame(38), candidate, "TEST", "H1")
+    signal = _forecast_signal(_frame(47), candidate, "TEST", "H1")
     assert signal.dropna().tolist() == [0.0, 1.0, 0.0, -1.0]
 
 
@@ -147,19 +148,50 @@ def test_forecasts_look_as_far_ahead_as_a_trade_lasts(monkeypatch):
     assert {call.kwargs["horizon"] for call in execute.call_args_list} == {3, 7}
 
 
-def test_the_evaluated_bars_shrink_to_the_forecasts_that_were_made(monkeypatch):
-    monkeypatch.setattr(engine, "_QUICK_FORECAST_LIMIT", 50)
-    _forecasting(monkeypatch, lambda **settings: {"expected_return": 0.01 if settings["prefetched_df"].index[-1] % 2 else -0.01})
-    limited = {"id": "limited", "horizon": 1, "params": {"lookback": 20}}
-    result = _validate(Broker(_frame()), limited, barrier={"horizon": 1}, detail="full")
-    row, = result["rankings"]
-    assert row["evaluation_status"] == "complete"
-    assert row["forecast_limit"] == 50
-    # Each forecast is traded on the bar after it, and the last bar cannot start a trade.
-    assert result["validation"]["bars_evaluated"] == 50
-    assert row["signal_counts"] == {"long": 25, "short": 25, "neutral": 0}
-    assert row["trades"] == 50
-    assert "at most 50 forecasts" in result["warnings"][0]
+def _by_turns(**settings):
+    """Long after an odd bar, short after an even one."""
+    return {"expected_return": 0.01 if settings["prefetched_df"].index[-1] % 2 else -0.01}
+
+
+@pytest.mark.parametrize("method, params, most", [
+    ("theta", {}, 500), ("ensemble", {}, 500), ("ensemble", {"methods": "theta,ses"}, 500),
+    # Weights from recent errors take six more forecasts of each method, and arima is not quick.
+    ("ensemble", {"mode": "rmse_weighted"}, 200), ("ensemble", {"methods": "theta,arima"}, 200), ("arima", {}, 200),
+    ("sarima", {}, 50), ("ensemble", {"methods": "theta,sarima"}, 50),
+])
+def test_forecasts_are_spread_over_all_bars_and_fewer_if_they_take_long(monkeypatch, method, params, most):
+    execute = _forecasting(monkeypatch, _by_turns)
+    signal = _forecast_signal(_frame(3_000), _candidate(method, params=params), "TEST", "H1", first_signal=100)
+    made = signal.dropna().index
+    assert most // 2 < execute.call_count == len(made) <= most
+    # The first and the last bar that can be traded.
+    assert (made[0], made[-1]) == (100, pytest.approx(2_998, abs=signal.attrs["spacing"]))
+
+
+def test_a_forecast_candidate_leaves_the_period_as_it_was_asked_for(monkeypatch):
+    """All rules were once tested on the last bars only, for which the forecasts sufficed."""
+    monkeypatch.setitem(engine._FORECAST_LIMITS, "quick", 50)
+    _forecasting(monkeypatch, _by_turns)
+    broker = Broker(_frame(1_200))
+    cross = {"id": "cross", "type": "builtin_strategy", "strategy": "sma_cross", "method": None}
+    forecasts = {"id": "forecasts", "horizon": 1, "params": {"lookback": 20}}
+    for period, first, bars in (({"lookback": 1_000}, "2024-01-09T08:00:00Z", 1_000), ({"start": "2024-01-20"}, "2024-01-20T00:00:00Z", 744)):
+        result = _validate(broker, forecasts, cross, barrier={"horizon": 1}, detail="full", **period)
+        assert (result["validation"]["evaluation_start"], result["validation"]["bars_evaluated"]) == (first, bars)
+        assert "warnings" not in result
+        row = next(row for row in result["rankings"] if row["id"] == "forecasts")
+        spacing = row["effective_parameters"]["spacing"]
+        assert row["trades"] == sum(row["signal_counts"].values()) == pytest.approx(bars / spacing, abs=1)
+
+
+@pytest.mark.parametrize("method, cleaned", [("chronos2", True), ("naive", False)])
+def test_graphics_memory_is_released_after_large_models(monkeypatch, method, cleaned):
+    _forecasting(monkeypatch, _by_turns)
+    monkeypatch.setattr("mtdata.forecast.gpu_runtime._pytorch_is_built_for_a_gpu", lambda: True)
+    released = Mock()
+    monkeypatch.setattr("mtdata.forecast.gpu_runtime.cleanup_forecast_gpu_runtime", released)
+    assert _validate(Broker(_frame()), {"id": "large", "method": method}, barrier={"horizon": 5})["success"] is True
+    assert released.called is cleaned
 
 
 def test_thresholds_that_are_never_crossed_are_explained(monkeypatch):

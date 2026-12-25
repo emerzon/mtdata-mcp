@@ -35,9 +35,9 @@ _MIN_TRADES_PER_FOLD = 5
 _TYPICAL_MOVE_WEIGHT = 0.04
 _TYPICAL_MOVE_BARS = 100
 
-# Forecasts made per candidate. Slow methods take seconds for each one.
-_FORECAST_LIMIT = 200
-_QUICK_FORECAST_LIMIT = 500
+# Most forecasts of a candidate: methods that take a few hundredths of a second for one, about a tenth, or half a second
+# and more.
+_FORECAST_LIMITS = {"quick": 500, "usual": 200, "slow": 50}
 
 
 def _rules(candidate: StrategyCandidate) -> StrategyRules:
@@ -109,9 +109,11 @@ def _candidate_result_identity(candidate: StrategyCandidate, timeframe: str) -> 
 def _forecast_signal(  # noqa: C901
     df: pd.DataFrame, candidate: StrategyCandidate, symbol: str, timeframe: str, first_signal: int = 0
 ) -> pd.Series:
-    """Compare the forecast at evenly spaced closes with the entry thresholds."""
+    """Compare forecasts with the entry thresholds. They are spread over all bars, and over the hours of the day."""
+    from ..forecast.backtest_anchors import automatic_spacing, bars_of_a_day
+    from ..forecast.backtest_engine import is_slow
     from ..forecast.forecast import execute_forecast
-    from ..forecast.forecast_registry import QUICK_METHODS, ForecastRegistry
+    from ..forecast.forecast_registry import ForecastRegistry, is_quick_method
     from ..forecast.forecast_validation import forecast_parameter_error
     from ..forecast.lookback import FEWEST_TRAINING_BARS
 
@@ -132,13 +134,13 @@ def _forecast_signal(  # noqa: C901
             "first_error": error, "failure_stage": "configuration", "failed_anchor_count": 0,
         }
         return signal
-    limit = _QUICK_FORECAST_LIMIT if method in QUICK_METHODS else _FORECAST_LIMIT
     # Like a live forecast, one without a given lookback uses the history that there is.
     fewest = model_lookback if "lookback" in candidate.params else min(model_lookback, FEWEST_TRAINING_BARS)
-    eligible = list(range(max(first_signal, fewest - 1), len(df) - candidate.horizon, candidate.horizon))
-    if len(eligible) > limit:
-        signal.attrs["anchor_limit"] = limit
-        eligible = eligible[-limit:]
+    first, end = max(first_signal, fewest - 1), len(df) - candidate.horizon
+    speed = "quick" if is_quick_method(method, params) else "slow" if is_slow(method, params, "price") else "usual"
+    least = max(candidate.horizon, (end - first - 1) // _FORECAST_LIMITS[speed] + 1)
+    signal.attrs["spacing"] = automatic_spacing(least, bars_of_a_day(df["time"], timeframe))
+    eligible = range(first, end, signal.attrs["spacing"])
     for idx in eligible:
         # Prefetched history is used as supplied by the forecast engine.
         history = df.iloc[max(0, idx + 1 - model_lookback): idx + 1].copy()
@@ -190,6 +192,26 @@ def _forecast_signal(  # noqa: C901
             }
             break
     return signal
+
+
+def _signals(df: pd.DataFrame, request: StrategyValidateRequest, first_signal: int) -> Dict[str, pd.Series]:
+    """Wanted positions or entries of every candidate."""
+    from ..forecast.gpu_runtime import (
+        cleanup_forecast_gpu_runtime,
+        forecast_method_may_use_gpu,
+    )
+
+    try:
+        return {
+            candidate.id: (
+                _builtin_signal(df["close"], candidate) if candidate.type == "builtin_strategy"
+                else _forecast_signal(df, candidate, request.symbol, request.timeframe, first_signal)
+            )
+            for candidate in request.candidates
+        }
+    finally:
+        if any(forecast_method_may_use_gpu(candidate.method, candidate.params) for candidate in request.candidates):
+            cleanup_forecast_gpu_runtime(clear_model_cache=True)
 
 
 def _typical_move_pct(close: pd.Series, horizon: int) -> pd.Series:
@@ -413,13 +435,7 @@ def validate_strategies(request: StrategyValidateRequest, gateway: Any) -> Dict[
             "error_code": "insufficient_data",
         }
     # The close before the first evaluated bar decides the first trade.
-    signals = {
-        candidate.id: (
-            _builtin_signal(df["close"], candidate) if candidate.type == "builtin_strategy"
-            else _forecast_signal(df, candidate, request.symbol, request.timeframe, max(warmup - 1, 0))
-        )
-        for candidate in request.candidates
-    }
+    signals = _signals(df, request, max(warmup - 1, 0))
     first_signal = max([
         max(warmup - 1, 0),
         *(
@@ -455,8 +471,8 @@ def validate_strategies(request: StrategyValidateRequest, gateway: Any) -> Dict[
             continue
         used = signal.to_numpy(dtype=float)[first_signal:]
         row.update(outcome_model=outcome_model, signal_counts=_signal_counts(used))
-        if signal.attrs.get("anchor_limit"):
-            row["forecast_limit"] = signal.attrs["anchor_limit"]
+        if "spacing" in signal.attrs:
+            row["effective_parameters"]["spacing"] = signal.attrs["spacing"]
         if len(trades) < minimum_trades:
             row.update(
                 evaluation_status="insufficient_data",
@@ -520,12 +536,9 @@ def _report(
     notes = list(df.attrs.get("warnings", ()))
     evaluated = len(df) - first_signal - 1
     if evaluated < request.lookback and request.start is None:
-        limits = [str(row["forecast_limit"]) for row in results if "forecast_limit" in row]
-        reason = (
-            f"a candidate makes at most {limits[0]} forecasts and all candidates share the same bars"
-            if limits else "the broker has no earlier bars"
+        notes.append(
+            f"Only {evaluated} of the {request.lookback} requested bars were tested, because the broker has no earlier bars."
         )
-        notes.append(f"Only {evaluated} of the {request.lookback} requested bars were tested, because {reason}.")
     for row in results:
         if row["evaluation_status"] == "failed":
             notes.append(f"Candidate {row['id']} failed: {row['first_error']['error']}")

@@ -11,8 +11,7 @@ from typing import Any, Dict, Iterable
 
 import numpy as np
 
-from ..shared.constants import DEFAULT_FORECAST_METHOD
-from .forecast_registry import QUICK_METHODS
+from .forecast_registry import is_quick_method
 
 # Corrections from 10 past forecasts made ranges 8% worse, from 20 forecasts 3.5%.
 FEWEST_TESTS = 20
@@ -23,7 +22,7 @@ _TESTED_BARS = 10_000
 
 def how_many_tests(method: str, params: Any, spacing: int) -> int:
     """Past forecasts that show how well a range holds. 200 of them take a few seconds with a fast method."""
-    if method in QUICK_METHODS or (method == DEFAULT_FORECAST_METHOD and not params):
+    if is_quick_method(method, params or {}):
         return min(_MOST_TESTS, max(_USUAL_TESTS, _TESTED_BARS // spacing))
     return _USUAL_TESTS
 

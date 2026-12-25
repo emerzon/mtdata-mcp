@@ -192,9 +192,10 @@ and learns from as much history as a live forecast does. Set `horizon` or
   and the yearly return also a quarter of a year of data.
 - **Financing** uses today's rates for past nights, because brokers do not store old rates. A
   rate in points or money counts as the share of today's price that it is.
-- **Time limits.** A validation makes at most 500 forecasts for quick methods and 200 for
-  others. If that covers fewer bars than you asked for, all candidates use the shorter
-  period and a warning tells you.
+- **Time limits.** A validation makes at most 500 forecasts for a quick method, 50 for a slow
+  one such as `sf_autoarima`, and 200 for others. They are spread over the whole period and
+  over the hours of the day. `spacing` in `effective_parameters` says how many bars lie from
+  one forecast to the next.
 - **Failed candidates.** `evaluation_status` is `failed` if a forecast or a price was
   missing and `insufficient_data` if there were too few trades. The other candidates are
   still judged. The call fails only if no candidate could be judged.

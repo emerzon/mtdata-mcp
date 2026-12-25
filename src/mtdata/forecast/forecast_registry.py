@@ -9,7 +9,7 @@ import importlib.metadata as _importlib_metadata
 import importlib.util as _importlib_util
 from copy import deepcopy
 from functools import lru_cache
-from typing import Any, Dict, Iterable, List, Optional, Tuple, Type
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple, Type
 
 from packaging.requirements import Requirement
 from packaging.version import Version
@@ -354,6 +354,18 @@ def _ensure_registry_loaded() -> None:
         _LOADED_FORECAST_METHOD_MODULES.add(module_name)
 
 
+def is_quick_method(method: str, params: Mapping[str, Any]) -> bool:
+    """Whether hundreds of past forecasts with a method take only seconds, as those of an average of quick ones do."""
+    if method != "ensemble":
+        return method in QUICK_METHODS
+    from .forecast_validation import ensemble_members, ensemble_mode
+
+    try:
+        return ensemble_mode(dict(params)) == "average" and QUICK_METHODS.issuperset(ensemble_members(dict(params)))
+    except ValueError:
+        return False  # The check of the settings says what is wrong with them.
+
+
 def is_slow_method(method: str) -> bool:
     """Whether dozens of past forecasts with a method would take minutes."""
     try:
@@ -376,6 +388,7 @@ __all__ = [
     'get_available_forecast_methods',
     'get_forecast_methods_data',
     'get_forecast_method_availability_snapshot',
+    'is_quick_method',
     'is_slow_method',
     'license_notes',
 ]
