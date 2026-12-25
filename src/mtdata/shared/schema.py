@@ -374,27 +374,45 @@ def spell_timeframe(value: Any) -> Any:
     return name if name in TIMEFRAME_MAP else value
 
 
-def _with_commas(value: Any) -> Any:
-    if isinstance(value, str) and value.lstrip().startswith("["):
-        try:
-            value = json.loads(value)  # Some clients write a list as JSON text.
-        except ValueError:
-            return value
-    if not isinstance(value, (list, tuple)):
-        return value
-    if not value:
-        raise ValueError("The list is empty. Name a symbol, or leave the argument out.")
-    return ",".join(map(str, value))
-
-
 def _as_list(value: Any) -> Any:
-    return [part.strip() for part in value.split(",") if part.strip()] if isinstance(value, str) else value
+    """Read values that are separated by commas, a list that a client wrote as JSON text, or a single number."""
+    if isinstance(value, str):
+        if value.lstrip().startswith("["):
+            try:
+                return json.loads(value)
+            except ValueError:
+                pass
+        return [part.strip() for part in value.split(",") if part.strip()]
+    return [value] if isinstance(value, (int, float)) and not isinstance(value, bool) else value
 
 
-# Callers name several symbols as a list or separated by commas. A tool gets the form that it works with.
-_ListOrText = Union[Annotated[List[str], Field(min_length=1)], str]
-SymbolsText = Annotated[str, BeforeValidator(_with_commas, json_schema_input_type=_ListOrText)]
-SymbolsList = Annotated[List[str], BeforeValidator(_as_list, json_schema_input_type=_ListOrText)]
+def _with_commas(value: Any) -> Any:
+    if isinstance(value, str) and not value.lstrip().startswith("["):
+        return value
+    values = _as_list(value)
+    if not isinstance(values, (list, tuple)):
+        return value
+    if not values:
+        raise ValueError("The list is empty. Name at least one, or leave the argument out.")
+    return ",".join(f"{item:g}" if isinstance(item, float) else str(item) for item in values)
+
+
+def _list_or_text(item: Any, fewest: Optional[int] = 1) -> Any:
+    return Union[Annotated[List[item], Field(min_length=fewest)], str]
+
+
+def several(item: Any, *, fewest: Optional[int] = 1) -> Any:
+    """The type of a list that callers can also write with commas, or as a single number."""
+    return Annotated[
+        List[item], Field(min_length=fewest),
+        BeforeValidator(_as_list, json_schema_input_type=_list_or_text(item, fewest)),
+    ]
+
+
+# Callers write several values as a list or separated by commas. A tool gets the form that it works with.
+WordsText = SymbolsText = Annotated[str, BeforeValidator(_with_commas, json_schema_input_type=_list_or_text(str))]
+NumbersText = Annotated[str, BeforeValidator(_with_commas, json_schema_input_type=_list_or_text(float))]
+SymbolsList = several(str)
 
 _TIMEFRAME_CHOICES = tuple(TIMEFRAME_MAP.keys())
 TimeframeLiteral = Annotated[Literal[_TIMEFRAME_CHOICES], BeforeValidator(spell_timeframe)]  # type: ignore

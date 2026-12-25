@@ -38,6 +38,7 @@ from ..shared.schema import (
     normalize_required_symbol,
     reject_removed_cost_model,
     reject_removed_field,
+    several,
     validate_as_of_time_window,
 )
 from ..utils.barriers import (
@@ -127,13 +128,14 @@ def _normalize_backtest_anchors(value: Optional[List[str]]) -> Optional[List[str
 def _normalize_methods_value(value: Any) -> Any:
     if value is None:
         return None
-    if isinstance(value, str):
+    if isinstance(value, str) and not value.lstrip().startswith("["):  # That is a list as JSON text.
         return value.replace(",", " ").split()
     if isinstance(value, (list, tuple, set)):
         return [str(item).strip() for item in value if str(item).strip()]
     return value
 
 
+_MethodNames = Optional[several(str, fewest=None)]
 DEFAULT_CI_ALPHA = 0.1
 
 
@@ -460,9 +462,8 @@ class ForecastBacktestRequest(_RollingWindowForecastRequest):
             "where the one before it ended, or to spread them over the whole period after start."
         ),
     )
-    anchors: Optional[List[str]] = Field(
+    anchors: Optional[several(str)] = Field(
         None,
-        min_length=1,
         max_length=MAX_BACKTEST_ANCHORS,
         description=(
             "Exact test points (1-200) in place of steps, spacing and start, oldest first: the UTC "
@@ -483,7 +484,7 @@ class ForecastBacktestRequest(_RollingWindowForecastRequest):
             "the method would use. HAR-RV takes params.days instead."
         ),
     )
-    methods: Optional[List[str]] = Field(
+    methods: _MethodNames = Field(
         None,
         description=(
             "Methods to compare. Omit it for ensemble, theta and ses (price), ensemble and theta (return), or "
@@ -632,7 +633,7 @@ class ForecastConformalIntervalsRequest(_RollingWindowForecastRequest):
 
 class _TuningRequest(_RollingWindowForecastRequest):
     symbol: str
-    methods: Optional[List[str]] = Field(
+    methods: _MethodNames = Field(
         None,
         description=(
             "Methods to tune. Omit it for fourier_ols, holt, ses and theta (price), fourier_ols, ses and "
@@ -911,9 +912,8 @@ class ForecastBarrierProbRequest(_PublicForecastRequest):
 
 
 class ForecastOptimizeHintsRequest(_TuningRequest):
-    timeframes: List[TimeframeLiteral] = Field(
+    timeframes: several(TimeframeLiteral) = Field(
         default_factory=lambda: ["H1", "H4", "D1"],
-        min_length=1,
         description="Timeframes to compare. The horizon counts bars, so it covers more time on longer ones.",
         json_schema_extra={"uniqueItems": True},
     )

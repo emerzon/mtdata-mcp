@@ -61,7 +61,7 @@ SAMPLES = {
     "expiration": "GTC", "side": "buy", "method": "theta", "methods": ["theta"], "denoise": "kalman",
     "barrier": {"kind": "tp_sl", "unit": "pct", "take_profit": 0.5, "stop_loss": 0.5}, "shocks": {"*": -2.0},
     "candidates": [{"id": "a", "type": "builtin_strategy", "strategy": "ema_cross"}],
-    "watch_for": [{"type": "order_filled"}], "sizing": {"method": "fixed_fraction", "risk_pct": 1.0},
+    "watch_for": [{"type": "order_filled"}], "anchors": "2026-01-02T10:00:00Z,2026-01-03T10:00:00Z", "sizing": {"method": "fixed_fraction", "risk_pct": 1.0},
 }
 
 
@@ -73,6 +73,9 @@ def _values(name: str, node: dict[str, Any], definitions: dict[str, Any]) -> Ite
         yield SAMPLES[name]
         return
     yield from (node[key] for key in ("default", "minimum", "maximum") if key in node)
+    if "default" in node and {option.get("type") for option in node.get("anyOf", ())} == {"array", "string"}:
+        yield ",".join(map(str, node["default"]))
+        return
     yield from node.get("enum", ())
     for option in (*node.get("anyOf", ()), *node.get("oneOf", ())):
         yield from _values(name, option, definitions)

@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from ..shared.schema import (
     DenoiseSpecInput,
     TimeframeLiteral,
+    WordsText,
     reject_removed_field,
 )
 from ..utils.coercion import exact_integer
@@ -58,7 +59,7 @@ class PatternsDetectRequest(BaseModel):
         description="Search the bars until this time (UTC), as if it were now.",
     )
     robust_only: bool = False
-    whitelist: Optional[str] = None
+    whitelist: Optional[WordsText] = None
     top_k: int = Field(3, ge=1)
 
     @field_validator("symbol")
@@ -75,7 +76,7 @@ class PatternsDetectRequest(BaseModel):
 
     denoise: DenoiseSpecInput = None
     config: Optional[Dict[str, Any]] = None
-    engine: Optional[str] = None
+    engine: Optional[WordsText] = None
 
     @field_validator("engine")
     @classmethod

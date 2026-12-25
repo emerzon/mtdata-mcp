@@ -13,7 +13,12 @@ from mtdata.shared.runtime_metadata import attach_mt5_source
 
 from ..forecast.requests import MAX_FORECAST_HORIZON
 from ..shared.constants import DEFAULT_FORECAST_METHOD
-from ..shared.schema import DetailLiteral, TimeframeLiteral, normalize_required_symbol
+from ..shared.schema import (
+    DetailLiteral,
+    TimeframeLiteral,
+    WordsText,
+    normalize_required_symbol,
+)
 from ..utils.coercion import coerce_finite_float as _coerce_float
 from ..utils.coercion import exact_integer
 from ..utils.market_metadata import build_tick_freshness_context
@@ -735,7 +740,7 @@ def _call_section(name: str, symbol: str, timeframe: str, horizon: int, detail: 
 def market_snapshot(
     symbol: str,
     timeframe: TimeframeLiteral = "H1",
-    sections: Optional[str] = None,
+    sections: Optional[WordsText] = None,
     horizon: Annotated[int, Field(ge=1)] = _DEFAULT_FORECAST_HORIZON,
     detail: DetailLiteral = "compact",
 ) -> Dict[str, Any]:

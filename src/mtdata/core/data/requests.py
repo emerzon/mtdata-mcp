@@ -28,6 +28,7 @@ from ...shared.schema import (
     SimplifySpec,
     SymbolsList,
     TimeframeLiteral,
+    WordsText,
     check_simplify_settings,
     normalize_required_symbol,
     reject_removed_field,
@@ -413,7 +414,7 @@ class DataFetchCandlesRequest(_DetailNormalizedRequest):
             "(iso_utc / iso_offset in the payload); epoch returns Unix seconds."
         ),
     )
-    ohlcv: Optional[str] = Field(
+    ohlcv: Optional[WordsText] = Field(
         None,
         description=(
             "Returned candle fields to include. This projection runs after denoise "

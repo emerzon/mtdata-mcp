@@ -1066,23 +1066,6 @@ def _patch_report_generate_schema(schema: Dict[str, Any]) -> None:
 
 def _patch_relative_strength_schema(schema: Dict[str, Any]) -> None:
     params, _required = _schema_params(schema)
-    horizons = params.get("horizons")
-    if isinstance(horizons, dict):
-        horizons.update(
-            {
-                "minItems": 1,
-                "uniqueItems": True,
-                "items": {"type": "integer", "minimum": 1, "maximum": 2_000},
-            }
-        )
-    weights = params.get("weights")
-    if isinstance(weights, dict):
-        weights.update(
-            {
-                "minItems": 1,
-                "items": {"type": "number", "minimum": 0.0},
-            }
-        )
     symbols = params.get("symbols")
     if isinstance(symbols, dict):
         symbols["pattern"] = _NONBLANK_PATTERN
@@ -1110,26 +1093,6 @@ def _patch_trade_var_cvar_schema(schema: Dict[str, Any]) -> None:
 
 def _patch_portfolio_risk_decompose_schema(schema: Dict[str, Any]) -> None:
     params, _required = _schema_params(schema)
-    horizon_bars = params.get("horizon_bars")
-    if isinstance(horizon_bars, dict):
-        horizon_bars.update(
-            {
-                "minItems": 1,
-                "items": {"type": "integer", "minimum": 1, "maximum": 50},
-            }
-        )
-    confidence = params.get("confidence")
-    if isinstance(confidence, dict):
-        confidence.update(
-            {
-                "minItems": 1,
-                "items": {
-                    "type": "number",
-                    "exclusiveMinimum": 0.5,
-                    "exclusiveMaximum": 1.0,
-                },
-            }
-        )
     _append_schema_rules(
         schema,
         {
@@ -1163,18 +1126,6 @@ def _patch_execution_quality_schema(schema: Dict[str, Any]) -> None:
     minutes_back = params.get("minutes_back")
     if isinstance(minutes_back, dict):
         minutes_back["maximum"] = MAX_TRADING_MINUTES_BACK
-    markout_seconds = params.get("markout_seconds")
-    if isinstance(markout_seconds, dict):
-        markout_seconds.update(
-            {
-                "minItems": 1,
-                "items": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 3_600,
-                },
-            }
-        )
     _append_schema_rules(
         schema,
         {

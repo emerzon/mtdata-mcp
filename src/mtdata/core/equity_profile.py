@@ -14,7 +14,7 @@ from mtdata.shared.output_contract import normalize_output_verbosity_detail
 from ..services.research.capabilities import EQUITY_PROFILE, FinvizResearchSourcePin
 from ..services.research.errors import finviz_only_source_error
 from ..services.research.payload import stamp_provider
-from ..shared.schema import DetailLiteral
+from ..shared.schema import DetailLiteral, WordsText
 from ._mcp_instance import mcp
 
 logger = logging.getLogger(__name__)
@@ -203,7 +203,7 @@ def _compose_profile(
 def equity_profile(
     symbol: str,
     sections: Annotated[
-        str,
+        WordsText,
         Field(
             description=(
                 "Comma-separated dossier slices: summary, valuation, "
@@ -213,7 +213,7 @@ def equity_profile(
         ),
     ] = "summary",
     fields: Annotated[
-        Optional[str],
+        Optional[WordsText],
         Field(description="Single metrics in place of the summary, for example pe_ratio,rsi_14."),
     ] = None,
     limit: Annotated[

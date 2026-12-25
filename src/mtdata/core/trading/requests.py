@@ -715,6 +715,12 @@ class TradeVarCvarRequest(BaseModel):
         ),
     )
 
+    @field_validator("horizon_bars", "confidence", mode="before")
+    @classmethod
+    def _out_of_a_list(cls, value: Any) -> Any:
+        """portfolio_risk_decompose answers for several, and takes lists of them."""
+        return value[0] if isinstance(value, list) and len(value) == 1 else value
+
     @model_validator(mode="after")
     def _reject_unused_decay(self) -> "TradeVarCvarRequest":
         # Some clients send all defaults.
