@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 import pytest
 
+from mtdata.core import patterns as core_patterns
 from mtdata.patterns.common import median_atr_share, ohlc_arrays
 from mtdata.utils.freshness import completed_bar_freshness_fields
 from tests.patterns._bars import WAVES, bars_through, random_bars
@@ -175,9 +177,9 @@ def test_an_empty_answer_names_the_bars_that_were_searched(ask):
     assert answer["note"] == "No Elliott waves in the 200 H1 bars searched. A longer lookback covers more history."
 
 
-def test_prices_have_the_digits_of_the_symbol(ask):
+def test_prices_have_the_digits_of_the_symbol(ask, monkeypatch):
     frame = bars_through([(bar, price / 97.0) for bar, price in WAVES])
-    frame.attrs["price_digits"] = 3
+    monkeypatch.setattr(core_patterns, "get_symbol_info_cached", lambda _symbol: SimpleNamespace(digits=3))
     answer = ask({"H1": frame}, mode="elliott", timeframe="H1")
 
     assert answer["price_precision"] == 3

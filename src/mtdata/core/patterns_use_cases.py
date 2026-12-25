@@ -114,13 +114,7 @@ _MODE_RECOMMENDED_MIN_BARS = {
     "harmonic": 120,
     "elliott": 150,
 }
-_MODE_FETCH_FLOOR_BARS = {
-    "classic": 100,
-    "fractal": 100,
-    "harmonic": 120,
-    "elliott": 150,
-    "all": 150,
-}
+
 def _unknown_config_keys_for_mode(mode: str, unknown_keys: List[str]) -> List[str]:
     mode_key = str(mode).strip().lower()
     if mode_key == "classic":
@@ -227,7 +221,7 @@ def _all_mode_invalid_config_keys(
 
 @dataclass(frozen=True)
 class PatternsDetectDeps:
-    fetch_pattern_data: Any
+    load_bars: Any
     classic_cfg_cls: Any
     elliott_cfg_cls: Any
     fractal_cfg_cls: Any
@@ -240,7 +234,6 @@ class PatternsDetectDeps:
     format_elliott_patterns: Any
     format_fractal_patterns: Any
     format_harmonic_patterns: Any
-    fetch_candles: Any
     format_candlestick_patterns: Any
     resolve_elliott_scan_timeframes: Any
     validate_classic_config: Any
@@ -252,17 +245,16 @@ class PatternsDetectDeps:
     to_float_np: Any
 
 
-def _search_candles(
-    request: PatternsDetectRequest, deps: PatternsDetectDeps, timeframe: str, names: List[str]
+def _searched(frame: Any) -> Any:
+    """The bars of a loaded frame without those before the period."""
+    return frame.iloc[frame.attrs["warmup_bars"] :]
+
+
+def _candle_rows(
+    request: PatternsDetectRequest, deps: PatternsDetectDeps, frame: Any, names: List[str]
 ) -> Tuple[Any, List[Dict[str, Any]]]:
-    """The searched bars of one timeframe and their candlestick patterns."""
-    limit = min(request.lookback, request.last_n_bars or request.lookback)
-    frame, error = deps.fetch_candles(
-        request.symbol, timeframe, limit, request.denoise, start=request.start, end=request.end
-    )
-    if error:
-        raise ValueError(error["error"])
-    first = frame.attrs["warmup_bars"]
+    """The bars that are searched for candlestick patterns, and the patterns."""
+    first = max(frame.attrs["warmup_bars"], len(frame) - (request.last_n_bars or len(frame)))
     return frame.iloc[first:], deps.format_candlestick_patterns(frame, names, first)
 
 
@@ -323,37 +315,10 @@ def run_patterns_detect(  # noqa: C901
             remediation="Remove robust_only for this mode, or set mode='candlestick'.",
         )
 
-    def _fetch_pattern_frame(
-        timeframe: str,
-        limit: int,
-        *,
-        fetch_floor_bars: Optional[int] = None,
-    ) -> tuple[Any, Any]:
-        fetch_kwargs: Dict[str, Any] = {}
-        if request.start or request.end:
-            fetch_kwargs["start"] = request.start
-            fetch_kwargs["end"] = request.end
-        if fetch_floor_bars is not None:
-            fetch_kwargs["fetch_floor_bars"] = int(fetch_floor_bars)
-        try:
-            return deps.fetch_pattern_data(
-                request.symbol,
-                timeframe,
-                limit,
-                request.denoise,
-                **fetch_kwargs,
-            )
-        except TypeError as exc:
-            if "fetch_floor_bars" not in str(exc):
-                raise
-            fetch_kwargs.pop("fetch_floor_bars", None)
-            return deps.fetch_pattern_data(
-                request.symbol,
-                timeframe,
-                limit,
-                request.denoise,
-                **fetch_kwargs,
-            )
+    def _load(timeframe: str, limit: int) -> Tuple[Any, Any]:
+        return deps.load_bars(
+            request.symbol, timeframe, limit, request.denoise, start=request.start, end=request.end
+        )
 
     if mode_value == "candlestick":
         # Candlestick patterns have no settings
@@ -372,8 +337,11 @@ def run_patterns_detect(  # noqa: C901
                 valid_values={"whitelist": sorted(name.upper() for name in select_patterns(None, request.robust_only)[0])},
             )
         tf_single = tf_norm or "H1"
+        frame, err = _load(tf_single, min(request.lookback, request.last_n_bars or request.lookback))
+        if err:
+            return err
         try:
-            searched, rows = _search_candles(request, deps, tf_single, names)
+            searched, rows = _candle_rows(request, deps, frame, names)
         except ValueError as exc:
             return {"error": str(exc)}
         resp = wave_response(request, {tf_single: (searched, rows)})
@@ -406,11 +374,10 @@ def run_patterns_detect(  # noqa: C901
                     f"Valid options: {list(deps.available_classic_engines())}"
                 )
             }
-        df, err = _fetch_pattern_frame(
-            tf_single, min(request.lookback, cfg.max_bars), fetch_floor_bars=_MODE_FETCH_FLOOR_BARS["classic"]
-        )
+        frame, err = _load(tf_single, min(request.lookback, cfg.max_bars))
         if err:
             return err
+        df = _searched(frame)
         per_engine: Dict[str, List[Dict[str, Any]]] = {}
         engine_errors: Dict[str, str] = {}
         for engine in engines:
@@ -455,14 +422,10 @@ def run_patterns_detect(  # noqa: C901
         if config_errors:
             return {"error": f"Invalid fractal config: {config_errors[0]}"}
 
-        df, err = _fetch_pattern_frame(
-            tf_single,
-            request.lookback,
-            fetch_floor_bars=_MODE_FETCH_FLOOR_BARS["fractal"],
-        )
+        frame, err = _load(tf_single, request.lookback)
         if err:
             return err
-
+        df = _searched(frame)
         levels = deps.format_fractal_patterns(df, cfg)
         vp_payload = None
         if _config_bool(request.config, "volume_profile", False):
@@ -533,14 +496,10 @@ def run_patterns_detect(  # noqa: C901
         if config_errors:
             return {"error": f"Invalid harmonic config: {config_errors[0]}"}
 
-        df, err = _fetch_pattern_frame(
-            tf_single,
-            request.lookback,
-            fetch_floor_bars=_MODE_FETCH_FLOOR_BARS["harmonic"],
-        )
+        frame, err = _load(tf_single, request.lookback)
         if err:
             return err
-
+        df = _searched(frame)
         resp = wave_response(
             request, {tf_single: (df, deps.format_harmonic_patterns(df, cfg))}, swing_atr=cfg.swing_atr,
         )
@@ -561,11 +520,10 @@ def run_patterns_detect(  # noqa: C901
             return {"error": f"Invalid Elliott config: {exc}"}
 
         if tf_norm:
-            df, err = _fetch_pattern_frame(
-                tf_norm, request.lookback, fetch_floor_bars=_MODE_FETCH_FLOOR_BARS["elliott"],
-            )
+            frame, err = _load(tf_norm, request.lookback)
             if err:
                 return err
+            df = _searched(frame)
             resp = wave_response(
                 request, {tf_norm: (df, deps.format_elliott_patterns(df, cfg))}, swing_atr=cfg.swing_atr,
             )
@@ -585,12 +543,11 @@ def run_patterns_detect(  # noqa: C901
         failed_timeframes: Dict[str, str] = {}
         for tf in scanned_timeframes:
             try:
-                df, err = _fetch_pattern_frame(
-                    tf, request.lookback, fetch_floor_bars=_MODE_FETCH_FLOOR_BARS["elliott"],
-                )
-                if err or df is None:
-                    failed_timeframes[tf] = str((err or {}).get("error", "No candle data"))
+                frame, err = _load(tf, request.lookback)
+                if err:
+                    failed_timeframes[tf] = err["error"]
                 else:
+                    df = _searched(frame)
                     found[tf] = (df, deps.format_elliott_patterns(df, cfg))
             except Exception as exc:
                 failed_timeframes[tf] = str(exc) or type(exc).__name__
@@ -708,28 +665,23 @@ def run_patterns_detect(  # noqa: C901
                 section_errors["harmonic"][tf] = msg
 
         for tf in timeframes:
-            # ── Candlestick ──
+            try:
+                frame, fetch_err = _load(tf, request.lookback)
+            except Exception as exc:
+                frame, fetch_err = None, {"error": str(exc) or type(exc).__name__}
+            if fetch_err:
+                for section in _ALL_MODE_SECTIONS:
+                    section_errors.setdefault(section, {}).setdefault(tf, fetch_err["error"])
+                continue
+
             if tf not in section_errors.get("candlestick", {}):
                 try:
-                    _, rows = _search_candles(request, deps, tf, select_patterns(None, request.robust_only)[0])
+                    _, rows = _candle_rows(request, deps, frame, select_patterns(None, request.robust_only)[0])
                     candlesticks += [{"timeframe": tf, **row} for row in rows]
                 except Exception as exc:
                     section_errors.setdefault("candlestick", {})[tf] = str(exc) or type(exc).__name__
 
-            # ── Shared data fetch for classic + harmonic + elliott + fractal ──
-            try:
-                df, fetch_err = _fetch_pattern_frame(
-                    tf, request.lookback, fetch_floor_bars=_MODE_FETCH_FLOOR_BARS["all"],
-                )
-            except Exception as exc:
-                df, fetch_err = None, {"error": str(exc) or type(exc).__name__}
-            if fetch_err or df is None:
-                err_msg = str((fetch_err or {}).get("error", "data fetch failed"))
-                for section in ("classic", "harmonic", "elliott", "fractal"):
-                    section_errors.setdefault(section, {}).setdefault(tf, err_msg)
-                continue
-
-            frames[tf] = df
+            df = frames[tf] = _searched(frame)
             if request.include_series:
                 series_by_timeframe[tf] = _pattern_series(
                     df, request.series_time, to_float_np=deps.to_float_np, format_time=deps.format_time_minimal,

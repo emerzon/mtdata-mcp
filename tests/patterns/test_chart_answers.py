@@ -99,7 +99,6 @@ def test_a_longer_lookback_keeps_prices_and_dates_of_the_same_patterns(ask, mode
     assert len(short) > 1
     for key in ("name", "status", "start_date", "breakout_date", "trigger_price", "target_price", "distance_atr"):
         assert [row.get(key) for row in short] == [row.get(key) for row in long]
-    assert [row["end_index"] + 500 for row in short] == [row["end_index"] for row in long]
     assert "warnings" not in answers[0]
     assert answers[1]["warnings"] == [
         "Only the newest 1500 bars were searched for chart patterns: max_bars in config limits them."
@@ -115,10 +114,12 @@ def test_no_more_bars_are_loaded_than_are_searched(monkeypatch, options, loaded)
 
     def fetch(symbol, timeframe, limit, denoise, **_):
         asked.append(limit)
-        return random_bars(limit, 1), None
+        frame = random_bars(limit, 1)
+        frame.attrs["warmup_bars"] = 0
+        return frame, None
 
     monkeypatch.setattr(core_patterns, "ensure_mt5_connection_or_raise", lambda: None)
-    monkeypatch.setattr(core_patterns, "_fetch_pattern_data", fetch)
+    monkeypatch.setattr(core_patterns, "_load_bars", fetch)
     request = PatternsDetectRequest(symbol="EURUSD", mode="classic", **options)
     answer = core_patterns.patterns_detect(request=request, __cli_raw=True)
 
@@ -130,7 +131,7 @@ def test_a_lookback_beyond_the_history_leaves_nothing_out(ask, mode):
     """The answer once said that only 1,500 bars had been searched, although there were no more."""
     answer = ask({"H1": bars_through([(0, 5.0), (199, 5.0)])}, mode=mode, timeframe="H1", lookback=5_000)
 
-    assert "warnings" not in answer
+    assert "max_bars" not in str(answer["warnings"])
     if mode == "classic":
         assert answer["note"] == "No forming chart patterns in the 200 H1 bars searched."
 

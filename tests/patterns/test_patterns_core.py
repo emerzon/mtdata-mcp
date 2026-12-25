@@ -1,18 +1,14 @@
 """Bars, dates and settings of a pattern request."""
 
-from datetime import datetime, timezone
-from types import SimpleNamespace
-
 import pandas as pd
 import pytest
 from pydantic import ValidationError
 
-import mtdata.services.data_service.candles as data_service_mod
 from mtdata.core import patterns as core_patterns
 from mtdata.core.patterns import _apply_config_to_obj
 from mtdata.core.patterns_requests import PatternsDetectRequest
 from mtdata.patterns.classic import ClassicDetectorConfig
-from mtdata.patterns.common import data_quality_warnings, should_drop_last_live_bar
+from mtdata.patterns.common import data_quality_warnings
 from mtdata.utils.mt5 import MT5ConnectionError
 from tests.patterns._bars import random_bars
 
@@ -33,175 +29,6 @@ def _mock_patterns_mt5_connection(monkeypatch):
 def test_patterns_request_rejects_future_end():
     with pytest.raises(ValidationError, match="end datetime.*is in the future"):
         PatternsDetectRequest(symbol="EURUSD", end="2030-01-01")
-
-
-def test_bounded_pattern_fetch_drops_forming_tail(monkeypatch):
-    rates = [
-        {
-            "time": 1_700_000_000 + index * 3600,
-            "open": 1.0 + index * 0.01,
-            "high": 1.1 + index * 0.01,
-            "low": 0.9 + index * 0.01,
-            "close": 1.05 + index * 0.01,
-            "tick_volume": 100,
-        }
-        for index in range(6)
-    ]
-    gateway = SimpleNamespace(
-        symbol_info=lambda _symbol: SimpleNamespace(visible=True),
-        symbol_select=lambda *_args: True,
-    )
-    monkeypatch.setattr(core_patterns, "_mt5_copy_rates_from", lambda *_args: rates)
-    monkeypatch.setattr(core_patterns, "_should_drop_last_pattern_bar", lambda *_args, **_kwargs: True)
-    monkeypatch.setattr(
-        core_patterns,
-        "broker_now_epoch",
-        lambda: rates[-1]["time"] + 1800,
-    )
-
-    frame, error = core_patterns._fetch_pattern_data(
-        "EURUSD",
-        "H1",
-        5,
-        False,
-        gateway=gateway,
-        end="today",
-    )
-
-    assert error is None
-    assert frame is not None
-    assert frame["time"].tolist() == [row["time"] for row in rates[:-1]]
-
-
-def test_should_drop_last_live_bar_uses_shared_forming_helper() -> None:
-    open_epoch = 1_700_000_000.0
-    frame = pd.DataFrame({"time": [open_epoch], "close": [1.1]})
-
-    assert should_drop_last_live_bar(
-        frame,
-        "H1",
-        current_time_epoch=open_epoch + 1800,
-    )
-    assert not should_drop_last_live_bar(
-        frame,
-        "H1",
-        current_time_epoch=open_epoch + 3600,
-    )
-
-
-def test_bounded_historical_pattern_fetch_skips_wall_clock_staleness(monkeypatch):
-    old_open = 1_720_000_000.0
-    rates = [
-        {
-            "time": old_open + index * 3600,
-            "open": 1.0 + index * 0.01,
-            "high": 1.1 + index * 0.01,
-            "low": 0.9 + index * 0.01,
-            "close": 1.05 + index * 0.01,
-            "tick_volume": 100,
-        }
-        for index in range(8)
-    ]
-    gateway = SimpleNamespace(
-        symbol_info=lambda _symbol: SimpleNamespace(visible=True),
-        symbol_select=lambda *_args: True,
-    )
-    monkeypatch.setattr(core_patterns, "_mt5_copy_rates_from", lambda *_args: rates)
-    monkeypatch.setattr(
-        core_patterns, "_should_drop_last_pattern_bar", lambda *_args, **_kwargs: False
-    )
-    monkeypatch.setattr(
-        core_patterns,
-        "broker_now_epoch",
-        lambda: rates[-1]["time"] + 3600,
-    )
-
-    bounded, bounded_error = core_patterns._fetch_pattern_data(
-        "EURUSD",
-        "H1",
-        5,
-        False,
-        gateway=gateway,
-        end="2024-07-31",
-    )
-    live, live_error = core_patterns._fetch_pattern_data(
-        "EURUSD",
-        "H1",
-        5,
-        False,
-        gateway=gateway,
-    )
-
-    assert bounded_error is None
-    assert live_error is None
-    assert not any(
-        "Data may be stale" in str(warning)
-        for warning in (bounded.attrs.get("warnings") or [])
-    )
-    assert any(
-        "Data may be stale" in str(warning)
-        for warning in (live.attrs.get("warnings") or [])
-    )
-
-
-@pytest.mark.parametrize(
-    ("end", "expected_hour"),
-    [
-        ("2026-08-14T12:30:00Z", 11),
-        ("2026-08-14T13:00:00Z", 12),
-    ],
-)
-def test_historical_pattern_fetch_keeps_bars_closed_at_cutoff(
-    monkeypatch, end, expected_hour
-):
-    class _FrozenDateTime(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            current = datetime(2026, 8, 14, 15, 0, tzinfo=timezone.utc)
-            return current if tz is not None else current.replace(tzinfo=None)
-
-    opens = [
-        datetime(2026, 8, 14, hour, 0, tzinfo=timezone.utc)
-        for hour in range(8, 14)
-    ]
-    rates = [
-        {
-            "time": open_at.timestamp(),
-            "open": 1.0 + index * 0.01,
-            "high": 1.1 + index * 0.01,
-            "low": 0.9 + index * 0.01,
-            "close": 1.05 + index * 0.01,
-            "tick_volume": 100,
-        }
-        for index, open_at in enumerate(opens)
-    ]
-    gateway = SimpleNamespace(
-        symbol_info=lambda _symbol: SimpleNamespace(visible=True),
-        symbol_select=lambda *_args: True,
-    )
-    monkeypatch.setattr(core_patterns, "datetime", _FrozenDateTime)
-    monkeypatch.setattr(core_patterns, "_mt5_copy_rates_from", lambda *_args: rates)
-    monkeypatch.setattr(
-        core_patterns,
-        "broker_now_epoch",
-        lambda: datetime(2026, 8, 14, 15, 0, tzinfo=timezone.utc).timestamp(),
-    )
-
-    frame, error = core_patterns._fetch_pattern_data(
-        "EURUSD",
-        "H1",
-        5,
-        False,
-        gateway=gateway,
-        end=end,
-    )
-
-    assert error is None
-    assert frame is not None
-    expected_last = datetime(
-        2026, 8, 14, expected_hour, 0, tzinfo=timezone.utc
-    ).timestamp()
-    assert float(frame["time"].iloc[-1]) == expected_last
 
 
 @pytest.mark.parametrize("symbol", ["EURUSD", "XAUUSD", "US500"])
@@ -266,11 +93,7 @@ def test_patterns_detect_returns_connection_error_payload(monkeypatch):
     monkeypatch.setattr(
         core_patterns, "ensure_mt5_connection_or_raise", fail_connection
     )
-    monkeypatch.setattr(
-        core_patterns,
-        "_fetch_pattern_data",
-        lambda *args, **kwargs: pytest.fail("fetch should not run"),
-    )
+    monkeypatch.setattr(core_patterns, "_load_bars", lambda *_args, **_kwargs: pytest.fail("no bars should be loaded"))
 
     out = patterns_detect(symbol="EURUSD", mode="classic", timeframe="H1")
 

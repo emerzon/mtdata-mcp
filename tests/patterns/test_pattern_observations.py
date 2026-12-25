@@ -36,8 +36,9 @@ def _classic(**options):
 @pytest.fixture
 def detectors():
     frame = pd.DataFrame({**dict.fromkeys(("open", "high", "low", "close"), [1., 2., 3.]), "time": [10, 20, 30]})
+    frame.attrs["warmup_bars"] = 0
     return replace(
-        _patterns_detect_deps(), fetch_pattern_data=Mock(return_value=(frame, None)),
+        _patterns_detect_deps(), load_bars=Mock(return_value=(frame, None)),
         run_classic_engine=Mock(return_value=([], None)),
     )
 
@@ -117,10 +118,8 @@ def test_a_merged_pattern_that_is_completed_has_its_break():
 
 @pytest.fixture
 def all_modes(detectors):
-    candles = pd.DataFrame({"close": [1., 2., 3.], "time": [10, 20, 30]})
-    candles.attrs["warmup_bars"] = 1
     return replace(
-        detectors, fetch_candles=Mock(return_value=(candles, None)), format_candlestick_patterns=Mock(return_value=[]),
+        detectors, format_candlestick_patterns=Mock(return_value=[]),
         format_elliott_patterns=Mock(return_value=[]), format_fractal_patterns=Mock(return_value=[]),
         format_harmonic_patterns=Mock(return_value=[]),
     )
@@ -141,12 +140,12 @@ def test_all_mode_failed_detectors_supply_no_rows(all_modes):
 def test_all_mode_timeframe_fetch_failure_keeps_independent_results_and_indices(all_modes):
     candle = {"name": "HAMMER", "direction": "bullish", "end_date": "2026-01-05T00:00Z"}
     all_modes.format_candlestick_patterns.return_value = [candle]
-    good = all_modes.fetch_pattern_data.return_value
-    all_modes.fetch_pattern_data.side_effect = [good, RuntimeError("offline"), good, good, good]
+    good = all_modes.load_bars.return_value
+    all_modes.load_bars.side_effect = [good, RuntimeError("offline"), good, good, good]
     output = run_patterns_detect(_all(), all_modes)
-    assert output["failed_count"] == 4 and output["succeeded_count"] == 21
+    assert output["failed_count"] == 5 and output["succeeded_count"] == 20
     assert all(item["timeframe"] == "H1" for item in output["failed_items"])
-    assert {r["timeframe"] for r in output["candlestick"]["patterns"]} == set(output["timeframes"])
+    assert {r["timeframe"] for r in output["candlestick"]["patterns"]} == {*output["timeframes"]} - {"H1"}
     assert "timeframe" not in candle
 
 
@@ -175,10 +174,7 @@ def test_nested_override_can_repair_one_detector_without_hiding_invalid_shared_c
 def test_combined_scan_reads_the_requested_history_of_every_timeframe(all_modes):
     """Weekly bars were once cut to 52 without a word, too few for most shapes."""
     output = run_patterns_detect(_all(lookback=400), all_modes)
-    assert [call.args[1:3] for call in all_modes.fetch_pattern_data.call_args_list] == [
-        (timeframe, 400) for timeframe in output["timeframes"]
-    ]
-    assert [call.args[1:3] for call in all_modes.fetch_candles.call_args_list] == [
+    assert [call.args[1:3] for call in all_modes.load_bars.call_args_list] == [
         (timeframe, 400) for timeframe in output["timeframes"]
     ]
 
@@ -200,14 +196,14 @@ def test_scoped_detector_settings_preserve_independent_timeframe_defaults(all_mo
 def test_bad_candlestick_namespace_cannot_fall_back_to_defaults(all_modes):
     result = run_patterns_detect(_all(timeframe="H1", config={"candlestick": {"typo": 1}}), all_modes)
     assert set(result["errors"]) == {"candlestick"}
-    all_modes.fetch_candles.assert_not_called()
+    all_modes.format_candlestick_patterns.assert_not_called()
 
 
 @pytest.mark.parametrize("mode", ["all", "elliott"])
 def test_a_timeframe_that_fails_does_not_stop_an_elliott_scan(all_modes, mode):
-    good = all_modes.fetch_pattern_data.return_value
+    good = all_modes.load_bars.return_value
     count = 5 if mode == "all" else 3
-    all_modes.fetch_pattern_data.side_effect = [good, RuntimeError("offline")] + [good] * (count - 2)
+    all_modes.load_bars.side_effect = [good, RuntimeError("offline")] + [good] * (count - 2)
     row = [{"name": "Impulse", "status": "confirmed"}]
     all_modes.format_elliott_patterns.side_effect = [row, RuntimeError("wave fit failed")] + [row] * (count - 3)
     output = run_patterns_detect(PatternsDetectRequest(mode=mode, symbol="TEST", detail="full"), all_modes)
@@ -254,7 +250,7 @@ def test_stock_pattern_cannot_invent_a_span_from_unresolved_timestamps(monkeypat
 def test_invalid_engine_adapter_config_fails_before_fetch(detectors, config):
     output = run_patterns_detect(_classic(config=config), detectors)
     assert output["error_code"] == "invalid_parameter"
-    detectors.fetch_pattern_data.assert_not_called()
+    detectors.load_bars.assert_not_called()
 
 
 @pytest.mark.parametrize("engine, valid", [("native,stock_pattern", True), ("precise_patterns", False)])

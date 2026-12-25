@@ -1,6 +1,5 @@
 import logging
 from dataclasses import replace
-from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -14,12 +13,7 @@ from ..patterns.classic import ClassicDetectorConfig as _ClassicCfg
 from ..patterns.classic import (
     validate_classic_detector_config as _validate_classic_detector_config,
 )
-from ..patterns.common import (
-    closed_bar_cutoff_epoch,
-    data_quality_warnings,
-    keep_bars_closed_at_or_before,
-    should_drop_last_live_bar,
-)
+from ..patterns.common import data_quality_warnings
 from ..patterns.elliott import ElliottWaveConfig as _ElliottCfg
 from ..patterns.ensemble import merge_classic_ensemble as _merge_classic_ensemble
 from ..patterns.fractal import FractalDetectorConfig as _FractalCfg
@@ -30,26 +24,20 @@ from ..patterns.harmonic import HarmonicDetectorConfig as _HarmonicCfg
 from ..patterns.harmonic import (
     validate_harmonic_detector_config as _validate_harmonic_detector_config,
 )
+from ..services.data_service.candles import fetch_history_frame
+from ..services.data_service.query import _parse_fetch_datetime_arg
 from ..shared.constants import TIMEFRAME_MAP, TIMEFRAME_SECONDS
-from ..shared.validators import invalid_timeframe_error
 from ..utils.coercion import UNPARSED_BOOL, exact_integer, parse_bool_like
 from ..utils.denoise import apply_denoise as apply_denoise_util
 from ..utils.denoise import normalize_denoise_spec as _normalize_denoise_spec
 from ..utils.freshness import completed_bar_freshness_fields
 from ..utils.mt5 import (
-    _mt5_copy_rates_from,
-    _mt5_copy_rates_range,
-    broker_now,
-    broker_now_epoch,
     ensure_mt5_connection_or_raise,
     get_symbol_info_cached,
-    mt5,
     resolve_public_symbol,
     symbol_price_digits_optional,
 )
-from ..utils.ohlcv import validate_and_clean_ohlcv_frame
 from ..utils.time import _format_time_minimal, format_epoch_utc
-from ..utils.utils import _parse_end_datetime, _parse_start_datetime
 from ..utils.utils import to_float_np as __to_float_np
 from ..utils.volume_profile import annotate_level_confluence
 from ._mcp_instance import mcp
@@ -84,21 +72,6 @@ ClassicEngineRunner = Callable[
     Tuple[List[Dict[str, Any]], Optional[str]],
 ]
 _CLASSIC_ENGINE_REGISTRY: Dict[str, ClassicEngineRunner] = {}
-
-
-def _should_drop_last_pattern_bar(
-    df: pd.DataFrame,
-    timeframe: str,
-    *,
-    now_utc: Optional[datetime] = None,
-    current_time_epoch: Optional[float] = None,
-) -> bool:
-    return should_drop_last_live_bar(
-        df,
-        timeframe,
-        now_utc=now_utc,
-        current_time_epoch=current_time_epoch,
-    )
 
 
 def _materialize_denoise_for_detectors(
@@ -194,7 +167,7 @@ def _denoise_bars(
         df.attrs["pattern_denoise_failed"] = str(exc)
 
 
-def _fetch_candles(
+def _load_bars(
     symbol: str,
     timeframe: str,
     limit: int,
@@ -202,11 +175,8 @@ def _fetch_candles(
     start: Optional[str] = None,
     end: Optional[str] = None,
 ) -> Tuple[Optional[pd.DataFrame], Optional[Dict[str, Any]]]:
-    """Closed bars for candlestick patterns, with bars before the searched ones that the detectors need.
-    ``attrs["warmup_bars"]`` counts these."""
-    from ..services.data_service.candles import fetch_history_frame
-    from ..services.data_service.query import _parse_fetch_datetime_arg
-
+    """The newest ``limit`` closed bars of the period, with bars before them that show the candlestick detectors how
+    large candles usually are. ``attrs["warmup_bars"]`` counts these."""
     since = None
     if start:
         since, error = _parse_fetch_datetime_arg(start, timeframe=timeframe)
@@ -238,182 +208,6 @@ def _fetch_candles(
         timeframe=timeframe,
         price_digits=symbol_price_digits_optional(get_symbol_info_cached(symbol)),
     )
-    return df, None
-
-
-def _fetch_pattern_data(  # noqa: C901
-    symbol: str,
-    timeframe: str,
-    limit: int,
-    denoise: Optional[Dict[str, Any]] = None,
-    gateway: Any = None,
-    start: Optional[str] = None,
-    end: Optional[str] = None,
-    fetch_floor_bars: Optional[int] = None,
-) -> Tuple[Optional[pd.DataFrame], Optional[Dict[str, Any]]]:
-    """Fetch and prepare OHLCV data for pattern detection.
-    
-    Returns (df, error_dict) where error_dict is None on success.
-    """
-    if timeframe not in TIMEFRAME_MAP:
-        return None, {"error": invalid_timeframe_error(timeframe, TIMEFRAME_MAP)}
-
-    mt5_gateway = gateway or create_mt5_gateway(
-        adapter=mt5,
-        ensure_connection_impl=ensure_mt5_connection_or_raise,
-    )
-    mt5_tf = TIMEFRAME_MAP[timeframe]
-    _info = mt5_gateway.symbol_info(symbol)
-    if _info is None:
-        return None, {"error": f"Symbol '{symbol}' not found or is not available in MT5."}
-    _was_visible = bool(_info.visible) if _info is not None else None
-    selected_temporarily = False
-    try:
-        if _was_visible is False:
-            if not mt5_gateway.symbol_select(symbol, True):
-                return None, {"error": f"Symbol '{symbol}' is not visible and could not be selected in MT5."}
-            selected_temporarily = True
-    except Exception as exc:
-        return None, {"error": f"Failed to enable symbol '{symbol}' in MT5: {exc}"}
-
-    try:
-        df, error = _fetch_pattern_data_after_select(
-            symbol,
-            timeframe,
-            limit,
-            denoise=denoise,
-            mt5_gateway=mt5_gateway,
-            mt5_tf=mt5_tf,
-            start=start,
-            end=end,
-            fetch_floor_bars=fetch_floor_bars,
-        )
-        if df is not None:
-            df.attrs["price_digits"] = symbol_price_digits_optional(_info)
-        return df, error
-    finally:
-        if selected_temporarily:
-            try:
-                mt5_gateway.symbol_select(symbol, False)
-            except Exception:
-                pass
-
-
-def _fetch_pattern_data_after_select(  # noqa: C901
-    symbol: str,
-    timeframe: str,
-    limit: int,
-    *,
-    denoise: Optional[Dict[str, Any]],
-    mt5_gateway: Any,
-    mt5_tf: Any,
-    start: Optional[str],
-    end: Optional[str],
-    fetch_floor_bars: Optional[int],
-) -> Tuple[Optional[pd.DataFrame], Optional[Dict[str, Any]]]:
-    utc_now = broker_now()
-    start_dt = _parse_start_datetime(start) if start else None
-    if start and start_dt is None:
-        return None, {"error": "Invalid start time."}
-    end_dt = _parse_end_datetime(end) if end else None
-    if end and end_dt is None:
-        return None, {"error": "Invalid end time."}
-    if start_dt is not None and end_dt is None:
-        end_dt = utc_now.replace(tzinfo=None)
-    if start_dt is not None and end_dt is not None and start_dt > end_dt:
-        return None, {"error": "start must be before or equal to end."}
-    default_fetch_floor = 5 if (start_dt is not None or end_dt is not None) else 100
-    try:
-        configured_fetch_floor = int(fetch_floor_bars) if fetch_floor_bars is not None else default_fetch_floor
-    except Exception:
-        configured_fetch_floor = default_fetch_floor
-    count = max(max(1, configured_fetch_floor), int(limit) + 2)
-
-    if start_dt is not None:
-        rates = _mt5_copy_rates_range(symbol, mt5_tf, start_dt, end_dt)
-    elif end_dt is not None:
-        rates = _mt5_copy_rates_from(symbol, mt5_tf, end_dt, count)
-    else:
-        rates = _mt5_copy_rates_from(symbol, mt5_tf, utc_now, count)
-    
-    # Do not hard-fail a shorter but usable broker history. Detector minima
-    # are reported as recommended_min_bars rather than a 100-bar fetch wall.
-    minimum_bars = 5
-    if start_dt is None and end_dt is None:
-        minimum_bars = max(5, min(int(limit), 20))
-    if rates is None or len(rates) < minimum_bars:
-        return None, {"error": f"Failed to fetch sufficient bars for {symbol}"}
-    
-    df = pd.DataFrame(rates)
-    warnings_out: List[str] = []
-    try:
-        df, quality_warnings = validate_and_clean_ohlcv_frame(df, epoch_col="time")
-    except ValueError as exc:
-        return None, {"error": str(exc)}
-    if len(df) == 0:
-        return None, {"error": f"No valid bars available for {symbol}"}
-    warnings_out.extend(quality_warnings)
-
-    # Drop bars that had not closed at the historical cutoff, then the live tail.
-    from ..services.data_service.query import bar_completion_cutoff
-
-    cutoff_epoch = closed_bar_cutoff_epoch(
-        bar_completion_cutoff(end, end_dt) if end_dt else None, utc_now
-    )
-    if cutoff_epoch is not None:
-        df = keep_bars_closed_at_or_before(df, timeframe, cutoff_epoch)
-        if len(df) == 0:
-            return None, {"error": f"No valid bars available for {symbol}"}
-        drop_reference_epoch = cutoff_epoch
-    else:
-        drop_reference_epoch = broker_now_epoch()
-    if _should_drop_last_pattern_bar(
-        df,
-        timeframe,
-        now_utc=utc_now,
-        current_time_epoch=drop_reference_epoch,
-    ):
-        df = df.iloc[:-1].copy()
-    
-    if denoise:
-        _denoise_bars(df, denoise, symbol, timeframe, warnings_out)
-
-    # Trim to requested limit
-    if len(df) > int(limit):
-        df = df.iloc[-int(limit):].copy()
-        if start:
-            warnings_out.append(
-                f"Only the last {limit} bars were searched, not all since {start}. lookback sets their number."
-            )
-
-    # Freshness warning: flag when the most recent bar is unusually old.
-    # Uses a generous threshold (7 days) to tolerate weekend/holiday closures.
-    # Bounded historical queries are evaluated against their requested cutoff,
-    # not live wall-clock freshness.
-    tf_secs = float(TIMEFRAME_SECONDS.get(timeframe, 0) or 0)
-    if tf_secs > 0 and len(df) > 0 and not start and not end:
-        try:
-            last_epoch = float(df["time"].iloc[-1])
-            staleness = utc_now.timestamp() - last_epoch
-            if staleness > 7 * 86400:
-                warnings_out.append(
-                    f"Data may be stale for {symbol} {timeframe}: "
-                    f"latest bar is {staleness / 86400:.1f} days old."
-                )
-        except Exception:
-            pass
-
-    warnings_out.extend(
-        data_quality_warnings(
-            df,
-            symbol=symbol,
-            timeframe_seconds=float(TIMEFRAME_SECONDS.get(timeframe, 0) or 0),
-        )
-    )
-    if warnings_out:
-        df.attrs["warnings"] = list(warnings_out)
-    df.attrs["timeframe"] = timeframe
-    
     return df, None
 
 
@@ -455,7 +249,7 @@ def _resolve_elliott_scan_timeframes(cfg: _ElliottCfg) -> List[str]:
 
 def _patterns_detect_deps() -> PatternsDetectDeps:
     return PatternsDetectDeps(
-        fetch_pattern_data=_fetch_pattern_data,
+        load_bars=_load_bars,
         classic_cfg_cls=_ClassicCfg,
         elliott_cfg_cls=_ElliottCfg,
         fractal_cfg_cls=_FractalCfg,
@@ -468,7 +262,6 @@ def _patterns_detect_deps() -> PatternsDetectDeps:
         format_elliott_patterns=_format_elliott_patterns,
         format_fractal_patterns=_format_fractal_patterns,
         format_harmonic_patterns=_format_harmonic_patterns,
-        fetch_candles=_fetch_candles,
         format_candlestick_patterns=_format_candlestick_patterns,
         resolve_elliott_scan_timeframes=_resolve_elliott_scan_timeframes,
         validate_classic_config=_validate_classic_detector_config,
@@ -828,38 +621,27 @@ def _track_pattern_data_deps(
     freshness_by_timeframe: Dict[str, Dict[str, Any]],
     denoise_outcome: Optional[Dict[str, Any]] = None,
 ) -> "PatternsDetectDeps":
-    def tracked(fetch: Callable[..., Any]) -> Callable[..., Any]:
-        def _fetch(symbol: str, timeframe: str, *args: Any, **kwargs: Any) -> Any:
-            frame, error = fetch(symbol, timeframe, *args, **kwargs)
-            if not isinstance(frame, pd.DataFrame):
-                return frame, error
-            frame.attrs["timeframe"] = timeframe
-            if denoise_outcome is not None:
-                # The response echoes effective_denoise from the request, which is a
-                # false claim when normalization raised and raw prices were used.
-                failure = frame.attrs.get("pattern_denoise_failed")
-                if failure:
-                    denoise_outcome["failed"] = str(failure)
-                effective_spec = frame.attrs.get("pattern_denoise_effective_spec")
-                if isinstance(effective_spec, dict):
-                    denoise_outcome.setdefault("spec", dict(effective_spec))
-                    denoise_outcome["applied"] = True
-            searched = frame.iloc[frame.attrs.get("warmup_bars", 0) :]
-            if error is None and not searched.empty and "time" in searched:
-                _record_pattern_observation(
-                    request,
-                    freshness_by_timeframe,
-                    timeframe,
-                    searched["time"].iloc[-1],
-                    first_bar_epoch=searched["time"].iloc[0],
-                )
+    def _load(symbol: str, timeframe: str, *args: Any, **kwargs: Any) -> Any:
+        frame, error = deps.load_bars(symbol, timeframe, *args, **kwargs)
+        if not isinstance(frame, pd.DataFrame):
             return frame, error
+        if denoise_outcome is not None:
+            # The response echoes effective_denoise from the request, which is a
+            # false claim when normalization raised and raw prices were used.
+            failure = frame.attrs.get("pattern_denoise_failed")
+            if failure:
+                denoise_outcome["failed"] = str(failure)
+            effective_spec = frame.attrs.get("pattern_denoise_effective_spec")
+            if isinstance(effective_spec, dict):
+                denoise_outcome.setdefault("spec", dict(effective_spec))
+                denoise_outcome["applied"] = True
+        opens = frame["time"].iloc[frame.attrs["warmup_bars"] :]
+        _record_pattern_observation(
+            request, freshness_by_timeframe, timeframe, opens.iloc[-1], first_bar_epoch=opens.iloc[0],
+        )
+        return frame, error
 
-        return _fetch
-
-    return replace(
-        deps, fetch_pattern_data=tracked(deps.fetch_pattern_data), fetch_candles=tracked(deps.fetch_candles)
-    )
+    return replace(deps, load_bars=_load)
 
 
 def _attach_pattern_freshness_contract(

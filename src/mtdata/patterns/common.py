@@ -1,15 +1,12 @@
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any, Iterator, List, Literal, Optional, Sequence, Tuple
 
 import numpy as np
 import pandas as pd
 from scipy.signal import find_peaks
 
-from ..utils.bar_completion import _is_last_bar_forming, closed_bar_count
 from ..utils.freshness import find_holes
 from ..utils.time import format_epoch_utc
-from ..utils.utils import _utc_epoch_seconds
 
 
 def compute_atr_sma(
@@ -206,38 +203,3 @@ def data_quality_warnings(  # noqa: C901
                 )
 
     return warnings
-
-
-def should_drop_last_live_bar(
-    df: pd.DataFrame,
-    timeframe: str,
-    *,
-    now_utc: Optional[datetime] = None,
-    current_time_epoch: Optional[float] = None,
-) -> bool:
-    """Return True when the last bar is still forming or cannot be validated."""
-    epoch = current_time_epoch
-    if epoch is None and now_utc is not None:
-        epoch = now_utc.timestamp()
-    return _is_last_bar_forming(df, timeframe, current_time_epoch=epoch)
-
-
-def closed_bar_cutoff_epoch(
-    end_dt: Optional[datetime],
-    now_utc: datetime,
-) -> Optional[float]:
-    """Return min(parsed end, now) as UTC epoch, or None when no end was given."""
-    if end_dt is None:
-        return None
-    return min(float(_utc_epoch_seconds(end_dt)), float(now_utc.timestamp()))
-
-
-def keep_bars_closed_at_or_before(
-    df: pd.DataFrame,
-    timeframe: str,
-    cutoff_epoch: float,
-) -> pd.DataFrame:
-    """Keep bars whose close is knowable at *cutoff_epoch*."""
-    if df.empty or "time" not in df.columns:
-        return df
-    return df.iloc[:closed_bar_count(df["time"], timeframe, cutoff_epoch)].copy()

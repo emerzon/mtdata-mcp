@@ -30,7 +30,7 @@ def all_keys(value):
 
 def test_the_newest_patterns_come_first_with_their_bars_and_age(ask, frame):
     """The answer once listed three rows with a score of 1.0 from anywhere in the last 150 bars."""
-    answer = ask({"H1": frame})
+    answer = ask({"H1": frame}, lookback=150)
     newest = detect_candlestick_patterns(frame, first=250)
 
     assert answer["n_patterns"] == len(newest) > 100
@@ -149,9 +149,9 @@ def test_smoothing_that_fails_is_not_claimed(ask, frame):
 def test_only_the_needed_bars_are_loaded(monkeypatch, frame):
     """A start some years back once made the terminal send all bars since then."""
     load = MagicMock(side_effect=lambda symbol, timeframe, count, end=None: frame.iloc[-count:].reset_index(drop=True))
-    monkeypatch.setattr("mtdata.services.data_service.candles.fetch_history_frame", load)
+    monkeypatch.setattr(core_patterns, "fetch_history_frame", load)
 
-    core_patterns._fetch_candles("EURUSD", "H1", 100, start="2020-01-01", end="2024-02-01")
+    core_patterns._load_bars("EURUSD", "H1", 100, start="2020-01-01", end="2024-02-01")
 
     load.assert_called_once_with("EURUSD", "H1", 100 + WARMUP_BARS, end="2024-02-01")
 
