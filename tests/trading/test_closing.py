@@ -6,7 +6,7 @@ import pytest
 
 from mtdata.core.trading import closing
 from tests.core._terminal import text_answer
-from tests.trading._broker import BUY, SELL, Broker, close, codes
+from tests.trading._broker import BUY, SELL, Broker, close, codes, place
 
 INSTANT = 1  # SYMBOL_TRADE_EXECUTION_INSTANT
 
@@ -205,6 +205,42 @@ def test_a_position_that_was_closed_in_the_meantime_is_no_failure(broker):
     assert (answer["success"], answer["result"], answer["closed_volume"]) == (True, "already_closed", 0)
 
 
+def test_a_partial_close_that_somebody_else_makes_unnecessary_is_not_called_a_closed_position(broker):
+    """The answer said that the position was gone, with 0.7 lots still open."""
+    ticket = broker.open(BUY, 1.0)
+
+    def meanwhile(request):
+        broker._change(ticket, volume=0.7)
+        return broker.reply(broker.TRADE_RETCODE_MARKET_CLOSED, request)
+
+    broker.replies = [meanwhile]
+    answer = close(ticket=ticket, volume=0.3)
+    assert (answer["success"], answer["result"], answer["error_code"]) == (False, "not_closed", "market_closed")
+    assert answer["position_volume_left"] == 0.7
+
+
+@pytest.mark.parametrize("request_, success, result, left", [
+    ({}, False, "partly_closed", 0.3), ({"volume": 0.1}, True, "closed", 0.6),
+])
+def test_what_an_order_adds_during_the_close_is_still_open(monkeypatch, request_, success, result, left):
+    """On a netting account. The answer was success=true and position_volume_left=0."""
+    broker = Broker(netting=True).add().install(monkeypatch)
+    ticket = broker.open(BUY, 0.4)
+    order = place(order_type="BUY_LIMIT", price=1.09, volume=0.3, require_stop_loss=False)["order"]
+    broker.replies = [lambda request: (broker.fill(order), broker.execute(request))[1]]
+    answer = close(ticket=ticket, **request_)
+    assert (answer["success"], answer["result"], answer["position_volume_left"]) == (success, result, left)
+    assert broker.book[0][1] == left and "still_listed" not in codes(answer)
+
+
+@pytest.mark.parametrize("lag, warnings", [(0.5, []), (60.0, ["still_listed"])])
+def test_the_word_of_the_broker_that_a_position_is_closed_is_compared_with_the_list(broker, lag, warnings):
+    ticket, broker.lag = broker.open(BUY, 0.1, sl=1.09), lag
+    broker.replies = [lambda request: (broker.execute(request), broker.reply(broker.TRADE_RETCODE_POSITION_CLOSED, request))[1]]
+    answer = close(ticket=ticket)
+    assert (answer["success"], answer["result"], codes(answer)) == (True, "already_closed", warnings)
+
+
 def test_a_list_that_lags_behind_does_not_make_a_close_uncertain(broker):
     broker.lag = 0.5
     ticket = broker.open(BUY, 1.0, 1.0998)
@@ -286,6 +322,22 @@ def test_a_single_failed_read_right_before_the_send_does_not_stop_a_close(broker
     ticket = broker.open(BUY, 0.1)
     monkeypatch.setattr(broker, "positions_get", second_read_fails)
     assert close(ticket=ticket)["success"] is True
+
+
+def test_a_try_that_does_not_leave_the_computer_does_not_hide_the_ones_before(broker):
+    ticket = broker.open(BUY, 0.1)
+    broker.replies = [broker.TRADE_RETCODE_REQUOTE, broker.refuse((-10004, "No IPC connection"))]
+    answer = close(ticket=ticket)
+    assert (answer["error_code"], answer["order_sent"]) == ("order_not_sent", True)
+
+
+def test_a_close_works_without_the_data_of_the_symbol(broker, monkeypatch):
+    def fails(_name):
+        raise OSError("pipe closed")
+
+    ticket = broker.open(BUY, 0.1)
+    monkeypatch.setattr(broker, "symbol_info", fails)
+    assert close(ticket=ticket, detail="full")["success"] is True and not broker.book
 
 
 def test_no_try_follows_an_unclear_reply(broker):

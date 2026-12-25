@@ -9,6 +9,7 @@ import logging
 import math
 import time as _stdlib_time
 from collections import deque
+from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, NamedTuple, Optional
 
@@ -223,6 +224,7 @@ class Target:
     """A position or pending order that shall go, and what became of it."""
 
     row: Any  # as the terminal showed it before the first request
+    info: Any = None  # what the broker says about the symbol
     held: float = 0.0  # lots of the position before the first request
     wanted: float = 0.0  # lots to close
     checked: bool = False  # whether this volume fits the position
@@ -238,7 +240,7 @@ class Target:
     unclear: Optional[str] = None  # "queued" or "unknown": it may be carried out although nobody has confirmed it
     problem: Dict[str, Any] = field(default_factory=dict)
     skipped: Optional[str] = None  # why it does not belong to the scope any more
-    gone: bool = False  # It was closed, filled or cancelled before mtdata did anything.
+    gone: bool = False  # Something else has closed, filled or cancelled it.
     left: Optional[float] = None  # lots, or 1 for an order, that the last look has found. None if it could not look.
     result: str = ""
     warnings: List[Dict[str, str]] = field(default_factory=list)
@@ -254,7 +256,7 @@ class Target:
     def slippage(self, mt5: Any, price: Optional[float]) -> Optional[float]:
         """How many points the fill was worse than the first quote. Below zero it was better."""
         side = prepare._OPPOSITE[validation._resolve_position_side(self.row, mt5)]
-        plan = prepare.OrderPlan(self.row.symbol, side, 0.0, info=mt5.symbol_info(self.row.symbol))
+        plan = prepare.OrderPlan(self.row.symbol, side, 0.0, info=self.info)
         return _slippage(plan, self.quoted, price) if self.quoted else None
 
     def warn(self, code: str, text: str) -> None:
@@ -291,6 +293,7 @@ class Target:
         elif status == "queued":
             self.unclear = "queued"
         elif status == "rejected":
+            self.gone = code == _CLOSED_ALREADY
             refused = explain_refusal(code, text, purpose)
             self.problem = {key: refused[key] for key in ("error", "error_code", "remediation", "retryable")}
         if code is not None and status != "complete":
@@ -358,7 +361,8 @@ def _close(
     It is read again before each order. The first refusal, partial fill or unclear reply ends it.
     """
     ticket, side = target.row.ticket, validation._resolve_position_side(target.row, mt5)
-    info = mt5.symbol_info(target.row.symbol)
+    with suppress(Exception):  # The broker knows its rules, so a close goes out without them.
+        target.info = mt5.symbol_info(target.row.symbol)
     while True:
         try:
             position = find_open(mt5, "positions", ticket, purpose=f"close position {ticket}")
@@ -379,7 +383,7 @@ def _close(
             return None
         if not target.checked:
             target.held = validation._safe_float_attr(position, "volume")
-            lots, problem = lots_to_close(position, volume, info)
+            lots, problem = lots_to_close(position, volume, target.info)
             if problem:
                 target.problem = problem
                 return None
@@ -387,16 +391,16 @@ def _close(
         rest = round(min(target.wanted - target.closed, validation._safe_float_attr(position, "volume")), 8)
         if rest < _TINY:
             return None
-        before, part = target.closed, next_part(rest, info)
-        code = _send_close(mt5, target, position, side, part, info, deviation, comment)
+        before, part = target.closed, next_part(rest, target.info)
+        code = _send_close(mt5, target, position, side, part, deviation, comment)
         if target.closed - before < part - _TINY or target.closed > target.wanted - _TINY:
             return code
 
 
 def _send_close(
-    mt5: Any, target: Target, position: Any, side: str, lots: float, info: Any, deviation: Optional[int],
-    comment: Optional[str],
+    mt5: Any, target: Target, position: Any, side: str, lots: float, deviation: Optional[int], comment: Optional[str],
 ) -> Optional[int]:
+    info = target.info
     quote = quote_to_close(mt5, position.symbol, side, info)
     if quote.problem:
         target.problem = quote.problem
@@ -455,6 +459,8 @@ def _send_close(
         mt5, request, symbol_info=info, price_refresh=look_again,
     )
     target.attempts += attempts
+    if len(attempts) > 1:  # The broker has refused the ones before, whatever became of the last one.
+        target.sent_at = target.sent_at or broker_now_epoch()
     code = target.take_reply(mt5, reply, last_error, f"close position {position.ticket}")
     if quote.warning:
         target.warn("quote_stale", quote.warning)
@@ -502,7 +508,7 @@ def cancel_orders(mt5: Any, rows: List[Any], run: Run) -> List[Target]:
 
 def _look_at_positions(mt5: Any, targets: List[Target]) -> None:
     """Find out how much of each position is left, and what the closes have brought."""
-    sent = [target for target in targets if target.sent_at is not None]
+    sent, listed = [target for target in targets if target.sent_at is not None], None
     for wait in _LOOKS if sent else ():
         if wait:
             _stdlib_time.sleep(wait)
@@ -518,6 +524,8 @@ def _look_at_positions(mt5: Any, targets: List[Target]) -> None:
         if all(_is_settled(target) for target in sent):
             break
     for target in targets:
+        if target.sent_at is None and listed is not None and target.row.ticket not in listed:
+            target.gone = True
         _judge_position(target)
 
 
@@ -527,45 +535,49 @@ def _dealt(target: Target) -> float:
 
 def _is_settled(target: Target) -> bool:
     """Whether the lists show what the replies have promised."""
-    promised = target.wanted if target.unclear else target.closed
+    closed = target.wanted if target.unclear else target.closed
+    left = 0.0 if target.gone else target.held - closed
     return (
-        target.left is not None and target.left <= target.held - promised + _TINY
-        and (not target.orders or _dealt(target) >= promised - _TINY)
+        target.left is not None and target.left <= left + _TINY
+        and (not target.orders or _dealt(target) >= closed - _TINY)
     )
 
 
 def _judge_position(target: Target) -> None:
     """Say in one word what became of a position. An unclear reply never becomes a clear refusal."""
-    if target.skipped:
-        target.result = "skipped"
-        return
-    if target.sent_at is None:
-        target.result = "already_closed" if target.gone else "not_closed"
+    if target.skipped or target.sent_at is None:
+        target.result = "already_closed" if target.gone else "skipped" if target.skipped else "not_closed"
         target.left = 0.0 if target.gone else target.held
         return
     if target.unclear:  # Nobody has said how much was closed, so the lists do.
         less = 0.0 if target.left is None else target.held - target.left
         target.closed = round(max(target.closed, min(target.wanted, max(_dealt(target), less))), 8)
-    lagging = target.left is not None and target.closed and target.left > target.held - target.closed + _TINY
-    if lagging:
-        target.warn("still_listed", (
-            f"The broker has confirmed the close of {target.row.ticket}, but the terminal still lists it."
-        ))
-    if target.left is None or lagging:
-        target.left = None if target.unclear and target.closed < target.wanted - _TINY else target.held - target.closed
+        if target.closed > target.wanted - _TINY:
+            target.unclear = None
+    promised = 0.0 if target.gone else round(target.held - target.closed, 8)
+    more = 0.0 if target.left is None else round(target.left - promised, 8)
+    if more > 0 and target.closed and _dealt(target) > target.closed - _TINY:
+        # The terminal knows the closing deals, so its list is up to date: somebody has added to the position.
+        if target.wanted > target.held - _TINY:
+            target.wanted = round(target.wanted + more, 8)
+        target.held = round(target.held + more, 8)
+    elif target.left is None or more > 0 and (target.closed or target.gone):
+        if target.left is not None:
+            target.warn("still_listed", (
+                f"The terminal still lists {target.left:g} lots of position {target.row.ticket}. According to the broker, "
+                f"{promised:g} are left."
+            ))
+        target.left = None if target.unclear else promised
     if target.closed > target.wanted - _TINY:
         target.result = "closed"
-    elif target.problem.get("retcode") == _CLOSED_ALREADY:
-        target.result, target.left = "already_closed", 0.0
-    elif target.left is not None and target.left <= target.held - target.wanted + _TINY:
-        target.result = "already_closed"  # It is gone, but by none of these requests.
+    elif target.left == 0:
+        target.result = "already_closed"  # Nothing is left, but by none of these requests.
     elif target.unclear:
         target.result = target.unclear
     else:
         target.result = "partly_closed" if target.closed else "not_closed"
     if target.result in ("closed", "already_closed"):
         target.problem = {}
-    target.left = None if target.left is None else round(max(0.0, target.left), 8)
 
 
 def _look_at_orders(mt5: Any, targets: List[Target]) -> None:

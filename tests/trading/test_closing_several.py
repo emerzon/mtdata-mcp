@@ -86,6 +86,7 @@ def test_a_position_that_does_not_match_any_more_stays_open(broker):
     answer = close(pnl_filter="profit", **EVERYTHING)
     assert results(answer) == {first: "closed", second: "skipped"} and len(broker.sent) == 1
     assert answer["success"] is True and "not in profit" in answer["results"][1]["error"]
+    assert answer["results"][1]["position_volume_left"] == 0.2
 
 
 def test_a_position_that_stays_open_on_purpose_does_not_count_as_closed(broker):
@@ -118,6 +119,17 @@ def test_nothing_more_is_sent_once_automatic_trading_is_switched_off(broker, thr
     assert (answer["success"], answer["error_code"], len(broker.sent)) == (False, "autotrading_disabled", 1)
     assert "Algo Trading" in answer["remediation"] and answer["positions_left"] == three
     assert ["Not tried" in row["error"] for row in answer["results"]] == [False, True, True]
+
+
+def test_a_position_that_was_not_tried_any_more_is_not_called_open_if_it_is_gone(broker, three):
+    def stopped(request):
+        broker._change(three[2], sl=1.09)
+        broker.hit_stop(three[2])
+        return broker.reply(broker.TRADE_RETCODE_CLIENT_DISABLES_AT, request)
+
+    broker.replies = [stopped]
+    answer = close(**EVERYTHING)
+    assert answer["positions_left"] == three[:2] and results(answer)[three[2]] == "already_closed"
 
 
 @pytest.mark.parametrize("code", ["TRADE_DISABLED", "CONNECTION", "MARKET_CLOSED"])
