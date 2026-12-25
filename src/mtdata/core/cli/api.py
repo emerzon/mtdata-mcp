@@ -44,7 +44,7 @@ from .._mcp_server import advice_on_name
 from .._mcp_tools import get_tool_functions, shape_public_tool_output
 from ..output_serialization import dumps_json
 from . import io_safety as cli_io
-from . import quick_answer, report
+from . import quick_answer, report, say_aborted
 from .catalog import (
     HELP_WORDS,
     SESSION_TIMEFRAME_COMMANDS,
@@ -748,13 +748,13 @@ def _run_batch(program: str, **session: Any) -> int:
             running = None
             # A wrong command counts more than a failed one, whichever comes first.
             overall_status = max(overall_status, status)
-    except KeyboardInterrupt:
+    except KeyboardInterrupt as interrupt:
         _write_shell_batch_record(_shell_error_record(
             line_number if running else line_number + 1,
             running,
             1,
             build_error_payload(
-                "The batch was interrupted.",
+                " ".join(("The batch was interrupted.", *getattr(interrupt, "__notes__", ()))),
                 code="interrupted",
                 operation="shell",
                 remediation=(
@@ -796,8 +796,8 @@ def _run_prompt(program: str, **session: Any) -> int:
                     print(error["remediation"], file=sys.stderr)
         except SystemExit:
             continue  # argparse has written its error or help text.
-        except KeyboardInterrupt:
-            print("\nAborted by user", file=sys.stderr)
+        except KeyboardInterrupt as interrupt:
+            say_aborted(interrupt)
 
 
 def run_shell(*, interactive: bool = True, inherited_argv: Sequence[str] = (), timeframe: Optional[str] = None) -> int:

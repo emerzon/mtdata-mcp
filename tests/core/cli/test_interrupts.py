@@ -73,6 +73,28 @@ def test_an_interrupt_between_two_lines_ends_the_batch(orders) -> None:
     assert batch.records[1]["command"] is None
 
 
+@pytest.mark.parametrize("mode", ["single command", "batch", "prompt"])
+def test_an_interrupted_order_says_that_it_may_have_gone_out(monkeypatch, capsys, mode) -> None:
+    def trade_place(symbol: str, __cli_raw: bool = False) -> dict:
+        interrupt = KeyboardInterrupt()
+        interrupt.add_note("An order may have been carried out.")
+        raise interrupt
+
+    offer(monkeypatch, trade_place=trade_place)
+    if mode == "prompt":
+        typed = iter(["trade_place EURUSD", "exit"])
+        monkeypatch.setattr("builtins.input", lambda _prompt: next(typed))
+        api.run_shell()
+        said = capsys.readouterr().err
+    elif mode == "batch":
+        (record,) = run("shell", stdin="trade_place EURUSD\n").records
+        said = record["result"]["error"]
+    else:
+        said = run("trade_place", "EURUSD").err
+
+    assert "An order may have been carried out." in said
+
+
 def test_a_wrong_command_before_the_interrupt_still_decides_the_exit_status(orders) -> None:
     assert run("shell", stdin="nonsense\nwait_event EURUSD\n").status == 2
 
