@@ -397,6 +397,24 @@ class ForecastGenerateRequest(_PublicForecastRequest):
             )
         return self
 
+    @model_validator(mode="after")
+    def _refuse_what_has_no_effect(self) -> "ForecastGenerateRequest":
+        """Volatility has methods of its own. Clients that repeat the defaults of other settings may do so."""
+        if self.quantity != "volatility":
+            if self.proxy is not None:
+                raise ValueError("proxy says how to measure volatility and needs quantity=volatility. Leave it out")
+            return self
+        useless = [name for name in ("target_spec", "features", "async_mode", "model_id") if getattr(self, name)]
+        if self.model_cache != "use_existing":
+            useless.append("model_cache")
+        if useless:
+            other_series = ". To forecast another series, such as the volume, use quantity=price with target_spec"
+            raise ValueError(
+                "quantity=volatility forecasts how much the price will move. It learns from prices alone and stores no "
+                f"model, so leave out {', '.join(useless)}{other_series if 'target_spec' in useless else ''}"
+            )
+        return self
+
     @property
     def default_method(self) -> str:
         """The method if none is given."""

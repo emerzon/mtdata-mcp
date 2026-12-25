@@ -60,6 +60,29 @@ def test_live_forecasts_and_backtests_share_their_defaults():
     assert ForecastBacktestRequest(symbol="EURUSD", detail="standard").detail == "standard"
 
 
+@pytest.mark.parametrize("name, value", [
+    ("target_spec", {"base": "tick_volume"}), ("features", {"indicators": "rsi(14)"}), ("async_mode", True),
+    ("model_id", "theta/a/b"), ("model_cache", "reuse"),
+])
+def test_a_volatility_forecast_refuses_what_it_would_not_use(name, value):
+    """It once answered as if they had not been given."""
+    with pytest.raises(ValidationError, match=f"leave out {name}"):
+        ForecastGenerateRequest(symbol="EURUSD", quantity="volatility", **{name: value})
+
+
+def test_a_volatility_forecast_accepts_the_defaults_of_all_settings():
+    """Some clients send them with every call."""
+    defaults = {name: field.get_default() for name, field in ForecastGenerateRequest.model_fields.items()}
+    defaults.update(symbol="EURUSD", quantity="volatility", features={}, target_spec={}, model_id="")
+    assert ForecastGenerateRequest(**defaults).quantity == "volatility"
+
+
+@pytest.mark.parametrize("quantity", ["price", "return"])
+def test_a_measure_of_volatility_is_refused_for_other_quantities(quantity):
+    with pytest.raises(ValidationError, match="proxy .* needs quantity=volatility"):
+        ForecastGenerateRequest(symbol="EURUSD", quantity=quantity, proxy="log_r2")
+
+
 @pytest.mark.parametrize("settings, alpha", [
     ({}, 0.1), ({"ci_alpha": None}, 0.1), ({"quantity": "return"}, 0.1), ({"ci_alpha": 0}, None), ({"ci_alpha": 0.05}, 0.05),
     # Not every method can give a range for these, so there is none without a request.

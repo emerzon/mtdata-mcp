@@ -161,7 +161,7 @@ stored model in `model_info`, with the time of the last bar that it learned from
 
 - `price` (default): forecasts the future **close price**.
 - `return`: forecasts **per-bar log returns** (`ln(close_t / close_{t-1})`). Output identifies `return_unit=log_return` and includes a reconstructed price path when possible. Convert one bar to a simple return with `expm1(return)`; convert the full horizon with `expm1(sum(returns))`. For example, a log return of `0.1` is a simple return of about **10.517%**, not 10%.
-- `volatility`: forecasts **how far the price may move**, like [`forecast_volatility_estimate`](VOLATILITY.md). It takes the methods and `--params` of that tool. The default is `adaptive`. `expected_move` is in units of the price, and the row in percent.
+- `volatility`: forecasts **how far the price may move**, like [`forecast_volatility_estimate`](VOLATILITY.md). It takes the methods and `--params` of that tool, and learns from prices alone: `--target-spec`, `--features` and stored models are refused. The default is `adaptive`. `expected_move` is in units of the price, and the row in percent.
 
 Examples:
 ```bash

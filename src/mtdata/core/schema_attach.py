@@ -177,6 +177,14 @@ def _patch_forecast_generate_schema(schema: Dict[str, Any]) -> None:
             "if": _explicit_value("async_mode", True),
             "then": {"properties": {"model_cache": {"enum": ["use_existing", "reuse"]}}},
         },
+        {
+            "if": _explicit_value("quantity", "volatility"),
+            "then": {
+                **_forbid_fields("target_spec", "features", "model_id"),
+                "properties": {"async_mode": {"const": False}, "model_cache": {"const": "use_existing"}},
+            },
+            "else": _forbid_fields("proxy"),
+        },
     )
 
 
