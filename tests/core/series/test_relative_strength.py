@@ -138,6 +138,32 @@ def test_at_night_the_open_markets_are_ranked(market):
     assert "have closed 5h 10m ago" in texts(only_one_is_open)
 
 
+def test_on_mondays_daily_charts_compare_coins_with_all_other_markets(market):
+    """The newest daily bar of a coin is that of Sunday then, and that of a pair the one of Friday. All open markets but the
+    coins were left out as if they were closed."""
+    market = market("2026-12-21 12:00")
+    names = ["BTCUSD", "ETHUSD", *PAIRS[:3]]
+    for number, name in enumerate(names):
+        market.trade(name, "D1", days=150, like="BTCUSD" if number < 2 else "EURUSD", seed=number)
+    answer = _ask(symbols=",".join(names), timeframe="D1")
+    assert set(_rows(answer)) == set(names)
+    assert answer["window"]["until"] == "2026-12-18T22:00Z"
+
+    rows = market.bars["AUDUSD", 16408]  # A market without a bar since Wednesday is still left out.
+    market.bars["AUDUSD", 16408] = rows[rows["time"] < market.raw(utc("2026-12-16 12:00"))]
+    market.symbols["AUDUSD"].last_quote = utc("2026-12-16 21:59")
+    assert set(_rows(_ask(symbols=",".join(names), timeframe="D1"))) == set(names) - {"AUDUSD"}
+
+
+def test_a_stock_can_be_compared_by_the_minute_after_a_weekend(market):
+    """Its last 450 minutes reach back to Thursday, which was taken for a symbol that hardly trades."""
+    market = market("2026-12-21 14:45:30")
+    for symbol in ("TSLA.NAS", "US500"):
+        market.load(symbol, "M1", 8)
+    answer = _ask(symbols="TSLA.NAS", benchmark="US500", timeframe="M1", volatility_lookback=300)
+    assert answer["status"] == "compared", answer
+
+
 @pytest.mark.parametrize("selector", ["group", "symbols"])
 def test_one_symbol_without_recent_bars_does_not_stop_a_ranking(pairs, selector):
     """In a group, one delisted symbol made the ranking of all others 'incomparable'."""
@@ -167,8 +193,8 @@ def test_a_symbol_that_hardly_trades_does_not_make_the_others_load_months(market
     market.load("EURUSD", "M1", 5)
     market.load("BTCUSD", "M1", 5)
     market.add("RARE", path="Crypto", price=5.0)
-    # Two minutes with a price in every two hours.
-    market.add_bars("RARE", 1, [market.now - 120 - 7_200 * step - 60 * minute for step in range(200) for minute in (0, 1)])
+    # Two minutes with a price in every four hours, so that 100 of them take more than a week.
+    market.add_bars("RARE", 1, [market.now - 120 - 14_400 * step - 60 * minute for step in range(200) for minute in (0, 1)])
     market.reads.clear()
     answer = _ask(symbols="EURUSD,BTCUSD,RARE", timeframe="M1")
     assert set(_rows(answer)) == {"EURUSD", "BTCUSD"}
@@ -200,6 +226,7 @@ def test_other_spellings_are_understood_and_unknown_names_are_named(pairs):
     ({"symbols": "EURUSD,GBPUSD", "benchmark": "NOTREAL"}, "benchmark_not_found", "NOTREAL"),
     ({"symbols": "NOPE,NEITHER"}, "symbol_not_found", "none of the requested"),
     ({"symbols": "EURUSD,NOTREAL"}, "insufficient_data", "Fewer than two symbols"),
+    ({"symbols": "eurusd", "benchmark": "EUR/USD"}, "insufficient_data", "EURUSD cannot be compared with itself."),
     ({"symbols": ",".join(PAIRS), "max_symbols": 3}, "candidate_limit_exceeded", "max_symbols is 3"),
     ({"group": "NoSuchGroup"}, "symbol_group_error", "NoSuchGroup"),
 ])

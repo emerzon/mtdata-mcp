@@ -299,8 +299,8 @@ or 60 bars. So it is no reason to buy the leaders.
   the times at which both have a bar, and nights and weekends are part of the move. Then 60 bars are almost two weeks,
   as `window.since` shows.
 - **Closed markets are left out.** At night and on weekends, only the symbols with the newest bars are ranked, if there
-  are at least two. A warning names all others, and those with too few bars, too little time in common or an unknown
-  name.
+  are at least two. On daily charts, all are ranked by their bars up to Friday then. A warning names what was left out,
+  also for too few bars, too little time in common or an unknown name.
 - `--max-spread-pct` and `--min-tick-volume` filter by the live spread and by the number of ticks in the last bar.
 - `--as-of` ranks at a moment in the past. It needs a list of symbols, because nobody knows what was in Market Watch
   then, and knows no spreads. The broker may have revised its bars since.

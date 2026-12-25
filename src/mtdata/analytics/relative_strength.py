@@ -35,14 +35,16 @@ from ..utils.quote import (
 )
 from ..utils.statistics import sample_mean
 from ..utils.time import bar_close_epoch, format_epoch_utc
+from ..utils.time_of_day import broker_clock
 from .engine_common import _mapping
 from .market_scan import _PAUSES_FOR_LATE_BARS
 from .return_scenarios import cover_same_period, history_warnings, shared_returns
 
+_DAY = 86_400
 # Newest bars that end within this many seconds, or one bar, are of the same time. Calm symbols lack some minutes.
 _SAME_END_SECONDS = 600
-# No symbol makes the others load more than this many bars. For 100 hourly bars, a stock needs three weeks, in which a
-# coin has 500.
+# No symbol makes the others load more than this many bars, or a week of them. For 100 hourly bars, a stock needs three
+# weeks, in which a coin has 500. For 300 minutes on a Monday morning, it needs those since Thursday.
 _MOST_BARS_PER_SYMBOL = 5_000
 _NAMES_IN_A_WARNING = 10
 
@@ -83,6 +85,11 @@ def _choose_universe(request: MarketRelativeStrengthRequest, symbols: Iterable[A
         warnings.append(f"Read {_names(translated)}.")
     if requested:
         candidates = list(dict.fromkeys(name for item in requested if (name := found[item]) and name != benchmark))
+        if not candidates and not unknown:
+            return _error(
+                f"{benchmark} cannot be compared with itself.", "insufficient_data",
+                remediation="Name another symbol, or another benchmark.",
+            )
         if not candidates:
             return _error(
                 "The broker has none of the requested symbols.", "symbol_not_found", missing_symbols=unknown,
@@ -153,11 +160,15 @@ def _load_histories(
     return {symbol: bars for symbol, bars in histories.items() if not bars.empty}, failures
 
 
-def _ending_together(ends: Mapping[str, float], tolerance: float, enough: int) -> set[str]:
+def _ending_together(ends: Mapping[str, float], seconds: int, enough: int) -> set[str]:
     """The symbols with the newest bars. If these are too few to compare, the largest group whose bars end together.
 
     At night and on weekends, most symbols can be closed. Those that trade are of more use.
     """
+    tolerance = max(seconds, _SAME_END_SECONDS)
+    if seconds == _DAY and (broker_clock(max(ends.values()) - _DAY) // _DAY + 3) % 7 >= 5:
+        # All of Monday, the newest daily bar of a coin is that of Sunday, and that of all other markets the one of Friday.
+        tolerance += 2 * _DAY
     groups = [
         {symbol for symbol, end in ends.items() if newest - tolerance <= end <= newest}
         for newest in sorted(set(ends.values()), reverse=True)
@@ -295,10 +306,11 @@ def rank_relative_strength(request: MarketRelativeStrengthRequest, gateway: Any)
     leave_out(
         [symbol for symbol, bars in histories.items() if len(bars) <= needed], f"fewer than {needed + 1} bars",
     )
+    longest = seconds * max(_MOST_BARS_PER_SYMBOL, 7 * _DAY // seconds, 10 * count)
     leave_out(
         [
-            symbol for symbol, bars in histories.items() if symbol not in skipped
-            and (bars["time"].iloc[-1] - bars["time"].iloc[0]) / seconds > max(_MOST_BARS_PER_SYMBOL, 10 * count)
+            symbol for symbol, bars in histories.items()
+            if symbol not in skipped and bars["time"].iloc[-1] - bars["time"].iloc[0] > longest
         ],
         "bars that are too far apart",
     )
@@ -313,7 +325,7 @@ def rank_relative_strength(request: MarketRelativeStrengthRequest, gateway: Any)
         symbol: bar_close_epoch(bars["time"].iloc[-1], request.timeframe)
         for symbol, bars in histories.items() if symbol != benchmark
     }
-    together = _ending_together(ends, max(seconds, _SAME_END_SECONDS), 1 if benchmark else 2) if ends else set()
+    together = _ending_together(ends, seconds, 1 if benchmark else 2) if ends else set()
     if together:
         latest = max(ends[symbol] for symbol in together)
         leave_out([symbol for symbol in ends if symbol not in together], (
