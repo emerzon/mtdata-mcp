@@ -324,8 +324,8 @@ See [DENOISING.md](DENOISING.md) for available filters.
 ## Better settings
 
 Many methods have settings, such as the number of bars after which a pattern repeats.
-`forecast_tune_optuna` tries up to 20 of them for each method at past moments, and then
-checks the best ones against the default settings at later moments:
+`forecast_tune_optuna` tries up to 20 different settings of each method at past moments, and
+then checks the best ones against the default settings at later moments:
 
 ```bash
 mtdata-cli forecast_tune_optuna EURUSD
@@ -336,7 +336,7 @@ search are rarely better afterwards. `forecast_optimize_hints` runs the same sea
 several timeframes.
 
 See **[Find better settings for a forecast method](forecast/TUNING.md)** for how to read the
-answer, and for the methods that gain most from a search.
+answer, and when a search is worth it.
 
 ---
 

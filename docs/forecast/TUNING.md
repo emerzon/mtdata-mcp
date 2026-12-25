@@ -18,10 +18,10 @@ why that answer is often "keep the default settings".
 mtdata-cli forecast_tune_optuna EURUSD
 ```
 
-This only reads prices and takes about 15 seconds. It has two rounds:
+This only reads prices and takes about 20 seconds. It has two rounds:
 
-1. **The search.** Four simple methods forecast the next 12 hours from 50 past moments, each
-   of them with up to 20 different settings.
+1. **The search.** Four simple methods forecast the next 12 hours from 50 past moments, with
+   their default settings and up to 20 others.
 2. **The check.** The five best settings of each method, and its default ones, forecast from
    the next 50 moments, which the search has not seen.
 
@@ -89,10 +89,11 @@ markets, and the prices of a single one rarely tell more.
 
 ## When a search pays off
 
-For prices, so far never. We ran 145 searches on 15 markets, with bars from 5 minutes to one day,
-and all of them ended with the default settings. That did not change when the methods learned
-from only 300 bars instead of 1,000. And no method was reliably better than repeating the last
-price, with any settings.
+For prices, so far never. We ran 145 searches on 15 markets, with bars from 5 minutes to one day.
+Only one of them found better settings, a season of 8 hours for `theta` on NZDUSD, and these were
+no better over the next 100 forecasts. That did not change when the methods learned from only 300
+bars instead of 1,000. And no method was reliably better than repeating the last price, with any
+settings.
 
 So use the default settings, and spend your time elsewhere. A search is still useful to
 
@@ -109,8 +110,8 @@ So use the default settings, and spend your time elsewhere. A search is still us
 mtdata-cli forecast_optimize_hints EURUSD
 ```
 
-This runs the same search on one-hour, four-hour and daily bars, which takes about half a
-minute, and ranks timeframes, methods and settings. Prices move further on longer timeframes, so
+This runs the same search on one-hour, four-hour and daily bars, which takes about 45
+seconds, and ranks timeframes, methods and settings. Prices move further on longer timeframes, so
 errors in price units can't be compared. The ranking therefore uses the error in relation to the
 simplest forecast. `recommendation` names a timeframe only if a method beat that forecast on it.
 
@@ -125,8 +126,8 @@ mtdata-cli forecast_tune_optuna EURUSD --quantity volatility
 ```
 
 This tunes three methods that estimate [how much prices move](VOLATILITY.md), and compares them
-with `adaptive`, the default method, which needs no tuning. In 86 searches on 15 markets, no
-tuned method was reliably better than `adaptive`.
+with `adaptive`, the default method, which needs no tuning. It takes about 45 seconds. In 86 searches
+on 15 markets, no tuned method was reliably better than `adaptive`.
 
 ---
 
@@ -156,8 +157,8 @@ tuned method was reliably better than `adaptive`.
 | `holt` | `damped=false` |
 | `holt_winters_add`, `holt_winters_mul` | `seasonality` of 5, 6, 8, 12, 24 or 48 bars, and `damped` |
 | `arima` | `p` and `q` up to 2, `d` up to 1 |
-| `sf_arima` | an `order` of (0,1,1), (1,1,0), (2,1,1) or (2,1,2) |
 | `sarima` | the same, `P` and `Q` up to 1, `seasonality` of 4, 6 or 12 bars |
+| `sf_arima` | an `order` of (0,1,1), (1,1,0), (2,1,1) or (2,1,2) |
 | `analog` | `window_size` from 16 to 64, `top_k` from 50 to 400 |
 | `mlf_lightgbm` | `n_estimators` from 25 to 400, `num_leaves` from 3 to 31, `min_child_samples` from 20 to 200 |
 | `mlf_rf` | `min_samples_leaf` from 0.01 to 0.2 |
@@ -243,6 +244,7 @@ and only with a season of more than 12 bars. The search tries one of 24 by defau
 | `forecast_tuning_no_successful_settings` | No settings made a usable forecast. `error` quotes the first problem. |
 | `forecast_tuning_insufficient_history` | There is no room for two test points. Move `--start` earlier, or reduce `--horizon`. |
 | `invalid_search_space`, `unknown_parameter` | `error` says which setting cannot be read, or is unknown to the method. |
+| `history_request_too_large` | `har_rv` measures with short bars, and so many test points would need more than 150,000 of them. On daily charts, `--steps 80` still fits. |
 | `unsupported_metric` | `avg_qlike` only measures volatility forecasts. |
 
 ---

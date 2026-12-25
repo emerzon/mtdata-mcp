@@ -484,7 +484,8 @@ def _volatility_frames(setup: BacktestSetup, history: History, needed: Mapping[s
                     "once, because the terminal answers no program while it downloads old ones."
                 ),
                 "error_code": "history_request_too_large",
-                "remediation": "Use fewer steps or a smaller spacing, or set a longer rv_timeframe for har_rv.",
+                # Tuning always tries the default settings, too.
+                "remediation": "Use fewer steps or a smaller spacing. In a backtest, a longer rv_timeframe for har_rv helps, too.",
             })
         try:
             frames[timeframe] = _fetch_history(setup.symbol, timeframe, count, end=format_epoch_utc(last))
