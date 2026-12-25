@@ -1,8 +1,11 @@
 """What trade_journal_analyze counts, and which costs belong to which exit."""
 
+from unittest.mock import MagicMock
+
 import pytest
 
 from mtdata.core.trading.requests import TradeJournalAnalyzeRequest
+from mtdata.core.trading.use_cases import history as use_case
 from tests.trading._broker import BUY, SELL, Broker, close, history, journal, place
 
 
@@ -55,12 +58,15 @@ def test_a_reversal_ends_one_trade_and_starts_the_next(monkeypatch):
     assert answer["entry_cost_coverage"]["status"] == "complete"
 
 
-def test_the_history_is_read_once_however_long_it_is(broker):
-    """Each page read the whole period again: 3,000 deals took 21 s."""
+def test_the_history_is_read_once_however_long_it_is(broker, monkeypatch):
+    """Each page read the whole period again, and each deal searched all constants of MetaTrader for the names of its
+    type, entry and reason: 3,000 deals took 21 s."""
+    names = MagicMock(side_effect=use_case.decode_mt5_enum_label)
+    monkeypatch.setattr(use_case, "decode_mt5_enum_label", names)
     for number in range(300):
         broker.traded(f"2026-12-{1 + number % 20:02d} 12:00", 1.0)
     answer = journal(detail="full", limit=10)
-    assert broker.lookups == [None]
+    assert broker.lookups == [None] and names.call_count <= 6
     assert answer["summary"]["closed_deals"] == 300 and answer["summary"]["net_pnl"] == 300.0
     assert (len(answer["items"]), answer["items_omitted"]) == (10, 290)
 
