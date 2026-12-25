@@ -66,7 +66,7 @@ what counted:
 | `quotes` | A quote shows the clock. |
 | `last_forex_quote` | The market is closed, and the last forex quote came right before the close. |
 | `bars` | Nothing is set, but the openings of the weeks in the stored bars show the clock. |
-| `assumed` | Nothing shows it at present. The setting is used, or UTC without one, and a warning says so. |
+| `assumed` | Nothing shows it at present. The setting is used, or UTC without one, and a warning says so (`mt5_clock_assumed`). |
 
 ### If the PC clock is wrong
 
@@ -90,8 +90,9 @@ the millisecond:
    also that quotes still arrive.
 4. Ages, unfinished bars, the end of deal and tick queries and the start of
    `wait_event` use the corrected time. If the error is larger than ten seconds,
-   every answer says so in `warnings`, for example "The PC clock is 45 s slow."
-   Smaller errors are normal, because Windows sets the clock only every few hours.
+   every answer says so in `warnings` (`pc_clock_wrong`), for example "The PC clock is
+   45 s slow." Smaller errors are normal, because Windows sets the clock only every few
+   hours.
 
 A PC clock that is 1 to 10 seconds fast looks right at first, because the last quote
 could be that old. mtdata corrects it as soon as it sees a quote arrive, for example
