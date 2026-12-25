@@ -12,7 +12,7 @@ from mtdata.bootstrap.settings import mt5_config
 from mtdata.core.data import data_fetch_candles
 from mtdata.core.data.requests import DataFetchCandlesRequest
 from mtdata.utils import mt5
-from tests._terminal import HOUR, NEW_YORK, Terminal, new_york_plus_7, utc
+from tests._terminal import DAY, HOUR, NEW_YORK, Terminal, new_york_plus_7, utc
 
 H1 = 16385
 
@@ -84,6 +84,19 @@ def test_brokers_with_other_clocks(monkeypatch, now, offset, zone, mode):
     assert list(times) == [hour for hour in _forex_hours() if hour <= terminal.now]
     assert (mt5.get_mt5_timestamp_mode(), mt5_config.server_tz_name) == (mode, zone)
     assert mt5.terminal_warnings() == []
+
+
+@pytest.mark.parametrize(("now", "days"), [("2026-07-07 13:20", 91), ("2026-10-20 13:20", 91), ("2026-10-20 13:20", 182)])
+def test_a_history_of_some_months_shows_the_clock_as_well(monkeypatch, now, days):
+    """For the weeks before it, the terminal returned its oldest bar. That looked like an opening that fits no clock."""
+    terminal = Terminal(now)
+    for name in ("EURUSD", "GBPUSD"):
+        hours = [hour for hour in _forex_hours() if hour >= terminal.now - days * DAY]
+        terminal.add(name).add_bars(name, H1, hours)
+    terminal.install(monkeypatch)
+
+    assert mt5.MT5Adapter().copy_rates_from_pos("EURUSD", H1, 1, 1)["time"][0] == utc(now[:11] + "12:00")
+    assert mt5_config.server_tz_name == "America/New_York+7"
 
 
 def test_the_clock_is_found_in_the_week_after_a_holiday_on_monday(monkeypatch):

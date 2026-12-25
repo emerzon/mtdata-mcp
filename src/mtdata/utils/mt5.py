@@ -759,8 +759,10 @@ def _week_openings(module: Any, symbol: str) -> list[int]:
     half_a_day = timedelta(hours=12)
     for opening in weeks.values():
         with suppress(Exception), _mt5_lock:
-            bars = module.copy_rates_range(symbol, module.TIMEFRAME_H1, opening - half_a_day, opening + half_a_day)
-            openings += [int(bar["time"]) for bar in bars[:1]]
+            until = opening + half_a_day
+            bars = module.copy_rates_range(symbol, module.TIMEFRAME_H1, opening - half_a_day, until)
+            # For a week before its history, the terminal returns the oldest bar that it has. That says nothing.
+            openings += [int(bar["time"]) for bar in bars[:1] if bar["time"] <= until.timestamp()]
     return openings
 
 
