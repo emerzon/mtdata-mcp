@@ -47,6 +47,7 @@ logger = logging.getLogger("mtdata.core.causal")
 MOST_PAIRS = 2_000
 # For bars that MetaTrader has not stored yet, it downloads years of minutes and answers no other program meanwhile.
 MOST_BARS = 10 * MAX_HISTORY_BARS
+LONGEST_SECONDS = 120  # A call cannot be stopped, and most clients have given up by then.
 MORE_BARS = "Raise window_bars, choose a longer period, or name symbols with similar trading hours."
 _NAMES_IN_A_WARNING = 5
 _MOSTLY_SHARED = 0.95  # Symbols with the same trading hours still lack a few of each other's bars.
@@ -176,6 +177,12 @@ def _load_basket(request: RelationRequest, needed: int, gateway: Any) -> Basket:
         raise Refusal(
             f"{len(names)} symbols make {pairs:,} pairs, and one call compares {MOST_PAIRS:,} at most. Name the "
             "symbols that matter to you.", code="candidate_limit_exceeded",
+        )
+    if (seconds := request.seconds(pairs)) > LONGEST_SECONDS:
+        raise Refusal(
+            f"max_lag={request.max_lag} would take about {seconds / 60:,.0f} minutes here, and one call may take "
+            f"{LONGEST_SECONDS / 60:.0f}. Lower max_lag or window_bars{', or name fewer symbols' if pairs > 1 else ''}.",
+            code="candidate_limit_exceeded",
         )
     if (bars := len(names) * request.window_bars) > MOST_BARS:
         raise Refusal(

@@ -72,6 +72,10 @@ class RelationRequest(BaseModel):
     def is_full(self) -> bool:
         return self.detail == "full"
 
+    def seconds(self, pairs: int) -> float:
+        """Roughly how long the tests of so many pairs take, if that depends on more than their number."""
+        return 0.0
+
 
 class BasketRequest(RelationRequest):
     """Compare every two symbols of a list or a group."""
@@ -138,6 +142,9 @@ class CrossCorrelationRequest(RelationRequest):
         _enough_bars(self, self.max_lag + self.min_overlap, "max_lag", "min_overlap")
         return self
 
+    def seconds(self, pairs: int) -> float:
+        return 1e-7 * self.window_bars * self.max_lag
+
 
 class CausalDiscoverRequest(BasketRequest):
     max_lag: _Count = Field(5, ge=1, description="Test the last 1, 2, ... moves of a symbol up to this number.")
@@ -153,6 +160,10 @@ class CausalDiscoverRequest(BasketRequest):
     def _window(self) -> "CausalDiscoverRequest":
         _enough_bars(self, fewest_samples(self.max_lag), "max_lag")
         return self
+
+    def seconds(self, pairs: int) -> float:
+        """There is a test in both directions for every number of lags, each slower than the one before."""
+        return 2 * pairs * self.window_bars * (3.3e-9 * self.max_lag**3 + 7.5e-8 * self.max_lag**2)
 
 
 class CointegrationTestRequest(BasketRequest):

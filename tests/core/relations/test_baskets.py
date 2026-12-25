@@ -1,5 +1,6 @@
 """Which symbols are compared, over which bars, and what happens to those that have none."""
 
+import re
 from types import SimpleNamespace
 
 import numpy as np
@@ -190,6 +191,23 @@ def test_a_group_with_thousands_of_pairs_is_refused_before_anything_is_loaded(ba
     assert found["error_code"] == "candidate_limit_exceeded"
     assert "70 symbols make 2,415 pairs, and one call compares 2,000 at most" in found["error"]
     assert basket.reads == []
+
+
+def test_a_search_that_would_take_hours_is_refused_before_anything_is_loaded(basket):
+    """max_lag had no limit. A day of minutes kept the server busy for days, because a call cannot be stopped."""
+    basket.reads.clear()
+    found = links("EURUSD", "GBPUSD", max_lag=1_440, window_bars=100_000)
+    assert found["error_code"] == "candidate_limit_exceeded"
+    assert re.fullmatch(
+        r"max_lag=1440 would take about [\d,]+ minutes here, and one call may take 2. Lower max_lag or window_bars.", found["error"],
+    )
+    many = links("EURUSD", "GBPUSD", "USDJPY", max_lag=100, window_bars=50_000)["error"]
+    assert "or name fewer symbols" in many
+    assert lead("EURUSD", "GBPUSD", max_lag=90_000, window_bars=100_000)["error_code"] == "candidate_limit_exceeded"
+    assert basket.reads == []
+    # These take seconds.
+    for request in (links, 60), (lead, 500):
+        assert request[0]("EURUSD", "GBPUSD", max_lag=request[1], window_bars=1_000).get("error_code") != "candidate_limit_exceeded"
 
 
 def test_millions_of_bars_are_refused_before_anything_is_loaded(basket, monkeypatch):
