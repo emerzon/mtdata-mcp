@@ -7,12 +7,7 @@ from typing import Any, Dict, List, Optional
 
 from mtdata.bootstrap.settings import mt5_config
 from mtdata.core.trading import closing, comments, validation
-from mtdata.core.trading.book import (
-    BookUnavailable,
-    EndCall,
-    HistoryLookup,
-    unknown_side,
-)
+from mtdata.core.trading.book import EndCall, HistoryLookup, unknown_side
 from mtdata.core.trading.closing import Run, Scope, Target
 from mtdata.core.trading.common import terminal_problem
 from mtdata.core.trading.gateway import create_trading_gateway, trading_connection_error
@@ -440,7 +435,7 @@ def _flatten(mt5: Any, request: TradeCloseRequest, scope: Scope, run: Run, full:
                 rows = closing.select(mt5, kind, scope, priority=request.close_priority)
                 acted[kind] += _act(mt5, kind, [row for row in rows if fresh(kind, row.ticket)], request, scope, run)
             left = {kind: [row.ticket for row in closing.select(mt5, kind, scope)] for kind in acted}
-        except BookUnavailable as stop:
+        except EndCall as stop:
             if not any(acted.values()):
                 raise
             unreadable = {"error": f"What is left could not be read. {stop}", "error_code": stop.answer["error_code"]}

@@ -98,6 +98,16 @@ def test_an_account_that_cannot_be_read_afterwards_is_not_called_flat(broker, mo
     assert "could not be read" in answer["error"]
 
 
+def test_cancelled_orders_are_named_also_if_the_positions_make_no_sense(broker):
+    """The answer said that nothing had been sent."""
+    place(order_type="BUY_LIMIT", price=1.09, stop_loss=1.08)
+    for _ in range(2):
+        broker.open(BUY, 0.1, ticket=7)
+    answer = close(**EVERYTHING)
+    assert (answer["success"], answer["order_sent"], answer["cancelled_count"]) == (False, True, 1)
+    assert "duplicate target tickets" in answer["error"] and not broker.orders
+
+
 def test_a_flat_account_needs_no_requests(broker):
     answer = close(**EVERYTHING)
     assert (answer["success"], answer["no_action"], broker.sent) == (True, True, [])

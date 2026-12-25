@@ -1,7 +1,10 @@
 """Live closes: what reaches the broker, what is open afterwards, and what the answer says about it."""
 
+from types import SimpleNamespace
+
 import pytest
 
+from mtdata.core.trading import closing
 from tests.core._terminal import text_answer
 from tests.trading._broker import BUY, SELL, Broker, close, codes
 
@@ -120,6 +123,13 @@ def test_a_position_above_the_largest_order_is_closed_in_parts(monkeypatch, held
     assert sum(lots for _side, lots, _sl, _tp in broker.book) == pytest.approx(held - sum(parts))
 
 
+@pytest.mark.parametrize("limits", [
+    {"volume_max": 0.005, "volume_min": 0.01}, {"volume_max": 0.5, "volume_min": 2.0}, {"volume_max": None, "volume_min": None},
+])
+def test_limits_that_make_no_sense_leave_the_volume_to_the_broker(limits):
+    assert closing.parts(1.0, SimpleNamespace(volume_step=0.01, **limits)) == 1
+
+
 @pytest.mark.parametrize("second", ["MARKET_CLOSED", "TIMEOUT"])
 def test_the_first_refusal_or_unclear_reply_ends_a_close_in_parts(monkeypatch, second):
     broker = Broker(equity=1e6).add(volume_max=5.0).install(monkeypatch)
@@ -179,6 +189,13 @@ def test_a_position_that_is_still_listed_after_an_unclear_reply_stays_an_open_qu
     assert (answer["success"], answer["result"], answer["error_code"]) == (False, result, code)
     assert "before you send it again" in answer["remediation"]
     assert broker.now - start < 2 and len(broker.sent) == 1
+
+
+def test_a_part_that_was_closed_without_a_reply_is_counted(broker):
+    ticket, broker.depth, broker.replies = broker.open(BUY, 0.5), 0.2, [broker.lose_reply]
+    answer = close(ticket=ticket)
+    assert (answer["success"], answer["result"], len(broker.sent)) == (False, "unknown", 1)
+    assert (answer["closed_volume"], answer["position_volume_left"]) == (0.2, 0.3)
 
 
 def test_a_position_that_was_closed_in_the_meantime_is_no_failure(broker):

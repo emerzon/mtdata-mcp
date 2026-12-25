@@ -192,7 +192,8 @@ def next_part(lots: float, info: Any) -> float:
     if 0 < lots - most < least - _TINY:  # Leave enough for one more order.
         most = lots - least
     step = positive_quote_value(getattr(info, "volume_step", None)) or 0.01
-    return round(math.floor(most / step + 1e-6) * step, 8)
+    part = round(math.floor(most / step + 1e-6) * step, 8)
+    return part if part > 0 else lots  # Limits that make no sense are left to the broker.
 
 
 def parts(lots: float, info: Any) -> int:
@@ -538,8 +539,9 @@ def _judge_position(target: Target) -> None:
         target.result = "already_closed" if target.gone else "not_closed"
         target.left = 0.0 if target.gone else target.held
         return
-    if target.unclear:
-        target.closed = max(target.closed, min(target.wanted, _dealt(target)))
+    if target.unclear:  # Nobody has said how much was closed, so the lists do.
+        less = 0.0 if target.left is None else target.held - target.left
+        target.closed = round(max(target.closed, min(target.wanted, max(_dealt(target), less))), 8)
     lagging = target.left is not None and target.closed and target.left > target.held - target.closed + _TINY
     if lagging:
         target.warn("still_listed", (
@@ -552,9 +554,7 @@ def _judge_position(target: Target) -> None:
     elif target.problem.get("retcode") == _CLOSED_ALREADY:
         target.result, target.left = "already_closed", 0.0
     elif target.left is not None and target.left <= target.held - target.wanted + _TINY:
-        # The position is gone, although nobody has said so. Without a send of ours, somebody else has closed it.
-        target.result = "closed" if target.unclear else "already_closed"
-        target.closed = target.closed if target.result == "already_closed" else round(target.held - target.left, 8)
+        target.result = "already_closed"  # It is gone, but by none of these requests.
     elif target.unclear:
         target.result = target.unclear
     else:
