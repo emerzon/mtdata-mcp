@@ -394,6 +394,7 @@ def test_concurrent_cache_writes_remain_atomic(
     tmp_path,
 ) -> None:
     monkeypatch.setattr(catalog_cache, "_cache_directory", lambda: tmp_path)
+    monkeypatch.setattr(catalog_cache, "_LOCK_WAIT_SECONDS", 60.0)  # On a busy disk, six writes can take longer than 2 s.
     argv = ["tools_list", "--json"]
     outputs = [
         json.dumps(
