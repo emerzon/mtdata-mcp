@@ -270,6 +270,28 @@ def _scan_authoritative_missing_symbols(scan: Any) -> Optional[List[str]]:
     return [str(symbol).strip() for symbol in names if str(symbol).strip()]
 
 
+def _unusable_names(scan: Dict[str, Any]) -> set[str]:
+    """Names for which a scan has found no symbol, several, or one that is switched off."""
+    return {
+        name for answer in (scan, scan.get("details") or {})
+        for key in ("missing_symbols", "ambiguous_symbols", "ineligible_symbols") for name in answer.get(key) or ()
+    }
+
+
+def _radar_warnings(scan: Dict[str, Any], rank_by: str) -> List[Any]:
+    warnings = list(scan.get("warnings") or ())
+    if rank_by == "watchlist":
+        # market_scan had to rank the symbols by something, but nobody sees that order.
+        about_ranks = {"prices_moved_since_ranking", "ranking_incomplete"}
+        warnings = [item for item in warnings if not (isinstance(item, dict) and item.get("code") in about_ranks)]
+    if unread := scan.get("unscanned_symbols"):
+        warnings.append({
+            "code": "time_budget_exhausted",
+            "message": f"The time was up before these symbols could be read: {', '.join(unread)}. Try again in a moment.",
+        })
+    return warnings
+
+
 def assemble_radar_payload(
     *,
     requested: List[str],
@@ -279,10 +301,11 @@ def assemble_radar_payload(
     seeded: bool,
     allow_partial: bool = True,
 ) -> Dict[str, Any]:
-    aliases = scan.get("symbol_aliases") if isinstance(scan, dict) else None
+    scan = scan if isinstance(scan, dict) else {}
+    details = scan.get("details") or {}
     # Only the broker catalog can establish that two spellings are aliases.
     # Case-folding the returned subset could silently replace an excluded row.
-    resolved = aliases if isinstance(aliases, dict) else {}
+    resolved = scan.get("symbol_aliases") or {}
     keys = {name: resolved.get(name, name) for name in requested}
     watchlist = dict.fromkeys(keys.values())
     by_symbol: Dict[str, Dict[str, Any]] = {}
@@ -301,9 +324,7 @@ def assemble_radar_payload(
     if scan_missing is None:
         # Older scan responses without selection metadata only support inference
         # when there is no evidence of an evaluation failure or quote filter.
-        incomplete = isinstance(scan, dict) and (
-            scan.get("success") is False or scan.get("failed_symbols") or scan.get("quote_eligibility")
-        )
+        incomplete = scan.get("success") is False or scan.get("failed_symbols") or scan.get("quote_eligibility")
         missing = [] if incomplete else absent
     else:
         missing = [name for name in absent if name in scan_missing]
@@ -319,65 +340,57 @@ def assemble_radar_payload(
         "row_key": "rows",
         "rows": ordered,
     }
-    if isinstance(scan, dict):
-        details = scan.get("details")
-        for key in ("ambiguous_symbols", "ineligible_symbols"):
-            issue = scan.get(key) or (details.get(key) if isinstance(details, dict) else None)
-            if issue:
-                payload[key] = issue
-        if rank_by == "watchlist":
-            payload["rank_order"] = "input"
-            payload["ranking_policy"] = ["watchlist_order"]
-        else:
-            for key in ("rank_order", "rank_order_requested", "ranking_policy"):
-                if scan.get(key) is not None:
-                    payload[key] = scan[key]
-        for key in (
-            "universe",
-            "symbol_aliases",
-            "failed_symbols",
-            "quote_eligibility",
-            "ranking_complete",
-            "partial_failure",
-            "warnings",
-            "price_change_basis",
-            "live_price_change_basis",
-            "price_change_period",
-            "units",
-            "broker_symbol_count",
-            "visible_count",
-            "note",
-            "freshness",
-            "stale_rows",
-            "freshness_basis",
-            "stale_bar_rows",
-            "unsafe_quote_rows",
-            "stale_symbols",
-            "bar_time_alignment",
-            "bar_rank_comparable",
-            "price_change_comparable",
-            "data_as_of",
-            "bar_as_of",
-            "data_as_of_basis",
-            "data_as_of_range",
-            "bar_as_of_range",
-            "comparison_warning",
-            "quote_as_of",
-            "quote_as_of_range",
-            "quote_time_alignment",
-            "quote_rank_comparable",
-            "session_status",
-        ):
+    for key in ("ambiguous_symbols", "ineligible_symbols"):
+        if issue := scan.get(key) or details.get(key):
+            payload[key] = issue
+    if rank_by == "watchlist":
+        payload["rank_order"] = "input"
+        payload["ranking_policy"] = ["watchlist_order"]
+    else:
+        for key in ("rank_order", "rank_order_requested", "ranking_policy"):
             if scan.get(key) is not None:
                 payload[key] = scan[key]
-    if rank_by == "watchlist" and payload.get("warnings"):
-        # market_scan had to rank the symbols by something, but nobody sees that order.
-        payload["warnings"] = [
-            warning for warning in payload["warnings"]
-            if not (isinstance(warning, dict) and warning.get("code") in {"prices_moved_since_ranking", "ranking_incomplete"})
-        ]
-        if not payload["warnings"]:
-            del payload["warnings"]
+    for key in (
+        "universe",
+        "symbol_aliases",
+        "failed_symbols",
+        "quote_eligibility",
+        "ranking_complete",
+        "partial_failure",
+        "price_change_basis",
+        "live_price_change_basis",
+        "price_change_period",
+        "units",
+        "broker_symbol_count",
+        "visible_count",
+        "note",
+        "freshness",
+        "stale_rows",
+        "freshness_basis",
+        "stale_bar_rows",
+        "unsafe_quote_rows",
+        "stale_symbols",
+        "bar_time_alignment",
+        "bar_rank_comparable",
+        "price_change_comparable",
+        "data_as_of",
+        "bar_as_of",
+        "data_as_of_basis",
+        "data_as_of_range",
+        "bar_as_of_range",
+        "comparison_warning",
+        "quote_as_of",
+        "quote_as_of_range",
+        "quote_time_alignment",
+        "quote_rank_comparable",
+        "session_status",
+    ):
+        if scan.get(key) is not None:
+            payload[key] = scan[key]
+    if warnings := _radar_warnings(scan, rank_by):
+        payload["warnings"] = warnings
+    if scan.get("unscanned_symbols"):
+        payload["partial_failure"] = True
     payload["unsafe_quote_rows"] = sum(
         1
         for row in ordered
@@ -387,15 +400,17 @@ def assemble_radar_payload(
     if missing:
         payload["missing_symbols"] = missing
     unavailable = [name for name in absent if name not in missing]
-    if unavailable and isinstance(scan, dict) and scan.get("success") is not False:
+    if unavailable and scan.get("success") is not False:
         payload["unavailable_symbols"] = unavailable  # They failed, or have no quote for a ranking that needs one.
     if seeded:
         payload["seeded"] = True
-    if isinstance(scan, dict) and scan.get("success") is False:
+    if scan.get("success") is False:
         payload["success"] = False
         payload["partial_failure"] = True
         payload["error"] = scan.get("error") or "Radar scan failed."
         payload["error_code"] = scan.get("error_code") or "radar_scan_failed"
+        if details:
+            payload["details"] = details
     elif missing and not allow_partial:
         payload["success"] = False
         payload["error"] = "Requested symbol(s) not found: " + ", ".join(missing) + "."
@@ -414,7 +429,8 @@ def assemble_radar_payload(
             payload.setdefault("warnings", []).append(f"The broker does not have these symbols: {', '.join(missing)}.")
     elif not ordered:
         payload["success"] = False
-        payload["error"] = "No radar rows were available for the requested symbols."
+        reason = scan.get("message") if scan.get("status") == "no_matches" else None
+        payload["error"] = reason or "No radar rows were available for the requested symbols."
         payload["error_code"] = "radar_empty"
     return payload
 
@@ -474,10 +490,9 @@ def run_market_radar(
     if request.rank_by != "watchlist":
         scan_kwargs["rank_order"] = request.rank_order
     scan = caller("scan", scan_kwargs)
-    unknown = _scan_authoritative_missing_symbols(scan) if seeded else None
-    if unknown:
-        # Nobody asked for the names of the built-in list, so it is no failure if this broker lacks some of them.
-        requested = [name for name in requested if name not in unknown]
+    if seeded and (unusable := _unusable_names(scan)):
+        # Nobody asked for the names of the built-in list, so it is no failure if this broker does not trade some of them.
+        requested = [name for name in requested if name not in unusable]
         if not requested:
             top = caller(
                 "top_markets",

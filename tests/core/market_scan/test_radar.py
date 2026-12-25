@@ -4,7 +4,8 @@ import pytest
 
 from mtdata.core.web_api_radar import get_radar_response
 
-from ._market import codes, names
+from ._market import ALL, codes, names
+from .test_time_and_failures import slow
 
 
 @pytest.mark.parametrize("timeframe", ["H1", "D1"])
@@ -62,15 +63,41 @@ def test_nobody_is_told_that_the_broker_lacks_symbols_of_the_built_in_list(marke
 
 
 def test_a_broker_without_any_symbol_of_the_built_in_list_shows_its_largest_moves(market):
+    """Some brokers have EURUSD, but it is switched off, and all trading happens in EURUSD.r. That is no failure either."""
     here = market()
     here.closes("US500", "H1", 100.0, 101.0)
     here.closes("TSLA.NAS", "H1", 100.0, 102.0)
-    del here.symbols["EURUSD"], here.symbols["BTCUSD"]
+    del here.symbols["BTCUSD"]
+    here.symbols["EURUSD"].trade_mode = 0
 
     answer = here.radar()
 
     assert names(answer) == ["TSLA.NAS", "US500"]
     assert answer["seeded"] is True and "partial_failure" not in answer
+
+
+def test_symbols_that_were_not_reached_in_time_are_named(market):
+    """The watchlist looked complete, and only listed them as unavailable."""
+    here = market()
+    slow(here, 12.0)
+
+    answer = here.radar(symbols=ALL)
+
+    assert len(names(answer)) == 3 and answer["unavailable_symbols"] == ["BTCUSD"]
+    assert answer["partial_failure"] is True and codes(answer) == ["time_budget_exhausted"]
+    assert "could be read: BTCUSD." in answer["warnings"][0]["message"]
+
+
+def test_a_misspelt_symbol_gets_suggestions(market):
+    answer = market().radar(symbols="EURUSB")
+    assert answer["error_code"] == "symbol_not_found"
+    assert [similar["symbol"] for similar in answer["details"]["did_you_mean"]] == ["EURUSD"]
+
+
+def test_an_empty_live_ranking_says_why(market):
+    answer = market("2026-12-19 12:00").radar(symbols="EURUSD,US500", rank_by="live_price_change_pct")
+    assert (answer["success"], answer["error_code"]) == (False, "radar_empty")
+    assert answer["error"] == "No symbol is left of 2: 2 left out because their market is closed."
 
 
 def test_a_watchlist_does_not_warn_about_a_ranking_that_nobody_sees(market):
