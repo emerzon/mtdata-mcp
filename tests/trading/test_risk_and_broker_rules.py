@@ -39,6 +39,18 @@ def test_levels_too_close_for_the_broker_are_no_candidate(broker, risk_pct, dire
     assert preview(**order)["error_code"] == code
 
 
+@pytest.mark.parametrize("risk_pct", [1.0, None])
+@pytest.mark.parametrize("request_", [
+    {"direction": "long", "stop_loss": 0.005}, {"direction": "short", "stop_loss": 9.0},
+    {"direction": "long", "stop_loss": 0.005, "entry": 1.05},
+])
+def test_a_distance_in_place_of_the_stop_price_gets_advice(broker, risk_pct, request_):
+    """trade_place gave it, but also spoke of an argument that this tool does not have."""
+    answer = analyze(risk_pct, **request_)
+    assert (answer["success"], answer["error_code"]) == (False, "stop_loss_too_far")
+    assert answer["remediation"] == "Give the price of the stop, not its distance."
+
+
 def test_the_nearest_stop_that_the_broker_takes_is_a_candidate(broker):
     broker.symbols["EURUSD"].trade_stops_level = 100
     answer = analyze(direction="long", stop_loss=1.099)

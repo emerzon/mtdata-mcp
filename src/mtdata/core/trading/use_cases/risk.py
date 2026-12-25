@@ -165,8 +165,10 @@ def _broker_refusal(
         check_stop_and_target(plan, *((closes_at, plan.quote_side) if closes_at else (entry, "entry")), entry)
     if not plan.problems:
         return None
+    code = plan.problems[0]["error_code"]
     return _build_position_sizing_error(
-        code=plan.problems[0]["error_code"], reason=plan.problems[0]["error"], entry=entry,
+        code=code, reason=plan.problems[0]["error"], entry=entry,
+        remediation="Give the price of the stop, not its distance." if code == "stop_loss_too_far" else None,
     )
 
 
