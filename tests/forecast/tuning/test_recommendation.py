@@ -65,7 +65,7 @@ def test_default_settings_stay_unless_others_are_much_better(monkeypatch):
     answer = tune(methods=["growth"], search_space={"extra": [-2, -1, 1, 2]})
     choice = answer["recommendation"]
     assert (choice["method"], choice["settings"], choice["params"], choice["beats_benchmark"]) == ("growth", "default", {}, True)
-    assert "Keep the default settings of growth, because the best of 4 others" in choice["explanation"]
+    assert "Keep the default settings of growth, because luck can explain why the best of 4 others" in choice["explanation"]
     assert all(-1 < row["error_vs_default_pct"] < 1 for row in answer["ranked_settings"] if row["settings"] != "default")
 
 
@@ -80,8 +80,10 @@ def test_a_lead_that_luck_can_explain_does_not_replace_the_default_settings(monk
     assert best["p_value_vs_default"] > 0.05
     choice = answer["recommendation"]
     assert (choice["settings"], choice["params"]) == ("default", {})
-    assert f"({best['settings']}) made only {-best['error_vs_default_pct']:g}% smaller errors" in choice["explanation"]
-    assert "and luck can explain that (p-value 0." in choice["explanation"]
+    assert choice["explanation"].endswith(
+        f"Keep the default settings of growth, because luck can explain why the best of 2 others ({best['settings']}) made "
+        f"{-best['error_vs_default_pct']:g}% smaller errors at 10 later test points (p-value {best['p_value_vs_default']:.2g})."
+    )
 
 
 def test_a_lead_must_be_larger_if_many_settings_are_checked(monkeypatch):

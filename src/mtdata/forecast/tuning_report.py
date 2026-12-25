@@ -311,13 +311,13 @@ def _against_default(study: Study, choice: Candidate) -> str:
         alike = not checked and any(one.tuning_error is not None for one in others)
         return f"{keep} {'the others made the same forecasts' if alike else 'no others made usable forecasts'}."
     gain, p_value = -(best.versus_default["error_vs_benchmark_pct"] or 0.0), best.versus_default["p_value"]
-    keep = f"{keep} the {'other choice' if len(others) == 1 else f'best of {len(others)} others'}"
+    other = f"the {'other choice' if len(others) == 1 else f'best of {len(others)} others'} ({settings_text(best.settings)})"
     if gain <= 0:
-        return f"{keep} made no smaller errors at {points} later test points."
-    lead = f"{keep} ({settings_text(best.settings)}) made only {gain:g}% smaller errors at {points} later test points"
+        return f"{keep} {other} made no smaller errors at {points} later test points."
     if p_value is not None and p_value <= SIGNIFICANCE:
-        return f"{lead}, which is too little to matter."
-    return f"{lead}, and luck can explain that{'' if p_value is None else f' (p-value {p_value:.2g})'}."
+        return f"{keep} {other} made only {gain:g}% smaller errors at {points} later test points, which is too little to matter."
+    chance = "" if p_value is None else f" (p-value {p_value:.2g})"
+    return f"{keep} luck can explain why {other} made {gain:g}% smaller errors at {points} later test points{chance}."
 
 
 def _comparisons(candidate: Candidate) -> Dict[str, Any]:
