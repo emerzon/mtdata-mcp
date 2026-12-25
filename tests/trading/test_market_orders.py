@@ -274,6 +274,21 @@ def test_a_symbol_outside_market_watch_waits_for_its_first_quote(monkeypatch, dr
     assert broker.symbols["EURUSD"].visible is not dry_run
 
 
+@pytest.mark.parametrize("order, reply, visible", [
+    ({}, None, False), (LEVELS, "NO_MONEY", False), (LEVELS, "TIMEOUT", True), (LEVELS, None, True),
+])
+def test_a_symbol_that_was_switched_on_for_a_refused_order_is_hidden_again(broker, order, reply, visible):
+    """It stayed in Market Watch, and nobody had asked for it."""
+    broker.symbols["EURUSD"].visible = False
+    broker.replies = [getattr(broker, f"TRADE_RETCODE_{reply}")] if reply else []
+    place(**order)
+    assert broker.symbols["EURUSD"].visible is visible
+    broker.symbols["EURUSD"].visible = True
+    broker.replies = [broker.TRADE_RETCODE_NO_MONEY]
+    place(**LEVELS)
+    assert broker.symbols["EURUSD"].visible is True  # It was there before.
+
+
 def test_a_symbol_that_cannot_be_switched_on_is_refused(broker, monkeypatch):
     broker.symbols["EURUSD"].visible = False
     monkeypatch.setattr(broker, "symbol_select", lambda *_args: False)

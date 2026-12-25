@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import threading
 import time as _stdlib_time
+from contextlib import suppress
 from typing import Any, Callable, Dict, List, NamedTuple, Optional
 
 from ...utils.mt5 import ORDER_NOT_SENT, broker_now_epoch
@@ -99,9 +100,12 @@ def _place(send: Callable[..., Dict[str, Any]], gateway: Optional[MT5TradingGate
     # the same exposure or wallet-risk headroom.
     with _TRADE_DECISION_LOCK:
         plan = prepare_order(mt5, **wanted)
-        if plan.problems:
-            return refusal(plan.problems)
-        return send(mt5, plan, wanted)
+        answer = refusal(plan.problems) if plan.problems else send(mt5, plan, wanted)
+    refused = plan.problems or answer.get("order_accepted") is False or answer.get("order_sent") is False
+    if plan.switched_on and refused:  # Nobody needs its quotes then.
+        with suppress(Exception):
+            mt5.symbol_select(plan.symbol, False)
+    return answer
 
 
 def _prepare_order_gateway(

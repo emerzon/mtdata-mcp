@@ -68,6 +68,7 @@ class OrderPlan:
     order_type: str
     volume: float
     info: Any = None  # what the broker says about the symbol
+    switched_on: bool = False  # The symbol was not in Market Watch before this order.
     netting: bool = False
     effect: str = "opens"  # what the order does to a netting position: opens, increases, reduces or reverses
     held_volume: float = 0.0  # of the netting position before the order
@@ -175,6 +176,7 @@ def prepare_order(
         with _symbol_ready_guard(symbol, plan.info, gateway=mt5) as (not_ready, _info):
             _check_new_symbol(mt5, plan, not_ready, wanted)
     else:
+        plan.switched_on = True
         _check_new_symbol(mt5, plan, _ensure_symbol_ready(symbol, gateway=mt5), wanted)
     return plan
 
