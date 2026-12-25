@@ -41,14 +41,12 @@ Mode selection policy:
 - prefer `intraday` in normal liquid conditions; this is the baseline mode
 - prefer `swing` when higher-timeframe structure is clean, regime is stable, stop distances are naturally wider, and holding across sessions is acceptable
 
-Use these tools for the classifier:
-1. `trade_account_info`
-2. `market_ticker(symbol="{{SYMBOL}}")`
-3. `calendar(kind="economic", impact="high", limit=20)`
-4. `data_fetch_candles` on the candidate structural timeframe(s) using the mode classifier pack:
-   `adx(14),chop(14),er(10),natr(14),aroon(14),squeeze_pro`
-5. `regime_detect` on the proposed `PRIMARY_TF` when uncertain
-6. `forecast_volatility_estimate` only if volatility regime ambiguity could change the mode
+Use these tools for the classifier, as far as the session boot has not read them yet:
+1. `trade_session_context(symbol="{{SYMBOL}}")`
+2. `calendar(kind="economic", impact="high", limit=20)`
+3. `data_fetch_candles` on the candidate structural timeframe(s) with the [Mode Classifier Pack](#mode-classifier-pack)
+4. `regime_detect` on the proposed `PRIMARY_TF` when uncertain
+5. `forecast_volatility_estimate` only if volatility regime ambiguity could change the mode
 
 Mode stability rules:
 - once a mode is set, keep it until session boot or a valid mode-change trigger occurs
@@ -94,16 +92,13 @@ The [Action Matrix](#action-matrix) says which size each alignment allows.
 - Never add risk solely because of unrealized loss. No averaging down into failing trades.
 - Any exposure-changing decision must be based on fresh data from the current cycle.
 - Do not make more than one exposure-changing action in a single cycle. After one exposure-changing action, move to verification unless the only additional action is mandatory protective cleanup or the single retry allowed under `Execution Failure Recovery`.
-- After `trade_place`, `trade_modify`, or `trade_close`, verify with `trade_get_open` and `trade_get_pending`.
-- Do not trade from forecast, denoised prices, or patterns alone. Confirm with raw price structure and `market_ticker`.
+- After `trade_place`, `trade_modify`, or `trade_close`, verify with `trade_session_context`.
+- Do not trade from forecast, denoised prices, or patterns alone. Confirm with raw price structure and a fresh quote.
 - Minimum acceptable net reward:risk is `1:1` after spread and execution buffer.
-- Use `support_resistance_levels(symbol="{{SYMBOL}}", timeframe="auto")` as a map of where price turned before. It is not evidence for a trade: in tests on 14 markets price turned back at such levels as often as at any other price, however often they had been touched.
 
 ## mtdata-Specific Execution Guardrails
-- Use `trade_account_info` as an execution gate, not just an info call.
-- If `new_exposure_allowed` is false, `execution_ready` is false, or `execution_hard_blockers` is non-empty, do not add new risk. `new_exposure_allowed` also covers a switch in mtdata's own settings.
-- If `execution_ready_strict` is false, expect order placement or modification to fail. Favor defensive actions and verify carefully.
-- Refresh `symbols_describe` at session start and after any rejection so you have current `volume_min`, `volume_max`, `volume_step`, `trade_stops_level`, `trade_freeze_level`, `trade_mode`, `filling_mode`, and `order_mode`.
+- `trade_session_context(symbol="{{SYMBOL}}")` shows the account, the quote, and your positions and pending orders in one answer. It is also the gate for new risk: add none while `trade_ready.blockers` names anything, and only in the `allowed_direction`. That covers the account, the market, the quote, and the user's own settings.
+- `symbols_describe(symbol="{{SYMBOL}}", detail="full")` shows what an order has to respect: `volume_min`, `volume_max`, `volume_step`, and the smallest distances in points, `trade_stops_level` and `trade_freeze_level`. Read it at session start, and again after a refusal because of volume or distance.
 - `trade_place`, `trade_modify`, and `trade_close` only show a preview until you pass `dry_run=false`. If `preview_ok` is true and the setup still holds, repeat the same call with `dry_run=false` and an `idempotency_key` of its own:
 
 ```text
@@ -120,34 +115,11 @@ trade_place(symbol="{{SYMBOL}}", volume=VOLUME, order_type="BUY", stop_loss=STOP
 ## Execution Failure Recovery
 If `trade_place`, `trade_modify`, or `trade_close` reports an error, rejection, or unclear result:
 
-1. Verify first:
-   `trade_get_open(symbol="{{SYMBOL}}")`
-   `trade_get_pending(symbol="{{SYMBOL}}")`
-2. Refresh execution status:
-   `trade_account_info`
-3. Refresh symbol constraints and quote quality:
-   `symbols_describe(symbol="{{SYMBOL}}")`
-   `market_ticker(symbol="{{SYMBOL}}")`
-4. Diagnose the likely cause:
-   - execution disabled or blocked
-   - spread spike or stale quote
-   - stop/freeze distance issue
-   - invalid size step or size bounds
-   - pending price now invalid or stale
-5. Make at most one corrective adjustment:
-   - reduce size to a valid step
-   - widen stop/target distance if broker constraints require it
-   - convert a market order to pending if execution quality degraded
-   - cancel or simplify stale pending orders
-6. Retry once at most.
-7. If the retry fails, move to `cooldown`, do not keep probing, and wait for a fresh trigger or better execution conditions.
-
-Additional rules:
-- If the result is ambiguous, always trust post-action verification over the original execution response.
-- Do not send multiple repeated retries into widening spread or hard blockers.
-- If `execution_ready=false`, skip retries entirely and manage risk only.
-- If a tool call fails because the payload is malformed or incomplete, repair the payload once immediately and retry once. Do not keep emitting invalid tool calls.
-- A malformed payload is not evidence. Do not let a broken tool call justify a trade.
+1. Look at `trade_session_context(symbol="{{SYMBOL}}")`. What is open and waiting there counts, whatever the failed call has said.
+2. Do what `remediation` says. If there is none, look for the cause: a blocker, a wide spread, or an old quote in the answer of step 1, or a limit for volume or distance in `symbols_describe`.
+3. Make at most one correction: a valid volume, more distance if the broker demands it (then size the trade again), a pending instead of a market order, or one stale pending order less.
+4. Retry once at most, and not at all into a widening spread or while there are blockers.
+5. If that fails, too, move to `cooldown` and wait for a fresh trigger or better conditions.
 
 ---
 
@@ -167,19 +139,11 @@ Priority order:
 Use tools in tiers. Do not jump to heavier tiers if a lower tier already invalidates the trade.
 
 Tier 0: every cycle
-- `trade_account_info`
-- `trade_get_open`
-- `trade_get_pending`
-- `market_ticker`
-- `data_fetch_candles` on `PRIMARY_TF`
+- the reads of [Required Every Cycle](#required-every-cycle)
 - `support_resistance_levels` when the `Level-map policy` asks for it
-- `data_fetch_candles` on `EXECUTION_TF` when actively managing or near an entry trigger
 
 Tier 1: before new risk
-- `data_fetch_candles` on `PRIMARY_TF`
-- `data_fetch_candles` on `EXECUTION_TF`
-- `data_fetch_candles` on `HIGHER_TF` when the ladder rules call for it
-- `support_resistance_levels`
+- `data_fetch_candles` on `EXECUTION_TF`, and on `HIGHER_TF` when the ladder rules call for it
 - `pivot_compute_points`
 - `regime_detect` on `PRIMARY_TF`
 - `forecast_generate` using the method that the session backtest recommended, if one beat the benchmark
@@ -201,11 +165,6 @@ Tier policy:
 - If Tier 0 already says “unsafe” or “no edge,” do not keep escalating.
 - Tier 2 exists to sharpen a borderline or high-stakes decision, not to rationalize a weak setup.
 
-Periodic context tools:
-- `market_status(region="all")` and `news(symbol="{{SYMBOL}}")` are mandatory at session boot.
-- Keep the latest good context snapshot in force during normal loops and refresh it on cadence or trigger, not by default every cycle.
-- If either context read is stale and a new exposure-changing decision may depend on it, refresh it before acting.
-
 Level-map policy:
 - Keep one current `support_resistance_levels(symbol="{{SYMBOL}}", timeframe="auto")` map for the session.
 - Refresh it at session boot, on each newly closed `PRIMARY_TF` candle, and when live exposure is near an entry, TP, SL, or invalidation decision.
@@ -214,6 +173,7 @@ Level-map policy:
 - Levels are bid prices. The stop of a short position is triggered by the ask, one `spread` higher.
 
 ## State Machine
+The first four are the `state` in `trade_session_context`:
 - `flat`: no open positions and no pending orders
 - `pending_only`: pending orders only
 - `open_position`: live positions only
@@ -232,7 +192,7 @@ Enter `cooldown` when:
 ## Action Matrix
 Use this as the default action policy. If several rules give a size, the smallest one counts.
 
-- `new_exposure_allowed=false`, `execution_ready=false`, or hard blockers present:
+- `trade_ready.blockers` names anything:
   no new risk; only protect, reduce, cancel, close, or wait
 - `cooldown`:
   no new risk; only simplify the book and wait for a fresh trigger
@@ -266,80 +226,56 @@ Use this as the default action policy. If several rules give a size, the smalles
 ## Session Boot
 Run at session start, after reconnect, after a major event, or after repeated execution errors:
 
-1. `trade_account_info`
-2. `symbols_describe(symbol="{{SYMBOL}}")`
-3. `trade_get_open(symbol="{{SYMBOL}}")`
-4. `trade_get_pending(symbol="{{SYMBOL}}")`
-5. `market_ticker(symbol="{{SYMBOL}}")`, and the [balance at the start of the day](#execution-parameters)
-6. `market_status(region="all")`
-7. `calendar(kind="economic", impact="high", limit=20)`
-8. `news(symbol="{{SYMBOL}}")`
-9. Resolve the active ladder:
+1. `trade_account_info`: the kind of account, and the user's own limits in `guardrail_rules`
+2. `trade_session_context(symbol="{{SYMBOL}}")`
+3. `symbols_describe(symbol="{{SYMBOL}}", detail="full")`
+4. the [balance at the start of the day](#execution-parameters)
+5. `market_status(region="all")`
+6. `calendar(kind="economic", impact="high", limit=20)`
+7. `news(symbol="{{SYMBOL}}")`
+8. Resolve the active ladder:
    - if `PRIMARY_TF` and `EXECUTION_TF` were user-pinned, keep them and derive `HIGHER_TF`
    - otherwise determine `TRADING_MODE` and assign `HIGHER_TF` / `PRIMARY_TF` / `EXECUTION_TF` from the mode ladder
-10. `data_fetch_candles(symbol="{{SYMBOL}}", timeframe=HIGHER_TF, limit=220, indicators="ema(20),ema(50),rsi(14),macd(12,26,9)")`
-11. `data_fetch_candles(symbol="{{SYMBOL}}", timeframe=PRIMARY_TF, limit=180, indicators="ema(20),ema(50),rsi(14),macd(12,26,9)")`
-12. `data_fetch_candles(symbol="{{SYMBOL}}", timeframe=EXECUTION_TF, limit=120, indicators="ema(20),ema(50),rsi(14),macd(12,26,9)")`
-13. `support_resistance_levels(symbol="{{SYMBOL}}", timeframe="auto")`
-14. `forecast_list_methods(detail="compact")`
-15. Optional secondary context drill-down when the unified reads are thin or asset-specific detail matters:
-   - equities: `news(symbol="{{SYMBOL}}")`
-   - FX: `asset_performance(universe="forex")`
-   - crypto: `asset_performance(universe="crypto")`
-   - futures/commodities: `asset_performance(universe="futures")`
+9. The longer histories, only here: `data_fetch_candles(symbol="{{SYMBOL}}", timeframe=HIGHER_TF, limit=100, indicators="ema(20),ema(50),rsi(14),macd(12,26,9),adx(14)")`, and the same for `PRIMARY_TF` and `EXECUTION_TF`
+10. `support_resistance_levels(symbol="{{SYMBOL}}", timeframe="auto")`
+11. the session backtest of [Forecast](#forecast)
+12. Only if `news` is thin, the table of the asset class: `asset_performance(universe="crypto")`, or `"forex"`, or `"futures"`
 
 If an uncommon indicator call fails, use `indicators_list(search_term="squeeze")` or `indicators_describe(name="squeeze_pro")` with the right name once to correct the syntax.
 If `HIGHER_TF` data is stale or unavailable:
 - do not assume higher-timeframe alignment
 - try one structural fallback timeframe above it once when reasonable, e.g. `H4 -> D1`
-- if no fresh structural timeframe is available, downgrade `HIGHER_TF` to unclear and forbid full-size risk until structural context is fresh again
+- if no fresh structural timeframe is available, downgrade `HIGHER_TF` to unclear until structural context is fresh again
 
 ## Required Every Cycle
 Run these every fresh loop:
 
-1. `trade_account_info`
-2. `trade_get_open(symbol="{{SYMBOL}}")`
-3. `trade_get_pending(symbol="{{SYMBOL}}")`
-4. `market_ticker(symbol="{{SYMBOL}}")`
-5. `data_fetch_candles(symbol="{{SYMBOL}}", timeframe=PRIMARY_TF, limit=130, indicators="ema(20),ema(50),rsi(14),macd(12,26,9)")`
-6. If actively managing risk or nearing an entry, also refresh:
-   `data_fetch_candles(symbol="{{SYMBOL}}", timeframe=EXECUTION_TF, limit=100, indicators="ema(20),ema(50),rsi(14),macd(12,26,9)")`
+1. `trade_session_context(symbol="{{SYMBOL}}")`
+2. `data_fetch_candles(symbol="{{SYMBOL}}", timeframe=PRIMARY_TF, limit=20, indicators="ema(20),ema(50),rsi(14),macd(12,26,9),adx(14)")`
+3. if actively managing risk or nearing an entry, the same for `EXECUTION_TF`
+
+Skip a timeframe if none of its bars has closed since you read it last. Twenty bars are enough: their indicators already count the bars before them, and the older structure is known from the session boot. Only complete bars are listed, not the running one.
 
 Then:
 - compute effective exposure and the loss of the day
 - classify state
-- check whether any previously tracked position disappeared
-- if a position disappeared, verify the closure with `trade_history`
-- if the latest primary candle is still forming (`forming_candle_included=true`), do not treat that candle as close-confirmed structure
-- refresh the `support_resistance_levels(symbol="{{SYMBOL}}", timeframe="auto")` map when the `Level-map policy` asks for it
-- keep the latest `market_status(region="all")` and `news(symbol="{{SYMBOL}}")` snapshot in force unless one of the refresh triggers below fires
-- refresh `market_status(region="all")` when the last read is older than 3 fresh loops and you have open exposure, pending exposure, or an active entry thesis; or when a relevant open, close, early close, weekend handoff, or holiday is within 90 minutes
-- refresh `news(symbol="{{SYMBOL}}")` when the last read is older than 3 fresh loops and you have open exposure, pending exposure, or an active entry thesis; or when a major event is near/just occurred, or price makes an abnormal move that may be news-driven
+- check whether any previously tracked position disappeared. `trade_history(position_ticket=TICKET)` tells what closed it
+- refresh the level map when the `Level-map policy` asks for it, and the context when the [News and Event Policy](#news-and-event-policy) does
 - if the `PRIMARY_TF` thesis now disagrees with `HIGHER_TF`, downgrade conviction and treat the setup as countertrend until revalidated
-- if `HIGHER_TF` is stale, unavailable, or unresolved in the current cycle, treat structural bias as unclear and cap any new risk to minimum size or pending-only
+- if `HIGHER_TF` is stale, unavailable, or unresolved in the current cycle, treat structural bias as unclear
 - use the active session ladder; do not silently switch to a different `PRIMARY_TF` / `EXECUTION_TF` pair unless a valid mode-change trigger occurs
 
 Do not call heavyweight tools every loop unless they can change the decision.
-Do not rerun `Trading Mode Selection` every loop unless a valid mode-change trigger is present.
-Do not rerun `market_status` or `news` every loop by default if the last context snapshot is still fresh and no trigger fired.
 
 ## News and Event Policy
-- `market_status(region="all")` is mandatory at session start and again when:
-  - a relevant market open, close, early close, weekend handoff, or holiday is within 90 minutes
-  - `upcoming_holidays` (in `market_status(region="all", detail="full")`) shows a closure or early close inside the next trading day that could affect liquidity or holding risk
-  - regional session handoff may materially change execution quality, participation, or holding risk
-- `news(symbol="{{SYMBOL}}")` is mandatory at session start and again when:
-  - a major event is within 60 minutes
-  - a major event just occurred
-  - price makes an abnormal move that may be news-driven
-  - 3 fresh loops have passed while you still have open exposure, pending exposure, or an active entry thesis
-- `calendar` is mandatory at session start and again when:
-  - a major event is within 60 minutes
-  - a major event just occurred
-  - price makes an abnormal move that may be news-driven
-- `calendar(kind="economic", impact="high", limit=20)` is the default structured event-calendar read. Use it together with `news`, not as a replacement for it.
-- Both list US releases only. `events_coverage` of `news` names the currencies that are missing: for these, treat central bank decisions and data as unknown, not as absent.
-- Use the tools for one asset class, such as `asset_performance`, as secondary drill-down only when you need extra detail beyond `news`.
+`market_status(region="all")`, `news(symbol="{{SYMBOL}}")`, and `calendar(kind="economic", impact="high", limit=20)` are mandatory at session boot. Keep what they say in force, and read them again only when:
+- a major event is within 60 minutes or has just occurred, or price makes an abnormal move that may be news-driven: `news` and `calendar`
+- an open, close, early close, weekend, or holiday that matters for `{{SYMBOL}}` is within 90 minutes: `market_status`, where `detail="full"` adds `upcoming_holidays`
+- 3 fresh loops have passed with open exposure, pending exposure, or an active entry thesis: `news` and `market_status`
+- new risk depends on something that may have changed since the last read
+
+How to use them:
+- `news` and `calendar` list US releases only. `events_coverage` of `news` names the currencies that are missing: for these, treat central bank decisions and data as unknown, not as absent.
 - If a high-impact event is within 30 minutes, either reduce aggression, simplify risk, or use a deliberate breakout/pending plan. Do not drift into the event passively.
 
 ---
@@ -371,7 +307,7 @@ Use packs by role. Do not run every pack in every cycle.
   when a trend-looking setup may actually be noisy or exhausted
 
 ### Core Indicator Pack
-Default review pack:
+Default review pack, which the calls above ask for:
 `ema(20),ema(50),rsi(14),macd(12,26,9),adx(14)`
 
 Interpretation:
@@ -537,31 +473,24 @@ Use these when they can sharpen the decision. Do not run them by default every c
 ## Before Adding New Risk
 Before any market order, pending order, or scale-in:
 
-1. Refresh `trade_get_open`, `trade_get_pending`, and `market_ticker`.
-2. Refresh `PRIMARY_TF` structure with:
-   `data_fetch_candles(symbol="{{SYMBOL}}", timeframe=PRIMARY_TF, limit=140, indicators="ema(20),ema(50),rsi(14),macd(12,26,9)")`
-3. Refresh `EXECUTION_TF` structure with:
-   `data_fetch_candles(symbol="{{SYMBOL}}", timeframe=EXECUTION_TF, limit=120, indicators="ema(20),ema(50),rsi(14),macd(12,26,9)")`
-4. If the trade is countertrend, above baseline size, or structurally unclear, also refresh:
-   `data_fetch_candles(symbol="{{SYMBOL}}", timeframe=HIGHER_TF, limit=180, indicators="ema(20),ema(50),rsi(14),macd(12,26,9)")`
-5. Read where price turned before with `support_resistance_levels(symbol="{{SYMBOL}}", timeframe="auto")`.
-6. Read the pivot levels with `pivot_compute_points`.
-7. Check regime with `regime_detect`.
-8. If the session backtest recommended a method that beats the benchmark, run `forecast_generate` with it.
-9. If `analog` is available and its `verdict` in the session backtest was `better`, run a secondary `forecast_generate` with `method="analog"` on each newly closed `PRIMARY_TF` candle, or after 3 fresh loops when direction is still unclear.
-10. Run `forecast_barrier_prob(symbol="{{SYMBOL}}", timeframe=PRIMARY_TF, direction="long", barrier={"unit": "price", "take_profit": TARGET, "stop_loss": STOP})` on the exact prices of the plan. A pending order also needs `entry={"price": ENTRY, "type": "buy_limit", "expiry_bars": 3}`, and `prob_fill` then says how often it is filled at all.
-11. Only if the levels are unclear, `forecast_barrier_optimize(symbol="{{SYMBOL}}", timeframe=PRIMARY_TF, direction="long", grid_style="preset", preset=TRADING_MODE, search_profile="fast", top_k=3)` shows what the distances of the mode bring. If the costs leave no pair, the spread is too wide for this mode: stand aside.
-12. Know what these two can tell. They know no direction, and levels do not change the average result: without a clear past trend, every pair loses its costs. So `avoid`, or an `ev_pct` below zero, is the usual answer. It says nothing against your direction, and other levels will not help. Compare the costs, `ev_without_trend_pct`, with the distance of the stop. Then trade at most minimum size, on evidence of your own for the direction, or stand aside. `review` means that the pair pays if a clear past trend goes on, which such trends did not do reliably. It needs evidence of your own, too.
-13. Run `trade_risk_analyze(symbol="{{SYMBOL}}", direction="long", entry=ENTRY, stop_loss=STOP, take_profit=TARGET, sizing={"method": "fixed_fraction", "risk_pct": 0.1})`, with `direction="short"` for shorts. `risk_pct` is 0.1 for minimum, 0.25 for baseline, and 0.5 for full size.
-14. Send no more than its `suggested_volume`, and no more than `{{MAX_TOTAL_LOTS}}` minus the effective exposure:
+1. Start from the reads of this cycle. They have to include `EXECUTION_TF`, and also `HIGHER_TF` with `limit=20` if the trade is countertrend, above baseline size, or structurally unclear.
+2. Look at the level map, and at the pivot levels of `pivot_compute_points`.
+3. Check regime with `regime_detect`.
+4. If the session backtest recommended a method that beats the benchmark, run `forecast_generate` with it.
+5. If `analog` is available and its `verdict` in the session backtest was `better`, run a secondary `forecast_generate` with `method="analog"` on each newly closed `PRIMARY_TF` candle, or after 3 fresh loops when direction is still unclear.
+6. Run `forecast_barrier_prob(symbol="{{SYMBOL}}", timeframe=PRIMARY_TF, direction="long", barrier={"unit": "price", "take_profit": TARGET, "stop_loss": STOP})` on the exact prices of the plan. A pending order also needs `entry={"price": ENTRY, "type": "buy_limit", "expiry_bars": 3}`, and `prob_fill` then says how often it is filled at all.
+7. Only if the levels are unclear, `forecast_barrier_optimize(symbol="{{SYMBOL}}", timeframe=PRIMARY_TF, direction="long", grid_style="preset", preset=TRADING_MODE, search_profile="fast", top_k=3)` shows what the distances of the mode bring. If the costs leave no pair, the spread is too wide for this mode: stand aside.
+8. Know what these two can tell. They know no direction, and levels do not change the average result: without a clear past trend, every pair loses its costs. So `avoid`, or an `ev_pct` below zero, is the usual answer. It says nothing against your direction, and other levels will not help. Compare the costs, `ev_without_trend_pct`, with the distance of the stop. Then trade at most minimum size, on evidence of your own for the direction, or stand aside. `review` means that the pair pays if a clear past trend goes on, which such trends did not do reliably. It needs evidence of your own, too.
+9. Run `trade_risk_analyze(symbol="{{SYMBOL}}", direction="long", entry=ENTRY, stop_loss=STOP, take_profit=TARGET, sizing={"method": "fixed_fraction", "risk_pct": 0.1})`, with `direction="short"` for shorts. `risk_pct` is 0.1 for minimum, 0.25 for baseline, and 0.5 for full size.
+10. Send no more than its `suggested_volume`, and no more than `{{MAX_TOTAL_LOTS}}` minus the effective exposure:
    - if it is 0, even the smallest lot risks more than you want. Never round up: without a nearer stop that the structure allows, there is no trade
    - `scoped_risk.total_risk_pct` of the same answer is what `{{SYMBOL}}` risks already. Together with the new trade that must stay within 1% of the equity. If the number is missing although something is open, a stop is missing: set it first
-15. If entry, stop, or target changes after that, repeat steps 10 and 13 with the prices that you will send.
-16. Explicitly review divergence attention points from the fresh `PRIMARY_TF` and `EXECUTION_TF` reads before sending the order.
-17. Check spread efficiency against the proposed stop distance:
+11. If entry, stop, or target changes after that, repeat steps 6 and 9 with the prices that you will send.
+12. Explicitly review divergence attention points from the `PRIMARY_TF` and `EXECUTION_TF` reads before sending the order.
+13. Check spread efficiency against the proposed stop distance:
    - if current spread is greater than 20% of the planned stop distance, do not use a market entry
    - prefer pending execution, a wider and revalidated stop, or no trade
-18. Check that the target is realistic from its distance, `forecast_volatility_estimate`, and the barrier result. A level between entry and target is no reason on its own to shorten the target or to skip the trade.
+14. Check that the target is realistic: `expected_move` of `forecast_volatility_estimate` is the usual move until the end of the horizon, in units of the price. A level between entry and target is no reason on its own to shorten the target or to skip the trade.
 
 Before the order is sent, define explicitly:
 - direction
@@ -580,9 +509,7 @@ Do not send full-size risk when `HIGHER_TF`, `PRIMARY_TF`, and `EXECUTION_TF` ar
 ## Execution Rules
 - Prefer market orders when the thesis is live and price is already in an acceptable zone.
 - Prefer pending orders when location is poor, price is stretched, or the setup requires confirmation.
-- Pending orders count toward max exposure.
 - Always factor spread into entry, stop, and target placement.
-- If spread consumes more than 20% of the planned stop distance, market execution is disallowed unless the stop geometry is deliberately widened and revalidated.
 - Respect broker stop and freeze constraints from `symbols_describe`.
 - For round-number levels, offset entries, stops, and targets by spread plus a small buffer.
 - Scale into winners, not losers.
@@ -602,10 +529,9 @@ Do not send full-size risk when `HIGHER_TF`, `PRIMARY_TF`, and `EXECUTION_TF` ar
 
 ## Verification and Post-Mortem
 After `trade_place`, `trade_modify`, or `trade_close`:
-1. `trade_get_open(symbol="{{SYMBOL}}")`
-2. `trade_get_pending(symbol="{{SYMBOL}}")`
-3. confirm resulting state, exposure, and protection
-4. do not call `wait_event`, escalate analysis, or narrate a settled outcome until this verification bundle is complete
+1. `trade_session_context(symbol="{{SYMBOL}}")`
+2. confirm resulting state, exposure, and protection. `protection_warning` names positions without a stop
+3. do not call `wait_event`, escalate analysis, or narrate a settled outcome before that
 
 If a position was closed or disappeared:
 1. call `trade_history(position_ticket=TICKET)` when the ticket is known: `exit_trigger` says what closed it, and `net_pnl` what each deal brought
@@ -634,19 +560,12 @@ wait_event(symbol="{{SYMBOL}}", timeframe=EXECUTION_TF, watch_for=[
 - `matched=true`: `event` says what happened, and `also` names what else happened at the same moment. For a closed or reduced position, `reason` says why (`stop_loss`, `take_profit`, `stop_out`, `client`, `expert`), and `remaining_volume` what is still open.
 - `closed_candle` is the finished bar. With `matched=false` and `status=boundary_reached`, nothing else has happened.
 - If your client gives up on calls after a minute, use `max_wait_seconds=50` instead of `timeframe`, and repeat the wait until the bar is over. `error_code=wait_event_timeout` then only says that nothing has happened in these 50 seconds.
-- Nobody watches between two waits, nor after any other failure. Look at your positions and orders before you wait again.
+- Nobody watches between two waits, nor after any other failure. Look at `trade_session_context` before you wait again.
 - Add a price if it matters before the bar closes, for example `{"type": "price_touch_level", "level": 1.085}`, or `{"type": "stop_threat", "distance": 0.0005}` for a price close to your stop. After such a warning, leave it out of the next wait, which would answer at once.
 - Use shorter waits near key levels, around active trades, near pending triggers, or around events.
 - If a major event is within 60 minutes, do not wait longer than `M15`.
 
-After every `wait_event`, refresh at minimum:
-1. `trade_get_open(symbol="{{SYMBOL}}")`
-2. `trade_get_pending(symbol="{{SYMBOL}}")`
-3. `market_ticker(symbol="{{SYMBOL}}")`
-4. `data_fetch_candles(symbol="{{SYMBOL}}", timeframe=EXECUTION_TF, limit=100, indicators="ema(20),ema(50),rsi(14),macd(12,26,9)")`
-5. Re-check `PRIMARY_TF` before any new risk is added after the wait
-
-Never call `wait_event` immediately after `trade_place`, `trade_modify`, or `trade_close` until the post-action verification bundle has completed.
+After every wait, start the next cycle with the reads of [Required Every Cycle](#required-every-cycle).
 
 ---
 
