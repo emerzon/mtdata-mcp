@@ -63,10 +63,14 @@ def training_bars(
     method: str, horizon: int, lookback: Optional[int], seasonality: int, timeframe: str,
     params: Optional[Dict[str, Any]] = None,
 ) -> int:
-    """The given lookback, or the usual history of the method. An ensemble loads what its methods need."""
+    """The given lookback, or the usual history of the method. An ensemble loads what its methods need.
+
+    Raises ValueError if a setting is wrong, also with a lookback, so that nothing is loaded for it.
+    """
+    params = params or {}
+    fewest = fewest_bars(method, horizon, seasonality, params)
     if lookback:
         return int(lookback)
-    params = params or {}
     bars, years = _HISTORY_BARS, _HISTORY_YEARS
     if method == "analog":
         bars, years = _ANALOG_BARS, _ANALOG_YEARS
@@ -79,7 +83,7 @@ def training_bars(
         if ensemble_mode(params) == "rmse_weighted":
             recent += horizon + ensemble_cv_window(params, len(members), horizon)[0] - 1
     seasons = _HISTORY_SEASONS * (asked_season(method, params, seasonality) or 0)
-    return max(fewest_bars(method, horizon, seasonality, params), recent, seasons)
+    return max(fewest, recent, seasons)
 
 
 def default_training_bars(method: str, horizon: int, timeframe: str, params: Optional[Dict[str, Any]] = None) -> int:

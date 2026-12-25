@@ -56,3 +56,18 @@ def test_a_wrong_list_is_refused_in_plain_words(forecast, method, params, messag
     with pytest.raises(ForecastResultError) as refused:
         forecast(BARS, method, params=params)
     assert message in str(refused.value)
+
+
+@pytest.mark.parametrize("lookback", [None, 300])
+@pytest.mark.parametrize("method, params, message", [
+    ("ensemble", {"methods": "naive,nonsense"}, "Ensemble methods are unavailable or unknown: nonsense"),
+    ("ensemble", {"mode": "best"}, "Ensemble mode must be average or rmse_weighted."),
+    ("ets", {"seasonal": "yes"}, "Invalid ETS seasonal: 'yes' (use auto, add, mul or none)"),
+    ("sarima", {"seasonal_order": "0,1,1"}, "seasonal_order must be 4 whole numbers from 0, such as [0, 1, 1, 24]."),
+    ("analog", {"window_size": 1}, "window_size must be an integer between 5 and "),
+])
+def test_a_wrong_setting_is_named_first_also_with_a_lookback(forecast, method, params, message, lookback):
+    # With a lookback, the text began with "Forecast engine failed", which did not count as a wrong request.
+    with pytest.raises(ForecastResultError) as refused:
+        forecast(BARS, method, params=params, lookback=lookback)
+    assert str(refused.value).startswith(message)
