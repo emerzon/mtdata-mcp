@@ -112,7 +112,7 @@ def test_preview_trade_guardrails_projects_demo_request_for_live_account():
         account_info=SimpleNamespace(trade_mode="demo"),
     )
 
-    assert preview["enabled"] is True
+    assert preview["enabled"] is False
     assert preview["blocked"] is False
     assert preview["ignored_for_demo"] is True
     assert preview["would_block_live"] is True

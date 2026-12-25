@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from mtdata.bootstrap.settings import trade_guardrails_config
 from mtdata.core.trading.execution import (
     _evaluate_position_modify_guardrails,
     _modify_pending_order,
@@ -299,40 +300,6 @@ def test_modify_pending_order_ignores_guardrails_for_demo_account(limits, patch_
     assert result["ticket"] == 100
 
 
-def test_modify_position_ignores_stop_loss_required_for_demo_account(limits, patch_gateway):
-    limits(GUARDRAILS_IGNORE_ON_DEMO="True", SAFETY_REQUIRE_STOP_LOSS="True")
-    patch_gateway.account_info = lambda: SimpleNamespace(
-        equity=10000.0,
-        balance=10000.0,
-        margin_free=9000.0,
-        profit=0.0,
-        margin_level=500.0,
-        trade_mode=0,
-    )
-    position = SimpleNamespace(
-        ticket=200,
-        symbol="EURUSD",
-        price_open=1.1000,
-        price_current=1.1000,
-        sl=1.0990,
-        tp=1.1200,
-        type=patch_gateway.POSITION_TYPE_BUY,
-        volume=1.0,
-        magic=123,
-    )
-
-    result = _evaluate_position_modify_guardrails(
-        patch_gateway,
-        position=position,
-        side="BUY",
-        symbol_info=patch_gateway.symbol_info("EURUSD"),
-        current_stop_loss=1.0990,
-        candidate_stop_loss=None,
-    )
-
-    assert result is None
-
-
 def test_modify_position_blocks_stop_loss_removal_when_required(limits, patch_gateway):
     limits(SAFETY_REQUIRE_STOP_LOSS="True")
     position = SimpleNamespace(
@@ -348,27 +315,6 @@ def test_modify_position_blocks_stop_loss_removal_when_required(limits, patch_ga
     patch_gateway.positions_get = lambda *args, **kwargs: [position]
 
     result = _modify_position(ticket=200, stop_loss=0.0)
-
-    assert result["guardrail_blocked"] is True
-    assert result["guardrail_rule"] == "safety_policy"
-    assert "requires a stop-loss" in result["violations"][0]
-
-
-def test_modify_position_blocks_unprotected_position_when_required(limits, patch_gateway):
-    limits(SAFETY_REQUIRE_STOP_LOSS="True")
-    position = SimpleNamespace(
-        ticket=200,
-        symbol="EURUSD",
-        price_open=1.1000,
-        sl=0.0,
-        tp=1.1200,
-        type=patch_gateway.POSITION_TYPE_BUY,
-        volume=1.0,
-        magic=123,
-    )
-    patch_gateway.positions_get = lambda *args, **kwargs: [position]
-
-    result = _modify_position(ticket=200, take_profit=1.1300)
 
     assert result["guardrail_blocked"] is True
     assert result["guardrail_rule"] == "safety_policy"
@@ -462,6 +408,7 @@ def test_position_modify_wallet_risk_uses_current_mark(limits, patch_gateway):
     ):
         result = _evaluate_position_modify_guardrails(
             patch_gateway,
+            trade_guardrails_config.snapshot(),
             position=position,
             side="BUY",
             symbol_info=patch_gateway.symbol_info("EURUSD"),
@@ -471,7 +418,7 @@ def test_position_modify_wallet_risk_uses_current_mark(limits, patch_gateway):
 
     assert result is None
     assert captured["entry_price"] == pytest.approx(1.1100)
-    assert captured["enforce_safety_policy"] is False
+    assert captured["change"] is True
 
 
 def test_position_modify_does_not_apply_reduce_only_policy(limits, patch_gateway):
@@ -490,6 +437,7 @@ def test_position_modify_does_not_apply_reduce_only_policy(limits, patch_gateway
     ):
         result = _evaluate_position_modify_guardrails(
             patch_gateway,
+            trade_guardrails_config.snapshot(),
             position=position,
             side="BUY",
             symbol_info=patch_gateway.symbol_info("EURUSD"),

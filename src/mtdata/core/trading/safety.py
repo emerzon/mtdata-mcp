@@ -599,6 +599,7 @@ def _evaluate_symbol_guardrails(
     symbol: str,
     volume: Optional[float],
 ) -> Optional[Dict[str, Any]]:
+    """The lists of symbols, and the caps for the volume. Without a volume, only the lists count."""
     violations: List[str] = []
     normalized_symbol = _normalize_symbol(symbol)
     allowlist_details: Optional[Dict[str, Any]] = None
@@ -621,32 +622,32 @@ def _evaluate_symbol_guardrails(
                 "suggestion": "Use one of the allowed symbols or update the trade guardrail allowlist configuration.",
             }
 
+    limits = []
+    if config.max_volume is not None:
+        limits.append(("global", float(config.max_volume)))
+
+    # If max_volume_by_symbol is configured, it acts as a whitelist
+    if config.max_volume_by_symbol:
+        symbol_limit = config.max_volume_by_symbol.get(normalized_symbol)
+        if symbol_limit is None:
+            violations.append(
+                f"Symbol {symbol} is not in the configured max_volume_by_symbol allowlist."
+            )
+            allowlist_keys = [
+                _normalize_symbol(item)
+                for item in config.max_volume_by_symbol.keys()
+                if _normalize_symbol(item)
+            ]
+            allowlist_details = {
+                "error_code": "symbol_not_in_allowlist",
+                "allowed_symbols_sample": sorted(allowlist_keys)[:5],
+                "allowed_symbols_count": len(allowlist_keys),
+                "suggestion": "Use one of the configured max_volume_by_symbol entries or update the trade guardrail configuration.",
+            }
+        else:
+            limits.append((symbol, float(symbol_limit)))
+
     if volume is not None and math.isfinite(float(volume)):
-        limits = []
-        if config.max_volume is not None:
-            limits.append(("global", float(config.max_volume)))
-
-        # If max_volume_by_symbol is configured, it acts as a whitelist
-        if config.max_volume_by_symbol:
-            symbol_limit = config.max_volume_by_symbol.get(normalized_symbol)
-            if symbol_limit is None:
-                violations.append(
-                    f"Symbol {symbol} is not in the configured max_volume_by_symbol allowlist."
-                )
-                allowlist_keys = [
-                    _normalize_symbol(item)
-                    for item in config.max_volume_by_symbol.keys()
-                    if _normalize_symbol(item)
-                ]
-                allowlist_details = {
-                    "error_code": "symbol_not_in_allowlist",
-                    "allowed_symbols_sample": sorted(allowlist_keys)[:5],
-                    "allowed_symbols_count": len(allowlist_keys),
-                    "suggestion": "Use one of the configured max_volume_by_symbol entries or update the trade guardrail configuration.",
-                }
-            else:
-                limits.append((symbol, float(symbol_limit)))
-
         for scope, cap in limits:
             if float(volume) > cap:
                 scope_label = (
@@ -1090,18 +1091,19 @@ def evaluate_trade_guardrails(
     existing_pending_orders: Optional[List[Any]] = None,
     symbol_info: Any = None,
     symbol_info_resolver: Optional[Callable[[str], Any]] = None,
-    enforce_symbol_rules: bool = True,
     enforce_safety_policy: bool = True,
     enforce_account_risk: bool = True,
     enforce_wallet_risk: bool = True,
     pending: bool = False,
+    change: bool = False,
     margin_level_after: Optional[float] = None,
     gateway: Any = None,
 ) -> Optional[Dict[str, Any]]:
-    """Evaluate configured guardrails against an order request.
+    """Evaluate configured guardrails against an order request, or a ``change`` that raises the risk of what is there.
 
     A market order that only reduces a netting position passes all limits on the risk of the account, however far that is
     beyond them. A ``pending`` order never counts as a reduction, because the position can be gone when it is filled.
+    A change keeps the volume, so the caps for it do not count, nor reduce-only for the change of a position.
     ``margin_level_after`` is the level with the order; leave it out for a position, whose margin is in use already.
     With a ``gateway``, wallet risk is priced by MT5 instead of by tick values.
     """
@@ -1119,14 +1121,9 @@ def evaluate_trade_guardrails(
 
     normalized_side = _infer_side_from_order_type(side)
 
-    if enforce_symbol_rules:
-        symbol_result = _evaluate_symbol_guardrails(
-            config,
-            symbol=symbol,
-            volume=volume,
-        )
-        if symbol_result is not None:
-            return symbol_result
+    symbol_result = _evaluate_symbol_guardrails(config, symbol=symbol, volume=None if change else volume)
+    if symbol_result is not None:
+        return symbol_result
 
     existing_side, existing_net_volume = _resolve_existing_symbol_net(
         symbol=symbol,
@@ -1136,7 +1133,8 @@ def evaluate_trade_guardrails(
         account_info, side=normalized_side, volume=volume, net_side=existing_side, net_volume=existing_net_volume,
     )
     if enforce_safety_policy:
-        if config.safety_reduce_only and not _account_uses_netting(account_info):
+        moves_stop = change and not pending  # Of a position, which gets neither larger nor smaller.
+        if config.safety_reduce_only and not moves_stop and not _account_uses_netting(account_info):
             block = _build_guardrail_block(
                 [
                     "Reduce-only trade_place requires a verified netting account; "
@@ -1154,7 +1152,7 @@ def evaluate_trade_guardrails(
             volume=volume,
             stop_loss=stop_loss,
             deviation=deviation,
-            side=normalized_side,
+            side=None if moves_stop else normalized_side,
             existing_side=existing_side,
             existing_net_volume=existing_net_volume,
             waiting_volume=waiting_volume(
@@ -1317,7 +1315,7 @@ def preview_trade_guardrails(
         projection = dict(preview)
         projection.pop("enabled", None)
         return {
-            "enabled": True,
+            "enabled": False,
             "blocked": False,
             "ignored_for_demo": True,
             "would_block_live": bool(preview["blocked"]),

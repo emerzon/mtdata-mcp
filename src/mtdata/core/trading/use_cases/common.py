@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import logging
 import math
+from contextlib import suppress
 from typing import Any, Dict, Iterable, List, Optional
 
 from mtdata.bootstrap.settings import trade_guardrails_config
 from mtdata.core.trading import validation
+from mtdata.core.trading.safety import active_rules
 from mtdata.shared.error_envelope import build_error_payload, normalize_error_payload
 from mtdata.utils.coercion import exact_integer, round_finite
 from mtdata.utils.journal_costs import normalize_deal_money
@@ -238,6 +240,7 @@ def _attach_live_guardrail_status(
     result: Dict[str, Any],
     *,
     dry_run: bool,
+    gateway: Any = None,
 ) -> Dict[str, Any]:
     """Make the configured safety state explicit on submitted trade outcomes."""
     if dry_run or not isinstance(result, dict) or result.get("order_accepted") is False:
@@ -248,10 +251,12 @@ def _attach_live_guardrail_status(
         or result.get("error_code") == "order_send_ambiguous"
     ):
         return result
-    out = dict(result)
-    enabled = bool(trade_guardrails_config.is_enabled())
-    out["guardrails_enabled"] = enabled
-    if enabled:
+    out, account = dict(result), None
+    if gateway is not None and trade_guardrails_config.guardrails_ignore_on_demo:
+        with suppress(Exception):  # The order is out. Nothing may keep its answer from the user now.
+            account = gateway.account_info()
+    out["guardrails_enabled"] = bool(active_rules(trade_guardrails_config, account_info=account))
+    if trade_guardrails_config.is_enabled():
         return out
     _add_warning(
         out,

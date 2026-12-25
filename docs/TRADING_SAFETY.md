@@ -94,7 +94,8 @@ with its age, the state of the account, the smallest distance that the broker
 allows for stops, the allowed slippage, and what your guardrails decide, in
 `guardrails_preview`.
 If your guardrails do not count on a demo account but would stop the same order on
-a real one, the preview says so with the blocker `guardrails_would_block_live`.
+a real one, the preview and the live answer say so with the warning
+`guardrails_would_block_live`.
 
 An order without a comment gets one from mtdata, with a mark of its own:
 `mtdata order 3f9a1c2b`. If MetaTrader's answer gets lost, mtdata finds the order
@@ -349,7 +350,7 @@ If MetaTrader does not hand out its positions or orders, mtdata reads them two m
 times and then answers `positions_snapshot_unavailable` or `orders_snapshot_unavailable`.
 That says nothing about your trade: it may well be open.
 
-Guardrails apply to `trade_modify` only if a change **raises** the money that can be lost at the stop. Moving a stop closer, or giving a position or order its first stop, always works. Risk-increasing changes mind all limits, the lists of symbols included. A pending order without a stop minds the kill switch and the rules for symbols when its price or expiration changes.
+Guardrails apply to `trade_modify` only if a change **raises** the money that can be lost at the stop. Moving a stop closer, giving a position or order its first stop, or setting the target of a position always works. Risk-increasing changes mind the limits and the lists of symbols, but not the caps for the volume, because it stays. A pending order without a stop minds the kill switch and the lists of symbols with every other change.
 
 ---
 
@@ -459,7 +460,7 @@ is closed.
 
 ## Account guardrails
 
-Guardrails are optional pre-trade controls that reject risky orders **before** they reach MT5. Each limit counts as soon as its variable is set; there is nothing else to switch on. `trade_account_info` lists the limits that count in `guardrail_rules`. If that list is empty, nothing is limited. They apply on demo accounts by default; set `MTDATA_TRADE_GUARDRAILS_IGNORE_ON_DEMO=true` only when you intentionally want demo to skip those caps.
+Guardrails are optional pre-trade controls that reject risky orders **before** they reach MT5. Each limit counts as soon as its variable is set; there is nothing else to switch on. `trade_account_info` lists the limits that count in `guardrail_rules`. If that list is empty, nothing is limited. They apply on demo accounts by default; set `MTDATA_TRADE_GUARDRAILS_IGNORE_ON_DEMO=true` only when you intentionally want demo to skip those caps. The kill switch counts there all the same.
 
 Guardrails span several layers:
 
@@ -493,7 +494,7 @@ the warning `waiting_orders_exceed_position` names orders that would then open a
 position. On hedging accounts, `trade_place` cannot guarantee a reduction, so use
 `trade_close` with a position ticket instead.
 
-See [ENV_VARS.md § Trade Guardrails](ENV_VARS.md#trade-guardrails) for every variable, defaults, formats, and a ready-to-copy `.env` block. A dry run names every rule that would stop the order. With `--detail full` it also has `guardrails_preview`, which says whether guardrails are on and what they decide. On a demo account where enforcement is ignored, look there at `would_block_live` and `live_projection`; these evaluate the configured rules without changing demo enforcement.
+See [ENV_VARS.md § Trade Guardrails](ENV_VARS.md#trade-guardrails) for every variable, defaults, formats, and a ready-to-copy `.env` block. A dry run names every rule that would stop the order. With `--detail full` it also has `guardrails_preview`, which says whether guardrails are on and what they decide. On a demo account where enforcement is ignored, `guardrails_enabled` is false, and `would_block_live` and `live_projection` there say what the configured rules would do on a real account.
 
 Live market and pending placements are serialized within one mtdata process so
 the portfolio snapshot, guardrail decision, and broker submission are atomic

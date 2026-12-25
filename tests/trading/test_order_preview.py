@@ -61,13 +61,6 @@ def test_without_bars_there_is_no_comparison(broker):
     assert "warnings" not in preview(stop_loss=1.095, take_profit=1.11)
 
 
-def test_limits_that_would_only_count_on_a_real_account_block_the_preview(broker, limits):
-    limits(MAX_VOLUME="0.05", GUARDRAILS_IGNORE_ON_DEMO="true")
-    answer = preview(stop_loss=1.095)
-    assert answer["blockers"] == ["guardrails_would_block_live"] and "0.05" in answer["error"]
-    broker.demo = False
-    answer = preview(stop_loss=1.095)
-    assert answer["guardrail_blocked"] is True and answer["error_code"] == "trade_guardrail_blocked"
 
 
 def test_a_preview_names_the_position_that_it_would_change(monkeypatch):

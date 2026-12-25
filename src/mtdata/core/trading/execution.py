@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Union
 
 from ...bootstrap.settings import trade_guardrails_config
+from ...shared.trade_limits import TradeLimits
 from ...utils.coercion import exact_integer
 from ...utils.mt5 import ORDER_NOT_SENT
 from ...utils.quote import positive_quote_value
@@ -23,10 +24,8 @@ from .gateway import (
 from .refusals import explain_refusal
 from .safety import (
     _account_uses_netting,
-    _build_guardrail_block,
     _estimate_order_risk_currency,
     _guardrail_snapshot,
-    _guardrails_ignored_for_demo,
     _resolve_existing_symbol_net,
     account_number,
     evaluate_trade_guardrails,
@@ -249,9 +248,13 @@ def _describe(mt5: Any, change: _Change, after: Dict[str, Any]) -> Dict[str, Any
             out.update({f"previous_{name}": old, f"new_{name}": new})
             if name == "expiration" and after[name][1]:
                 out["expiration_broker_time"] = time.expiration_preview(after[name][1])["expiration_broker_time"]
-    stop_change = _stop_change(change, after)
+    stop_change, warnings = _stop_change(change, after), list(change.plan.warnings)
+    if after["stop_loss"] is None:
+        warnings.append({"code": "stop_removed" if stop_change else "no_stop_loss", "message": (
+            f"After this change, nothing limits the loss of {change.name}: it has no stop loss."
+        )})
     if stop_change is None:
-        return {**out, "warnings": change.plan.warnings} if change.plan.warnings else out
+        return {**out, "warnings": warnings}
     out["stop_change"] = stop_change
     risks = [_loss_at_stop(mt5, change, values) for values in (before, after)]
     equity = account_number(_account(mt5), "equity") or 0.0
@@ -261,12 +264,7 @@ def _describe(mt5: Any, change: _Change, after: Dict[str, Any]) -> Dict[str, Any
             for when, risk in zip(("before", "after"), risks) if risk is not None
             for unit, factor in (("", 1.0), ("_pct_of_equity", 100.0 / equity if equity > 0 else None)) if factor
         }
-    warnings = list(change.plan.warnings)
-    if stop_change == "removed":
-        warnings.append({"code": "stop_removed", "message": (
-            f"After this change, nothing limits the loss of {change.name}: it has no stop loss."
-        )})
-    elif stop_change == "widened":
+    if stop_change == "widened":
         text = "The stop loss is further away than before."
         if None not in risks:
             start = "present price" if change.kind == "positions" else "entry"
@@ -406,21 +404,29 @@ def _look(mt5: Any, change: _Change, *, once: bool) -> Optional[Dict[str, Any]]:
 
 
 def _check_guardrails(mt5: Any, change: _Change) -> None:
-    stops = {"current_stop_loss": change.before["stop_loss"], "candidate_stop_loss": change.after["stop_loss"]}
-    if change.plan.problems:
+    limits = _guardrail_snapshot(trade_guardrails_config)
+    if change.plan.problems or not limits.is_enabled():
         return
-    if change.kind == "positions":
-        block = _evaluate_position_modify_guardrails(
-            mt5, position=change.row, side=change.side, symbol_info=change.plan.info, **stops,
-        )
-    else:
-        block = _evaluate_order_modify_guardrails(mt5, change, **stops)
+    block = _broken_limit(mt5, change, limits)
+    if block is None and limits.guardrails_ignore_on_demo:
+        would_be = _broken_limit(mt5, change, limits.model_copy(update={"guardrails_ignore_on_demo": False}))
+        if would_be is not None:
+            prepare.warn_of_real_accounts(change.plan, "change", would_be.get("violations") or [would_be["error"]])
     if block is None:
         return
     details = {name: value for name, value in block.items() if name not in ("success", "error", "error_code")}
     rule = f" ({block['guardrail_rule']})" if block.get("guardrail_rule") else ""
     text = f"Change blocked by guardrails{rule}: {' '.join(block['violations'])}" if block.get("violations") else block["error"]
     change.plan.refuse(block.get("error_code") or "trade_guardrail_blocked", text, **details)
+
+
+def _broken_limit(mt5: Any, change: _Change, limits: TradeLimits) -> Optional[Dict[str, Any]]:
+    stops = {"current_stop_loss": change.before["stop_loss"], "candidate_stop_loss": change.after["stop_loss"]}
+    if change.kind == "orders":
+        return _evaluate_order_modify_guardrails(mt5, change, limits, **stops)
+    return _evaluate_position_modify_guardrails(
+        mt5, limits, position=change.row, side=change.side, symbol_info=change.plan.info, **stops,
+    )
 
 
 def _rows_except(rows: Optional[List[Any]], ticket: int) -> List[Any]:
@@ -433,6 +439,7 @@ def _rows_except(rows: Optional[List[Any]], ticket: int) -> List[Any]:
 
 def _evaluate_position_modify_guardrails(
     mt5: Any,
+    limits: TradeLimits,
     *,
     position: Any,
     side: str,
@@ -440,13 +447,12 @@ def _evaluate_position_modify_guardrails(
     current_stop_loss: Optional[float],
     candidate_stop_loss: Optional[float],
 ) -> Optional[Dict[str, Any]]:
-    """Refuse a stop that raises the risk beyond the limits of the account, or that is missing if one is required."""
-    guardrail_config = _guardrail_snapshot(trade_guardrails_config)
+    """Refuse to widen or remove a stop if that breaks a limit. A new target or a first stop raises no risk."""
     position_volume = validation._safe_float_attr(position, "volume")
     entry_price = validation._safe_float_attr(position, "price_current")
     if entry_price is None or not math.isfinite(float(entry_price)) or entry_price <= 0.0:
         entry_price = validation._safe_float_attr(position, "price_open")
-    if not guardrail_config.is_enabled() or position_volume is None:
+    if position_volume is None:
         return None
     if candidate_stop_loss is None:
         risk_increased = current_stop_loss is not None
@@ -456,27 +462,14 @@ def _evaluate_position_modify_guardrails(
         risk_increased = (candidate_stop_loss < current_stop_loss) == (side == "BUY") and (
             candidate_stop_loss != current_stop_loss
         )
-    stop_loss_required = bool(guardrail_config.safety_require_stop_loss or guardrail_config.risk_caps)
-    if not risk_increased and not (stop_loss_required and candidate_stop_loss is None):
+    if not risk_increased:
         return None
     account_info = _account(mt5)
-    if _guardrails_ignored_for_demo(guardrail_config, account_info=account_info):
-        return None
-    if stop_loss_required and candidate_stop_loss is None:
-        return _build_guardrail_block(
-            ["Configured trading safety requires a stop-loss."],
-            rule="safety_policy",
-            context={"symbol": position.symbol, "side": side},
-        )
-    positions, pending_orders, snapshot_error = load_guardrail_book_snapshots(
-        mt5,
-        guardrail_config,
-        account_info=account_info,
-    )
+    positions, pending_orders, snapshot_error = load_guardrail_book_snapshots(mt5, limits, account_info=account_info)
     if snapshot_error is not None:
         return snapshot_error
     return evaluate_trade_guardrails(
-        guardrail_config,
+        limits,
         symbol=position.symbol,
         volume=abs(float(position_volume)),
         stop_loss=candidate_stop_loss,
@@ -488,20 +481,20 @@ def _evaluate_position_modify_guardrails(
         existing_pending_orders=pending_orders,
         symbol_info=symbol_info,
         symbol_info_resolver=mt5.symbol_info,
-        enforce_safety_policy=False,
+        change=True,
         gateway=mt5,
     )
 
 
 def _evaluate_order_modify_guardrails(
-    mt5: Any, change: _Change, *, current_stop_loss: Optional[float], candidate_stop_loss: Optional[float],
+    mt5: Any, change: _Change, limits: TradeLimits, *, current_stop_loss: Optional[float],
+    candidate_stop_loss: Optional[float],
 ) -> Optional[Dict[str, Any]]:
     """Refuse a change that raises the risk of a pending order beyond the limits.
 
     An order that had no stop is only checked against the kill switch and the rules for symbols, and not at all if it
     just gets one.
     """
-    guardrail_config = _guardrail_snapshot(trade_guardrails_config)
     info, entry = change.plan.info, change.entry(change.after)
     risk_increased = pending_order_risk_increased(
         symbol_info=info,
@@ -513,19 +506,17 @@ def _evaluate_order_modify_guardrails(
         candidate_stop_loss=candidate_stop_loss,
         gateway=mt5,
     )
-    first_stop = candidate_stop_loss is not None and entry == change.entry(change.before)
-    if not guardrail_config.is_enabled() or not (risk_increased or current_stop_loss is None and not first_stop):
+    first_stop = candidate_stop_loss is not None and all(
+        change.same(change.before, change.after, name) for name in ("price", "stop_limit_price")
+    )
+    if not (risk_increased or current_stop_loss is None and not first_stop):
         return None
     account_info = _account(mt5)
     checked: Dict[str, Any] = {
         "enforce_safety_policy": False, "enforce_account_risk": False, "enforce_wallet_risk": False,
     }
     if risk_increased:
-        positions, pending_orders, snapshot_error = load_guardrail_book_snapshots(
-            mt5,
-            guardrail_config,
-            account_info=account_info,
-        )
+        positions, pending_orders, snapshot_error = load_guardrail_book_snapshots(mt5, limits, account_info=account_info)
         if snapshot_error is not None:
             return snapshot_error
         held_side, held = _resolve_existing_symbol_net(symbol=change.plan.symbol, existing_positions=positions)
@@ -536,7 +527,7 @@ def _evaluate_order_modify_guardrails(
             "margin_level_after": prepare.level_after(account_info, *need), "pending": True, "gateway": mt5,
         }
     return evaluate_trade_guardrails(
-        guardrail_config,
+        limits,
         symbol=change.plan.symbol,
         volume=change.volume,
         stop_loss=candidate_stop_loss,
@@ -546,5 +537,6 @@ def _evaluate_order_modify_guardrails(
         account_info=account_info,
         symbol_info=info,
         symbol_info_resolver=mt5.symbol_info,
+        change=True,
         **checked,
     )

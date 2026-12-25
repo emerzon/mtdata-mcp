@@ -212,7 +212,7 @@ def _check(
     if dry_run and quote and not plan.pending:
         _compare_spread(mt5, plan, quote)
     deviation = _allowed_slippage(plan, deviation, quote)
-    _check_guardrails(mt5, plan, account, entry, deviation, dry_run)
+    _check_guardrails(mt5, plan, account, entry, deviation)
     _build_request(mt5, plan, entry, comment, magic, deviation, expiration, tag)
     plan.shown["account_state"] = account_state
 
@@ -727,9 +727,7 @@ _NOT_CHECKED = {
 }
 
 
-def _check_guardrails(
-    mt5: Any, plan: OrderPlan, account: Any, entry: Optional[float], deviation: int, dry_run: bool,
-) -> None:
+def _check_guardrails(mt5: Any, plan: OrderPlan, account: Any, entry: Optional[float], deviation: int) -> None:
     config = _guardrail_snapshot(trade_guardrails_config)
     if config.wrong_names:
         plan.warn("wrong_setting_name", " ".join(config.wrong_names))
@@ -762,13 +760,18 @@ def _check_guardrails(
             f"Trade blocked by guardrails ({found.get('rule')}): {' '.join(found['violations'])}",
             guardrail_blocked=True, guardrail_rule=found.get("rule"), violations=found["violations"], **details,
         )
-    elif dry_run and found.get("would_block_live"):
-        # The rules do not count on this demo account, but the preview tells what they would do on a real one.
-        plan.refuse("guardrails_would_block_live", (
-            f"On a real account the guardrails would block this order: {' '.join(found['live_projection']['violations'])}"
-        ))
+    elif found.get("would_block_live"):
+        warn_of_real_accounts(plan, "order", found["live_projection"]["violations"])
     elif found.get("checks_not_performed"):
         plan.warn("guardrails_incomplete", " ".join(_NOT_CHECKED[name] for name in found["checks_not_performed"]))
+
+
+def warn_of_real_accounts(plan: OrderPlan, what: str, violations: List[str]) -> None:
+    """On an exempt demo account the limits stop nothing, but they would on another one."""
+    plan.warn("guardrails_would_block_live", (
+        "Your limits do not count on this demo account (MTDATA_TRADE_GUARDRAILS_IGNORE_ON_DEMO). On a real one, they would "
+        f"stop this {what}: {' '.join(violations)}"
+    ))
 
 
 def _build_request(

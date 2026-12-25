@@ -255,7 +255,7 @@ Optional pre-trade controls that can block `trade_place` and risk-increasing pen
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `MTDATA_TRADE_GUARDRAILS_IGNORE_ON_DEMO` | `false` | When `true`, configured guardrails are skipped for demo accounts. Leave unset so demo rehearsals use the same caps as live. This modifies guardrail behavior but does not activate guardrails by itself. |
+| `MTDATA_TRADE_GUARDRAILS_IGNORE_ON_DEMO` | `false` | When `true`, configured guardrails are skipped for demo accounts. Leave unset so demo rehearsals use the same caps as live. Answers then warn of a limit that would have stopped the order on a real account. `MTDATA_TRADING_ENABLED=0` counts on every account. |
 | `MTDATA_TRADING_ENABLED` | `true` | Set to `0` / `false` to block all new trade placements via mtdata. A blank value blocks them, too. |
 | `MTDATA_TRADE_ALLOWED_SYMBOLS` | — | Comma-separated allowlist of tradable symbols, e.g. `EURUSD,BTCUSD,XAUUSD`. When set, symbols outside the list are blocked. |
 | `MTDATA_TRADE_BLOCKED_SYMBOLS` | — | Comma-separated blocklist of symbols that mtdata must refuse. Write them as your broker does: `US500` does not block `US500.cash`. `trade_account_info` names those that your broker does not list. |
@@ -283,7 +283,7 @@ Notes:
   lacks a quantifiable stop-loss or valid broker tick metadata.
 - Each limit counts as soon as it is set; there is no switch for all of them. A limit of `0` allows nothing.
 - [Orders on accounts with one position per symbol](TRADING_SAFETY.md#account-guardrails): what only reduces a position passes the limits on the risk of the account.
-- `trade_modify` guardrails apply only to pending-order changes and position SL changes that increase risk; `trade_close` minds no limit. Risk-increasing modifications still apply symbol allowlist, blocklist, and per-symbol volume-map rules.
+- `trade_modify` guardrails apply only to pending-order changes and position SL changes that increase risk; `trade_close` minds no limit. Risk-increasing modifications still apply symbol allowlist, blocklist, and the list in the per-symbol volume map, but no volume caps, because the volume stays.
 
 ```ini
 # Example trade guardrail setup

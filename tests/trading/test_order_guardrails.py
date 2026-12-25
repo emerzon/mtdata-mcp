@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from mtdata.core.trading import trade_account_info
-from tests.trading._broker import BUY, Broker, modify, place, preview
+from tests.trading._broker import BUY, Broker, codes, modify, place, preview
 
 
 @pytest.mark.parametrize("setting, order", [
@@ -161,6 +161,90 @@ def test_a_new_price_next_to_the_first_stop_minds_the_switch_and_the_symbol(unpr
     assert answer["success"] is not refused, answer
 
 
+def test_a_new_trigger_next_to_the_first_stop_minds_the_switch_too(broker, limits, monkeypatch):
+    order = {"order_type": "BUY_STOP_LIMIT", "price": 1.11, "stop_limit_price": 1.105, "require_stop_loss": False}
+    ticket = place(**order)["order"]
+    monkeypatch.setenv("MTDATA_TRADING_ENABLED", "0")
+    limits()
+    assert modify(ticket, price=1.112, stop_loss=1.10)["guardrail_rule"] == "trading_disabled"
+    assert modify(ticket, stop_loss=1.10)["success"] is True
+
+
+@pytest.mark.parametrize("exempt", ["0", "1"])
+def test_the_switch_stops_every_change_that_raises_the_risk(broker, limits, monkeypatch, exempt):
+    """On an exempt demo account, a stop could be widened and removed although the switch was off."""
+    held = broker.open(BUY, 0.1, sl=1.09)
+    monkeypatch.setenv("MTDATA_TRADING_ENABLED", "0")
+    limits(GUARDRAILS_IGNORE_ON_DEMO=exempt)
+    for change in ({"stop_loss": 1.08}, {"clear_stop_loss": True}):
+        for dry_run in (True, False):
+            answer = modify(held, dry_run=dry_run, **change)
+            assert (answer["success"], answer["guardrail_rule"]) == (False, "trading_disabled")
+    assert not broker.sent
+    assert modify(held, stop_loss=1.095)["success"] is modify(held, take_profit=1.13)["success"] is True
+
+
+@pytest.mark.parametrize("setting", [{"SAFETY_REQUIRE_STOP_LOSS": "1"}, {"MAX_RISK_PCT_OF_EQUITY": "50"}])
+def test_a_target_can_be_set_where_a_stop_is_missing_but_no_stop_can_be_removed(broker, limits, setting):
+    """The target was refused because the position had no stop, although it raises no risk."""
+    held = broker.open(BUY, 0.1)
+    limits(**setting)
+    for dry_run in (True, False):
+        answer = modify(held, take_profit=1.13, dry_run=dry_run)
+        assert answer["success"] is True and codes(answer) == ["no_stop_loss"]
+    assert modify(held, stop_loss=1.09)["success"] is True
+    answer = modify(held, clear_stop_loss=True)
+    assert (answer["success"], answer["error_code"]) == (False, "trade_guardrail_blocked")
+    assert broker.book == [("BUY", 0.1, 1.09, 1.13)]
+
+
+@pytest.mark.parametrize("waiting", [False, True])
+def test_a_change_keeps_its_volume_so_caps_for_it_do_not_count(broker, limits, waiting):
+    """A cap that was set later refused a wider stop, 'Volume 2.0 exceeds ...', though nobody had asked for volume."""
+    order = {"order_type": "BUY_LIMIT", "price": 1.09, "volume": 0.5, "stop_loss": 1.085}
+    ticket = place(**order)["order"] if waiting else broker.open(BUY, 0.5, sl=1.085)
+    limits(MAX_VOLUME="0.1", SAFETY_MAX_VOLUME="0.1", MAX_VOLUME_BY_SYMBOL="EURUSD:0.1")
+    assert modify(ticket, stop_loss=1.08)["success"] is True
+    limits(MAX_VOLUME_BY_SYMBOL="USDJPY:0.1")  # It is also a list of the symbols that are allowed.
+    assert modify(ticket, stop_loss=1.075)["error_code"] == "symbol_not_in_allowlist"
+
+
+@pytest.mark.parametrize("demo", [True, False])
+def test_limits_that_leave_out_demo_accounts_only_warn_there(broker, limits, demo):
+    """The preview refused the order, the live order went out without a word, and both said that the limits were on."""
+    broker.demo = demo
+    held = broker.open(BUY, 0.1, sl=1.09)
+    limits(MAX_VOLUME="0.05", BLOCKED_SYMBOLS="EURUSD", GUARDRAILS_IGNORE_ON_DEMO="1")
+    answers = [preview(stop_loss=1.095, take_profit=1.12), place(stop_loss=1.095, take_profit=1.12)]
+    answers += [modify(held, stop_loss=1.08, dry_run=dry_run) for dry_run in (True, False)]
+    for answer in answers:
+        assert (answer["success"], "guardrails_would_block_live" in codes(answer)) == (demo, demo), answer
+        assert demo or answer["guardrail_blocked"] is True
+    if demo:
+        assert [answer.get("guardrails_enabled") for answer in answers] == [False, False, None, False]
+        assert "guardrails_not_configured" not in str(answers)
+        (said,) = [row["message"] for row in answers[1]["warnings"] if row["code"] == "guardrails_would_block_live"]
+        assert "MTDATA_TRADE_GUARDRAILS_IGNORE_ON_DEMO" in said and "stop this order" in said
+        shown = preview(stop_loss=1.095, detail="full")["guardrails_preview"]
+        assert (shown["enabled"], shown["ignored_for_demo"], shown["would_block_live"]) == (False, True, True)
+    limits(MAX_VOLUME="1", BLOCKED_SYMBOLS="", GUARDRAILS_IGNORE_ON_DEMO="1")
+    answer = place(stop_loss=1.095, take_profit=1.12)
+    assert (answer["guardrails_enabled"], "warnings" in answer) == (not demo, False)
+
+
+def test_an_account_that_cannot_be_read_after_the_order_does_not_spoil_the_answer(broker, limits, monkeypatch):
+    limits(MAX_VOLUME="1", GUARDRAILS_IGNORE_ON_DEMO="1")
+    read = broker.account_info
+
+    def fail(_request):
+        monkeypatch.setattr(broker, "account_info", lambda: 1 / 0)
+
+    broker.on_send = fail
+    answer = place(stop_loss=1.095)
+    monkeypatch.setattr(broker, "account_info", read)
+    assert (answer["success"], answer["order_sent"], len(broker.sent)) == (True, True, 1)
+
+
 @pytest.mark.parametrize("currency", ["EUR", "USD"])
 def test_a_loss_is_named_in_the_currency_of_the_account(broker, limits, monkeypatch, currency):
     limits(MAX_FLOATING_LOSS="500")
@@ -170,8 +254,6 @@ def test_a_loss_is_named_in_the_currency_of_the_account(broker, limits, monkeypa
     assert f"Floating loss of 1,800.00 {currency} exceeds the limit of 500.00 {currency}." in preview(stop_loss=1.095)["error"]
 
 
-def _codes_of(answer):
-    return [warning["code"] for warning in answer.get("warnings", ())]
 
 
 @pytest.mark.parametrize("held, volume, level", [(0.0, 8.0, 114), (0.5, 7.5, 114), (0.0, 3.1, 293)])
@@ -212,7 +294,7 @@ def test_without_the_margin_of_the_order_the_present_level_counts(broker, limits
         **{**vars(info()), "margin": 4000.0, "margin_free": 6000.0, "margin_level": 250.0},
     ) if broker.positions else info())
     answer = preview(stop_loss=1.095, detail="full")
-    assert answer["preview_ok"] is True and "guardrails_incomplete" in _codes_of(answer)
+    assert answer["preview_ok"] is True and "guardrails_incomplete" in codes(answer)
     assert answer["guardrails_preview"]["checks_not_performed"] == ["margin_level_after"]
 
 

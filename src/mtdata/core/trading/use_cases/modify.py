@@ -35,7 +35,7 @@ def run_trade_modify(
     **steps: Any,
 ) -> Dict[str, Any]:
     return run_once_per_key(
-        request, lambda: _modify(request, correlation_id=correlation_id, **steps),
+        request, lambda: _modify(request, gateway=gateway, correlation_id=correlation_id, **steps),
         operation="trade_modify", store=idempotency_store, gateway=gateway, correlation_id=correlation_id,
     )
 
@@ -47,6 +47,7 @@ def _modify(
     modify_pending_order: Any,
     modify_position: Any,
     explain_missing: Optional[Callable[[str], Dict[str, Any]]] = None,
+    gateway: Any = None,
     correlation_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     started_at = time.perf_counter()
@@ -74,7 +75,7 @@ def _modify(
                 operation="trade_modify",
             )
         if result.get("stop_change") in ("widened", "removed"):  # Limits only matter to changes that raise the risk.
-            result = _attach_live_guardrail_status(result, dry_run=request.dry_run)
+            result = _attach_live_guardrail_status(result, dry_run=request.dry_run, gateway=gateway)
         log_operation_finish(
             logger,
             operation="trade_modify",

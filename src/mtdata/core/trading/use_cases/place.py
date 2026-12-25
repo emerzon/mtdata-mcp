@@ -34,7 +34,7 @@ def run_trade_place(
     **steps: Any,
 ) -> Dict[str, Any]:
     return run_once_per_key(
-        request, lambda: _place(request, correlation_id=correlation_id, **steps),
+        request, lambda: _place(request, gateway=gateway, correlation_id=correlation_id, **steps),
         operation="trade_place", store=idempotency_store, gateway=gateway, correlation_id=correlation_id,
     )
 
@@ -46,6 +46,7 @@ def _place(
     place_market_order: Any,
     place_pending_order: Any,
     close_positions: Any,
+    gateway: Any = None,
     correlation_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     started_at = time.perf_counter()
@@ -74,7 +75,7 @@ def _place(
         answer, operation="trade_place", default_error_code="trade_place_error", request_id=correlation_id,
         dry_run=request.dry_run,
     )
-    answer = _attach_live_guardrail_status(answer, dry_run=request.dry_run)
+    answer = _attach_live_guardrail_status(answer, dry_run=request.dry_run, gateway=gateway)
     log_operation_finish(
         logger, operation="trade_place", started_at=started_at, success=infer_result_success(answer), **fields,
     )

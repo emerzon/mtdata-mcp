@@ -50,11 +50,11 @@ def test_the_answer_shows_the_old_stop_and_what_can_be_lost_now(broker, side, st
     ({"sl": 0.0}, {"take_profit": 1.13}, None), ({"sl": 1.095}, {"take_profit": 1.13}, "unchanged"),
 ])
 def test_a_stop_that_comes_or_goes_has_a_name(broker, before, request_, change):
-    """Live, the text said nothing about a stop that was removed."""
+    """Live, the text said nothing about a stop that was removed, or that was missing before and after."""
     ticket = position(broker, **before)
     text = text_answer("trade_modify", ticket=ticket, dry_run=False, **request_)
     assert (f"stop_change: {change}" in text) is (change is not None)
-    assert ("nothing limits the loss of position" in text) is (change == "removed")
+    assert ("nothing limits the loss of position" in text) is (change in ("removed", None))
     assert broker.book[0][2] == {"removed": 0.0, "added": 1.095, None: 0.0, "unchanged": 1.095}[change]
 
 
