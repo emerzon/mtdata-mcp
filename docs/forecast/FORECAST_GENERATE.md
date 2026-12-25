@@ -399,7 +399,7 @@ skill, as for volume and the size of bars. There, `theta` alone is the simpler c
 | `interval_method` | Where the range comes from: `recent_volatility`, or `method` for the method's own |
 | `ensemble` | The `methods` whose average the forecast is, or their `weights` if some count more than others |
 | `forecast_vs_last_price` | `horizon_delta_pct` is the change from the start of the forecast until the last bar in percent. `direction` is `bullish` or `bearish` only if the range confirms it, otherwise `neutral` or a `point_estimate_direction` with the reason for the doubt |
-| `trust_level`, `trust_blockers` | Shown if something speaks against using the forecast: too little history, old data, a closed market, a filter that looks ahead, or no range |
+| `trust_level`, `trust_blockers` | Shown if something speaks against using the forecast: too little history, old data, a closed market, or no range |
 | `params_used`, `data_window` | Settings of the method and history window, with `--detail standard` |
 
 ---
