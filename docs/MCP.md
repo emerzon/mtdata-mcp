@@ -144,6 +144,10 @@ If yours gives up anyway:
   `forecast_generate` with `async_mode=true`. Ask for the result later with
   `forecast_task_status`.
 
+An analysis runs on to its end, even if your client has given up on it. It takes computing
+time, but does not hold up orders, closes and the list of your positions, which have threads
+of their own.
+
 Up to 16 waits run at a time, and one more gets the answer `too_many_waits`. A wait
 that its client has forgotten counts until it ends, at the latest eight days after the
 last request of that client over streamable HTTP.

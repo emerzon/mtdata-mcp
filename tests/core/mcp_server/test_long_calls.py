@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -31,6 +32,28 @@ def test_waits_leave_the_threads_of_other_tools_alone(monkeypatch):
             return text_of(answer)
 
     assert "success: true" in asyncio.run(ask_during_waits())
+
+
+def test_a_position_can_be_closed_while_analyses_occupy_all_threads(monkeypatch):
+    """They run on after their client has given up. On a computer with two cores, six of them kept a close waiting until
+    it was refused."""
+    terminal, end = connect(monkeypatch, _mt5_stub), threading.Event()
+    monkeypatch.setattr("mtdata.core.forecast.run_forecast_backtest", lambda _request: end.wait(30) and {"success": True})
+
+    async def close_meanwhile() -> str:
+        asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(1))
+        async with session() as client:
+            analysis = asyncio.create_task(client.call_tool("forecast_backtest_run", {"symbol": "BTCUSD"}))
+            await asyncio.sleep(0.2)
+            try:
+                answer = await asyncio.wait_for(client.call_tool("trade_close", {"ticket": 70_001, "dry_run": False}), 10)
+            finally:
+                end.set()
+            await analysis
+            return text_of(answer)
+
+    assert "success: true" in asyncio.run(close_meanwhile())
+    assert [request["position"] for request in terminal.sent] == [70_001]
 
 
 def test_too_many_waits_are_refused(monkeypatch):

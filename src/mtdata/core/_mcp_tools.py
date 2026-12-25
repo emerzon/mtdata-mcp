@@ -57,7 +57,12 @@ from ..shared.feature_flags import (
     feature_enabled,
 )
 from ..shared.tool_categories import tool_catalog_category
-from ..shared.tool_policy import MUTATING_TOOLS, WAITING_TOOLS
+from ..shared.tool_policy import (
+    ACCOUNT_THREADS,
+    ACCOUNT_TOOLS,
+    MUTATING_TOOLS,
+    WAITING_TOOLS,
+)
 from ..utils.coercion import UNPARSED_BOOL, coerce_scalar, parse_bool_like
 from ..utils.minimal_output import format_result_minimal
 from .output_profiles import apply_public_output_profile
@@ -73,6 +78,7 @@ _PROGRESS_SECONDS = 10.0
 _MOST_WAITS = 16
 _WAIT_THREADS = ThreadPoolExecutor(_MOST_WAITS, thread_name_prefix="mtdata-wait")
 _running_waits: set[asyncio.Future] = set()
+_ACCOUNT_THREADS = ThreadPoolExecutor(ACCOUNT_THREADS, thread_name_prefix="mtdata-account")
 TOOLS_SETTING = "MTDATA_MCP_TOOLS"
 # Tools that the running MCP server does not offer, each with the setting that adds it.
 TOOLS_LEFT_OUT: Dict[str, str] = {}
@@ -1370,8 +1376,12 @@ def mcp_result(answer: Any, *, as_json: bool) -> CallToolResult:
     )
 
 
+def _start(call: Callable[[], CallToolResult], threads: Optional[ThreadPoolExecutor] = None) -> asyncio.Future:
+    return asyncio.get_running_loop().run_in_executor(threads, copy_context().run, call)
+
+
 def _start_wait(wait: Callable[[], CallToolResult]) -> asyncio.Future:
-    running = asyncio.get_running_loop().run_in_executor(_WAIT_THREADS, copy_context().run, wait)
+    running = _start(wait, _WAIT_THREADS)
     _running_waits.add(running)
     running.add_done_callback(_running_waits.discard)
     return running
@@ -1522,11 +1532,12 @@ def _recording_tool_decorator(*dargs, **dkwargs):  # type: ignore[override]  # n
             """Run the tool in a thread, so that the server can answer other requests meanwhile."""
             name = func.__name__
             call = begin_client_call()
+            run = partial(_run_for_client, *a, **kw)
             with ensure_request_id_scope() as request_id:
                 if name not in WAITING_TOOLS:
-                    worker = asyncio.create_task(asyncio.to_thread(_run_for_client, *a, **kw))
+                    worker = _start(run, _ACCOUNT_THREADS if name in ACCOUNT_TOOLS else None)
                 elif len(_running_waits) < _MOST_WAITS:
-                    worker = _start_wait(partial(_run_for_client, *a, **kw))
+                    worker = _start_wait(run)
                 else:
                     full = _error_answer(
                         RuntimeError(f"The server is busy with {_MOST_WAITS} waits and takes no more of them."),

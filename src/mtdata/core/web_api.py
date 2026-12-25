@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import logging
-from functools import lru_cache
+from functools import lru_cache, partial
 from typing import Annotated, Any, Dict, Literal, Optional, Sequence
 from urllib.parse import urlsplit
 
+from anyio import CapacityLimiter, to_thread
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
@@ -32,6 +33,7 @@ from ..forecast.volatility import (
 from ..services.data_service import fetch_candles as _fetch_candles_impl
 from ..shared.constants import MAX_HISTORY_BARS, TIMEFRAME_MAP, TIMEFRAME_SECONDS
 from ..shared.schema import DetailLiteral
+from ..shared.tool_policy import ACCOUNT_THREADS, ACCOUNT_TOOLS
 from ..utils.coercion import parse_bool_like
 from ..utils.denoise import get_denoise_methods_data as _get_denoise_methods
 from ..utils.denoise import normalize_denoise_spec as _norm_dn
@@ -140,6 +142,7 @@ from .web_api_tools import (
 )
 
 API_PREFIXES = ("/api", "/api/v1")
+_ACCOUNT_THREADS = CapacityLimiter(ACCOUNT_THREADS)
 
 logger = logging.getLogger(__name__)
 _bearer_auth = HTTPBearer(auto_error=False)
@@ -739,14 +742,14 @@ def get_tool(
 
 
 @api_router.post("/tools/{tool_name}/invoke")
-def invoke_tool(
+async def invoke_tool(
     tool_name: str,
     body: ToolInvokeBody,
     credentials: BearerCredentials = None,
     idempotency_key: Annotated[Optional[str], Header(
         description="A repeated live order with the same key is not sent again. The answer says what became of the first one.",
     )] = None,
-) -> Dict[str, Any]:
+) -> SafeJSONResponse:
     """Invoke a registered MCP tool.
 
     Bearer authentication protects every mutation-capable tool invocation.
@@ -762,11 +765,11 @@ def invoke_tool(
     # A forecast that trains its model in the background does the same as forecast_train.
     if parse_bool_like(body.arguments.get("async_mode") or False) is not False:
         _require_bearer_token("async_mode=true", credentials, operation=name)
-    return _invoke_tool_for_webapi(
-        name,
-        arguments=body.arguments,
-        confirm=bool(body.confirm),
-        idempotency_key=idempotency_key,
+    call = partial(
+        _invoke_tool_for_webapi, name, arguments=body.arguments, confirm=bool(body.confirm), idempotency_key=idempotency_key,
+    )
+    return await to_thread.run_sync(
+        lambda: SafeJSONResponse(call()), limiter=_ACCOUNT_THREADS if name in ACCOUNT_TOOLS else None,
     )
 
 
