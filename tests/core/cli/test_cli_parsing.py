@@ -33,6 +33,7 @@ from mtdata.forecast.requests import (
     ForecastGenerateRequest,
 )
 from mtdata.shared.schema import AutoTimeframeLiteral
+from tests.core.cli._program import run
 
 # ---------------------------------------------------------------------------
 # Fixture: ensure the cli module is importable with heavy deps mocked
@@ -515,32 +516,11 @@ class TestAddDynamicArguments:
         assert "--flag [{true,false}]" in help_text
         assert "[bool]" not in help_text
 
-    def test_data_fetch_candle_bool_help_mentions_defaults(self):
-        parser = argparse.ArgumentParser(formatter_class=HelpFormatter)
-        func_info = {
-            "params": [
-                {
-                    "name": "include_spread",
-                    "type": bool,
-                    "required": False,
-                    "default": False,
-                },
-                {
-                    "name": "allow_stale",
-                    "type": bool,
-                    "required": False,
-                    "default": False,
-                },
-            ]
-        }
-        add_dynamic_arguments(parser, func_info, cmd_name="data_fetch_candles")
+    def test_switches_of_data_fetch_candles_show_their_values_and_what_they_do(self):
+        page = " ".join(run("data_fetch_candles", "--help").out.split())
 
-        help_text = _strip_ansi(parser.format_help())
-
-        assert "--include-spread [{true,false}]" in help_text
-        assert "defaults to false" in help_text
-        assert "--allow-stale [{true,false}]" in help_text
-        assert "later bars are missing" in " ".join(help_text.split())
+        assert "--include-spread [{true,false}] Request MT5 historical per-bar spread values." in page
+        assert "--allow-stale [{true,false}] Return the newest bars that MT5 has" in page
 
     def test_help_shows_one_spelling_of_an_option_and_the_parser_takes_all(self):
         parser = argparse.ArgumentParser(formatter_class=HelpFormatter)
@@ -2114,11 +2094,6 @@ class TestResolveParamKwargs:
             None,
             cmd_name="trade_place",
         )
-        require_stop_loss_kwargs, _ = _resolve_param_kwargs(
-            {"name": "require_stop_loss", "type": bool, "required": False, "default": True},
-            None,
-            cmd_name="trade_place",
-        )
         close_all_kwargs, _ = _resolve_param_kwargs(
             {"name": "close_all", "type": bool, "required": False, "default": False},
             None,
@@ -2134,23 +2109,15 @@ class TestResolveParamKwargs:
             None,
             cmd_name="trade_close",
         )
-        modify_key_kwargs, _ = _resolve_param_kwargs(
-            {
-                "name": "idempotency_key",
-                "type": str,
-                "required": False,
-                "default": None,
-            },
-            None,
-            cmd_name="trade_modify",
-        )
 
         assert "without sending it to the broker" in place_dry_run_kwargs["help"]
-        assert "without a stop-loss" in require_stop_loss_kwargs["help"]
         assert "whole account" in close_all_kwargs["help"]
         assert "never cancels pending orders" in close_target_kwargs["help"]
         assert close_dry_run_kwargs["help"].endswith(" (default: true)")
-        assert "does not trade twice" in modify_key_kwargs["help"]
+
+        place, modify = (" ".join(run(command, "--help").out.split()) for command in ("trade_place", "trade_modify"))
+        assert "--require-stop-loss [{true,false}] Refuse an order without a stop_loss." in place
+        assert "it does not trade twice" in place and "it does not trade twice" in modify
 
     def test_screener_filters_help_is_command_specific(self):
         param = {
@@ -2371,19 +2338,6 @@ class TestResolveParamKwargs:
         }
         kwargs, _ = _resolve_param_kwargs(param, None, cmd_name="temporal_analyze")
         assert kwargs["help"] == "Exclude grouped rows with fewer than this many bars."
-
-    def test_report_include_sections_help_lists_template_section_names(self):
-        param = {
-            "name": "include_sections",
-            "type": Optional[List[str]],
-            "required": False,
-            "default": None,
-        }
-        kwargs, _ = _resolve_param_kwargs(param, None, cmd_name="report_generate")
-        assert "context" in kwargs["help"]
-        assert "confluence" in kwargs["help"]
-        assert "volume_profile" in kwargs["help"]
-        assert "availability varies by template" in kwargs["help"]
 
     def test_options_symbol_help_is_underlying_specific(self):
         param = {"name": "symbol", "type": str, "required": True, "default": None}

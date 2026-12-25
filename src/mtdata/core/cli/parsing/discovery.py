@@ -660,7 +660,7 @@ def add_dynamic_arguments(
                 parser.add_argument(
                     *_spellings(f"{name}_params"),
                     dest=f"{name}_params", type=str, default=None,
-                    help=f"Extra params for {name} (key=value[,key=value])",
+                    help=f"More settings for {options[0]}, as key=value[,key=value].",
                 )
     if mappings:
         parser.add_argument(

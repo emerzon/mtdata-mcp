@@ -205,63 +205,30 @@ PARAM_HINTS = {
     "category": "Category filter for catalog/listing tools.",
     "day_of_week": "Weekday filter (0-6 or Mon..Sun).",
     "month": "Month filter (1-12 or Jan..Dec).",
-    "time_range": "Time-of-day filter 'HH:MM-HH:MM' (start inclusive, end exclusive; wraps midnight).",
-    "rank_by": (
-        "Ranking metric for radar and scan tools. Default abs_price_change_pct uses "
-        "completed-bar closes, not the live bid/ask; use abs_live_price_change_pct "
-        "to rank by executable quotes."
-    ),
     "return_mode": "Return calculation mode: pct or log.",
-    "ohlcv": (
-        "Returned OHLCV column selector (e.g. 'close', 'high,low'). Projection "
-        "runs after denoise and indicators, which receive full source OHLCV."
-    ),
-    "indicators": "Indicators as compact specs like 'rsi_14', 'rsi(length=14)', 'macd(12,26,9)', or 'macd(fast=12,slow=26,signal=9)', or JSON like '[{\"name\":\"rsi\",\"params\":{\"length\":14}}]'. Bare names such as 'rsi' are also accepted.",
     "denoise": (
         "Smooth the prices first: a method of denoise_list_methods such as kalman, or "
         "{\"method\":\"ema\",\"params\":{\"span\":10}}."
     ),
-    "include_spread": (
-        "Add the lowest spread inside each bar as spread_low and spread_low_points. The usual "
-        "spread is higher, so do not take it for the cost of a trade."
-    ),
     "include_incomplete": "Include the latest forming candle; defaults to false. Compact candle responses expose forming_candle_status=skipped and an inclusion hint when a forming bar is omitted; full detail also includes forming-candle counts and booleans.",
-    "allow_stale": (
-        "Return the newest bars that MT5 has, even if quotes show that later bars "
-        "are missing or the terminal has lost its broker; defaults to false."
-    ),
-    "explain_indicators": "Add compact latest-value interpretation notes for requested indicators; defaults to false.",
     "method": "Method/algorithm for this tool.",
     "adapter": "Optional forecast adapter-family filter, such as statsforecast or sktime.",
-    "mode": "Mode for this tool.",
-    "source": "Input data source selector; volume profile uses auto, ticks, or m1_bars.",
-    "engine": "Detection engine or comma-separated engines (for ensemble mode).",
     "transform": "Preprocessing transform applied before analysis, such as log_return, pct, diff, level, or log_level depending on the tool.",
     "min_overlap": "Minimum overlapping transformed samples required for each pair before a pairwise statistic is calculated.",
     "min_regime_bars": "Minimum bars a detected regime must span; shorter runs are merged to reduce noisy state flicker.",
     "ensemble": "Enable multi-engine consensus merge when true.",
     "library": "Forecast library/group (e.g. native, statsforecast, sktime).",
-    "model": "Model identifier for this tool.",
-    "template": (
-        "Report template: minimal fast context+forecast (default), basic balanced research, "
-        "advanced regimes and HAR-RV volatility, scalping M5, intraday H1, swing H4/D1, "
-        "or position D1/W1."
-    ),
     "horizon": (
-        "Forecast horizon in bars, counted from the open of the current forming "
-        "bar unless --as-of or a historical range is set."
+        "Forecast horizon in bars, counted from the open of the current forming bar unless as_of or a historical range "
+        "is set."
     ),
     "steps": "Number of past points in time to test.",
-    "spacing": "Bars from one test point to the next.",
     "methods": "Names of methods, as a list or separated by commas.",
-    "timeframes": "One or more MT5 timeframes to evaluate.",
     "params": (
         "Settings of the method by name, such as {\"alpha\":0.3,\"beta\":0.1} for holt. "
         "forecast_list_methods with detail=full lists them."
     ),
-    "params_per_method": "Per-method params map (e.g. {method: {k: v}}).",
     "as_of": "Inclusive reference cutoff; a date-only value includes that full trading day.",
-    "ci_alpha": "Chance of ending outside the range: 0.1 gives a 90% range.",
     "features": (
         "Further inputs of the method, such as {\"future_covariates\":[\"hour\",\"dow\"]} or "
         "{\"indicators\":\"rsi(14),roc(12)\",\"observed_future_policy\":\"carry_forward\"}."
@@ -272,90 +239,22 @@ PARAM_HINTS = {
     ),
     "quantity": "Quantity to model (price/return/volatility).",
     "bucket_seconds": "Resample bucket size in seconds.",
-    "threshold": "Change-point probability threshold (0-1).",
     "lookback": "Historical bars to use.",
-    "horizon_bars": (
-        "Holding period in bars of the requested timeframe. Default 1 is one-bar "
-        "VaR; pass 5 to match portfolio_risk_decompose."
-    ),
     "min_bars": "Exclude grouped rows with fewer than this many bars.",
     "last_n_bars": "Restrict pattern checks to the most recent N bars.",
-    "history_kind": "History type (deals or orders).",
     "list_mode": "List mode (symbols or groups).",
     "search_mode": "Symbol search mode: auto, name, description, group, exact, or all.",
-    "sections": "Comma-separated output sections to include.",
-    "include_sections": (
-        "Only execute these template sections; comma-separated or repeated values. "
-        "Names include context, pivot, contexts_multi, pivot_multi, volatility, "
-        "backtest, forecast, barriers, patterns, confluence, market, "
-        "execution_gates, session, news, temporal, volume_profile, regime, "
-        "and volatility_har_rv; availability varies by template."
-    ),
-    "max_sections": "Maximum report sections to include after filtering.",
     "include_account": "Include account snapshot fields in the session context.",
     "region": "Market region filter or status region.",
     "timezone_display": "Display timezone for market-hours timestamps.",
-    "price_field": "Quote field to use as the ticker price, such as bid, ask, last, or mid.",
-    "volume": "Order volume (lots).",
-    "risk_pct": (
-        "Account risk in percent (0.5 means 0.5% of equity)."
-    ),
     "comment": "Order comment tag.",
-    "deviation": "Max slippage (points).",
-    "order_type": "Required order type: BUY/SELL for market orders, or BUY_LIMIT/BUY_STOP/SELL_LIMIT/SELL_STOP for pending orders.",
-    "price": "Entry price (required for pending).",
-    "stop_loss": (
-        "Stop-loss price. Required for trade_place unless --require-stop-loss false."
-    ),
-    "take_profit": "Take-profit price.",
-    "stop_limit_price": "Limit price activated after a stop-limit order's trigger price.",
-    "require_stop_loss": "Refuse an order without a stop-loss price. Defaults to true.",
-    "idempotency_key": (
-        "Any text that you use for this live request only. A repeated request with the same key does not trade twice, "
-        "but returns the first result again, for 24 hours. Previews ignore it."
-    ),
     "ticket": "Ticket/order ID.",
-    "expiration": (
-        "Expiration time/date. Trade-order YYYY-MM-DD values last through 23:59:59 "
-        "in the client calendar; also accepts a dateparser string, UTC epoch seconds, "
-        "or GTC."
-    ),
-    "dry_run": "Preview the action without applying changes.",
-    "check_only": "Return sample sufficiency/status checks without running the full analysis.",
-    "pnl_filter": "Filter positions by profit state: all, profit, or loss.",
-    "confirm_close_all": "Required confirmation flag when closing all matching positions.",
     "breakdown_limit": "Maximum rows per journal breakdown table.",
-    "min_sample": "Recommended minimum realized exit deals for journal statistics.",
-    "sizing": (
-        "Position-sizing specification for fixed-fraction or Kelly sizing. "
-        "Kelly avg_win and avg_loss are stake-normalized R-multiples, not "
-        "account-currency averages from trade_journal_analyze."
-    ),
-    "strict_risk": "Block positive suggested volume when broker minimum volume would exceed requested risk.",
-    "include_pending": "Include pending orders in exposure/risk calculations.",
-    "entry": "Proposed entry price; when omitted, live quote is used where supported.",
     "position_ticket": "Filter history rows by the linked position ticket.",
     "deal_ticket": "Filter deal history by deal ticket.",
     "order_ticket": "Filter history by order ticket.",
     "minutes_back": "Look back this many minutes from end/now instead of using start.",
-    "cursor": (
-        "Opaque continuation token from pagination.next_cursor. Reuse it with "
-        "the same filters."
-    ),
-    "spread_bps": "Round-trip spread in basis points (1 bp = 0.01%), charged to every simulated trade.",
     "commission_bps_per_side": "Commission in basis points per fill, charged on entry and exit.",
-    "min_strike": "Minimum option strike to include before pagination.",
-    "max_strike": "Maximum option strike to include before pagination.",
-    "min_moneyness_pct": (
-        "Minimum moneyness percent: (strike / underlying_price - 1) * 100."
-    ),
-    "max_moneyness_pct": (
-        "Maximum moneyness percent: (strike / underlying_price - 1) * 100."
-    ),
-    "sort_by": (
-        "Option-chain sort: nearest_strike, strike, open_interest, volume, or "
-        "moneyness_pct."
-    ),
     "robust_only": "Search only well-known candlestick patterns of two bars or more, such as engulfing.",
     "whitelist": "Comma-separated pattern names to include.",
     "universe": "Symbol scan universe: visible (fast default) or all (includes hidden tradable symbols and may be slower).",
@@ -370,21 +269,13 @@ PARAM_HINTS = {
         "Settings of the detector by name, such as {\"swing_atr\":3} for elliott and harmonic, {\"left_bars\":2} for "
         "fractal or {\"native_multiscale\":true} for classic."
     ),
-    "top_k": "Return top-K results.",
     "top_n": "Return the top N rows or candidates.",
     "label_on": "Barrier evaluation basis: close or high_low.",
-    "barrier": "Single-price or take-profit/stop-loss barrier specification.",
     "min_ev": "Lowest average result of a TP/SL pair after costs, in the unit of mode.",
     "min_edge": "Lowest win rate minus break-even rate of a TP/SL pair, among trades that reach a level.",
     "min_kelly": "Lowest Kelly leverage of a TP/SL pair: position value per unit of equity, such as 1.",
-    "n_trials": "Optuna trial count.",
-    "sampler": "Optuna sampler strategy.",
-    "model_id": "Trained model-store identifier.",
-    "task_id": "Forecast background task identifier.",
     "data_scope": "Task data-scope filter.",
     "since_minutes": "Only include task/activity records newer than this many minutes.",
-    "timeout_seconds": "Maximum seconds to wait before returning.",
-    "older_than_days": "Model age threshold in days for cleanup.",
     "available_only": "Only return methods currently available in this environment.",
     "show_unavailable": "Include unavailable methods/models and their requirement notes.",
     "supports_ci": "Only methods with a range of their own, which custom targets need. Price ranges work with every method.",
@@ -392,34 +283,20 @@ PARAM_HINTS = {
     "seed": "Random seed for reproducibility.",
     "trade_threshold": "Trade only if the forecast expects a move larger than this fraction (0.001 = 0.1%).",
     "slippage_bps": "Slippage in basis points per fill, charged on entry and exit.",
-    "objective": "Optimization objective.",
     "candidate_filter": "TP/SL pairs to list: only viable ones, or all.",
-    "grid_style": "TP/SL grid style; auto uses fixed with explicit bounds and volatility otherwise.",
     "preset": "TP/SL grid preset: scalp, intraday, swing, or position.",
-    "search_profile": "Search intensity profile: fast, medium, or long.",
     "option_type": "Option side filter: call, put, or both.",
     "min_open_interest": "Minimum option open interest filter.",
     "min_volume": "Minimum option volume filter.",
-    "risk_free_rate": "Annual risk-free rate as a decimal fraction; 0.05 = 5% (default 0.02).",
-    "dividend_yield": "Annual dividend yield for option pricing/calibration.",
     "maturity_days": "Time to expiry in days.",
     "spot": "Current underlying spot price.",
     "strike": "Option strike price.",
-    "max_contracts": "Maximum option contracts to use during calibration.",
-    "barrier_type": "Barrier style: up_in, up_out, down_in, down_out.",
     "rebate": (
         "Cash rebate: for knock-out options, paid when the barrier is hit; for "
         "knock-in options, paid at expiry if the barrier is never hit."
     ),
-    "volatility": "Yearly volatility as a decimal fraction; 0.20 = 20%.",
-    # Finviz parameters
-    "news_type": "News type: 'news' or 'blogs'.",
-    "filters": "JSON filter dict for stock screener.",
-    "view": "Screener view: overview, valuation, financial, ownership, performance, technical.",
-    "option": "Insider activity type: latest, top week, top owner trade, insider buy, insider sale.",
-    "period": "Finviz earnings period: This Week, Next Week, Previous Week, This Month.",
-    "impact": "Economic calendar impact filter: low, medium, high, or comma-separated (high,medium).",
-    "page": PARAMETER_HELP["page"],
+    "stop_loss": "Stop-loss price. Required for trade_place unless require_stop_loss=false.",
+    "take_profit": "Take-profit price.",
     "name": "Name of the item to describe.",
     "tolerance_pct": "Levels closer together than this percentage of the price are joined; 0.15 means 0.15%.",
     "tolerance_points": "Tolerance as a broker-point count; for five-digit EURUSD, 10 points at point=0.00001 gives a 0.0001 price width.",
@@ -433,14 +310,7 @@ PARAM_HINTS = {
     "volume_profile_source": "Add a volume profile from ticks or one-minute bars (m1_bars); auto chooses, off leaves it out.",
     "volume_profile_max_tick_window_days": "Maximum raw-tick lookback window in days for confluence volume profile.",
     "volume_profile_max_ticks": "Maximum raw ticks fetched for confluence volume profile.",
-    "spread": "Compute and include bid/ask spread metrics from returned market data.",
-    "venue": "Static major-equity venue calendar identifier.",
     "price_source": "Volume-profile price source: mid, last, bid, or ask.",
-    "volume_source": (
-        "Volume-profile volume source: auto, real_volume, tick_volume, "
-        "volume_real, volume, or tick_count. tick_count is rejected with "
-        "source=m1_bars; use tick_volume or source=ticks."
-    ),
     "bucket_size": "Volume-profile bucket width in symbol price units.",
     "bucket_points": "Volume-profile bucket width in MT5 points.",
     "bucket_count": "Target number of volume-profile price buckets.",
@@ -452,7 +322,6 @@ PARAM_HINTS = {
     "max_ticks": "Maximum raw ticks fetched for volume profile.",
     "max_m1_bars": "Maximum M1 bars fetched when using M1-bar volume-profile approximation.",
     "max_regimes": "Maximum regime summary rows to return in compact output.",
-    "limit_per_bucket": "Maximum news items returned per bucket.",
     "core_only": "Return only methods implemented by the core package.",
 }
 
