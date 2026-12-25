@@ -124,6 +124,8 @@ def test_prices_changes_and_given_seasons_stay_as_they_are(ask, index, method, s
 
 @pytest.mark.parametrize("method, params", [
     ("ets", {"seasonal": "add"}), ("ets", {"seasonal": "mul"}), ("sf_autoets", {"model": "ANA"}), ("sf_ets", {"model": "MNM"}),
+    ("skt_autoets", {"auto": False, "seasonal": "add"}),
+    ("sktime", {"estimator": "sktime.forecasting.exp_smoothing.ExponentialSmoothing", "estimator_params": {"seasonal": "mul"}}),
 ])
 def test_a_model_with_a_seasonal_part_keeps_its_season(ask, index, method, params):
     # Without the hours, there was no season left: "requires a seasonality of at least 2" and "Nonseasonal data".

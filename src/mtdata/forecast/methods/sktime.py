@@ -151,6 +151,10 @@ class SktimeMethod(ForecastMethod):
     def _get_estimator(self, seasonality: int, params: Dict[str, Any]):
         raise NotImplementedError
 
+    def _class_name(self, params: Dict[str, Any]) -> str:
+        """The estimator that a request chooses, known without importing it."""
+        return str(params.get("estimator") or getattr(self, "CAPABILITY_SELECTOR_VALUE", "")).rpartition(".")[2]
+
     # ------------------------------------------------------------------
     # Train / predict lifecycle
     # ------------------------------------------------------------------
@@ -179,9 +183,11 @@ class SktimeMethod(ForecastMethod):
             raise RuntimeError(_SKTIME_IMPORT_ERROR)
 
         y = series.reset_index(drop=True)
-        chosen = str(params.get("estimator") or getattr(self, "CAPABILITY_SELECTOR_VALUE", None) or "")
-        longest = LONGEST_FITTED_SEASON if chosen.rsplit(".", 1)[-1] in _FITS_EVERY_SEASON_BAR else None
-        estimator = self._get_estimator(season_in_use(params, y.to_numpy(), seasonality, longest=longest), params)
+        season = self.asked_season(params, seasonality)
+        if season is None:
+            longest = LONGEST_FITTED_SEASON if self._class_name(params) in _FITS_EVERY_SEASON_BAR else None
+            season = season_in_use(params, y.to_numpy(), seasonality, longest=longest)
+        estimator = self._get_estimator(season, params)
         estimator = _suited_to(y, estimator, params, kwargs.get("quantity"))
 
         with warnings.catch_warnings():
@@ -269,8 +275,14 @@ class GenericSktimeMethod(SktimeMethod):
         return [*self.PARAMS, *({"name": name} for name in inspect.signature(self._estimator_class(params)).parameters)]
 
     def asked_season(self, params: Dict[str, Any], seasonality: int) -> Optional[int]:
-        season = {**params, **_estimator_params(params)}.get("sp")
-        return super().asked_season(params, seasonality) if season is None else max(whole_numbers("sp", season, [24]))
+        given = {**params, **_estimator_params(params)}
+        if given.get("sp") is not None:
+            return max(whole_numbers("sp", given["sp"], [24]))
+        # AutoETS ignores the parts that it is given, unless it chooses nothing itself.
+        chooses = self._class_name(params) == "AutoETS" and given.get("auto", True)
+        if given.get("seasonal") in ("add", "mul") and not chooses:
+            return seasonality
+        return super().asked_season(params, seasonality)
 
     def _estimator_class(self, params: Dict[str, Any]) -> type:
         estimator_path = _validated_estimator_path(
