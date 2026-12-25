@@ -341,7 +341,10 @@ class ARIMAMethod(ETSArimaMethod):
 
         seasonal_order = _seasonal_order(vals, seasonality, params) if seasonal else (0, 0, 0, 0)
         trend = params.get('trend') or arima_trend(order, seasonal_order)
-        
+        params_used = {"order": tuple(order), "seasonal_order": tuple(seasonal_order), "trend": str(trend)}
+        if np.ptp(vals) == 0:  # Without any move, the search for weights fails.
+            return ForecastResult(forecast=np.full(int(horizon), vals[-1]), params_used=params_used)
+
         exog_used = kwargs.get('exog_used')
         if exog_used is None:
             exog_used = params.get('exog_used')
@@ -412,7 +415,6 @@ class ARIMAMethod(ETSArimaMethod):
             except Exception as exc:
                 metadata = {"ci_unavailable_reason": f"{self.name} could not compute a range: {exc}"}
 
-        params_used = {"order": tuple(order), "seasonal_order": tuple(seasonal_order), "trend": str(trend)}
         if exog_u is not None:
             params_used["exog"] = {"n_features": int(exog_u.shape[1])}
             

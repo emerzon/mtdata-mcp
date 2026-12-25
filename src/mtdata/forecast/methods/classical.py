@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import warnings
 from typing import Any, Dict, List, Optional
 
 import numpy as np
@@ -158,15 +159,19 @@ class ThetaMethod(ClassicalMethod):
             )
         m = season_in_use(params, vals, seasonality)
         seasonal = m > 1 and n >= 2 * m
+        # Counted from the last value, because the library finds a steep trend in a price that never moves.
+        level = vals[-1]
         model = ThetaModel(
-            pd.Series(vals),
+            pd.Series(vals - level),
             period=m if seasonal else None,
             deseasonalize=seasonal,
             use_test=False,
             method="additive",
         )
-        fitted = model.fit(use_mle=False, disp=False)
-        f_vals = fitted.forecast(int(horizon), theta=2.0).to_numpy(dtype=float)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # a history without any move has no variance
+            fitted = model.fit(use_mle=False, disp=False)
+        f_vals = level + fitted.forecast(int(horizon), theta=2.0).to_numpy(dtype=float)
         return ForecastResult(
             forecast=f_vals,
             params_used={

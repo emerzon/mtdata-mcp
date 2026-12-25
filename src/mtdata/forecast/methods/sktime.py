@@ -196,6 +196,10 @@ class SktimeMethod(ForecastMethod):
         chosen = str(params.get("estimator") or getattr(self, "CAPABILITY_SELECTOR_VALUE", None) or "")
         longest = LONGEST_FITTED_SEASON if chosen.rsplit(".", 1)[-1] in _FITS_EVERY_SEASON_BAR else None
         estimator = self._get_estimator(season_in_use(params, y.to_numpy(), seasonality, longest=longest), params)
+        if np.ptp(y) == 0:  # AutoETS finds no model for a history without any move.
+            from sktime.forecasting.naive import NaiveForecaster
+
+            estimator = NaiveForecaster()
 
         X = exog if exog is not None else params.get('exog_used')
         if isinstance(X, np.ndarray):
