@@ -292,11 +292,12 @@ class ForecastMethod(ABC):
         """Dictionary of supported features (price, return, volatility, ci)."""
         return {"price": True, "return": True, "volatility": False, "ci": False}
 
-    def has_own_range(self, params: Dict[str, Any]) -> bool:
+    def has_own_range(self, params: Dict[str, Any], *, smoothed: bool = False) -> bool:
         """Whether the ranges of prices and returns should come from the method itself.
 
         Recent volatility usually gives better ones. The exception are methods whose spread
-        is what they are used for, such as simulated paths.
+        is what they are used for, such as simulated paths. If it is learned from ``smoothed``
+        prices, which move less than real ones, it is too narrow.
         """
         return False
 

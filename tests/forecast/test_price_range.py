@@ -30,8 +30,8 @@ def _noise(count, size=0.001, seed=3) -> np.ndarray:
 def _forecast(frame, method="naive", horizon=4, **settings):
     # Bitcoin trades around the clock, so no bar is skipped.
     return engine.forecast_engine(
-        "BTCUSD", "H1", method, horizon, prefetched_df=frame, prefetched_base_col="close",
-        model_cache="ephemeral", **{"ci_alpha": 0.1, **settings},
+        "BTCUSD", "H1", method, horizon, prefetched_df=frame, model_cache="ephemeral",
+        **{"ci_alpha": 0.1, **settings},
     )
 
 
@@ -225,17 +225,41 @@ def test_a_custom_target_without_a_range_is_explained():
     assert "supports_ci=true" in answer["warnings"][0]
 
 
+def _after_a_rise() -> pd.DataFrame:
+    """The price has just risen by 2%, so a smoothed one lags behind."""
+    moves = _noise(600)
+    moves[-10:] = 0.002
+    return _frame(moves)
+
+
 @pytest.mark.parametrize("quantity", ["price", "return"])
 @pytest.mark.parametrize("keep_original", [True, False])
-def test_smoothing_changes_the_forecast_but_not_the_last_price(monkeypatch, quantity, keep_original):
-    frame = _frame(_noise(300))
-    monkeypatch.setattr(engine, "_fetch_history", lambda *args, **kwargs: frame.copy())
-    answer = engine.forecast_engine(
-        "BTCUSD", "H1", "naive", 3, ci_alpha=0.1, quantity=quantity,
-        denoise={"method": "ema", "params": {"span": 30}, "keep_original": keep_original},
-    )
+def test_a_smoothed_forecast_starts_at_the_real_price(quantity, keep_original):
+    frame = _after_a_rise()
+    denoise = {"method": "ema", "params": {"span": 30}, "keep_original": keep_original}
+    plain, smoothed = (_forecast(frame, "ensemble", quantity=quantity, denoise=spec) for spec in (None, denoise))
     last = frame["close"].iloc[-1]
-    assert answer["last_price"] == last
-    assert answer["lower_price"][-1] < last < answer["upper_price"][-1]
-    # Smoothed returns are added to the real price. A smoothed price stays where it is.
-    assert (abs(answer["forecast_price"][0] / last - 1) < 2e-4) == (quantity == "return")
+    assert smoothed["last_price"] == last
+    # The trend that a smoothed series shows goes on, but nothing jumps back to the filter line.
+    assert last * 0.999 < smoothed["forecast_price"][0] < last * 1.003
+    members = np.array([path[0] for path in smoothed["ensemble"]["components"].values()])
+    assert members.mean() == pytest.approx(smoothed[f"forecast_{quantity}"][0], rel=1e-4)
+    # The filter makes the forecast no surer: the range comes from the real prices.
+    width, usual = (np.log(np.array(answer["upper_price"]) / answer["lower_price"]) for answer in (smoothed, plain))
+    np.testing.assert_allclose(width, usual, rtol=0.2)
+
+
+@pytest.mark.parametrize("quantity", ["price", "return"])
+@pytest.mark.parametrize("method, params, source", [
+    ("analog", {}, "recent_volatility"), ("hmm_mc", {}, "recent_volatility"), ("mc_gbm", {"sigma": 0.002}, "method"),
+])
+def test_a_spread_learned_from_smoothed_prices_is_not_shown_as_a_range(method, params, source, quantity):
+    frame = _after_a_rise()
+    answer = _forecast(frame, method, params=params, quantity=quantity, denoise={"method": "ema"})
+    assert answer["interval_method"] == source
+    lower, upper = answer["lower_price"][0], answer["upper_price"][0]
+    # Before, analog and hmm_mc gave a range that ended below the last price.
+    assert lower < frame["close"].iloc[-1] < upper
+    assert np.log(upper / lower) > 2 * 1.5 * 0.001
+    replaced = f"The range of {method} would describe smoothed prices. Recent volatility is used instead."
+    assert (replaced in answer.get("warnings", ())) == (source == "recent_volatility")

@@ -18,7 +18,6 @@ Prices are a mix of **structure** and **noise** (microstructure bounce, spreads,
 |------|-------------------|
 | Cleaner signals | Fewer false indicator flips |
 | Clearer trend | Underlying path is easier to see |
-| Stabler models | Less outlier-driven fit noise |
 | Spike control | Median / robust filters dampen extremes |
 
 **Simplify vs denoise:** [SIMPLIFICATION.md](SIMPLIFICATION.md) reduces *how many points* you return; denoise changes *the values*.

@@ -49,7 +49,7 @@ class RandomWalkMethod(ForecastMethod):
     def supports_features(self) -> Dict[str, bool]:
         return {"price": True, "return": True, "volatility": False, "ci": True}
 
-    def has_own_range(self, params: Dict[str, Any]) -> bool:
+    def has_own_range(self, params: Dict[str, Any], *, smoothed: bool = False) -> bool:
         return params.get("sigma") is not None
 
     def forecast(
@@ -118,8 +118,8 @@ class RegimeSimulationMethod(ForecastMethod):
     def supports_features(self) -> Dict[str, bool]:
         return {"price": True, "return": True, "volatility": False, "ci": True}
 
-    def has_own_range(self, params: Dict[str, Any]) -> bool:
-        return True
+    def has_own_range(self, params: Dict[str, Any], *, smoothed: bool = False) -> bool:
+        return not smoothed
 
     def forecast(
         self,

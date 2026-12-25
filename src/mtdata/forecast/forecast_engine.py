@@ -552,9 +552,9 @@ def _range_from_volatility(
     return (returns - half, returns + half), price_bounds
 
 
-def _has_own_range(method: str, params: Dict[str, Any]) -> bool:
+def _has_own_range(method: str, params: Dict[str, Any], *, smoothed: bool = False) -> bool:
     check = getattr(ForecastRegistry.get(method), "has_own_range", None)
-    return bool(check and check(params))
+    return bool(check and check(params, smoothed=smoothed))
 
 
 def _add_indicator_features(
@@ -1909,7 +1909,7 @@ def forecast_engine(  # noqa: C901
 
         custom_target = target_info.get("mode") == "custom"
         # Recent volatility gives better ranges than the models do, but only for prices and returns.
-        own_range = custom_target or _has_own_range(method_l, p)
+        own_range = custom_target or _has_own_range(method_l, p, smoothed=dn_spec_used is not None)
 
         def complete(  # noqa: C901
             forecast_values: Any, ci_values: Any, metadata: Dict[str, Any]
@@ -1954,6 +1954,12 @@ def forecast_engine(  # noqa: C901
             if not custom_target:
                 closes = _traded_closes(df, base_col)
                 with np.errstate(over="ignore"):
+                    if returns is None:
+                        # A smoothed price lags behind the real one, and the next bar starts there.
+                        lag = closes[-1] / float(target_series.iloc[-1])
+                        forecast_values, ci_values = lag * forecast_values, None if ci_values is None else lag * ci_values
+                        if members := metadata.get("components"):
+                            metadata["components"] = {name: (lag * np.asarray(path)).tolist() for name, path in members.items()}
                     prices = forecast_values if returns is None else closes[-1] * np.exp(np.cumsum(returns))
                 prices = finite_forecast_array(prices, (horizon,))
                 if prices is None or np.any(prices <= 0):
@@ -1966,6 +1972,8 @@ def forecast_engine(  # noqa: C901
                 price_bounds = _price_bounds_from_returns(returns, ci_values, prices)
             elif ci_values is None and ci_alpha is not None and not custom_target:
                 range_source = "recent_volatility"
+                if not own_range and _has_own_range(method_l, p):
+                    metadata["ci_unavailable_reason"] = f"The range of {method_l} would describe smoothed prices."
                 ci_values, price_bounds = _range_from_volatility(
                     np.append(_traded_closes(older, base_col), closes), np.append(older["time"], df["time"]).astype(float),
                     prices, returns, int(tf_secs), ci_alpha, metadata,

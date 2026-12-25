@@ -137,7 +137,7 @@ stored model in `model_info`, with the time of the last bar that it learned from
 ### Pipeline
 | Parameter | Description |
 |-----------|-------------|
-| `--denoise` | Denoising method (ema, kalman, etc.) |
+| `--denoise` | Learn from smoothed prices (ema, kalman, etc.). The forecast still starts at the real last price. [It does not make prices easier to forecast](../FORECAST.md#denoising) |
 | `--features` | Feature specification |
 | `--dimred` | Dimensionality-reduction method name or JSON specification |
 

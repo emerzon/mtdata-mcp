@@ -797,7 +797,8 @@ def test_forecast_engine_preserves_prefetched_denoised_base_column(monkeypatch):
 
     assert out["success"] is True
     assert out["base_col"] == "close_dn"
-    assert out["forecast_price"] == [float(df["close_dn"].iloc[-1])]
+    # The method sees the smoothed prices, and its path starts at the real one.
+    assert out["forecast_price"] == [float(df["close"].iloc[-1])]
     assert out["denoise_applied"] is True
     assert captured["series_name"] == "close_dn"
     assert captured["last_value"] == float(df["close_dn"].iloc[-1])

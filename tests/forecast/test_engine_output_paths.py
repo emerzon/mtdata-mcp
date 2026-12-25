@@ -11,7 +11,7 @@ def _generate(monkeypatch, path, bounds=None, metadata=None, method="naive", own
         "time": 1700100000 + np.arange(bars) * 3600,
         "close": np.linspace(100, 105, bars),
     })
-    monkeypatch.setattr(engine, "_has_own_range", lambda method, params: own_range)
+    monkeypatch.setattr(engine, "_has_own_range", lambda method, params, **_: own_range)
     monkeypatch.setattr(engine, "_get_available_methods", lambda: ("naive", "ensemble"))
     monkeypatch.setattr(engine, "get_symbol_info_cached", lambda symbol: None)
     monkeypatch.setattr(engine, "_run_registered_forecast_method", lambda *a, **kw: (path, bounds, metadata or {}))

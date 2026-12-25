@@ -82,6 +82,8 @@ bars of history. With 100 bars, a 90% range held in 88% of the cases, and with 2
 - `analog` shows the spread of what followed similar past stretches, and `hmm_mc` the spread
   of its simulated paths. That spread is what these methods are for.
 - `mc_gbm` uses the volatility that you assume with `sigma`.
+- With `--denoise`, `analog` and `hmm_mc` get the usual range instead, because smoothed prices move
+  less than real ones.
 - A custom target, such as `--target-spec column=tick_volume`, gets a range only if you ask
   for it with `--ci-alpha`. The method then has to estimate it. The
   [foundation models](METHODS.md#foundation-models-pretrained) do that well: on volume, the 90%
