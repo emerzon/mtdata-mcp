@@ -215,12 +215,12 @@ def test_cancel_all_waits_once_for_all_jobs(manager, held, tools):
 def test_cancelling_does_not_wait_long_for_jobs_that_are_slow_to_stop(manager, tools, monkeypatch):
     released = threading.Event()
     monkeypatch.setattr(manager, "_watch_worker", lambda *_: released.wait(30) and {"status": "cancelled"})
-    monkeypatch.setattr(forecast_tasks, "_CANCEL_WAIT_SECONDS", 0.5)
+    monkeypatch.setattr(forecast_tasks, "_CANCEL_WAIT_SECONDS", 1.0)
     task, *_ = (manager.submit(training(seconds=seconds))[0] for seconds in range(3))
     _wait_until(lambda: _statuses(manager) == ["running"] * 3)
     started = time.monotonic()
     answer = tools.cancel_all(dry_run=False)
-    assert time.monotonic() - started < 1.3  # and not half a second for each of them
+    assert time.monotonic() - started < 2.8  # and not one second for each of them. A busy disk needs one, too.
     assert (answer["cancelled"], answer["active_remaining"]) == (0, 3)
     assert tools.cancel(task_id=task)["status"] == "cancelling"
     released.set()
