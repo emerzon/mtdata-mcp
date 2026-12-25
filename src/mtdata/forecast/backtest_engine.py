@@ -32,6 +32,8 @@ from ..utils.coercion import finite_real
 from ..utils.denoise import normalize_denoise_spec as _normalize_denoise_spec
 from ..utils.time import bar_close_epoch, format_epoch_utc
 from .backtest_anchors import (
+    MOST_EXTRA_SPACING,
+    bars_of_a_day,
     find_explicit_anchors,
     read_explicit_anchors,
     rolling_anchors,
@@ -269,7 +271,8 @@ def _load_history(setup: BacktestSetup, training: int) -> History:
                 raise too_many_bars("The period from the first to the last test point has")
             _note_the_start(bars, len(bars) < wanted)
         else:
-            count = ((setup.steps or setup.default_steps) - 1) * (setup.spacing or horizon) + horizon
+            most = horizon + (MOST_EXTRA_SPACING if TIMEFRAME_SECONDS[setup.timeframe] < 86_400 else 0)
+            count = ((setup.steps or setup.default_steps) - 1) * (setup.spacing or most) + horizon
             bars, first = history_with_warmup(fetch, count, training, start=setup.start, end=setup.end)
             _note_the_start(bars, first < training)
     except (NoHistory, RuntimeError) as exc:
@@ -285,7 +288,12 @@ def _load_history(setup: BacktestSetup, training: int) -> History:
         anchors, spacing = rolling_anchors(
             max(first, fewest) - 1, len(bars) - 1 - horizon, horizon=horizon, steps=setup.steps,
             spacing=setup.spacing, default_steps=setup.default_steps, fill=setup.start is not None,
+            bars_per_day=bars_of_a_day(bars["time"], setup.timeframe),
         )
+        if setup.start is None and (unused := anchors[0] + 1 - training) > 0:
+            attrs = bars.attrs
+            bars, anchors = bars.iloc[unused:].reset_index(drop=True), [anchor - unused for anchor in anchors]
+            bars.attrs = attrs
     return History(bars, anchors, spacing, horizon, setup.timeframe)
 
 

@@ -50,8 +50,11 @@ def row_of(answer: Dict[str, Any], settings: str) -> Dict[str, Any]:
 
 
 def tune(request_type: Any = ForecastTuneOptunaRequest, **settings: Any) -> Dict[str, Any]:
-    """Look for the growth rate at 20 test points, unless told otherwise."""
-    settings.setdefault("steps", 20)
+    """Look for the growth rate at 20 test points, unless told otherwise.
+
+    Each test begins where the one before it ended, so that a test can say which bars fail.
+    """
+    settings = {"steps": 20, "spacing": settings.get("horizon", 12), **settings}
     if "methods" not in settings:
         settings = {"methods": ["growth"], "search_space": {"rate": {"min": 0, "max": 0.002, "type": "float"}}, **settings}
     return run_forecast_tuning(request_type(symbol="TEST", **settings))

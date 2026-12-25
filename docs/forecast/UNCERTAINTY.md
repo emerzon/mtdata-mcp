@@ -155,7 +155,7 @@ of them instead of 200, it was 1 to 2.5%.
 | `--method` | Forecasting method | `ensemble` |
 | `--horizon` | Bars to forecast | 12 |
 | `--steps` | Past forecasts. With fewer than 20, the range is tested but not corrected | 200 with a fast method and 50 with others, fewer for horizons above 50 bars or a short history |
-| `--spacing` | Bars between two past forecasts, at least the horizon | same as `--horizon`, or spread over the whole period after `--start` |
+| `--spacing` | Bars between two past forecasts, at least the horizon | a few more than `--horizon`, so that they start at all hours of the day, or spread over the whole period after `--start` |
 | `--start`, `--end` | Period of the past forecasts. The new one starts at its end and learns from the bars right before it, like each of them | the newest bars |
 | `--ci-alpha` | Chance that a price ends outside the range | 0.1 |
 

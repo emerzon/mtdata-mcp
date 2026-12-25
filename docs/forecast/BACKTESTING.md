@@ -133,8 +133,8 @@ test points are spread over the whole period.
 | Setting | Automatic choice |
 |---------|------------------|
 | `--methods` | `ensemble`, `theta` and `ses` for prices, `ensemble` and `theta` for returns, `adaptive` and `ewma` for volatility |
-| `--steps` | 50 test points. 10 if a method needs about half a second or more per forecast, such as `sf_autoarima`, with a warning. Fewer if the history is too short, also with a warning. |
-| `--spacing` | As many bars as the horizon, so that no bar is forecast twice |
+| `--steps` | 50 test points, or a few more to cover the whole period after `--start`. 10 if a method needs about half a second or more per forecast, such as `sf_autoarima`, with a warning. Fewer if the history is too short, also with a warning. |
+| `--spacing` | A few bars more than the horizon, so that no bar is forecast twice and the tests start at all hours of the day |
 | `--lookback` | The history that a live forecast with the method would use |
 | Costs | The real ones of your broker |
 
@@ -177,6 +177,12 @@ A test point is a completed bar, and in the answer it is called an *anchor*. The
 forecast ends with the newest completed bar, or at `--end`. The others lie `--spacing` bars
 apart before it. `analysis_time_window` shows the first and last anchor and the first and
 last forecast bar. All times are the UTC opening times of bars.
+
+With 12 hourly bars from one test point to the next, all tests would start at the same two
+hours of the day. That matters, because spreads are widest right after the broker's midnight:
+on EURUSD, the same test was charged between 0 and 1.5 basis points per trade, depending on
+the hour at which it was run. So the automatic distance is 13 bars there, and the tests
+move through the whole day. `backtest_plan.starts_at_hours_utc` lists the hours.
 
 ### Exact test points
 

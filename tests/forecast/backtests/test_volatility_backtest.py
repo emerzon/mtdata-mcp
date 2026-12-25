@@ -52,7 +52,7 @@ def test_methods_are_compared_with_the_default_method(monkeypatch):
 def test_a_much_better_method_is_recommended(monkeypatch):
     closes = random_walk(300)
     realized = [math.sqrt(np.sum(np.diff(np.log(closes[-3 * step - 1:][:4])) ** 2)) for step in range(20, 0, -1)]
-    answer, _ = _with(monkeypatch, [{"volatility_horizon": sigma} for sigma in realized], steps=20)
+    answer, _ = _with(monkeypatch, [{"volatility_horizon": sigma} for sigma in realized], steps=20, spacing=3)
     assert answer["recommendation"]["method"] == "ewma"
     assert answer["recommendation"]["beats_benchmark"] is True
     result = answer["results"]["ewma"]

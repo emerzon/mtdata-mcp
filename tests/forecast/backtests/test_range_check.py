@@ -151,12 +151,13 @@ def test_only_a_method_with_large_errors_needs_another_width(monkeypatch):
     assert seasonal["width_factor"] < 0.9
 
 
-@pytest.mark.parametrize("settings, spacing, end", [({}, 12, None), ({"spacing": 20}, 20, None), ({"as_of": at(1_800)}, 12, at(1_800))])
+@pytest.mark.parametrize("settings, spacing, end", [({}, 12 + 9, None), ({"spacing": 20}, 20, None), ({"as_of": at(1_800)}, 12 + 9, at(1_800))])
 def test_past_forecasts_end_before_the_new_one_starts(monkeypatch, settings, spacing, end):
     market = hourly(monkeypatch, 2_000)
     answer = _live(monkeypatch, market, method="naive", steps=30, **settings)
     assert answer["range_check"]["past_forecasts"] == 30
     past, live = market.requests
+    # How far apart the forecasts are is known when the bars are there.
     assert past["count"] == 1_000 + 29 * spacing + 12
     assert (past.get("end"), live["as_of"]) == (end, end)
 
@@ -169,7 +170,7 @@ def test_fast_methods_are_tested_more_often_unless_that_takes_too_many_bars(meth
     assert how_many_tests(method, params, spacing) == tests
 
 
-@pytest.mark.parametrize("bars, tests", [(4_000, 200), (2_000, 162), (700, 54)])
+@pytest.mark.parametrize("bars, tests", [(4_000, 200), (2_000, 150), (700, 50)])
 def test_as_many_past_forecasts_are_made_as_there_are_bars_for(monkeypatch, bars, tests):
     answer = _live(monkeypatch, hourly(monkeypatch, bars), method="naive")
     assert answer["range_check"]["past_forecasts"] == tests
@@ -182,7 +183,7 @@ def test_the_start_is_the_first_bar_of_the_past_forecasts(monkeypatch):
     market = hourly(monkeypatch, 3_000)
     window = {"start": at(2_300), "end": at(2_800), "detail": "full"}
     answer = _live(monkeypatch, market, method="naive", **window)
-    assert answer["range_check"]["past_forecasts"] == 500 // 12
+    assert answer["range_check"]["past_forecasts"] == 500 // 13
     assert answer["last_observation_time"] == at(2_800).replace(":00:00Z", ":00Z")
     assert answer["data_window"]["history_bars_used"] == 1_000
     assert "trust_blockers" not in answer

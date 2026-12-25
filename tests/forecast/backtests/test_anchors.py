@@ -5,21 +5,62 @@ import pandas as pd
 import pytest
 
 from mtdata.forecast.backtest_anchors import (
+    MOST_EXTRA_SPACING,
+    automatic_spacing,
+    bars_of_a_day,
     find_explicit_anchors,
     read_explicit_anchors,
     rolling_anchors,
 )
 from mtdata.forecast.exceptions import BacktestRefused
+from mtdata.shared.constants import TIMEFRAME_SECONDS
 
 from ._market import HOUR, MONDAY, at
 
 HOURS = MONDAY + HOUR * np.arange(120, dtype=float)
 
 
-def _rolling(first, last, *, horizon=12, steps=None, spacing=None, default_steps=50, fill=False):
+def _rolling(first, last, *, horizon=12, steps=None, spacing=None, default_steps=50, fill=False, **settings):
     return rolling_anchors(
-        first, last, horizon=horizon, steps=steps, spacing=spacing, default_steps=default_steps, fill=fill,
+        first, last, horizon=horizon, steps=steps, spacing=spacing, default_steps=default_steps, fill=fill, **settings,
     )
+
+
+def _opens(timeframe, first, last, days=100):
+    """Opening times of bars between two hours of every weekday."""
+    seconds = TIMEFRAME_SECONDS[timeframe]
+    of_a_day = np.arange(first * HOUR, last * HOUR, seconds)
+    return np.concatenate([MONDAY + day * 24 * HOUR + of_a_day for day in range(days) if day % 7 < 5])
+
+
+@pytest.mark.parametrize("timeframe, first, last, per_day, expected", [
+    ("M15", 0, 24, 96, 13), ("H1", 0, 24, 24, 13), ("H4", 0, 24, 6, 13),
+    ("M15", 14.5, 21, 26, 15),  # A US stock. 13 bars are half of its day.
+    ("M30", 14.5, 21, 13, 12), ("H1", 14, 21, 7, 12), ("H1", 0, 23, 23, 12),
+    ("D1", 0, 24, 1, 12),
+])
+def test_automatic_test_points_move_through_the_day(timeframe, first, last, per_day, expected):
+    times = _opens(timeframe, first, last, days=100 if timeframe != "D1" else 1_000)
+    assert bars_of_a_day(times, timeframe) == per_day
+    anchors, spacing = _rolling(99, len(times) - 14, bars_per_day=per_day)
+    assert spacing == expected
+    if timeframe != "D1" and len(anchors) == 50:
+        assert len({time % (24 * HOUR) for time in times[anchors]}) >= min(per_day, 24)
+
+
+@pytest.mark.parametrize("day", [7, 13, 23, 24, 26, 78, 96, 210, 276, 288, 390, 1_380, 1_440])
+def test_the_distance_exceeds_the_horizon_by_a_few_bars_at_most(day):
+    assert max(automatic_spacing(horizon, day) - horizon for horizon in range(1, 501)) <= MOST_EXTRA_SPACING
+
+
+def test_the_hours_never_cost_a_part_of_the_period():
+    # 20 bars apart, 50 tests would begin at six hours. One bar less leaves room for some more of them.
+    anchors, spacing = _rolling(0, 988, fill=True, bars_per_day=24)
+    assert (spacing, len(anchors)) == (19, 53)
+    short, spacing = _rolling(0, 150, horizon=1, fill=True, bars_per_day=24)
+    assert (spacing, short[0], short[-1]) == (1, 0, 150)
+    # Whoever sets the number of tests for a period has set their distance.
+    assert _rolling(0, 1_188, steps=100, fill=True, bars_per_day=24) == (list(range(0, 1_189, 12)), 12)
 
 
 def test_automatic_test_points_end_at_the_newest_bar_and_never_overlap():

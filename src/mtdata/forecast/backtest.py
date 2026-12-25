@@ -10,7 +10,11 @@ from __future__ import annotations
 from typing import Any, Dict, List, Literal, Optional
 
 from ..analytics.trade_performance import reported_units
-from ..shared.constants import DEFAULT_FORECAST_METHOD, DEFAULT_SLIPPAGE_BPS
+from ..shared.constants import (
+    DEFAULT_FORECAST_METHOD,
+    DEFAULT_SLIPPAGE_BPS,
+    TIMEFRAME_SECONDS,
+)
 from ..shared.output_contract import normalize_output_verbosity_detail
 from ..shared.schema import DenoiseSpec, DetailLiteral, TimeframeLiteral
 from ..utils.coercion import finite_real, round_significant
@@ -231,6 +235,10 @@ def _plan(setup: BacktestSetup, history: History, automatic: List[str]) -> Dict[
         plan.update(anchor_resolution=ANCHOR_RESOLUTION, target_resolution=TARGET_RESOLUTION)
     elif len(history.anchors) > 1:
         plan["spacing_bars"] = history.spacing
+    if TIMEFRAME_SECONDS[setup.timeframe] < 86_400:
+        # Spreads and the size of moves depend on the hour.
+        starts = history.times[[anchor + 1 for anchor in history.anchors]]
+        plan["starts_at_hours_utc"] = sorted({int(start) // 3_600 % 24 for start in starts})
     if automatic:
         plan["chosen_automatically"] = automatic
     return plan

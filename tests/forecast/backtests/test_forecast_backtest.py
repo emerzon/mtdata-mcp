@@ -32,7 +32,7 @@ def test_random_prices_give_no_reason_to_use_a_method(monkeypatch):
     assert answer["recommendation"]["method"] == "naive"
     assert answer["recommendation"]["beats_benchmark"] is False
     assert answer["backtest_plan"] == {
-        "anchor_mode": "rolling", "steps": 50, "horizon_bars": 12, "spacing_bars": 12,
+        "anchor_mode": "rolling", "steps": 50, "horizon_bars": 12, "spacing_bars": 13, "starts_at_hours_utc": list(range(24)),
         "chosen_automatically": ["methods", "lookback", "steps", "spacing"],
     }
     rows = _rows(answer)
@@ -112,8 +112,8 @@ def test_a_start_is_the_first_forecast_bar_and_the_test_fills_the_period(monkeyp
     # The bar that opens at the end had not closed by then.
     assert window["evaluation_end"] == at(2_199)
     assert window["history_start"] == at(200)
-    assert answer["backtest_plan"]["steps"] == 50
-    assert answer["backtest_plan"]["spacing_bars"] == (2_187 - 1_199) // 49
+    # 50 tests would be 20 bars apart, which are six hours of the day.
+    assert (answer["backtest_plan"]["steps"], answer["backtest_plan"]["spacing_bars"]) == (53, 19)
 
 
 def test_a_start_without_an_end_runs_to_the_newest_bar(monkeypatch):
@@ -125,11 +125,28 @@ def test_a_start_without_an_end_runs_to_the_newest_bar(monkeypatch):
 def test_a_short_history_is_used_as_far_as_it_goes(monkeypatch):
     answer = hourly(monkeypatch, 200).test(methods=["naive"])
     # Fifty bars come before the first test point.
-    assert answer["backtest_plan"]["steps"] == (200 - 50) // 12
+    assert answer["backtest_plan"]["steps"] == (200 - 50) // 13
     assert answer["warnings"] == [
-        "Only 12 test points fit into the available history. More of them would give a clearer result.",
-        "Some forecasts used less history than recommended: 4 of 12 for naive (recommended: 100 bars).",
+        "Only 11 test points fit into the available history. More of them would give a clearer result.",
+        "Some forecasts used less history than recommended: 4 of 11 for naive (recommended: 100 bars).",
     ]
+
+
+def test_the_plan_names_the_hours_at_which_forecasts_start(monkeypatch):
+    # Spreads are widest after the broker's midnight, so a test that always starts then costs more than others.
+    market = hourly(monkeypatch)
+    plan = market.test(methods=["naive"], spacing=24, steps=5)["backtest_plan"]
+    assert (plan["spacing_bars"], plan["starts_at_hours_utc"]) == (24, [0])  # The last forecast starts at 00:00.
+    daily = Market(monkeypatch, D1=bars_from(random_walk(700), step=24 * HOUR)).test(methods=["naive"], steps=5)["backtest_plan"]
+    assert daily["spacing_bars"] == 12 and "starts_at_hours_utc" not in daily
+
+
+def test_each_forecast_has_the_same_history_whatever_the_distance_is(monkeypatch):
+    """The distance is known only after the bars were loaded. What is loaded for a larger one is not used."""
+    answer = hourly(monkeypatch).test(methods=["naive"], steps=3, lookback=100, detail="full")
+    window = answer["analysis_time_window"]
+    assert (window["history_start"], window["first_anchor"]) == (at(1_487 - 2 * 13 - 99), at(1_487 - 2 * 13))
+    assert [row["training_bars_used"] for row in answer["results"]["naive"]["details"]] == [100] * 3
 
 
 @pytest.mark.parametrize("settings, missing", [
@@ -213,7 +230,8 @@ def test_returns_are_compared_with_an_unchanged_price(monkeypatch):
     assert answer["benchmark"]["method"] == "naive"
     assert answer["units"]["avg_rmse"] == "log_return"
     row = answer["results"]["theta"]["details"][0]
-    assert row["actual"] == pytest.approx(np.diff(np.log(random_walk(1_500)))[1_500 - 60 - 1:1_500 - 48 - 1])
+    first = 1_500 - 4 * 13 - 12
+    assert row["actual"] == pytest.approx(np.diff(np.log(random_walk(1_500)))[first - 1:first + 11])
     pooled = np.concatenate([row["actual"] for row in answer["results"]["theta"]["details"]])
     assert answer["benchmark"]["avg_rmse"] == pytest.approx(np.sqrt(np.mean(pooled ** 2)), rel=1e-5)
 
@@ -310,7 +328,7 @@ def test_wanted_test_points(monkeypatch):
     assert answer["backtest_plan"] == {
         "anchor_mode": "explicit", "steps": 3, "horizon_bars": 5, "resolved_anchors": [at(700), at(705), at(1_020)],
         "anchor_resolution": "exact_bar_open", "target_resolution": "forecast_calendar_projection_exact",
-        "chosen_automatically": ["lookback"],
+        "starts_at_hours_utc": [5, 10, 13], "chosen_automatically": ["lookback"],
     }
     assert [row["anchor"] for row in answer["results"]["naive"]["details"]] == [at(700), at(705), at(1_020)]
     assert "warnings" not in answer

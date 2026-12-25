@@ -143,6 +143,6 @@ def test_a_method_without_working_settings_does_not_stop_the_others(monkeypatch)
 
 def test_a_short_history_is_mentioned_as_in_a_backtest(monkeypatch):
     market = hourly(monkeypatch, 400)
-    warnings = tune(methods=["theta", "ses"], search_space=None, n_trials=1, steps=20)["warnings"]
+    warnings = tune(methods=["theta", "ses"], search_space=None, n_trials=1, steps=20, spacing=None)["warnings"]
     assert warnings == market.test(methods=["theta", "ses"], steps=20)["warnings"]
     assert warnings[0].startswith("Some forecasts used less history than recommended: ")
