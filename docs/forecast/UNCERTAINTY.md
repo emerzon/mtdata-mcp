@@ -64,14 +64,18 @@ worse, measured by how narrow a range is and how far prices end outside.
 | You ask for | Prices that ended inside |
 |---|---|
 | 50% | 51% |
-| 80% | 81% |
-| 90% | 91% |
+| 80% | 80% |
+| 90% | 90% |
 | 95% | 95% |
 | 99% | 99% |
 
-These are past prices of 15 markets from M1 to D1, up to 12 bars ahead, with the usual 1,000
-bars of history. With 100 bars, a 90% range held in 88% of the cases, and with 20 bars in
-86%. Below that, there is no range.
+These are past prices of 15 markets from M1 to D1, up to 12 bars ahead. The 90% range also held
+100 bars ahead, in 88 to 91% of the cases, and on weekly and monthly bars in 89 and 90%. With only
+100 bars of history it was 88%, and with 20 bars 86%. Below that, there is no range.
+
+This is about the price at the **close** of a bar. On the way there, the price touches the end of
+the range about twice as often: over 12 bars, 6% of the last closes lay below a 90% range, but the
+price had been there before in 12% of the cases.
 
 > [!CAUTION]
 > The range knows past moves, not the calendar. A central bank decision or company results
@@ -254,6 +258,10 @@ Size a position so that you can afford the far end of the range:
 ```bash
 mtdata-cli forecast_generate EURUSD --horizon 12 --ci-alpha 0.05
 ```
+
+Do not take that chance for the chance of being stopped. A stop at the far end is hit as soon as the
+price touches it, which happens about twice as often as a close beyond it.
+[`forecast_barrier_prob`](../BARRIER_FUNCTIONS.md) tells how often a stop and a target are reached.
 
 ### Comparing Forecast Methods
 

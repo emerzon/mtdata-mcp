@@ -247,7 +247,7 @@ See **[Test a forecast method on past prices](forecast/BACKTESTING.md)** for how
 Replayable analytics use the same time-window contract as point forecasts.
 `forecast_conformal_intervals` and the barrier probability/optimization tools
 accept either `--as-of` or a `--start`/`--end` range. Historical runs use the final eligible candle close as
-their reference and report `analysis_time_window`; they never mix in a live tick.
+their reference and never mix in a live tick. The barrier tools report the period as `analysis_time_window`.
 
 ---
 
