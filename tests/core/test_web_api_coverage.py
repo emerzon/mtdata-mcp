@@ -442,7 +442,7 @@ class TestGetMethods:
                         "requires": [],
                         "category": "statistical",
                         "description": "Theta method",
-                        "supports_ci": True,
+                        "range_for_custom_targets": True,
                         "namespace": "native",
                         "method_id": "native:theta",
                         "aliases": ["theta_method"],
@@ -462,7 +462,7 @@ class TestGetMethods:
                     "requires": [],
                     "category": "statistical",
                     "description": "Theta method",
-                    "supports_ci": True,
+                    "range_for_custom_targets": True,
                     "params": [{"name": "season_length"}],
                 }
             ],

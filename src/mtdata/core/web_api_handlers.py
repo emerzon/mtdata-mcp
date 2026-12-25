@@ -163,7 +163,7 @@ def _compact_forecast_method_definition(method_def: Dict[str, Any]) -> Dict[str,
         "requires",
         "category",
         "description",
-        "supports_ci",
+        "range_for_custom_targets",
         "params",
     ):
         value = method_def.get(key)

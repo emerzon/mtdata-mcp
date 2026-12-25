@@ -282,8 +282,8 @@ def _statsforecast_capabilities() -> List[Dict[str, Any]]:
             selector_mode="class_name",
             source="library_discovery",
             notes=(
-                "Confidence intervals are requested through the StatsForecast adapter; "
-                "individual models may report them unavailable at runtime. "
+                "Prices and returns get their range from recent volatility. For custom targets, "
+                "it comes from the model, and some models have none. "
                 "Use forecast_volatility_estimate for volatility forecasts."
             ),
         )

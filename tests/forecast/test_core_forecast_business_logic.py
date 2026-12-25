@@ -921,7 +921,7 @@ def test_forecast_list_library_models_and_list_methods(monkeypatch):
     assert "categories" not in compact
     assert "params_count" not in compact["methods"][0]
     assert "description" not in compact["methods"][0]
-    assert compact["methods"][0]["supports_ci"] is True
+    assert compact["methods"][0]["range_for_custom_targets"] is True
     assert compact["methods"][0]["supports_training"] is False
     assert "namespace" not in compact["methods"][0]
     assert "method_id" not in compact["methods"][0]
@@ -939,7 +939,7 @@ def test_forecast_list_library_models_and_list_methods(monkeypatch):
     assert compact["profile_hint"] == "Use profile=all to list all registered methods."
     assert "filters" not in compact
     assert "barrier_methods" not in compact
-    assert "note" not in compact
+    assert "Full view" not in compact["note"]
     assert "volatility_methods" not in compact
 
     standard = _unwrap(cf.forecast_list_methods)(detail="standard", profile="quickstart")
@@ -1012,9 +1012,9 @@ def test_forecast_list_library_models_and_list_methods(monkeypatch):
     assert "adapter_method" not in full["methods"][0]
     assert "execution" not in full["methods"][0]
     assert "selector" not in full["methods"][0]
-    assert full["methods"][0]["supports_ci"] is True
+    assert full["methods"][0]["range_for_custom_targets"] is True
     assert full["methods"][0]["supports_training"] is False
-    assert full["methods"][1]["supports_ci"] is False
+    assert full["methods"][1]["range_for_custom_targets"] is False
     assert full["methods"][1]["supports_training"] is False
     assert full["methods"][1]["library"] == "native"
     assert "barrier_methods" not in full
@@ -1095,7 +1095,7 @@ def test_forecast_list_library_models_and_list_methods(monkeypatch):
     ci_only = _unwrap(cf.forecast_list_methods)(supports_ci=True, profile="all")
     assert "filters" not in ci_only
     assert ci_only["methods"]
-    assert all(row.get("supports_ci") is True for row in ci_only["methods"])
+    assert all(row.get("range_for_custom_targets") is True for row in ci_only["methods"])
     trainable_auto = _unwrap(cf.forecast_list_methods)(supports_training=True)
     assert [row["method"] for row in trainable_auto["methods"]] == [
         "sf_autoarima",
@@ -1107,7 +1107,7 @@ def test_forecast_list_library_models_and_list_methods(monkeypatch):
     assert "profile_auto_expanded" not in trainable_auto
     no_ci = _unwrap(cf.forecast_list_methods)(supports_ci=False, show_unavailable=True, profile="all")
     assert "filters" not in no_ci
-    assert all(row.get("supports_ci") is False for row in no_ci["methods"])
+    assert all(row.get("range_for_custom_targets") is False for row in no_ci["methods"])
     with_unavailable = _unwrap(cf.forecast_list_methods)(show_unavailable=True, profile="all")
     assert with_unavailable["unavailable"] == 1
     assert any(row["available"] is False for row in with_unavailable["methods"])
@@ -1214,7 +1214,7 @@ def test_forecast_generate_standard_preserves_requested_volatility_quantity():
     assert out["quantity"] == "volatility"
 
 
-def test_forecast_list_methods_standard_exposes_ci_method(monkeypatch):
+def test_forecast_list_methods_can_show_only_methods_with_a_range_for_custom_targets(monkeypatch):
     monkeypatch.setattr(
         cf,
         "_get_forecast_methods_data",
@@ -1253,19 +1253,11 @@ def test_forecast_list_methods_standard_exposes_ci_method(monkeypatch):
         },
     )
 
-    compact = _unwrap(cf.forecast_list_methods)(supports_ci=True, profile="all")
-    assert all("ci_method" not in row for row in compact["methods"])
-
-    standard = _unwrap(cf.forecast_list_methods)(
-        detail="standard",
-        supports_ci=True,
-        profile="all",
-    )
-    methods = {row["method"]: row for row in standard["methods"]}
-
-    assert set(methods) == {"arima", "mc_gbm"}
-    assert methods["arima"]["ci_method"] == "statsmodels_prediction_interval"
-    assert methods["mc_gbm"]["ci_method"] == "simulation_quantile"
+    for detail in ("compact", "standard", "full"):
+        listed = _unwrap(cf.forecast_list_methods)(detail=detail, supports_ci=True, profile="all")
+        assert {row["method"]: row["range_for_custom_targets"] for row in listed["methods"]} == {"arima": True, "mc_gbm": True}
+        # Otherwise somebody who wants a range avoids the methods that suit prices best.
+        assert listed["note"].startswith("Every forecast of prices or returns has a range.")
 
 
 def test_forecast_list_library_models_defaults_to_compact_page(monkeypatch):
@@ -1511,7 +1503,7 @@ def test_forecast_list_methods_uses_shared_snapshot(monkeypatch):
     full = _unwrap(cf.forecast_list_methods)(detail="full", profile="all")
 
     assert "namespace" not in compact["methods"][0]
-    assert compact["methods"][0]["supports_ci"] is True
+    assert compact["methods"][0]["range_for_custom_targets"] is True
     assert compact["methods"][0]["supports_training"] is True
     assert compact["methods"][0]["supports_historical_exog"] is True
     assert compact["methods"][0]["supports_future_exog"] is True
@@ -1527,7 +1519,7 @@ def test_forecast_list_methods_uses_shared_snapshot(monkeypatch):
     assert full["methods"][0]["execution"]["method"] == "statsforecast"
 
 
-def test_forecast_list_methods_theta_supports_ci_from_interval_resolver(monkeypatch):
+def test_forecast_list_methods_says_what_a_method_declares(monkeypatch):
     monkeypatch.setattr(
         cf,
         "_get_registered_forecast_capabilities",
@@ -1570,13 +1562,8 @@ def test_forecast_list_methods_theta_supports_ci_from_interval_resolver(monkeypa
     by_compact = {row["method"]: row for row in compact["methods"]}
     by_full = {row["method"]: row for row in full["methods"]}
 
-    assert cf._forecast_ci_method({"method": "theta"}) is None
-    assert by_compact["theta"]["supports_ci"] is False
-    assert "ci_method" not in by_compact["theta"]
-    assert by_compact["drift"]["supports_ci"] is False
-    assert by_full["theta"]["supports_ci"] is False
-    assert "ci_method" not in by_full["theta"]
-    assert by_full["drift"]["supports_ci"] is False
+    assert [by_compact[name]["range_for_custom_targets"] for name in ("theta", "drift")] == [False, False]
+    assert [by_full[name]["range_for_custom_targets"] for name in ("theta", "drift")] == [False, False]
 
 
 def test_forecast_generate_full_has_the_range_in_its_rows(monkeypatch):
@@ -1940,8 +1927,6 @@ def test_barrier_method_catalog_matches_request_schema(monkeypatch):
     rows = {row["method"]: row for row in catalog_rows}
     assert rows["auto"]["barrier_kinds"] == ["single_price", "tp_sl"]
     assert rows["closed_form"]["barrier_kinds"] == ["single_price"]
-    # Simulated methods state a standard error instead of an interval.
-    assert not any(row["supports_ci"] for row in catalog_rows)
 
     listed = _unwrap(cf.forecast_list_methods)(
         category="barrier",

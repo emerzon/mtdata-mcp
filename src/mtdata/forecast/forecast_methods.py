@@ -82,9 +82,7 @@ def _enrich_method_definition(
     if isinstance(supports, dict):
         row["supports"] = dict(supports)
         if isinstance(supports.get("ci"), bool):
-            row["supports_ci"] = bool(supports.get("ci"))
-    elif isinstance(row.get("supports_ci"), bool):
-        row["supports_ci"] = bool(row.get("supports_ci"))
+            row["range_for_custom_targets"] = supports["ci"]
     row["display_name"] = str(capability.get("display_name") or method_name)
     row["aliases"] = (
         [str(alias) for alias in aliases if str(alias).strip()]

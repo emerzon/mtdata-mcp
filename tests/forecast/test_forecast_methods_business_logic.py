@@ -103,7 +103,7 @@ def test_forecast_methods_snapshot_enriches_rows_with_capabilities(monkeypatch):
     assert theta["capability_id"] == "native:theta"
     assert theta["display_name"] == "Theta"
     assert theta["aliases"] == ["theta-model"]
-    assert theta["supports_ci"] is True
+    assert theta["range_for_custom_targets"] is True
 
     sf_theta = next(row for row in snapshot["methods"] if row["method"] == "sf_theta")
     assert sf_theta["category"] == "statsforecast"
@@ -155,4 +155,4 @@ def test_get_forecast_methods_payload_reuses_shared_snapshot_rows():
     assert payload["methods"][0]["method"] == "sf_theta"
     assert payload["methods"][0]["namespace"] == "statsforecast"
     assert payload["methods"][0]["method_id"] == "statsforecast:theta"
-    assert payload["methods"][0]["supports_ci"] is True
+    assert payload["methods"][0]["range_for_custom_targets"] is True

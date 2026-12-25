@@ -1485,44 +1485,11 @@ def _compact_forecast_library_model_rows(
     return compact_rows
 
 
-def _forecast_ci_method(item: Dict[str, Any]) -> Optional[str]:
-    explicit = str(item.get("ci_method") or "").strip().lower()
-    if explicit:
-        return explicit
-    method_name = str(item.get("method") or "").strip().lower()
-    category = str(item.get("category") or item.get("namespace") or "").strip().lower()
-    if method_name in {"arima", "sarima"}:
-        return "statsmodels_prediction_interval"
-    if category == "barrier":
-        return None
-    if method_name in {"mc_gbm", "hmm_mc"} or category == "monte_carlo":
-        return "simulation_quantile"
-    if method_name == "analog" or category == "analog":
-        return "analog_quantile"
-    if category in {"statsforecast", "sktime"}:
-        return "provider_prediction_interval"
-    if category == "pretrained":
-        return "probabilistic_model_quantile"
-    return None
-
-
-def _declared_supports_ci(item: Dict[str, Any]) -> Optional[bool]:
+def _range_for_custom_targets(item: Dict[str, Any]) -> Optional[bool]:
+    """Whether a method can give a range to other targets than prices and returns. None for tools that have no such targets."""
     supports = item.get("supports")
-    if isinstance(supports, dict) and isinstance(supports.get("ci"), bool):
-        return bool(supports.get("ci"))
-    if isinstance(item.get("supports_ci"), bool):
-        return bool(item.get("supports_ci"))
-    return None
-
-
-def _catalog_supports_ci(item: Dict[str, Any]) -> Optional[bool]:
-    """Catalog CI flag: declared generate support wins over interval heuristics."""
-    declared = _declared_supports_ci(item)
-    if declared is False:
-        return False
-    if _forecast_ci_method(item) is not None:
-        return True
-    return declared
+    declared = supports.get("ci") if isinstance(supports, dict) else None
+    return declared if isinstance(declared, bool) else None
 
 
 def _catalog_unavailable_reason(item: Dict[str, Any]) -> Optional[str]:
@@ -1550,13 +1517,8 @@ def _forecast_list_full_row(
     desc = str(item.get("description") or "").strip()
     if desc and desc.lower() != method_name.lower():
         row["description"] = desc.splitlines()[0].strip()
-    supports_ci = _catalog_supports_ci(item)
-    if supports_ci is not None:
-        row["supports_ci"] = bool(supports_ci)
-    if row.get("supports_ci") is True:
-        ci_method = _forecast_ci_method(item)
-        if ci_method:
-            row["ci_method"] = ci_method
+    if (has_range := _range_for_custom_targets(item)) is not None:
+        row["range_for_custom_targets"] = has_range
     if isinstance(item.get("supports_training"), bool):
         row["supports_training"] = bool(item.get("supports_training"))
     for capability_key in (
@@ -1639,6 +1601,12 @@ def _auxiliary_method_catalog_rows() -> List[Dict[str, Any]]:
     except Exception:
         pass
     return rows
+
+
+_RANGE_NOTE = (
+    "Every forecast of prices or returns has a range. range_for_custom_targets says which methods also give one to "
+    "other targets, such as volume."
+)
 
 
 def _forecast_list_methods_impl(  # noqa: C901
@@ -1774,9 +1742,6 @@ def _forecast_list_methods_impl(  # noqa: C901
                 )
             }
 
-        def _item_supports_ci(item: Dict[str, Any]) -> Optional[bool]:
-            return _catalog_supports_ci(item)
-
         def _item_supports_training(item: Dict[str, Any]) -> Optional[bool]:
             if isinstance(item.get("supports_training"), bool):
                 return bool(item.get("supports_training"))
@@ -1816,7 +1781,7 @@ def _forecast_list_methods_impl(  # noqa: C901
                 return False
             if category_filter_value and _item_category(item) != category_filter_value:
                 return False
-            if supports_ci is not None and _item_supports_ci(item) is not bool(supports_ci):
+            if supports_ci is not None and _range_for_custom_targets(item) is not bool(supports_ci):
                 return False
             if (
                 supports_training is not None
@@ -1924,7 +1889,7 @@ def _forecast_list_methods_impl(  # noqa: C901
                 out_full["profile_note"] = (
                     "quickstart/core shows native methods with no optional package dependency; use profile=all for the full catalog."
                 )
-            out_full["note"] = (
+            out_full["note"] = f"{_RANGE_NOTE} " + (
                 "Full view expands selected forecast, volatility, and barrier "
                 "methods with trader-facing metadata and structured params; use "
                 "search_term, library, or limit to narrow large catalogs. "
@@ -1955,13 +1920,8 @@ def _forecast_list_methods_impl(  # noqa: C901
                 namespace = item.get("namespace")
                 if isinstance(namespace, str) and namespace.strip():
                     row["namespace"] = namespace
-            method_supports_ci = _catalog_supports_ci(item)
-            if method_supports_ci is not None:
-                row["supports_ci"] = bool(method_supports_ci)
-            if detail_value == "standard" and row.get("supports_ci") is True:
-                ci_method = _forecast_ci_method(item)
-                if ci_method:
-                    row["ci_method"] = ci_method
+            if (has_range := _range_for_custom_targets(item)) is not None:
+                row["range_for_custom_targets"] = has_range
             if isinstance(item.get("supports_training"), bool):
                 row["supports_training"] = bool(item.get("supports_training"))
             for capability_key in (
@@ -2006,6 +1966,7 @@ def _forecast_list_methods_impl(  # noqa: C901
             "filtered_total": len(eligible_methods),
             "available": available_count,
             "unavailable": unavailable_count,
+            "note": _RANGE_NOTE,
             "methods": selected_methods,
             "count": len(selected_methods),
             "row_key": "methods",

@@ -45,7 +45,7 @@ def test_library_capabilities_use_standardized_schema_for_dynamic_models(monkeyp
     assert stats_caps[0]["supports"]["ci"] is True
     assert stats_caps[0]["supports"]["volatility"] is False
     assert "forecast_volatility_estimate" in stats_caps[0]["notes"]
-    assert "unavailable at runtime" in stats_caps[0]["notes"]
+    assert "get their range from recent volatility" in stats_caps[0]["notes"]
 
     sktime_caps = caps.get_library_capabilities(
         "sktime",

@@ -1,4 +1,4 @@
-"""Catalog supports_ci must match generate interval emission."""
+"""The list of methods says the truth about ranges for custom targets."""
 
 from __future__ import annotations
 
@@ -9,14 +9,16 @@ from mtdata.forecast.methods.analog import AnalogMethod
 from mtdata.forecast.methods.classical import ThetaMethod
 
 
-def test_catalog_supports_ci_follows_declared_generate_behavior():
-    theta_item = {"method": "theta", "supports": {"ci": False}}
-    analog_item = {"method": "analog", "supports": {"ci": True}}
-
-    assert cf._catalog_supports_ci(theta_item) is False
-    assert cf._forecast_ci_method(theta_item) is None
-    assert cf._catalog_supports_ci(analog_item) is True
-    assert cf._forecast_ci_method(analog_item) == "analog_quantile"
+def test_the_list_follows_what_a_method_declares():
+    listed = {
+        (row["method"], row.get("tool")): row.get("range_for_custom_targets")
+        for row in cf._forecast_list_methods_impl(detail="full", search="a", limit=200)["methods"]
+    }
+    assert (listed["theta", None], listed["analog", None]) == (False, True)
+    # The volatility tool has methods of the same names, which have neither custom targets nor ranges.
+    assert listed["arima", None] is True
+    assert listed["arima", "forecast_volatility_estimate"] is None
+    assert listed["mc_gbm", "forecast_barrier_prob"] is None
 
 
 def test_theta_forecast_does_not_emit_interval_arrays():

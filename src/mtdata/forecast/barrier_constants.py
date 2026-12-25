@@ -141,6 +141,5 @@ def barrier_method_catalog_rows() -> list[dict[str, Any]]:
             "namespace": "barrier",
             "category": "barrier",
             "barrier_kinds": barrier_kinds,
-            "supports_ci": False,
         })
     return rows

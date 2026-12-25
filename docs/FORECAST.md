@@ -266,7 +266,8 @@ unit; unattributed input volume remains explicitly unspecified. Custom targets
 do not carry a price-currency label.
 
 Custom targets come without a range unless you ask for one with `--ci-alpha`. The method then
-has to estimate it, and `forecast_list_methods --supports-ci true` shows which ones can.
+has to estimate it. `range_for_custom_targets` in the answer of `forecast_list_methods` says which
+ones can, and `--supports-ci true` lists only those.
 
 ### Technical Indicators
 
