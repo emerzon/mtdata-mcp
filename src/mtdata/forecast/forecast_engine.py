@@ -389,14 +389,9 @@ def _target_after_warmup(series: pd.Series, *, custom_target: Optional[str] = No
     if not present.size:
         raise ValueError(f"Not enough valid data points in column '{series.name}'")
     tail = series.iloc[present[0]:]
-    if tail.dtype.kind in "iuf":
-        values = tail.to_numpy(dtype=float)
-        if np.isfinite(values).all():
-            return tail
-    else:
-        values = finite_forecast_array(tail, (len(tail),))
-        if values is not None:
-            return pd.Series(values, index=tail.index, name=tail.name)
+    values = finite_forecast_array(tail, (len(tail),))
+    if values is not None:
+        return pd.Series(values, index=tail.index, name=tail.name)
     if custom_target:
         raise ValueError(f"Target '{custom_target}' has missing or nonfinite observations after warmup.")
     raise ValueError("Forecast target must be finite and continuous through the latest bar.")

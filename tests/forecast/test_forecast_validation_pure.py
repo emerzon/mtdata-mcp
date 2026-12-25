@@ -1,5 +1,9 @@
 """Tests for src/mtdata/forecast/forecast_validation.py"""
 
+import numpy as np
+import pandas as pd
+import pytest
+
 import mtdata.forecast.forecast_validation as fv
 
 
@@ -43,3 +47,21 @@ class TestSuggestForecastMethods:
         valid = ['theta', 'drift', 'seasonal_naive', 'analog']
         assert 'drift' in fv.suggest_forecast_methods('drft', valid)
         assert 'analog' in fv.suggest_forecast_methods('analg', valid)
+
+
+@pytest.mark.parametrize("values", [
+    np.array([1.5, 2.0]), np.array([1, 2]), pd.Series([1.5, 2.0]), pd.Series([1, 2], dtype="Int64"), [1.5, 2], np.array([1, 2.5], dtype=object),
+])
+def test_numbers_are_read_from_any_kind_of_column(values):
+    read = fv.finite_forecast_array(values, (2,))
+    assert read.dtype == float
+    assert read.tolist() == [float(value) for value in values]
+
+
+@pytest.mark.parametrize("values", [
+    np.array([1.0, np.nan]), np.array([1.0, np.inf]), pd.Series([1, None], dtype="Int64"), np.ma.array([1.0, 2.0], mask=[False, True]),
+    np.array([True, False]), pd.Series([True, False]), [1.0, True], np.array([1.0, True], dtype=object), pd.Series(["a", "b"]),
+    np.ones(3), np.ones((2, 1)), pd.to_datetime(pd.Series([1, 2])), None,
+])
+def test_flags_gaps_and_wrong_shapes_are_no_numbers(values):
+    assert fv.finite_forecast_array(values, (2,)) is None

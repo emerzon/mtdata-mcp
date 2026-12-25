@@ -144,10 +144,15 @@ def finite_forecast_array(values: Any, shape: tuple[int, ...]) -> Optional[np.nd
             isinstance(values, (list, tuple)) and any(np.ma.is_masked(row) for row in values)
         ):
             return None
-        raw = np.asarray(values, dtype=object)
-        if raw.shape != shape:
-            return None
-        path = np.fromiter((finite_real(value) for value in raw.flat), dtype=float).reshape(shape)
+        if getattr(getattr(values, "dtype", None), "kind", "O") in "iuf":
+            path = np.asarray(values, dtype=float)  # A column of numbers holds no flags, and can be long.
+            if path.shape != shape:
+                return None
+        else:
+            raw = np.asarray(values, dtype=object)
+            if raw.shape != shape:
+                return None
+            path = np.fromiter((finite_real(value) for value in raw.flat), dtype=float).reshape(shape)
     except (ValueError, TypeError, OverflowError):
         return None
     return path if np.isfinite(path).all() else None
