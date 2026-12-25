@@ -1,25 +1,27 @@
 """Configuration settings for MetaTrader5 MCP Server."""
 
 import logging
-import math
 import os
-import re
 import struct
 import threading
 import warnings
 from datetime import datetime, timezone
-from difflib import get_close_matches
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from ..utils.coercion import UNPARSED_BOOL, parse_bool_like
+from ..shared.trade_limits import (
+    TRADE_SETTING,
+    TRADE_SETTINGS,
+    TradeLimits,
+    describe_unknown_setting,
+    read_trade_limits,
+)
 from .env import (
     find_env_file,
     get_bool_env,
-    get_csv_env,
     get_float_env,
     get_int_env,
 )
@@ -209,26 +211,6 @@ def _env_optional_int(name: str) -> Optional[int]:
         return None
 
 
-def _env_optional_float(name: str) -> Optional[float]:
-    raw = os.getenv(name)
-    if raw is None:
-        return None
-    text = str(raw).strip()
-    if not text:
-        return None
-    try:
-        value = float(text)
-    except (TypeError, ValueError):
-        raise ValueError(
-            f"Invalid {name}={raw!r}; expected a number such as 0.5."
-        ) from None
-    if not math.isfinite(value):
-        raise ValueError(f"Invalid {name}={raw!r}; value must be finite.")
-    if value < 0:
-        raise ValueError(f"Invalid {name}={raw!r}; a limit cannot be negative.")
-    return value
-
-
 def _env_strict_optional_int(name: str) -> Optional[int]:
     raw = os.getenv(name)
     if raw is None:
@@ -257,291 +239,43 @@ def _env_offset_minutes() -> int:
     return minutes
 
 
-def _env_strict_bool(name: str, *, default: bool) -> bool:
-    raw = os.getenv(name)
-    if raw is None or not raw.strip():
-        return bool(default)
-    parsed = parse_bool_like(raw)
-    if parsed is not UNPARSED_BOOL:
-        return bool(parsed)
-    raise ValueError(
-        f"Invalid boolean {name}={raw!r}. "
-        "Accepted values are: 0, 1, false, n, no, off, on, true, y, yes."
-    )
-
-
-def _env_symbol_float_map(name: str) -> dict[str, float]:
-    raw = os.getenv(name)
-    if raw is None:
-        return {}
-    mapping: dict[str, float] = {}
-    for item in str(raw).split(","):
-        token = item.strip()
-        if not token:
-            continue
-        separator = ":" if ":" in token else "=" if "=" in token else None
-        if separator is None:
-            raise ValueError(
-                f"Invalid {name} entry {token!r}; expected SYMBOL:VALUE or SYMBOL=VALUE."
-            )
-        symbol_part, value_part = token.split(separator, 1)
-        symbol = symbol_part.strip().upper()
-        if not symbol:
-            raise ValueError(f"Invalid {name} entry {token!r}; symbol is blank.")
-        try:
-            value = float(value_part.strip())
-        except (TypeError, ValueError):
-            raise ValueError(
-                f"Invalid {name} entry {token!r}; volume cap must be numeric."
-            ) from None
-        if not math.isfinite(value) or value <= 0:
-            raise ValueError(
-                f"Invalid {name} entry {token!r}; volume cap must be finite and positive."
-            )
-        mapping[symbol] = float(value)
-    return mapping
-
-
-_TRADE_SETTINGS = frozenset({"MTDATA_TRADING_ENABLED"} | {f"MTDATA_TRADE_{name}" for name in (
-    "GUARDRAILS_ENABLED", "GUARDRAILS_IGNORE_ON_DEMO", "ALLOWED_SYMBOLS", "BLOCKED_SYMBOLS", "MAX_VOLUME",
-    "MAX_VOLUME_BY_SYMBOL", "SAFETY_MAX_VOLUME", "SAFETY_REQUIRE_STOP_LOSS", "SAFETY_MAX_DEVIATION", "SAFETY_REDUCE_ONLY",
-    "MIN_MARGIN_LEVEL_PCT", "MAX_FLOATING_LOSS", "MAX_TOTAL_EXPOSURE_LOTS", "MAX_RISK_PCT_OF_EQUITY",
-    "MAX_RISK_PCT_OF_BALANCE", "MAX_RISK_PCT_OF_FREE_MARGIN", "IDEMPOTENCY_DB", "IDEMPOTENCY_TTL_SECONDS",
-)})
-_TRADE_SETTING = re.compile(r"MTDATA_TRAD(?:E|ING)_\w+")
-
-
-def _describe_unknown_setting(name: str) -> str:
-    """Point out a name that is most likely a limit with a typing error."""
-    prefix = "MTDATA_TRADE_"
-    similar = get_close_matches(name.removeprefix(prefix), [known.removeprefix(prefix) for known in _TRADE_SETTINGS], 1)
-    known = similar and next(known for known in _TRADE_SETTINGS if known.removeprefix(prefix) == similar[0])
-    return f"{name} is no setting of mtdata, so it limits nothing. " + (
-        f"Did you mean {known}?" if known else "docs/ENV_VARS.md lists the limits."
-    )
-
-
 def _broken_trade_lines(path: Path) -> dict[str, str]:
     """Lines of a settings file that name a trade setting, but cannot be read, such as MTDATA_TRADE_MAX_VOLUME 0.5."""
     from dotenv.parser import parse_stream
 
     with path.open(encoding="utf-8") as stream:
         broken = [line.original.string.strip() for line in parse_stream(stream) if line.error]
-    return {found[0]: text for text in broken if not text.startswith("#") and (found := _TRADE_SETTING.search(text))}
+    return {found[0]: text for text in broken if not text.startswith("#") and (found := TRADE_SETTING.search(text))}
 
 
-class _GuardrailSection:
-    def model_dump(self) -> dict[str, object]:
-        # Exclude private runtime fields (locks, version counters) that are not
-        # part of the serializable policy surface and cannot be deep-copied.
-        return {
-            key: value
-            for key, value in self.__dict__.items()
-            if not str(key).startswith("_")
-        }
+class TradeGuardrailsRuntimeConfig:
+    """The trade limits in use, with the attributes of TradeLimits. A reload replaces all of them at once."""
 
-    def has_configured_values(self) -> bool:
-        for value in self.model_dump().values():
-            if isinstance(value, bool):
-                if value:
-                    return True
-                continue
-            if isinstance(value, (dict, list)):
-                if value:
-                    return True
-                continue
-            if value is not None:
-                return True
-        return False
-
-
-class TradeSafetyPolicyConfig(_GuardrailSection):
-    def __init__(self) -> None:
-        self.max_volume: Optional[float] = None
-        self.require_stop_loss = False
-        self.max_deviation: Optional[int] = None
-        self.reduce_only = False
-
-
-class AccountRiskLimitsConfig(_GuardrailSection):
-    def __init__(self) -> None:
-        self.min_margin_level_pct: Optional[float] = None
-        self.max_floating_loss: Optional[float] = None
-        self.max_total_exposure_lots: Optional[float] = None
-
-
-class WalletRiskLimitsConfig(_GuardrailSection):
-    def __init__(self) -> None:
-        self.max_risk_pct_of_equity: Optional[float] = None
-        self.max_risk_pct_of_balance: Optional[float] = None
-        self.max_risk_pct_of_free_margin: Optional[float] = None
-
-
-class _TradeGuardrailPolicy(_GuardrailSection):
-    """One complete guardrail policy generation."""
+    __slots__ = ("_limits",)
 
     def __init__(self) -> None:
-        self.enabled = False
-        self.ignore_on_demo = False
-        self.trading_enabled = True
-        self.problem: Optional[str] = None  # Why trading is blocked, if a setting could not be read.
-        self.unknown_settings: list[str] = []  # What to say about names that mtdata does not know.
-        self.allowed_symbols: list[str] = []
-        self.blocked_symbols: list[str] = []
-        self.max_volume: Optional[float] = None
-        self.max_volume_by_symbol: dict[str, float] = {}
-        self.safety_policy = TradeSafetyPolicyConfig()
-        self.account_risk_limits = AccountRiskLimitsConfig()
-        self.wallet_risk_limits = WalletRiskLimitsConfig()
-
-    def is_enabled(self) -> bool:
-        """Whether anything is limited. The switch alone, ``enabled``, limits nothing."""
-        return bool(
-            not self.trading_enabled
-            or self.allowed_symbols
-            or self.blocked_symbols
-            or self.max_volume is not None
-            or self.max_volume_by_symbol
-            or self.safety_policy.has_configured_values()
-            or self.account_risk_limits.has_configured_values()
-            or self.wallet_risk_limits.has_configured_values()
-        )
-
-
-class TradeGuardrailsRuntimeConfig(_GuardrailSection):
-    """Atomically replaceable env-backed trade guardrail configuration."""
-
-    _POLICY_FIELDS = frozenset(
-        {
-            "enabled",
-            "ignore_on_demo",
-            "trading_enabled",
-            "problem",
-            "unknown_settings",
-            "allowed_symbols",
-            "blocked_symbols",
-            "max_volume",
-            "max_volume_by_symbol",
-            "safety_policy",
-            "account_risk_limits",
-            "wallet_risk_limits",
-        }
-    )
-
-    def __init__(self) -> None:
-        object.__setattr__(self, "_reload_lock", threading.Lock())
-        object.__setattr__(self, "_policy_version", 0)
-        object.__setattr__(self, "_policy", _TradeGuardrailPolicy())
+        self._limits = TradeLimits.model_construct()
         try:
             self.reload_from_env()
         except ValueError as exc:
             self.activate_fail_closed(str(exc))
 
-    def __getattr__(self, name: str) -> object:
-        if name in self._POLICY_FIELDS:
-            return getattr(self._policy, name)
-        raise AttributeError(name)
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return getattr(self._limits, name)
 
-    def __setattr__(self, name: str, value: object) -> None:
-        if name in self._POLICY_FIELDS and "_policy" in self.__dict__:
-            setattr(self._policy, name, value)
-            return
-        object.__setattr__(self, name, value)
-
-    def snapshot(self) -> _TradeGuardrailPolicy:
-        """Return one stable policy generation for an evaluation."""
-        return self._policy
-
-    def model_dump(self) -> dict[str, object]:
-        return self.snapshot().model_dump()
-
-    def is_enabled(self) -> bool:
-        return self.snapshot().is_enabled()
-
-    @staticmethod
-    def _policy_from_env() -> _TradeGuardrailPolicy:
-        policy = _TradeGuardrailPolicy()
-        policy.unknown_settings = [
-            _describe_unknown_setting(name) for name in sorted(os.environ)
-            if _TRADE_SETTING.fullmatch(name) and name not in _TRADE_SETTINGS
-        ]
-        policy.enabled = _env_strict_bool(
-            "MTDATA_TRADE_GUARDRAILS_ENABLED", default=False
-        )
-        policy.ignore_on_demo = _env_strict_bool(
-            "MTDATA_TRADE_GUARDRAILS_IGNORE_ON_DEMO",
-            default=False,
-        )
-        policy.trading_enabled = _env_strict_bool(
-            "MTDATA_TRADING_ENABLED", default=True
-        )
-        if os.getenv("MTDATA_TRADING_ENABLED", "1").strip() == "":
-            raise ValueError("MTDATA_TRADING_ENABLED is blank. Set 1 to allow orders or 0 to block them, or remove it.")
-        policy.allowed_symbols = [
-            symbol.upper() for symbol in get_csv_env("MTDATA_TRADE_ALLOWED_SYMBOLS")
-        ]
-        policy.blocked_symbols = [
-            symbol.upper() for symbol in get_csv_env("MTDATA_TRADE_BLOCKED_SYMBOLS")
-        ]
-        policy.max_volume = _env_optional_float("MTDATA_TRADE_MAX_VOLUME")
-        policy.max_volume_by_symbol = _env_symbol_float_map(
-            "MTDATA_TRADE_MAX_VOLUME_BY_SYMBOL"
-        )
-
-        policy.safety_policy.max_volume = _env_optional_float(
-            "MTDATA_TRADE_SAFETY_MAX_VOLUME"
-        )
-        policy.safety_policy.require_stop_loss = _env_strict_bool(
-            "MTDATA_TRADE_SAFETY_REQUIRE_STOP_LOSS",
-            default=False,
-        )
-        policy.safety_policy.max_deviation = _env_strict_optional_int(
-            "MTDATA_TRADE_SAFETY_MAX_DEVIATION"
-        )
-        if (policy.safety_policy.max_deviation or 0) < 0:
-            raise ValueError("Invalid MTDATA_TRADE_SAFETY_MAX_DEVIATION; a limit cannot be negative.")
-        policy.safety_policy.reduce_only = _env_strict_bool(
-            "MTDATA_TRADE_SAFETY_REDUCE_ONLY",
-            default=False,
-        )
-
-        policy.account_risk_limits.min_margin_level_pct = _env_optional_float(
-            "MTDATA_TRADE_MIN_MARGIN_LEVEL_PCT"
-        )
-        policy.account_risk_limits.max_floating_loss = _env_optional_float(
-            "MTDATA_TRADE_MAX_FLOATING_LOSS"
-        )
-        policy.account_risk_limits.max_total_exposure_lots = _env_optional_float(
-            "MTDATA_TRADE_MAX_TOTAL_EXPOSURE_LOTS"
-        )
-
-        policy.wallet_risk_limits.max_risk_pct_of_equity = _env_optional_float(
-            "MTDATA_TRADE_MAX_RISK_PCT_OF_EQUITY"
-        )
-        policy.wallet_risk_limits.max_risk_pct_of_balance = _env_optional_float(
-            "MTDATA_TRADE_MAX_RISK_PCT_OF_BALANCE"
-        )
-        policy.wallet_risk_limits.max_risk_pct_of_free_margin = _env_optional_float(
-            "MTDATA_TRADE_MAX_RISK_PCT_OF_FREE_MARGIN"
-        )
-        return policy
+    def snapshot(self) -> TradeLimits:
+        """The limits of this moment, which a reload does not change."""
+        return self._limits
 
     def reload_from_env(self) -> None:
-        candidate = self._policy_from_env()
-        with self._reload_lock:
-            object.__setattr__(self, "_policy", candidate)
-            self._policy_version += 1
+        self._limits = read_trade_limits()
 
     def activate_fail_closed(self, problem: str) -> None:
         """Block all orders, because a limit that cannot be read must not be taken for no limit."""
         _LOGGER.error("Orders are blocked. %s", problem)
-        candidate = _TradeGuardrailPolicy()
-        candidate.enabled = True
-        candidate.trading_enabled = False
-        candidate.problem = problem
-        with self._reload_lock:
-            object.__setattr__(self, "_policy", candidate)
-            self._policy_version += 1
+        self._limits = TradeLimits.model_construct(trading_enabled=False, problem=problem)
 
 
 def load_environment(*, force: bool = False) -> bool:
@@ -590,10 +324,10 @@ def load_environment(*, force: bool = False) -> bool:
             except Exception as exc:
                 guardrails_obj.activate_fail_closed(str(exc))
             for name, line in broken.items():
-                if name in _TRADE_SETTINGS:
+                if name in TRADE_SETTINGS:
                     guardrails_obj.activate_fail_closed(f"The line {line!r} in {env_path} cannot be read. Write {name}=VALUE.")
                 else:
-                    guardrails_obj.unknown_settings.append(_describe_unknown_setting(name))
+                    guardrails_obj.unknown_settings.append(describe_unknown_setting(name))
             for text in guardrails_obj.unknown_settings:
                 _LOGGER.warning(text)
         options_obj = globals().get("options_data_config")

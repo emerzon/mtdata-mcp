@@ -17,6 +17,8 @@ dependencies = [
     # session (CVE-2026-59951).
     "mcp>=1.30.0,<2",
     "python-dotenv>=1.2.3",
+    # Reads the limits for orders.
+    "pydantic-settings>=2.15",
     # Before 1.5, it does not know quarters such as "Q3 2026", and keeps the settings of every text that it reads.
     "dateparser>=1.5.1",
     "tzlocal>=5.4.4",

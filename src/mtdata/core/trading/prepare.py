@@ -491,7 +491,7 @@ def _allowed_slippage(plan: OrderPlan, deviation: Optional[int], quote: Dict[str
     spread = (quote["ask"] - quote["bid"]) / point if quote and point > 0 else 0.0
     allowed = max(_LEAST_DEVIATION, math.ceil(2 * spread - 1e-6))
     config = _guardrail_snapshot(trade_guardrails_config)
-    most = config.safety_policy.max_deviation if config.is_enabled() else None
+    most = config.safety_max_deviation
     return allowed if most is None else min(allowed, int(most))
 
 
@@ -747,7 +747,7 @@ def _check_guardrails(
         pending=plan.pending, margin_level_after=plan.margin_level_after, gateway=mt5,
     )
     waiting = waiting_volume(orders, symbol=plan.symbol, side=plan.side)
-    if plan.reduces and config.safety_policy.reduce_only and waiting > plan.volume_after() + 1e-9:
+    if plan.reduces and config.safety_reduce_only and waiting > plan.volume_after() + 1e-9:
         plan.warn("waiting_orders_exceed_position", (
             f"Orders for {waiting:g} lots still wait to reduce this position, which then has {plan.volume_after():g} lots. "
             "Filled together, they would open a new one. Cancel what is too much with trade_close --target pending."

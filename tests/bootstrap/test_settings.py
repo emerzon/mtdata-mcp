@@ -147,7 +147,7 @@ def test_a_blank_process_variable_does_not_hide_the_settings_file(env_file, monk
         monkeypatch.setenv(name, "")
     env_file("\n".join(f"{name}={value}" for name, value in values.items()))
 
-    assert (trade_guardrails_config.enabled, trade_guardrails_config.max_volume) == (True, 0.5)
+    assert (trade_guardrails_config.guardrails_enabled, trade_guardrails_config.max_volume) == (True, 0.5)
     assert mt5_config.credential_state() == "complete"
 
 
@@ -178,7 +178,10 @@ def test_an_installed_program_finds_the_settings_file(tmp_path):
     """It searched from its own folder only, so an installed package ran without its trade limits."""
     program, project = tmp_path / "program", tmp_path / "project"
     project.mkdir()
-    for name in ("__init__", "bootstrap/__init__", "bootstrap/env", "bootstrap/settings", "utils/__init__", "utils/coercion"):
+    for name in (
+        "__init__", "bootstrap/__init__", "bootstrap/env", "bootstrap/settings", "shared/__init__", "shared/trade_limits",
+        "utils/__init__", "utils/coercion",
+    ):
         copy = program / "mtdata" / f"{name}.py"
         copy.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(Path(settings.__file__).parents[1] / f"{name}.py", copy)

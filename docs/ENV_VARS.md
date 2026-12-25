@@ -283,7 +283,7 @@ Notes:
 - Wallet-risk guardrails reserve risk from open positions, existing pending
   orders, and the candidate order. They fail closed when any of those records
   lacks a quantifiable stop-loss or valid broker tick metadata.
-- Leave any variable unset to disable only that rule.
+- Leave any variable unset to disable only that rule. A limit of `0` allows nothing.
 - [Orders on accounts with one position per symbol](TRADING_SAFETY.md#account-guardrails): what only reduces a position passes the limits on the risk of the account.
 - `trade_modify` guardrails apply only to pending-order changes and position SL changes that increase risk; `trade_close` minds no limit. Risk-increasing modifications still apply symbol allowlist, blocklist, and per-symbol volume-map rules.
 

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import copy
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -9,7 +8,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from mtdata.bootstrap.settings import trade_guardrails_config
 from mtdata.core.trading.execution import (
     _evaluate_position_modify_guardrails,
     _modify_pending_order,
@@ -24,14 +22,6 @@ from mtdata.core.trading.orders import (
     _place_pending_order,
 )
 from mtdata.core.trading.prepare import OrderPlan
-
-
-@pytest.fixture
-def restore_trade_guardrails():
-    snapshot = copy.deepcopy(trade_guardrails_config.model_dump())
-    yield
-    for name, value in snapshot.items():
-        setattr(trade_guardrails_config, name, value)
 
 
 @pytest.fixture
@@ -123,12 +113,8 @@ def patch_gateway(mock_mt5):
         yield mock_mt5
 
 
-def test_modify_pending_order_blocks_risk_increase(
-    restore_trade_guardrails,
-    patch_gateway,
-):
-    trade_guardrails_config.enabled = True
-    trade_guardrails_config.wallet_risk_limits.max_risk_pct_of_equity = 5.0
+def test_modify_pending_order_blocks_risk_increase(limits, patch_gateway):
+    limits(MAX_RISK_PCT_OF_EQUITY="5.0")
 
     result = _modify_pending_order(ticket=100, price=1.1000, stop_loss=1.0940)
 
@@ -136,12 +122,8 @@ def test_modify_pending_order_blocks_risk_increase(
     assert result["guardrail_rule"] == "wallet_risk"
 
 
-def test_modify_pending_order_blocks_failed_position_snapshot(
-    restore_trade_guardrails,
-    patch_gateway,
-):
-    trade_guardrails_config.enabled = True
-    trade_guardrails_config.wallet_risk_limits.max_risk_pct_of_equity = 5.0
+def test_modify_pending_order_blocks_failed_position_snapshot(limits, patch_gateway):
+    limits(MAX_RISK_PCT_OF_EQUITY="5.0")
     patch_gateway.positions_get = lambda *args, **kwargs: None
 
     result = _modify_pending_order(ticket=100, price=1.1000, stop_loss=1.0940)
@@ -171,12 +153,8 @@ def test_market_order_decision_is_serialized_across_threads():
         assert entered_decision.is_set()
 
 
-def test_modify_pending_order_blocks_blocked_symbol(
-    restore_trade_guardrails,
-    patch_gateway,
-):
-    trade_guardrails_config.enabled = True
-    trade_guardrails_config.blocked_symbols = ["EURUSD"]
+def test_modify_pending_order_blocks_blocked_symbol(limits, patch_gateway):
+    limits(BLOCKED_SYMBOLS="EURUSD")
 
     result = _modify_pending_order(ticket=100, price=1.1000, stop_loss=1.0940)
 
@@ -185,12 +163,8 @@ def test_modify_pending_order_blocks_blocked_symbol(
     assert "blocked" in result["violations"][0].lower()
 
 
-def test_modify_pending_order_blocks_symbol_not_in_allowlist(
-    restore_trade_guardrails,
-    patch_gateway,
-):
-    trade_guardrails_config.enabled = True
-    trade_guardrails_config.allowed_symbols = ["GBPUSD"]
+def test_modify_pending_order_blocks_symbol_not_in_allowlist(limits, patch_gateway):
+    limits(ALLOWED_SYMBOLS="GBPUSD")
 
     result = _modify_pending_order(ticket=100, price=1.1000, stop_loss=1.0940)
 
@@ -199,12 +173,8 @@ def test_modify_pending_order_blocks_symbol_not_in_allowlist(
     assert result["guardrail_rule"] == "symbol_policy"
 
 
-def test_modify_pending_order_blocks_naked_price_change_on_blocked_symbol(
-    restore_trade_guardrails,
-    patch_gateway,
-):
-    trade_guardrails_config.enabled = True
-    trade_guardrails_config.blocked_symbols = ["EURUSD"]
+def test_modify_pending_order_blocks_naked_price_change_on_blocked_symbol(limits, patch_gateway):
+    limits(BLOCKED_SYMBOLS="EURUSD")
     order = patch_gateway.orders_get()[0]
     order.sl = 0.0
     patch_gateway.orders_get = lambda *args, **kwargs: [order]
@@ -216,12 +186,9 @@ def test_modify_pending_order_blocks_naked_price_change_on_blocked_symbol(
     assert "blocked" in result["violations"][0].lower()
 
 
-def test_modify_pending_order_blocks_naked_price_change_when_trading_disabled(
-    restore_trade_guardrails,
-    patch_gateway,
-):
-    trade_guardrails_config.enabled = True
-    trade_guardrails_config.trading_enabled = False
+def test_modify_pending_order_blocks_naked_price_change_when_trading_disabled(monkeypatch, limits, patch_gateway):
+    monkeypatch.setenv("MTDATA_TRADING_ENABLED", "0")
+    limits()
     order = patch_gateway.orders_get()[0]
     order.sl = 0.0
     patch_gateway.orders_get = lambda *args, **kwargs: [order]
@@ -232,12 +199,8 @@ def test_modify_pending_order_blocks_naked_price_change_when_trading_disabled(
     assert result["guardrail_rule"] == "trading_disabled"
 
 
-def test_modify_pending_order_allows_tighter_stop_on_blocked_symbol(
-    restore_trade_guardrails,
-    patch_gateway,
-):
-    trade_guardrails_config.enabled = True
-    trade_guardrails_config.blocked_symbols = ["EURUSD"]
+def test_modify_pending_order_allows_tighter_stop_on_blocked_symbol(limits, patch_gateway):
+    limits(BLOCKED_SYMBOLS="EURUSD")
 
     result = _modify_pending_order(ticket=100, price=1.1000, stop_loss=1.0995)
 
@@ -245,12 +208,8 @@ def test_modify_pending_order_allows_tighter_stop_on_blocked_symbol(
     assert result["ticket"] == 100
 
 
-def test_modify_position_blocks_blocked_symbol(
-    restore_trade_guardrails,
-    patch_gateway,
-):
-    trade_guardrails_config.enabled = True
-    trade_guardrails_config.blocked_symbols = ["EURUSD"]
+def test_modify_position_blocks_blocked_symbol(limits, patch_gateway):
+    limits(BLOCKED_SYMBOLS="EURUSD")
     position = SimpleNamespace(
         ticket=200,
         symbol="EURUSD",
@@ -271,12 +230,8 @@ def test_modify_position_blocks_blocked_symbol(
     assert "blocked" in result["violations"][0].lower()
 
 
-def test_modify_pending_order_allows_tighter_stop_loss(
-    restore_trade_guardrails,
-    patch_gateway,
-):
-    trade_guardrails_config.enabled = True
-    trade_guardrails_config.wallet_risk_limits.max_risk_pct_of_equity = 1.0
+def test_modify_pending_order_allows_tighter_stop_loss(limits, patch_gateway):
+    limits(MAX_RISK_PCT_OF_EQUITY="1.0")
 
     result = _modify_pending_order(ticket=100, price=1.1000, stop_loss=1.0995)
 
@@ -284,12 +239,8 @@ def test_modify_pending_order_allows_tighter_stop_loss(
     assert result["ticket"] == 100
 
 
-def test_modify_buy_stop_limit_uses_buy_side_risk_logic(
-    restore_trade_guardrails,
-    patch_gateway,
-):
-    trade_guardrails_config.enabled = True
-    trade_guardrails_config.wallet_risk_limits.max_risk_pct_of_equity = 5.0
+def test_modify_buy_stop_limit_uses_buy_side_risk_logic(limits, patch_gateway):
+    limits(MAX_RISK_PCT_OF_EQUITY="5.0")
     order = patch_gateway.orders_get()[0]
     order.type = patch_gateway.ORDER_TYPE_BUY_STOP_LIMIT
     order.price_open = 1.1010
@@ -307,10 +258,7 @@ def test_modify_buy_stop_limit_uses_buy_side_risk_logic(
     assert mock_risk.call_args.kwargs["side"] == "BUY"
 
 
-def test_modify_stop_limit_preserves_second_price_when_omitted(
-    restore_trade_guardrails,
-    patch_gateway,
-):
+def test_modify_stop_limit_preserves_second_price_when_omitted(patch_gateway):
     order = patch_gateway.orders_get()[0]
     order.type = patch_gateway.ORDER_TYPE_BUY_STOP_LIMIT
     order.price_open = 1.1010
@@ -334,13 +282,8 @@ def test_modify_stop_limit_preserves_second_price_when_omitted(
     assert result["stop_limit_price"] == pytest.approx(1.1008)
 
 
-def test_modify_pending_order_ignores_guardrails_for_demo_account(
-    restore_trade_guardrails,
-    patch_gateway,
-):
-    trade_guardrails_config.enabled = True
-    trade_guardrails_config.ignore_on_demo = True
-    trade_guardrails_config.wallet_risk_limits.max_risk_pct_of_equity = 0.1
+def test_modify_pending_order_ignores_guardrails_for_demo_account(limits, patch_gateway):
+    limits(GUARDRAILS_IGNORE_ON_DEMO="True", MAX_RISK_PCT_OF_EQUITY="0.1")
     patch_gateway.account_info = lambda: SimpleNamespace(
         equity=10000.0,
         balance=10000.0,
@@ -356,13 +299,8 @@ def test_modify_pending_order_ignores_guardrails_for_demo_account(
     assert result["ticket"] == 100
 
 
-def test_modify_position_ignores_stop_loss_required_for_demo_account(
-    restore_trade_guardrails,
-    patch_gateway,
-):
-    trade_guardrails_config.enabled = True
-    trade_guardrails_config.ignore_on_demo = True
-    trade_guardrails_config.safety_policy.require_stop_loss = True
+def test_modify_position_ignores_stop_loss_required_for_demo_account(limits, patch_gateway):
+    limits(GUARDRAILS_IGNORE_ON_DEMO="True", SAFETY_REQUIRE_STOP_LOSS="True")
     patch_gateway.account_info = lambda: SimpleNamespace(
         equity=10000.0,
         balance=10000.0,
@@ -395,12 +333,8 @@ def test_modify_position_ignores_stop_loss_required_for_demo_account(
     assert result is None
 
 
-def test_modify_position_blocks_stop_loss_removal_when_required(
-    restore_trade_guardrails,
-    patch_gateway,
-):
-    trade_guardrails_config.enabled = True
-    trade_guardrails_config.safety_policy.require_stop_loss = True
+def test_modify_position_blocks_stop_loss_removal_when_required(limits, patch_gateway):
+    limits(SAFETY_REQUIRE_STOP_LOSS="True")
     position = SimpleNamespace(
         ticket=200,
         symbol="EURUSD",
@@ -420,12 +354,8 @@ def test_modify_position_blocks_stop_loss_removal_when_required(
     assert "requires a stop-loss" in result["violations"][0]
 
 
-def test_modify_position_blocks_unprotected_position_when_required(
-    restore_trade_guardrails,
-    patch_gateway,
-):
-    trade_guardrails_config.enabled = True
-    trade_guardrails_config.safety_policy.require_stop_loss = True
+def test_modify_position_blocks_unprotected_position_when_required(limits, patch_gateway):
+    limits(SAFETY_REQUIRE_STOP_LOSS="True")
     position = SimpleNamespace(
         ticket=200,
         symbol="EURUSD",
@@ -445,12 +375,8 @@ def test_modify_position_blocks_unprotected_position_when_required(
     assert "requires a stop-loss" in result["violations"][0]
 
 
-def test_modify_position_allows_tighter_stop_loss(
-    restore_trade_guardrails,
-    patch_gateway,
-):
-    trade_guardrails_config.enabled = True
-    trade_guardrails_config.wallet_risk_limits.max_risk_pct_of_equity = 1.0
+def test_modify_position_allows_tighter_stop_loss(limits, patch_gateway):
+    limits(MAX_RISK_PCT_OF_EQUITY="1.0")
     position = SimpleNamespace(
         ticket=200,
         symbol="EURUSD",
@@ -476,10 +402,7 @@ def test_modify_position_allows_tighter_stop_loss(
     assert result["ticket"] == 200
 
 
-def test_modify_position_marks_missing_broker_response_ambiguous(
-    restore_trade_guardrails,
-    patch_gateway,
-):
+def test_modify_position_marks_missing_broker_response_ambiguous(patch_gateway):
     position = SimpleNamespace(
         ticket=200,
         symbol="EURUSD",
@@ -501,10 +424,7 @@ def test_modify_position_marks_missing_broker_response_ambiguous(
     assert result["ticket"] == 200
 
 
-def test_modify_pending_marks_missing_broker_response_ambiguous(
-    restore_trade_guardrails,
-    patch_gateway,
-):
+def test_modify_pending_marks_missing_broker_response_ambiguous(patch_gateway):
     patch_gateway.order_send = MagicMock(return_value=None)
     patch_gateway.last_error = lambda: (1, "timeout")
 
@@ -519,11 +439,8 @@ def test_modify_pending_marks_missing_broker_response_ambiguous(
     assert result["ticket"] == 100
 
 
-def test_position_modify_wallet_risk_uses_current_mark(
-    restore_trade_guardrails,
-    patch_gateway,
-):
-    trade_guardrails_config.wallet_risk_limits.max_risk_pct_of_equity = 5.0
+def test_position_modify_wallet_risk_uses_current_mark(limits, patch_gateway):
+    limits(MAX_RISK_PCT_OF_EQUITY="5.0")
     captured: dict[str, object] = {}
     position = SimpleNamespace(
         ticket=200,
@@ -557,13 +474,8 @@ def test_position_modify_wallet_risk_uses_current_mark(
     assert captured["enforce_safety_policy"] is False
 
 
-def test_position_modify_does_not_apply_reduce_only_policy(
-    restore_trade_guardrails,
-    patch_gateway,
-):
-    trade_guardrails_config.enabled = True
-    trade_guardrails_config.ignore_on_demo = False
-    trade_guardrails_config.safety_policy.reduce_only = True
+def test_position_modify_does_not_apply_reduce_only_policy(limits, patch_gateway):
+    limits(SAFETY_REDUCE_ONLY="True")
     position = SimpleNamespace(
         ticket=200,
         symbol="EURUSD",

@@ -2,21 +2,15 @@
 
 from types import SimpleNamespace
 
-from mtdata.core.trading.safety import (
-    AccountRiskLimits,
-    _evaluate_account_risk_gate,
-)
+from mtdata.core.trading.safety import _evaluate_account_risk_gate
+from mtdata.shared.trade_limits import TradeLimits
 
 # ---------------------------------------------------------------------------
 # No-limits pass-through
 # ---------------------------------------------------------------------------
 
-def test_no_limits_returns_none():
-    assert _evaluate_account_risk_gate(None) is None
-
-
 def test_empty_limits_returns_none():
-    limits = AccountRiskLimits()
+    limits = TradeLimits()
     assert _evaluate_account_risk_gate(limits) is None
 
 
@@ -25,7 +19,7 @@ def test_empty_limits_returns_none():
 # ---------------------------------------------------------------------------
 
 def test_margin_level_blocks_low():
-    limits = AccountRiskLimits(min_margin_level_pct=200.0)
+    limits = TradeLimits(min_margin_level_pct=200.0)
     acct = SimpleNamespace(margin_level=150.0, profit=0.0)
     result = _evaluate_account_risk_gate(limits, account_info=acct)
     assert result is not None
@@ -33,13 +27,13 @@ def test_margin_level_blocks_low():
 
 
 def test_margin_level_allows_sufficient():
-    limits = AccountRiskLimits(min_margin_level_pct=200.0)
+    limits = TradeLimits(min_margin_level_pct=200.0)
     acct = SimpleNamespace(margin_level=300.0, profit=0.0)
     assert _evaluate_account_risk_gate(limits, account_info=acct) is None
 
 
 def test_margin_level_no_account_info_fails_closed():
-    limits = AccountRiskLimits(min_margin_level_pct=200.0)
+    limits = TradeLimits(min_margin_level_pct=200.0)
     result = _evaluate_account_risk_gate(limits, account_info=None)
 
     assert result is not None
@@ -48,7 +42,7 @@ def test_margin_level_no_account_info_fails_closed():
 
 
 def test_floating_loss_without_profit_field_fails_closed():
-    limits = AccountRiskLimits(max_floating_loss=500.0)
+    limits = TradeLimits(max_floating_loss=500.0)
     result = _evaluate_account_risk_gate(limits, account_info=SimpleNamespace())
 
     assert result is not None
@@ -58,13 +52,13 @@ def test_floating_loss_without_profit_field_fails_closed():
 
 def test_margin_level_allows_flat_account_with_zero_margin_level():
     """MT5 reports margin_level=0 with no open margin; treat as N/A, not low."""
-    limits = AccountRiskLimits(min_margin_level_pct=200.0)
+    limits = TradeLimits(min_margin_level_pct=200.0)
     acct = SimpleNamespace(margin_level=0.0, margin=0.0, profit=0.0)
     assert _evaluate_account_risk_gate(limits, account_info=acct) is None
 
 
 def test_margin_level_blocks_low_level_when_margin_is_used():
-    limits = AccountRiskLimits(min_margin_level_pct=200.0)
+    limits = TradeLimits(min_margin_level_pct=200.0)
     acct = SimpleNamespace(margin_level=150.0, margin=500.0, profit=-50.0)
     result = _evaluate_account_risk_gate(limits, account_info=acct)
     assert result is not None
@@ -76,7 +70,7 @@ def test_margin_level_blocks_low_level_when_margin_is_used():
 # ---------------------------------------------------------------------------
 
 def test_floating_loss_blocks_excessive():
-    limits = AccountRiskLimits(max_floating_loss=500.0)
+    limits = TradeLimits(max_floating_loss=500.0)
     acct = SimpleNamespace(margin_level=500.0, profit=-750.0)
     result = _evaluate_account_risk_gate(limits, account_info=acct)
     assert result is not None
@@ -84,13 +78,13 @@ def test_floating_loss_blocks_excessive():
 
 
 def test_floating_loss_allows_within_limit():
-    limits = AccountRiskLimits(max_floating_loss=500.0)
+    limits = TradeLimits(max_floating_loss=500.0)
     acct = SimpleNamespace(margin_level=500.0, profit=-200.0)
     assert _evaluate_account_risk_gate(limits, account_info=acct) is None
 
 
 def test_floating_loss_ignores_positive_profit():
-    limits = AccountRiskLimits(max_floating_loss=500.0)
+    limits = TradeLimits(max_floating_loss=500.0)
     acct = SimpleNamespace(margin_level=500.0, profit=10000.0)
     assert _evaluate_account_risk_gate(limits, account_info=acct) is None
 
@@ -100,7 +94,7 @@ def test_floating_loss_ignores_positive_profit():
 # ---------------------------------------------------------------------------
 
 def test_exposure_blocks_over_limit():
-    limits = AccountRiskLimits(max_total_exposure_lots=5.0)
+    limits = TradeLimits(max_total_exposure_lots=5.0)
     result = _evaluate_account_risk_gate(
         limits, projected_exposure_lots=6.0,
     )
@@ -109,7 +103,7 @@ def test_exposure_blocks_over_limit():
 
 
 def test_exposure_allows_within_limit():
-    limits = AccountRiskLimits(max_total_exposure_lots=5.0)
+    limits = TradeLimits(max_total_exposure_lots=5.0)
     assert _evaluate_account_risk_gate(
         limits, projected_exposure_lots=4.5,
     ) is None
@@ -120,11 +114,7 @@ def test_exposure_allows_within_limit():
 # ---------------------------------------------------------------------------
 
 def test_multiple_violations():
-    limits = AccountRiskLimits(
-        min_margin_level_pct=300.0,
-        max_floating_loss=100.0,
-        max_total_exposure_lots=1.0,
-    )
+    limits = TradeLimits(min_margin_level_pct=300.0, max_floating_loss=100.0, max_total_exposure_lots=1.0)
     acct = SimpleNamespace(margin_level=100.0, profit=-500.0)
     result = _evaluate_account_risk_gate(
         limits, account_info=acct, projected_exposure_lots=3.0,

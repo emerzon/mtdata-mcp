@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-import copy
 import math
 from decimal import Decimal
 from numbers import Real
 from typing import Any, Callable, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field
-
 from ...shared.market_units import price_delta_ticks
 from ...shared.schema import normalize_optional_symbol
+from ...shared.trade_limits import TradeLimits
 from ...utils.coercion import coerce_finite_float
 from ...utils.mt5 import money_digits
 from ...utils.mt5_enums import account_trade_mode_name
@@ -21,49 +19,6 @@ from .sizing import (
     _resolve_risk_tick_value,
     move_tick_value,
 )
-
-
-class TradeSafetyPolicy(BaseModel):
-    """Configurable pre-trade safety rails."""
-
-    max_volume: Optional[float] = None
-    require_stop_loss: bool = False
-    max_deviation: Optional[int] = None
-    reduce_only: bool = False
-
-
-class AccountRiskLimits(BaseModel):
-    """Configurable account-level risk thresholds."""
-
-    min_margin_level_pct: Optional[float] = None
-    max_floating_loss: Optional[float] = None
-    max_total_exposure_lots: Optional[float] = None
-
-
-class WalletRiskLimits(BaseModel):
-    """Portfolio risk caps measured against account wallet metrics."""
-
-    max_risk_pct_of_equity: Optional[float] = None
-    max_risk_pct_of_balance: Optional[float] = None
-    max_risk_pct_of_free_margin: Optional[float] = None
-
-
-class TradeGuardrailsConfig(BaseModel):
-    """Top-level trade guardrail configuration."""
-
-    enabled: bool = False
-    ignore_on_demo: bool = False
-    trading_enabled: bool = True
-    allowed_symbols: List[str] = Field(default_factory=list)
-    blocked_symbols: List[str] = Field(default_factory=list)
-    max_volume: Optional[float] = None
-    max_volume_by_symbol: Dict[str, float] = Field(default_factory=dict)
-    safety_policy: TradeSafetyPolicy = Field(default_factory=TradeSafetyPolicy)
-    account_risk_limits: AccountRiskLimits = Field(default_factory=AccountRiskLimits)
-    wallet_risk_limits: WalletRiskLimits = Field(default_factory=WalletRiskLimits)
-
-    def is_enabled(self) -> bool:
-        return _guardrails_active(self)
 
 
 def _safe_float_attr(obj: Any, name: str) -> Optional[float]:
@@ -208,34 +163,6 @@ def _infer_side_from_order_type(value: Any) -> Optional[str]:
     return text
 
 
-def _model_has_values(model: Any) -> bool:
-    predicate = getattr(model, "has_configured_values", None)
-    if callable(predicate):
-        return bool(predicate())
-    if hasattr(model, "model_dump"):
-        values = model.model_dump().values()
-    elif isinstance(model, dict):
-        values = model.values()
-    else:
-        values = vars(model).values()
-    for value in values:
-        if isinstance(value, bool):
-            if value:
-                return True
-            continue
-        if isinstance(value, dict):
-            if value:
-                return True
-            continue
-        if isinstance(value, list):
-            if value:
-                return True
-            continue
-        if value is not None:
-            return True
-    return False
-
-
 def _guardrail_snapshot(config: Optional[Any]) -> Optional[Any]:
     if config is None:
         return None
@@ -251,21 +178,7 @@ def active_rules(config: Optional[Any], *, account_info: Any = None) -> List[str
     if config is None:
         return []
     rules = [] if config.trading_enabled else ["trading_disabled"]
-    if _guardrails_ignored_for_demo(config, account_info=account_info):
-        return rules
-    sections = (
-        ("", {name: getattr(config, name) for name in _RULES_OF_THE_ORDER}),
-        ("safety_", config.safety_policy.model_dump()),
-        ("", config.account_risk_limits.model_dump()),
-        ("", config.wallet_risk_limits.model_dump()),
-    )
-    return rules + [
-        f"{prefix}{name}" for prefix, values in sections for name, value in values.items()
-        if value is not None and value is not False and value != [] and value != {}  # Zero is a limit.
-    ]
-
-
-_RULES_OF_THE_ORDER = ("allowed_symbols", "blocked_symbols", "max_volume", "max_volume_by_symbol")
+    return rules if _guardrails_ignored_for_demo(config, account_info=account_info) else rules + config.rules
 
 
 def unlisted_blocked_symbols(config: Any, gateway: Any) -> List[str]:
@@ -283,18 +196,13 @@ def _guardrails_active(config: Optional[Any]) -> bool:
 
 def trading_disabled_reason(config: Any) -> str:
     """Say why the kill switch is on: because of its setting, or because a limit could not be read."""
-    problem = getattr(config, "problem", None)
-    if isinstance(problem, str):
-        return f"Orders are blocked until this setting is corrected: {problem}"
+    if config.problem:
+        return f"Orders are blocked until this setting is corrected: {config.problem}"
     return "Trading is disabled by guardrail configuration."
 
 
-def _wallet_limits_active(limits: Optional[WalletRiskLimits]) -> bool:
-    return limits is not None and _model_has_values(limits)
-
-
 def guardrails_require_position_snapshot(
-    config: Optional[TradeGuardrailsConfig],
+    config: Optional[TradeLimits],
     *,
     account_info: Any = None,
     enforce_safety_policy: bool = True,
@@ -311,27 +219,15 @@ def guardrails_require_position_snapshot(
         and _guardrails_ignored_for_demo(config, account_info=account_info)
     ):
         return False
-    if (
-        enforce_safety_policy
-        and config is not None
-        and config.safety_policy.reduce_only
-    ):
-        return True
-    if (
-        enforce_account_risk
-        and config is not None
-        and config.account_risk_limits.max_total_exposure_lots is not None
-    ):
-        return True
     return bool(
-        enforce_wallet_risk
-        and config is not None
-        and _wallet_limits_active(config.wallet_risk_limits)
+        enforce_safety_policy and config.safety_reduce_only
+        or enforce_account_risk and config.max_total_exposure_lots is not None
+        or enforce_wallet_risk and config.risk_caps
     )
 
 
 def guardrails_require_pending_snapshot(
-    config: Optional[TradeGuardrailsConfig],
+    config: Optional[TradeLimits],
     *,
     account_info: Any = None,
     enforce_account_risk: bool = True,
@@ -347,24 +243,16 @@ def guardrails_require_pending_snapshot(
         and _guardrails_ignored_for_demo(config, account_info=account_info)
     ):
         return False
-    if config.safety_policy.reduce_only:
-        return True
-    if (
-        enforce_account_risk
-        and config is not None
-        and config.account_risk_limits.max_total_exposure_lots is not None
-    ):
-        return True
     return bool(
-        enforce_wallet_risk
-        and config is not None
-        and _wallet_limits_active(config.wallet_risk_limits)
+        config.safety_reduce_only
+        or enforce_account_risk and config.max_total_exposure_lots is not None
+        or enforce_wallet_risk and config.risk_caps
     )
 
 
 def load_guardrail_book_snapshots(
     gateway: Any,
-    config: Optional[TradeGuardrailsConfig],
+    config: Optional[TradeLimits],
     *,
     account_info: Any = None,
 ) -> tuple[List[Any], List[Any], Optional[Dict[str, Any]]]:
@@ -422,15 +310,11 @@ def _account_is_demo(account_info: Any) -> bool:
 
 
 def _guardrails_ignored_for_demo(
-    config: Optional[TradeGuardrailsConfig],
+    config: Optional[TradeLimits],
     *,
     account_info: Any,
 ) -> bool:
-    return bool(
-        config is not None
-        and getattr(config, "ignore_on_demo", False)
-        and _account_is_demo(account_info)
-    )
+    return config is not None and config.guardrails_ignore_on_demo and _account_is_demo(account_info)
 
 
 def _build_guardrail_block(
@@ -451,7 +335,7 @@ def _build_guardrail_block(
 
 
 def _evaluate_safety_policy(
-    policy: Optional[TradeSafetyPolicy],
+    limits: TradeLimits,
     *,
     volume: Optional[float] = None,
     stop_loss: Optional[float] = None,
@@ -462,39 +346,36 @@ def _evaluate_safety_policy(
     waiting_volume: float = 0.0,
     reduces: bool = False,
 ) -> Optional[Dict[str, Any]]:
-    """Evaluate *policy* against the given order parameters.
+    """Compare an order with the limits that start with ``safety_``.
 
     ``waiting_volume`` is what other orders would take off the position already. ``reduces`` is an order that only
     makes a netting position smaller, which cannot have a stop of its own.
     """
-    if policy is None:
-        return None
-
     violations: List[str] = []
 
-    if policy.max_volume is not None and volume is not None:
+    if limits.safety_max_volume is not None and volume is not None:
         try:
-            if math.isfinite(volume) and volume > policy.max_volume:
+            if math.isfinite(volume) and volume > limits.safety_max_volume:
                 violations.append(
-                    f"Volume {volume} exceeds safety limit of {policy.max_volume}."
+                    f"Volume {volume} exceeds safety limit of {limits.safety_max_volume}."
                 )
         except (TypeError, ValueError):
             pass
 
-    if policy.require_stop_loss and not reduces:
+    if limits.safety_require_stop_loss and not reduces:
         if stop_loss is None or not math.isfinite(stop_loss) or stop_loss <= 0:
             violations.append("Safety policy requires a stop-loss on every order.")
 
-    if policy.max_deviation is not None and deviation is not None:
+    if limits.safety_max_deviation is not None and deviation is not None:
         try:
-            if int(deviation) > policy.max_deviation:
+            if int(deviation) > limits.safety_max_deviation:
                 violations.append(
-                    f"Deviation {deviation} exceeds safety limit of {policy.max_deviation}."
+                    f"Deviation {deviation} exceeds safety limit of {limits.safety_max_deviation}."
                 )
         except (TypeError, ValueError):
             pass
 
-    if policy.reduce_only and side is not None:
+    if limits.safety_reduce_only and side is not None:
         opposite = {"BUY": "SELL", "SELL": "BUY"}
         normalized_existing_side = _infer_side_from_order_type(existing_side)
         normalized_side = _infer_side_from_order_type(side)
@@ -541,7 +422,7 @@ def _evaluate_safety_policy(
 
 
 def _evaluate_account_risk_gate(
-    limits: Optional[AccountRiskLimits],
+    limits: TradeLimits,
     *,
     account_info: Any = None,
     projected_exposure_lots: float = 0.0,
@@ -551,9 +432,6 @@ def _evaluate_account_risk_gate(
 
     Without ``margin_level_after``, in percent, the present margin level counts.
     """
-    if limits is None:
-        return None
-
     violations: List[str] = []
     snapshot_error_code: Optional[str] = None
 
@@ -638,7 +516,7 @@ def _evaluate_account_risk_gate(
 
 
 def resolve_volume_guardrail(
-    config: Optional[TradeGuardrailsConfig],
+    config: Optional[TradeLimits],
     *,
     symbol: str,
     account_info: Any = None,
@@ -705,9 +583,8 @@ def resolve_volume_guardrail(
                 ),
             }
         caps.append(("symbol_policy", float(symbol_limit)))
-    safety_cap = getattr(getattr(config, "safety_policy", None), "max_volume", None)
-    if safety_cap is not None:
-        caps.append(("safety_policy", float(safety_cap)))
+    if config.safety_max_volume is not None:
+        caps.append(("safety_policy", float(config.safety_max_volume)))
 
     if not caps:
         return {
@@ -733,7 +610,7 @@ def resolve_volume_guardrail(
 
 
 def _evaluate_symbol_guardrails(
-    config: TradeGuardrailsConfig,
+    config: TradeLimits,
     *,
     symbol: str,
     volume: Optional[float],
@@ -1096,7 +973,7 @@ def _total_portfolio_risk_currency(
 
 
 def _evaluate_wallet_risk_limits(
-    limits: Optional[WalletRiskLimits],
+    limits: TradeLimits,
     *,
     account_info: Any,
     existing_positions: Optional[List[Any]],
@@ -1111,7 +988,7 @@ def _evaluate_wallet_risk_limits(
     pending: bool = False,
     gateway: Any = None,
 ) -> Optional[Dict[str, Any]]:
-    if not _wallet_limits_active(limits):
+    if not limits.risk_caps:
         return None
 
     violations: List[str] = []
@@ -1188,26 +1065,8 @@ def _evaluate_wallet_risk_limits(
             # A market order that is larger than the position closes it, and opens one with the rest.
             candidate_risk *= 1.0 - min(1.0, (_safe_float_attr(held, "volume") or 0.0) / float(volume))
             total_after = float(existing_total_risk) - held_risk + candidate_risk
-    thresholds = (
-        (
-            "equity",
-            _safe_float_attr(account_info, "equity"),
-            limits.max_risk_pct_of_equity,
-        ),
-        (
-            "balance",
-            _safe_float_attr(account_info, "balance"),
-            limits.max_risk_pct_of_balance,
-        ),
-        (
-            "free_margin",
-            _safe_float_attr(account_info, "margin_free"),
-            limits.max_risk_pct_of_free_margin,
-        ),
-    )
-    for basis_name, basis_value, limit_pct in thresholds:
-        if limit_pct is None:
-            continue
+    for basis_name, limit_pct in limits.risk_caps.items():
+        basis_value = _safe_float_attr(account_info, "margin_free" if basis_name == "free_margin" else basis_name)
         if basis_value is None or basis_value <= 0:
             violations.append(
                 f"Cannot enforce max risk pct of {basis_name}: account {basis_name} is unavailable."
@@ -1234,7 +1093,7 @@ def _evaluate_wallet_risk_limits(
 
 
 def evaluate_trade_guardrails(
-    config: Optional[TradeGuardrailsConfig],
+    config: Optional[TradeLimits],
     *,
     symbol: str,
     volume: Optional[float],
@@ -1293,11 +1152,7 @@ def evaluate_trade_guardrails(
         account_info, side=normalized_side, volume=volume, net_side=existing_side, net_volume=existing_net_volume,
     )
     if enforce_safety_policy:
-        if (
-            config.safety_policy is not None
-            and config.safety_policy.reduce_only
-            and not _account_uses_netting(account_info)
-        ):
+        if config.safety_reduce_only and not _account_uses_netting(account_info):
             block = _build_guardrail_block(
                 [
                     "Reduce-only trade_place requires a verified netting account; "
@@ -1311,7 +1166,7 @@ def evaluate_trade_guardrails(
                 block["error_code"] = "margin_mode_unknown"
             return block
         safety_result = _evaluate_safety_policy(
-            config.safety_policy,
+            config,
             volume=volume,
             stop_loss=stop_loss,
             deviation=deviation,
@@ -1344,7 +1199,7 @@ def evaluate_trade_guardrails(
             pending=pending,
         )
         account_result = _evaluate_account_risk_gate(
-            config.account_risk_limits,
+            config,
             account_info=account_info,
             projected_exposure_lots=projected_total,
             margin_level_after=margin_level_after,
@@ -1366,7 +1221,7 @@ def evaluate_trade_guardrails(
 
     if enforce_wallet_risk:
         wallet_result = _evaluate_wallet_risk_limits(
-            config.wallet_risk_limits,
+            config,
             account_info=account_info,
             existing_positions=existing_positions,
             existing_pending_orders=existing_pending_orders,
@@ -1387,7 +1242,7 @@ def evaluate_trade_guardrails(
 
 
 def preview_trade_guardrails(
-    config: Optional[TradeGuardrailsConfig],
+    config: Optional[TradeLimits],
     *,
     symbol: str,
     volume: Optional[float],
@@ -1414,20 +1269,12 @@ def preview_trade_guardrails(
             "checks_not_performed": [],
             "message": (
                 "MTDATA_TRADE_GUARDRAILS_ENABLED is on, but no limit is set, so nothing is limited."
-                if config is not None and config.enabled else "No limits are set."
+                if config is not None and config.guardrails_enabled else "No limits are set."
             ),
         }
-    ignored_for_demo = bool(
-        config is not None
-        and config.trading_enabled
-        and _guardrails_ignored_for_demo(config, account_info=account_info)
-    )
-    evaluation_config = config
-    if ignored_for_demo and config is not None:
-        evaluation_config = copy.copy(config)
-        evaluation_config.ignore_on_demo = False
-
-    wallet_risk_active = _wallet_limits_active(evaluation_config.wallet_risk_limits)
+    ignored_for_demo = config.trading_enabled and _guardrails_ignored_for_demo(config, account_info=account_info)
+    evaluation_config = config.model_copy(update={"guardrails_ignore_on_demo": False}) if ignored_for_demo else config
+    wallet_risk_active = bool(config.risk_caps)
     resolved_symbol_info = symbol_info
     if wallet_risk_active and resolved_symbol_info is None and symbol_info_resolver:
         try:
@@ -1462,7 +1309,7 @@ def preview_trade_guardrails(
     checks_not_performed: List[str] = []
     if wallet_risk_active and not wallet_risk_ready:
         checks_not_performed.append("wallet_risk")
-    if evaluation_config.account_risk_limits.min_margin_level_pct is not None and margin_level_after is None:
+    if config.min_margin_level_pct is not None and margin_level_after is None:
         checks_not_performed.append("margin_level_after")
     preview = {
         "enabled": True,

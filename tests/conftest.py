@@ -150,16 +150,14 @@ def _snapshot_mt5_config_state():
         "module": settings_mod,
         "config": config_obj,
         "news_embeddings_config": getattr(settings_mod, "news_embeddings_config", None),
-        "trade_guardrails_config": getattr(settings_mod, "trade_guardrails_config", None),
+        "trade_guardrails_config": settings_mod.trade_guardrails_config,
         "env_loaded": getattr(settings_mod, "_ENV_LOADED", None),
         "warned_static_offset": settings_mod._WARNED_STATIC_OFFSET_OVERRIDE,
         "state": copy.deepcopy(vars(config_obj)),
         "news_embeddings_state": copy.deepcopy(vars(settings_mod.news_embeddings_config)),
         "options_data_config": settings_mod.options_data_config,
         "options_data_state": copy.deepcopy(vars(settings_mod.options_data_config)),
-        "trade_guardrails_state": copy.deepcopy(
-            getattr(getattr(settings_mod, "trade_guardrails_config", None), "model_dump", lambda: {})()
-        ),
+        "trade_limits": settings_mod.trade_guardrails_config.snapshot(),
     }
 
 
@@ -172,8 +170,7 @@ def _restore_mt5_config_state(snapshot) -> None:
     module.mt5_config = config_obj
     if snapshot.get("news_embeddings_config") is not None:
         module.news_embeddings_config = snapshot["news_embeddings_config"]
-    if snapshot.get("trade_guardrails_config") is not None:
-        module.trade_guardrails_config = snapshot["trade_guardrails_config"]
+    module.trade_guardrails_config = snapshot["trade_guardrails_config"]
     config_obj.__dict__.clear()
     config_obj.__dict__.update(snapshot["state"])
     for name in ("news_embeddings", "options_data"):
@@ -181,10 +178,7 @@ def _restore_mt5_config_state(snapshot) -> None:
         setattr(module, f"{name}_config", config)
         config.__dict__.clear()
         config.__dict__.update(snapshot[f"{name}_state"])
-    trade_guardrails_config = snapshot.get("trade_guardrails_config")
-    if trade_guardrails_config is not None:
-        for name, value in snapshot["trade_guardrails_state"].items():
-            setattr(trade_guardrails_config, name, value)
+    module.trade_guardrails_config._limits = snapshot["trade_limits"]
     module._ENV_LOADED = snapshot["env_loaded"]
     module._WARNED_STATIC_OFFSET_OVERRIDE = snapshot["warned_static_offset"]
 
@@ -231,10 +225,7 @@ def _neutralize_local_runtime_config(mt5_snapshot) -> None:
         config_obj.client_tz_name = None
         config_obj.time_offset_minutes = 0
 
-    guardrails = mt5_snapshot.get("trade_guardrails_config")
-    if guardrails is None:
-        return
-    guardrails.reload_from_env()
+    mt5_snapshot["trade_guardrails_config"].reload_from_env()
 
 
 @pytest.fixture(autouse=True)

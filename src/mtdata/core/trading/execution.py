@@ -456,10 +456,7 @@ def _evaluate_position_modify_guardrails(
         risk_increased = (candidate_stop_loss < current_stop_loss) == (side == "BUY") and (
             candidate_stop_loss != current_stop_loss
         )
-    stop_loss_required = bool(
-        guardrail_config.safety_policy.require_stop_loss
-        or guardrail_config.wallet_risk_limits.has_configured_values()
-    )
+    stop_loss_required = bool(guardrail_config.safety_require_stop_loss or guardrail_config.risk_caps)
     if not risk_increased and not (stop_loss_required and candidate_stop_loss is None):
         return None
     account_info = _account(mt5)

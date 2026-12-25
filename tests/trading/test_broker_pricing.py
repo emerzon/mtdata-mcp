@@ -16,8 +16,6 @@ from mtdata.core.trading.requests import (
     TradeVarCvarRequest,
 )
 from mtdata.core.trading.safety import (
-    TradeGuardrailsConfig,
-    WalletRiskLimits,
     evaluate_trade_guardrails,
     pending_order_risk_increased,
 )
@@ -32,6 +30,7 @@ from mtdata.core.trading.use_cases import (
     run_trade_stress_test,
     run_trade_var_cvar_calculate,
 )
+from mtdata.shared.trade_limits import TradeLimits
 from tests._terminal import calculated_profit
 
 _HOUR = 3600
@@ -248,7 +247,7 @@ def test_stress_test_converts_profit_at_the_shocked_price(side, shock, expected)
 
 def test_wallet_guardrail_blocks_on_the_loss_at_the_stop():
     broker = _Broker()
-    config = TradeGuardrailsConfig(enabled=True, wallet_risk_limits=WalletRiskLimits(max_risk_pct_of_equity=22.0))
+    config = TradeLimits(max_risk_pct_of_equity=22.0)
 
     def evaluate(gateway):
         return evaluate_trade_guardrails(

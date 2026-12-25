@@ -1,19 +1,13 @@
 from __future__ import annotations
 
-import copy
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from mtdata.bootstrap.settings import (
-    TradeGuardrailsRuntimeConfig,
-    trade_guardrails_config,
-)
+from mtdata.bootstrap.settings import trade_guardrails_config
 from mtdata.core.trading.requests import TradePlaceRequest
 from mtdata.core.trading.safety import (
-    TradeGuardrailsConfig,
-    WalletRiskLimits,
     _estimate_order_risk_currency,
     _projected_exposure_lots,
     evaluate_trade_guardrails,
@@ -21,156 +15,11 @@ from mtdata.core.trading.safety import (
     preview_trade_guardrails,
 )
 from mtdata.core.trading.use_cases import run_trade_place
+from mtdata.shared.trade_limits import TradeLimits
 
 
-@pytest.fixture
-def restore_trade_guardrails():
-    snapshot = copy.deepcopy(trade_guardrails_config.model_dump())
-    yield
-    for name, value in snapshot.items():
-        setattr(trade_guardrails_config, name, value)
-
-
-def test_trade_guardrails_config_reloads_from_env(monkeypatch, restore_trade_guardrails):
-    monkeypatch.setenv("MTDATA_TRADE_ALLOWED_SYMBOLS", "EURUSD, btcusd")
-    monkeypatch.setenv("MTDATA_TRADE_BLOCKED_SYMBOLS", "XAUUSD")
-    monkeypatch.setenv("MTDATA_TRADE_MAX_VOLUME_BY_SYMBOL", "EURUSD:0.5, BTCUSD=0.03")
-    monkeypatch.setenv("MTDATA_TRADE_MAX_RISK_PCT_OF_EQUITY", "1.25")
-    monkeypatch.setenv("MTDATA_TRADE_GUARDRAILS_IGNORE_ON_DEMO", "false")
-
-    trade_guardrails_config.reload_from_env()
-
-    assert trade_guardrails_config.allowed_symbols == ["EURUSD", "BTCUSD"]
-    assert trade_guardrails_config.blocked_symbols == ["XAUUSD"]
-    assert trade_guardrails_config.max_volume_by_symbol == {
-        "EURUSD": 0.5,
-        "BTCUSD": 0.03,
-    }
-    assert trade_guardrails_config.wallet_risk_limits.max_risk_pct_of_equity == 1.25
-    assert trade_guardrails_config.ignore_on_demo is False
-    assert trade_guardrails_config.is_enabled() is True
-
-
-def test_trade_guardrail_env_typos_fail_closed(monkeypatch, restore_trade_guardrails):
-    monkeypatch.setenv("MTDATA_TRADE_GUARDRAILS_ENABLED", "ture")
-    with pytest.raises(ValueError, match="MTDATA_TRADE_GUARDRAILS_ENABLED"):
-        trade_guardrails_config.reload_from_env()
-
-    monkeypatch.setenv("MTDATA_TRADE_GUARDRAILS_ENABLED", "true")
-    monkeypatch.setenv("MTDATA_TRADE_MAX_RISK_PCT_OF_EQUITY", "1.5%")
-    with pytest.raises(ValueError, match="MTDATA_TRADE_MAX_RISK_PCT_OF_EQUITY"):
-        trade_guardrails_config.reload_from_env()
-
-
-@pytest.mark.parametrize(
-    ("name", "value"),
-    [
-        ("MTDATA_TRADE_MAX_VOLUME", "nan"),
-        ("MTDATA_TRADE_MAX_FLOATING_LOSS", "inf"),
-        ("MTDATA_TRADE_MAX_RISK_PCT_OF_EQUITY", "-inf"),
-        ("MTDATA_TRADE_MAX_VOLUME_BY_SYMBOL", "EURUSD:inf"),
-    ],
-)
-def test_trade_guardrail_env_rejects_nonfinite_limits(
-    monkeypatch,
-    restore_trade_guardrails,
-    name,
-    value,
-):
-    previous_policy = trade_guardrails_config.snapshot()
-    previous_version = trade_guardrails_config._policy_version
-    monkeypatch.setenv(name, value)
-
-    with pytest.raises(ValueError, match="finite"):
-        trade_guardrails_config.reload_from_env()
-
-    assert trade_guardrails_config.snapshot() is previous_policy
-    assert trade_guardrails_config._policy_version == previous_version
-
-
-def test_trade_guardrail_reload_rolls_back_the_whole_policy(
-    monkeypatch,
-    restore_trade_guardrails,
-):
-    monkeypatch.setenv("MTDATA_TRADE_ALLOWED_SYMBOLS", "EURUSD")
-    monkeypatch.setenv("MTDATA_TRADE_MAX_RISK_PCT_OF_EQUITY", "1.0")
-    trade_guardrails_config.reload_from_env()
-    previous_policy = trade_guardrails_config.snapshot()
-    previous_version = trade_guardrails_config._policy_version
-
-    monkeypatch.setenv("MTDATA_TRADE_ALLOWED_SYMBOLS", "BTCUSD")
-    monkeypatch.setenv("MTDATA_TRADE_MAX_RISK_PCT_OF_EQUITY", "invalid")
-    with pytest.raises(ValueError, match="MTDATA_TRADE_MAX_RISK_PCT_OF_EQUITY"):
-        trade_guardrails_config.reload_from_env()
-
-    assert trade_guardrails_config.snapshot() is previous_policy
-    assert trade_guardrails_config.allowed_symbols == ["EURUSD"]
-    assert trade_guardrails_config.wallet_risk_limits.max_risk_pct_of_equity == 1.0
-    assert trade_guardrails_config._policy_version == previous_version
-
-
-def test_ignore_on_demo_does_not_activate_guardrails_by_itself(monkeypatch):
-    env_names = (
-        "MTDATA_TRADE_GUARDRAILS_ENABLED",
-        "MTDATA_TRADING_ENABLED",
-        "MTDATA_TRADE_ALLOWED_SYMBOLS",
-        "MTDATA_TRADE_BLOCKED_SYMBOLS",
-        "MTDATA_TRADE_MAX_VOLUME",
-        "MTDATA_TRADE_MAX_VOLUME_BY_SYMBOL",
-        "MTDATA_TRADE_SAFETY_MAX_VOLUME",
-        "MTDATA_TRADE_SAFETY_REQUIRE_STOP_LOSS",
-        "MTDATA_TRADE_SAFETY_MAX_DEVIATION",
-        "MTDATA_TRADE_SAFETY_REDUCE_ONLY",
-        "MTDATA_TRADE_MIN_MARGIN_LEVEL_PCT",
-        "MTDATA_TRADE_MAX_FLOATING_LOSS",
-        "MTDATA_TRADE_MAX_TOTAL_EXPOSURE_LOTS",
-        "MTDATA_TRADE_MAX_RISK_PCT_OF_EQUITY",
-        "MTDATA_TRADE_MAX_RISK_PCT_OF_BALANCE",
-        "MTDATA_TRADE_MAX_RISK_PCT_OF_FREE_MARGIN",
-    )
-    for name in env_names:
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("MTDATA_TRADE_GUARDRAILS_IGNORE_ON_DEMO", "false")
-
-    config = TradeGuardrailsRuntimeConfig()
-
-    assert config.ignore_on_demo is False
-    assert config.is_enabled() is False
-
-
-def test_runtime_guardrails_treat_zero_caps_as_configured():
-    config = TradeGuardrailsRuntimeConfig()
-    config.enabled = False
-    config.trading_enabled = True
-    config.allowed_symbols = []
-    config.blocked_symbols = []
-    config.max_volume = None
-    config.max_volume_by_symbol = {}
-    config.safety_policy.max_volume = None
-    config.safety_policy.require_stop_loss = False
-    config.safety_policy.max_deviation = None
-    config.safety_policy.reduce_only = False
-    config.account_risk_limits.min_margin_level_pct = None
-    config.account_risk_limits.max_floating_loss = None
-    config.account_risk_limits.max_total_exposure_lots = None
-    config.wallet_risk_limits.max_risk_pct_of_equity = None
-    config.wallet_risk_limits.max_risk_pct_of_balance = None
-    config.wallet_risk_limits.max_risk_pct_of_free_margin = None
-    assert config.is_enabled() is False
-    config.wallet_risk_limits.max_risk_pct_of_equity = 0.0
-    assert config.wallet_risk_limits.has_configured_values() is True
-    assert config.is_enabled() is True
-    config.wallet_risk_limits.max_risk_pct_of_equity = None
-    config.account_risk_limits.max_floating_loss = 0.0
-    assert config.is_enabled() is True
-    config.account_risk_limits.max_floating_loss = None
-    config.safety_policy.max_volume = 0.0
-    assert config.is_enabled() is True
-
-
-def test_preview_trade_guardrails_reports_dynamic_checks(restore_trade_guardrails):
-    trade_guardrails_config.enabled = True
-    trade_guardrails_config.wallet_risk_limits.max_risk_pct_of_equity = 1.0
+def test_preview_trade_guardrails_reports_dynamic_checks(limits):
+    limits(MAX_RISK_PCT_OF_EQUITY="1.0")
 
     preview = preview_trade_guardrails(
         trade_guardrails_config,
@@ -187,11 +36,7 @@ def test_preview_trade_guardrails_reports_dynamic_checks(restore_trade_guardrail
 
 
 def test_preview_trade_guardrails_evaluates_account_exposure():
-    config = TradeGuardrailsConfig(
-        enabled=True,
-        account_risk_limits={"max_total_exposure_lots": 1.5},
-        ignore_on_demo=False,
-    )
+    config = TradeLimits(max_total_exposure_lots=1.5)
 
     preview = preview_trade_guardrails(
         config,
@@ -211,11 +56,7 @@ def test_preview_trade_guardrails_evaluates_account_exposure():
 
 def test_preview_trade_guardrails_includes_pending_exposure():
     preview = preview_trade_guardrails(
-        TradeGuardrailsConfig(
-            enabled=True,
-            account_risk_limits={"max_total_exposure_lots": 1.5},
-            ignore_on_demo=False,
-        ),
+        TradeLimits(max_total_exposure_lots=1.5),
         symbol="EURUSD",
         volume=0.6,
         side="BUY",
@@ -259,11 +100,7 @@ def test_wrong_side_pending_stop_is_classified_as_risk_increasing():
 
 
 def test_preview_trade_guardrails_projects_demo_request_for_live_account():
-    config = TradeGuardrailsConfig(
-        enabled=True,
-        ignore_on_demo=True,
-        blocked_symbols=["BTCUSD"],
-    )
+    config = TradeLimits(guardrails_ignore_on_demo=True, blocked_symbols=["BTCUSD"])
 
     preview = preview_trade_guardrails(
         config,
@@ -286,11 +123,7 @@ def test_preview_trade_guardrails_projects_demo_request_for_live_account():
     ]
 
     allowed_preview = preview_trade_guardrails(
-        TradeGuardrailsConfig(
-            enabled=True,
-            ignore_on_demo=True,
-            max_volume_by_symbol={"BTCUSD": 0.1},
-        ),
+        TradeLimits(guardrails_ignore_on_demo=True, max_volume_by_symbol={"BTCUSD": 0.1}),
         symbol="BTCUSD",
         volume=0.1,
         side="BUY",
@@ -303,10 +136,7 @@ def test_preview_trade_guardrails_projects_demo_request_for_live_account():
 
 
 def test_preview_trade_guardrails_surfaces_allowlist_context():
-    config = TradeGuardrailsConfig(
-        enabled=True,
-        max_volume_by_symbol={"EURUSD": 0.5, "GBPUSD": 0.25},
-    )
+    config = TradeLimits(max_volume_by_symbol={"EURUSD": 0.5, "GBPUSD": 0.25})
 
     preview = preview_trade_guardrails(
         config,
@@ -326,16 +156,9 @@ def test_preview_trade_guardrails_surfaces_allowlist_context():
 
 
 def test_exposure_cap_allows_reducing_opposite_side_order():
-    from mtdata.core.trading.safety import AccountRiskLimits
-
-    limits = AccountRiskLimits(max_total_exposure_lots=2.0)
     existing = [SimpleNamespace(symbol="EURUSD", type=0, volume=2.0)]
     block = evaluate_trade_guardrails(
-        TradeGuardrailsConfig(
-            enabled=True,
-            account_risk_limits=limits,
-            ignore_on_demo=False,
-        ),
+        TradeLimits(max_total_exposure_lots=2.0),
         symbol="EURUSD",
         volume=1.0,
         side="SELL",
@@ -354,16 +177,9 @@ def test_exposure_cap_allows_reducing_opposite_side_order():
 
 
 def test_exposure_cap_blocks_same_side_increase_over_limit():
-    from mtdata.core.trading.safety import AccountRiskLimits
-
-    limits = AccountRiskLimits(max_total_exposure_lots=2.0)
     existing = [SimpleNamespace(symbol="EURUSD", type=0, volume=2.0)]
     block = evaluate_trade_guardrails(
-        TradeGuardrailsConfig(
-            enabled=True,
-            account_risk_limits=limits,
-            ignore_on_demo=False,
-        ),
+        TradeLimits(max_total_exposure_lots=2.0),
         symbol="EURUSD",
         volume=0.5,
         side="BUY",
@@ -379,14 +195,8 @@ def test_exposure_cap_blocks_same_side_increase_over_limit():
 
 
 def test_exposure_cap_counts_opposite_order_on_hedging_account():
-    from mtdata.core.trading.safety import AccountRiskLimits
-
     block = evaluate_trade_guardrails(
-        TradeGuardrailsConfig(
-            enabled=True,
-            account_risk_limits=AccountRiskLimits(max_total_exposure_lots=1.5),
-            ignore_on_demo=False,
-        ),
+        TradeLimits(max_total_exposure_lots=1.5),
         symbol="EURUSD",
         volume=1.0,
         side="SELL",
@@ -408,14 +218,8 @@ def test_exposure_cap_counts_opposite_order_on_hedging_account():
 
 
 def test_exposure_cap_counts_opposite_order_when_margin_mode_is_unknown():
-    from mtdata.core.trading.safety import AccountRiskLimits
-
     block = evaluate_trade_guardrails(
-        TradeGuardrailsConfig(
-            enabled=True,
-            account_risk_limits=AccountRiskLimits(max_total_exposure_lots=1.5),
-            ignore_on_demo=False,
-        ),
+        TradeLimits(max_total_exposure_lots=1.5),
         symbol="EURUSD",
         volume=1.0,
         side="SELL",
@@ -430,14 +234,8 @@ def test_exposure_cap_counts_opposite_order_when_margin_mode_is_unknown():
 
 
 def test_exposure_cap_counts_existing_and_candidate_pending_orders():
-    from mtdata.core.trading.safety import AccountRiskLimits
-
     block = evaluate_trade_guardrails(
-        TradeGuardrailsConfig(
-            enabled=True,
-            account_risk_limits=AccountRiskLimits(max_total_exposure_lots=2.0),
-            ignore_on_demo=False,
-        ),
+        TradeLimits(max_total_exposure_lots=2.0),
         symbol="EURUSD",
         volume=0.75,
         side="SELL",
@@ -462,10 +260,7 @@ def test_exposure_cap_counts_existing_and_candidate_pending_orders():
 
 
 def test_evaluate_trade_guardrails_blocks_wallet_risk_threshold():
-    config = TradeGuardrailsConfig(
-        enabled=True,
-        wallet_risk_limits=WalletRiskLimits(max_risk_pct_of_equity=1.0),
-    )
+    config = TradeLimits(max_risk_pct_of_equity=1.0)
     account = SimpleNamespace(equity=10000.0, balance=10000.0, margin_free=8000.0)
     symbol_info = SimpleNamespace(
         trade_tick_size=1.0,
@@ -492,11 +287,7 @@ def test_evaluate_trade_guardrails_blocks_wallet_risk_threshold():
 
 
 def test_wallet_risk_counts_contingent_pending_order_risk():
-    config = TradeGuardrailsConfig(
-        enabled=True,
-        ignore_on_demo=False,
-        wallet_risk_limits=WalletRiskLimits(max_risk_pct_of_equity=1.5),
-    )
+    config = TradeLimits(max_risk_pct_of_equity=1.5)
     account = SimpleNamespace(
         equity=10000.0,
         balance=10000.0,
@@ -562,11 +353,7 @@ def test_wallet_risk_fails_closed_for_pending_order_without_stop():
     )
 
     result = evaluate_trade_guardrails(
-        TradeGuardrailsConfig(
-            enabled=True,
-            ignore_on_demo=False,
-            wallet_risk_limits=WalletRiskLimits(max_risk_pct_of_equity=5.0),
-        ),
+        TradeLimits(max_risk_pct_of_equity=5.0),
         symbol="BTCUSD",
         volume=1.0,
         stop_loss=90.0,
@@ -593,11 +380,7 @@ def test_wallet_risk_fails_closed_for_pending_order_without_stop():
 
 
 def test_wallet_risk_measures_trailed_stop_from_current_mark():
-    config = TradeGuardrailsConfig(
-        enabled=True,
-        ignore_on_demo=False,
-        wallet_risk_limits=WalletRiskLimits(max_risk_pct_of_equity=1.0),
-    )
+    config = TradeLimits(max_risk_pct_of_equity=1.0)
     account = SimpleNamespace(
         equity=10000.0,
         balance=10000.0,
@@ -639,11 +422,7 @@ def test_wallet_risk_measures_trailed_stop_from_current_mark():
 
 
 def test_wallet_risk_adds_opposite_order_risk_on_hedging_account():
-    config = TradeGuardrailsConfig(
-        enabled=True,
-        ignore_on_demo=False,
-        wallet_risk_limits=WalletRiskLimits(max_risk_pct_of_equity=1.5),
-    )
+    config = TradeLimits(max_risk_pct_of_equity=1.5)
     account = SimpleNamespace(
         margin_mode=2,
         equity=10000.0,
@@ -690,11 +469,7 @@ def test_wallet_risk_adds_opposite_order_risk_on_hedging_account():
 
 
 def test_wallet_risk_rejects_wrong_side_candidate_stop_loss():
-    config = TradeGuardrailsConfig(
-        enabled=True,
-        ignore_on_demo=False,
-        wallet_risk_limits=WalletRiskLimits(max_risk_pct_of_equity=10.0),
-    )
+    config = TradeLimits(max_risk_pct_of_equity=10.0)
     symbol_info = SimpleNamespace(
         trade_tick_size=1.0,
         trade_tick_value=1.0,
@@ -722,11 +497,7 @@ def test_wallet_risk_rejects_wrong_side_candidate_stop_loss():
 
 
 def test_evaluate_trade_guardrails_blocks_demo_account_by_default():
-    config = TradeGuardrailsConfig(
-        enabled=True,
-        blocked_symbols=["BTCUSD"],
-        wallet_risk_limits=WalletRiskLimits(max_risk_pct_of_equity=1.0),
-    )
+    config = TradeLimits(blocked_symbols=["BTCUSD"], max_risk_pct_of_equity=1.0)
     account = SimpleNamespace(
         trade_mode=0,
         equity=10000.0,
@@ -757,10 +528,7 @@ def test_evaluate_trade_guardrails_blocks_demo_account_by_default():
 
 
 def test_evaluate_trade_guardrails_kill_switch_blocks_demo_account():
-    config = TradeGuardrailsConfig(
-        trading_enabled=False,
-        ignore_on_demo=True,
-    )
+    config = TradeLimits(trading_enabled=False, guardrails_ignore_on_demo=True)
 
     result = evaluate_trade_guardrails(
         config,
@@ -777,7 +545,7 @@ def test_evaluate_trade_guardrails_kill_switch_blocks_demo_account():
 
 def test_preview_trade_guardrails_kill_switch_blocks_demo_account():
     preview = preview_trade_guardrails(
-        TradeGuardrailsConfig(trading_enabled=False, ignore_on_demo=True),
+        TradeLimits(trading_enabled=False, guardrails_ignore_on_demo=True),
         symbol="EURUSD",
         volume=0.1,
         side="BUY",
@@ -827,11 +595,7 @@ def test_pending_order_risk_ignores_mt5_zero_stop_loss_sentinel():
 
 
 def test_reduce_only_blocks_trade_place_on_hedging_account():
-    config = TradeGuardrailsConfig(
-        enabled=True,
-        ignore_on_demo=False,
-    )
-    config.safety_policy.reduce_only = True
+    config = TradeLimits(safety_reduce_only=True)
 
     result = evaluate_trade_guardrails(
         config,
@@ -847,8 +611,7 @@ def test_reduce_only_blocks_trade_place_on_hedging_account():
 
 
 def test_reduce_only_blocks_trade_place_when_margin_mode_is_unknown():
-    config = TradeGuardrailsConfig(enabled=True, ignore_on_demo=False)
-    config.safety_policy.reduce_only = True
+    config = TradeLimits(safety_reduce_only=True)
 
     result = evaluate_trade_guardrails(
         config,

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import copy
 import logging
 import sys
 import time
@@ -2123,17 +2122,7 @@ def test_trade_risk_analyze_marks_no_stop_total_incomplete() -> None:
     assert risk["quantified_risk_currency"] == 0.0
 
 
-@contextmanager
-def _guardrail_snapshot():
-    snapshot = copy.deepcopy(trade_guardrails_config.model_dump())
-    try:
-        yield
-    finally:
-        for name, value in snapshot.items():
-            setattr(trade_guardrails_config, name, value)
-
-
-def test_trade_risk_analyze_clamps_to_configured_volume_guardrail() -> None:
+def test_trade_risk_analyze_clamps_to_configured_volume_guardrail(limits) -> None:
     mt5 = MagicMock()
     mt5.account_info.return_value = SimpleNamespace(equity=1000.0, currency="USD")
     mt5.positions_get.return_value = []
@@ -2144,26 +2133,23 @@ def test_trade_risk_analyze_clamps_to_configured_volume_guardrail() -> None:
         volume_max=10.0,
     )
 
-    with _guardrail_snapshot():
-        trade_guardrails_config.enabled = True
-        trade_guardrails_config.ignore_on_demo = False
-        trade_guardrails_config.max_volume_by_symbol = {"EURUSD": 0.05}
-        with _patched_mt5_module(mt5):
-            out = trade_risk_analyze(
-                symbol="EURUSD",
-                detail="full",
-                direction="long",
-                entry=100.0,
-                stop_loss=90.0,
-                sizing=_fixed_sizing(10.0),
-            )
-        sizing = out["position_sizing"]
-        guardrail_block = evaluate_trade_guardrails(
-            trade_guardrails_config,
+    limits(MAX_VOLUME_BY_SYMBOL="EURUSD:0.05")
+    with _patched_mt5_module(mt5):
+        out = trade_risk_analyze(
             symbol="EURUSD",
-            volume=sizing["suggested_volume"],
-            account_info=mt5.account_info.return_value,
+            detail="full",
+            direction="long",
+            entry=100.0,
+            stop_loss=90.0,
+            sizing=_fixed_sizing(10.0),
         )
+    sizing = out["position_sizing"]
+    guardrail_block = evaluate_trade_guardrails(
+        trade_guardrails_config,
+        symbol="EURUSD",
+        volume=sizing["suggested_volume"],
+        account_info=mt5.account_info.return_value,
+    )
 
     assert out["success"] is True
     assert out["candidate_valid"] is True
@@ -2178,7 +2164,7 @@ def test_trade_risk_analyze_clamps_to_configured_volume_guardrail() -> None:
     assert guardrail_block is None
 
 
-def test_trade_risk_analyze_compact_surfaces_guardrail_cap() -> None:
+def test_trade_risk_analyze_compact_surfaces_guardrail_cap(limits) -> None:
     mt5 = MagicMock()
     mt5.account_info.return_value = SimpleNamespace(equity=1000.0, currency="USD")
     mt5.positions_get.return_value = []
@@ -2189,19 +2175,16 @@ def test_trade_risk_analyze_compact_surfaces_guardrail_cap() -> None:
         volume_max=10.0,
     )
 
-    with _guardrail_snapshot():
-        trade_guardrails_config.enabled = True
-        trade_guardrails_config.ignore_on_demo = False
-        trade_guardrails_config.max_volume_by_symbol = {"EURUSD": 0.05}
-        with _patched_mt5_module(mt5):
-            out = trade_risk_analyze(
-                symbol="EURUSD",
-                direction="long",
-                entry=100.0,
-                stop_loss=90.0,
-                sizing=_fixed_sizing(10.0),
-            )
-        sizing = out["position_sizing"]
+    limits(MAX_VOLUME_BY_SYMBOL="EURUSD:0.05")
+    with _patched_mt5_module(mt5):
+        out = trade_risk_analyze(
+            symbol="EURUSD",
+            direction="long",
+            entry=100.0,
+            stop_loss=90.0,
+            sizing=_fixed_sizing(10.0),
+        )
+    sizing = out["position_sizing"]
 
     assert out["success"] is True
     assert sizing["suggested_volume"] == 0.05
@@ -2214,7 +2197,7 @@ def test_trade_risk_analyze_compact_surfaces_guardrail_cap() -> None:
     assert sizing["risk_shortfall_pct"] > 0
 
 
-def test_trade_risk_analyze_blocks_when_no_guardrail_compliant_volume() -> None:
+def test_trade_risk_analyze_blocks_when_no_guardrail_compliant_volume(limits) -> None:
     mt5 = MagicMock()
     mt5.account_info.return_value = SimpleNamespace(equity=1000.0, currency="USD")
     mt5.positions_get.return_value = []
@@ -2225,19 +2208,16 @@ def test_trade_risk_analyze_blocks_when_no_guardrail_compliant_volume() -> None:
         volume_max=10.0,
     )
 
-    with _guardrail_snapshot():
-        trade_guardrails_config.enabled = True
-        trade_guardrails_config.ignore_on_demo = False
-        trade_guardrails_config.max_volume_by_symbol = {"EURUSD": 0.05}
-        with _patched_mt5_module(mt5):
-            out = trade_risk_analyze(
-                symbol="EURUSD",
-                detail="full",
-                direction="long",
-                entry=100.0,
-                stop_loss=90.0,
-                sizing=_fixed_sizing(10.0),
-            )
+    limits(MAX_VOLUME_BY_SYMBOL="EURUSD:0.05")
+    with _patched_mt5_module(mt5):
+        out = trade_risk_analyze(
+            symbol="EURUSD",
+            detail="full",
+            direction="long",
+            entry=100.0,
+            stop_loss=90.0,
+            sizing=_fixed_sizing(10.0),
+        )
 
     assert out["success"] is False
     assert out["candidate_valid"] is False
