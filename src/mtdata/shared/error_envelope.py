@@ -210,7 +210,7 @@ _BLAMES_AN_ARGUMENT = re.compile(
 _WRONG_REQUEST = re.compile(
     "invalid|unknown|unsupported|unverified|conflicting|contradictory|incompatible|mismatch|duplicate|too_many|too_large"
     "|too_long|required|requires|forbidden|future|local_time|parameters?_missing|inputs_missing|missing_forecast_parameter"
-    "|parameter_dependency|no_modification_fields|empty_symbol_selector|_infer|noncausal_denoise|candidate_limit"
+    "|parameter_dependency|no_modification_fields|empty_symbol_selector|_infer|candidate_limit"
     "|(indicator|column|sections|filter)_not_found|missing_stop_loss|stop_loss_too_far|price_not_allowed"
     "|expiration_not_allowed"
 )
