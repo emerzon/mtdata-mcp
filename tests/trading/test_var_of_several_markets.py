@@ -25,6 +25,7 @@ def test_a_symbol_that_trades_no_more_is_left_out_and_named(broker):
     _hold(broker, "BTCUSD", 1.0, 60_000.0, all_hours)
     alone = value_at_risk(timeframe="H1")
     _hold(broker, "TSLA", 1.0, 400.0, stock_hours, until="2026-11-20 00:00")
+    broker.symbols["TSLA"].last_quote = utc("2026-11-19 20:59")
 
     answer = value_at_risk(timeframe="H1")
 

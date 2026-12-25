@@ -685,6 +685,15 @@ def test_cornish_fisher_is_not_used_outside_its_valid_range(excess) -> None:
     assert "historical" in warnings[0]
 
 
+@pytest.mark.parametrize("seed", [7, 15, 22])
+def test_cornish_fisher_fits_normal_returns(seed) -> None:
+    """Half of all such samples were refused as too skewed or fat-tailed, because their tails were a little thinner."""
+    pnl, warnings = np.random.default_rng(seed).normal(0, 100, 2_000), []
+    result = _cornish_fisher_var_cvar_tail(pnl, 0.99, warnings_out=warnings)
+    assert warnings == []
+    assert result == pytest.approx(_calculate_var_cvar_from_pnl(pnl, confidence=0.99, method="gaussian"), rel=0.1)
+
+
 def test_var_waits_for_recent_bars_and_reports_missing_ones(monkeypatch) -> None:
     from mtdata.services.data_service import candles
 

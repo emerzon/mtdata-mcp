@@ -8,6 +8,7 @@ import pytest
 
 from mtdata.analytics import portfolio_risk
 from mtdata.analytics.requests import PortfolioRiskDecomposeRequest
+from mtdata.utils.time import format_epoch_utc
 
 
 @pytest.fixture
@@ -209,8 +210,20 @@ def test_the_answer_begins_with_the_risk_in_whole_cents(portfolio):
     amounts += [part["value"] for part in row["component_cvar"]]
     assert amounts == [round(amount, 2) for amount in amounts] and min(map(abs, amounts)) > 1
     assert row["var_pct_of_equity"] == pytest.approx(row["var"] / 10, abs=0.001)
-    volatility = stresses["perfect_positive_correlation_1sigma"][0]["marginal_volatility"]["A"]
-    assert volatility == float(f"{volatility:.4g}") > 0
+
+
+def test_small_volatilities_are_not_rounded_to_zero(portfolio, monkeypatch):
+    load = portfolio_risk._rates
+    monkeypatch.setattr(portfolio_risk, "_rates", lambda *args: load(*args).assign(close=lambda bars: bars["close"] ** 0.01))
+    result = portfolio_risk.decompose_portfolio_risk(PortfolioRiskDecomposeRequest(timeframe="H1"), portfolio)
+    volatility = result["stresses"]["perfect_positive_correlation_1sigma"][0]["marginal_volatility"]["EURUSD"]
+    assert volatility == float(f"{volatility:.4g}") == pytest.approx(0.0001, rel=0.3)
+
+
+def test_the_data_end_with_the_close_of_the_last_bar(portfolio):
+    context = portfolio_risk.decompose_portfolio_risk(PortfolioRiskDecomposeRequest(timeframe="H1"), portfolio)["model_context"]
+    first, last = 1700000000 + 3600, 1700000000 + 500 * 3600
+    assert (context["data_start"], context["data_end"]) == (format_epoch_utc(first), format_epoch_utc(last))
 
 
 def test_hedged_position_order_does_not_change_residual_exposure(portfolio):

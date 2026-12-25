@@ -2,7 +2,7 @@
 
 import pytest
 
-from tests.trading._broker import BUY, codes, place, preview
+from tests.trading._broker import BUY, Broker, codes, place, preview
 from tests.trading.test_risk_and_broker_rules import analyze
 
 
@@ -51,6 +51,9 @@ def test_a_year_of_deals_is_read_once_an_hour(broker, monkeypatch):
     broker.login = 2  # Another account can pay another commission.
     analyze(direction="long", stop_loss=1.095)
     assert len(reads) == 2
+    broker.wait(3_601)
+    analyze(direction="long", stop_loss=1.095)
+    assert len(reads) == 3
 
 
 @pytest.mark.parametrize("risk_pct, volume, wanted", [(1.0, 2.0, None), (4.25, 6.06, 8.5)])
@@ -63,6 +66,14 @@ def test_a_trade_leaves_the_account_in_good_shape(broker, risk_pct, volume, want
     shown = preview(volume=volume, stop_loss=1.0996)
     assert shown["margin_required"] == size["margin_required"]
     assert not any(code.startswith("margin_") for code in codes(shown))
+
+
+def test_the_free_margin_covers_the_loss_at_a_wide_stop(broker):
+    """The margin alone would allow 10 lots, but their stop would cost all of the equity, and 2,200 USD are taken as margin."""
+    broker.leverage = 500
+    size = analyze(100.0, direction="long", stop_loss=1.0901)["position_sizing"]
+    assert (size["suggested_volume"], size["unconstrained_volume"]) == (8.19, 10.0)
+    assert 10_000 - size["margin_required"] >= size["risk_currency"] > 0.99 * (10_000 - size["margin_required"])
 
 
 def test_a_volume_that_needs_more_margin_than_there_is_gets_an_error(broker):
@@ -114,6 +125,24 @@ def test_if_no_volume_passes_a_limit_it_is_named(broker, limits):
     assert (answer["success"], answer["error_code"]) == (False, "guardrail_volume_block")
     assert f"Position {ticket} (EURUSD) has no stop loss" in answer["error"]
     assert answer["position_sizing"]["suggested_volume"] == 0
+
+
+def test_an_order_that_waits_does_not_count_as_a_reduction(monkeypatch, limits):
+    """On a netting account, a sale at the market reduces the position. A waiting one can be filled when that is gone."""
+    broker = Broker(netting=True).add().install(monkeypatch)
+    limits(MAX_RISK_PCT_OF_EQUITY="0.7")
+    broker.open(BUY, 0.5)  # Without a stop, so nothing may be added.
+    assert analyze(5.0, direction="short", stop_loss=1.11)["position_sizing"]["suggested_volume"] == 0.5
+    assert analyze(5.0, direction="short", entry=1.105, stop_loss=1.115)["error_code"] == "guardrail_volume_block"
+    assert preview(volume=0.01, order_type="SELL_LIMIT", price=1.105, stop_loss=1.115)["error_code"] == "trade_guardrail_blocked"
+
+
+def test_a_position_that_the_price_has_carried_beyond_its_stop_is_named(broker):
+    ticket = broker.open(BUY, 0.1, 1.11, sl=1.105)
+    broker.open(BUY, 0.1, sl=1.095)
+    risk = analyze(None)["scoped_risk"]
+    assert (risk["overall_risk_status"], risk["tickets_beyond_stop_loss"]) == ("unlimited", [ticket])
+    assert risk["tickets_without_stop_loss"] == []
 
 
 @pytest.mark.parametrize("stop, status, level", [(0.0, "unlimited", "unlimited"), (1.095, "partial", "unknown")])
