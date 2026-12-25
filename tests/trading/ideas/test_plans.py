@@ -10,7 +10,7 @@ from mtdata.utils.minimal_output import format_result_minimal
 from tests._terminal import utc
 from tests.trading._broker import BUY, place
 
-from ._market import as_client, compose
+from ._market import H1, as_client, compose
 
 SIDES = [("long", "BUY", 1), ("short", "SELL", -1)]
 
@@ -89,6 +89,18 @@ def test_the_forecast_is_information_with_the_usual_method_and_range(market):
 
     assert forecast["method"] == DEFAULT_FORECAST_METHOD
     assert forecast["lower_price"] < forecast["price"] < forecast["upper_price"]
+
+
+def test_the_forecast_starts_at_the_price_of_the_plan(market):
+    """Seen from the last complete bar, it would look like a way back to where that one closed."""
+    market.quote(1.1044, 1.1045)
+    running = market.bars["EURUSD", H1]
+    running["close"][-1] = running["high"][-1] = 1.1044
+
+    answer = compose(direction="long")
+
+    assert answer["entry"] == 1.1045
+    assert answer["forecast"]["price"] == pytest.approx(1.1044, abs=0.0002)
 
 
 def test_a_plan_does_without_the_forecast_if_it_fails(market, monkeypatch):

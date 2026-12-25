@@ -2,6 +2,7 @@
 
 The numbers come from the functions behind other tools: the typical move is that of ``forecast_volatility_estimate``,
 the usual range that of ``forecast_generate``, and the odds are those of ``forecast_barrier_prob`` without a trend.
+All of them know complete bars only, while a live forecast counts the move of the running bar as well.
 """
 
 from __future__ import annotations
