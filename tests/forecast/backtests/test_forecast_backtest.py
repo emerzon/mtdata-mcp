@@ -414,6 +414,7 @@ def test_graphics_memory_is_released_after_large_models(monkeypatch, settings, c
         patch("mtdata.forecast.gpu_runtime._pytorch_is_built_for_a_gpu", return_value=True),
         # The large models are not installed everywhere.
         patch("mtdata.forecast.forecast_validation.forecast_method_resolution_error", return_value=None),
+        patch("mtdata.forecast.forecast_registry.get_available_forecast_methods", return_value=["chronos2", "theta"]),
     ):
         assert market.test(steps=2, **settings)["success"] is True
     assert cleanup.called is cleaned

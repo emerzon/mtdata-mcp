@@ -2,6 +2,7 @@
 
 import pytest
 
+from mtdata.forecast import forecast_registry
 from mtdata.forecast.lookback import default_training_bars, fewest_bars, training_bars
 
 
@@ -67,7 +68,9 @@ def test_a_season_that_is_only_tried_makes_no_history_longer(method):
     ({"mode": "rmse_weighted"}, "H1", 1_000 + 12 + 6 - 1),
     ({"mode": "rmse_weighted", "min_train_size": 1_300, "cv_points": 50}, "H1", 1_364),
 ])
-def test_an_ensemble_loads_what_its_methods_need(params, timeframe, bars):
+def test_an_ensemble_loads_what_its_methods_need(monkeypatch, params, timeframe, bars):
+    # The large models are not installed everywhere.
+    monkeypatch.setattr(forecast_registry, "get_available_forecast_methods", forecast_registry.ForecastRegistry.get_all_method_names)
     assert default_training_bars("ensemble", 12, timeframe, params) == bars
 
 
