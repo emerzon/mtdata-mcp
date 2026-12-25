@@ -27,6 +27,7 @@ def daily_swings(days: int = 25) -> np.ndarray:
 def broker(mt5_module, monkeypatch):
     """BTCUSD, which trades at any time. The last bid is 1050."""
     monkeypatch.setattr(mt5_connection, "connected", False)
+    monkeypatch.setattr("mtdata.core.mt5_gateway.terminal_is_running", lambda: True)
     return Broker(daily_swings(), step=900).plug_in(mt5_module, monkeypatch)
 
 

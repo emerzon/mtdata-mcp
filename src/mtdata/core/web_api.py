@@ -349,7 +349,7 @@ def _web_api_gateway():
 
 
 def _readiness_payload() -> tuple[Dict[str, Any], int]:
-    connection_error = mt5_connection_error(_web_api_gateway(), needs_broker=True)
+    connection_error = mt5_connection_error(_web_api_gateway(), needs_broker=True, may_start_terminal=False)
     if connection_error is None:
         return (
             {

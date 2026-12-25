@@ -19,6 +19,8 @@ from ..utils.mt5 import (
     broker_connection_warning,
     ensure_mt5_connection_or_raise,
     mt5_adapter,
+    mt5_service,
+    terminal_is_running,
 )
 
 logger = logging.getLogger(__name__)
@@ -159,12 +161,16 @@ def mt5_connection_error(
     *,
     operation: str = "mt5_ensure_connection",
     needs_broker: bool = False,
+    may_start_terminal: bool = True,
 ) -> Optional[Dict[str, Any]]:
     """Connect to the terminal and return an error payload if that fails.
 
     A terminal without its broker goes on to serve stored data. Set ``needs_broker`` for work that it cannot do
-    then, such as sending orders.
+    then, such as sending orders. To connect starts a closed terminal, and the robots on its charts. Tools want that,
+    because an unattended computer needs it, but anybody can ask a probe.
     """
+    if not (may_start_terminal or mt5_service.connection.is_connected() or terminal_is_running()):
+        return build_error_payload("MetaTrader 5 is not running.", code="mt5_connection_error", operation=operation)
     try:
         mt5_gateway = gateway if gateway is not None else create_mt5_gateway()
         mt5_gateway.ensure_connection()

@@ -2,11 +2,12 @@
 
 import json
 from inspect import unwrap
+from unittest.mock import Mock
 
 import pytest
 
 import mtdata.core.trading as trading
-from mtdata.core import server, web_api
+from mtdata.core import mt5_gateway, server, web_api
 from mtdata.core.data import data_fetch_candles, data_fetch_ticks
 from mtdata.core.market_depth import market_ticker
 from mtdata.core.market_status import market_status
@@ -79,14 +80,41 @@ def test_orders_are_refused_before_they_are_sent(terminal, tool, request_):
     assert terminal.sent == []
 
 
-def test_health_checks_fail_without_a_broker(terminal):
-    for check in (server._mcp_readiness_payload, web_api._readiness_payload):
+PROBES = (server._mcp_readiness_payload, web_api._readiness_payload)
+
+
+def test_health_checks_fail_without_a_broker(terminal, monkeypatch):
+    monkeypatch.setattr(mt5_gateway, "terminal_is_running", lambda: True)
+    for check in PROBES:
         payload, status = check()
         assert (status, payload["ready"]) == (503, False)
         assert payload["components"]["mt5_connection"]["error_code"] == "mt5_broker_connection_error"
         terminal.connected = True
         assert check()[1] == 200
         terminal.connected = False
+
+
+@pytest.mark.parametrize("check", PROBES)
+def test_a_health_check_never_starts_a_closed_terminal(terminal, monkeypatch, check):
+    """A monitor, or a website that showed its address as an image, opened MetaTrader and the robots on its charts again."""
+    monkeypatch.setattr(mt5_gateway, "terminal_is_running", lambda: False)
+    terminal.connected = True
+    payload, status = check()
+    assert (status, payload["components"]["mt5_connection"]["error_code"]) == (503, "mt5_connection_error")
+    assert "initialize" not in terminal.calls
+
+    market_ticker(symbol="EURUSD")  # Tools start it, because an unattended computer needs that.
+    assert "initialize" in terminal.calls
+    assert check()[1] == 200
+
+
+@pytest.mark.parametrize(("pipes", "running"), [
+    (["lsass", "MT5.Terminal.9F8E7D"], True), (["lsass", "MT5.Tester.9F8E7D"], False), (OSError(), False),
+])
+def test_a_running_terminal_shows_in_the_names_of_the_pipes(monkeypatch, pipes, running):
+    # A pipe of our own with such a name could mislead the programs that trade on this computer.
+    monkeypatch.setattr(mt5.os, "listdir", Mock(side_effect=[pipes]))
+    assert mt5.terminal_is_running() is running
 
 
 @pytest.mark.parametrize("login_works", [True, False])

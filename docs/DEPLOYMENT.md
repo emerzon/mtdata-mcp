@@ -179,6 +179,12 @@ down (`mt5_connection_error`) or has lost its broker
 MCP probes remain at the server root when `FASTMCP_MOUNT_PATH` moves the MCP
 protocol endpoint.
 
+**Probes never start MetaTrader, and tools do.** While the terminal is closed, `/ready` answers
+`503` and leaves it closed. A tool call starts it, because an unattended computer needs that after a
+crash or an update. So if you close MetaTrader while an assistant works or waits, or while the web
+page is open, it opens again, with the robots on its charts. To keep it closed, stop the servers
+first.
+
 ---
 
 ## Clients on other computers

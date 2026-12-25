@@ -1543,6 +1543,16 @@ def broker_connection_warning() -> Optional[str]:
     )
 
 
+def terminal_is_running() -> bool:
+    """Whether a MetaTrader 5 terminal runs on this computer. Its package cannot tell, because asking it starts one.
+
+    Every terminal opens a pipe with a name of this kind for programs such as mtdata. To list the names takes 2 ms.
+    """
+    with suppress(OSError):
+        return any(name.startswith("MT5.Terminal.") for name in os.listdir(r"\\.\pipe"))
+    return False
+
+
 class MT5Service:
     """Thin wrapper to group MT5 connection state for easier testing/injection."""
 
