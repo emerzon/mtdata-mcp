@@ -128,6 +128,31 @@ def test_tickets_and_strategies_select_their_trades(broker):
     assert journal(symbol="EURUSD")["summary"]["net_pnl"] == -5.0
 
 
+def test_costs_that_the_broker_books_on_their_own_are_not_forgotten(broker):
+    """The journal said +100, while the account had lost 7 with daily commission, interest, a dividend and a tax."""
+    broker.traded("2026-12-20 12:00", 100.0)
+    for kind, amount in ((2, 5_000.0), (3, 50.0), (5, 1.0), (6, 9.0), (7, -20.0), (8, -50.0), (12, -45.0), (15, 20.0), (17, -12.0)):
+        broker.booked(kind, amount)
+    broker.wait(60)
+    answer = journal()
+    assert answer["summary"]["net_pnl"] == 100.0 and "warnings" not in answer
+    assert answer["summary"]["other_charges"] == {"commission": -70.0, "interest": -45.0, "dividend": 20.0, "tax": -12.0}
+    assert answer["summary"]["net_pnl_after_charges"] == -7.0
+    # Nobody can tell which strategy or symbol such a deal belongs to.
+    for filters in ({"magic": 234000}, {"symbol": "EURUSD"}, {"side": "long"}):
+        answer = journal(**filters)
+        assert "other_charges" not in answer["summary"]
+        assert "commission -70.00, interest -45.00, dividend 20.00, tax -12.00" in answer["warnings"][0]
+
+
+def test_costs_are_shown_also_without_a_closed_position(broker):
+    broker.booked(9, -30.0)
+    broker.wait(60)
+    answer = journal()
+    assert "No position was closed" in answer["message"]
+    assert (answer["summary"]["closed_deals"], answer["summary"]["net_pnl_after_charges"]) == (0, -30.0)
+
+
 def test_deals_without_a_valid_result_are_left_out_but_use_up_the_costs(broker):
     broker.commission = 10.0
     broker.traded("2026-12-20 12:00", 10.0, 10.0, 5.0)

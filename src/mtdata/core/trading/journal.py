@@ -22,6 +22,7 @@ from .use_cases.history import PastTrades, plain_records, read_past_trades
 
 # With one or two closed positions a day, 7 days hold 7 to 14 of them, and 30 days the 30 that min_sample asks for.
 _DEFAULT_DAYS = 30
+_FILTERS = ("symbol", "magic", "position_ticket", "deal_ticket")
 _EXITS = ("close", "close_by", "reverse")
 _RANKED = 5
 _BASIS = "Win rate, averages and expectancy count positions from opening to closing. Sums cover all closing deals."
@@ -31,7 +32,10 @@ _UNITS = {
     "win_rate_pct": "percent of closed positions",
     **dict.fromkeys(("expectancy", "avg_win", "avg_loss", "best_trade", "worst_trade"), "account currency per closed position"),
     **dict.fromkeys(
-        ("net_pnl", "gross_profit", "gross_loss", "profit", "commission", "swap", "fee", "entry_costs", "exit_net_pnl"),
+        (
+            "net_pnl", "other_charges", "net_pnl_after_charges", "gross_profit", "gross_loss", "profit", "commission",
+            "swap", "fee", "entry_costs", "exit_net_pnl",
+        ),
         "account currency",
     ),
 }
@@ -50,9 +54,7 @@ class _Trade:
 
 
 def analyze_journal(request: TradeJournalAnalyzeRequest, *, gateway: Any) -> Dict[str, Any]:
-    wanted = {name: getattr(request, name) for name in (
-        "start", "end", "minutes_back", "symbol", "magic", "position_ticket", "deal_ticket",
-    )}
+    wanted = {name: getattr(request, name) for name in ("start", "end", "minutes_back", *_FILTERS)}
     try:
         past = read_past_trades(TradeHistoryRequest(**wanted), gateway=gateway, default_days=_DEFAULT_DAYS)
     except EndCall as end:
@@ -78,9 +80,20 @@ def analyze_journal(request: TradeJournalAnalyzeRequest, *, gateway: Any) -> Dic
         }
     if not exits:
         answer["message"] = "No position was closed in this period, not even a part of one."
+    currency = account_currency_from_gateway(gateway)
+    summary = _metrics(trades)
+    if past.charges and any(getattr(request, name) is not None for name in ("side", *_FILTERS)):
+        listed = ", ".join(f"{kind} {amount:.2f}" for kind, amount in past.charges.items())
+        warnings.append(
+            f"In this period, the broker also booked for the whole account: {listed}. Nothing says to which trades "
+            "these amounts belong, so they are not in this answer."
+        )
+    elif past.charges:
+        summary["other_charges"] = past.charges
+        summary["net_pnl_after_charges"] = round(summary["net_pnl"] + math.fsum(past.charges.values()), 2)
     answer.update(
-        currency=account_currency_from_gateway(gateway),
-        summary=_metrics(trades),
+        currency=currency,
+        summary=summary,
         assessment=judge_results([trade.net for trade in ended], recommended=request.min_sample),
         basis=_BASIS,
         units=dict(_UNITS),

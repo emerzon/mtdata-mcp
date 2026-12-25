@@ -384,6 +384,10 @@ class Broker(Terminal):
         self.now = present
         return ticket
 
+    def booked(self, kind: int, amount: float) -> None:
+        """A deal that is no trade: 2 is a deposit, 8 a daily commission, 12 interest, 15 a dividend, 17 a tax."""
+        self._record_deal(0, self._next(), kind, 0, 0, 0.0, 0.0, 0, "", "", reason=0, profit=amount)
+
     def _end_order(self, order: Any, state: int) -> None:
         """Move a pending order to the history: 2 is cancelled, 4 filled."""
         self.old_orders.append(self.row("HistoryOrder", **{

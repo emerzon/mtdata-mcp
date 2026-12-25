@@ -3,11 +3,17 @@
 import math
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any
+from typing import Any, Iterable
 
 from .coercion import coerce_finite_float
+from .mt5_enums import mt5_enum_code
 
 DEAL_MONEY_FIELDS = ("profit", "commission", "swap", "fee")
+# MetaTrader's numbers for deals that are no trades, but a part of what trading costs or brings. Deposits, credits,
+# corrections, and bonuses are none.
+_CHARGES = {
+    4: "charge", **dict.fromkeys(range(7, 12), "commission"), 12: "interest", 15: "dividend", 16: "dividend", 17: "tax",
+}
 
 
 def normalize_deal_money(row: dict[str, Any]) -> None:
@@ -42,6 +48,17 @@ def deal_net_pnl(row: dict[str, Any], *, require_profit: bool) -> float | None:
         return math.fsum(values) if values else None
     except OverflowError:
         return None
+
+
+def account_charges(deals: Iterable[Any]) -> dict[str, float]:
+    """What the broker booked for the whole account in deals of their own, by kind."""
+    charges: dict[str, float] = {}
+    for deal in deals:
+        kind = _CHARGES.get(mt5_enum_code(getattr(deal, "type", None)))
+        if kind:
+            money = {name: getattr(deal, name, None) for name in DEAL_MONEY_FIELDS}
+            charges[kind] = charges.get(kind, 0.0) + (deal_net_pnl(money, require_profit=False) or 0.0)
+    return {kind: round(amount, 2) for kind, amount in charges.items()}
 
 
 @dataclass

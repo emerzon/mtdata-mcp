@@ -67,9 +67,10 @@ At boot, reconnect, and broker-day boundary:
 3. Call unfiltered `trade_get_open(detail="full")` and
    `trade_get_pending(detail="full")`. Group by symbol, side, and magic while
    preserving every ticket.
-4. Call `trade_journal_analyze` and `trade_history(history_kind="deals")` from
-   broker-day start. Calculate realized net PnL using exits, commissions, fees,
-   and swaps exposed by the payload.
+4. Call `trade_journal_analyze` and `trade_history(detail="summary")` from
+   broker-day start. Realized net PnL is `net_pnl` of the history summary plus
+   the commission, interest, dividend, and tax amounts in `non_trade_amounts`.
+   Deposits and withdrawals there are no result.
 5. Reconstruct day-start equity as current equity minus today's realized net
    PnL minus current floating PnL. If deposits, withdrawals, incomplete history,
    or a prior stored ledger contradict this reconstruction, use the more

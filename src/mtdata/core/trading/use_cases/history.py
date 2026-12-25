@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import re
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -30,7 +30,11 @@ from mtdata.utils.continuation import (
     decode_continuation_cursor,
     encode_continuation_cursor,
 )
-from mtdata.utils.journal_costs import DEAL_MONEY_FIELDS, deal_net_pnl
+from mtdata.utils.journal_costs import (
+    DEAL_MONEY_FIELDS,
+    account_charges,
+    deal_net_pnl,
+)
 from mtdata.utils.mt5 import MT5ConnectionError, broker_now, broker_now_epoch
 from mtdata.utils.mt5_enums import (
     deal_entry_action,
@@ -318,6 +322,7 @@ class PastTrades:
     others: Any  # Deals of the same positions that do not match, up to the end of the period.
     period: TradePeriod
     message: Optional[str] = None  # why there are none
+    charges: Dict[str, float] = field(default_factory=dict)  # Commission, interest and so on of the whole account.
 
 
 def read_past_trades(
@@ -348,9 +353,10 @@ def read_past_trades(
             rows = _ask_terminal(gateway, request.history_kind, *period.epochs)
         read = _past_deals if request.history_kind == "deals" else _past_orders
         frame = read(rows, request, gateway, period)
+        charges = {} if period.source == "ticket" or request.history_kind == "orders" else account_charges(rows)
         if frame is not None and frame["matches"].any():
-            return PastTrades(frame[frame["matches"]], frame[~frame["matches"]], period)
-    return PastTrades(None, None, period, _nothing_found(request, period))
+            return PastTrades(frame[frame["matches"]], frame[~frame["matches"]], period, charges=charges)
+    return PastTrades(None, None, period, _nothing_found(request, period), charges)
 
 
 def _ticket_selector(request: TradeHistoryRequest) -> Optional[Dict[str, int]]:
@@ -624,11 +630,14 @@ def _trade_history_period_summary(df: Any, *, history_kind: str) -> Dict[str, An
     components = df[[key for key in fields if key in df.columns]].astype(object)
     records = components.where(components.notna(), None).to_dict(orient="records")
     observed = []
+    others: Dict[str, float] = {}
     for row in records:
         action = row.get("deal_effect") or validation._trade_history_action(row, history_kind="deals")
         if action == "non_trade":
             summary["non_trade_count"] = summary.get("non_trade_count", 0) + 1
             count -= 1
+            kind = str(row.get("type_label") or row.get("type"))
+            others[kind] = others.get(kind, 0.0) + (deal_net_pnl(row, require_profit=False) or 0.0)
             continue
         net = deal_net_pnl(row, require_profit=action in {"close", "close_by", "reverse"})
         if net is not None:
@@ -642,6 +651,8 @@ def _trade_history_period_summary(df: Any, *, history_kind: str) -> Dict[str, An
         except OverflowError:
             summary["net_pnl"] = None
             summary["net_pnl_unavailable"] = "aggregate_overflow"
+    if others:
+        summary["non_trade_amounts"] = {kind: round(amount, 2) for kind, amount in others.items()}
     return summary
 
 

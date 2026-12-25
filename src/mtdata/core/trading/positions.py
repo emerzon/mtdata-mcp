@@ -563,6 +563,7 @@ _TRADE_HISTORY_COMPACT_DEAL_FIELDS = (
     "attributed_magic",
     "attribution_method",
     "fill_side",
+    "deal_type",
     "deal_effect",
     "position_side",
     "position_action",
@@ -731,6 +732,8 @@ def _compact_trade_history_row(
         direction = trade_direction(raw_deal_type)
         if direction is not None:
             compact["fill_side"] = direction.lower()
+        else:
+            compact["deal_type"] = raw_deal_type
         position_side = validation._trade_history_position_side(
             compact,
             action=action,
@@ -796,9 +799,6 @@ def _full_trade_history_row(
             full["fill_time_msc"] = rounded["time_msc"]
         if rounded.get("exit_trigger_source") is not None:
             full["exit_trigger_source"] = rounded["exit_trigger_source"]
-        deal_type = _first_present(rounded, "type_label", "type")
-        if not full.get("fill_side") and deal_type is not None:
-            full["deal_type"] = deal_type
         consumed = {
             "ticket", "deal_ticket", "deal", "order", "order_ticket",
             "position_ticket", "position_id", "position_by_id", "time", "time_msc",

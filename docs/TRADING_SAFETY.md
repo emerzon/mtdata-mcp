@@ -610,6 +610,9 @@ trade of any age. It returns 20 rows by default (max 500 per page). If more rows
 `pagination.next_cursor` back as `--cursor` with the same filters and time
 controls. Cursor pages retain the first page's exact UTC bounds and expire
 after one hour, preventing a moving relative window from skipping records.
+Deals that are no trades, such as a deposit or a daily commission, say so in `deal_type`.
+`--detail summary` shows no rows, but the sum of all trades, and in `non_trade_amounts` the sums
+of the other deals.
 
 `trade_journal_analyze` shows what your closed positions brought in the last 30 days, or in the
 period that you name:
@@ -631,7 +634,11 @@ period that you name:
   alone. `breakdowns_note` says it for your number of groups.
 
 The costs of opening are looked up, also if you opened the position before the period. If
-MetaTrader no longer has that deal, `entry_cost_coverage` and a warning say so.
+MetaTrader no longer has that deal, `entry_cost_coverage` and a warning say so. Some brokers book
+commission, interest, dividends, or taxes in deals of their own, for the whole account:
+`other_charges` lists them, and `net_pnl_after_charges` includes them. If you select a symbol, a
+side, or a strategy, a warning names them instead, because nothing says to which trades they
+belong. Deposits and withdrawals never count as a result.
 
 **Several strategies on one account:** `--magic` selects one of them in both commands. A deal
 counts for the strategy that opened its position, also if you closed it by hand, which leaves the
