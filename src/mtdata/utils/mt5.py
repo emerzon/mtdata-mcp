@@ -116,6 +116,8 @@ def _load_mt5_module() -> Any:
 # Reentrant lock serialising all MT5 COM calls so that concurrent
 # asyncio.to_thread workers (MCP tool dispatch) cannot deadlock the
 # single-threaded COM apartment used by the MetaTrader5 library.
+# While the terminal is busy, the library also keeps Python's own lock. So no other thread runs then, and none of our
+# time limits counts.
 _mt5_lock = threading.RLock()
 
 

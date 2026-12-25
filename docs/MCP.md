@@ -125,7 +125,8 @@ This only shortens the list. To limit trading, use
 Waits, searches and trainings can take minutes, and clients stop waiting at some
 point: many after 60 seconds, some later. mtdata sends a progress message every
 10 seconds. A client that asks for them and counts them as a sign of life, such
-as Claude Code, then waits on.
+as Claude Code, then waits on. While MetaTrader itself is busy, for example with a
+download of old history, the server stands still and sends nothing.
 
 If yours gives up anyway:
 

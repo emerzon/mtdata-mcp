@@ -179,6 +179,12 @@ down (`mt5_connection_error`) or has lost its broker
 MCP probes remain at the server root when `FASTMCP_MOUNT_PATH` moves the MCP
 protocol endpoint.
 
+**Give a monitor a limit of several minutes.** While MetaTrader is busy, for example with a
+download of old history that some program has asked for, the whole server stands still: no
+check gets an answer, no progress message goes out, and `Ctrl+C` has to wait. That mostly takes
+seconds, and at times minutes. A monitor that restarts the server after a few missed checks would
+end its waits and trainings for nothing, so let it act after five minutes without an answer.
+
 **Probes never start MetaTrader, and tools do.** While the terminal is closed, `/ready` answers
 `503` and leaves it closed. A tool call starts it, because an unattended computer needs that after a
 crash or an update. So if you close MetaTrader while an assistant works or waits, or while the web

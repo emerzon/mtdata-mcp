@@ -218,7 +218,7 @@ def _supplied_bearer_token(
 
 
 # The checks of access and health do not wait for anything. As coroutines they answer even while waiting calls
-# occupy all worker threads.
+# occupy all worker threads. Only while MetaTrader is busy nothing answers, see utils.mt5.
 async def _require_api_access(
     request: Request,
     credentials: BearerCredentials = None,

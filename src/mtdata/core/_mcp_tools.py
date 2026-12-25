@@ -72,7 +72,7 @@ from .tool_texts import advice_as_arguments
 _ORIG_TOOL_DECORATOR: Any = None
 _REGISTRY_UNSET = object()
 _TOOL_CATALOG_SCHEMA_VERSION = "1.0"
-_PROGRESS_SECONDS = 10.0
+_PROGRESS_SECONDS = 10.0  # Longer while MetaTrader is busy, because nothing else runs then.
 # Not every client says that it has given up on a wait. Threads of their own keep such waits from holding up the other
 # tools, trade_close among them.
 _MOST_WAITS = 16
