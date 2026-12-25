@@ -191,9 +191,7 @@ def test_trade_account_info_compact_detail_includes_account_fields_without_diagn
     assert out["account_risk_status"] == "normal"
     assert out["trade_expert"] is True
     assert out["execution_ready"] is True
-    assert out["symbol_sessions_evaluated"] is False
-    assert out["now_tradable"] is False
-    assert out["now_tradable_means"] == "requires_symbol_session"
+    assert "now_tradable" not in out  # It was always false, also while the market was open.
 
 
 def test_trade_account_info_compact_distinguishes_logins_on_same_server() -> None:
@@ -247,48 +245,6 @@ def test_trade_account_info_blocks_actionable_flag_on_critical_margin() -> None:
     assert out["account_risk_status"] == "critical"
 
 
-def test_trade_account_info_includes_terminal_server_clock_when_available() -> None:
-    fixed_now = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
-
-    class FixedDatetime(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return fixed_now if tz is not None else fixed_now.replace(tzinfo=None)
-
-    gateway = SimpleNamespace(
-        ensure_connection=lambda: None,
-        account_info=lambda: SimpleNamespace(
-            balance=10000.0,
-            equity=10050.0,
-            profit=50.0,
-            margin=100.0,
-            margin_free=9950.0,
-            margin_level=1000.0,
-            currency="USD",
-            leverage=100,
-            trade_allowed=True,
-            trade_expert=True,
-        ),
-        terminal_info=lambda: SimpleNamespace(server_time=fixed_now.timestamp() - 2.0),
-        build_trade_preflight=lambda account_info=None, terminal_info=None: {},
-    )
-
-    raw = _unwrap(trade_account_info)
-    with patch.object(core_trading_account, "create_trading_gateway", return_value=gateway), patch.object(
-        core_trading_account,
-        "datetime",
-        FixedDatetime,
-    ):
-        out = raw(detail="compact")
-
-    assert out["retrieved_at"] == "2026-01-01T12:00:00Z"
-    assert "as_of" not in out
-    assert "as_of_source" not in out
-    assert out["server_time"] == "2026-01-01T11:59:58Z"
-    assert out["server_time_source"] == "mt5_terminal_info.server_time"
-    assert out["clock_skew_seconds"] == 2.0
-
-
 @pytest.mark.parametrize("detail", ["standard", "summary"])
 def test_trade_account_info_accepts_canonical_compact_detail_modes(detail) -> None:
     gateway = SimpleNamespace(
@@ -326,11 +282,8 @@ def test_trade_account_info_accepts_canonical_compact_detail_modes(detail) -> No
 def test_trade_account_info_rejects_unknown_detail() -> None:
     raw = _unwrap(trade_account_info)
 
-    assert raw(detail="basic") == {
-        "error": (
-            "Invalid detail level. Use 'compact', 'standard', 'full', or 'summary'."
-        )
-    }
+    out = raw(detail="basic")
+    assert (out["success"], out["error_code"]) == (False, "invalid_input") and "'compact'" in out["error"]
 
 
 def test_trade_account_info_returns_connection_error_payload() -> None:
@@ -342,7 +295,14 @@ def test_trade_account_info_returns_connection_error_payload() -> None:
     ):
         out = raw()
 
-    assert out == {"error": "Failed to connect to MetaTrader5. Ensure MT5 terminal is running."}
+    assert out["error"] == "Failed to connect to MetaTrader5. Ensure MT5 terminal is running."
+    assert (out["success"], out["error_code"]) == (False, "mt5_connection_error") and out["remediation"]
+
+
+def test_an_account_that_cannot_be_read_is_an_error_with_a_code(broker, monkeypatch) -> None:
+    monkeypatch.setattr(broker, "account_info", lambda: None)
+    out = trade_account_info(__cli_raw=True)
+    assert (out["success"], out["error_code"]) == (False, "account_snapshot_unavailable")
 
 
 def test_trade_account_info_logs_finish_event(caplog) -> None:

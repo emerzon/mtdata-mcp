@@ -22,14 +22,12 @@ from ...utils.coercion import coerce_finite_float, coerce_optional_bool, round_f
 from ...utils.freshness import forex_closure_window
 from ...utils.journal_costs import EntryCostPool
 from ...utils.mt5 import (
-    MT5ConnectionError,
     account_currency_from_gateway,
     describe_mt5_time_normalization,
     ensure_mt5_connection_or_raise,
     mt5_adapter,
 )
 from ...utils.mt5_enums import deal_entry_action, decode_mt5_enum_label
-from ...utils.quote import positive_quote_value, tick_epoch
 from ...utils.time import (
     _format_time_minimal,
     _format_time_minimal_local,
@@ -43,6 +41,7 @@ from ...utils.utils import (
     validate_historical_range,
 )
 from .._mcp_instance import mcp
+from ..mt5_gateway import mt5_connection_error
 from . import comments, safety, validation
 from .book import BookUnavailable
 from .common import account_context_id
@@ -67,9 +66,6 @@ _TRADE_ACCOUNT_COMPACT_KEYS = (
     "retrieved_at",
     "timezone",
     "broker_server_tz",
-    "server_time",
-    "server_time_source",
-    "clock_skew_seconds",
     "account_context_id",
     "server",
     "company",
@@ -98,9 +94,6 @@ _TRADE_ACCOUNT_COMPACT_KEYS = (
     "guardrail_rules",
     "execution_ready",
     "execution_ready_scope",
-    "symbol_sessions_evaluated",
-    "now_tradable",
-    "now_tradable_means",
     "execution_hard_blockers",
     "account_risk_status",
     "account_risk_reasons",
@@ -1125,35 +1118,6 @@ def _trade_account_payload_for_mode(payload: Dict[str, Any], *, mode: str) -> Di
     return {key: payload.get(key) for key in keys if key in payload}
 
 
-def _trade_account_clock_fields(
-    terminal_info: Any,
-    *,
-    retrieved_at_epoch: float,
-) -> Dict[str, Any]:
-    fields: Dict[str, Any] = {}
-    broker_tz = str(getattr(mt5_config, "server_tz_name", "") or "").strip()
-    if broker_tz:
-        fields["broker_server_tz"] = broker_tz
-
-    for attr in ("server_time_msc", "time_msc", "server_time", "time"):
-        raw_value = positive_quote_value(getattr(terminal_info, attr, None))
-        if raw_value is None:
-            continue
-        # Some adapters also supply milliseconds in the unsuffixed fields.
-        milliseconds = attr.endswith("_msc") or raw_value > 10_000_000_000
-        epoch = tick_epoch({"time_msc" if milliseconds else "time": raw_value})
-        if epoch is None:
-            continue
-        server_time = format_observation_utc(epoch)
-        if not server_time:
-            continue
-        fields["server_time"] = server_time
-        fields["server_time_source"] = f"mt5_terminal_info.{attr}"
-        fields["clock_skew_seconds"] = round(abs(retrieved_at_epoch - epoch), 3)
-        break
-    return fields
-
-
 def _trade_account_equity_balance_delta(info: Any) -> Optional[float]:
     balance = safety.account_number(info, "balance")
     equity = safety.account_number(info, "equity")
@@ -1177,12 +1141,10 @@ def trade_account_info(
         try:
             contract = resolve_output_contract(detail=detail, default_detail="compact")
         except ValueError:
-            return {
-                "error": (
-                    "Invalid detail level. Use 'compact', 'standard', 'full', "
-                    "or 'summary'."
-                )
-            }
+            return build_error_payload(
+                "Invalid detail level. Use 'compact', 'standard', 'full', or 'summary'.",
+                code="invalid_input", operation="trade_account_info",
+            )
         requested_mode = normalize_output_verbosity_detail(contract.detail)
 
         mt5 = create_trading_gateway(
@@ -1190,14 +1152,13 @@ def trade_account_info(
             ensure_connection_impl=ensure_mt5_connection_or_raise,
         )
 
-        try:
-            mt5.ensure_connection()
-        except MT5ConnectionError as exc:
-            return {"error": str(exc)}
+        connection_error = mt5_connection_error(mt5, operation="trade_account_info")
+        if connection_error is not None:
+            return connection_error
 
         info = mt5.account_info()
         if info is None:
-            return {"error": "Failed to get account info"}
+            return validation.snapshot_unavailable_error(mt5, snapshot="account", context="show it")
         try:
             terminal_info = mt5.terminal_info()
         except Exception:
@@ -1234,10 +1195,7 @@ def trade_account_info(
             "source": "mt5_account_snapshot",
             "retrieved_at": format_observation_utc(retrieved_at_epoch),
             "timezone": "UTC",
-            **_trade_account_clock_fields(
-                terminal_info,
-                retrieved_at_epoch=retrieved_at_epoch,
-            ),
+            **({"broker_server_tz": mt5_config.server_tz_name} if mt5_config.server_tz_name else {}),
             "login": login,
             "account_context_id": account_context_id(login, preflight.get("server")),
             "balance": safety.account_number(info, "balance"),
@@ -1275,9 +1233,6 @@ def trade_account_info(
             "auto_trading_enabled": preflight.get("auto_trading_enabled"),
             "execution_ready": strict_execution_ready,
             "execution_ready_scope": "account_and_terminal_enablement",
-            "symbol_sessions_evaluated": False,
-            "now_tradable": False,
-            "now_tradable_means": "requires_symbol_session",
             "execution_ready_relaxed": preflight.get("execution_ready"),
             "execution_ready_strict": preflight.get("execution_ready_strict"),
             "execution_hard_blockers": preflight.get("execution_hard_blockers"),

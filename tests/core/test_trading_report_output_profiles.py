@@ -143,9 +143,6 @@ def test_trade_account_compact_keeps_distinct_safety_gates_once() -> None:
         "execution_hard_blockers": ["terminal_auto_trading_disabled"],
         "account_risk_status": "ok",
         "account_risk_reasons": [],
-        "symbol_sessions_evaluated": False,
-        "now_tradable": False,
-        "now_tradable_means": "requires_symbol_session",
     }
 
     result = shape_public_tool_output(
@@ -163,7 +160,6 @@ def test_trade_account_compact_keeps_distinct_safety_gates_once() -> None:
     assert result["account_risk_status"] == "ok"
     assert "trade_allowed" not in result
     assert "floating_pnl" not in result
-    assert "now_tradable" not in result
 
 
 def test_trade_history_compact_hoists_uniform_basis_and_drops_request_prose() -> None:

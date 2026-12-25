@@ -61,8 +61,9 @@ or adds gross exposure merely to avoid closing an invalid thesis.
 At boot, reconnect, and broker-day boundary:
 
 1. Call `tools_list` and note stateful/gated tools.
-2. Call `trade_account_info(detail="full")` and retain account type, equity,
-   balance, floating PnL, margin, readiness, blockers, and broker/server time.
+2. Call `trade_account_info(detail="full")` and retain account type, margin
+   mode, equity, balance, floating PnL, margin, `loss_to_stop_out`, readiness,
+   blockers, and `guardrail_rules`.
 3. Call unfiltered `trade_get_open(detail="full")` and
    `trade_get_pending(detail="full")`. Group by symbol, side, and magic while
    preserving every ticket.

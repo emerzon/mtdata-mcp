@@ -1,5 +1,4 @@
 import json
-from datetime import datetime, timezone
 from inspect import unwrap
 from types import SimpleNamespace
 
@@ -34,23 +33,3 @@ def test_known_critical_pressure_takes_priority_over_missing_fields_and_flat_mar
     assert safety.assess_margin_stress({"margin": 0., "margin_free": -1.})["status"] == "critical"
     assert safety.assess_margin_stress({"equity": 100., "margin": 95.})["status"] == "critical"
     assert safety.assess_margin_stress({"margin_level": 115.})["status"] == "critical"
-
-
-@pytest.mark.parametrize("field,value", [
-    ("server_time_msc", 1700000000750), ("server_time", 1700000000.75), ("time", 1700000000750),
-])
-def test_account_skew_uses_untruncated_retrieval_and_terminal_clocks(monkeypatch, field, value):
-    terminal = SimpleNamespace(server_time_msc=True, time_msc=float("nan"), server_time=1e30)
-    setattr(terminal, field, value)
-    gateway = SimpleNamespace(
-        ensure_connection=lambda: None, account_info=SimpleNamespace,
-        terminal_info=lambda: terminal, build_trade_preflight=lambda **kw: {},
-    )
-    monkeypatch.setattr(account, "create_trading_gateway", lambda **kw: gateway)
-    now = datetime.fromtimestamp(1700000000.875, timezone.utc)
-    monkeypatch.setattr(account, "datetime", SimpleNamespace(now=lambda tz: now))
-    result = unwrap(account.trade_account_info)()
-    assert result["retrieved_at"] == "2023-11-14T22:13:20.875Z"
-    assert result["server_time"] == "2023-11-14T22:13:20.750Z"
-    assert result["server_time_source"] == f"mt5_terminal_info.{field}"
-    assert result["clock_skew_seconds"] == .125
