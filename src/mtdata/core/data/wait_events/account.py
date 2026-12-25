@@ -32,6 +32,7 @@ _READS = {
     "sl_hit": {"deals", "positions"},
     "stop_threat": {"positions"},
 }
+_CLOCKS = {"deals": "time", "past_orders": "time_done", "orders": "time_setup", "positions": "time"}
 ACCOUNT_EVENT_TYPES = frozenset(_READS) - {"pending_near_fill", "stop_threat"}  # Those two also need a price.
 
 _FINAL_STATES = {
@@ -92,7 +93,7 @@ def _average_price(deals: List[Any]) -> Optional[float]:
 
 
 class AccountNews:
-    """Follows orders and positions. Each look tells what has changed since the one before."""
+    """Follows orders and positions, and tells what has changed since the last look."""
 
     def __init__(self, gateway: Any, specs: List[Mapping[str, Any]], started: datetime) -> None:
         self._gateway = gateway
@@ -109,8 +110,13 @@ class AccountNews:
         self._closed: set = set()
         self._unexplained: set = set()
 
-        first = self._read(started)
-        self.open_orders, self.open_positions = first.orders, first.positions
+        self.read(started)
+        self.open_orders, self.open_positions = self._answer.orders, self._answer.positions
+        # The first answer can come seconds after the start. What has happened in between is new.
+        first = SimpleNamespace(**{
+            name: [row for row in rows if (_moment(row, _CLOCKS[name]) or 0.0) <= started.timestamp()]
+            for name, rows in vars(self._answer).items()
+        })
         self._orders = {row.ticket: row for row in (*first.past_orders, *first.orders)}
         for row in first.orders:
             self._filled[row.ticket] = _volume(row.volume_initial - row.volume_current)
@@ -125,9 +131,9 @@ class AccountNews:
             *(self._opened(row) for row in self.open_positions),
         ]
 
-    def look(self, now: datetime) -> List[Event]:
-        """Return the events since the last look. Everything is read before anything is noted, so a failure loses none."""
-        read = self._read(now)
+    def news(self) -> List[Event]:
+        """Compare what was read with the last look."""
+        read = self._answer
         self.open_orders, self.open_positions = read.orders, read.positions
         deals, past_orders = self._new(read)
         deals = [deal for deal in deals if trade_direction(deal.type)]  # Others move money, not volume.
@@ -136,8 +142,11 @@ class AccountNews:
             *self._position_events(deals, read.positions),
         ]
 
-    def _read(self, now: datetime) -> Any:
-        """Read the past before the present, so that the lists of what is open are at least as new as the deals."""
+    def read(self, now: datetime) -> None:
+        """Ask MetaTrader. Nothing is compared yet, so no event gets lost if this or a later read fails.
+
+        The past comes before the present, so that the lists of what is open are at least as new as the deals.
+        """
         window = (self._started - _BEFORE_START, now + _AFTER_NOW)
         reads = {
             "deals": lambda: self._gateway.history_deals_get(*window),
@@ -151,19 +160,19 @@ class AccountNews:
             if rows is None:
                 raise NoAnswer(f"MetaTrader did not return the {name.replace('_', ' ')}.")
             found[name] = list(rows)
-        return SimpleNamespace(**found)
+        self._answer = SimpleNamespace(**found)
 
     def _new(self, read: Any) -> tuple[List[Any], List[Any]]:
         """Keep the deals and finished orders with a number that is new. An order can come again with another state."""
         fresh = []
-        for name, clock in (("deals", "time"), ("past_orders", "time_done")):
+        for name in ("deals", "past_orders"):
             known = self._numbers[name]
             rows = {
                 number: row for row in getattr(read, name)
                 if (number := (row.ticket, getattr(row, "state", None))) not in known
             }
             known.update(rows)
-            fresh.append(sorted(rows.values(), key=lambda row: _moment(row, clock) or 0.0))
+            fresh.append(sorted(rows.values(), key=lambda row: _moment(row, _CLOCKS[name]) or 0.0))
         return fresh[0], fresh[1]
 
     # --- orders
@@ -317,10 +326,10 @@ class AccountNews:
             at = _moment(deals[-1], "time")
             facts |= {
                 "price": _average_price(deals), "profit": round(sum(deal.profit for deal in deals), 2),
-                "reason": self._reason(deals[-1]), "deal_ticket": deals[-1].ticket, "order_ticket": deals[-1].order,
+                "reason": self._reason(deals[-1]), "deal_ticket": deals[-1].ticket,
             }
         return Event(
-            kind, row.symbol, at, side=side, magic=row.magic, order=facts.get("order_ticket"),
+            kind, row.symbol, at, side=side, magic=row.magic, order=deals[-1].order if deals else None,
             positions=frozenset({ticket, identifier}), facts=facts,
         )
 

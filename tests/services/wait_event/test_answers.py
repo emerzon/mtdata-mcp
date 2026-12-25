@@ -1,0 +1,104 @@
+"""What the answer of a wait says, in JSON and as text."""
+
+import pytest
+
+from mtdata.core.data import wait_event
+
+STOP = {"event", "position_ticket", "position_side", "closed_volume", "remaining_volume", "price", "profit", "event_time_utc"}
+PRICE = {"bid", "ask"}
+WAIT = {"success", "status", "matched", "symbol", "waited_seconds", "source"}
+
+
+@pytest.fixture
+def broker(broker):
+    broker.path("EURUSD", {0: 1.1})
+    broker.position(600)
+    return broker
+
+
+def test_an_event_is_told_once_with_the_numbers_that_matter(broker):
+    broker.close(600, after=5.9, reason="SL", price=1.0949, profit=-51.0)
+
+    answer = broker.watch("sl_hit")
+
+    assert set(answer) == WAIT | PRICE | STOP | {"reason"}
+    assert (answer["success"], answer["status"], answer["matched"]) == (True, "matched", True)
+    assert (answer["event_time_utc"], answer["waited_seconds"]) == (broker.time(5.9, "milliseconds"), 6.0)
+
+
+def test_the_full_answer_adds_what_was_asked_and_all_events_of_the_moment(broker):
+    broker.position(601)
+    for ticket in (600, 601):
+        broker.close(ticket, after=5.9, reason="SL")
+
+    answer = broker.watch("sl_hit", detail="full")
+
+    assert [event["position_ticket"] for event in answer["events"]] == [600, 601]
+    assert answer["criteria"] == {
+        "watch_for": [{"type": "sl_hit", "symbol": "EURUSD"}], "accept_preexisting": False,
+    }
+    assert (answer["polls"], answer["started_at_utc"], answer["observed_at_utc"]) == (
+        13, broker.time(0, "milliseconds"), broker.time(6, "milliseconds"),
+    )
+    assert answer["meta"]["freshness"][0]["status"] == "live"
+
+
+def test_a_wait_without_an_event_says_how_long_it_was_and_what_to_do(broker):
+    answer = broker.watch("sl_hit", seconds=10)
+
+    assert set(answer) == {
+        "success", "status", "error", "error_code", "request_id", "symbol", "waited_seconds", "max_wait_seconds",
+        "remediation",
+    }
+    assert (answer["success"], answer["status"], answer["error_code"]) == (False, "timeout", "wait_event_timeout")
+    assert (answer["waited_seconds"], answer["max_wait_seconds"]) == (10.0, 10.0)
+    assert answer["error"] == "None of the watched events happened within 10 s."
+
+
+@pytest.mark.parametrize("watchers, extra", [({}, set()), ({"watch_for": [{"type": "sl_hit"}]}, {"matched"})])
+def test_the_end_of_a_candle_is_a_success_also_while_watching(broker, watchers, extra):
+    """'Until the candle closes or the stop is hit' is the normal use. It failed, and the answer had no candle."""
+    answer = broker.ask(timeframe="M1", **watchers)
+
+    assert set(answer) == WAIT - {"matched"} | extra | PRICE | {"timeframe", "boundary_utc", "closed_candle"}
+    assert (answer["success"], answer["status"]) == (True, "boundary_reached")
+    assert answer.get("matched") is (False if watchers else None)
+    assert answer["boundary_utc"] == broker.time(60)
+    assert set(answer["closed_candle"]) == {
+        "open_time_utc", "open", "high", "low", "close", "tick_volume", "change_pct", "range_pct",
+    }
+
+
+def test_the_full_candle_adds_the_lowest_spread_and_the_time_of_the_broker(broker):
+    answer = broker.ask(timeframe="M1", detail="full")
+
+    assert (answer["closed_candle"]["spread_low"], answer["closed_candle"]["spread_low_points"]) == (0.0001, 10)
+    assert answer["boundary_broker_time"] == "2026-03-18T15:01:00+03:00"
+
+
+def test_a_timer_says_only_that_the_time_is_over(broker):
+    answer = broker.ask(None, max_wait_seconds=5)
+    assert answer == {"success": True, "status": "completed", "waited_seconds": 5.0}
+
+
+def test_a_wait_for_the_clock_needs_no_symbol(broker):
+    answer = broker.ask(None, timeframe="M5")
+    assert answer == {
+        "success": True, "status": "boundary_reached", "timeframe": "M5", "boundary_utc": broker.time(300),
+        "waited_seconds": 301.0,
+    }
+    assert not broker.reads["terminal_info"]
+
+
+@pytest.mark.parametrize("stop, price", [(1.08487, 1.08493), (156.432, 156.441), (87654.32, 87655.01)])
+def test_text_shows_every_digit_of_a_price(broker, stop, price):
+    """Four digits made 1.085 of a stop at 1.08487, which is 1.3 pips away."""
+    broker.positions.clear()
+    broker.position(600, sl=stop)
+    broker.path("EURUSD", {0: price})
+
+    text = wait_event(
+        symbol="EURUSD", max_wait_seconds=5, watch_for=[{"type": "stop_threat", "distance": 1.0}],
+    )
+
+    assert f"stop_price: {stop}" in text and f"current_price: {price}" in text

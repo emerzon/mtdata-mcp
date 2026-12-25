@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import logging
 import re
-import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
@@ -12,7 +11,6 @@ import pandas as pd
 
 from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.execution_logging import run_logged_operation
-from mtdata.shared.request_context import pause
 from mtdata.shared.runtime_metadata import attach_mt5_source
 
 from ...services.data_service.errors import attach_empty_range_weekend_context
@@ -58,7 +56,6 @@ from ...utils.time import (
     format_epoch_utc,
     lies_in_the_future,
     parse_iso_utc,
-    present,
 )
 from ...utils.utils import (
     _iana_timezone_datetime_issue,
@@ -221,35 +218,16 @@ def _historical_range_error(
     )
 
 
-def run_wait_event(
-    request: WaitEventRequest,
-    *,
-    gateway: Any,
-    sleep_impl: Any = pause,
-    monotonic_impl: Any = None,
-    now_utc_impl: Any = None,
-) -> Dict[str, Any]:
-    monotonic_impl = monotonic_impl or time.monotonic
-    if now_utc_impl is None:
-        now_utc_impl = broker_now if _wait_event_needs_gateway(request) else present  # A timer needs no terminal.
+def run_wait_event(request: WaitEventRequest, *, gateway: Any) -> Dict[str, Any]:
     result = run_logged_operation(
         logger,
         operation="wait_event",
-        watch_for=len(request.watch_for or []),
-        end_on=len(request.end_on),
-        poll_interval_seconds=request.poll_interval_seconds,
-        func=lambda: _run_wait_event_impl(
-            request=request,
-            gateway=gateway,
-            sleep_impl=sleep_impl,
-            monotonic_impl=monotonic_impl,
-            now_utc_impl=now_utc_impl,
-        ),
+        watch_for=len(request.watch_for),
+        func=lambda: run_wait_event_loop(request, gateway=gateway),
     )
-    payload = result
-    if not _wait_event_needs_gateway(request):
-        return payload
-    return attach_mt5_source(payload, gateway=gateway, include_errors=True)
+    if not (request.watch_for or request.symbol or request.symbols):
+        return result  # A timer has no source.
+    return attach_mt5_source(result, gateway=gateway, include_errors=True)
 
 
 @dataclass(frozen=True)
@@ -2627,38 +2605,3 @@ def _tick_row_price(value: Any) -> Optional[float]:
     if not np.isfinite(numeric):
         return None
     return numeric
-
-
-def _run_wait_event_impl(
-    *,
-    request: WaitEventRequest,
-    gateway: Any,
-    sleep_impl: Any,
-    monotonic_impl: Any,
-    now_utc_impl: Any,
-) -> Dict[str, Any]:
-    try:
-        return run_wait_event_loop(
-            request,
-            gateway=gateway,
-            sleep_impl=sleep_impl,
-            monotonic_impl=monotonic_impl,
-            now_utc_impl=now_utc_impl,
-        )
-    except ValueError as exc:
-        return build_error_payload(
-            str(exc),
-            code="wait_event_error",
-            operation="wait_event",
-        )
-
-
-def _wait_event_needs_gateway(request: WaitEventRequest) -> bool:
-    if request.watch_for:
-        return True
-    if request.symbol is not None or bool(request.symbols):
-        return True
-    return any(
-        getattr(item, "type", None) != "candle_close"
-        for item in (request.end_on or ())
-    )

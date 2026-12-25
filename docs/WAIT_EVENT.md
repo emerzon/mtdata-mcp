@@ -28,11 +28,9 @@ Choose exactly one wait horizon:
 Do not combine or omit both options. There is no default public horizon.
 `end_on` belongs only to timeframe mode.
 
-Boundary-only waits do not poll: they sleep directly to the calculated boundary.
-When explicit market or account watchers are present, the engine polls only as
-needed to observe those events. Poll cadence remains internal. A timeframe wait
-also has an internal safety budget of one timeframe plus a one-second safety
-buffer.
+A wait for a candle alone sleeps until its end. With watchers, mtdata looks twice a
+second. A duration can be a day at most, because a client that has gone away holds
+a place on the server until its wait ends. Candles have no such limit.
 
 Intraday boundaries are calculated on the configured broker-server candle
 grid and then converted to UTC. This matters for frames such as H4 when broker
@@ -51,15 +49,21 @@ The explicit empty watch list makes this a candle-boundary-only wait, so the
 next research step runs on a *completed* hour rather than returning early for
 a market or account event.
 
-A timeframe wait with no symbol and no extra watch list is a pure clock wait
-(no candle payload), including on weekends. It returns `clock_boundary`, goes by
-the clock of your PC, and does not infer a market session. With a symbol, the wait
-goes by the broker's time, even if the PC clock is wrong, and includes a
-best-effort closed-candle snapshot when the boundary hits. Omitting `--watch-for` waits only for that
-candle boundary. If the market of the symbol is closed, for example on a weekend,
-the wait ends at once with `market_closed` and the time when it opens again. A
-symbol that was quoted within the last minute counts as open, whatever the usual
-trading hours say.
+The answer has `status=boundary_reached`, the time of the close (`boundary_utc`),
+and the finished candle in `closed_candle`: its prices, the number of ticks, and how
+far it moved in percent. mtdata reads the candle only when a quote shows that the
+broker's clock has passed the close, too, or ten seconds later if nothing is quoted.
+So it is really finished, even if the PC clock is a few seconds fast. If the candle
+is missing, `candle_failures` says why: MetaTrader had not loaded it yet, or the
+symbol was not quoted in that time.
+
+Omitting `--watch-for` waits for the candle, too. Without a symbol, the wait goes by
+the clock of your PC and returns no candle.
+
+If the market of the symbol is closed until after the end of the wait, for example
+on a weekend, the wait ends at once with `error_code=market_closed` and the time when
+it opens again (`assumed_closure_end`). A symbol that was quoted within the last
+minute counts as open, whatever the usual trading hours say.
 
 ---
 
@@ -69,17 +73,29 @@ trading hours say.
 mtdata-cli wait_event EURUSD --max-wait-seconds 30 --watch-for '[{"type":"order_filled","symbol":"EURUSD"}]' --json
 ```
 
-If nothing fills in 30 seconds, the command fails (`success=false`,
-`error_code=wait_event_timeout`) and the CLI exits nonzero. The result includes
-the requested and elapsed durations plus a retry hint. When the symbol's market
-is closed — for example the FX weekend — the timeout also reports
-`market_status=closed` and `assumed_closure_end`, and the remediation points at
-reopen instead of asking you to wait longer.
+If the order is filled, the answer says so once, with the numbers that matter:
 
-Pass an explicit `--watch-for` when the wait should return early for an event,
-as in the fill example above. A duration wait with a request-level `symbol` or
-`symbols` requires a non-empty watch list. A watcher may instead carry its own
-symbol.
+```json
+{"success": true, "status": "matched", "matched": true, "event": "order_filled",
+ "symbol": "EURUSD", "event_time_utc": "2026-12-22T14:03:07.412Z", "order_ticket": 700,
+ "position_ticket": 700, "side": "buy", "volume": 0.1, "price": 1.0852,
+ "waited_seconds": 12.5, "bid": 1.0851, "ask": 1.0852}
+```
+
+`event_time_utc` is the time of the event at the broker. The news can reach the
+terminal a moment later.
+
+If nothing fills in 30 seconds, the command fails (`success=false`,
+`error_code=wait_event_timeout`) and the CLI exits nonzero. Then look at your
+positions and orders before you wait again: a wait reports only what happens after
+its start, so whatever happens between two waits is told by neither of them.
+
+With `--timeframe` instead of `--max-wait-seconds`, the wait ends with the fill or
+with the candle, whatever comes first. Both are a success. `matched` tells them
+apart: it is `false` at the end of the candle, and `status` is `boundary_reached`.
+
+A duration wait with `--symbol` or `--symbols` needs at least one watcher. A watcher
+may also name its own symbol.
 
 To act only after the event, join the commands with `&&`. In a
 [batch](CLI.md#deeper-detail-shell-batches-and-long-jobs) the next line runs even if the wait
@@ -93,10 +109,9 @@ has failed.
 mtdata-cli wait_event --max-wait-seconds 5 --json
 ```
 
-With no symbol and no `--watch-for`, duration mode is a timer. It does not
-connect to MT5 or poll market/account state. It completes successfully with
-`completion_reason=duration_elapsed`. Adding a symbol without a watcher is
-rejected because it would look like a market wait while behaving as a timer.
+With no symbol and no `--watch-for`, this is a timer. It does not need MetaTrader and
+ends with `status=completed`. A symbol without a watcher is refused, because it
+would look like a wait for the market.
 
 ---
 
@@ -148,7 +163,12 @@ mtdata-cli wait_event EURUSD --timeframe H1 --end-on '[{"type":"candle_close","t
 ## Deeper detail
 
 - Basket: pass `--symbols` (up to 12) *or* one `--symbol`, not both. The wait
-  returns on the first match.
+  returns on the first match. At the end of a candle, `closed_candles` lists the
+  candles, and `candle_failures` names closed markets and missing candles.
+- If MetaTrader fails to answer for a moment, the wait goes on and the next look
+  covers the gap. After ten seconds it gives up with
+  `error_code=wait_event_read_failed` and says until when it has watched
+  (`last_look_utc`).
 - `accept_preexisting=true` returns immediately if a state-style watcher is
   already true at startup. The default waits for a *new* transition.
 - `position_opened` is a position that was not there when the wait began and is
@@ -162,6 +182,6 @@ mtdata-cli wait_event EURUSD --timeframe H1 --end-on '[{"type":"candle_close","t
 - `reason` says what closed a position: `stop_loss`, `take_profit`, `stop_out`,
   `client` (by hand), `expert` (a program), and so on.
 - Put candle-close boundaries in `end_on`, not in `watch_for`.
-- `--detail full` adds elapsed timing diagnostics and poll counts. Poll cadence
-  remains internal.
+- `--detail full` adds what was asked, all events of the last look, the lowest
+  spread of the candle, and how fresh the quote is.
 - `wait_event --help` repeats this contract, including complete JSON examples.

@@ -851,19 +851,17 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "must belong to the basket."
     ),
     ("wait_event", "timeframe"): (
-        "Candle-boundary horizon. Use exactly one of timeframe or "
-        "max_wait_seconds. Boundary waits use an internal safety budget of one "
-        "timeframe plus a one-second safety buffer."
+        "Wait until the current bar of this timeframe closes. Its close is a success, also while something is "
+        "watched. Use exactly one of timeframe or max_wait_seconds."
     ),
     ("wait_event", "max_wait_seconds"): (
-        "Duration horizon in seconds (minimum 0); use instead of timeframe. "
-        "Without watch_for, omit symbol/symbols for a timer; symbol-scoped "
-        "duration waits require at least one watcher."
+        "Seconds to wait, a day at most; use instead of timeframe. "
+        "Without watch_for this is a timer and takes no symbol. With watch_for, it is a failure if the time runs out."
     ),
     ("wait_event", "watch_for"): (
         "Events that end the wait, such as [{\"type\":\"order_filled\"}], [{\"type\":\"sl_hit\"}], "
         "[{\"type\":\"price_touch_level\",\"symbol\":\"EURUSD\",\"level\":1.085}] or "
-        "[{\"type\":\"price_change\",\"threshold_value\":0.1}]. If none of them happens in time, the wait has failed. "
+        "[{\"type\":\"price_change\",\"threshold_value\":0.1}]. "
         "Omit it to wait for the close of the bar or for a time. Boundaries belong into end_on."
     ),
     ("wait_event", "end_on"): (
@@ -1077,7 +1075,7 @@ COMMAND_LINE_FORMS: Dict[tuple[str, str], str] = {
         "units; optional direction, tolerance, confirm_ticks for breaks); "
         "price_enter_zone (lower and upper in price units). Put candle_close "
         "boundaries in end_on. Omit for a boundary-only wait or duration timer. "
-        "Explicit watchers make an unmatched timeout or boundary a failed wait. "
+        "If max_wait_seconds runs out without an event, the wait has failed. "
         "Examples: order_filled; "
         "'{\"type\":\"order_filled\",\"symbol\":\"EURUSD\"}'; "
         "'{\"type\":\"price_change\",\"direction\":\"up\",\"threshold_mode\":"

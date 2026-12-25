@@ -43,24 +43,21 @@ def test_an_empty_hour_does_not_bring_back_deals_from_one_broker_offset_earlier(
     assert [(row["deal_ticket"], row["fill_time"]) for row in day] == [(77, "2026-12-22T08:05:00Z")]
 
 
-def _wait(terminal: Terminal, event: str):
+def _wait(event: str):
     return data_use_cases.run_wait_event(
         WaitEventRequest(symbol="EURUSD", watch_for=[{"type": event}], max_wait_seconds=600),
         gateway=create_mt5_gateway(adapter=MT5Adapter(), ensure_connection_impl=lambda: None),
-        sleep_impl=terminal.wait,
-        monotonic_impl=lambda: terminal.now,
-        now_utc_impl=lambda: datetime.fromtimestamp(terminal.now, timezone.utc),
     )
 
 
 def test_a_wait_does_not_take_an_old_stop_loss_for_a_new_one(terminal):
     terminal.deals = [_stopped_out(terminal, "2026-12-22 08:35")]
-    assert _wait(terminal, "sl_hit")["status"] == "timeout"
+    assert _wait("sl_hit")["status"] == "timeout"
 
 
 def test_a_wait_ends_with_a_new_stop_loss(terminal):
     terminal.deals = [_stopped_out(terminal, "2026-12-22 10:35")]
-    result = _wait(terminal, "sl_hit")
+    result = _wait("sl_hit")
     assert result["status"] == "matched"
     assert terminal.now == pytest.approx(utc("2026-12-22 10:35"), abs=30)
 
@@ -73,7 +70,7 @@ def test_a_wait_for_a_cancelled_order_ends(terminal, state, status):
         state=getattr(terminal, f"ORDER_STATE_{state}"), type=terminal.ORDER_TYPE_BUY_LIMIT, magic=0, comment="",
         volume_initial=0.1, volume_current=0.1, price_open=1.0, position_id=0, reason=0,
     )]
-    assert _wait(terminal, "order_cancelled")["status"] == status
+    assert _wait("order_cancelled")["status"] == status
 
 
 def test_lists_say_when_the_clock_is_only_assumed(monkeypatch):

@@ -4,22 +4,17 @@ from __future__ import annotations
 
 import math
 import re
-import time
 from contextlib import suppress
 from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Any, Dict, NamedTuple, Optional, Tuple, Union
 
 from ...bootstrap.settings import mt5_config
-from ...shared.constants import TIMEFRAME_SECONDS
-from ...shared.validators import unsupported_timeframe_seconds_error
 from ...utils.freshness import closed_session_context
-from ...utils.mt5 import broker_now, broker_now_epoch, mt5
+from ...utils.mt5 import broker_now_epoch, mt5
 from ...utils.quote import tick_epoch
 from ...utils.time import (
     _broker_calendar_timezone,
-    format_datetime_utc,
     format_epoch_utc,
-    next_timeframe_bar_close_epoch,
 )
 from ...utils.utils import _ask_dateparser
 
@@ -185,107 +180,6 @@ def market_closure(symbol: Optional[str], now_utc: datetime) -> Dict[str, Any]:
     with suppress(Exception):  # Waiting for the end of a candle works without a terminal, too.
         quoted = tick_epoch(mt5.symbol_info_tick(symbol))
     return closed_session_context(symbol, now_epoch=now_epoch, last_quote=quoted) or {}
-
-
-def _next_candle_close_utc(
-    timeframe: str,
-    *,
-    now_utc: Optional[datetime] = None,
-) -> datetime:
-    """Return the next real candle-close instant on the UTC timeline."""
-    tf = str(timeframe or "").upper().strip()
-    if tf not in TIMEFRAME_SECONDS:
-        valid = ", ".join(sorted(TIMEFRAME_SECONDS.keys()))
-        raise ValueError(f"Invalid timeframe '{timeframe}'. Valid options: {valid}")
-
-    current_utc = now_utc or broker_now()
-    if current_utc.tzinfo is None:
-        current_utc = current_utc.replace(tzinfo=timezone.utc)
-    else:
-        current_utc = current_utc.astimezone(timezone.utc)
-
-    interval_seconds = int(TIMEFRAME_SECONDS[tf])
-    if interval_seconds <= 0:
-        raise ValueError(unsupported_timeframe_seconds_error(tf))
-    next_epoch = next_timeframe_bar_close_epoch(current_utc.timestamp(), tf)
-    return datetime.fromtimestamp(next_epoch, tz=timezone.utc)
-
-
-def _format_utc_offset(offset_seconds: int) -> str:
-    sign = "+" if offset_seconds >= 0 else "-"
-    total_seconds = abs(int(offset_seconds))
-    hours, remainder = divmod(total_seconds, 3600)
-    minutes = remainder // 60
-    return f"{sign}{hours:02d}:{minutes:02d}"
-
-
-def _next_candle_wait_payload(
-    timeframe: str,
-    *,
-    buffer_seconds: float = 1.0,
-    now_utc: Optional[datetime] = None,
-    symbol: Optional[str] = None,
-) -> dict:
-    """Build timing metadata for the next candle close without sleeping."""
-    current_utc = now_utc or broker_now()
-    if current_utc.tzinfo is None:
-        current_utc = current_utc.replace(tzinfo=timezone.utc)
-    else:
-        current_utc = current_utc.astimezone(timezone.utc)
-
-    next_close_utc = _next_candle_close_utc(timeframe, now_utc=current_utc)
-    closure = market_closure(symbol, current_utc)
-    if closure:
-        reopens = datetime.fromisoformat(closure["assumed_closure_end"])
-        if next_close_utc <= reopens:
-            next_close_utc = _next_candle_close_utc(timeframe, now_utc=reopens)
-    server_close = next_close_utc.astimezone(_broker_calendar_timezone(next_close_utc))
-    server_offset_seconds = int(server_close.utcoffset().total_seconds())
-    # A fixed offset overrides the named zone.
-    named_zone = None if mt5_config.time_offset_minutes else mt5_config.server_tz_name
-    wait_seconds = max(
-        0.0,
-        float((next_close_utc - current_utc).total_seconds()) + max(0.0, float(buffer_seconds)),
-    )
-
-    payload = {
-        "timeframe": str(timeframe).upper().strip(),
-        "buffer_seconds": float(buffer_seconds),
-        "sleep_seconds": float(wait_seconds),
-        "started_at_utc": format_datetime_utc(current_utc, timespec="auto"),
-        "next_candle_close_utc": format_datetime_utc(next_close_utc, timespec="auto"),
-        "next_candle_close_server": server_close.isoformat(),
-        "server_timezone": named_zone or f"UTC{server_offset_seconds / 3600:+g}",
-        "server_utc_offset": _format_utc_offset(server_offset_seconds),
-    }
-    if closure:
-        for key in ("market_status", "market_status_reason", "assumed_closure_start", "assumed_closure_end"):
-            payload[key] = closure[key]
-    return payload
-
-
-def _sleep_until_next_candle(
-    timeframe: str,
-    *,
-    buffer_seconds: float = 1.0,
-    sleep_impl=time.sleep,
-    now_utc: Optional[datetime] = None,
-    symbol: Optional[str] = None,
-) -> dict:
-    """Sleep until the next candle closes and return timing metadata."""
-    payload = _next_candle_wait_payload(
-        timeframe,
-        buffer_seconds=buffer_seconds,
-        now_utc=now_utc,
-        symbol=symbol,
-    )
-    sleep_seconds = float(payload.get("sleep_seconds", 0.0) or 0.0)
-    sleep_impl(sleep_seconds)
-    payload["status"] = "completed"
-    payload["slept"] = True
-    payload["slept_seconds"] = sleep_seconds
-    payload["remaining_seconds"] = 0.0
-    return payload
 
 
 class PendingExpiration(NamedTuple):

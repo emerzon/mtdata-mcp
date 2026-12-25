@@ -22,7 +22,7 @@ def test_news_that_arrive_late_are_not_missed(broker, event, delay, pc_error):
 
     assert answer["status"] == "matched"
     assert broker.passed <= 5.9 + delay + 0.6
-    assert answer["matched_event"]["observed"]["time_utc"] == broker.time(5.9, "milliseconds")
+    assert answer["event_time_utc"] == broker.time(5.9, "milliseconds")
 
 
 @pytest.mark.parametrize("ago", [1.0, 300.0, 3 * 3600.0, 3 * 3600.0 + 5.0])
@@ -48,20 +48,20 @@ def test_a_new_order_ends_the_wait(broker):
     broker.order(700)
     broker.happen(5, lambda: broker.order(701, "SELL_STOP", volume=0.2, price=1.08, placed=5))
 
-    event = broker.watch("order_created")["matched_event"]["observed"]
+    event = broker.watch("order_created")
 
     assert broker.passed == 5.0
     assert {name: event[name] for name in ("order_ticket", "order_type", "side", "volume", "price")} == {
         "order_ticket": 701, "order_type": "SELL_STOP", "side": "sell", "volume": 0.2, "price": 1.08,
     }
-    assert event["time_utc"] == broker.time(5)
+    assert event["event_time_utc"] == broker.time(5)
 
 
 def test_an_order_that_is_gone_at_the_next_look_was_placed_too(broker):
     broker.happen(5.1, lambda: broker.order(701, placed=5.1))
     broker.finish(701, after=5.3)
 
-    assert broker.watch("order_created")["matched_event"]["order_ticket"] == 701
+    assert broker.watch("order_created")["order_ticket"] == 701
     assert broker.passed == 5.5
 
 
@@ -69,10 +69,10 @@ def test_the_end_of_an_old_order_is_no_new_order(broker):
     broker.order(700, placed=-5)
     broker.finish(700, after=5)
 
-    event = broker.watch("order_created", "order_cancelled")["matched_event"]
+    event = broker.watch("order_created", "order_cancelled")
 
-    assert event["type"] == "order_cancelled"
-    assert event["observed"]["time_utc"] == broker.time(5)
+    assert event["event"] == "order_cancelled"
+    assert event["event_time_utc"] == broker.time(5)
 
 
 def test_an_order_counts_as_filled_when_all_of_it_is_filled(broker):
@@ -81,7 +81,7 @@ def test_an_order_counts_as_filled_when_all_of_it_is_filled(broker):
     broker.fill(700, after=5, volume=0.1)
     broker.fill(700, after=9, volume=0.2)
 
-    event = broker.watch({"type": "order_filled", "order_ticket": 700})["matched_event"]["observed"]
+    event = broker.watch({"type": "order_filled", "order_ticket": 700})
 
     assert broker.passed == 9.0
     assert (event["volume"], event["price"]) == (0.3, 1.09)
@@ -92,7 +92,7 @@ def test_an_order_that_was_partly_filled_at_the_start_needs_only_the_rest(broker
     broker.order(700, volume=1.0, volume_current=0.4)
     broker.fill(700, after=5, volume=0.4)
 
-    assert broker.watch("order_filled")["matched_event"]["observed"]["volume"] == 1.0
+    assert broker.watch("order_filled")["volume"] == 1.0
     assert broker.passed == 5.0
 
 
@@ -101,14 +101,14 @@ def test_an_order_that_comes_and_is_filled_in_two_parts_counts_as_one(broker):
     broker.fill(700, after=5, volume=0.4)
     broker.fill(700, after=9, volume=0.6)
 
-    assert broker.watch("order_filled")["matched_event"]["observed"]["volume"] == 1.0
+    assert broker.watch("order_filled")["volume"] == 1.0
     assert broker.passed == 9.0
 
 
 def test_a_market_order_that_nobody_saw_pending_counts_as_filled(broker):
     broker.happen(5, lambda: broker.deal(5, 700, side="buy", entry="IN", volume=0.4, position=700))
 
-    event = broker.watch("order_filled")["matched_event"]["observed"]
+    event = broker.watch("order_filled")
 
     assert (event["order_ticket"], event["side"], event["volume"]) == (700, "buy", 0.4)
 
@@ -120,7 +120,7 @@ def test_two_orders_that_are_filled_in_turns_are_told_apart(broker):
     broker.fill(701, after=5.2)
     broker.fill(700, after=5.3, volume=0.5, position=41)
 
-    assert broker.watch("order_filled", {"type": "order_filled", "order_ticket": 700})["matched_event"]["order_ticket"] == 700
+    assert broker.watch("order_filled", {"type": "order_filled", "order_ticket": 700})["order_ticket"] == 700
 
 
 @pytest.mark.parametrize("wanted, ticket", [
@@ -138,7 +138,7 @@ def test_filters_choose_the_order(broker, wanted, ticket):
     for number in range(700, 706):
         broker.fill(number, after=5)
 
-    assert broker.watch({"type": "order_filled", **wanted}, symbol=None)["matched_event"]["order_ticket"] == ticket
+    assert broker.watch({"type": "order_filled", **wanted}, symbol=None)["order_ticket"] == ticket
 
 
 def test_an_order_has_no_position_ticket_to_ask_for(broker):
@@ -181,7 +181,7 @@ def test_what_comes_after_the_end_of_the_candle_does_not_count(broker):
 
     answer = broker.ask(timeframe="M1", watch_for=[{"type": "order_created"}])
 
-    assert broker.passed >= 4.3 and "matched_event" not in answer
+    assert broker.passed >= 4.3 and "event" not in answer
 
 
 def test_a_basket_ends_with_the_first_order_of_any_symbol_and_quotes_that_one(broker):
@@ -199,7 +199,7 @@ def test_an_order_that_is_there_already_counts_only_on_demand(broker, existing):
 
     answer = broker.watch("order_created", seconds=5, accept_preexisting=existing)
 
-    assert answer.get("status") == ("already_satisfied" if existing else None)
+    assert answer.get("status") == ("already_satisfied" if existing else "timeout")
     assert broker.passed == (0.0 if existing else 5.0)
 
 

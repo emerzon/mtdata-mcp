@@ -18,7 +18,7 @@ from pydantic import (
 
 from mtdata.shared.output_contract import normalize_output_detail
 
-from ...shared.constants import MAX_HISTORY_BARS, TIMEFRAME_SECONDS
+from ...shared.constants import MAX_HISTORY_BARS
 from ...shared.schema import (
     _SIMPLIFY_METHODS,
     _SIMPLIFY_MODES,
@@ -290,13 +290,6 @@ def _validate_non_negative(value: Optional[float], name: str) -> Optional[float]
     if value_f < 0:
         raise ValueError(f"{name} must be greater than or equal to 0.")
     return value_f
-
-
-def _validate_required_non_negative(value: float, name: str) -> float:
-    validated = _validate_non_negative(value, name)
-    if validated is None:
-        raise ValueError(f"{name} must be greater than or equal to 0.")
-    return validated
 
 
 def _validate_non_negative_default_zero(value: float, name: str) -> float:
@@ -666,12 +659,7 @@ class CandleCloseEventSpec(_WaitInput):
 
     type: Literal["candle_close"] = "candle_close"
     timeframe: Optional[TimeframeLiteral] = None
-    buffer_seconds: Optional[float] = Field(None, ge=0.0)
-
-    @field_validator("buffer_seconds")
-    @classmethod
-    def _validate_buffer_seconds(cls, value: Optional[float]) -> Optional[float]:
-        return _validate_non_negative(value, "buffer_seconds")
+    buffer_seconds: float = Field(1.0, ge=0.0, le=60.0, description="Seconds to wait after the close before the candle is read.")
 
 
 class OrderCreatedEventSpec(_WaitAccountEventBase):
@@ -889,13 +877,13 @@ class WaitEventRequest(_WaitAccountEventBase):
             "max_wait_seconds."
         ),
     )
-    buffer_seconds: float = Field(1.0, ge=0.0)
     poll_interval_seconds: float = Field(0.5, ge=_WAIT_EVENT_MIN_POLL_INTERVAL_SECONDS)
     max_wait_seconds: Optional[float] = Field(
         default=None,
         ge=0.0,
+        le=86_400.0,
         description=(
-            "Duration wait horizon in seconds. Provide exactly one of "
+            "Duration wait horizon in seconds, up to a day. Provide exactly one of "
             "max_wait_seconds or timeframe."
         ),
     )
@@ -920,11 +908,6 @@ class WaitEventRequest(_WaitAccountEventBase):
             seen.add(symbol.upper())
             normalized.append(symbol)
         return normalized
-
-    @field_validator("buffer_seconds")
-    @classmethod
-    def _validate_buffer_seconds(cls, value: float) -> float:
-        return _validate_required_non_negative(value, "buffer_seconds")
 
     @field_validator("poll_interval_seconds")
     @classmethod
@@ -994,8 +977,4 @@ class WaitEventRequest(_WaitAccountEventBase):
                     "end_on timeframes must match the top-level timeframe "
                     f"({self.timeframe}); received {', '.join(conflicting_timeframes)}."
                 )
-            self.max_wait_seconds = (
-                float(TIMEFRAME_SECONDS[str(self.timeframe).upper()])
-                + self.buffer_seconds
-            )
         return self

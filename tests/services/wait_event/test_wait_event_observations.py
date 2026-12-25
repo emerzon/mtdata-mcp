@@ -5,15 +5,14 @@ import pytest
 from pydantic import ValidationError
 
 from mtdata.core.data.requests import WaitEventRequest
-from mtdata.core.data.use_cases import run_wait_event
-from mtdata.core.data.wait_events import account, boundary, loop, market, ticks
-from mtdata.core.data.wait_events.compile import _compile_request
+from mtdata.core.data.wait_events import market, ticks
+from mtdata.core.data.wait_events.compile import compile_watchers
 
 
 def test_fresh_unchanged_live_quote_can_replace_stale_history_for_alerts():
     quote = {"bid": 99, "ask": 100}
     state = {"TEST": {"ticks": [{"epoch": 10, **quote}], "observed_epoch": 1000}}
-    loop._reconcile_market_state_quotes(
+    ticks._reconcile_market_state_quotes(
         gateway=SimpleNamespace(symbol_info_tick=lambda _: {"time": 999, **quote}),
         market_state=state, market_specs=[{"symbol": "TEST", "type": "pending_near_fill"}],
         observed_at_utc=datetime.fromtimestamp(1000, tz=timezone.utc),
@@ -54,30 +53,19 @@ def test_tick_polls_reconcile_late_rows_and_reject_future_or_unknown_times():
 
 @pytest.mark.parametrize("millis", [None, 9999, 20001])
 def test_live_splice_cannot_retimestamp_an_unknown_older_or_future_quote(millis):
-    assert loop._executable_quote_tick_from_live_row(
+    assert ticks._executable_quote_tick_from_live_row(
         {"bid": 104, "ask": 105, "time_msc": millis},
         observed_at_utc=datetime.fromtimestamp(20, timezone.utc), last_tick={"epoch": 10},
     ) is None
 
 
 def test_live_splice_preserves_cached_quote_time_even_at_equal_timestamp():
-    tick = loop._executable_quote_tick_from_live_row(
+    tick = ticks._executable_quote_tick_from_live_row(
         {"bid": 104, "ask": 105, "time_msc": 10500},
         observed_at_utc=datetime.fromtimestamp(20, timezone.utc), last_tick={"epoch": 10.5},
     )
     assert tick["time_msc"] == 10500
     assert tick["epoch"] == 10.5
-
-
-def test_later_display_quote_cannot_establish_readiness_for_earlier_event():
-    payload = loop._wait_result_quote_payload(
-        request=WaitEventRequest(symbol="TEST", timeframe="M1"),
-        watch_for_payload=[], gateway=None, observed_at_utc=datetime.fromtimestamp(10, timezone.utc),
-        market_state={"TEST": {"ticks": [{"epoch": 10, "time_msc": 10500, "bid": 102, "ask": 103}]}},
-    )
-    assert payload["quote_after_observation"] is True
-    assert payload["quote_usable"] is False
-    assert payload["usable_for_live_trading"] is False
 
 
 @pytest.mark.parametrize("bid,ask", [(0, 2), (-1, 2), (2, 2), (3, 2), (True, 2), (1, None)])
@@ -87,18 +75,12 @@ def test_invalid_pairs_never_supply_a_midpoint_spread_or_ready_quote(bid, ask):
     assert ticks._tick_price(quote, source="mid") is None
     assert ticks._tick_price(quote, source="last") is None
     assert not ticks._spread_values_for_ticks([quote])
-    assert loop._executable_quote_tick_from_live_row(quote, observed_at_utc=observed, last_tick=None) is None
-    payload = loop._wait_result_quote_payload(
-        request=WaitEventRequest(symbol="EURUSD", timeframe="M1"),
-        watch_for_payload=[], gateway=None, observed_at_utc=observed,
-        market_state={"EURUSD": {"ticks": [quote]}},
-    )
-    assert payload["quote_usable"] is payload["usable_for_live_trading"] is False
+    assert ticks._executable_quote_tick_from_live_row(quote, observed_at_utc=observed, last_tick=None) is None
 
 
 def test_stale_live_quote_cannot_extend_history():
     quote = {"bid": 10, "ask": 11, "time": 100}
-    assert loop._executable_quote_tick_from_live_row(
+    assert ticks._executable_quote_tick_from_live_row(
         quote, observed_at_utc=datetime.fromtimestamp(500, timezone.utc), last_tick={"epoch": 99},
     ) is None
 
@@ -119,7 +101,7 @@ def test_live_snapshot_does_not_skip_delayed_trades_or_repeat_volume():
 
     kwargs = dict(gateway=Gateway(), market_state=state, market_specs=[{"symbol": "TEST"}],
                   observed_at_utc=observed)
-    loop._reconcile_market_state_quotes(**kwargs)
+    ticks._reconcile_market_state_quotes(**kwargs)
     assert state["TEST"]["ticks"][-1]["ask"] == 13
     assert [row["volume"] for row in market._activity_ticks(state["TEST"])] == [2]
     ticks._refresh_market_state(**kwargs)
@@ -187,76 +169,6 @@ def test_impossible_or_ambiguous_watch_specs_fail_validation(event):
         WaitEventRequest(watch_for=[event], max_wait_seconds=1)
 
 
-def test_tick_drought_cannot_be_measured_over_a_fixed_count_of_ticks():
-    request = WaitEventRequest(symbol="TEST", max_wait_seconds=1, watch_for=[{
-        "type": "tick_count_drought", "window": {"kind": "ticks", "value": 5},
-        "baseline_window": {"kind": "ticks", "value": 10},
-    }])
-    assert "requires a minutes window" in _compile_request(request, started_at_utc=datetime.now(timezone.utc))["error"]
-
-
-@pytest.mark.parametrize("symbol", ["EURUSDm", "US500.cash", "US500.CASH"])
-def test_wait_preserves_broker_spelling_in_queries_and_result(symbol):
-    actual = "EURUSDm" if symbol == "EURUSDm" else "US500.cash"
-    calls = []
-
-    class Gateway:
-        def symbol_info(self, query):
-            return SimpleNamespace(name=actual) if query == actual else None
-
-        def symbols_get(self):
-            return [SimpleNamespace(name=actual)]
-
-        def symbol_select(self, name, visible):
-            calls.append(name)
-            return name == actual
-
-        def copy_ticks_range(self, name, start, end, flags):
-            calls.append(name)
-            now = int(end.timestamp())
-            return [{"time": now - 1, "bid": 99}, {"time": now, "bid": 101}]
-
-    request = WaitEventRequest(symbols=[symbol], max_wait_seconds=5, accept_preexisting=True,
-                               watch_for=[{"type": "price_touch_level", "symbol": symbol.upper(), "level": 100}])
-    result = run_wait_event(request, gateway=Gateway())
-    assert calls == [actual] * 3
-    assert result["symbols"] == [actual]
-    assert result["matched_event"]["symbol"] == result["symbol"] == actual
-    assert request.symbols == [symbol]
-
-
-def test_boundary_snapshot_needs_the_exact_closed_bar_and_uses_its_last_revision():
-    cutoff = datetime(2026, 2, 1, tzinfo=timezone.utc)
-    opened = cutoff.timestamp() - 60
-    kwargs = dict(close_at_utc=cutoff, timeframe="M1")
-    rows = [{"time": opened - 5}, {"time": opened + 5}]
-    assert boundary._select_boundary_closed_candle_row(rows, **kwargs) is None
-    rows.extend([{"time": opened, "close": 1}, {"time": opened, "close": 2}])
-    assert boundary._select_boundary_closed_candle_row(rows, **kwargs)["close"] == 2
-
-
-def test_monthly_boundary_rejects_a_midmonth_partial_candle(monkeypatch):
-    monkeypatch.setattr("mtdata.utils.time._broker_calendar_timezone", lambda *_: timezone.utc)
-    kwargs = dict(close_at_utc=datetime(2026, 3, 1, tzinfo=timezone.utc), timeframe="MN1")
-    rows = [{"time": datetime(2026, 2, 8, tzinfo=timezone.utc).timestamp()}]
-    assert boundary._select_boundary_closed_candle_row(rows, **kwargs) is None
-    rows.append({"time": datetime(2026, 2, 1, tzinfo=timezone.utc).timestamp()})
-    assert boundary._select_boundary_closed_candle_row(rows, **kwargs) == rows[-1]
-
-
-def test_impossible_candle_shapes_are_not_published_and_optional_fields_are_independent():
-    kwargs = dict(symbol="T", timeframe="M1", close_at_utc=datetime.fromtimestamp(120, timezone.utc))
-    row = dict(time=60, open=100, close=104, high=102, low=98, tick_volume=8, real_volume=-20, spread=-1)
-    assert boundary._format_boundary_closed_candle(row, **kwargs) is None
-    row["close"] = 101
-    snapshot = boundary._format_boundary_closed_candle(row, **kwargs)
-    assert snapshot["volume_source"] == "tick_volume"
-    assert snapshot["volume"] == 8
-    assert "real_volume" not in snapshot and "spread_points" not in snapshot
-    row["tick_volume"] = 2.5
-    assert "volume" not in boundary._format_boundary_closed_candle(row, **kwargs)
-
-
 def test_drought_can_start_without_another_tick_but_needs_history_coverage():
     spec = dict(type="tick_count_drought", symbol="T", window={"kind": "minutes", "value": 1},
                 baseline_window={"kind": "minutes", "value": 2}, threshold_mode="ratio_to_baseline",
@@ -296,6 +208,6 @@ def test_tick_count_retention_is_independent_of_market_activity(monkeypatch):
         "type": "price_change", "threshold_mode": "fixed_pct", "threshold_value": 1,
         "window": {"kind": "ticks", "value": 2},
     }])
-    specs = _compile_request(request, started_at_utc=observed)["market_specs"]
+    specs = compile_watchers(request)
     rows = [{"epoch": 99 + i / 100} for i in range(100)]
     assert ticks._trim_market_ticks(ticks=rows, specs=specs, observed_at_utc=observed) == rows[-4:]

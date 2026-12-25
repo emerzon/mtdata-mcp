@@ -305,32 +305,25 @@ def test_error_warnings_use_the_same_structured_schema_as_success() -> None:
     assert full["warnings"] == expected
 
 
-def test_wait_event_budget_error_keeps_only_actionable_compact_state() -> None:
+def test_a_failed_wait_keeps_only_why_and_what_to_do_in_the_short_answer() -> None:
     payload = {
         "success": False,
-        "error": "The next candle boundary is beyond the inferred timeframe wait budget.",
-        "error_code": "wait_budget_exceeded",
+        "status": "market_closed",
+        "error": "EURUSD is closed until 2026-08-30T21:00:00Z.",
+        "error_code": "market_closed",
         "request_id": "63c928cdb2c9",
         "operation": "wait_event",
-        "buffer_seconds": 1,
-        "next_candle_close_utc": "2026-08-30T19:00:00Z",
-        "next_candle_close_server": "2026-08-30T22:00:00+03:00",
-        "server_timezone": "Europe/Nicosia",
-        "server_utc_offset": "+03:00",
-        "completed": False,
-        "status": "wait_budget_exceeded",
-        "not_waited": True,
-        "remaining_seconds": 654,
-        "wait_mode": "timeframe_boundary",
-        "remediation": "Retry closer to the boundary or choose a shorter timeframe.",
-        "symbol": "BTCUSD",
-        "bid": 79061.3,
-        "ask": 79066.3,
-        "quote_time": "2026-08-30T18:49:06Z",
-        "data_age_seconds": 0.162,
-        "data_stale": False,
-        "usable_for_live_trading": True,
+        "assumed_closure_end": "2026-08-30T21:00:00Z",
+        "remediation": "Wait again after the market has opened.",
+        "symbol": "EURUSD",
+        "bid": 1.1,
+        "ask": 1.1001,
+        "quote_time": "2026-08-28T20:59:59Z",
+        "data_age_seconds": 91_000,
+        "data_stale": True,
+        "polls": 0,
         "source": {"provider": "mt5", "server": "ICMarketsSC-MT5-2"},
+        "warnings": ["The MT5 terminal has no connection to the broker."],
     }
 
     result = shape_public_tool_output(
@@ -339,26 +332,21 @@ def test_wait_event_budget_error_keeps_only_actionable_compact_state() -> None:
         detail="compact",
     )
 
+    kept = {"success", "status", "error", "error_code", "request_id", "assumed_closure_end", "remediation", "symbol"}
     assert result == {
-        "success": False,
-        "error": "The next candle boundary is beyond the inferred timeframe wait budget.",
-        "error_code": "wait_budget_exceeded",
-        "request_id": "63c928cdb2c9",
-        "symbol": "BTCUSD",
-        "next_candle_close_utc": "2026-08-30T19:00:00Z",
-        "remaining_seconds": 654,
-        "remediation": "Retry closer to the boundary or choose a shorter timeframe.",
+        **{name: payload[name] for name in kept},
+        "warnings": [{"message": "The MT5 terminal has no connection to the broker."}],
     }
 
 
 def test_wait_event_error_retains_diagnostics_at_full_detail() -> None:
     payload = {
         "success": False,
-        "error": "The next candle boundary is beyond the inferred timeframe wait budget.",
-        "error_code": "wait_budget_exceeded",
+        "error": "None of the watched events happened within 30 s.",
+        "error_code": "wait_event_timeout",
         "request_id": "63c928cdb2c9",
         "operation": "wait_event",
-        "next_candle_close_server": "2026-08-30T22:00:00+03:00",
+        "polls": 61,
         "source": {"provider": "mt5", "server": "ICMarketsSC-MT5-2"},
     }
 
@@ -370,7 +358,7 @@ def test_wait_event_error_retains_diagnostics_at_full_detail() -> None:
 
     assert result["request_id"] == "63c928cdb2c9"
     assert result["operation"] == "wait_event"
-    assert result["next_candle_close_server"] == "2026-08-30T22:00:00+03:00"
+    assert result["polls"] == 61
     assert result["source"]["server"] == "ICMarketsSC-MT5-2"
 
 

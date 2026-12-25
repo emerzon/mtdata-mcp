@@ -152,8 +152,6 @@ def test_a_wait_reports_only_what_happens_after_its_start_and_at_once(terminal, 
     result = data_use_cases.run_wait_event(
         WaitEventRequest(symbol="EURUSD", watch_for=[{"type": "sl_hit"}], max_wait_seconds=60),
         gateway=create_mt5_gateway(adapter=MT5Adapter(), ensure_connection_impl=lambda: None),
-        sleep_impl=terminal.wait,
-        monotonic_impl=lambda: terminal.now,
     )
 
     assert result["status"] == status
@@ -168,21 +166,19 @@ def new_process(terminal):
     return terminal
 
 
-def _wait_event(terminal, **request):
-    return data_use_cases.run_wait_event(
-        WaitEventRequest(**request), gateway=create_mt5_gateway(), sleep_impl=terminal.wait,
-        monotonic_impl=lambda: terminal.now,
-    )
+def _wait_event(**request):
+    return data_use_cases.run_wait_event(WaitEventRequest(**request), gateway=create_mt5_gateway())
 
 
 def test_a_single_command_waits_for_the_true_end_of_a_candle(new_process, pc_error):
-    _wait_event(new_process, symbol="EURUSD", timeframe="M1", watch_for=[])
+    new_process.add_bars("EURUSD", 1, list(np.arange(new_process.now - HOUR, new_process.now + HOUR, 30)))
+    _wait_event(symbol="EURUSD", timeframe="M1", watch_for=[])
     assert new_process.now == pytest.approx(utc("2026-12-08 14:01:01"), abs=1.5)
 
 
 def test_a_single_command_reports_no_event_from_before_its_start(new_process, pc_error):
     new_process.deals = [_stop_loss(new_process, ago=20)]
-    result = _wait_event(new_process, symbol="EURUSD", watch_for=[{"type": "sl_hit"}], max_wait_seconds=30)
+    result = _wait_event(symbol="EURUSD", watch_for=[{"type": "sl_hit"}], max_wait_seconds=30)
     assert result["status"] == "timeout"
 
 
@@ -204,5 +200,5 @@ def test_words_for_times_mean_the_true_time_in_a_single_command(new_process, pc_
 
 
 def test_a_timer_needs_no_terminal(new_process, pc_error):
-    _wait_event(new_process, timeframe="M1")
+    _wait_event(timeframe="M1")
     assert "initialize" not in new_process.calls

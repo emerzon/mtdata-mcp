@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-from datetime import datetime
 from typing import (
     Any,
     Dict,
@@ -13,7 +12,6 @@ from typing import (
 
 from mtdata.core.data.requests import (
     WAIT_EVENT_MAX_TICKS,
-    CandleCloseEventSpec,
     OrderCancelledEventSpec,
     OrderCreatedEventSpec,
     OrderFilledEventSpec,
@@ -36,91 +34,25 @@ from mtdata.core.data.requests import (
     WaitEventRequest,
     WaitEventWindow,
 )
-from mtdata.core.data.wait_events.market import _MARKET_EVENT_TYPES
 from mtdata.core.data.wait_events.ticks import (
     _MARKET_BOOTSTRAP_MIN_SECONDS,
-    _normalize_utc_datetime,
     _window_payload,
 )
-from mtdata.core.trading.time import _next_candle_wait_payload
 
 
-def _compile_request(
-    request: WaitEventRequest,
-    *,
-    started_at_utc: datetime,
-) -> Dict[str, Any]:
-    raw_watch_specs = request.watch_for
-    inference_requested = bool(
-        raw_watch_specs is None or request._watch_for_inferred
-    )
-    source_watch_specs = _expanded_watch_specs(request, raw_watch_specs)
-    watch_for_inferred = bool(inference_requested and source_watch_specs)
-    source_end_specs: List[Any]
-    end_on_inferred = False
-    if request.end_on:
-        source_end_specs = list(request.end_on)
-    elif request.timeframe is not None:
-        source_end_specs = [CandleCloseEventSpec(timeframe=request.timeframe)]
-        end_on_inferred = True
-    else:
-        source_end_specs = []
-    watch_for: List[Dict[str, Any]] = []
-    for spec in source_watch_specs:
-        compiled = _compile_watch_event(spec, request=request)
-        if "error" in compiled:
-            return compiled
-        watch_for.append(compiled)
-
-    end_on: List[Dict[str, Any]] = []
-    for spec in source_end_specs:
-        compiled = _compile_boundary_event(
-            spec,
-            request=request,
-            started_at_utc=started_at_utc,
-        )
-        if "error" in compiled:
-            return compiled
-        end_on.append(compiled)
-
-    return {
-        "watch_for": watch_for,
-        "watch_for_inferred": watch_for_inferred,
-        "watch_for_payload": [_public_watch_spec_payload(spec, request=request) for spec in source_watch_specs],
-        "end_on_inferred": end_on_inferred,
-        "end_on": sorted(
-            end_on,
-            key=lambda item: (
-                float(item.get("boundary_at_epoch", math.inf)),
-                str(item.get("timeframe") or ""),
-            ),
-        ),
-        "end_on_payload": [_public_boundary_spec_payload(spec, request=request) for spec in source_end_specs],
-        "market_specs": [spec for spec in watch_for if spec["type"] in _MARKET_EVENT_TYPES],
-    }
-
-def _expanded_watch_specs(
-    request: WaitEventRequest,
-    raw_watch_specs: Optional[List[Any]],
-) -> List[Any]:
-    if raw_watch_specs is None:
-        if request.timeframe is None:
-            return []
-        return _default_watch_specs(request)
-    if not request.symbols:
-        return list(raw_watch_specs)
-
-    expanded: List[Any] = []
-    basket = {symbol.upper(): symbol for symbol in request.symbols}
-    for spec in raw_watch_specs:
-        if getattr(spec, "symbol", None):
-            expanded.append(spec.model_copy(update={"symbol": basket[spec.symbol.upper()]}))
-            continue
-        expanded.extend(
-            spec.model_copy(update={"symbol": symbol})
-            for symbol in request.symbols
-        )
-    return expanded
+def compile_watchers(request: WaitEventRequest) -> List[Dict[str, Any]]:
+    """Return what to watch for, each with its symbol. In a basket, a watcher without a symbol watches all."""
+    basket = {symbol.upper(): symbol for symbol in request.symbols or ()}
+    watchers = []
+    for spec in request.watch_for:
+        symbols = [spec.symbol] if spec.symbol or not basket else request.symbols
+        for symbol in symbols:
+            name = basket.get(str(symbol).upper(), symbol)
+            compiled = _compile_watch_event(spec.model_copy(update={"symbol": name}), request=request)
+            if "error" in compiled:
+                raise ValueError(compiled["error"])
+            watchers.append(compiled)
+    return watchers
 
 def _compile_watch_event(spec: Any, *, request: WaitEventRequest) -> Dict[str, Any]:
     if isinstance(spec, (
@@ -293,99 +225,6 @@ def _compile_price_level_event(spec: Any, *, request: WaitEventRequest) -> Dict[
         payload["confirm_ticks"] = int(spec.confirm_ticks)
         payload["required_tick_count"] = max(2, int(spec.confirm_ticks) + 1)
     return payload
-
-def _compile_boundary_event(
-    spec: CandleCloseEventSpec,
-    *,
-    request: WaitEventRequest,
-    started_at_utc: datetime,
-) -> Dict[str, Any]:
-    timeframe = str(_resolved_value(spec, request, "timeframe", default="H1")).upper().strip()
-    buffer_seconds = float(
-        spec.buffer_seconds if spec.buffer_seconds is not None else request.buffer_seconds
-    )
-    preview = _next_candle_wait_payload(
-        timeframe,
-        buffer_seconds=buffer_seconds,
-        now_utc=started_at_utc,
-        symbol=request.symbol or (request.symbols[0] if request.symbols else None),
-    )
-    boundary_at_utc = _normalize_utc_datetime(preview["next_candle_close_utc"])
-    return {
-        "type": spec.type,
-        "timeframe": timeframe,
-        "buffer_seconds": buffer_seconds,
-        "preview": preview,
-        "boundary_at_utc": boundary_at_utc,
-        "boundary_at_epoch": boundary_at_utc.timestamp() + float(buffer_seconds),
-    }
-
-def _default_watch_specs(request: WaitEventRequest) -> List[Any]:
-    symbols = list(request.symbols or ([] if request.symbol is None else [request.symbol]))
-    if not symbols:
-        return []
-    specs: List[Any] = []
-    for symbol in symbols:
-        specs.extend(
-            [
-                OrderCreatedEventSpec(symbol=symbol),
-                OrderFilledEventSpec(symbol=symbol),
-                OrderCancelledEventSpec(symbol=symbol),
-                PositionOpenedEventSpec(symbol=symbol),
-                PositionClosedEventSpec(symbol=symbol),
-                TpHitEventSpec(symbol=symbol),
-                SlHitEventSpec(symbol=symbol),
-                PriceChangeEventSpec(symbol=symbol, threshold_value=2.0),
-                VolumeSpikeEventSpec(symbol=symbol, threshold_value=2.0),
-            ]
-        )
-    return specs
-
-def _public_watch_spec_payload(spec: Any, *, request: WaitEventRequest) -> Dict[str, Any]:
-    if hasattr(spec, "model_dump"):
-        payload = spec.model_dump(mode="json")
-    else:
-        payload = dict(spec)
-    payload["type"] = str(payload.get("type") or getattr(spec, "type", ""))
-    for field_name in ("symbol", "order_ticket", "position_ticket", "magic", "side"):
-        if payload.get(field_name) is None:
-            resolved = getattr(request, field_name, None)
-            if resolved is not None:
-                payload[field_name] = resolved
-    return {key: value for key, value in payload.items() if value is not None}
-
-def _public_boundary_spec_payload(spec: Any, *, request: WaitEventRequest) -> Dict[str, Any]:
-    if hasattr(spec, "model_dump"):
-        payload = spec.model_dump(mode="json")
-    else:
-        payload = dict(spec)
-    payload["type"] = str(payload.get("type") or getattr(spec, "type", ""))
-    if payload.get("timeframe") is None and request.timeframe is not None:
-        payload["timeframe"] = request.timeframe
-    if payload.get("buffer_seconds") is None:
-        payload["buffer_seconds"] = request.buffer_seconds
-    return {key: value for key, value in payload.items() if value is not None}
-
-def _resolved_wait_result_symbol(
-    request: WaitEventRequest,
-    *,
-    watch_for_payload: List[Dict[str, Any]],
-) -> Optional[str]:
-    if request.symbols is not None:
-        return None
-    request_symbol = str(request.symbol or "").strip()
-    if request_symbol:
-        return request_symbol
-
-    candidates = {
-        str(item.get("symbol") or "").strip()
-        for item in watch_for_payload
-        if isinstance(item, dict)
-    }
-    candidates.discard("")
-    if len(candidates) == 1:
-        return next(iter(candidates))
-    return None
 
 def _required_tick_count_for_price_change(spec: PriceChangeEventSpec) -> int:
     if str(spec.window.kind) != "ticks":

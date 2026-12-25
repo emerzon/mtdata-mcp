@@ -1049,11 +1049,10 @@ class TestAddDynamicArguments:
         help_text = _strip_ansi(parser.format_help())
         compact_help = " ".join(help_text.split())
 
-        assert "Candle-boundary horizon" in compact_help
+        assert "Wait until the current bar of this timeframe closes" in compact_help
         assert "Use exactly one of timeframe or max_wait_seconds" in compact_help
-        assert "Duration horizon in seconds" in compact_help
-        assert "omit symbol/symbols for a timer" in compact_help
-        assert "internal safety budget" in compact_help
+        assert "Seconds to wait, a day at most" in compact_help
+        assert "this is a timer and takes no symbol" in compact_help
         assert "Basket of 1-12 trading symbols" in compact_help
         assert "Cannot be combined with symbol" in compact_help
         assert "--max-wait-seconds" in help_text

@@ -276,7 +276,7 @@ def apply_public_output_profile(
         if detail == "full":
             return error_result
         if normalized == "wait_event":
-            return _compact_wait_event_error_payload(error_result)
+            return _compact_wait_error(error_result)
         if normalized in {"trade_place", "trade_risk_analyze"}:
             return _compact_trading_error_payload(error_result)
         return _compact_error_payload(error_result)
@@ -290,6 +290,8 @@ def apply_public_output_profile(
         return _shape_trading(result, detail=detail, tool_name=normalized)
     if normalized in _PHASE_SIX_TOOLS:
         return _shape_report(result, detail=detail)
+    if normalized == "wait_event" and detail != "full":
+        result = _compact_wait(result)
     if normalized in _ANALYSIS_INFO_TOOLS:
         return _shape_analysis_info(result, detail=detail, tool_name=normalized)
     return result
@@ -926,25 +928,33 @@ def _compact_trading_error_payload(payload: Mapping[str, Any]) -> Dict[str, Any]
     return _compact_error_payload(out)
 
 
-def _compact_wait_event_error_payload(payload: Mapping[str, Any]) -> Dict[str, Any]:
-    """Keep only actionable state for a failed compact wait."""
+# What a wait says only in full.
+_WAIT_FULL_ONLY = frozenset({
+    "boundary_broker_time", "criteria", "deal_ticket", "events", "observed_at_utc", "polls", "quote_time",
+    "spread_quality", "spread_valid", "started_at_utc",
+})
+_CANDLE_FULL_ONLY = frozenset({"real_volume", "spread_low", "spread_low_points"})
+
+
+def _compact_wait(payload: Mapping[str, Any]) -> Dict[str, Any]:
+    out = _omit(payload, _WAIT_FULL_ONLY)
+    if isinstance(out.get("closed_candle"), Mapping):
+        out["closed_candle"] = _omit(out["closed_candle"], _CANDLE_FULL_ONLY)
+    if isinstance(out.get("closed_candles"), list):
+        out["closed_candles"] = [_omit(candle, _CANDLE_FULL_ONLY) for candle in out["closed_candles"]]
+    return out
+
+
+def _compact_wait_error(payload: Mapping[str, Any]) -> Dict[str, Any]:
+    """Keep why the wait failed and what to do. The price is a matter of the next look."""
     return {
         key: payload[key]
         for key in (
-            "success",
-            "error",
-            "error_code",
-            "request_id",
-            "symbol",
-            "symbols",
-            "next_candle_close_utc",
-            "remaining_seconds",
-            "market_status",
-            "assumed_closure_end",
-            "remediation",
-            "hint",
+            "success", "status", "error", "error_code", "request_id", "symbol", "symbols", "details", "waited_seconds",
+            "max_wait_seconds", "market_status", "market_status_reason", "assumed_closure_end", "last_look_utc",
+            "mt5_error", "remediation", "hint", "warnings",
         )
-        if key in payload and payload[key] not in (None, "", [], {})
+        if payload.get(key) not in (None, "", [], {})
     }
 
 

@@ -3,10 +3,6 @@
 import pytest
 
 
-def observed(answer: dict) -> dict:
-    return answer["matched_event"]["observed"]
-
-
 @pytest.mark.parametrize("side, stop, price", [("buy", 1.0990, 1.0994), ("sell", 1.1010, 1.10055)])
 def test_a_price_near_the_stop_of_a_position_is_a_threat(broker, side, stop, price):
     """A buy position is closed at the bid and a sell position at the ask, which is a pip higher here."""
@@ -14,7 +10,7 @@ def test_a_price_near_the_stop_of_a_position_is_a_threat(broker, side, stop, pri
     broker.path("EURUSD", {0: 1.1, 5: price - 0.0001 if side == "buy" else price, 9: 1.1, 12: stop - 0.0001})
     distance = 0.0003 if side == "buy" else 0.0004
 
-    event = observed(broker.watch({"type": "stop_threat", "distance": distance}, seconds=8))
+    event = broker.watch({"type": "stop_threat", "distance": distance}, seconds=8)
 
     assert broker.passed == 5.0
     current = 1.0993 if side == "buy" else 1.10065
@@ -29,7 +25,7 @@ def test_a_price_near_a_pending_order_is_announced(broker, kind, order_price, si
     quoted = {"buy": 1.0991, "sell": 1.1008}[side]
     broker.path("EURUSD", {0: 1.1, 5: quoted})
 
-    event = observed(broker.watch({"type": "pending_near_fill", "distance": 0.0002}))
+    event = broker.watch({"type": "pending_near_fill", "distance": 0.0002})
 
     assert broker.passed == 5.0
     assert (event["order_ticket"], event["side"], event["order_price"]) == (700, side, order_price)
@@ -45,7 +41,7 @@ def test_filters_choose_the_position(broker, wanted, matches):
 
     answer = broker.watch({"type": "stop_threat", "distance": 0.001, **wanted}, seconds=5)
 
-    assert (answer.get("status") == "matched") is matches
+    assert answer["success"] is matches
 
 
 def test_a_position_without_a_stop_is_never_threatened(broker):
