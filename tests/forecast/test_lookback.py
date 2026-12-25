@@ -34,6 +34,7 @@ def test_weekly_and_monthly_forecasts_do_not_ask_for_decades_of_prices():
 @pytest.mark.parametrize("method, params", [
     ("seasonal_naive", {}), ("sf_seasonalnaive", {}), ("statsforecast", {"model_name": "seasonalnaive"}),
     ("statsforecast", {"model_name": "SeasonalExponentialSmoothingOptimized"}), ("sarima", {"P": 1}),
+    ("ets", {"seasonal": "add"}), ("sf_ets", {"model": "ANA"}),
 ])
 def test_a_method_that_needs_a_season_gets_three_of_them(method, params):
     # library=statsforecast with SeasonalNaive got 1,000 bars for a day of 1,440.

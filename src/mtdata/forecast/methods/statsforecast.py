@@ -428,14 +428,17 @@ class GenericStatsForecastMethod(StatsForecastMethod):
     def asked_season(self, params: Dict[str, Any], seasonality: int) -> Optional[int]:
         if params.get("season_length") is not None:
             return max(_season_lengths(params["season_length"]))
-        if self._model_name(params).strip().lower() in map(str.lower, _ALWAYS_SEASONAL):
+        model = self._model_name(params).strip().lower()
+        # The third letter of an ETS such as ANA is its season.
+        named = model == "autoets" and str(params.get("model"))[2:3] in ("A", "M")
+        if named or model in map(str.lower, _ALWAYS_SEASONAL):
             return seasonality
         return super().asked_season(params, seasonality)
 
     def _season(self, values: Any, seasonality: int, params: Dict[str, Any]) -> int:
+        if (asked := self.asked_season(params, seasonality)) is not None:
+            return asked
         model = _model_class(self._model_name(params)).__name__
-        if model in _ALWAYS_SEASONAL:
-            return max(1, int(seasonality))
         longest = LONGEST_FITTED_SEASON if model in _FITS_EVERY_SEASON_BAR else None
         return season_in_use(params, values, seasonality, longest=longest)
 
@@ -447,11 +450,17 @@ class GenericStatsForecastMethod(StatsForecastMethod):
         for name in ("order", "seasonal_order"):
             if settings.get(name) is not None:
                 settings[name] = tuple(whole_numbers(name, settings[name], [1, 1, 1], exactly=True))
+        if isinstance(settings.get("lags"), str):
+            settings["lags"] = whole_numbers("lags", settings["lags"], [1, 2, 24], minimum=1)
         if settings.get("season_length") is not None:
             lengths = _season_lengths(settings["season_length"])
+            if len(lengths) > 1 and accepted["season_length"].annotation is int:
+                raise ValueError(f"{model} knows one season only, so season_length must be one whole number, such as 24.")
             settings["season_length"] = lengths if len(lengths) > 1 else lengths[0]
         elif "season_length" in accepted:
             settings["season_length"] = max(1, int(seasonality))
+        if settings.get("season_length") == 1:
+            settings.pop("seasonal_order", None)  # Without a season, it would describe the bar before.
         if model in _WITHOUT_SEASON and settings["season_length"] == 1:
             model_cls = _model_class(_WITHOUT_SEASON[model])
             accepted = inspect.signature(model_cls).parameters

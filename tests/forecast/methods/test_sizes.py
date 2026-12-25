@@ -122,6 +122,22 @@ def test_prices_changes_and_given_seasons_stay_as_they_are(ask, index, method, s
     assert not {"time_of_day", "weekday"} & set(ask(index, method=method, **settings)["params_used"])
 
 
+@pytest.mark.parametrize("method, params", [
+    ("ets", {"seasonal": "add"}), ("ets", {"seasonal": "mul"}), ("sf_autoets", {"model": "ANA"}), ("sf_ets", {"model": "MNM"}),
+])
+def test_a_model_with_a_seasonal_part_keeps_its_season(ask, index, method, params):
+    # Without the hours, there was no season left: "requires a seasonality of at least 2" and "Nonseasonal data".
+    used = ask(index, method=method, params=params, **VOLUME)["params_used"]
+    assert used["seasonality"] == 23 and "time_of_day" not in used
+
+
+@pytest.mark.parametrize("target", [{}, VOLUME])
+def test_an_arima_without_a_season_has_no_seasonal_part(forecast, index, target):
+    # It took the bar before for the season before.
+    seasonal = forecast(index, "sf_arima", params={"seasonal_order": [0, 1, 1]}, **target)
+    np.testing.assert_array_equal(seasonal, forecast(index, "sf_arima", **target))
+
+
 def test_values_without_a_usual_size_stay_as_they_are(ask, index):
     # Like the spread of many currencies: zero, except for the first hour after the pause.
     spread = np.where(index["time"] % DAY // HOUR == 22, index["tick_volume"], 0.0)

@@ -228,6 +228,9 @@ class ETSMethod(ETSArimaMethod):
                 return value
         raise ValueError(f"Invalid ETS {name}: {params[name]!r} (use auto, add, mul or none)")
 
+    def asked_season(self, params: Dict[str, Any], seasonality: int) -> Optional[int]:
+        return seasonality if self._part(params, "seasonal") in ("add", "mul") else super().asked_season(params, seasonality)
+
     def forecast(
         self,
         series: pd.Series,

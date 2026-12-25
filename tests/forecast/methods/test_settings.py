@@ -16,6 +16,7 @@ BARS = hourly(random_walk())
     ("mlf_rf", {"lags": "1,2,24"}, {"lags": [1, 2, 24]}),
     ("mlf_rf", {"lags": "3"}, {"lags": [1, 2, 3]}),
     ("sf_mstl", {"season_length": "4,12"}, {"season_length": [4, 12]}),
+    ("statsforecast", {"model_name": "AutoRegressive", "lags": "1,24"}, {"model_name": "AutoRegressive", "lags": [1, 24]}),
 ])
 def test_lists_can_be_written_with_commas(forecast, method, text, numbers):
     # "invalid literal for int() with base 10: ','"
@@ -48,6 +49,8 @@ def test_a_season_that_does_not_fit_twice_is_refused(forecast, method):
     ("sf_arima", {"order": "a,b,c"}, "order must be 3 whole numbers"),
     ("mlf_rf", {"lags": "0,5"}, "lags must be whole numbers from 1, such as [1, 2, 24]"),
     ("sf_mstl", {"season_length": "day"}, "season_length must be whole numbers from 1, such as [24, 120]"),
+    # "'>=' not supported between instances of 'list' and 'int'"
+    ("sf_theta", {"season_length": "24,48"}, "Theta knows one season only, so season_length must be one whole number, such as 24"),
 ])
 def test_a_wrong_list_is_refused_in_plain_words(forecast, method, params, message):
     with pytest.raises(ForecastResultError) as refused:
