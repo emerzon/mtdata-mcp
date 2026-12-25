@@ -10,7 +10,11 @@ from pydantic import Field
 from ...analytics.market_state import EARLIER_BARS, RECENT_BARS
 from ...analytics.volatility_changes import bars_for_hours
 from ...forecast.common import log_returns_from_prices
-from ...services.data_service.candles import fetch_history_frame, history_with_warmup
+from ...services.data_service.candles import (
+    NoHistory,
+    fetch_history_frame,
+    history_with_warmup,
+)
 from ...shared.constants import MAX_HISTORY_BARS, TIMEFRAME_SECONDS
 from ...shared.execution_logging import run_logged_operation
 from ...shared.runtime_metadata import attach_mt5_source
@@ -23,7 +27,14 @@ from ...utils.utils import validate_historical_range
 from .._mcp_instance import mcp
 from ..mt5_gateway import create_mt5_gateway, mt5_connection_error
 from .answers import Window, describe, shorten
-from .settings import FEWEST_BARS, WAITING, Refused, Request, read_request
+from .settings import (
+    FEWEST_BARS,
+    Refused,
+    Request,
+    options_without_effect,
+    read_request,
+    settings_used,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -77,9 +88,12 @@ def regime_detect(
             answer = describe(window, request.methods, request.min_regime_bars)
         except Refused as exc:
             return exc.payload
+        except NoHistory as exc:
+            return {"error": str(exc), "error_code": "no_data"}
         except (RuntimeError, ValueError) as exc:  # from the loader
             return {"error": str(exc)}
         warnings += answer.pop("warnings", [])
+        warnings += options_without_effect(method, detail, min_regime_bars, include_series)
         last_open, bars = float(window.times[-1]), len(window.analysed)
         out = {
             "success": True, "symbol": name, **({"symbol_input": asked_for} if asked_for else {}),
@@ -89,16 +103,9 @@ def regime_detect(
         }
         if detail == "full":
             out["analysis_window"] = {"start": window.opened(0), "end": window.opened(bars - 1), "bars": bars}
-            out["params_used"] = {
-                **({"min_regime_bars": request.min_regime_bars} if method in (*WAITING, "all") else {}),
-                **(request.methods if method == "all" else request.methods[method]),
-            }
+            out["params_used"] = settings_used(method, request)
         elif detail != "summary" and method != "rule_based":  # whose trend has a number of bars
             out["bars_analyzed"] = bars
-        if min_regime_bars and method not in (*WAITING, "all"):
-            warnings.append(f"min_regime_bars has no effect with method={method}.")
-        if include_series and detail != "full":
-            warnings.append("include_series has no effect without detail=full.")
         out.update(data_as_of=format_epoch_utc(bar_close_epoch(last_open, timeframe)), timezone="UTC")
         if not end:
             left_out = _ABOUT_A_CLOSED_MARKET[:1] if detail == "full" else _ABOUT_A_CLOSED_MARKET

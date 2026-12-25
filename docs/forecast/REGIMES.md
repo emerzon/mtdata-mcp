@@ -32,7 +32,7 @@ current_regime:
 trend:
   direction: none
   move_pct: -0.725
-  score: -0.8
+  score: -0.83
   by_chance_pct: 41
   bars: 160
 data_as_of: "2026-12-23T07:00:00Z"
@@ -192,8 +192,8 @@ choice, and the others are for the questions that it cannot answer.
 
 `--lookback` sets the number of bars to analyse. By default, these are 500 from H1 to H4, 1,000 from H6 to D1, 500 on W1
 and MN1, and between 800 (M30) and 3,000 (M1) on shorter bars. More are not better everywhere: 1,000 daily bars described
-the next 50 better than 200 did, but on H1, 1,000 bars did no better than 500. Months are usually too few to find phases
-that last.
+the next 50 better than 200 did, but on H1, 1,000 bars did no better than 500. Few brokers have enough monthly bars to
+find phases that last, and a warning says so.
 
 `--min-regime-bars` sets after how many bars a new phase counts, for `hmm`, `gmm`, `ms_ar`, `clustering` and `pelt`. The
 default falls from 30 on M1 to 4 on H1 and 2 from H6 on.

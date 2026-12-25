@@ -70,4 +70,4 @@ def test_garch_names_the_package_that_it_needs(monkeypatch):
     monkeypatch.setattr(answers, "garch_state", fail)
     answer = Market(steps((300, 1e-3))).ask("garch", lookback=300)
     assert answer["error_code"] == "missing_dependency"
-    assert answer["remediation"] == "Install it with pip install arch."
+    assert answer["error"] == "garch needs the package arch. Install it with pip install arch."

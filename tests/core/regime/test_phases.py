@@ -76,6 +76,18 @@ def test_the_answer_says_whether_phases_last():
         assert "form no phases that last" in shuffled["note"]
 
 
+def test_few_bars_rarely_show_whether_phases_last():
+    """Of monthly bars, a broker may have 200."""
+    assert "200 bars are few to find phases that last" in warnings(switching().ask("hmm", lookback=200))
+    assert "are few" not in warnings(switching().ask("hmm", lookback=500))
+
+
+def test_a_phase_is_not_expected_to_outlast_the_window():
+    """The chance that a state goes on can be 1, so that its phases would never end."""
+    market = Market(steps((300, 1e-3), (300, 5e-3)), seed=1)
+    assert market.ask("hmm", lookback=600)["current_regime"]["typical_bars"] <= 600
+
+
 def test_the_earlier_phases_are_listed_up_to_the_present_one():
     market = switching((40, 1e-3))
     short, full = (market.ask("hmm", lookback=640, detail=detail) for detail in ("compact", "full"))

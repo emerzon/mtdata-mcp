@@ -6,6 +6,7 @@ import logging
 import math
 from collections import Counter
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -37,6 +38,9 @@ _NOTE_ON_MIXED_BARS = (
     "Calm and volatile bars take turns here, but they form no phases that last. The next bar can be of the other kind."
 )
 _RETURNS_PER_STATE = 10
+# With 200 daily bars, phases that last were found in 10% of the windows, with 300 bars of H4 in 13%, and with 1,000 daily
+# bars in 88%.
+_FEW_RETURNS = 300
 # It compares every bar with every other one. 5,000 take ten seconds, and 100,000 would need more memory than a PC has.
 _MOST_RETURNS_FOR_SPECTRAL = 5_000
 # On simulated markets, a change to twice or half the volatility was found that many bars later.
@@ -93,7 +97,7 @@ def _rule_based(window: Window, settings: Settings) -> Answer:
         "trend": {
             "direction": found.direction,
             "move_pct": _percent(math.expm1(float(np.sum(moves)))),
-            "score": round(found.score, 1),
+            "score": round(found.score, 2),
             "by_chance_pct": round_significant(100 * found.by_chance, 2),
             "bars": len(moves),
         },
@@ -106,7 +110,7 @@ def _garch(window: Window, settings: Settings) -> Answer:
         state = garch_state(window.analysed, settings["p_order"], settings["q_order"])
     except ImportError as exc:
         raise Refused(
-            "garch needs the package arch.", code="missing_dependency", remediation="Install it with pip install arch.",
+            "garch needs the package arch. Install it with pip install arch.", code="missing_dependency",
         ) from exc
     answer: Answer = {"current_regime": {"label": state.level.name, **_measures(state.level)}}
     if not state.converged:
@@ -136,63 +140,74 @@ def _find_phases(method: str, returns: np.ndarray, own: Settings) -> phases.Phas
 
 def _phases(method: str, window: Window, settings: Settings, wait: int) -> Answer:
     _need(window, _RETURNS_PER_STATE * settings["n_states"], method)
-    returns = window.analysed
+    returns, warnings = window.analysed, []
     found = _find_phases(method, returns, settings)
+    if len(returns) <= _FEW_RETURNS:
+        warnings.append(f"{len(returns)} bars are few to find phases that last. A longer lookback shows them more often.")
+    if not found.settled:
+        warnings.append("The fit stopped before it had settled, so these states are rough. A higher maxiter may help.")
     if len(found.sizes) == 1:
         return {
             "current_regime": {"label": "no_regimes_found", "volatility_pct": _percent(found.sizes[0])},
             "note": f"One state describes these {len(returns)} bars as well as several, so the volatility has no phases here.",
+            "warnings": warnings,
         }
+    if found.typical_bars is not None:
+        # A phase that the window does not end is at least as long as the window.
+        found = replace(found, typical_bars=np.minimum(found.typical_bars, len(returns)))
     labels = phases.names(len(found.sizes))
     path, waiting_for, waited = phases.confirmed(found.state, wait)
-    rows = [_stretch(window, first, last, labels[state]) for state, first, last in phases.spells(path)]
-    state, warnings = int(path[-1]), []
-    current: Answer = {"label": "unknown"}
-    if state >= 0:
-        latest = rows.pop()
-        current = {
-            "label": labels[state], "since": latest["start"], "bars": latest["bars"],
-            "volatility_pct": _percent(found.sizes[state]),
-            "volatility_vs_window": round(float(found.sizes[state]) / _size(returns), 2),
-        }
-        if found.typical_bars is not None:
-            current["typical_bars"] = round(float(found.typical_bars[state]))
-        if found.likely is not None:
-            current["volatile_probability"] = round(float(found.likely[-1, -1]), 2)
-    else:
-        warnings.append("The newest bars have no features, because the price hardly moved. So their state is unknown.")
     if waiting_for is not None:
         warnings.append(
             f"The {labels[waiting_for]} state has been likelier for {waited} bar{'s' * (waited > 1)}. "
             f"It becomes the label after {wait}."
         )
-    if not found.settled:
-        warnings.append("The fit stopped before it had settled, so these states are rough. A higher maxiter may help.")
-    answer: Answer = {"current_regime": current}
-    if found.lasts is not None:
-        answer["states_last"] = found.lasts
-    answer.update(
-        total_regimes=len(rows) + (state >= 0), previous_regimes=rows,
-        note=_NOTE_ON_MIXED_BARS if found.lasts is False else _NOTE_ON_PHASES,
-        states=[_state(returns, path == rank, label, found, rank) for rank, label in enumerate(labels)],
-        series={"state": [labels[rank] if rank >= 0 else None for rank in path.tolist()]},
-    )
+    rows = [_stretch(window, first, last, labels[state]) for state, first, last in phases.spells(path)]
+    present, total = int(path[-1]), len(rows)
+    if present >= 0:
+        current = _present_phase(found, present, rows.pop(), _size(returns))
+    else:
+        current = {"label": "unknown"}
+        warnings.append("The newest bars have no features, because the price hardly moved. So their state is unknown.")
+    series: Answer = {"state": [labels[rank] if rank >= 0 else None for rank in path.tolist()]}
     if found.likely is not None:
-        answer["series"]["probabilities"] = [
+        series["probabilities"] = [
             None if np.isnan(row).any() else [round(value, 4) for value in row.tolist()] for row in found.likely
         ]
-    if warnings:
-        answer["warnings"] = warnings
-    return answer
+    return {
+        "current_regime": current,
+        **({} if found.lasts is None else {"states_last": found.lasts}),
+        "total_regimes": total,
+        "previous_regimes": rows,
+        "note": _NOTE_ON_MIXED_BARS if found.lasts is False else _NOTE_ON_PHASES,
+        "states": [_state(returns[path == rank], label, found, rank) for rank, label in enumerate(labels)],
+        "series": series,
+        "warnings": warnings,
+    }
+
+
+def _present_phase(found: phases.Phases, state: int, stretch: Answer, usual: float) -> Answer:
+    current: Answer = {
+        "label": stretch["label"], "since": stretch["start"], "bars": stretch["bars"],
+        "volatility_pct": _percent(found.sizes[state]),
+        "volatility_vs_window": round(float(found.sizes[state]) / usual, 2),
+    }
+    if found.typical_bars is not None:
+        current["typical_bars"] = round(float(found.typical_bars[state]))
+    if found.likely is not None:
+        current["volatile_probability"] = round(float(found.likely[-1, -1]), 2)
+    return current
 
 
 def _stretch(window: Window, first: int, last: int, label: str) -> Answer:
     return {"start": window.opened(first), "end": window.opened(last), "bars": last - first + 1, "label": label}
 
 
-def _state(returns: np.ndarray, inside: np.ndarray, label: str, found: phases.Phases, rank: int) -> Answer:
-    own, row = returns[inside], {"label": label, "volatility_pct": _percent(found.sizes[rank])}
-    row["share_pct"] = round(100 * float(np.mean(inside)), 1)
+def _state(own: np.ndarray, label: str, found: phases.Phases, rank: int) -> Answer:
+    row: Answer = {
+        "label": label, "volatility_pct": _percent(found.sizes[rank]),
+        "share_pct": round(100 * len(own) / len(found.state), 1),
+    }
     if found.typical_bars is not None:
         row["typical_bars"] = round(float(found.typical_bars[rank]), 1)
     spread = float(np.std(own, ddof=1)) if len(own) > 1 else 0.0
@@ -250,7 +265,7 @@ def describe(window: Window, methods: Mapping[str, Settings], wait: int) -> Answ
     if len(methods) == 1:
         ((method, settings),) = methods.items()
         return _describe_one(method, window, settings, wait)
-    rows, details, warnings = [], {}, []
+    rows, details, warnings, notices = [], {}, [], {}
     for method, settings in methods.items():
         try:
             details[method] = _describe_one(method, window, settings, wait)
@@ -259,13 +274,13 @@ def describe(window: Window, methods: Mapping[str, Settings], wait: int) -> Answ
             continue
         now = details[method]["current_regime"]
         rows.append({"method": method, **{key: now.get(key) for key in ("label", "since", "volatility_pct")}})
+        for text in details[method].pop("warnings", []):
+            notices.setdefault(text, []).append(method)
     if not rows:
         raise Refused(f"No method has an answer. {' '.join(warnings)}")
     counts = Counter(row["label"] for row in rows)
-    answer: Answer = {"votes": {name: counts[name] for name in LEVELS}, "methods": rows, "details": details}
-    if warnings:
-        answer["warnings"] = warnings
-    return answer
+    warnings += [f"{', '.join(names)}: {text}" for text, names in notices.items()]
+    return {"votes": {name: counts[name] for name in LEVELS}, "methods": rows, "details": details, "warnings": warnings}
 
 
 def shorten(answer: Answer, detail: str, rows: int, window: Window | None = None) -> Answer:

@@ -48,6 +48,11 @@ def test_a_method_that_fails_does_not_stop_the_others(market, monkeypatch):
     assert [row["method"] for row in answer["methods"]] == [name for name in METHODS if name != "pelt"]
 
 
+def test_a_warning_names_its_methods_and_comes_once():
+    answer = Market(steps((250, 1e-3), (250, 3e-3)), seed=5).ask("all", lookback=200)
+    assert "hmm, gmm, ms_ar, clustering: 200 bars are few to find phases that last." in warnings(answer)
+
+
 def test_no_answer_at_all_is_an_error():
     answer = Market(steps((30, 1e-3))).ask("all", params={"n_states": 9})
     assert answer["error_code"] == "insufficient_data"

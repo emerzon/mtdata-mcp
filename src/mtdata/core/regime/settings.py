@@ -109,8 +109,9 @@ METHODS: Dict[str, type[_Settings]] = {
 }
 
 
-# Methods whose phases must last some bars before they count. The others have no phases, or judge each change by its size.
-WAITING = ("hmm", "gmm", "ms_ar", "clustering", "pelt")
+# Methods whose phases must last some bars before they count, and those that have a value for every bar.
+_WAITING = ("hmm", "gmm", "ms_ar", "clustering", "pelt", "all")
+_WITH_SERIES = ("hmm", "gmm", "ms_ar", "clustering", "garch", "all")
 
 
 class Request(NamedTuple):
@@ -153,3 +154,22 @@ def read_request(
         if method == "rule_based":
             bars = trend["window_bars"] or bars
     return Request(bars, common.lookback, common.min_regime_bars or usual_wait, methods)
+
+
+def options_without_effect(
+    method: str, detail: str, min_regime_bars: Optional[int], include_series: bool,
+) -> list[str]:
+    """A sentence for each option of a request that changes nothing in its answer."""
+    problems = []
+    if min_regime_bars and method not in _WAITING:
+        problems.append(f"min_regime_bars has no effect with method={method}.")
+    if include_series and method not in _WITH_SERIES:
+        problems.append(f"include_series has no effect with method={method}.")
+    elif include_series and detail != "full":
+        problems.append("include_series has no effect without detail=full.")
+    return problems
+
+
+def settings_used(method: str, request: Request) -> Dict[str, Any]:
+    waiting = {"min_regime_bars": request.min_regime_bars} if method in _WAITING else {}
+    return {**waiting, **(request.methods if method == "all" else request.methods[method])}

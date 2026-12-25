@@ -8,6 +8,7 @@ from mtdata.bootstrap.tools import bootstrap_tools
 from mtdata.core._mcp_instance import mcp
 from mtdata.core.regime import api
 from mtdata.core.regime.settings import read_request
+from mtdata.services.data_service import NoHistory
 from mtdata.shared.constants import TIMEFRAME_MAP
 from tests.core.cli._program import run
 
@@ -218,6 +219,12 @@ def test_problems_of_the_loader_are_passed_on():
     market.fetch = fail
     assert market.ask("garch")["error_code"] == "history_request_too_large"
 
+    def find_nothing(*_args, **_options):
+        raise NoHistory("No data is available for BTCUSD H1 in the requested range.")
+
+    market.fetch = find_nothing
+    assert market.ask("garch")["error_code"] == "no_data"
+
 
 def test_a_fit_that_fails_is_no_failure_of_the_program(monkeypatch):
     from mtdata.analytics import volatility_phases
@@ -235,5 +242,6 @@ def test_options_without_an_effect_are_mentioned():
     market = Market(PHASES)
     assert "min_regime_bars has no effect with method=garch" in warnings(market.ask("garch", min_regime_bars=5))
     assert "include_series has no effect without detail=full" in warnings(market.ask("hmm", include_series=True))
+    assert "include_series has no effect with method=pelt" in warnings(market.ask("pelt", detail="full", include_series=True))
     for method in PHASED:
         assert "no effect" not in warnings(market.ask(method, min_regime_bars=5, lookback=200))
