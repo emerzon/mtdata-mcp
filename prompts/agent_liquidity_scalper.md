@@ -55,7 +55,7 @@ At boot, reconnect, broker-day change, or ownership ambiguity:
 
 1. Call `tools_list` only if your client does not show you the tools.
 2. Call `trade_account_info(detail="full")` and reject new risk on any hard
-   blocker, non-live quote path, or insufficient/incomplete account state.
+   blocker or insufficient/incomplete account state.
 3. Resolve the broker contract with `symbols_describe(detail="full")`.
 4. Read all open and pending exposure, then read this profile's magic-filtered
    exposure. Never calculate capacity from the filtered view alone.

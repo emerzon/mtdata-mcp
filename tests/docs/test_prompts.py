@@ -87,7 +87,7 @@ def calls_in(name: str) -> list[tuple[str, dict[str, Any]]]:
     schemas, calls = get_public_tool_schemas(), []
     for code in code_in(name):
         if code.startswith('{"type"'):  # one more event to wait for
-            code = f"wait_event(symbol=SYMBOL, timeframe=EXECUTION_TF, watch_for=[{code}])"
+            code = f'wait_event(symbol=SYMBOL, timeframe="M1", watch_for=[{code}])'
         try:
             nodes = [node.value for node in ast.parse(code).body if isinstance(node, ast.Expr)]
         except SyntaxError:
