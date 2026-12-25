@@ -1214,7 +1214,8 @@ def _apply_stage_denoise(
         if done.get("ohlc_geometry_repaired") and (overwritten or f"high{spec['suffix']}" in shown):
             application["ohlc_geometry_repaired"] = done["ohlc_geometry_repaired"]
             df.attrs.setdefault("denoise_warnings", []).append(
-                "On some candles, the smoothed open or close lay above the high or below the low, so that was moved to it."
+                "On some candles, the smoothed open or close lay above the high or below the low. There, the high or low "
+                "was moved to it."
             )
         denoise_apps.append(application)
 
