@@ -26,6 +26,18 @@ files:
 
 The servers log which file they read, or that there is none.
 
+**A file of the working folder (3) counts only in part.** An editor starts the MCP server in the
+project that is open, which can be somebody else's. So only these lines of it count:
+
+- the account and the clock: `MT5_*`, `CLIENT_TZ`, and `MTDATA_BROKER_TIME_CHECK*`
+- trading: `MTDATA_TRADING_ENABLED`, `MTDATA_ORDER_MAGIC`, and the
+  [limits for orders](#trade-guardrails)
+- the servers: host, port, token, and `*_ALLOW_REMOTE` of both, and `MCP_ALLOWED_HOSTS`
+
+The log names all others, such as `MTDATA_MODEL_STORE`, `MTDATA_OPTIONS_API_KEY`, or `HF_TOKEN`. If
+the file is yours, name it in `MTDATA_ENV_FILE`, and all of its lines count. A source checkout with
+its own `.env` is not affected.
+
 A variable without a value counts as not set. `MTDATA_TRADING_ENABLED` is the
 exception: without a value it blocks new orders. A value that cannot be read is
 never replaced silently where money depends on it. With a wrong account number,

@@ -1,9 +1,10 @@
 """Lightweight CLI output-format configuration validation."""
 
 import os
+from io import StringIO
 from typing import Any, Sequence
 
-from mtdata.bootstrap.env import find_env_file
+from mtdata.bootstrap.env import find_env_file, read_env_file
 from mtdata.shared.error_envelope import build_error_payload
 
 CLI_FORMAT_TOON = "toon"
@@ -33,7 +34,7 @@ def read_output_format_from_file() -> None:
     from dotenv import dotenv_values
 
     try:
-        value = dotenv_values(path).get(CLI_OUTPUT_FORMAT_ENV)
+        value = dotenv_values(stream=StringIO(read_env_file(path)[0])).get(CLI_OUTPUT_FORMAT_ENV)
     except (OSError, UnicodeDecodeError):
         return  # load_environment() says what is wrong with the file.
     if value:

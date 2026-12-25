@@ -7,7 +7,7 @@ import threading
 import warnings
 from datetime import datetime, timezone
 from functools import lru_cache
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
 from typing import Any, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -24,6 +24,7 @@ from .env import (
     get_bool_env,
     get_float_env,
     get_int_env,
+    read_env_file,
 )
 
 try:
@@ -301,13 +302,19 @@ def load_environment(*, force: bool = False) -> bool:
             if not env_path.is_file():
                 raise ValueError(f"MTDATA_ENV_FILE names no file: {env_path}")
             try:
+                text, left_out = read_env_file(env_path)
+                if left_out:
+                    _LOGGER.warning(
+                        "%s was found only because mtdata was started in this folder, so these lines do not count: %s. If "
+                        "the file is yours, name it in MTDATA_ENV_FILE.", env_path, ", ".join(left_out),
+                    )
                 # Clients pass a blank text for what the user has left out of a form. It must not hide a limit or the
                 # account in the file. Only the switch for trading counts if it is blank: it blocks orders then.
-                for name, value in dotenv_values(env_path).items():
+                for name, value in dotenv_values(stream=StringIO(text)).items():
                     is_blank = name in os.environ and not os.environ[name].strip()
                     if value and is_blank and name != "MTDATA_TRADING_ENABLED":
                         del os.environ[name]
-                loaded = load_dotenv(env_path, override=force)
+                loaded = load_dotenv(stream=StringIO(text), override=force)
                 broken = {
                     name: line for name, line in _broken_order_lines(env_path).items() if not os.environ.get(name, "").strip()
                 }

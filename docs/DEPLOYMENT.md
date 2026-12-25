@@ -136,7 +136,7 @@ Register-ScheduledTask -TaskName 'mtdata-mcp' -Action $action -Trigger $trigger 
 
 Notes:
 - Use **"Run only when user is logged on"** (the default for an interactive trigger) so the task shares the desktop session with MT5.
-- A source checkout finds its `.env` from any working directory. For an installed package, set `WorkingDirectory` to the folder with your `.env`, or name the file in `MTDATA_ENV_FILE`. The server logs which file it read.
+- A source checkout finds its `.env` from any working directory. For an installed package, name the file in `MTDATA_ENV_FILE`, for example as a variable of your Windows user. Without that, the server finds the `.env` of its `WorkingDirectory`, but takes only the account, the clock, the limits for orders, and hosts, ports and tokens from it. All other settings, such as `MTDATA_MCP_TOOLS`, `CORS_ORIGINS`, `WEBUI_DIST_DIR`, `MTDATA_MODEL_STORE`, `MTDATA_TRADE_IDEMPOTENCY_DB`, `MTDATA_OPTIONS_API_KEY` or `HF_TOKEN`, [need `MTDATA_ENV_FILE`](ENV_VARS.md#where-the-settings-come-from). The server logs which file it read, and which lines of it do not count.
 - To start it immediately without logging off: `Start-ScheduledTask -TaskName 'mtdata-mcp'`.
 - Repeat with `mtdata-webapi` (and a different port) if you also need the REST API.
 
@@ -274,7 +274,7 @@ first: some settings, parameters, and fields of answers are different now.
 - **Port already in use** — the MCP server and Web API both default to `8000`. Give each its own port.
 - **Service can't reach MT5** — almost always Session 0 isolation (Option B run as `LocalSystem`) or MT5 not logged in. Prefer [Option A](#option-a-task-scheduler-recommended), or run NSSM as the interactive user.
 - **Entry point not found** — the scheduler/service runs without your shell's `PATH`; use the absolute `Scripts\*.exe` path or `conda run -n <env> ...`.
-- **`.env` ignored** — look for "Settings file" at the start of the log. Name the file in `MTDATA_ENV_FILE`, or use real environment variables in the task/service definition.
+- **`.env` ignored, or some of its lines** — look for "Settings file" and "these lines do not count" at the start of the log. Name the file in `MTDATA_ENV_FILE`, or use real environment variables in the task/service definition.
 
 ---
 
