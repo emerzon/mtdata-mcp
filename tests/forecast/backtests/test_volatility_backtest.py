@@ -213,8 +213,14 @@ def test_the_proxy_stays_the_same_at_every_test_point(monkeypatch):
     _, calls = _with(
         monkeypatch, [{"volatility_horizon": 0.02}] * 3, methods=["theta"], steps=3, params_per_method=params,
     )
-    assert [(call["proxy"], call["params"]) for call in calls] == [("abs_return", {"seasonality": 24})] * 3
+    assert [call["params"] for call in calls] == [params["theta"]] * 3
     assert params == {"theta": {"proxy": "abs_return", "seasonality": 24}}
+
+
+def test_a_proxy_for_a_method_that_takes_none_is_refused_before_prices_are_loaded(monkeypatch):
+    market = hourly(monkeypatch, 300)
+    answer = market.test(quantity="volatility", methods=["theta", "ewma"], params={"proxy": "log_r2"})
+    assert (answer["error_code"], market.requests) == ("unknown_parameter", [])
 
 
 def test_one_bad_forecast_only_costs_its_own_test_point(monkeypatch):

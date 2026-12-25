@@ -63,17 +63,12 @@ def execute_forecast(
                 params_for_volatility["lookback"] = window
                 if lookback is not None:
                     lookback = window
-            proxy_value = proxy
-            if proxy_value is None and isinstance(params, dict):
-                proxy_candidate = params_for_volatility.pop("proxy", None)
-                if proxy_candidate not in (None, ""):
-                    proxy_value = str(proxy_candidate).strip().lower()  # type: ignore[assignment]
             result = forecast_volatility(
                 symbol=symbol,
                 timeframe=timeframe,
                 horizon=horizon,
                 method=method,
-                proxy=proxy_value,
+                proxy=proxy,
                 params=params_for_volatility,
                 lookback=lookback,
                 as_of=as_of,

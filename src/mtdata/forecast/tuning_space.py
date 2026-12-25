@@ -22,7 +22,7 @@ from .volatility_catalog import (
     GARCH_METHODS,
     VOLATILITY_METHODS,
     WINDOW_METHODS,
-    method_params,
+    setting_types,
 )
 
 Params = Dict[str, Any]
@@ -124,7 +124,7 @@ _VOLATILITY_SPACES: Dict[str, Space] = {
     "arima": _ARMA,
     "sarima": {**_ARMA, "seasonality": Choices((6, 12, 24))},
     "ets": {"trend": Choices(("none", "add")), "damped": _YES_NO},
-    "theta": {"proxy": Choices(("abs_return", "squared_return", "log_r2"))},
+    "theta": {"proxy": Choices(("squared_return", "log_r2"))},
     "ensemble": {"aggregator": Choices(("mean", "median"))},
 }
 
@@ -140,9 +140,7 @@ def default_space(method: str, quantity: str) -> Space:
 
 def _settings_of(method: str, quantity: str) -> Dict[str, str]:
     """The settings that a method knows, with their types."""
-    if quantity == "volatility":
-        return {param["name"]: param["type"] for param in method_params(method)}
-    return get_method_param_types(method)
+    return setting_types(method) if quantity == "volatility" else get_method_param_types(method)
 
 
 def _methods_with(settings: Mapping[str, Any], methods: List[str], quantity: str) -> List[str]:

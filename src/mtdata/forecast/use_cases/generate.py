@@ -179,19 +179,12 @@ def run_forecast_generate(  # noqa: C901
             raise ForecastError(f"Unsupported library: {request.library}")
 
         proxy_value = request.proxy
-        proxy_defaulted = False
-        if volatility:
-            if proxy_value is None and isinstance(params, dict):
-                proxy_candidate = params.get("proxy")
-                if proxy_candidate not in (None, ""):
-                    proxy_value = str(proxy_candidate).strip().lower()
-                    params.pop("proxy", None)
-            if (
-                proxy_value is None
-                and str(resolved_method).strip().lower() in VOLATILITY_PROXY_METHODS
-            ):
-                proxy_value = DEFAULT_VOLATILITY_PROXY
-                proxy_defaulted = True
+        proxy_defaulted = (
+            volatility and proxy_value is None and not params.get("proxy")
+            and str(resolved_method).strip().lower() in VOLATILITY_PROXY_METHODS
+        )
+        if proxy_defaulted:
+            proxy_value = DEFAULT_VOLATILITY_PROXY
 
         # Some methods for prices and for volatility have the same name, but not the same settings.
         check = unknown_volatility_params_error if volatility else forecast_parameter_error

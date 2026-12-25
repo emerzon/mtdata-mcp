@@ -201,11 +201,8 @@ def read_methods(methods: List[str], quantity: str) -> List[str]:
 
 def check_params(method: str, params: Mapping[str, Any], quantity: str) -> None:
     """Refuse names that the method does not know, because most methods would ignore them."""
-    if quantity == "volatility":
-        error = unknown_params_error(method, {name: value for name, value in params.items() if name != "proxy"})
-    else:
-        error = forecast_parameter_error(method, dict(params))
-    if error:
+    check = unknown_params_error if quantity == "volatility" else forecast_parameter_error
+    if error := check(method, dict(params)):
         raise BacktestRefused(error)
 
 
@@ -449,15 +446,9 @@ class _VolatilityForecasts(PastForecasts):
         closes = history.path(anchor)
         result = forecast_volatility(
             symbol=setup.symbol, timeframe=setup.timeframe, horizon=setup.horizon,  # type: ignore[arg-type]
-            method=method, as_of=history.cutoff(anchor), denoise=setup.denoise, detail="full",  # type: ignore[arg-type]
-            **_proxy_apart(params),
+            method=method, params=params or None, as_of=history.cutoff(anchor), denoise=setup.denoise, detail="full",  # type: ignore[arg-type]
         )
         run.add_volatility(anchor, named, result, closes, setup.horizon)
-
-
-def _proxy_apart(params: Params) -> Dict[str, Any]:
-    """A volatility forecast takes the proxy as a setting of its own."""
-    return {"proxy": params.get("proxy"), "params": {key: value for key, value in params.items() if key != "proxy"} or None}
 
 
 def _volatility_bars(setup: BacktestSetup, wanted: Iterable[Wanted]) -> Dict[str, int]:
@@ -465,7 +456,7 @@ def _volatility_bars(setup: BacktestSetup, wanted: Iterable[Wanted]) -> Dict[str
     needed = {setup.timeframe: FEWEST_TRAINING_BARS}
     for method, params in (_VOLATILITY_BENCHMARK, *wanted):
         bars = volatility_bars_needed(
-            symbol=setup.symbol, timeframe=setup.timeframe, horizon=setup.horizon, method=method, **_proxy_apart(params),
+            symbol=setup.symbol, timeframe=setup.timeframe, horizon=setup.horizon, method=method, params=params,
         )
         for timeframe, count in bars.items():
             needed[timeframe] = max(count, needed.get(timeframe, 0))

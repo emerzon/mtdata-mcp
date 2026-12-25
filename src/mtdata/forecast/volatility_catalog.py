@@ -176,6 +176,12 @@ def method_params(method: str) -> List[Dict[str, Any]]:
     return [*own, _TIME_OF_DAY] if method == "har_rv" else [*own, _LOOKBACK, _TIME_OF_DAY]
 
 
+def setting_types(method: str) -> Dict[str, str]:
+    """All settings that the params of a method can have, with their types."""
+    types = {str(param["name"]): str(param["type"]) for param in method_params(method)}
+    return {**types, "proxy": "str"} if method in (*VOLATILITY_PROXY_METHODS, "ensemble") else types
+
+
 def describe_methods(*, arch_available: bool) -> Dict[str, Any]:
     """List the methods for the public catalogue."""
     installed = get_forecast_method_availability_snapshot()
@@ -263,9 +269,7 @@ def unknown_params_error(method: str, given: Mapping[str, Any]) -> Optional[Dict
     """Explain which parameters a method does not know. Whoever runs an unknown method explains that."""
     if method not in VOLATILITY_METHODS:
         return None
-    return unknown_mapping_keys_error(
-        given, {str(param["name"]) for param in method_params(method)}, subject=f"{method} params",
-    )
+    return unknown_mapping_keys_error(given, setting_types(method), subject=f"{method} params")
 
 
 def unknown_method_error(method: Any) -> Dict[str, Any]:

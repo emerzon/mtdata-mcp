@@ -87,6 +87,12 @@ def test_a_proxy_without_effect_is_refused(market, methods, proxy, message):
     assert used["proxy"] == used["components"][1]["proxy"] == "squared_return"
 
 
+def test_a_method_can_have_another_proxy_than_the_others(market):
+    params = {"methods": ["ets", "theta"], "method_params": {"theta": {"proxy": "squared_return"}}}
+    result = market.forecast(method="ensemble", proxy="log_r2", params=params)
+    assert [row["proxy"] for row in result["components"]] == ["log_r2", "squared_return"]
+
+
 def test_a_failed_method_is_disclosed_and_the_others_are_used():
     result = PriceHistory(20).forecast(method="ensemble", params={"methods": ["adaptive", "har_rv"]})
     assert result["success"] is True

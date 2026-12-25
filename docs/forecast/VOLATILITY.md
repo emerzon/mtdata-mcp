@@ -303,7 +303,8 @@ the forecast variance of every bar.
 | `log_r2` | Logarithm of the squared return, with a small constant that keeps flat bars finite |
 
 The proxy is scaled to an average near one before the fit, and the forecast is
-converted back so that an average forecast means average volatility.
+converted back so that an average forecast means average volatility. `--params "proxy=log_r2"`
+means the same as `--proxy log_r2`. Backtests and tuning have only this form.
 
 They are fitted to the latest 2,000 returns, unless you set `--lookback`. No season is
 used by default, because the time of day is already allowed for. With

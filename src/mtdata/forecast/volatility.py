@@ -305,10 +305,14 @@ def _read_request(  # noqa: PLR0913
         raise _Failure(unknown_method_error(method))
     if name in GARCH_METHODS and not _ARCH_AVAILABLE:
         raise _failure(f"{name} requires 'arch' package.", "missing_dependency", requires=["arch"])
-    checked_proxy = _checked_proxy(name, proxy)
     given = dict(parse_kv_or_json(params))
     if problem := har_lookback_error(name, given, lookback) or unknown_params_error(name, given):
         raise _Failure(problem)
+    # Tuning and backtests know the proxy as one of the params, and what they recommend has to work here, too.
+    own_proxy = given.pop("proxy", None) or proxy
+    if proxy and str(proxy).strip().lower() != str(own_proxy).strip().lower():
+        raise _failure(f"proxy={proxy} contradicts the proxy={own_proxy} in params. Give it once.", "invalid_volatility_proxy")
+    checked_proxy = _checked_proxy(name, own_proxy)
     try:
         bars = volatility_lookback(lookback, given.pop("lookback", None))
         if bars is not None:
@@ -564,22 +568,20 @@ def _bars_to_load(request: _Request, timeframe: str) -> int:
 
 
 def volatility_bars_needed(
-    *, symbol: str, timeframe: str, horizon: int, method: str, proxy: Optional[str] = None,
-    params: Optional[Dict[str, Any]] = None,
+    *, symbol: str, timeframe: str, horizon: int, method: str, params: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, int]:
     """Bars of each timeframe that one forecast loads. Empty if it would be refused."""
     context = {
-        "symbol": symbol, "timeframe": timeframe, "horizon": horizon, "lookback": None, "as_of": None,
+        "symbol": symbol, "timeframe": timeframe, "horizon": horizon, "proxy": None, "lookback": None, "as_of": None,
         "start": None, "end": None, "denoise": None, "detail": "compact",
     }
     needed: Dict[str, int] = {}
     try:
-        whole = _read_request(method=method, proxy=proxy, params=params, **context)
+        whole = _read_request(method=method, params=params, **context)
         parts = [whole]
         if whole.method == "ensemble":
             parts = [
-                _read_request(method=name, proxy=_component_proxy(whole, name), params=own, **context)
-                for name, own in _ensemble_components(whole).items()
+                _read_request(method=name, params=own, **context) for name, own in _ensemble_components(whole).items()
             ]
         for part in parts:
             read = {part.timeframe: _bars_to_load(part, part.timeframe)}
@@ -1387,18 +1389,13 @@ def _ensemble_weights(
     return dict(zip(names, weights, strict=True))
 
 
-def _component_proxy(request: _Request, name: str) -> Optional[str]:
-    return request.proxy if name in VOLATILITY_PROXY_METHODS else None
-
-
 def _run_component(request: _Request, name: str, params: Dict[str, Any]) -> Any:
     denoise = deepcopy(request.denoise)
     if denoise and not request.denoise_columns_given:
         denoise.pop("columns", None)
     try:
         return forecast_volatility(
-            symbol=request.symbol, timeframe=request.timeframe, horizon=request.horizon, method=name,
-            proxy=_component_proxy(request, name), params=params or None,
+            symbol=request.symbol, timeframe=request.timeframe, horizon=request.horizon, method=name, params=params or None,
             as_of=request.as_of, start=request.start, end=request.end, denoise=denoise, detail="full",
         )
     except Exception as exc:
@@ -1485,7 +1482,10 @@ def _ensemble_components(request: _Request) -> Dict[str, Dict[str, Any]]:
             "or theta."
         )
     shared = {key: settings[key] for key in ("lookback", "time_of_day") if key in request.given}
-    return {name: {**shared, **own.get(name, {})} for name in names}
+    proxy = {"proxy": request.proxy} if request.proxy else {}
+    return {
+        name: {**shared, **(proxy if name in VOLATILITY_PROXY_METHODS else {}), **own.get(name, {})} for name in names
+    }
 
 
 def _ensemble(request: _Request) -> Dict[str, Any]:

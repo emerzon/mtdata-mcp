@@ -49,6 +49,23 @@ def test_unknown_proxies_are_refused():
 
 def test_direct_methods_refuse_a_proxy():
     assert "does not accept proxy" in PriceHistory(30).forecast(method="ewma", proxy="abs_return")["error"]
+    assert "Unknown ewma params key(s): proxy" in PriceHistory(30).forecast(method="ewma", params={"proxy": "abs_return"})["error"]
+
+
+@pytest.mark.parametrize("params", [{"methods": ["theta"]}, {}])
+def test_the_proxy_can_be_one_of_the_params(params):
+    # Tuning recommends its settings in this form.
+    market, method = PriceHistory(30), "ensemble" if params else "theta"
+    within = market.forecast(horizon=3, method=method, params={**params, "proxy": "log_r2"})
+    beside = market.forecast(horizon=3, method=method, params=params, proxy="log_r2")
+    assert within["proxy"] == "log_r2"
+    assert within["volatility_horizon"] == beside["volatility_horizon"] != market.forecast(
+        horizon=3, method=method, params=params, proxy="abs_return",
+    )["volatility_horizon"]
+    both = market.forecast(method=method, params={**params, "proxy": "log_r2"}, proxy="abs_return")
+    assert (both["error_code"], both["error"]) == (
+        "invalid_volatility_proxy", "proxy=abs_return contradicts the proxy=log_r2 in params. Give it once.",
+    )
 
 
 @pytest.mark.parametrize(("method", "timeframe", "params", "season"), [
