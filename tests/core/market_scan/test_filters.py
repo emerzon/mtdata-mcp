@@ -5,7 +5,7 @@ import inspect
 import numpy as np
 import pytest
 
-from mtdata.core.symbols import market_scan, symbols_top_markets
+from mtdata.core.symbols import market_scan
 from mtdata.shared.constants import MAX_HISTORY_BARS
 from tests.core._terminal import json_answer
 
@@ -198,7 +198,6 @@ def test_an_empty_answer_says_that_the_market_is_closed(market):
     ({"min_price_change_pct": 2.0, "max_price_change_pct": 1.0}, "contradictory_filters"),
     ({"rsi_above": 70.0, "rsi_below": 30.0}, "contradictory_filters"), ({"rsi_above": 50, "rsi_below": 50}, "contradictory_filters"),
     ({"preset": "bargains"}, "invalid_input"), ({"universe": "all"}, "invalid_input"), ({"symbols": " , ;"}, "empty_symbol_selector"),
-    ({"rsi_length": True}, "invalid_input"), ({"rsi_above": False}, "invalid_input"), ({"min_price_change_pct": True}, "invalid_input"),
 ])
 def test_wrong_requests_are_refused_before_the_terminal_is_asked(market, arguments, code):
     here = market()
@@ -212,20 +211,14 @@ def test_wrong_requests_are_refused_before_the_terminal_is_asked(market, argumen
     *(("market_scan", arguments) for arguments in (
         {"limit": 0}, {"limit": 1.5}, {"offset": -1}, {"max_spread_pct": -0.1}, {"min_tick_volume": -1}, {"min_tick_volume": 9.9},
         {"rsi_below": 101}, {"rsi_above": -1}, {"sma_period": 0}, {"sma_period": 2.4}, {"scan_budget_seconds": -1},
-        {"rank_by": "beauty"}, {"lookback": 100},
+        {"rank_by": "beauty"}, {"lookback": 100}, {"rsi_length": True}, {"rsi_above": False}, {"min_price_change_pct": True},
     )),
     *(("symbols_top_markets", arguments) for arguments in (
         {"limit": 1.5}, {"candidate_offset": 1.5}, {"candidate_limit": 0}, {"candidate_limit": 251}, {"scan_budget_seconds": "nan"},
-        {"rank_by": "beauty"}, {"timeframe": "H9"},
+        {"rank_by": "beauty"}, {"timeframe": "H9"}, {"limit": True}, {"scan_budget_seconds": False},
     )),
 ])
 def test_wrong_values_are_refused_by_their_name(tool, arguments):
     answer = json_answer(tool, **arguments)
     assert (answer["success"], answer["error_code"]) == (False, "invalid_input")
     assert next(iter(arguments)) in answer["error"]
-
-
-def test_a_flag_is_no_number_for_leaderboards_either(market):
-    here = market()
-    answer = inspect.unwrap(symbols_top_markets)(limit=True)
-    assert answer["error"] == "limit must be a number." and here.reads == []

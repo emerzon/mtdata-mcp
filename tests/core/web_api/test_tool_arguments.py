@@ -35,6 +35,18 @@ def test_a_wrong_choice_or_number_is_refused(broker, client, name, wrong):
     assert over_mcp.isError and next(iter(wrong)) in over_mcp.content[0].text
 
 
+@pytest.mark.parametrize(("name", "field"), [
+    ("market_scan", "limit"), ("symbols_top_markets", "scan_budget_seconds"), ("options_barrier_price", "volatility"),
+    ("market_radar", "limit"), ("forecast_barrier_prob", "sigma"), ("trade_risk_analyze", "entry"),
+])
+@pytest.mark.parametrize("flag", [True, False])
+def test_true_is_no_number(client, name, field, flag):
+    """It counted as 1, as in the MCP server."""
+    response = _call(client, name, **{field: flag})
+    assert (response.status_code, response.json()["error_code"]) == (422, "tool_param_error"), response.text
+    assert response.json()["error"] == f"{field}: expected a number, not a boolean."
+
+
 @pytest.mark.parametrize(("name", "arguments", "text"), [
     ("support_resistance_levels", {"symbol": "BTCUSD", "timeframe": "H5"}, "timeframe: Input should be 'M1', "),
     ("trade_stress_test", {}, "Provide shocks as "),

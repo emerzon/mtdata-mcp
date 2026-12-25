@@ -118,6 +118,21 @@ def test_a_spelling_that_the_tool_accepts_is_accepted_over_mcp(name, arguments):
     assert "error_code" not in text_of(call(name, **arguments))
 
 
+def test_true_is_no_number(terminal):
+    """It counted as 1 in about 100 arguments, so that limit=true hid all rows but one."""
+    asked = 0
+    for tool in mcp._tool_manager.list_tools():
+        for name, schema in tool.parameters["properties"].items():
+            types = {part.get("type") for part in schema.get("anyOf", [schema])}
+            if types & {"integer", "number"} and "boolean" not in types:
+                for flag in (True, False):
+                    assert f"{name}: expected a number, not a boolean." in refused(tool.name, **{name: flag})
+                asked += 1
+    assert asked > 250
+    assert "limit, offset: expected a number" in refused("symbols_list", limit=True, offset=False)
+    assert terminal.sent == []
+
+
 @pytest.mark.parametrize("name, arguments, problem", [
     ("trade_get_open", {"side": "up"}, "side: "),
     ("trade_place", {**ORDER, "volume": "much"}, "volume: Input should be a valid number"),

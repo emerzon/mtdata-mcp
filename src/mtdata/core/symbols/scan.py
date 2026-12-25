@@ -646,11 +646,6 @@ def _ranking_policy(board: Board) -> List[str]:
     return [*parts, "non_missing_values_first", f"{board.rank_by}_{board.order}", "symbol_asc"]
 
 
-def _refuse_flags(**numbers: Any) -> Optional[str]:
-    """A client can send true where a number belongs, and Python would count with it as 1."""
-    return next((f"{name} must be a number." for name, value in numbers.items() if isinstance(value, bool)), None)
-
-
 def _read_catalog() -> tuple[Any, Optional[List[Any]]]:
     """Connect, and list all symbols while no other process has a hidden one switched on."""
     gateway = create_mt5_gateway(adapter=mt5, ensure_connection_impl=ensure_mt5_connection_or_raise)
@@ -726,11 +721,6 @@ def symbols_top_markets(  # noqa: C901
             return {"error": f"Error scanning top markets: {str(exc)}"}
 
     def _leaderboards() -> Dict[str, Any]:  # noqa: C901
-        if problem := _refuse_flags(
-            limit=limit, candidate_offset=candidate_offset, candidate_limit=candidate_limit,
-            scan_budget_seconds=scan_budget_seconds,
-        ):
-            return {"error": problem}
         category_filter = _normalize_symbol_category_filter(category)
         if category and not category_filter:
             return _invalid_symbol_category_error(category, operation="symbols_top_markets")
@@ -1004,12 +994,6 @@ def market_scan(  # noqa: C901
     )
 
     def _check_arguments() -> Optional[Dict[str, Any]]:
-        numbers = {name: value for name, value in given.items() if name != "rank_by"}
-        if problem := _refuse_flags(
-            **numbers, limit=limit, offset=offset, rsi_length=rsi_length, sma_period=sma_period,
-            scan_budget_seconds=scan_budget_seconds,
-        ):
-            return _refuse(problem)
         if preset_name and preset_name not in _MARKET_SCAN_PRESETS:
             return _refuse(f"preset must be one of: {', '.join(sorted(_MARKET_SCAN_PRESETS))}.")
         if symbols is not None and not _parse_market_scan_symbols(symbols):

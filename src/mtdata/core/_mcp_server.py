@@ -4,7 +4,17 @@ from __future__ import annotations
 
 import difflib
 import inspect
-from typing import Any, Collection, Mapping, Optional
+from types import UnionType
+from typing import (
+    Annotated,
+    Any,
+    Collection,
+    Mapping,
+    Optional,
+    Union,
+    get_args,
+    get_origin,
+)
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
@@ -80,6 +90,8 @@ class ToolServer(FastMCP):
             if unknown := [key for key in given if key not in known]:
                 details["valid_arguments"] = list(known)
                 raise ValueError(_unknown_names(unknown, known, model))
+            fields = tool.fn_metadata.arg_model.model_fields
+            refuse_flags_as_numbers({field.alias or key: field.annotation for key, field in fields.items()}, given)
             # A request model checks its fields itself, and accepts more spellings than their types, such as side=long.
             if model is None:
                 given = checked_values(tool.fn_metadata.arg_model, given)
@@ -87,6 +99,27 @@ class ToolServer(FastMCP):
             as_json = parse_bool_like(arguments.get("json")) is True
             return mcp_result({**refusal(exc, operation=name), **details}, as_json=as_json)
         return await tool.fn(**given)
+
+
+def refuse_flags_as_numbers(annotations: Mapping[str, Any], given: Mapping[str, Any]) -> None:
+    """Refuse true and false where a number belongs. Python and pydantic count with them as 1 and 0."""
+    wrong = [name for name, value in given.items() if isinstance(value, bool) and _takes_numbers(annotations.get(name))]
+    if wrong:
+        raise ValueError(f"{', '.join(wrong)}: expected a number, not a boolean.")
+
+
+def _takes_numbers(annotation: Any) -> bool:
+    kinds = _kinds(annotation)
+    return not kinds.isdisjoint((int, float)) and bool not in kinds
+
+
+def _kinds(annotation: Any) -> set[Any]:
+    """All types that an annotation allows."""
+    if get_origin(annotation) is Annotated:
+        return _kinds(get_args(annotation)[0])
+    if get_origin(annotation) in (Union, UnionType):
+        return set().union(*map(_kinds, get_args(annotation)))
+    return {annotation}
 
 
 def checked_values(declared: type[BaseModel], given: Mapping[str, Any]) -> dict[str, Any]:

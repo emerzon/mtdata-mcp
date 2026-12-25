@@ -33,7 +33,7 @@ from ..shared.tool_policy import (
     MUTATING_TOOLS,
 )
 from ..utils.coercion import UNPARSED_BOOL, parse_strict_bool
-from ._mcp_server import checked_values
+from ._mcp_server import checked_values, refuse_flags_as_numbers
 from ._mcp_tools import (
     _callable_exposes_kwarg,
     _check_output_fields,
@@ -372,9 +372,11 @@ def _checked_arguments(name: str, target: Any, args: Dict[str, Any]) -> Dict[str
     known = [field.name for field in fields] if fields else inspect.signature(target).parameters
     refuse_unknown(args, known, operation=name, code="tool_param_error")
     if fields:
+        refuse_flags_as_numbers({field.name: field.annotation for field in fields}, args)
         return args
     declared = func_metadata(target)
     annotations = {field.alias or key: field.annotation for key, field in declared.arg_model.model_fields.items()}
+    refuse_flags_as_numbers(annotations, args)
     args = _coerce_kwargs_for_callable(target, declared.pre_parse_json(args))
     args = {key: _respelled(value, annotations[key]) for key, value in args.items()}
     return checked_values(declared.arg_model, args)
