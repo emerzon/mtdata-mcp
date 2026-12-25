@@ -147,6 +147,15 @@ def test_a_new_listing_shortens_no_other_pair(basket):
     assert max(bars for _kind, bars in basket.reads) < 600
 
 
+def test_a_symbol_whose_first_bar_is_still_forming_is_named(basket):
+    """The answer compared the others, and called that a success without a word."""
+    basket.bars["USDJPY", CODES["H1"]] = basket.bars["USDJPY", CODES["H1"]][-1:]
+    found = correlations("EURUSD", "GBPUSD", "USDJPY")
+    assert found["error_code"] == "symbol_set_incomplete"
+    partial = correlations("EURUSD", "GBPUSD", "USDJPY", allow_partial=True)
+    assert messages(partial) == "Left out: USDJPY. No bar of USDJPY has closed in this period yet."
+
+
 def test_a_symbol_that_trades_no_more_is_no_part_of_the_basket(basket):
     bars = basket.bars["USDJPY", CODES["H1"]]
     basket.bars["USDJPY", CODES["H1"]] = bars[bars["time"] < basket.raw(utc("2026-11-20 10:00"))]

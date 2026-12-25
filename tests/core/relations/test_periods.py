@@ -54,7 +54,26 @@ def test_a_period_in_which_the_markets_were_closed_has_a_code_of_its_own(pair, t
     """It was reported as a failure of MetaTrader, after three requests for each symbol."""
     answer = tool("EURUSD", "GBPUSD", start="2026-12-12T03:00", end="2026-12-13T12:00")
     assert answer["error_code"] == "insufficient_data" and "No data is available for EURUSD H1" in answer["error"]
-    assert answer["remediation"] == "Choose a period in which these markets were open."
+    assert answer["remediation"] == "Choose a longer period, or one in which these markets were open."
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_a_period_in_which_no_bar_has_closed_yet_has_that_code_too(pair, tool):
+    """Whoever asked for the period since 15:00 at 15:30 got an error without any text."""
+    answer = tool("EURUSD", "GBPUSD", start="2026-12-22T15:00")
+    assert answer["error_code"] == "insufficient_data"
+    assert answer["error"] == "No bar of EURUSD has closed in this period yet."
+
+
+def test_all_bars_of_a_stock_in_the_period_count_beside_markets_that_have_more(pair):
+    """They have 500 bars since 23 November. Therefore only 135 of the 338 samples with the stock counted."""
+    pair.draw({"STOCK": np.random.default_rng(4).normal(size=600)}, like="TSLA.NAS", path="Stocks")
+    alone = correlations("EURUSD", "STOCK", start="2026-10-14")
+    basket = correlations("EURUSD", "GBPUSD", "STOCK", start="2026-10-14")
+    samples = {(row["symbol1"], row["symbol2"]): row["samples"] for row in basket["items"]}
+    assert samples["EURUSD", "STOCK"] == samples["GBPUSD", "STOCK"] == alone["items"][0]["samples"] > 300
+    assert samples["EURUSD", "GBPUSD"] > 1_000
+    assert "Only the bars since" not in messages(basket)
 
 
 @pytest.mark.parametrize("tool", TOOLS)

@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 from scipy import stats
 
-from ._market import CODES, correlations, messages
+from ._market import CODES, cointegration, correlations, lead, links, messages
 
 
 @pytest.fixture
@@ -165,6 +165,21 @@ def test_a_price_of_zero_is_no_price(market, moves):
     row, = correlations("A", "B")["items"]
     assert row["samples"] == 498  # The moves to it and from it are unknown.
     assert abs(row["correlation"] - np.corrcoef(moves["A"][-500:], moves["B"][-500:])[0, 1]) < 0.02
+
+
+@pytest.mark.parametrize("tool, transform, other", [
+    (correlations, "log_return", "diff"), (lead, "log_return", "diff"), (links, "log_return", "diff"),
+    (cointegration, "log_level", "level"),
+])
+def test_prices_below_zero_have_no_logarithm(market, moves, tool, transform, other):
+    """The answer said that both have no samples in common, and to choose symbols with similar trading hours."""
+    market().draw({"A": moves["A"]}).draw({"SPREAD": np.cumsum(moves["B"]) / 100 - 5}, prices=True)
+    answer = tool("A", "SPREAD")
+    assert answer["error"].endswith(
+        f"A-SPREAD: Too many of these prices are zero or below for transform={transform}. Use transform={other}."
+    )
+    assert "remediation" not in answer
+    assert tool("A", "SPREAD", transform=other)["success"] is True
 
 
 def test_a_bar_that_is_still_forming_counts_only_if_asked_for(market, moves):

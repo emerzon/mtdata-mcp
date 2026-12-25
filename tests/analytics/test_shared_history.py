@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from mtdata.analytics.shared_history import load_shared_history
+from mtdata.analytics.shared_history import load_histories, load_shared_history
 from mtdata.shared.constants import MAX_HISTORY_BARS
 from mtdata.utils.mt5 import MT5ConnectionError
 
@@ -148,6 +148,42 @@ def test_a_lost_connection_is_not_taken_for_a_short_history(terminal):
 
     with pytest.raises(MT5ConnectionError):
         load_shared_history(["COIN", "NEW YORK"], 501, load, seconds=HOUR)
+
+
+def test_bars_that_arrive_late_do_not_change_the_order_of_the_symbols(terminal):
+    """The first of two symbols decides what a positive lag means."""
+    refused = iter(["COIN"])
+
+    def load(symbol):
+        if symbol == next(refused, None):
+            raise RuntimeError("Not loaded yet.")
+        return terminal.load(symbol, 10)
+
+    histories, failures = load_histories(["COIN", "EURUSD"], load)
+    assert list(histories) == ["COIN", "EURUSD"] and failures == {}
+
+
+def test_a_symbol_whose_first_bar_is_still_forming_is_named(terminal):
+    """The loader has no closed bar of it, and it was missing in the answer without a word."""
+    def load(symbol, count=None, since=None):
+        bars = terminal.load(symbol, count, since)
+        return bars.iloc[:0] if symbol == "LATEST" else bars
+
+    history = load_shared_history(["COIN", "LATEST", "EURUSD"], 501, load, seconds=HOUR)
+    assert list(history.bars) == ["COIN", "EURUSD"]
+    assert history.failures == {"LATEST": "No bar of LATEST has closed in this period yet."}
+
+
+def test_bars_count_although_a_second_look_for_newer_ones_fails(terminal):
+    def load(symbol):
+        if terminal.asked:
+            raise RuntimeError("The terminal is busy.")
+        bars = terminal.load(symbol, 10)
+        bars.attrs["newest_bars_missing"] = "few"
+        return bars
+
+    histories, failures = load_histories(["COIN"], load)
+    assert len(histories["COIN"]) == 10 and failures == {}
 
 
 def test_a_symbol_without_bars_is_named_and_a_failed_second_request_costs_nothing(terminal):

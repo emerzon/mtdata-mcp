@@ -175,6 +175,14 @@ def test_one_symbol_without_recent_bars_does_not_stop_a_ranking(pairs, selector)
     assert "Left out for newest bars" in texts(answer) and "AUDUSD" in texts(answer)
 
 
+def test_a_symbol_whose_first_bar_is_still_forming_is_named(pairs):
+    """It was missing in the ranking without a word."""
+    pairs.bars["AUDUSD", 16385] = pairs.bars["AUDUSD", 16385][-1:]
+    answer = _ask(symbols=",".join(PAIRS))
+    assert set(_rows(answer)) == set(PAIRS) - {"AUDUSD"}
+    assert "Left out for bars that could not be loaded or used: AUDUSD." in texts(answer)
+
+
 def test_a_symbol_that_shares_no_hours_with_the_others_is_left_out(market):
     market = market("2026-12-22 15:30")
     for number in range(3):

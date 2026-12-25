@@ -32,14 +32,14 @@ class SharedHistory(NamedTuple):
 def load_histories(
     symbols: Iterable[str], load: Callable[[str], pd.DataFrame],
 ) -> tuple[Dict[str, pd.DataFrame], Dict[str, str]]:
-    """Load the bars of all symbols, and say why some have none.
+    """Load the bars of all symbols, in their order, and say why some have none.
 
     Nobody waits for the bars of one symbol while others can be read. If some are missing, MetaTrader is asked again
     for all of these at the end.
     """
     histories: Dict[str, pd.DataFrame] = {}
     failures: Dict[str, str] = {}
-    late = list(symbols)
+    symbols = late = list(symbols)
     for pause in (0.0, *_PAUSES_FOR_LATE_BARS):
         if not late:
             break
@@ -48,17 +48,20 @@ def load_histories(
         for symbol in asked:
             try:
                 bars = load(symbol)
+                if bars.empty:
+                    raise ValueError(f"No bar of {symbol} has closed in this period yet.")
             except MT5ConnectionError:
                 raise  # Every symbol would fail with it.
             except (RuntimeError, ValueError, OSError) as exc:
-                failures[symbol] = str(exc)
                 late.append(symbol)
+                if symbol not in histories:
+                    failures[symbol] = str(exc)
                 continue
             failures.pop(symbol, None)
             histories[symbol] = bars
-            if bars.empty or bars.attrs.get("newest_bars_missing"):
+            if bars.attrs.get("newest_bars_missing"):
                 late.append(symbol)
-    return {symbol: bars for symbol, bars in histories.items() if not bars.empty}, failures
+    return {symbol: histories[symbol] for symbol in symbols if symbol in histories}, failures
 
 
 def load_shared_history(

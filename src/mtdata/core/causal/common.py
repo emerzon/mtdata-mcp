@@ -47,6 +47,7 @@ logger = logging.getLogger("mtdata.core.causal")
 MOST_PAIRS = 2_000
 # For bars that MetaTrader has not stored yet, it downloads years of minutes and answers no other program meanwhile.
 MOST_BARS = 10 * MAX_HISTORY_BARS
+MORE_BARS = "Raise window_bars, choose a longer period, or name symbols with similar trading hours."
 _NAMES_IN_A_WARNING = 5
 _MOSTLY_SHARED = 0.95  # Symbols with the same trading hours still lack a few of each other's bars.
 
@@ -192,6 +193,8 @@ def _load_basket(request: RelationRequest, needed: int, gateway: Any) -> Basket:
         except NoHistory:
             empty.add(symbol)
             raise
+        if bars.empty:
+            empty.add(symbol)
         if request.include_incomplete and request.end:
             _refuse_final_prices(bars, request)
         return bars
@@ -244,7 +247,7 @@ def _check_failures(
     if not loaded:
         raise Refusal(
             next(iter(failures.values())), code="insufficient_data" if nothing else "data_fetch_failed",
-            remediation="Choose a period in which these markets were open." if nothing else None,
+            remediation="Choose a longer period, or one in which these markets were open." if nothing else None,
             **({"details": {"reasons": dict(failures)}} if len(failures) > 1 else {}),
         )
     if anchor in failures:
@@ -281,6 +284,12 @@ def _shares(request: RelationRequest, closes: Mapping[str, pd.Series]) -> List[s
     return warnings
 
 
+def without_logarithm(transform: str) -> str:
+    """Why bars are in common, but no samples."""
+    other = "level" if transform == "log_level" else "diff"
+    return f"Too many of these prices are zero or below for transform={transform}. Use transform={other}."
+
+
 def shared_pairs(request: Any, basket: Basket, *, least: int) -> tuple[Dict[PairName, Pair], Dict[PairName, str]]:
     """Every two symbols at the times at which both have a bar, and why some pairs cannot be compared."""
     pairs, skipped = {}, {}
@@ -290,7 +299,9 @@ def shared_pairs(request: Any, basket: Basket, *, least: int) -> tuple[Dict[Pair
         if len(prices) > 1:
             pair = compare(prices.index.to_numpy(), prices.to_numpy(), request.transform, seconds)
         known = pair.values[np.isfinite(pair.values).all(axis=1)] if pair else ()
-        if len(known) < least:
+        if pair and len(known) < least <= len(pair.values):
+            skipped[first, second] = without_logarithm(request.transform)
+        elif len(known) < least:
             skipped[first, second] = f"They have {len(known)} samples in common, and {least} are needed."
         elif (still := np.ptp(known, axis=0) == 0).any():
             skipped[first, second] = f"The price of {(first, second)[int(still.argmax())]} did not change."
@@ -310,10 +321,7 @@ def require_results(basket: Basket, compared: Iterable[PairName], skipped: Mappi
     raise Refusal(
         f"No pair{f' with {anchor}' if anchor else ''} can be compared. {first}: {reason}",
         code="insufficient_overlap" if too_few else "test_failed",
-        remediation=(
-            "Raise window_bars, choose a longer period, or name symbols with similar trading hours."
-            if too_few else None
-        ),
+        remediation=MORE_BARS if too_few else None,
         **({"details": {"reasons": reasons}} if len(reasons) > 1 else {}),
     )
 
