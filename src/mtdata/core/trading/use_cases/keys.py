@@ -152,13 +152,16 @@ class _Key:
         """The answer to a request whose key was used before. Nothing is sent for it."""
         first = used.get("original_outcome")
         first = first if isinstance(first, dict) else {"ambiguous": True}
-        since = format_epoch_utc(used.get("created_at")) if used.get("created_at") else None
+        created = used.get("created_at")
+        # The store has the time of the PC clock, which can be wrong. The answers have that of the broker.
+        began = round(created + broker_now_epoch() - time.time(), 3) if created else None
+        since = format_epoch_utc(began)
         story = f"The first request{f' ({since})' if since else ''}"
         if conflict := self._conflict(used, first, since, story):
             return conflict
         order: Dict[str, Any] = {}
         if used.get("in_progress") or _is_undecided(first):
-            order = self._look_for_the_order(used)
+            order = self._look_for_the_order(used.get("mark"), began or 0.0)
         if found := order.pop("outcome", None):
             with suppress(*_STORE_ERRORS):  # The next request with this key looks for the order again then.
                 self._store(found, used.get("mark"), for_others=True)
@@ -229,15 +232,12 @@ class _Key:
             answer["original_outcome"] = copy.deepcopy(first)
         return answer
 
-    def _look_for_the_order(self, used: Dict[str, Any]) -> Dict[str, Any]:
+    def _look_for_the_order(self, mark: Optional[str], began: float) -> Dict[str, Any]:
         """The comment and magic number of the first order, and as ``outcome`` what became of it, if it can be found."""
         if self.find_order is None:
             return {}
-        age = max(0.0, time.time() - (used.get("created_at") or 0.0))
         try:
-            return self.find_order(
-                mark=used.get("mark"), since=broker_now_epoch() - age, once=age > _STILL_YOUNG_SECONDS,
-            )
+            return self.find_order(mark=mark, since=began, once=broker_now_epoch() - began > _STILL_YOUNG_SECONDS)
         except Exception:  # The answer that nobody knows the outcome is still right.
             logger.exception("event=order_not_looked_up key=%s", self.name)
             return {}

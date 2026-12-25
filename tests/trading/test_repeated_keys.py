@@ -8,7 +8,7 @@ import pytest
 from mtdata.core.trading import idempotency
 from mtdata.core.trading.idempotency import SQLiteIdempotencyStore
 from mtdata.core.trading.use_cases import keys
-from tests.trading._broker import BUY, LOST, close, modify, place
+from tests.trading._broker import BUY, LOST, Broker, close, modify, place
 
 ORDER = {"stop_loss": 1.095, "take_profit": 1.11, "idempotency_key": "k"}
 WAITING = {"order_type": "BUY_LIMIT", "price": 1.09, "stop_loss": 1.085, "idempotency_key": "k"}
@@ -72,6 +72,15 @@ def test_the_answer_to_a_repeated_change_and_close_says_how_the_position_is_now(
         request["idempotency_key"] = call.__name__
         assert call(**request)["success"] is True
         assert words in repeated(broker, call, **request)["message"]
+
+
+def test_the_first_request_has_a_time_of_the_broker(monkeypatch):
+    """With a PC clock that was slow, the order had been sent before anything that the history shows."""
+    broker = Broker(pc_error=-600.0).add().install(monkeypatch)
+    first = place(**ORDER)
+    broker.wait(30)
+    since = repeated(broker, place, **ORDER)["message"].partition("(2026-12-22T")[2][:8]
+    assert first["success"] is True and "14:00:00" <= since <= "14:00:02"
 
 
 def test_the_whole_first_answer_is_there_in_full_detail(broker):
