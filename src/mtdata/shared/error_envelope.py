@@ -216,13 +216,12 @@ _WRONG_REQUEST = re.compile(
 )
 # These have such a word, but name what is wrong with prices, the account, the terminal or a result.
 _NOT_THE_REQUEST = frozenset({
-    "data_shape_invalid", "fill_volume_unverified", "invalid_account_equity", "invalid_calculated_volume",
-    "invalid_forecast_history", "invalid_forecast_path", "invalid_market_quote", "invalid_pending_order_volume",
-    "invalid_series", "invalid_spread", "invalid_target_tickets", "invalid_tick_configuration",
-    "invalid_volatility_estimate", "invalid_volume_configuration", "margin_mode_unknown", "margin_unknown",
-    "regime_invalid_fit", "regime_invalid_history", "required_quote_side_missing", "too_many_pending_orders",
-    "too_many_positions", "too_many_requests", "unknown_position_side", "unsupported_pending_order_type",
-    "volatility_component_invalid",
+    "data_shape_invalid", "fill_volume_unverified", "invalid_account_equity", "invalid_forecast_history",
+    "invalid_forecast_path", "invalid_market_quote", "invalid_pending_order_volume", "invalid_series",
+    "invalid_spread", "invalid_target_tickets", "invalid_tick_configuration", "invalid_volume_configuration",
+    "margin_mode_unknown", "margin_unknown", "regime_invalid_fit", "regime_invalid_history",
+    "required_quote_side_missing", "too_many_pending_orders", "too_many_positions", "too_many_requests",
+    "unknown_position_side", "unsupported_pending_order_type", "volatility_component_invalid",
 })
 
 
