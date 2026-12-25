@@ -161,7 +161,7 @@ stationary, too.
 
 | `conclusion` | What it means |
 |--------------|---------------|
-| `stationary` | All tests agree that the series returns to its mean. For a price, that is rare, and 2 in 100 random walks look like it by chance. Test earlier windows as well |
+| `stationary` | All tests agree that the series returns to its mean. For a price, that is rare, and 2 in 100 random walks look like it by chance, or 5 in 100 if you use one test alone. Test earlier windows as well |
 | `non_stationary` | All tests agree that it does not |
 | `mixed` | The tests disagree, so this window settles nothing. For changes from bar to bar, a trend may have begun or ended |
 | `inconclusive` | No test had enough bars or a valid result |

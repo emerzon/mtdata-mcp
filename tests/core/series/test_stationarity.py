@@ -40,7 +40,7 @@ def test_a_price_that_returns_to_its_mean_is_named_with_a_caution(pair):
     bars["high"], bars["low"] = np.maximum(bars["open"], bars["close"]), np.minimum(bars["open"], bars["close"])
     answer = _ask(target="log_price")
     assert answer["conclusion"] == "stationary"
-    assert "Two in a hundred random walks look like this by chance" in answer["verdict"]
+    assert "A few random walks look like this by chance" in answer["verdict"]
 
 
 def test_with_a_trend_the_verdict_speaks_of_the_trend(pair):

@@ -255,21 +255,21 @@ def _stationarity_verdict(target: str, conclusion: str, trend: str = "c") -> str
     """Say what the result means for a price, or for its changes from bar to bar."""
     if conclusion == "inconclusive":
         return "No test gave a usable result. Use a longer lookback."
-    # Shares of 2,751 random walks and of their steps, 500 bars each.
+    # Of random walks with 500 bars, 2% look stationary by chance and 8% mixed. One test alone calls 5% stationary, and with
+    # 100 bars, 23% look mixed.
     if target in {"close", "log_price"}:
         level = "straight trend" if trend == "ct" else "mean"
         return {
             "non_stationary": f"The price behaves like a random walk. Nothing here says that it returns to a {level}.",
-            "mixed": f"The tests disagree, so this window does not tell whether the price returns to a {level}. One in "
-                     "twelve random walks looks like this.",
-            "stationary": f"In this window, the price kept returning to a {level}. Two in a hundred random walks look like "
-                          "this by chance, so test earlier windows before you rely on it.",
+            "mixed": f"The tests disagree, so this window does not tell whether the price returns to a {level}. Some random "
+                     "walks look like this.",
+            "stationary": f"In this window, the price kept returning to a {level}. A few random walks look like this by "
+                          "chance, so test earlier windows before you rely on it.",
         }[conclusion]
     return {
         "stationary": "Changes from bar to bar are nearly always stationary. That does not mean that the price returns to a "
                       "mean. Test log_price for that.",
-        "mixed": "The tests disagree, which happens to 4 in 100 series of random changes. It can also mean that a trend "
-                 "began or ended in this window.",
+        "mixed": "The tests disagree. That can be chance, or a trend began or ended in this window.",
         "non_stationary": "Changes from bar to bar are hardly ever like that. Look for a break or for errors in this "
                           "window.",
     }[conclusion]
