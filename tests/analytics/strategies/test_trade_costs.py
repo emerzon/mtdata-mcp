@@ -148,6 +148,25 @@ def test_overnight_rates_are_understood_in_every_unit(contract, expected):
     assert tuple(nightly_financing_bps(info, 200.0).values()) == pytest.approx(expected)
 
 
+@pytest.mark.parametrize("quoted", [
+    {"symbol_info": {"bid": 1_000.0}},
+    {"tick": SimpleNamespace(bid=1_000.0, ask=1_000.5)},
+    {},  # A symbol that was hidden has no quote for a moment, but its newest bar has the price.
+])
+@pytest.mark.parametrize("contract", [{"swap_mode": 1}, {"swap_mode": 4, "trade_tick_value": 1.0}])
+def test_rates_of_today_are_shares_of_the_price_of_today(quoted, contract):
+    """Divided by the price at the end of an old test period, every night cost ten times as much as it does."""
+    history = bars_from(np.linspace(80.0, 1_000.0, 400))
+    broker = Broker(history, spread_bps=0.0, swap_long=-10.0, swap_short=-10.0, **contract, **quoted.get("symbol_info", {}))
+    broker.tick = quoted.get("tick")
+    now, long_ago = (
+        TradeCostModel("TEST", "H1", history.iloc[:count], gateway=broker).financing_bps_per_night for count in (400, 10)
+    )
+    assert long_ago == now
+    # Ten points of 0.01 at a price of 1,000, or ten units of money for a lot worth 100,000 of them.
+    assert now["long"] == pytest.approx(1.0)
+
+
 def test_unknown_overnight_rates_only_matter_to_trades_held_overnight():
     broker = Broker(bars_from(np.full(40, 100.0)), spread_bps=1.0, swap_mode=2, trade_contract_size=None)
     model = _model(broker)

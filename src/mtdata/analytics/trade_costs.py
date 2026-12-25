@@ -136,12 +136,32 @@ class TradeCostModel:
             self.commission_source = "none_found" if charged is None else "account_deals"
         self.include_financing = bool(include_financing)
         self.financing_bps_per_night = (
-            nightly_financing_bps(self.symbol_info, float(bars["close"].iloc[-1]))
+            nightly_financing_bps(self.symbol_info, self._price_today())
             if self.include_financing
             else {"long": 0.0, "short": 0.0}
         )
         self.spread_source = "explicit" if self.spread_bps is not None else "real_quotes"
         self._estimate: Optional[float] = None
+
+    def _tick(self) -> Any:
+        try:
+            return self._source.symbol_info_tick(self.symbol)
+        except Exception:
+            return None
+
+    def _price_today(self) -> float:
+        """Brokers set swaps in points or money for the present price. That of an old period can be a tenth of it."""
+        for source in (self.symbol_info, self._tick()):
+            bid = finite_real(getattr(source, "bid", None))
+            if bid and bid > 0:
+                return bid
+        from ..services.data_service import fetch_history_frame
+
+        try:
+            newest = fetch_history_frame(self.symbol, self.timeframe, 1, gateway=self._source)
+        except (RuntimeError, ValueError):
+            newest = self._bars
+        return float(newest["close"].iloc[-1])
 
     def price(self, *batches: Sequence[SimulatedTrade]) -> List[PricedTrades]:
         """Add the costs to one or more lists of trades on these bars.
@@ -227,11 +247,8 @@ class TradeCostModel:
         if self.spread_bps is not None:
             return self.spread_bps
         candidates: List[Tuple[float, str]] = []
-        try:
-            tick = self._source.symbol_info_tick(self.symbol)
-            current = quote_spread_bps(getattr(tick, "bid", 0.0), getattr(tick, "ask", 0.0))
-        except Exception:
-            current = None
+        tick = self._tick()
+        current = quote_spread_bps(getattr(tick, "bid", None), getattr(tick, "ask", None))
         if current is not None:
             candidates.append((float(current), "current_quote"))
         point = finite_real(getattr(self.symbol_info, "point", None))

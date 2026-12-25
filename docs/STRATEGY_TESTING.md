@@ -190,7 +190,8 @@ and learns from as much history as a live forecast does. Set `horizon` or
   ends at that opening price.
 - **Yearly figures** such as `annual_return_pct` and `sharpe_ratio` need at least 30 trades,
   and the yearly return also a quarter of a year of data.
-- **Financing** uses today's rates for past nights, because brokers do not store old rates.
+- **Financing** uses today's rates for past nights, because brokers do not store old rates. A
+  rate in points or money counts as the share of today's price that it is.
 - **Time limits.** A validation makes at most 500 forecasts for quick methods and 200 for
   others. If that covers fewer bars than you asked for, all candidates use the shorter
   period and a warning tells you.
