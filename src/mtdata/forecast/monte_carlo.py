@@ -9,8 +9,8 @@ This module provides two primary helpers:
 - simulate_heston_mc: Heston stochastic volatility simulation.
 - simulate_jump_diffusion_mc: Merton-style jump diffusion simulation.
 
-This module relies on numpy/pandas plus sklearn (GaussianMixture), statsmodels
-(Gaussian HMM), and arch (bootstrap/GARCH).
+This module relies on numpy/pandas plus statsmodels (Gaussian HMM) and arch
+(bootstrap/GARCH).
 """
 
 from __future__ import annotations
@@ -22,12 +22,6 @@ from typing import Any, Dict, Optional, Tuple, Union
 
 import numpy as np
 from scipy.special import gammaincinv, ndtr
-from sklearn.mixture import GaussianMixture
-
-try:
-    from sklearn.exceptions import ConvergenceWarning as _SklearnConvergenceWarning
-except Exception:  # pragma: no cover - defensive fallback
-    _SklearnConvergenceWarning = Warning
 
 from ..utils.coercion import coerce_finite_float
 from .volatility_models import fit_garch, garch_scale
@@ -174,80 +168,6 @@ def _simulated_paths(
         price_paths = price_paths * np.exp(correction)
         return_paths = return_paths + np.diff(correction, prepend=0.0, axis=1)
     return {'price_paths': price_paths, 'return_paths': return_paths}
-
-
-def _gaussian_mixture_init_kwargs(x: np.ndarray, n_states: int) -> Dict[str, np.ndarray | str]:
-    """Build deterministic non-KMeans initialization for 1D GaussianMixture.
-
-    The default sklearn initialization path runs a KMeans seed step which can
-    block indefinitely in stdio/MCP worker-thread execution on Windows when
-    joblib probes CPU topology. A simple percentile-based seed avoids that
-    branch while keeping the fitted model stable and deterministic.
-    """
-    x = np.asarray(x, dtype=float).reshape(-1)
-    K = max(1, int(n_states))
-    quantiles = np.linspace(0.0, 1.0, K + 2, dtype=float)[1:-1]
-    means = np.quantile(x, quantiles).reshape(K, 1)
-    variance = float(np.var(x))
-    if not np.isfinite(variance) or variance <= 0.0:
-        variance = 1.0
-    return {
-        "init_params": "random",
-        "weights_init": np.full(K, 1.0 / float(K), dtype=float),
-        "means_init": means,
-        "precisions_init": np.full((K, 1), 1.0 / variance, dtype=float),
-    }
-
-
-def fit_gaussian_mixture_1d(
-    x: np.ndarray, n_states: int = 2, max_iter: int = 50, tol: float = 1e-6, seed: Optional[int] = 42
-) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, float]:
-    """Fit a 1D Gaussian mixture and return (weights, means, sigmas, gamma, ll).
-
-    - x: 1D array of observations (e.g., log-returns)
-    - n_states: number of Gaussian components
-    - returns:
-        w: shape (K,)
-        mu: shape (K,)
-        sigma: shape (K,)
-        gamma: responsibilities, shape (N, K)
-        ll: final log-likelihood
-    """
-    x = np.asarray(x, dtype=float)
-    x = x[np.isfinite(x)]
-    N = x.size
-    K = max(1, int(n_states))
-    if N < K:
-        # Degenerate, fall back to single Gaussian
-        mu = np.array([float(np.mean(x))]) if N else np.array([0.0])
-        sigma = np.array([float(np.std(x)) + 1e-6]) if N else np.array([1e-6])
-        w = np.array([1.0])
-        gamma = np.ones((N, 1), dtype=float)
-        ll = float(-0.5 * N * (np.log(2.0 * np.pi) + 2.0 * np.log(max(sigma[0], 1e-12))))
-        return w, mu, sigma, gamma, ll
-
-    model = GaussianMixture(
-        n_components=K,
-        covariance_type='diag',
-        reg_covar=1e-12,
-        max_iter=int(max_iter),
-        tol=float(tol),
-        n_init=1,
-        random_state=seed,
-        **_gaussian_mixture_init_kwargs(x, K),
-    )
-    x2 = x.reshape(-1, 1)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", category=_SklearnConvergenceWarning)
-        model.fit(x2)
-    gamma = np.asarray(model.predict_proba(x2), dtype=float)
-    w = np.asarray(model.weights_, dtype=float).reshape(-1)
-    mu = np.asarray(model.means_, dtype=float).reshape(-1)
-    sigma = np.sqrt(np.clip(np.asarray(model.covariances_, dtype=float).reshape(-1), 1e-12, None))
-    ll = float(model.score(x2) * N)
-
-    order = np.argsort(mu)
-    return w[order], mu[order], sigma[order], gamma[:, order], ll
 
 
 # ---------------------------------------------------------------------------

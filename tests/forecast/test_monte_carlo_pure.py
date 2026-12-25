@@ -13,7 +13,6 @@ from mtdata.forecast.monte_carlo import (
     _normalize_transition_matrix,
     _safe_log,
     fit_garch_model,
-    fit_gaussian_mixture_1d,
     gbm_single_barrier_upcross_prob,
     simulate_bootstrap_mc,
     simulate_garch_mc,
@@ -82,80 +81,6 @@ class TestSafeLog:
     def test_zero_clipped(self):
         result = _safe_log(np.array([0.0]))
         assert np.isfinite(result[0])
-
-
-class TestFitGaussianMixture1d:
-    def test_two_clusters(self):
-        rng = np.random.RandomState(42)
-        x = np.concatenate([rng.normal(-2, 0.3, 200), rng.normal(2, 0.3, 200)])
-        w, mu, sigma, gamma, ll = fit_gaussian_mixture_1d(x, n_states=2, seed=42)
-        assert len(w) == 2
-        assert len(mu) == 2
-        assert len(sigma) == 2
-        assert gamma.shape == (400, 2)
-        # Means should be roughly separated
-        assert abs(mu[1] - mu[0]) > 2.0
-
-    def test_degenerate_few_points(self):
-        x = np.array([1.0])
-        w, mu, sigma, gamma, ll = fit_gaussian_mixture_1d(x, n_states=3)
-        assert len(w) == 1  # falls back to single Gaussian
-        assert gamma.shape == (1, 1)
-
-    def test_empty_input(self):
-        x = np.array([])
-        w, mu, sigma, gamma, ll = fit_gaussian_mixture_1d(x, n_states=2)
-        assert len(w) == 1
-        assert mu[0] == 0.0
-
-    def test_convergence_warning_is_suppressed(self, monkeypatch):
-        from sklearn.exceptions import ConvergenceWarning
-
-        captured = {}
-
-        class DummyGaussianMixture:
-            def __init__(self, **kwargs):
-                captured.update(kwargs)
-                self.n_components = int(kwargs["n_components"])
-
-            def fit(self, x):
-                warnings.warn("Best performing initialization did not converge.", ConvergenceWarning)
-                return self
-
-            def predict_proba(self, x):
-                n = int(x.shape[0])
-                out = np.zeros((n, self.n_components), dtype=float)
-                out[:, 0] = 1.0
-                return out
-
-            @property
-            def weights_(self):
-                out = np.zeros(self.n_components, dtype=float)
-                out[0] = 1.0
-                return out
-
-            @property
-            def means_(self):
-                return np.arange(self.n_components, dtype=float).reshape(-1, 1)
-
-            @property
-            def covariances_(self):
-                return np.ones(self.n_components, dtype=float)
-
-            def score(self, x):
-                return -0.5
-
-        monkeypatch.setattr("mtdata.forecast.monte_carlo.GaussianMixture", DummyGaussianMixture)
-
-        with warnings.catch_warnings(record=True) as records:
-            warnings.simplefilter("always")
-            _ = fit_gaussian_mixture_1d(np.linspace(-1.0, 1.0, 50), n_states=2, seed=1)
-
-        assert not any(isinstance(w.message, ConvergenceWarning) for w in records)
-        assert captured["init_params"] == "random"
-        np.testing.assert_allclose(captured["weights_init"], np.array([0.5, 0.5]))
-        assert captured["means_init"].shape == (2, 1)
-        assert captured["precisions_init"].shape == (2, 1)
 
 
 class TestSimulateMarkovChain:
