@@ -1,10 +1,11 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, configure, render } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AxiosError, type InternalAxiosRequestConfig } from 'axios'
 import type { ReactNode } from 'react'
 import { afterEach, vi } from 'vitest'
 import { api } from '../api/client'
+import { createQueryClient } from '../api/queryClient'
 
 // Node 25 and newer have a localStorage of their own, which hides the one of the page.
 const { jsdom } = globalThis as unknown as { jsdom: { window: Window } }
@@ -62,7 +63,9 @@ export function sentTo(requests: SentRequest[], path: string): Record<string, un
 }
 
 export function renderPage(ui: ReactNode) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const client = createQueryClient()
+  const { queries, ...options } = client.getDefaultOptions()
+  client.setDefaultOptions({ ...options, queries: { ...queries, retry: false } })
   const wrap = (content: ReactNode) => <QueryClientProvider client={client}>{content}</QueryClientProvider>
   const { rerender, ...page } = render(wrap(ui))
   return { ...page, client, user: userEvent.setup(), rerender: (content: ReactNode) => rerender(wrap(content)) }

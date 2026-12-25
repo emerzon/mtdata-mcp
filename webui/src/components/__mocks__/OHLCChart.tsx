@@ -4,7 +4,7 @@ import type { OHLCChartProps } from '../OHLCChart'
 export function OHLCChart({ data, overlays = [], priceLines = [], onAnchor }: OHLCChartProps) {
   return (
     <div>
-      <output aria-label="bars">{data.length}</output>
+      <p aria-label="bars">{data.length}</p>
       <ul aria-label="curves">
         {overlays.map((curve) => <li key={curve.name}>{curve.name}</li>)}
       </ul>

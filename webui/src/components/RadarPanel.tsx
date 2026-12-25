@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { getErrorMessage, getNews, getRadar } from '../api/client'
+import { every } from '../api/queryClient'
 import { sessionStripQuery } from '../api/queries'
 import { direction, formatMoney, formatSignedPercent, inWords } from '../lib/format'
 import type { LayoutBreakpoint } from '../lib/layout'
@@ -56,7 +57,7 @@ export function RadarPanel({
     queryKey: ['radar', names],
     queryFn: () => getRadar({ symbols: names || undefined, timeframe: 'D1', rank_by: 'watchlist', limit: WATCHLIST_MAX }),
     enabled: open && watchlist?.length !== 0,
-    refetchInterval: 20_000,
+    refetchInterval: every(20_000),
     placeholderData: keepPreviousData,
   })
   const radar = radarQuery.data

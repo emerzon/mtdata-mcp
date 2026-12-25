@@ -136,6 +136,8 @@ export async function getHistory(params: HistoryParams, signal?: AbortSignal): P
     start: params.start,
     end: params.end,
     include_incomplete: params.include_incomplete,
+    // Old bars are better than no chart. The answer says so if newer ones are missing.
+    allow_stale: true,
     timestamp_format: 'epoch',
     indicators: params.indicators,
     ohlcv: params.ohlcv,

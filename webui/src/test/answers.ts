@@ -35,6 +35,8 @@ const as = <T,>(answer: Plain<T>): T => answer as T
 export const answers = {
   history: as<HistoryResponse>(recorded.history),
   history_live: as<HistoryResponse>(recorded.history_live),
+  history_indicators: as<HistoryResponse>(recorded.history_indicators),
+  history_looking_ahead: as<HistoryResponse>(recorded.history_looking_ahead),
   history_closed: as<HistoryResponse>(recorded.history_closed),
   tick: as<Tick>(recorded.tick),
   tick_closed: as<Tick>(recorded.tick_closed),

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { getErrorMessage, getTick } from '../../api/client'
+import { every } from '../../api/queryClient'
 import { denoiseMethodsQuery, timeframeCatalogQuery } from '../../api/queries'
 import { useConfluenceLevels, useExposureOverlay, useVolumeProfileLevels } from '../../hooks/useGeometry'
 import { useChartOverlays, usePivotLevels, useSupportResistance } from '../../hooks/useForecast'
@@ -25,10 +26,8 @@ import { barClock, knownZone } from '../../lib/barClock'
 import { chartWorkspaceLivePollMs } from '../../lib/timeframes'
 import { priceDecimals } from '../../lib/decimals'
 import { liveQuotePriceLines } from '../../lib/chartPriceLines'
-import {
-  resolveChartDenoiseFeedback,
-  responseWarningMessages,
-} from '../../lib/historyFeedback'
+import { barNotes, chartWarnings, closedSince } from '../../lib/chartMessages'
+import { resolveChartDenoiseFeedback } from '../../lib/historyFeedback'
 import {
   confluencePriceLines,
   exposurePriceLines,
@@ -66,7 +65,7 @@ export function useChartWorkspace() {
   const [anchor, setAnchor] = useState<number | undefined>(undefined)
   const [showBid, setShowBid] = useState(false)
   const [showAsk, setShowAsk] = useState(false)
-  const [showLast, setShowLast] = useState(true)
+  const [showLast, setShowLast] = useState(false)
   const [isLive, setIsLive] = useState(true)
   const [timezoneMode, setTimezoneMode] = useState<TimezoneMode>('local')
   const [forecastOverlays, setForecastOverlays] = useState<ChartOverlay[]>([])
@@ -124,7 +123,7 @@ export function useChartWorkspace() {
     queryKey: ['tick', symbol],
     queryFn: ({ signal }) => getTick(symbol, signal),
     enabled: Boolean(symbol) && isLive,
-    refetchInterval: isLive ? livePollMs : false,
+    refetchInterval: every(livePollMs),
   })
 
   const decimals = useMemo(
@@ -380,79 +379,41 @@ export function useChartWorkspace() {
     volumeProfileState.data,
   ])
 
-  const workspaceWarnings = useMemo(() => {
-    const warnings = [
-      ...responseWarningMessages('History', histDataResponse),
-      ...(isLive
-        ? responseWarningMessages(
-            'Live history',
-            liveDataResponse,
-            new Set(['forming_candle_included'])
-          )
-        : []),
-      ...(isLive ? responseWarningMessages('Quote', tickData) : []),
-      ...responseWarningMessages('Volume profile', volumeProfileState.data ?? undefined),
-      denoiseFeedback.warning ?? null,
-      ...forecastWarnings,
-      isLive && tickData && tickData.usable_for_live_trading !== true
-        ? 'Quote: Live price lines are hidden because this snapshot is not verified as usable for live trading.'
-        : null,
-    ].filter((value): value is string => Boolean(value))
-    return Array.from(new Set(warnings))
-  }, [
-    denoiseFeedback.warning,
-    forecastWarnings,
-    histDataResponse,
-    isLive,
-    liveDataResponse,
-    tickData,
-    volumeProfileState.data,
-  ])
+  const live = isLive ? liveDataResponse : undefined
+  const quote = isLive ? tickData : undefined
+  const closedAt = closedSince(quote, live, histDataResponse)
+  // Minutes count here, also on a daily chart.
+  const moment = barClock('H1', displayTimeZone, 'UTC').label
+  const linesAreHidden = (showBid || showAsk || showLast) && quote !== undefined && quote.usable_for_live_trading !== true
 
-  const workspaceErrors = useMemo(() => {
-    const errors = [
-      denoiseMetadataError,
-      historyError ? `History: ${getErrorMessage(historyError)}` : null,
-      isLive && liveHistoryError
-        ? `Live history: ${getErrorMessage(liveHistoryError)}`
-        : null,
-      isLive && tickError ? `Quote: ${getErrorMessage(tickError)}` : null,
-      olderError ? `Older history: ${olderError}` : null,
-      pivotState.error ? `Pivots: ${pivotState.error}` : null,
-      srState.error ? `Support/resistance: ${srState.error}` : null,
-      confluenceState.error ? `Confluence: ${confluenceState.error}` : null,
-      volumeProfileState.error ? `Volume profile: ${volumeProfileState.error}` : null,
-      exposureState.error ? `Exposure: ${exposureState.error}` : null,
-      timezoneMode === 'server' && histDataResponse && !serverTimeZone
-        ? 'Exchange timezone unavailable; set MT5_SERVER_TZ, for example to America/New_York+7.'
-        : null,
-      ...missingIndicatorMessages(
-        chartIndicators,
-        histDataResponse?.indicator_columns,
-        bars,
-        denoiseContext
-      ),
-    ]
-    return errors.filter((value): value is string => Boolean(value))
-  }, [
-    bars,
-    chartIndicators,
-    denoiseContext,
+  const workspaceNotes = closedAt === undefined ? [] : [`Market closed since ${moment(closedAt)}.`]
+  const workspaceWarnings = [
+    ...chartWarnings({ window: histDataResponse, live, others: [quote, volumeProfileState.data ?? undefined] }),
+    denoiseFeedback.warning,
+    ...forecastWarnings,
+    linesAreHidden && closedAt === undefined ? 'Bid, Ask and Last are hidden until the quote can be used again.' : null,
+  ].filter((message): message is string => Boolean(message))
+
+  const updatedAt = Math.max(newest.dataUpdatedAt, latest.dataUpdatedAt)
+  const failure = Math.max(newest.errorUpdatedAt, latest.errorUpdatedAt) > updatedAt
+    ? historyError ?? (isLive ? liveHistoryError : null)
+    : null
+  const workspaceErrors = [
     denoiseMetadataError,
-    histDataResponse?.indicator_columns,
-    historyError,
-    olderError,
-    isLive,
-    liveHistoryError,
-    confluenceState.error,
-    exposureState.error,
-    pivotState.error,
-    serverTimeZone,
-    srState.error,
-    tickError,
-    timezoneMode,
-    volumeProfileState.error,
-  ])
+    failure && updatedAt ? `No update since ${moment(updatedAt / 1000)}. ${getErrorMessage(failure)}` : null,
+    // One cause, such as a closed terminal, makes all requests fail, and one line for it is enough.
+    !failure && isLive && tickError ? `Quote: ${getErrorMessage(tickError)}` : null,
+    olderError ? `Older bars: ${olderError}` : null,
+    pivotState.error ? `Pivots: ${pivotState.error}` : null,
+    srState.error ? `Support/resistance: ${srState.error}` : null,
+    confluenceState.error ? `Confluence: ${confluenceState.error}` : null,
+    volumeProfileState.error ? `Volume profile: ${volumeProfileState.error}` : null,
+    exposureState.error ? `Exposure: ${exposureState.error}` : null,
+    timezoneMode === 'server' && histDataResponse && !serverTimeZone
+      ? 'Exchange timezone unavailable; set MT5_SERVER_TZ, for example to America/New_York+7.'
+      : null,
+    ...missingIndicatorMessages(chartIndicators, histDataResponse?.indicator_columns, bars, denoiseContext),
+  ].filter((message): message is string => Boolean(message))
 
   return {
     symbol,
@@ -461,6 +422,8 @@ export function useChartWorkspace() {
     showBid,
     showAsk,
     showLast,
+    /** Forex and CFD brokers send no last trade. */
+    hasLast: !tickData || Boolean(tickData.last),
     isLive,
     timezoneMode,
     clock,
@@ -490,6 +453,8 @@ export function useChartWorkspace() {
     historyErrorMessage: denoiseMetadataError ?? (historyError ? getErrorMessage(historyError) : null),
     workspaceErrors,
     workspaceWarnings,
+    workspaceNotes,
+    barNotes: barNotes(histDataResponse),
     setTimezoneMode,
     handleAnchorSelect,
     handleSymbolChange,

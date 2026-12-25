@@ -44,7 +44,8 @@ export function resolveChartWorkspaceStatus(
     }
   }
 
-  if (input.historyError) {
+  // With bars on the chart, a failed update is only a message.
+  if (input.historyError && input.barsCount === 0) {
     return {
       kind: 'error',
       message: input.historyError,

@@ -46,7 +46,8 @@ port 5173 and forwards `/api` to the API on port 8000.
 2. **Pick a timeframe** (start with `H1` — one bar per hour).
 3. Wait for candles to draw. The status chip shows whether the API and
    MetaTrader 5 are ready.
-4. Turn **Live** on if you want the latest quote to keep updating.
+4. The chart updates by itself, and the latest price stands at its right edge. To freeze it,
+   switch **Live** off under **Lines**.
 5. Click **Forecast**, leave the defaults, and run a price forecast. A line and
    its range appear on the chart.
 
@@ -68,7 +69,7 @@ This is not an order.
 | Reload | Fetch the chart again. |
 | Pivot / S-R | Draw formula pivot levels and data-driven support/resistance. **Levels** also toggles confluence zones, volume-profile POC/VAH/VAL, and read-only open/pending exposure. A profile line "from M1 bars" is an estimate from one-minute bars. |
 | Indicators | Overlay moving averages on price and open RSI / MACD / volume panes. Start with **Sample trade** for EMA 20/50, RSI 14, and MACD. These are research overlays, not signals. |
-| Bid / Ask / Last | Draw the live buy price, sell price, and last trade (when the broker sends one). |
+| Lines | Adds the **Bid** (the price at which you can sell), the **Ask** (the price at which you can buy), or the last trade, if your broker sends one. **Live** switches the updates off and on. |
 | Denoise | Smooth the line so structure is easier to see. This changes the *display*, not your broker history. |
 | Forecast | Side panel for price forecast, volatility (“how far might it move?”), and a rolling backtest. |
 | Idea | Puts a trade into numbers: stop, target, size, costs, and what speaks against it. Draws the levels on the chart. Cannot place an order. [More](TRADE_IDEAS.md) |
@@ -147,7 +148,8 @@ request and never carries it out twice. A request that never arrived is sent the
 | Enablement page instead of a chart | Build the UI (`npm run build` in `webui/`) and restart `mtdata-webapi`. |
 | Connection chip is not ready | MetaTrader 5 must be running and logged in. See [Troubleshooting](TROUBLESHOOTING.md#web-ui). |
 | No candles after picking a symbol | Add the symbol to Market Watch in MetaTrader 5, then reload. |
-| Forecast or overlay error banner | The rest of the chart can still work. Read the banner; retry after MT5 is ready. |
+| A message on the chart | The rest of the chart can still work. The message says what is wrong, or since when there are no updates. The page tries again by itself. **×** puts messages away. |
+| “Market closed since …” | The chart shows the last prices until the market opens again. |
 | API asks for a token | Set `WEBAPI_AUTH_TOKEN` in `.env`, restart `mtdata-webapi`, then enter the same value in **Auth**. |
 
 More HTTP detail lives in [WEB_API.md](WEB_API.md). What the UI covers versus

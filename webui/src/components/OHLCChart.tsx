@@ -108,8 +108,6 @@ export function OHLCChart({
       borderVisible: false,
       wickUpColor: '#22c55e',
       wickDownColor: '#ef4444',
-      lastValueVisible: false,
-      priceLineVisible: false,
     })
 
     apiRef.current = chart

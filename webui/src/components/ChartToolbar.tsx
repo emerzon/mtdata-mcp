@@ -52,7 +52,11 @@ export function ChartToolbar({ workspace, isLoading, layoutBreakpoint, openPanel
         <RefreshIcon className={isLoading ? 'animate-spin' : ''} />
       </button>
       <ConnectionStatus />
-      {symbol && isDesktop && <span className="px-2 text-xs text-slate-400">{workspace.bars.length} bars</span>}
+      {symbol && isDesktop && (
+        <span className="px-2 text-xs text-slate-400" title={workspace.barNotes || undefined}>
+          {workspace.bars.length} bars
+        </span>
+      )}
       {anchor !== undefined && (
         <span className="px-2 text-xs text-amber-400">
           Anchor: {workspace.clock.label(anchor)}
@@ -118,15 +122,19 @@ export function ChartToolbar({ workspace, isLoading, layoutBreakpoint, openPanel
 }
 
 function LinesMenu({ workspace }: { workspace: ChartWorkspace }) {
-  const { showBid, showAsk, showLast, isLive } = workspace
+  const { showBid, showAsk, showLast, hasLast, isLive } = workspace
   return (
     <ToolbarMenu name="Lines" active={showBid || showAsk || showLast} disabled={!workspace.symbol} width="w-48">
       <div className="p-1">
         <MenuCheckbox label="Live" checked={isLive} onChange={workspace.toggleLive} />
         <div className="my-1 h-px bg-slate-700" />
-        <MenuCheckbox label="Last" checked={showLast} onChange={workspace.toggleLast} />
         <MenuCheckbox label="Bid" checked={showBid} onChange={workspace.toggleBid} />
         <MenuCheckbox label="Ask" checked={showAsk} onChange={workspace.toggleAsk} />
+        <MenuCheckbox
+          label={hasLast ? 'Last trade' : 'Last trade (not sent by the broker)'}
+          checked={showLast}
+          onChange={workspace.toggleLast}
+        />
       </div>
     </ToolbarMenu>
   )

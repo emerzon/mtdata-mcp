@@ -44,6 +44,7 @@ React + Vite + Tailwind single-page app for chart visualization and forecast int
 | `src/hooks/useViewportBreakpoint.ts` | mobile / tablet / desktop from window width |
 | **Lib (pure + tests)** | |
 | `src/lib/workspaceStatus.ts` | Chart surface status resolution |
+| `src/lib/chartMessages.ts` | Which warnings of the server a chart shows: only those that a user can act on |
 | `src/lib/connectionStatus.ts` | `/ready` chip resolution |
 | `src/lib/compactForecast.ts` / `forecastContracts.ts` | Compact result adapters, disclosures, and method-scoped request contracts |
 | `src/lib/overlayParams.ts` | Pivot methods, and which support/resistance settings a user may enter |
@@ -55,7 +56,8 @@ React + Vite + Tailwind single-page app for chart visualization and forecast int
 | `src/lib/toolCatalog.ts` | Catalog filter, param form defaults, invoke shaping, result format |
 | `src/lib/barClock.ts` | How times and dates of bars are written, on the axis and elsewhere |
 | `src/lib/time.ts` / `timeframes.ts` / `storage.ts` | Times in requests and zones, timeframe polling policy, localStorage |
-| `src/api/queries.ts` | Shared timeframe and denoise catalog queries |
+| `src/api/queries.ts` | Queries that several components share |
+| `src/api/queryClient.ts` | When failed requests are sent again. Polls use `every(ms)`, which waits longer after a refusal |
 | **Tests** | |
 | `src/**/*.test.ts` | Pure helpers, without a page |
 | `src/**/*.test.tsx` | Panels and the whole page in jsdom, with Testing Library. The first line `// @vitest-environment jsdom` is needed |

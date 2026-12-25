@@ -1,10 +1,60 @@
 // @vitest-environment jsdom
-import { screen, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
-import { sentTo, type SentRequest } from './test/page'
-import { openWorkspace } from './test/workspace'
+import { focusManager } from '@tanstack/react-query'
+import { act, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Failure, sentTo, type SentRequest } from './test/page'
+import { CLOSED, LIVE, openWorkspace } from './test/workspace'
 
 vi.mock('./components/OHLCChart')
+
+afterEach(() => focusManager.setFocused(undefined))
+
+describe('messages of the chart', () => {
+  /** What stands on the chart besides the connection. */
+  const messages = () => [...screen.queryAllByRole('alert'), ...screen.queryAllByRole('status')]
+    .filter((box) => !box.hasAttribute('data-connection-kind')).map((box) => box.textContent)
+
+  it('are none in an open market', async () => {
+    await openWorkspace()
+    expect(messages()).toEqual([])
+  })
+
+  it('are one line in a closed market', async () => {
+    await openWorkspace(CLOSED)
+    await waitFor(() => expect(messages()).toHaveLength(1))
+    expect(messages()[0]).toMatch(/^Market closed since \w+, 1[89] Dec 2026, \d\d:59\.$/)
+  })
+
+  it('say that an update failed, and leave the chart as it is', async () => {
+    let isUp = true
+    const { bars } = await openWorkspace({
+      history: (request: SentRequest) => (isUp ? LIVE(request) : new Failure(503, { success: false, error: 'MT5 terminal is not connected.' })),
+    })
+    const refresh = () => act(() => { focusManager.setFocused(false); focusManager.setFocused(true) })
+    isUp = false
+    refresh()
+    await waitFor(() => expect(messages()).toHaveLength(1))
+    expect(messages()[0]).toMatch(/^No update since .*\d\d:\d\d\. MT5 terminal is not connected\.$/)
+    expect(bars()).toBe(121)
+    expect(screen.queryByRole('button', { name: 'Reload chart' })).toBeNull()
+    isUp = true
+    refresh()
+    await waitFor(() => expect(messages()).toEqual([]))
+  })
+
+  it('can be put away, and come back with something new', async () => {
+    const { user } = await openWorkspace({ confluence: new Failure(404, { success: false, error: 'No price levels found.' }) })
+    const toggle = async (name: string) => {
+      await user.click(screen.getByRole('button', { name: 'Levels' }))
+      await user.click(screen.getByRole('switch', { name }))
+      await user.keyboard('{Escape}')
+    }
+    await toggle('Confluence')
+    await waitFor(() => expect(messages()).toEqual(['Confluence: No price levels found.']))
+    await user.click(screen.getByRole('button', { name: 'Hide messages' }))
+    expect(messages()).toEqual([])
+  })
+})
 
 describe('settings of support and resistance', () => {
   async function openLevels() {

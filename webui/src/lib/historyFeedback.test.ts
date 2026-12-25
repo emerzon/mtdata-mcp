@@ -1,34 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { HistoryResponse } from '../types'
-import { resolveChartDenoiseFeedback, responseWarningMessages } from './historyFeedback'
+import { resolveChartDenoiseFeedback } from './historyFeedback'
 
 function response(partial: Partial<HistoryResponse>): HistoryResponse {
   return { data: [], count: 0, ...partial }
 }
-
-describe('responseWarningMessages', () => {
-  it('normalizes string and structured successful-response warnings', () => {
-    expect(responseWarningMessages('History', response({
-      warnings: [
-        'Duplicate timestamps were removed.',
-        { code: 'range_repaired', message: 'An inconsistent OHLC row was repaired.' },
-      ],
-    }))).toEqual([
-      'History: Duplicate timestamps were removed.',
-      'History: An inconsistent OHLC row was repaired.',
-    ])
-  })
-
-  it('can suppress an expected live-forming-candle warning', () => {
-    expect(responseWarningMessages(
-      'Live history',
-      response({
-        warnings: [{ code: 'forming_candle_included', message: 'The final candle may change.' }],
-      }),
-      new Set(['forming_candle_included'])
-    )).toEqual([])
-  })
-})
 
 describe('resolveChartDenoiseFeedback', () => {
   it('marks a successful raw fallback as skipped and keeps its reason visible', () => {

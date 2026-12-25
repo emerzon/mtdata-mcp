@@ -1,9 +1,9 @@
 import { useState } from 'react'
 
 /** What went wrong, or what to know about this chart. The user can put the messages away until others come. */
-export function ChartMessages({ errors, warnings }: { errors: string[]; warnings: string[] }) {
+export function ChartMessages({ errors, warnings, notes }: { errors: string[]; warnings: string[]; notes: string[] }) {
   const [hidden, setHidden] = useState('')
-  const all = [...errors, ...warnings].join('\n')
+  const all = [...errors, ...warnings, ...notes].join('\n')
   if (!all || all === hidden) return null
   const box = 'rounded-lg border px-3 py-2'
   return (
@@ -17,6 +17,11 @@ export function ChartMessages({ errors, warnings }: { errors: string[]; warnings
         {warnings.length > 0 && (
           <div role="status" className={`${box} border-amber-800 bg-amber-950/95 text-amber-100`}>
             {warnings.map((message) => <p key={message}>{message}</p>)}
+          </div>
+        )}
+        {notes.length > 0 && (
+          <div role="status" className={`${box} border-slate-700 bg-slate-900/95 text-slate-200`}>
+            {notes.map((message) => <p key={message}>{message}</p>)}
           </div>
         )}
       </div>

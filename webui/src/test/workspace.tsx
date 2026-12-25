@@ -4,7 +4,10 @@ import { saveJSON } from '../lib/storage'
 import { answers } from './answers'
 import { renderPage, serve, type SentRequest } from './page'
 
-const LIVE = (request: SentRequest) => (request.params.include_incomplete ? answers.history_live : answers.history)
+export const LIVE = (request: SentRequest) => (request.params.include_incomplete ? answers.history_live : answers.history)
+
+/** The same on a weekend. */
+export const CLOSED = { history: answers.history_closed, tick: answers.tick_closed, radar: answers.radar_closed }
 
 /** What the API answers to the whole page. */
 export const API: Parameters<typeof serve>[0] = {
@@ -33,9 +36,10 @@ export async function openWorkspace(changes: Parameters<typeof serve>[0] = {}) {
   saveJSON('last_symbol', 'EURUSD')
   const sent = serve({ ...API, ...changes })
   const page = renderPage(<App />)
-  await waitFor(() => screen.getByText(String(answers.history.data.length + 1), { selector: 'output' }))
+  const bars = () => Number(screen.getByLabelText('bars').textContent)
+  await waitFor(() => { if (bars() < answers.history.data.length) throw new Error('The chart is empty.') })
   // While a menu is open, the rest of the page is hidden from screen readers.
   const shown = (name: string) =>
     within(screen.getByRole('list', { name, hidden: true })).queryAllByRole('listitem', { hidden: true }).map((row) => row.textContent)
-  return { ...page, sent, priceLines: () => shown('price lines'), curves: () => shown('curves') }
+  return { ...page, sent, bars, priceLines: () => shown('price lines'), curves: () => shown('curves') }
 }

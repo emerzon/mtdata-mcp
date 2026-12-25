@@ -62,4 +62,14 @@ describe('resolveChartWorkspaceStatus', () => {
     })
     expect(status).toEqual({ kind: 'ready' })
   })
+
+  it('keeps loaded bars on the page when an update fails', () => {
+    const status = resolveChartWorkspaceStatus({
+      symbol: 'EURUSD',
+      isLoading: false,
+      barsCount: 120,
+      historyError: 'MT5 terminal is not connected.',
+    })
+    expect(status).toEqual({ kind: 'ready' })
+  })
 })

@@ -82,7 +82,11 @@ export default function App() {
             clock={workspace.clock}
           />
           {chartStatus.kind === 'ready' && (
-            <ChartMessages errors={workspace.workspaceErrors} warnings={workspace.workspaceWarnings} />
+            <ChartMessages
+              errors={workspace.workspaceErrors}
+              warnings={workspace.workspaceWarnings}
+              notes={workspace.workspaceNotes}
+            />
           )}
           {workspace.metrics && (
             <div className="pointer-events-none absolute bottom-10 left-16 z-10 flex flex-wrap gap-2">

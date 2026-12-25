@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { getErrorMessage, getHistory, type HistoryParams } from '../../api/client'
+import { every } from '../../api/queryClient'
 import { joinBars, mergeHistoryBars } from '../../lib/historyBars'
 import { formatDateTime } from '../../lib/time'
 import type { DenoiseSpecUI, HistoryBar, HistoryResponse } from '../../types'
@@ -51,7 +52,7 @@ export function useBars(request: ChartRequest, { enabled, live, pollMs }: { enab
     queryFn: ({ signal }) =>
       getHistory({ ...request, limit: liveWindow(request.denoise), include_incomplete: true }, signal),
     enabled: enabled && live,
-    refetchInterval: pollMs,
+    refetchInterval: every(pollMs),
   })
   const older = useMutation({
     mutationFn: ({ end }: { chart: string; end: number }) =>
