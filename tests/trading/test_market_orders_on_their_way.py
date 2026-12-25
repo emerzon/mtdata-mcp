@@ -5,7 +5,7 @@ import pytest
 
 from mtdata.utils.mt5 import MT5Adapter
 from tests.core._terminal import json_answer
-from tests.trading._broker import BUY, SELL, place
+from tests.trading._broker import BUY, SELL, close, place
 
 
 @pytest.fixture
@@ -35,6 +35,17 @@ def test_no_tool_takes_the_order_behind_a_stop_for_one_that_waits(broker, listed
     preview = json_answer("trade_close", target="pending", symbol="EURUSD", dry_run=True)
     assert "9001" not in str(preview) and str(waiting) in str(preview)
     assert "9001" not in str(json_answer("trade_session_context", symbol="EURUSD"))
+
+
+def test_the_stop_button_does_not_cancel_the_order_behind_a_stop(broker):
+    """It tried to, before it closed the positions, and the broker refused."""
+    broker.takes_time = True
+    broker.hit_stop(broker.open(BUY, 1.0, sl=1.0995), takes=0.3)
+    assert [order.type for order in broker.orders] == [SELL]
+
+    close(target="all_exposure", close_all=True, confirm_close_all=True)
+
+    assert broker.sent and all(request["action"] == broker.TRADE_ACTION_DEAL for request in broker.sent)
 
 
 def test_the_rest_of_a_partly_filled_market_order_waits(broker, listed):
