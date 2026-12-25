@@ -284,17 +284,6 @@ def test_a_filled_order_is_not_cancelled(broker):
     assert broker.watch("order_cancelled", seconds=10)["error_code"] == "wait_event_timeout"
 
 
-def test_what_comes_after_the_end_of_the_candle_does_not_count(broker):
-    """The computer was busy, so the first look after the end came late."""
-    broker.start = broker.now = broker.start + 57
-    broker.oversleep = 0.4
-    broker.happen(4.3, lambda: broker.order(700, placed=4.3))
-
-    answer = broker.ask(timeframe="M1", watch_for=[{"type": "order_created"}])
-
-    assert broker.passed >= 4.3 and "event" not in answer
-
-
 def test_a_basket_ends_with_the_first_order_of_any_symbol_and_quotes_that_one(broker):
     broker.add("GBPUSD", price=1.3)
     broker.happen(5, lambda: broker.order(700, symbol="GBPUSD"))

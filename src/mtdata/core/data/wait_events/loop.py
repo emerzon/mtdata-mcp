@@ -6,7 +6,7 @@ import math
 import time
 from contextlib import ExitStack, suppress
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Mapping, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence
 
 from mtdata.core.data.requests import WaitEventRequest
 from mtdata.core.data.wait_events.account import (
@@ -262,6 +262,8 @@ class _Wait:
                     return self._gave_up(exc, looked)
             else:
                 failing_since, looked = None, now
+                if is_over and self.ends is not None:
+                    return self._at_the_end_of_the_candle(events)
                 if events:
                     return self._answer(status, events=events)
                 ends = [self.account.ended(spec) for spec in self.specs]
@@ -270,7 +272,7 @@ class _Wait:
                 if problem := self._check_tickets():  # if the first look at them failed
                     return problem
                 if is_over:
-                    return self._at_the_end_of_the_candle() if self.ends else self._timeout()
+                    return self._timeout()
             left = self._left(now)
             pause(min(left, _LOOK_SECONDS) if left > 0 else _LOOK_SECONDS)
 
@@ -306,15 +308,11 @@ class _Wait:
         self.account.read(now)
         for ticks in self.ticks.values():
             ticks.read(now.timestamp())
-        news = self.account.news()
-        if self.ends is not None and now.timestamp() > self.ends:
-            # A late look can find more than what belongs to the candle. What has no time was noticed one look before.
-            news = [event for event in news if event.at is None or event.at <= self.ends]
-            now = _utc(self.ends)
-        found = self._found(news, now.timestamp())
+        at = min(now.timestamp(), math.inf if self.ends is None else self.ends)
+        found = self._found(self.account.news(), at)
         if not found:
             for ticks in self.ticks.values():
-                ticks.trim(now.timestamp())
+                ticks.trim(at)
         return found, "matched"
 
     def _begin(self, now: datetime) -> None:
@@ -377,7 +375,7 @@ class _Wait:
     # --- answers
 
     def _answer(
-        self, status: str, *, events: Optional[List[Event]] = None, symbol: Optional[str] = None, **facts: Any,
+        self, status: str, *, events: Sequence[Event] = (), symbol: Optional[str] = None, **facts: Any,
     ) -> Dict[str, Any]:
         """Say what ended the wait. core.output_profiles leaves the last part out of the short answer."""
         symbols = self._symbols()
@@ -405,7 +403,7 @@ class _Wait:
                     "watch_for": [spec.model_dump(exclude_none=True) for spec in self.specs],
                     "accept_preexisting": self.request.accept_preexisting,
                 },
-                events=[{"event": other.type, "symbol": other.symbol, **_event_facts(other)} for other in events or ()],
+                events=[{"event": other.type, "symbol": other.symbol, **_event_facts(other)} for other in events],
             )
         return {name: value for name, value in answer.items() if value is not None}
 
@@ -421,7 +419,7 @@ class _Wait:
         enforce_quote_execution_readiness(freshness, bid=bid, ask=ask)
         return {"bid": bid, "ask": ask, "quote_time": format_observation_utc(quoted), **freshness}
 
-    def _at_the_end_of_the_candle(self) -> Dict[str, Any]:
+    def _at_the_end_of_the_candle(self, events: Sequence[Event] = ()) -> Dict[str, Any]:
         self._sleep(lambda: 0.0 if self._has_passed(self.closes, self.now()) else 0.2)
         symbols = self._symbols()
         facts: Dict[str, Any] = {"boundary_utc": format_epoch_utc(self.closes)}
@@ -440,7 +438,13 @@ class _Wait:
                 facts.update(candle_failures=failures, partial_failure=True)
         zone = _broker_calendar_timezone(_utc(self.closes))
         facts["boundary_broker_time"] = _utc(self.closes).astimezone(zone).isoformat()
-        return self._answer("boundary_reached", **facts)
+        if self.specs and not events:
+            # Reading the candle takes a second or two. The next wait cannot tell what happens to orders and positions then.
+            with suppress(Exception):
+                self.account.read(self.now())
+                news = self.account.news()
+                events = [event for spec in self.specs for event in news if event.fits(spec)]
+        return self._answer("matched" if events else "boundary_reached", events=events, **facts)
 
     def _timeout(self) -> Dict[str, Any]:
         limit = self.request.max_wait_seconds

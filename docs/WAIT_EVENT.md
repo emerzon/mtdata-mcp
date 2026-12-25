@@ -97,6 +97,8 @@ gone.
 With `--timeframe` instead of `--max-wait-seconds`, the wait ends with the fill or
 with the candle, whatever comes first. Both are a success. `matched` tells them
 apart: it is `false` at the end of the candle, and `status` is `boundary_reached`.
+If an order or position changes in the second or two in which the finished candle is
+read, the answer has both: the event, and the `closed_candle`.
 
 A duration wait with `--symbol` or `--symbols` needs at least one watcher. A watcher
 may also name its own symbol.

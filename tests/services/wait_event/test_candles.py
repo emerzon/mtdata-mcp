@@ -191,17 +191,61 @@ def test_time_that_the_start_takes_is_not_added_to_the_wait(broker):
     assert broker.passed <= 61.5
 
 
-@pytest.mark.parametrize("seconds, status", [(50.0, "matched"), (60.5, "matched"), (65.0, "boundary_reached")])
-@pytest.mark.parametrize("watcher", [{"type": "price_touch_level", "level": 1.0850}, {"type": "order_cancelled"}])
-def test_a_late_look_finds_only_what_belongs_to_the_candle(broker, watcher, seconds, status):
+TOUCH = {"type": "price_touch_level", "level": 1.0850}
+
+
+@pytest.mark.parametrize("watcher, seconds, status", [
+    (TOUCH, 50.0, "matched"), (TOUCH, 60.5, "matched"), (TOUCH, 65.0, "boundary_reached"),
+    ("order_cancelled", 50.0, "matched"), ("order_cancelled", 65.0, "matched"),
+])
+def test_a_late_look_tells_the_prices_of_the_candle_and_all_news_of_orders(broker, watcher, seconds, status):
     """Something blocks the terminal from 40 s after the start on. The candle ends after 60 s and the wait a second later."""
     broker.path("EURUSD", {0: 1.0840, seconds: 1.0855})
     broker.order(700)
     broker.finish(700, after=seconds)
     broker.happen(40, lambda: broker.wait(60))
 
-    assert broker.ask(timeframe="M1", watch_for=[watcher])["status"] == status
+    answer = broker.ask(timeframe="M1", watch_for=[watcher])
+
+    assert (answer["status"], shape(answer["closed_candle"])) == (status, finished(broker))
     assert broker.passed > 99
+
+
+@pytest.mark.parametrize("after", [61.1, 61.5, 61.9])
+@pytest.mark.parametrize("delay", [0.0, 0.4])
+@pytest.mark.parametrize("named", [{}, {"position_ticket": 600}])
+def test_a_stop_that_is_hit_while_the_candle_ends_is_told_with_the_candle(broker, after, delay, named):
+    """From a second after the close until the answer was ready, what happened was kept back. The next wait did not tell it
+    either, because it had happened before."""
+    broker.position(600, sl=1.0950)
+    broker.delay, broker.bars_lag = delay, 2.5
+    broker.close(600, after=after, reason="SL")
+
+    answer = broker.ask(timeframe="M1", watch_for=[{"type": "sl_hit", **named}], detail="full")
+
+    assert (answer["success"], answer["status"], answer["matched"], answer["event"]) == (True, "matched", True, "sl_hit")
+    assert answer["event_time_utc"] == broker.time(after, "milliseconds")
+    assert (answer["boundary_utc"], shape(answer["closed_candle"])) == (broker.time(60), finished(broker))
+
+
+def test_the_candle_is_told_if_metatrader_fails_right_after_it(broker):
+    broker.position(600)
+    broker.fail("positions_get", 100, after=61.1)
+
+    answer = broker.ask(timeframe="M1", watch_for=["sl_hit"])
+
+    assert (answer["status"], shape(answer["closed_candle"])) == ("boundary_reached", finished(broker))
+
+
+def test_the_candle_comes_first_if_the_position_is_closed_in_another_way(broker):
+    """Its end is a success. The next wait for the stop says that the position is gone."""
+    broker.position(600)
+    broker.close(600, after=60.9)
+    broker.oversleep = 0.01
+    stop = [{"type": "sl_hit", "position_ticket": 600}]
+
+    assert broker.ask(timeframe="M1", watch_for=stop)["status"] == "boundary_reached"
+    assert broker.ask(timeframe="M1", watch_for=stop)["error_code"] == "wait_event_position_ended"
 
 
 def test_a_close_without_a_deal_right_before_the_end_is_told(broker):
