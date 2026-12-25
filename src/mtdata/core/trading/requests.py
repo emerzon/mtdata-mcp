@@ -14,7 +14,7 @@ from pydantic import (
 
 from ...analytics.return_scenarios import DEFAULT_LOOKBACK
 from ...shared.constants import MAX_HISTORY_BARS
-from ...shared.schema import DetailLiteral, TimeframeLiteral, normalize_required_symbol
+from ...shared.schema import DetailLiteral, TimeframeLiteral
 from ...utils.barriers import normalize_trade_direction_alias
 from ...utils.coercion import UNPARSED_BOOL, exact_integer, parse_strict_bool
 from ...utils.time import MAX_TRADING_MINUTES_BACK
@@ -840,6 +840,8 @@ class TradeStressTestRequest(BaseModel):
 
 class TradeGetOpenRequest(_SideNormalizedRequest):
     _directional_side: ClassVar[bool] = True
+    symbol_as_written: ClassVar[bool] = True
+
     symbol: Optional[str] = None
     ticket: Optional[MT5Ticket] = None
     side: Optional[Literal["BUY", "SELL"]] = Field(
@@ -894,6 +896,8 @@ class TradeGetOpenRequest(_SideNormalizedRequest):
 
 class TradeGetPendingRequest(_SideNormalizedRequest):
     _directional_side: ClassVar[bool] = True
+    symbol_as_written: ClassVar[bool] = True
+
     symbol: Optional[str] = None
     ticket: Optional[MT5Ticket] = None
     side: Optional[Literal["BUY", "SELL"]] = Field(
@@ -964,11 +968,9 @@ class TradeGetPendingRequest(_SideNormalizedRequest):
 
 
 class TradeSessionContextRequest(BaseModel):
-    symbol: str
+    model_config = ConfigDict(str_strip_whitespace=True)
+    symbol_as_written: ClassVar[bool] = True
+
+    symbol: str = Field(min_length=1)
     detail: DetailLiteral = "compact"
     include_account: bool = True
-
-    @field_validator("symbol", mode="before")
-    @classmethod
-    def _normalize_symbol(cls, value: Any) -> str:
-        return normalize_required_symbol(value)

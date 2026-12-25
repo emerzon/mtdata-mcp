@@ -88,6 +88,7 @@ def _normalize_stop_loss_value(
 
 
 def _normalize_symbol(value: Any) -> str:
+    """For comparing with the lists of the settings. Between themselves, the broker's names differ by case, too."""
     return normalize_optional_symbol(value) or ""
 
 
@@ -634,7 +635,7 @@ def resolve_volume_guardrail(
             "blocked": True,
             "max_volume": 0.0,
             "binding_rule": "symbol_policy",
-            "reason": f"Symbol {normalized_symbol} is blocked by guardrail policy.",
+            "reason": f"Symbol {symbol} is blocked by guardrail policy.",
         }
 
     allowed = {_normalize_symbol(item) for item in (config.allowed_symbols or [])}
@@ -645,7 +646,7 @@ def resolve_volume_guardrail(
             "blocked": True,
             "max_volume": 0.0,
             "binding_rule": "symbol_policy",
-            "reason": f"Symbol {normalized_symbol} is not in the configured allowlist.",
+            "reason": f"Symbol {symbol} is not in the configured allowlist.",
         }
 
     caps: List[tuple[str, float]] = []
@@ -660,7 +661,7 @@ def resolve_volume_guardrail(
                 "max_volume": 0.0,
                 "binding_rule": "symbol_policy",
                 "reason": (
-                    f"Symbol {normalized_symbol} is not in the configured "
+                    f"Symbol {symbol} is not in the configured "
                     "max_volume_by_symbol allowlist."
                 ),
             }
@@ -685,7 +686,7 @@ def resolve_volume_guardrail(
         "max_volume": max_volume,
         "binding_rule": binding_rule,
         "reason": (
-            f"Configured max volume for {normalized_symbol} is {max_volume}."
+            f"Configured max volume for {symbol} is {max_volume}."
             if binding_rule == "symbol_policy"
             else f"Configured safety max volume is {max_volume}."
         ),
@@ -707,11 +708,11 @@ def _evaluate_symbol_guardrails(
         allowed = {_normalize_symbol(item) for item in config.allowed_symbols}
         if normalized_symbol in blocked:
             violations.append(
-                f"Symbol {normalized_symbol} is blocked by guardrail policy."
+                f"Symbol {symbol} is blocked by guardrail policy."
             )
         elif allowed and normalized_symbol not in allowed:
             violations.append(
-                f"Symbol {normalized_symbol} is not in the configured allowlist."
+                f"Symbol {symbol} is not in the configured allowlist."
             )
             allowlist_details = {
                 "error_code": "symbol_not_in_allowlist",
@@ -730,7 +731,7 @@ def _evaluate_symbol_guardrails(
             symbol_limit = config.max_volume_by_symbol.get(normalized_symbol)
             if symbol_limit is None:
                 violations.append(
-                    f"Symbol {normalized_symbol} is not in the configured max_volume_by_symbol allowlist."
+                    f"Symbol {symbol} is not in the configured max_volume_by_symbol allowlist."
                 )
                 allowlist_keys = [
                     _normalize_symbol(item)
@@ -744,14 +745,14 @@ def _evaluate_symbol_guardrails(
                     "suggestion": "Use one of the configured max_volume_by_symbol entries or update the trade guardrail configuration.",
                 }
             else:
-                limits.append((normalized_symbol, float(symbol_limit)))
+                limits.append((symbol, float(symbol_limit)))
 
         for scope, cap in limits:
             if float(volume) > cap:
                 scope_label = (
                     "global max volume"
                     if scope == "global"
-                    else f"max volume for {normalized_symbol}"
+                    else f"max volume for {symbol}"
                 )
                 violations.append(
                     f"Volume {float(volume)} exceeds the configured {scope_label} of {cap}."
@@ -762,7 +763,7 @@ def _evaluate_symbol_guardrails(
     payload = _build_guardrail_block(
         violations,
         rule="symbol_policy",
-        context={"symbol": normalized_symbol or symbol, "volume": volume},
+        context={"symbol": symbol, "volume": volume},
     )
     if allowlist_details:
         payload.update(allowlist_details)
@@ -876,10 +877,9 @@ def _resolve_existing_symbol_net(
     existing_positions: Optional[List[Any]],
 ) -> tuple[Optional[str], float]:
     """Return (net_side, abs_net_volume) for *symbol* across open positions."""
-    normalized_symbol = _normalize_symbol(symbol)
     net_volume = 0.0
     for position in list(existing_positions or []):
-        if _normalize_symbol(getattr(position, "symbol", None)) != normalized_symbol:
+        if getattr(position, "symbol", None) != symbol:
             continue
         volume = _safe_float_attr(position, "volume")
         side = validation._resolve_position_side(position)
@@ -994,7 +994,7 @@ def _total_portfolio_risk_currency(
         return None, ["symbol metadata resolver unavailable"]
 
     for position in list(existing_positions):
-        symbol = _normalize_symbol(getattr(position, "symbol", None))
+        symbol = str(getattr(position, "symbol", None) or "")
         if not symbol:
             issues.append("position symbol missing")
             continue
@@ -1033,7 +1033,7 @@ def _total_portfolio_risk_currency(
         total += risk_currency
 
     for order in list(existing_pending_orders or []):
-        symbol = _normalize_symbol(getattr(order, "symbol", None))
+        symbol = str(getattr(order, "symbol", None) or "")
         if not symbol:
             issues.append("pending order symbol missing")
             continue
@@ -1088,9 +1088,8 @@ def _released_position_risk_currency(
 ) -> float:
     """Return the quantified risk released by reducing an existing net position."""
     released = 0.0
-    normalized_symbol = _normalize_symbol(symbol)
     for position in list(existing_positions or []):
-        if _normalize_symbol(getattr(position, "symbol", None)) != normalized_symbol:
+        if getattr(position, "symbol", None) != symbol:
             continue
         pos_side = validation._resolve_position_side(position)
         if pos_side != net_side:
@@ -1164,7 +1163,7 @@ def _evaluate_wallet_risk_limits(
         return _build_guardrail_block(
             violations,
             rule="wallet_risk",
-            context={"symbol": _normalize_symbol(symbol)},
+            context={"symbol": symbol},
         )
 
     existing_total_risk, existing_issues = _total_portfolio_risk_currency(
@@ -1179,7 +1178,7 @@ def _evaluate_wallet_risk_limits(
         return _build_guardrail_block(
             existing_issues,
             rule="wallet_risk",
-            context={"symbol": _normalize_symbol(symbol)},
+            context={"symbol": symbol},
         )
 
     candidate_risk, candidate_error = _estimate_order_risk_currency(
@@ -1195,7 +1194,7 @@ def _evaluate_wallet_risk_limits(
         return _build_guardrail_block(
             [f"Unable to quantify candidate order risk ({candidate_error})."],
             rule="wallet_risk",
-            context={"symbol": _normalize_symbol(symbol)},
+            context={"symbol": symbol},
         )
 
     # Project portfolio risk after a reduce/flip rather than always adding.
@@ -1234,7 +1233,7 @@ def _evaluate_wallet_risk_limits(
                 return _build_guardrail_block(
                     [f"Unable to quantify flip residual risk ({flip_err})."],
                     rule="wallet_risk",
-                    context={"symbol": _normalize_symbol(symbol)},
+                    context={"symbol": symbol},
                 )
             flip_risk = float(flip_risk_val)
         total_after = max(0.0, float(existing_total_risk) - released + flip_risk)
@@ -1279,7 +1278,7 @@ def _evaluate_wallet_risk_limits(
         violations,
         rule="wallet_risk",
         context={
-            "symbol": _normalize_symbol(symbol),
+            "symbol": symbol,
             "candidate_risk": round(float(candidate_risk), 2),
             "portfolio_risk_after": round(float(total_after), 2),
         },
@@ -1317,25 +1316,24 @@ def evaluate_trade_guardrails(
         return _build_guardrail_block(
             [trading_disabled_reason(config)],
             rule="trading_disabled",
-            context={"symbol": _normalize_symbol(symbol)},
+            context={"symbol": symbol},
         )
     if _guardrails_ignored_for_demo(config, account_info=account_info):
         return None
 
-    normalized_symbol = _normalize_symbol(symbol)
     normalized_side = _infer_side_from_order_type(side)
 
     if enforce_symbol_rules:
         symbol_result = _evaluate_symbol_guardrails(
             config,
-            symbol=normalized_symbol,
+            symbol=symbol,
             volume=volume,
         )
         if symbol_result is not None:
             return symbol_result
 
     existing_side, existing_net_volume = _resolve_existing_symbol_net(
-        symbol=normalized_symbol,
+        symbol=symbol,
         existing_positions=existing_positions,
     )
     if enforce_safety_policy:
@@ -1351,7 +1349,7 @@ def evaluate_trade_guardrails(
                     "or refresh account information when margin mode is unavailable."
                 ],
                 rule="safety_policy",
-                context={"symbol": normalized_symbol, "side": normalized_side},
+                context={"symbol": symbol, "side": normalized_side},
             )
             if not _account_uses_hedging(account_info):
                 block["error_code"] = "margin_mode_unknown"
@@ -1369,14 +1367,14 @@ def evaluate_trade_guardrails(
             return _build_guardrail_block(
                 list(safety_result.get("violations") or []),
                 rule="safety_policy",
-                context={"symbol": normalized_symbol, "side": normalized_side},
+                context={"symbol": symbol, "side": normalized_side},
             )
 
     if enforce_account_risk:
         projected_total = _projected_exposure_lots(
             existing_positions=existing_positions,
             existing_pending_orders=existing_pending_orders,
-            symbol=normalized_symbol,
+            symbol=symbol,
             side=normalized_side,
             volume=volume,
             account_info=account_info,
@@ -1391,7 +1389,7 @@ def evaluate_trade_guardrails(
                 list(account_result.get("violations") or []),
                 rule="account_risk",
                 context={
-                    "symbol": normalized_symbol,
+                    "symbol": symbol,
                     "volume": volume,
                     "projected_exposure_lots": round(projected_total, 4),
                 },
@@ -1409,7 +1407,7 @@ def evaluate_trade_guardrails(
             existing_pending_orders=existing_pending_orders,
             symbol_info=symbol_info,
             symbol_info_resolver=symbol_info_resolver,
-            symbol=normalized_symbol,
+            symbol=symbol,
             volume=volume,
             entry_price=entry_price,
             stop_loss=stop_loss,

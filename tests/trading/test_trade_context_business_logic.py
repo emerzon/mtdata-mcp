@@ -175,7 +175,7 @@ def test_trade_ready_fails_closed_when_book_snapshot_is_unavailable(
     assert readiness["blockers"] == expected_blockers
 
 
-def test_trade_session_request_normalizes_symbol_once_for_nested_reads() -> None:
+def test_every_nested_read_gets_the_same_symbol() -> None:
     seen = {"ticker": [], "open": [], "pending": []}
 
     def _ticker(symbol, detail="compact"):
@@ -217,7 +217,7 @@ def test_trade_session_request_normalizes_symbol_once_for_nested_reads() -> None
         "mtdata.core.trading.context._trade_session_tradability",
         return_value={"can_open_new_positions": True},
     ):
-        result = _raw_trade_session_context("  eurusd  ", detail="full")
+        result = _raw_trade_session_context("  EURUSD  ", detail="full")
 
     assert result["symbol"] == "EURUSD"
     assert seen["ticker"] == ["EURUSD"]
