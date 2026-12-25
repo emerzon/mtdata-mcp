@@ -60,9 +60,6 @@ def _attach_report_compute_hint(report: Any, request: ReportGenerateRequest) -> 
     if not isinstance(diagnostics, dict):
         diagnostics = {}
     diagnostics.setdefault(
-        "high" if template == "advanced" else "moderate",
-    )
-    diagnostics.setdefault(
         "compute_hint",
         "Non-minimal templates may run several analysis sub-tools; use template=minimal for the fast path.",
     )

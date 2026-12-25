@@ -2,6 +2,7 @@
 
 import pytest
 
+from mtdata.core import report, report_templates
 from mtdata.core.forecast import forecast_generate
 from mtdata.core.report import report_generate
 from tests.services.candles._market import Market
@@ -33,3 +34,14 @@ def test_the_short_report_passes_on_doubts_about_the_forecast(market):
     forecast = report["summary_structured"]["forecast"]
     assert (forecast["trust_level"], forecast["trust_blockers"]) == ("low", ["insufficient_history_sample"])
     assert "history_too_short" in [warning.get("code") for warning in report["warnings"]]
+
+
+@pytest.mark.parametrize("template", ["basic", "advanced"])
+def test_a_full_report_has_no_field_without_a_name(monkeypatch, template):
+    """It had a field called moderate or high with the value null."""
+    monkeypatch.setattr(report, "ensure_mt5_connection_or_raise", lambda: None)
+    sections = {"context": {"last_snapshot": {"close": 1.1}}}
+    monkeypatch.setattr(report_templates, f"template_{template}", lambda *args, **kwargs: {"sections": sections})
+    answer = report.report_generate(symbol="EURUSD", template=template, include_sections="context", detail="full", json=True)
+    assert "compute_hint" in answer["meta"]["diagnostics"]
+    assert None not in answer["meta"]["diagnostics"].values()
