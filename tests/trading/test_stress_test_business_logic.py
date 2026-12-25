@@ -438,5 +438,10 @@ def test_a_shock_without_a_position_is_named(broker):
     assert {warning["code"] for warning in warnings.values()} == {"shock_without_position"}
     assert "partial_failure" not in answer
 
+    # All other tools read EUR/USD as well. It was said that there is no position in it.
+    other = stress({"EUR/USD": -5})
+    assert "warnings" not in other
+    assert other["total_pnl_impact"] == stress({"EURUSD": -5})["total_pnl_impact"] < 0
+
     assert "XLMUS" in str(stress({"XLMUS": -10}))
     assert "warnings" not in stress({"EURUSD": -5, "XLMUSD": -1})

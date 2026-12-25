@@ -2064,9 +2064,8 @@ def _price_shock_impact(
     return gain * applied * volume, applied, role
 
 
-def _unused_shocks(shocks: Dict[str, float], positions: List[Any], gateway: Any) -> List[Dict[str, Any]]:
+def _unused_shocks(shocks: Dict[str, float], held: set[str], gateway: Any) -> List[Dict[str, Any]]:
     """Name shocks for symbols without a position. With a typing error, a loss would be missing without a word."""
-    held = {str(getattr(position, "symbol", "") or "").strip().upper() for position in positions}
     warnings = []
     for symbol in sorted(shocks.keys() - held - {"*"}) if held else ():
         try:
@@ -2103,6 +2102,12 @@ def run_trade_stress_test(
             context="run a portfolio stress test",
         )
     positions = list(positions)
+    held = {str(getattr(position, "symbol", "") or "").strip().upper() for position in positions}
+    # EUR/USD means EURUSD, as in all other tools.
+    shocks = {
+        name if name in held | {"*"} else resolve_broker_symbol_name(name, gateway=gateway).upper(): shock
+        for name, shock in request.shocks.items()
+    }
     equity = validation._safe_float_attr(account, "equity", 0.0) if account is not None else 0.0
     currency = str(getattr(account, "currency", "") or "").strip() if account is not None else ""
     rows: List[Dict[str, Any]] = []
@@ -2114,7 +2119,7 @@ def run_trade_stress_test(
     symbol_info_by_name: Dict[str, Any] = {}
     for position in positions:
         symbol = str(getattr(position, "symbol", "") or "").strip()
-        shock = request.shocks.get(symbol.upper(), request.shocks.get("*"))
+        shock = shocks.get(symbol.upper(), shocks.get("*"))
         if shock is None and not request.include_unshocked:
             continue
         if shock is not None:
@@ -2256,7 +2261,7 @@ def run_trade_stress_test(
             }
         )
     result.update({"partial_failure": True, "completeness": False} if warnings_out else {})
-    if warnings_out := warnings_out + _unused_shocks(request.shocks, positions, gateway):
+    if warnings_out := warnings_out + _unused_shocks(shocks, held, gateway):
         result["warnings"] = warnings_out
     result.update(
         _position_mark_freshness(
