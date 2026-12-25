@@ -46,7 +46,7 @@ from mtdata.utils.mt5 import (
     _mt5_copy_rates_from_pos,
     _mt5_copy_rates_range,
     _mt5_epoch_to_utc,
-    _normalize_object_time_rows,
+    _normalize_object_rows,
     _normalize_object_times,
     _normalize_times_in_struct,
     _rates_to_df,
@@ -223,7 +223,7 @@ class TestNormalizeObjectTimes:
         Position = namedtuple("Position", ["ticket", "time_update"])
         rows = [Position(ticket=1, time_update=7200)]
 
-        result = _normalize_object_time_rows(rows, mode="native_utc")
+        result = _normalize_object_rows(rows, mode="native_utc")
 
         assert isinstance(result, list)
         assert result[0].time_update == 7200

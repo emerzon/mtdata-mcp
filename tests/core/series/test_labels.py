@@ -241,6 +241,17 @@ def test_timeouts_say_how_far_the_price_usually_moves(pair):
     assert "The usual move over the horizon is 0.24%." in texts(answer)
 
 
+def test_a_stop_that_the_price_only_just_touches_counts(pair):
+    """The terminal can return a low of 1.11607 as 1.1160700000000001. That seemed to lie above a stop at 1.11607."""
+    rows = pair.bars["EURUSD", 16385]
+    for field in ("open", "high", "low", "close"):
+        rows[field] = 1.11707
+    rows["spread"] = 0
+    rows["low"][-5] = 1.1160700000000001
+    answer = _ask(barrier={"unit": "pips", "take_profit": 20, "stop_loss": 10}, spread_bps=0, lookback=20, horizon=3)
+    assert answer["summary"]["counts"] == {"tp": 0, "sl": 3, "timeout": 17}
+
+
 def test_rows_tell_when_a_trade_began_and_ended(pair):
     answer = _ask(barrier=HALF_A_PERCENT, limit=300, horizon=48)
     times = pd.to_datetime([row["entry_bar_open_time"] for row in answer["data"]])

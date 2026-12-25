@@ -201,7 +201,7 @@ class MT5Adapter:
         clock = _known_clock(module, symbol).for_now()
         with _mt5_lock:
             found = getattr(module, method_name)(symbol)
-        return _normalize_object_times(found, mode=clock.mode, ahead=clock.ahead)
+        return _with_exact_fields(_normalize_object_times(found, mode=clock.mode, ahead=clock.ahead))
 
     def order_send(self, request):
         module = self._module()
@@ -229,7 +229,7 @@ class MT5Adapter:
         clock = _known_clock(module)
         with _mt5_lock:
             rows = getattr(module, method_name)(**filters)
-        return _normalize_object_time_rows(rows, mode=clock.mode, ahead=clock.ahead)
+        return _normalize_object_rows(rows, mode=clock.mode, ahead=clock.ahead)
 
     def positions_get(self, **kwargs):
         return self._read_open("positions_get", kwargs)
@@ -263,7 +263,7 @@ class MT5Adapter:
             # MetaTrader calls the ticket of an order that it does not know, or that is still waiting, invalid (-2).
             if rows is None and "ticket" in kwargs and _mt5_error_code(module.last_error()) == -2:
                 rows = ()
-        return _normalize_object_time_rows(rows, mode=mode)
+        return _normalize_object_rows(rows, mode=mode)
 
     def history_orders_get(self, *window, **kwargs):
         return self._history_get("history_orders_get", window, kwargs)
@@ -297,7 +297,7 @@ class MT5Adapter:
         mode = _terminal_mode(module, symbol)
         with _mt5_lock:
             rows = getattr(module, method_name)(symbol, *arguments(partial(_to_server_query_dt, mode=mode)))
-        return _normalize_times_in_struct(rows, mode=mode)
+        return _with_exact_prices(_normalize_times_in_struct(rows, mode=mode))
 
     def _copy_rates(self, method_name, symbol, bars, arguments, attempts=None):
         """Read bars, and again if that failed but may work now. Callers need not repeat it.
@@ -1091,6 +1091,61 @@ def _to_utc_history_query_dt(dt: Any) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
+_PRICES_IN_ROWS = ("open", "high", "low", "close", "bid", "ask", "last")
+_PRICES_IN_OBJECTS = (
+    "bid", "ask", "last", "price", "price_open", "price_current", "price_stoplimit", "sl", "tp",
+)
+_EXACT_DIGITS = 15  # So many decimal digits of a number can be trusted.
+
+
+def _with_exact_prices(rows: Any) -> Any:
+    """Take the rounding error out of the prices of bars or ticks.
+
+    The terminal returns some prices as 1.1160700000000001 instead of 1.11607: 3% of those of EURUSD, and 14% in some
+    hours of GBPUSD. A bar with such a low would seem not to touch a stop at 1.11607.
+    """
+    names = getattr(getattr(rows, "dtype", None), "names", None) or ()
+    fields = [field for field in _PRICES_IN_ROWS if field in names]
+    if not fields:
+        return rows
+    import numpy as np
+
+    out = rows if rows.flags.writeable else rows.copy()
+    for field in fields:
+        prices = np.asarray(out[field], dtype=float)
+        largest = np.abs(prices[np.isfinite(prices)]).max(initial=0.0)
+        if largest > 0:
+            exact = np.round(prices, min(22, _EXACT_DIGITS - 1 - math.floor(math.log10(largest))))
+            # Next to a price of a wholly different size, too few digits are left for the others. These stay as they are.
+            out[field] = np.where(np.isclose(exact, prices, rtol=1e-15, atol=0), exact, prices)
+    return out
+
+
+def _with_exact_fields(obj: Any) -> Any:
+    """Take the rounding error out of the prices of a quote, deal, order or position."""
+    changes = {}
+    for field in _PRICES_IN_OBJECTS:
+        price = getattr(obj, field, None)
+        if isinstance(price, float) and math.isfinite(price):
+            exact = float(f"{price:.{_EXACT_DIGITS}g}")
+            if exact != price:
+                changes[field] = exact
+    return _with_changes(obj, changes) if changes else obj
+
+
+def _fields_of(obj: Any) -> Optional[Dict[str, Any]]:
+    """The values of an object that the terminal or a test has made."""
+    if hasattr(obj, "_asdict"):
+        return dict(obj._asdict())
+    if hasattr(obj, "__dict__"):
+        return {key: value for key, value in vars(obj).items() if not key.startswith("_") and not callable(value)}
+    return None
+
+
+def _with_changes(obj: Any, changes: Dict[str, Any]) -> Any:
+    return obj._replace(**changes) if hasattr(obj, "_replace") else SimpleNamespace(**{**(_fields_of(obj) or {}), **changes})
+
+
 _MT5_TIME_FIELDS = (
     "time",
     "time_msc",
@@ -1144,11 +1199,8 @@ def _normalize_object_times(obj: Any, *, mode: str, ahead: Optional[float] = Non
     """
     if obj is None or ahead is None and str(mode) != _MT5_TIMESTAMP_MODE_SERVER:
         return obj
-    if hasattr(obj, "_asdict"):
-        data = dict(obj._asdict())
-    elif hasattr(obj, "__dict__"):
-        data = {key: value for key, value in vars(obj).items() if not key.startswith("_") and not callable(value)}
-    else:
+    data = _fields_of(obj)
+    if data is None:
         return obj
     times: Dict[str, float] = {}
     ambiguous = False
@@ -1165,15 +1217,15 @@ def _normalize_object_times(obj: Any, *, mode: str, ahead: Optional[float] = Non
         return obj
     if ambiguous:
         return SimpleNamespace(**{**data, **times, "time_ambiguous": True})
-    return obj._replace(**times) if hasattr(obj, "_replace") else SimpleNamespace(**{**data, **times})
+    return _with_changes(obj, times)
 
 
-def _normalize_object_time_rows(rows: Any, *, mode: str, ahead: Optional[float] = None) -> Any:
-    """Convert the times of a list of deals, orders or positions to UTC."""
-    if rows is None or ahead is None and str(mode) != _MT5_TIMESTAMP_MODE_SERVER:
-        return rows
+def _normalize_object_rows(rows: Any, *, mode: str, ahead: Optional[float] = None) -> Any:
+    """Give a list of deals, orders or positions UTC times and exact prices."""
+    if rows is None:
+        return None
     return (list if isinstance(rows, list) else tuple)(
-        _normalize_object_times(row, mode=mode, ahead=ahead) for row in rows
+        _with_exact_fields(_normalize_object_times(row, mode=mode, ahead=ahead)) for row in rows
     )
 
 
