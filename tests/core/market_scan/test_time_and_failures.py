@@ -4,6 +4,7 @@ import math
 
 import pytest
 
+from mtdata.analytics import market_scan as engine
 from mtdata.core.symbols import scan as scan_module
 from mtdata.shared.error_envelope import normalize_error_payload
 from tests._terminal import HOUR
@@ -156,6 +157,13 @@ def test_the_window_of_a_scan_is_told(market):
     assert window["started_at"].startswith("2026-12-22T15:30:20") and window["ended_at"].startswith("2026-12-22T15:30:22")
     assert window["duration_seconds"] == pytest.approx(2.0, abs=0.2)
     assert (window["atomic"], window["comparable"]) == (False, False)
+
+
+def test_a_jump_of_the_pc_clock_is_no_duration(monkeypatch):
+    times = iter([100.0, 40.0])
+    monkeypatch.setattr(engine, "broker_now_epoch", lambda: next(times))
+    run = engine.scan_symbols([], engine.ScanPlan(), None, budget_seconds=0)
+    assert 0 <= run.seconds < 1
 
 
 @pytest.mark.parametrize("call", ["scan", "leaders", "radar"])

@@ -752,7 +752,7 @@ def symbols_top_markets(  # noqa: C901
         run = scan_symbols(page, plan, gateway, budget_seconds=scan_budget_seconds)
         names = _ALL_BOARDS if ranking == "all" else (ranking,)
         boards = {_leaderboard_name(name): rank_symbols(run.readings, name) for name in names}
-        ranked = [row for board in boards.values() for row in board.rows]
+        ranked = list({row["symbol"]: row for board in boards.values() for row in board.rows}.values())
         first = ["rank_category", "rank"] if ranking == "all" else []
         leaders = [
             {**({"rank_category": name, "rank": place} if first else {}), **row}

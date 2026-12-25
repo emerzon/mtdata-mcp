@@ -168,6 +168,13 @@ def test_four_leaderboards_in_one_answer(three):
     assert (answer["ranking"], answer["timeframe"], answer["row_key"]) == ("all", "H1", "data")
 
 
+def test_each_symbol_counts_once_in_the_times_of_four_leaderboards(market):
+    alignment = market("2026-12-22 23:30").leaders(rank_by="all", detail="full")["bar_time_alignment"]
+    assert [(group["time"], sorted(group["symbols"])) for group in alignment["groups"]] == [
+        ("2026-12-22T20:00:00Z", ["TSLA.NAS"]), ("2026-12-22T21:00:00Z", ["US500"]), ("2026-12-22T22:00:00Z", ["BTCUSD", "EURUSD"]),
+    ]
+
+
 @pytest.mark.parametrize("detail", ["compact", "full"])
 def test_bars_of_different_hours_are_told(market, detail):
     here = market("2026-12-22 23:30")  # The stock exchange has closed at 21:00.

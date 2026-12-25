@@ -54,6 +54,9 @@ def test_closed_markets_are_left_out_of_rankings_by_quotes(market):
     everything = here.scan(symbols=ALL, rank_by="spread", quote_usable_only=False)
     assert names(everything)[0] == "BTCUSD" and len(names(everything)) == 4  # The open market comes first.
     assert everything["quote_usable_only"] is False
+    here.quote("BTCUSD", 40_000.0, points=100_000)
+    first = here.scan(symbols=ALL, rank_by="spread", quote_usable_only=False, limit=1)
+    assert names(first) == ["BTCUSD"] and first["ranking_complete"] is False  # The others were tighter when they closed.
     assert len(names(here.scan(symbols=ALL))) == 4  # Bars can be compared at any time.
     assert names(here.scan(symbols=ALL, quote_usable_only=True)) == ["BTCUSD"]
 
