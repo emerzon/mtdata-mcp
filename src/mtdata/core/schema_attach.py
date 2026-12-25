@@ -594,8 +594,9 @@ def _patch_wait_event_schema(schema: Dict[str, Any]) -> None:
         },
     }
 
-    # The kind of an event is in the enum of its type already.
-    params["watch_for"]["items"].pop("discriminator", None)
+    # One list of what a watcher can be. The kind of an event is in the enum of its type already.
+    names, events = params["watch_for"]["items"]["anyOf"]
+    params["watch_for"]["items"] = {"oneOf": [names, *events["oneOf"]]}
     for name, spec in wait_event_schema["$defs"].items():
         spec["properties"] = {key: _compact_optional_property_schema(prop) for key, prop in spec["properties"].items()}
         schema.setdefault("$defs", {})[name] = spec

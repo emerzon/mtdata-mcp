@@ -1,6 +1,7 @@
 import json
 import logging
-from typing import Any, Dict, List, Optional
+from difflib import get_close_matches
+from typing import Any, Dict, List, Optional, Union
 
 from pydantic import ValidationError
 
@@ -15,6 +16,7 @@ from ...utils.mt5 import (
 from .._mcp_instance import mcp
 from ..mt5_gateway import create_mt5_gateway
 from .requests import (
+    WATCH_EVENTS,
     DataFetchCandlesRequest,
     DataFetchTicksRequest,
     WaitEventRequest,
@@ -66,6 +68,20 @@ def _read_wait_specs(value: Any, name: str) -> List[Dict[str, Any]]:
     return [spec] if spec else []
 
 
+def _unknown_event(name: str) -> str:
+    # Less similar names would mislead: that of stop_hit is tp_hit.
+    meant = get_close_matches(name.lower(), WATCH_EVENTS, n=1, cutoff=0.9)
+    advice = f" Did you mean {meant[0]}?" if meant else ""
+    return f"unknown event type {name!r}.{advice} There are {', '.join(WATCH_EVENTS)}, and candle_close"
+
+
+def _unknown_field(event: str, name: str) -> str:
+    fields = [field for field in WATCH_EVENTS[event].model_fields if field != "type"]
+    if name == "ticket" and "order_ticket" in fields:
+        return f"use {'order_ticket' if event.startswith(('order', 'pending')) else 'position_ticket'}"
+    return f"{event} has no such field, but {', '.join(fields)}"
+
+
 def _wait_event_validation_error(exc: ValidationError) -> tuple[str, str]:
     try:
         errors = exc.errors()
@@ -74,7 +90,8 @@ def _wait_event_validation_error(exc: ValidationError) -> tuple[str, str]:
     messages: List[str] = []
     spec_error = False
     for item in errors:
-        loc = ".".join(str(part) for part in item.get("loc", ()))
+        path = item.get("loc", ())
+        loc = ".".join(str(part) for part in path)
         error_type = str(item.get("type") or "")
         if error_type == "union_tag_not_found":
             msg = (
@@ -82,11 +99,9 @@ def _wait_event_validation_error(exc: ValidationError) -> tuple[str, str]:
                 '{"type":"order_filled"}'
             )
         elif error_type == "union_tag_invalid":
-            tag = (item.get("ctx") or {}).get("tag")
-            msg = (
-                f"unknown event type {tag!r}; use order_filled, candle_close, "
-                "or another supported type"
-            )
+            msg = _unknown_event(str((item.get("ctx") or {}).get("tag")))
+        elif error_type == "extra_forbidden" and len(path) == 4 and path[2] in WATCH_EVENTS:
+            msg = _unknown_field(path[2], str(path[3]))
         else:
             msg = str(item.get("msg") or "Invalid value.").removeprefix("Value error, ")
         if loc.split(".", 1)[0] in {"watch_for", "end_on"}:
@@ -274,7 +289,7 @@ def wait_event(
     timeframe: Optional[TimeframeLiteral] = None,
     max_wait_seconds: Optional[float] = None,
     accept_preexisting: bool = False,
-    watch_for: Optional[List[Dict[str, Any]]] = None,
+    watch_for: Optional[List[Union[str, Dict[str, Any]]]] = None,
     end_on: Optional[List[Dict[str, Any]]] = None,
     detail: DetailLiteral = "compact",
 ) -> Dict[str, Any]:

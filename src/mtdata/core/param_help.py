@@ -845,7 +845,8 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Without watch_for this is a timer and takes no symbol. With watch_for, it is a failure if the time runs out."
     ),
     ("wait_event", "watch_for"): (
-        "Events that end the wait, such as [{\"type\":\"order_filled\"}], [{\"type\":\"sl_hit\"}], "
+        "Events that end the wait, by their names or as objects: [\"order_filled\"], "
+        "[{\"type\":\"sl_hit\",\"position_ticket\":123}], "
         "[{\"type\":\"price_touch_level\",\"symbol\":\"EURUSD\",\"level\":1.085}] or "
         "[{\"type\":\"price_change\",\"threshold_mode\":\"fixed_pct\",\"threshold_value\":0.1}]. "
         "Omit it to wait for the close of the bar or for a time."

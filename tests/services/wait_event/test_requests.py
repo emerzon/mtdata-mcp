@@ -38,6 +38,9 @@ def test_a_request_that_does_not_fit_together_says_so(broker, request_, words):
     ("price_touch_level", "level"),
     ({"symbol": "EURUSD"}, "missing 'type'"),
     ("price_level_touch", "unknown event type 'price_level_touch'"),
+    ({"type": "sl_hit", "ticket": 5}, "watch_for.0.sl_hit.ticket: use position_ticket"),
+    ({"type": "order_filled", "ticket": 5}, "watch_for.0.order_filled.ticket: use order_ticket"),
+    ({"type": "sl_hit", "price": 5}, "sl_hit has no such field, but symbol, order_ticket, position_ticket, magic, side"),
     ({"type": "order_filled", "symbol": "USDJPY"}, "watch_for symbols must belong to the symbols basket"),
     ("{not json", "JSON is invalid"),
     ({"type": "tick_count_spike", "threshold_value": 2, "window": {"kind": "ticks", "value": 5}},
@@ -48,6 +51,27 @@ def test_a_watcher_that_cannot_work_is_refused(broker, watcher, words):
     answer = broker.ask(None, symbols=["EURUSD", "GBPUSD"], timeframe="M1", watch_for=[watcher])
     code, text = problem(answer)
     assert code.startswith("wait_event_invalid") and words in text
+
+
+def test_an_unknown_event_is_answered_with_the_names_of_all(broker):
+    """'Use another supported type' did not help. The most similar name is a trap: that of stop_hit is tp_hit."""
+    _, text = problem(broker.watch("stop_hit"))
+
+    for name in ("sl_hit", "tp_hit", "stop_threat", "order_cancelled", "position_closed", "price_enter_zone", "tick_count_drought"):
+        assert name in text
+    assert "Did you mean" not in text
+    for near, meant in (("order_canceled", "order_cancelled"), ("SL_HIT", "sl_hit"), ("position_close", "position_closed")):
+        assert f"Did you mean {meant}?" in problem(broker.watch(near))[1]
+
+
+@pytest.mark.parametrize("side", ["BUY", "buy", "Buy"])
+def test_a_side_can_be_written_like_in_the_lists_of_positions(broker, side):
+    broker.position(600)
+    broker.position(601, side="sell")
+    for ticket, after in ((601, 3), (600, 5)):
+        broker.close(ticket, after=after)
+
+    assert broker.watch({"type": "position_closed", "side": side})["position_ticket"] == 600
 
 
 @pytest.mark.parametrize("event", [

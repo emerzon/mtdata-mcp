@@ -199,7 +199,7 @@ def test_wait_event_request_rejects_candle_close_in_watch_for_with_standard_disc
     assert error["ctx"]["tag"] == "candle_close"
 
 
-def test_wait_event_request_rejects_string_shorthands_with_standard_model_errors() -> None:
+def test_wait_event_request_takes_the_names_of_events_but_no_others() -> None:
     with pytest.raises(ValidationError) as exc_info:
         WaitEventRequest.model_validate(
             {
@@ -210,10 +210,8 @@ def test_wait_event_request_rejects_string_shorthands_with_standard_model_errors
         )
 
     errors = exc_info.value.errors()
-    assert [error["type"] for error in errors] == [
-        "model_attributes_type",
-        "model_attributes_type",
-        "model_type",
+    assert [(error["type"], error["loc"][:2]) for error in errors] == [
+        ("union_tag_invalid", ("watch_for", 1)), ("model_type", ("end_on", 0)),
     ]
 
 
@@ -242,7 +240,7 @@ def test_wait_event_request_rejects_end_on_without_top_level_timeframe() -> None
         )
 
 
-def test_wait_event_request_rejects_watch_for_string_with_standard_model_error() -> None:
+def test_wait_event_request_names_what_an_event_needs_besides_its_name() -> None:
     with pytest.raises(ValidationError) as exc_info:
         WaitEventRequest.model_validate(
             {
@@ -252,8 +250,8 @@ def test_wait_event_request_rejects_watch_for_string_with_standard_model_error()
         )
 
     error = exc_info.value.errors()[0]
-    assert error["type"] == "model_attributes_type"
-    assert error["loc"] == ("watch_for", 0)
+    assert error["type"] == "missing"
+    assert error["loc"] == ("watch_for", 0, "price_touch_level", "level")
 
 
 def _raw_wait_event():

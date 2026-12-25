@@ -152,6 +152,18 @@ def test_a_wrong_value_is_explained_without_the_jargon_of_pydantic(terminal, nam
     assert terminal.sent == []
 
 
+def test_events_can_be_watched_by_their_names(terminal):
+    """The answer to a mistake recommended names, but over MCP only objects were taken."""
+    for watchers in (["position_closed"], [{"type": "position_closed"}, "sl_hit"]):
+        answer = text_of(call("wait_event", symbol="BTCUSD", max_wait_seconds=0, watch_for=watchers))
+        assert "wait_event_timeout" in answer
+
+    offered = {tool.name: tool for tool in mcp._tool_manager.list_tools()}["wait_event"].parameters
+    names = offered["properties"]["watch_for"]["items"]["oneOf"][0]["enum"]
+    assert {"position_closed", "sl_hit", "order_filled", "tick_count_drought"} <= set(names)
+    assert not {"price_touch_level", "stop_threat"} & set(names)  # They need more than a name.
+
+
 def test_every_published_name_is_an_argument_of_the_tool():
     """The published names decide what is refused, so none may be missing and none may lead nowhere."""
     for tool in mcp._tool_manager.list_tools():

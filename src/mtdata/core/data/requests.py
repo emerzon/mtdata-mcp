@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Annotated, Any, Dict, List, Literal, Optional, Union
+from typing import Annotated, Any, Dict, List, Literal, Optional, Union, get_args
 
 from pydantic import (
     AfterValidator,
@@ -605,6 +605,11 @@ class AccountEventSpec(_WatchSpec):
             raise ValueError(f"{name} cannot be empty.")
         return parse_mt5_uint64(value, name=name, allow_zero=name == "magic")
 
+    @field_validator("side", mode="before")
+    @classmethod
+    def _accept_any_case(cls, value: Any) -> Any:
+        return value.lower() if isinstance(value, str) else value
+
     @model_validator(mode="after")
     def _check_ticket(self) -> "AccountEventSpec":
         if self.position_ticket is not None and self.type in ("order_created", "order_cancelled", "pending_near_fill"):
@@ -747,6 +752,19 @@ WaitWatchEventSpec = Annotated[
     | TickCountDroughtEventSpec,
     Field(discriminator="type"),
 ]
+WATCH_EVENTS: Dict[str, type[_WatchSpec]] = {
+    name: spec for spec in get_args(get_args(WaitWatchEventSpec)[0]) for name in get_args(spec.model_fields["type"].annotation)
+}
+_NEED_ONLY_A_NAME = tuple(
+    name for name, spec in WATCH_EVENTS.items() if sum(field.is_required() for field in spec.model_fields.values()) == 1
+)
+_NamedOrSpecified = Annotated[
+    WaitWatchEventSpec,
+    BeforeValidator(
+        lambda value: {"type": value} if isinstance(value, str) else value,
+        json_schema_input_type=Union[Literal[_NEED_ONLY_A_NAME], WaitWatchEventSpec],
+    ),
+]
 
 WAIT_EVENT_MAX_SYMBOLS = 12
 
@@ -757,7 +775,7 @@ class WaitEventRequest(_WaitInput):
     symbols: Optional[SymbolsList] = Field(None, min_length=1, max_length=WAIT_EVENT_MAX_SYMBOLS)
     timeframe: Optional[TimeframeLiteral] = None
     max_wait_seconds: Optional[float] = Field(None, ge=0.0, le=86_400.0)
-    watch_for: List[WaitWatchEventSpec] = []
+    watch_for: List[_NamedOrSpecified] = []
     end_on: List[CandleCloseEventSpec] = []
     accept_preexisting: bool = False
 
