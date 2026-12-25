@@ -129,6 +129,20 @@ def test_the_range_knows_hours_and_weekends_that_the_method_has_not_seen(ask, wi
     assert _first_half_width(ask(5, 0, **window)) > 0.004
 
 
+def test_old_prices_that_the_loader_adjusts_do_not_widen_the_range(ask, monkeypatch):
+    """After a stock split, prices before it fit to later ones only if both were loaded together."""
+    usual, load = ask(4, 10), engine._fetch_history
+
+    def load_adjusted(*args, **kwargs):
+        bars = load(*args, **kwargs)
+        return bars.assign(close=bars["close"] * 5) if bars["time"].iloc[-1] < MONDAY + 31 * DAY else bars
+
+    monkeypatch.setattr(engine, "_fetch_history", load_adjusted)
+    answer = ask(4, 10)
+    assert answer["upper_price"] == usual["upper_price"]
+    assert "stock split" not in str(answer.get("warnings"))
+
+
 def test_a_history_of_less_than_a_week_is_named(ask):
     assert ask(-22, 0)["warnings"] == ["With less than a week of history, the range ignores the time of day."]
     assert "warnings" not in ask(-22, 0, target_spec={"column": "tick_volume"}, ci_alpha=None)

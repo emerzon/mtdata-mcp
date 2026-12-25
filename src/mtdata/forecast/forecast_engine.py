@@ -431,16 +431,17 @@ def _resolve_history_context(
     return df, 'close', None
 
 
-def _bars_before(df: pd.DataFrame, symbol: str, timeframe: str, prefetched_df: Optional[pd.DataFrame]) -> pd.DataFrame:
-    """Older bars, which only the range is built from, because the method may learn from less than a week."""
+def _bars_for_range(df: pd.DataFrame, symbol: str, timeframe: str, prefetched_df: Optional[pd.DataFrame]) -> pd.DataFrame:
+    """The bars that the range is built from. They end with those of the method, which may learn from less than a week."""
     if prefetched_df is not None:
-        return prefetched_df.iloc[:len(prefetched_df) - len(df)]
-    missing, first = bars_for_range(TIMEFRAME_SECONDS[timeframe]) - len(df), float(df["time"].iloc[0])
-    if missing > 0:
+        return prefetched_df
+    wanted = bars_for_range(TIMEFRAME_SECONDS[timeframe])
+    if len(df) < wanted:
+        # Not only the older ones: the loader can adjust old prices to the newest, so two parts may not fit together.
+        until = bar_close_epoch(float(df["time"].iloc[-1]), timeframe)
         with suppress(NoHistory, RuntimeError):
-            older = _fetch_history(symbol, timeframe, missing, end=format_epoch_utc(first))
-            return older[older["time"] < first]
-    return df.iloc[:0]
+            return _fetch_history(symbol, timeframe, wanted, end=format_epoch_utc(until))
+    return df
 
 
 def _prepare_target_series_context(
@@ -1854,7 +1855,7 @@ def forecast_engine(  # noqa: C901
 
         # Get last timestamp and values
         last_epoch = float(df['time'].iloc[-1])
-        older = df.iloc[:0] if ci_alpha is None or target_spec else _bars_before(df, symbol, timeframe, prefetched_df)
+        for_range = df if ci_alpha is None or target_spec else _bars_for_range(df, symbol, timeframe, prefetched_df)
 
         # Core run diagnostics to make model context explicit for users.
         engine_diagnostics = _build_engine_diagnostics(
@@ -1921,13 +1922,12 @@ def forecast_engine(  # noqa: C901
         is_live = prefetched_df is None and as_of is None and end is None
         running_bar = df.attrs.get("running_bar") if is_live and not custom_target else None
         closes, of_returns, left = _traded_closes(df, base_col), quantity_l == "return" and not custom_target, None
-        # What the range is built from: bars that the method has not seen, too.
-        known = [(older["time"], _traded_closes(older, base_col)), (df["time"], closes)]
+        times, traded = for_range["time"].to_numpy(dtype=float), _traded_closes(for_range, base_col)
         if running_bar is not None:
             opened, present_price = running_bar
             closing = bar_close_epoch(opened, timeframe)
             left = max(0.0, (closing - broker_now_epoch()) / (closing - opened))
-            known.append(([opened], [present_price]))
+            times, traded = np.append(times, opened), np.append(traded, present_price)
         else:
             present_price = closes[-1]
         # Recent volatility gives better ranges than the models do, but only for prices and returns.
@@ -1998,7 +1998,6 @@ def forecast_engine(  # noqa: C901
                 range_source = "recent_volatility"
                 if not own_range and _has_own_range(method_l, p):
                     metadata["ci_unavailable_reason"] = f"The range of {method_l} would describe smoothed prices."
-                times, traded = (np.concatenate(part).astype(float) for part in zip(*known))
                 ci_values, price_bounds = _range_from_volatility(
                     traded, times, prices, returns, int(tf_secs), ci_alpha, metadata, left,
                 )
