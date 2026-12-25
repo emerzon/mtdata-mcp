@@ -265,7 +265,7 @@ Optional pre-trade controls that can block `trade_place` and risk-increasing pen
 | `MTDATA_TRADE_SAFETY_MAX_VOLUME` | — | Optional max-volume cap applied through the safety-policy layer. Usually `MTDATA_TRADE_MAX_VOLUME` is easier to reason about. |
 | `MTDATA_TRADE_SAFETY_REQUIRE_STOP_LOSS` | `false` | Require a stop-loss for guarded orders. Recommended when wallet-risk caps are enabled. |
 | `MTDATA_TRADE_SAFETY_MAX_DEVIATION` | — | Maximum allowed MT5 deviation/slippage value in points. Orders without `--deviation` ask for no more than this. |
-| `MTDATA_TRADE_SAFETY_REDUCE_ONLY` | `false` | Only allow orders that reduce existing exposure. |
+| `MTDATA_TRADE_SAFETY_REDUCE_ONLY` | `false` | Only allow orders that make a position smaller. Pending orders count together with those that wait already. |
 | `MTDATA_TRADE_MIN_MARGIN_LEVEL_PCT` | — | Block an order if the margin level would be below this percentage once it is filled. A pending order counts with the margin that it will need. Changes of open positions are compared with the present level. |
 | `MTDATA_TRADE_MAX_FLOATING_LOSS` | — | Block orders when current unrealized account loss exceeds this amount. |
 | `MTDATA_TRADE_MAX_TOTAL_EXPOSURE_LOTS` | — | Block orders when aggregate open exposure plus the new order would exceed this lot cap. |
@@ -284,7 +284,8 @@ Notes:
   orders, and the candidate order. They fail closed when any of those records
   lacks a quantifiable stop-loss or valid broker tick metadata.
 - Leave any variable unset to disable only that rule.
-- `trade_modify` guardrails apply only to pending-order changes and position SL changes that increase risk; close/reduce flows stay allowed. Risk-increasing modifications still apply symbol allowlist, blocklist, and per-symbol volume-map rules.
+- [Orders on accounts with one position per symbol](TRADING_SAFETY.md#account-guardrails): what only reduces a position passes the limits on the risk of the account.
+- `trade_modify` guardrails apply only to pending-order changes and position SL changes that increase risk; `trade_close` minds no limit. Risk-increasing modifications still apply symbol allowlist, blocklist, and per-symbol volume-map rules.
 
 ```ini
 # Example trade guardrail setup

@@ -473,9 +473,24 @@ Guardrails span several layers:
 
 > **Note:** A per-symbol volume map (`MTDATA_TRADE_MAX_VOLUME_BY_SYMBOL`) also acts as an allowlist — a symbol missing from the map is rejected. Exposure and wallet-risk caps include both open positions and pending orders. Wallet-risk caps fail closed when any position or pending order lacks a quantifiable stop-loss or valid broker tick metadata.
 
-Reduce-only checks the current open positions before allowing an opposite-side
-order no larger than the net position. On hedging accounts, `trade_place` cannot
-guarantee a reduction, so use `trade_close` with a position ticket instead.
+**Getting out is always possible.** `trade_close` minds no limit. On an account with
+[one position per symbol](#accounts-with-one-position-per-symbol), a market order that
+only makes a position smaller passes, too, however far the account is beyond its limits.
+Only the kill switch, the rules for symbols, and the volume caps count for it.
+
+**Pending orders on such an account** can be filled when the position is gone, for example
+because its stop was hit. The limits therefore count the worse case: a sell limit against
+a long position can open a short one, with a loss up to its own stop. An order that adds
+to the position moves the stop of the whole position when it is filled, so all lots count
+at the new stop. To take a profit without such an order, give the position a target with
+`trade_modify`.
+
+**Reduce-only** (`MTDATA_TRADE_SAFETY_REDUCE_ONLY`) allows only orders that make a position
+smaller. A pending order counts together with those that wait already: against 1.0 lot, a
+sell limit for 0.6 lots leaves room for 0.4 more. A market order may close all of it, and
+the warning `waiting_orders_exceed_position` names orders that would then open a new
+position. On hedging accounts, `trade_place` cannot guarantee a reduction, so use
+`trade_close` with a position ticket instead.
 
 See [ENV_VARS.md § Trade Guardrails](ENV_VARS.md#trade-guardrails) for every variable, defaults, formats, and a ready-to-copy `.env` block. A dry run names every rule that would stop the order. With `--detail full` it also has `guardrails_preview`, which says whether guardrails are on and what they decide. On a demo account where enforcement is ignored, look there at `would_block_live` and `live_projection`; these evaluate the configured rules without changing demo enforcement.
 

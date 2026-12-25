@@ -32,6 +32,7 @@ from .safety import (
     assess_new_exposure_allowed,
     load_guardrail_book_snapshots,
     preview_trade_guardrails,
+    waiting_volume,
 )
 from .sizing import DEFAULT_KELLY_MAX_RISK_PCT, affordable_volume
 
@@ -652,15 +653,16 @@ def _check_money(mt5: Any, plan: OrderPlan, account: Any, entry: float, opposite
     free = account_number(account, "margin_free")
     plan.shown.update(margin_required=round(margin, 2), margin_free=round_finite(free, 2) if free is not None else None)
     if free is not None and margin > free + freed:
+        covered = _covered(plan, opposite)
         fits = affordable_volume(
-            lambda lots: _margin(mt5, plan.side, plan.symbol, lots, entry), max(0.0, plan.volume - opposite),
+            lambda lots: _margin(mt5, plan.side, plan.symbol, lots, entry), max(0.0, plan.volume - covered),
             free_margin=free + freed,
             step=validation._safe_float_attr(plan.info, "volume_step"), minimum=validation._safe_float_attr(plan.info, "volume_min"),
         )
         then = " once the old position is closed" if freed else ""
         plan.refuse(
             "margin_insufficient", f"The order needs {margin:,.2f} of margin, and only {free + freed:,.2f} is free{then}.",
-            f"The free margin covers {fits + opposite:g} lots." if fits else "Close or reduce positions, or add funds.",
+            f"The free margin covers {fits + covered:g} lots." if fits else "Close or reduce positions, or add funds.",
             margin_required=round(margin, 2), margin_free=round(free + freed, 2),
         )
         return
@@ -677,17 +679,26 @@ def _check_money(mt5: Any, plan: OrderPlan, account: Any, entry: float, opposite
         ))
 
 
+def _covered(plan: OrderPlan, opposite: float) -> float:
+    """Lots that need no margin of their own, because they close an opposite position, or cover one on a hedging account.
+
+    On a netting account the position can be gone when a pending order is filled, so none of its lots are covered.
+    """
+    return 0.0 if plan.netting and plan.pending else opposite
+
+
 def margin_need(mt5: Any, plan: OrderPlan, entry: float, opposite: float) -> tuple[Optional[float], float]:
     """The margin that an order needs, None if MetaTrader does not say, and the margin that it frees.
 
-    ``opposite`` is the volume of a position on the other side. What closes it, or covers it on a hedging account,
-    usually needs no margin of its own. MetaTrader's calculator ignores open positions.
+    ``opposite`` is the volume of a position on the other side, which MetaTrader's calculator ignores.
     """
-    extra = max(0.0, plan.volume - opposite)
+    extra = max(0.0, plan.volume - _covered(plan, opposite))
     margin = _margin(mt5, plan.side, plan.symbol, extra, entry) if extra else 0.0
+    if margin is None or not plan.netting or not opposite:
+        return margin, 0.0
     # An order that turns a netting position round closes the old one first, which frees its margin.
-    turns = plan.netting and opposite > 0
-    return margin, turns and _margin(mt5, _OPPOSITE[plan.side], plan.symbol, opposite, entry) or 0.0
+    freed = _margin(mt5, _OPPOSITE[plan.side], plan.symbol, opposite, entry) or 0.0
+    return margin, min(freed, margin) if plan.pending else freed
 
 
 def level_after(account: Any, margin: Optional[float], freed: float) -> Optional[float]:
@@ -734,8 +745,14 @@ def _check_guardrails(
         config, symbol=plan.symbol, volume=plan.volume, stop_loss=plan.sent_levels.get("sl"),
         deviation=deviation, side=plan.side, entry_price=entry, account_info=account, existing_positions=positions,
         existing_pending_orders=orders, symbol_info=plan.info, symbol_info_resolver=mt5.symbol_info,
-        margin_level_after=plan.margin_level_after, gateway=mt5,
+        pending=plan.pending, margin_level_after=plan.margin_level_after, gateway=mt5,
     )
+    waiting = waiting_volume(orders, symbol=plan.symbol, side=plan.side)
+    if plan.reduces and config.safety_policy.reduce_only and waiting > plan.volume_after() + 1e-9:
+        plan.warn("waiting_orders_exceed_position", (
+            f"Orders for {waiting:g} lots still wait to reduce this position, which then has {plan.volume_after():g} lots. "
+            "Filled together, they would open a new one. Cancel what is too much with trade_close --target pending."
+        ))
     plan.shown["guardrails_preview"] = found
     if found.get("blocked"):
         details = {key: value for key, value in found.items() if key in (

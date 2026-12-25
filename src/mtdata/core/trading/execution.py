@@ -534,7 +534,7 @@ def _evaluate_order_modify_guardrails(
         need = prepare.margin_need(mt5, change.plan, entry, 0.0 if held_side in (None, change.side) else held)
         checked = {
             "existing_positions": positions, "existing_pending_orders": _rows_except(pending_orders, change.row.ticket),
-            "margin_level_after": prepare.level_after(account_info, *need), "gateway": mt5,
+            "margin_level_after": prepare.level_after(account_info, *need), "pending": True, "gateway": mt5,
         }
     return evaluate_trade_guardrails(
         guardrail_config,

@@ -345,6 +345,8 @@ def guardrails_require_pending_snapshot(
         and _guardrails_ignored_for_demo(config, account_info=account_info)
     ):
         return False
+    if config.safety_policy.reduce_only:
+        return True
     if (
         enforce_account_risk
         and config is not None
@@ -455,8 +457,14 @@ def _evaluate_safety_policy(
     side: Optional[str] = None,
     existing_side: Optional[str] = None,
     existing_net_volume: Optional[float] = None,
+    waiting_volume: float = 0.0,
+    reduces: bool = False,
 ) -> Optional[Dict[str, Any]]:
-    """Evaluate *policy* against the given order parameters."""
+    """Evaluate *policy* against the given order parameters.
+
+    ``waiting_volume`` is what other orders would take off the position already. ``reduces`` is an order that only
+    makes a netting position smaller, which cannot have a stop of its own.
+    """
     if policy is None:
         return None
 
@@ -471,7 +479,7 @@ def _evaluate_safety_policy(
         except (TypeError, ValueError):
             pass
 
-    if policy.require_stop_loss:
+    if policy.require_stop_loss and not reduces:
         if stop_loss is None or not math.isfinite(stop_loss) or stop_loss <= 0:
             violations.append("Safety policy requires a stop-loss on every order.")
 
@@ -511,11 +519,14 @@ def _evaluate_safety_policy(
                 and math.isfinite(order_volume)
                 and net_volume is not None
                 and math.isfinite(net_volume)
-                and order_volume > net_volume + 1e-9
+                and order_volume > net_volume - waiting_volume + 1e-9
             ):
                 violations.append(
                     f"Reduce-only policy: volume {order_volume} exceeds net "
                     f"position {net_volume}."
+                    if order_volume > net_volume + 1e-9 else
+                    f"Reduce-only policy: the position has {net_volume:g} lots, and orders for {waiting_volume:g} lots are "
+                    f"waiting to reduce it already. With {order_volume:g} more, they could open a new position."
                 )
 
     if not violations:
@@ -942,19 +953,21 @@ def _account_uses_netting(account_info: Any) -> bool:
         return False
 
 
-def _candidate_reduces_existing_net(
-    account_info: Any,
-    *,
-    side: Optional[str],
-    net_side: Optional[str],
-    net_volume: float,
-) -> bool:
+def _only_reduces(account_info: Any, *, side: Optional[str], volume: Any, net_side: Optional[str], net_volume: float) -> bool:
+    """Whether a market order only makes a netting position smaller."""
+    size = coerce_finite_float(volume)
     return bool(
-        _account_uses_netting(account_info)
-        and net_side is not None
-        and net_volume > 0
-        and side == {"BUY": "SELL", "SELL": "BUY"}.get(net_side)
+        _account_uses_netting(account_info) and net_side is not None and size is not None
+        and side == {"BUY": "SELL", "SELL": "BUY"}[net_side] and size <= net_volume + 1e-9
     )
+
+
+def waiting_volume(orders: Optional[List[Any]], *, symbol: str, side: Optional[str]) -> float:
+    """Lots of the pending orders on one side of a symbol."""
+    return round(math.fsum(
+        _pending_order_volume(order) or 0.0 for order in orders or ()
+        if getattr(order, "symbol", None) == symbol and _resolve_pending_order_side(order) == side
+    ), 8)
 
 
 def _projected_exposure_lots(
@@ -965,42 +978,52 @@ def _projected_exposure_lots(
     side: Optional[str],
     volume: Optional[float],
     account_info: Any = None,
+    pending: bool = False,
 ) -> float:
-    """Project gross exposure after applying a candidate order.
+    """Lots of all positions and orders together with a new order.
 
-    Opposite-side volume up to the current net size reduces exposure; any
-    residual that would flip direction is counted as new exposure.
+    On a netting account, a market order against a position closes it first. A pending one can also be filled after the
+    position is gone, so the larger of the two counts.
     """
-    existing = _sum_existing_exposure_lots(
-        existing_positions,
-        existing_pending_orders,
-    )
-    try:
-        new_volume = abs(float(volume or 0.0))
-    except (TypeError, ValueError):
-        new_volume = 0.0
-    if new_volume <= 0 or not math.isfinite(new_volume):
-        return existing
-    if not _account_uses_netting(account_info):
-        return existing + new_volume
+    existing = _sum_existing_exposure_lots(existing_positions, existing_pending_orders)
+    size = abs(coerce_finite_float(volume) or 0.0)
+    net_side, net_volume = _resolve_existing_symbol_net(symbol=symbol, existing_positions=existing_positions)
+    if not _account_uses_netting(account_info) or net_side is None or side in (None, net_side):
+        return existing + size
+    return existing - net_volume + (max(net_volume, size) if pending else abs(net_volume - size))
 
-    normalized_side = _infer_side_from_order_type(side)
-    if normalized_side is None:
-        return existing + new_volume
 
-    net_side, net_volume = _resolve_existing_symbol_net(
-        symbol=symbol, existing_positions=existing_positions
+def _position_risk_currency(
+    position: Any, *, symbol_info_resolver: Callable[[str], Any], gateway: Any = None, stop_loss: Optional[float] = None,
+) -> tuple[Optional[float], Optional[str]]:
+    """What a position can lose from its present price to its stop, or to another ``stop_loss``. Else why that is unknown."""
+    symbol = str(getattr(position, "symbol", None) or "")
+    if not symbol:
+        return None, "position symbol missing"
+    side = validation._resolve_position_side(position)
+    if side is None:
+        return None, f"{symbol}: unable to determine position side"
+    volume = _safe_float_attr(position, "volume")
+    mark_price = _safe_float_attr(position, "price_current")
+    own_stop = _safe_float_attr(position, "sl")
+    if volume is None or mark_price is None or mark_price <= 0:
+        return None, f"{symbol}: position metadata is incomplete"
+    if stop_loss is None and (own_stop is None or math.isclose(own_stop, 0.0, abs_tol=1e-12)):
+        return None, f"{symbol}: existing position risk cannot be quantified without a stop-loss."
+    symbol_info = symbol_info_resolver(symbol)
+    if symbol_info is None:
+        return None, f"{symbol}: symbol metadata unavailable"
+    risk_currency, risk_error = _estimate_order_risk_currency(
+        symbol_info=symbol_info,
+        volume=abs(volume),
+        entry_price=mark_price,
+        stop_loss=own_stop if stop_loss is None else stop_loss,
+        side=side,
+        wrong_side_policy="overrun" if stop_loss is None else "secured",
+        gateway=gateway,
+        opened=_safe_float_attr(position, "price_open"),
     )
-    opposite = {"BUY": "SELL", "SELL": "BUY"}
-    if net_side is None or net_volume <= 0:
-        return existing + new_volume
-    if normalized_side == net_side:
-        return existing + new_volume
-    if normalized_side == opposite.get(net_side):
-        reduce_by = min(new_volume, net_volume)
-        flip_by = max(0.0, new_volume - net_volume)
-        return max(0.0, existing - reduce_by + flip_by)
-    return existing + new_volume
+    return risk_currency, None if risk_error is None else f"{symbol}: unable to quantify risk ({risk_error})."
 
 
 def _total_portfolio_risk_currency(
@@ -1017,44 +1040,11 @@ def _total_portfolio_risk_currency(
     if symbol_info_resolver is None:
         return None, ["symbol metadata resolver unavailable"]
 
-    for position in list(existing_positions):
-        symbol = str(getattr(position, "symbol", None) or "")
-        if not symbol:
-            issues.append("position symbol missing")
-            continue
-        side = validation._resolve_position_side(position)
-        if side is None:
-            issues.append(f"{symbol}: unable to determine position side")
-            continue
-        volume = _safe_float_attr(position, "volume")
-        mark_price = _safe_float_attr(position, "price_current")
-        stop_loss = _safe_float_attr(position, "sl")
-        if volume is None or mark_price is None or mark_price <= 0:
-            issues.append(f"{symbol}: position metadata is incomplete")
-            continue
-        if stop_loss is None or math.isclose(stop_loss, 0.0, abs_tol=1e-12):
-            issues.append(
-                f"{symbol}: existing position risk cannot be quantified without a stop-loss."
-            )
-            continue
-        symbol_info = symbol_info_resolver(symbol)
-        if symbol_info is None:
-            issues.append(f"{symbol}: symbol metadata unavailable")
-            continue
-        risk_currency, risk_error = _estimate_order_risk_currency(
-            symbol_info=symbol_info,
-            volume=abs(volume),
-            entry_price=mark_price,
-            stop_loss=stop_loss,
-            side=side,
-            wrong_side_policy="overrun",
-            gateway=gateway,
-            opened=_safe_float_attr(position, "price_open"),
-        )
-        if risk_currency is None:
-            issues.append(f"{symbol}: unable to quantify risk ({risk_error}).")
-            continue
-        total += risk_currency
+    for position in list(existing_positions or []):
+        risk_currency, issue = _position_risk_currency(position, symbol_info_resolver=symbol_info_resolver, gateway=gateway)
+        if issue:
+            issues.append(issue)
+        total += risk_currency or 0.0
 
     for order in list(existing_pending_orders or []):
         symbol = str(getattr(order, "symbol", None) or "")
@@ -1101,50 +1091,6 @@ def _total_portfolio_risk_currency(
     return total, issues
 
 
-def _released_position_risk_currency(
-    *,
-    existing_positions: Optional[List[Any]],
-    symbol_info: Any,
-    symbol: str,
-    net_side: Optional[str],
-    reduce_volume: float,
-    gateway: Any = None,
-) -> float:
-    """Return the quantified risk released by reducing an existing net position."""
-    released = 0.0
-    for position in list(existing_positions or []):
-        if getattr(position, "symbol", None) != symbol:
-            continue
-        pos_side = validation._resolve_position_side(position)
-        if pos_side != net_side:
-            continue
-        pos_volume = _safe_float_attr(position, "volume")
-        pos_mark = _safe_float_attr(position, "price_current")
-        pos_sl = _safe_float_attr(position, "sl")
-        if pos_volume is None or pos_mark is None or pos_mark <= 0 or pos_sl is None:
-            continue
-        if math.isclose(pos_sl, 0.0, abs_tol=1e-12):
-            continue
-        pos_risk, _err = _estimate_order_risk_currency(
-            symbol_info=symbol_info,
-            volume=abs(pos_volume),
-            entry_price=pos_mark,
-            stop_loss=pos_sl,
-            side=pos_side,
-            wrong_side_policy="overrun",
-            gateway=gateway,
-            opened=_safe_float_attr(position, "price_open"),
-        )
-        if pos_risk is None or pos_volume <= 0:
-            continue
-        share = min(1.0, reduce_volume / abs(pos_volume)) if pos_volume else 0.0
-        released += float(pos_risk) * share
-        reduce_volume -= abs(pos_volume) * share
-        if reduce_volume <= 1e-12:
-            break
-    return released
-
-
 def _evaluate_wallet_risk_limits(
     limits: Optional[WalletRiskLimits],
     *,
@@ -1158,6 +1104,7 @@ def _evaluate_wallet_risk_limits(
     entry_price: Optional[float],
     stop_loss: Optional[float],
     side: Optional[str],
+    pending: bool = False,
     gateway: Any = None,
 ) -> Optional[Dict[str, Any]]:
     if not _wallet_limits_active(limits):
@@ -1221,49 +1168,22 @@ def _evaluate_wallet_risk_limits(
             context={"symbol": symbol},
         )
 
-    # Project portfolio risk after a reduce/flip rather than always adding.
-    net_side, net_volume = _resolve_existing_symbol_net(
-        symbol=symbol, existing_positions=existing_positions
-    )
-    order_volume = float(volume)
-    if _candidate_reduces_existing_net(
-        account_info,
-        side=normalized_side,
-        net_side=net_side,
-        net_volume=net_volume,
-    ):
-        reduce_volume = min(order_volume, net_volume)
-        flip_volume = max(0.0, order_volume - net_volume)
-        # Risk released proportional to volume closed on the existing book.
-        released = _released_position_risk_currency(
-            existing_positions=existing_positions,
-            symbol_info=symbol_info,
-            symbol=symbol,
-            net_side=net_side,
-            reduce_volume=reduce_volume,
-            gateway=gateway,
-        )
-        flip_risk = 0.0
-        if flip_volume > 1e-12:
-            flip_risk_val, flip_err = _estimate_order_risk_currency(
-                symbol_info=symbol_info,
-                volume=flip_volume,
-                entry_price=float(entry_price),
-                stop_loss=float(stop_loss),
-                side=normalized_side,
-                gateway=gateway,
-            )
-            if flip_risk_val is None:
-                return _build_guardrail_block(
-                    [f"Unable to quantify flip residual risk ({flip_err})."],
-                    rule="wallet_risk",
-                    context={"symbol": symbol},
-                )
-            flip_risk = float(flip_risk_val)
-        total_after = max(0.0, float(existing_total_risk) - released + flip_risk)
-        candidate_risk = flip_risk  # residual risk introduced by this order
-    else:
-        total_after = float(existing_total_risk) + float(candidate_risk)
+    total_after = float(existing_total_risk) + float(candidate_risk)
+    held = next((row for row in existing_positions or () if getattr(row, "symbol", None) == symbol), None)
+    if held is not None and _account_uses_netting(account_info):
+        held_risk = _position_risk_currency(held, symbol_info_resolver=symbol_info_resolver, gateway=gateway)[0] or 0.0
+        adds = validation._resolve_position_side(held) == normalized_side
+        if pending:
+            # Once it is filled, its stop counts for the whole position. It can also open a new one, if the position is
+            # gone by then. As long as it waits, the risk of the position stays.
+            moved = _position_risk_currency(
+                held, symbol_info_resolver=symbol_info_resolver, gateway=gateway, stop_loss=float(stop_loss),
+            )[0] if adds else 0.0
+            total_after += max(held_risk, float(candidate_risk) + float(moved or 0.0)) - held_risk - float(candidate_risk)
+        elif not adds:
+            # A market order that is larger than the position closes it, and opens one with the rest.
+            candidate_risk *= 1.0 - min(1.0, (_safe_float_attr(held, "volume") or 0.0) / float(volume))
+            total_after = float(existing_total_risk) - held_risk + candidate_risk
     thresholds = (
         (
             "equity",
@@ -1327,11 +1247,14 @@ def evaluate_trade_guardrails(
     enforce_safety_policy: bool = True,
     enforce_account_risk: bool = True,
     enforce_wallet_risk: bool = True,
+    pending: bool = False,
     margin_level_after: Optional[float] = None,
     gateway: Any = None,
 ) -> Optional[Dict[str, Any]]:
     """Evaluate configured guardrails against an order request.
 
+    A market order that only reduces a netting position passes all limits on the risk of the account, however far that is
+    beyond them. A ``pending`` order never counts as a reduction, because the position can be gone when it is filled.
     ``margin_level_after`` is the level with the order; leave it out for a position, whose margin is in use already.
     With a ``gateway``, wallet risk is priced by MT5 instead of by tick values.
     """
@@ -1362,6 +1285,9 @@ def evaluate_trade_guardrails(
         symbol=symbol,
         existing_positions=existing_positions,
     )
+    reduces = not pending and _only_reduces(
+        account_info, side=normalized_side, volume=volume, net_side=existing_side, net_volume=existing_net_volume,
+    )
     if enforce_safety_policy:
         if (
             config.safety_policy is not None
@@ -1388,6 +1314,10 @@ def evaluate_trade_guardrails(
             side=normalized_side,
             existing_side=existing_side,
             existing_net_volume=existing_net_volume,
+            waiting_volume=waiting_volume(
+                existing_pending_orders, symbol=symbol, side=normalized_side,
+            ) if pending else 0.0,
+            reduces=reduces,
         )
         if safety_result is not None:
             return _build_guardrail_block(
@@ -1395,6 +1325,9 @@ def evaluate_trade_guardrails(
                 rule="safety_policy",
                 context={"symbol": symbol, "side": normalized_side},
             )
+
+    if reduces:
+        return None
 
     if enforce_account_risk:
         projected_total = _projected_exposure_lots(
@@ -1404,6 +1337,7 @@ def evaluate_trade_guardrails(
             side=normalized_side,
             volume=volume,
             account_info=account_info,
+            pending=pending,
         )
         account_result = _evaluate_account_risk_gate(
             config.account_risk_limits,
@@ -1439,6 +1373,7 @@ def evaluate_trade_guardrails(
             entry_price=entry_price,
             stop_loss=stop_loss,
             side=normalized_side,
+            pending=pending,
             gateway=gateway,
         )
         if wallet_result is not None:
@@ -1461,6 +1396,7 @@ def preview_trade_guardrails(
     existing_pending_orders: Optional[List[Any]] = None,
     symbol_info: Any = None,
     symbol_info_resolver: Optional[Callable[[str], Any]] = None,
+    pending: bool = False,
     margin_level_after: Optional[float] = None,
     gateway: Any = None,
 ) -> Dict[str, Any]:
@@ -1515,6 +1451,7 @@ def preview_trade_guardrails(
         symbol_info_resolver=symbol_info_resolver,
         enforce_account_risk=True,
         enforce_wallet_risk=wallet_risk_ready,
+        pending=pending,
         margin_level_after=margin_level_after,
         gateway=gateway,
     )
