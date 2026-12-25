@@ -42,6 +42,11 @@ class TrainingSpec:
     params_hash: str
 
     @property
+    def season(self) -> int:
+        """The season that the method looks for. If the hours were taken out of the series, there is none left."""
+        return 1 if self.context["without_hours"] else self.seasonality
+
+    @property
     def model_id(self) -> str:
         from .model_store import ModelStore
 
@@ -71,6 +76,7 @@ def training_context(
     denoise: Any = None,
     features: Any = None,
     target_spec: Any = None,
+    without_hours: bool = False,
     dimred_method: Optional[str] = None,
     dimred_params: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
@@ -85,6 +91,8 @@ def training_context(
         "denoise": json_safe(denoise),
         "features": json_safe(features or {}),
         "target_spec": json_safe(target_spec),
+        # A model of values without their hour cannot go on with others, see daily_pattern.py.
+        "without_hours": without_hours,
         "dimred": {"method": str(dimred_method), "params": json_safe(dimred_params or {})} if dimred_method else None,
         "exog_columns": int(exog.shape[1]) if exog is not None and exog.ndim > 1 else 0,
         "training_window_mode": window["mode"],

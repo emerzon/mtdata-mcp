@@ -122,8 +122,8 @@ def slots_ahead(slots: np.ndarray, times: Any, horizon: int, seconds: int) -> Op
     return coming
 
 
-def slot_profile(sizes: np.ndarray, slots: np.ndarray) -> np.ndarray:
-    """Typical move in each slot relative to the average move."""
+def slot_profile(sizes: np.ndarray, slots: np.ndarray, *, prior: float = _PRIOR_BARS) -> np.ndarray:
+    """Typical move in each slot relative to the average move. ``prior`` bars' worth of the average is mixed into each."""
     average = float(np.mean(sizes))
     if not average > 0:
         return np.ones(_KINDS * _HOURS)
@@ -131,10 +131,10 @@ def slot_profile(sizes: np.ndarray, slots: np.ndarray) -> np.ndarray:
     counts = np.bincount(slots, minlength=_KINDS * _HOURS).reshape(_KINDS, _HOURS)
     any_pause = (totals[1:4].sum(axis=0) + 1) / (counts[1:4].sum(axis=0) + 1)
     after_pause = (totals[1:4] + _PRIOR_PAUSES * any_pause) / (counts[1:4] + _PRIOR_PAUSES)
-    usual = (totals[0] + totals[4] + _PRIOR_BARS) / (counts[0] + counts[4] + _PRIOR_BARS)
+    usual = (totals[0] + totals[4] + prior) / (counts[0] + counts[4] + prior)
     # Crypto moves less on weekends. That is one factor, because hours of their own would rest on few bars: on past
     # prices they made volatility forecasts 5 to 9% worse on M5, and no better on H1.
-    week, weekend = ((totals[kind].sum() + _PRIOR_BARS) / (counts[kind] @ usual + _PRIOR_BARS) for kind in (0, 4))
+    week, weekend = ((totals[kind].sum() + prior) / (counts[kind] @ usual + prior) for kind in (0, 4))
     return np.concatenate((week * usual, after_pause.ravel(), weekend * usual))
 
 

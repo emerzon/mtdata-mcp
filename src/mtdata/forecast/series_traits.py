@@ -19,8 +19,8 @@ def wanders(values: np.ndarray) -> bool:
     return len(values) > 1 and bool(np.mean(np.abs(np.diff(values))) < np.mean(np.abs(values - np.mean(values))))
 
 
-def _bars_until_same_time(observed_times: Any) -> int:
-    """After how many bars the same time of day usually comes again, or 0 if it never does.
+def _bars_until_same_time(observed_times: Any, *, weekday: bool) -> int:
+    """After how many bars the same time of day, or the same weekday, usually comes again. 0 if it never does.
 
     Counting the bars of every date would be misled by the first and the last day,
     which a history usually cuts off.
@@ -29,7 +29,7 @@ def _bars_until_same_time(observed_times: Any) -> int:
     unit = "s" if pd.api.types.is_numeric_dtype(observed) else None
     times = pd.Series(pd.to_datetime(observed, unit=unit, utc=True, errors="coerce")).dropna()
     positions = pd.Series(np.arange(len(times)), index=times.index)
-    waits = positions.groupby(times.dt.time).diff().dropna()
+    waits = positions.groupby(times.dt.weekday if weekday else times.dt.time).diff().dropna()
     bars = int(waits.median()) if len(waits) else 0
     return bars if bars > 1 else 0
 
@@ -37,10 +37,11 @@ def _bars_until_same_time(observed_times: Any) -> int:
 def default_seasonality(timeframe: str, observed_times: Any = None) -> int:
     """Bars of a day, of a week of daily bars, or of a year of longer ones. 0 if unknown."""
     seconds = TIMEFRAME_SECONDS.get(timeframe) or 0
-    if 0 < seconds < 86400:
-        season = _bars_until_same_time(observed_times) if observed_times is not None else 0
-        return season or round(86400 / seconds)
-    return {"D1": 5, "W1": 52, "MN1": 12}.get(timeframe, 0)
+    if 0 < seconds <= 86400:
+        # Markets have five daily bars a week, and crypto has seven.
+        season = 0 if observed_times is None else _bars_until_same_time(observed_times, weekday=timeframe == "D1")
+        return season or (5 if timeframe == "D1" else round(86400 / seconds))
+    return {"W1": 52, "MN1": 12}.get(timeframe, 0)
 
 
 def _repeats(values: np.ndarray, period: int) -> bool:

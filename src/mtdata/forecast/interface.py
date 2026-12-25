@@ -269,6 +269,8 @@ class ForecastCallContext:
     target_info: Optional[Dict[str, Any]] = None
     # The history that the request asks for, see training.training_window.
     window: Dict[str, Any] = field(default_factory=dict)
+    # When the bars to forecast open.
+    coming: Any = None
     features: Optional[Dict[str, Any]] = None
     feature_info: Optional[Dict[str, Any]] = None
 

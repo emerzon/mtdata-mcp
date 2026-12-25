@@ -10,6 +10,7 @@ import pandas as pd
 
 from ...utils.coercion import UNPARSED_BOOL, parse_bool_like
 from ..common import _normalize_weights
+from ..daily_pattern import LearnedSeries, learned_series
 from ..forecast_registry import ForecastRegistry, license_notes
 from ..forecast_validation import (
     ensemble_cv_window,
@@ -31,20 +32,23 @@ def _member_forecast(
     name: str, series: pd.Series, horizon: int, seasonality: int, params: Dict[str, Any],
     settings: Dict[str, Any], context: Optional[ForecastCallContext],
 ) -> np.ndarray:
-    """The forecast of one method. If the request names no history, it is the one that the method has alone."""
+    """The forecast that a method makes alone, also with the history that it uses alone if the request names none."""
     member, params, settings = ForecastRegistry.get(name), dict(params), dict(settings)
-    seasonality = _member_season(params, seasonality)
+    learned = LearnedSeries(series, _member_season(params, seasonality))
     try:
         if context is not None:
             if not {"lookback", "start"} & set(context.window):
                 series = series.iloc[-default_training_bars(name, horizon, context.timeframe, params):]
+            history = context.history_df.loc[series.index]
+            learned = learned_series(
+                series, history["time"], context.coming, method=name, params=params, seasonality=learned.seasonality,
+                timeframe=context.timeframe, target=context.target_info,
+            )
             params, settings = member.prepare_forecast_call(params, settings, replace(
-                context, method=name, seasonality=seasonality, target_series=series,
-                history_df=context.history_df.loc[series.index],
+                context, method=name, seasonality=learned.seasonality, target_series=learned.values, history_df=history,
             ))
-        path = finite_forecast_array(
-            member.forecast(series, horizon, seasonality, params, **settings).forecast, (horizon,),
-        )
+        result = member.forecast(learned.values, horizon, learned.seasonality, params, **settings)
+        path = finite_forecast_array(learned.restore(result).forecast, (horizon,))
     except Exception as exc:
         raise ValueError(f"Ensemble method {name} failed: {exc}") from exc
     if path is None:
@@ -140,9 +144,11 @@ class EnsembleMethod(ForecastMethod):
         found: Dict[str, Any] = {}
 
         def members_forecast(unseen: int = 0) -> np.ndarray:
-            history = series.iloc[:len(series) - unseen]
+            history, known = series.iloc[:len(series) - unseen], context
+            if context is not None and unseen:
+                known = replace(context, coming=context.history_df["time"].iloc[-unseen:][:horizon])
             return np.array([
-                _member_forecast(name, history, horizon, seasonality, own, settings, context)
+                _member_forecast(name, history, horizon, seasonality, own, settings, known)
                 for name, own in member_params.items()
             ])
 

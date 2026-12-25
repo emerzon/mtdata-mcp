@@ -175,7 +175,7 @@ def _run_worker(spec: TrainingSpec, task_id: str, store_root: str, outbox: Any, 
         method = ForecastRegistry.get(spec.method)
         outbox.send({"stage": "fitting"})
         trained = method.train(
-            spec.series, spec.horizon, spec.seasonality, dict(spec.params),
+            spec.series, spec.horizon, spec.season, dict(spec.params),
             exog=spec.exog, timeframe=spec.timeframe, quantity=spec.quantity,
         )
         model = store_model(ModelStore(root=store_root), spec, trained, source_task_id=task_id)

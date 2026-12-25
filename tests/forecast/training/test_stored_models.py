@@ -4,6 +4,7 @@ import os
 import time
 from unittest.mock import Mock
 
+import numpy as np
 import pandas as pd
 import pytest
 from filelock import Timeout
@@ -122,6 +123,22 @@ def test_live_model_is_outdated_after_one_season(forecast, market, lookback):
     market.next_bar(7)
     answer = forecast("made_up_live", lookback=lookback, params={"seasonality": 6}, model_cache="require_existing")
     assert "more than 6 new bars are too many" in answer["error"]
+
+
+def test_model_of_a_volume_goes_on_by_the_hour(forecast, market):
+    settings = {"method": "made_up_live", "target_spec": {"column": "tick_volume"}, "horizon": 24}
+    busy = (market.bars["time"] // HOUR % 24).between(13, 16)
+    market.bars["tick_volume"] = 100.0 + 900.0 * busy
+    first = forecast(**settings)
+    market.next_bar(6)
+    later = forecast(**settings)
+    assert later["model_info"]["model_id"] == first["model_info"]["model_id"]
+    assert later["model_info"]["model_staleness_bars"] == 6
+    values = [row["value"] for row in later["forecast"]]
+    np.testing.assert_allclose(values, 100.0 + 900.0 * busy[market.closed:market.closed + 24], rtol=0.4)
+    # It learned what is usual for an hour, so it knows nothing about a volume without busy hours.
+    market.bars["tick_volume"] = 100.0 + market.bars.index % 7
+    assert "There is no stored model" in forecast(**settings, model_cache="require_existing")["error"]
 
 
 def test_model_that_knows_later_bars_is_refused(forecast, market):

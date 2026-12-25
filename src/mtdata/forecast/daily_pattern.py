@@ -1,0 +1,116 @@
+"""Volume and other sizes without their hour.
+
+Busy and quiet hours come back every day. So what is usual at each hour is taken out of volume, true ranges and the like
+before a method learns from them, and put back into its forecast. Counting the bars of a day does not find the hours
+again, because bars are missing at night, on weekends and in quiet markets. In past data of indices, stocks and crypto,
+only 14 to 56% of the bars had the hour that such a count assumes.
+
+On 783 new points of 15 markets from M5 to D1, 12 bars ahead, theta made 7 to 16% smaller errors on volume than with a
+counted pattern, and 2 to 12% on true ranges.
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from typing import Any, Dict, NamedTuple, Optional, Tuple
+
+import numpy as np
+import pandas as pd
+
+from ..shared.constants import TIMEFRAME_SECONDS
+from ..utils.time_of_day import bar_slots, broker_clock, full_week, slot_profile
+from .forecast_registry import PRETRAINED_METHODS
+from .interface import ForecastResult
+from .lookback import asked_season
+
+_DAY = 86_400
+_FEWEST_DAYS = 3
+# The hours have to make the squared errors smaller by at least this share.
+_LEAST_GAIN = 0.02
+# Bars' worth of the average mixed into each hour. Volatility, which is noisier, has 10. With 3, the errors of theta on
+# volume were 4% smaller on H1 and 3% on M15, and the same on true ranges.
+_PRIOR_BARS = 3
+# Whatever is zero more often has no usual size, like the spread of many currencies.
+_MOST_ZEROS = 0.05
+
+
+class LearnedSeries(NamedTuple):
+    """What a method learns from. If its hours were taken out, ``ahead`` has the usual sizes of the coming bars."""
+
+    values: pd.Series
+    seasonality: int
+    ahead: Optional[np.ndarray] = None
+    pattern: str = "time_of_day"
+
+    def restore(self, result: ForecastResult) -> ForecastResult:
+        """Put the usual sizes back into the forecast."""
+        if self.ahead is None:
+            return result
+        bounds = None if result.ci_values is None else np.asarray(result.ci_values) * self.ahead
+        used = {**(result.params_used or {}), self.pattern: True}
+        return replace(result, forecast=np.asarray(result.forecast) * self.ahead, ci_values=bounds, params_used=used)
+
+
+def learned_series(
+    series: pd.Series, times: Any, coming: Any, *,
+    method: str, params: Dict[str, Any], seasonality: int, timeframe: str, target: Optional[Dict[str, Any]],
+) -> LearnedSeries:
+    """Take the usual size of each hour out of a target, if it is a size and shows such a pattern.
+
+    ``coming`` says when the bars to forecast open. Prices, returns and other changes stay as they are, and so does
+    everything if the request or its method insists on a season, or asks for none. Pretrained models see more bars and
+    find patterns themselves: on 67 points, TimesFM 2.5 did not clearly gain. An ensemble asks for each of its methods.
+    """
+    unchanged = LearnedSeries(series, seasonality)
+    if target is None or target["mode"] != "custom" or target["transform"] != "none" or target["quantity"] == "price":
+        return unchanged
+    if method in ("ensemble", *PRETRAINED_METHODS) or asked_season(method, params, seasonality) is not None:
+        return unchanged
+    seconds = TIMEFRAME_SECONDS[timeframe]
+    usual = usual_by_hour(
+        series.to_numpy(dtype=float), np.asarray(times, dtype=float), np.asarray(coming, dtype=float),
+        season=seasonality, seconds=seconds,
+    )
+    if usual is None:
+        return unchanged
+    return LearnedSeries(series / usual[0], 1, usual[1], "weekday" if seconds == _DAY else "time_of_day")
+
+
+def usual_by_hour(
+    values: np.ndarray, times: np.ndarray, coming: np.ndarray, *, season: int, seconds: int,
+) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+    """How large each past and each coming value usually is at its hour. 1 is the average of a day.
+
+    On daily bars, weekdays take the place of hours. ``season`` is the number of bars in a day, or in a week of daily
+    ones. The result is None if the hour says too little: the average of that hour on the other days has to come at
+    least 2% closer to a value than the average of all hours.
+    """
+    if seconds > _DAY or season < 2 or len(values) < _FEWEST_DAYS * season:
+        return None
+    if values.min() < 0 or np.mean(values == 0) > _MOST_ZEROS:
+        return None
+    # Relative to the day around it, a value says the same about its hour in calm and in busy weeks.
+    around = pd.Series(values).rolling(season, center=True, min_periods=1).mean().to_numpy()
+    shares = np.divide(values, around, out=np.ones(len(values)), where=around > 0)
+    days = (broker_clock(times) // _DAY).astype(int)
+    slots = (days + 3) % 7 if seconds == _DAY else bar_slots(np.append(times[0] - seconds, times[:-1]), times, seconds)
+    average = _average_on_other_days(shares, days, np.zeros_like(days))
+    at_that_hour = _average_on_other_days(shares, days, slots)
+    at_that_hour = np.where(np.isnan(at_that_hour), average, at_that_hour)
+    if not np.sum((shares - at_that_hour) ** 2) < (1 - _LEAST_GAIN) * np.sum((shares - average) ** 2):
+        return None
+    week = full_week(times, coming[0])
+    if week is None:  # less than a week of history
+        ahead = bar_slots(np.append(times[-1], coming[:-1]), coming, seconds)
+    else:
+        ahead = np.resize(slots[week], len(coming))
+    profile = slot_profile(shares, slots, prior=_PRIOR_BARS)
+    return profile[slots], profile[ahead]
+
+
+def _average_on_other_days(values: np.ndarray, days: np.ndarray, groups: np.ndarray) -> np.ndarray:
+    """For each value, the average of its group on all days but its own. NaN if there is no other day."""
+    same_day = np.unique(np.column_stack((groups, days)), axis=0, return_inverse=True)[1].ravel()
+    count = np.bincount(groups)[groups] - np.bincount(same_day)[same_day]
+    total = np.bincount(groups, values)[groups] - np.bincount(same_day, values)[same_day]
+    return np.divide(total, count, out=np.full(len(values), np.nan), where=count > 0)

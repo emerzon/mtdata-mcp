@@ -120,13 +120,22 @@ them better than it, so [test a method](BACKTESTING.md) before you rely on it.
 
 ## When a method uses a season
 
-A season is a pattern that repeats, such as busy afternoons and quiet nights. Methods that know
-seasons look for a pattern of one day (one week on daily charts, one year on longer ones), and use
-it only if the history shows it. Volume nearly always does, prices nearly never do: with a daily pattern
-that was always on, `theta` made 5% larger errors on prices.
+A season is a pattern that repeats, such as busy afternoons and quiet nights.
+
+**Volume and the size of bars** know the hour with every method. What is usual at each hour is taken out
+of the history first, and put back into the forecast. So the forecast rises towards the busy hours, also
+in markets with pauses and short days. Daily charts use the weekday instead. `--detail standard` shows
+this as `time_of_day: true` or `weekday: true` in `params_used`. It happens only if the history shows that
+the hours differ, and not for values that are often zero, such as the spread of many currencies.
+[Foundation models](#foundation-models-pretrained) find the pattern themselves, and `seasonal_naive`
+repeats the last day as it was.
+
+**Prices** nearly never repeat a pattern: with one that was always on, `theta` made 5% larger errors. So
+methods that know seasons look for a pattern of one day (one week on daily charts, one year on longer
+ones), and use it only if the history shows it.
 
 Give a season yourself with `seasonality` (or `season_length` for StatsForecast), counted in bars:
-24 is one day on H1. Then it is used in any case.
+24 is one day on H1, and 0 or 1 is none. The method then counts bars and does not look at the hours.
 
 ---
 

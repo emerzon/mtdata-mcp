@@ -69,6 +69,17 @@ def test_a_custom_target_ignores_the_unfinished_bar(market):
     assert answer["forecast_from"]["anchor"] == "last_completed_bar_close"
 
 
+@pytest.mark.parametrize("target", [{}, {"target_spec": {"column": "tick_volume"}}])
+def test_after_a_pause_the_first_row_is_the_bar_that_runs(monkeypatch, target):
+    Market("2026-12-22 23:20").install(monkeypatch, server_tz="America/New_York+7").load("US500", "H1", 60)
+    answer = _ask(symbol="US500", method="naive", **target)
+    # The index rests from 22 to 23 o'clock. Forecasts of its volume had a row for that hour.
+    assert answer["last_observation_time"] == "2026-12-22T22:00Z"
+    assert [(row["time"], row["bar_state"]) for row in answer["forecast"][:2]] == [
+        ("2026-12-22T23:00Z", "forming"), ("2026-12-23T00:00Z", "future"),
+    ]
+
+
 def test_a_slow_forecast_says_when_its_price_was_read(market, monkeypatch):
     prices, repeat = market(0.0004), NaiveMethod.forecast
 

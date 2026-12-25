@@ -362,12 +362,10 @@ def test_prepare_feature_context_reports_a_failure(monkeypatch, caplog):
         indicator_columns=[],
         exog_used=None,
         exog_future=None,
-        tf_secs=3600,
-        horizon=2,
+        coming=[1_700_136_000.0, 1_700_139_600.0],
         target_series=_df(10)["close"],
         dimred_method=None,
         dimred_params=None,
-        symbol="EURUSD",
     )
 
     assert X is None
@@ -390,12 +388,10 @@ def test_prepare_feature_context_fail_closes_unknown_feature_column(monkeypatch,
         indicator_columns=[],
         exog_used=None,
         exog_future=None,
-        tf_secs=3600,
-        horizon=2,
+        coming=[1_700_136_000.0, 1_700_139_600.0],
         target_series=_df(10)["close"],
         dimred_method=None,
         dimred_params=None,
-        symbol="EURUSD",
     )
 
     assert X is None

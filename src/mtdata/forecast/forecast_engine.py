@@ -81,6 +81,7 @@ from .common import (
 from .common import (
     fetch_history as _fetch_history,
 )
+from .daily_pattern import learned_series
 from .exceptions import StoredModelError, UnknownFeatureColumnError
 from .forecast_validation import (
     attach_denoise_causality_disclosure,
@@ -528,30 +529,22 @@ def _prepare_feature_context(
     indicator_columns: List[str],
     exog_used: Optional[np.ndarray],
     exog_future: Optional[np.ndarray],
-    tf_secs: int,
-    horizon: int,
+    coming: List[float],
     target_series: pd.Series,
     dimred_method: Optional[str],
     dimred_params: Optional[Dict[str, Any]],
-    timeframe: str = "",
-    symbol: Optional[str] = None,
-    running_bar: Optional[RunningBar] = None,
 ) -> Tuple[Optional[np.ndarray], Optional[np.ndarray], Dict[str, Any]]:
-    """Prepare training and future exogenous features if requested."""
+    """Prepare features of the past bars and of the ``coming`` ones, if requested."""
     X = exog_used
     future_exog = exog_future
     feat_info: Dict[str, Any] = {}
     if X is None and features:
-        future_times = _coming_bars(
-            symbol, timeframe, int(tf_secs), int(horizon),
-            last_epoch=float(df['time'].iloc[-1]), times=df.get("time"), running_bar=running_bar,
-        )
         try:
             X, built_future_exog, feat_info = _forecast_preprocessing.prepare_features(
                 df,
                 features,
-                future_times,
-                horizon,
+                coming,
+                len(coming),
                 training_index=target_series.index,
                 dimred_method=dimred_method,
                 dimred_params=dimred_params,
@@ -648,25 +641,29 @@ def build_training_spec(
     )
     if len(target_series) < 3:
         raise ValueError(f"Not enough valid data points in column '{base_col}'")
+    coming = _coming_bars(
+        symbol, timeframe, int(tf_secs), horizon, last_epoch=float(df["time"].iloc[-1]), times=df["time"], running_bar=None,
+    )
     X, _, feature_info = _prepare_feature_context(
         df=df,
         features=features,
         indicator_columns=indicator_columns,
         exog_used=exog_used,
         exog_future=exog_future,
-        tf_secs=int(tf_secs),
-        horizon=int(horizon),
+        coming=coming,
         target_series=target_series,
-        timeframe=timeframe,
         dimred_method=dimred_method,
         dimred_params=dimred_params,
-        symbol=symbol,
     )
     if features and feature_info.get("error"):
         raise ValueError(
             "Requested features could not be prepared: "
             f"{feature_info['error']}"
         )
+    learned = learned_series(
+        target_series, df["time"].loc[target_series.index], coming, method=method_l, params=p,
+        seasonality=seasonality, timeframe=timeframe, target=target_info,
+    )
     return training_spec(
         ForecastRegistry.get(method_l),
         method=method_l,
@@ -676,7 +673,7 @@ def build_training_spec(
         seasonality=int(seasonality),
         params=p,
         quantity=quantity_l,
-        series=target_series,
+        series=learned.values,
         series_quantity=series_quantity(target_info),
         exog=X,
         window=training_window(lookback, as_of, start, end),
@@ -686,6 +683,7 @@ def build_training_spec(
         denoise=denoise_used,
         features=features,
         target_spec=target_spec,
+        without_hours=learned.ahead is not None,
         dimred_method=dimred_method,
         dimred_params=dimred_params,
     )
@@ -962,6 +960,7 @@ def _run_registered_forecast_method(
     window: Optional[Dict[str, Any]] = None,
     quantity_l: str,
     target_info: Optional[Dict[str, Any]] = None,
+    coming: Any = None,
     symbol: str,
     timeframe: TimeframeLiteral,
     base_col: str,
@@ -978,7 +977,10 @@ def _run_registered_forecast_method(
     model_cache: ModelCacheLiteral = "use_existing",
     complete: Callable[..., Dict[str, Any]] = dict,
 ) -> Tuple[np.ndarray, Optional[np.ndarray], Dict[str, Any]]:
-    """Forecast with a method. In the background, ``complete`` turns the forecast into the answer of the job."""
+    """Forecast with a method. In the background, ``complete`` turns the forecast into the answer of the job.
+
+    ``coming`` says when the bars to forecast open.
+    """
     forecaster = ForecastRegistry.get(method_l)
     method_params = dict(params)
     declared_params = getattr(forecaster, "PARAMS", ())
@@ -1009,6 +1011,10 @@ def _run_registered_forecast_method(
         )
 
     quantity = series_quantity(target_info or {"mode": quantity_l})
+    learned = learned_series(
+        target_series, df["time"].loc[target_series.index], coming, method=method_l, params=method_params,
+        seasonality=seasonality, timeframe=timeframe, target=target_info,
+    )
     call_kwargs: Dict[str, Any] = {
         'ci_alpha': ci_alpha,
         'as_of': as_of,
@@ -1023,17 +1029,18 @@ def _run_registered_forecast_method(
         timeframe=str(timeframe),
         quantity=quantity,
         horizon=int(horizon),
-        seasonality=int(seasonality),
+        seasonality=learned.seasonality,
         base_col=str(base_col),
         ci_alpha=ci_alpha,
         as_of=as_of,
         denoise_spec_used=denoise_spec_used,
         history_df=df,
-        target_series=target_series,
+        target_series=learned.values,
         exog_used=X,
         future_exog=future_exog,
         target_info=target_info,
         window=window or training_window(as_of=as_of),
+        coming=coming,
         features=dict(features) if isinstance(features, dict) else None,
         feature_info=dict(feature_info) if isinstance(feature_info, dict) else None,
     )
@@ -1056,7 +1063,7 @@ def _run_registered_forecast_method(
             seasonality=seasonality,
             params=method_params,
             quantity=quantity_l,
-            series=target_series,
+            series=learned.values,
             series_quantity=quantity,
             exog=X,
             window=window or training_window(as_of=as_of),
@@ -1066,6 +1073,7 @@ def _run_registered_forecast_method(
             denoise=denoise_spec_used,
             features=features,
             target_spec=target_spec,
+            without_hours=learned.ahead is not None,
             dimred_method=dimred_method,
             dimred_params=dimred_params,
         )
@@ -1073,9 +1081,9 @@ def _run_registered_forecast_method(
         storable = (feature_info or {}).get("dimred_method") != "umap"
 
         def predict(model: Any) -> ForecastResult:
-            return forecaster.predict_with_model(
-                model, target_series, horizon, seasonality, method_params, exog_future=future_exog, **call_kwargs
-            )
+            return learned.restore(forecaster.predict_with_model(
+                model, learned.values, horizon, learned.seasonality, method_params, exog_future=future_exog, **call_kwargs
+            ))
 
         def answer(res: ForecastResult, model: Optional["TrainedModelHandle"] = None, new_bars: Optional[int] = None):
             metadata = {**(res.metadata or {}), "params_used": res.params_used}
@@ -1141,7 +1149,8 @@ def _run_registered_forecast_method(
             raise _AsyncTrainingStarted(_submit_async_training(spec, answer_of_job))
 
         trained = forecaster.train(
-            target_series, horizon, seasonality, spec.params, exog=X, timeframe=str(timeframe), quantity=quantity,
+            learned.values, horizon, learned.seasonality, spec.params,
+            exog=X, timeframe=str(timeframe), quantity=quantity,
         )
         res = predict(forecaster.deserialize_artifact(trained.artifact_bytes))
         res.metadata = {**(trained.metadata or {}), **(res.metadata or {})}
@@ -1156,14 +1165,14 @@ def _run_registered_forecast_method(
                 _warn(res.metadata, f"The model could not be stored: {store_problem(exc)}.")
         return answer(res, stored)
 
-    res = forecaster.forecast(
-        target_series,
+    res = learned.restore(forecaster.forecast(
+        learned.values,
         horizon,
-        seasonality,
+        learned.seasonality,
         method_params,
         exog_future=future_exog,
         **call_kwargs,
-    )
+    ))
     metadata = res.metadata or {}
     metadata['params_used'] = res.params_used
     return res.forecast, res.ci_values, metadata
@@ -1366,7 +1375,8 @@ def _format_forecast_output(
     running_bar: Optional[RunningBar] = None,
 ) -> Dict[str, Any]:
     """Format forecast output with proper structure."""
-    # Generate future time indices
+    custom_target = str((target_info or {}).get("mode") or "") == "custom"
+    starts_now = running_bar is not None and not custom_target
     observed_times = df.get("time")
     session_projection = uses_exchange_intraday_projection(
         symbol,
@@ -1441,8 +1451,8 @@ def _format_forecast_output(
         "last_bar_complete": observation_close_epoch <= current_epoch,
         "timezone": timezone_label,
         "forecast_from": {
-            "time": fmt_time(running_bar.seen) if running_bar else last_observation_time,
-            "anchor": "current_price" if running_bar else "last_completed_bar_close",
+            "time": fmt_time(running_bar.seen) if starts_now else last_observation_time,
+            "anchor": "current_price" if starts_now else "last_completed_bar_close",
         },
         "forecast_start_epoch": forecast_start_epoch,
         "forecast_start_time": forecast_times[0] if forecast_times else None,
@@ -1499,7 +1509,6 @@ def _format_forecast_output(
 
     # Choose which arrays to expose. Custom targets retain their own semantic
     # identity instead of being mislabeled as close prices or returns.
-    custom_target = str((target_info or {}).get("mode") or "") == "custom"
     if custom_target:
         quantity = "custom"
         result.pop("last_price", None)
@@ -1731,8 +1740,14 @@ def forecast_engine(  # noqa: C901
         if len(target_series) < 3:
             return {"error": f"Not enough valid data points in column '{base_col}'"}
         custom_target = target_info.get("mode") == "custom"
-        # Bars that the caller has loaded are from any time, and a custom target has no present value.
-        running_bar = None if custom_target or prefetched_df is not None else df.attrs.get("running_bar")
+        last_epoch = float(df["time"].iloc[-1])
+        # Bars that the caller has loaded are from any time.
+        open_bar = None if prefetched_df is not None else df.attrs.get("running_bar")
+        coming = _coming_bars(
+            symbol, timeframe, tf_secs, horizon, last_epoch=last_epoch, times=df["time"], running_bar=open_bar,
+        )
+        # Only a price has a present value.
+        running_bar = None if custom_target else open_bar
 
         # Prepare feature matrices if applicable (only if exog_used not provided).
         X, future_exog, feature_info = _prepare_feature_context(
@@ -1741,14 +1756,10 @@ def forecast_engine(  # noqa: C901
             indicator_columns=indicator_columns,
             exog_used=exog_used,
             exog_future=exog_future,
-            tf_secs=tf_secs,
-            horizon=horizon,
+            coming=coming,
             target_series=target_series,
-            timeframe=timeframe,
             dimred_method=dimred_method,
             dimred_params=dimred_params,
-            symbol=symbol,
-            running_bar=running_bar,
         )
         if features and feature_info.get("error"):
             error_code = str(feature_info.get("error_code") or "feature_build_error")
@@ -1771,9 +1782,6 @@ def forecast_engine(  # noqa: C901
                 if value not in (None, "", [], {}):
                     payload[key] = value
             return payload
-
-        # Get last timestamp and values
-        last_epoch = float(df['time'].iloc[-1])
 
         # Core run diagnostics to make model context explicit for users.
         engine_diagnostics = _build_engine_diagnostics(
@@ -1954,7 +1962,7 @@ def forecast_engine(  # noqa: C901
                     float(target_series.iloc[-1]) if len(target_series) else None
                 ),
                 now_epoch=bar_state_reference_epoch,
-                running_bar=running_bar,
+                running_bar=open_bar,
             )
             if result.get("ci_status") == "available":
                 result["interval_method"] = range_source
@@ -2031,6 +2039,7 @@ def forecast_engine(  # noqa: C901
                 window=training_window(lookback, as_of, start, end),
                 quantity_l=quantity_l,
                 target_info=target_info,
+                coming=coming,
                 symbol=symbol,
                 timeframe=timeframe,
                 base_col=base_col,

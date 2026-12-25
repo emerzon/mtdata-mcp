@@ -62,6 +62,18 @@ def test_the_season_of_a_history_that_starts_and_ends_within_a_day(timeframe, op
     assert default_seasonality(timeframe, [time.timestamp() for time in times]) == season
 
 
+@pytest.mark.parametrize(("opens", "days_a_week", "season"), [
+    ("2026-01-05", 7, 7),  # crypto
+    ("2026-01-05", 5, 5),
+    ("2026-01-04 22:00", 5, 5),  # days that begin at 17:00 in New York
+])
+def test_the_season_of_daily_bars_is_a_week_of_that_market(opens, days_a_week, season):
+    times = [pd.Timestamp(opens, tz="UTC") + pd.Timedelta(days=7 * week + day) for week in range(9) for day in range(days_a_week)]
+    del times[20]  # a holiday
+    assert default_seasonality("D1", times) == season
+    assert default_seasonality("D1", times[:3]) == 5
+
+
 def test_a_weekend_does_not_change_the_season():
     week = pd.date_range("2026-01-08 22:00", "2026-01-13 09:00", freq="5min", tz="UTC")
     day = week.day_of_week
