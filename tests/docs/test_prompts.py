@@ -34,11 +34,11 @@ NEEDED: dict[str, dict[str, Any]] = {
     "correlation_matrix": {"symbols": "EURUSD,GBPUSD"}, "cross_correlation": {"symbols": "EURUSD,GBPUSD"},
     "equity_profile": {"symbol": "AAPL"}, "options_chain": {"symbol": "AAPL"}, "indicators_describe": {"name": "rsi"},
     "forecast_barrier_prob": {"barrier": {"unit": "price", "take_profit": 1.09, "stop_loss": 1.08}},
-    "forecast_backtest_run": {"steps": 5},  # as many are enough here
     "trade_close": {"ticket": 1001}, "trade_modify": {"ticket": 1001, "stop_loss": 1.081},
     "trade_place": {"volume": 0.05, "order_type": "BUY", "stop_loss": 1.08}, "trade_stress_test": {"shock_pct": -2},
     "wait_event": {"timeframe": "M15"},
 }
+FASTER = {"forecast_backtest_run": {"steps": 5}}  # Its answer has the same fields as after 50.
 # These need the web, or a setting that is off by default.
 WITHOUT_ANSWER = {"asset_performance", "calendar", "equity_profile", "market_depth_fetch", "options_chain"}
 # Words of the prompts' own: states, setups, and what an agent reports.
@@ -113,7 +113,7 @@ def _answer(tool: str, arguments: str) -> dict[str, Any]:
         shared_store().clear()
     with pytest.MonkeyPatch.context() as patch:
         stage(patch)
-        return json_answer(tool, **json.loads(arguments))
+        return json_answer(tool, **json.loads(arguments), **FASTER.get(tool, {}))
 
 
 def answer_to(tool: str, arguments: dict[str, Any]) -> dict[str, Any]:

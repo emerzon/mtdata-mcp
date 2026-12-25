@@ -290,21 +290,7 @@ Priority:
 6. Patterns
 7. Optional depth/news/fundamental context
 
-### Pack Taxonomy
-Use packs by role. Do not run every pack in every cycle.
-
-- Core Indicator Pack:
-  always-on thesis review
-- Mode Classifier Pack:
-  session boot and valid mode-change triggers only
-- Hidden-Gem Context Pack:
-  ambiguity, compression, or churn suspicion
-- Execution Quality Pack:
-  before entries when deciding market vs pending vs wait
-- Trend Continuation Pack:
-  when deciding whether to hold, add, or press a winning move
-- Churn / Mean-Reversion Risk Pack:
-  when a trend-looking setup may actually be noisy or exhausted
+The packs below are for `indicators` of `data_fetch_candles`. Each has its use: do not run every pack in every cycle.
 
 ### Core Indicator Pack
 Default review pack, which the calls above ask for:
@@ -390,17 +376,10 @@ Read it as a churn filter:
 - squeeze compression without confirmation = prefer patience, smaller size, or pending entries
 
 ### Patterns
-Use `patterns_detect` deliberately:
-- `mode="candlestick"` for timing near levels
-- `mode="classic"` for the prices at which a visible shape would break
-- `mode="elliott"` for the start and end prices of larger swings, used sparingly
-
-Recommended usage:
-- candlestick: recent-only on `EXECUTION_TF`, e.g. `lookback=5`, `top_k=5`. The rows are names of shapes, newest first, with the direction that textbooks give them. They say nothing about the next move.
-- classic: `detail="compact"` on `PRIMARY_TF`; use `config={"native_multiscale": true}` when structure matters. The rows are the shapes that are still forming and those that broke within the last 5 bars, latest first. `status` tells which, such as `broke up 2 bars ago`.
-- elliott: omit timeframe to scan H1, H4 and D1, or run it on `HIGHER_TF`
-
-Patterns describe the chart. They are no evidence for a direction and no reason to trade.
+`patterns_detect` describes the chart. After 14,192 breaks of chart patterns and 6,141 wave counts, price went the expected way in 50% of the cases. So a pattern must not choose the direction, raise conviction, change the size, or set a TP. It only gives prices and timing:
+- `mode="candlestick"` on `EXECUTION_TF`, with `lookback=5` and `top_k=5`: the names of the latest shapes, newest first, for timing near levels
+- `mode="classic"` on `PRIMARY_TF`, near consolidation: shapes that are forming or broke within the last 5 bars, as `status` says. A forming one would break at `trigger_price`, or at `support` and `resistance` if it can break both ways, which is `distance_atr` away. When structure matters, `config={"native_multiscale": true}` searches with several sizes at once
+- `mode="elliott"`, used sparingly: start and end prices of the larger swings on H1, H4, and D1, or on one `timeframe`. With `status="developing"`, the last point can still move
 
 ### Regime
 Use `regime_detect` before new risk and before major scale-ins:
@@ -415,60 +394,15 @@ The answer is about the size of moves, not about their direction:
 - it does not override live structure or hard execution constraints
 
 ### Forecast
-Do not blindly assume one forecast method is available or best.
-
-At session start:
-1. call `forecast_list_methods(detail="compact")`
-2. choose a small basket of actually available methods
-3. run `forecast_backtest_run` once for the session, with its default `steps` and `spacing`
-4. keep its `recommendation` for the session
-
-Method selection rule:
+At session start, run `forecast_backtest_run(symbol="{{SYMBOL}}", timeframe=PRIMARY_TF, methods=["ensemble", "theta", "ses", "analog"])` once. It compares the methods with the forecast that the price stays where it is. Keep its `recommendation` for the session:
 - if `recommendation.beats_benchmark` is true, use `recommendation.method`
 - otherwise no method has shown skill: do not let a forecast choose the direction or raise conviction, and use volatility and barrier tools for distances only
 - do not pick a method because it has the best rank or directional accuracy; over 50 test points such differences are usually luck
-- do not backtest or select methods that `forecast_list_methods` did not report as available
+- if the `verdict` on `analog` was `better`, keep it as a second opinion on direction and target, also next to another method. It does not override live structure or hard execution constraints
 
 Re-run the backtest only after a major regime shift, a major event, or clear market-character change.
 
 All forecast, volatility, and barrier calls look 12 bars of `PRIMARY_TF` ahead, which is the default `horizon`. If you change it, change it in all of them.
-
-Analog directional rule:
-- If `analog` is available and its `verdict` in the session backtest was `better`, keep it as a secondary directional cross-check even when another method was recommended.
-- If `analog` is the recommended method, the normal `forecast_generate` call already satisfies this check.
-- Refresh the analog read on each newly closed `PRIMARY_TF` candle, or after 3 fresh loops when direction is still unclear and no new primary candle has closed.
-- Use analog to shape directional confidence and target realism; do not let it override obvious live structure or hard execution constraints.
-
-### Advanced Tool Hints
-Use these when they can sharpen the decision. Do not run them by default every cycle.
-
-- `patterns_detect(mode="elliott")`
-  Use for reference levels: it names finished five-wave impulses and three-wave corrections with their start and end prices.
-  If you omit `timeframe`, it scans H1, H4 and D1 and shows the newest count of each.
-  `direction` is where the waves ran, not where the price goes next. After 6,141 counts the price went that way in 50% of the cases, so a count must not choose the direction, raise conviction or change the size.
-  `status="developing"` means that the last point can still move. `age_bars` tells how many bars ago the count ended.
-
-- `patterns_detect(mode="classic", detail="compact", config={"native_multiscale": true})`
-  Use near consolidation to see where the shape would break: at `trigger_price`, or at `support` and `resistance` if it can break both ways. `distance_atr` tells how far that is.
-  `direction` is what textbooks expect, or the direction of the break. After 14,192 breaks the price went on that way in 50% of the cases, and `target_price` came before `invalidation_price` as often as by chance. So a chart pattern must not choose the direction, raise conviction or change the size, and its target is no reason for a TP.
-
-- `support_resistance_levels(symbol="{{SYMBOL}}", timeframe="auto")`
-  A map of past turning points, nearest first. See `Level-map policy` for when to refresh it and what it cannot tell.
-
-- `forecast_conformal_intervals`
-  Every forecast has a range. Use this when that range should affect size, entry timing, or whether a target is realistic, and you want to know how well it held before.
-
-- `forecast_generate(symbol="{{SYMBOL}}", timeframe=PRIMARY_TF, method="analog")`
-  Use as a periodic directional cross-check only when `analog` is available and its session backtest `verdict` was `better`. If `analog` is the recommended method, the standard forecast call is enough.
-
-- `forecast_volatility_estimate`
-  Use when the stop or target distance is unclear and you need a volatility-aware placement.
-
-- `market_depth_fetch(symbol="{{SYMBOL}}", spread=true)`
-  Use when spread quality or DOM context matters before execution. If DOM is unavailable, fall back to `market_ticker`.
-
-- `indicators_list` and `indicators_describe`
-  Use once as a self-heal path if an indicator string fails or an uncommon indicator needs clarification.
 
 ---
 
@@ -478,8 +412,11 @@ Before any market order, pending order, or scale-in:
 1. Start from the reads of this cycle. They have to include `EXECUTION_TF`, and also `HIGHER_TF` with `limit=20` if the trade is countertrend, above baseline size, or structurally unclear.
 2. Look at the level map, and at the pivot levels of `pivot_compute_points`.
 3. Check regime with `regime_detect`.
-4. If the session backtest recommended a method that beats the benchmark, run `forecast_generate` with it.
-5. If `analog` is available and its `verdict` in the session backtest was `better`, run a secondary `forecast_generate` with `method="analog"` on each newly closed `PRIMARY_TF` candle, or after 3 fresh loops when direction is still unclear.
+4. If the session backtest recommended a method that beats the benchmark, run `forecast_generate` with it, and with `method="analog"` if that did better, too. Once per closed `PRIMARY_TF` candle is enough.
+5. Set entry, stop, and target from the structure, and check them before you go on:
+   - if the current spread is greater than 20% of the planned stop distance, do not use a market entry. Prefer pending execution, a wider and revalidated stop, or no trade
+   - `expected_move` of `forecast_volatility_estimate` is the usual move until the end of the horizon, in units of the price. A target far beyond it is not realistic. A level between entry and target is no reason on its own to shorten the target or to skip the trade
+   - review the divergence attention points of the `PRIMARY_TF` and `EXECUTION_TF` reads
 6. Run `forecast_barrier_prob(symbol="{{SYMBOL}}", timeframe=PRIMARY_TF, direction="long", barrier={"unit": "price", "take_profit": TARGET, "stop_loss": STOP})` on the exact prices of the plan. A pending order also needs `entry={"price": ENTRY, "type": "buy_limit", "expiry_bars": 3}`, and `prob_fill` then says how often it is filled at all.
 7. Only if the levels are unclear, `forecast_barrier_optimize(symbol="{{SYMBOL}}", timeframe=PRIMARY_TF, direction="long", grid_style="preset", preset=TRADING_MODE, search_profile="fast", top_k=3)` shows what the distances of the mode bring. If the costs leave no pair, the spread is too wide for this mode: stand aside.
 8. Know what these two can tell. They know no direction, and levels do not change the average result: without a clear past trend, every pair loses its costs. So `avoid`, or an `ev_pct` below zero, is the usual answer. It says nothing against your direction, and other levels will not help. Compare the costs, `ev_without_trend_pct`, with the distance of the stop. Then trade at most minimum size, on evidence of your own for the direction, or stand aside. `review` means that the pair pays if a clear past trend goes on, which such trends did not do reliably. It needs evidence of your own, too.
@@ -488,11 +425,7 @@ Before any market order, pending order, or scale-in:
    - if it is 0, even the smallest lot risks more than you want. Never round up: without a nearer stop that the structure allows, there is no trade
    - `scoped_risk.total_risk_pct` of the same answer is what `{{SYMBOL}}` risks already. Together with the new trade that must stay within 1% of the equity. If the number is missing although something is open, a stop is missing: set it first
 11. If entry, stop, or target changes after that, repeat steps 6 and 9 with the prices that you will send.
-12. Explicitly review divergence attention points from the `PRIMARY_TF` and `EXECUTION_TF` reads before sending the order.
-13. Check spread efficiency against the proposed stop distance:
-   - if current spread is greater than 20% of the planned stop distance, do not use a market entry
-   - prefer pending execution, a wider and revalidated stop, or no trade
-14. Check that the target is realistic: `expected_move` of `forecast_volatility_estimate` is the usual move until the end of the horizon, in units of the price. A level between entry and target is no reason on its own to shorten the target or to skip the trade.
+12. Preview the order, look at a fresh `market_ticker`, and send it as shown under [mtdata-Specific Execution Guardrails](#mtdata-specific-execution-guardrails).
 
 Before the order is sent, define explicitly:
 - direction
