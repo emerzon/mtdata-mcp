@@ -140,7 +140,7 @@ forward. Crypto trades in these hours, which lie on a Sunday.
 | `MTDATA_BROKER_TIME_CHECK` | `false` | Checks quotes and bars once more and reports the result in the diagnostics. |
 
 An unknown timezone name stops the start with an error. A running server does not
-notice changes in `.env`; restart it.
+notice a new time zone in `.env`; restart it.
 
 Intraday bars follow the broker's clock, too: an H4 bar starts at 00:00, 04:00,
 and so on in broker time, which can be 22:00 or 21:00 UTC. A week starts on

@@ -9,17 +9,20 @@ from datetime import datetime, timezone
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ..shared.trade_limits import (
     ORDER_SETTING,
     ORDER_SETTINGS,
+    TRADING_SWITCH,
     TradeLimits,
     describe_wrong_name,
     read_trade_limits,
 )
+from ..utils.coercion import parse_bool_like
 from .env import (
+    SETTING_WITH_SIGN,
     find_env_file,
     get_bool_env,
     get_float_env,
@@ -234,29 +237,131 @@ def _env_offset_minutes() -> int:
     return minutes
 
 
-def _broken_order_lines(path: Path) -> dict[str, str]:
-    """Lines of a settings file that name a setting for orders, but do not set it.
+class _LostLine(NamedTuple):
+    """A line of the settings file that does not set what it seems to set. No text may quote it: it can hold the password."""
 
-    Some have no "=", such as MTDATA_TRADE_MAX_VOLUME 0.5. Others stand below a quote that is not closed, perhaps that of
-    the password. So each line is returned alone, without those above it.
-    """
+    number: int
+    names: list[str]  # of the settings in it
+    holder: Optional[str] = None  # the one whose value holds the others, because a line break is missing
+    has_sign: bool = True
+
+    def describe(self, path: Path) -> str:
+        if len(self.names) > 1:
+            return f"Line {self.number} of {path} holds {' and '.join(self.names)}. Give each of them a line of its own."
+        quotes = ", and close every open quote in or above this line" if self.has_sign else ""
+        return f"Line {self.number} of {path} cannot be read. Write {self.names[0]}=VALUE{quotes}."
+
+
+def _lost_lines(path: Path) -> list[_LostLine]:
+    """Lines that name a setting for orders without "=" or below an open quote, and those that hold more than one setting."""
     from dotenv.parser import parse_stream
 
+    found = []
     with path.open(encoding="utf-8") as stream:
-        broken = [
-            part.original.string for part in parse_stream(stream)
-            if part.error or part.key and (part.value is None or "\n" in part.value)
+        for part in parse_stream(stream):
+            lines = list(enumerate(part.original.string.splitlines(), part.original.line))
+            if part.key and not part.error and part.value is not None and "\n" not in part.value:
+                if others := SETTING_WITH_SIGN.findall(part.value):
+                    found.append(_LostLine(lines[-1][0], [part.key, *others], part.key))
+                continue
+            for number, line in lines if part.error or part.key else ():
+                text = line.partition(" #")[0]
+                names = [*SETTING_WITH_SIGN.findall(text), *ORDER_SETTING.findall(text)]
+                if not text.startswith("#") and (len(set(names)) > 1 or ORDER_SETTING.search(text)):
+                    found.append(_LostLine(number, list(dict.fromkeys(names)), has_sign="=" in text))
+    return found
+
+
+# A program does not start with a wrong value of these. Tokens and passwords stay as they are, however long: without
+# them, a server could be open to everybody.
+_NEEDED_TO_START = {"MT5_LOGIN", "MT5_SERVER_TZ", "MT5_TIME_OFFSET_MINUTES", "CLIENT_TZ", "MT5_CLIENT_TZ"}
+_SECRETS = ("_PASSWORD", "_TOKEN", "_KEY")
+_KEY_STORE = {"MTDATA_TRADE_IDEMPOTENCY_DB", "MTDATA_TRADE_IDEMPOTENCY_TTL_SECONDS"}  # It is opened only once.
+
+
+class _SettingsFile:
+    """The settings file that this process has read, if there is one, and what changes in it later.
+
+    Variables of the process itself count more than those in the file. ``own`` are their names. One that is blank does not
+    count, except the switch for trading: it blocks orders then.
+    """
+
+    def __init__(self, path: Optional[Path]) -> None:
+        self.path = path
+        self.own = {name for name, value in os.environ.items() if value.strip() or name == TRADING_SWITCH}
+        self.stamp = self.look()
+        self.filled = False
+        self.was_off = False  # Whether the file said at the last look that trading is off.
+        self.switched_off = False  # Whether that came after the start.
+
+    def look(self) -> Any:
+        """What shows whether the file has changed: its time and size. A program without a file looks for a new one."""
+        self.path = self.path or find_env_file()
+        if self.path is None:
+            return None
+        try:
+            now = os.stat(self.path)
+        except OSError:
+            return "gone"
+        return now.st_mtime_ns, now.st_size
+
+    def read(self) -> tuple[dict[str, Optional[str]], list[_LostLine]]:
+        """The values in the file, and its lines that lose a setting. Raises ValueError if the file cannot be read."""
+        from dotenv import dotenv_values
+
+        try:
+            lost, values = _lost_lines(self.path), dotenv_values(self.path)
+        except (OSError, UnicodeDecodeError) as exc:
+            raise ValueError(f"The settings in {self.path} could not be read; save the file as UTF-8. {exc}") from None
+        if os.name == "nt":  # Names of variables have no small letters there.
+            values = {name.upper(): value for name, value in values.items()}
+        # A switch that somebody has written in a way that cannot be read is off, too.
+        off = any(TRADING_SWITCH in line.names for line in lost) or (
+            TRADING_SWITCH in values and parse_bool_like(str(values[TRADING_SWITCH] or "")) is not True
+        )
+        self.switched_off = off and (self.switched_off or not self.was_off)
+        self.filled, self.was_off = bool(values), off
+        holders = {line.holder for line in lost}
+        return {name: value for name, value in values.items() if name not in holders or name.endswith(_SECRETS)}, lost
+
+    def judge(self, lost: list[_LostLine], limits: Any) -> None:
+        """Raise ValueError because of lost settings for orders, unless the process has them itself.
+
+        A name with a typing error only gets a warning.
+        """
+        lost = [
+            line for line in lost
+            if not self.own.issuperset(line.names) or self.switched_off and TRADING_SWITCH in line.names
         ]
-    lines = [line.strip() for text in broken for line in text.splitlines()]
-    return {found[0]: line for line in lines if not line.startswith("#") and (found := ORDER_SETTING.search(line))}
+        if problems := [line.describe(self.path) for line in lost if len(line.names) > 1 or line.names[0] in ORDER_SETTINGS]:
+            raise ValueError(" ".join(problems))
+        limits.wrong_names.extend(describe_wrong_name(line.names[0]) for line in lost)
+
+    def read_limits_again(self) -> TradeLimits:
+        """The limits for orders after a change of the file. Raises ValueError with what cannot be read."""
+        if self.stamp == "gone" or self.stamp[1] == 0 and self.filled:  # An editor may be writing it at this moment.
+            raise ValueError(f"The settings in {self.path} are gone. If you want none any more, restart mtdata.")
+        values, lost = self.read()
+        known = {name for name in {*values, *os.environ} if ORDER_SETTING.fullmatch(name)}
+        for name in known - self.own - _KEY_STORE:
+            if values.get(name) is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = values[name]
+        limits = read_trade_limits()
+        self.judge(lost, limits)
+        # Whoever switches trading off in the file while programs run wants to stop them, whatever these were told.
+        return limits.model_copy(update={"trading_enabled": False}) if self.switched_off else limits
 
 
 class TradeGuardrailsRuntimeConfig:
     """The trade limits in use, with the attributes of TradeLimits. A reload replaces all of them at once."""
 
-    __slots__ = ("_limits",)
+    __slots__ = ("_file", "_limits", "_lock")
 
     def __init__(self) -> None:
+        self._file: Optional[_SettingsFile] = None  # None as long as this process has not read its settings
+        self._lock = threading.Lock()
         self._limits = TradeLimits.model_construct()
         try:
             self.reload_from_env()
@@ -274,6 +379,31 @@ class TradeGuardrailsRuntimeConfig:
 
     def reload_from_env(self) -> None:
         self._limits = read_trade_limits()
+
+    def renew(self) -> None:
+        """Read the limits again if the settings file has changed. Call this before each order; it costs one os.stat.
+
+        Orders are blocked as long as the file cannot be read.
+        """
+        file = self._file
+        if file is None or file.look() == file.stamp:
+            return
+        with self._lock:
+            if (stamp := file.look()) == file.stamp:
+                return
+            file.stamp, before = stamp, self._limits
+            try:
+                self._limits = file.read_limits_again()
+            except ValueError as exc:
+                self.activate_fail_closed(str(exc))
+                return
+            if self._limits != before:
+                counting = "Orders are switched off." if not self._limits.trading_enabled else (
+                    f"These limits count now: {', '.join(self._limits.rules) or 'none'}."
+                )
+                _LOGGER.warning("The settings for orders in %s have changed. %s", file.path, counting)
+                for text in self._limits.wrong_names:
+                    _LOGGER.warning(text)
 
     def activate_fail_closed(self, problem: str) -> None:
         """Block all orders, because a limit that cannot be read must not be taken for no limit."""
@@ -293,26 +423,28 @@ def load_environment(*, force: bool = False) -> bool:
             return False
 
         loaded = False
-        broken: dict[str, str] = {}
-        env_path = find_env_file()
-        if env_path is not None:
-            from dotenv import dotenv_values, load_dotenv
+        file, lost = _SettingsFile(find_env_file()), []
+        if file.path is not None:
+            from dotenv import load_dotenv
 
-            if not env_path.is_file():
-                raise ValueError(f"MTDATA_ENV_FILE names no file: {env_path}")
-            try:
-                # Clients pass a blank text for what the user has left out of a form. It must not hide a limit or the
-                # account in the file. Only the switch for trading counts if it is blank: it blocks orders then.
-                for name, value in dotenv_values(env_path).items():
-                    is_blank = name in os.environ and not os.environ[name].strip()
-                    if value and is_blank and name != "MTDATA_TRADING_ENABLED":
-                        del os.environ[name]
-                loaded = load_dotenv(env_path, override=force)
-                broken = {
-                    name: line for name, line in _broken_order_lines(env_path).items() if not os.environ.get(name, "").strip()
-                }
-            except (OSError, UnicodeDecodeError) as exc:
-                raise ValueError(f"The settings in {env_path} could not be read; save the file as UTF-8. {exc}") from None
+            if not file.path.is_file():
+                raise ValueError(f"MTDATA_ENV_FILE names no file: {file.path}")
+            values, lost = file.read()
+            file.switched_off = False  # At the start, the process may say that trading is on, although the file does not.
+            holders = {line.holder for line in lost if line.holder}
+            if force:
+                file.own -= values.keys() | holders
+            for line in lost:
+                if line.holder in _NEEDED_TO_START - file.own:
+                    raise ValueError(line.describe(file.path))
+            # Clients pass a blank text for what the user has left out of a form. It must not hide a limit or the account
+            # in the file.
+            for name, value in values.items():
+                if value and name in os.environ and name not in file.own:
+                    del os.environ[name]
+            loaded = load_dotenv(file.path, override=force)
+            for name in holders - values.keys() - file.own:
+                os.environ.pop(name, None)
 
         embeddings_obj = globals().get("news_embeddings_config")
         if embeddings_obj is not None:
@@ -322,18 +454,12 @@ def load_environment(*, force: bool = False) -> bool:
                 _LOGGER.warning("Failed to reload news embeddings configuration from environment: %s", exc)
         guardrails_obj = globals().get("trade_guardrails_config")
         if guardrails_obj is not None:
+            guardrails_obj._file = file
             try:
                 guardrails_obj.reload_from_env()
+                file.judge(lost, guardrails_obj)
             except Exception as exc:
                 guardrails_obj.activate_fail_closed(str(exc))
-            for name, line in broken.items():
-                if name in ORDER_SETTINGS:
-                    quotes = ", and close every open quote in or above this line" if "=" in line else ""
-                    guardrails_obj.activate_fail_closed(
-                        f"The line {line!r} in {env_path} cannot be read. Write {name}=VALUE{quotes}."
-                    )
-                else:
-                    guardrails_obj.wrong_names.append(describe_wrong_name(name))
             for text in guardrails_obj.wrong_names:
                 _LOGGER.warning(text)
         options_obj = globals().get("options_data_config")

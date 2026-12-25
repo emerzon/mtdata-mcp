@@ -26,13 +26,20 @@ files:
 
 The servers log which file they read, or that there is none.
 
+Programs read the file when they start. If you change it later, they read only the
+[limits for orders](#trade-guardrails) and `MTDATA_ORDER_MAGIC` again, before the next
+order ([more](TRADING_SAFETY.md#switch-trading-off)). Everything else, such as the account
+or a time zone, needs a restart.
+
 A variable without a value counts as not set. `MTDATA_TRADING_ENABLED` is the
 exception: without a value it blocks new orders. A value that cannot be read is
 never replaced silently where money depends on it. With a wrong account number,
 time zone, or offset, programs stop and name the variable. A trade limit or an
 `MTDATA_ORDER_MAGIC` that cannot be read, or is negative, blocks all new orders,
 and `trade_account_info` and trade previews say which one it is. That includes a
-line without `=` in the file, and one below a quote that is not closed. You can
+line without `=` in the file, one below a quote that is not closed, and a line with
+two settings. The last one happens if you append a setting to a file whose last line
+has no line break. The message names the line and the settings, but no value. You can
 still close positions then.
 
 A name for orders that mtdata does not know, such as `MTDATA_TRADE_MAX_LOTS`, has
@@ -268,7 +275,7 @@ Optional limits that can block `trade_place`, and changes with `trade_modify` th
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `MTDATA_TRADE_GUARDRAILS_IGNORE_ON_DEMO` | `false` | When `true`, configured guardrails are skipped for demo accounts. Leave unset so demo rehearsals use the same caps as live. Answers then warn of a limit that would have stopped the order on a real account. `MTDATA_TRADING_ENABLED=0` counts on every account. |
-| `MTDATA_TRADING_ENABLED` | `true` | Set to `0` / `false` to block all new orders via mtdata. A blank value blocks them, too. Waiting orders can be cancelled and get a closer stop, but no other price or end. |
+| `MTDATA_TRADING_ENABLED` | `true` | Set to `0` / `false` to block all new orders via mtdata, also those of [servers that run already](TRADING_SAFETY.md#switch-trading-off). A blank value blocks them, too. Waiting orders can be cancelled and get a closer stop, but no other price or end. |
 | `MTDATA_TRADE_ALLOWED_SYMBOLS` | — | Comma-separated allowlist of tradable symbols, e.g. `EURUSD,BTCUSD,XAUUSD`. When set, symbols outside the list are blocked. |
 | `MTDATA_TRADE_BLOCKED_SYMBOLS` | — | Comma-separated blocklist of symbols that mtdata must refuse. Write them as your broker does: `US500` does not block `US500.cash`. `trade_account_info` names those that your broker does not list. |
 | `MTDATA_TRADE_MAX_VOLUME` | — | Global max order volume cap. Its old name, `MTDATA_TRADE_SAFETY_MAX_VOLUME`, still counts. |

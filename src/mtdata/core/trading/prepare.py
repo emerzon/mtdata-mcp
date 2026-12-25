@@ -162,6 +162,7 @@ def prepare_order(
 
     All problems are collected, not only the first one. A preview hides the symbol again if it was not in Market Watch.
     """
+    trade_guardrails_config.renew()
     plan = OrderPlan(symbol, order_type, volume)
     wanted = {
         "price": price, "stop_limit_price": stop_limit_price, "stop_loss": stop_loss, "take_profit": take_profit,

@@ -158,6 +158,7 @@ def _snapshot_mt5_config_state():
         "options_data_config": settings_mod.options_data_config,
         "options_data_state": copy.deepcopy(vars(settings_mod.options_data_config)),
         "trade_limits": settings_mod.trade_guardrails_config.snapshot(),
+        "settings_file": settings_mod.trade_guardrails_config._file,
     }
 
 
@@ -179,6 +180,7 @@ def _restore_mt5_config_state(snapshot) -> None:
         config.__dict__.clear()
         config.__dict__.update(snapshot[f"{name}_state"])
     module.trade_guardrails_config._limits = snapshot["trade_limits"]
+    module.trade_guardrails_config._file = snapshot["settings_file"]
     module._ENV_LOADED = snapshot["env_loaded"]
     module._WARNED_STATIC_OFFSET_OVERRIDE = snapshot["warned_static_offset"]
 

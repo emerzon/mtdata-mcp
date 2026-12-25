@@ -598,7 +598,7 @@ Guardrails span several layers:
 
 | Layer | Rejects when… | Key variables |
 |-------|---------------|---------------|
-| Kill switch | Trading is disabled | `MTDATA_TRADING_ENABLED=0` |
+| Kill switch | [Trading is switched off](#switch-trading-off) | `MTDATA_TRADING_ENABLED=0` |
 | Symbol rules | Symbol is blocked or not allowlisted | `MTDATA_TRADE_ALLOWED_SYMBOLS`, `MTDATA_TRADE_BLOCKED_SYMBOLS` |
 | Volume caps | Order volume exceeds a global or per-symbol cap | `MTDATA_TRADE_MAX_VOLUME`, `MTDATA_TRADE_MAX_VOLUME_BY_SYMBOL` |
 | Safety policy | Missing SL, excessive deviation, or non-reducing order | `MTDATA_TRADE_SAFETY_REQUIRE_STOP_LOSS`, `MTDATA_TRADE_SAFETY_MAX_DEVIATION`, `MTDATA_TRADE_SAFETY_REDUCE_ONLY` |
@@ -634,6 +634,24 @@ against concurrent tool calls. Separate mtdata processes connected to the same
 account do not share that lock; use a single live-trade executor per MT5 account
 when exposure or wallet-risk caps must be enforced across clients.
 
+### Switch trading off
+
+The quickest way to stop **all programs at once** is the button **Algo Trading** in MetaTrader. As
+long as it is off, no program can send anything. That includes mtdata's closes, so close positions by
+hand then.
+
+`MTDATA_TRADING_ENABLED=0` in the [settings file](ENV_VARS.md#where-the-settings-come-from) stops
+new orders by mtdata, and still lets it close positions and move stops closer. Servers that run
+already notice it, and any other limit that you change there, before their next order.
+`trade_account_info` shows in `guardrail_rules` what counts. Good to know:
+
+- Variables that a program has got itself, for example in the `env` block of an MCP client, count more
+  than the file. There is one exception: if you switch trading off in the file, that stops the running
+  programs, too, whatever they were told.
+- If the file cannot be read any more, new orders are blocked until it can. The error names the reason.
+- **Orders that wait already stay at your broker** and can still be filled, with both switches. Cancel
+  them, for example with `trade_close --close-all true --target pending`.
+
 ---
 
 ## Pre-trade validation & broker behavior
@@ -664,7 +682,7 @@ The market moves on after a preview, and the broker has the last word — anothe
 
 1. Confirm the account: `mtdata-cli trade_account_info --json` (`account_type` and `server`). Each preview names it again in `account`.
 2. Snapshot context: `mtdata-cli trade_session_context EURUSD --json`.
-3. Configure guardrails in `.env` (allowlist, volume caps, risk %). Restart mtdata, and check with `trade_account_info` that `guardrail_rules` names all of them. An installed package needs to [find that file](ENV_VARS.md#where-the-settings-come-from).
+3. Configure guardrails in `.env` (allowlist, volume caps, risk %), and check with `trade_account_info` that `guardrail_rules` names all of them. An installed package needs to [find that file](ENV_VARS.md#where-the-settings-come-from).
 4. Preview: run the order with `--dry-run true`; inspect `preview_ok`, `blockers`, `warnings`, `candidate_risk`, and `margin_level_after_pct`.
 5. Go live with a **small** size and `--dry-run false`.
 6. Verify: `mtdata-cli trade_get_open --json`, then manage with `trade_modify` / `trade_close`.

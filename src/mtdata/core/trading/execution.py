@@ -577,6 +577,7 @@ def _look(mt5: Any, change: _Change, *, until_new: bool, once: bool) -> tuple[bo
 
 
 def _check_guardrails(mt5: Any, change: _Change) -> None:
+    trade_guardrails_config.renew()
     limits = _guardrail_snapshot(trade_guardrails_config)
     if change.plan.problems or not limits.is_enabled():
         return

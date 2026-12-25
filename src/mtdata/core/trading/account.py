@@ -271,6 +271,7 @@ def read_account(detail: DetailLiteral = "compact", *, shown_to_client: bool = F
             ensure_connection_impl=ensure_mt5_connection_or_raise,
         )
 
+        trade_guardrails_config.renew()
         connection_error = mt5_connection_error(mt5, operation="trade_account_info", needs_account=True)
         if connection_error is not None:
             return connection_error
