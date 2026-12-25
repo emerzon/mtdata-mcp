@@ -91,6 +91,7 @@ class AnalogMethod(ForecastMethod):
         return params, {
             **call_kwargs, "opened": context.history_df["time"].to_numpy(dtype=float),
             "seconds": None if target.get("mode") == "custom" else TIMEFRAME_SECONDS[context.timeframe],
+            "observed": context.target_series.to_numpy(dtype=float),
             "log_moves": context.quantity != "return" or target.get("transform", "").startswith("log_return"),
         }
 
@@ -106,10 +107,14 @@ class AnalogMethod(ForecastMethod):
         ci_alpha: Any = None,
         opened: Optional[np.ndarray] = None,
         seconds: Optional[int] = None,
+        observed: Optional[np.ndarray] = None,
         log_moves: bool = True,
         **kwargs: Any,
     ) -> ForecastResult:
-        """``opened`` says when the bars of the history opened, and ``seconds`` how long they are, if hours matter."""
+        """``opened`` says when the bars of the history opened, and ``seconds`` how long they are, if hours matter.
+
+        ``observed`` has the values as they were, if ``series`` has them without their usual hours.
+        """
         window = forecast_count("window_size", params.get("window_size", ANALOG_WINDOW), minimum=5)
         count = forecast_count("top_k", params.get("top_k", 200), minimum=_FEWEST_MATCHES)
         horizon, alpha = forecast_count("horizon", horizon), forecast_ci_alpha(ci_alpha)
@@ -154,8 +159,9 @@ class AnalogMethod(ForecastMethod):
                 for start, alike in list(zip(first, similarity))[:_MATCHES_SHOWN]
             ]
             if log_moves:  # Only they add up to the change over all bars.
+                real = moves if returns or observed is None else np.diff(np.log(observed))
                 for start, match in zip(first, matches):
-                    change = np.expm1(moves[start + window:start + window + horizon].sum())
+                    change = np.expm1(real[start + window:start + window + horizon].sum())
                     match["change_after_pct"] = round(100 * float(change), 3)
         return ForecastResult(
             forecast=np.median(paths, axis=0), ci_values=interval,

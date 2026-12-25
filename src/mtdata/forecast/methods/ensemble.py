@@ -45,7 +45,7 @@ def _member_forecast(
                 timeframe=context.timeframe, target=context.target_info,
             )
             params, settings = member.prepare_forecast_call(params, settings, replace(
-                context, method=name, seasonality=learned.seasonality, target_series=learned.values, history_df=history,
+                context, method=name, seasonality=learned.seasonality, target_series=series, history_df=history,
             ))
         result = member.forecast(learned.values, horizon, learned.seasonality, params, **settings)
         path = finite_forecast_array(learned.restore(result).forecast, (horizon,))

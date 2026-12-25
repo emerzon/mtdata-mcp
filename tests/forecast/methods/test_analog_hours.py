@@ -44,11 +44,15 @@ def test_a_range_that_reaches_over_the_night_widens_there(ask):
     assert widths[5] < 0.015 and widths[6] > 0.04
 
 
-def test_matches_show_what_the_price_really_did(ask):
+@pytest.mark.parametrize("column, target", [("close", {}), ("tick_volume", {"target_spec": {"column": "tick_volume"}})])
+def test_matches_show_what_the_values_really_did(ask, column, target):
     bars = _stock(40)
-    answer = ask(bars, method="analog", timeframe="M5", horizon=12)
-    closes = pd.Series(bars["close"].to_numpy(), index=pd.to_datetime(bars["time"], unit="s", utc=True))
+    # Every day begins busy, so volume is compared without its usual hours.
+    volume = np.random.default_rng(4).integers(80, 120, len(bars)) * np.where(np.arange(len(bars)) % BARS_A_DAY < 12, 9, 1)
+    answer = ask(bars.assign(tick_volume=volume), method="analog", timeframe="M5", horizon=12, **target)
+    assert ("time_of_day" in answer["params_used"]) == bool(target)
+    values = pd.Series(volume if target else bars["close"].to_numpy(), index=pd.to_datetime(bars["time"], unit="s", utc=True))
     for match in answer["best_matches"]:
-        end = closes.index.get_loc(pd.Timestamp(match["last_bar"]))
-        change = closes.iloc[end + 12] / closes.iloc[end] - 1
+        end = values.index.get_loc(pd.Timestamp(match["last_bar"]))
+        change = values.iloc[end + 12] / values.iloc[end] - 1
         assert match["change_after_pct"] == pytest.approx(100 * change, abs=1e-3)

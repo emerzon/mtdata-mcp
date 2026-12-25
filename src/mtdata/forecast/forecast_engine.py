@@ -1029,7 +1029,7 @@ def _run_registered_forecast_method(
         as_of=as_of,
         denoise_spec_used=denoise_spec_used,
         history_df=df,
-        target_series=learned.values,
+        target_series=target_series,
         exog_used=X,
         future_exog=future_exog,
         target_info=target_info,

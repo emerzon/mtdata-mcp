@@ -273,6 +273,7 @@ class ForecastCallContext:
     as_of: Optional[str]
     denoise_spec_used: Optional[Any]
     history_df: pd.DataFrame
+    # The target as it is. A method may learn from it without its usual hours, see sizes.py.
     target_series: pd.Series
     exog_used: Optional[np.ndarray]
     future_exog: Optional[np.ndarray]
