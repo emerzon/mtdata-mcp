@@ -1751,5 +1751,5 @@ def test_balance_deal_is_excluded_from_trade_profit():
     row = _compact_trade_history_row(deposit, history_kind="deals")
     assert row["deal_effect"] == "non_trade" and row.get("net_pnl") is None
     frame = pd.DataFrame([deposit, {"entry": 1, "type": 0, "profit": -12.}])
-    summary = _trade_history_period_summary(frame, history_kind="deals")
+    summary = _trade_history_period_summary(frame, history_kind="deals", digits=2)
     assert summary["net_pnl"] == -12 and summary["non_trade_count"] == 1

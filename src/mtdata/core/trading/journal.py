@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
-from typing import Any, Dict, List, Set, Tuple
+from dataclasses import dataclass
+from typing import Any, Dict, Iterable, List, Set, Tuple
 
 from ...utils.coercion import coerce_finite_float, round_finite
-from ...utils.journal_costs import EntryCostPool, deal_net_pnl
+from ...utils.journal_costs import DEAL_MONEY_FIELDS, EntryCostPool, deal_net_pnl
 from ...utils.journal_stats import (
     chance_of_a_lucky_group,
     describe_results,
@@ -45,12 +45,9 @@ _UNITS = {
 class _Trade:
     """A position from its opening until nothing is left of it. A reversal ends one trade and starts another."""
 
-    exits: List[Dict[str, Any]] = field(default_factory=list)  # its closing deals that count, the oldest first
-    ended: bool = True
-
-    @property
-    def net(self) -> float:
-        return round(math.fsum(row["net_pnl"] for row in self.exits), 2)
+    exits: List[Dict[str, Any]]  # its closing deals that count, the oldest first
+    net: float
+    ended: bool
 
 
 def analyze_journal(request: TradeJournalAnalyzeRequest, *, gateway: Any) -> Dict[str, Any]:
@@ -59,13 +56,17 @@ def analyze_journal(request: TradeJournalAnalyzeRequest, *, gateway: Any) -> Dic
         past = read_past_trades(TradeHistoryRequest(**wanted), gateway=gateway, default_days=_DEFAULT_DAYS)
     except EndCall as end:
         return end.answer
+    digits = past.digits
     rows = _deals(past)
-    still_open = _follow_positions(rows)
-    exits, warnings = _exits(rows, request)
-    numbered: Dict[Any, _Trade] = {}
+    still_open = _follow_positions(rows, digits)
+    exits, warnings = _exits(rows, request, digits)
+    parts: Dict[Any, List[Dict[str, Any]]] = {}
     for row in exits:
-        numbered.setdefault(row["_trade"], _Trade(ended=row["_trade"] not in still_open)).exits.append(row)
-    trades = list(numbered.values())
+        parts.setdefault(row["_trade"], []).append(row)
+    trades = [
+        _Trade(closing, _sum((row["net_pnl"] for row in closing), digits), key not in still_open)
+        for key, closing in parts.items()
+    ]
     ended = [trade for trade in trades if trade.ended]
     answer: Dict[str, Any] = {"success": True, **past.period.describe()}
     side = validation._trade_side_filter_metadata(request.side, history_kind="deals")
@@ -85,16 +86,16 @@ def analyze_journal(request: TradeJournalAnalyzeRequest, *, gateway: Any) -> Dic
     if not exits:
         answer["message"] = "No position was closed in this period, not even a part of one."
     currency = account_currency_from_gateway(gateway)
-    summary = _metrics(trades)
+    summary = _metrics(trades, digits)
     if past.charges and any(getattr(request, name) is not None for name in ("side", *_FILTERS)):
-        listed = ", ".join(f"{kind} {amount:.2f}" for kind, amount in past.charges.items())
+        listed = ", ".join(f"{kind} {amount:.{digits}f}" for kind, amount in past.charges.items())
         warnings.append(
             f"In this period, the broker also booked for the whole account: {listed}. Nothing says to which trades "
             "these amounts belong, so they are not in this answer."
         )
     elif past.charges:
         summary["other_charges"] = past.charges
-        summary["net_pnl_after_charges"] = round(summary["net_pnl"] + math.fsum(past.charges.values()), 2)
+        summary["net_pnl_after_charges"] = _sum([summary["net_pnl"], *past.charges.values()], digits)
     answer.update(
         currency=currency,
         summary=summary,
@@ -103,18 +104,22 @@ def analyze_journal(request: TradeJournalAnalyzeRequest, *, gateway: Any) -> Dic
         units=dict(_UNITS),
     )
     if exits:
-        answer["entry_cost_coverage"] = coverage = _cost_coverage(exits)
+        answer["entry_cost_coverage"] = coverage = _cost_coverage(exits, digits)
         if missing := coverage["exit_deals_without_entry_cost_coverage"]:
             warnings.append(
                 f"The costs of opening are not known for {missing} of {len(exits)} closing deals. "
                 "Their net_pnl holds only the costs of closing."
             )
-    answer.update(_breakdowns(trades, request))
+    answer.update(_breakdowns(trades, request, digits))
     if warnings:
         answer["warnings"] = warnings
     if request.detail == "full":
         answer.update(_lists(exits, ended, request.limit))
     return answer
+
+
+def _sum(amounts: Iterable[float], digits: int) -> float:
+    return round(math.fsum(amounts), digits)
 
 
 # --- the deals
@@ -134,7 +139,7 @@ def _deals(past: PastTrades) -> List[Dict[str, Any]]:
     return records
 
 
-def _follow_positions(rows: List[Dict[str, Any]]) -> Set[Tuple[int, int]]:
+def _follow_positions(rows: List[Dict[str, Any]], digits: int) -> Set[Tuple[int, int]]:
     """Tell for each closing deal to which trade it belongs, and what the opening of that part had cost.
 
     Returns the trades of which a part is still open at the end.
@@ -147,7 +152,7 @@ def _follow_positions(rows: List[Dict[str, Any]]) -> Set[Tuple[int, int]]:
             row["_trade"] = ("deal", index)
         if position is None or row.get("timestamp_anomaly") is True or action not in ("open", *_EXITS):
             continue
-        pool = pools.setdefault(position, EntryCostPool())
+        pool = pools.setdefault(position, EntryCostPool(digits))
         row["_trade"] = position, reversals.setdefault(position, 0)
         invalid = row.get("invalid_money_fields") or ()
         if action == "open":
@@ -173,7 +178,9 @@ def _follow_positions(rows: List[Dict[str, Any]]) -> Set[Tuple[int, int]]:
     }
 
 
-def _exits(rows: List[Dict[str, Any]], request: TradeJournalAnalyzeRequest) -> Tuple[List[Dict[str, Any]], List[str]]:
+def _exits(
+    rows: List[Dict[str, Any]], request: TradeJournalAnalyzeRequest, digits: int,
+) -> Tuple[List[Dict[str, Any]], List[str]]:
     """The closing deals that count, with their results, and what had to be left out."""
     exits, future, unknown = [], 0, 0
     for row in rows:
@@ -191,9 +198,11 @@ def _exits(rows: List[Dict[str, Any]], request: TradeJournalAnalyzeRequest) -> T
             unknown += 1
             continue
         costs = row.get("_entry_costs")
-        row["exit_net_pnl"] = round(net, 2)
-        row["entry_costs"] = round(math.fsum(costs), 2) if costs is not None else None
-        row["net_pnl"] = round(row["exit_net_pnl"] + (row["entry_costs"] or 0.0), 2)
+        row["exit_net_pnl"] = round(net, digits)
+        row["entry_costs"] = _sum(costs, digits) if costs is not None else None
+        row["net_pnl"] = _sum([row["exit_net_pnl"], row["entry_costs"] or 0.0], digits)
+        for name in DEAL_MONEY_FIELDS:
+            row[name] = round_finite(row.get(name), digits, on_invalid="none")
         row["exit_trigger"] = row.get("exit_trigger") or "Unspecified"
         exits.append(row)
     warnings = []
@@ -206,56 +215,53 @@ def _exits(rows: List[Dict[str, Any]], request: TradeJournalAnalyzeRequest) -> T
     return exits, warnings
 
 
-def _cost_coverage(exits: List[Dict[str, Any]]) -> Dict[str, Any]:
+def _cost_coverage(exits: List[Dict[str, Any]], digits: int) -> Dict[str, Any]:
     costs = [row["_entry_costs"] for row in exits if row.get("_entry_costs") is not None]
     return {
         "status": "complete" if len(costs) == len(exits) else "partial" if costs else "unavailable",
         "exit_deals": len(exits),
         "exit_deals_without_entry_cost_coverage": len(exits) - len(costs),
-        "entry_costs_included": round(math.fsum(value for pair in costs for value in pair), 2),
+        "entry_costs_included": _sum((value for pair in costs for value in pair), digits),
     }
 
 
 # --- the answer
 
 
-def _metrics(trades: List[_Trade]) -> Dict[str, Any]:
+def _metrics(trades: List[_Trade], digits: int) -> Dict[str, Any]:
     """Counts and averages of positions, and the sums of their closing deals."""
     deals = [row["net_pnl"] for trade in trades for row in trade.exits]
     ended = [trade.net for trade in trades if trade.ended]
     found = describe_results(ended)
-    profit, loss = math.fsum(net for net in deals if net > 0), math.fsum(-net for net in deals if net < 0)
-
-    def rounded(values: Any, digits: int, factor: float = 1.0) -> Any:
-        return None if values is None else [round(value * factor, digits) for value in values]
-
+    profit, loss = _sum((net for net in deals if net > 0), digits), _sum((-net for net in deals if net < 0), digits)
+    win_rate, win_range, average_range = found["win_rate"], found["win_rate_range"], found["expectancy_range"]
     out: Dict[str, Any] = {"closed_positions": len(ended), "closed_deals": len(deals)}
     if len(ended) < len(trades):
         out["partly_closed_positions"] = len(trades) - len(ended)
     out.update(
         wins=found["wins"], losses=found["losses"], flats=found["flats"],
-        win_rate=round_finite(found["win_rate"], 4, on_invalid="none"),
-        win_rate_pct=round_finite((found["win_rate"] or 0.0) * 100.0, 2) if ended else None,
-        win_rate_pct_range=rounded(found["win_rate_range"], 1, 100.0),
-        net_pnl=round(math.fsum(deals), 2), gross_profit=round(profit, 2), gross_loss=round(loss, 2),
+        win_rate=round(win_rate, 4) if ended else None,
+        win_rate_pct=round(win_rate * 100.0, 2) if ended else None,
+        win_rate_pct_range=[round(share * 100.0, 1) for share in win_range] if ended else None,
+        net_pnl=_sum(deals, digits), gross_profit=profit, gross_loss=loss,
         profit_factor=round(profit / loss, 4) if loss else None,
-        expectancy=round_finite(found["expectancy"], 4, on_invalid="none"),
-        expectancy_range=rounded(found["expectancy_range"], 2),
-        avg_win=round_finite(found["avg_win"], 2, on_invalid="none"),
-        avg_loss=round_finite(found["avg_loss"], 2, on_invalid="none"),
+        expectancy=round_finite(found["expectancy"], digits + 2, on_invalid="none"),
+        expectancy_range=[round(value, digits) for value in average_range] if average_range else None,
+        avg_win=round_finite(found["avg_win"], digits, on_invalid="none"),
+        avg_loss=round_finite(found["avg_loss"], digits, on_invalid="none"),
         best_trade=found["best"], worst_trade=found["worst"],
     )
     return out
 
 
-def _breakdowns(trades: List[_Trade], request: TradeJournalAnalyzeRequest) -> Dict[str, Any]:
+def _breakdowns(trades: List[_Trade], request: TradeJournalAnalyzeRequest, digits: int) -> Dict[str, Any]:
     names = {"standard": ("symbol",), "summary": ("symbol", "side"), "full": ("symbol", "side", "exit_trigger")}
     tables, most = {}, 0
     for name in names.get(request.detail, ()):
         groups: Dict[str, List[_Trade]] = {}
         for trade in trades:
             groups.setdefault(trade.exits[-1][name], []).append(trade)
-        rows = [{name: label, **_metrics(group)} for label, group in groups.items()]
+        rows = [{name: label, **_metrics(group, digits)} for label, group in groups.items()]
         rows.sort(key=lambda row: (-abs(row["net_pnl"]), -row["closed_deals"], str(row[name])))
         shown, rest = rows[:request.breakdown_limit], rows[request.breakdown_limit:]
         if request.detail != "full":
@@ -265,7 +271,7 @@ def _breakdowns(trades: List[_Trade], request: TradeJournalAnalyzeRequest) -> Di
             shown.append({
                 name: "other", "groups": len(rest), "closed_positions": sum(row["closed_positions"] for row in rest),
                 "closed_deals": sum(row["closed_deals"] for row in rest),
-                "net_pnl": round(math.fsum(row["net_pnl"] for row in rest), 2),
+                "net_pnl": _sum((row["net_pnl"] for row in rest), digits),
             })
         tables[f"by_{name}"] = shown
         most = max(most, len(rows))
@@ -296,8 +302,7 @@ def _exit_row(row: Dict[str, Any]) -> Dict[str, Any]:
     out = {
         "deal_ticket": row.get("ticket"), "order_ticket": row.get("order"), "position_ticket": row["_position"],
         "symbol": row["symbol"], "fill_time": row.get("time"), "side": row["side"], "exit_trigger": row["exit_trigger"],
-        **{name: row[name] for name in ("net_pnl", "exit_net_pnl", "entry_costs")},
-        **{name: round_finite(row.get(name), 2, on_invalid="none") for name in ("profit", "commission", "swap", "fee")},
+        **{name: row[name] for name in ("net_pnl", "exit_net_pnl", "entry_costs", *DEAL_MONEY_FIELDS)},
         "volume": row.get("volume"), "magic": row.get("attributed_magic"),
     }
     if row.get("deal_magic") != row.get("attributed_magic"):

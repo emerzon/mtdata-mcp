@@ -420,6 +420,22 @@ def symbol_price_currency(*infos: Any) -> Optional[str]:
     return None
 
 
+def money_digits(account: Any) -> int:
+    """Decimals of the currency of an account: 2 for most, and 8 for BTC."""
+    try:
+        digits = exact_integer(getattr(account, "currency_digits", None))
+    except ValueError:
+        return 2
+    return digits if 0 <= digits <= 8 else 2
+
+
+def account_money_digits(gateway: Any) -> int:
+    try:
+        return money_digits(gateway.account_info())
+    except Exception:
+        return 2
+
+
 def account_currency_from_gateway(gateway: Any) -> Optional[str]:
     """Return the MT5 deposit currency used by tick-value money fields."""
     try:

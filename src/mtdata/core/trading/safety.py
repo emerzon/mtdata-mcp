@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from ...shared.market_units import price_delta_ticks
 from ...shared.schema import normalize_optional_symbol
 from ...utils.coercion import coerce_finite_float
+from ...utils.mt5 import money_digits
 from ...utils.mt5_enums import account_trade_mode_name
 from . import validation
 from .sizing import (
@@ -190,7 +191,8 @@ def assess_margin_stress(account: Any, *, margin: Optional[float] = None) -> Dic
         if margin and equity is not None and equity > 0:
             loss = max(0.0, equity - margin * stop_out / 100.0)
             result.update(
-                loss_to_stop_out=round(loss, 2), loss_to_stop_out_pct_of_equity=round(loss / equity * 100.0, 1),
+                loss_to_stop_out=round(loss, money_digits(account)),
+                loss_to_stop_out_pct_of_equity=round(loss / equity * 100.0, 1),
             )
     return result
 
@@ -601,8 +603,10 @@ def _evaluate_account_risk_gate(
             snapshot_error_code = "account_snapshot_incomplete"
         elif profit < 0 and abs(profit) > limits.max_floating_loss:
             unit = f" {currency}" if (currency := getattr(account_info, "currency", None)) else ""
+            digits = money_digits(account_info)
             violations.append(
-                f"Floating loss of {-profit:,.2f}{unit} exceeds the limit of {limits.max_floating_loss:,.2f}{unit}."
+                f"Floating loss of {-profit:,.{digits}f}{unit} exceeds the limit of "
+                f"{limits.max_floating_loss:,.{digits}f}{unit}."
             )
 
     if limits.max_total_exposure_lots is not None:
@@ -1214,8 +1218,8 @@ def _evaluate_wallet_risk_limits(
         rule="wallet_risk",
         context={
             "symbol": symbol,
-            "candidate_risk": round(float(candidate_risk), 2),
-            "portfolio_risk_after": round(float(total_after), 2),
+            "candidate_risk": round(float(candidate_risk), money_digits(account_info)),
+            "portfolio_risk_after": round(float(total_after), money_digits(account_info)),
         },
     )
 

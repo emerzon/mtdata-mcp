@@ -37,6 +37,7 @@ from mtdata.utils.journal_costs import (
 )
 from mtdata.utils.mt5 import (
     MT5ConnectionError,
+    account_money_digits,
     broker_now,
     broker_now_epoch,
     match_symbol_name,
@@ -331,6 +332,7 @@ class PastTrades:
     rows: Any  # A DataFrame. "at" has the time as UTC epoch seconds, undated rows come last.
     others: Any  # Deals of the same positions that do not match, up to the end of the period.
     period: TradePeriod
+    digits: int  # Decimals of the account's currency.
     message: Optional[str] = None  # why there are none
     charges: Dict[str, float] = field(default_factory=dict)  # Commission, interest and so on of the whole account.
     symbol: Optional[str] = None  # the name that the request means
@@ -351,6 +353,7 @@ def read_past_trades(
         raise EndCall(build_error_payload(str(exc), code="mt5_connection_error", operation="trade_history")) from exc
     selector = _ticket_selector(request)
     period = period or resolve_trade_period(request, default_days=default_days, by_ticket=selector is not None)
+    digits = account_money_digits(gateway)
     windows = [period]
     if period.source == "default_lookback" and request.deal_ticket is not None:
         windows.append(TradePeriod(_BEFORE_ALL_TRADES, period.end, "ticket"))
@@ -362,12 +365,13 @@ def read_past_trades(
         named = request.model_copy(update={"symbol": _symbol_name(request, rows, gateway)})
         read = _past_deals if request.history_kind == "deals" else _past_orders
         frame = read(rows, named, gateway, period)
-        charges = {} if period.source == "ticket" or request.history_kind == "orders" else account_charges(rows)
+        with_charges = period.source != "ticket" and request.history_kind == "deals"
+        charges = account_charges(rows, digits=digits) if with_charges else {}
         if frame is not None and frame["matches"].any():
             return PastTrades(
-                frame[frame["matches"]], frame[~frame["matches"]], period, charges=charges, symbol=named.symbol,
+                frame[frame["matches"]], frame[~frame["matches"]], period, digits, charges=charges, symbol=named.symbol,
             )
-    return PastTrades(None, None, period, _nothing_found(named, period), charges, named.symbol)
+    return PastTrades(None, None, period, digits, _nothing_found(named, period), charges, named.symbol)
 
 
 def _symbol_name(request: TradeHistoryRequest, rows: List[Any], gateway: Any) -> Optional[str]:
@@ -647,7 +651,7 @@ def _nothing_found(request: TradeHistoryRequest, period: TradePeriod) -> str:
 # --- pages
 
 
-def _trade_history_period_summary(df: Any, *, history_kind: str) -> Dict[str, Any]:
+def _trade_history_period_summary(df: Any, *, history_kind: str, digits: int) -> Dict[str, Any]:
     """Aggregate matching history rows without returning a row tape."""
     count = int(len(df))
     summary: Dict[str, Any] = {"count": count, "history_kind": str(history_kind)}
@@ -674,12 +678,12 @@ def _trade_history_period_summary(df: Any, *, history_kind: str) -> Dict[str, An
         summary["deals_without_net_pnl"] = count - len(observed)
     else:
         try:
-            summary["net_pnl"] = round(math.fsum(observed), 2)
+            summary["net_pnl"] = round(math.fsum(observed), digits)
         except OverflowError:
             summary["net_pnl"] = None
             summary["net_pnl_unavailable"] = "aggregate_overflow"
     if others:
-        summary["non_trade_amounts"] = {kind: round(amount, 2) for kind, amount in others.items()}
+        summary["non_trade_amounts"] = {kind: round(amount, digits) for kind, amount in others.items()}
     return summary
 
 
@@ -705,7 +709,9 @@ def _answer(request: TradeHistoryRequest, gateway: Any) -> Dict[str, Any]:
         elif request.detail == "summary":
             answer = {
                 "items": [], "total_count": len(past.rows),
-                "summary": _trade_history_period_summary(past.rows, history_kind=request.history_kind),
+                "summary": _trade_history_period_summary(
+                    past.rows, history_kind=request.history_kind, digits=past.digits,
+                ),
             }
         else:
             answer = _page(past, request, state, gateway)

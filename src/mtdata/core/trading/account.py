@@ -22,8 +22,10 @@ from ...utils.coercion import coerce_finite_float, coerce_optional_bool
 from ...utils.freshness import forex_closure_window
 from ...utils.mt5 import (
     account_currency_from_gateway,
+    account_money_digits,
     describe_mt5_time_normalization,
     ensure_mt5_connection_or_raise,
+    money_digits,
     mt5_adapter,
 )
 from ...utils.time import _format_time_minimal, format_observation_utc
@@ -99,6 +101,7 @@ def _run_trade_history_request(request: TradeHistoryRequest) -> Any:
         result,
         request=request,
         account_currency=account_currency_from_gateway(gateway),
+        money_digits=account_money_digits(gateway),
     )
     if isinstance(out, dict) and out.get("success") is True:
         time_metadata = describe_mt5_time_normalization()
@@ -206,7 +209,7 @@ def _trade_account_equity_balance_delta(info: Any) -> Optional[float]:
     equity = safety.account_number(info, "equity")
     if balance is None or equity is None or not math.isfinite(equity - balance):
         return None
-    return round(equity - balance, 2)
+    return round(equity - balance, money_digits(info))
 
 
 @mcp.tool()

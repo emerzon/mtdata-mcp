@@ -22,6 +22,7 @@ class Broker(Terminal):
         super().__init__(now, **settings)
         self.netting, self.equity, self.leverage, self.margin = netting, equity, 100, 0.0
         self.login, self.server, self.demo = 1, "Made-Up", True
+        self.currency, self.currency_digits = "USD", 2
         self.strict = True  # Refuse what the settings of the symbol and the free margin forbid.
         self.autotrading = True
         self.replies: list[Any] = []
@@ -101,8 +102,8 @@ class Broker(Terminal):
             self.order_calc_margin(BUY, row.symbol, row.volume, row.price_open) for row in self.positions
         )
         return SimpleNamespace(
-            login=self.login, server=self.server, trade_mode=0 if self.demo else 2, currency="USD", company="Made Up Ltd",
-            leverage=self.leverage, limit_orders=200, trade_allowed=True, trade_expert=True,
+            login=self.login, server=self.server, trade_mode=0 if self.demo else 2, company="Made Up Ltd",
+            currency=self.currency, currency_digits=self.currency_digits, leverage=self.leverage, limit_orders=200, trade_allowed=True, trade_expert=True,
             margin_mode=0 if self.netting else 2, balance=self.equity, equity=self.equity, profit=0.0, margin=margin,
             margin_free=self.equity - margin, margin_level=self.equity / margin * 100 if margin else 0.0,
             margin_so_call=100.0, margin_so_so=50.0,
@@ -358,7 +359,8 @@ class Broker(Terminal):
     def _record_deal(self, order, deal, side, entry, number, volume, price, magic, name, comment, reason=3, **money) -> None:
         self.deals.append(self.row(
             "TradeDeal", ticket=deal, order=order, time=int(self.now), type=side, entry=entry, magic=magic,
-            position_id=number, reason=reason, volume=volume, price=price, commission=-round(self.commission * volume, 2),
+            position_id=number, reason=reason, volume=volume, price=price, 
+            commission=-round(self.commission * volume, self.currency_digits),
             **{"swap": 0.0, "profit": 0.0, **money}, fee=0.0, symbol=name, comment=comment, external_id="",
         ))
 

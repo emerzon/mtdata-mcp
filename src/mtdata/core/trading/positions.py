@@ -13,6 +13,7 @@ from ...shared.constants import BROKER_VOLUME_UNIT
 from ...utils.journal_costs import deal_net_pnl
 from ...utils.mt5 import (
     account_currency_from_gateway,
+    account_money_digits,
     broker_now,
     describe_mt5_time_normalization,
 )
@@ -73,7 +74,7 @@ def _apply_open_position_quote_freshness(
 
 
 def _attach_position_exposure(
-    item: Dict[str, Any], info: Any, account_currency: Optional[str],
+    item: Dict[str, Any], info: Any, account_currency: Optional[str], money_digits: int = 2,
 ) -> None:
     """Measure contract units and tick-based exposure independently."""
     volume = positive_quote_value(item.get("volume"))
@@ -109,7 +110,7 @@ def _attach_position_exposure(
             model = "tick_value_linear_sensitivity"
         else:
             item["notional_account_unavailable_reason"] = "broker_tick_economics_unavailable"
-    item["notional_account"] = round(notional, 2) if notional is not None else None
+    item["notional_account"] = round(notional, money_digits) if notional is not None else None
     item["notional_account_currency"] = account_currency
     item["notional_account_model"] = model
     item["notional_account_available"] = notional is not None
@@ -135,6 +136,7 @@ def _attach_open_position_quote_context(
         if isinstance(account_currency, str) and account_currency.strip()
         else account_currency_from_gateway(gateway)
     )
+    digits = account_money_digits(gateway)
     economics: Dict[str, Any] = {}
     for item in items:
         if not isinstance(item, dict):
@@ -147,7 +149,7 @@ def _attach_open_position_quote_context(
                 economics[symbol] = gateway.symbol_info(symbol)
             except Exception:
                 economics[symbol] = None
-        _attach_position_exposure(item, economics[symbol], resolved_account_currency)
+        _attach_position_exposure(item, economics[symbol], resolved_account_currency, digits)
         if symbol not in quotes:
             quotes[symbol] = resolve_trade_quote_context(gateway, symbol, now_epoch=now_epoch)
         freshness = quotes[symbol]
@@ -370,6 +372,7 @@ def _normalize_trade_read_output(
     request: Any,
     kind: str,
     account_currency: Optional[str] = None,
+    money_digits: int = 2,
 ) -> Dict[str, Any]:
     out: Dict[str, Any] = {
         "success": True,
@@ -409,7 +412,7 @@ def _normalize_trade_read_output(
         items = rows.get("items")
         if isinstance(items, list):
             normalized_items = items if kind == "trade_history" else [
-                _round_trade_money_fields(item) if isinstance(item, dict) else item
+                _round_trade_money_fields(item, money_digits) if isinstance(item, dict) else item
                 for item in items
             ]
             timezone_label = _trade_read_timezone_label(normalized_items)
@@ -472,7 +475,7 @@ def _normalize_trade_read_output(
         )
 
     normalized_items = rows if kind == "trade_history" else [
-        _round_trade_money_fields(row) if isinstance(row, dict) else row for row in rows
+        _round_trade_money_fields(row, money_digits) if isinstance(row, dict) else row for row in rows
     ]
     timezone_label = _trade_read_timezone_label(normalized_items)
     out["items"] = normalized_items
@@ -620,23 +623,23 @@ _TRADE_HISTORY_COMPACT_ORDER_FIELDS = (
     "comment",
 )
 
-def _round_trade_money_value(value: Any) -> Any:
+def _round_trade_money_value(value: Any, digits: int) -> Any:
     try:
         numeric = float(value)
     except Exception:
         return value
     if not math.isfinite(numeric):
         return value
-    return float(round(numeric, 2))
+    return round(numeric, digits)
 
 
-def _trade_history_deal_net_pnl(row: Dict[str, Any]) -> Optional[float]:
+def _trade_history_deal_net_pnl(row: Dict[str, Any], digits: int) -> Optional[float]:
     """Sum the broker profit field and its separately reported deal costs."""
     action = row.get("deal_effect") or validation._trade_history_action(row, history_kind="deals")
     if action == "non_trade":
         return None
     total = deal_net_pnl(row, require_profit=action in {"close", "close_by", "reverse"})
-    return round(total, 2) if total is not None else None
+    return round(total, digits) if total is not None else None
 
 
 def _round_trade_price_value(value: Any) -> Any:
@@ -666,12 +669,12 @@ def _normalize_trade_millisecond_value(value: Any) -> Any:
     return value
 
 
-def _round_trade_money_fields(row: Dict[str, Any]) -> Dict[str, Any]:
+def _round_trade_money_fields(row: Dict[str, Any], digits: int) -> Dict[str, Any]:
     out: Dict[str, Any] = {}
     for key, value in row.items():
         key_text = str(key)
         if key_text in _TRADE_MONEY_FIELDS:
-            out[key] = _round_trade_money_value(value)
+            out[key] = _round_trade_money_value(value, digits)
         elif key_text in {"sl", "tp", "stop_limit_price"}:  # MetaTrader shows 0 for a price that is not set.
             out[key] = _round_trade_price_value(positive_quote_value(value))
         elif key_text in _TRADE_PRICE_FIELDS:
@@ -679,7 +682,7 @@ def _round_trade_money_fields(row: Dict[str, Any]) -> Dict[str, Any]:
         elif key_text in _TRADE_MILLISECOND_TIME_FIELDS:
             out[key] = _normalize_trade_millisecond_value(value)
         elif isinstance(value, dict):
-            out[key] = _round_trade_money_fields(value)
+            out[key] = _round_trade_money_fields(value, digits)
         else:
             out[key] = value
     return out
@@ -689,8 +692,9 @@ def _compact_trade_history_row(
     row: Dict[str, Any],
     *,
     history_kind: Optional[str],
+    money_digits: int = 2,
 ) -> Dict[str, Any]:
-    compact = _round_trade_money_fields(row)
+    compact = _round_trade_money_fields(row, money_digits)
     # position_by_id identifies the opposing leg in a close-by operation.
     compact["position_ticket"] = validation._safe_int_ticket(
         _first_present(compact, "position_ticket", "position_id")
@@ -745,7 +749,7 @@ def _compact_trade_history_row(
             compact["position_action"] = f"{action}_{position_side}"
         if compact.get("comment_may_be_truncated") is True:
             compact["comment_truncated"] = True
-        compact["net_pnl"] = _trade_history_deal_net_pnl(row)
+        compact["net_pnl"] = _trade_history_deal_net_pnl(row, money_digits)
         try:
             profit_value = float(compact.get("profit"))
         except (TypeError, ValueError, OverflowError):
@@ -775,10 +779,11 @@ def _full_trade_history_row(
     row: Dict[str, Any],
     *,
     history_kind: Optional[str],
+    money_digits: int = 2,
 ) -> Dict[str, Any]:
     """Keep compact field names stable and nest remaining MT5 attributes."""
-    rounded = _round_trade_money_fields(row)
-    full = _compact_trade_history_row(row, history_kind=history_kind)
+    rounded = _round_trade_money_fields(row, money_digits)
+    full = _compact_trade_history_row(row, history_kind=history_kind, money_digits=money_digits)
     if history_kind == "orders":
         for raw_key, canonical_key in (
             ("time_setup_msc", "placed_time_msc"),
@@ -943,6 +948,7 @@ def _finalize_trade_history_items(
     raw_items: List[Any],
     total_count: int,
     include_request_metadata: bool,
+    money_digits: int,
 ) -> str:
     timezone_label = "UTC"
     _move_paging_into_block(out, request=request, total=total_count, returned=len(raw_items))
@@ -950,21 +956,11 @@ def _finalize_trade_history_items(
         if isinstance(item, dict) and item.get("timezone"):
             timezone_label = str(item["timezone"])
             break
-    if include_request_metadata:
-        out["items"] = [
-            _full_trade_history_row(item, history_kind=history_kind)
-            for item in raw_items
-            if isinstance(item, dict)
-        ]
-        out["item_schema"] = _TRADE_HISTORY_ITEM_SCHEMA
-    else:
-        out["items"] = [
-            _compact_trade_history_row(item, history_kind=history_kind)
-            if isinstance(item, dict)
-            else item
-            for item in raw_items
-        ]
-        out["item_schema"] = _TRADE_HISTORY_ITEM_SCHEMA
+    show = _full_trade_history_row if include_request_metadata else _compact_trade_history_row
+    out["items"] = [
+        show(item, history_kind=history_kind, money_digits=money_digits) for item in raw_items if isinstance(item, dict)
+    ]
+    out["item_schema"] = _TRADE_HISTORY_ITEM_SCHEMA
     return timezone_label
 
 
@@ -973,6 +969,7 @@ def normalize_trade_history_output(
     *,
     request: Any,
     account_currency: Optional[str] = None,
+    money_digits: int = 2,
 ) -> Dict[str, Any]:
     """Normalize trade history into the standard trade read envelope."""
     out = _normalize_trade_read_output(
@@ -1014,6 +1011,7 @@ def normalize_trade_history_output(
                 raw_items=raw_items,
                 total_count=total_count,
                 include_request_metadata=include_request_metadata,
+                money_digits=money_digits,
             )
     if include_request_metadata:
         for key in ("symbol", "ticket"):
@@ -1063,6 +1061,7 @@ def trade_get_open(
             request=resolved_request,
             kind="open_positions",
             account_currency=account_currency,
+            money_digits=account_money_digits(gateway),
         )
         _attach_open_position_protection_summary(out)
         _attach_open_position_quote_context(

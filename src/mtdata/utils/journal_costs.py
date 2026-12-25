@@ -50,7 +50,7 @@ def deal_net_pnl(row: dict[str, Any], *, require_profit: bool) -> float | None:
         return None
 
 
-def account_charges(deals: Iterable[Any]) -> dict[str, float]:
+def account_charges(deals: Iterable[Any], *, digits: int) -> dict[str, float]:
     """What the broker booked for the whole account in deals of their own, by kind."""
     charges: dict[str, float] = {}
     for deal in deals:
@@ -58,13 +58,14 @@ def account_charges(deals: Iterable[Any]) -> dict[str, float]:
         if kind:
             money = {name: getattr(deal, name, None) for name in DEAL_MONEY_FIELDS}
             charges[kind] = charges.get(kind, 0.0) + (deal_net_pnl(money, require_profit=False) or 0.0)
-    return {kind: round(amount, 2) for kind, amount in charges.items()}
+    return {kind: round(amount, digits) for kind, amount in charges.items()}
 
 
 @dataclass
 class EntryCostPool:
-    """Keep only the open quantity and its unallocated commission and fees."""
+    """Keep only the open quantity and its unallocated commission and fees. ``digits`` are those of the account's money."""
 
+    digits: int = 2
     volume: Decimal = Decimal(0)
     commission: Decimal = Decimal(0)
     fee: Decimal = Decimal(0)
@@ -93,8 +94,8 @@ class EntryCostPool:
             return None
         quantity = Decimal(str(size))
         ratio = quantity / self.volume
-        commission = round(self.commission * ratio, 2)
-        fee = round(self.fee * ratio, 2)
+        commission = round(self.commission * ratio, self.digits)
+        fee = round(self.fee * ratio, self.digits)
         self.volume -= quantity
         self.commission -= commission
         self.fee -= fee

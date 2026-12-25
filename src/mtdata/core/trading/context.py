@@ -240,6 +240,8 @@ def _build_trade_ready(
         blockers.append("account_unavailable")
     else:
         margin_stress = assess_margin_stress(account)
+        if account.get("loss_to_stop_out") is not None:  # It has the decimals of the account's currency.
+            margin_stress["loss_to_stop_out"] = account["loss_to_stop_out"]
         margin_free = account_number(account, "margin_free")
         execution_ready = account.get("execution_ready")
         if execution_ready is False or account.get("execution_ready_strict") is False:
