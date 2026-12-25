@@ -67,7 +67,8 @@ windows of 14 markets, that happened 28 times, and in the window after it, those
 One pattern looks convincing and is worth nothing. Charts show the *bid*, the price at which you can sell. When the
 forex day ends at 17:00 in New York, brokers widen the spread for an hour: the bid falls, and it returns at 18:00. That
 hour "rose" on 70 to 93% of all days, but whoever buys has to pay the wide spread. Rows marked `wide_spread` show such
-hours and those next to them, and are never the best.
+hours and those next to them, and are never the best. If the bars of your broker hold no spread, the tool cannot tell, and
+warns you.
 
 ---
 
