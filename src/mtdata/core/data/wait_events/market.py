@@ -1,18 +1,16 @@
-"""Market spike, drought, level, near-fill, and stop-threat evaluators."""
+"""What is watched in the prices of a symbol: levels, distances, and movement compared with the time before."""
 
 from __future__ import annotations
 
 import statistics
-from datetime import datetime
-from typing import (
-    Any,
-    Dict,
-    List,
-    Optional,
-)
+from typing import Any, Dict, List, Optional
+
+import numpy as np
 
 from mtdata.core.data.wait_events.account import Event, side_of
 from mtdata.core.data.wait_events.ticks import (
+    HISTORY_SECONDS,
+    SymbolTicks,
     _apply_window_metric_threshold,
     _current_price_change,
     _current_range_metric,
@@ -24,115 +22,156 @@ from mtdata.core.data.wait_events.ticks import (
     _resolve_market_volume_source,
     _slice_ticks_from_epoch,
     _spread_baseline_samples,
-    _tick_clock,
     _tick_instant,
-    _tick_price,
     _volume_baseline_samples,
     _volume_metric_for_ticks,
     _zscore,
+    prices,
 )
 from mtdata.utils.freshness import QUOTE_STALE_SECONDS
 
-_MARKET_EVENT_TYPES = {
-    "price_change",
-    "volume_spike",
-    "tick_count_spike",
-    "spread_spike",
-    "tick_count_drought",
-    "range_expansion",
-    "price_touch_level",
-    "price_break_level",
-    "price_enter_zone",
-    "pending_near_fill",
-    "stop_threat",
+LEVEL_EVENTS = {"price_touch_level", "price_break_level", "price_enter_zone"}
+DISTANCE_EVENTS = {"pending_near_fill", "stop_threat"}
+_WINDOW_EVENTS = {
+    "price_change", "volume_spike", "tick_count_spike", "spread_spike", "tick_count_drought", "range_expansion",
 }
+_MARKET_EVENT_TYPES = LEVEL_EVENTS | DISTANCE_EVENTS | _WINDOW_EVENTS
 
-_MARKET_METRIC_EVENT_TYPES = {
-    "price_change",
-    "volume_spike",
-    "tick_count_spike",
-    "spread_spike",
-    "tick_count_drought",
-    "range_expansion",
-}
 
-def _evaluate_market_event(
-    spec: Dict[str, Any],
-    market_data: Any,
-    *,
-    snapshot: Dict[str, Any],
-    live_state_cutoff_utc: Optional[datetime] = None,
-    event_start_utc: Optional[datetime] = None,
-) -> Optional[Dict[str, Any]]:
-    event_type = str(spec.get("type") or "")
-    match: Optional[Dict[str, Any]] = None
-    if event_type == "price_change":
-        match = _evaluate_price_change(spec, market_data)
-    elif event_type in {"volume_spike", "tick_count_spike"}:
-        match = _evaluate_volume_spike(spec, market_data)
-    elif event_type == "spread_spike":
-        match = _evaluate_spread_spike(spec, market_data)
-    elif event_type == "tick_count_drought":
-        match = _evaluate_tick_count_drought(spec, market_data)
-    elif event_type == "range_expansion":
-        match = _evaluate_range_expansion(spec, market_data)
-    elif event_type == "price_touch_level":
-        match = _evaluate_price_touch_level(
-            spec,
-            market_data,
-            event_start_utc=event_start_utc,
-        )
-    elif event_type == "price_break_level":
-        match = _evaluate_price_break_level(
-            spec,
-            market_data,
-            event_start_utc=event_start_utc,
-        )
-    elif event_type == "price_enter_zone":
-        match = _evaluate_price_enter_zone(
-            spec,
-            market_data,
-            event_start_utc=event_start_utc,
-        )
-    elif event_type == "pending_near_fill":
-        if live_state_cutoff_utc is not None:
-            return None
-        match = _evaluate_pending_near_fill(
-            spec,
-            snapshot.get("orders", []),
-            market_data,
-        )
-    elif event_type == "stop_threat":
-        if live_state_cutoff_utc is not None:
-            return None
-        match = _evaluate_stop_threat(
-            spec,
-            snapshot.get("positions", []),
-            market_data,
-        )
-    if event_type in _MARKET_METRIC_EVENT_TYPES and event_start_utc is not None:
-        if bool(spec.get("_preexisting_match_latched")):
-            if match is None:
-                spec["_preexisting_match_latched"] = False
-            return None
-    return match
+class LevelWatcher:
+    """Follows a price around a level or a zone. It sees every tick once, however long the last look was ago."""
 
-def _prime_market_metric_latches(
-    *,
-    watch_for: List[Dict[str, Any]],
-    market_state: Dict[str, Any],
-) -> None:
-    """Suppress already-satisfied rolling metrics until they clear once."""
-    for spec in watch_for:
-        event_type = str(spec.get("type") or "")
-        if event_type not in _MARKET_METRIC_EVENT_TYPES:
+    def __init__(self, spec: Dict[str, Any], chart_basis: str) -> None:
+        self.spec = spec
+        # Levels come from charts, so "auto" is the price of the candles. The middle reaches a support half a spread later.
+        self.source = {"auto": chart_basis}.get(spec["price_source"], spec["price_source"])
+        self.level = spec.get("level")
+        tolerance = spec.get("tolerance") or 0.0
+        self.lower = spec["lower"] if self.level is None else self.level - tolerance
+        self.upper = spec["upper"] if self.level is None else self.level + tolerance
+        self.confirm = spec.get("confirm_ticks") if spec["type"] == "price_break_level" else None
+        self.ways = ("up", "down") if spec["direction"] == "either" else (spec["direction"],)
+        self.price: Optional[float] = None
+        self.runs: Dict[str, Optional[int]] = {}
+
+    def start(self, ticks: SymbolTicks, *, accept_existing: bool) -> Optional[Event]:
+        """Take in the minute before the wait. Its crossings count only if what is true already is accepted."""
+        before = ticks.before()
+        before = before[~np.isnan(prices(before, self.source))]
+        minute = int(np.searchsorted(before["time_msc"], ticks.started - HISTORY_SECONDS * 1000))
+        event = self._follow(before[max(0, minute - 1):], count=accept_existing)
+        if self.confirm and self.price is not None and self.level is not None:
+            # A price that has been within the tolerance all the time comes from the side on which it is.
+            self.runs.setdefault("up", 0 if self.price < self.level else None)
+            self.runs.setdefault("down", 0 if self.price > self.level else None)
+        if event is None and accept_existing and self._holds(before):
+            event = self._event(before[-1:], self.ways[0] if len(self.ways) == 1 else None)
+        return event
+
+    def look(self, fresh: np.ndarray, live: np.ndarray) -> Optional[Event]:
+        """Return the first crossing in the new ticks. The last quote counts, too, but only the history is remembered."""
+        event = self._follow(fresh, count=True)
+        if event is None and len(live):
+            price, runs = self.price, dict(self.runs)
+            event = self._follow(live, count=True)
+            self.price, self.runs = price, runs
+        return event
+
+    def _follow(self, ticks: np.ndarray, *, count: bool) -> Optional[Event]:
+        for number, price in enumerate(prices(ticks, self.source).tolist()):
+            if price != price:  # no price
+                continue
+            way = self._broken(price, count) if self.confirm else self._crossed(price) if count else None
+            self.price = price
+            if way in self.ways:
+                return self._event(ticks[number:number + 1], way)
+        return None
+
+    def _crossed(self, price: float) -> Optional[str]:
+        """Tell from which side the price has come to the zone, or has jumped over it."""
+        if self.price is None:
+            return None
+        if self.price < self.lower <= price:
+            return "up"
+        return "down" if self.price > self.upper >= price else None
+
+    def _broken(self, price: float, count: bool) -> Optional[str]:
+        """Tell in which direction the price has broken the level: from below the tolerance to so many ticks above it."""
+        found = None
+        for way, back, beyond in (
+            ("up", price < self.lower, price >= self.upper), ("down", price > self.upper, price <= self.lower),
+        ):
+            run = self.runs.get(way)
+            if back:
+                self.runs[way] = 0
+            elif beyond and not count:
+                self.runs[way] = None  # It broke before the wait began, so it has to come back first.
+            elif run is not None:
+                self.runs[way] = run + 1 if beyond else 0
+                if self.runs[way] >= self.confirm and way in self.ways:
+                    found = way
+        return found
+
+    def _holds(self, before: np.ndarray) -> bool:
+        """Tell whether the price is at the level or in the zone, or beyond the level in the given direction."""
+        known = prices(before[-(self.confirm or 1):], self.source)
+        if not len(known) or self.confirm and (len(self.ways) > 1 or len(known) < self.confirm):
+            return False
+        if self.confirm:
+            return bool((known >= self.upper).all() if self.ways == ("up",) else (known <= self.lower).all())
+        return bool(self.lower <= known[-1] <= self.upper)
+
+    def _event(self, tick: np.ndarray, way: Optional[str]) -> Event:
+        zone = {"lower": self.lower, "upper": self.upper} if self.level is None else {"level": self.level}
+        return Event(self.spec["type"], self.spec["symbol"], tick["time_msc"][0] / 1000, {
+            **zone, "price": round(float(prices(tick, self.source)[0]), 8), "price_source": self.source, "direction": way,
+        })
+
+
+def near_events(spec: Dict[str, Any], rows: List[Any], ticks: SymbolTicks, now: float) -> List[Event]:
+    """Return the pending orders that are close to their price, or the positions that are close to their stop."""
+    last = ticks.last()
+    if not len(last) or now - last["time_msc"][0] / 1000 > QUOTE_STALE_SECONDS:
+        return []
+    is_stop = spec["type"] == "stop_threat"
+    found = []
+    for row in rows:
+        side = side_of(row)
+        target = row.sl if is_stop else row.price_open
+        # A buy order is filled at the ask and a sell order at the bid. A stop closes with the opposite order.
+        fills_at = "ask" if (side == "buy") is not is_stop else "bid"
+        price = float(prices(last, fills_at if spec["price_source"] == "auto" else spec["price_source"])[0])
+        # A price beyond a stop is a threat however far it is. An order that it has passed is filled already.
+        distance = (price - target if side == "buy" else target - price) if is_stop else abs(price - target)
+        if not target or not distance <= spec["distance"] + 1e-12:  # also if there is no price, which is NaN
             continue
-        match = _evaluate_market_event(
-            spec,
-            (market_state or {}).get(spec.get("symbol")),
-            snapshot={},
+        facts = (
+            {"position_ticket": row.ticket, "position_side": side, "stop_price": target} if is_stop
+            else {"order_ticket": row.ticket, "side": side, "order_price": target}
         )
-        spec["_preexisting_match_latched"] = match is not None
+        found.append(Event(
+            spec["type"], row.symbol, None, {**facts, "current_price": round(price, 8)}, side=side, magic=row.magic,
+            order=None if is_stop else row.ticket,
+            positions=frozenset({row.ticket, row.identifier}) if is_stop else frozenset(),
+        ))
+    return [event for event in found if event.fits(spec)]
+
+
+def window_event(spec: Dict[str, Any], ticks: SymbolTicks, now: float) -> Optional[Event]:
+    """Compare the last window with the ones before it."""
+    evaluate = {
+        "price_change": _evaluate_price_change, "volume_spike": _evaluate_volume_spike,
+        "tick_count_spike": _evaluate_volume_spike, "spread_spike": _evaluate_spread_spike,
+        "tick_count_drought": _evaluate_tick_count_drought, "range_expansion": _evaluate_range_expansion,
+    }[spec["type"]]
+    match = evaluate(spec, {
+        "ticks": ticks.as_dicts(), "observed_epoch": now,
+    })
+    if match is None:
+        return None
+    facts = {name: value for name, value in match["observed"].items() if name != "symbol"}
+    return Event(spec["type"], spec["symbol"], None, facts)
+
 
 def _evaluate_price_change(spec: Dict[str, Any], market_data: Any) -> Optional[Dict[str, Any]]:
     ticks = list((market_data or {}).get("ticks", []))
@@ -196,6 +235,7 @@ def _evaluate_price_change(spec: Dict[str, Any], market_data: Any) -> Optional[D
         },
         "observed": observed,
     }
+
 
 def _activity_ticks(market_data: Any) -> List[Dict[str, Any]]:
     return [tick for tick in (market_data or {}).get("ticks", []) if not tick.get("quote_snapshot")]
@@ -265,6 +305,7 @@ def _evaluate_volume_spike(spec: Dict[str, Any], market_data: Any) -> Optional[D
         "observed": observed,
     }
 
+
 def _evaluate_spread_spike(spec: Dict[str, Any], market_data: Any) -> Optional[Dict[str, Any]]:
     ticks = list((market_data or {}).get("ticks", []))
     current_spread = _current_spread_metric(spec, ticks)
@@ -297,6 +338,7 @@ def _evaluate_spread_spike(spec: Dict[str, Any], market_data: Any) -> Optional[D
         },
         "observed": observed,
     }
+
 
 def _evaluate_tick_count_drought(spec: Dict[str, Any], market_data: Any) -> Optional[Dict[str, Any]]:
     ticks, end = _activity_window(spec, market_data)
@@ -331,6 +373,7 @@ def _evaluate_tick_count_drought(spec: Dict[str, Any], market_data: Any) -> Opti
         },
         "observed": observed,
     }
+
 
 def _evaluate_range_expansion(spec: Dict[str, Any], market_data: Any) -> Optional[Dict[str, Any]]:
     ticks = list((market_data or {}).get("ticks", []))
@@ -368,262 +411,6 @@ def _evaluate_range_expansion(spec: Dict[str, Any], market_data: Any) -> Optiona
         "observed": observed,
     }
 
-def _event_price_points(spec: Dict[str, Any], market_data: Any) -> List[tuple[float, float]]:
-    prices = _market_price_points(
-        list((market_data or {}).get("ticks", [])),
-        source=str(spec.get("price_source") or "auto"),
-    )
-    return prices
-
-def _evaluate_price_touch_level(
-    spec: Dict[str, Any],
-    market_data: Any,
-    *,
-    event_start_utc: Optional[datetime] = None,
-) -> Optional[Dict[str, Any]]:
-    prices = _event_price_points(spec, market_data)
-    if len(prices) < 2:
-        return None
-    level = float(spec["level"])
-    tolerance = float(spec.get("tolerance") or 0.0)
-    lower = level - tolerance
-    upper = level + tolerance
-    direction = str(spec.get("direction") or "either")
-    matched_pair = None
-    for previous, current in zip(prices, prices[1:]):
-        if event_start_utc is not None and float(current[0]) <= event_start_utc.timestamp():
-            continue
-        previous_price = float(previous[1])
-        current_price = float(current[1])
-        upward_touch = previous_price < lower and current_price >= lower
-        downward_touch = previous_price > upper and current_price <= upper
-        if (
-            (direction == "up" and upward_touch)
-            or (direction == "down" and downward_touch)
-            or (direction == "either" and (upward_touch or downward_touch))
-        ):
-            matched_pair = (previous_price, current_price)
-            break
-    if matched_pair is None:
-        return None
-    previous_price, current_price = matched_pair
-    return {
-        "type": spec["type"],
-        "criteria": {
-            "symbol": spec["symbol"],
-            "level": level,
-            "tolerance": tolerance,
-            "direction": direction,
-            "price_source": spec["price_source"],
-        },
-        "observed": {
-            "symbol": spec["symbol"],
-            "price_source": spec["price_source"],
-            "previous_price": round(previous_price, 8),
-            "current_price": round(current_price, 8),
-            "level": round(level, 8),
-            "tolerance": round(tolerance, 8),
-            "distance": round(abs(current_price - level), 8),
-        },
-    }
-
-def _evaluate_price_break_level(
-    spec: Dict[str, Any],
-    market_data: Any,
-    *,
-    event_start_utc: Optional[datetime] = None,
-) -> Optional[Dict[str, Any]]:
-    prices = _event_price_points(spec, market_data)
-    confirm_ticks = max(1, int(spec.get("confirm_ticks") or 1))
-    if len(prices) < confirm_ticks + 1:
-        return None
-    level = float(spec["level"])
-    tolerance = float(spec.get("tolerance") or 0.0)
-    upper = level + tolerance
-    lower = level - tolerance
-    direction = str(spec.get("direction") or "either")
-    matched_window = None
-    for end in range(confirm_ticks + 1, len(prices) + 1):
-        previous_price = float(prices[end - confirm_ticks - 1][1])
-        confirmed_points = prices[end - confirm_ticks : end]
-        if event_start_utc is not None and any(
-            float(epoch) <= event_start_utc.timestamp()
-            for epoch, _ in confirmed_points
-        ):
-            continue
-        confirmed_prices = [float(price) for _, price in confirmed_points]
-        breakout_up = previous_price < lower and all(price >= upper for price in confirmed_prices)
-        breakout_down = previous_price > upper and all(price <= lower for price in confirmed_prices)
-        if (
-            (direction == "up" and breakout_up)
-            or (direction == "down" and breakout_down)
-            or (direction == "either" and (breakout_up or breakout_down))
-        ):
-            matched_window = (previous_price, confirmed_prices)
-            break
-    if matched_window is None:
-        return None
-    previous_price, confirmed_prices = matched_window
-    return {
-        "type": spec["type"],
-        "criteria": {
-            "symbol": spec["symbol"],
-            "level": level,
-            "tolerance": tolerance,
-            "direction": direction,
-            "confirm_ticks": confirm_ticks,
-            "price_source": spec["price_source"],
-        },
-        "observed": {
-            "symbol": spec["symbol"],
-            "price_source": spec["price_source"],
-            "previous_price": round(previous_price, 8),
-            "current_price": round(confirmed_prices[-1], 8),
-            "level": round(level, 8),
-            "tolerance": round(tolerance, 8),
-            "confirm_ticks": confirm_ticks,
-        },
-    }
-
-def _evaluate_price_enter_zone(
-    spec: Dict[str, Any],
-    market_data: Any,
-    *,
-    event_start_utc: Optional[datetime] = None,
-) -> Optional[Dict[str, Any]]:
-    prices = _event_price_points(spec, market_data)
-    if len(prices) < 2:
-        return None
-    lower = float(spec["lower"])
-    upper = float(spec["upper"])
-    direction = str(spec.get("direction") or "either")
-    matched_pair = None
-    for previous, current in zip(prices, prices[1:]):
-        if event_start_utc is not None and float(current[0]) <= event_start_utc.timestamp():
-            continue
-        previous_price = float(previous[1])
-        current_price = float(current[1])
-        crosses_zone = not (
-            max(previous_price, current_price) < lower
-            or min(previous_price, current_price) > upper
-        )
-        enter_up = previous_price < lower
-        enter_down = previous_price > upper
-        if (
-            crosses_zone
-            and not _price_within_band(previous_price, lower=lower, upper=upper)
-            and (
-                (direction == "up" and enter_up)
-                or (direction == "down" and enter_down)
-                or (direction == "either" and (enter_up or enter_down))
-            )
-        ):
-            matched_pair = (previous_price, current_price)
-            break
-    if matched_pair is None:
-        return None
-    previous_price, current_price = matched_pair
-    return {
-        "type": spec["type"],
-        "criteria": {
-            "symbol": spec["symbol"],
-            "lower": lower,
-            "upper": upper,
-            "direction": direction,
-            "price_source": spec["price_source"],
-        },
-        "observed": {
-            "symbol": spec["symbol"],
-            "price_source": spec["price_source"],
-            "previous_price": round(previous_price, 8),
-            "current_price": round(current_price, 8),
-            "lower": round(lower, 8),
-            "upper": round(upper, 8),
-        },
-    }
-
-def _evaluate_pending_near_fill(
-    spec: Dict[str, Any],
-    orders: List[Any],
-    market_data: Any,
-) -> Optional[Dict[str, Any]]:
-    for row in orders:
-        side = side_of(row)
-        event = Event("pending_near_fill", row.symbol, None, {}, side=side, magic=row.magic, order=row.ticket)
-        if not event.fits(spec) or not row.price_open:
-            continue
-        price = _latest_market_price(market_data, price_source=spec["price_source"], side=side)
-        if price is None or abs(price - row.price_open) > spec["distance"] + 1e-12:
-            continue
-        return {
-            "type": spec["type"],
-            "criteria": _distance_criteria(spec),
-            "observed": {
-                "order_ticket": row.ticket,
-                "symbol": row.symbol,
-                "side": side,
-                "order_price": row.price_open,
-                "current_price": round(price, 8),
-                "distance": round(abs(price - row.price_open), 8),
-            },
-        }
-    return None
-
-
-def _evaluate_stop_threat(
-    spec: Dict[str, Any],
-    positions: List[Any],
-    market_data: Any,
-) -> Optional[Dict[str, Any]]:
-    for row in positions:
-        side = side_of(row)
-        event = Event(
-            "stop_threat", row.symbol, None, {}, side=side, magic=row.magic,
-            positions=frozenset({row.ticket, row.identifier}),
-        )
-        if not event.fits(spec) or not row.sl:
-            continue
-        # A buy position is closed with a sell order, so its stop is hit by the bid.
-        price = _latest_market_price(
-            market_data, price_source=spec["price_source"], side={"buy": "sell", "sell": "buy"}.get(side),
-        )
-        if price is None or (price - row.sl if side == "buy" else row.sl - price) > spec["distance"] + 1e-12:
-            continue
-        return {
-            "type": spec["type"],
-            "criteria": _distance_criteria(spec),
-            "observed": {
-                "position_ticket": row.ticket,
-                "symbol": row.symbol,
-                "position_side": side,
-                "stop_price": row.sl,
-                "current_price": round(price, 8),
-                "distance": round(abs(price - row.sl), 8),
-            },
-        }
-    return None
-
-
-def _distance_criteria(spec: Dict[str, Any]) -> Dict[str, Any]:
-    names = ("symbol", "distance", "price_source", "order_ticket", "position_ticket", "magic", "side")
-    return {name: spec[name] for name in names if spec.get(name) is not None}
-
-
-def _price_within_band(price: float, *, lower: float, upper: float) -> bool:
-    return float(lower) - 1e-12 <= float(price) <= float(upper) + 1e-12
-
-def _latest_market_price(market_data: Any, *, price_source: str, side: Optional[str]) -> Optional[float]:
-    """Return the last price at which an order of this side is filled, unless it is too old to say anything."""
-    ticks = (market_data or {}).get("ticks", [])
-    if not ticks:
-        return None
-    clock = _tick_clock(ticks[-1])
-    observed = market_data.get("observed_epoch", 0.0)
-    if clock is None or not 0 <= observed - clock[1] / 1000 <= QUOTE_STALE_SECONDS:
-        return None
-    if price_source == "auto":
-        price_source = {"buy": "ask", "sell": "bid"}.get(side, "auto")
-    return _tick_price(ticks[-1], source=price_source)
 
 def _price_direction_matches(direction: str, current_change: float) -> bool:
     if direction == "either":

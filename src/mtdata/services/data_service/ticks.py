@@ -110,6 +110,15 @@ _MAX_MISSED_QUOTES = 3
 _SLOW_QUOTE_SECONDS = 2.0
 
 
+# The fields of a tick, in the units of MetaTrader. Times are milliseconds in UTC.
+TICK_FIELDS = np.dtype([
+    ("time_msc", "<i8"), ("bid", "<f8"), ("ask", "<f8"), ("last", "<f8"), ("volume", "<f8"), ("volume_real", "<f8"),
+    ("flags", "<i8"), ("time_ambiguous", "?"),
+])
+_FIRST_SPAN_MS = 60_000
+_LONGEST_SEARCH_SECONDS = 8.0
+
+
 _TICK_PRICE_COLUMNS = frozenset({"bid", "ask", "mid", "spread", "last"})
 
 
@@ -246,6 +255,65 @@ def _fetch_ticks_range_with_retry(
         if attempt < attempts - 1:
             time.sleep(FETCH_RETRY_DELAY)
     return ticks
+
+
+def tick_array(rows: Any) -> np.ndarray:
+    """Copy ticks into one array with TICK_FIELDS, in the order of time. Ticks of the same millisecond keep their order."""
+    names = getattr(getattr(rows, "dtype", None), "names", None)
+    if names:
+        ticks = np.zeros(len(rows), TICK_FIELDS)
+        for name in TICK_FIELDS.names:
+            if name in names:
+                ticks[name] = rows[name]
+        unknown = ticks["time_msc"] <= 0
+        if unknown.any() and "time" in names:
+            ticks["time_msc"][unknown] = rows["time"][unknown] * 1000
+    else:
+        ticks = np.array([_tick_fields(row) for row in rows], dtype=TICK_FIELDS)
+    ticks = ticks[ticks["time_msc"] > 0]
+    if (np.diff(ticks["time_msc"]) < 0).any():
+        ticks = ticks[np.argsort(ticks["time_msc"], kind="stable")]
+    return ticks
+
+
+def _tick_fields(row: Any) -> tuple:
+    prices = (_finite_or_none(_tick_field_value(row, name)) for name in ("bid", "ask", "last", "volume", "volume_real"))
+    return (
+        round((tick_epoch(row) or 0.0) * 1000), *(math.nan if value is None else value for value in prices),
+        tick_flag_bits(_tick_field_value(row, "flags")), bool(_tick_field_value(row, "time_ambiguous")),
+    )
+
+
+def read_ticks(source: Any, symbol: str, first: int, last: int) -> np.ndarray:
+    """Read the ticks between two times in milliseconds, both included. Raises LookupError if MetaTrader fails."""
+    # MetaTrader is not reliable for parts of a second, so ask for whole ones and cut.
+    begin, end = (datetime.fromtimestamp(second, dt_timezone.utc) for second in (first // 1000, -(-last // 1000)))
+    rows = source.copy_ticks_range(symbol, begin, end, getattr(source, "COPY_TICKS_ALL", -1))
+    if rows is None:
+        raise LookupError(f"MetaTrader did not return the ticks of {symbol}.")
+    ticks = tick_array(rows)
+    return ticks[(ticks["time_msc"] >= first) & (ticks["time_msc"] <= last)]
+
+
+def newest_ticks(source: Any, symbol: str, last: int, count: int, first: int) -> tuple[np.ndarray, int]:
+    """Return the last ``count`` ticks until a time, and from when on they were looked for.
+
+    The span grows until there are enough ticks, because a day of a busy symbol has millions. The terminal searches for a
+    long time where the broker has no ticks, and answers no other program meanwhile. So this stops after a slow answer
+    without ticks, and after some seconds in all.
+    """
+    parts: List[np.ndarray] = []
+    span, until, found = _FIRST_SPAN_MS, last, 0
+    deadline = time.monotonic() + _LONGEST_SEARCH_SECONDS
+    while True:
+        asked, begin = time.monotonic(), max(first, until - span)
+        parts.append(read_ticks(source, symbol, begin, until))
+        answered = time.monotonic()
+        found += len(parts[-1])
+        nothing_older = not len(parts[-1]) and answered - asked > _SLOW_QUOTE_SECONDS
+        if found >= count or begin <= first or nothing_older or answered > deadline:
+            return np.concatenate(parts[::-1])[-count:], begin
+        until, span = begin - 1, span * 4
 
 
 def _empty_analysis_tick_frame() -> pd.DataFrame:

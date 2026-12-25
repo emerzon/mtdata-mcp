@@ -17,15 +17,13 @@ from mtdata.core.data.wait_events.boundary import closed_candles
 from mtdata.core.data.wait_events.compile import compile_watchers
 from mtdata.core.data.wait_events.market import (
     _MARKET_EVENT_TYPES,
-    _evaluate_market_event,
-    _prime_market_metric_latches,
+    DISTANCE_EVENTS,
+    LEVEL_EVENTS,
+    LevelWatcher,
+    near_events,
+    window_event,
 )
-from mtdata.core.data.wait_events.ticks import (
-    _build_market_state,
-    _latest_quote_row_from_gateway,
-    _reconcile_market_state_quotes,
-    _refresh_market_state,
-)
+from mtdata.core.data.wait_events.ticks import SymbolTicks, TooManyTicks
 from mtdata.core.mt5_gateway import mt5_connection_error
 from mtdata.core.trading.time import market_closure
 from mtdata.shared.error_envelope import build_error_payload
@@ -36,6 +34,7 @@ from mtdata.utils.mt5 import (
     broker_has_reached,
     broker_now,
     resolve_broker_symbol_name,
+    symbol_candle_price_basis,
 )
 from mtdata.utils.quote import (
     enforce_quote_execution_readiness,
@@ -55,6 +54,7 @@ from mtdata.utils.time import (
 _SLEEP_SECONDS = 60.0
 _CONNECTION_CHECK_SECONDS = 10.0
 _GIVE_UP_SECONDS = 10.0
+_INTERNAL = {"latched", "required_history_seconds", "required_tick_count"}
 _SUCCESS = {"matched", "already_satisfied", "boundary_reached", "completed"}
 
 
@@ -191,6 +191,8 @@ class _Wait:
                     self.gateway.ensure_connection()
                     checked = time.monotonic()
                 events, status = self._look(now)
+            except TooManyTicks as exc:
+                return self._answer("error", error=str(exc), error_code="wait_event_tick_retention_cap")
             except Exception as exc:
                 failing_since = failing_since or time.monotonic()
                 if time.monotonic() - failing_since >= _GIVE_UP_SECONDS:
@@ -218,55 +220,82 @@ class _Wait:
         return now.timestamp() >= self.closes + QUOTE_LIVE_SECONDS or broker_has_reached(self.closes)
 
     def _look(self, now: datetime) -> tuple[List[Event], str]:
-        """Return what has happened since the last look. The first one notes what is there already."""
-        # A late look can find more than the candle that the wait is about.
-        late = self.ends is not None and now.timestamp() > self.ends
-        if late:
-            now = _utc(self.ends)
-        specs = [spec for spec in self.specs if spec["type"] in _MARKET_EVENT_TYPES]
+        """Return what has happened since the last look. Everything is read first, so that a failed read loses nothing."""
         if self.account is None:
-            account = AccountNews(self.gateway, self.specs, self.started)
-            self.market = _checked(_build_market_state(
-                gateway=self.gateway, market_specs=specs, observed_at_utc=now,
-                poll_interval_seconds=self.request.poll_interval_seconds,
-            ))
-            self.account = account
-            _reconcile_market_state_quotes(
-                gateway=self.gateway, market_state=self.market, market_specs=specs, observed_at_utc=now,
-            )
-            if self.request.accept_preexisting:
-                return self._matches(self.specs, account.existing(), None), "already_satisfied"
-            _prime_market_metric_latches(watch_for=self.specs, market_state=self.market)
-            # Who starts to watch a stop that is close already must hear of it before it is hit.
-            near = [spec for spec in self.specs if "distance" in spec]
-            return self._matches(near, [], None), "already_satisfied"
+            self._begin(now)
+            return self._existing(now.timestamp()), "already_satisfied"
         self.account.read(now)
-        if specs:
-            _checked(_refresh_market_state(
-                market_state=self.market, gateway=self.gateway, market_specs=specs, observed_at_utc=now,
-            ))
-            _reconcile_market_state_quotes(
-                gateway=self.gateway, market_state=self.market, market_specs=specs, observed_at_utc=now,
-            )
-        news = [event for event in self.account.news() if not late or event.at and event.at <= self.ends]
-        since = None if self.request.accept_preexisting else self.started
-        return self._matches(self.specs, news, since), "matched"
+        for ticks in self.ticks.values():
+            ticks.read(now.timestamp())
+        news = self.account.news()
+        if self.ends is not None and now.timestamp() > self.ends:
+            # A late look can find more than what belongs to the candle.
+            news = [event for event in news if event.at and event.at <= self.ends]
+            now = _utc(self.ends)
+        found = self._found(news, now.timestamp())
+        if not found:
+            for ticks in self.ticks.values():
+                ticks.trim(now.timestamp())
+        return found, "matched"
 
-    def _matches(self, specs: List[Dict[str, Any]], news: List[Event], since: Optional[datetime]) -> List[Event]:
-        """Return the events that the watchers wait for, in the order of the watchers."""
+    def _begin(self, now: datetime) -> None:
+        """Note what is there at the start."""
+        account = AccountNews(self.gateway, self.specs, self.started)
+        ticks = {}
+        for symbol in {spec["symbol"] for spec in self.specs if spec["type"] in _MARKET_EVENT_TYPES}:
+            specs = [spec for spec in self.specs if spec["symbol"] == symbol and spec["type"] in _MARKET_EVENT_TYPES]
+            ticks[symbol] = SymbolTicks(
+                self.gateway, symbol, started=self.started.timestamp(), now=now.timestamp(), until=self.ends,
+                seconds=max(spec["required_history_seconds"] for spec in specs),
+                count=max(spec["required_tick_count"] for spec in specs),
+            )
+        self.levels = {
+            number: LevelWatcher(spec, _chart_basis(self.gateway.symbol_info(spec["symbol"])))
+            for number, spec in enumerate(self.specs) if spec["type"] in LEVEL_EVENTS
+        }
+        self.account, self.ticks = account, ticks
+
+    def _existing(self, at: float) -> List[Event]:
+        """Return what is true already. Without accept_preexisting that is only a stop or an order that is close by."""
+        accept = self.request.accept_preexisting
         found = []
-        for spec in specs:
+        for number, spec in enumerate(self.specs):
+            ticks = self.ticks.get(spec["symbol"])
+            if spec["type"] in ACCOUNT_EVENT_TYPES:
+                found += [event for event in self.account.existing() if accept and event.fits(spec)]
+            elif spec["type"] in DISTANCE_EVENTS:
+                found += self._near(spec, at)
+            elif spec["type"] in LEVEL_EVENTS:
+                event = self.levels[number].start(ticks, accept_existing=accept)
+                found += [event] if event else []
+            else:
+                event = window_event(spec, ticks, at)
+                # What is unusual already counts again only after it was usual.
+                spec["latched"] = event is not None
+                found += [event] if event and accept else []
+        return found
+
+    def _found(self, news: List[Event], at: float) -> List[Event]:
+        """Return the events that the watchers wait for, in the order of the watchers."""
+        fresh = {symbol: ticks.news() for symbol, ticks in self.ticks.items()}
+        found = []
+        for number, spec in enumerate(self.specs):
             if spec["type"] in ACCOUNT_EVENT_TYPES:
                 found += [event for event in news if event.fits(spec)]
-                continue
-            match = _evaluate_market_event(
-                spec, self.market.get(spec["symbol"]), event_start_utc=since,
-                snapshot={"orders": self.account.open_orders, "positions": self.account.open_positions},
-            )
-            if match is not None:
-                facts = {name: value for name, value in match["observed"].items() if name != "symbol"}
-                found.append(Event(spec["type"], spec["symbol"], None, facts))
+            elif spec["type"] in DISTANCE_EVENTS:
+                found += self._near(spec, at)
+            elif spec["type"] in LEVEL_EVENTS:
+                event = self.levels[number].look(*fresh[spec["symbol"]])
+                found += [event] if event else []
+            else:
+                event = window_event(spec, self.ticks[spec["symbol"]], at)
+                found += [event] if event and not spec["latched"] else []
+                spec["latched"] = spec["latched"] and event is not None
         return found
+
+    def _near(self, spec: Dict[str, Any], at: float) -> List[Event]:
+        rows = self.account.open_positions if spec["type"] == "stop_threat" else self.account.open_orders
+        return near_events(spec, rows, self.ticks[spec["symbol"]], at)
 
     # --- answers
 
@@ -296,7 +325,10 @@ class _Wait:
             answer.update(
                 polls=self.looks,
                 criteria={
-                    "watch_for": [{name: value for name, value in spec.items() if value is not None} for spec in self.specs],
+                    "watch_for": [
+                        {name: value for name, value in spec.items() if value is not None and name not in _INTERNAL}
+                        for spec in self.specs
+                    ],
                     "accept_preexisting": self.request.accept_preexisting,
                 },
                 events=[{"event": other.type, "symbol": other.symbol, **_event_facts(other)} for other in events or ()],
@@ -304,7 +336,9 @@ class _Wait:
         return {name: value for name, value in answer.items() if value is not None}
 
     def _quote(self, symbol: str, observed: datetime) -> Dict[str, Any]:
-        tick = _latest_quote_row_from_gateway(self.gateway, symbol=symbol)
+        tick = None
+        with suppress(Exception):
+            tick = self.gateway.symbol_info_tick(symbol)
         bid, ask = (positive_quote_value(getattr(tick, name, None)) for name in ("bid", "ask"))
         quoted = tick_epoch(tick) if tick is not None else None
         if quoted is None:
@@ -376,10 +410,9 @@ def _utc(epoch: float) -> datetime:
     return datetime.fromtimestamp(epoch, tz=timezone.utc)
 
 
-def _checked(state: Dict[str, Any]) -> Dict[str, Any]:
-    if "error" in state:
-        raise RuntimeError(state["error"])
-    return state
+def _chart_basis(info: Any) -> str:
+    """Return the price that the candles of a symbol are made of."""
+    return "last" if symbol_candle_price_basis(info) == "last_trade" else "bid"
 
 
 def _event_facts(event: Event) -> Dict[str, Any]:

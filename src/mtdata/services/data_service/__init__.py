@@ -7,7 +7,15 @@ from .candles import (
     history_with_warmup,
     too_many_bars,
 )
-from .ticks import fetch_first_quotes, fetch_tick_frame, fetch_ticks
+from .ticks import (
+    TICK_FIELDS,
+    fetch_first_quotes,
+    fetch_tick_frame,
+    fetch_ticks,
+    newest_ticks,
+    read_ticks,
+    tick_array,
+)
 
 __all__ = [
     "NoHistory",

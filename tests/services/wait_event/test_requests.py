@@ -3,7 +3,9 @@
 import json
 
 import pytest
+from pydantic import ValidationError
 
+from mtdata.core.data.requests import WaitEventRequest
 from tests.services.wait_event._broker import Broker
 
 TOUCH = {"type": "price_touch_level", "level": 1.0}
@@ -46,6 +48,31 @@ def test_a_watcher_that_cannot_work_is_refused(broker, watcher, words):
     answer = broker.ask(None, symbols=["EURUSD", "GBPUSD"], timeframe="M1", watch_for=[watcher])
     code, text = problem(answer)
     assert code.startswith("wait_event_invalid") and words in text
+
+
+@pytest.mark.parametrize("event", [
+    {"type": "price_enter_zone", "lower": float("nan"), "upper": 4},
+    {"type": "price_enter_zone", "lower": 4, "upper": 4},
+    {"type": "price_touch_level", "level": float("inf")},
+    {"type": "price_touch_level", "level": 4, "tolerance": -1},
+    {"type": "price_break_level", "level": 4, "confirm_ticks": True},
+    {"type": "volume_spike", "threshold_value": True},
+    {"type": "volume_spike", "threshold_value": 2, "window": {"kind": "ticks", "value": 1.5}},
+    {"type": "volume_spike", "threshold_value": 2, "window": {"kind": "minutes", "value": 1e-9}},
+])
+def test_impossible_numbers_are_refused(event):
+    with pytest.raises(ValidationError):
+        WaitEventRequest(watch_for=[event], max_wait_seconds=1)
+
+
+@pytest.mark.parametrize("key", ["order_ticket", "position_ticket", "magic"])
+def test_tickets_are_whole_numbers_of_metatrader(key):
+    largest = (1 << 64) - 1
+    request = WaitEventRequest(max_wait_seconds=1, watch_for=[{"type": "order_created", key: str(largest)}])
+    assert getattr(request.watch_for[0], key) == largest
+    for bad in ("", True, 1.0, 3.9, largest + 1, -1):
+        with pytest.raises(ValidationError):
+            WaitEventRequest(max_wait_seconds=1, watch_for=[{"type": "order_created", key: bad}])
 
 
 def test_a_price_needs_a_symbol(broker):

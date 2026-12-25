@@ -137,6 +137,19 @@ def test_time_that_the_start_takes_is_not_added_to_the_wait(broker):
     assert broker.passed <= 61.5
 
 
+@pytest.mark.parametrize("seconds, status", [(50.0, "matched"), (60.5, "matched"), (65.0, "boundary_reached")])
+@pytest.mark.parametrize("watcher", [{"type": "price_touch_level", "level": 1.0850}, {"type": "order_cancelled"}])
+def test_a_late_look_finds_only_what_belongs_to_the_candle(broker, watcher, seconds, status):
+    """Something blocks the terminal from 40 s after the start on. The candle ends after 60 s and the wait a second later."""
+    broker.path("EURUSD", {0: 1.0840, seconds: 1.0855})
+    broker.order(700)
+    broker.finish(700, after=seconds)
+    broker.happen(40, lambda: broker.wait(60))
+
+    assert broker.ask(timeframe="M1", watch_for=[watcher])["status"] == status
+    assert broker.passed > 99
+
+
 def test_a_wait_notices_that_windows_has_set_the_clock(broker):
     """The PC was 3 minutes fast and is right again after a minute."""
     broker.pc_error = 180.0

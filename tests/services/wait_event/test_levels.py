@@ -2,6 +2,9 @@
 
 import numpy as np
 import pytest
+from scipy.signal import lfilter
+
+from tests.services.wait_event._broker import Broker
 
 LEVEL = 1.0850
 
@@ -102,6 +105,23 @@ def test_the_last_quote_counts_even_if_the_history_of_ticks_lags_behind(broker):
     assert broker.passed == 5.0
 
 
+def test_a_crossing_from_before_the_wait_is_not_new_when_the_history_tells_it_late(broker):
+    broker.path("EURUSD", {-60: 1.0840, -3: 1.0855})
+    history = broker.copy_ticks_range
+    broker.copy_ticks_range = lambda name, start, end, flags: history(name, start, end, flags)[:-5]
+
+    assert broker.watch(touch(), seconds=10)["error_code"] == "wait_event_timeout"
+
+
+@pytest.mark.parametrize("crossing, seen", [(-0.2, None), (0.2, 0.5)])
+def test_a_wait_that_starts_within_a_second_knows_what_came_before(broker, crossing, seen):
+    broker.tape("EURUSD", [-0.9, crossing], [1.0840, 1.0855])
+
+    answer = broker.watch(touch(), seconds=5)
+
+    assert (broker.passed if answer["success"] else None) == seen
+
+
 def test_the_quote_and_the_history_together_make_no_crossing_of_their_own(broker):
     """The price rises from below to above the level. Only a wrong order of the ticks would make it fall."""
     broker.path("EURUSD", {0: 1.0840, 5: 1.0855})
@@ -119,6 +139,117 @@ def test_a_quote_with_an_ask_below_the_bid_is_no_price(broker):
     assert not broker.watch(touch(), seconds=10)["success"]
 
 
+@pytest.mark.parametrize("tolerance", [0.0, 0.00001, 0.0001, 0.0002])
+def test_a_price_that_rises_point_by_point_breaks_a_level_with_a_tolerance(broker, tolerance):
+    """The tick before the break had to be below the tolerance and the next one above it. Normal prices move in between."""
+    seconds = np.arange(-60.0, 60.0)
+    broker.tape("EURUSD", seconds, 1.0848 + 1e-5 * np.maximum(seconds, 0))
+
+    answer = broker.watch(breaks(direction="up", tolerance=tolerance), seconds=59)
+
+    assert answer["price"] == pytest.approx(LEVEL + tolerance)
+    assert broker.passed == pytest.approx(20 + tolerance * 1e5)
+
+
+@pytest.mark.parametrize("before, prices, seen", [
+    (1.0855, {0: 1.0850, 10: 1.0855}, None),  # broken before the wait, and it never came back
+    (1.0855, {0: 1.0850, 5: 1.0840, 10: 1.0855}, 10.0),
+    (1.0840, {0: 1.0850, 10: 1.0855}, 10.0),
+    (1.0849, {0: 1.0849, 10: 1.0855}, 10.0),  # within the tolerance all the time, but below the level
+    (1.0851, {0: 1.0851, 10: 1.0855}, None),
+])
+def test_a_level_breaks_again_only_after_the_price_was_back(broker, before, prices, seen):
+    broker.path("EURUSD", {-600: before, **prices})
+
+    answer = broker.watch(breaks(direction="up", tolerance=0.0002), seconds=20)
+
+    assert (broker.passed if answer["success"] else None) == seen
+
+
+@pytest.mark.parametrize("pause", [0.0, 50.0, 120.0, 300.0])
+@pytest.mark.parametrize("watcher", [touch(), breaks(confirm_ticks=3), zone(upper=1.0851)])
+def test_a_crossing_is_seen_however_late_the_next_look_comes(broker, pause, watcher):
+    """Another tool can block the terminal, or the computer sleeps. Only the last minute of ticks was looked at then."""
+    broker.path("EURUSD", {0: 1.0840, 20: 1.0851, 30: 1.0840})
+    select, pauses = broker.symbol_info_tick, iter([pause])
+    broker.symbol_info_tick = lambda name: (broker.wait(next(pauses, 0.0) if broker.passed >= 5 else 0.0), select(name))[1]
+
+    answer = broker.watch(watcher, seconds=600)
+
+    assert answer["status"] == "matched"
+    assert answer["event_time_utc"] == broker.time(22 if "confirm_ticks" in watcher else 20)
+
+
+@pytest.mark.parametrize("watcher, price, status", [
+    (touch(tolerance=0.0002), 1.0851, "already_satisfied"),
+    (touch(tolerance=0.0002), 1.0853, "timeout"),
+    (zone(), 1.0855, "already_satisfied"),
+    (zone(), 1.0861, "timeout"),
+    (breaks(direction="up"), 1.0855, "already_satisfied"),
+    (breaks(direction="up", confirm_ticks=5), 1.0855, "already_satisfied"),
+    (breaks(direction="down"), 1.0855, "timeout"),
+    (breaks(direction="down"), 1.0845, "already_satisfied"),
+    (breaks(), 1.0855, "timeout"),  # beyond in which direction?
+])
+def test_a_price_that_has_been_there_for_minutes_counts_on_demand(broker, watcher, price, status):
+    """Only crossings of the last minute were found, not the state itself."""
+    broker.path("EURUSD", {0: price})
+    assert broker.watch(watcher, seconds=5, accept_preexisting=True)["status"] == status
+    broker.start = broker.now
+    assert broker.watch(watcher, seconds=5)["status"] == "timeout"
+
+
+@pytest.mark.parametrize("chart_mode, source", [(0, "bid"), (1, "last")])
+def test_a_level_is_compared_with_the_price_that_the_candles_are_made_of(broker, chart_mode, source):
+    """Levels come from charts. The middle reaches a support half a spread later than the bid."""
+    broker.add("TEST", path="Other", chart_mode=chart_mode)
+    seconds = np.arange(-60.0, 60.0)
+    values = np.where(seconds >= 5, 1.0849, 1.0855)
+    broker.tape("TEST", seconds, values if source == "bid" else 1.07, last=values if source == "last" else 0.0, spread=0.01)
+
+    answer = broker.watch({"type": "price_touch_level", "level": LEVEL}, symbol="TEST")
+
+    assert (answer["price_source"], answer["price"], broker.passed) == (source, 1.0849, 5.0)
+
+
+@pytest.mark.parametrize("source", ["auto", "bid", "ask", "mid"])
+def test_a_quote_with_a_spread_of_zero_is_a_price(broker, source):
+    """Accounts with raw spreads have them in most minutes, and they were left out."""
+    seconds = np.arange(-60.0, 60.0)
+    spike = seconds == 5
+    broker.tape("EURUSD", seconds, np.where(spike, 1.0851, 1.0840), spread=np.where(spike, 0.0, 1e-4))
+
+    assert broker.watch(touch(price_source=source))["price"] == 1.0851
+
+
+@pytest.mark.parametrize("pc_error", [-8.0, 0.0, 8.0])
+def test_a_wrong_pc_clock_delays_no_alarm(monkeypatch, pc_error):
+    broker = Broker(pc_error=pc_error).install(monkeypatch)
+    broker.path("EURUSD", {0: 1.0840, 5: 1.0855})
+
+    answer = broker.watch(touch())
+
+    assert answer["event_time_utc"] == broker.time(5)
+    assert broker.passed <= 5.5
+
+
+def test_a_jump_at_the_opening_is_measured_from_the_last_price_before_it(broker):
+    """There has been no quote for hours. The first one is beyond the level."""
+    broker.tape("EURUSD", [-40_000.0, *np.arange(5.0, 60.0)], [1.0840] + [1.0870] * 55)
+    assert broker.watch(touch())["event_time_utc"] == broker.time(5)
+
+
+def test_a_quiet_market_costs_one_call_for_each_look(broker):
+    """It was nine, twice a second, for hours."""
+    broker.path("EURUSD", {0: 1.0840}, every=5.0)
+    broker.watch(touch(), seconds=60)
+
+    reads = broker.reads
+    assert reads["symbol_info_tick"] <= 135  # 121 looks, some at the start, one a minute for the clock
+    assert reads["copy_ticks_range"] <= 16  # one for each of the twelve ticks
+    assert reads["symbol_select"] + reads["symbol_info"] + reads["terminal_info"] <= 30
+
+
 def test_a_basket_watches_the_level_of_the_named_symbol(broker):
     broker.path("EURUSD", {0: 1.0855})
     broker.path("GBPUSD", {0: 1.0840, 5: 1.0855})
@@ -128,19 +259,43 @@ def test_a_basket_watches_the_level_of_the_named_symbol(broker):
     assert (answer["symbol"], broker.passed) == ("GBPUSD", 5.0)
 
 
-def test_random_walks_give_the_first_crossing(broker):
+def _first_break(at, prices, tolerance: float, confirm: int) -> float | None:
+    """The plain rule: from below the tolerance, then so many ticks in a row above it, all of them after the start."""
+    armed, run = False, 0
+    for second, price in zip(at, prices):
+        if price < LEVEL - tolerance:
+            armed, run = True, 0
+        elif price < LEVEL + tolerance:
+            run = 0
+        elif second <= 0:
+            armed = False
+        else:
+            run += armed
+        if armed and run >= confirm:
+            return second
+    return None
+
+
+@pytest.mark.parametrize("watcher, tolerance, confirm", [
+    (touch(direction="up"), 0.0, 1), (breaks(direction="up"), 0.0, 1), (breaks(direction="up", confirm_ticks=3), 0.0, 3),
+    (breaks(direction="up", tolerance=5e-5), 5e-5, 1), (breaks(direction="up", tolerance=5e-5, confirm_ticks=2), 5e-5, 2),
+])
+def test_prices_that_swing_around_a_level_give_the_first_crossing(broker, watcher, tolerance, confirm):
     """Compare with a plain search through all ticks."""
     draw = np.random.default_rng(1)
-    for _ in range(20):
+    found = 0
+    for _ in range(15):
         broker.start = broker.now
         seconds = np.sort(draw.uniform(-30, 25, 200))
-        prices = np.round(LEVEL + np.cumsum(draw.normal(0, 3e-5, 200)) - 1e-4, 5)
+        prices = np.round(LEVEL - 1.2e-4 + lfilter([1], [1, -0.9], draw.normal(0, 4e-5, 200)), 5)
         broker.tape("EURUSD", seconds, prices)
         at = np.round(broker.tapes["EURUSD"]["time_msc"] / 1000 - broker.start, 3)
-        crossings = at[1:][((prices[:-1] < LEVEL) & (prices[1:] >= LEVEL)) & (at[1:] > 0)]
+        expected = _first_break(at, prices, tolerance, confirm)
 
-        answer = broker.watch(touch(direction="up"), seconds=25)
+        answer = broker.watch(watcher, seconds=25)
 
-        assert answer["success"] is bool(len(crossings))
-        if len(crossings):
-            assert 0 <= broker.passed - crossings[0] <= 0.5
+        assert answer["success"] is (expected is not None)
+        if expected is not None:
+            found += 1
+            assert 0 <= broker.passed - expected <= 0.5
+    assert 3 <= found < 15

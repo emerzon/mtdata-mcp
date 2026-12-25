@@ -1,11 +1,11 @@
-"""Tick bootstrap, merge, and window-metric helpers for wait events."""
+"""The ticks of a symbol that a wait needs, and what can be read from them."""
 
 from __future__ import annotations
 
 import math
 import statistics
 from bisect import bisect_left, bisect_right
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import (
     Any,
     Callable,
@@ -14,362 +14,141 @@ from typing import (
     Optional,
 )
 
+import numpy as np
+
 from mtdata.core.data.requests import WAIT_EVENT_MAX_TICKS, WaitEventWindow
+from mtdata.services.data_service import newest_ticks, read_ticks, tick_array
 from mtdata.utils.coercion import coerce_finite_float as _finite_number
-from mtdata.utils.coercion import parse_mt5_uint64
-from mtdata.utils.freshness import QUOTE_STALE_SECONDS
+from mtdata.utils.freshness import (
+    TIMESTAMP_FUTURE_TOLERANCE_SECONDS,
+)
 from mtdata.utils.tick_flags import is_mt5_trade_event
-from mtdata.utils.time import format_datetime_utc
 
-_QUOTE_AGREEMENT_SPREAD_FRACTION = 0.25
-_QUOTE_AGREEMENT_RELATIVE_FRACTION = 5e-5
-
-_MARKET_BOOTSTRAP_MIN_SECONDS = 60.0
-
-_MARKET_BOOTSTRAP_MAX_SECONDS = 14400.0
-
-_MARKET_ESTIMATED_SECONDS_PER_TICK = 2.0
-
+HISTORY_SECONDS = 60.0  # A crossing of the last minute counts if accept_preexisting is set.
+_LONGEST_SEARCH_MS = 30 * 86_400_000
 _MARKET_BUFFER_EXTRA_TICKS = 32
-
-_MARKET_TICK_RETENTION_MAX_TICKS = WAIT_EVENT_MAX_TICKS
 _MAX_TICK_SECONDS = datetime.max.replace(tzinfo=timezone.utc, microsecond=0).timestamp()
 
-def _build_market_state(
-    *,
-    gateway: Any,
-    market_specs: List[Dict[str, Any]],
-    observed_at_utc: datetime,
-    poll_interval_seconds: float,
-) -> Dict[str, Any]:
-    if not market_specs:
-        return {}
 
-    state: Dict[str, Any] = {}
-    for symbol in _market_symbols(market_specs):
-        symbol_specs = [item for item in market_specs if item["symbol"] == symbol]
-        bootstrap = _bootstrap_market_ticks(
-            gateway=gateway,
-            symbol=symbol,
-            specs=symbol_specs,
-            observed_at_utc=observed_at_utc,
-            poll_interval_seconds=poll_interval_seconds,
+class TooManyTicks(ValueError):
+    """A wait would have to keep more ticks of a symbol than the memory should hold."""
+
+
+class SymbolTicks:
+    """Follows the ticks of a symbol until the wait ends, and keeps as many as the watchers need."""
+
+    def __init__(
+        self, gateway: Any, symbol: str, *, seconds: float, count: int, started: float, now: float,
+        until: Optional[float] = None,
+    ) -> None:
+        self.symbol, self.seconds, self.count = symbol, max(seconds, HISTORY_SECONDS), count
+        self._gateway, self._until = gateway, math.inf if until is None else until
+        self._first = _millis(now - self.seconds)
+        rows, begins = newest_ticks(gateway, symbol, self._last(now), WAIT_EVENT_MAX_TICKS + 1, self._first)
+        if begins > self._first and len(rows) <= WAIT_EVENT_MAX_TICKS:
+            raise LookupError(
+                f"MetaTrader takes too long to find the ticks of {symbol} of the last {self.seconds / 60:.0f} minutes. "
+                "A shorter window or baseline_window needs fewer of them."
+            )
+        # The price in force when the first window begins can be days old. A jump at the opening is measured from it.
+        older, _ = newest_ticks(
+            gateway, symbol, self._first - 1, max(1, count - len(rows)), self._first - _LONGEST_SEARCH_MS,
         )
-        if isinstance(bootstrap, dict) and "error" in bootstrap:
-            return bootstrap
-        state[symbol] = bootstrap
-    return state
+        quote = self._quote(now)
+        self.rows = np.concatenate([older, rows]) if len(older) or len(rows) else quote
+        self.live = self._unless_known(quote)
+        # The first answer can come seconds after the start. What has happened in between is new. A PC clock that is some
+        # seconds fast looks right, but the last quote is not later than the present of the broker.
+        self.started = min([_millis(started), *self.last()["time_msc"].tolist()])
+        self._seen = int(np.searchsorted(self.rows["time_msc"], self.started, side="right"))
+        self._check()
 
-def _refresh_market_state(
-    *,
-    market_state: Dict[str, Any],
-    gateway: Any,
-    market_specs: List[Dict[str, Any]],
-    observed_at_utc: datetime,
-) -> Dict[str, Any]:
-    for symbol in _market_symbols(market_specs):
-        state = market_state.get(symbol)
-        if state is None:
-            continue
-        last_epoch = float(state.get("last_epoch") or observed_at_utc.timestamp())
-        from_dt = datetime.fromtimestamp(max(0.0, last_epoch - 1e-6), tz=timezone.utc)
-        ticks_or_error = _fetch_market_ticks_range(
-            gateway=gateway,
-            symbol=symbol,
-            from_dt_utc=from_dt,
-            to_dt_utc=observed_at_utc,
-        )
-        if isinstance(ticks_or_error, dict) and "error" in ticks_or_error:
-            return ticks_or_error
-        symbol_specs = [item for item in market_specs if item["symbol"] == symbol]
-        trimmed = _merge_market_ticks(
-            state.get("ticks", []),
-            ticks_or_error,
-            specs=symbol_specs,
-            observed_at_utc=observed_at_utc,
-        )
-        retention_error = _market_tick_retention_error(
-            symbol=symbol,
-            ticks=trimmed,
-            specs=symbol_specs,
-        )
-        if retention_error is not None:
-            return retention_error
-        state["ticks"] = trimmed
-        state["observed_epoch"] = observed_at_utc.timestamp()
-        if ticks_or_error:
-            state["last_epoch"] = max(last_epoch, _tick_instant(ticks_or_error[-1]))
-    return market_state
+    def read(self, now: float) -> None:
+        """Fetch what is new. That is one call while the last quote is the newest tick that is known."""
+        quote = self._quote(now)
+        self.live = self._unless_known(quote)
+        if len(quote) and len(self.rows) and self._is_newest(quote):
+            return
+        # The history is read again from the last second on, in case not all of it had arrived.
+        begin = int(self.rows["time_msc"][-1]) // 1000 * 1000 if len(self.rows) else self._first
+        fresh = read_ticks(self._gateway, self.symbol, begin, self._last(now))
+        self.rows = np.concatenate([self.rows[:np.searchsorted(self.rows["time_msc"], begin)], fresh])
+        self.live = self._unless_known(quote)
 
-def _market_symbols(watch_for: List[Dict[str, Any]]) -> List[str]:
-    seen: set[str] = set()
-    symbols: List[str] = []
-    for spec in watch_for:
-        symbol = str(spec.get("symbol") or "").strip()
-        if not symbol or symbol in seen:
-            continue
-        seen.add(symbol)
-        symbols.append(symbol)
-    return symbols
+    def _last(self, now: float) -> int:
+        return _millis(min(now + TIMESTAMP_FUTURE_TOLERANCE_SECONDS, self._until))
 
-def _bootstrap_market_ticks(
-    *,
-    gateway: Any,
-    symbol: str,
-    specs: List[Dict[str, Any]],
-    observed_at_utc: datetime,
-    poll_interval_seconds: float,
-) -> Dict[str, Any] | Dict[str, str]:
-    required_tick_count = max(int(spec.get("required_tick_count") or 0) for spec in specs)
-    required_history_seconds = max(float(spec.get("required_history_seconds") or 0.0) for spec in specs)
-    duration_seconds = _bootstrap_duration_seconds(
-        required_tick_count=required_tick_count,
-        required_history_seconds=required_history_seconds,
-        poll_interval_seconds=poll_interval_seconds,
-    )
-    ticks: List[Dict[str, Any]] = []
-    while True:
-        from_dt = observed_at_utc - timedelta(seconds=duration_seconds)
-        ticks_or_error = _fetch_market_ticks_range(
-            gateway=gateway,
-            symbol=symbol,
-            from_dt_utc=from_dt,
-            to_dt_utc=observed_at_utc,
-        )
-        if isinstance(ticks_or_error, dict) and "error" in ticks_or_error:
-            return ticks_or_error
-        ticks = ticks_or_error
-        if required_tick_count <= 0 or len(ticks) >= required_tick_count or duration_seconds >= _MARKET_BOOTSTRAP_MAX_SECONDS:
-            break
-        duration_seconds = min(duration_seconds * 2.0, _MARKET_BOOTSTRAP_MAX_SECONDS)
+    def _quote(self, now: float) -> np.ndarray:
+        quote = self._gateway.symbol_info_tick(self.symbol)
+        if quote is None:
+            raise LookupError(f"MetaTrader did not return the quote of {self.symbol}.")
+        quote = tick_array([quote])
+        return quote[quote["time_msc"] <= self._last(now)]
 
-    trimmed = _trim_market_ticks(
-        ticks=ticks,
-        specs=specs,
-        observed_at_utc=observed_at_utc,
-    )
-    retention_error = _market_tick_retention_error(
-        symbol=symbol,
-        ticks=trimmed,
-        specs=specs,
-    )
-    if retention_error is not None:
-        return retention_error
-    last_epoch = _tick_instant(trimmed[-1]) if trimmed else observed_at_utc.timestamp()
-    return {
-        "ticks": trimmed, "last_epoch": last_epoch,
-        "observed_epoch": observed_at_utc.timestamp(), "history_start_epoch": from_dt.timestamp(),
-    }
+    def _is_newest(self, quote: np.ndarray) -> bool:
+        newest = self.rows[np.searchsorted(self.rows["time_msc"], self.rows["time_msc"][-1]):]
+        return bool(np.logical_and.reduce([newest[name] == quote[name] for name in ("time_msc", "bid", "ask", "last")]).any())
 
-def _fetch_market_ticks_range(
-    *,
-    gateway: Any,
-    symbol: str,
-    from_dt_utc: datetime,
-    to_dt_utc: datetime,
-) -> List[Dict[str, Any]] | Dict[str, Any]:
-    try:
-        if hasattr(gateway, "symbol_select"):
-            try:
-                selected = gateway.symbol_select(symbol, True)
-            except Exception as exc:
-                return _wait_event_symbol_error(
-                    symbol,
-                    code="wait_event_symbol_unavailable",
-                    message=f"Could not select symbol {symbol} while waiting: {exc}",
-                )
-            if selected is False:
-                return _wait_event_symbol_error(
-                    symbol,
-                    code="wait_event_symbol_unavailable",
-                    message=f"MT5 could not select symbol {symbol} while waiting.",
-                )
-        flags = getattr(gateway, "COPY_TICKS_ALL", 0)
-        rows = _require_gateway_rows(gateway.copy_ticks_range(
-            symbol,
-            from_dt_utc,
-            to_dt_utc,
-            flags,
-        ))
-    except Exception as exc:
-        return {"error": f"Failed to fetch tick data for {symbol}: {exc}"}
-    cutoff = to_dt_utc.timestamp()
-    return [tick for tick in _normalize_tick_rows(rows) if _tick_instant(tick) <= cutoff]
+    def _unless_known(self, quote: np.ndarray) -> np.ndarray:
+        """Return the last quote if the history lags behind it. MetaTrader keeps the two apart."""
+        if not len(quote) or not len(self.rows):
+            return quote
+        return quote[:0] if quote["time_msc"][0] < self.rows["time_msc"][-1] or self._is_newest(quote) else quote
 
-def _wait_event_symbol_error(
-    symbol: str,
-    *,
-    code: str,
-    message: str,
-) -> Dict[str, Any]:
-    return {
-        "success": False,
-        "status": "error",
-        "error": message,
-        "error_code": code,
-        "symbol": symbol,
-        "remediation": "Verify the broker symbol name and that it is available in Market Watch.",
-    }
+    def news(self) -> tuple[np.ndarray, np.ndarray]:
+        """Return the ticks that are new since the last call, and the last quote if the history lags behind it."""
+        fresh, self._seen = self.rows[self._seen:], len(self.rows)
+        # The history can tell late what came before the wait.
+        return fresh[fresh["time_msc"] > self.started], self.live[self.live["time_msc"] > self.started]
 
-def _bootstrap_duration_seconds(
-    *,
-    required_tick_count: int,
-    required_history_seconds: float,
-    poll_interval_seconds: float,
-) -> float:
-    duration = max(_MARKET_BOOTSTRAP_MIN_SECONDS, float(required_history_seconds))
-    if required_tick_count > 0:
-        duration = max(
-            duration,
-            float(required_tick_count)
-            * max(float(poll_interval_seconds), _MARKET_ESTIMATED_SECONDS_PER_TICK),
-        )
-    return min(duration, _MARKET_BOOTSTRAP_MAX_SECONDS)
+    def before(self) -> np.ndarray:
+        """Return the ticks from before the wait. Call it before ``news``."""
+        return np.concatenate([self.rows[:self._seen], self.live[self.live["time_msc"] <= self.started]])
 
-def _normalize_tick_rows(rows: Any) -> List[Dict[str, Any]]:
-    normalized: List[Dict[str, Any]] = []
-    seen = set()
-    for row in _coerce_rows(rows):
-        clock = _tick_clock(row)
-        if clock is None:
-            continue
-        epoch, millis = clock
-        tick = {
-            "epoch": float(epoch),
-            "time_msc": millis,
-            "bid": _tick_float(row, "bid"),
-            "ask": _tick_float(row, "ask"),
-            "last": _tick_float(row, "last"),
-            "volume": _tick_float(row, "volume"),
-            "volume_real": _tick_float(row, "volume_real"),
-            "flags": _tick_int(row, "flags") or 0,
-        }
-        tick["key"] = (
-            int(tick["time_msc"]),
-            _tick_key_component(tick["bid"]),
-            _tick_key_component(tick["ask"]),
-            _tick_key_component(tick["last"]),
-            _tick_key_component(tick["volume"]),
-            _tick_key_component(tick["volume_real"]),
-            int(tick["flags"]),
-        )
-        if tick["key"] not in seen:
-            normalized.append(tick)
-            seen.add(tick["key"])
-    normalized.sort(key=_tick_instant)
-    return normalized
+    def last(self) -> np.ndarray:
+        """Return the newest tick, or none if the symbol has never been quoted."""
+        return self.live if len(self.live) else self.rows[-1:]
 
-def _merge_market_ticks(
-    existing: List[Dict[str, Any]],
-    new_ticks: List[Dict[str, Any]],
-    *,
-    specs: Optional[List[Dict[str, Any]]] = None,
-    observed_at_utc: Optional[datetime] = None,
-) -> List[Dict[str, Any]]:
-    if not existing:
-        merged: List[Dict[str, Any]] = list(new_ticks)
-    else:
-        # Replace temporary book snapshots when the actual history arrives.
-        # Snapshots may carry the same trade flags and volume as an older fill.
-        history_end = _tick_instant(new_ticks[-1]) if new_ticks else -math.inf
-        out = [
-            tick for tick in existing
-            if not tick.get("quote_snapshot") or _tick_instant(tick) > history_end
-        ]
-        seen = {tuple(item["key"]) for item in out}
-        for tick in new_ticks:
-            key = tuple(tick["key"])
-            if key not in seen:
-                out.append(tick)
-                seen.add(key)
-        # An overlapping poll may contain a late observation from before the
-        # last retained tick. Bisect-based window calculations need time order.
-        if new_ticks and _tick_instant(new_ticks[0]) < _tick_instant(existing[-1]):
-            out.sort(key=_tick_instant)
-        merged = out
-    if specs is not None and observed_at_utc is not None:
-        merged = _trim_market_ticks(ticks=merged, specs=specs, observed_at_utc=observed_at_utc)
-    return merged
+    def trim(self, now: float) -> None:
+        """Forget what no window needs any more, but keep the price that is in force when the first window begins."""
+        keep = int(np.searchsorted(self.rows["time_msc"], _millis(now - self.seconds))) - 1
+        keep = max(0, min(keep, len(self.rows) - self.count))
+        self.rows, self._seen = self.rows[keep:], self._seen - keep
+        self._check()
 
-def _trim_market_ticks(
-    *,
-    ticks: List[Dict[str, Any]],
-    specs: List[Dict[str, Any]],
-    observed_at_utc: datetime,
-) -> List[Dict[str, Any]]:
-    if not ticks:
-        return []
-    keep_seconds = max(float(spec.get("required_history_seconds") or 0.0) for spec in specs)
-    keep_ticks = min(
-        WAIT_EVENT_MAX_TICKS,
-        max(int(spec.get("required_tick_count") or 0) for spec in specs) + _MARKET_BUFFER_EXTRA_TICKS,
-    )
-    start_idx = len(ticks) if keep_ticks else 0
-    if keep_seconds > 0.0:
-        cutoff = observed_at_utc.timestamp() - keep_seconds - max(1.0, _MARKET_ESTIMATED_SECONDS_PER_TICK)
-        start_idx = bisect_left(ticks, cutoff, key=_tick_instant)
-    if keep_ticks > 0:
-        start_idx = min(start_idx, max(0, len(ticks) - keep_ticks))
-    return ticks[start_idx:]
+    def _check(self) -> None:
+        if len(self.rows) > WAIT_EVENT_MAX_TICKS:
+            raise TooManyTicks(
+                f"{self.symbol} has had more than {WAIT_EVENT_MAX_TICKS:,} ticks in the last {self.seconds / 60:.0f} minutes, "
+                "and a wait keeps no more. Use a shorter window or baseline_window."
+            )
 
-def _market_tick_retention_error(
-    *,
-    symbol: str,
-    ticks: List[Dict[str, Any]],
-    specs: List[Dict[str, Any]],
-) -> Optional[Dict[str, Any]]:
-    retained_tick_count = len(ticks)
-    if retained_tick_count <= _MARKET_TICK_RETENTION_MAX_TICKS:
-        return None
-    failure = _market_tick_retention_failure(
-        symbol=symbol,
-        ticks=ticks,
-        specs=specs,
-        retained_tick_count=retained_tick_count,
-    )
-    return {
-        "error": (
-            f"Wait-event tick retention for {symbol} exceeded the memory cap while waiting for events "
-            f"({retained_tick_count} retained ticks > {_MARKET_TICK_RETENTION_MAX_TICKS}; "
-            f"keeping {failure['retained_for_text']})."
-        ),
-        "error_code": "wait_event_tick_retention_cap",
-        "diagnostics": {
-            "retention_guardrail": failure["diagnostics"],
-        },
-    }
+    def as_dicts(self) -> List[Dict[str, Any]]:
+        rows = [dict(zip(self.rows.dtype.names, row)) for row in self.rows.tolist()]
+        rows += [{**dict(zip(self.live.dtype.names, row)), "quote_snapshot": True} for row in self.live.tolist()]
+        return rows
 
-def _market_tick_retention_failure(
-    *,
-    symbol: str,
-    ticks: List[Dict[str, Any]],
-    specs: List[Dict[str, Any]],
-    retained_tick_count: int,
-) -> Dict[str, Any]:
-    required_history_seconds = max(float(spec.get("required_history_seconds") or 0.0) for spec in specs)
-    required_tick_count = max(int(spec.get("required_tick_count") or 0) for spec in specs)
-    retained_tick_floor = required_tick_count + _MARKET_BUFFER_EXTRA_TICKS
-    retained_for: List[str] = []
-    if required_history_seconds > 0.0:
-        retained_for.append(f"{required_history_seconds:.1f}s history")
-    if retained_tick_floor > 0:
-        retained_for.append(f"{retained_tick_floor} retained ticks minimum")
-    diagnostics: Dict[str, Any] = {
-        "symbol": symbol,
-        "retained_tick_count": retained_tick_count,
-        "retention_cap_ticks": _MARKET_TICK_RETENTION_MAX_TICKS,
-        "required_history_seconds": required_history_seconds,
-        "required_tick_count": required_tick_count,
-        "retained_tick_floor": retained_tick_floor,
-        "buffer_extra_ticks": _MARKET_BUFFER_EXTRA_TICKS,
-    }
-    if ticks:
-        diagnostics["first_retained_epoch"] = _tick_instant(ticks[0])
-        diagnostics["last_retained_epoch"] = _tick_instant(ticks[-1])
-    return {
-        "retained_for_text": ", ".join(retained_for) if retained_for else "current wait-event requirements",
-        "diagnostics": diagnostics,
-    }
+
+def _millis(epoch: float) -> int:
+    return round(epoch * 1000)
+
+
+def prices(ticks: np.ndarray, source: str) -> np.ndarray:
+    """Return the price of each tick, NaN where it has none.
+
+    A spread of zero is an everyday state of accounts with raw spreads. Only an ask below the bid is no quote.
+    """
+    bid, ask, last = (np.where(ticks[name] > 0, ticks[name], np.nan) for name in ("bid", "ask", "last"))
+    crossed = ask < bid
+    bid[crossed] = ask[crossed] = np.nan
+    if source in ("bid", "ask", "last"):
+        return {"bid": bid, "ask": ask, "last": last}[source]
+    middle = bid + (ask - bid) / 2
+    if source == "auto":  # A feed of trades alone has no middle.
+        for other in (last, bid, ask):
+            middle = np.where(np.isnan(middle), other, middle)
+    return middle
+
 
 def _market_price_points(ticks: List[Dict[str, Any]], *, source: str) -> List[tuple[float, float]]:
     points: List[tuple[float, float]] = []
@@ -792,23 +571,6 @@ def _tick_value(row: Any, key: str) -> Any:
         return getattr(row, key)
     return None
 
-def _tick_key_component(value: Any) -> Any:
-    numeric = _finite_number(value)
-    if numeric is None:
-        return None
-    return float(numeric)
-
-def _tick_float(row: Any, key: str) -> float:
-    value = _row_float(row, key)
-    return float("nan") if value is None else float(value)
-
-def _tick_int(row: Any, key: str) -> Optional[int]:
-    value = _tick_value(row, key)
-    try:
-        return parse_mt5_uint64(value, name=key, allow_zero=key in ("magic", "flags"))
-    except (TypeError, ValueError):
-        return None
-
 def _tick_instant(tick: Dict[str, Any]) -> float:
     """Use the same precision for event cutoffs, window slices and ordering."""
     return tick["time_msc"] / 1000.0 if tick.get("time_msc") else float(tick["epoch"])
@@ -830,12 +592,6 @@ def _tick_clock(row: Any) -> Optional[tuple[float, int]]:
         return None
     return epoch, round(epoch * 1000)
 
-def _mt5_millis_to_utc(value_millis: float) -> int:
-    try:
-        return int(round(float(value_millis)))
-    except Exception:
-        return 0
-
 def _tick_price(tick: Dict[str, Any], *, source: str) -> Optional[float]:
     bid = _row_float(tick, "bid")
     ask = _row_float(tick, "ask")
@@ -852,237 +608,9 @@ def _tick_price(tick: Dict[str, Any], *, source: str) -> Optional[float]:
     candidates = (last, bid, ask) if source == "auto" else (last,)
     return next((price for price in candidates if price is not None and price > 0), None)
 
-def _require_gateway_rows(rows: Any) -> List[Any]:
-    """An empty sequence is an observation; an MT5 failure is not."""
-    if rows is None or isinstance(rows, (str, bytes, dict)):
-        raise ValueError("MT5 returned an invalid row collection.")
-    return rows if isinstance(rows, list) else list(rows)
-
-
-def _coerce_rows(rows: Any) -> List[Any]:
-    if rows is None:
-        return []
-    if isinstance(rows, list):
-        return rows
-    try:
-        return list(rows)
-    except Exception:
-        return []
-
 _row_value = _tick_value
-_row_int = _tick_int
 
 def _row_float(row: Any, key: str) -> Optional[float]:
     value = _row_value(row, key)
     return None if isinstance(value, bool) else _finite_number(value)
 
-def _normalize_optional_utc_datetime(value: Any) -> Optional[datetime]:
-    if isinstance(value, datetime):
-        return _normalize_utc_datetime(value)
-    if isinstance(value, (int, float)):
-        try:
-            return datetime.fromtimestamp(float(value), tz=timezone.utc)
-        except Exception:
-            return None
-    if isinstance(value, str):
-        try:
-            return _normalize_utc_datetime(datetime.fromisoformat(value))
-        except Exception:
-            return None
-    return None
-
-def _normalize_utc_datetime(value: Any) -> datetime:
-    if isinstance(value, str):
-        value = datetime.fromisoformat(value)
-    if not isinstance(value, datetime):
-        raise TypeError(f"Expected datetime-compatible value, got {type(value).__name__}.")
-    if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc)
-
-
-def _format_utc_iso(value: Any) -> str:
-    """Serialize a UTC datetime with the shared RFC 3339 ``Z`` suffix."""
-    return format_datetime_utc(_normalize_utc_datetime(value), timespec="auto")
-
-
-def _latest_quote_row_from_gateway(gateway: Any, *, symbol: str) -> Any:
-    if gateway is None or not hasattr(gateway, "symbol_info_tick"):
-        return None
-    try:
-        return gateway.symbol_info_tick(symbol)
-    except Exception:
-        return None
-
-
-def _quote_mid_from_row(row: Any) -> Optional[float]:
-    bid = _row_float(row, "bid")
-    ask = _row_float(row, "ask")
-    if bid is None or ask is None or not 0 < bid < ask:
-        return None
-    return bid + (ask - bid) / 2
-
-
-def _quote_agreement_tolerance(
-    *,
-    history_row: Any,
-    live_row: Any,
-    symbol_info: Any,
-) -> float:
-    """Return a market-agnostic band for 'same executable quote'.
-
-    The band is the max of a fraction of spread, one tick/point, and a small
-    relative fraction of mid so FX, crypto, and cash equities share one rule.
-    """
-    candidates: List[float] = [1e-8]
-    mids: List[float] = []
-    for row in (history_row, live_row):
-        bid = _finite_number(_row_value(row, "bid"))
-        ask = _finite_number(_row_value(row, "ask"))
-        if bid is not None and ask is not None and ask >= bid:
-            candidates.append((ask - bid) * _QUOTE_AGREEMENT_SPREAD_FRACTION)
-        mid = _quote_mid_from_row(row)
-        if mid is not None:
-            mids.append(abs(mid))
-    for attr in ("trade_tick_size", "point"):
-        try:
-            value = float(getattr(symbol_info, attr, 0.0) or 0.0)
-        except Exception:
-            value = 0.0
-        if math.isfinite(value) and value > 0.0:
-            candidates.append(value)
-    if mids:
-        candidates.append(max(mids) * _QUOTE_AGREEMENT_RELATIVE_FRACTION)
-    return max(candidates)
-
-
-def _executable_quotes_agree(
-    history_row: Any,
-    live_row: Any,
-    *,
-    symbol_info: Any,
-) -> bool:
-    history_mid = _quote_mid_from_row(history_row)
-    live_mid = _quote_mid_from_row(live_row)
-    if history_mid is None or live_mid is None:
-        return False
-    tolerance = _quote_agreement_tolerance(
-        history_row=history_row,
-        live_row=live_row,
-        symbol_info=symbol_info,
-    )
-    if abs(history_mid - live_mid) > tolerance:
-        return False
-    history_bid = _finite_number(_row_value(history_row, "bid"))
-    history_ask = _finite_number(_row_value(history_row, "ask"))
-    live_bid = _finite_number(_row_value(live_row, "bid"))
-    live_ask = _finite_number(_row_value(live_row, "ask"))
-    if None in (history_bid, history_ask, live_bid, live_ask):
-        return True
-    return (
-        abs(history_bid - live_bid) <= tolerance
-        and abs(history_ask - live_ask) <= tolerance
-    )
-
-
-def _executable_quote_tick_from_live_row(
-    live_row: Any,
-    *,
-    observed_at_utc: datetime,
-    last_tick: Optional[Dict[str, Any]],
-) -> Optional[Dict[str, Any]]:
-    payload = _quote_payload_from_row(live_row)
-    if _quote_mid_from_row(payload) is None:
-        return None
-    # A cached quote is evidence at the broker timestamp, not at poll time.
-    # Equal-time revisions retain their observed order without inventing a tick.
-    clock = _tick_clock(live_row)
-    if clock is None:
-        return None
-    time_msc = clock[1]
-    epoch = time_msc / 1000.0
-    if not 0 <= observed_at_utc.timestamp() - epoch <= QUOTE_STALE_SECONDS:
-        return None
-    if last_tick is not None and epoch < _tick_instant(last_tick):
-        return None
-    normalized = _normalize_tick_rows(
-        [
-            {
-                "time": epoch,
-                "time_msc": time_msc,
-                "bid": payload.get("bid", float("nan")),
-                "ask": payload.get("ask", float("nan")),
-                "last": _row_value(live_row, "last"),
-                "volume": _row_value(live_row, "volume"),
-                "volume_real": _row_value(live_row, "volume_real"),
-                "flags": _row_int(live_row, "flags") or 0,
-            }
-        ]
-    )
-    if not normalized:
-        return None
-    normalized[0]["quote_snapshot"] = True
-    return normalized[0]
-
-
-def _reconcile_market_state_quotes(
-    *,
-    gateway: Any,
-    market_state: Dict[str, Any],
-    market_specs: List[Dict[str, Any]],
-    observed_at_utc: datetime,
-) -> None:
-    """Keep window history, but make 'now' the executable quote when they differ.
-
-    Tick history answers rolling watchers. The live tick is the book an order
-    would hit. When those feeds disagree, splice the live quote onto the series
-    instead of aborting. The agreement band scales with spread, tick size, and
-    price so FX, crypto, and cash equities share one rule.
-    """
-    if not isinstance(market_state, dict):
-        return
-    for symbol in _market_symbols(market_specs):
-        state = market_state.get(symbol)
-        if not isinstance(state, dict):
-            state = {
-                "ticks": [],
-                "last_epoch": observed_at_utc.timestamp(),
-            }
-            market_state[symbol] = state
-        live_row = _latest_quote_row_from_gateway(gateway, symbol=symbol)
-        ticks = list(state.get("ticks") or [])
-        last_tick = ticks[-1] if ticks else None
-        if _quote_mid_from_row(live_row) is None:
-            continue
-        try:
-            symbol_info = gateway.symbol_info(symbol)
-        except Exception:
-            symbol_info = None
-        if (
-            last_tick is not None
-            and 0 <= observed_at_utc.timestamp() - _tick_instant(last_tick) <= QUOTE_STALE_SECONDS
-            and _executable_quotes_agree(last_tick, live_row, symbol_info=symbol_info)
-        ):
-            continue
-        spliced = _executable_quote_tick_from_live_row(
-            live_row,
-            observed_at_utc=observed_at_utc,
-            last_tick=last_tick,
-        )
-        if spliced is None:
-            continue
-        ticks.append(spliced)
-        state["ticks"] = ticks
-
-
-def _quote_payload_from_row(row: Any) -> Dict[str, Any]:
-    if row is None:
-        return {}
-    bid = _row_float(row, "bid")
-    ask = _row_float(row, "ask")
-    payload: Dict[str, Any] = {}
-    if bid is not None and bid > 0:
-        payload["bid"] = float(bid)
-    if ask is not None and ask > 0:
-        payload["ask"] = float(ask)
-    return payload

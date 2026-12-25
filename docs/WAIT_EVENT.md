@@ -155,8 +155,20 @@ Boundary:
 mtdata-cli wait_event EURUSD --timeframe H1 --end-on '[{"type":"candle_close","timeframe":"H1"}]' --json
 ```
 
-`price_source` on price watchers is `auto`, `bid`, `ask`, `mid`, or `last`.
-`direction` is `up`, `down`, or `either`.
+`direction` is `up`, `down`, or `either`, and `price_source` is `auto`, `bid`, `ask`,
+`mid`, or `last`.
+
+For a level or a zone, `auto` is the price that the candles are made of: the bid, or the
+last trade for symbols of an exchange. Levels from charts, pivots, and support tools are
+such prices. Use `ask` to learn when a buy order at this price would be filled. The
+answer names the price that was used (`price_source`).
+
+- A level is touched when the price reaches it or jumps over it, or comes within
+  `tolerance` of it.
+- A level is broken when `confirm_ticks` prices in a row are beyond it by `tolerance` or
+  more. The price has to come from the other side. If the level was broken before the
+  wait began, the price has to go back first.
+- Every tick counts, even if the price is back before the next look.
 
 ---
 
@@ -169,8 +181,12 @@ mtdata-cli wait_event EURUSD --timeframe H1 --end-on '[{"type":"candle_close","t
   covers the gap. After ten seconds it gives up with
   `error_code=wait_event_read_failed` and says until when it has watched
   (`last_look_utc`).
-- `accept_preexisting=true` returns immediately if a state-style watcher is
-  already true at startup. The default waits for a *new* transition.
+- `accept_preexisting=true` also accepts what is true already: a price at the level, in
+  the zone, or beyond the level in the `direction` you gave, a crossing of the last
+  minute, an open position, or a pending order. The default waits for something new.
+- `stop_threat` and `pending_near_fill` always answer at once if the price is close
+  already, because there may be no second warning before the stop is hit.
+- If something was true already, `status` is `already_satisfied` instead of `matched`.
 - `position_opened` is a position that was not there when the wait began and is
   still open.
 - `position_closed` means that nothing of the position is left. When only a part

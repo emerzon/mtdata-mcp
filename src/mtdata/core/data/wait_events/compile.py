@@ -35,7 +35,7 @@ from mtdata.core.data.requests import (
     WaitEventWindow,
 )
 from mtdata.core.data.wait_events.ticks import (
-    _MARKET_BOOTSTRAP_MIN_SECONDS,
+    HISTORY_SECONDS,
     _window_payload,
 )
 
@@ -75,7 +75,7 @@ def _compile_watch_event(spec: Any, *, request: WaitEventRequest) -> Dict[str, A
                 "distance": float(spec.distance),
                 "price_source": str(spec.price_source),
                 "required_tick_count": 1,
-                "required_history_seconds": _MARKET_BOOTSTRAP_MIN_SECONDS,
+                "required_history_seconds": HISTORY_SECONDS,
             }
         )
         return compiled
@@ -209,7 +209,7 @@ def _compile_price_level_event(spec: Any, *, request: WaitEventRequest) -> Dict[
         "symbol": symbol,
         "price_source": str(spec.price_source),
         "required_tick_count": 2,
-        "required_history_seconds": _MARKET_BOOTSTRAP_MIN_SECONDS,
+        "required_history_seconds": HISTORY_SECONDS,
     }
     if hasattr(spec, "direction"):
         payload["direction"] = str(spec.direction)

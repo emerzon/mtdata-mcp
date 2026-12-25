@@ -49,6 +49,16 @@ def test_a_position_without_a_stop_is_never_threatened(broker):
     assert broker.watch({"type": "stop_threat", "distance": 2.0}, seconds=5)["error_code"] == "wait_event_timeout"
 
 
+def test_the_last_quote_warns_even_if_the_history_of_ticks_lags_behind(broker):
+    broker.position(600, sl=1.0990)
+    broker.path("EURUSD", {0: 1.1, 5: 1.0991})
+    history = broker.copy_ticks_range
+    broker.copy_ticks_range = lambda name, start, end, flags: history(name, start, end, flags)[:-20]
+
+    assert broker.watch({"type": "stop_threat", "distance": 0.0002})["current_price"] == 1.0991
+    assert broker.passed == 5.0
+
+
 def test_a_price_from_more_than_five_minutes_ago_threatens_nothing(broker):
     broker.position(600, sl=1.0999)
     broker.order(700, price=1.0999)
