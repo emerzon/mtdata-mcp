@@ -15,6 +15,7 @@ import pytest
 from mtdata.bootstrap.tools import bootstrap_tools
 from mtdata.core.schema_attach import get_public_tool_schemas
 from mtdata.core.trading.use_cases.keys import shared_store
+from tests._terminal import SECONDS
 from tests.core._terminal import json_answer
 from tests.trading._broker import BUY, Broker
 from tests.trading.ideas._market import add_bars
@@ -26,7 +27,7 @@ NAMES = [path.stem for path in sorted(PROMPTS.glob("*.md"))]
 VALUES = {
     "SYMBOL": "EURUSD", "HIGHER_TF": "H4", "PRIMARY_TF": "H1", "EXECUTION_TF": "M15", "TRADING_MODE": "intraday",
     "ENTRY": 1.083, "STOP": 1.08, "TARGET": 1.09, "VOLUME": 0.05, "TICKET": 1001, "ORDER_TICKET": 1003,
-    "DAY_START": "2026-12-21T22:00:00Z", "true": True, "false": False,
+    "true": True, "false": False,
 }
 # What a tool needs if a prompt only names it.
 NEEDED: dict[str, dict[str, Any]] = {
@@ -55,7 +56,9 @@ def stage(patch: pytest.MonkeyPatch) -> Broker:
     patch.setattr("mtdata.core.data.wait_events.loop.pause", broker.wait)
     for symbol in ("EURUSD", "GBPUSD"):
         for timeframe in (1, 5, 15, 16385, 16388, 16408):
+            broker.now += SECONDS[timeframe]  # One bar more, which begins during a wait.
             add_bars(broker, symbol, timeframe)
+            broker.now -= SECONDS[timeframe]
     broker.open(BUY, 0.1, 1.084, sl=1.08, tp=1.09)
     broker.open(BUY, 0.1, 1.24, symbol="GBPUSD", magic=77)
     waiting = broker._order(broker._next(), 2, "EURUSD", 0.1, price_open=1.083, sl=1.08, tp=1.09, magic=77)
@@ -254,12 +257,10 @@ def test_every_prompt_has_the_risk_limits_of_the_playbook(name):
     assert all(0.0 < size <= 0.5 for size in sizes)
 
 
-def test_the_loss_of_the_day_counts_from_midnight_at_the_broker():
-    """No answer seems to say when that is, and at midnight UTC two hours of losses are missing."""
-    calls = [arguments for _, arguments in calls_in("trader")]
-    running = next(arguments for arguments in calls if arguments.get("timeframe") == "D1")
-    since = next(arguments for arguments in calls if "start" in arguments)
-    began = answer_to("data_fetch_candles", running)["data"][0]["time"]
-    assert began == VALUES["DAY_START"].replace(":00Z", "Z") == "2026-12-21T22:00Z"
+@pytest.mark.parametrize("name", ["trader", "agent_risk_supervisor"])
+def test_the_loss_of_the_day_counts_from_midnight_at_the_broker(name):
+    """From midnight UTC, two hours are missing."""
+    since = next(arguments for tool, arguments in calls_in(name) if tool == "trade_history" and "start" in arguments)
+    answer = answer_to("trade_history", since)
     # Six wins of 10 to 15 since then. The losses are from the afternoon before.
-    assert answer_to("trade_history", since)["summary"]["net_pnl"] == 75.0
+    assert (answer["period_start"], answer["summary"]["net_pnl"]) == ("2026-12-21T22:00:00Z", 75.0)

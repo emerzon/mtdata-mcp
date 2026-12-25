@@ -228,7 +228,7 @@ Run at session start, after reconnect, after a major event, or after repeated ex
 1. `trade_account_info`: the kind of account, and the user's own limits in `guardrail_rules`
 2. `trade_session_context(symbol="{{SYMBOL}}")`
 3. `symbols_describe(symbol="{{SYMBOL}}", detail="full")`
-4. the [balance at the start of the day](#execution-parameters)
+4. the [balance at the start of the day](#execution-parameters), and the last losses in a row, `consecutive_losses` in `trade_journal_analyze(symbol="{{SYMBOL}}")`
 5. `market_status(region="all")`
 6. `calendar(kind="economic", impact="high", limit=20)`
 7. `news(symbol="{{SYMBOL}}")`
@@ -529,4 +529,4 @@ If no market action is taken, say exactly what would change that decision, then 
 - All positions and pending orders in `{{SYMBOL}}` together: 1% of the equity
 - Loss of the day, realized and floating, of the whole account: 2% of the balance at the start of the broker's day. Then add no new risk until the next one
 
-The broker's day starts at the `time` of the running daily bar, `data_fetch_candles(symbol="{{SYMBOL}}", timeframe="D1", limit=1, include_incomplete=true)`, and ends at its `scheduled_bar_close`. The balance at its start is the present `balance` minus `net_pnl` from `trade_history(detail="summary", start=DAY_START)`, and the loss of the day is that balance minus the present `equity`. Work it out again when the next day has begun.
+The balance at the start of the day is the present `balance` minus `net_pnl` from `trade_history(detail="summary", start="broker day")`, and the loss of the day is that balance minus the present `equity`. The day begins at midnight on the broker's clock, which `period_start` gives in UTC. Work the balance out again when the next day has begun.
