@@ -575,7 +575,7 @@ def _mock_barrier_data():
 
 def _mock_patterns_data():
     return {
-        "top_patterns": [
+        "patterns": [
             {"name": "hammer", "direction": "bullish", "end_date": "2024-01-10T00:00Z"},
         ],
         "n_patterns": 1,

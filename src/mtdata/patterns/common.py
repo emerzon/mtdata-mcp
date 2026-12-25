@@ -50,6 +50,12 @@ DEFAULT_SWING_ATR = 3.0
 MIN_LEG_BARS = 5
 
 
+def bar_count_problems(settings: Any, *names: str) -> List[str]:
+    """What is wrong with settings that count bars, in words."""
+    counts = {name: getattr(settings, name) for name in names}
+    return [f"{name} must be between 1 and 1,500, got {count:,}" for name, count in counts.items() if not 1 <= count <= 1500]
+
+
 @dataclass(frozen=True)
 class Swing:
     """A turning point of the price."""
@@ -197,47 +203,22 @@ def interval_containment_ratio(
     return float(inter) / float(shorter)
 
 
-def data_quality_warnings(  # noqa: C901
-    df: Any,
-    *,
-    symbol: Optional[str] = None,
-    timeframe_seconds: Optional[float] = None,
-) -> list[str]:
-    warnings: list[str] = []
-    if not isinstance(df, pd.DataFrame) or len(df) < 3:
-        return warnings
-
-    close_col = "close" if "close" in df.columns else ("Close" if "Close" in df.columns else None)
-    if close_col is not None:
-        try:
-            close = pd.to_numeric(df[close_col], errors="coerce").to_numpy(dtype=float, copy=False)
-        except Exception:
-            close = np.asarray([], dtype=float)
-        close = close[np.isfinite(close)]
-        if close.size >= 3:
-            steps = np.abs(np.diff(close))
-            if steps.size > 0:
-                zero_share = float(np.mean(steps <= 1e-12))
-                if zero_share >= 0.6:
-                    warnings.append("Data quality warning: repeated close prices dominate the sample.")
-                elif float(np.nanmax(steps)) <= 1e-12:
-                    warnings.append("Data quality warning: close prices are nearly flat across the sample.")
-
-    if timeframe_seconds is not None and float(timeframe_seconds) > 0:
-        time_col = "time" if "time" in df.columns else ("Time" if "Time" in df.columns else None)
-        if time_col is not None:
-            try:
-                times = pd.to_numeric(df[time_col], errors="coerce").to_numpy(dtype=float, copy=False)
-            except Exception:
-                times = np.asarray([], dtype=float)
-            holes = find_holes(times[np.isfinite(times)], float(timeframe_seconds), symbol)
-            # A single missing bar in a hundred changes no pattern
-            if sum(bars for bars, *_ in holes) > 0.01 * len(df):
-                start, end = (format_epoch_utc(epoch, timespec="minutes") for epoch in max(holes)[1:])
-                elsewhere = f" and in {len(holes) - 1} other place(s)" if len(holes) > 1 else ""
-                warnings.append(
-                    f"Data quality warning: bars are missing from {start} to {end}{elsewhere}. "
-                    "Patterns across a hole are unreliable."
-                )
-
+def data_quality_warnings(df: pd.DataFrame, *, symbol: str, timeframe_seconds: float, first: int = 0) -> List[str]:
+    """What makes the patterns of these bars unreliable: closes that repeat each other, and missing bars from bar
+    ``first`` on. The bars before it only show when the market usually pauses."""
+    if len(df) < 3:
+        return []
+    warnings = []
+    if np.mean(np.diff(df["close"].to_numpy(dtype=float)) == 0) >= 0.6:
+        warnings.append("Data quality warning: repeated close prices dominate the sample.")
+    times = df["time"].to_numpy(dtype=float)
+    holes = [hole for hole in find_holes(times, timeframe_seconds, symbol) if hole[2] > times[first]]
+    # A single missing bar in a hundred changes no pattern
+    if sum(bars for bars, *_ in holes) > 0.01 * (len(df) - first):
+        start, end = (format_epoch_utc(epoch, timespec="minutes") for epoch in max(holes)[1:])
+        elsewhere = f" and in {len(holes) - 1} other place(s)" if len(holes) > 1 else ""
+        warnings.append(
+            f"Data quality warning: bars are missing from {start} to {end}{elsewhere}. "
+            "Patterns across a hole are unreliable."
+        )
     return warnings

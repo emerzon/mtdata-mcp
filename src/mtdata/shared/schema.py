@@ -216,7 +216,6 @@ PARAM_HINTS = {
     "transform": "Preprocessing transform applied before analysis, such as log_return, pct, diff, level, or log_level depending on the tool.",
     "min_overlap": "Minimum overlapping transformed samples required for each pair before a pairwise statistic is calculated.",
     "min_regime_bars": "Minimum bars a detected regime must span; shorter runs are merged to reduce noisy state flicker.",
-    "ensemble": "Enable multi-engine consensus merge when true.",
     "library": "Forecast library/group (e.g. native, statsforecast, sktime).",
     "horizon": (
         "Forecast horizon in bars, counted from the open of the current forming bar unless as_of or a historical range "

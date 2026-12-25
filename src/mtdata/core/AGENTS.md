@@ -121,10 +121,11 @@ All MCP tools, CLI commands, web API endpoints, and server transport logic live 
 | `../analytics/requests.py` | Validated analytics inputs |
 | `unified_params.py` | Options that every command has: how to write the answer |
 | `features.py` | Internal rolling feature extraction helper used by forecast/regime code |
-| `patterns_support.py` | Helpers of the pattern tool: the engine stock-pattern, settings, price series |
-| `patterns_waves.py` | Rows and answers of all pattern modes |
 | `patterns_requests.py` | Pattern request models |
-| `patterns_use_cases.py` | Pattern detection orchestration |
+| `patterns_settings.py` | Reads the settings of all pattern modes before anything is loaded, and refuses unknown ones |
+| `patterns_use_cases.py` | Pattern detection: loads the bars, runs the modes, builds the one answer of all modes |
+| `patterns_rows.py` | The rows of all pattern modes: their columns, their order, and which breaks are still news |
+| `patterns_engines.py` | The engines for chart patterns: the own one, stock-pattern, and what several of them agree on |
 | `data/requests.py` | Data request models |
 | `data/use_cases.py` | Data fetch orchestration |
 | `data/wait_events/` | Waits: `loop.py` looks and answers, `account.py` follows orders and positions, `market.py` watches prices in the ticks that `ticks.py` keeps, `boundary.py` reads the finished candle |

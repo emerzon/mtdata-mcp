@@ -277,8 +277,8 @@ def test_a_search_of_the_past_takes_a_limited_number_of_bars():
         ({"tolerance_atr": 1.5}, "tolerance_atr must be less than half of swing_atr (3), got 1.5"),
         ({"swing_atr": 3.0 * 0.3}, "tolerance_atr must be less than half of swing_atr (0.9), got 0.5"),
         ({"min_height_atr": -6.0}, "min_height_atr must be a number above 0, got -6.0"),
-        ({"max_consolidation_bars": -5}, "max_consolidation_bars must be at least 1, got -5"),
-        ({"max_pattern_span_bars": 0}, "max_pattern_span_bars must be at least 1, got 0"),
+        ({"max_consolidation_bars": -5}, "max_consolidation_bars must be between 1 and 1,500, got -5"),
+        ({"max_pattern_span_bars": 0}, "max_pattern_span_bars must be between 1 and 1,500, got 0"),
     ],
 )
 def test_senseless_settings_are_refused(settings, problem):

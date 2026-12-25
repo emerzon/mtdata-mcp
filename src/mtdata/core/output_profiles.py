@@ -1099,8 +1099,10 @@ def _compact_volatility_term_structure(payload: MutableMapping[str, Any]) -> Non
 
 
 def _compact_pattern_payload(payload: MutableMapping[str, Any]) -> None:
-    if payload.get("usage") == "information_only" and payload.get("is_signal") is False:
-        payload.pop("usage", None)
+    rows = payload.get("patterns")
+    if isinstance(rows, list) and all(isinstance(row, Mapping) for row in rows):
+        filled = {key for row in rows for key, value in row.items() if value is not None}
+        payload["patterns"] = [{key: value for key, value in row.items() if key in filled} for row in rows]
     _drop_keys(
         payload,
         {

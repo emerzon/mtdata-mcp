@@ -441,7 +441,7 @@ def test_market_snapshot_marks_invalid_symbol_failure(monkeypatch):
             return {
                 "error": "Error computing support/resistance levels: Symbol 'NOTREAL' was not found in MT5.",
             }
-        return {"success": True, "n_patterns": 0, "top_patterns": []}
+        return {"success": True, "n_patterns": 0, "patterns": []}
 
     monkeypatch.setattr(snapshot_mod, "_call_section", fake_call_section)
 
@@ -540,7 +540,7 @@ def test_market_snapshot_marks_partial_section_failure(monkeypatch):
             }
         if name == "quote":
             return {"success": True, "symbol": symbol, "mid": 1.1}
-        return {"success": True, "n_patterns": 0, "top_patterns": []}
+        return {"success": True, "n_patterns": 0, "patterns": []}
 
     monkeypatch.setattr(snapshot_mod, "_call_section", fake_call_section)
 
@@ -585,7 +585,7 @@ def test_market_snapshot_summary_detail_returns_lean_snapshot(monkeypatch):
             "success": True,
             "n_patterns": 2,
             "searched_bars": 3,
-            "top_patterns": [ENGULFING],
+            "patterns": [ENGULFING],
             "note": "extra pattern guidance",
         }
 
@@ -659,7 +659,7 @@ def test_market_snapshot_compact_defaults_to_lean_snapshot(monkeypatch):
             "success": True,
             "n_patterns": 2,
             "searched_bars": 3,
-            "top_patterns": [ENGULFING],
+            "patterns": [ENGULFING],
         }
 
     monkeypatch.setattr(snapshot_mod, "_call_section", fake_call_section)
@@ -818,7 +818,7 @@ def test_market_snapshot_nearest_levels_respect_quote_side(monkeypatch):
                     {"type": "resistance", "value": 1.1004},
                 ],
             }
-        return {"success": True, "n_patterns": 0, "top_patterns": []}
+        return {"success": True, "n_patterns": 0, "patterns": []}
 
     monkeypatch.setattr(snapshot_mod, "_call_section", fake_call_section)
 
@@ -859,7 +859,7 @@ def test_market_snapshot_compact_has_stable_level_side_schema(
                     "resistance": len(resistances),
                 },
             }
-        return {"success": True, "n_patterns": 0, "top_patterns": []}
+        return {"success": True, "n_patterns": 0, "patterns": []}
 
     monkeypatch.setattr(snapshot_mod, "_call_section", fake_call_section)
 
@@ -892,7 +892,7 @@ def test_market_snapshot_exposes_quote_and_assembly_timestamps(monkeypatch):
             }
         if name == "levels":
             return {"success": True, "supports": [], "resistances": []}
-        return {"success": True, "n_patterns": 0, "top_patterns": []}
+        return {"success": True, "n_patterns": 0, "patterns": []}
 
     fixed_now = datetime(2026, 6, 15, 19, 34, 8, tzinfo=timezone.utc)
 
@@ -1038,7 +1038,7 @@ def test_market_snapshot_standard_strips_nested_request_echoes(monkeypatch):
                 "mode": "candlestick",
                 "is_signal": False,
                 "usage": "information_only",
-                "top_patterns": [],
+                "patterns": [],
             }
         return {"success": True, "symbol": symbol, "mid": 1.1}
 
@@ -1057,7 +1057,7 @@ def test_market_snapshot_standard_strips_nested_request_echoes(monkeypatch):
         "success": True,
         "is_signal": False,
         "usage": "information_only",
-        "top_patterns": [],
+        "patterns": [],
     }
 
 
@@ -1068,7 +1068,7 @@ def test_market_snapshot_lists_patterns_without_reading_a_direction_from_them(mo
     def fake_call_section(name, symbol, timeframe, horizon, detail):
         if name == "patterns":
             return {
-                "success": True, "n_patterns": 2, "searched_bars": 3, "top_patterns": [ENGULFING, hammer],
+                "success": True, "n_patterns": 2, "searched_bars": 3, "patterns": [ENGULFING, hammer],
                 "is_signal": False, "usage": "information_only",
             }
         return {"success": True, "symbol": symbol, "mid": 1.1}
@@ -1083,7 +1083,7 @@ def test_market_snapshot_lists_patterns_without_reading_a_direction_from_them(mo
 def test_market_snapshot_discloses_pattern_window_when_no_patterns(monkeypatch):
     def fake_call_section(name, symbol, timeframe, horizon, detail):
         if name == "patterns":
-            return {"success": True, "n_patterns": 0, "searched_bars": 3, "top_patterns": []}
+            return {"success": True, "n_patterns": 0, "searched_bars": 3, "patterns": []}
         return {"success": True, "symbol": symbol, "mid": 1.1}
 
     monkeypatch.setattr(snapshot_mod, "_call_section", fake_call_section)
@@ -1101,7 +1101,7 @@ def test_snapshot_patterns_section_requests_recent_candlestick_triggers(monkeypa
     def fake_call_tool(func, **kwargs):
         captured["func_name"] = getattr(func, "__name__", "")
         captured["kwargs"] = kwargs
-        return {"success": True, "top_patterns": []}
+        return {"success": True, "patterns": []}
 
     monkeypatch.setattr(snapshot_mod, "call_tool_sync_structured", fake_call_tool)
 
@@ -1113,11 +1113,11 @@ def test_snapshot_patterns_section_requests_recent_candlestick_triggers(monkeypa
         detail="compact",
     )
 
-    assert result == {"success": True, "top_patterns": []}
+    assert result == {"success": True, "patterns": []}
     assert captured["func_name"] == "patterns_detect"
     assert captured["kwargs"]["lookback"] == captured["kwargs"]["top_k"] == 3
     assert "limit" not in captured["kwargs"]
-    assert captured["kwargs"]["detail"] == "summary"
+    assert captured["kwargs"]["detail"] == "compact"
 
 
 def test_snapshot_status_section_requests_full_detail_for_full_snapshot(monkeypatch):

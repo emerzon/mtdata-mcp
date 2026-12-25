@@ -454,7 +454,7 @@ Use `patterns_detect` deliberately:
 
 Recommended usage:
 - candlestick: recent-only on `EXECUTION_TF`, e.g. `lookback=5`, `top_k=5`. The rows are names of shapes, newest first, with the direction that textbooks give them. They say nothing about the next move.
-- classic: `detail="compact"` on `PRIMARY_TF`; use `config={"native_multiscale": true}` when structure matters. The rows are the shapes that are still forming, latest first. Add `include_completed=true` to see recent breaks.
+- classic: `detail="compact"` on `PRIMARY_TF`; use `config={"native_multiscale": true}` when structure matters. The rows are the shapes that are still forming and those that broke within the last 5 bars, latest first. `status` tells which, such as `broke up 2 bars ago`.
 - elliott: omit timeframe to scan H1, H4 and D1, or run it on `HIGHER_TF`
 
 Patterns describe the chart. They are no evidence for a direction and no reason to trade.
@@ -506,7 +506,7 @@ Use these when they can sharpen the decision. Do not run them by default every c
   Use for reference levels: it names finished five-wave impulses and three-wave corrections with their start and end prices.
   If you omit `timeframe`, it scans H1, H4 and D1 and shows the newest count of each.
   `direction` is where the waves ran, not where the price goes next. After 6,141 counts the price went that way in 50% of the cases, so a count must not choose the direction, raise conviction or change the size.
-  `status="developing"` means that the last point can still move. `bars_since_confirmation` tells how old a confirmed count is.
+  `status="developing"` means that the last point can still move. `age_bars` tells how many bars ago the count ended.
 
 - `patterns_detect(mode="classic", detail="compact", config={"native_multiscale": true})`
   Use near consolidation to see where the shape would break: at `trigger_price`, or at `support` and `resistance` if it can break both ways. `distance_atr` tells how far that is.

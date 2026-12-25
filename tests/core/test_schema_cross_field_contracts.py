@@ -539,6 +539,18 @@ SCHEMA_CONTRACT_CASES = [
         {"symbol": "EURUSD", "start": "2026-01-01", "timeframe": "H1"},
     ),
     (
+        "patterns-whitelist-mode",
+        "patterns_detect",
+        {"symbol": "EURUSD", "whitelist": "doji"},
+        {"symbol": "EURUSD", "mode": "all", "whitelist": "doji"},
+    ),
+    (
+        "patterns-robust-only-mode",
+        "patterns_detect",
+        {"symbol": "EURUSD", "mode": "all", "robust_only": True},
+        {"symbol": "EURUSD", "mode": "harmonic", "robust_only": True},
+    ),
+    (
         "patterns-engine-mode",
         "patterns_detect",
         {"symbol": "EURUSD", "mode": "classic", "engine": "native"},

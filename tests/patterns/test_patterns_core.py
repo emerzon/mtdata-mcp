@@ -5,9 +5,8 @@ import pytest
 from pydantic import ValidationError
 
 from mtdata.core import patterns as core_patterns
-from mtdata.core.patterns import _apply_config_to_obj
+from mtdata.core import patterns_use_cases
 from mtdata.core.patterns_requests import PatternsDetectRequest
-from mtdata.patterns.classic import ClassicDetectorConfig
 from mtdata.patterns.common import data_quality_warnings
 from mtdata.utils.mt5 import MT5ConnectionError
 from tests.patterns._bars import random_bars
@@ -90,10 +89,8 @@ def test_patterns_detect_returns_connection_error_payload(monkeypatch):
             "Failed to connect to MetaTrader5. Ensure MT5 terminal is running."
         )
 
-    monkeypatch.setattr(
-        core_patterns, "ensure_mt5_connection_or_raise", fail_connection
-    )
-    monkeypatch.setattr(core_patterns, "_load_bars", lambda *_args, **_kwargs: pytest.fail("no bars should be loaded"))
+    monkeypatch.setattr(core_patterns, "ensure_mt5_connection_or_raise", fail_connection)
+    monkeypatch.setattr(patterns_use_cases, "load_bars", lambda *_: pytest.fail("no bars should be loaded"))
 
     out = patterns_detect(symbol="EURUSD", mode="classic", timeframe="H1")
 
@@ -118,24 +115,21 @@ AGE = {
 
 
 def test_an_answer_says_how_old_the_bars_are_and_that_it_is_no_signal(ask):
-    out = ask({"H1": random_bars(150, 1)}, mode="classic", timeframe="H1", freshness=AGE)
+    out = ask({"H1": random_bars(150, 1)}, mode="classic", timeframe="H1", freshness={**AGE, "note": "closed"})
 
-    assert {key: out[key] for key in AGE} == AGE
-    assert out["is_signal"] is False and out["usage"] == "information_only"
+    assert {key: out[key] for key in AGE} == AGE and out.get("note") != "closed"
+    assert out["is_signal"] is False
     assert out["input_bar_policy"] == "closed_bars_only" and out["latest_bar_complete"] is True
     assert out["forming_candle_status"] == "excluded"
 
 
-def test_a_historical_request_names_its_window_and_no_age(ask):
+def test_a_request_for_the_past_names_its_bars_and_no_age(ask):
     out = ask(
         {"H1": random_bars(150, 1)}, mode="classic", timeframe="H1", end="2024-01-08T00:00:00Z", freshness=AGE
     )
 
-    assert out["requested_end"] == "2024-01-08T00:00:00Z"
-    assert out["effective_start"] == "2024-01-01T00:00:00Z"
-    assert out["effective_end"] == out["last_bar_open"] == "2024-01-07T05:00:00Z"
-    assert out["data_as_of"] == AGE["data_as_of"]
-    assert not (set(AGE) - {"data_as_of"}) & set(out)
+    assert (out["first_bar"], out["last_bar"]) == ("2024-01-01T00:00Z", "2024-01-07T05:00Z")
+    assert not set(AGE) & set(out)
 
 
 @pytest.mark.parametrize("lookback", [0, 20_001])
@@ -144,34 +138,28 @@ def test_a_lookback_out_of_range_is_refused(lookback):
         PatternsDetectRequest(symbol="EURUSD", lookback=lookback)
 
 
-def test_select_classic_engines_uses_registry(monkeypatch):
-    monkeypatch.setitem(
-        core_patterns._CLASSIC_ENGINE_REGISTRY,
-        "unit_test",
-        lambda symbol, df, cfg, config, price: ([{"name": "Unit Test"}], None),
-    )
-
-    engines, invalid = core_patterns._select_classic_engines(
-        "unit_test", ensemble=False
-    )
-
-    assert engines == ["unit_test"]
-    assert invalid == []
+@pytest.mark.parametrize("option, mode, works_with", [
+    ({"whitelist": "doji"}, "all", "mode=candlestick"),
+    ({"robust_only": True}, "harmonic", "mode=candlestick or mode=all"),
+    ({"engine": "native"}, "candlestick", "mode=classic"),
+    ({"ensemble": True}, "all", "mode=classic"),
+])
+def test_options_of_another_mode_are_refused(option, mode, works_with):
+    with pytest.raises(ValidationError, match=f"{next(iter(option))} works only with {works_with}"):
+        PatternsDetectRequest(symbol="EURUSD", mode=mode, **option)
 
 
-def test_apply_config_to_obj_coerces_bool_strings():
-    cfg = ClassicDetectorConfig()
-
-    for text, value in (("true", True), ("0", False), ("yes", True), ("false", False)):
-        assert _apply_config_to_obj(cfg, {"scan_historical": text}) == []
-        assert cfg.scan_historical is value
+def test_an_unknown_mode_names_the_valid_ones():
+    with pytest.raises(ValidationError, match="'all'"):
+        PatternsDetectRequest(symbol="EURUSD", mode="chart")
 
 
-def test_apply_config_to_obj_rejects_invalid_bool_strings():
-    cfg = ClassicDetectorConfig()
+@pytest.mark.parametrize("alias", ["elliott_wave", "elliott-wave"])
+def test_the_full_name_of_elliott_waves_is_accepted(alias):
+    assert PatternsDetectRequest(symbol="EURUSD", mode=alias).mode == "elliott"
 
-    invalid = _apply_config_to_obj(cfg, {"scan_historical": "maybe"})
 
-    assert cfg.scan_historical is False
-    assert invalid == ["scan_historical"]
+def test_smoothing_takes_the_name_of_a_filter_or_its_settings():
+    denoise = PatternsDetectRequest.model_json_schema()["properties"]["denoise"]
 
+    assert {"type": "string"} in denoise["anyOf"] and {"$ref": "#/$defs/DenoiseSpec"} in denoise["anyOf"]

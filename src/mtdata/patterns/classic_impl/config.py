@@ -6,7 +6,7 @@ import math
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
-from ..common import DEFAULT_SWING_ATR, Swing
+from ..common import DEFAULT_SWING_ATR, Swing, bar_count_problems
 
 # Fewer bars hold too few swings for these shapes.
 MIN_BARS = 100
@@ -73,7 +73,4 @@ def validate_classic_detector_config(cfg: ClassicDetectorConfig) -> List[str]:
         problems.append(
             f"tolerance_atr must be less than half of swing_atr ({cfg.swing_atr:g}), got {cfg.tolerance_atr:g}"
         )
-    for name in ("max_consolidation_bars", "breakout_lookback_bars", "max_pattern_span_bars"):
-        if getattr(cfg, name) < 1:
-            problems.append(f"{name} must be at least 1, got {getattr(cfg, name)}")
-    return problems
+    return problems + bar_count_problems(cfg, "max_consolidation_bars", "breakout_lookback_bars", "max_pattern_span_bars")

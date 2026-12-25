@@ -8,14 +8,14 @@ from unittest.mock import MagicMock, patch
 
 import pandas as pd
 
-from mtdata.core import patterns
+from mtdata.core import patterns_engines as patterns
 from tests.patterns._bars import random_bars
 
 
 class TestInferStockPatternStatus:
 
     def _call(self, row):
-        from mtdata.core.patterns import _infer_stock_pattern_status
+        from mtdata.core.patterns_engines import _infer_stock_pattern_status
 
         return _infer_stock_pattern_status(row)
 
@@ -35,7 +35,7 @@ class TestInferStockPatternStatus:
 class TestMapStockPatternName:
 
     def _call(self, row):
-        from mtdata.core.patterns import _map_stock_pattern_name
+        from mtdata.core.patterns_engines import _map_stock_pattern_name
         return _map_stock_pattern_name(row)
 
     def test_trng_with_alt(self):
@@ -68,8 +68,10 @@ class TestMapStockPatternName:
 class TestLoadStockPatternUtils:
 
     def _call(self, config=None):
-        from mtdata.core.patterns import _load_stock_pattern_utils
-        from mtdata.core.patterns_support import _STOCK_PATTERN_UTILS_CACHE
+        from mtdata.core.patterns_engines import (
+            _STOCK_PATTERN_UTILS_CACHE,
+            _load_stock_pattern_utils,
+        )
         _STOCK_PATTERN_UTILS_CACHE.clear()
         return _load_stock_pattern_utils(config)
 
@@ -100,8 +102,10 @@ class TestLoadStockPatternUtils:
 
     @patch("importlib.import_module")
     def test_concurrent_calls_import_once(self, mock_import):
-        from mtdata.core.patterns import _load_stock_pattern_utils
-        from mtdata.core.patterns_support import _STOCK_PATTERN_UTILS_CACHE
+        from mtdata.core.patterns_engines import (
+            _STOCK_PATTERN_UTILS_CACHE,
+            _load_stock_pattern_utils,
+        )
 
         _STOCK_PATTERN_UTILS_CACHE.clear()
         try:
@@ -141,7 +145,7 @@ class TestLoadStockPatternUtils:
 class TestIndexPosForTimestamp:
 
     def _call(self, index, ts):
-        from mtdata.core.patterns import _index_pos_for_timestamp
+        from mtdata.core.patterns_engines import _index_pos_for_timestamp
         return _index_pos_for_timestamp(index, ts)
 
     def test_found(self):
@@ -160,7 +164,7 @@ class TestIndexPosForTimestamp:
 class TestBuildStockPatternFrame:
 
     def _call(self, df):
-        from mtdata.core.patterns import _build_stock_pattern_frame
+        from mtdata.core.patterns_engines import _build_stock_pattern_frame
         return _build_stock_pattern_frame(df)
 
     def test_basic(self):
@@ -201,3 +205,4 @@ def test_rows_of_the_library_have_a_textbook_direction_and_no_score(monkeypatch)
         ("Double Bottom", "bullish", "forming"), ("Descending Triangle", "bearish", "forming"),
     ]
     assert rows[1]["details"] == {"slope": 0.1} and "confidence" not in rows[1]
+    assert (rows[1]["age_bars"], rows[1]["end_index"], rows[1]["hidden"]) == (0, 119, False)

@@ -38,7 +38,8 @@ Exported from `__init__.py`:
 ## CONVENTIONS
 
 - `classic.py` is the ONLY entry point for classic patterns — never call `classic_impl/` directly.
-- Optional dependency `stock-pattern` (manual install; see `docs/SETUP.md` §5) is wired as a classic **engine** in `core/patterns.py` (`engine="stock_pattern"` / `ensemble=true`), not inside `classic.py`.
-- Consumed by `core/patterns.py` (MCP tools), `core/patterns_support.py` (helpers) and `core/patterns_waves.py` (rows and answers of all modes).
+- Optional dependency `stock-pattern` (manual install; see `docs/SETUP.md` §5) is wired as a classic **engine** in `core/patterns_engines.py` (`engine="stock_pattern"` / `ensemble=true`), not inside `classic.py`.
+- Consumed by `core/patterns_use_cases.py` (loads the bars and runs the modes) and `core/patterns_rows.py` (rows of all modes).
+- Distances count in the ATR of the newest `WINDOW_BARS` bars, and the tool always shows the detectors that many bars before the first listed one. So a longer look-back lists more patterns and changes none.
 - The detectors return shapes only: no score, no bias. Tests showed that they say nothing about the next move.
 - Every distance and limit counts in median ATR(14) of the analysed bars, so that it means the same on every symbol and timeframe. The proportions of chart patterns are shares of their own height.

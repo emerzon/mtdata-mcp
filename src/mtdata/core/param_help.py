@@ -81,12 +81,20 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Show only the zones above the price (or resistance) or below it (or support)."
     ),
     ("patterns_detect", "include_completed"): (
-        "Include chart patterns that have broken out and broken fractal levels. "
-        "Harmonic and Elliott modes always return both states."
+        "List breaks of any age, and single trend lines at any distance. By default a break is listed for 5 "
+        "bars, and a line while the price is within 2 ATR of it. hidden_patterns counts the others."
     ),
     ("patterns_detect", "top_k"): (
-        "How many rows summary, compact and standard show, for fractals the levels on each side "
-        "of the price. Full detail returns every row."
+        "How many rows to show, with mode=all of each mode, and for fractals on each side of the price. "
+        "Full detail returns every row."
+    ),
+    ("patterns_detect", "detail"): (
+        "compact and standard list the first top_k patterns, summary only counts them, and full lists all of "
+        "them with their turning points."
+    ),
+    ("patterns_detect", "ensemble"): (
+        "Search chart patterns with all engines. source_engines names those that found a pattern, and what "
+        "most of them found comes first."
     ),
     ("symbols_list", "universe"): (
         "Symbol scan universe. When omitted, unfiltered listings use visible "
@@ -697,7 +705,7 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "the managed global scan."
     ),
     ("patterns_detect", "allow_partial"): (
-        "Keep usable mode=all detector/timeframe results after partial failure; "
+        "Keep what was found if a part of a scan fails, such as one timeframe; "
         "set false for strict completion."
     ),
     ("market_status", "allow_partial"): (

@@ -6,6 +6,7 @@ import pandas as pd
 import pytest
 
 from mtdata.core import patterns as core_patterns
+from mtdata.core import patterns_use_cases
 from mtdata.core.patterns_requests import PatternsDetectRequest
 from tests.patterns._market import Market
 
@@ -30,8 +31,8 @@ def ask(monkeypatch):
             return frame.iloc[-count:].reset_index(drop=True)
 
         monkeypatch.setattr(core_patterns, "ensure_mt5_connection_or_raise", lambda: None)
-        monkeypatch.setattr(core_patterns, "fetch_history_frame", load)
-        monkeypatch.setattr(core_patterns, "completed_bar_freshness_fields", lambda *_, **__: dict(freshness or {}))
+        monkeypatch.setattr(patterns_use_cases, "fetch_history_frame", load)
+        monkeypatch.setattr(patterns_use_cases, "completed_bar_freshness_fields", lambda *_: dict(freshness or {}))
         longest = max((len(frame) for frame in frames.values() if not isinstance(frame, str)), default=None)
         request = PatternsDetectRequest(symbol="EURUSD", **{"lookback": longest, **request})
         return core_patterns.patterns_detect(request=request, __cli_raw=True)

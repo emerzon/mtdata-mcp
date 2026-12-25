@@ -10,11 +10,11 @@ from mtdata.patterns.common import data_quality_warnings
 SECONDS = {"M5": 300, "M15": 900, "H1": 3600, "D1": 86400, "W1": 604800}
 
 
-def warnings_for(symbol, timeframe, times):
+def warnings_for(symbol, timeframe, times, first=0):
     epochs = pd.DatetimeIndex(times).astype("datetime64[s]").astype("int64")
     close = pd.Series([100.0 + n % 5 for n in range(len(epochs))])
     frame = pd.DataFrame({"time": epochs.astype(float), "high": close + 1, "low": close - 1, "close": close})
-    return data_quality_warnings(frame, symbol=symbol, timeframe_seconds=SECONDS[timeframe])
+    return data_quality_warnings(frame, symbol=symbol, timeframe_seconds=SECONDS[timeframe], first=first)
 
 
 def bars_between(*spans, timeframe):
@@ -87,6 +87,22 @@ def test_of_several_holes_the_longest_is_named_and_the_others_are_counted():
     warning, = warnings_for("EURUSD", "H1", times)
 
     assert "missing from 2026-05-19T03:00Z to 2026-05-19T12:00Z and in 2 other place(s)." in warning
+
+
+def test_a_hole_before_the_searched_bars_is_no_matter():
+    """The detectors see 300 bars more, so that every hole would stay in the warnings for weeks."""
+    times = bars_between(("2026-05-18 00:00", "2026-05-19 11:00"), ("2026-05-20 03:00", "2026-05-22 20:00"), timeframe="H1")
+
+    assert len(warnings_for("EURUSD", "H1", times, first=34)) == 1
+    assert warnings_for("EURUSD", "H1", times, first=35) == []
+
+
+def test_a_price_that_hardly_ever_moves_is_named():
+    for repeats, warned in ((7, True), (5, False)):
+        close = [1.0] * (repeats + 1) + [1.1, 1.2, 1.3, 1.4, 1.5][: 10 - repeats]
+        frame = pd.DataFrame({"time": [3600.0 * n for n in range(len(close))], "close": close})
+        warnings = data_quality_warnings(frame, symbol="BTCUSD", timeframe_seconds=3600)
+        assert any("repeated close prices" in warning for warning in warnings) is warned
 
 
 def test_one_missing_bar_in_a_hundred_is_not_worth_a_warning():

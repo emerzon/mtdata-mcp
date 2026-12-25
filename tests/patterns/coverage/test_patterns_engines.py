@@ -7,7 +7,7 @@ from tests.patterns._bars import random_bars
 class TestNormalizeEngineName:
 
     def _call(self, value):
-        from mtdata.core.patterns import _normalize_engine_name
+        from mtdata.core.patterns_engines import _normalize_engine_name
         return _normalize_engine_name(value)
 
     def test_lowercase(self):
@@ -31,7 +31,7 @@ class TestNormalizeEngineName:
 class TestParseEngineList:
 
     def _call(self, value):
-        from mtdata.core.patterns import _parse_engine_list
+        from mtdata.core.patterns_engines import _parse_engine_list
         return _parse_engine_list(value)
 
     def test_none(self):
@@ -68,7 +68,7 @@ class TestParseEngineList:
 class TestSelectClassicEngines:
 
     def _call(self, engine, ensemble):
-        from mtdata.core.patterns import _select_classic_engines
+        from mtdata.core.patterns_engines import _select_classic_engines
         return _select_classic_engines(engine, ensemble)
 
     def test_default_native(self):
@@ -109,7 +109,7 @@ class TestSelectClassicEngines:
 class TestAvailableClassicEngines:
 
     def test_returns_tuple(self):
-        from mtdata.core.patterns import _available_classic_engines
+        from mtdata.core.patterns_engines import _available_classic_engines
         result = _available_classic_engines()
         assert isinstance(result, tuple)
         assert "native" in result
@@ -121,7 +121,7 @@ class TestAvailableClassicEngines:
 class TestRegisterClassicEngine:
 
     def test_registers(self):
-        from mtdata.core.patterns import (
+        from mtdata.core.patterns_engines import (
             _CLASSIC_ENGINE_REGISTRY,
             _register_classic_engine,
         )
@@ -137,7 +137,7 @@ class TestRegisterClassicEngine:
 class TestRunClassicEngine:
 
     def _call(self, engine, symbol, df, cfg, config):
-        from mtdata.core.patterns import _run_classic_engine
+        from mtdata.core.patterns_engines import _run_classic_engine
         return _run_classic_engine(engine, symbol, df, cfg, config)
 
     def test_unknown_engine(self):
@@ -149,4 +149,4 @@ class TestRunClassicEngine:
         from mtdata.patterns.classic import ClassicDetectorConfig
         pats, err = self._call("native", "EURUSD", random_bars(200, 42), ClassicDetectorConfig(), None)
         assert err is None and pats
-        assert {row["status"] for row in pats} <= {"forming", "completed", "target_reached", "invalidated"}
+        assert all(row["status"] == "forming" or row["status"].startswith("broke ") for row in pats)

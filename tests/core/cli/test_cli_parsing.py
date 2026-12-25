@@ -1281,7 +1281,7 @@ class TestResolveParamKwargs:
             ("volatility_term_structure", "horizons", "horizons in bars"),
             ("market_relative_strength", "weights", "matching --horizons"),
             ("market_relative_strength", "limit", "ranked symbols"),
-            ("patterns_detect", "include_completed", "that have broken out"),
+            ("patterns_detect", "include_completed", "hidden_patterns counts the others"),
             ("patterns_detect", "top_k", "Full detail returns every row"),
             ("options_chain", "limit", "option contracts"),
             ("volume_profile_levels", "lookback", "Bars of the timeframe to cover"),

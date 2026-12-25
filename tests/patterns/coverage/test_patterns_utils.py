@@ -4,12 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from mtdata.core.patterns_support import (
-    _config_bool,
-    _config_float,
-    _config_int,
-    _round_value,
-)
+from mtdata.core.patterns_engines import _round_value
 from mtdata.patterns.common import interval_containment_ratio, interval_overlap_ratio
 
 # ── _round_value ──────────────────────────────────────────────────────────
@@ -24,30 +19,12 @@ def test_rounding_keeps_types_and_leaves_texts_alone() -> None:
     assert _round_value(None) is None
 
 
-# ── numbers and switches of a config ─────────────────────────────────────
-
-
-def test_config_bool_reuses_canonical_spellings_and_defaults() -> None:
-    assert _config_bool({"enabled": "on"}, "enabled", False) is True
-    assert _config_bool({"enabled": "off"}, "enabled", True) is False
-    assert _config_bool({"enabled": "invalid"}, "enabled", True) is True
-    assert _config_bool({"enabled": None}, "enabled", False) is False
-
-
-def test_numbers_of_a_config_replace_the_defaults() -> None:
-    config = {"volume_profile_max_ticks": "4000", "volume_profile_tolerance_points": 1.35}
-
-    assert _config_int(config, "volume_profile_max_ticks", 50_000) == 4000
-    assert _config_float(config, "volume_profile_tolerance_points", 25.0) == 1.35
-    assert _config_int({}, "volume_profile_max_ticks", 50_000) == 50_000
-
-
 # ── _to_jsonable ──────────────────────────────────────────────────────────
 
 class TestToJsonable:
 
     def _call(self, value):
-        from mtdata.core.patterns import _to_jsonable
+        from mtdata.core.patterns_engines import _to_jsonable
         return _to_jsonable(value)
 
     def test_numpy_float(self):
@@ -88,7 +65,7 @@ class TestToJsonable:
 class TestTimestampToLabel:
 
     def _call(self, ts):
-        from mtdata.core.patterns import _timestamp_to_label
+        from mtdata.core.patterns_engines import _timestamp_to_label
         return _timestamp_to_label(ts)
 
     def test_pd_timestamp(self):
@@ -110,7 +87,7 @@ class TestTimestampToLabel:
 class TestParseNativeScaleFactors:
 
     def _call(self, config):
-        from mtdata.core.patterns import _parse_native_scale_factors
+        from mtdata.core.patterns_engines import _parse_native_scale_factors
         return _parse_native_scale_factors(config)
 
     def test_none_returns_defaults(self):

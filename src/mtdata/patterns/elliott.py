@@ -11,6 +11,7 @@ import pandas as pd
 from .common import (
     DEFAULT_SWING_ATR,
     Swing,
+    bar_count_problems,
     find_swings,
     median_atr_share,
     ohlc_arrays,
@@ -28,19 +29,17 @@ class ElliottWaveConfig:
     swing_atr: float = DEFAULT_SWING_ATR  # smallest wave, in median ATR(14) of the bars
     pattern_types: List[str] = field(default_factory=lambda: ["impulse", "correction"])
     max_pattern_span_bars: int = 250
-    # Searched when a request names no timeframe
-    scan_timeframes: List[str] = field(default_factory=lambda: ["H1", "H4", "D1"])
-    max_scan_timeframes: int = 3
 
-    def validate(self) -> None:
-        if not (math.isfinite(self.swing_atr) and self.swing_atr > 0):
-            raise ValueError("swing_atr must be a number above 0")
-        unknown = [str(kind) for kind in self.pattern_types if str(kind).lower() not in ("impulse", "correction")]
-        if unknown or not self.pattern_types:
-            raise ValueError(f"pattern_types must be impulse, correction or both, got {unknown or 'none'}")
-        for name in ("max_pattern_span_bars", "max_scan_timeframes"):
-            if int(getattr(self, name)) < 1:
-                raise ValueError(f"{name} must be at least 1")
+
+def validate_elliott_wave_config(cfg: ElliottWaveConfig) -> List[str]:
+    """What is wrong with the settings, in words; empty if nothing is."""
+    problems = bar_count_problems(cfg, "max_pattern_span_bars")
+    if not (math.isfinite(cfg.swing_atr) and cfg.swing_atr > 0):
+        problems.append(f"swing_atr must be a number above 0, got {cfg.swing_atr}")
+    unknown = [str(kind) for kind in cfg.pattern_types if str(kind).lower() not in ("impulse", "correction")]
+    if unknown or not cfg.pattern_types:
+        problems.append(f"pattern_types must be impulse, correction or both, got {', '.join(unknown) or 'none'}")
+    return problems
 
 
 @dataclass(frozen=True)
@@ -89,7 +88,9 @@ def detect_elliott_waves(df: pd.DataFrame, config: Optional[ElliottWaveConfig] =
     """Wave counts among the swings of the bars, newest first. The three waves of a correction inside an impulse
     belong to the impulse and are not listed again."""
     cfg = config or ElliottWaveConfig()
-    cfg.validate()
+    problems = validate_elliott_wave_config(cfg)
+    if problems:
+        raise ValueError(problems[0])
     prices = ohlc_arrays(df)
     swings = find_swings(*prices, cfg.swing_atr * median_atr_share(*prices[1:]), smoothed_arrays(df))
 

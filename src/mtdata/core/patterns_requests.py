@@ -51,19 +51,15 @@ class PatternsDetectRequest(BaseModel):
 
     start: Optional[str] = Field(
         None,
-        description="Optional UTC-compatible start date/time for the analysis window.",
+        description="List only patterns since this time (UTC), such as 2026-12-01.",
     )
     end: Optional[str] = Field(
         None,
-        description="Optional UTC-compatible end date/time; end-only anchors recent history.",
+        description="Search the bars until this time (UTC), as if it were now.",
     )
     robust_only: bool = False
     whitelist: Optional[str] = None
-    top_k: int = Field(
-        3,
-        ge=1,
-        description="How many rows summary, compact and standard show. Full detail returns every row.",
-    )
+    top_k: int = Field(3, ge=1)
 
     @field_validator("symbol")
     @classmethod
@@ -79,13 +75,7 @@ class PatternsDetectRequest(BaseModel):
 
     denoise: DenoiseSpecInput = None
     config: Optional[Dict[str, Any]] = None
-    engine: Optional[str] = Field(
-        None,
-        description=(
-            "Classic-mode engine: 'native', 'stock_pattern', or a "
-            "comma-separated list when ensemble=True."
-        ),
-    )
+    engine: Optional[str] = None
 
     @field_validator("engine", mode="before")
     @classmethod
@@ -113,17 +103,17 @@ class PatternsDetectRequest(BaseModel):
     include_series: bool = False
     series_time: Literal["string", "epoch"] = "string"
     include_completed: bool = False
-    allow_partial: bool = Field(
-        True,
-        description=(
-            "For mode='all', keep usable detector/timeframe results when some "
-            "fail. Set false to make any incomplete scan return success=false."
-        ),
-    )
+    allow_partial: bool = True
 
     @model_validator(mode="after")
     def _validate_request(self) -> "PatternsDetectRequest":
         issue = validate_historical_range(self.start, self.end)
         if issue is not None:
             raise ValueError(str(issue.get("error") or "Invalid historical range."))
+        for name, modes in (
+            ("whitelist", ("candlestick",)), ("robust_only", ("candlestick", "all")), ("engine", ("classic",)),
+            ("ensemble", ("classic",)),
+        ):
+            if getattr(self, name) and self.mode not in modes:
+                raise ValueError(f"{name} works only with mode={' or mode='.join(modes)}")
         return self

@@ -21,7 +21,7 @@ def extract_report_pattern_rows(payload: Any, *, limit: int = 5) -> List[Dict[st
     """Rows of a short pattern answer, of a report section or of a table."""
     if not isinstance(payload, dict):
         return []
-    for key in ("top_patterns", "recent"):
+    for key in ("patterns", "recent"):
         rows = payload.get(key)
         if isinstance(rows, list) and rows:
             return [row for row in rows[: max(1, int(limit))] if isinstance(row, dict)]

@@ -10,14 +10,7 @@ NOW = "2026-12-22 15:30:20"
 
 def is_since(row, first_bar):
     """Whether the last event of a row is at this bar or later. A break has the time at which its bar closed."""
-    return row["breakout_date"] > first_bar if "breakout_date" in row else (row.get("end_date") or row["date"]) >= first_bar
-
-
-def without_indices(row):
-    """Indices count from the first loaded bar."""
-    if isinstance(row, dict):
-        return {key: without_indices(value) for key, value in row.items() if not key.endswith("index")}
-    return [without_indices(item) for item in row] if isinstance(row, list) else row
+    return row["breakout_date"] > first_bar if row.get("breakout_date") else row["end_date"] >= first_bar
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -28,11 +21,8 @@ def test_the_same_chart_has_the_same_patterns_whatever_the_lookback(market, mode
 
     for lookback in (100, 150, 300, 700):
         short = market.detect(mode=mode, timeframe="H1", lookback=lookback, detail="full", include_completed=True)
-        first_bar = short["first_bar_open"].replace(":00Z", "Z")
-        assert short.get("atr") == long.get("atr")
-        assert [without_indices(row) for row in short["patterns"]] == [
-            without_indices(row) for row in long["patterns"] if is_since(row, first_bar)
-        ]
+        assert short["atr"] == long["atr"]
+        assert short["patterns"] == [row for row in long["patterns"] if is_since(row, short["first_bar"])]
     assert 0 < short["n_patterns"] < long["n_patterns"]
 
 
@@ -43,7 +33,7 @@ def test_a_start_alone_covers_everything_since_then(market, mode):
     november = {"mode": mode, "timeframe": "H1", "start": "2026-11-02", "end": "2026-11-30", "include_completed": True}
     answer, cut = market.detect(**november), market.detect(**november, lookback=150)
 
-    assert (answer["effective_start"], answer["effective_end"]) == ("2026-11-02T00:00:00Z", "2026-11-30T23:00:00Z")
+    assert (answer["first_bar"], answer["last_bar"]) == ("2026-11-02T00:00Z", "2026-11-30T23:00Z")
     assert answer["searched_bars"] == 504 and "warnings" not in answer
     assert answer["n_patterns"] > cut["n_patterns"]
     assert cut["warnings"] == ["Only the last 150 bars since 2026-11-02 are searched, because of lookback."]
@@ -53,7 +43,7 @@ def test_a_start_alone_covers_everything_since_then(market, mode):
 def test_a_start_within_the_lookback_counts(market, mode):
     answer = market(NOW, ("H1", 60)).detect(mode=mode, timeframe="H1", start="2026-12-21", lookback=500)
 
-    assert answer["effective_start"] == "2026-12-21T00:00:00Z" and answer["searched_bars"] == 39
+    assert answer["first_bar"] == "2026-12-21T00:00Z" and answer["searched_bars"] == 39
     assert "warnings" not in answer
 
 
@@ -82,7 +72,7 @@ def test_a_short_lookback_is_enough_for_every_mode(market):
     market = market(NOW, ("H1", 120))
 
     assert market.detect(mode="classic", timeframe="H1", lookback=5)["success"] is True
-    assert market.detect(mode="all", timeframe="H1", lookback=5)["partial_failure"] is False
+    assert "failed_items" not in market.detect(mode="all", timeframe="H1", lookback=5)
 
 
 def test_long_patterns_have_the_bars_that_they_need(market):

@@ -33,26 +33,25 @@ def test_the_newest_patterns_come_first_with_their_bars_and_age(ask, frame):
 
     assert answer["n_patterns"] == len(newest) > 100
     assert answer["patterns_shown"] == 3 and answer["searched_bars"] == 150
-    assert answer["top_patterns"] == [
+    assert answer["patterns"] == [
         {
             "name": pattern.name,
             "direction": pattern.direction,
             "start_date": time_of(frame, pattern.start_index),
             "end_date": time_of(frame, pattern.end_index),
-            "end_price": round(float(frame["close"][pattern.end_index]), 8),
             "age_bars": 399 - pattern.end_index,
+            "end_price": round(float(frame["close"][pattern.end_index]), 8),
         }
         for pattern in newest[:3]
     ]
 
 
-@pytest.mark.parametrize("detail", ["summary", "compact", "standard", "full"])
+@pytest.mark.parametrize("detail", ["compact", "standard", "full"])
 def test_no_row_and_no_field_reads_like_a_forecast(ask, frame, detail):
     """What followed 60,000 patterns went their way in half of the cases, whatever the score."""
     answer = ask({"H1": frame}, detail=detail)
-    rows = answer["patterns" if detail in ("standard", "full") else "top_patterns"]
 
-    assert len(rows) == (answer["n_patterns"] if detail == "full" else 3)
+    assert len(answer["patterns"]) == (answer["n_patterns"] if detail == "full" else 3)
     assert answer["is_signal"] is False
     assert not all_keys(answer) & {
         "confidence", "match_score", "raw_signal", "bias", "pattern_status", "pattern_confidence", "suggested_review",
@@ -64,11 +63,11 @@ def test_no_row_and_no_field_reads_like_a_forecast(ask, frame, detail):
 def test_the_last_bars_can_be_searched_alone(ask, frame):
     answer = ask({"H1": frame}, lookback=5, detail="full")
 
-    assert answer["searched_bars"] == 5 and answer["first_bar_open"] == time_of(frame, 395).replace("Z", ":00Z")
+    assert answer["searched_bars"] == 5 and answer["first_bar"] == time_of(frame, 395)
     assert {row["age_bars"] for row in answer["patterns"]} <= set(range(5))
     assert answer["patterns"] == [row for row in ask({"H1": frame}, detail="full")["patterns"] if row["age_bars"] < 5]
     nothing = ask({"H1": frame}, lookback=5, whitelist="kicking")
-    assert nothing["note"] == "No candlestick patterns in the 5 H1 bars searched."
+    assert nothing["note"] == "No candlestick patterns in the searched bars." and nothing["patterns"] == []
 
 
 def test_a_start_keeps_earlier_bars_for_the_detectors_only(ask, frame):
@@ -76,7 +75,7 @@ def test_a_start_keeps_earlier_bars_for_the_detectors_only(ask, frame):
     start = time_of(frame, 380)
     answer = ask({"H1": frame}, start=start, lookback=None, detail="full")
 
-    assert answer["searched_bars"] == 20 and answer["effective_start"] == start.replace("Z", ":00Z")
+    assert answer["searched_bars"] == 20 and answer["first_bar"] == start
     assert answer["patterns"] == [row for row in ask({"H1": frame}, detail="full")["patterns"] if row["age_bars"] < 20]
     assert "warnings" not in answer
 
@@ -85,7 +84,7 @@ def test_a_window_that_is_cut_says_so(ask, frame):
     """Whoever asked for two months saw no patterns in the first one and could believe that there were none."""
     answer = ask({"H1": frame}, start=time_of(frame, 100), lookback=50)
 
-    assert answer["searched_bars"] == 50 and answer["effective_start"] == time_of(frame, 350).replace("Z", ":00Z")
+    assert answer["searched_bars"] == 50 and answer["first_bar"] == time_of(frame, 350)
     assert answer["warnings"] == [f"Only the last 50 bars since {time_of(frame, 100)} are searched, because of lookback."]
 
 
@@ -144,28 +143,3 @@ def test_parameters_that_are_gone(name, advice):
     with pytest.raises(ValueError, match=advice) as refused:
         PatternsDetectRequest(symbol="EURUSD", **{name: 1})
     assert name in str(refused.value)
-
-
-def test_curated_patterns_exist_for_candlesticks_only(ask, frame):
-    answer = ask({"H1": frame}, mode="harmonic", robust_only=True)
-
-    assert answer["error"] == "robust_only applies only to mode='candlestick' or mode='all'."
-
-
-@pytest.mark.parametrize("detail", ["compact", "full"])
-def test_a_scan_of_all_modes_has_the_same_rows(ask, frame, detail):
-    answer = ask({"H1": frame}, mode="all", timeframe="H1", detail=detail)["candlestick"]
-    alone = ask({"H1": frame}, timeframe="H1", detail=detail)
-
-    assert answer["n_patterns"] == alone["n_patterns"]
-    assert answer["patterns"] == [
-        {"timeframe": "H1", **row} for row in alone["patterns" if detail == "full" else "top_patterns"]
-    ]
-
-
-def test_a_scan_of_all_modes_shows_every_timeframe_and_survives_one_that_fails(ask, frame):
-    frames = {"M30": frame, "H1": "No data", "H4": frame, "D1": frame, "W1": frame}
-    answer = ask(frames, mode="all", top_k=4)
-
-    assert sorted(row["timeframe"] for row in answer["candlestick"]["patterns"]) == ["D1", "H4", "M30", "W1"]
-    assert answer["errors"]["candlestick"] == {"H1": "No data"}

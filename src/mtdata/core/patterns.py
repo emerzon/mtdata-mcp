@@ -1,827 +1,128 @@
 import logging
-from dataclasses import replace
-from functools import partial
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Dict
 
-import numpy as np
-import pandas as pd
-
-from mtdata.shared.error_envelope import build_error_payload
-from mtdata.shared.output_contract import attach_completed_bar_input_policy
 from mtdata.shared.runtime_metadata import run_mt5_logged_operation
 
-from ..patterns.classic import ClassicDetectorConfig as _ClassicCfg
-from ..patterns.classic import (
-    validate_classic_detector_config as _validate_classic_detector_config,
-)
-from ..patterns.common import SMOOTHED, WINDOW_BARS, data_quality_warnings
-from ..patterns.elliott import ElliottWaveConfig as _ElliottCfg
-from ..patterns.ensemble import merge_classic_ensemble as _merge_classic_ensemble
-from ..patterns.fractal import FractalDetectorConfig as _FractalCfg
-from ..patterns.fractal import (
-    validate_fractal_detector_config as _validate_fractal_detector_config,
-)
-from ..patterns.harmonic import HarmonicDetectorConfig as _HarmonicCfg
-from ..patterns.harmonic import (
-    validate_harmonic_detector_config as _validate_harmonic_detector_config,
-)
-from ..services.data_service import fetch_history_frame, history_with_warmup
-from ..services.data_service.query import _parse_fetch_datetime_arg
-from ..shared.constants import TIMEFRAME_MAP, TIMEFRAME_SECONDS
-from ..utils.coercion import UNPARSED_BOOL, exact_integer, parse_bool_like
-from ..utils.denoise import (
-    apply_denoise,
-    consume_denoise_warnings,
-    normalize_denoise_spec,
-)
-from ..utils.freshness import completed_bar_freshness_fields
-from ..utils.mt5 import (
-    ensure_mt5_connection_or_raise,
-    get_symbol_info_cached,
-    resolve_public_symbol,
-    symbol_price_digits_optional,
-)
-from ..utils.time import _format_time_minimal, format_epoch_utc
-from ..utils.utils import to_float_np as __to_float_np
-from ..utils.volume_profile import annotate_level_confluence
+from ..utils.mt5 import ensure_mt5_connection_or_raise
 from ._mcp_instance import mcp
-from .mt5_gateway import create_mt5_gateway, mt5_connection_error
-from .patterns_requests import (
-    DEFAULT_LOOKBACK,
-    MAX_LOOKBACK,
-    PatternsDetectRequest,
-)
-from .patterns_support import (
-    _build_stock_pattern_frame,
-    _index_pos_for_timestamp,
-    _load_stock_pattern_utils,
-    _map_stock_pattern_name,
-    _normalize_engine_name,
-    _parse_engine_list,
-    _parse_native_scale_factors,
-    _round_value,
-    _timestamp_to_label,
-    _to_jsonable,
-)
-from .patterns_use_cases import PatternsDetectDeps, run_patterns_detect
-from .patterns_waves import candlestick_rows as _format_candlestick_patterns
-from .patterns_waves import chart_rows as _format_chart_patterns
-from .patterns_waves import elliott_rows as _format_elliott_patterns
-from .patterns_waves import fractal_rows as _format_fractal_patterns
-from .patterns_waves import harmonic_rows as _format_harmonic_patterns
-from .volume_profile import compute_volume_profile_payload
+from .mt5_gateway import create_mt5_gateway
+from .patterns_requests import PatternsDetectRequest
+from .patterns_use_cases import run_patterns_detect
 
 logger = logging.getLogger(__name__)
-
-_CLASSIC_ENGINE_ORDER = ("native", "stock_pattern")
-_DEFAULT_ELLIOTT_SCAN_TIMEFRAMES = ("H1", "H4", "D1")
-ClassicEngineRunner = Callable[
-    [str, pd.DataFrame, _ClassicCfg, Optional[Dict[str, Any]], Optional[float]],
-    Tuple[List[Dict[str, Any]], Optional[str]],
-]
-_CLASSIC_ENGINE_REGISTRY: Dict[str, ClassicEngineRunner] = {}
-
-
-def _smoothing(denoise: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    """The filter that a request asks for, for all four prices of a bar: one with a smoothed close and a raw high never
-    existed. Raises ``ValueError`` if it is not meant for all of them."""
-    spec = normalize_denoise_spec(denoise)
-    if not spec or spec["method"] == "none":
-        return None
-    columns = spec["columns"]
-    if denoise.get("columns") and columns not in ("ohlc", "ohlcv", "all"):
-        if not {"open", "high", "low", "close"} <= {name.lower() for name in columns}:
-            raise ValueError("denoise.columns must be ohlc or left out, because patterns need all four prices of a bar.")
-    return {**spec, "columns": "ohlc", "keep_original": True, "suffix": SMOOTHED}
-
-
-def _load_bars(
-    symbol: str,
-    timeframe: str,
-    lookback: Optional[int],
-    smoothing: Optional[Dict[str, Any]] = None,
-    start: Optional[str] = None,
-    end: Optional[str] = None,
-    before: int = WINDOW_BARS,
-) -> Tuple[Optional[pd.DataFrame], Optional[Dict[str, Any]]]:
-    """The closed bars whose patterns are listed, and ``before`` earlier ones that show the detectors where long
-    patterns began. ``attrs["first"]`` is the place of the first one that counts."""
-    fetch = partial(fetch_history_frame, symbol, timeframe)
-    warnings_out: List[str] = []
-    try:
-        if start and lookback is None:
-            df, first = history_with_warmup(fetch, 1, before, start=start, end=end)
-            if len(df) - first > MAX_LOOKBACK:
-                raise ValueError(
-                    f"The period has {len(df) - first:,} {timeframe} bars, and at most {MAX_LOOKBACK:,} are searched. "
-                    "Use a shorter period or a longer timeframe."
-                )
-        else:
-            wanted = lookback or DEFAULT_LOOKBACK
-            df, first = history_with_warmup(fetch, wanted, before, end=end)
-            if len(df) < wanted:
-                warnings_out.append(f"MT5 has only {len(df)} {timeframe} bars of {symbol}, not {wanted}.")
-            if start:
-                since, error = _parse_fetch_datetime_arg(start, timeframe=timeframe)
-                if since is None:
-                    raise ValueError(error)
-                earlier = int((df["time"] < since.timestamp()).sum())
-                if earlier < first:
-                    warnings_out.append(f"Only the last {wanted} bars since {start} are searched, because of lookback.")
-                first = max(first, earlier)
-        if first >= len(df):
-            raise ValueError(f"No closed {timeframe} bars for {symbol} in the requested time range.")
-        if smoothing:
-            apply_denoise(df, smoothing)
-            # A high below the close says nothing here, but a filter that changed nothing does
-            warnings_out += [text for text in consume_denoise_warnings(df) if "geometry" not in text]
-    except (RuntimeError, ValueError) as exc:
-        return None, {"error": str(exc)}
-    warnings_out = list(df.attrs.get("warnings") or []) + warnings_out
-    warnings_out += data_quality_warnings(df, symbol=symbol, timeframe_seconds=float(TIMEFRAME_SECONDS[timeframe]))
-    df.attrs.update(
-        warnings=list(dict.fromkeys(warnings_out)),
-        first=first,
-        timeframe=timeframe,
-        price_digits=symbol_price_digits_optional(get_symbol_info_cached(symbol)),
-    )
-    return df, None
-
-
-def _resolve_elliott_scan_timeframes(cfg: _ElliottCfg) -> List[str]:
-    raw_scan = getattr(cfg, "scan_timeframes", None)
-    requested: List[str] = []
-    if isinstance(raw_scan, str):
-        requested = [part.strip().upper() for part in raw_scan.replace(";", ",").split(",") if part.strip()]
-    elif isinstance(raw_scan, (list, tuple, set)):
-        requested = [str(part).strip().upper() for part in raw_scan if str(part).strip()]
-
-    try:
-        max_scan = int(getattr(cfg, "max_scan_timeframes", 3))
-    except Exception:
-        max_scan = 3
-    if max_scan < 1:
-        max_scan = 3
-
-    def _take(candidates: List[str]) -> List[str]:
-        out: List[str] = []
-        seen = set()
-        for timeframe in candidates:
-            if timeframe not in TIMEFRAME_MAP or timeframe in seen:
-                continue
-            seen.add(timeframe)
-            out.append(timeframe)
-            if len(out) >= max_scan:
-                break
-        return out
-
-    if requested:
-        # Unknown tokens are ignored. If none survive, return empty so the
-        # caller can error instead of silently scanning M1/M2/M3.
-        return _take(requested)
-
-    defaults = [tf for tf in _DEFAULT_ELLIOTT_SCAN_TIMEFRAMES if tf in TIMEFRAME_MAP]
-    return _take(defaults)
-
-
-def _patterns_detect_deps() -> PatternsDetectDeps:
-    return PatternsDetectDeps(
-        load_bars=_load_bars,
-        classic_cfg_cls=_ClassicCfg,
-        elliott_cfg_cls=_ElliottCfg,
-        fractal_cfg_cls=_FractalCfg,
-        harmonic_cfg_cls=_HarmonicCfg,
-        apply_config_to_obj=_apply_config_to_obj,
-        select_classic_engines=_select_classic_engines,
-        available_classic_engines=_available_classic_engines,
-        run_classic_engine=_run_classic_engine,
-        merge_classic_ensemble=_merge_classic_ensemble,
-        format_elliott_patterns=_format_elliott_patterns,
-        format_fractal_patterns=_format_fractal_patterns,
-        format_harmonic_patterns=_format_harmonic_patterns,
-        format_candlestick_patterns=_format_candlestick_patterns,
-        resolve_elliott_scan_timeframes=_resolve_elliott_scan_timeframes,
-        validate_classic_config=_validate_classic_detector_config,
-        validate_fractal_config=_validate_fractal_detector_config,
-        validate_harmonic_config=_validate_harmonic_detector_config,
-        compute_volume_profile_payload=compute_volume_profile_payload,
-        annotate_level_confluence=annotate_level_confluence,
-        format_time_minimal=_format_time_minimal,
-        to_float_np=__to_float_np,
-    )
-
-
-def _register_classic_engine(name: str) -> Callable[[ClassicEngineRunner], ClassicEngineRunner]:
-    norm_name = _normalize_engine_name(name)
-
-    def _decorator(func: ClassicEngineRunner) -> ClassicEngineRunner:
-        _CLASSIC_ENGINE_REGISTRY[norm_name] = func
-        return func
-
-    return _decorator
-
-
-def _available_classic_engines() -> Tuple[str, ...]:
-    ordered = [name for name in _CLASSIC_ENGINE_ORDER if name in _CLASSIC_ENGINE_REGISTRY]
-    ordered.extend(name for name in _CLASSIC_ENGINE_REGISTRY.keys() if name not in ordered)
-    return tuple(ordered)
-
-
-def _select_classic_engines(engine: str, ensemble: bool) -> Tuple[List[str], List[str]]:
-    available = _available_classic_engines()
-    requested = _parse_engine_list(engine)
-    if not requested:
-        requested = ["native"]
-    if ensemble and requested == ["native"]:
-        requested = list(available)
-    if ensemble and "native" not in requested:
-        requested = ["native"] + requested
-    unique: List[str] = []
-    invalid: List[str] = []
-    for e in requested:
-        if e in unique:
-            continue
-        if e in available:
-            unique.append(e)
-        else:
-            invalid.append(e)
-    if not unique:
-        unique = ["native"]
-    return unique, invalid
-
-
-@_register_classic_engine("native")
-def _run_classic_engine_native(
-    symbol: str,
-    df: pd.DataFrame,
-    cfg: _ClassicCfg,
-    config: Optional[Dict[str, Any]],
-    price: Optional[float] = None,
-) -> Tuple[List[Dict[str, Any]], Optional[str]]:
-    """Chart patterns of our own detectors, with ``native_multiscale`` among swings of several sizes."""
-    options = config or {}
-    scales = [1.0]
-    if parse_bool_like(options.get("native_multiscale", False)) is True:
-        scales = _parse_native_scale_factors(config)
-    try:
-        found = {
-            f"{scale:g}": _format_chart_patterns(df, replace(cfg, swing_atr=cfg.swing_atr * scale), price)
-            for scale in scales
-        }
-    except ValueError as exc:
-        return [], str(exc)
-    if len(found) == 1:
-        return next(iter(found.values())), None
-    merged = _merge_classic_ensemble(found)
-    for row in merged:
-        row["native_scale_factors"] = [float(scale) for scale in row.pop("source_engines")]
-    return merged, None
-
-
-def _infer_stock_pattern_status(row: Dict[str, Any]) -> str:
-    """Map explicit external lifecycle metadata without inventing a state."""
-    status = str(row.get("status") or "").strip().lower()
-    if status in {"completed", "confirmed"}:
-        return "completed"
-    if status in {"forming", "developing", "fallback"}:
-        return "forming"
-    return "detected"
-
-
-@_register_classic_engine("stock_pattern")
-def _run_classic_engine_stock_pattern(
-    symbol: str,
-    df: pd.DataFrame,
-    cfg: _ClassicCfg,
-    config: Optional[Dict[str, Any]],
-    price: Optional[float] = None,
-) -> Tuple[List[Dict[str, Any]], Optional[str]]:
-    _ = cfg, price
-    sp_utils, load_err = _load_stock_pattern_utils(config)
-    if load_err:
-        return [], load_err
-    if sp_utils is None:
-        return [], "stock-pattern module unavailable"
-
-    try:
-        sp_df = _build_stock_pattern_frame(df)
-    except Exception as ex:
-        return [], f"Failed preparing data for stock-pattern: {ex}"
-
-    if sp_df.empty:
-        return [], "No valid candles after stock-pattern dataframe normalization"
-    if len(sp_df) != len(df) or sp_df.index.hasnans or not sp_df.index.is_unique or not sp_df.index.is_monotonic_increasing:
-        return [], "Stock-pattern requires one ordered observation per candle."
-
-    cfg_map = config if isinstance(config, dict) else {}
-    bars_left = exact_integer(cfg_map.get("stock_bars_left", 6))
-    bars_right = exact_integer(cfg_map.get("stock_bars_right", 6))
-
-    pivots_cache: Dict[str, pd.DataFrame] = {}
-
-    def _get_pivots(pivot_type: str) -> pd.DataFrame:
-        if pivot_type not in pivots_cache:
-            piv = sp_utils.get_max_min(sp_df, barsLeft=bars_left, barsRight=bars_right, pivot_type=pivot_type)
-            pivots_cache[pivot_type] = piv if isinstance(piv, pd.DataFrame) else pd.DataFrame()
-        return pivots_cache[pivot_type]
-
-    fn_specs = [
-        ("find_double_top", "both", "bearish"),
-        ("find_double_bottom", "both", "bullish"),
-        ("find_triangles", "both", "neutral"),
-        ("find_hns", "both", "bearish"),
-        ("find_reverse_hns", "both", "bullish"),
-        ("find_bullish_flag", "low", "bullish"),
-        ("find_bearish_flag", "high", "bearish"),
-        ("find_uptrend_line", "low", "bullish"),
-        ("find_downtrend_line", "high", "bearish"),
-    ]
-    out_list: List[Dict[str, Any]] = []
-    for fn_name, pivot_type, direction in fn_specs:
-        fn = getattr(sp_utils, fn_name, None)
-        if not callable(fn):
-            continue
-        pivots = _get_pivots(pivot_type)
-        if pivots.empty:
-            continue
-        try:
-            res = fn(symbol, sp_df, pivots, cfg_map)
-        except Exception:
-            continue
-        if not isinstance(res, dict):
-            continue
-        start_ts = res.get("start")
-        end_ts = res.get("end")
-        s_idx = _index_pos_for_timestamp(sp_df.index, start_ts)
-        e_idx = _index_pos_for_timestamp(sp_df.index, end_ts)
-        if s_idx is None or e_idx is None or e_idx < max(s_idx, df.attrs.get("first", 0)):
-            continue
-
-        details = {
-            key: value
-            for key, value in res.items()
-            if key not in {"sym", "pattern", "alt_name", "start", "end", "df_start", "df_end", "confidence"}
-        }
-        status = _infer_stock_pattern_status(res)
-        if status == "detected":
-            # Williams-style right confirmation: a structure whose end is
-            # still inside bars_right of the right edge is forming.
-            status = "forming" if e_idx >= len(sp_df) - max(1, bars_right) - 1 else "completed"
-        name = _map_stock_pattern_name(res)
-        out_list.append(
-            {
-                "name": name,
-                "direction": {"Ascending Triangle": "bullish", "Descending Triangle": "bearish"}.get(name, direction),
-                "status": status,
-                "start_date": _timestamp_to_label(sp_df.index[s_idx]),
-                "end_date": _timestamp_to_label(sp_df.index[e_idx]),
-                "start_index": s_idx,
-                "end_index": e_idx,
-                "details": _round_value(_to_jsonable(details)),
-            }
-        )
-    return out_list, None
-
-
-def _run_classic_engine(
-    engine: str,
-    symbol: str,
-    df: pd.DataFrame,
-    cfg: _ClassicCfg,
-    config: Optional[Dict[str, Any]],
-    price: Optional[float] = None,
-) -> Tuple[List[Dict[str, Any]], Optional[str]]:
-    """Rows of one engine or why it has none. Distances run from the last close or a newer ``price``."""
-    runner = _CLASSIC_ENGINE_REGISTRY.get(_normalize_engine_name(engine))
-    if runner is None:
-        return [], f"Unsupported classic engine: {engine}"
-    return runner(symbol, df, cfg, config, price)
-
-
-def _apply_config_to_obj(cfg: Any, config: Optional[Dict[str, Any]]) -> List[str]:
-    """Apply config dict values to a config object's attributes.
-
-    Returns keys that were not applied to the target object, including both
-    unknown keys and keys whose values were invalid or could not be coerced.
-    """
-
-    if not isinstance(config, dict):
-        return []
-    invalid_keys: List[str] = []
-    for k, v in config.items():
-        if k.startswith("_") or not hasattr(cfg, k) or callable(getattr(cfg, k)):
-            invalid_keys.append(str(k))
-            continue
-        current = getattr(cfg, k)
-        try:
-            # Handle list-like attrs from common CLI forms, e.g. "impulse,correction".
-            if isinstance(current, list):
-                if isinstance(v, str):
-                    parsed = [p.strip() for p in v.replace(";", ",").split(",") if p.strip()]
-                    setattr(cfg, k, parsed)
-                elif isinstance(v, (list, tuple, set)):
-                    setattr(cfg, k, [x for x in v])
-                else:
-                    setattr(cfg, k, [v])
-            elif isinstance(current, bool):
-                if isinstance(v, (float, int)) and v not in (0, 1):
-                    raise ValueError
-                coerced = parse_bool_like(v)
-                if coerced is UNPARSED_BOOL:
-                    invalid_keys.append(str(k))
-                    continue
-                setattr(cfg, k, bool(coerced))
-            elif isinstance(current, int):
-                setattr(cfg, k, exact_integer(v))
-            elif isinstance(current, float):
-                if isinstance(v, bool) or not np.isfinite(float(v)):
-                    raise ValueError
-                setattr(cfg, k, float(v))
-            elif current is None:
-                setattr(cfg, k, v)
-            else:
-                setattr(cfg, k, type(current)(v))
-        except Exception:
-            invalid_keys.append(str(k))
-    deduped: List[str] = []
-    for key in invalid_keys:
-        if key not in deduped:
-            deduped.append(key)
-    return deduped
-
-
-def _attach_pattern_usage_notice(result: Dict[str, Any]) -> None:
-    if not isinstance(result, dict) or result.get("error"):
-        return
-    result.setdefault("is_signal", False)
-    result.setdefault("usage", "information_only")
-
-
-_LIVE_FRESHNESS_AGE_KEYS = (
-    "data_age_seconds",
-    "data_stale",
-    "stale_after_seconds",
-    "freshness",
-    "stale_warning",
-    "history_policy_ok",
-    "freshness_age_metric",
-    "freshness_policy_relaxed",
-    "market_status",
-    "market_status_reason",
-    "market_status_source",
-    "assumed_closure_start",
-    "assumed_closure_end",
-    "assumed_closure_seconds",
-    "note",
-)
-
-
-def _strip_live_freshness_age(freshness: Dict[str, Any]) -> Dict[str, Any]:
-    out = dict(freshness)
-    for key in _LIVE_FRESHNESS_AGE_KEYS:
-        out.pop(key, None)
-    if out.get("data_as_of"):
-        out["freshness_basis"] = "historical_cutoff_last_completed_bar_close"
-    return out
-
-
-def _attach_pattern_observation_window(
-    result: Dict[str, Any],
-    request: "PatternsDetectRequest",
-    freshness_by_timeframe: Dict[str, Dict[str, Any]],
-) -> None:
-    if not isinstance(result, dict) or result.get("error"):
-        return
-    if request.start not in (None, ""):
-        result["requested_start"] = request.start
-    if request.end not in (None, ""):
-        result["requested_end"] = request.end
-    first_opens = [
-        freshness.get("first_bar_open")
-        for freshness in freshness_by_timeframe.values()
-        if isinstance(freshness, dict) and freshness.get("first_bar_open")
-    ]
-    last_opens = [
-        freshness.get("last_bar_open")
-        for freshness in freshness_by_timeframe.values()
-        if isinstance(freshness, dict) and freshness.get("last_bar_open")
-    ]
-    if first_opens:
-        result.setdefault("effective_start", min(str(value) for value in first_opens))
-    if last_opens:
-        last_bar_open = max(str(value) for value in last_opens)
-        result.setdefault("last_bar_open", last_bar_open)
-        result.setdefault("effective_end", last_bar_open)
-
-
-def _record_pattern_observation(
-    request: "PatternsDetectRequest",
-    freshness_by_timeframe: Dict[str, Dict[str, Any]],
-    timeframe: Any,
-    last_bar_epoch: Any,
-    first_bar_epoch: Any = None,
-) -> None:
-    freshness = completed_bar_freshness_fields(
-        request.symbol,
-        timeframe,
-        last_bar_epoch,
-        item="bar",
-    )
-    if not freshness:
-        freshness = {}
-    try:
-        last_open = format_epoch_utc(float(last_bar_epoch))
-    except Exception:
-        last_open = None
-    if last_open:
-        freshness["last_bar_open"] = last_open
-        try:
-            freshness["last_bar_open_epoch"] = float(last_bar_epoch)
-        except Exception:
-            pass
-    if first_bar_epoch is not None:
-        try:
-            first_open = format_epoch_utc(float(first_bar_epoch))
-        except Exception:
-            first_open = None
-        if first_open:
-            freshness["first_bar_open"] = first_open
-    if request.start or request.end:
-        freshness = _strip_live_freshness_age(freshness)
-    if freshness:
-        freshness_by_timeframe[str(timeframe).upper()] = freshness
-
-
-def _track_pattern_data_deps(
-    request: "PatternsDetectRequest",
-    deps: "PatternsDetectDeps",
-    freshness_by_timeframe: Dict[str, Dict[str, Any]],
-) -> "PatternsDetectDeps":
-    def _load(symbol: str, timeframe: str, *args: Any, **kwargs: Any) -> Any:
-        frame, error = deps.load_bars(symbol, timeframe, *args, **kwargs)
-        if not isinstance(frame, pd.DataFrame):
-            return frame, error
-        opens = frame["time"].iloc[frame.attrs["first"] :]
-        _record_pattern_observation(
-            request, freshness_by_timeframe, timeframe, opens.iloc[-1], first_bar_epoch=opens.iloc[0],
-        )
-        return frame, error
-
-    return replace(deps, load_bars=_load)
-
-
-def _attach_pattern_freshness_contract(
-    result: Dict[str, Any],
-    freshness_by_timeframe: Dict[str, Dict[str, Any]],
-) -> None:
-    available = {
-        str(timeframe): dict(freshness)
-        for timeframe, freshness in freshness_by_timeframe.items()
-        if isinstance(freshness, dict) and freshness
-    }
-    if not available:
-        return
-    if len(available) == 1:
-        freshness = next(iter(available.values()))
-        # While the market is closed, both have a note
-        notes = [note for note in (result.get("note"), freshness.get("note")) if note]
-        result.update(freshness)
-        if notes:
-            result["note"] = " ".join(notes)
-        return
-
-    result["freshness_by_timeframe"] = available
-    stale_count = sum(
-        1 for freshness in available.values() if freshness.get("data_stale") is True
-    )
-    ages = [
-        int(freshness["data_age_seconds"])
-        for freshness in available.values()
-        if freshness.get("data_age_seconds") is not None
-    ]
-    as_of_values = [
-        (float(freshness["data_as_of_epoch"]), freshness.get("data_as_of"))
-        for freshness in available.values()
-        if freshness.get("data_as_of_epoch") is not None
-    ]
-    result["data_stale"] = stale_count > 0
-    result["history_policy_ok"] = all(
-        freshness.get("history_policy_ok") is True
-        for freshness in available.values()
-    )
-    result["freshness_basis"] = "per_timeframe_last_completed_bar_close"
-    if ages:
-        result["data_age_seconds"] = max(ages)
-    if as_of_values:
-        _, result["data_as_of"] = min(as_of_values, key=lambda item: item[0])
-        result["data_as_of_basis"] = "oldest_analyzed_timeframe_close"
-    if stale_count:
-        result["freshness"] = (
-            f"stale, {stale_count}/{len(available)} analyzed timeframes outside policy"
-        )
-        result["stale_warning"] = (
-            "At least one analyzed timeframe is outside the completed-bar "
-            "freshness policy window."
-        )
-    else:
-        result["freshness"] = (
-            f"fresh, all {len(available)} analyzed timeframes within policy"
-        )
 
 
 @mcp.tool()
 def patterns_detect(
     request: PatternsDetectRequest,
 ) -> Dict[str, Any]:
-    """Detect chart patterns (candlestick, classic, harmonic, fractal, or Elliott Wave).
+    """Find candlestick, chart (classic) and harmonic patterns, fractal levels and Elliott waves in a price chart.
 
-    They describe past prices. In our tests none of them told the next move better than a coin.
+    They describe past prices. In our tests none of them told the next move better than a coin. Every mode answers
+    with one table, latest pattern first. mode=all searches M30, H1, H4, D1 and W1 with all of them.
 
-    By default (mode="candlestick"), scans recent H1 candlestick patterns.
-    Use `mode="all"` to run all pattern types across the default multi-timeframe
-    set (`M30`, `H1`, `H4`, `D1`, `W1`).
-    
     Parameters:
     -----------
     symbol : str (REQUIRED)
         Trading symbol to analyze (e.g., "EURUSD", "GBPUSD", "BTCUSD")
-    
+
     timeframe : str, optional
-        Chart timeframe: "M1", "M5", "M15", "M30", "H1", "H4", "D1", "W1", "MN1"
-        For `mode="all"`, when omitted, a default multi-timeframe set
-        (`M30`, `H1`, `H4`, `D1`, `W1`) is scanned automatically.
-        For `mode="elliott"`, when omitted, `H1`, `H4` and `D1` are scanned.
-    
+        H1 if omitted. mode="elliott" scans H1, H4 and D1 then, and mode="all" M30, H1, H4, D1 and W1.
+
     mode : str, optional (default="candlestick")
-        Pattern detection method:
-        - "all": Comprehensive scan - candlestick + classic + harmonic + fractal + Elliott across
-          multiple timeframes. Returns sectioned output.
-        - "candlestick": Japanese candlestick patterns (Doji, Hammer, Engulfing, etc.)
-        - "classic": Chart patterns (head and shoulders, triangles, flags, etc.) with the
-          price that would complete them, target and invalidation
-        - "harmonic": Fibonacci-ratio patterns (ABCD, Gartley, Bat, Butterfly, Crab, etc.)
-        - "fractal": nearest unbroken fractal highs and lows (Bill Williams) as resistance
-          and support, with their distance from the last close
-        - "elliott": five-wave impulses and three-wave corrections with their
-          start and end prices
+        - "candlestick": names for one to five candles in a row (doji, hammer, engulfing, etc.)
+        - "classic": chart patterns (double tops, triangles, flags, trend lines, etc.) with the price that
+          completes them, target and invalidation price
+        - "harmonic": swings with Fibonacci ratios (ABCD, Gartley, Bat, Butterfly, Crab, etc.)
+        - "fractal": the nearest unbroken fractal highs and lows (Bill Williams) as resistance and support
+        - "elliott": five-wave impulses and three-wave corrections with their start and end prices
+        - "all": all of these
 
     detail : str, optional (default="compact")
-        Output verbosity:
-        - "compact": the first `top_k` patterns, one short row each
-        - "standard": the same rows as compact
-        - "summary": the same rows as compact; for mode="all" only the number of patterns
+        - "compact" and "standard": the first `top_k` patterns, one short row each
+        - "summary": only how many there are
         - "full": every pattern with its turning points
-    
+
     lookback : int, optional
-        How many bars ago a listed pattern may have ended or broken: 150 by default, or
-        all bars since `start`. The detectors always see 300 bars more, so the same chart
-        has the same patterns whatever the number.
+        How many bars ago a listed pattern may have ended or broken: 150 by default, or all bars since `start`.
+        The detectors always see 300 bars more, so the same chart has the same patterns whatever the number.
 
     start/end : str, optional
         List only patterns of this period (UTC).
-    
-    Candlestick Mode Parameters:
-    ----------------------------
-    robust_only : bool, optional (default=False)
-        Search only well-known patterns of two bars or more, such as engulfing
-        and morning star.
-    
-    whitelist : str, optional
-        Candlestick mode only. Comma-separated list of specific candlestick
-        patterns to detect (e.g., "doji,hammer,engulfing").
-    
-    top_k : int, optional (default=3)
-        How many rows summary, compact and standard show. Full detail returns
-        every row.
 
-    Classic/Elliott Mode Parameters:
-    ---------------------------------
-    denoise : dict, optional
-        Denoising configuration to smooth price data
-    
+    top_k : int, optional (default=3)
+        How many rows compact and standard show, with mode="all" of each mode. For fractals it counts the levels
+        on each side of the price.
+
+    include_completed : bool, optional (default=False)
+        A break is listed for 5 bars ("broke up 2 bars ago"), and a single trend line while the price is within
+        2 ATR of it. Set true to list the others, too, which `hidden_patterns` counts otherwise.
+
+    robust_only : bool, optional (default=False)
+        Search only well-known candlestick patterns of two bars or more, such as engulfing and morning star.
+
+    whitelist : str, optional
+        Names of candlestick patterns to search, with commas (e.g., "doji,hammer,engulfing").
+
+    denoise : str or dict, optional
+        Smooth the prices before the search. All prices in the answer are real ones nevertheless.
+
     config : dict, optional
-        Pattern-specific configuration parameters.
-        Classic options:
+        Settings of the detectors. With mode="all", nest them below a mode to reach only that one. An unknown key
+        is an error that lists the valid ones.
+        Chart patterns:
         - swing_atr: smallest swing in average bar ranges (default 3)
         - native_multiscale: true to search swings of several sizes at once
         - native_scale_factors: factors of swing_atr for that (default [0.8, 1, 1.25])
-        - scan_historical: true to list the patterns of the past, too, each with the
-          bar at which it could first be seen (use with include_completed)
-        Elliott options:
+        - scan_historical: true to list the patterns of the past, too, each with the bar at which it could first
+          be seen (use with include_completed)
+        Elliott waves:
         - swing_atr: smallest wave in average bar ranges (default 3)
         - pattern_types: ["impulse", "correction"], max_pattern_span_bars
         - scan_timeframes: what to scan when no timeframe is given
-        Elliott mode counts waves of one size on highs and lows. It names no
-        waves inside waves, no current wave number and no next leg.
-        Fractal options:
+        Fractal levels:
         - left_bars, right_bars: how many neighbours a high or low must top (default 2)
         - breakout_basis: "close" (default) or "high_low"
         - volume_profile: true to compare the levels with a volume profile
-        Harmonic options:
-        - pattern_types: list[str] (for example ["gartley", "bat", "crab", "abcd"])
+        Harmonic patterns:
+        - pattern_types: such as ["gartley", "bat", "crab", "abcd"]
         - swing_atr: smallest leg in average bar ranges (default 3)
         - ratio_tolerance: how far a ratio may be off (default 0.06)
         - stop_buffer_atr: room before a pattern is void (default 0.5)
 
     engine : str, optional
-        Classic-mode engine selection: "native", "stock_pattern", or a
-        comma-separated list when `ensemble=True` (for example
-        "native,stock_pattern"). Omitted classic calls use "native".
-        Supplying engine for another mode is an error.
+        Where chart patterns come from: "native", "stock_pattern" (a library that has to be installed by hand), or
+        both with a comma.
 
     ensemble : bool, optional (default=False)
-        For classic mode, merge the patterns that several engines found. `source_engines`
-        names the engines behind each row.
-    
+        Search chart patterns with all engines. `source_engines` names those that found a pattern, and what most of
+        them found comes first.
+
     include_series : bool, optional (default=False)
-        Include the price series data in the response
-    
-    series_time : str, optional (default="string")
-        Time format for series data
-    
-    include_completed : bool, optional (default=False)
-        Include chart patterns that have broken out and broken fractal levels.
-        Harmonic and Elliott modes always return both states.
+        Add the closes and times of all analysed bars. `series_time` chooses "string" or "epoch".
 
     allow_partial : bool, optional (default=True)
-        In `mode="all"`, retain usable detector/timeframe results after some
-        requested items fail. Set false to return `success=false` for any
-        incomplete scan while preserving the usable results and failure list.
-    
+        Keep what was found if a part of a scan fails. Set false to return `success=false` then.
+
     Returns:
     --------
     dict
-        Pattern detection results including:
-        - success: bool
-        - symbol: str
-        - timeframe: str
-        - patterns: list of detected patterns with metadata
-    
+        - last_close: the price from which all distances run
+        - n_patterns: how many there are, `patterns_shown` of them in the table
+        - patterns: the table
+        - first_bar, last_bar, searched_bars, atr: which bars were searched, and their usual range. A scan has them
+          per timeframe in `timeframes`, with the number of patterns.
+
     Examples:
     ---------
-    # Candlestick-only H1 scan (default)
     patterns_detect(symbol="EURUSD")
-
-    # Comprehensive scan across all pattern types and default timeframes
     patterns_detect(symbol="EURUSD", mode="all")
-    
-    # Comprehensive scan on a single timeframe
-    patterns_detect(symbol="EURUSD", mode="all", timeframe="H4")
-    
-    # Detect candlestick patterns only
-    patterns_detect(symbol="EURUSD", mode="candlestick", timeframe="M15", lookback=5)
-    
-    # Detect classic chart patterns
-    patterns_detect(symbol="GBPUSD", mode="classic", lookback=500)
-
-    # Detect fractal levels and breakouts
-    patterns_detect(symbol="EURUSD", mode="fractal", timeframe="H1", config={"breakout_basis": "high_low"})
-
-    # Detect Fibonacci harmonic patterns
-    patterns_detect(symbol="EURUSD", mode="harmonic", timeframe="H1", lookback=500)
-
-    # Detect Elliott Wave patterns
+    patterns_detect(symbol="EURUSD", timeframe="M15", lookback=5, robust_only=True)
+    patterns_detect(symbol="GBPUSD", mode="classic", include_completed=True)
+    patterns_detect(symbol="EURUSD", mode="fractal", config={"breakout_basis": "high_low"})
     patterns_detect(symbol="BTCUSD", mode="elliott", timeframe="H4", detail="full")
     """
-    def _run() -> Dict[str, Any]:
-        gateway = create_mt5_gateway(
-            ensure_connection_impl=ensure_mt5_connection_or_raise,
-        )
-        connection_error = mt5_connection_error(gateway)
-        if connection_error is not None:
-            return connection_error
-        resolved_symbol, symbol_input = resolve_public_symbol(
-            request.symbol,
-            gateway=gateway,
-        )
-        try:
-            smoothing = _smoothing(request.denoise)
-        except ValueError as exc:
-            return build_error_payload(str(exc), code="invalid_parameter", operation="patterns_detect")
-        effective_request = request.model_copy(update={"symbol": resolved_symbol, "denoise": smoothing})
-        freshness_by_timeframe: Dict[str, Dict[str, Any]] = {}
-        deps = _track_pattern_data_deps(effective_request, _patterns_detect_deps(), freshness_by_timeframe)
-        result = run_patterns_detect(effective_request, deps)
-        if isinstance(result, dict) and "error" not in result:
-            result["symbol"] = resolved_symbol
-            if symbol_input is not None:
-                result["symbol_input"] = symbol_input
-            _attach_pattern_freshness_contract(result, freshness_by_timeframe)
-            _attach_pattern_observation_window(
-                result, effective_request, freshness_by_timeframe
-            )
-            result.setdefault("timezone", "UTC")
-            if smoothing:
-                result["effective_denoise"] = {key: smoothing[key] for key in ("method", "params", "causality")}
-                if smoothing["causality"] == "zero_phase":
-                    result.setdefault("warnings", []).append(
-                        "Zero-phase smoothing uses later bars, too, so older patterns can change or disappear with every "
-                        "new bar."
-                    )
-            _attach_pattern_usage_notice(result)
-            result = attach_completed_bar_input_policy(result)
-        return result
-
+    gateway = create_mt5_gateway(ensure_connection_impl=ensure_mt5_connection_or_raise)
     return run_mt5_logged_operation(
         logger,
         operation="patterns_detect",
@@ -829,6 +130,5 @@ def patterns_detect(
         timeframe=request.timeframe,
         mode=request.mode,
         detail=request.detail,
-        func=_run,
+        func=lambda: run_patterns_detect(request, gateway),
     )
-

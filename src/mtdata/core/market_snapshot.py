@@ -613,7 +613,7 @@ def _snapshot_summary_payload(sections: Dict[str, Any]) -> Dict[str, Any]:  # no
                 out[output_key] = count
         # The names of shapes with their textbook direction. They say nothing about the next move.
         out["pattern_is_signal"] = False
-        rows = patterns.get("top_patterns")
+        rows = patterns.get("patterns")
         if isinstance(rows, list) and rows:
             out["patterns"] = rows
     if isinstance(regime, dict):
@@ -729,7 +729,7 @@ def _call_section(name: str, symbol: str, timeframe: str, horizon: int, detail: 
                 symbol=symbol,
                 timeframe=timeframe,
                 mode="candlestick",
-                detail="summary",
+                detail="compact",
                 lookback=_SNAPSHOT_PATTERN_BARS,
                 top_k=3,
             )
@@ -780,7 +780,7 @@ def market_snapshot(
       (full status detail when snapshot ``detail`` is standard/full)
     - levels: support/resistance with that tool's defaults, from completed
       bars (``input_bar_policy=closed_bars_only``)
-    - patterns: candlestick mode only, detail=summary, lookback=3, top_k=3
+    - patterns: candlestick mode only, detail=compact, lookback=3, top_k=3
     - regime (opt-in): HMM only, detail=compact (labeled current regime)
     - forecast (opt-in): Theta only, detail=compact; ``horizon`` applies here only
 

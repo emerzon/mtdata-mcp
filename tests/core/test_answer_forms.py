@@ -137,7 +137,7 @@ LONGEST = {
     "cointegration_test": 4_500,
     "market_relative_strength": 3_700,
     "market_scan": 3_300,
-    "patterns_detect:all": 8_000,
+    "patterns_detect:all": 4_500,
     "strategy_backtest": 3_300,
     "tools_list": 9_500,
     "trade_execution_quality": 3_800,

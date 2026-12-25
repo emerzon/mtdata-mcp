@@ -675,6 +675,15 @@ _DECLARED_OUTPUT_PATHS = {
             "quote_timestamp_ahead_of_wall_clock", "direction_divergence",
         )
     ),
+    "patterns_detect": frozenset(
+        f"patterns.{field}" for field in (
+            "mode", "timeframe", "name", "direction", "status", "start_date", "end_date", "age_bars", "start_price",
+            "end_price", "level_price", "trigger_price", "support", "resistance", "distance_atr", "target_price",
+            "target_distance_atr", "invalidation_price", "invalidation_distance_atr", "source_engines",
+            "native_scale_factors", "volume_profile_level", "breakout_date", "confirmation_date", "target_price_2",
+            "zone_low", "zone_high", "ratios", "expected_ratios", "points", "volume_profile_confluence", "details",
+        )
+    ),
     "trade_get_open": frozenset(
         f"items.{field}" for field in (
             "ticket", "position_identifier", "symbol", "open_time", "last_volume_change", "side", "volume",

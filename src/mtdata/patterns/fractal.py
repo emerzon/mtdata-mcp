@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 from numpy.lib.stride_tricks import sliding_window_view
 
-from .common import ohlc_arrays, smoothed_arrays
+from .common import bar_count_problems, ohlc_arrays, smoothed_arrays
 
 
 @dataclass
@@ -32,9 +32,7 @@ class FractalPatternResult:
 
 def validate_fractal_detector_config(cfg: FractalDetectorConfig) -> List[str]:
     """What is wrong with the settings, in words; empty if nothing is."""
-    problems = [
-        f"{name} must be >= 1, got {getattr(cfg, name)}" for name in ("left_bars", "right_bars") if getattr(cfg, name) < 1
-    ]
+    problems = bar_count_problems(cfg, "left_bars", "right_bars")
     if cfg.breakout_basis not in ("close", "high_low"):
         problems.append(f"breakout_basis must be 'close' or 'high_low', got {cfg.breakout_basis!r}")
     return problems

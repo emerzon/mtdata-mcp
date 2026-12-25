@@ -50,7 +50,7 @@ def classic_engine_config_error(config: Mapping[str, Any]) -> str | None:
 def _related(left: Mapping[str, Any], right: Mapping[str, Any]) -> bool:
     """Whether two rows show the same shape: they share most turning points, or most bars if one of them names none."""
     if "points" in left and "points" in right:
-        turns, others = ({(point["index"], point["price"]) for point in row["points"]} for row in (left, right))
+        turns, others = ({(point["date"], point["price"]) for point in row["points"]} for row in (left, right))
         return 2 * len(turns & others) > min(len(turns), len(others))
     # Some engines include the bars up to the break, others only those between the peaks
     span = left["start_index"], left["end_index"], right["start_index"], right["end_index"]

@@ -38,13 +38,13 @@ def test_every_price_is_one_of_the_real_bar_at_its_date(hourly, mode, denoise):
     def at(date):
         return bars[hourly.raw(datetime.fromisoformat(date).timestamp())]
 
-    assert answer["current_price"] == at(answer["effective_end"])["close"]
+    assert answer["last_close"] == at(answer["last_bar"])["close"]
     assert answer["patterns"]
     for row in answer["patterns"]:
         if mode == "candlestick":
             assert row["end_price"] == at(row["end_date"])["close"]
         if mode == "fractal":
-            assert row["level_price"] == at(row["date"])["high" if row["name"] == "resistance" else "low"]
+            assert row["level_price"] == at(row["end_date"])["high" if row["name"] == "resistance" else "low"]
         for point in row.get("points", []):
             assert point["price"] in (at(point["date"])["high"], at(point["date"])["low"])
 

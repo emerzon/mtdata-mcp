@@ -956,6 +956,14 @@ def _patch_patterns_detect_schema(schema: Dict[str, Any]) -> None:
     _append_schema_rules(
         schema,
         {
+            "if": {"required": ["whitelist"]},
+            "then": {"properties": {"mode": {"const": "candlestick"}}},
+        },
+        {
+            "if": _explicit_value("robust_only", True),
+            "then": {"properties": {"mode": {"enum": ["candlestick", "all"]}}},
+        },
+        {
             "if": {"required": ["engine"]},
             "then": {
                 "required": ["mode"],
