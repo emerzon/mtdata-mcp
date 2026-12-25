@@ -110,6 +110,14 @@ def _bypass_auto_connect(monkeypatch):
     return passthrough
 
 
+@pytest.fixture
+def mt5(monkeypatch):
+    """A stand-in for one test. patch.dict would also unload what the test loads, and numpy cannot be loaded twice."""
+    stub = MagicMock()
+    monkeypatch.setitem(sys.modules, "MetaTrader5", stub)
+    return stub
+
+
 # ===================================================================
 #  trade_account_info (MT5 mocked)
 # ===================================================================
@@ -145,9 +153,7 @@ class TestTradeAccountInfo:
         assert result["trade_mode"] == "demo"
         assert result["execution_ready"] is True
 
-    @patch.dict("sys.modules", {"MetaTrader5": MagicMock()})
-    def test_account_info_success(self):
-        mt5 = sys.modules["MetaTrader5"]
+    def test_account_info_success(self, mt5):
         mt5.account_info.return_value = SimpleNamespace(
             balance=10000, equity=10000, profit=0, margin=100,
             margin_free=9900, margin_level=10000, currency="USD",
@@ -156,16 +162,12 @@ class TestTradeAccountInfo:
         result = _unwrap_mcp(trade_account_info())
         assert "10000" in result or "balance" in result
 
-    @patch.dict("sys.modules", {"MetaTrader5": MagicMock()})
-    def test_account_info_none(self):
-        mt5 = sys.modules["MetaTrader5"]
+    def test_account_info_none(self, mt5):
         mt5.account_info.return_value = None
         result = _unwrap_mcp(trade_account_info())
         assert "error" in result.lower()
 
-    @patch.dict("sys.modules", {"MetaTrader5": MagicMock()})
-    def test_margin_level_is_null_when_no_open_margin(self):
-        mt5 = sys.modules["MetaTrader5"]
+    def test_margin_level_is_null_when_no_open_margin(self, mt5):
         mt5.account_info.return_value = SimpleNamespace(
             balance=10000, equity=10000, profit=0, margin=0,
             margin_free=10000, margin_level=0, currency="USD",
@@ -186,17 +188,13 @@ class TestTradeRiskAnalyze:
     def _setup_mt5(self, mt5):
         mt5.TRADE_RETCODE_DONE = 10009
 
-    @patch.dict("sys.modules", {"MetaTrader5": MagicMock()})
-    def test_account_info_none(self):
-        mt5 = sys.modules["MetaTrader5"]
+    def test_account_info_none(self, mt5):
         self._setup_mt5(mt5)
         mt5.account_info.return_value = None
         result = _unwrap_mcp(trade_risk_analyze())
         assert "error" in result.lower()
 
-    @patch.dict("sys.modules", {"MetaTrader5": MagicMock()})
-    def test_no_positions(self):
-        mt5 = sys.modules["MetaTrader5"]
+    def test_no_positions(self, mt5):
         self._setup_mt5(mt5)
         mt5.account_info.return_value = SimpleNamespace(equity=10000, currency="USD")
         mt5.positions_get.return_value = ()
@@ -204,9 +202,7 @@ class TestTradeRiskAnalyze:
         assert "success: true" in result
         assert "positions_snapshot_unavailable" not in result
 
-    @patch.dict("sys.modules", {"MetaTrader5": MagicMock()})
-    def test_positions_with_sl(self):
-        mt5 = sys.modules["MetaTrader5"]
+    def test_positions_with_sl(self, mt5):
         self._setup_mt5(mt5)
         mt5.account_info.return_value = SimpleNamespace(equity=10000, currency="USD")
         pos = SimpleNamespace(
@@ -218,9 +214,7 @@ class TestTradeRiskAnalyze:
         result = _unwrap_mcp(trade_risk_analyze())
         assert "defined" in result
 
-    @patch.dict("sys.modules", {"MetaTrader5": MagicMock()})
-    def test_positions_without_sl(self):
-        mt5 = sys.modules["MetaTrader5"]
+    def test_positions_without_sl(self, mt5):
         self._setup_mt5(mt5)
         mt5.account_info.return_value = SimpleNamespace(equity=10000, currency="USD")
         pos = SimpleNamespace(
@@ -232,9 +226,7 @@ class TestTradeRiskAnalyze:
         result = _unwrap_mcp(trade_risk_analyze())
         assert "unlimited" in result.lower()
 
-    @patch.dict("sys.modules", {"MetaTrader5": MagicMock()})
-    def test_position_sizing(self):
-        mt5 = sys.modules["MetaTrader5"]
+    def test_position_sizing(self, mt5):
         self._setup_mt5(mt5)
         mt5.account_info.return_value = SimpleNamespace(equity=10000, currency="USD")
         mt5.positions_get.return_value = []
@@ -248,9 +240,7 @@ class TestTradeRiskAnalyze:
         ))
         assert "position_sizing" in result or "suggested_volume" in result
 
-    @patch.dict("sys.modules", {"MetaTrader5": MagicMock()})
-    def test_position_sizing_no_symbol(self):
-        mt5 = sys.modules["MetaTrader5"]
+    def test_position_sizing_no_symbol(self, mt5):
         self._setup_mt5(mt5)
         mt5.account_info.return_value = SimpleNamespace(equity=10000, currency="USD")
         mt5.positions_get.return_value = []
@@ -261,9 +251,7 @@ class TestTradeRiskAnalyze:
         ))
         assert "error" in result.lower()
 
-    @patch.dict("sys.modules", {"MetaTrader5": MagicMock()})
-    def test_position_sizing_symbol_not_found(self):
-        mt5 = sys.modules["MetaTrader5"]
+    def test_position_sizing_symbol_not_found(self, mt5):
         self._setup_mt5(mt5)
         mt5.account_info.return_value = SimpleNamespace(equity=10000, currency="USD")
         mt5.positions_get.return_value = []
@@ -275,9 +263,7 @@ class TestTradeRiskAnalyze:
         ))
         assert "error" in result.lower() or "not found" in result.lower()
 
-    @patch.dict("sys.modules", {"MetaTrader5": MagicMock()})
-    def test_risk_level_high(self):
-        mt5 = sys.modules["MetaTrader5"]
+    def test_risk_level_high(self, mt5):
         self._setup_mt5(mt5)
         mt5.account_info.return_value = SimpleNamespace(equity=1000, currency="USD")
         pos = SimpleNamespace(
@@ -289,9 +275,7 @@ class TestTradeRiskAnalyze:
         result = _unwrap_mcp(trade_risk_analyze())
         assert "high" in result
 
-    @patch.dict("sys.modules", {"MetaTrader5": MagicMock()})
-    def test_position_sizing_zero_sl_distance(self):
-        mt5 = sys.modules["MetaTrader5"]
+    def test_position_sizing_zero_sl_distance(self, mt5):
         self._setup_mt5(mt5)
         mt5.account_info.return_value = SimpleNamespace(equity=10000, currency="USD")
         mt5.positions_get.return_value = []
