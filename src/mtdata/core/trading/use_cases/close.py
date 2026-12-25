@@ -439,9 +439,12 @@ def _problem(target: Target) -> Dict[str, Any]:
             problem["ambiguous"] = True
     elif target.result == "partly_closed":
         why = f" {target.problem['error']}" if target.problem.get("error") else ""
+        # Without a volume, what was to stay open would be closed, too.
+        missing = f" --volume {target.wanted - target.closed:g}" if target.wanted < target.held - 1e-9 else ""
         problem.update(
             error=f"Only {target.closed:g} of {target.wanted:g} lots of position {ticket} were closed.{why}",
-            error_code="partly_closed", remediation=f"Close the rest with trade_close --ticket {ticket}, or keep it.",
+            error_code="partly_closed",
+            remediation=f"Close the rest with trade_close --ticket {ticket}{missing}, or keep it.",
         )
     return problem
 

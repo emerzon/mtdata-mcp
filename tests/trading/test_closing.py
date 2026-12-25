@@ -239,6 +239,17 @@ def test_a_fill_without_a_believable_volume_is_settled_by_the_list(broker, volum
     assert (answer["success"], answer["closed_volume"], answer["position_volume_left"]) == (True, 0.2, 0.1)
 
 
+@pytest.mark.parametrize("volume, advice", [
+    (None, "trade_close --ticket 1001, or"), (0.3, "trade_close --ticket 1001 --volume 0.2, or"),
+])
+def test_the_advice_for_what_is_missing_leaves_open_what_was_to_stay(broker, volume, advice):
+    """After 0.1 of 0.3 lots it said 'Close the rest with trade_close --ticket 1001', which closes all that is open."""
+    broker.open(BUY, 1.0)
+    broker.depth = 0.1
+    answer = close(ticket=1001, volume=volume)
+    assert answer["result"] == "partly_closed" and advice in answer["remediation"]
+
+
 def test_a_market_that_cannot_take_everything_closes_a_part(broker):
     """Fill-or-kill came first, so nothing was closed."""
     broker.depth = 6.0
