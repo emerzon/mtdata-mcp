@@ -175,11 +175,36 @@ def test_the_symbol_may_be_written_as_people_do(market):
     assert (answer["symbol"], answer["symbol_input"]) == ("EURUSD", "EUR/USD")
 
 
-def test_a_hidden_symbol_is_shown_only_for_the_plan(market):
-    market.symbols["EURUSD"].visible = False
+def test_a_hidden_symbol_is_shown_only_for_the_plan(market, monkeypatch):
+    """Other programs cannot read meanwhile, so they need not wait for the forecast, which takes longest."""
+    from mtdata.core.trading import ideas
 
-    assert compose(direction="long")["order_ready"] is True
-    assert market.symbols["EURUSD"].visible is False
+    symbol, visible, add_forecast = market.symbols["EURUSD"], [], ideas._add_forecast
+    monkeypatch.setattr(ideas, "_add_forecast", lambda idea: visible.append(symbol.visible) or add_forecast(idea))
+    symbol.visible = False
+
+    answer = compose(direction="long")
+
+    assert answer["order_ready"] is True and "forecast" in answer
+    assert (visible, symbol.visible) == ([False], False)
+
+
+def test_the_value_of_a_hidden_symbol_is_read_once_it_is_shown(market, monkeypatch):
+    """Without tick values, the past deals would be worth nothing, and the commission would count as unknown."""
+    market.commission = 5.5
+    market.traded("2026-12-20 10:00", 1.0)
+    market.symbols["EURUSD"].visible = False
+    read, names = market.symbol_info, ("trade_tick_value", "trade_tick_value_profit", "trade_tick_value_loss")
+
+    def without_values(name):
+        info = read(name)
+        if info is not None and not info.visible:
+            vars(info).update(dict.fromkeys(names, 0.0))
+        return info
+
+    monkeypatch.setattr(market, "symbol_info", without_values)
+
+    assert compose(direction="long", detail="full")["execution_costs"]["commission_source"] == "account_deals"
 
 
 @pytest.mark.parametrize("request_, lines", [({"direction": "long"}, 33), ({}, 21)])

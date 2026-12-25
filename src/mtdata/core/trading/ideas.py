@@ -85,6 +85,10 @@ class _Idea:
                 f"The order passes every check, and its costs take {self.shown['cost_pct_of_risk']:g}% of the amount at risk. "
                 f"Nothing here speaks for going {request.direction}, because forecasts do not tell the direction reliably."
             )
+            self.shown["note"] = (
+                f"The odds count the next {request.horizon} bars, but the order has no time limit. If the price reaches "
+                "neither level by then, closing the position is up to you."
+            )
         elif request.as_of:
             decision = (
                 "This is a look back, so nothing is sized or checked as an order. The real costs were at least as high, "
@@ -138,7 +142,10 @@ def run_trade_idea_compose(request: TradeIdeaComposeRequest) -> Dict[str, Any]:
                 if not_ready:
                     idea.refuse("symbol_unavailable", not_ready)
                 else:
+                    idea.info = mt5.symbol_info(request.symbol) or info  # A hidden symbol knows its prices only now.
                     _plan_now(idea)
+        if "typical_move_pct" in idea.shown:
+            _add_forecast(idea)  # Only now, because others cannot read as long as a hidden symbol is switched on.
     except MT5ConnectionError as exc:
         return build_error_payload(str(exc), code="mt5_connection_error", operation="trade_idea_compose")
     return attach_success_guidance(attach_mt5_source(idea.answer(), gateway=mt5), tool_name="trade_idea_compose")
@@ -397,12 +404,6 @@ def _show(idea: _Idea, plans: Dict[str, "SidePlan"]) -> None:
                 _check_order(idea, row)
             idea.shown.update(row)
     idea.shown["typical_move_pct"] = round_significant(100 * idea.outlook.typical_move, 3)
-    _add_forecast(idea)
-    if "order" in idea.shown:
-        idea.shown["note"] = (
-            f"The odds count the next {request.horizon} bars, but the order has no time limit. If the price reaches neither "
-            "level by then, closing the position is up to you."
-        )
 
 
 def _check_order(idea: _Idea, row: Dict[str, Any]) -> None:
