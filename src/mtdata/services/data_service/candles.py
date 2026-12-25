@@ -479,8 +479,8 @@ def _fetch_rates_with_warmup(  # noqa: C901
 ) -> Tuple[Optional[pd.DataFrame], Any]:
     """Read the bars of a request and ``warmup_bars`` bars before them. Returns them, or None and the reason.
 
-    If quotes show that the newest bars are missing, it looks again for a moment. ``sanity_check`` refuses old bars,
-    ``rate_age`` tells whether trading hours explain their age.
+    If quotes show that the newest bars are missing, it looks again for a moment. Without ``retry``, it asks once.
+    ``sanity_check`` refuses old bars, ``rate_age`` tells whether trading hours explain their age.
     """
     seconds_per_bar, problem = _resolve_fetch_timeframe_seconds(timeframe)
     if problem:
@@ -518,7 +518,7 @@ def _fetch_rates_with_warmup(  # noqa: C901
     def _read_until(moment: datetime, count: int) -> Optional[pd.DataFrame]:
         """Read so many bars, up to the one that had opened by a moment."""
         if gateway is None:
-            rates = _mt5_copy_rates_from(symbol, mt5_timeframe, moment, count)
+            rates = _mt5_copy_rates_from(symbol, mt5_timeframe, moment, count, **({} if retry else {"attempts": 1}))
         elif callable(getattr(gateway, "copy_rates_from", None)):
             rates = gateway.copy_rates_from(symbol, mt5_timeframe, moment, count)
         else:
@@ -1555,9 +1555,11 @@ def fetch_history_frame(  # noqa: C901
     Without ``start``, these are the newest ``count`` bars before ``end`` or ``as_of``. With it, they are all bars of
     the period, whatever ``count`` is. A period without an end runs to the newest bar.
     ``range_selection="last_n"`` loads and returns only the newest ``count`` bars of the period.
+    Without ``retry``, MetaTrader is asked only once, although it downloads missing bars after the first request.
 
     History-quality diagnostics and any cleanup warnings are attached to the
-    returned frame's ``attrs`` without changing the DataFrame return contract.
+    returned frame's ``attrs`` without changing the DataFrame return contract. ``newest_bars_missing`` is "few" or
+    "many" if a quote is newer than the newest bar. A symbol that is quoted but rarely changes can lack a few.
     """
     if timeframe not in TIMEFRAME_MAP:
         raise RuntimeError(f"Invalid timeframe: {timeframe}")
@@ -1664,10 +1666,11 @@ def fetch_history_frame(  # noqa: C901
     rows_before_quality = int(len(df))
     df, history_warnings = validate_and_clean_ohlcv_frame(df, epoch_col="time")
     rows_after_quality = int(len(df))
-    newer_quote = diagnostics.get("newer_quote_epoch")
+    newer_quote, newest_bars_missing = diagnostics.get("newer_quote_epoch"), None
     if newer_quote is not None:
-        last_open = float(rates["time"].iloc[-1])
+        last_open, newest_bars_missing = float(rates["time"].iloc[-1]), "few"
         if _many_bars_are_missing(newer_quote, last_open, timeframe):
+            newest_bars_missing = "many"
             history_warnings.append(_late_bars_text(resolved_symbol, timeframe, newer_quote, last_open))
 
     if parsed_start is not None:
@@ -1715,6 +1718,7 @@ def fetch_history_frame(  # noqa: C901
     }
     df.attrs["history_quality"] = history_quality
     df.attrs["warnings"] = list(history_warnings)
+    df.attrs["newest_bars_missing"] = newest_bars_missing
     return df
 
 

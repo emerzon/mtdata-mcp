@@ -53,6 +53,14 @@ def test_the_history_loader_adds_no_attempts_of_its_own(terminal):
     assert terminal.reads == 2
 
 
+def test_who_reads_many_symbols_asks_once_and_comes_back_later(terminal):
+    started = terminal.now
+    with pytest.raises(RuntimeError, match="Failed to get rates"):
+        fetch_history_frame("EURUSD", "H1", 5, retry=False)
+    assert terminal.reads == 1
+    assert terminal.now - started < 0.2
+
+
 def test_the_second_attempt_can_succeed(terminal):
     terminal.failures = 1
     assert len(fetch_history_frame("EURUSD", "H1", 5)) == 5

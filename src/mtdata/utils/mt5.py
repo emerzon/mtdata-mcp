@@ -264,8 +264,11 @@ class MT5Adapter:
             rows = getattr(module, method_name)(symbol, *arguments(partial(_to_server_query_dt, mode=mode)))
         return _normalize_times_in_struct(rows, mode=mode)
 
-    def _copy_rates(self, method_name, symbol, bars, arguments):
-        """Read bars, and again if that failed but may work now. Callers need not repeat it."""
+    def _copy_rates(self, method_name, symbol, bars, arguments, attempts=None):
+        """Read bars, and again if that failed but may work now. Callers need not repeat it.
+
+        ``attempts`` is for callers that have other symbols to read, and come back later.
+        """
         if bars > MAX_BARS_PER_READ:
             raise HistoryRequestTooLargeError(
                 f"This request covers {int(bars):,} bars of {symbol}. mtdata loads at most {MAX_BARS_PER_READ:,} at once, "
@@ -283,14 +286,14 @@ class MT5Adapter:
                     return rows
                 code = _mt5_error_code(self.last_error())
             logger.warning("event=mt5_read_failed operation=%s symbol=%s error_code=%s", method_name, symbol, code)
-            if attempt >= _attempts_worth_making(code):
+            if attempt >= (attempts or _attempts_worth_making(code)):
                 return None
             if mt5_connection.connected and not mt5_connection.is_connected():
                 mt5_connection._ensure_connection()
             time.sleep(_READ_RETRY_DELAY * attempt)
 
-    def copy_rates_from(self, symbol, timeframe, dt_from, count):
-        return self._copy_rates("copy_rates_from", symbol, count, lambda raw: (timeframe, raw(dt_from), count))
+    def copy_rates_from(self, symbol, timeframe, dt_from, count, *, attempts=None):
+        return self._copy_rates("copy_rates_from", symbol, count, lambda raw: (timeframe, raw(dt_from), count), attempts)
 
     def copy_rates_range(self, symbol, timeframe, dt_from, dt_to):
         span = _to_utc_history_query_dt(dt_to) - _to_utc_history_query_dt(dt_from)
@@ -1105,8 +1108,8 @@ def _attempts_worth_making(error_code: Optional[int]) -> int:
     return 2  # The cause is unclear. The terminal may have started to download the history.
 
 
-def _mt5_copy_rates_from(symbol: str, timeframe, to_dt_utc: datetime, count: int):
-    return mt5.copy_rates_from(symbol, timeframe, to_dt_utc, count)
+def _mt5_copy_rates_from(symbol: str, timeframe, to_dt_utc: datetime, count: int, **options):
+    return mt5.copy_rates_from(symbol, timeframe, to_dt_utc, count, **options)
 
 
 def _mt5_copy_rates_range(symbol: str, timeframe, from_dt_utc: datetime, to_dt_utc: datetime):
