@@ -552,8 +552,10 @@ def _main() -> int:
         if query == "shell":
             _shell_parser(program).print_help()
             return 0
+        name = query.lower().replace("-", "_")
         try:
-            functions = discover_tools(cli_tool_module_names(query))
+            # Any command can fit words that are no name.
+            functions = discover_tools(cli_tool_module_names(name) if name in known_command_names() else None)
             names = find_commands(functions, query)
         except Exception as exc:
             return _report_unavailable("help", exc)

@@ -6,7 +6,7 @@ import re
 
 import pytest
 
-from mtdata.core.cli import main
+from mtdata.core.cli import api, main
 from mtdata.core.cli.catalog import format_root_help, known_command_names
 from tests.core.cli._program import run
 
@@ -98,6 +98,18 @@ def test_eight_commands_are_explained_and_the_others_only_named() -> None:
 ])
 def test_a_name_leads_to_one_command_even_if_it_is_mistyped(name, meant) -> None:
     assert _explained(_outside(f"help {name}")) == meant
+
+
+@pytest.mark.parametrize(("words", "modules"), [
+    ("forecast-train", ("mtdata.core.forecast_tasks",)), ("forecast_train_models", None), ("withdraw an order", None),
+])
+def test_only_the_name_of_a_command_saves_a_look_at_all_tools(monkeypatch, words, modules) -> None:
+    loaded, load = [], api.discover_tools
+    monkeypatch.setattr(api, "discover_tools", lambda *names: loaded.extend(names) or load(*names))
+
+    _outside(f"help {words}")
+
+    assert loaded == [modules]
 
 
 def test_the_beginning_of_names_is_no_typing_mistake() -> None:
