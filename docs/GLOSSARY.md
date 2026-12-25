@@ -144,7 +144,7 @@ How many historical bars a model uses to make its prediction.
 ### Theta Method
 A simple forecasting technique: a smoothed level, half of the long-term trend, and a daily pattern if the history shows one.
 
-**When to use:** For volume and other data that repeat every day. For prices, the default `ensemble` is a little better.
+**When to use:** For volume and the size of bars, where it is the default. For prices, the default `ensemble` is a little better.
 
 **Example:**
 ```bash
@@ -214,7 +214,7 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 24 --method chronos
 ### Ensemble (forecast)
 The average of several forecasts. The errors of the methods partly cancel out, so no single model owns the call.
 
-**In mtdata:** the default method of `forecast_generate`; see [Ensemble](forecast/FORECAST_GENERATE.md#ensemble) for its settings.
+**In mtdata:** the default method of `forecast_generate` for prices and returns; see [Ensemble](forecast/FORECAST_GENERATE.md#ensemble) for its settings.
 
 ---
 

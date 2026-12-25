@@ -56,10 +56,6 @@ from mtdata.forecast.use_cases.sktime_index import (
 from mtdata.forecast.volatility_catalog import (
     unknown_params_error as unknown_volatility_params_error,
 )
-from mtdata.shared.constants import (
-    DEFAULT_FORECAST_METHOD,
-    DEFAULT_VOLATILITY_METHOD,
-)
 from mtdata.shared.error_envelope import build_error_payload
 from mtdata.shared.execution_logging import (
     infer_result_success,
@@ -146,7 +142,7 @@ def run_forecast_generate(  # noqa: C901
         elif ":" in requested_method:
             resolved_method = method
         elif lib in ("", "native"):
-            resolved_method = method or (DEFAULT_VOLATILITY_METHOD if volatility else DEFAULT_FORECAST_METHOD)
+            resolved_method = method or request.default_method
         elif lib == "statsforecast":
             if not method:
                 raise ForecastError("method is required for library=statsforecast")

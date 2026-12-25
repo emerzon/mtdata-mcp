@@ -69,7 +69,7 @@ settings and dependencies.
 
 | Category | Models | When to Use |
 |----------|--------|-------------|
-| **Ensemble** | `ensemble` | The default: average of three simple methods |
+| **Ensemble** | `ensemble` | The default for prices: average of three simple methods |
 | **Classical** | `theta`, `naive`, `drift`, `ses`, `holt`, `arima` | Fast and simple, one idea each |
 | **Seasonal** | `seasonal_naive`, `ets`, `holt_winters_add`, `holt_winters_mul`, `sarima`, `fourier_ols` | Volume and other data that repeat every day |
 | **Statistical** | `sf_autoarima`, `sf_autoets`, `sf_autotheta` | Models that choose their own settings |
@@ -127,7 +127,7 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --library native
 
 ### Classical Models
 
-**Theta** — Smoothed level plus half of the trend. Knows daily patterns, so it is good for volume.
+**Theta** — Smoothed level plus half of the trend. The default for volume and other custom targets.
 ```bash
 mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method theta
 ```

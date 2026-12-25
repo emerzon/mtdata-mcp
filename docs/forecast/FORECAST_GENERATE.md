@@ -83,7 +83,7 @@ For `analog` forecasts, `best_matches` names the most similar past stretches; se
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `--library` | `native` | Method library: native, statsforecast, sktime, mlforecast, pretrained |
-| `--method` | `ensemble`, or `adaptive` for volatility | Method name within the library. [Which one should I use?](METHODS.md#which-method-should-i-use) |
+| `--method` | `ensemble`, `theta` with `--target-spec`, `adaptive` for volatility | Method name within the library. [Which one should I use?](METHODS.md#which-method-should-i-use) |
 | `--params` | — | Method-specific parameters (JSON or `key=value`) |
 | `--model-cache` | `use_existing` | What to do with [stored models](../FORECAST.md#background-training--model-store): `use_existing` takes a fitting one, or trains a model for this forecast only. `reuse` also stores that model for later. `ephemeral` ignores the store, and `require_existing` never trains |
 | `--model-id` | — | Use exactly this stored model, with the lookback that it was trained with. If it does not fit the other settings, the answer names the differences |
@@ -355,8 +355,8 @@ mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method theta -
 
 ### Ensemble
 
-`ensemble`, the default method, forecasts with several methods and takes their average. Without
-settings, these are `naive`, `theta` and `fourier_ols`.
+`ensemble`, the default method for prices, forecasts with several methods and takes their average.
+Without settings, these are `naive`, `theta` and `fourier_ols`.
 
 | Setting | Meaning |
 |---------|---------|
@@ -374,7 +374,7 @@ mtdata-cli forecast_generate EURUSD --method ensemble --params "methods=theta,se
 ```
 
 For prices, the plain average is as good as any weighting. Weights help where the methods differ in
-skill: forecasts of volume and of the size of bars got a few percent better with `rmse_weighted`.
+skill, as for volume and the size of bars. There, `theta` alone is the simpler choice.
 
 ---
 

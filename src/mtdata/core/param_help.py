@@ -349,8 +349,9 @@ COMMAND_PARAM_HELP_OVERRIDES: Dict[tuple[str, str], str] = {
         "Newest closed bars to check. What is usual at each hour is learned from at least four weeks of them."
     ),
     ("forecast_generate", "method"): (
-        "Forecast method, such as theta. The default, ensemble, combines several. For volatility it is adaptive. "
-        "forecast_list_methods names all, and forecast_backtest_run shows which one did better than the last price."
+        "Forecast method, such as theta. The default, ensemble, combines several. For volume and other targets of "
+        "target_spec it is theta, and for volatility adaptive. forecast_list_methods names all, and "
+        "forecast_backtest_run shows which one did better than the last price."
     ),
     ("forecast_conformal_intervals", "method"): (
         "Forecast method whose range is checked. forecast_list_methods names all."

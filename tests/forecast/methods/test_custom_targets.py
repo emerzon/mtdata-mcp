@@ -27,6 +27,16 @@ def test_methods_know_that_a_change_says_nothing_about_the_next_one(ask, forecas
     np.testing.assert_array_equal(members["naive"], 0)
 
 
+@pytest.mark.parametrize("settings, method", [
+    ({}, "ensemble"), ({"quantity": "return"}, "ensemble"), ({"target_spec": {"column": "tick_volume"}}, "theta"),
+    ({"target_spec": {"column": "tick_volume"}, "method": "ensemble"}, "ensemble"),
+])
+def test_other_targets_than_prices_and_returns_have_their_own_default(ask, settings, method):
+    # Volume can be forecast, and the last value is a poor member of an average there.
+    answer = ask(hourly(random_walk(), volume=np.linspace(400, 800, 400)), **settings)
+    assert answer["method"] == method
+
+
 def test_changes_over_several_bars_overlap_and_are_no_returns(forecast):
     bars = hourly(random_walk())
     target = {"column": "close", "transform": "log_return", "k": 3}

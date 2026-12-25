@@ -18,6 +18,7 @@ from ..shared.constants import (
     DEFAULT_FORECAST_METHOD,
     DEFAULT_SLIPPAGE_BPS,
     DEFAULT_SLOW_PERIOD,
+    DEFAULT_TARGET_METHOD,
     DEFAULT_VOLATILITY_METHOD,
     MAX_HISTORY_BARS,
 )
@@ -299,8 +300,8 @@ class ForecastGenerateRequest(_PublicForecastRequest):
     method: Optional[str] = Field(
         None,
         description=(
-            f"Forecast method. By default {DEFAULT_FORECAST_METHOD}, and {DEFAULT_VOLATILITY_METHOD} for volatility. "
-            "forecast_list_methods names all."
+            f"Forecast method. By default {DEFAULT_FORECAST_METHOD}, {DEFAULT_TARGET_METHOD} with a target_spec, and "
+            f"{DEFAULT_VOLATILITY_METHOD} for volatility. forecast_list_methods names all."
         ),
     )
     horizon: int = Field(
@@ -401,6 +402,13 @@ class ForecastGenerateRequest(_PublicForecastRequest):
                 "async_mode stores the model that it trains, so model_cache must be use_existing or reuse"
             )
         return self
+
+    @property
+    def default_method(self) -> str:
+        """The method if none is given."""
+        if self.quantity == "volatility":
+            return DEFAULT_VOLATILITY_METHOD
+        return DEFAULT_TARGET_METHOD if self.target_spec else DEFAULT_FORECAST_METHOD
 
     @property
     def effective_ci_alpha(self) -> Optional[float]:

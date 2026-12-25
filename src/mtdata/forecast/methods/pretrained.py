@@ -5,7 +5,7 @@ quantiles that come out. Settings, features, ranges and errors are the same for 
 
 They are worth it for volume and for the size of bars: at 840 past points of 15 markets, their
 errors were 40 to 46% and 34 to 37% smaller than those of repeating the last value, and those of
-theta 20 to 23%. On prices, none of them was better than the last price. Larger models of a
+theta 30% and 22%. On prices, none of them was better than the last price. Larger models of a
 family made errors that were at most 2% smaller, so the defaults are small ones.
 """
 

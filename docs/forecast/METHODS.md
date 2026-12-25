@@ -28,13 +28,14 @@ Plain-language method families: [Theta](../GLOSSARY.md#theta-method) · [ARIMA](
 reliably better than repeating the last one. So a complicated model gives you no better price,
 only a longer wait. What you can rely on is the [range](UNCERTAINTY.md) around the forecast.
 
-**For volume, methods do help,** because busy and quiet hours come back every day. On charts
-from M5 to H4, `ensemble` made 11 to 20% smaller errors than repeating the last value, and
-`theta` 9 to 29%. The pretrained models `chronos3` and `timestral` save about twice as much as
-`theta`, but need [one more installation](#foundation-models-pretrained) and a download:
+**For volume, methods do help,** because busy and quiet hours come back every day. Without
+`--method`, volume and other custom targets are forecast by `theta`. It made 12% smaller errors than
+repeating the last value on M5, 25% on M15, 43% on H1, 48% on H4 and 11% on D1. The pretrained models
+`chronos3` and `timestral` save more, but need [one more installation](#foundation-models-pretrained)
+and a download:
 
 ```bash
-mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method theta --target-spec column=tick_volume
+mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --target-spec column=tick_volume
 mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method chronos3 --target-spec column=tick_volume
 ```
 
@@ -253,7 +254,8 @@ takes less than a second.
 15 markets, from M5 to D1, all of them later than the data that Chronos-3 learned from. The
 table shows how much smaller or larger the errors were than those of repeating the last value,
 12 and 48 bars ahead. Here, every method saw 1,000 bars, although foundation models see
-[4,000 by default](#how-much-history-a-forecast-learns-from):
+[4,000 by default](#how-much-history-a-forecast-learns-from). For `theta` and `ensemble`, volume and size come
+from 783 other points of the same markets:
 
 | Method | Default `model_name` | Download | Volume | Size of bars | Price |
 |--------|----------------------|----------|--------|--------------|-------|
@@ -263,8 +265,8 @@ table shows how much smaller or larger the errors were than those of repeating t
 | `chronos2` | `amazon/chronos-2` | 478 MB | -40%, -46% | -34%, -37% | +3.3%, +3.9% |
 | `timesfm` | `google/timesfm-2.5-200m-pytorch` | 925 MB | -38%, -44% | -33%, -36% | +1.3%, +2.0% |
 | `chronos_bolt` | `amazon/chronos-bolt-base` | 821 MB | -33%, -38% | -32%, -34% | +7.1%, +8.1% |
-| `theta` | none, for comparison | | -20%, -23% | -21%, -22% | +0.6%, +1.3% |
-| `ensemble` | none, for comparison | | -15%, -18% | -18%, -19% | +0.1%, +0.3% |
+| `theta` | none, for comparison | | -30%, -30% | -23%, -21% | +0.6%, +1.3% |
+| `ensemble` | none, for comparison | | -28%, -28% | -21%, -20% | +0.1%, +0.3% |
 
 Differences of one or two points are chance. Larger models of the same families made errors that
 were at most 2% smaller, so the defaults are small ones. If you want to try, set
