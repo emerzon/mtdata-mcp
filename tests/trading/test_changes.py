@@ -122,6 +122,17 @@ def test_a_waiting_order_keeps_what_is_not_changed(monkeypatch):
     assert (answer["price"], answer["stop_limit_price"], answer["new_stop_loss"]) == (1.11, 1.105, 1.101)
 
 
+def test_the_price_of_an_order_stays_if_only_its_stop_changes(monkeypatch):
+    """A price between two steps of the symbol was moved to the next step, without being asked for."""
+    broker = Broker().add(trade_tick_size=5e-5).install(monkeypatch)
+    ticket = order(broker)
+    broker.orders[0] = broker.orders[0]._replace(price_open=1.09003)
+    answer = modify(ticket, stop_loss=1.08)
+    assert broker.sent[0]["price"] == 1.09003 and (answer["price"], codes(answer)) == (
+        1.09003, ["stop_widened", "guardrails_not_configured"],
+    )
+
+
 ENDS = 1798337258  # 2026-12-27 02:07:38 UTC
 
 
@@ -293,6 +304,18 @@ def test_a_position_that_is_stopped_out_during_the_change_is_named(broker):
     broker.replies = [lambda request: (broker.execute(request), broker.hit_stop(ticket))[0]]
     answer = modify(ticket, stop_loss=1.097)
     assert (answer["success"], answer["error_code"], answer["order_sent"]) == (False, "position_closed", True)
+
+
+@pytest.mark.parametrize("change, code, reply", [
+    ({"price": 1.091}, "order_gone", "INVALID_ORDER"), ({"stop_loss": 1.097}, "position_closed", "INVALID"),
+])
+def test_a_change_that_comes_too_late_is_not_blamed_on_the_order(broker, change, code, reply):
+    """'It does not take this type of order. Use another order type.', for an order that had just been filled."""
+    ticket, happens = (order(broker), broker.fill) if "price" in change else (position(broker), broker.hit_stop)
+    broker.replies = [lambda request: (happens(ticket), broker.reply(getattr(broker, f"TRADE_RETCODE_{reply}"), request))[1]]
+    start, answer = broker.now, modify(ticket, **change)
+    assert (answer["success"], answer["error_code"], answer["order_sent"]) == (False, code, True)
+    assert "is gone" in answer["error"] and broker.now == start
 
 
 # --- tickets that are something else

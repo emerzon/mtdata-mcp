@@ -162,8 +162,7 @@ def _prepare(
     plan = prepare.OrderPlan(row.symbol, validation.order_type_name(row.type) if waiting else side, volume, info=info)
     is_stop_limit = plan.order_type in validation._STOP_LIMIT_ORDER_TYPES
     prepare._check_prices(
-        plan, price if price is not None or not waiting else before["price"],
-        stop_limit_price if stop_limit_price is not None or not is_stop_limit else before["stop_limit_price"],
+        plan, price, stop_limit_price,
         None if validation._zero_price_requested(stop_loss) else stop_loss,
         None if validation._zero_price_requested(take_profit) else take_profit,
     )
@@ -173,7 +172,11 @@ def _prepare(
         "take_profit": before["take_profit"] if take_profit is None else plan.levels.get("tp"),
     }
     if waiting:
-        after.update(price=plan.request["price"], stop_limit_price=plan.request["stoplimit"] if is_stop_limit else None)
+        if price is not None:
+            after["price"] = plan.request["price"]
+        if is_stop_limit and stop_limit_price is not None:
+            after["stop_limit_price"] = plan.request["stoplimit"]
+        plan.request.update(price=after["price"], stoplimit=after["stop_limit_price"])
         if expiration not in (None, ""):
             end: Dict[str, Any] = {}
             prepare._set_expiration(mt5, plan, end, expiration)
@@ -327,9 +330,8 @@ def _outcome(mt5: Any, change: _Change, reply: Any, last_error: Any) -> Dict[str
         }
     unclear = reply is None or validation._ambiguous_trade_retcode(mt5, code)
     unchanged = code == validation._safe_int_attr(mt5, "TRADE_RETCODE_NO_CHANGES", 10025)
-    if not (unclear or unchanged or validation._retcode_is_accepted(mt5, code)):
-        return {**explain_refusal(code, text, f"change {change.name}"), "ticket": ticket, "symbol": change.plan.symbol, **said}
-    shown = _look(mt5, change)
+    refused = not (unclear or unchanged or validation._retcode_is_accepted(mt5, code))
+    shown = _look(mt5, change, once=refused)
     head = {"success": True, "order_sent": True}
     if shown == {}:
         return {
@@ -338,6 +340,8 @@ def _outcome(mt5: Any, change: _Change, reply: Any, last_error: Any) -> Dict[str
             "error": f"There is nothing left to change: {change.name} is gone.",
             "remediation": "trade_get_open and trade_history show what became of it.", **said,
         }
+    if refused:
+        return {**explain_refusal(code, text, f"change {change.name}"), "ticket": ticket, "symbol": change.plan.symbol, **said}
     if shown is not None and all(change.same(shown, change.after, name) for name in change.after):
         out = {**head, **_describe(mt5, change, shown), "verification_status": "verified", **said}
         return {**out, "no_change": True} if unchanged else out
@@ -373,13 +377,13 @@ def _outcome(mt5: Any, change: _Change, reply: Any, last_error: Any) -> Dict[str
     return out
 
 
-def _look(mt5: Any, change: _Change) -> Optional[Dict[str, Any]]:
-    """The values that the terminal shows, as soon as they are the new ones, or after a second.
+def _look(mt5: Any, change: _Change, *, once: bool) -> Optional[Dict[str, Any]]:
+    """The values that the terminal shows, as soon as they are the new ones, or after a second if not only ``once``.
 
     Empty if the position or order is gone, None if the list cannot be read.
     """
     shown: Optional[Dict[str, Any]] = None
-    for wait in _LOOKS:
+    for wait in _LOOKS[:1] if once else _LOOKS:
         if wait:
             _stdlib_time.sleep(wait)
         try:
