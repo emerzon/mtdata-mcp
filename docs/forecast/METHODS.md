@@ -321,7 +321,7 @@ All of them take the same four:
 
 | Setting | Meaning |
 |---------|---------|
-| `model_name` | Another model of the same family on Hugging Face, or a local folder |
+| `model_name` | Another model of the same family on Hugging Face, or a folder on this computer. A network drive needs its drive letter, and addresses of other computers are refused |
 | `context_length` | Latest bars to show the model (default: the whole history that `--lookback` loads) |
 | `quantiles` | Quantiles to add to the answer, such as `[0.25, 0.75]`; see them with `--detail standard` |
 | `device` | `cpu`, `cuda` or `cuda:1`. The default is the graphics card if PyTorch can use it; see [Forecasting & GPU](../ENV_VARS.md#forecasting--gpu) |
