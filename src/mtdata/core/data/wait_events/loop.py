@@ -94,12 +94,16 @@ class _Wait:
             self.ends = self.closes + min((spec.buffer_seconds for spec in request.end_on), default=1.0)
 
     def _watchers(self) -> List[Any]:
-        """Return what to watch for, each with its symbol. In a basket, a watcher without a symbol watches all."""
+        """Return what to watch for, each with its symbol. In a basket, a watcher without a symbol watches all. A ticket
+        says itself which symbol is meant.
+        """
         basket = {symbol.upper(): symbol for symbol in self.request.symbols or ()}
         specs = [
             spec.model_copy(update={"symbol": basket.get(str(symbol).upper(), symbol)})
             for spec in self.request.watch_for
-            for symbol in ([spec.symbol] if spec.symbol else self.request.symbols or [self.request.symbol])
+            for symbol in (
+                [spec.symbol] if spec.symbol or any(tickets_of(spec)) else self.request.symbols or [self.request.symbol]
+            )
         ]
         for spec in specs:
             if spec.symbol is None and spec.type not in ACCOUNT_EVENT_TYPES and not any(tickets_of(spec)):
@@ -487,7 +491,8 @@ class _Wait:
             text = f"Position {facts['position_ticket']} was closed"
             events = {"position_closed", LEVEL_EVENTS_BY_REASON.get(reason)}
         text += (f" at {at}" if at else "") + (f" ({reason})" if reason else "")
-        why = "before this wait began" if events & {*watched} else f"so there will be no {watched[0]}"
+        was_before = end.at is None or end.at <= self.started.timestamp() + 1.0  # Clocks can be a moment behind.
+        why = "before this wait began" if was_before and events & {*watched} else f"so there will be no {watched[0]}"
         return self._answer(
             status, error=f"{text}, {why}.", error_code=f"wait_event_{status}",
             remediation="Look at your orders and positions before you wait again.",

@@ -89,6 +89,28 @@ def test_a_wait_ends_when_the_position_is_closed_in_another_way(broker, events, 
     assert answer["error"].endswith("so there will be no sl_hit.")
 
 
+@pytest.mark.parametrize("scope", [{"symbol": "EURUSD"}, {"symbol": None, "symbols": ["EURUSD", "GBPUSD"]}])
+def test_a_ticket_counts_whatever_symbol_the_wait_has(broker, scope):
+    """The symbol of the wait is that of its candle and quote. With another one, the stop never matched."""
+    for name in ("GBPUSD", "USDJPY"):
+        broker.add(name)
+    broker.position(600, symbol="USDJPY")
+    broker.close(600, after=5, reason="SL")
+
+    answer = broker.watch(*on(600, "sl_hit"), **scope)
+
+    assert (answer["event"], answer["symbol"], broker.passed) == ("sl_hit", "USDJPY", 5.0)
+
+
+def test_a_position_that_does_not_fit_is_not_said_to_be_closed_before(broker):
+    broker.position(600)
+    broker.close(600, after=5, reason="SL")
+
+    answer = broker.watch(*on(600, "sl_hit", side="sell"))
+
+    assert answer["error"] == f"Position 600 was closed at {broker.time(5)} (stop_loss), so there will be no sl_hit."
+
+
 def test_a_partial_close_does_not_end_the_position(broker):
     broker.position(600)
     broker.close(600, after=5, volume=0.4)
