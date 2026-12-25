@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import time as _stdlib_time
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass
 from typing import Any, Collection, Dict, List, Optional, Union
 
@@ -23,6 +23,7 @@ from .gateway import (
     send_order_once,
     trading_connection_error,
 )
+from .orders import _TRADE_DECISION_LOCK
 from .refusals import explain_refusal
 from .safety import (
     _account_uses_netting,
@@ -118,26 +119,39 @@ def _modify(
     connection_error = trading_connection_error(mt5)
     if connection_error is not None:
         return connection_error
-    try:
-        for _attempt in range(3):
-            change = _prepare(mt5, kind, ticket, **wanted)
-            if not dry_run and change.adds_risk and (problem := account_changed_error()):
-                return problem
-            answer = _check(mt5, change, dry_run)
-            if answer is not None:
-                return answer
-            if _is_as_read(mt5, change):
-                break
-        else:
-            return {
-                "success": False, "error": f"Another program keeps changing {change.name}. Nothing was sent.",
-                "error_code": "order_changed" if kind == "orders" else "position_changed", "ticket": change.row.ticket,
-                "remediation": "Try again in a moment.", "retryable": True,
-            }
-    except EndCall as end:
-        return end.answer
-    reply, last_error = send_order_once(mt5, _request(mt5, change))
-    return _outcome(mt5, change, reply, last_error)
+    with ExitStack() as turn:
+        try:
+            for _attempt in range(3):
+                change = _prepare(mt5, kind, ticket, **wanted)
+                if not dry_run and change.adds_risk:
+                    if problem := account_changed_error():
+                        return problem
+                    if _had_to_wait(turn) and not _is_as_read(mt5, change):
+                        continue
+                answer = _check(mt5, change, dry_run)
+                if answer is not None:
+                    return answer
+                if _is_as_read(mt5, change):
+                    break
+            else:
+                return {
+                    "success": False, "error": f"Another program keeps changing {change.name}. Nothing was sent.",
+                    "error_code": "order_changed" if kind == "orders" else "position_changed", "ticket": change.row.ticket,
+                    "remediation": "Try again in a moment.", "retryable": True,
+                }
+        except EndCall as end:
+            return end.answer
+        reply, last_error = send_order_once(mt5, _request(mt5, change))
+        return _outcome(mt5, change, reply, last_error)
+
+
+def _had_to_wait(turn: ExitStack) -> bool:
+    """Let no other request of this process use the same room below the limits until ``turn`` ends, as in trade_place."""
+    is_free = _TRADE_DECISION_LOCK.acquire(blocking=False)
+    if not is_free:
+        _TRADE_DECISION_LOCK.acquire()
+    turn.callback(_TRADE_DECISION_LOCK.release)
+    return not is_free
 
 
 def _check(mt5: Any, change: _Change, dry_run: bool) -> Optional[Dict[str, Any]]:
@@ -183,7 +197,10 @@ def _is_as_read(mt5: Any, change: _Change) -> bool:
     if change.kind == "orders" and _remaining_volume(row) != change.volume:
         return False
     now = _values(change.kind, row)
-    return row.type == change.row.type and all(change.same(now, change.before, name) for name in now)
+    if row.type != change.row.type or not all(change.same(now, change.before, name) for name in now):
+        return False
+    change.row = row  # It has the present price.
+    return True
 
 
 def _as_limit_order(row: Any) -> str:

@@ -628,11 +628,12 @@ position. On hedging accounts, `trade_place` cannot guarantee a reduction, so us
 
 See [ENV_VARS.md § Trade Guardrails](ENV_VARS.md#trade-guardrails) for every variable, defaults, formats, and a ready-to-copy `.env` block. A dry run names every rule that would stop the order. With `--detail full` it also has `guardrails_preview`, which says whether guardrails are on and what they decide. On a demo account where enforcement is ignored, `guardrails_enabled` is false, and `would_block_live` and `live_projection` there say what the configured rules would do on a real account.
 
-Live market and pending placements are serialized within one mtdata process so
-the portfolio snapshot, guardrail decision, and broker submission are atomic
-against concurrent tool calls. Separate mtdata processes connected to the same
-account do not share that lock; use a single live-trade executor per MT5 account
-when exposure or wallet-risk caps must be enforced across clients.
+**Several requests at once.** In one server, new orders and changes that add risk go one after
+the other, each from its check until the terminal shows it, so that two of them cannot use the same
+room below a limit. Closes and closer stops never wait for that. Several programs, such as two
+assistants that each start a server of their own, do not wait for each other: if both send within
+the same moment, the two orders together can exceed a limit on lots or risk. If these limits must
+always hold, let only one program place orders on an account.
 
 ### Switch trading off
 
