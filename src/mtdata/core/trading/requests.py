@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from contextlib import suppress
 from typing import Annotated, Any, ClassVar, Dict, Literal, Optional, Union
 
 from pydantic import (
@@ -56,9 +57,18 @@ def _reject_numeric_flag(value: Any) -> Any:
     return value
 
 
-TradePrice = Annotated[Union[int, float], BeforeValidator(_reject_numeric_flag)]
+def _read_price(value: Any) -> float:
+    """Say what a price looks like to whoever writes a comma, a percentage, or a distance in pips."""
+    if not isinstance(value, bool):
+        with suppress(TypeError, ValueError):
+            return float(value)
+    raise ValueError(f"must be a price such as 1.085, with a point, not {value!r}")
+
+
+TradePrice = Annotated[float, BeforeValidator(_read_price)]
 TradeAmount = Annotated[float, Field(allow_inf_nan=False), BeforeValidator(_reject_numeric_flag)]
-TradeDeviation = Annotated[int, Field(ge=0), BeforeValidator(_reject_numeric_flag)]
+# MetaTrader's package fails with larger numbers, and nobody knows then whether the order was sent.
+TradeDeviation = Annotated[int, Field(ge=0, le=2**31 - 1), BeforeValidator(_reject_numeric_flag)]
 TradeCount = Annotated[int, BeforeValidator(exact_integer)]
 # Keep bounds on the numeric schema inside the pre-validator and optional union.
 TradeHistoryMinutes = Annotated[int, Field(ge=1, le=MAX_TRADING_MINUTES_BACK), BeforeValidator(exact_integer)]

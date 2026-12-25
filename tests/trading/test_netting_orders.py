@@ -100,7 +100,7 @@ def test_the_margin_of_the_old_position_counts_for_the_new_one(monkeypatch, volu
         assert not any(code.startswith("margin_") for code in codes(shown))
     else:
         assert "only 10,000.00 is free once the old position is closed" in answer["error"]
-        assert answer["remediation"] == "The free margin covers 14.09 lots."
+        assert "At most 14.09 lots fit the free margin" in answer["remediation"]
 
 
 def test_a_position_can_turn_round_without_a_stop_if_that_is_wanted(broker):

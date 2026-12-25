@@ -251,19 +251,11 @@ def _validated_cli_scalar(ptype: Any, base_type: type):
     adapter = TypeAdapter(ptype)
 
     def _parse(value: str) -> Any:
-        if isinstance(value, str) and value.strip().casefold() in _NULL_CLI_TOKENS:
-            try:
-                return adapter.validate_python(None)
-            except ValidationError as exc:
-                errors = exc.errors()
-                message = str(errors[0].get("msg") or exc) if errors else str(exc)
-                raise argparse.ArgumentTypeError(message) from exc
+        is_none = isinstance(value, str) and value.strip().casefold() in _NULL_CLI_TOKENS
         try:
-            return adapter.validate_python(value)
+            return adapter.validate_python(None if is_none else value)
         except ValidationError as exc:
-            errors = exc.errors()
-            message = str(errors[0].get("msg") or exc) if errors else str(exc)
-            raise argparse.ArgumentTypeError(message) from exc
+            raise argparse.ArgumentTypeError(exc.errors()[0]["msg"].removeprefix("Value error, ")) from exc
 
     _parse.__name__ = getattr(base_type, "__name__", "value")
     return _parse

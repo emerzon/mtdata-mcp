@@ -27,6 +27,7 @@ def test_a_market_order_goes_out_with_its_levels(broker, order, side, price):
     ({"take_profit": 1.09}, "invalid_take_profit", "above the entry price 1.1001"),
     ({**FOR_SELL, "stop_loss": 1.09}, "invalid_stop_loss", "above the ask 1.1001"),
     ({**FOR_SELL, "take_profit": 1.2}, "invalid_take_profit", "below the entry price 1.1"),
+    ({"stop_loss": -250}, "invalid_stop_loss", "must be a price above zero, not -250.0."),
     ({"volume": 0.001}, "invalid_volume", "0.01"),
     ({"price": 1.1}, "price_not_allowed", "BUY_LIMIT"),
     ({"expiration": "2 hours"}, "expiration_not_allowed", "Only pending orders expire"),
@@ -37,7 +38,7 @@ def test_a_wrong_order_is_refused_with_a_code_of_its_own(broker, wrong, code, wo
     """All of these answered trade_place_error, so a program could not tell a wrong request from a passing problem."""
     for answer in (place(**{**LEVELS, **wrong}), preview(**{**LEVELS, **wrong})):
         assert (answer["success"], answer["error_code"]) == (False, code)
-        assert word in answer["error"] and code in answer["blockers"]
+        assert word in answer["error"] and answer["blockers"] == [code]
     assert not broker.sent
 
 
@@ -304,6 +305,43 @@ def test_an_old_quote_stops_a_market_order_after_a_minute(monkeypatch):
     assert answer["error_code"] == "quote_stale" and "s old. Orders need one of the last 60 s" in answer["error"]
 
 
+@pytest.mark.parametrize("settings, code", [
+    ({"trade_mode": 0}, "symbol_trading_disabled"), ({"trade_mode": 3}, "symbol_close_only"),
+    ({"trade_mode": 2}, "symbol_short_only"), ({"order_mode": 2}, "order_type_not_allowed"),
+])
+def test_waiting_for_the_market_is_no_advice_if_the_broker_never_takes_the_order(monkeypatch, settings, code):
+    """'Try again after 2026-12-28T14:30:00Z', for a symbol that is switched off."""
+    broker = Broker("2026-12-19 12:00").add(last_quote="2026-12-18 21:59", **settings).install(monkeypatch)
+    for answer in (preview(**LEVELS), place(**LEVELS)):
+        assert (answer["blockers"], "ry again" in str(answer)) == ([code], False)
+        assert "another" in answer["remediation"] and "symbol or account" in answer["remediation"]
+    assert not broker.sent
+
+
+def test_an_order_against_a_position_says_that_it_does_not_close_it(broker):
+    """Whoever wanted to close a position with it paid for a second one, and held both."""
+    first = broker.open(BUY, 0.1, sl=1.09)
+    for order in (FOR_SELL, {"order_type": "SELL_LIMIT", "price": 1.105, "stop_loss": 1.12}):
+        for answer in (preview(**order), place(**order)):
+            (text,) = [row["message"] for row in answer["warnings"] if row["code"] == "opposite_position"]
+            assert text == (
+                f"You have BUY 0.1 EURUSD (ticket {first}). This order opens another position, and does not close it. "
+                "Use trade_close for that."
+            )
+    for _ in range(4):
+        broker.open(BUY, 0.1)
+    assert "and 2 more. This order opens another position, and does not close them." in str(preview(**FOR_SELL)["warnings"])
+    assert "opposite_position" in codes(preview(**LEVELS))  # Against the short one that the order above has opened.
+
+
+@pytest.mark.parametrize("netting", [False, True])
+def test_only_opposite_positions_on_a_hedging_account_are_named(monkeypatch, netting):
+    broker = Broker(netting=netting).add().add("GBPUSD").install(monkeypatch)
+    broker.open(BUY if not netting else SELL, 0.1, sl=1.09 if not netting else 1.12)
+    broker.open(SELL, 0.1, symbol="GBPUSD")
+    assert "opposite_position" not in codes(preview(volume=0.2, **LEVELS))
+
+
 def test_a_closed_market_is_named(monkeypatch):
     broker = Broker("2026-12-19 12:00").add(last_quote="2026-12-18 21:59").install(monkeypatch)
     for answer in (preview(**LEVELS), place(**LEVELS)):
@@ -357,7 +395,8 @@ def test_without_an_answer_of_the_terminal_the_margin_is_calculated(broker, monk
 
 def test_too_large_an_order_is_refused_with_the_volume_that_fits(broker):
     for answer in (preview(volume=10, **LEVELS), place(volume=10, **LEVELS)):
-        assert (answer["error_code"], answer["remediation"]) == ("margin_insufficient", "The free margin covers 9.09 lots.")
+        assert answer["error_code"] == "margin_insufficient" and "At most 9.09 lots fit the free margin" in answer["remediation"]
+        assert "trade_risk_analyze finds a volume that fits your stop" in answer["remediation"]
     assert place(volume=9.09, **LEVELS)["success"] is True
 
 

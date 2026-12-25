@@ -86,7 +86,8 @@ The previews of `trade_close` and `trade_modify` use the same rules as the live 
 and say whether your terminal may trade at all. If a close can reach more than one
 position or order, the live run also needs `--confirm-close-all true`. The preview says so
 in `required_confirmation`, but works without it. The CLI prints blocked previews and exits
-`1`; a preview that is fine exits `0`.
+`1`, or `2` if the request itself is wrong, for example without a stop loss
+([exit codes](CLI.md#exit-codes)). A preview that is fine exits `0`.
 
 A blocked preview leaves out the figures of the order that is not sent, such as
 margin and distances. `--detail full` shows them, and for every preview the quote
@@ -265,6 +266,13 @@ mtdata refuses times in the past and expirations that the broker does not allow 
 the symbol, and then names those that it allows. A broker that takes only orders for
 the day gets them without `--expiration`, too, and the answer says so. Some brokers
 end orders only with a date. The day then ends on the broker's clock, not on yours.
+
+### Accounts with several positions per symbol
+
+On a hedging account, which most forex brokers offer, each order opens a position of its
+own. A `SELL` does not close a `BUY`: you would hold both, and pay the spread twice. The
+warning `opposite_position` names the position on the other side. Close it with
+[`trade_close`](#trade_close).
 
 ### Accounts with one position per symbol
 

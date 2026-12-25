@@ -28,7 +28,9 @@ from ...utils.quote import (
 )
 from ...utils.time import format_epoch_utc
 from . import comments, common, time, validation
+from .refusals import ASK_BROKER
 from .safety import (
+    _account_uses_hedging,
     _account_uses_netting,
     _estimate_order_risk_currency,
     _guardrail_snapshot,
@@ -112,6 +114,9 @@ class OrderPlan:
 
     def refuse(self, code: str, text: str, remedy: Optional[str] = None, **details: Any) -> None:
         self.problems.append({"error_code": code, "error": text, "remediation": remedy, **details})
+
+    def refused(self, *codes: str) -> bool:
+        return any(problem["error_code"] in codes for problem in self.problems)
 
     def is_new(self, name: str) -> bool:
         """Whether this request sets ``stop_loss`` or ``take_profit``, and does not only leave it as it is."""
@@ -217,6 +222,8 @@ def _check(
     if account_block is not None:
         _refuse_for_account(plan, account_block)
     _check_permissions(mt5, plan, account, positions, opposite)
+    if _account_uses_hedging(account):
+        _name_opposite_positions(plan, positions)
 
     entry = _check_prices(plan, price, stop_limit_price, stop_loss, take_profit)
     _check_protection(plan, positions, require_stop_loss)
@@ -320,9 +327,12 @@ def _check_permissions(mt5: Any, plan: OrderPlan, account: Any, positions: Any, 
     """Refuse what the settings of the symbol forbid. A broker that leaves a setting out may allow everything."""
     forbidden = validation.direction_problem(mt5, plan.info, plan.side)
     if forbidden and (not plan.reduces or forbidden[0] == "symbol_trading_disabled"):
-        plan.refuse(*forbidden)
+        plan.refuse(*forbidden, ASK_BROKER)
     if not validation.allows_order_type(plan.info, plan.order_type):
-        plan.refuse("order_type_not_allowed", f"The broker does not take {plan.order_type} orders for {plan.symbol}.")
+        plan.refuse(
+            "order_type_not_allowed", f"The broker does not take {plan.order_type} orders for {plan.symbol}.",
+            "Use another order type, symbol or account.",
+        )
     orders = mt5.orders_get() if plan.pending or validation.volume_limit(plan.info) else ()
     room = validation.volume_room(mt5, plan.info, plan.side, positions, orders)
     closes = opposite if plan.netting and not plan.pending else 0.0
@@ -333,6 +343,19 @@ def _check_permissions(mt5: Any, plan: OrderPlan, account: Any, positions: Any, 
         plan.refuse(
             "too_many_pending_orders", f"The broker allows {most} pending orders at a time, and that many are waiting.",
         )
+
+
+def _name_opposite_positions(plan: OrderPlan, positions: Any) -> None:
+    """On a hedging account, an order closes nothing. Whoever expects that pays for a second position."""
+    held = [row for row in positions or () if validation._resolve_position_side(row) == _OPPOSITE[plan.side]]
+    if not held:
+        return
+    named = ", ".join(f"{_OPPOSITE[plan.side]} {row.volume:g} {plan.symbol} (ticket {row.ticket})" for row in held[:3])
+    more = f" and {len(held) - 3} more" if len(held) > 3 else ""
+    plan.warn("opposite_position", (
+        f"You have {named}{more}. This order opens another position, and does not close {'them' if len(held) > 1 else 'it'}. "
+        "Use trade_close for that."
+    ))
 
 
 # --- prices and levels
@@ -401,6 +424,8 @@ def _check_protection(plan: OrderPlan, positions: Any, require_stop_loss: bool) 
                     f"{'counts' if len(plan.kept_levels) == 1 else 'count'} for all {plan.volume_after():g} lots."
                 ))
         return
+    if plan.refused("invalid_stop_loss"):  # It has one, but that is no price.
+        return
     if "sl" not in plan.levels:
         if require_stop_loss:
             plan.refuse(
@@ -431,7 +456,11 @@ def _in_words(sl: Optional[float], tp: Optional[float]) -> str:
 
 
 def _check_quote(mt5: Any, plan: OrderPlan) -> Dict[str, float]:
-    """Return bid and ask if they are good enough to judge the order by."""
+    """Return bid and ask if they are good enough to judge the order by.
+
+    If the broker does not take the order at any time, it does not help to wait for the market to open.
+    """
+    for_good = plan.refused("order_type_not_allowed", *validation.DIRECTION_CODES.values())
     now = broker_now_epoch()
     tick, source = resolve_quote_tick(mt5, plan.symbol, mt5.symbol_info_tick(plan.symbol), now_epoch=now)
     context = common.build_trade_quote_context(plan.symbol, tick, now_epoch=now, source_metadata=source)
@@ -444,10 +473,11 @@ def _check_quote(mt5: Any, plan: OrderPlan) -> Dict[str, float]:
         width: round(spread[width], 1) if spread[width] is not None else None,
     })
     if not bid or not ask:
-        plan.refuse(
-            "quote_unavailable", f"There is no complete quote of {plan.symbol} at the moment.",
-            "Try again when the symbol is quoted. trade_session_context says when its market opens.",
-        )
+        if not for_good:
+            plan.refuse(
+                "quote_unavailable", f"There is no complete quote of {plan.symbol} at the moment.",
+                "Try again when the symbol is quoted. trade_session_context says when its market opens.",
+            )
         return {}
     if not spread["spread_valid"]:
         plan.refuse(
@@ -455,7 +485,7 @@ def _check_quote(mt5: Any, plan: OrderPlan) -> Dict[str, float]:
             "Try again in a moment.",
         )
         return {}
-    if context.get("usable_for_live_trading") is not True:
+    if context.get("usable_for_live_trading") is not True and not for_good:
         code, text, remedy = _why_quote_is_unusable(plan.symbol, context)
         if plan.pending:
             # The broker compares the price with its own quote, and some take pending orders while the market is closed.
@@ -729,7 +759,8 @@ def _check_money(mt5: Any, plan: OrderPlan, account: Any, entry: float, opposite
         then = " once the old position is closed" if freed else ""
         plan.refuse(
             "margin_insufficient", f"The order needs {margin:,.2f} of margin, and only {free + freed:,.2f} is free{then}.",
-            f"The free margin covers {fits + opposite:g} lots." if fits else "Close or reduce positions, or add funds.",
+            f"At most {fits + opposite:g} lots fit the free margin, and then nothing is left for a move against you. "
+            "trade_risk_analyze finds a volume that fits your stop." if fits else "Close or reduce positions, or add funds.",
             margin_required=round(margin, 2), margin_free=round(free + freed, 2),
         )
         return
@@ -773,7 +804,7 @@ def judge_loss(plan: OrderPlan, loss: Optional[float], equity: Optional[float]) 
     """
     if loss is None or not equity or equity <= 0:
         return None
-    share, too_far = loss / equity * 100.0, any(one["error_code"] == "stop_loss_too_far" for one in plan.problems)
+    share, too_far = loss / equity * 100.0, plan.refused("stop_loss_too_far")
     if share > 100.0 and "sl" in plan.levels and not too_far:
         plan.refuse(
             "stop_loss_exceeds_equity",

@@ -14,7 +14,7 @@ class Refusal(NamedTuple):
     retryable: bool = False  # The same request can succeed a moment later.
 
 
-_ASK_BROKER = "Ask the broker, or use another symbol or account."
+ASK_BROKER = "Ask the broker, or use another symbol or account."
 _OTHER_VOLUME = "Use a smaller volume, or close positions and cancel orders first."
 # By the numbers of MetaTrader: TRADE_RETCODE_REQUOTE is 10004, and so on.
 _REFUSALS = {
@@ -28,7 +28,7 @@ _REFUSALS = {
         "invalid_stops", "stop loss or target are not allowed",
         "They may be on the wrong side of the price or too close to it. Look at the preview with new levels.",
     ),
-    10017: Refusal("symbol_trading_disabled", "trading is switched off", _ASK_BROKER),
+    10017: Refusal("symbol_trading_disabled", "trading is switched off", ASK_BROKER),
     10018: Refusal("market_closed", "the market is closed", "trade_session_context says when it opens."),
     10019: Refusal("not_enough_money", "there is not enough free margin", _OTHER_VOLUME),
     10020: Refusal("requote", "the price had moved", "Try again, or allow more with --deviation.", True),
@@ -39,7 +39,7 @@ _REFUSALS = {
     ),
     10023: Refusal("order_changed", "the order has changed in the meantime", "Look at trade_get_pending first.", True),
     10024: Refusal("too_many_requests", "it got too many requests", "Wait a few seconds and try again.", True),
-    10026: Refusal("autotrading_disabled_by_broker", "it does not allow automatic trading", _ASK_BROKER),
+    10026: Refusal("autotrading_disabled_by_broker", "it does not allow automatic trading", ASK_BROKER),
     10027: Refusal(
         "autotrading_disabled", "automatic trading is switched off in the terminal", 'Press "Algo Trading" in MetaTrader.',
     ),
@@ -49,8 +49,8 @@ _REFUSALS = {
     10029: Refusal(
         "order_frozen", "the order or position is too close to the price to be changed", "Wait until the price has moved.", True,
     ),
-    10030: Refusal("fill_mode_not_supported", "it takes none of the ways to fill an order that mtdata knows", _ASK_BROKER),
-    10032: Refusal("real_account_only", "it allows this only on real accounts", _ASK_BROKER),
+    10030: Refusal("fill_mode_not_supported", "it takes none of the ways to fill an order that mtdata knows", ASK_BROKER),
+    10032: Refusal("real_account_only", "it allows this only on real accounts", ASK_BROKER),
     10033: Refusal("too_many_pending_orders", "too many pending orders are waiting", "Cancel some of them first."),
     10034: Refusal("volume_limit_exceeded", "positions and orders would exceed its limit for this symbol", _OTHER_VOLUME),
     10035: Refusal("order_type_not_allowed", "it does not take this type of order", "Use another order type."),
@@ -60,9 +60,9 @@ _REFUSALS = {
         "request_locked", "another order closes this position already", "Look at trade_get_open in a moment.", True,
     ),
     10040: Refusal("too_many_positions", "too many positions are open", "Close some of them first."),
-    10042: Refusal("symbol_long_only", "it allows only BUY orders for this symbol", _ASK_BROKER),
-    10043: Refusal("symbol_short_only", "it allows only SELL orders for this symbol", _ASK_BROKER),
-    10044: Refusal("symbol_close_only", "positions in this symbol can only be closed", _ASK_BROKER),
+    10042: Refusal("symbol_long_only", "it allows only BUY orders for this symbol", ASK_BROKER),
+    10043: Refusal("symbol_short_only", "it allows only SELL orders for this symbol", ASK_BROKER),
+    10044: Refusal("symbol_close_only", "positions in this symbol can only be closed", ASK_BROKER),
     10045: Refusal("oldest_position_first", "the oldest position has to be closed first", "Close that one first."),
     10046: Refusal(
         "hedging_not_allowed", "it does not allow opposite positions in a symbol", "Close the other position first.",

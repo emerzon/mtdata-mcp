@@ -204,6 +204,12 @@ def test_a_refusal_by_the_broker_leaves_with_status_one(monkeypatch, terminal, c
     assert (ended.status, ended.answer["success"]) == (1, False)
 
 
+def test_a_price_with_a_comma_is_answered_with_one_that_works(terminal) -> None:
+    ended = run(*shlex.split("trade_place XRPUSD --volume 1 --order-type BUY --stop-loss 0,0533 --json"))
+    assert ended.status == 2 and not terminal.sent
+    assert ended.answer["error"].endswith(": must be a price such as 1.085, with a point, not '0,0533'")
+
+
 @pytest.mark.parametrize(("answer", "status"), [
     ({"success": True}, 0),
     ({"error": "Wrong stop.", "error_code": "invalid_stop_loss"}, 2),
