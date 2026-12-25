@@ -41,6 +41,7 @@ from .time import ExpirationValue
 _LOOKS = (0.0, 0.05, 0.15, 0.3, 0.5)
 _GONE_OR_BUSY = {10013, 10029, 10035, 10036}  # INVALID, FROZEN, INVALID_ORDER, POSITION_CLOSED
 _WRONG_PRICE = {10015, 10016}  # INVALID_PRICE, INVALID_STOPS: the terminal compares prices that stay, too.
+_NOW_A_LIMIT = "Its price is its limit from now on. Send the change again if you still want it."
 _NOUNS = {"positions": "position", "orders": "pending order"}
 
 
@@ -164,8 +165,7 @@ def _is_as_read(mt5: Any, change: _Change) -> bool:
     if change.kind == "orders" and row.type != change.row.type:
         raise EndCall({
             "success": False, "error": f"{_as_limit_order(row)} Nothing was sent.", "error_code": "order_changed",
-            "ticket": row.ticket, "symbol": row.symbol,
-            "remediation": "Its price is its limit from now on. Send the change again if you still want it.",
+            "ticket": row.ticket, "symbol": row.symbol, "remediation": _NOW_A_LIMIT,
         })
     if change.kind == "orders" and _remaining_volume(row) != change.volume:
         return False
@@ -219,9 +219,11 @@ def _values(kind: str, row: Any) -> Dict[str, Any]:
     if kind == "positions":
         return levels
     type_time = validation._safe_int_attr(row, "type_time", 0)
+    # A change that meets the trigger can leave the second price behind in what is a plain limit order then.
+    has_limit = validation.order_type_name(row.type) in validation._STOP_LIMIT_ORDER_TYPES
     return {
         "price": positive_quote_value(row.price_open),
-        "stop_limit_price": positive_quote_value(getattr(row, "price_stoplimit", None)), **levels,
+        "stop_limit_price": positive_quote_value(getattr(row, "price_stoplimit", None)) if has_limit else None, **levels,
         "expiration": (type_time, time.real_end(type_time, validation._safe_int_attr(row, "time_expiration", 0))),
     }
 
@@ -453,7 +455,7 @@ def _outcome(mt5: Any, change: _Change, reply: Any, last_error: Any) -> Dict[str
         limit = change.after["stop_limit_price"]
         problem: Dict[str, Any] = {"success": False, "error": _as_limit_order(row), "error_code": "order_changed"}
         if refused:
-            return {**problem, "remediation": "Its price is its limit from now on. Look at trade_get_pending.", **tail}
+            return {**problem, "remediation": _NOW_A_LIMIT, **tail}
         if not change.same(_values(change.kind, row), {"price": limit}, "price"):
             problem["error"] += f" The change came at that moment, so its limit stands at the old trigger instead of {limit}."
             problem["remediation"] = f"Put it back with trade_modify --ticket {ticket} --price {limit} --dry-run false."

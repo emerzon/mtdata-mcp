@@ -239,7 +239,21 @@ def test_a_limit_that_a_change_has_moved_to_the_trigger_is_named_with_the_way_ba
     assert (answer["success"], answer["error_code"], answer["order_sent"]) == (False, "order_changed", True)
     assert "is a BUY_LIMIT at 1.11 now" in answer["error"] and "instead of 1.105" in answer["error"]
     assert f"trade_modify --ticket {ticket} --price 1.105 --dry-run false" in answer["remediation"]
+    # The broker keeps the second price of such an order, but it has no meaning any more.
+    assert (broker.orders[0].price_open, broker.orders[0].price_stoplimit) == (1.11, 1.105)
+    answer = modify(ticket, stop_loss=1.1)
+    assert "stop_limit_price" not in answer and answer["risk_to_stop"]["after"] == 100.0
     assert modify(ticket, price=1.105)["success"] is True
+
+
+def test_a_change_that_the_broker_refuses_because_of_the_trigger_can_be_sent_again(broker):
+    """The market had left the trigger again, so the broker refused its price. The advice was only to look."""
+    ticket = order(broker, **STOP_LIMIT)
+    broker.meanwhile(lambda: (broker.trigger(ticket), broker.quote(1.108, 1.1081)))
+    answer = modify(ticket, stop_loss=1.09)
+    assert (answer["success"], answer["error_code"], answer["retcode"]) == (False, "order_changed", 10015)
+    assert "Send the change again if you still want it." in answer["remediation"]
+    assert modify(ticket, stop_loss=1.09)["success"] is True and broker.orders[0].price_open == 1.105
 
 
 @pytest.mark.parametrize("change, shown", [
