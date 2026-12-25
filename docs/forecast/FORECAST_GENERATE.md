@@ -129,7 +129,7 @@ request fails and says so.
 | `--ci-alpha` | 0.1 | Chance that a price ends outside the range: 0.1 gives a 90% range, 0.05 a 95% range, and 0 turns it off. A custom target gets a range only if you set this |
 
 Prices and returns get their range from recent volatility, whatever the method. Only `analog`,
-`hmm_mc`, `mc_gbm` with a `sigma`, and custom targets use the range of the method;
+`mc_gbm` with a `sigma`, and custom targets use the range of the method;
 `interval_method` tells you which one it is. [How sure is a forecast?](UNCERTAINTY.md) explains
 how to read the range and how well it holds.
 
@@ -296,12 +296,12 @@ and `differences`.
 | `arima` | ARIMA(p,d,q) | `p=2 d=1 q=2` |
 | `sarima` | Seasonal ARIMA | `seasonality=24` |
 
-### Simulation
+### Random Walk and Market Phases
 
 | Model | Description | Example Params |
 |-------|-------------|----------------|
 | `mc_gbm` | Random walk with a trend and volatility that you assume | `mu=0.0001 sigma=0.001` |
-| `hmm_mc` | Paths that switch between calm and wild phases | `n_states=3` |
+| `hmm_mc` | Whether the market is calm or wild now | `n_states=3` |
 
 ### Pattern-Based
 

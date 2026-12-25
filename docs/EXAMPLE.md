@@ -105,7 +105,7 @@ Optional: how busy the market will be, from a [foundation model](forecast/METHOD
 mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 24 --method chronos3 --target-spec column=tick_volume --json
 ```
 
-Optional: a range of outcomes from simulated calm and wild market phases:
+Optional: whether the market is in a calm or in a wild phase now:
 
 ```bash
 mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --library native --method hmm_mc --json

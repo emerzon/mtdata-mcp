@@ -86,11 +86,11 @@ price had been there before in 12% of the cases.
 `interval_method` tells you where a range comes from: `recent_volatility`, `method`, or
 `past_errors` if you had it [corrected](#did-the-range-hold-in-the-past-forecast_conformal_intervals).
 
-- `analog` shows the spread of what followed similar past stretches, and `hmm_mc` the spread
-  of its simulated paths. That spread is what these methods are for.
+- `analog` shows the spread of what followed similar past stretches, because that spread is what the
+  method is for. As a range, it was 4 to 6% worse than the usual one.
 - `mc_gbm` uses the volatility that you assume with `sigma`.
-- With `--denoise`, `analog` and `hmm_mc` get the usual range instead, because smoothed prices move
-  less than real ones.
+- With `--denoise`, `analog` gets the usual range instead, because smoothed prices move less than real
+  ones.
 - A custom target, such as `--target-spec column=tick_volume`, gets a range only if you ask
   for it with `--ci-alpha`. The method then has to estimate it. The
   [foundation models](METHODS.md#foundation-models-pretrained) do that well: on volume, the 90%

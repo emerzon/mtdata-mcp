@@ -1,20 +1,23 @@
-"""Forecasts from a random walk, and from simulated calm and wild market phases."""
+"""A random walk with assumptions of your own, and the calm and wild phases of a market."""
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
 from scipy.stats import norm
 
-from ...utils.coercion import finite_real
-from ..common import interval_from_paths
+from ...shared.constants import TIMEFRAME_SECONDS
+from ...utils.coercion import finite_real, round_significant
 from ..forecast_registry import ForecastRegistry
 from ..forecast_validation import forecast_count
-from ..interface import ForecastMethod, ForecastResult
-from ..monte_carlo import simulate_hmm_mc
+from ..interface import ForecastCallContext, ForecastMethod, ForecastResult
+from ..monte_carlo import fit_gaussian_hmm_1d
 from ..requests import forecast_ci_alpha
+from ..volatility_models import usual_variances
+
+_FEWEST_ENDS = 2
 
 
 @ForecastRegistry.register("mc_gbm")
@@ -89,17 +92,16 @@ class RandomWalkMethod(ForecastMethod):
 
 
 @ForecastRegistry.register("hmm_mc")
-class RegimeSimulationMethod(ForecastMethod):
-    """Simulated paths that switch between calm and wild market phases.
+class MarketPhaseMethod(ForecastMethod):
+    """The last price, and whether the market is in a calm or in a wild phase now.
 
-    A hidden Markov model finds the phases and tells how likely each one is now. The paths
-    have no trend on average, so the forecast is the last price, and the range is what counts.
+    A hidden Markov model finds phases of different volatility. Moves are compared with what is
+    usual at their hour. Otherwise the phases follow the clock: on M15, the hour explained 20% of
+    when a bar counted as wild, and 4% with the comparison.
     """
 
     PARAMS: List[Dict[str, Any]] = [
         {"name": "n_states", "type": "int", "description": "Most market phases to tell apart, up to 6 (default: 2)."},
-        {"name": "n_sims", "type": "int", "description": "Simulated paths (default: 10000)."},
-        {"name": "seed", "type": "int", "description": "Random seed: the same seed gives the same range (default: 42)."},
     ]
 
     @property
@@ -114,12 +116,16 @@ class RegimeSimulationMethod(ForecastMethod):
     def required_packages(self) -> List[str]:
         return ["statsmodels"]
 
-    @property
-    def supports_features(self) -> Dict[str, bool]:
-        return {"price": True, "return": True, "volatility": False, "ci": True}
-
-    def has_own_range(self, params: Dict[str, Any], *, smoothed: bool = False) -> bool:
-        return not smoothed
+    def prepare_forecast_call(
+        self, params: Dict[str, Any], call_kwargs: Dict[str, Any], context: ForecastCallContext,
+    ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+        target = context.target_info or {}
+        return params, {
+            **call_kwargs, "opened": context.history_df["time"].to_numpy(dtype=float),
+            "seconds": None if target.get("mode") == "custom" else TIMEFRAME_SECONDS[context.timeframe],
+            # These changes have the unit of the target, or are in percent already.
+            "relative": not target.get("transform", "").startswith(("diff", "pct(")),
+        }
 
     def forecast(
         self,
@@ -130,30 +136,40 @@ class RegimeSimulationMethod(ForecastMethod):
         exog_future: Optional[pd.DataFrame] = None,
         *,
         quantity: str = "price",
-        ci_alpha: Any = None,
+        opened: Optional[np.ndarray] = None,
+        seconds: Optional[int] = None,
+        relative: bool = True,
         **kwargs: Any,
     ) -> ForecastResult:
-        horizon, alpha = forecast_count("horizon", horizon), forecast_ci_alpha(ci_alpha)
-        used = {
-            "n_states": forecast_count("n_states", params.get("n_states", 2), maximum=6),
-            "n_sims": forecast_count("n_sims", params.get("n_sims", 10_000), maximum=1_000_000),
-            "seed": forecast_count("seed", params.get("seed", 42), minimum=0, maximum=2**32 - 1),
-        }
+        """``opened`` says when the bars of the history opened, and ``seconds`` how long they are, if hours matter."""
+        horizon, states = forecast_count("horizon", horizon), forecast_count("n_states", params.get("n_states", 2), maximum=6)
         values, returns = series.to_numpy(dtype=float), quantity == "return"
-        prices = np.exp(np.concatenate([[0.0], np.cumsum(values)])) if returns else values
-        simulated = simulate_hmm_mc(prices, horizon, price_drift=0.0, **used)
-        point = np.full(horizon, 0.0 if returns else values[-1])
-        bounds, metadata = interval_from_paths(simulated["return_paths" if returns else "price_paths"], alpha)
-        if bounds is not None:
-            # The average path is the last price. A very narrow range around the median could miss it.
-            bounds = (np.minimum(bounds[0], point), np.maximum(bounds[1], point))
-        stay = np.diag(simulated["trans"])
-        metadata["market_phases"] = [
-            {
-                "volatility_pct_per_bar": float(f"{100 * simulated['sigma'][phase]:.3g}"),
-                "probability_now": round(float(simulated["init"][phase]), 3),
-                "average_bars": round(float(1 / max(1 - stay[phase], 1e-6)), 1),
-            }
-            for phase in np.argsort(simulated["sigma"])
-        ]
-        return ForecastResult(forecast=point, ci_values=bounds, params_used=used, metadata=metadata)
+        if not returns and (values <= 0).any():
+            raise ValueError("Market phases are found in percentage changes, which need values above 0.")
+        moves = values if returns else np.diff(np.log(values))
+        metadata: Dict[str, Any] = {}
+        if np.any(moves):
+            if opened is not None and seconds:
+                usual = usual_variances(moves, opened[-(len(moves) + 1):], 1, seconds)
+                moves = moves / np.sqrt(usual.scale)
+            metadata = _phases(moves, states, "volatility_pct_per_bar" if relative else "volatility_per_bar")
+        return ForecastResult(
+            forecast=np.full(horizon, 0.0 if returns else values[-1]), params_used={"n_states": states}, metadata=metadata,
+        )
+
+
+def _phases(moves: np.ndarray, states: int, name: str) -> Dict[str, Any]:
+    """The phases of a history, the calmest first, with their volatility under ``name``."""
+    fitted = fit_gaussian_hmm_1d(moves, states)
+    phases = [{name: round_significant((100 if "pct" in name else 1) * float(sigma), 3)} for sigma in fitted["sigma"]]
+    if len(phases) == 1:
+        return {"market_phases": phases, "warnings": ["This history shows no separate calm and wild phases."]}
+    ending = 1 - np.diag(fitted["trans"])
+    for phase, now, bars, end in zip(
+        phases, fitted["last_filtered_probabilities"], fitted["state_occupancy"] * len(moves), ending,
+    ):
+        phase["probability_now"] = round(float(now), 2)
+        # How long a phase lasts is a guess if it has hardly ever ended.
+        if bars * end >= _FEWEST_ENDS:
+            phase["average_bars"] = round_significant(float(1 / end), 2)
+    return {"market_phases": [phases[index] for index in np.argsort(fitted["sigma"])]}

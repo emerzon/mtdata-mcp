@@ -1,12 +1,13 @@
-"""The forecasts of mc_gbm (a random walk) and hmm_mc (simulated market phases)."""
+"""The forecasts of mc_gbm (a random walk), and the market phases of hmm_mc."""
 
 import numpy as np
 import pandas as pd
 import pytest
 from scipy.stats import norm
 
-from mtdata.forecast.methods.monte_carlo import RandomWalkMethod, RegimeSimulationMethod
+from mtdata.forecast.methods.monte_carlo import MarketPhaseMethod, RandomWalkMethod
 from mtdata.forecast.monte_carlo import simulate_gbm_mc
+from tests.forecast.methods._bars import MONDAY
 
 
 def _calm_then_wild(calm: int = 700, wild: int = 60) -> np.ndarray:
@@ -27,8 +28,8 @@ def _walk(series, horizon=4, *, params=None, **settings):
     return RandomWalkMethod().forecast(series, horizon, 1, params or {}, **settings)
 
 
-def _phases(series, horizon=4, *, params=None, **settings):
-    return RegimeSimulationMethod().forecast(series, horizon, 1, params or {}, **settings)
+def _phases(series, *, params=None, **settings):
+    return MarketPhaseMethod().forecast(series, 4, 1, params or {}, **settings).metadata
 
 
 def test_a_random_walk_does_not_continue_the_past_trend():
@@ -77,57 +78,70 @@ def test_a_random_walk_needs_positive_values():
         _walk(pd.Series([1.0, -1.0]))
 
 
-def test_the_paths_start_from_the_phase_that_the_market_is_in(moves):
-    wild, calm = (_phases(_prices(part), ci_alpha=0.1) for part in (moves, moves[:700]))
-    for result, series in ((wild, _prices(moves)), (calm, _prices(moves[:700]))):
-        np.testing.assert_array_equal(result.forecast, series.iloc[-1])
-        low, high = result.ci_values
-        assert (low < result.forecast).all() and (result.forecast < high).all()
-        assert (np.diff(high - low) > 0).all()
-    width = [(result.ci_values[1] - result.ci_values[0])[0] / result.forecast[0] for result in (calm, wild)]
-    assert width[1] > 3 * width[0]
-    quiet, busy = wild.metadata["market_phases"]
-    assert quiet["volatility_pct_per_bar"] == pytest.approx(0.05, rel=0.1)
+@pytest.mark.parametrize("quantity", ["price", "return"])
+def test_the_market_phases_say_what_the_market_does_now(moves, quantity):
+    wild, calm = (
+        _phases(pd.Series(part) if quantity == "return" else _prices(np.r_[0, part]), quantity=quantity)["market_phases"]
+        for part in (moves, moves[:745])
+    )
+    for quiet, busy in (wild, calm):
+        assert quiet["volatility_pct_per_bar"] == pytest.approx(0.05, rel=0.1)
+        assert quiet["probability_now"] + busy["probability_now"] == pytest.approx(1)
+    quiet, busy = wild
     assert busy["volatility_pct_per_bar"] == pytest.approx(0.3, rel=0.2)
     assert busy["probability_now"] > 0.85
-    assert quiet["probability_now"] + busy["probability_now"] == pytest.approx(1, abs=2e-3)
-    assert quiet["average_bars"] > 100
-    # The wild phase has lasted for 60 bars so far, which does not mean that it never ends.
-    assert 30 < busy["average_bars"] < 120
 
 
-def test_the_returns_of_the_phases_have_no_trend(moves):
-    result = _phases(pd.Series(moves), quantity="return", ci_alpha=0.1)
-    np.testing.assert_array_equal(result.forecast, 0)
-    low, high = result.ci_values
-    np.testing.assert_allclose(high, norm.ppf(0.95) * 0.003, rtol=0.25)
-    np.testing.assert_allclose(low, -high, rtol=0.1)
+def test_the_forecast_is_the_last_price(moves):
+    prices = _prices(moves)
+    result = MarketPhaseMethod().forecast(prices, 4, 1, {}, ci_alpha=0.1)
+    np.testing.assert_array_equal(result.forecast, prices.iloc[-1])
+    np.testing.assert_array_equal(MarketPhaseMethod().forecast(pd.Series(moves), 4, 1, {}, quantity="return").forecast, 0)
+    # The simulated range was worse than the one from recent volatility.
+    assert result.ci_values is None
 
 
-def test_the_same_seed_gives_the_same_range(moves):
-    first, again, other = (
-        _phases(_prices(moves), params={"n_sims": 500, "seed": seed}, ci_alpha=0.1).ci_values for seed in (1, 1, 2)
-    )
-    np.testing.assert_array_equal(first, again)
-    assert not np.array_equal(first, other)
+def test_a_history_with_one_phase_says_so():
+    # The answer was a phase that lasts 1000000 bars, with a probability of 1.
+    answer = _phases(_prices(np.random.default_rng(3).normal(0, 0.002, 800)))
+    assert answer == {
+        "market_phases": [{"volatility_pct_per_bar": pytest.approx(0.2, rel=0.1)}],
+        "warnings": ["This history shows no separate calm and wild phases."],
+    }
+    assert _phases(pd.Series(np.full(100, 3.75))) == {}
 
 
-def test_a_range_needs_enough_paths(moves):
-    few = _phases(_prices(moves), params={"n_sims": 19}, ci_alpha=0.1)
-    assert few.ci_values is None
-    assert few.metadata["ci_unavailable_reason"] == "A 90% range needs at least 20 paths; there are 19."
+def test_how_long_a_phase_lasts_is_told_only_if_it_has_ended_before(moves):
+    # Durations of up to 937 bars were claimed from 1,000 bars.
+    assert all("average_bars" not in phase for phase in _phases(_prices(moves))["market_phases"])
+    rng = np.random.default_rng(5)
+    changing = np.concatenate([rng.normal(0, size, bars) for size, bars in [(0.0005, 60), (0.003, 20)] * 10])
+    calm, wild = _phases(_prices(changing))["market_phases"]
+    assert 40 < calm["average_bars"] < 90
+    assert 12 < wild["average_bars"] < 30
 
 
-def test_a_range_from_a_handful_of_paths_still_contains_the_forecast(moves):
-    for seed in range(10):
-        result = _phases(_prices(moves), params={"n_sims": 5, "seed": seed}, ci_alpha=0.5)
-        assert (result.ci_values[0] <= result.forecast).all() and (result.forecast <= result.ci_values[1]).all()
+def test_a_phase_is_no_time_of_the_day():
+    # Afternoons move four times as much as the rest of the day, and nothing else happens.
+    opened = MONDAY + 3_600.0 * np.arange(1_001)
+    busy = np.where(np.isin(opened[1:] % 86_400 // 3_600, (13, 14, 15, 16)), 4.0, 1.0)
+    prices = _prices(np.r_[0, np.random.default_rng(6).normal(0, 0.0005, 1_000) * busy])
+    assert len(_phases(prices)["market_phases"]) == 2
+    assert len(_phases(prices, opened=opened, seconds=3_600)["market_phases"]) == 1
 
 
-@pytest.mark.parametrize("params, message", [
-    ({"n_states": 0}, "n_states"), ({"n_states": 7}, "n_states"), ({"n_sims": 0}, "n_sims"),
-    ({"n_sims": 2.5}, "n_sims"), ({"seed": -1}, "seed"),
-])
-def test_unusable_simulation_settings_are_refused(moves, params, message):
-    with pytest.raises(ValueError, match=message):
-        _phases(_prices(moves), params=params)
+def test_changes_in_another_unit_are_not_called_percent():
+    changes = pd.Series(np.random.default_rng(7).normal(0, 250.0, 500))
+    (phase,) = _phases(changes, quantity="return", relative=False)["market_phases"]
+    assert phase == {"volatility_per_bar": pytest.approx(250, rel=0.1)}
+
+
+@pytest.mark.parametrize("states", [0, 7, 2.5])
+def test_an_impossible_number_of_phases_is_refused(moves, states):
+    with pytest.raises(ValueError, match="n_states"):
+        _phases(_prices(moves), params={"n_states": states})
+
+
+def test_phases_need_values_above_zero():
+    with pytest.raises(ValueError, match="need values above 0"):
+        _phases(pd.Series([1.0, -1.0, 2.0]))

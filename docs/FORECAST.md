@@ -75,7 +75,7 @@ settings and dependencies.
 | **Statistical** | `sf_autoarima`, `sf_autoets`, `sf_autotheta` | Models that choose their own settings |
 | **ML-Based** | `mlf_lightgbm`, `mlf_rf` | Forecasts with extra features |
 | **Foundation** | `chronos3`, `timestral`, `chronos2`, `chronos_bolt`, `timesfm`, `timesfm3` | Volume and the size of bars, without training; optional deps and a download |
-| **Simulation** | `mc_gbm`, `hmm_mc` | Ranges under your own assumptions, calm and wild phases |
+| **Random walk** | `mc_gbm`, `hmm_mc` | Ranges under your own assumptions, calm and wild phases |
 
 ---
 
@@ -178,10 +178,10 @@ Does the answer say `device: cpu` (with `--detail standard`), although you have 
 Windows, `pip install torch` installs a PyTorch without support for it. The
 [PyTorch website](https://pytorch.org/get-started/locally/) shows the command for a version with CUDA.
 
-### Simulated Paths
+### Market Phases
 
-`hmm_mc` simulates 10,000 paths that switch between calm and wild market phases. The
-forecast is the last price. The range and the phase that the market is in now are the news.
+`hmm_mc` tells calm market phases from wild ones, and how likely the market is in each of them now.
+The forecast is the last price, with the usual range.
 
 ```bash
 mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method hmm_mc
@@ -433,7 +433,7 @@ are kept, how many trainings run at the same time, and how long each may take.
 | List methods | `mtdata-cli forecast_list_methods` |
 | Basic forecast | `mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method theta` |
 | Foundation method | `mtdata-cli forecast_generate EURUSD --method chronos3 --target-spec column=tick_volume --horizon 24` |
-| Simulated paths with a 95% range | `mtdata-cli forecast_generate EURUSD --method hmm_mc --ci-alpha 0.05` |
+| Is the market calm or wild now? | `mtdata-cli forecast_generate EURUSD --method hmm_mc` |
 | Backtest | `mtdata-cli forecast_backtest_run EURUSD --methods "theta analog"` |
 | Test and correct the range | `mtdata-cli forecast_conformal_intervals EURUSD --method theta --horizon 12` |
 | Better settings | `mtdata-cli forecast_tune_optuna EURUSD --methods fourier_ols` |

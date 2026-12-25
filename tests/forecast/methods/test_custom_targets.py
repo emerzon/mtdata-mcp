@@ -51,6 +51,15 @@ def test_the_target_decides_what_a_method_sees_and_not_the_quantity(ask):
     assert set(answer["ensemble"]["components"]["naive"]) == {800.0}
 
 
+@pytest.mark.parametrize("target", [{"column": "close", "transform": "log_return"}, {"column": "tick_volume"}])
+def test_a_range_without_any_width_is_not_shown(ask, target):
+    # Zero is all that this model says about returns, and the volume never changed.
+    answer = ask(hourly(random_walk()), method="sf_naive", target_spec=target, ci_alpha=0.1)
+    assert answer["ci_status"] == "unavailable"
+    assert answer["warnings"] == ["The range of sf_naive has no width, as if the forecast were certain, so it is not shown."]
+    assert not {"lower", "upper"} & set(answer["forecast"][0])
+
+
 def test_analog_gives_a_change_in_percent_only_if_changes_add_up(ask):
     bars = hourly(random_walk(600))
     for transform, shown in {"log_return": True, "return": False, "diff": False, "none": True}.items():

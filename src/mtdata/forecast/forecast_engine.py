@@ -1888,6 +1888,11 @@ def forecast_engine(  # noqa: C901
                     _warn(metadata, raised)
                 if members := metadata.get("components"):
                     metadata["components"] = {name: np.maximum(path, 0).tolist() for name, path in members.items()}
+            if ci_values is not None and np.allclose(*ci_values, rtol=1e-9, atol=0):
+                ci_values = None
+                metadata["ci_unavailable_reason"] = (
+                    f"The range of {method_l} has no width, as if the forecast were certain, so it is not shown."
+                )
             if isinstance(features, dict) and features:
                 _, attestation_error = validated_feature_usage(
                     metadata,

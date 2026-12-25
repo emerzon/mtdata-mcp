@@ -169,11 +169,11 @@ Exponential smoothing that weighs recent observations more heavily than older on
 ### Monte Carlo Simulation
 Generates thousands of possible future price paths by randomly sampling from a model of returns (often GBM or a richer process). Essential for **ranges**, **barrier hit odds**, and risk sizing — not for a single “the” price.
 
-**When to use:** Forecasts with `hmm_mc`, and barrier methods without exact formulas, such as `heston` or `bootstrap`.
+**When to use:** Barrier methods without exact formulas, such as `heston` or `bootstrap`.
 
 **Example:**
 ```bash
-mtdata-cli forecast_generate EURUSD --timeframe H1 --horizon 12 --method hmm_mc --ci-alpha 0.1
+mtdata-cli forecast_barrier_prob EURUSD --timeframe H1 --horizon 12 --method bootstrap --barrier unit=pct,take_profit=0.4,stop_loss=0.3
 ```
 
 **Interpretation:** Percentile bands and hit rates across paths — not a guaranteed path.

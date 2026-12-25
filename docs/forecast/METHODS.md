@@ -89,7 +89,8 @@ Without `--lookback` or `--start`, a forecast learns from the latest **1,000 bar
 five exceptions:
 
 - Weekly and monthly charts use five years, because 1,000 of their bars would be decades.
-- `analog` searches the latest 5,000 bars, but not more than ten years.
+- `analog` searches the latest 5,000 bars, and 3,652 on daily charts. That is ten years of crypto and 14
+  years of markets that rest on weekends.
 - [Foundation models](#foundation-models-pretrained) see the latest 4,000 bars, but not more than
   five years, because they recognize the pattern of a whole week. On volume, that made the errors
   of `chronos3` and `timestral` 4 to 6% smaller 48 bars ahead, and 0 to 3% smaller 12 bars ahead.
@@ -184,25 +185,27 @@ mtdata-cli forecast_generate EURUSD --timeframe M15 --method sarima --params "se
 
 ## Random walk & market phases (`native`)
 
-Both methods assume no trend, so the forecast is the last price. What they add is the range.
+Both methods assume no trend, so the forecast is the last price. What counts is what they add.
 
 | Method | Key params (default) | Notes |
 |--------|----------------------|-------|
 | `mc_gbm` | `mu=0`, `sigma` | Random walk (geometric Brownian motion). `mu` is the trend and `sigma` the volatility that you assume, both as log change per bar. Without `sigma`, the range comes from recent volatility. The answer repeats what you assume, and calls no direction confirmed that follows from it |
-| `hmm_mc` | `n_states=2`, `n_sims=10000`, `seed=42` | Simulated paths that switch between calm and wild market phases, found by a hidden Markov model |
+| `hmm_mc` | `n_states=2` | Tells whether the market is in a calm or in a wild phase now, with a hidden Markov model. The range comes from recent volatility |
 
 ```bash
 # What if EURUSD kept rising by 0.01% per hour, with moves of about 0.1%?
 mtdata-cli forecast_generate EURUSD --timeframe H1 --method mc_gbm --params "mu=0.0001,sigma=0.001"
 
-# Is the market calm or wild now, and how far may it move?
+# Is the market calm or wild now?
 mtdata-cli forecast_generate EURUSD --timeframe H1 --method hmm_mc
 ```
 
 - `mc_gbm` uses exact formulas instead of random paths. Continuing the past trend made
   forecasts worse on 15 markets, so there is none unless you assume one.
 - `hmm_mc` lists the `market_phases` with their volatility per bar, how likely each one is
-  now, and how many bars it lasts on average. The same `seed` gives the same range.
+  now, and how many bars it lasts on average (`average_bars`). Moves are compared with what is usual
+  at their hour, so a busy afternoon is no wild phase. If a phase has hardly ever ended, nobody can
+  tell how long it lasts, and `average_bars` is missing. Many daily charts show only one phase.
 
 For the chance that a price level is reached, use the
 [barrier tools](../BARRIER_FUNCTIONS.md), which know these and other models.

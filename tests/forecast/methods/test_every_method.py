@@ -27,7 +27,7 @@ def test_what_never_moved_stays_where_it_is(forecast, method):
     # Most forex brokers report no traded volume.
     nothing = {"target_spec": {"column": "real_volume"}}
     if method in ("mc_gbm", "hmm_mc"):
-        with pytest.raises(ForecastResultError, match="values above 0|strictly positive"):
+        with pytest.raises(ForecastResultError, match="values above 0"):
             forecast(flat.assign(real_volume=0), method, **nothing)
         return
     np.testing.assert_array_equal(forecast(flat.assign(real_volume=0), method, **nothing), 0)

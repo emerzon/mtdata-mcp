@@ -302,8 +302,8 @@ class ForecastMethod(ABC):
         """Whether the ranges of prices and returns should come from the method itself.
 
         Recent volatility usually gives better ones. The exception are methods whose spread
-        is what they are used for, such as simulated paths. If it is learned from ``smoothed``
-        prices, which move less than real ones, it is too narrow.
+        is what they are used for, such as analog. If it is learned from ``smoothed`` prices,
+        which move less than real ones, it is too narrow.
         """
         return False
 
