@@ -468,7 +468,7 @@ def _read_bars(request: _Request, timeframe: str, count: int) -> pd.DataFrame:
     )
     if problem and "must not be in the future" in problem.lower():
         raise _failure(
-            problem, "forecast_range_in_future", requested_range=wanted,
+            problem, "future_date_range", requested_range=wanted,
             remediation="Correct the time range or its timezone, so that it ends at or before the current UTC time.",
         )
     if problem:
@@ -479,7 +479,7 @@ def _read_bars(request: _Request, timeframe: str, count: int) -> pd.DataFrame:
         raise _failure(
             f"Not enough closed bars are available for {request.symbol}"
             f"{' in the requested range' if ranged else ''}.",
-            "no_data_for_range" if ranged else "insufficient_history",
+            "no_data" if ranged else "insufficient_history",
             requested_range=wanted, data_timeframe=timeframe, observed_bars=found, minimum_bars=_FEWEST_BARS,
             remediation=(
                 "Choose a range in which the market was open, and check its timezone." if ranged

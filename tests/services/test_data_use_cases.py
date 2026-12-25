@@ -137,7 +137,7 @@ def test_candle_and_tick_results_share_broker_source_context() -> None:
         ),
         (
             "Could not parse date 'tomorrowish'",
-            "data_fetch_candles_invalid_date",
+            "invalid_datetime",
         ),
         (
             "MT5 rejected the requested candle date range because one or more bounds "

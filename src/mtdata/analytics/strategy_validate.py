@@ -427,15 +427,18 @@ def validate_strategies(request: StrategyValidateRequest, gateway: Any) -> Dict[
     error = _symbol_error(request, gateway) or _barrier_error(request)
     if error is not None:
         return error
-    df, warmup = _rates_with_warmup(
-        gateway,
-        request.symbol,
-        request.timeframe,
-        request.lookback,
-        max(_warmup_bars(candidate, request.timeframe) for candidate in request.candidates),
-        start=request.start,
-        end=request.end,
-    )
+    try:
+        df, warmup = _rates_with_warmup(
+            gateway,
+            request.symbol,
+            request.timeframe,
+            request.lookback,
+            max(_warmup_bars(candidate, request.timeframe) for candidate in request.candidates),
+            start=request.start,
+            end=request.end,
+        )
+    except (RuntimeError, ValueError) as exc:
+        return {"success": False, "error": str(exc), "error_code": "history_unavailable"}
     if len(df) - warmup < _MIN_BARS:
         return {
             "success": False,

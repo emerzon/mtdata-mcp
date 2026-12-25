@@ -134,7 +134,7 @@ def load_bars(symbol: str, timeframe: str, count: int, **window: Any) -> tuple[A
     """Return the newest complete bars of the window and what the loader warns about."""
     bars = _fetch_history(symbol, timeframe, count, **window)
     if bars.empty:
-        raise NoHistory(f"{symbol} has no complete {timeframe} bar in this period.")
+        raise NoHistory(f"No data is available for {symbol} {timeframe} in this period: it has no complete bar.")
     return bars, [
         {"code": "history_quality", "timeframe": timeframe, "message": text}
         for text in bars.attrs.get("warnings", [])
@@ -148,10 +148,7 @@ def level_error(operation: str, exc: Exception) -> Dict[str, Any]:
             str(exc), code="invalid_parameter", operation=operation, details={"parameter": exc.parameter},
             remediation=exc.remediation,
         )
-    if isinstance(exc, NoHistory):
-        code = "no_data"
-        remediation = "Choose a longer period in which the symbol was traded, or leave out start and end."
-    elif isinstance(exc, MT5ConnectionError):
+    if isinstance(exc, MT5ConnectionError):
         code, remediation = "mt5_connection_error", None
     elif isinstance(exc, RuntimeError):
         code = "history_unavailable"

@@ -21,7 +21,6 @@ from ..analytics.barrier_labels import (
     usual_moves,
 )
 from ..services.data_service import (
-    NoHistory,
     fetch_history_frame,
     history_with_warmup,
 )
@@ -254,8 +253,6 @@ def labels_triple_barrier(
                 partial(fetch_history_frame, name, timeframe), count, max(0, min(WARMUP, MAX_HISTORY_BARS - count)),
                 start=start, end=end or as_of, only_first=only_first,
             )
-        except NoHistory as exc:
-            return _refuse(str(exc), "insufficient_data")
         except (RuntimeError, ValueError) as exc:
             return _refuse(str(exc), "labels_fetch_failed")
         entries = range(first, len(bars) - bars_ahead)

@@ -437,6 +437,22 @@ def test_normalize_error_payload_preserves_guidance_for_canonical_invalid_date()
     ("Failed to connect to MetaTrader5. Ensure MT5 terminal is running.", "tool_execution_error", "mt5_connection_error"),
     ("The order was sent. Failed to connect to MetaTrader5.", "protection_not_verified", "protection_not_verified"),
     ("The terminal still loads bars.", "history_unavailable", "history_unavailable"),
+    ("No data is available for EURUSD H1 in the requested range.", "history_unavailable", "no_data"),
+    ("Barrier backtest failed: No data is available for EURUSD H1.", "forecast_barrier_backtest_error", "no_data"),
+    ("start datetime 2099-01-01T00:00:00Z is in the future; no historical data is available.", "invalid_input", "future_date_range"),
+    ("as_of must not be in the future", "tool_error", "future_date_range"),
+    ("start must be before or equal to end.", "invalid_input", "invalid_date_range"),
 ])
 def test_the_text_names_the_cause_that_the_code_leaves_open(error, code, expected):
     assert normalize_error_payload({"error": error, "error_code": code})["error_code"] == expected
+
+
+@pytest.mark.parametrize("build", [
+    lambda error, **advice: normalize_error_payload(build_error_payload("?", **advice) | {"error": error}),
+    build_error_payload,
+])
+def test_the_advice_belongs_to_the_code(build):
+    """A period without bars was told to increase the lookback, or to use forecast_list_methods."""
+    advice = {"code": "insufficient_data", "operation": "labels_triple_barrier", "remediation": "Increase the lookback."}
+    answer = build("No data is available for EURUSD H1 in the requested range.", **advice)
+    assert answer["error_code"] == "no_data" and answer["remediation"].startswith("Choose a period")

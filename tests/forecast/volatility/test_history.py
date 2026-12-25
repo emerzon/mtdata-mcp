@@ -86,7 +86,7 @@ def test_too_little_history_is_explained():
 
 def test_a_range_without_trading_is_explained():
     result = PriceHistory(30, weekends=False).forecast(start="2024-01-13", end="2024-01-14")
-    assert result["error_code"] == "no_data_for_range"
+    assert result["error_code"] == "no_data"
     assert result["requested_range"] == {"start": "2024-01-13", "end": "2024-01-14"}
     assert "timezone" in result["remediation"]
 
@@ -99,7 +99,7 @@ def test_a_range_without_trading_is_explained():
 def test_future_ranges_are_refused_before_prices_are_read(start, end, error):
     history = PriceHistory(10)
     result = history.forecast(start=start, end=end)
-    assert (result["error_code"], result["error"]) == ("forecast_range_in_future", error)
+    assert (result["error_code"], result["error"]) == ("future_date_range", error)
     assert history.calls == []
 
 

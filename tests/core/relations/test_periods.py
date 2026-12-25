@@ -53,7 +53,7 @@ def test_an_end_alone_means_the_bars_before_it(pair):
 def test_a_period_in_which_the_markets_were_closed_has_a_code_of_its_own(pair, tool):
     """It was reported as a failure of MetaTrader, after three requests for each symbol."""
     answer = tool("EURUSD", "GBPUSD", start="2026-12-12T03:00", end="2026-12-13T12:00")
-    assert answer["error_code"] == "insufficient_data" and "No data is available for EURUSD H1" in answer["error"]
+    assert answer["error_code"] == "no_data" and "No data is available for EURUSD H1" in answer["error"]
     assert answer["remediation"] == "Choose a longer period, or one in which these markets were open."
 
 
@@ -61,7 +61,7 @@ def test_a_period_in_which_the_markets_were_closed_has_a_code_of_its_own(pair, t
 def test_a_period_in_which_no_bar_has_closed_yet_has_that_code_too(pair, tool):
     """Whoever asked for the period since 15:00 at 15:30 got an error without any text."""
     answer = tool("EURUSD", "GBPUSD", start="2026-12-22T15:00")
-    assert answer["error_code"] == "insufficient_data"
+    assert answer["error_code"] == "no_data"
     assert answer["error"] == "No bar of EURUSD has closed in this period yet."
 
 

@@ -22,7 +22,7 @@ from ..analytics.time_groups import near_wide_spread
 from ..analytics.volatility_cones import FEWEST_WINDOWS, volatility_cones
 from ..forecast.common import annualization_context, trades_on_weekends
 from ..forecast.volatility_models import history_bars
-from ..services.data_service import NoHistory, fetch_history_frame
+from ..services.data_service import fetch_history_frame
 from ..services.data_service.query import (
     _parse_fetch_datetime_arg,
     bar_completion_cutoff,
@@ -89,14 +89,12 @@ def _fetch_diagnostic_bars(
         frame = fetch_history_frame(
             symbol, timeframe, max(2, int(lookback)), as_of=as_of, include_incomplete=include_incomplete,
         )
-    except NoHistory:
-        frame = pd.DataFrame()
     except (RuntimeError, ValueError) as exc:
         return pd.DataFrame(), str(exc)
     if frame.empty:
         return frame, build_error_payload(
-            f"{symbol} has no complete {timeframe} bars at the requested time.",
-            code="insufficient_data", operation=operation,
+            f"No data is available for {symbol} {timeframe} at the requested time: it has no complete bar.",
+            code="no_data", operation=operation,
         )
     forming = False
     if include_incomplete:

@@ -1043,7 +1043,7 @@ def test_report_generate_rejects_future_end():
     from mtdata.shared.error_envelope import normalize_error_payload
 
     normalized = normalize_error_payload(payload, operation="report_generate")
-    assert normalized["error_code"] == "report_end_in_future"
+    assert normalized["error_code"] == "future_date_range"
 
 
 def test_compact_report_payload_summarizes_runtime_on_success():

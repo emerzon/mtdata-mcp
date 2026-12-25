@@ -58,7 +58,7 @@ def test_calendar_labels_cover_the_final_close_but_not_the_next_open(monkeypatch
         _, early = diagnostics._fetch_diagnostic_bars("TEST", timeframe, 2, as_of=exact)
     assert error is None
     assert frame["close"].tolist() == [1.1]
-    assert early["error_code"] == "insufficient_data"
+    assert early["error_code"] == "no_data"
 
 
 def test_historical_partial_values_are_not_reconstructed():

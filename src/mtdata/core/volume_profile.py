@@ -164,8 +164,8 @@ def _empty_window(symbol: str, window: Dict[str, Any], exc: NoHistory) -> NoHist
         return exc
     closed = _format_time_minimal(bar_close_epoch(float(bars["time"].iloc[-1]), "M1"))
     return NoHistory(
-        f"{symbol} has no complete one-minute bar between {window['start']} and {window['end'] or 'now'}. "
-        f"The last one before that closed at {closed}."
+        f"No data is available for {symbol} M1 between {window['start']} and {window['end'] or 'now'}. The last bar "
+        f"before that closed at {closed}."
     )
 
 

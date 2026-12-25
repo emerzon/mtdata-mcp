@@ -449,6 +449,10 @@ Failures return a **structured** payload (not just a string) so callers can reac
 
 Prefer `error_code` over string-matching `error` when you need to branch on failure type. On the CLI, all wrong requests share [exit code `2`](CLI.md#exit-codes) and all other failures `1`; the Web API answers the same wrong requests with [status 422](WEB_API.md). Parse `error_code` to distinguish them.
 
+To skip empty periods, look for `no_data`: every tool that needs bars answers so if the broker has none in the
+period. The tools that list candles, ticks or trades return an empty list instead. A period that has not begun is
+`future_date_range` everywhere, and one that ends before it starts `invalid_date_range`.
+
 For `symbol_not_found`, market-data tools consistently include
 `details.did_you_mean`, an ordered array of broker catalog candidates with
 `symbol` and optional `description`/`group` fields. The field is present as an

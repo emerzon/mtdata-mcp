@@ -91,7 +91,7 @@ def test_a_window_that_is_cut_says_so(ask, frame):
 def test_a_start_after_the_last_bar_is_an_error(ask, frame):
     answer = ask({"H1": frame}, start="2024-06-01", end="2024-06-02")
 
-    assert answer["error"] == "No closed H1 bars for EURUSD in the requested time range."
+    assert answer["error"] == "No data is available for EURUSD H1 in the requested range: it has no closed bar."
 
 
 def test_what_the_loader_warns_about_reaches_the_answer(ask, frame):

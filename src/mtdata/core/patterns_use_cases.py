@@ -148,7 +148,7 @@ def load_bars(
                 "Use a shorter period or a longer timeframe."
             )
     if first >= len(df):
-        raise NoHistory(f"No closed {timeframe} bars for {symbol} in the requested time range.")
+        raise NoHistory(f"No data is available for {symbol} {timeframe} in the requested range: it has no closed bar.")
     if asked and not first and len(df) < asked:
         notes.append(f"MT5 has only {len(df)} {timeframe} bars of {symbol}, not {asked}.")
     if smoothing:
@@ -274,7 +274,7 @@ def _as_answer(reason: Exception) -> PatternsError:
         return reason
     if isinstance(reason, RuntimeError) and "not found" in text:
         return PatternsError(text, code="symbol_not_found")
-    if isinstance(reason, (RuntimeError, NoHistory)):
+    if isinstance(reason, RuntimeError):
         return PatternsError(text, payload=level_error("patterns_detect", reason))
     if not isinstance(reason, ValueError):
         raise reason

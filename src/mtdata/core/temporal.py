@@ -26,7 +26,6 @@ from ..analytics.time_groups import (
 )
 from ..bootstrap.settings import mt5_config
 from ..services.data_service import (
-    NoHistory,
     fetch_history_frame,
     history_with_warmup,
 )
@@ -393,8 +392,6 @@ def temporal_analyze(
                 partial(fetch_history_frame, name, timeframe), request.lookback, int(request.lookback < MAX_HISTORY_BARS),
                 start=start, end=end, only_first=request.first_bars,
             )
-        except NoHistory as exc:
-            return _refuse(str(exc), "insufficient_data")
         except (RuntimeError, ValueError) as exc:
             return _refuse(str(exc), "temporal_fetch_failed")
         bars = describe_bars(
