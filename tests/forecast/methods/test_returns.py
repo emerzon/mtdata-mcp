@@ -26,6 +26,16 @@ def test_a_method_that_would_repeat_the_last_return_names_another(forecast):
     np.testing.assert_allclose(average, forecast(BARS, "drift", quantity="return"))
 
 
+def test_a_pattern_that_grows_with_the_value_is_left_out_of_returns(forecast):
+    # "endog must be strictly positive", but only on days on which the returns showed a pattern.
+    daily = hourly(random_walk() * (1 + 0.01 * (np.arange(400) % 24 < 12)))
+    assert np.isfinite(forecast(daily, "holt_winters_mul", quantity="return")).all()
+    for method, params in (("holt_winters_mul", {"seasonality": 24}), ("ets", {"seasonal": "mul"}), ("ets", {"trend": "mul"})):
+        with pytest.raises(ForecastResultError, match="grows with the value .mul. needs values above 0. Use one that is added"):
+            forecast(daily, method, quantity="return", params=params)
+        assert np.isfinite(forecast(daily, method, params=params)).all()
+
+
 def test_the_theta_model_of_sktime_accepts_values_that_are_not_above_zero(ask, forecast):
     assert abs(forecast(BARS, "skt_theta", quantity="return")).max() < 1e-3
     # Every fourth value is higher, and some of them are zero.

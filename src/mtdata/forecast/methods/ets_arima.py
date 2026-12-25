@@ -86,6 +86,11 @@ def _smooth(
     if not _SM_ETS_AVAILABLE:
         raise RuntimeError("Exponential smoothing requires statsmodels")
     values = np.asarray(series.values, dtype=float)
+    if np.min(values) <= 0 and any("mul" in choice for choice in choices):
+        raise ValueError(
+            "A trend or season that grows with the value (mul) needs values above 0. "
+            "Use one that is added instead (add, or the method holt_winters_add)."
+        )
     fits = []
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -172,8 +177,11 @@ class HoltWintersAddMethod(ETSArimaMethod):
         **kwargs
     ) -> ForecastResult:
         damped = _reads_damped(params)
-        if params.get("seasonality") is None and season_in_use(params, series.values, seasonality) < 2:
-            return _smooth(series, horizon, params, [("add", damped, None)])
+        if params.get("seasonality") is None:
+            # A pattern that grows with the value cannot be fitted to returns.
+            fits = self._seasonal == "add" or np.min(series.values) > 0
+            if not fits or season_in_use(params, series.values, seasonality) < 2:
+                return _smooth(series, horizon, params, [("add", damped, None)])
         period = seasonal_period(seasonality, len(series), "Holt-Winters", kwargs.get("timeframe"))
         return _smooth(series, horizon, params, [("add", damped, self._seasonal)], period)
 
