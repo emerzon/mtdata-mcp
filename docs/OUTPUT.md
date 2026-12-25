@@ -494,7 +494,8 @@ the completed-bar freshness policy. Healthy compact results omit that
 telemetry. A stale or unverified result carries one warning with its anchor and
 age. Full output retains the measured status, policy, basis, and threshold in
 `meta.freshness`. The age starts at the latest analyzed bar's close, not its
-open.
+open. After a night, a weekend or a holiday, the last bar from before the pause
+counts as fresh until a newer one can have closed.
 
 Full `meta.time` separates retrieval time from the data anchor and labels each
 basis. Compact reports keep their primary `data_as_of` anchor; other compact

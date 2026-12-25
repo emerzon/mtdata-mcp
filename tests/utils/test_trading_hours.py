@@ -166,6 +166,25 @@ def test_old_bars_are_called_stale_only_if_no_closure_explains_their_age(last_op
     assert fields["freshness"].startswith("closed ") is explained
 
 
+@pytest.mark.parametrize(("symbol", "timeframe", "last_open", "now", "later"), [
+    ("TSLA.NAS", "H4", "2026-12-21 18:00", "2026-12-22 17:59", "2026-12-22 18:01"),
+    ("TSLA.NAS", "D1", "2026-09-03 21:00", "2026-09-08 19:00", "2026-09-09 14:00"),  # Monday was Labor Day
+    ("EURUSD", "H1", "2026-12-18 21:00", "2026-12-20 22:59", "2026-12-20 23:01"),
+    ("US500", "M15", "2026-12-21 21:45", "2026-12-21 23:14", "2026-12-21 23:16"),
+])
+def test_the_last_bar_before_a_pause_is_old_only_once_a_newer_one_has_closed(
+    monkeypatch, symbol, timeframe, last_open, now, later,
+):
+    """In more than half of its trading hours, H4 bars of a stock were called too old, although no newer one existed."""
+    Terminal(now).install(monkeypatch, server_tz="America/New_York+7")
+    first, second = (
+        completed_bar_freshness_fields(symbol, timeframe, utc(last_open), now_epoch=utc(moment)) for moment in (now, later)
+    )
+
+    assert (first["data_stale"], first["history_policy_ok"], "stale_warning" in first) == (False, True, False)
+    assert (second["data_stale"], second["history_policy_ok"], "stale_warning" in second) == (True, False, True)
+
+
 def test_the_last_bar_before_the_close_does_not_open_the_market():
     """The H4 bar that ends with the week is the newest one for hours, but the weekend has begun."""
     now = utc("2026-12-11 23:00")

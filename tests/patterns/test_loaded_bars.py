@@ -93,9 +93,11 @@ def test_a_weekly_chart_is_not_called_old(market, mode):
 
 @pytest.mark.parametrize("symbol", ["US500", "TSLA.NAS", "BTCUSD"])
 @pytest.mark.parametrize("mode", ["candlestick", "all"])
-def test_nights_weekends_and_daily_breaks_are_no_missing_bars(market, symbol, mode):
-    """Every answer about a stock or an index once warned of gaps and called its data degraded."""
-    answer = market("2026-12-22 19:35:20", *SCANNED, symbol=symbol).detect(mode=mode)
+@pytest.mark.parametrize("now", ["2026-12-22 19:35:20", "2026-12-22 15:35:20"])
+def test_nights_weekends_and_daily_breaks_are_no_missing_bars(market, symbol, mode, now):
+    """Every answer about a stock or an index once warned of gaps and called its data degraded. In the first hours of a
+    session, the newest H4 bar of a stock is from the day before."""
+    answer = market(now, *SCANNED, symbol=symbol).detect(mode=mode)
 
     assert "warnings" not in answer and answer["data_stale"] is False
 

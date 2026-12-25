@@ -6,6 +6,7 @@ from unittest.mock import patch
 import pandas as pd
 import pytest
 
+from mtdata.bootstrap.settings import mt5_config
 from mtdata.forecast.barriers_shared import (
     _format_barrier_epoch,
     _history_freshness_context,
@@ -26,6 +27,17 @@ def test_barrier_history_freshness_keeps_absolute_weekend_staleness():
     assert "usable_for_live_trading" not in result
     assert result["market_status_reason"] == "weekend"
     assert result["freshness"].startswith("closed weekend, data ")
+
+
+def test_on_a_monday_the_daily_bar_of_friday_is_the_newest_one(monkeypatch):
+    """All Monday long, the tools said that it was too old for a live trade."""
+    monkeypatch.setattr(mt5_config, "server_tz_name", "America/New_York+7")
+    frame = pd.DataFrame({"time": [_epoch(2026, 12, 17, 22)]})
+    monday, tuesday = (
+        _history_freshness_context(frame, "D1", symbol="EURUSD", now_epoch=_epoch(2026, 12, day, 10)) for day in (21, 22)
+    )
+    assert (monday["data_stale"], monday["history_policy_ok"]) == (False, True)
+    assert (tuesday["data_stale"], tuesday["history_policy_ok"]) == (True, False)
 
 
 def test_barrier_history_age_uses_completed_bar_end():

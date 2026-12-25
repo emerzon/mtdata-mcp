@@ -22,6 +22,7 @@ from .time import (
     bar_close_epoch,
     format_datetime_utc,
     format_epoch_utc,
+    timeframe_bar_open_epoch,
 )
 
 QUOTE_LIVE_SECONDS = 10
@@ -605,12 +606,19 @@ def completed_bar_freshness_fields(
             "Correct the PC clock before you rely on it."
         )
     now_utc = datetime.fromtimestamp(observed_at, tz=timezone.utc)
-    closure = _closure_now(symbol, now_utc, None) if str(symbol or "").strip() else None
+    has_name = bool(str(symbol or "").strip())
+    closure = _closure_now(symbol, now_utc, None) if has_name else None
     if closure is not None and opened_at >= closure.start.timestamp() and age_seconds <= step_seconds:
         # This bar opened during the pause and has just closed, so the market does trade.
         closure = None
     if closure is not None:
         out.update(_describe_closure(closure, now_utc, item, None if timestamp_in_future else age_seconds))
+    elif data_stale and has_name and freshness_hole_explained_by_session(
+        symbol, last_completed_epoch=completed_at, cutoff_epoch=timeframe_bar_open_epoch(observed_at, timeframe_value),
+        bar_seconds=step_seconds,
+    ):
+        # The market has opened again, but no bar can have closed since then.
+        out["data_stale"] = data_stale = False
     out["history_policy_ok"] = not data_stale and closure is None
     policy_relaxed = out.get("freshness_policy_relaxed") is not False
     if timestamp_in_future:
