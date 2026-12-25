@@ -13,16 +13,19 @@ from mtdata.core.report.extras import (
 def test_extract_report_pattern_rows_takes_the_rows_of_a_short_answer() -> None:
     rows = [{"name": "hammer", "direction": "bullish"}, {"name": "doji", "direction": "neutral"}]
 
-    assert extract_report_pattern_rows({"top_patterns": rows}, limit=1) == rows[:1]
+    assert extract_report_pattern_rows({"patterns": rows}, limit=1) == rows[:1]
+    assert extract_report_pattern_rows({"patterns": [], "timeframe": "H1"}) == []
 
 
 def test_compact_report_pattern_row_says_where_a_wave_ended() -> None:
     wave = {"name": "Impulse", "direction": "down", "status": "confirmed", "end_date": "2026-12-04T12:00Z", "end_price": 1.07}
 
-    assert compact_report_pattern_row({**wave, "bars_since_confirmation": 69, "distance_atr": None}) == wave
+    assert compact_report_pattern_row({**wave, "age_bars": 69, "distance_atr": None}) == wave
 
 
-@pytest.mark.parametrize("prices", [{"trigger_price": 1.07}, {"support": 1.05, "resistance": 1.09}])
+@pytest.mark.parametrize(
+    "prices", [{"trigger_price": 1.07}, {"support": 1.05, "resistance": 1.09}, {"level_price": 1.09}],
+)
 def test_compact_report_pattern_row_says_where_a_chart_pattern_breaks(prices) -> None:
     """Lines and channels, the most common shapes, had no price at all."""
     row = {"name": "Rectangle", "direction": "neutral", "status": "forming", "end_date": "2026-12-22T12:00Z", **prices}

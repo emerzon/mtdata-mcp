@@ -18,22 +18,17 @@ def _empty(value: Any) -> bool:
 
 
 def extract_report_pattern_rows(payload: Any, *, limit: int = 5) -> List[Dict[str, Any]]:
-    """Rows of a short pattern answer, of a report section or of a table."""
+    """The first rows of a pattern answer, or of the report section that holds them."""
     if not isinstance(payload, dict):
         return []
-    for key in ("patterns", "recent"):
-        rows = payload.get(key)
-        if isinstance(rows, list) and rows:
-            return [row for row in rows[: max(1, int(limit))] if isinstance(row, dict)]
-    from .utils import parse_table_tail
-
-    tail = parse_table_tail(payload, tail=max(20, int(limit)))
-    return [row for row in tail[-max(1, int(limit)) :] if isinstance(row, dict)]
+    rows = payload.get("patterns") or payload.get("recent") or []
+    return [row for row in rows[:limit] if isinstance(row, dict)]
 
 
 def compact_report_pattern_row(row: Dict[str, Any]) -> Dict[str, Any]:
     keys = (
-        "timeframe", "name", "direction", "status", "end_date", "end_price", "trigger_price", "support", "resistance",
+        "timeframe", "name", "direction", "status", "end_date", "end_price", "level_price", "trigger_price", "support",
+        "resistance",
     )
     return {key: row[key] for key in keys if not _empty(row.get(key))}
 
