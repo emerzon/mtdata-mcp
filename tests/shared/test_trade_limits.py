@@ -1,5 +1,8 @@
 """Reading the limits for orders from the environment."""
 
+import re
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -132,6 +135,20 @@ def test_the_switch_that_changed_nothing_is_gone(settings, value):
     limits = read_trade_limits()
     assert limits.rules == ["max_volume"]
     assert "MTDATA_TRADE_GUARDRAILS_ENABLED has no effect: each limit counts as soon as it is set." in limits.wrong_names[0]
+
+
+def test_the_files_to_copy_from_offer_only_settings_that_count():
+    """server.json still recommended MTDATA_TRADE_GUARDRAILS_ENABLED. The guide has to list all, because warnings name it."""
+    def names(file, pattern):
+        text = (Path(__file__).parents[2] / file).read_text(encoding="utf-8")
+        return set(re.findall(pattern.replace("NAME", r"(MTDATA_(?:TRAD|ORDER)\w*)"), text, re.M))
+
+    current = ORDER_SETTINGS - {"MTDATA_TRADE_SAFETY_MAX_VOLUME"}
+    assert names("docs/ENV_VARS.md", r"^\| `NAME`") == current
+    for file, pattern in [
+        ("server.json", '"name": "NAME"'), (".env.example", "^# NAME="), ("docs/ENV_VARS.md", "^NAME="), ("docs/SETUP.md", "^NAME="),
+    ]:
+        assert names(file, pattern) and names(file, pattern) <= current
 
 
 @pytest.mark.parametrize("name", ["max_volume", "safety_max_deviation", "max_floating_loss", "max_risk_pct_of_equity"])

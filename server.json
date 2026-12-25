@@ -57,11 +57,18 @@
           "format": "filepath"
         },
         {
-          "name": "MTDATA_TRADE_GUARDRAILS_ENABLED",
-          "description": "Enable optional pre-trade guardrails (recommended)",
+          "name": "MTDATA_TRADE_MAX_VOLUME",
+          "description": "Largest order that mtdata may send, in lots, such as 0.1 (recommended)",
           "isRequired": false,
           "isSecret": false,
-          "format": "boolean"
+          "format": "number"
+        },
+        {
+          "name": "MTDATA_TRADE_MAX_RISK_PCT_OF_EQUITY",
+          "description": "Most that all trades together may lose at their stops, in percent of the equity, such as 1.5. Every order then needs a stop loss (recommended)",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "number"
         }
       ]
     }
