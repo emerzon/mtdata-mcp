@@ -27,20 +27,21 @@ def test_a_comment_goes_out_as_it_was_written(broker, comment):
 ])
 def test_a_comment_that_does_not_fit_is_changed_and_shown(broker, comment, applied):
     """Comments of 30 or 31 characters passed the preview, and the live order ended with an unknown outcome."""
-    shown = preview(**LEVELS, comment=comment, detail="full")
+    short, shown = (preview(**LEVELS, comment=comment, detail=detail) for detail in ("compact", "full"))
     opened = place(**LEVELS, comment=comment)
     closed = close(ticket=opened["position_ticket"], comment=comment)
     assert opened["success"] is closed["success"] is True
     assert [request["comment"] for request in broker.sent] == [applied] * 2 and shown["applied_comment"] == applied
-    for answer in (shown, opened, closed):
+    for answer in (short, shown, opened, closed):  # The short preview said nothing.
         (text,) = [row["message"] for row in answer["warnings"] if row["code"] == "comment_changed"]
         assert f"'{applied}'" in text
 
 
-def test_a_changed_comment_leaves_the_other_warnings_as_they_are(broker):
+@pytest.mark.parametrize("detail", ["compact", "full"])
+def test_a_changed_comment_leaves_the_other_warnings_as_they_are(broker, detail):
     """They became texts such as "{'code': 'no_take_profit', ...}", so a program that reacts to codes missed them."""
-    plain = preview(stop_loss=1.095, detail="full")["warnings"]
-    changed = preview(stop_loss=1.095, comment="x" * 30, detail="full")["warnings"]
+    plain = preview(stop_loss=1.095, detail=detail)["warnings"]
+    changed = preview(stop_loss=1.095, comment="x" * 30, detail=detail)["warnings"]
     assert [row["code"] for row in plain] == ["no_take_profit"]
     assert changed[:-1] == plain and changed[-1]["code"] == "comment_changed"
 

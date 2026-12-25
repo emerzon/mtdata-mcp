@@ -11,7 +11,7 @@ from typing import Any, Callable, Dict, List, NamedTuple, Optional
 from ...utils.mt5 import ORDER_NOT_SENT, broker_now_epoch
 from ...utils.mt5_enums import deal_entry_action
 from ...utils.time import format_epoch_utc
-from . import validation
+from . import comments, validation
 from .gateway import (
     MT5TradingGateway,
     create_trading_gateway,
@@ -486,8 +486,8 @@ def _with_comment_and_warnings(
     warnings: List[Any] = list(plan.warnings)
     if comment is not None:
         out["requested_comment"] = comment
-        if str(comment).strip() not in ("", applied):
-            warnings.append({"code": "comment_changed", "message": f"The comment was sent as '{applied}'."})
+        if change := comments.comment_change(comment, applied):
+            warnings.append({"code": "comment_changed", "message": change})
     if sent.found_by:
         warnings.append({"code": "reply_missing", "message": (
             f"MetaTrader gave no final answer to the order. mtdata found it by {sent.found_by}."

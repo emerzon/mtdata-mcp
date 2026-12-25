@@ -192,15 +192,18 @@ def _describe(plan: OrderPlan, request: TradePlaceRequest) -> Dict[str, Any]:
     if plan.netting:
         preview.update(position_effect=plan.effect, position_volume_after=plan.volume_after() if not plan.pending else None)
     preview.update(plan.expiration_shown)
+    comment = comments._normalize_trade_comment(
+        request.comment, default="mtdata pending order" if plan.pending else "mtdata order",
+    )
+    if change := comments.comment_change(request.comment, comment):
+        plan.warn("comment_changed", change)
     preview.update(guardrails_enabled=bool(guardrails.get("enabled")), warnings=plan.warnings or None)
     if request.detail != "compact":
         preview.update(
             quote_context=shown.get("quote_context"), account_state=shown.get("account_state"),
             guardrails_preview=guardrails, min_distance_points=shown.get("min_distance_points"),
             deviation=order.get("deviation"), deviation_enforced=shown.get("deviation_enforced"), magic=order.get("magic"),
-        )
-        preview = comments._attach_comment_preview_metadata(
-            preview, request.comment, default="mtdata pending order" if plan.pending else "mtdata order",
+            applied_comment=comment,
         )
     return {name: value for name, value in preview.items() if value is not None}
 

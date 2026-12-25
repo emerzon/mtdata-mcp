@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, Optional
+from typing import Any, Optional
 
 # MetaTrader stores every character as it is, but its Python package sends nothing if a comment is longer than this. It counts
 # in UTF-16 units: most characters have one, an emoji has two (tried on a demo account in December 2026).
@@ -31,12 +31,3 @@ def comment_change(comment: Optional[str], applied: str) -> Optional[str]:
     if str(comment or "").strip() in ("", applied):
         return None
     return f"The comment goes out as '{applied}'. It can have {_MOST_UNITS} characters at most, and no line breaks."
-
-
-def _attach_comment_preview_metadata(payload: Dict[str, Any], comment: Optional[str], *, default: str) -> Dict[str, Any]:
-    """Add the comment that a live order would carry, and a warning if it is not the one that was asked for."""
-    applied = _normalize_trade_comment(comment, default=default)
-    out = {**payload, "applied_comment": applied}
-    if change := comment_change(comment, applied):
-        out["warnings"] = [*(payload.get("warnings") or ()), {"code": "comment_changed", "message": change}]
-    return out
