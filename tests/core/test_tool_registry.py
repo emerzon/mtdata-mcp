@@ -286,12 +286,8 @@ def test_tools_list_full_exposes_nested_invocation_schema_and_cli_forms():
     assert proposed["cli"]["forms"] == [
         {"kind": "option", "token": "--proposed-trade"},
         {"kind": "option", "token": "--proposed-trade-params", "role": "alias"},
-        {
-            "kind": "option",
-            "token": "--proposed_trade_params",
-            "role": "compatibility_alias",
-        },
     ]
+    assert "--proposed_trade_params" in row["cli"]["accepted_tokens"]
     proposed_schema = row["input_schema"]["$defs"]["ProposedTrade"]
     assert proposed_schema["required"] == ["symbol", "side", "volume"]
     assert proposed_schema["properties"]["side"]["enum"] == ["buy", "sell"]

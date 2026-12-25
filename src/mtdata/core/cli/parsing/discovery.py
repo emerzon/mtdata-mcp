@@ -74,38 +74,39 @@ _COMMAND_PARAM_CHOICE_OVERRIDES: Dict[tuple[str, str], list[str]] = {
     ("trade_get_pending", "side"): ["BUY", "SELL", "LONG", "SHORT"],
 }
 
-_POSITIONAL_ONLY_OPTIONAL_PARAMS: set[tuple[str, str]] = set()
-
 # Second names of options.
 _OTHER_NAMES: Dict[tuple[str, str], tuple[str, ...]] = {
-    ("confluence_levels", "pivot_timeframe"): ("--timeframe",),
-    ("forecast_optimize_hints", "timeframes"): ("--timeframe",),
-    ("temporal_analyze", "group_by"): ("--by",),
-    ("trade_history", "history_kind"): ("--kind",),
-    ("trade_history", "position_ticket"): ("--ticket",),
-    ("trade_place", "order_type"): ("--side",),
+    ("confluence_levels", "pivot_timeframe"): ("timeframe",),
+    ("forecast_optimize_hints", "timeframes"): ("timeframe",),
+    ("temporal_analyze", "group_by"): ("by",),
+    ("trade_history", "history_kind"): ("kind",),
+    ("trade_history", "position_ticket"): ("ticket",),
+    ("trade_place", "order_type"): ("side",),
     **{
-        (command, "methods"): ("--method",)
+        (command, "methods"): ("method",)
         for command in (
             "forecast_backtest_run", "forecast_optimize_hints", "forecast_tune_genetic", "forecast_tune_optuna",
         )
     },
     **{
-        (command, "window_bars"): ("--lookback",)
+        (command, "window_bars"): ("lookback",)
         for command in ("causal_discover_signals", "cointegration_test", "correlation_matrix", "cross_correlation")
     },
     **{
         (command, name): (other,)
         for command in ("screener", "forecast_list_methods", "indicators_list", "symbols_list", "tools_list")
-        for name, other in (("search", "--search-term"), ("search_term", "--search"))
+        for name, other in (("search", "search_term"), ("search_term", "search"))
     },
 }
 
 _OPTION_ALIAS_DEST_PREFIX = "_cli_option_"
 
-_COMMAND_REQUIRED_OPTIONS: set[tuple[str, str]] = {
-    ("trade_modify", "ticket"),
-}
+# On a help page, required options come first, then these, then all others as the tool declares them.
+_FIRST_ON_PAGE = (
+    "symbol", "symbols", "group", "timeframe", "timeframes", "method", "methods", "horizon", "lookback", "start", "end",
+    "as_of",
+)
+_LAST_ON_PAGE = ("detail", "params")
 
 _NAMED_ONLY_REQUIRED_PARAMS: set[tuple[str, str]] = {
     ("trade_modify", "ticket"),
@@ -377,30 +378,17 @@ def _collect_literal_choices(value: Any) -> list[str]:
     return list(dict.fromkeys(choice for member in members for choice in _collect_literal_choices(member)))
 
 
-def _dedupe_flags(*flags: str) -> tuple[str, ...]:
-    return tuple(dict.fromkeys(flag for flag in flags if flag))
+def _place_on_page(param: Dict[str, Any]) -> tuple[bool, int]:
+    name = param["name"]
+    if name in _FIRST_ON_PAGE:
+        return not param["required"], _FIRST_ON_PAGE.index(name) - len(_FIRST_ON_PAGE)
+    return not param["required"], _LAST_ON_PAGE.index(name) + 1 if name in _LAST_ON_PAGE else 0
 
 
-def _canonicalize_long_option(flag: str) -> str:
-    text = str(flag or "").strip()
-    if not text.startswith("--"):
-        return text
-    if "=" in text:
-        option, value = text.split("=", 1)
-        return f"{option.replace('_', '-')}={value}"
-    return text.replace("_", "-")
-
-
-def _split_visible_and_hidden_flags(*flags: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    visible: list[str] = []
-    hidden: list[str] = []
-    for flag in _dedupe_flags(*flags):
-        canonical = _canonicalize_long_option(flag)
-        if canonical and canonical not in visible:
-            visible.append(canonical)
-        if flag != canonical and flag not in hidden:
-            hidden.append(flag)
-    return tuple(visible), tuple(hidden)
+def _spellings(*names: str) -> tuple[str, ...]:
+    """Options work with hyphens and with underscores. Help pages show the former only."""
+    hyphened = [f"--{name.replace('_', '-')}" for name in names]
+    return tuple(dict.fromkeys((*hyphened, *(f"--{name}" for name in names))))
 
 
 def should_expose_cli_param(*, cmd_name: Optional[str], param_name: str) -> bool:
@@ -538,9 +526,9 @@ def resolve_param_kwargs(  # noqa: C901
         debug_log(f"Type resolution failed for param '{param['name']}': {exc}")
         kwargs["type"] = str
 
+    # Only what was typed reaches the tool, which knows its own defaults and may ask what was given.
+    kwargs["default"] = argparse.SUPPRESS
     if not param["required"]:
-        # Only what was typed reaches the tool, which knows its own defaults and may ask what was given.
-        kwargs["default"] = argparse.SUPPRESS
         if param["default"] not in (None, {}, []) and "default" not in kwargs["help"].lower():
             kwargs["help"] += _escape_argparse_help(f" (default: {format_cli_literal(param['default'])})")
 
@@ -599,8 +587,8 @@ def resolve_param_kwargs(  # noqa: C901
     return kwargs, is_mapping_type
 
 
-def add_dynamic_arguments(  # noqa: C901
-    parser: Any,
+def add_dynamic_arguments(
+    parser: argparse.ArgumentParser,
     param_info: Dict[str, Any],
     *,
     param_docs: Optional[Dict[str, str]] = None,
@@ -608,250 +596,79 @@ def add_dynamic_arguments(  # noqa: C901
     param_hints: Optional[Dict[str, str]] = None,
     debug: Optional[Callable[[str], None]] = None,
 ) -> None:
-    """Add CLI arguments for an introspected function schema."""
-    has_mapping_param = False
-
-    def _required_help(value: Any, fallback: str) -> str:
-        help_text = str(value or fallback).strip()
-        if "(required)" not in help_text.lower():
-            help_text = f"{help_text} (required)"
-        return help_text
-
-    for param in param_info["params"]:
-        if not should_expose_cli_param(cmd_name=cmd_name, param_name=str(param.get("name") or "")):
+    """Add the options of a command, in the order of its help page."""
+    command = str(cmd_name or "")
+    needed: list[str] = []
+    mappings: list[str] = []
+    for param in sorted(param_info["params"], key=_place_on_page):
+        name, key = param["name"], (command, param["name"])
+        if not should_expose_cli_param(cmd_name=cmd_name, param_name=name):
             continue
-        hyph = f"--{param['name'].replace('_', '-')}"
-        uscr = f"--{param['name']}"
-        option_flags, hidden_option_flags = _split_visible_and_hidden_flags(
-            hyph,
-            uscr,
-            *_OTHER_NAMES.get((str(cmd_name or ""), str(param["name"])), ()),
+        kwargs, is_mapping = resolve_param_kwargs(
+            param, param_docs, cmd_name=cmd_name, param_hints=param_hints, debug=debug,
         )
-        if (
-            str(cmd_name or "") == "wait_event"
-            and str(param["name"]) == "max_wait_seconds"
+        param["help"] = text = kwargs["help"].replace("%%", "%")
+        options = _spellings(name, *_OTHER_NAMES.get(key, ()))
+        if key == ("wait_event", "max_wait_seconds"):
+            options = options[:1]
+        required = param["required"]
+        required_text = kwargs["help"] if "(required)" in text.lower() else f"{kwargs['help']} (required)"
+        is_first_scalar = param == param_info["params"][0] and not is_mapping and kwargs.get("nargs") != "+"
+        is_bool = _unwrap_optional_type(param.get("type"))[0] is bool
+
+        if key not in _NAMED_ONLY_REQUIRED_PARAMS and (
+            key in _OPTIONAL_POSITIONAL_PARAMS or required and (name in {"symbol", "symbols"} or is_first_scalar)
         ):
-            hidden_option_flags = ()
+            several = name == "symbols" and command in MULTI_VALUE_SYMBOL_POSITIONAL_COMMANDS
+            word = "SYMBOL [SYMBOL ...]" if several and required else "SYMBOL ..." if several else name.upper()
+            needed.append(f"({word} | {options[0]} {name.upper()})" if required else f"[{word}]")
+            parser.add_argument(
+                name,
+                **{setting: kwargs[setting] for setting in ("type", "choices", "metavar") if setting in kwargs},
+                nargs="*" if several else "?",
+                default=argparse.SUPPRESS,
+                help=required_text if required else kwargs["help"],
+            )
+            kwargs["dest"] = f"{_OPTION_ALIAS_DEST_PREFIX}{name}"
+            kwargs.setdefault("metavar", name.upper())
+            if several:
+                kwargs["nargs"] = "+"
+        elif required:
+            needed.append(f"{options[0]} {name.upper()}")
+            # An object can also be put together with --set or --*-params.
+            kwargs.update(required=not is_mapping, help=required_text)
+        elif is_bool:
+            kwargs.update(nargs="?", const="true")
+        elif is_mapping:
+            kwargs.update(nargs="?", const="__PRESENT__")
+        parser.add_argument(*options, **kwargs)
 
-        kwargs, is_mapping_type = resolve_param_kwargs(
-            param,
-            param_docs,
-            cmd_name=cmd_name,
-            param_hints=param_hints,
-            debug=debug,
-        )
-        param["help"] = kwargs["help"].replace("%%", "%")
-        is_required_option = (
-            param["required"] and param != param_info["params"][0]
-        ) or (str(cmd_name or ""), str(param["name"])) in _COMMAND_REQUIRED_OPTIONS
-        if is_required_option:
-            # Required objects can also be supplied by --set or --*-params.
-            kwargs["required"] = not is_mapping_type
-            if hidden_option_flags:
-                option_flags = (*option_flags, *hidden_option_flags)
-                hidden_option_flags = ()
-            kwargs["default"] = argparse.SUPPRESS
-            kwargs["help"] = _required_help(kwargs.get("help"), str(param["name"]))
-
-        is_optional_bool = _unwrap_optional_type(param.get("type"))[0] is bool and not param.get("required", False)
-        allow_optional_positional = (
-            str(cmd_name or ""),
-            str(param["name"]),
-        ) in _OPTIONAL_POSITIONAL_PARAMS
-
-        named_only_required = (
-            (str(cmd_name or ""), str(param["name"]))
-            in _NAMED_ONLY_REQUIRED_PARAMS
-        )
-        is_first_required_scalar = (
-            param["required"]
-            and param == param_info["params"][0]
-            and not named_only_required
-            and not is_mapping_type
-            and kwargs.get("nargs") not in ("+", "*")
-        )
-        required_positional_alias = (
-            param["required"]
-            and not named_only_required
-            and (
-                str(param["name"]) in {"symbol", "symbols"}
-                or is_first_required_scalar
+        if is_bool and not required and name not in {"dry_run", "require_stop_loss"}:
+            parser.add_argument(
+                *_spellings(f"no_{name}"),
+                dest=name, action="store_const", const="false", default=argparse.SUPPRESS, help=argparse.SUPPRESS,
             )
-        )
-        if required_positional_alias:
-            if str(param["name"]) == "symbol":
-                parser.usage = "%(prog)s (SYMBOL | --symbol SYMBOL) [options]"
-            elif str(param["name"]) == "symbols":
-                parser.usage = (
-                    "%(prog)s (SYMBOL [SYMBOL ...] | --symbols SYMBOLS) [options]"
-                )
-            else:
-                token = str(param["name"]).upper()
-                parser.usage = f"%(prog)s ({token} | {hyph} {token}) [options]"
-            positional_kwargs = {
-                k: v
-                for k, v in kwargs.items()
-                if k in ("help", "type", "choices", "metavar")
-            }
-            positional_kwargs["nargs"] = (
-                "*"
-                if (
-                    str(cmd_name or "") in MULTI_VALUE_SYMBOL_POSITIONAL_COMMANDS
-                    and str(param["name"]) == "symbols"
-                )
-                else "?"
-            )
-            positional_kwargs["default"] = argparse.SUPPRESS
-            positional_kwargs["help"] = _required_help(
-                positional_kwargs.get("help"), str(param["name"])
-            )
-            parser.add_argument(param["name"], **positional_kwargs)
-            option_kwargs = dict(kwargs)
-            option_kwargs["dest"] = f"{_OPTION_ALIAS_DEST_PREFIX}{param['name']}"
-            option_kwargs.setdefault("metavar", str(param["name"]).upper())
-            option_kwargs["default"] = argparse.SUPPRESS
-            option_kwargs["required"] = False
-            if (
-                str(cmd_name or "") in MULTI_VALUE_SYMBOL_POSITIONAL_COMMANDS
-                and str(param["name"]) == "symbols"
-            ):
-                option_kwargs["nargs"] = "+"
-            if option_flags:
-                parser.add_argument(*option_flags, **option_kwargs)
-            if hidden_option_flags:
-                hidden_option_kwargs = dict(option_kwargs)
-                hidden_option_kwargs["help"] = argparse.SUPPRESS
-                parser.add_argument(*hidden_option_flags, **hidden_option_kwargs)
-        elif (
-            param["required"]
-            and param == param_info["params"][0]
-            and not named_only_required
-        ):
-            positional_kwargs = {k: v for k, v in kwargs.items() if k in ("help", "type", "choices", "metavar")}
-            if (
-                str(cmd_name or "") in MULTI_VALUE_SYMBOL_POSITIONAL_COMMANDS
-                and str(param["name"]) == "symbols"
-            ):
-                positional_kwargs["nargs"] = "+"
-            positional_kwargs["help"] = _required_help(
-                positional_kwargs.get("help"), str(param["name"])
-            )
-            parser.add_argument(param["name"], **positional_kwargs)
-        elif allow_optional_positional:
-            positional_kwargs = {k: v for k, v in kwargs.items() if k in ("help", "type", "choices", "metavar")}
-            positional_kwargs["nargs"] = (
-                "*"
-                if (
-                    str(cmd_name or "") in MULTI_VALUE_SYMBOL_POSITIONAL_COMMANDS
-                    and str(param["name"]) == "symbols"
-                )
-                else "?"
-            )
-            positional_kwargs["default"] = argparse.SUPPRESS
-            parser.add_argument(param["name"], **positional_kwargs)
-            option_kwargs = dict(kwargs)
-            option_kwargs["dest"] = f"{_OPTION_ALIAS_DEST_PREFIX}{param['name']}"
-            option_kwargs.setdefault("metavar", str(param["name"]).upper())
-            option_kwargs["default"] = argparse.SUPPRESS
-            if (
-                str(cmd_name or "") in MULTI_VALUE_SYMBOL_POSITIONAL_COMMANDS
-                and str(param["name"]) == "symbols"
-            ):
-                option_kwargs["nargs"] = "+"
-            positional_key = (str(cmd_name or ""), str(param["name"]))
-            if option_flags and positional_key not in _POSITIONAL_ONLY_OPTIONAL_PARAMS:
-                parser.add_argument(*option_flags, **option_kwargs)
-            if hidden_option_flags and positional_key not in _POSITIONAL_ONLY_OPTIONAL_PARAMS:
-                hidden_option_kwargs = dict(option_kwargs)
-                hidden_option_kwargs["help"] = argparse.SUPPRESS
-                parser.add_argument(*hidden_option_flags, **hidden_option_kwargs)
-        else:
-            if is_optional_bool:
-                local_kwargs = dict(kwargs)
-                local_kwargs["nargs"] = "?"
-                local_kwargs["const"] = "true"
-                if option_flags:
-                    parser.add_argument(*option_flags, **local_kwargs)
-                if hidden_option_flags:
-                    hidden_kwargs = dict(local_kwargs)
-                    hidden_kwargs["help"] = argparse.SUPPRESS
-                    parser.add_argument(*hidden_option_flags, **hidden_kwargs)
-                if param["name"] not in {"dry_run", "require_stop_loss"}:
-                    no_flags, no_hidden_flags = _split_visible_and_hidden_flags(
-                        f"--no-{param['name'].replace('_', '-')}",
-                        f"--no_{param['name']}",
-                    )
-                    no_default = kwargs.get("default", argparse.SUPPRESS)
-                    if no_flags:
-                        parser.add_argument(
-                            *no_flags,
-                            dest=param["name"],
-                            action="store_const",
-                            const="false",
-                            default=no_default,
-                            help=argparse.SUPPRESS,
-                        )
-                    if no_hidden_flags:
-                        hidden_no_kwargs = {
-                            "dest": param["name"],
-                            "action": "store_const",
-                            "const": "false",
-                            "default": no_default,
-                            "help": argparse.SUPPRESS,
-                        }
-                        parser.add_argument(*no_hidden_flags, **hidden_no_kwargs)
-            elif is_mapping_type:
-                local_kwargs = dict(kwargs)
-                if not is_required_option:
-                    local_kwargs["nargs"] = "?"
-                    local_kwargs["const"] = "__PRESENT__"
-                if option_flags:
-                    parser.add_argument(*option_flags, **local_kwargs)
-                if hidden_option_flags:
-                    hidden_kwargs = dict(local_kwargs)
-                    hidden_kwargs["help"] = argparse.SUPPRESS
-                    parser.add_argument(*hidden_option_flags, **hidden_kwargs)
-            else:
-                if option_flags:
-                    parser.add_argument(*option_flags, **kwargs)
-                if hidden_option_flags:
-                    hidden_kwargs = dict(kwargs)
-                    hidden_kwargs["help"] = argparse.SUPPRESS
-                    hidden_kwargs["required"] = False
-                    parser.add_argument(*hidden_option_flags, **hidden_kwargs)
-        if str(param["name"]) == "minutes_back" and str(cmd_name or "").startswith("trade_"):
+        if name == "minutes_back" and command.startswith("trade_"):
             parser.add_argument(
                 "--days",
-                dest="minutes_back",
-                type=_minutes_of_days,
-                default=argparse.SUPPRESS,
-                metavar="DAYS",
+                dest=name, type=_minutes_of_days, default=argparse.SUPPRESS, metavar="DAYS",
                 help="The same as --minutes-back, in days.",
             )
-
-        if is_mapping_type:
-            has_mapping_param = True
-            if param["name"] == "params":
-                continue
-            params_flags = _dedupe_flags(
-                f"--{param['name'].replace('_', '-')}-params",
-                f"--{param['name']}_params",
-            )
-            parser.add_argument(
-                *params_flags,
-                dest=f"{param['name']}_params",
-                type=str,
-                default=None,
-                help=f"Extra params for {param['name']} (key=value[,key=value])",
-            )
-    if has_mapping_param:
+        if is_mapping:
+            mappings.append(options[0])
+            if name != "params":
+                parser.add_argument(
+                    *_spellings(f"{name}_params"),
+                    dest=f"{name}_params", type=str, default=None,
+                    help=f"Extra params for {name} (key=value[,key=value])",
+                )
+    if mappings:
         parser.add_argument(
             "--set",
-            dest="set_overrides",
-            action="append",
-            default=None,
-            metavar="PARAM.KEY=VALUE",
+            dest="set_overrides", action="append", default=None, metavar="PARAM.KEY=VALUE",
             help=(
-                "Override nested mapping params, e.g. --set denoise.params.lookback=50."
+                f"Change one setting of {' or '.join(mappings)}"
+                f"{', such as --denoise ema --set denoise.params.span=10' if '--denoise' in mappings else ''}."
             ),
         )
+    parser.usage = " ".join(("%(prog)s", *needed, "[options]"))

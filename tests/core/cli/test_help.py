@@ -7,7 +7,7 @@ import re
 import pytest
 
 from mtdata.core.cli import main
-from mtdata.core.cli.catalog import format_root_help
+from mtdata.core.cli.catalog import format_root_help, known_command_names
 from tests.core.cli._program import run
 
 
@@ -40,6 +40,31 @@ def test_help_alone_gives_the_short_overview(ask, words) -> None:
 @pytest.mark.parametrize("words", ["pivot_compute_points --help", "pivot_compute_points --help EURUSD", "pivot_compute_points EURUSD -h"])
 def test_help_after_a_command_gives_its_page(ask, words) -> None:
     assert ask(words).startswith("usage: mtdata-cli pivot_compute_points (SYMBOL | --symbol SYMBOL) [options]")
+
+
+@pytest.mark.parametrize("command", known_command_names())
+def test_every_page_has_a_short_usage_line_and_one_spelling_of_each_option(command) -> None:
+    page = _outside(f"{command} --help")
+
+    usage = page.partition("\n\n")[0]
+    assert usage.startswith(f"usage: mtdata-cli {command} ") and usage.endswith("[options]")
+    assert "\n" not in usage
+    assert re.findall(r"--[a-z-]+_[a-z_]+", page) == []
+
+
+@pytest.mark.parametrize(("command", "usage", "first"), [
+    ("forecast_backtest_run", "(SYMBOL | --symbol SYMBOL)", ["symbol", "timeframe", "methods", "horizon", "lookback"]),
+    ("market_scan", "[SYMBOL ...]", ["symbols", "group", "timeframe", "lookback"]),
+    ("trade_place", "(SYMBOL | --symbol SYMBOL) --volume VOLUME --order-type ORDER_TYPE", ["symbol", "volume", "order-type"]),
+    ("trade_modify", "--ticket TICKET", ["ticket"]),
+])
+def test_a_page_starts_with_what_matters_and_ends_with_what_all_commands_have(command, usage, first) -> None:
+    page = _outside(f"{command} --help")
+
+    options = re.findall(r"^  --([a-z-]+)", page, re.MULTILINE)
+    assert page.startswith(f"usage: mtdata-cli {command} {usage} [options]\n")
+    assert options[:len(first)] == first
+    assert options[-3:] == ["json", "output-fields", "precision"]
 
 
 def test_the_shell_has_a_page_like_a_command() -> None:

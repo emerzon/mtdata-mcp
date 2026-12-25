@@ -50,6 +50,7 @@ def _isolate_env(monkeypatch):
 
 # We import lazily inside tests where heavy server machinery is needed,
 # but the pure-logic helpers can be imported directly.
+from mtdata.core.cli.help import HelpFormatter
 from mtdata.core.cli.parsing.discovery import (
     add_dynamic_arguments,
     apply_schema_overrides,
@@ -515,7 +516,7 @@ class TestAddDynamicArguments:
         assert "[bool]" not in help_text
 
     def test_data_fetch_candle_bool_help_mentions_defaults(self):
-        parser = argparse.ArgumentParser()
+        parser = argparse.ArgumentParser(formatter_class=HelpFormatter)
         func_info = {
             "params": [
                 {
@@ -541,8 +542,8 @@ class TestAddDynamicArguments:
         assert "--allow-stale [{true,false}]" in help_text
         assert "later bars are missing" in " ".join(help_text.split())
 
-    def test_include_incomplete_bool_param_uses_canonical_hyphen_flag(self):
-        parser = argparse.ArgumentParser()
+    def test_help_shows_one_spelling_of_an_option_and_the_parser_takes_all(self):
+        parser = argparse.ArgumentParser(formatter_class=HelpFormatter)
         func_info = {
             "params": [
                 {
@@ -554,28 +555,11 @@ class TestAddDynamicArguments:
             ]
         }
         add_dynamic_arguments(parser, func_info, cmd_name="data_fetch_candles")
+        help_text = _strip_ansi(parser.format_help())
 
-        canonical_action = next(
-            action
-            for action in parser._actions
-            if action.dest == "include_incomplete" and action.help != argparse.SUPPRESS
-        )
-        hidden_alias_action = next(
-            action
-            for action in parser._actions
-            if action.dest == "include_incomplete"
-            and action.help == argparse.SUPPRESS
-            and "--include_incomplete" in action.option_strings
-        )
-
-        assert canonical_action.option_strings == ["--include-incomplete"]
-        assert "--include_incomplete" in hidden_alias_action.option_strings
-        assert not any(
-            action.help != argparse.SUPPRESS
-            and action.dest == "include_incomplete"
-            and "--no-include-incomplete" in action.option_strings
-            for action in parser._actions
-        )
+        assert "  --include-incomplete [{true,false}]" in help_text
+        assert "--include_incomplete" not in help_text
+        assert "--no-include-incomplete" not in help_text
         assert parser.parse_args(["--include_incomplete"]).include_incomplete == "true"
         assert (
             parser.parse_args(["--no_include_incomplete"]).include_incomplete == "false"
@@ -631,7 +615,7 @@ class TestAddDynamicArguments:
 
         help_text = _strip_ansi(parser.format_help())
 
-        assert "[symbols ...]" in help_text
+        assert "[SYMBOL ...] [options]" in help_text
         assert "--symbols SYMBOLS" in help_text
         assert parser.parse_args(["EURUSD", "GBPUSD"]).symbols == ["EURUSD", "GBPUSD"]
         assert (
@@ -1725,7 +1709,8 @@ class TestResolveParamKwargs:
     def test_no_default_for_required(self):
         param = {"name": "sym", "type": str, "required": True, "default": None}
         kwargs, _ = _resolve_param_kwargs(param, None)
-        assert "default" not in kwargs
+        assert kwargs["default"] is argparse.SUPPRESS
+        assert "default" not in kwargs["help"]
 
     def test_list_of_literals(self):
         param = {

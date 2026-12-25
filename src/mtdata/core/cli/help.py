@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import argparse
+from copy import copy
 from difflib import get_close_matches
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -89,6 +91,15 @@ EXAMPLES: Dict[str, Tuple[str, ...]] = {
         "--max-wait-seconds 30 --watch-for type=price_touch_level,symbol=EURUSD,level=1.16",
     ),
 }
+
+
+class HelpFormatter(argparse.RawDescriptionHelpFormatter):
+    """Leaves out the spellings of options with underscores."""
+
+    def _format_action_invocation(self, action: argparse.Action) -> str:
+        shown = copy(action)
+        shown.option_strings = [option for option in action.option_strings if "_" not in option]
+        return super()._format_action_invocation(shown)
 
 
 def example_lines(program: str, command: str, params: Sequence[Mapping[str, Any]]) -> List[str]:

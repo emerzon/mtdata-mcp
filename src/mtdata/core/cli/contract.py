@@ -164,6 +164,7 @@ def _parser_contract(  # noqa: C901
                 else option_strings[0]
             )
             for token in option_strings:
+                is_shown = is_public and "_" not in token
                 if token.startswith("--no-") or token.startswith("--no_"):
                     role = "negated_option"
                 elif token == expected:
@@ -176,14 +177,14 @@ def _parser_contract(  # noqa: C901
                     "kind": "option",
                     "token": token,
                     "role": role,
-                    "visibility": "public" if is_public else "hidden",
+                    "visibility": "public" if is_shown else "hidden",
                 }
                 if in_days:
                     form["value_transform"] = "days_to_minutes"
                 forms.append(form)
                 if token not in accepted_tokens:
                     accepted_tokens.append(token)
-                if is_public and token not in public_tokens:
+                if is_shown and token not in public_tokens:
                     public_tokens.append(token)
         else:
             metavar = action.metavar or destination.upper()

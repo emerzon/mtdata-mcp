@@ -62,6 +62,7 @@ from .formatting import (
 )
 from .help import (
     EXAMPLES,
+    HelpFormatter,
     example_lines,
     find_commands,
     first_line,
@@ -431,15 +432,17 @@ def _add_tool_command_arguments(
 ) -> None:
     """Add the exact command-specific and universal CLI argument contract."""
     cli_discovery.refuse_repeated_options(parser)
-    add_global_args_to_parser(
-        parser, exclude_params=[param["name"] for param in func_info["params"]], suppress_defaults=True
-    )
     cli_discovery.add_dynamic_arguments(
         parser,
         func_info,
         param_docs=param_docs,
         cmd_name=cmd_name,
         debug=_debug,
+    )
+    add_global_args_to_parser(
+        parser.add_argument_group("output options, the same for all commands"),
+        exclude_params=[param["name"] for param in func_info["params"]],
+        suppress_defaults=True,
     )
 
 
@@ -526,7 +529,7 @@ def _command_parser(program: str, command: str, tool: ToolInfo) -> tuple[_CLIArg
     parser = _CLIArgumentParser(
         prog=f"{program} {command}",
         description=summary,
-        formatter_class=argparse.RawDescriptionHelpFormatter,
+        formatter_class=HelpFormatter,
         allow_abbrev=False,
         suggest_on_error=True,
         color=_argparse_color_enabled(),
