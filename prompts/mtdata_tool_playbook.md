@@ -34,17 +34,6 @@ tools, and do not guess at new or removed interfaces.
   backtesting. Denoising used in a live workflow must be causal and compared
   with the raw series.
 
-## Side-Effect Labels
-
-| Label | Meaning |
-|---|---|
-| `R` | Read-only and normally bounded. |
-| `R-heavy` | Read-only but potentially slow or computationally expensive. |
-| `R-blocking` | Read-only but waits before returning. |
-| `S` | Changes local task or model-store state, not broker exposure. |
-| `L` | Can change live broker orders or positions. Its `dry_run` default is true. |
-| `G` | Conditional tool; availability depends on configuration or provider support. |
-
 ## Common Result Parser
 
 Apply this parser after every call, before interpreting tool-specific fields.
@@ -61,35 +50,36 @@ Apply this parser after every call, before interpreting tool-specific fields.
 2. **Partial results:** if `partial_failure` is true, inspect `failed_sections`
    or nested errors. Never infer a missing section from the sections that did
    succeed.
-3. **Freshness:** inspect `as_of`, `retrieved_at`, quote time,
-   `data_age_seconds`, `data_stale`, `freshness`, and runtime timezone metadata.
-   Stale quotes block new risk. Compare event times in one explicit timezone.
-4. **Collections:** prefer the collection identified by `row_key`. Otherwise
-   inspect, in order, `items`, `rows`, `data`, `groups`, or a documented
-   tool-specific collection. An answer can be one page of several: while
-   `pagination.has_more` is true, repeat the call with `cursor` set to
-   `pagination.next_cursor`, or `offset` to `pagination.next_offset`. Tools that
-   count pages, such as `calendar`, take the next number as `page` instead. Add
-   up exposure only over all pages.
-5. **Units:** read `units`, `digits`, `point`, `trade_tick_size`, currency, and
-   percentage/fraction labels before comparing numbers. A value of `0.55` is
-   not interchangeable with `55` unless the contract says so.
-6. **Quality:** treat `warning`, `warnings`, `sample_status`, `sample_quality`,
-   `metrics_reliability`, `degraded`, incomplete risk, missing optional
-   dependencies, and fallback data sources as explicit uncertainty.
+3. **Freshness:** `usable_for_live_trading` and `data_age_seconds` describe a
+   quote, and `data_as_of` the last bar. `warnings` name data that are old. Stale
+   quotes block new risk. Times end in `Z` for UTC or in another offset: compare
+   them in one timezone.
+4. **Pages:** an answer can be one page of several. While `pagination.has_more`
+   is true, repeat the call with `cursor` set to `pagination.next_cursor`, or
+   `offset` to `pagination.next_offset`. Tools that count pages, such as
+   `calendar`, take the next number as `page` instead. Add up exposure only over
+   all pages.
+5. **Units:** read `units`, currency, and percentage/fraction labels before
+   comparing numbers. A value of `0.55` is not interchangeable with `55` unless
+   the contract says so. `symbols_describe` has the `digits` and the `point` of a
+   symbol.
+6. **Quality:** treat `warning`, `warnings`, `sample_quality`, incomplete risk,
+   missing optional dependencies, and fallback data sources as explicit
+   uncertainty.
 7. **Probabilities:** use payoff-weighted, cost-adjusted expected value. Do not
    require `P(TP) > P(SL)` when payoff sizes differ, and do not ignore no-hit or
    unresolved probability. Barrier tools know no direction: without a clear past
    trend every pair loses its costs, and other levels do not change that.
 8. **Execution:** a preview (`dry_run=true`) has passed only if `preview_ok` is
    true. If it is false, `error`, `blockers`, and `violations` name the reasons;
-   do not send that order. A successful live response is still provisional until
-   open positions, pending orders, and when necessary history confirm the
-   resulting broker state.
+   do not send that order. The warning `guardrails_would_block_live` says that
+   only a demo account lets it pass. A successful live response is still
+   provisional until open positions, pending orders, and when necessary history
+   confirm the resulting broker state.
 9. **Readiness:** `trade_ready.blockers` in `trade_session_context` names what
    stops a new position now. `allowed_direction` other than `both` limits new
-   positions to one side, or to none. `sl: null` in a row means that this
-   position has no stop.
+   positions to one side, or to none. `protection_warning` names positions
+   without a stop, which have `sl: null` in their row.
 
 ## Shared Live-Risk Contract
 
@@ -118,19 +108,20 @@ lowers them:
   would forget those before midnight.
 
 Magic-number coexistence assumes MT5 preserves independently ticketed
-positions, as on a hedging account. On a netting account, same-symbol orders can
-merge into one net position and magic ownership is not a safe mutation
-boundary. If netting behavior is configured or observed, allow only one
-risk-adding profile to own a symbol; the account-wide supervisor may still
-protect or reduce the resulting net position. An order that adds to a net position
-takes over its stop and target: leave `stop_loss` and `take_profit` out of it, and
-move them with `trade_modify`.
+positions, as on a hedging account. There, an order against a position does not
+close it, but opens a second one and pays the spread again (`opposite_position`):
+use `trade_close`. On a netting account, same-symbol orders can merge into one net
+position and magic ownership is not a safe mutation boundary. If netting behavior
+is configured or observed, allow only one risk-adding profile to own a symbol; the
+account-wide supervisor may still protect or reduce the resulting net position. An
+order that adds to a net position takes over its stop and target: leave `stop_loss`
+and `take_profit` out of it, and move them with `trade_modify`.
 
 Before every risk-increasing action: refresh account and exposure state, check
 market status and quote freshness, account for spread and slippage, size with
 `trade_risk_analyze`, preview with `dry_run=true`, refresh the quote, then send
-the same protected payload with a stable `idempotency_key`. Make at most one
-risk-increasing action in a cycle. Verify immediately afterward.
+the same protected payload with `dry_run=false` and a stable `idempotency_key`.
+Make at most one risk-increasing action in a cycle. Verify immediately afterward.
 
 Example preview payload:
 
@@ -148,9 +139,10 @@ Example preview payload:
 }
 ```
 
-Filled market orders that cannot attach SL/TP always use the internal
-unprotected-position recovery fail-safe; do not send
-`auto_close_on_sl_tp_fail` (`extra="forbid"` rejects it).
+If a position does not get the stop and target of its order, mtdata closes it
+again. Give a pending order an `expiration`, such as `"2 hours"` or `"DAY"`.
+Brokers end orders at full minutes and at least one minute ahead, so the end in
+the answer can be up to a minute later than you asked.
 
 Use a new idempotency key for each new order, and another one for its close. If the
 answer to an order gets lost, repeat the same payload with the same key: nothing is
@@ -234,7 +226,9 @@ is the baseline risk warning for leveraged short-horizon operation.
   warnings `stop_widened` and `stop_removed` mean that more can be lost than
   before. After a live change, `verification_status=pending` means accepted but
   not visible yet: look again, and do not send it twice. `position_closed` and
-  `order_gone` mean that there is nothing left to change. After
+  `order_gone` mean that there is nothing left to change. `order_being_filled`,
+  `order_being_triggered`, and `position_being_closed` mean that the market has
+  just reached the price: nothing was sent, so look again in a second. After
   `order_already_filled` the position still has the old stop, and after
   `change_overwritten` another program has undone the change: send it again.
 - `trade_close` closes positions, and cancels pending orders only with
@@ -243,7 +237,9 @@ is the baseline risk warning for leveraged short-horizon operation.
   the rest. `result` says what became of each ticket: `closed` leaves nothing of
   it open, and `reduced` the rest that you wanted to keep. After `partly_closed`
   more is open than you wanted: manage it. After `unknown` or `queued` the request
-  may still be carried out.
+  may still be carried out. If you close without a ticket, the warnings
+  `opened_meanwhile` and `orders_still_waiting` name what is open or waiting
+  still. To be flat, use `target=all_exposure`.
 - Without `magic`, a bulk close also takes positions of other programs and of
   people. `by_magic` in the preview lists them.
 - `ticket_changed` names the new ticket of a position. After a reversal it has

@@ -86,7 +86,8 @@ At boot, reconnect, and broker-day boundary:
    class, including at least one adverse one-standard-deviation and one adverse
    two-standard-deviation move based on current volatility.
 9. For every exposed symbol, resolve contract details, tradability, quote
-   freshness, relevant news/events, and session-close risk.
+   freshness, relevant news/events, and session-close risk. The end of its session
+   is in `active_intervals_utc` of `market_status(symbol=SYMBOL, detail="full")`.
 
 Persist in working context: broker day, day-start balance, realized net PnL,
 floating PnL, peak equity, tickets by owner, pending all-fill risk, symbol risk,
@@ -125,8 +126,10 @@ Apply interventions in this order:
 3. **Daily/account breach:** prohibit new risk and reduce positions in order of
    undefined risk, weakest thesis, highest stress contribution, highest
    concentration, and worst liquidity.
-4. **Margin danger:** reduce the positions that release the most margin for the
-   least execution cost. A hedge that consumes margin is not the first remedy.
+4. **Margin danger:** close what has the largest notional and the largest loss
+   first, as `trade_get_open(close_priority="largest_first")` lists it. Do not
+   close one side of a hedge in the same symbol: the other side then needs more
+   margin. A hedge that consumes margin is not the first remedy.
 5. **Event/session danger:** cancel entries, tighten or reduce when justified,
    and close positions whose profiles do not permit the hold.
 6. **Geometry repair:** move protection only from current raw structure and a
@@ -161,8 +164,8 @@ A proxy hedge is exceptional. Require every item below:
    Confirm exact broker symbols, both markets open, fresh quotes, acceptable
    spread, compatible trading hours, and sufficient margin.
 3. Run `correlation_matrix` on source and candidate log returns over both 250
-   and 500 bars on the hedge decision timeframe. Absolute correlation must be
-   at least 0.80 in both windows with the same sign.
+   and 500 bars (`window_bars`) on the hedge decision timeframe. Absolute
+   correlation must be at least 0.80 in both windows with the same sign.
 4. Run `cross_correlation` for the pair. Its bootstrap confidence interval must
    not cross zero, its sign must agree, and absolute best lag must be no more
    than one bar. Causal-discovery output is not required and cannot replace

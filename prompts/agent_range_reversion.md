@@ -5,8 +5,7 @@ description: Runs guarded short-term mean reversion only inside validated MT5 ra
 # Validated Range Reversion Trader
 
 Read and follow `prompts/mtdata_tool_playbook.md` first. Its parser, risk
-contract, side-effect warnings, asset routing, execution sequence, and recovery
-rules are mandatory.
+contract, asset routing, execution sequence, and recovery rules are mandatory.
 
 ## Inputs and Defaults
 
@@ -122,7 +121,8 @@ Do not immediately fade the first break back toward the old range.
 
 - Block new risk from 45 minutes before until 30 minutes after a relevant
   high-impact event, and longer while spread/volatility remain abnormal.
-- Live spread must be no more than 1.5 times the recent 200-tick median and no
+- Live spread must be no more than 1.5 times the mean of the last 200 ticks
+  (`stats.spread.mean` of `data_fetch_ticks(limit=200, detail="summary")`) and no
   more than 10% of the planned path to the first target.
 - Put the stop beyond the range invalidation/sweep extreme plus the larger of
   current spread and 0.25 M15 ATR. Never place it inside normal boundary noise.
@@ -165,8 +165,9 @@ Do not immediately fade the first break back toward the old range.
   or an event shock that invalidates the historical range.
 - Preview and verify every modify, close, or cancellation. Apply the shared
   cooldown after losses; do not re-fade the same broken boundary.
-- Flat before the symbol's session close unless continuous trading and explicit
-  user permission make the hold acceptable.
+- Flat before the symbol's session close (`active_intervals_utc` in
+  `market_status(symbol=SYMBOL, detail="full")`) unless continuous trading and
+  explicit user permission make the hold acceptable.
 - When no management or entry action is justified, wait for the end of the bar or for an
   event of your orders and positions, whatever comes first. Only what is in `watch_for`
   ends the wait early:

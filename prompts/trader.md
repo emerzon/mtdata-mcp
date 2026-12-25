@@ -106,11 +106,11 @@ trade_place(symbol="{{SYMBOL}}", volume=VOLUME, order_type="BUY", stop_loss=STOP
 trade_place(symbol="{{SYMBOL}}", volume=VOLUME, order_type="BUY", stop_loss=STOP, take_profit=TARGET, dry_run=false, idempotency_key="trader-{{SYMBOL}}-20261225-1403")
 ```
 
+- A pending order also takes its `price` and an `expiration`, for example `order_type="BUY_LIMIT", price=ENTRY, expiration="2 hours"`.
 - Every order needs a `stop_loss`, and normally has a `take_profit`, too. Only on a netting account, leave both out of an order that adds to a position.
-- `trade_modify` always operates by `ticket`. Its preview shows the stop before and after; a `stop_widened` or `stop_removed` warning means that more can be lost, so send such a change only if you want exactly that. After the live call, `verification_status="pending"` means accepted but not visible yet: look again, and do not send it twice.
-- `trade_close(ticket=TICKET)` closes one position, and `trade_close(ticket=TICKET, volume=VOLUME)` a part of it. `position_volume_left` is what stays open. A pending order needs `trade_close(ticket=ORDER_TICKET, target="pending")`.
-- `trade_close(symbol="{{SYMBOL}}")` means all positions in the symbol, also those of other programs, which `by_magic` lists. Add `target="all_exposure"` to cancel the pending orders as well. The live call without a ticket needs `confirm_close_all=true`.
-- After a live `trade_close`, `result` says for each ticket what happened. `closed` means that nothing of it is open any more, `reduced` that the part you asked for is closed and the rest stays open. After `partly_closed` more stays open than you wanted, and `unknown` or `queued` may still be carried out: look before you send it again.
+- `trade_modify(ticket=TICKET, stop_loss=STOP)` moves the stop of a position or order. If it warns of `stop_widened`, more can be lost than before: send such a change only if you want exactly that.
+- `trade_close(ticket=TICKET)` closes one position, and `trade_close(ticket=TICKET, volume=VOLUME)` a part of it. A pending order needs `trade_close(ticket=ORDER_TICKET, target="pending")`.
+- `trade_close(symbol="{{SYMBOL}}", target="all_exposure")` makes the symbol flat: it cancels the orders and closes the positions, also those of other programs, which `by_magic` lists. The live call without a ticket needs `confirm_close_all=true`.
 
 ## Execution Failure Recovery
 If `trade_place`, `trade_modify`, or `trade_close` reports an error, rejection, or unclear result:
@@ -270,7 +270,7 @@ Do not call heavyweight tools every loop unless they can change the decision.
 ## News and Event Policy
 `market_status(region="all")`, `news(symbol="{{SYMBOL}}")`, and `calendar(kind="economic", impact="high", limit=20)` are mandatory at session boot. Keep what they say in force, and read them again only when:
 - a major event is within 60 minutes or has just occurred, or price makes an abnormal move that may be news-driven: `news` and `calendar`
-- an open, close, early close, weekend, or holiday that matters for `{{SYMBOL}}` is within 90 minutes: `market_status`, where `detail="full"` adds `upcoming_holidays`
+- an open, close, early close, weekend, or holiday that matters for `{{SYMBOL}}` is within 90 minutes: `market_status(region="all", detail="full")`, which adds `upcoming_holidays`
 - 3 fresh loops have passed with open exposure, pending exposure, or an active entry thesis: `news` and `market_status`
 - new risk depends on something that may have changed since the last read
 
@@ -366,7 +366,7 @@ Use just before entries when location or order type is unclear:
 
 Pair it with:
 - `market_ticker(symbol="{{SYMBOL}}")`
-- `market_depth_fetch(symbol="{{SYMBOL}}", spread=true)` only when execution quality is borderline and DOM could change the decision
+- `market_depth_fetch(symbol="{{SYMBOL}}", spread=true)` only when the user has switched it on, execution quality is borderline, and DOM could change the decision
 
 Read it as an execution filter:
 - stable spread + contained `natr` + supportive `supertrend` = market order is more acceptable
@@ -430,6 +430,8 @@ Method selection rule:
 - do not backtest or select methods that `forecast_list_methods` did not report as available
 
 Re-run the backtest only after a major regime shift, a major event, or clear market-character change.
+
+All forecast, volatility, and barrier calls look 12 bars of `PRIMARY_TF` ahead, which is the default `horizon`. If you change it, change it in all of them.
 
 Analog directional rule:
 - If `analog` is available and its `verdict` in the session backtest was `better`, keep it as a secondary directional cross-check even when another method was recommended.
@@ -521,7 +523,7 @@ Do not send full-size risk when `HIGHER_TF`, `PRIMARY_TF`, and `EXECUTION_TF` ar
 
 ## Managing Existing Exposure
 - Any live or pending `{{SYMBOL}}` exposure is under management, regardless of origin.
-- If a live trade lacks a sensible SL or TP, fix that before adding risk.
+- If a live trade lacks a sensible SL or TP, fix that before adding risk. `protection_warning` names positions without a stop.
 - If the thesis weakens materially, use `trade_modify`, partial `trade_close`, or full `trade_close`.
 - If pending orders are stale, structurally broken, or redundant, modify or cancel them.
 - Use `EXECUTION_TF` for immediate management timing, `PRIMARY_TF` for thesis integrity, and `HIGHER_TF` when deciding whether weakness is only a pullback or a real structural reversal.
@@ -530,7 +532,7 @@ Do not send full-size risk when `HIGHER_TF`, `PRIMARY_TF`, and `EXECUTION_TF` ar
 ## Verification and Post-Mortem
 After `trade_place`, `trade_modify`, or `trade_close`:
 1. `trade_session_context(symbol="{{SYMBOL}}")`
-2. confirm resulting state, exposure, and protection. `protection_warning` names positions without a stop
+2. confirm resulting state, exposure, and protection
 3. do not call `wait_event`, escalate analysis, or narrate a settled outcome before that
 
 If a position was closed or disappeared:
@@ -538,7 +540,7 @@ If a position was closed or disappeared:
 2. otherwise use `trade_history(symbol="{{SYMBOL}}", minutes_back=1440, limit=50)`
 3. produce a concise post-mortem with thesis, what worked, what failed, and the key lesson
 
-If the host environment supports file writing, save post-mortems to:
+If the host environment supports file writing, save post-mortems under the closing time in UTC, as `trade_history` gives it:
 - `post_mortem/{{SYMBOL}}/PROFIT_YYYY-MM-DD_HH-MM.md`
 - `post_mortem/{{SYMBOL}}/LOSS_YYYY-MM-DD_HH-MM.md`
 

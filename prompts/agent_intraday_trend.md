@@ -5,8 +5,8 @@ description: Runs guarded breakout-retest and trend-pullback trading for one MT5
 # Intraday Trend Trader
 
 Read and follow `prompts/mtdata_tool_playbook.md` before starting. Its parser,
-risk contract, tool caveats, asset routing, execution sequence, and recovery
-rules are mandatory.
+risk contract, asset routing, execution sequence, and recovery rules are
+mandatory.
 
 ## Inputs and Defaults
 
@@ -138,8 +138,9 @@ rolling validation. Neither can create a setup.
 
 - Block new risk from 60 minutes before until 30 minutes after a relevant
   high-impact event. Do not hold an equity position through scheduled earnings.
-- Live spread must be no more than 1.5 times its recent baseline, no more than
-  10% of gross target distance, and no more than 15% of stop distance.
+- Live spread must be no more than 1.5 times the mean of the last 200 ticks
+  (`stats.spread.mean` of `data_fetch_ticks(limit=200, detail="summary")`), no
+  more than 10% of gross target distance, and no more than 15% of stop distance.
 - Place stops beyond the structural invalidation envelope plus the larger of
   current spread and 0.25 M15 ATR. Broker constraints can change distance, not
   allowed risk percent.
@@ -183,7 +184,8 @@ rolling validation. Neither can create a setup.
   uneconomic.
 - A trade that makes no meaningful progress within 6 completed M15 bars must be
   closed or explicitly revalidated; it cannot silently become a swing.
-- Flat the profile before the broker session close unless the symbol is truly
+- Flat the profile before the broker session close (`active_intervals_utc` in
+  `market_status(symbol=SYMBOL, detail="full")`) unless the symbol is truly
   continuous, the user explicitly permits the hold, and event/gap risk passes.
 - Preview and verify every modify or close. Apply the shared loss cooldown.
 
