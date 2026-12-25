@@ -58,6 +58,17 @@ def test_a_change_that_the_limits_refuse_does_not_count_as_sent(broker, limits, 
     assert not broker.sent
 
 
+@pytest.mark.parametrize("waiting", [False, True])
+def test_a_wider_stop_counts_once_against_the_limits(broker, limits, waiting):
+    """What is changed is among the open positions and orders as well. With its old stop on top, it would be too much."""
+    ticket = place(order_type="BUY_LIMIT", price=1.1, stop_loss=1.095)["order"] if waiting else broker.open(BUY, 0.1, sl=1.095)
+    broker.quote(1.1001, 1.1002)
+    limits(MAX_RISK_PCT_OF_EQUITY="0.9")
+    assert modify(ticket, stop_loss=1.092)["success"] is True
+    answer = modify(ticket, stop_loss=1.09)
+    assert (answer["success"], answer["guardrail_rule"]) == (False, "wallet_risk")
+
+
 @pytest.mark.parametrize("order", ORDERS)
 def test_an_order_within_the_limits_goes_out(broker, limits, order):
     limits(MAX_VOLUME="0.1", MAX_RISK_PCT_OF_EQUITY="1.0", MAX_TOTAL_EXPOSURE_LOTS="0.1", SAFETY_REQUIRE_STOP_LOSS="true")

@@ -4,6 +4,7 @@ import itertools
 
 import pytest
 
+from mtdata.core.trading.use_cases.close import close_fill
 from tests.core._terminal import text_answer
 from tests.trading._broker import BUY, SELL, Broker, close, codes, modify, place
 
@@ -254,6 +255,16 @@ def test_an_unknown_symbol_is_not_an_empty_account(broker):
         assert (answer["success"], answer["error_code"]) == (False, "symbol_not_found")
     for answer in both(broker, symbol="EURUSD"):
         assert (answer["success"], answer["message"]) == (True, "No open position matches.")
+
+
+@pytest.mark.parametrize("change", [{"side": "SELL"}, {"magic": 7}, {"symbol": "GBPUSD"}])
+def test_the_automatic_close_never_reaches_a_position_that_it_does_not_mean(broker, change):
+    """trade_place closes a position that did not get its stop. By then another one could have its number."""
+    ticket = broker.open(BUY, 0.1)
+    answer = close_fill(**{
+        "ticket": ticket, "volume": 0.1, "symbol": "EURUSD", "side": "BUY", "magic": 234000, "comment": "", **change,
+    })
+    assert (answer["success"], answer["error_code"], broker.sent) == (False, "ticket_not_in_scope", [])
 
 
 def test_a_waiting_order_of_another_symbol_is_not_cancelled(broker):

@@ -48,6 +48,13 @@ def test_the_repeated_answer_says_what_the_first_order_did(broker):
     assert "guardrails_not_configured" in codes(first) and "warnings" not in again
 
 
+def test_the_repeated_answer_says_what_the_first_close_did(broker):
+    held = broker.open(BUY, 0.5)
+    for _ in range(2):
+        answer = close(ticket=held, volume=0.2, idempotency_key="k")
+    assert "closed 0.2 lots at 1.1 (ticket 1001)" in answer["message"] and answer["position_volume_left"] == 0.3
+
+
 def test_a_store_of_its_own_is_used_even_while_it_is_empty(tmp_path):
     """An empty store counts as false, so the requests went to the shared one."""
     own, request = SQLiteIdempotencyStore(tmp_path / "own.sqlite3"), TradeModifyRequest(ticket=1, dry_run=False, idempotency_key="k")

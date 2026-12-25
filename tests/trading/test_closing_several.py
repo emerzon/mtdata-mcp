@@ -120,7 +120,7 @@ def test_nothing_more_is_sent_once_automatic_trading_is_switched_off(broker, thr
     broker.refuses = lambda _request: getattr(broker, f"TRADE_RETCODE_{who}_DISABLES_AT")
     answer = close(**EVERYTHING)
     assert (answer["success"], answer["error_code"], len(broker.sent)) == (False, code, 1)
-    assert remedy in answer["remediation"] and answer["positions_left"] == three
+    assert remedy in answer["remediation"] and answer["positions_left"] == three and answer["partial_failure"] is False
     assert ["Not tried" in row["error"] for row in answer["results"]] == [False, True, True]
 
 
@@ -159,6 +159,15 @@ def test_a_broker_that_limits_the_rate_still_closes_everything(broker):
     start, answer = broker.now, close(**EVERYTHING)
     assert (answer["success"], answer["closed_count"]) == (True, 12) and not broker.book
     assert broker.now - start < 20
+
+
+def test_a_broker_that_stays_busy_ends_a_run_before_the_client_gives_up(broker):
+    """With all tries for each of them, twelve positions would take more than a minute."""
+    for _ in range(12):
+        broker.open(BUY, 0.1)
+    broker.refuses = lambda _request: broker.TRADE_RETCODE_TOO_MANY_REQUESTS
+    start, answer = broker.now, close(**EVERYTHING)
+    assert (answer["success"], answer["error_code"]) == (False, "too_many_requests") and 14 < broker.now - start < 17
 
 
 def test_the_lists_are_read_once_for_all_positions(broker, monkeypatch):

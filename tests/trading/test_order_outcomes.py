@@ -195,6 +195,19 @@ def test_a_position_whose_levels_are_refused_is_closed_at_once_with_one_clear_te
     assert not any("trade_" in str(row) for row in answer.get("warnings", ()) if "MTDATA_TRADE" not in str(row))
 
 
+def test_a_position_that_somebody_else_closes_first_is_no_alarm(broker):
+    def gone(request):
+        broker._change(request["position"], sl=1.0999)
+        broker.hit_stop(request["position"])
+        return broker.execute(request)
+
+    broker.takes_levels = False
+    broker.replies = [broker.execute, broker.TRADE_RETCODE_INVALID_STOPS, gone]
+    answer = place(**LEVELS)
+    assert (answer["protection_status"], broker.book) == ("auto_closed_after_sl_tp_fail", [])
+    assert "it is closed already" in answer["error"] and "remediation" not in answer
+
+
 def test_a_position_that_can_neither_be_protected_nor_closed_raises_the_alarm(broker):
     broker.takes_levels = False
     broker.replies = [broker.execute, broker.TRADE_RETCODE_INVALID_STOPS, broker.TRADE_RETCODE_MARKET_CLOSED]

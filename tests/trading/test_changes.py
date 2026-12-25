@@ -77,6 +77,14 @@ def test_the_risk_of_a_waiting_order_counts_from_its_entry(broker, change, name,
         assert (answer["risk_to_stop"]["before"], answer["risk_to_stop"].get("after")) == risk
 
 
+def test_the_risk_of_a_stop_limit_order_counts_from_its_limit(broker):
+    """It is filled at the limit, not where it is triggered."""
+    ticket = order(broker, "BUY_STOP_LIMIT", 1.11, 1.10, stop_limit_price=1.105)
+    assert modify(ticket, stop_loss=1.101)["risk_to_stop"] == {
+        "before": 50.0, "before_pct_of_equity": 0.5, "after": 40.0, "after_pct_of_equity": 0.4,
+    }
+
+
 def test_a_price_that_is_rounded_is_shown(monkeypatch):
     """The answer pretended that the user had asked for the rounded price."""
     broker = Broker().add(
