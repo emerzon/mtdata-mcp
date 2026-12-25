@@ -123,5 +123,20 @@ def test_a_past_period_whose_bars_never_arrive_says_so(terminal):
     frame = fetch_history_frame("EURUSD", "H1", 50, as_of="2026-12-16T13:30:00Z")
     assert _last(frame) == "2026-12-16T05:00Z"
     assert "latest H1 bar opened at 2026-12-16T05:00:00Z" in frame.attrs["warnings"][0]
+    missing = {"start": "2026-12-16T08:00Z", "end": "2026-12-16T12:00:00Z"}
     with pytest.raises(NoHistory, match="latest H1 bar opened at 2026-12-16T05:00:00Z"):
-        fetch_history_frame("EURUSD", "H1", 50, start="2026-12-16T08:00Z", end="2026-12-16T12:00:00Z")
+        fetch_history_frame("EURUSD", "H1", 50, **missing)
+    # The advice was an earlier start, which leads to old candles.
+    answer = candles.fetch_candles("EURUSD", "H1", **missing)
+    assert answer["error"].startswith("No data available yet.") and "Try again in a few seconds." in answer["error"]
+    assert "suggestion" not in answer["details"]
+
+
+def test_a_period_without_trading_is_not_blamed_on_the_terminal(terminal):
+    """The last quote of the week changes only the ask, so it has no bar."""
+    terminal.now, terminal.delay = utc("2026-12-19 12:00"), 0
+    rows = terminal.bars["EURUSD", H1]
+    terminal.bars["EURUSD", H1] = rows[rows["time"] < terminal.raw(utc("2026-12-18 21:00"))]
+    terminal.symbols["EURUSD"].last_quote = utc("2026-12-18 21:59")
+    with pytest.raises(NoHistory, match="Widen or correct the historical range"):
+        fetch_history_frame("EURUSD", "H1", 50, start="2026-12-19")

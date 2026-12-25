@@ -189,8 +189,12 @@ def _build_no_data_error_with_context(
     end_datetime: Optional[str],
     *,
     bar_is_forming: bool = False,
+    late_bars: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Build a detailed error payload when no data is available for the requested range."""
+    """Build a detailed error payload when no data is available for the requested range.
+
+    ``late_bars`` says that the terminal has not loaded these bars yet.
+    """
     error_msg = "No data available"
     details: Dict[str, Any] = {}
 
@@ -249,6 +253,10 @@ def _build_no_data_error_with_context(
                     pass
     except Exception:
         pass
+
+    if late_bars:  # The bars exist, so an earlier start is no way to get them.
+        error_msg = f"No data available yet. {late_bars}"
+        details.pop("suggestion", None)
 
     payload = build_error_payload(
         error_msg,

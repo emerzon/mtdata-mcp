@@ -782,7 +782,9 @@ def _fetch_rates_with_warmup(  # noqa: C901
         if "stale_reason" in freshness:
             freshness["stale_reason"] = late
         if diagnostics is not None:
-            diagnostics.update(newest_bars_missing="many" if many_are_missing else "few", late_bars=late)
+            diagnostics["newest_bars_missing"] = "many" if many_are_missing else "few"
+            if many_are_missing:
+                diagnostics["late_bars"] = late
     if range_query and diagnostics is not None:
         diagnostics["range_fetch"]["newest_bars_missing"] = many_are_missing
     if not sanity_check or "stale_reason" not in freshness:
@@ -1707,7 +1709,7 @@ def fetch_history_frame(  # noqa: C901
     if len(rates) < 1:
         raise NoHistory(
             f"No data is available for {resolved_symbol} {timeframe} in the requested range. "
-            f"{diagnostics.get('late_bars') or 'Widen or correct the historical range.'}"
+            f"{diagnostics.get('late_bars', 'Widen or correct the historical range.')}"
         )
 
     df = _build_rates_df(rates).drop(columns="__epoch")
@@ -1715,7 +1717,7 @@ def fetch_history_frame(  # noqa: C901
     df, history_warnings = validate_and_clean_ohlcv_frame(df, epoch_col="time")
     rows_after_quality = int(len(df))
     newest_bars_missing = diagnostics.get("newest_bars_missing")
-    if newest_bars_missing == "many":
+    if "late_bars" in diagnostics:
         history_warnings.append(diagnostics["late_bars"])
 
     if parsed_start is not None:
@@ -1944,7 +1946,8 @@ def fetch_candles(  # noqa: C901
         # Generate tabular format with dynamic column filtering
         if len(rates) == 0:
             return _build_no_data_error_with_context(
-                symbol, timeframe, mt5_timeframe, start_datetime, end_datetime
+                symbol, timeframe, mt5_timeframe, start_datetime, end_datetime,
+                late_bars=rate_fetch_diagnostics.get("late_bars"),
             )
         rates = _build_rates_df(rates)
         raw_bars_fetched = int(len(rates))
@@ -2488,9 +2491,10 @@ def fetch_candles(  # noqa: C901
                 payload["gap_after_last_bar"] = gap_after_last_bar
         if missing_bars := _missing_bars_warning(_worth_naming(holes, expected_bar_seconds)):
             payload.setdefault("warnings", []).append(missing_bars)
-        if not ends_now and rate_fetch_diagnostics.get("newest_bars_missing") == "many":  # Else the candles are stale.
-            late = {"code": "newest_bars_missing", "scope": "candles", "message": rate_fetch_diagnostics["late_bars"]}
-            payload.setdefault("warnings", []).append(late)
+        if not ends_now and (late := rate_fetch_diagnostics.get("late_bars")):  # Else the candles are stale.
+            payload.setdefault("warnings", []).append(
+                {"code": "newest_bars_missing", "scope": "candles", "message": late}
+            )
 
         return payload
     except DenoiseParameterError as exc:
