@@ -114,6 +114,12 @@ def test_the_lists_are_read_without_touching_the_symbol(broker):
     assert broker.symbols["EURUSD"].visible is False
 
 
+@pytest.mark.parametrize("tool", ["trade_get_open", "trade_get_pending", "trade_history"])
+def test_the_full_answer_says_what_showed_the_clock_of_the_broker(broker, tool):
+    assert json_answer(tool, detail="full")["clock_basis"] == "quotes"
+    assert "clock_basis" not in json_answer(tool)
+
+
 # --- protection
 
 

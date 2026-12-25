@@ -1017,6 +1017,13 @@ def normalize_trade_history_output(
     return out
 
 
+def _say_which_clock_counted(out: Dict[str, Any], detail: str) -> None:
+    if out.get("success") is True:
+        clock = describe_mt5_time_normalization()
+        names = ("raw_time_basis", "time_basis", "time_normalization", *(["clock_basis"] if detail == "full" else ()))
+        out.update({name: clock[name] for name in names if clock.get(name)})
+
+
 @mcp.tool()
 def trade_get_open(
     request: TradeGetOpenRequest,
@@ -1059,17 +1066,7 @@ def trade_get_open(
             account_currency=account_currency,
         )
         _project_open_position_rows(out, request=resolved_request)
-        if isinstance(out, dict) and out.get("success") is True:
-            time_metadata = describe_mt5_time_normalization()
-            for key in (
-                "raw_time_basis",
-                "time_basis",
-                "time_normalization",
-                "timezone",
-            ):
-                value = time_metadata.get(key)
-                if value not in (None, "", [], {}):
-                    out[key] = value
+        _say_which_clock_counted(out, request.detail)
         if symbol_input is not None:
             out["symbol"] = resolved_request.symbol
             out["symbol_input"] = symbol_input
@@ -1109,17 +1106,7 @@ def trade_get_pending(
             kind="pending_orders",
             account_currency=account_currency_from_gateway(gateway),
         )
-        if isinstance(out, dict) and out.get("success") is True:
-            time_metadata = describe_mt5_time_normalization()
-            for key in (
-                "raw_time_basis",
-                "time_basis",
-                "time_normalization",
-                "timezone",
-            ):
-                value = time_metadata.get(key)
-                if value not in (None, "", [], {}):
-                    out[key] = value
+        _say_which_clock_counted(out, request.detail)
         if symbol_input is not None:
             out["symbol"] = resolved_request.symbol
             out["symbol_input"] = symbol_input

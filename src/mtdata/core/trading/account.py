@@ -114,6 +114,7 @@ def _run_trade_history_request(request: TradeHistoryRequest) -> Any:
             "time_normalization",
             "broker_server_tz",
             "broker_utc_offset_seconds",
+            *(["clock_basis"] if request.detail == "full" else ()),
         ):
             value = time_metadata.get(key)
             if value not in (None, "", [], {}):

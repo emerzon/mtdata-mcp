@@ -58,8 +58,8 @@ named. Current quotes and open positions stay readable, because a quote that has
 just arrived shows the present, whatever the setting says. So you can always close
 a position.
 
-With `--detail full`, `data_fetch_candles` and `market_ticker` say in `clock_basis`
-what counted:
+With `--detail full`, `data_fetch_candles`, `market_ticker`, and the lists of
+positions, orders, and past trades say in `clock_basis` what counted:
 
 | `clock_basis` | Meaning |
 |---------------|---------|
